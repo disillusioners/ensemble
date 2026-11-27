@@ -14,7 +14,6 @@ from typing import Any, Callable
 from sqlalchemy import (
     DateTime,
     String,
-    and_,
     bindparam,
     case,
     cast,
@@ -22,7 +21,6 @@ from sqlalchemy import (
     exists,
     func,
     literal,
-    or_,
     text,
 )
 from sqlalchemy.engine import Engine
@@ -874,9 +872,10 @@ class TaskRepository:
         """True iff THIS execution has an in-flight delivery right now.
 
         The DELIVERY-scoped liveness signal (the three sources, LIVE legs
-        only). It is NOT a replacement for ``find_running_by_instance``
-        (instance scope) — both run: the instance-scoped check is a
+        only). It was NOT a replacement for ``find_running_by_instance``
+        (instance scope) — both ran: the instance-scoped check was a
         conservative veto for a slow start on a SHARED instance.
+        Currently exercised only by the b3 pins; the supervisor's live-delivery decision is `resolve_execution_delivery` (v5). Retained as the delivery-scoped liveness primitive for the pin harness.
         """
         needle = f"%{execution_id}%"
         job_match = (col(JobItem.job_id) == job_item_id) | (

@@ -16,6 +16,11 @@ REDs against the pre-remediation HEAD (049424873) and GREENs after:
   after a successful re-drive).
 * **B3** — the adapter's execution semaphore value is IDENTICAL before and
   after a supervisor re-dispatch (the cap is never inflated).
+
+The fake's verdict ladder lives in the SHARED support module
+``tests/unit/services/_supervisor_v5_fakes.py`` (shared with
+``test_supervisor_riders_b4_pins.py``) — ONE copy, so the two pin files can
+never disagree about what the REAL classifier means.
 """
 
 from __future__ import annotations
@@ -36,48 +41,15 @@ from daemon.repositories.source.repository import (
     SQLModelSourceRepository,
 )
 from daemon.services import scheduled_fire_supervisor as sup
-
-
-def _verdict_from_evidence(evidence: list[dict[str, Any]]) -> DeliveryVerdict:
-    """The fake's ladder — mirrors the real classifier's §3.2 ordering."""
-    if not evidence:
-        return DeliveryVerdict(LineageVerdict.NO_DELIVERY)
-    rows = tuple(evidence)
-    for row in rows:
-        status = str(row.get("task_status") or "")
-        if status in ("pending", "running", "paused"):
-            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True, tasks=rows)
-        if status in ("completed", "failed", "cancelled"):
-            return DeliveryVerdict(
-                LineageVerdict.LANDED,
-                outcome="completed" if status == "completed" else "error",
-                evidence_nonempty=True, tasks=rows,
-            )
-    for row in rows:
-        state = str(row.get("admission_state") or "")
-        if state in ("queued", "active"):
-            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True, job_items=rows)
-        if state == "done":
-            return DeliveryVerdict(
-                LineageVerdict.LANDED,
-                outcome="completed" if str(row.get("terminal_reason")) == "completed" else "error",
-                evidence_nonempty=True, job_items=rows,
-            )
-        if state == "dead":
-            return DeliveryVerdict(LineageVerdict.DEAD, outcome="error",
-                                   evidence_nonempty=True, job_items=rows)
-    for row in rows:
-        status = str(row.get("message_status") or "")
-        if status in ("pending", "ready", "processing", "retrying"):
-            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True, messages=rows)
-    return DeliveryVerdict(LineageVerdict.BEGAN, evidence_nonempty=True, messages=rows)
+from tests.unit.services._supervisor_v5_fakes import _verdict_from_evidence
 
 
 class FakeSourceRepo:
     def __init__(self, candidates: list[dict[str, Any]], claim: str = "claimed",
                  *, evidence: list[dict[str, Any]] | None = None,
                  verdict: DeliveryVerdict | None = None,
-                 verdict_raises: Exception | None = None) -> None:
+                 verdict_raises: Exception | None = None,
+                 heal_result: tuple[Any, int] | None = None) -> None:
         self.candidates = candidates
         self.claim = claim
         self.claimed: list[str] = []
@@ -89,6 +61,10 @@ class FakeSourceRepo:
         self.verdict_raises = verdict_raises
         self.resolve_queries: list[tuple[Any, Any, Any]] = []
         self.healed: list[tuple[str, str, str | None]] = []
+        #: The heal seam's ``(row, rowcount)`` tuple — the default is a REAL
+        #: heal (the seam wrote the row). A pin overrides it to drive the
+        #: non-heal dispositions (already-closed / vanished / refused).
+        self.heal_result = heal_result
 
     def select_supervisor_candidates(self, stale_before, lookback_cutoff, limit):
         self.selection_args = (stale_before, lookback_cutoff, limit)
@@ -112,7 +88,11 @@ class FakeSourceRepo:
 
     def heal_execution_receipt_executed(self, execution_id, outcome, instance_id=None):
         self.healed.append((execution_id, outcome, instance_id))
-        return SimpleNamespace(status="executed")
+        if self.heal_result is not None:
+            return self.heal_result
+        # The REAL seam returns ``(row, rowcount)`` — rowcount 1 means THIS
+        # call WROTE the row (a real heal).
+        return SimpleNamespace(status="executed"), 1
 
     def advance_execution_redrive_dispatched(self, eid, instance_id, *, outcome=None):
         self.advanced.append((eid, instance_id, outcome))
@@ -842,7 +822,12 @@ class TestReceiptTruthLane:
 
     @pytest.mark.asyncio
     async def test_probe_unavailable_fails_closed(self):
-        """(i) a raising lineage read ⇒ SKIP; no claim, no terminalize."""
+        """(i) a raising lineage read ⇒ SKIP; no claim, no terminalize.
+
+        M2 — the raised read is an ERROR class: it bumps ``errors`` (the
+        wiring fault already did) so a failed lineage read can never hide
+        behind a zero error count.
+        """
         repo = FakeSourceRepo(
             [self._candidate()],
             verdict_raises=RuntimeError("lineage store down"),
@@ -855,6 +840,8 @@ class TestReceiptTruthLane:
 
         out = await _supervisor(repo, callback=cb).sweep_once()
         assert out.skipped_lineage_unavailable == 1, out
+        assert out.errors == 1, out
+        assert out.skipped_lineage_verdict_not_no_delivery == 0, out
         assert repo.claimed == [] and repo.terminalized == [] and calls == []
 
     @pytest.mark.asyncio
@@ -902,6 +889,108 @@ class TestReceiptTruthLane:
         assert repo.claimed == [] and calls == []
 
     @pytest.mark.asyncio
+    async def test_already_executed_receipt_is_not_counted_as_a_heal(self, caplog):
+        """M1 — the heal's ROWCOUNT is the truth, not the row's status.
+
+        An already-``executed`` receipt is READ BACK with
+        ``status == 'executed'`` but ``rowcount == 0`` (the seam wrote
+        nothing). Inferring "healed" from the status alone counted a heal
+        that never happened and logged the heal marker for it.
+        """
+        import logging
+
+        repo = FakeSourceRepo(
+            [self._candidate(instance_id="inst-1", job_item_id="job-1")],
+            evidence=[{"admission_state": "done", "terminal_reason": "completed",
+                       "instance_id": "inst-1"}],
+            heal_result=(SimpleNamespace(status="executed"), 0),
+        )
+        calls: list[dict] = []
+
+        async def cb(candidate):
+            calls.append(candidate)
+            return {"status": "redriven", "instance_id": "inst-new"}
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.scheduled_fire_supervisor"
+        ):
+            out = await _supervisor(repo, callback=cb).sweep_once()
+        assert out.healed_receipt == 0, out
+        assert out.heal_already_closed == 1, out
+        assert out.heal_not_healed == 0 and out.heal_vanished_row == 0, out
+        assert not [
+            r for r in caplog.records
+            if "LANDED_DELIVERY_HEALED" in r.message
+        ], [r.message for r in caplog.records]
+        assert any(
+            "HEAL_ALREADY_CLOSED" in r.message for r in caplog.records
+        ), [r.message for r in caplog.records]
+        assert repo.claimed == [] and calls == []
+
+    @pytest.mark.asyncio
+    async def test_heal_disposition_log_levels_are_not_demoted(self, caplog):
+        """The A.1 refusal stays WARNING; the already-closed stays INFO.
+
+        The pre-change code logged the A.1 NULL-handle refusal at WARNING
+        (``[SCHEDULED_SUPERVISOR_HEAL_REFUSED]``) — the ONE diagnostic that
+        says "the receipt is still open". The M1 split must not demote it
+        to INFO: the row keeps its open state either way, but the level is
+        the operator's signal.
+        """
+        import logging
+
+        calls: list[dict] = []
+
+        async def cb(candidate):
+            calls.append(candidate)
+            return {"status": "redriven", "instance_id": "inst-new"}
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.scheduled_fire_supervisor"
+        ):
+            # (1) the A.1 REFUSAL — the row is present, OPEN, not closed.
+            refused = FakeSourceRepo(
+                [self._candidate(instance_id="inst-1", job_item_id="job-1")],
+                evidence=[{"admission_state": "done",
+                           "terminal_reason": "completed",
+                           "instance_id": "inst-1"}],
+                heal_result=(SimpleNamespace(status="triggered"), 0),
+            )
+            out = await _supervisor(refused, callback=cb).sweep_once()
+            assert out.heal_not_healed == 1, out
+            assert out.healed_receipt == 0, out
+            refused_records = [
+                r for r in caplog.records if "HEAL_NOT_HEALED" in r.message
+            ]
+            assert len(refused_records) == 1, [r.message for r in caplog.records]
+            assert refused_records[0].levelname == "WARNING", (
+                "the A.1 NULL-handle refusal must stay WARNING — got "
+                f"{refused_records[0].levelname}"
+            )
+
+            # (2) the ALREADY-CLOSED receipt — an INFO disposition.
+            caplog.clear()
+            closed = FakeSourceRepo(
+                [self._candidate(instance_id="inst-1", job_item_id="job-1")],
+                evidence=[{"admission_state": "done",
+                           "terminal_reason": "completed",
+                           "instance_id": "inst-1"}],
+                heal_result=(SimpleNamespace(status="executed"), 0),
+            )
+            out2 = await _supervisor(closed, callback=cb).sweep_once()
+            assert out2.heal_already_closed == 1, out2
+            assert out2.heal_not_healed == 0 and out2.healed_receipt == 0, out2
+            closed_records = [
+                r for r in caplog.records if "HEAL_ALREADY_CLOSED" in r.message
+            ]
+            assert len(closed_records) == 1, [r.message for r in caplog.records]
+            assert closed_records[0].levelname == "INFO", (
+                "an already-closed receipt is an expected disposition — got "
+                f"{closed_records[0].levelname}"
+            )
+        assert calls == []
+
+    @pytest.mark.asyncio
     async def test_began_fire_is_never_redriven(self):
         """(f) an MQ terminal row with no Task/JobItem is BEGAN, not
         NO_DELIVERY — the GC of a Task can never open a second delivery."""
@@ -928,6 +1017,11 @@ class TestReceiptTruthLane:
         guard, an explicit ``unknown`` verdict fell through to the
         ``no_delivery`` branch and minted a SECOND delivery for a fire
         whose fate was unknown.
+
+        M3 — the benign skip has its OWN counter (the two ERROR classes —
+        the wiring fault and the raised read — own
+        ``skipped_lineage_unavailable``), so an explicit verdict can never
+        be mistaken for a failed read.
         """
         repo = FakeSourceRepo(
             [self._candidate()],
@@ -940,7 +1034,9 @@ class TestReceiptTruthLane:
             return {"status": "redriven", "instance_id": "inst-new"}
 
         out = await _supervisor(repo, callback=cb).sweep_once()
-        assert out.skipped_lineage_unavailable == 1, out
+        assert out.skipped_lineage_verdict_not_no_delivery == 1, out
+        assert out.skipped_lineage_unavailable == 0, out
+        assert out.errors == 0, out
         assert repo.claimed == [] and repo.terminalized == [] and calls == []
         assert out.redriven == 0 and out.recovered == 0
         assert out.terminal_cap == 0 and out.terminal_dead_lineage == 0
@@ -1069,3 +1165,34 @@ class TestReceiptTruthLane:
                 "WHERE message_id = 'msg-live'"
             ))
         assert task_repo.find_live_by_id("exec-live") is False
+
+
+# ---------------------------------------------------------------------------
+# M5 — the lineage cutoff parse is GUARDED (fail closed, never a guess)
+# ---------------------------------------------------------------------------
+
+
+def test_lineage_cutoff_parse_is_guarded_and_z_normalised(receipt_repo):
+    """M5 — the cutoff parse never raises and never guesses.
+
+    * a trailing ``"Z"`` is normalised (the house pattern) — the cutoff
+      ``2026-11-27T00:00:00Z`` means the same instant as ``+00:00``;
+    * an unparseable stamp returns ``None`` (never a guess);
+    * the resolver maps that ``None`` to the EXPLICIT-UNKNOWN verdict, so a
+      garbage cutoff can never mint a second delivery (the supervisor skips
+      an UNKNOWN verdict).
+    """
+    from datetime import datetime
+
+    from daemon.repositories.source import repository as source_repository
+
+    parse = source_repository._naive_utc
+    assert parse("2026-11-27T00:00:00Z") == datetime(2026, 11, 27, 0, 0, 0)
+    assert parse("2026-11-27T00:00:00Z") == parse("2026-11-27T00:00:00+00:00")
+    assert parse("not-a-timestamp") is None
+    assert parse("") is None
+
+    verdict = receipt_repo.resolve_execution_delivery(
+        "exec-garbage", lookback_cutoff="not-a-timestamp",
+    )
+    assert verdict.state.value == "unknown"

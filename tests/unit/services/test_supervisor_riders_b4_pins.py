@@ -37,6 +37,11 @@
   ``daemon/mcp/managed_session.py``) splits an INNER cancellation
   (log LOUD, count it, CONTINUE the sweep) from an OUTER cancel
   (shutdown — PROPAGATE, never swallow).
+
+The fake's verdict ladder lives in the SHARED support module
+``tests/unit/services/_supervisor_v5_fakes.py`` — shared with
+``test_scheduled_fire_supervisor_pins.py`` (ONE copy, so the two pin files
+can never disagree about what the REAL classifier means).
 """
 
 from __future__ import annotations
@@ -53,45 +58,10 @@ from sqlmodel import SQLModel
 from daemon.repositories.source.models import ExecutionStatus, ScheduleExecution
 from daemon.repositories.source.repository import (
     DeliveryVerdict,
-    LineageVerdict,
     SQLModelSourceRepository,
 )
 from daemon.services import scheduled_fire_supervisor as sup
-
-
-def _verdict_from_evidence(evidence: list[dict[str, Any]]) -> DeliveryVerdict:
-    """The fake's ladder — mirrors the real classifier's §3.2 ordering."""
-    if not evidence:
-        return DeliveryVerdict(LineageVerdict.NO_DELIVERY)
-    rows = tuple(evidence)
-    for row in rows:
-        status = str(row.get("task_status") or "")
-        if status in ("pending", "running", "paused"):
-            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True, tasks=rows)
-        if status in ("completed", "failed", "cancelled"):
-            return DeliveryVerdict(
-                LineageVerdict.LANDED,
-                outcome="completed" if status == "completed" else "error",
-                evidence_nonempty=True, tasks=rows,
-            )
-    for row in rows:
-        state = str(row.get("admission_state") or "")
-        if state in ("queued", "active"):
-            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True, job_items=rows)
-        if state == "done":
-            return DeliveryVerdict(
-                LineageVerdict.LANDED,
-                outcome="completed" if str(row.get("terminal_reason")) == "completed" else "error",
-                evidence_nonempty=True, job_items=rows,
-            )
-        if state == "dead":
-            return DeliveryVerdict(LineageVerdict.DEAD, outcome="error",
-                                   evidence_nonempty=True, job_items=rows)
-    for row in rows:
-        status = str(row.get("message_status") or "")
-        if status in ("pending", "ready", "processing", "retrying"):
-            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True, messages=rows)
-    return DeliveryVerdict(LineageVerdict.BEGAN, evidence_nonempty=True, messages=rows)
+from tests.unit.services._supervisor_v5_fakes import _verdict_from_evidence
 
 
 class FakeSourceRepo:
@@ -144,9 +114,10 @@ class FakeSourceRepo:
 
     def heal_execution_receipt_executed(self, execution_id, outcome, instance_id=None):
         self.healed.append((execution_id, outcome, instance_id))
-        # F1: the REAL heal returns the updated row with status closed
-        # to ``executed``; the supervisor consumes that status.
-        return SimpleNamespace(status="executed")
+        # F1: the REAL heal returns ``(row, rowcount)`` — the row with its
+        # status closed to ``executed`` and the rowcount that says whether
+        # THIS call wrote it. The supervisor consumes the tuple.
+        return SimpleNamespace(status="executed"), 1
 
 
 class FakeTaskRepo:
@@ -484,10 +455,11 @@ class TestNit1RealSubstrate:
                 triggered_at="2026-11-24T00:00:00+00:00",
             ))
             session.commit()
-        healed = repo.heal_execution_receipt_executed(
+        healed, rowcount = repo.heal_execution_receipt_executed(
             "exec-H", "completed", "inst-9",
         )
         assert healed is not None
+        assert rowcount == 1
         assert healed.status == ExecutionStatus.EXECUTED.value
         assert healed.outcome == "completed"
         assert healed.instance_id == "inst-9"
@@ -507,9 +479,10 @@ class TestNit1RealSubstrate:
                 completed_at="2026-11-24T00:05:00+00:00",
             ))
             session.commit()
-        healed = repo.heal_execution_receipt_executed(
+        healed, rowcount = repo.heal_execution_receipt_executed(
             "exec-T", "completed", "inst-9",
         )
+        assert rowcount == 0, "an already-executed row is never rewritten"
         assert healed.status == ExecutionStatus.EXECUTED.value
         assert healed.instance_id is None  # untouched
 
@@ -529,7 +502,10 @@ class TestNit1RealSubstrate:
                 instance_id="inst-7",  # F1: the heal needs a handle
             ))
             session.commit()
-        repo.heal_execution_receipt_executed("exec-C", "completed", None)
+        _, rowcount = repo.heal_execution_receipt_executed(
+            "exec-C", "completed", None,
+        )
+        assert rowcount == 1
         stale_before = "2026-11-24T12:00:00+00:00"
         lookback = "2026-11-23T00:00:00+00:00"
         candidates = repo.select_supervisor_candidates(
@@ -558,8 +534,11 @@ class TestNit1RealSubstrate:
                 triggered_at="2026-11-24T00:00:00+00:00",
             ))
             session.commit()
-        healed = repo.heal_execution_receipt_executed("exec-R", "completed", None)
+        healed, rowcount = repo.heal_execution_receipt_executed(
+            "exec-R", "completed", None,
+        )
         assert healed is not None
+        assert rowcount == 0, "the A.1 refusal writes nothing"
         # The prior truthful OPEN state — untouched.
         assert healed.status == ExecutionStatus.TRIGGERED.value
         assert healed.outcome is None
@@ -597,10 +576,11 @@ class TestNit1RealSubstrate:
                 instance_id="inst-already",
             ))
             session.commit()
-        healed = repo.heal_execution_receipt_executed(
+        healed, rowcount = repo.heal_execution_receipt_executed(
             "exec-H2", "completed", None,
         )
         assert healed is not None
+        assert rowcount == 1
         assert healed.status == ExecutionStatus.EXECUTED.value
         assert healed.instance_id == "inst-already"
         assert healed.completed_at is not None
@@ -630,10 +610,11 @@ class TestNit1RealSubstrate:
                 instance_id="inst-already",
             ))
             session.commit()
-        healed = repo.heal_execution_receipt_executed(
+        healed, rowcount = repo.heal_execution_receipt_executed(
             "exec-H3", "completed", "inst-9",
         )
         assert healed is not None
+        assert rowcount == 1
         assert healed.status == ExecutionStatus.EXECUTED.value
         # The pre-existing handle is PRESERVED — the argument only FILLS a
         # NULL handle.
@@ -926,6 +907,8 @@ class TestReceiptTruthRealSubstrate:
 
         def heal_execution_receipt_executed(self, eid, outcome, instance_id=None):
             self.healed.append((eid, outcome, instance_id))
+            # The REAL seam returns ``(row, rowcount)`` — the passthrough
+            # hands that tuple straight to the supervisor.
             return self._real.heal_execution_receipt_executed(eid, outcome, instance_id)
 
     @staticmethod
@@ -1051,7 +1034,7 @@ class TestReceiptTruthRealSubstrate:
         assert rec.claimed == [] and rec.terminalized == [] and calls == [], out
 
     @pytest.mark.asyncio
-    async def test_false_terminalized_row_with_handles_mints_no_second_delivery(self, src_engine, repo):
+    async def test_false_terminalized_row_with_handles_mints_no_second_delivery_real_substrate(self, src_engine, repo):
         """(g) counter-path A: the false verdict is HEALED, not re-driven."""
         self._seed_execution(repo, "exec-G", instance_id="inst-1",
                              job_item_id="job-G", schedule_id="sched-g")
@@ -1113,7 +1096,8 @@ class TestReceiptTruthRealSubstrate:
     def test_heal_closes_a_falsely_terminalized_row(self, repo):
         """(m) (iii): the heal closes an ftd row keyed by execution_id."""
         self._seed_execution(repo, "exec-M", instance_id="inst-1")
-        row = repo.heal_execution_receipt_executed("exec-M", "error", None)
+        row, rowcount = repo.heal_execution_receipt_executed("exec-M", "error", None)
+        assert rowcount == 1
         assert row.status == ExecutionStatus.EXECUTED.value
         assert row.outcome == "error"
 
@@ -1177,7 +1161,10 @@ class TestReceiptTruthRealSubstrate:
         assert row.status == ExecutionStatus.EXECUTED.value
         self._seed_execution(repo, "exec-R3", instance_id="inst-1",
                              schedule_id="sched-r3")
-        healed = repo.heal_execution_receipt_executed("exec-R3", "error", None)
+        healed, rowcount = repo.heal_execution_receipt_executed(
+            "exec-R3", "error", None,
+        )
+        assert rowcount == 1
         assert healed.status == ExecutionStatus.EXECUTED.value
         assert healed.outcome == "error"
 

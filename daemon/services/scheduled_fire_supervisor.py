@@ -50,7 +50,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
-from daemon.repositories.source.repository import DeliveryVerdict, LineageVerdict
+from daemon.repositories.source.repository import (
+    DeliveryVerdict,
+    LineageVerdict,
+    redrive_attempt_budget,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +185,10 @@ class SupervisorResult:
     terminal_cap: int = 0
     #: CAS lost (row gone / already stamped this tick / terminal).
     skipped_cas_lost: int = 0
+    #: The claim's ``lineage-exists`` sentinel — durable delivery evidence
+    #: exists for this execution, so the CAS refused the re-drive. Its own
+    #: counter + marker (never folded into the generic CAS-lost class).
+    skipped_lineage_exists: int = 0
     #: callback refused / found no work — surfaced, re-armed next tick.
     skipped_redrive_refused: int = 0
     #: NIT-3 — an INNER CancelledError escaped a candidate's re-drive.
@@ -192,14 +200,27 @@ class SupervisorResult:
     skipped_delivery_in_flight: int = 0
     #: NIT-1 — the instance-less leg found a LANDED delivery (a done
     #: JobItem terminalized 'completed') and healed the receipt to
-    #: ``executed`` instead of re-dispatching a SECOND delivery.
+    #: ``executed`` instead of re-dispatching a SECOND delivery. The
+    #: counter advances ONLY on a REAL heal (the seam's rowcount == 1).
     healed_receipt: int = 0
+    #: The heal's row VANISHED under it (no write, no row) — its own
+    #: disposition (never counted as a heal).
+    heal_vanished_row: int = 0
+    #: The heal found the receipt ALREADY closed 'executed' (rowcount 0,
+    #: no write) — NOT a heal, its own disposition.
+    heal_already_closed: int = 0
+    #: The heal did not close the receipt (rowcount 0, the row is open —
+    #: e.g. the A.1 handle refusal) — NOT a heal, its own disposition.
+    heal_not_healed: int = 0
     #: BEGAN — evidence exists, nothing resolved; never a second delivery.
     skipped_delivery_began: int = 0
-    #: The lineage read RAISED — fail closed, no action. ALSO (W7): an
-    #: EXPLICIT non-``no_delivery`` verdict (e.g. ``unknown``) is skipped
-    #: by the exhaustive fail-closed guard — never re-driven.
+    #: The lineage read was UNAVAILABLE — the wiring fault (ERROR) or the
+    #: raised read (ERROR). Both fail closed, never re-driven.
     skipped_lineage_unavailable: int = 0
+    #: An EXPLICIT non-``no_delivery`` verdict (e.g. ``unknown``) — the
+    #: exhaustive fail-closed guard skipped it. A BENIGN skip, never an
+    #: error, and never re-driven (its own counter).
+    skipped_lineage_verdict_not_no_delivery: int = 0
     #: The supervisor already terminalized this row (sticky-forever).
     skipped_supervisor_terminalized: int = 0
     #: The refusal-loop attempt budget is exhausted.
@@ -381,6 +402,22 @@ class ScheduledFireSupervisor:
 
         A refused heal (A.1: no instance handle) leaves the row OPEN, and
         the candidate is STILL never re-driven here — the delivery DID land.
+
+        THE ROWCOUNT IS THE TRUTH (M1): the seam returns ``(row, rowcount)``
+        and the disposition is decided on the TUPLE, never on the row's
+        status alone:
+
+        * ``rowcount == 1`` → a REAL heal (the counter AND the
+          ``_LANDED_DELIVERY_HEALED`` marker advance);
+        * ``row is None`` → the row VANISHED under the heal (no write, no
+          row) — its own INFO disposition, never a heal;
+        * ``rowcount == 0`` and the row is already ``executed`` → the
+          receipt was ALREADY closed — its own INFO disposition, never a
+          heal (inferring "healed" from the status alone over-counts a
+          heal that never happened);
+        * ``rowcount == 0`` and the row is open → the heal did NOT close
+          it (the A.1 handle refusal) — its own INFO disposition, never a
+          heal.
         """
         healer = getattr(
             self._source_repo, "heal_execution_receipt_executed", None
@@ -396,33 +433,57 @@ class ScheduledFireSupervisor:
             None,
         )
         try:
-            healed = await asyncio.to_thread(
+            healed, rowcount = await asyncio.to_thread(
                 healer, execution_id, outcome, instance_id,
             )
         except Exception as exc:  # noqa: BLE001 — fail-soft, re-armed
             result.errors += 1
             self._log_db_error("receipt_heal", result, exc)
             return False
+        if rowcount == 1:
+            result.healed_receipt += 1
+            # §2.5: a heal SUCCESS is an expected disposition, not a fault.
+            logger.info(
+                "[SCHEDULED_SUPERVISOR_LANDED_DELIVERY_HEALED] execution=%s "
+                "instance=%s outcome=%s — the delivery LANDED but the "
+                "dispatched-receipt write was lost; the receipt is healed to "
+                "``executed`` and NO second delivery is minted",
+                str(execution_id)[:8],
+                str(instance_id or "")[:8], outcome,
+            )
+            return True
         if healed is None:
+            result.heal_vanished_row += 1
+            logger.info(
+                "[SCHEDULED_SUPERVISOR_HEAL_ROW_VANISHED] execution=%s — the "
+                "receipt row vanished under the landed-delivery heal (no "
+                "write, no row to close); the candidate is skipped and NOT "
+                "counted as a heal",
+                str(execution_id)[:8],
+            )
             return False
-        if getattr(healed, "status", None) != "executed":
-            logger.warning(
-                "[SCHEDULED_SUPERVISOR_HEAL_REFUSED] execution=%s — the "
-                "landed-delivery heal REFUSED (no non-NULL instance "
-                "handle; A.1 forbids a completed fire with a NULL "
-                "handle); the row keeps its open state",
+        status = getattr(healed, "status", None)
+        if status == "executed":
+            result.heal_already_closed += 1
+            logger.info(
+                "[SCHEDULED_SUPERVISOR_HEAL_ALREADY_CLOSED] execution=%s — "
+                "the receipt was ALREADY closed 'executed' (the heal wrote "
+                "nothing); NOT counted as a heal",
                 str(execution_id)[:8],
             )
             return True
-        result.healed_receipt += 1
-        # §2.5: a heal SUCCESS is an expected disposition, not a fault.
-        logger.info(
-            "[SCHEDULED_SUPERVISOR_LANDED_DELIVERY_HEALED] execution=%s "
-            "instance=%s outcome=%s — the delivery LANDED but the "
-            "dispatched-receipt write was lost; the receipt is healed to "
-            "``executed`` and NO second delivery is minted",
-            str(execution_id)[:8],
-            str(instance_id or "")[:8], outcome,
+        result.heal_not_healed += 1
+        # WARNING (NOT INFO): this is the A.1 NULL-handle REFUSAL — the row
+        # keeps its OPEN state. The pre-change code logged it at WARNING
+        # (``_SCHEDULED_SUPERVISOR_HEAL_REFUSED``) and the M1 split must NOT
+        # demote the one diagnostic that says "the receipt is still open".
+        logger.warning(
+            "[SCHEDULED_SUPERVISOR_HEAL_NOT_HEALED] execution=%s status=%s — "
+            "the landed-delivery heal did NOT close the receipt (no "
+            "non-NULL instance handle; A.1 forbids a completed fire with a "
+            "NULL handle); the row keeps its open state and is NOT counted "
+            "as a heal",
+            str(execution_id)[:8], status,
         )
         return True
 
@@ -435,11 +496,12 @@ class ScheduledFireSupervisor:
         """The fail-closed three-source probe. ``None`` ⇒ skip the candidate."""
         resolver = getattr(self._source_repo, "resolve_execution_delivery", None)
         if resolver is None:
-            # A wiring fault is a genuine ERROR — distinct marker, fail closed.
+            # A WIRING FAULT is a genuine ERROR — its own marker (the
+            # marker discipline: distinct markers per failure class).
             result.errors += 1
             result.skipped_lineage_unavailable += 1
             logger.error(
-                "[SCHEDULED_SUPERVISOR_LINEAGE_UNAVAILABLE] execution=%s — "
+                "[SCHEDULED_SUPERVISOR_LINEAGE_WIRING_FAULT] execution=%s — "
                 "the source repo exposes no resolve_execution_delivery; "
                 "the candidate is SKIPPED (fail closed)",
                 str(candidate.get("execution_id"))[:8],
@@ -453,9 +515,12 @@ class ScheduledFireSupervisor:
                 lookback_cutoff=lookback_cutoff,
             )
         except Exception as exc:  # noqa: BLE001 — fail CLOSED
+            # A RAISED READ is a genuine ERROR too — its own marker and its
+            # own error count (the ERROR classes are exactly two).
+            result.errors += 1
             result.skipped_lineage_unavailable += 1
             logger.error(
-                "[SCHEDULED_SUPERVISOR_LINEAGE_UNAVAILABLE] execution=%s — "
+                "[SCHEDULED_SUPERVISOR_LINEAGE_READ_FAILED] execution=%s — "
                 "the delivery-lineage read FAILED (%s: %s); the candidate "
                 "is SKIPPED (fail closed: without a lineage verdict a "
                 "re-drive is an unguarded second delivery)",
@@ -549,21 +614,28 @@ class ScheduledFireSupervisor:
         logger.info(
             "[SCHEDULED_SUPERVISOR] summary: candidates=%d redriven=%d "
             "recovered=%d skipped_processing=%d dead_lineage=%d cap_terminal=%d "
-            "cas_lost=%d refused=%d cancelled=%d healed_receipt=%d "
+            "cas_lost=%d lineage_exists=%d refused=%d cancelled=%d "
+            "healed_receipt=%d heal_vanished=%d heal_already_closed=%d "
+            "heal_not_healed=%d "
             "skipped_delivery_in_flight=%d skipped_delivery_began=%d "
             "skipped_lineage_unavailable=%d "
+            "skipped_lineage_verdict_not_no_delivery=%d "
             "skipped_supervisor_terminalized=%d skipped_attempts_exceeded=%d "
             "errors=%d duration_s=%.3f mode=%s",
             result.candidates, result.redriven, result.recovered,
             result.skipped_processing, result.terminal_dead_lineage,
             result.terminal_cap, result.skipped_cas_lost,
+            result.skipped_lineage_exists,
             result.skipped_redrive_refused, result.skipped_redrive_cancelled,
             # W8 — the six non-error dispositions are part of the per-tick
             # summary: a heal or a skip must be OBSERVABLE without reading
             # the per-candidate INFO lines.
             result.healed_receipt,
+            result.heal_vanished_row, result.heal_already_closed,
+            result.heal_not_healed,
             result.skipped_delivery_in_flight, result.skipped_delivery_began,
             result.skipped_lineage_unavailable,
+            result.skipped_lineage_verdict_not_no_delivery,
             result.skipped_supervisor_terminalized, result.skipped_attempts_exceeded,
             result.errors,
             result.duration_seconds, result.mode,
@@ -643,12 +715,14 @@ class ScheduledFireSupervisor:
         # explicit UNKNOWN verdict fell through to the NO_DELIVERY branch
         # and minted a SECOND delivery for a fire whose fate was unknown.
         if state != LineageVerdict.NO_DELIVERY.value:
-            result.skipped_lineage_unavailable += 1
+            # A BENIGN skip — its own marker + its own counter (never folded
+            # into the two ERROR classes, never an error itself).
+            result.skipped_lineage_verdict_not_no_delivery += 1
             logger.info(
-                "[SCHEDULED_SUPERVISOR_LINEAGE_UNAVAILABLE] execution=%s — "
-                "the lineage verdict is '%s' (NOT no_delivery); the "
-                "candidate is SKIPPED (fail closed: only an explicit "
-                "no_delivery verdict may re-drive)",
+                "[SCHEDULED_SUPERVISOR_LINEAGE_VERDICT_NOT_NO_DELIVERY] "
+                "execution=%s — the lineage verdict is '%s' (NOT "
+                "no_delivery); the candidate is SKIPPED (fail closed: only "
+                "an explicit no_delivery verdict may re-drive)",
                 str(execution_id)[:8], state,
             )
             return
@@ -670,7 +744,9 @@ class ScheduledFireSupervisor:
 
         # (0c) The refusal-loop bound is dropped in the SERVICE LAYER, before
         #      the claim — the atomic WHERE clause remains the authority.
-        max_attempts = max(1, max_redrives) * 3
+        #      The bound is read from the repository's PUBLIC helper (the
+        #      single source of the multiplier), never re-derived here.
+        max_attempts = redrive_attempt_budget(max_redrives)
         if (candidate.get("redrive_attempts") or 0) >= max_attempts:
             result.skipped_attempts_exceeded += 1
             logger.info(
@@ -705,7 +781,7 @@ class ScheduledFireSupervisor:
             if inst_status in _DEAD_INSTANCE_STATUSES:
                 reason = f"dead_lineage: instance {instance_id} is {inst_status}"
                 try:
-                    row, rowcount = await asyncio.to_thread(
+                    _, rowcount = await asyncio.to_thread(
                         self._source_repo.terminalize_execution_redrive_failed,
                         execution_id, reason,
                         fire_began=fire_began,
@@ -742,7 +818,7 @@ class ScheduledFireSupervisor:
                 else f"redrive_attempts: exceeded {max_attempts} attempts"
             )
             try:
-                row, rowcount = await asyncio.to_thread(
+                _, rowcount = await asyncio.to_thread(
                     self._source_repo.terminalize_execution_redrive_failed,
                     execution_id, reason,
                     fire_began=fire_began,
@@ -754,6 +830,19 @@ class ScheduledFireSupervisor:
             self._record_terminalization(
                 "CAP_TERMINAL", "terminal_cap", rowcount,
                 status, execution_id, reason, result,
+            )
+            return
+        if claim == "lineage-exists":
+            # DURABLE delivery evidence exists for this execution — the CAS
+            # refused the re-drive. Its OWN marker + counter (never folded
+            # into the generic CAS-lost class: a lost stamp and an existing
+            # delivery are different facts).
+            result.skipped_lineage_exists += 1
+            logger.info(
+                "[SCHEDULED_SUPERVISOR_LINEAGE_EXISTS] execution=%s — the "
+                "re-drive CAS found durable delivery evidence for this "
+                "execution; NOT re-driven (never a second delivery)",
+                str(execution_id)[:8],
             )
             return
         if claim != "claimed":

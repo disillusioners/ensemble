@@ -1,4 +1,15 @@
-"""SQLModel-based Source Repository implementation."""
+"""SQLModel-based Source Repository implementation.
+
+Module map (the four surfaces this file carries):
+* **config CRUD** — source configs, instance mappings, processed messages.
+* **GC + archive** — the scheduler GC sweep and its archive ledger.
+* **receipt seams** — the execution-receipt writes (dispatched / executed /
+  never-started / failed-to-dispatch) and the supervisor's CAS stamps.
+* **v5 lineage resolver** — the six-state delivery-lineage verdict ladder.
+
+A future split moves the v5 lineage resolver (and its deferred model
+imports) into ``source/lineage.py``; the map above is that split's seam map.
+"""
 
 from __future__ import annotations
 
@@ -76,18 +87,64 @@ _TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "cancelled"})
 _LIVE_JOB_STATUSES = frozenset({"queued", "active"})
 _LIVE_MESSAGE_STATUSES = frozenset({"pending", "ready", "processing", "retrying"})
 
+#: The refusal-loop bound multiplier — the SINGLE source of the ``×3``.
+#: The service layer's pre-check and the repository's atomic WHERE clause
+#: MUST agree numerically, so neither may re-derive the multiplier: both
+#: call ``redrive_attempt_budget`` (the public helper below).
+_REDRIVE_ATTEMPTS_MULTIPLIER = 3
 
-def _naive_utc(iso: str | datetime) -> datetime:
+
+def redrive_attempt_budget(max_redrives: int) -> int:
+    """The refusal-loop attempt budget for ``max_redrives`` re-drives.
+
+    The ONE public source of the bound: the service layer's pre-check and
+    the repository's atomic WHERE clause both read it from here, so the two
+    layers can never drift apart (a drift would either re-drive forever or
+    drop the repair path).
+    """
+    return max(1, max_redrives) * _REDRIVE_ATTEMPTS_MULTIPLIER
+
+
+def _lineage_models() -> tuple[type, type, type]:
+    """The three lineage models — DEFERRED (never a module-level import).
+
+    The job_queue / message_queue / task models import the source models
+    back, so a module-level import here would be an import cycle. The
+    deferred imports stay INSIDE the call sites; this helper is the ONE
+    place that spells them out.
+    """
+    from daemon.repositories.job_queue.models import JobItem
+    from daemon.repositories.message_queue.models import MessageQueue
+    from daemon.repositories.task.models import Task
+
+    return JobItem, MessageQueue, Task
+
+
+def _naive_utc(iso: str | datetime) -> datetime | None:
     """Convert an aware ISO-8601 string (or a datetime) to a NAIVE-UTC datetime.
 
     ``MessageQueue.enqueued_at`` is stored as naive-UTC while
     ``lookback_cutoff`` is an aware ISO string. Convert ONCE, at the boundary,
     so the comparison is exact on BOTH engines.
+
+    FAIL-CLOSED (M5): an unparseable stamp returns ``None`` — never a
+    guess — and the ONLY caller maps ``None`` to the EXPLICIT-UNKNOWN
+    verdict (the supervisor skips an UNKNOWN verdict, so a garbage cutoff
+    can never mint a second delivery). A trailing ``"Z"`` is normalised to
+    ``"+00:00"`` (the house pattern —
+    ``daemon/repositories/message_queue/repository.py:164-168``) because
+    ``datetime.fromisoformat`` did not accept ``"Z"`` before 3.11.
     """
     if isinstance(iso, datetime):
         dt = iso
     else:
-        dt = datetime.fromisoformat(str(iso))
+        raw = str(iso)
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(raw)
+        except (TypeError, ValueError):
+            return None
     if dt.tzinfo is None:
         # A naive input is ALREADY UTC by house convention.
         return dt.replace(tzinfo=None)
@@ -114,19 +171,33 @@ def _classify_delivery(
     """
     evidence = bool(job_rows or msg_rows or task_rows)
 
+    def v(state: LineageVerdict, outcome: str | None = None) -> DeliveryVerdict:
+        """The ONE evidence-bearing verdict shape.
+
+        Every ladder rung except the empty ``NO_DELIVERY`` carries the SAME
+        evidence (the three row tuples + ``evidence_nonempty``); only the
+        state (and the landed outcome) differs. The construction is
+        byte-identical to the per-rung constructions it replaces.
+        """
+        return DeliveryVerdict(
+            state,
+            outcome=outcome,
+            evidence_nonempty=True,
+            job_items=job_rows,
+            messages=msg_rows,
+            tasks=task_rows,
+        )
+
     # STEP 1 — THE TASK IS THE TURN.
     if task_rows:
         newest = task_rows[0]
         status = str(newest.get("status"))
         if status in _LIVE_TASK_STATUSES:
-            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True,
-                                   job_items=job_rows, messages=msg_rows, tasks=task_rows)
+            return v(LineageVerdict.LIVE)
         if status in _TERMINAL_TASK_STATUSES:
-            return DeliveryVerdict(
+            return v(
                 LineageVerdict.LANDED,
                 outcome="completed" if status == "completed" else "error",
-                evidence_nonempty=True, job_items=job_rows, messages=msg_rows,
-                tasks=task_rows,
             )
 
     # STEP 2 — THE JOBITEM IS THE QUEUE'S MIRROR OF THE TURN.
@@ -134,43 +205,34 @@ def _classify_delivery(
         newest = job_rows[0]
         state = str(newest.get("admission_state"))
         if state in _LIVE_JOB_STATUSES:
-            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True,
-                                   job_items=job_rows, messages=msg_rows, tasks=task_rows)
+            return v(LineageVerdict.LIVE)
         if state == "done":
             outcome = (
                 "completed"
                 if str(newest.get("terminal_reason")) == "completed"
                 else "error"
             )
-            return DeliveryVerdict(LineageVerdict.LANDED, outcome=outcome,
-                                   evidence_nonempty=True, job_items=job_rows,
-                                   messages=msg_rows, tasks=task_rows)
+            return v(LineageVerdict.LANDED, outcome=outcome)
         if state == "dead":
-            return DeliveryVerdict(LineageVerdict.DEAD, outcome="error",
-                                   evidence_nonempty=True, job_items=job_rows,
-                                   messages=msg_rows, tasks=task_rows)
+            return v(LineageVerdict.DEAD, outcome="error")
 
     # STEP 3 — THE MESSAGEQUEUE IS THE ENQUEUE.
     if msg_rows:
         newest = msg_rows[0]
         if str(newest.get("status")) in _LIVE_MESSAGE_STATUSES:
-            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True,
-                                   job_items=job_rows, messages=msg_rows, tasks=task_rows)
+            return v(LineageVerdict.LIVE)
         # A TERMINAL MQ row (completed/failed) with no newer turn signal:
         # the fire BEGAN but did not resolve — never a second delivery.
-        return DeliveryVerdict(LineageVerdict.BEGAN, evidence_nonempty=True,
-                               job_items=job_rows, messages=msg_rows, tasks=task_rows)
+        return v(LineageVerdict.BEGAN)
 
     # STEP 4 — any live Task row that is not the newest.
     for row in task_rows[1:]:
         if str(row.get("status")) in _LIVE_TASK_STATUSES:
-            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True,
-                                   job_items=job_rows, messages=msg_rows, tasks=task_rows)
+            return v(LineageVerdict.LIVE)
 
     # STEP 5/6 — any evidence at all, else no delivery.
     if evidence:
-        return DeliveryVerdict(LineageVerdict.BEGAN, evidence_nonempty=True,
-                               job_items=job_rows, messages=msg_rows, tasks=task_rows)
+        return v(LineageVerdict.BEGAN)
     return DeliveryVerdict(LineageVerdict.NO_DELIVERY)
 
 
@@ -1542,10 +1604,15 @@ class SQLModelSourceRepository:
     #: The refusal-loop bound. ``redrive_count`` no longer bounds it (I6), so
     #: a row refused every tick would be re-attempted forever without this.
     #: A judgement call, not a measurement — tune after the first sweep.
-    _REDRIVE_ATTEMPTS_MULTIPLIER = 3
+    #: The multiplier itself lives ONCE at module level
+    #: (``_REDRIVE_ATTEMPTS_MULTIPLIER``); the service layer reads the same
+    #: value through the public ``redrive_attempt_budget`` helper.
 
-    def _max_redrive_attempts(self, max_redrives: int) -> int:
-        return max(1, max_redrives) * self._REDRIVE_ATTEMPTS_MULTIPLIER
+    @staticmethod
+    def _max_redrive_attempts(max_redrives: int) -> int:
+        """The refusal-loop bound — delegated to the PUBLIC helper, so the
+        service layer and this repository can never drift apart."""
+        return redrive_attempt_budget(max_redrives)
 
     def upsert_execution_dispatched(
         self,
@@ -1710,7 +1777,7 @@ class SQLModelSourceRepository:
         execution_id: str,
         outcome: str,
         instance_id: str | None = None,
-    ) -> ScheduleExecution | None:
+    ) -> tuple[ScheduleExecution | None, int]:
         """Close a receipt whose delivery LANDED but whose dispatched
         write was LOST (NIT-1, fix/post-outage-recovery b4).
 
@@ -1737,6 +1804,15 @@ class SQLModelSourceRepository:
         value wins whenever it is non-NULL, and the argument only fills
         a NULL. (An overwrite would rewrite the receipt's provenance
         onto a different instance.)
+
+        Returns ``(row, rowcount)`` — the SAME tuple pattern as
+        ``terminalize_execution_redrive_failed``. ``rowcount == 1``
+        means THIS call WROTE the row; ``0`` means the write was
+        REFUSED (an already-closed receipt, or a handle-less row). The
+        caller MUST gate its "healed" disposition on the ROWCOUNT: an
+        already-``executed`` row reads ``status == 'executed'`` with
+        ``rowcount == 0``, so inferring "healed" from the status alone
+        counts a heal that never happened.
         """
         with Session(self.engine) as session:
             # Conditional UPDATE + rowcount (I4): an already-closed row and a
@@ -1757,15 +1833,15 @@ class SQLModelSourceRepository:
                 # handle and NEVER overwrites the row's own one —
                 # `coalesce(instance_id, :handle)` keeps the row's value
                 # whenever it is non-NULL.
+                #
+                # The A.1 handle requirement is SATISFIED BY THE WRITE ITSELF
+                # in this branch (the row's handle ends non-NULL either
+                # way), so no separate guard leg is needed — the constant-True
+                # ``or_(is_not(None), <true>)`` clause this replaces was a
+                # tautology, and dropping it keeps the WHERE dialect-neutral.
                 values["instance_id"] = func.coalesce(
                     col(ScheduleExecution.instance_id),
                     bindparam("heal_handle_value", value=instance_id),
-                )
-                stmt = stmt.where(
-                    or_(
-                        col(ScheduleExecution.instance_id).is_not(None),
-                        bindparam("heal_handle", True),
-                    )
                 )
             else:
                 stmt = stmt.where(col(ScheduleExecution.instance_id).is_not(None))
@@ -1776,7 +1852,8 @@ class SQLModelSourceRepository:
                     "[EXECUTION_RECEIPT_HEAL] closed execution=%s outcome=%s",
                     str(execution_id)[:8], outcome,
                 )
-            return session.get(ScheduleExecution, execution_id)
+            row = session.get(ScheduleExecution, execution_id)
+            return row, res.rowcount
 
     # ── Supervisor selection / CAS (Addendum A.4) ──────────────────────────
 
@@ -1865,9 +1942,7 @@ class SQLModelSourceRepository:
         The stamp advances ``redriven_at`` + ``redrive_attempts`` and NEVER
         ``redrive_count`` (which is spent at acceptance) nor the STATUS.
         """
-        from daemon.repositories.job_queue.models import JobItem
-        from daemon.repositories.message_queue.models import MessageQueue
-        from daemon.repositories.task.models import Task
+        JobItem, MessageQueue, Task = _lineage_models()
 
         if max_redrive_attempts is None:
             max_redrive_attempts = self._max_redrive_attempts(max_redrives)
@@ -1964,9 +2039,7 @@ class SQLModelSourceRepository:
         Used ONLY to distinguish 'lineage-exists' from 'lost' after a
         zero-rowcount UPDATE — the UPDATE itself is the authority.
         """
-        from daemon.repositories.job_queue.models import JobItem
-        from daemon.repositories.message_queue.models import MessageQueue
-        from daemon.repositories.task.models import Task
+        JobItem, MessageQueue, Task = _lineage_models()
 
         needle = f"%{execution_id}%"
         job_ids = (
@@ -2124,10 +2197,10 @@ class SQLModelSourceRepository:
         """The JobItems minted for this scheduled execution — the durable
         DELIVERY EVIDENCE.
 
-        The fire path writes ``metadata.scheduler.execution_id`` on EVERY
+        The fire path wrote ``metadata.scheduler.execution_id`` on EVERY
         scheduled enqueue (the adapter's metadata builder), so a JobItem
-        carrying that id is positive proof the enqueue committed — proof
-        that SURVIVES the loss of the receipt's own fail-soft
+        carrying that id was positive proof the enqueue committed — proof
+        that SURVIVED the loss of the receipt's own fail-soft
         ``dispatched`` write (the exact NIT-1 shape: a fire whose
         delivery LANDED but whose receipt never advanced, resting at
         ``triggered`` with a NULL ``instance_id``, which the supervisor's
@@ -2146,6 +2219,9 @@ class SQLModelSourceRepository:
         Read-only — no row mutation. Returns at most ``limit`` rows of
         ``{job_id, instance_id, admission_state, terminal_reason,
         created_at}``, newest first.
+
+        Retained for the b4 real-substrate pins; the supervisor now calls
+        ``resolve_execution_delivery``.
         """
         from sqlalchemy import String, cast
 
@@ -2182,7 +2258,6 @@ class SQLModelSourceRepository:
             )
         return out
 
-
     def resolve_execution_delivery(
         self,
         execution_id: str,
@@ -2202,9 +2277,7 @@ class SQLModelSourceRepository:
 
         The claim's ``NOT EXISTS`` guards use these SAME three sources.
         """
-        from daemon.repositories.job_queue.models import JobItem
-        from daemon.repositories.message_queue.models import MessageQueue
-        from daemon.repositories.task.models import Task
+        JobItem, MessageQueue, Task = _lineage_models()
 
         needle = f"%{execution_id}%"
         with Session(self.engine) as session:
@@ -2254,9 +2327,21 @@ class SQLModelSourceRepository:
             ).where(col(MessageQueue.source) == "scheduler")
             if lookback_cutoff:
                 # B4 (RATIFIED, Q-a): the 1h slack. NOT triggered_at - 60s.
+                cutoff = _naive_utc(lookback_cutoff)
+                if cutoff is None:
+                    # FAIL CLOSED (M5): an unparseable cutoff ⇒ the EXPLICIT
+                    # UNKNOWN verdict. The supervisor skips an UNKNOWN verdict
+                    # (never re-drives it), so a garbage cutoff can never
+                    # mint a second delivery.
+                    logger.error(
+                        "[SOURCE_REPO_LINEAGE_CUTOFF_UNPARSEABLE] "
+                        "execution=%s cutoff=%r — the lineage lookback cutoff "
+                        "is unparseable; the verdict is UNKNOWN (fail closed)",
+                        str(execution_id)[:8], lookback_cutoff,
+                    )
+                    return DeliveryVerdict(LineageVerdict.UNKNOWN)
                 b_stmt = b_stmt.where(
-                    col(MessageQueue.enqueued_at)
-                    >= _naive_utc(lookback_cutoff) - timedelta(hours=1)
+                    col(MessageQueue.enqueued_at) >= cutoff - timedelta(hours=1)
                 )
             portable_needle = cast(MessageQueue.message_metadata, String).like(needle)
             if self.engine.dialect.name == "postgresql":
@@ -2308,4 +2393,5 @@ __all__ = [
     "GcRowResult",
     "LineageVerdict",
     "DeliveryVerdict",
+    "redrive_attempt_budget",
 ]

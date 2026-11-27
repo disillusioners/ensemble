@@ -9,9 +9,9 @@
 #   tests/unit/services/test_stale_running_sweep_pins.py
 #   tests/unit/services/test_stale_running_sweep_rider_pins.py
 #   tests/unit/services/test_supervisor_riders_b4_pins.py
-#   Total: 80 nodes (mechanical `--collect-only` census RE-DERIVED at the
-#   receipt-truth lane tip: 20 + 11 + 49 = 80 collected, RC=0,
-#   0 collection errors).
+#   Total: 80 nodes (mechanical `--collect-only` census RE-DERIVED in the
+#   tidier-closure pass, pre-commit working tree on base `b46c6ed13`:
+#   20 + 11 + 49 = 80 collected, RC=0, 0 collection errors).
 #
 #   Shape B — the stale-running sweep must TERMINALIZE (not leave hanging)
 #     every stale-running row it claims, with the terminalization receipt
