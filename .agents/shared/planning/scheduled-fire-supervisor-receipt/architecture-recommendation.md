@@ -67,7 +67,7 @@ This document now carries **five** label families that collide by construction:
 | The MessageQueue leg of the classifier (v4 §2.1 Change 1) | It is the counter-path-B signal the JobItem needle cannot see. |
 | The approach comparison (A service-side probe rejected as the spine but its MessageQueue leg adopted; B guard-inside-the-claim accepted as the enforcement spine; C delivery-ledger column rejected for this release, right long-term shape) — Appendix A | The comparison is sound; v5 adds the C-shaped column only as the `supervisor_terminalized_at` marker, NOT as the attempt-stamp (which would cost a fire-path write). |
 | Both follow-ups (the legacy `queued` rows; the `closed` flag lie at `execution_receipt.py:57`) | Both are carried forward verbatim in §6.1 and §6.7 (N2). |
-| The migration filename `20261127_000001_add_schedule_execution_redrive_attempts.sql` (sorts after `20261124_000001`) | Verified: `git ls-tree --name-only 44853186e daemon/migrations/versions/ \| sort \| tail -1` → `20261124_093000_add_pok_ledger_gate_chain_unique_index.sql`; `20261127_000001…` sorts last ⇒ it becomes the derived `KNOWN_SCHEMA_GEN` (§9.4). |
+| The migration filename `20261127_000001_add_schedule_execution_redrive_columns.sql` (sorts after `20261124_000001`) | Verified: `git ls-tree --name-only 44853186e daemon/migrations/versions/ \| sort \| tail -1` → `20261124_093000_add_pok_ledger_gate_chain_unique_index.sql`; `20261127_000001…` sorts last ⇒ it becomes the derived `KNOWN_SCHEMA_GEN` (§9.4). |
 | v4's §8 "WHAT THIS DOES NOT FIX" table (N1–N10) | Carried as §6.7, with N3 additionally surfaced in the honesty section (§10.2) per gate item 16. |
 | v4's §9 residual risks (R1–R8), §6 hazards (H1–H7), §6 fencing table, §2.5 log-demotion adjudication | All re-verified at the tip in this merge (Appendix B) and retained. |
 
@@ -494,9 +494,10 @@ The instance gate is **deleted**. That deletion is the direct fix for tonight's 
                 lookback_cutoff=lookback_cutoff,
             )
         except Exception as exc:  # noqa: BLE001 — fail CLOSED
+            result.errors += 1
             result.skipped_lineage_unavailable += 1
             logger.error(
-                "[SCHEDULED_SUPERVISOR_LINEAGE_UNAVAILABLE] execution=%s — the "
+                "[SCHEDULED_SUPERVISOR_LINEAGE_READ_FAILED] execution=%s — the "
                 "delivery-lineage read FAILED (%s: %s); the candidate is "
                 "SKIPPED (fail closed: without a lineage verdict a re-drive "
                 "is an unguarded second delivery)",
@@ -1045,7 +1046,7 @@ Nine `logger.error` sites. **The rule:** a terminalization is an expected, bound
 
 ⚠ **At the tip the counters increment even when the write RAISED** (`supervisor.py:585` and `:618` sit AFTER the `except` block) ⇒ a swallowed `TypeError` still counts as a terminalization. Under v5 the counter moves only on `rowcount == 1` (§2.8's signature change is what makes that possible).
 
-**Two new markers** join the family (distinct markers per failure class — the marker-discipline rule): `SCHEDULED_SUPERVISOR_LINEAGE_UNAVAILABLE` (the fail-closed probe) and `SCHEDULED_SUPERVISOR_DELIVERY_BEGAN` (the began-but-unresolved skip). Plus `SCHEDULED_SUPERVISOR_ALREADY_TERMINALIZED` (the sticky skip).
+**Two new markers** join the family (distinct markers per failure class — the marker-discipline rule): `SCHEDULED_SUPERVISOR_LINEAGE_READ_FAILED` (the fail-closed probe) and `SCHEDULED_SUPERVISOR_DELIVERY_BEGAN` (the began-but-unresolved skip). Plus `SCHEDULED_SUPERVISOR_ALREADY_TERMINALIZED` (the sticky skip) and `SCHEDULED_SUPERVISOR_LINEAGE_WIRING_FAULT` (the missing-resolver wiring fault — the OTHER error class). The benign non-`no_delivery` verdict skip carries its own marker, `SCHEDULED_SUPERVISOR_LINEAGE_VERDICT_NOT_NO_DELIVERY`, and its own counter `skipped_lineage_verdict_not_no_delivery` — the three lineage failure classes are never folded into one marker or one counter (the tidier-closure marker split), and the two ERROR classes are the only ones that bump `errors`.
 
 ### 2.6 Cap accounting — the budget is spent by a re-drive that HAPPENED
 
@@ -1210,11 +1211,11 @@ The gate's vocabulary and v4's vocabulary are **the same set of observations und
 | v5 canonical state | v4's name | Definition (exact) | Disposition | Counted as |
 |---|---|---|---|---|
 | **`LIVE`** | `LIVE` | ∃ JobItem with `admission_state ∈ {queued, active}` **OR** ∃ Task with `status ∈ {pending, running, paused}` **OR** ∃ MessageQueue with `status ∈ {pending, ready, processing, retrying}` — resolved by the **priority ladder** in §3.2, in which **the Task decides first** | **SKIP** — never re-driven, never terminalized | `skipped_delivery_in_flight` |
-| **`LANDED`** | `LANDED` / `LANDED_FAILED` | ∃ JobItem with `admission_state = 'done'` **OR** ∃ Task with `status ∈ {completed, failed, cancelled}` — **a TERMINAL Task is DECISIVE** (R-B: it outranks a live-looking JobItem; see §3.2's ladder) | **HEAL** → `status='executed'`, `outcome='completed'` if the terminal evidence says completed, else `outcome='error'` | `healed_receipt` |
-| **`DEAD`** | (folded into v4's `LANDED_FAILED`) | ∃ JobItem with `admission_state = 'dead'` — reached only when the Task layer (§3.2, STEP 1) did not decide | **HEAL** → `status='executed'`, `outcome='error'` | `healed_receipt` (distinct marker) |
+| **`LANDED`** | `LANDED` / `LANDED_FAILED` | ∃ JobItem with `admission_state = 'done'` **OR** ∃ Task with `status ∈ {completed, failed, cancelled}` — **a TERMINAL Task is DECISIVE** (R-B: it outranks a live-looking JobItem; see §3.2's ladder) | **HEAL** → `status='executed'`, `outcome='completed'` if the terminal evidence says completed, else `outcome='error'` | `healed_receipt` — **only on a REAL heal** (the seam's `rowcount == 1`); a non-heal disposition counts `heal_already_closed` / `heal_not_healed` / `heal_vanished_row` |
+| **`DEAD`** | (folded into v4's `LANDED_FAILED`) | ∃ JobItem with `admission_state = 'dead'` — reached only when the Task layer (§3.2, STEP 1) did not decide | **HEAL** → `status='executed'`, `outcome='error'` | `healed_receipt` (a REAL heal only — the same `rowcount == 1` gate as `LANDED`) |
 | **`BEGAN`** | `BEGAN` | evidence exists (any of the three sources produced a row) **AND** not LIVE **AND** not LANDED **AND** not DEAD — the canonical shape is **MQ terminal + Task/JobItem GC'd** (`daemon/services/instance_lifecycle.py:5701`) | **SKIP** — neither re-driven nor terminalized; re-examined next sweep | `skipped_delivery_began` |
 | **`NO_DELIVERY`** | `NEVER_BEGAN` | **none** of the three sources exists for this execution | fall through → the re-drive path | — |
-| **`UNKNOWN`** | (the base's `lineage is None` branch) | **the resolver raised** | **SKIP**, counted | `skipped_lineage_unavailable` |
+| **`UNKNOWN`** | (the base's `lineage is None` branch) | **TWO sources**: (1) **the resolver RAISED** ⇒ the ERROR marker `_SCHEDULED_SUPERVISOR_LINEAGE_READ_FAILED` with `result.errors += 1`; (2) **the resolver RETURNED `UNKNOWN`** (e.g. an unparseable lookback cutoff — `[SOURCE_REPO_LINEAGE_CUTOFF_UNPARSEABLE]` — or any other verdict that is not `no_delivery`) ⇒ the benign INFO skip `_SCHEDULED_SUPERVISOR_LINEAGE_VERDICT_NOT_NO_DELIVERY` | **SKIP**, counted — never re-driven | (1) `skipped_lineage_unavailable` (ERROR class) · (2) `skipped_lineage_verdict_not_no_delivery` (benign — no error bump) |
 
 **★ THE SIX-STATE VOCABULARY IS RATIFIED (B1, Design Gate #2).** The set `{LIVE, LANDED, DEAD, BEGAN, NO_DELIVERY, UNKNOWN}` is **the** canonical vocabulary — six states, one disposition each, and **no state is left in dispute**. `BEGAN` is no longer a *disagreement with the gate* (§11.1 is re-stamped); it is a **ratified member** of the vocabulary, with the disposition **SKIP** and the counter **`skipped_delivery_began`**. The `LineageVerdict` enum in §2.1.1 and the ladder in §3.2 use exactly these six names — **there is no second, competing state set anywhere in this document.**
 
@@ -1240,7 +1241,9 @@ The residual class is REAL, not theoretical:
 For candidate row `R` with `execution_id = E`, over the evidence `L(E)` returned by `resolve_execution_delivery(E, R.job_item_id)`:
 
 ```
-UNKNOWN      ⇔  the resolver RAISED                                  ⇒ SKIP, counted
+UNKNOWN      ⇔  the resolver RAISED (ERROR — `_LINEAGE_READ_FAILED`)      ⇒ SKIP, counted
+             ⇔  or the resolver RETURNED UNKNOWN (benign INFO skip —      ⇒ SKIP, counted
+                `_LINEAGE_VERDICT_NOT_NO_DELIVERY`)
 
 STEP 1 — THE TASK IS THE TURN (authoritative — the NEWEST Task row decides):
     t_new := the newest Task row (created_at DESC)
@@ -1398,7 +1401,7 @@ The predicate is §3. The anti-vacuity properties:
 - **`DEAD` is its own label** — a dead JobItem heals to `executed` + `error`, never to `completed`.
 - **The heal refuses without an instance handle** (A.1, `:1559`) and the candidate is still never re-driven — the delivery did land.
 - **`BEGAN` is the anti-vacuity escape for counter-path B**: a committed Task with no JobItem is neither "landed" (nothing resolved) nor "never began" (evidence exists). Without this state the predicate would be forced to lie in one direction or the other — and the lie it would be forced into is a **second delivery** (§3.1.1).
-- **`UNKNOWN` is counted, never silently swallowed** — a resolver that raises ⇒ skip + `skipped_lineage_unavailable` + an ERROR marker.
+- **`UNKNOWN` is counted, never silently swallowed** — it has **TWO sources**: a resolver that **raises** ⇒ skip + `skipped_lineage_unavailable` + the ERROR marker `_SCHEDULED_SUPERVISOR_LINEAGE_READ_FAILED` (+ `errors`); a resolver that **returns** `UNKNOWN` (e.g. an unparseable lookback cutoff) ⇒ the benign INFO skip `_SCHEDULED_SUPERVISOR_LINEAGE_VERDICT_NOT_NO_DELIVERY` + `skipped_lineage_verdict_not_no_delivery` (no error bump). Either way it is never re-driven.
 
 ### 6.3 H3 — DOUBLE-COUNT
 
@@ -1700,7 +1703,7 @@ async def test_instance_bearing_rows_skip_the_gate(self):
 
 ### 9.1 The migration file
 
-`daemon/migrations/versions/20261127_000001_add_schedule_execution_redrive_attempts.sql`:
+`daemon/migrations/versions/20261127_000001_add_schedule_execution_redrive_columns.sql`:
 
 ```sql
 -- Migration: add the supervisor's re-drive ATTEMPT counter and its
@@ -1742,7 +1745,7 @@ ALTER TABLE schedule_executions ADD COLUMN supervisor_terminalized_at VARCHAR;
 -- ignores them; the code that reads them is fenced by the lane's kill-switch.
 ```
 
-**Naming note:** the filename says `redrive_attempts` but the file adds **TWO** columns. The filename is the lexically-sortable migration identity (and it IS the derived `KNOWN_SCHEMA_GEN` — §9.4); renaming it to `…_add_schedule_execution_redrive_columns.sql` would be equally correct and would not change the sort order. **The name is kept as the base document fixed it** (the commission's base document names it; the sort position is identical either way). 🟢 *Consider* the rename for accuracy — it is cosmetic and the implementer's call.
+**Naming note:** the file adds **TWO** columns, so the descriptive tail was **renamed pre-merge** to `20261127_000001_add_schedule_execution_redrive_columns.sql` (tidier M12 — the file adds two columns). The `20261127_000001` sort prefix is **UNCHANGED**, so the derived `KNOWN_SCHEMA_GEN` position (§9.4) is unchanged — the rename says what the file does; it does not move the date and it does not game the sort order (the §9.4 "LET IT DERIVE / do not rename to game the sort order" ruling still stands). The base document's "consider the rename" note is **RESOLVED — the rename landed**.
 
 ### 9.2 The model + `to_dict`
 
@@ -1796,7 +1799,7 @@ ALTER TABLE schedule_executions ADD COLUMN supervisor_terminalized_at VARCHAR;
 ```python
             # v5 — scheduled-fire supervisor receipt truth (scheduled-fire
             # supervisor false-terminalization fix). SQLite counterpart:
-            # 20261127_000001_add_schedule_execution_redrive_attempts.sql.
+            # 20261127_000001_add_schedule_execution_redrive_columns.sql.
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redrive_attempts INTEGER DEFAULT 0",
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS supervisor_terminalized_at VARCHAR",
 ```
@@ -1861,9 +1864,9 @@ esac
 KNOWN_SCHEMA_GEN="$(ls "$REPO_ROOT/daemon/migrations/versions" 2>/dev/null | sort | tail -1)"
 ```
 
-⇒ it is the **lexically-last** migration filename. At the branch base **and at the tip and the branch HEAD alike** (measured: `git ls-tree --name-only <sha> daemon/migrations/versions/ | sed 's|.*/||' | sort | tail -1` → `20261124_093000_add_pok_ledger_gate_chain_unique_index.sql` at `44853186e`, at `55c9d5a10` AND at `c76e77801`) that is `20261124_093000_add_pok_ledger_gate_chain_unique_index.sql`; with this release's file it becomes **`20261127_000001_add_schedule_execution_redrive_attempts.sql`** — *unless another lane lands a later-dated migration first*.
+⇒ it is the **lexically-last** migration filename. At the branch base **and at the tip and the branch HEAD alike** (measured: `git ls-tree --name-only <sha> daemon/migrations/versions/ | sed 's|.*/||' | sort | tail -1` → `20261124_093000_add_pok_ledger_gate_chain_unique_index.sql` at `44853186e`, at `55c9d5a10` AND at `c76e77801`) that is `20261124_093000_add_pok_ledger_gate_chain_unique_index.sql`; with this release's file it becomes **`20261127_000001_add_schedule_execution_redrive_columns.sql`** — *unless another lane lands a later-dated migration first*. (The descriptive tail was renamed pre-merge — the file adds TWO columns — while the `20261127_000001` sort prefix is UNCHANGED, so the "let it derive / do not game the sort order" ruling below stands: the rename says what the file does, it does not move the date.)
 
-**The choice: LET IT DERIVE. Do not pin it, do not rename to game the sort order, do not add a second migration file to make the name say more.** The field is **informational** — it is stamped into the release manifest (`stage.sh:1093`) and surfaced by the operator tooling (`daemon/tools/upgrade_tools.py:827/2567/3751`, `scripts/upgrade/lib.sh:3493`'s identity comment). It is **not** a gate and **not** compared against the previous release by any gate in the pipeline. The truthful value is "this release's schema generation" — which is exactly what the new file is. **Consequence to state in the release report:** `known_schema_gen` for this release reads `20261127_000001_add_schedule_execution_redrive_attempts.sql`.
+**The choice: LET IT DERIVE. Do not pin it, do not rename to game the sort order, do not add a second migration file to make the name say more.** The field is **informational** — it is stamped into the release manifest (`stage.sh:1093`) and surfaced by the operator tooling (`daemon/tools/upgrade_tools.py:827/2567/3751`, `scripts/upgrade/lib.sh:3493`'s identity comment). It is **not** a gate and **not** compared against the previous release by any gate in the pipeline. The truthful value is "this release's schema generation" — which is exactly what the new file is. **Consequence to state in the release report:** `known_schema_gen` for this release reads `20261127_000001_add_schedule_execution_redrive_columns.sql`.
 
 ### 9.5 The pack re-stamps (BOTH) + the prose
 
