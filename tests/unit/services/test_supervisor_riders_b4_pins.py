@@ -912,9 +912,10 @@ class TestReceiptTruthRealSubstrate:
             return self._real.heal_execution_receipt_executed(eid, outcome, instance_id)
 
     @staticmethod
-    def _supervisor(repo, callback=None):
+    def _supervisor(repo, callback=None, *, instance_repo=None, task_repo=None):
         return sup.ScheduledFireSupervisor(
-            object(), source_repo=repo, task_repo=None, instance_repo=None,
+            object(), source_repo=repo,
+            task_repo=task_repo, instance_repo=instance_repo,
             redrive_callback=callback or _accept,
         )
 
@@ -961,11 +962,20 @@ class TestReceiptTruthRealSubstrate:
         from datetime import datetime, timedelta, timezone
         old = (datetime.now(timezone.utc) - timedelta(minutes=63)).isoformat()
         self._seed_execution(repo, "exec-C", status="dispatched",
+                             instance_id="inst-1",
                              triggered_at=old, schedule_id="sched-e")
         self._seed_job(src_engine, "job-C", "exec-C", admission="active",
-                       terminal_reason=None)
-        out_e = await self._supervisor(repo, cb).sweep_once()
+                       instance_id="inst-1")
+        rec_e = self._Recording(repo)
+        out_e = await self._supervisor(
+            rec_e, cb,
+            instance_repo=FakeInstanceRepo({"inst-1": "completed"}),
+            task_repo=FakeTaskRepo(),
+        ).sweep_once()
         assert out_e.skipped_delivery_in_flight == 1, out_e     # (e)
+        assert out_e.terminal_dead_lineage == 0, out_e          # (e)
+        assert out_e.terminal_cap == 0, out_e                   # (e)
+        assert rec_e.terminalized == [], out_e                  # (e)
         assert repo.get_latest_execution("sched-e").status == "dispatched"
 
     @pytest.mark.asyncio
@@ -1005,15 +1015,42 @@ class TestReceiptTruthRealSubstrate:
         assert row.redrive_count == 0 and row.redrive_attempts == 0
 
     @pytest.mark.asyncio
-    async def test_sixty_three_minute_live_delivery_is_not_terminalized(self, repo):
+    async def test_sixty_three_minute_live_delivery_is_not_terminalized(self, src_engine, repo):
         """(e) the 180s bound is an enqueue-grace, never a verdict timer."""
         from datetime import datetime, timedelta, timezone
+        from sqlmodel import Session
+
+        from daemon.repositories.source.models import ScheduleExecution
+
         old = (datetime.now(timezone.utc) - timedelta(minutes=63)).isoformat()
         self._seed_execution(repo, "exec-63", status="dispatched",
+                             instance_id="inst-1",
                              triggered_at=old, schedule_id="sched-63")
-        out = await self._supervisor(repo).sweep_once()
-        assert out.terminal_dead_lineage == 0 and out.terminal_cap == 0, out
-        assert repo.get_latest_execution("sched-63").status == "dispatched"
+        self._seed_job(src_engine, "job-63", "exec-63", admission="active",
+                       instance_id="inst-1")
+        rec = self._Recording(repo)
+        calls: list[dict] = []
+
+        async def cb(candidate):
+            calls.append(candidate)
+            return {"status": "redriven", "instance_id": "inst-new"}
+
+        out = await self._supervisor(
+            rec, cb, instance_repo=FakeInstanceRepo({"inst-1": "completed"}),
+            task_repo=FakeTaskRepo(),
+        ).sweep_once()
+        assert out.skipped_delivery_in_flight == 1, out
+        assert out.terminal_dead_lineage == 0, out
+        assert out.terminal_cap == 0, out
+        assert rec.claimed == [], out
+        assert rec.terminalized == [], out
+        assert calls == [], out
+        row = repo.get_latest_execution("sched-63")
+        assert row is not None and row.status == "dispatched", row
+        # FRESH session re-read.
+        with Session(repo.engine) as session:
+            fresh = session.get(ScheduleExecution, "exec-63")
+        assert fresh is not None and fresh.status == "dispatched", fresh
 
     @pytest.mark.asyncio
     async def test_began_fire_with_no_jobitem_is_never_redriven(self, src_engine, repo):
