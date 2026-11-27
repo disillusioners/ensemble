@@ -1754,6 +1754,11 @@ class SQLModelSourceRepository:
                 stmt = stmt.where(col(ScheduleExecution.instance_id).is_not(None))
             res = session.exec(stmt.values(**values))
             session.commit()
+            if res.rowcount == 1:
+                logger.info(
+                    "[EXECUTION_RECEIPT_HEAL] closed execution=%s outcome=%s",
+                    str(execution_id)[:8], outcome,
+                )
             return session.get(ScheduleExecution, execution_id)
 
     # ── Supervisor selection / CAS (Addendum A.4) ──────────────────────────
