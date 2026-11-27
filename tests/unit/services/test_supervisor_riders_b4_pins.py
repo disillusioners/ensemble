@@ -605,6 +605,44 @@ class TestNit1RealSubstrate:
         assert healed.instance_id == "inst-already"
         assert healed.completed_at is not None
 
+    def test_heal_never_overwrites_an_existing_handle_with_the_argument(
+        self, src_engine, repo,
+    ):
+        """W1 — the heal's ``instance_id`` argument is a BACKFILL, never a
+        REWRITE (design §2.2.2, the ``:1567-1568`` backfill the v5
+        rewrite dropped).
+
+        The row's OWN handle is the truthful one (the fire ran on it); a
+        later argument must not clobber it — an overwrite rewrites the
+        receipt's provenance onto a different instance. FAIL-HONEST: at
+        the pre-W1 head the heal OVERWROTE the handle with the argument,
+        so this pin REDs there and GREENs after the fix.
+        """
+        from sqlmodel import Session
+
+        from daemon.repositories.source.models import ScheduleExecution
+        with Session(src_engine) as session:
+            session.add(ScheduleExecution(
+                execution_id="exec-H3",
+                schedule_id="sched-1",
+                status=ExecutionStatus.TRIGGERED.value,
+                triggered_at="2026-11-24T00:00:00+00:00",
+                instance_id="inst-already",
+            ))
+            session.commit()
+        healed = repo.heal_execution_receipt_executed(
+            "exec-H3", "completed", "inst-9",
+        )
+        assert healed is not None
+        assert healed.status == ExecutionStatus.EXECUTED.value
+        # The pre-existing handle is PRESERVED — the argument only FILLS a
+        # NULL handle.
+        assert healed.instance_id == "inst-already", healed.instance_id
+        with Session(src_engine) as session:
+            re_read = session.get(ScheduleExecution, "exec-H3")
+        assert re_read is not None
+        assert re_read.instance_id == "inst-already", re_read.instance_id
+
 
 # ---------------------------------------------------------------------------
 # NIT-3 — CancelledError scoping

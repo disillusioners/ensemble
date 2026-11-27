@@ -196,7 +196,9 @@ class SupervisorResult:
     healed_receipt: int = 0
     #: BEGAN — evidence exists, nothing resolved; never a second delivery.
     skipped_delivery_began: int = 0
-    #: The lineage read RAISED — fail closed, no action.
+    #: The lineage read RAISED — fail closed, no action. ALSO (W7): an
+    #: EXPLICIT non-``no_delivery`` verdict (e.g. ``unknown``) is skipped
+    #: by the exhaustive fail-closed guard — never re-driven.
     skipped_lineage_unavailable: int = 0
     #: The supervisor already terminalized this row (sticky-forever).
     skipped_supervisor_terminalized: int = 0
@@ -308,6 +310,15 @@ class ScheduledFireSupervisor:
         status was already 'failed-to-dispatch'. A refused write (rowcount 0)
         is INFO and counts nothing. A raised write is ERROR and counts nothing
         (handled by the caller's ``_log_db_error``).
+
+        W5 — COUNTING: a REPEAT write is NOT counted again. The repository's
+        ``terminalize_execution_redrive_failed`` admits 'failed-to-dispatch'
+        in its WHERE, so re-terminalizing an already-terminalized row still
+        returns ``rowcount == 1`` — the rowcount alone cannot tell a FIRST
+        write from a REPEAT. The counter therefore advances ONLY on a first
+        write (``prior_status != 'failed-to-dispatch'``); a repeat is logged
+        at INFO (the §2.5 demotion) and counts NOTHING, so one terminalization
+        event is counted exactly once.
         """
         if rowcount != 1:
             logger.info(
@@ -316,18 +327,16 @@ class ScheduledFireSupervisor:
                 marker, str(execution_id)[:8],
             )
             return
-        setattr(result, counter, getattr(result, counter) + 1)
-        level = (
-            logging.INFO
-            if str(prior_status) == "failed-to-dispatch"
-            else logging.WARNING
-        )
+        is_repeat = str(prior_status) == "failed-to-dispatch"
+        if not is_repeat:
+            setattr(result, counter, getattr(result, counter) + 1)
+        level = logging.INFO if is_repeat else logging.WARNING
         logger.log(
             level,
             "[SCHEDULED_SUPERVISOR_%s] execution=%s %s — terminalized "
             "failed-to-dispatch (%s), NO resurrection",
             marker, str(execution_id)[:8], detail,
-            "repeat" if level == logging.INFO else "first write",
+            "repeat" if is_repeat else "first write",
         )
 
     def _instance_status(self, instance_id: str) -> str | None:
@@ -540,11 +549,22 @@ class ScheduledFireSupervisor:
         logger.info(
             "[SCHEDULED_SUPERVISOR] summary: candidates=%d redriven=%d "
             "recovered=%d skipped_processing=%d dead_lineage=%d cap_terminal=%d "
-            "cas_lost=%d refused=%d cancelled=%d errors=%d duration_s=%.3f mode=%s",
+            "cas_lost=%d refused=%d cancelled=%d healed_receipt=%d "
+            "skipped_delivery_in_flight=%d skipped_delivery_began=%d "
+            "skipped_lineage_unavailable=%d "
+            "skipped_supervisor_terminalized=%d skipped_attempts_exceeded=%d "
+            "errors=%d duration_s=%.3f mode=%s",
             result.candidates, result.redriven, result.recovered,
             result.skipped_processing, result.terminal_dead_lineage,
             result.terminal_cap, result.skipped_cas_lost,
             result.skipped_redrive_refused, result.skipped_redrive_cancelled,
+            # W8 — the six non-error dispositions are part of the per-tick
+            # summary: a heal or a skip must be OBSERVABLE without reading
+            # the per-candidate INFO lines.
+            result.healed_receipt,
+            result.skipped_delivery_in_flight, result.skipped_delivery_began,
+            result.skipped_lineage_unavailable,
+            result.skipped_supervisor_terminalized, result.skipped_attempts_exceeded,
             result.errors,
             result.duration_seconds, result.mode,
         )
@@ -613,6 +633,23 @@ class ScheduledFireSupervisor:
                 "lineage shows the fire BEGAN but has not resolved; neither "
                 "re-driven nor terminalized (re-examined next sweep)",
                 str(execution_id)[:8],
+            )
+            return
+
+        # W7 — EXHAUSTIVE fail-closed: the ONLY state that may fall through
+        # to the re-drive is an EXPLICIT NO_DELIVERY. Every other state —
+        # an explicit UNKNOWN verdict, or a state the vocabulary gains
+        # later — is SKIPPED, never re-driven. Before this guard an
+        # explicit UNKNOWN verdict fell through to the NO_DELIVERY branch
+        # and minted a SECOND delivery for a fire whose fate was unknown.
+        if state != LineageVerdict.NO_DELIVERY.value:
+            result.skipped_lineage_unavailable += 1
+            logger.info(
+                "[SCHEDULED_SUPERVISOR_LINEAGE_UNAVAILABLE] execution=%s — "
+                "the lineage verdict is '%s' (NOT no_delivery); the "
+                "candidate is SKIPPED (fail closed: only an explicit "
+                "no_delivery verdict may re-drive)",
+                str(execution_id)[:8], state,
             )
             return
 

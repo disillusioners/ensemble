@@ -732,8 +732,14 @@ def test_triggered_rows_join_the_stale_class(receipt_repo):
     )
 
 
-def test_triggered_rows_are_claimable_and_terminalize_at_the_cap(receipt_repo):
-    """The 'triggered' class is re-drive-able and terminalizes LOUDLY."""
+def test_triggered_rows_are_claimable_and_bounded_by_the_attempt_cap(receipt_repo):
+    """The 'triggered' class is re-drive-able, and the ATTEMPT bound is
+    enforced INSIDE the atomic UPDATE.
+
+    The ACCEPTED re-drive budget (``redrive_count``) has its own pin —
+    ``test_redrive_count_cap_returns_cap_exceeded`` below. This node
+    covers the refusal-loop bound (``redrive_attempts``) only; the two
+    counters are distinct by design (R-A: exactly one moves per tick)."""
     from datetime import datetime, timedelta, timezone
 
     now = datetime.now(timezone.utc)
@@ -769,6 +775,47 @@ def test_triggered_rows_are_claimable_and_terminalize_at_the_cap(receipt_repo):
     assert row.status == ExecutionStatus.FAILED_TO_DISPATCH.value
     assert "redrive_cap" in (row.redrive_reason or "")
     assert row.completed_at is not None
+
+
+def test_redrive_count_cap_returns_cap_exceeded(receipt_repo):
+    """W4 — the ACCEPTED re-drive budget is a HARD cap on the REAL
+    repository: once ``redrive_count >= max_redrives`` the claim REFUSES
+    with ``cap-exceeded`` and writes nothing.
+
+    The v5 rewrite replaced this coverage with the ATTEMPT bound only, so
+    the ``redrive_count`` cap was left unpinned on the real substrate (the
+    supervisor's ``terminal_cap`` disposition had no real-substrate proof).
+    The budget is spent ONLY by an ACCEPTED re-drive (``redrive_count``),
+    never by a claim (``redrive_attempts``) — so the cap is driven here
+    through the real acceptance path.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    stale = (now - timedelta(hours=3)).isoformat()
+    _seed_triggered(receipt_repo, "exec-trg-budget", "sched-trg-budget", stale)
+
+    # Two ACCEPTED re-drives spend the budget of max_redrives=2.
+    for stamp in ("2026-11-24T00:00:00+00:00", "2026-11-24T00:05:00+00:00"):
+        assert receipt_repo.claim_execution_redrive(
+            "exec-trg-budget", stamp, 2
+        ) == "claimed"
+        accepted = receipt_repo.advance_execution_redrive_dispatched(
+            "exec-trg-budget", "inst-budget",
+        )
+        assert accepted is not None
+        assert accepted.status == ExecutionStatus.DISPATCHED.value
+    row = receipt_repo.get_latest_execution("sched-trg-budget")
+    assert row.redrive_count == 2 and row.redrive_attempts == 2
+
+    # The budget is spent: the claim REFUSES with the loud cap verdict.
+    assert receipt_repo.claim_execution_redrive(
+        "exec-trg-budget", "2026-11-24T00:10:00+00:00", 2
+    ) == "cap-exceeded"
+    # A refused claim writes NOTHING (the counters do not move).
+    row = receipt_repo.get_latest_execution("sched-trg-budget")
+    assert row.redrive_count == 2 and row.redrive_attempts == 2
+    assert row.redriven_at == "2026-11-24T00:05:00+00:00"
 
 
 # ---------------------------------------------------------------------------
@@ -825,8 +872,15 @@ class TestReceiptTruthLane:
         out2 = await _supervisor(
             repo2, instance_repo=FakeInstanceRepo({"inst-2": "terminated"})
         ).sweep_once()
-        assert out2.terminal_dead_lineage == 1, out2
+        # W5 — the candidate's PRIOR status is 'failed-to-dispatch', so this
+        # terminalization is a REPEAT (the repository admits
+        # 'failed-to-dispatch' in its WHERE, so the write lands with
+        # rowcount == 1). The WRITE is the proof that the dead-lineage
+        # branch fired; the COUNTER deliberately does not advance for a
+        # repeat, so one terminalization event is counted exactly once.
+        assert repo2.terminalized, out2
         assert repo2.terminalized[0][1].startswith("dead_lineage")
+        assert out2.terminal_dead_lineage == 0, out2
 
     @pytest.mark.asyncio
     async def test_false_terminalized_row_with_handles_mints_no_second_delivery(self):
@@ -866,6 +920,32 @@ class TestReceiptTruthLane:
         assert repo.claimed == [] and repo.terminalized == [] and calls == []
 
     @pytest.mark.asyncio
+    async def test_explicit_unknown_verdict_is_skipped_fail_closed(self):
+        """W7 — an EXPLICIT ``UNKNOWN`` verdict NEVER re-drives.
+
+        The ladder's fail-closed contract: only an EXPLICIT ``no_delivery``
+        verdict may fall through to the re-drive. Before the exhaustive
+        guard, an explicit ``unknown`` verdict fell through to the
+        ``no_delivery`` branch and minted a SECOND delivery for a fire
+        whose fate was unknown.
+        """
+        repo = FakeSourceRepo(
+            [self._candidate()],
+            verdict=DeliveryVerdict(LineageVerdict.UNKNOWN),
+        )
+        calls: list[dict] = []
+
+        async def cb(candidate):
+            calls.append(candidate)
+            return {"status": "redriven", "instance_id": "inst-new"}
+
+        out = await _supervisor(repo, callback=cb).sweep_once()
+        assert out.skipped_lineage_unavailable == 1, out
+        assert repo.claimed == [] and repo.terminalized == [] and calls == []
+        assert out.redriven == 0 and out.recovered == 0
+        assert out.terminal_cap == 0 and out.terminal_dead_lineage == 0
+
+    @pytest.mark.asyncio
     async def test_service_layer_skip_after_supervisor_terminalized(self):
         """R-C: the sticky marker stops repeat re-drives/terminalizations."""
         repo = FakeSourceRepo([self._candidate(
@@ -876,7 +956,14 @@ class TestReceiptTruthLane:
 
     @pytest.mark.asyncio
     async def test_first_terminalization_warning_repeat_info(self, caplog):
-        """§2.5: first write WARNING, repeat INFO, no-op INFO."""
+        """§2.5: first write WARNING, repeat INFO, no-op INFO.
+
+        W5 — the REPEAT write is LOGGED at INFO but NOT COUNTED: the
+        repository admits 'failed-to-dispatch' in its WHERE, so a repeat
+        terminalization still returns rowcount == 1. Counting it would
+        double-count the SAME terminalization event, so the counter
+        advances only on a FIRST write.
+        """
         import logging
 
         repo = FakeSourceRepo([
@@ -888,7 +975,8 @@ class TestReceiptTruthLane:
                 repo,
                 instance_repo=FakeInstanceRepo({"i1": "terminated", "i2": "terminated"}),
             ).sweep_once()
-        assert out.terminal_dead_lineage == 2, out
+        # ONE terminalization event ⇒ ONE count (the repeat is not counted).
+        assert out.terminal_dead_lineage == 1, out
         marked = [
             r for r in caplog.records
             if "SCHEDULED_SUPERVISOR_DEAD_LINEAGE" in r.message
@@ -897,6 +985,36 @@ class TestReceiptTruthLane:
         assert sorted(r.levelno for r in marked) == [logging.INFO, logging.WARNING]
         assert "first write" in next(r.message for r in marked if r.levelno == logging.WARNING)
         assert "repeat" in next(r.message for r in marked if r.levelno == logging.INFO)
+
+    @pytest.mark.asyncio
+    async def test_repeat_terminalization_is_never_double_counted(self):
+        """W5 — a REPEAT terminalization (the row was already
+        'failed-to-dispatch' before this sweep) is NOT counted again.
+
+        The repository's ``terminalize_execution_redrive_failed`` admits
+        'failed-to-dispatch' in its WHERE, so the repeat write returns
+        rowcount == 1 exactly like a first write — the rowcount alone
+        cannot separate them. The PRIOR status is what separates them.
+        """
+        repo = FakeSourceRepo([
+            self._candidate("exec-RPT", status="failed-to-dispatch", instance_id="i1"),
+        ])
+        out = await _supervisor(
+            repo, instance_repo=FakeInstanceRepo({"i1": "terminated"}),
+        ).sweep_once()
+        # The row was ALREADY 'failed-to-dispatch' ⇒ a REPEAT ⇒ no count.
+        assert len(repo.terminalized) == 1, repo.terminalized
+        assert repo.terminalized[0][0] == "exec-RPT"
+        assert out.terminal_dead_lineage == 0, out
+        assert out.errors == 0, out
+        # The FIRST write (a row that was NOT yet terminal) IS counted.
+        repo2 = FakeSourceRepo([
+            self._candidate("exec-FIRST2", status="dispatched", instance_id="i2"),
+        ])
+        out2 = await _supervisor(
+            repo2, instance_repo=FakeInstanceRepo({"i2": "terminated"}),
+        ).sweep_once()
+        assert out2.terminal_dead_lineage == 1, out2
 
     @pytest.mark.asyncio
     async def test_fire_began_keyword_is_carried_to_the_terminalize(self, receipt_repo):

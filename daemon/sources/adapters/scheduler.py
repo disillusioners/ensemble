@@ -3035,6 +3035,17 @@ Original scheduled task:
             force_new_instance = self._instance_mode == SchedulerInstanceMode.NEW_INSTANCE
             
             # Build metadata
+            # INVARIANT (W9, READ-ONLY COMMENT — the firing-path fence
+            # forbids any functional edit here): the metadata key path
+            # `scheduler.execution_id` is the CONTRACT between this adapter
+            # and the supervisor's delivery-lineage legs. BOTH the claim's
+            # portable guard and the classifier's leg-B predicate read this
+            # path, and the classifier's PG-only JSON narrowing is OR-ed
+            # with the portable LIKE so the two legs cannot diverge on any
+            # dialect. If this path is ever RENAMED or MOVED, the lineage
+            # legs and the claim guard must be re-derived together — a
+            # silent rename would make the classifier and the claim
+            # disagree about whether a fire delivered.
             metadata = {
                 "scheduler": {
                     "execution_id": execution_id,

@@ -9381,7 +9381,10 @@ class InstanceManager:
             # v5 — scheduled-fire supervisor receipt truth (scheduled-fire
             # supervisor false-terminalization fix). SQLite counterpart:
             # 20261127_000001_add_schedule_execution_redrive_attempts.sql.
-            "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redrive_attempts INTEGER DEFAULT 0",
+            # W6 — `redrive_attempts` is NOT NULL DEFAULT 0 on BOTH drivers
+            # (the SQLModel field is NOT NULL); a NULL counter would make the
+            # refusal-loop bound compare NULL and refuse every claim.
+            "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redrive_attempts INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS supervisor_terminalized_at VARCHAR",
             # source_configs.autostart: whether a source auto-starts on boot
             "ALTER TABLE source_configs ADD COLUMN IF NOT EXISTS autostart BOOLEAN DEFAULT TRUE",

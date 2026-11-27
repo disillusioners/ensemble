@@ -23,13 +23,23 @@
 --     (both lines, ADD COLUMN IF NOT EXISTS).
 --   - All TEXT/INTEGER — same naive frame as the existing TEXT columns.
 --
+-- NOT NULL (W6): `redrive_attempts` is declared NOT NULL DEFAULT 0 on BOTH
+-- drivers — the SQLModel field is `redrive_attempts: int = Field(default=0)`
+-- (NOT NULL), so the hand-written DDL must not be LOOSER than the model.
+-- A NULL attempt counter is meaningless (the bound would compare NULL and
+-- refuse every claim); the code additionally wraps the predicate in
+-- `coalesce(redrive_attempts, 0)` so a database created BEFORE this
+-- migration (whose column may be NULL) still behaves.
+--
 -- ROLLBACK POSTURE: additive only. DOWN leaves both columns in place (the
 -- previous binary ignores them; the SQLite driver cannot remove a column
 -- portably). This file introduces NO destructive-DDL token of its own.
+-- A defaulted NOT NULL column is safe for the previous binary: it reads
+-- none of these columns, and SQLite/PG backfill existing rows with 0.
 
 -- UP
 
-ALTER TABLE schedule_executions ADD COLUMN redrive_attempts INTEGER DEFAULT 0;
+ALTER TABLE schedule_executions ADD COLUMN redrive_attempts INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE schedule_executions ADD COLUMN supervisor_terminalized_at VARCHAR;
 
 -- DOWN

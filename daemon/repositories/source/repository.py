@@ -1727,6 +1727,16 @@ class SQLModelSourceRepository:
         row's prior truthful (open) state. A refused heal is retried
         by the next sweep pass if a handle surfaces; the row is never
         closed ``executed`` with a NULL handle.
+
+        BACKFILL-ONLY HANDLE (design §2.2.2 — the ``:1567-1568``
+        backfill this method inherits): the ``instance_id`` argument is
+        a BACKFILL, never a REWRITE. The row's OWN handle is the
+        truthful one (the fire ran on it); a later argument must not
+        clobber it. The write is therefore
+        ``instance_id = coalesce(instance_id, :handle)`` — the row's
+        value wins whenever it is non-NULL, and the argument only fills
+        a NULL. (An overwrite would rewrite the receipt's provenance
+        onto a different instance.)
         """
         with Session(self.engine) as session:
             # Conditional UPDATE + rowcount (I4): an already-closed row and a
@@ -1743,7 +1753,14 @@ class SQLModelSourceRepository:
                 completed_at=datetime.now(timezone.utc).isoformat(),
             )
             if instance_id:
-                values["instance_id"] = instance_id
+                # BACKFILL-ONLY (design §2.2.2): the argument FILLS a NULL
+                # handle and NEVER overwrites the row's own one —
+                # `coalesce(instance_id, :handle)` keeps the row's value
+                # whenever it is non-NULL.
+                values["instance_id"] = func.coalesce(
+                    col(ScheduleExecution.instance_id),
+                    bindparam("heal_handle_value", value=instance_id),
+                )
                 stmt = stmt.where(
                     or_(
                         col(ScheduleExecution.instance_id).is_not(None),
@@ -1900,7 +1917,15 @@ class SQLModelSourceRepository:
                 .where(col(ScheduleExecution.status).in_(self._REDRIVABLE_RECEIPT_STATES))
                 .where(col(ScheduleExecution.redrive_count) < max_redrives)
                 # DG-N1 — the refusal-loop bound INSIDE the atomic statement.
-                .where(col(ScheduleExecution.redrive_attempts) < max_redrive_attempts)
+                # NULL-SAFE (W6): the column is declared NOT NULL, but a
+                # database created before the NOT NULL DEFAULT 0 migration
+                # may carry NULLs — `coalesce(..., 0)` keeps the bound
+                # meaningful instead of making the comparison NULL (which
+                # would refuse EVERY claim on such a row).
+                .where(
+                    func.coalesce(col(ScheduleExecution.redrive_attempts), 0)
+                    < max_redrive_attempts
+                )
                 .where(
                     (col(ScheduleExecution.redriven_at).is_(None))
                     | (col(ScheduleExecution.redriven_at) < tick_stamp)
@@ -2041,8 +2066,24 @@ class SQLModelSourceRepository:
 
         VERDICT-AWARE (v5): ``fire_began`` is keyword-only with a default, so
         a caller that does not know the verdict still binds and writes no
-        verdict. Returns ``(row, rowcount)``: ``rowcount == 1`` means THIS
-        call wrote the row; ``0`` means an already-terminal row refused it.
+        verdict.
+
+        Returns ``(row, rowcount)``. ``rowcount == 1`` means THIS call
+        WROTE the row; ``0`` means an already-terminal row (an
+        ``executed`` row, or a row outside the admissible set) refused it.
+
+        ⚠ REPEAT WRITES ALSO RETURN ``rowcount == 1`` (W5): the WHERE
+        admits ``failed-to-dispatch`` (it is one of the admissible
+        ``_REDRIVABLE_RECEIPT_STATES``), so terminalizing an ALREADY
+        ``failed-to-dispatch`` row matches one row and writes it again —
+        the rowcount is 1 even though this call did not CREATE the
+        terminalization. The caller must therefore distinguish the two
+        cases on the row's PRIOR status, not on the rowcount alone; the
+        supervisor's ``_record_terminalization`` gates its counter on
+        ``prior_status != 'failed-to-dispatch'`` so a repeat is never
+        double-counted. ``failed-to-dispatch`` is DELIBERATELY kept in
+        the WHERE (the re-stamp of the reason + the sticky marker is
+        intended).
         """
         with Session(self.engine) as session:
             stamp = datetime.now(timezone.utc).isoformat()
@@ -2195,6 +2236,17 @@ class SQLModelSourceRepository:
             # DG-N2: the portable needle is PRIMARY on BOTH engines. The
             # exact JSON path is a SECONDARY, PG-ONLY narrowing — never
             # evaluated on SQLite, where malformed JSON could raise.
+            #
+            # W9 — the two dialects must AGREE on every row. The CLAIM's
+            # leg-B guard (`claim_execution_redrive`) is the PORTABLE LIKE
+            # only, so a PG-ONLY JSON narrowing that is AND-ed on top of
+            # the LIKE makes the classifier STRICTER than the claim: if
+            # the metadata key path ever changed, PG would classify the
+            # row as NO_DELIVERY while the claim's portable LIKE still
+            # REFUSED it (a dialect-divergent verdict). The JSON check is
+            # therefore OR-ed with the portable LIKE (the JSON match is a
+            # SUBSET of the LIKE match, so the predicate stays the LIKE
+            # on both engines and the two legs cannot diverge).
             b_stmt = select(
                 MessageQueue.message_id, MessageQueue.instance_id,
                 MessageQueue.status, MessageQueue.processing_task_id,
@@ -2206,14 +2258,17 @@ class SQLModelSourceRepository:
                     col(MessageQueue.enqueued_at)
                     >= _naive_utc(lookback_cutoff) - timedelta(hours=1)
                 )
-            b_stmt = b_stmt.where(
-                cast(MessageQueue.message_metadata, String).like(needle)
-            )
+            portable_needle = cast(MessageQueue.message_metadata, String).like(needle)
             if self.engine.dialect.name == "postgresql":
                 b_stmt = b_stmt.where(
-                    MessageQueue.message_metadata["scheduler"]["execution_id"]
-                    .as_string() == execution_id
+                    or_(
+                        portable_needle,
+                        MessageQueue.message_metadata["scheduler"]["execution_id"]
+                        .as_string() == execution_id,
+                    )
                 )
+            else:
+                b_stmt = b_stmt.where(portable_needle)
             msg_rows = _rows_as_dicts(
                 session.exec(
                     b_stmt.order_by(col(MessageQueue.enqueued_at).desc())
