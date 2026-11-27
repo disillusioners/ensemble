@@ -50,6 +50,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
+from daemon.repositories.source.repository import DeliveryVerdict, LineageVerdict
+
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
@@ -70,7 +72,14 @@ DEFAULT_LOOKBACK_HOURS = 24                # legacy rows never flood the lane
 DEFAULT_MAX_REDRIVES = 2
 DEFAULT_BATCH_LIMIT = 200
 
-_TERMINAL_INSTANCE_STATUSES = ("terminated", "completed", "error", "failed")
+#: GENUINELY dead instance states — a re-drive against one is wasted work.
+#: 'completed' is DELIBERATELY ABSENT: it is the REUSABLE between-turns status
+#: (instance/models.py:26), so an instance sitting at 'completed' says NOTHING
+#: about whether its fire delivered. Its presence here is what terminalized a
+#: legitimate 63-minute fire as 'failed-to-dispatch'.
+#: This leg is a RE-DRIVE VETO, reached only after the lineage says
+#: NO_DELIVERY — it can never override a delivery that exists.
+_DEAD_INSTANCE_STATUSES = ("terminated", "error", "failed")
 
 #: The TRUTHFUL re-drive outcomes (the injected callback's ``status``).
 #: Everything else is a REFUSAL: the row keeps its prior truthful status,
@@ -185,6 +194,14 @@ class SupervisorResult:
     #: JobItem terminalized 'completed') and healed the receipt to
     #: ``executed`` instead of re-dispatching a SECOND delivery.
     healed_receipt: int = 0
+    #: BEGAN — evidence exists, nothing resolved; never a second delivery.
+    skipped_delivery_began: int = 0
+    #: The lineage read RAISED — fail closed, no action.
+    skipped_lineage_unavailable: int = 0
+    #: The supervisor already terminalized this row (sticky-forever).
+    skipped_supervisor_terminalized: int = 0
+    #: The refusal-loop attempt budget is exhausted.
+    skipped_attempts_exceeded: int = 0
     skipped_kill_switch: int = 0
     errors: int = 0
     duration_seconds: float = 0.0
@@ -275,6 +292,44 @@ class ScheduledFireSupervisor:
             pass_name, result.errors, detail, type(exc).__name__, exc,
         )
 
+    def _record_terminalization(
+        self,
+        marker: str,
+        counter: str,
+        rowcount: int,
+        prior_status: Any,
+        execution_id: Any,
+        detail: Any,
+        result: SupervisorResult,
+    ) -> None:
+        """§2.5's first-vs-repeat log demotion, driven by the write's rowcount.
+
+        A write happened ⇔ rowcount == 1. A REPEAT ⇔ the candidate's prior
+        status was already 'failed-to-dispatch'. A refused write (rowcount 0)
+        is INFO and counts nothing. A raised write is ERROR and counts nothing
+        (handled by the caller's ``_log_db_error``).
+        """
+        if rowcount != 1:
+            logger.info(
+                "[SCHEDULED_SUPERVISOR_%s_TERMINALIZE_NOOP] execution=%s — "
+                "the row was already terminal; no write, no count",
+                marker, str(execution_id)[:8],
+            )
+            return
+        setattr(result, counter, getattr(result, counter) + 1)
+        level = (
+            logging.INFO
+            if str(prior_status) == "failed-to-dispatch"
+            else logging.WARNING
+        )
+        logger.log(
+            level,
+            "[SCHEDULED_SUPERVISOR_%s] execution=%s %s — terminalized "
+            "failed-to-dispatch (%s), NO resurrection",
+            marker, str(execution_id)[:8], detail,
+            "repeat" if level == logging.INFO else "first write",
+        )
+
     def _instance_status(self, instance_id: str) -> str | None:
         """Best-effort live instance status (None = unresolvable)."""
         if self._instance_repo is None:
@@ -303,27 +358,20 @@ class ScheduledFireSupervisor:
     async def _heal_landed_receipt(
         self,
         execution_id: str,
-        landed: list[dict[str, Any]],
+        outcome: str,
+        evidence_rows: list[dict[str, Any]],
         result: SupervisorResult,
     ) -> bool:
         """Close a receipt whose delivery LANDED but whose dispatched
-        write was LOST (NIT-1).
+        write was LOST (NIT-1 / v5 LANDED + DEAD).
 
-        The JobItem evidence says the delivery reached ``done`` with
-        ``terminal_reason='completed'`` — the truth is ``executed``, so
-        the row is closed to that terminal state instead of being
-        re-dispatched as a SECOND delivery of the same execution. The
-        instance handle rides along from the evidence row when one is
-        available.
+        ``outcome`` rides the house's CLOSED two-value vocabulary
+        ('completed' | 'error'). A genuinely failed delivery is healed to
+        ``executed`` + ``error`` — NEVER 'failed-to-dispatch'. The instance
+        handle rides along from the verdict's evidence when available.
 
-        F1 (fix/post-outage-recovery): the heal REFUSES when no
-        non-NULL instance handle is available (A.1 — a completed fire
-        never carries a NULL handle, deviation NOT ratified). On a
-        refusal the row keeps its prior truthful OPEN state: the
-        candidate is NOT counted as healed, and it is still NOT
-        re-driven here (the delivery DID land — a landed delivery is
-        never double-driven); the open row stays visible to the next
-        sweep pass.
+        A refused heal (A.1: no instance handle) leaves the row OPEN, and
+        the candidate is STILL never re-driven here — the delivery DID land.
         """
         healer = getattr(
             self._source_repo, "heal_execution_receipt_executed", None
@@ -333,14 +381,14 @@ class ScheduledFireSupervisor:
         instance_id = next(
             (
                 row.get("instance_id")
-                for row in landed
+                for row in evidence_rows
                 if row.get("instance_id")
             ),
             None,
         )
         try:
             healed = await asyncio.to_thread(
-                healer, execution_id, "completed", instance_id,
+                healer, execution_id, outcome, instance_id,
             )
         except Exception as exc:  # noqa: BLE001 — fail-soft, re-armed
             result.errors += 1
@@ -349,11 +397,6 @@ class ScheduledFireSupervisor:
         if healed is None:
             return False
         if getattr(healed, "status", None) != "executed":
-            # F1 refusal (A.1: no non-NULL instance handle): the row
-            # keeps its prior OPEN state — never counted as healed.
-            # The delivery DID land, so the candidate is still not
-            # re-driven here (a landed delivery is never double-driven);
-            # the open row is re-examined by the next sweep pass.
             logger.warning(
                 "[SCHEDULED_SUPERVISOR_HEAL_REFUSED] execution=%s — the "
                 "landed-delivery heal REFUSED (no non-NULL instance "
@@ -363,16 +406,54 @@ class ScheduledFireSupervisor:
             )
             return True
         result.healed_receipt += 1
-        logger.error(
+        # §2.5: a heal SUCCESS is an expected disposition, not a fault.
+        logger.info(
             "[SCHEDULED_SUPERVISOR_LANDED_DELIVERY_HEALED] execution=%s "
-            "instance=%s — the delivery LANDED (done/completed JobItem) "
-            "but the dispatched-receipt write was lost; the receipt is "
-            "healed to ``executed`` and NO second delivery is minted "
-            "(NIT-1 closed)",
+            "instance=%s outcome=%s — the delivery LANDED but the "
+            "dispatched-receipt write was lost; the receipt is healed to "
+            "``executed`` and NO second delivery is minted",
             str(execution_id)[:8],
-            str(instance_id or "")[:8],
+            str(instance_id or "")[:8], outcome,
         )
         return True
+
+    async def _resolve_verdict(
+        self,
+        candidate: dict[str, Any],
+        lookback_cutoff: str | None,
+        result: SupervisorResult,
+    ) -> DeliveryVerdict | None:
+        """The fail-closed three-source probe. ``None`` ⇒ skip the candidate."""
+        resolver = getattr(self._source_repo, "resolve_execution_delivery", None)
+        if resolver is None:
+            # A wiring fault is a genuine ERROR — distinct marker, fail closed.
+            result.errors += 1
+            result.skipped_lineage_unavailable += 1
+            logger.error(
+                "[SCHEDULED_SUPERVISOR_LINEAGE_UNAVAILABLE] execution=%s — "
+                "the source repo exposes no resolve_execution_delivery; "
+                "the candidate is SKIPPED (fail closed)",
+                str(candidate.get("execution_id"))[:8],
+            )
+            return None
+        try:
+            return await asyncio.to_thread(
+                resolver,
+                candidate.get("execution_id"),
+                candidate.get("job_item_id"),
+                lookback_cutoff=lookback_cutoff,
+            )
+        except Exception as exc:  # noqa: BLE001 — fail CLOSED
+            result.skipped_lineage_unavailable += 1
+            logger.error(
+                "[SCHEDULED_SUPERVISOR_LINEAGE_UNAVAILABLE] execution=%s — "
+                "the delivery-lineage read FAILED (%s: %s); the candidate "
+                "is SKIPPED (fail closed: without a lineage verdict a "
+                "re-drive is an unguarded second delivery)",
+                str(candidate.get("execution_id"))[:8],
+                type(exc).__name__, exc,
+            )
+            return None
 
     # ── Main sweep ─────────────────────────────────────────────────────────
 
@@ -483,74 +564,84 @@ class ScheduledFireSupervisor:
         if not execution_id:
             return
 
-        # (0) NIT-1 — the DELIVERY-EVIDENCE gate (instance-less rows only).
-        #     An instance-less 'triggered' row whose dispatched-receipt
-        #     write was LOST (fail-soft) carries no handle, so legs (1)
-        #     and (2) below are both skipped and the re-dispatch would
-        #     mint a SECOND delivery for the same execution (measured
-        #     enqueues 1→2 on a recurring fire, which carries no
-        #     idempotency key). The JobItem rows ARE the durable
-        #     delivery evidence — the fire path stamps
-        #     ``metadata.scheduler.execution_id`` on every scheduled
-        #     enqueue — so the probe answers "did this execution already
-        #     deliver?" cheaply (source-bounded + lookback-bounded +
-        #     LIMIT). Adjudication:
-        #       * a LIVE JobItem (queued/active) ⇒ the delivery is IN
-        #         FLIGHT — never double-drive it (the same protection
-        #         leg (1) gives instance-bearing rows);
-        #       * a DONE JobItem terminalized 'completed' ⇒ the delivery
-        #         LANDED — heal the receipt to ``executed`` (the truth)
-        #         and do NOT re-dispatch;
-        #       * anything else (no evidence / a dead or non-completed
-        #         closure) ⇒ the re-drive IS the recovery intent —
-        #         proceed, the cap bounds it.
-        if not instance_id and self._source_repo is not None and hasattr(
-            self._source_repo, "find_scheduler_delivery_evidence"
-        ):
-            try:
-                evidence = await asyncio.to_thread(
-                    self._source_repo.find_scheduler_delivery_evidence,
-                    execution_id,
-                    lookback_cutoff or "",
-                )
-            except Exception as exc:  # noqa: BLE001 — fail-OPEN on the probe
-                # A probe failure must not blind the lane: log LOUD and
-                # proceed exactly as before the gate existed (the cap
-                # still bounds the re-drive).
-                logger.warning(
-                    "[SCHEDULED_SUPERVISOR_EVIDENCE_PROBE_FAILED] "
-                    "execution=%s — %s: %s (gate fail-open, re-drive "
-                    "proceeds under the cap)",
-                    str(execution_id)[:8], type(exc).__name__, exc,
-                )
-                evidence = []
-            if evidence:
-                live = [
-                    row for row in evidence
-                    if str(row.get("admission_state")) in
-                    ("queued", "active")
-                ]
-                landed = [
-                    row for row in evidence
-                    if str(row.get("admission_state")) == "done"
-                    and str(row.get("terminal_reason")) == "completed"
-                ]
-                if live:
-                    result.skipped_delivery_in_flight += 1
-                    logger.info(
-                        "[SCHEDULED_SUPERVISOR_DELIVERY_IN_FLIGHT] "
-                        "execution=%s — %d live JobItem(s) for this "
-                        "execution; NOT re-dispatched (never double-drive "
-                        "an in-flight delivery)",
-                        str(execution_id)[:8], len(live),
-                    )
-                    return
-                if landed:
-                    healed = await self._heal_landed_receipt(
-                        execution_id, landed, result,
-                    )
-                    if healed:
-                        return
+        # (0) THE LINEAGE VERDICT — runs for EVERY candidate (design §2.1.4).
+        #     Liveness is a property of the FIRE'S OWN delivery lineage, never
+        #     of the session instance's status: 'completed' is the REUSABLE
+        #     between-turns state, so an instance sitting at 'completed' says
+        #     NOTHING about whether its fire delivered. The 180 s deadline is
+        #     a SELECTION enqueue-grace ONLY — never a verdict timer.
+        verdict = await self._resolve_verdict(candidate, lookback_cutoff, result)
+        if verdict is None:
+            return  # UNKNOWN — fail closed.
+        state = getattr(verdict.state, "value", verdict.state)
+        fire_began = bool(getattr(verdict, "evidence_nonempty", False))
+        evidence_rows = [
+            row
+            for group in (
+                getattr(verdict, "job_items", ()),
+                getattr(verdict, "messages", ()),
+                getattr(verdict, "tasks", ()),
+            )
+            for row in group
+        ]
+
+        if state == LineageVerdict.LIVE.value:
+            result.skipped_delivery_in_flight += 1
+            logger.info(
+                "[SCHEDULED_SUPERVISOR_DELIVERY_IN_FLIGHT] execution=%s — "
+                "the lineage shows an in-flight delivery; NOT re-driven, "
+                "NOT terminalized (never double-drive a live delivery)",
+                str(execution_id)[:8],
+            )
+            return
+
+        if state in (LineageVerdict.LANDED.value, LineageVerdict.DEAD.value):
+            # (i) + (iii): the delivery RESOLVED. Close the receipt to the
+            # truth. Return UNCONDITIONALLY, whatever the heal's outcome —
+            # a landed delivery is NEVER re-driven.
+            await self._heal_landed_receipt(
+                execution_id, verdict.outcome or "error", evidence_rows, result,
+            )
+            return
+
+        if state == LineageVerdict.BEGAN.value:
+            # Evidence exists but nothing resolved (canonical shape: MQ
+            # terminal + Task/JobItem GC'd). Neither re-drive nor terminalize.
+            result.skipped_delivery_began += 1
+            logger.info(
+                "[SCHEDULED_SUPERVISOR_DELIVERY_BEGAN] execution=%s — the "
+                "lineage shows the fire BEGAN but has not resolved; neither "
+                "re-driven nor terminalized (re-examined next sweep)",
+                str(execution_id)[:8],
+            )
+            return
+
+        # state == NO_DELIVERY — the recovery intent. Fall through.
+
+        # (0b) THE STICKY RULE (R-C): a row the SUPERVISOR terminalized is
+        #      never re-driven again. Checked AFTER the verdict, so a landed
+        #      delivery can still be HEALED (the heal seam is marker-UNGATED).
+        if candidate.get("supervisor_terminalized_at"):
+            result.skipped_supervisor_terminalized += 1
+            logger.info(
+                "[SCHEDULED_SUPERVISOR_ALREADY_TERMINALIZED] execution=%s — "
+                "the supervisor already terminalized this row; NOT re-driven "
+                "(sticky-forever; the heal seam stays marker-ungated)",
+                str(execution_id)[:8],
+            )
+            return
+
+        # (0c) The refusal-loop bound is dropped in the SERVICE LAYER, before
+        #      the claim — the atomic WHERE clause remains the authority.
+        max_attempts = max(1, max_redrives) * 3
+        if (candidate.get("redrive_attempts") or 0) >= max_attempts:
+            result.skipped_attempts_exceeded += 1
+            logger.info(
+                "[SCHEDULED_SUPERVISOR_ATTEMPTS_EXCEEDED] execution=%s — "
+                "the refusal-loop attempt budget is exhausted; NOT re-driven",
+                str(execution_id)[:8],
+            )
+            return
 
         # (1) Observation-safe: a task RUNNING at the deadline is a slow
         #     start — never double-drive it.
@@ -569,25 +660,26 @@ class ScheduledFireSupervisor:
             )
             return
 
-        # (2) Dead-lineage-safe: a terminal instance is never resurrected.
+        # (2) Dead-lineage-safe: a GENUINELY terminal instance is never
+        #     resurrected. Reached only after NO_DELIVERY, so this is a
+        #     re-drive veto, never a liveness verdict.
         if instance_id:
             inst_status = self._instance_status(instance_id)
-            if inst_status in _TERMINAL_INSTANCE_STATUSES:
+            if inst_status in _DEAD_INSTANCE_STATUSES:
+                reason = f"dead_lineage: instance {instance_id} is {inst_status}"
                 try:
-                    await asyncio.to_thread(
+                    row, rowcount = await asyncio.to_thread(
                         self._source_repo.terminalize_execution_redrive_failed,
-                        execution_id,
-                        f"dead_lineage: instance {instance_id} is {inst_status}",
+                        execution_id, reason,
+                        fire_began=fire_began,
                     )
                 except Exception as exc:  # noqa: BLE001
                     result.errors += 1
                     self._log_db_error("dead_lineage_write", result, exc)
-                result.terminal_dead_lineage += 1
-                logger.error(
-                    "[SCHEDULED_SUPERVISOR_DEAD_LINEAGE] execution=%s "
-                    "instance=%s status=%s — terminalized failed-to-dispatch, "
-                    "NO resurrection",
-                    str(execution_id)[:8], str(instance_id)[:8], inst_status,
+                    return
+                self._record_terminalization(
+                    "DEAD_LINEAGE", "terminal_dead_lineage", rowcount,
+                    status, execution_id, inst_status, result,
                 )
                 return
 
@@ -599,27 +691,32 @@ class ScheduledFireSupervisor:
             claim = await asyncio.to_thread(
                 self._source_repo.claim_execution_redrive,
                 execution_id, tick_stamp, max_redrives,
+                max_redrive_attempts=max_attempts,
             )
         except Exception as exc:  # noqa: BLE001
             result.errors += 1
             self._log_cas_error("claim", result, exc,
                                 execution=str(execution_id)[:8])
             return
-        if claim == "cap-exceeded":
+        if claim in ("cap-exceeded", "attempts-exceeded"):
+            reason = (
+                f"redrive_cap: exceeded {max_redrives} re-drives"
+                if claim == "cap-exceeded"
+                else f"redrive_attempts: exceeded {max_attempts} attempts"
+            )
             try:
-                await asyncio.to_thread(
+                row, rowcount = await asyncio.to_thread(
                     self._source_repo.terminalize_execution_redrive_failed,
-                    execution_id,
-                    f"redrive_cap: exceeded {max_redrives} re-drives",
+                    execution_id, reason,
+                    fire_began=fire_began,
                 )
             except Exception as exc:  # noqa: BLE001
                 result.errors += 1
                 self._log_db_error("cap_write", result, exc)
-            result.terminal_cap += 1
-            logger.error(
-                "[SCHEDULED_SUPERVISOR_CAP_TERMINAL] execution=%s "
-                "redrive_count>=%d — terminalized failed-to-dispatch, no loop",
-                str(execution_id)[:8], max_redrives,
+                return
+            self._record_terminalization(
+                "CAP_TERMINAL", "terminal_cap", rowcount,
+                status, execution_id, reason, result,
             )
             return
         if claim != "claimed":
@@ -661,10 +758,12 @@ class ScheduledFireSupervisor:
             )
         else:
             result.skipped_redrive_refused += 1
-            logger.error(
+            # §2.5: a refusal is a truthful, expected outcome — INFO, not
+            # ERROR. Demote by SITE (never by matching a status literal).
+            logger.info(
                 "[SCHEDULED_SUPERVISOR_REDRIVE_REFUSED] execution=%s "
                 "outcome=%r — re-drive did not claim work; the PRIOR "
-                "truthful status is kept (count+1, bounded by the cap)",
+                "truthful status is kept (attempt spent, budget untouched)",
                 str(execution_id)[:8], outcome,
             )
 

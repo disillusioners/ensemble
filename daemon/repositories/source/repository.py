@@ -7,9 +7,13 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 from typing import Any
 
-from sqlalchemy import delete as sql_delete, insert, text
+from sqlalchemy import (
+    String, and_, bindparam, case, cast, delete as sql_delete, exists, insert,
+    or_, text, update,
+)
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
@@ -34,6 +38,140 @@ logger = logging.getLogger(__name__)
 # Single source of truth for the seconds-per-day conversion used by the
 # GC age math (tidier low: kill the hardcoded 86400.0 split).
 _SECONDS_PER_DAY = 86400
+
+
+# ── v5 delivery-lineage vocabulary (design §3.1, six RATIFIED states) ──────
+class LineageVerdict(str, Enum):
+    """The delivery-lineage verdict states — the SIX-STATE canonical
+    vocabulary (LIVE / LANDED / DEAD / BEGAN / NO_DELIVERY / UNKNOWN)."""
+
+    LIVE = "live"
+    LANDED = "landed"
+    DEAD = "dead"
+    BEGAN = "began"
+    NO_DELIVERY = "no_delivery"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class DeliveryVerdict:
+    """The verdict OBJECT. ``evidence_nonempty`` is the ONLY legal source of
+    the ``fire_began`` bool — never a receipt column (design §2.7)."""
+
+    state: LineageVerdict
+    outcome: str | None = None
+    evidence_nonempty: bool = False
+    job_items: tuple[dict[str, Any], ...] = ()
+    messages: tuple[dict[str, Any], ...] = ()
+    tasks: tuple[dict[str, Any], ...] = ()
+
+
+#: Per-source row cap. A judgement call, not a measurement: the resolver only
+#: needs the NEWEST few rows per source to decide the ladder (design §3.2).
+_LINEAGE_LIMIT = 100
+
+#: The live/terminal status sets used by the classifier (design §3.1).
+_LIVE_TASK_STATUSES = frozenset({"pending", "running", "paused"})
+_TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "cancelled"})
+_LIVE_JOB_STATUSES = frozenset({"queued", "active"})
+_LIVE_MESSAGE_STATUSES = frozenset({"pending", "ready", "processing", "retrying"})
+
+
+def _naive_utc(iso: str | datetime) -> datetime:
+    """Convert an aware ISO-8601 string (or a datetime) to a NAIVE-UTC datetime.
+
+    ``MessageQueue.enqueued_at`` is stored as naive-UTC while
+    ``lookback_cutoff`` is an aware ISO string. Convert ONCE, at the boundary,
+    so the comparison is exact on BOTH engines.
+    """
+    if isinstance(iso, datetime):
+        dt = iso
+    else:
+        dt = datetime.fromisoformat(str(iso))
+    if dt.tzinfo is None:
+        # A naive input is ALREADY UTC by house convention.
+        return dt.replace(tzinfo=None)
+    return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _rows_as_dicts(rows: Any) -> tuple[dict[str, Any], ...]:
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        mapping = row._mapping if hasattr(row, "_mapping") else row
+        out.append(dict(mapping))
+    return tuple(out)
+
+
+def _classify_delivery(
+    job_rows: tuple[dict[str, Any], ...],
+    msg_rows: tuple[dict[str, Any], ...],
+    task_rows: tuple[dict[str, Any], ...],
+) -> DeliveryVerdict:
+    """The §3.2 ladder. INVARIANT V: the order is load-bearing.
+
+    The Task decides the turn FIRST (a terminal Task outranks a live-looking
+    JobItem — R-B); within each layer the NEWEST row decides.
+    """
+    evidence = bool(job_rows or msg_rows or task_rows)
+
+    # STEP 1 — THE TASK IS THE TURN.
+    if task_rows:
+        newest = task_rows[0]
+        status = str(newest.get("status"))
+        if status in _LIVE_TASK_STATUSES:
+            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True,
+                                   job_items=job_rows, messages=msg_rows, tasks=task_rows)
+        if status in _TERMINAL_TASK_STATUSES:
+            return DeliveryVerdict(
+                LineageVerdict.LANDED,
+                outcome="completed" if status == "completed" else "error",
+                evidence_nonempty=True, job_items=job_rows, messages=msg_rows,
+                tasks=task_rows,
+            )
+
+    # STEP 2 — THE JOBITEM IS THE QUEUE'S MIRROR OF THE TURN.
+    if job_rows:
+        newest = job_rows[0]
+        state = str(newest.get("admission_state"))
+        if state in _LIVE_JOB_STATUSES:
+            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True,
+                                   job_items=job_rows, messages=msg_rows, tasks=task_rows)
+        if state == "done":
+            outcome = (
+                "completed"
+                if str(newest.get("terminal_reason")) == "completed"
+                else "error"
+            )
+            return DeliveryVerdict(LineageVerdict.LANDED, outcome=outcome,
+                                   evidence_nonempty=True, job_items=job_rows,
+                                   messages=msg_rows, tasks=task_rows)
+        if state == "dead":
+            return DeliveryVerdict(LineageVerdict.DEAD, outcome="error",
+                                   evidence_nonempty=True, job_items=job_rows,
+                                   messages=msg_rows, tasks=task_rows)
+
+    # STEP 3 — THE MESSAGEQUEUE IS THE ENQUEUE.
+    if msg_rows:
+        newest = msg_rows[0]
+        if str(newest.get("status")) in _LIVE_MESSAGE_STATUSES:
+            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True,
+                                   job_items=job_rows, messages=msg_rows, tasks=task_rows)
+        # A TERMINAL MQ row (completed/failed) with no newer turn signal:
+        # the fire BEGAN but did not resolve — never a second delivery.
+        return DeliveryVerdict(LineageVerdict.BEGAN, evidence_nonempty=True,
+                               job_items=job_rows, messages=msg_rows, tasks=task_rows)
+
+    # STEP 4 — any live Task row that is not the newest.
+    for row in task_rows[1:]:
+        if str(row.get("status")) in _LIVE_TASK_STATUSES:
+            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True,
+                                   job_items=job_rows, messages=msg_rows, tasks=task_rows)
+
+    # STEP 5/6 — any evidence at all, else no delivery.
+    if evidence:
+        return DeliveryVerdict(LineageVerdict.BEGAN, evidence_nonempty=True,
+                               job_items=job_rows, messages=msg_rows, tasks=task_rows)
+    return DeliveryVerdict(LineageVerdict.NO_DELIVERY)
 
 
 # W3 (plan council, binding) — per-source-id first-warning latch for the
@@ -1380,6 +1518,35 @@ class SQLModelSourceRepository:
         ExecutionStatus.DISPATCHED.value,
     )
 
+    #: States a RECEIPT-CLOSING seam may advance to ``executed``.
+    #: = _RECEIPT_OPEN_STATES + the supervisor's FALSE verdict.
+    #:
+    #: DELIBERATELY SEPARATE from _RECEIPT_OPEN_STATES, which has FIVE
+    #: consumers (the def plus :1407/:1440/:1478/:1517/:1557 in the design):
+    #: :1407 is the RESURRECTION GUARD and MUST NOT BE WIDENED. Only the two
+    #: closing seams consume this narrower/wider constant. ``never-started``
+    #: is NOT here (the fire produced nothing) and ``executed`` is NOT here
+    #: (a closed receipt is never rewritten — I4).
+    _RECEIPT_CORRECTABLE_STATES = _RECEIPT_OPEN_STATES + (
+        ExecutionStatus.FAILED_TO_DISPATCH.value,
+    )
+
+    #: States the supervisor may terminalize. An 'executed' row is NEVER here.
+    _REDRIVABLE_RECEIPT_STATES = (
+        ExecutionStatus.NEVER_STARTED.value,
+        ExecutionStatus.FAILED_TO_DISPATCH.value,
+        ExecutionStatus.DISPATCHED.value,
+        ExecutionStatus.TRIGGERED.value,
+    )
+
+    #: The refusal-loop bound. ``redrive_count`` no longer bounds it (I6), so
+    #: a row refused every tick would be re-attempted forever without this.
+    #: A judgement call, not a measurement — tune after the first sweep.
+    _REDRIVE_ATTEMPTS_MULTIPLIER = 3
+
+    def _max_redrive_attempts(self, max_redrives: int) -> int:
+        return max(1, max_redrives) * self._REDRIVE_ATTEMPTS_MULTIPLIER
+
     def upsert_execution_dispatched(
         self,
         schedule_id: str,
@@ -1445,7 +1612,8 @@ class SQLModelSourceRepository:
                 ExecutionStatus.DEFERRED.value,
             ):
                 execution.status = ExecutionStatus.NEVER_STARTED.value
-                execution.instance_id = instance_id
+                # Preserve or receive; never invent, never erase (§2.2.3).
+                execution.instance_id = instance_id or execution.instance_id
                 execution.error_message = reason
                 execution.completed_at = datetime.now(timezone.utc).isoformat()
             session.commit()
@@ -1508,24 +1676,34 @@ class SQLModelSourceRepository:
         never carries a NULL handle. The row keeps its prior truthful state.
         """
         with Session(self.engine) as session:
-            stmt = select(ScheduleExecution).where(
-                col(ScheduleExecution.job_item_id) == job_item_id
+            # ONE conditional statement, rowcount-checked (I4). A.1: a
+            # completed fire never carries a NULL instance handle.
+            stmt = (
+                update(ScheduleExecution)
+                .where(col(ScheduleExecution.job_item_id) == job_item_id)
+                .where(col(ScheduleExecution.status).in_(self._RECEIPT_CORRECTABLE_STATES))
+                .where(col(ScheduleExecution.instance_id).is_not(None))
+                .values(
+                    status=ExecutionStatus.EXECUTED.value,
+                    outcome=outcome,
+                    error_message=error_message,
+                    completed_at=datetime.now(timezone.utc).isoformat(),
+                )
             )
-            execution = session.exec(stmt).first()
-            if execution is None:
-                return None
-            if execution.status in self._RECEIPT_OPEN_STATES:
-                if not execution.instance_id:
-                    # Uniformity with the heal seam (A.1): never close a receipt with a NULL instance handle.
-                    return execution
-                execution.status = ExecutionStatus.EXECUTED.value
-                execution.outcome = outcome
-                execution.error_message = error_message
-                execution.completed_at = datetime.now(timezone.utc).isoformat()
-                session.add(execution)
-                session.commit()
-                session.refresh(execution)
-            return execution
+            res = session.exec(stmt)
+            session.commit()
+            if res.rowcount == 1:
+                logger.info(
+                    "[EXECUTION_RECEIPT] closed job=%s outcome=%s",
+                    str(job_item_id)[:8], outcome,
+                )
+            # Return the row as before (re-read); the rowcount only decides
+            # the log (execution_receipt.py's `closed` flag is out of scope).
+            return session.exec(
+                select(ScheduleExecution).where(
+                    col(ScheduleExecution.job_item_id) == job_item_id
+                )
+            ).first()
 
     def heal_execution_receipt_executed(
         self,
@@ -1551,25 +1729,32 @@ class SQLModelSourceRepository:
         closed ``executed`` with a NULL handle.
         """
         with Session(self.engine) as session:
-            execution = session.get(ScheduleExecution, execution_id)
-            if execution is None:
-                return None
-            if execution.status not in self._RECEIPT_OPEN_STATES:
-                return execution
-            if not (instance_id or execution.instance_id):
-                # F1: refuse — A.1 forbids a completed fire with a NULL
-                # instance handle. The row keeps its prior truthful
-                # (open) state; no exception, no partial write.
-                return execution
-            execution.status = ExecutionStatus.EXECUTED.value
-            execution.outcome = outcome
-            execution.completed_at = datetime.now(timezone.utc).isoformat()
-            if instance_id and not execution.instance_id:
-                execution.instance_id = instance_id
-            session.add(execution)
+            # Conditional UPDATE + rowcount (I4): an already-closed row and a
+            # handle-less row both match zero rows. The `instance_id` argument
+            # may supply the A.1 handle; the row's existing one is preserved.
+            stmt = (
+                update(ScheduleExecution)
+                .where(col(ScheduleExecution.execution_id) == execution_id)
+                .where(col(ScheduleExecution.status).in_(self._RECEIPT_CORRECTABLE_STATES))
+            )
+            values: dict[str, Any] = dict(
+                status=ExecutionStatus.EXECUTED.value,
+                outcome=outcome,
+                completed_at=datetime.now(timezone.utc).isoformat(),
+            )
+            if instance_id:
+                values["instance_id"] = instance_id
+                stmt = stmt.where(
+                    or_(
+                        col(ScheduleExecution.instance_id).is_not(None),
+                        bindparam("heal_handle", True),
+                    )
+                )
+            else:
+                stmt = stmt.where(col(ScheduleExecution.instance_id).is_not(None))
+            res = session.exec(stmt.values(**values))
             session.commit()
-            session.refresh(execution)
-            return execution
+            return session.get(ScheduleExecution, execution_id)
 
     # ── Supervisor selection / CAS (Addendum A.4) ──────────────────────────
 
@@ -1630,6 +1815,8 @@ class SQLModelSourceRepository:
                 "status": r.status,
                 "triggered_at": r.triggered_at,
                 "redrive_count": r.redrive_count or 0,
+                "redrive_attempts": r.redrive_attempts or 0,
+                "supervisor_terminalized_at": r.supervisor_terminalized_at,
             }
             for r in rows
         ]
@@ -1639,49 +1826,140 @@ class SQLModelSourceRepository:
         execution_id: str,
         tick_stamp: str,
         max_redrives: int,
+        *,
+        max_redrive_attempts: int | None = None,
     ) -> str:
-        """CAS stamp for at-most-one-re-drive-per-reason.
+        """CAS stamp for at-most-one-re-drive-per-reason, LINEAGE-GUARDED.
 
-        Returns ``"claimed"`` (the re-drive stamp advanced), ``"cap-exceeded"``
-        (re-drive budget exhausted — caller must terminalize loudly), or
-        ``"lost"`` (row gone / already stamped this tick / terminal). The
-        ``redriven_at < tick_stamp`` arm re-arms each supervisor tick
-        (mirroring ``boot_re_drive_at``'s epoch CAS).
+        Returns ``"claimed"`` / ``"cap-exceeded"`` / ``"attempts-exceeded"`` /
+        ``"lineage-exists"`` / ``"lost"``.
 
-        THE STAMP IS COUNT-ONLY (Addendum A.4 fix — the A.1 invariant):
-        it advances ``redriven_at`` + ``redrive_count`` and NEVER the
-        STATUS. The truthful prior status (``never-started`` /
-        ``failed-to-dispatch`` / ``dispatched`` / ``triggered``) stands
-        until a re-drive actually dispatches — a claimed-then-refused row
-        must NOT rest at ``dispatched`` (the receipt contract: ``dispatched``
-        means a turn started, and its ``instance_id`` handle is never NULL).
-        The status transition is :meth:`advance_execution_redrive_dispatched`
-        (the supervisor's post-action step), not this CAS.
+        The decision and BOTH budget bounds live in the WHERE clause of the
+        same atomic UPDATE that spends the stamp (DG-N1): a concurrent sweep
+        cannot slip past the Python pre-checks. The three ``NOT EXISTS`` legs
+        are the SAME sources the probe reads (job_queue_items, message_queue,
+        task), with no time floor — a superset of the probe's evidence.
+
+        The stamp advances ``redriven_at`` + ``redrive_attempts`` and NEVER
+        ``redrive_count`` (which is spent at acceptance) nor the STATUS.
         """
+        from daemon.repositories.job_queue.models import JobItem
+        from daemon.repositories.message_queue.models import MessageQueue
+        from daemon.repositories.task.models import Task
+
+        if max_redrive_attempts is None:
+            max_redrive_attempts = self._max_redrive_attempts(max_redrives)
         with Session(self.engine) as session:
             execution = session.get(ScheduleExecution, execution_id)
             if execution is None:
                 return "lost"
-            if execution.status not in (
-                ExecutionStatus.NEVER_STARTED.value,
-                ExecutionStatus.FAILED_TO_DISPATCH.value,
-                ExecutionStatus.DISPATCHED.value,
-                ExecutionStatus.TRIGGERED.value,
-            ):
+            if execution.status not in self._REDRIVABLE_RECEIPT_STATES:
                 return "lost"
             if (execution.redrive_count or 0) >= max_redrives:
                 return "cap-exceeded"
+            if (execution.redrive_attempts or 0) >= max_redrive_attempts:
+                return "attempts-exceeded"
             prior = execution.redriven_at
             if prior is not None and prior >= tick_stamp:
                 return "lost"
-            execution.redriven_at = tick_stamp
-            execution.redrive_count = (execution.redrive_count or 0) + 1
-            # NOTE: the STATUS is deliberately NOT written here — see the
-            # docstring (the A.1 invariant: a refused re-drive leaves the
-            # prior truthful status in place).
-            session.add(execution)
+
+            needle = f"%{execution_id}%"
+            # (A) the exact handle OR the portable scheduler needle.
+            job_ids = (
+                select(JobItem.job_id)
+                .where(col(JobItem.deleted_at).is_(None))
+                .where(
+                    (col(JobItem.job_id) == execution.job_item_id)
+                    | (
+                        (col(JobItem.source) == "scheduler")
+                        & cast(JobItem.job_metadata, String).like(needle)
+                    )
+                )
+            )
+            # (B) the portable needle, PRIMARY on BOTH engines (DG-N2). The
+            # exact JSON path is deliberately NOT used here: it can raise on
+            # malformed JSON and a claim guard must never raise.
+            msg_ids = (
+                select(MessageQueue.message_id)
+                .where(col(MessageQueue.source) == "scheduler")
+                .where(cast(MessageQueue.message_metadata, String).like(needle))
+            )
+            # (C) via the MQ message_id or the JobItem work_id (both TEXT).
+            task_ids = select(Task.id).where(
+                (col(Task.message_id).in_(msg_ids))
+                | (col(Task.work_id).in_(job_ids))
+            )
+            stmt = (
+                update(ScheduleExecution)
+                .where(col(ScheduleExecution.execution_id) == execution_id)
+                .where(col(ScheduleExecution.status).in_(self._REDRIVABLE_RECEIPT_STATES))
+                .where(col(ScheduleExecution.redrive_count) < max_redrives)
+                # DG-N1 — the refusal-loop bound INSIDE the atomic statement.
+                .where(col(ScheduleExecution.redrive_attempts) < max_redrive_attempts)
+                .where(
+                    (col(ScheduleExecution.redriven_at).is_(None))
+                    | (col(ScheduleExecution.redriven_at) < tick_stamp)
+                )
+                .where(~exists(job_ids))
+                .where(~exists(msg_ids))
+                .where(~exists(task_ids))
+                .values(
+                    redriven_at=tick_stamp,
+                    # COALESCE, never a Python `or`: a Column is truthy, so
+                    # `Column or 0` would degrade to NULL + 1 = NULL.
+                    redrive_attempts=func.coalesce(
+                        ScheduleExecution.redrive_attempts, 0
+                    ) + 1,
+                )
+            )
+            res = session.exec(stmt)
             session.commit()
+            if res.rowcount != 1:
+                # Distinguish the failure class in this order (marker
+                # discipline): a delivery present, then the attempt cap.
+                if self._has_delivery_lineage(session, execution_id):
+                    return "lineage-exists"
+                row = session.get(ScheduleExecution, execution_id)
+                if row is not None and (
+                    row.redrive_attempts or 0
+                ) >= max_redrive_attempts:
+                    return "attempts-exceeded"
+                return "lost"
             return "claimed"
+
+    def _has_delivery_lineage(self, session: Session, execution_id: str) -> bool:
+        """True iff ANY durable delivery evidence exists for this execution.
+
+        The SAME three sources as the claim's ``NOT EXISTS``, on a fresh read.
+        Used ONLY to distinguish 'lineage-exists' from 'lost' after a
+        zero-rowcount UPDATE — the UPDATE itself is the authority.
+        """
+        from daemon.repositories.job_queue.models import JobItem
+        from daemon.repositories.message_queue.models import MessageQueue
+        from daemon.repositories.task.models import Task
+
+        needle = f"%{execution_id}%"
+        job_ids = (
+            select(JobItem.job_id)
+            .where(col(JobItem.deleted_at).is_(None))
+            .where(
+                (col(JobItem.source) == "scheduler")
+                & cast(JobItem.job_metadata, String).like(needle)
+            )
+        )
+        msg_ids = (
+            select(MessageQueue.message_id)
+            .where(col(MessageQueue.source) == "scheduler")
+            .where(cast(MessageQueue.message_metadata, String).like(needle))
+        )
+        task_ids = select(Task.id).where(
+            (col(Task.message_id).in_(msg_ids))
+            | (col(Task.work_id).in_(job_ids))
+        )
+        return any(
+            session.exec(q.limit(1)).first() is not None
+            for q in (job_ids, msg_ids, task_ids)
+        )
 
     def advance_execution_redrive_dispatched(
         self,
@@ -1737,6 +2015,10 @@ class SQLModelSourceRepository:
                 execution.completed_at = datetime.now(timezone.utc).isoformat()
             else:
                 execution.status = ExecutionStatus.DISPATCHED.value
+            # R-A: the BUDGET is spent only by a re-drive that HAPPENED —
+            # the claim spends redrive_attempts, this acceptance spends
+            # redrive_count. Exactly one counter per disposition (I8).
+            execution.redrive_count = (execution.redrive_count or 0) + 1
             execution.instance_id = instance_id
             session.add(execution)
             session.commit()
@@ -1747,20 +2029,43 @@ class SQLModelSourceRepository:
         self,
         execution_id: str,
         reason: str,
-    ) -> ScheduleExecution | None:
-        """Cap-exhausted / dead-lineage terminal write with a LOUD reason."""
+        *,
+        fire_began: bool = False,
+    ) -> tuple[ScheduleExecution | None, int]:
+        """Cap-exhausted / dead-lineage terminal write with a LOUD reason.
+
+        VERDICT-AWARE (v5): ``fire_began`` is keyword-only with a default, so
+        a caller that does not know the verdict still binds and writes no
+        verdict. Returns ``(row, rowcount)``: ``rowcount == 1`` means THIS
+        call wrote the row; ``0`` means an already-terminal row refused it.
+        """
         with Session(self.engine) as session:
-            execution = session.get(ScheduleExecution, execution_id)
-            if execution is None:
-                return None
-            execution.status = ExecutionStatus.FAILED_TO_DISPATCH.value
-            execution.redrive_reason = reason
-            execution.error_message = reason
-            execution.completed_at = datetime.now(timezone.utc).isoformat()
-            session.add(execution)
+            stamp = datetime.now(timezone.utc).isoformat()
+            stmt = (
+                update(ScheduleExecution)
+                .where(col(ScheduleExecution.execution_id) == execution_id)
+                .where(col(ScheduleExecution.status).in_(self._REDRIVABLE_RECEIPT_STATES))
+                .values(
+                    # Defence-in-depth: a caller that KNOWS the fire began
+                    # writes the truthful OPEN 'dispatched' instead of the
+                    # false verdict. Unreachable via the supervisor flow.
+                    status=case(
+                        (bindparam("fire_began", value=fire_began),
+                         ExecutionStatus.DISPATCHED.value),
+                        else_=ExecutionStatus.FAILED_TO_DISPATCH.value,
+                    ),
+                    redrive_reason=reason,
+                    error_message=reason,
+                    completed_at=stamp,
+                    # Sticky-forever marker; the heal/callback seams stay
+                    # marker-UNGATED so truth can still land (R-C).
+                    supervisor_terminalized_at=stamp,
+                )
+            )
+            res = session.exec(stmt)
             session.commit()
-            session.refresh(execution)
-            return execution
+            row = session.get(ScheduleExecution, execution_id)
+            return row, res.rowcount
 
     # ── NIT-1 (fix/post-outage-recovery b4): the delivery-evidence probe ──
 
@@ -1832,8 +2137,115 @@ class SQLModelSourceRepository:
         return out
 
 
+    def resolve_execution_delivery(
+        self,
+        execution_id: str,
+        job_item_id: str | None = None,
+        *,
+        lookback_cutoff: str | None = None,
+    ) -> DeliveryVerdict:
+        """THE THREE-SOURCE DELIVERY RESOLVER (design §2.1.1).
+
+        (A) job_queue_items — exact handle OR the portable scheduler needle,
+            with NO time floor (a floor drops evidence — R4).
+        (B) message_queue — the portable needle PRIMARY on BOTH engines (a
+            malformed JSON payload can never raise — DG-N2), floored at
+            ``lookback_cutoff - 1h`` (the RATIFIED slack — B4).
+        (C) task — via ``task.message_id = message_queue.message_id`` or
+            ``task.work_id = job_queue_items.job_id``, newest first (B5).
+
+        The claim's ``NOT EXISTS`` guards use these SAME three sources.
+        """
+        from daemon.repositories.job_queue.models import JobItem
+        from daemon.repositories.message_queue.models import MessageQueue
+        from daemon.repositories.task.models import Task
+
+        needle = f"%{execution_id}%"
+        with Session(self.engine) as session:
+            # ── LEG A — job_queue_items ──────────────────────────────────
+            a_clauses = []
+            if job_item_id:
+                a_clauses.append(col(JobItem.job_id) == job_item_id)
+            a_clauses.append(
+                and_(
+                    col(JobItem.source) == "scheduler",
+                    cast(JobItem.job_metadata, String).like(needle),
+                )
+            )
+            job_rows = _rows_as_dicts(
+                session.exec(
+                    select(
+                        JobItem.job_id, JobItem.instance_id,
+                        JobItem.admission_state, JobItem.terminal_reason,
+                        JobItem.created_at,
+                    )
+                    .where(col(JobItem.deleted_at).is_(None))
+                    .where(or_(*a_clauses))
+                    .order_by(col(JobItem.created_at).desc())
+                    .limit(_LINEAGE_LIMIT)
+                ).all()
+            )
+
+            # ── LEG B — message_queue ────────────────────────────────────
+            # DG-N2: the portable needle is PRIMARY on BOTH engines. The
+            # exact JSON path is a SECONDARY, PG-ONLY narrowing — never
+            # evaluated on SQLite, where malformed JSON could raise.
+            b_stmt = select(
+                MessageQueue.message_id, MessageQueue.instance_id,
+                MessageQueue.status, MessageQueue.processing_task_id,
+                MessageQueue.enqueued_at,
+            ).where(col(MessageQueue.source) == "scheduler")
+            if lookback_cutoff:
+                # B4 (RATIFIED, Q-a): the 1h slack. NOT triggered_at - 60s.
+                b_stmt = b_stmt.where(
+                    col(MessageQueue.enqueued_at)
+                    >= _naive_utc(lookback_cutoff) - timedelta(hours=1)
+                )
+            b_stmt = b_stmt.where(
+                cast(MessageQueue.message_metadata, String).like(needle)
+            )
+            if self.engine.dialect.name == "postgresql":
+                b_stmt = b_stmt.where(
+                    MessageQueue.message_metadata["scheduler"]["execution_id"]
+                    .as_string() == execution_id
+                )
+            msg_rows = _rows_as_dicts(
+                session.exec(
+                    b_stmt.order_by(col(MessageQueue.enqueued_at).desc())
+                    .limit(_LINEAGE_LIMIT)
+                ).all()
+            )
+
+            # ── LEG C — task ─────────────────────────────────────────────
+            msg_ids = [r["message_id"] for r in msg_rows if r.get("message_id")]
+            work_ids = [r["job_id"] for r in job_rows if r.get("job_id")]
+            c_clauses = []
+            if msg_ids:
+                c_clauses.append(col(Task.message_id).in_(msg_ids))
+            if work_ids:
+                c_clauses.append(col(Task.work_id).in_(work_ids))
+            task_rows: tuple[dict[str, Any], ...] = ()
+            if c_clauses:
+                task_rows = _rows_as_dicts(
+                    session.exec(
+                        select(
+                            Task.id, Task.work_id, Task.instance_id,
+                            Task.status, Task.created_at,
+                        )
+                        .where(or_(*c_clauses))
+                        # B5 — the NEWEST Task decides the turn (§3.2).
+                        .order_by(col(Task.created_at).desc())
+                        .limit(_LINEAGE_LIMIT)
+                    ).all()
+                )
+
+        return _classify_delivery(job_rows, msg_rows, task_rows)
+
+
 __all__ = [
     "SQLModelSourceRepository",
     "GcCandidate",
     "GcRowResult",
+    "LineageVerdict",
+    "DeliveryVerdict",
 ]

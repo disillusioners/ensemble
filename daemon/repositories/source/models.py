@@ -203,6 +203,15 @@ class ScheduleExecution(SQLModel, table=True):
     #: Supervisor CAS stamp + bounded re-drive bookkeeping (A.4).
     redriven_at: str | None = None
     redrive_count: int = Field(default=0)
+    #: v5 — the supervisor's ATTEMPT counter (the refusal-loop bound).
+    #: ``redrive_count`` counts ACCEPTED re-drives; this counts CLAIMS.
+    #: Exactly one of the two moves per tick (§2.6).
+    redrive_attempts: int = Field(default=0)
+    #: v5 — the supervisor's terminalization marker (sticky-forever).
+    #: NULL until the supervisor terminalizes the row; a row carrying it is
+    #: never re-driven again, while the heal/callback seams ignore it so
+    #: truth can still land (§10, R-C).
+    supervisor_terminalized_at: str | None = None
     #: Loud reason when a row terminalizes after exhausting its re-drive cap.
     redrive_reason: str | None = None
 
@@ -221,6 +230,8 @@ class ScheduleExecution(SQLModel, table=True):
             "outcome": self.outcome,
             "redriven_at": self.redriven_at,
             "redrive_count": self.redrive_count,
+            "redrive_attempts": self.redrive_attempts,
+            "supervisor_terminalized_at": self.supervisor_terminalized_at,
             "redrive_reason": self.redrive_reason,
         }
 

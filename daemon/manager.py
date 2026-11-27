@@ -9378,6 +9378,11 @@ class InstanceManager:
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redriven_at VARCHAR",
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redrive_count INTEGER DEFAULT 0",
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redrive_reason VARCHAR",
+            # v5 — scheduled-fire supervisor receipt truth (scheduled-fire
+            # supervisor false-terminalization fix). SQLite counterpart:
+            # 20261127_000001_add_schedule_execution_redrive_attempts.sql.
+            "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redrive_attempts INTEGER DEFAULT 0",
+            "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS supervisor_terminalized_at VARCHAR",
             # source_configs.autostart: whether a source auto-starts on boot
             "ALTER TABLE source_configs ADD COLUMN IF NOT EXISTS autostart BOOLEAN DEFAULT TRUE",
             # instance_ui_prefs.icon_tag: optional UI icon for existing prefs tables

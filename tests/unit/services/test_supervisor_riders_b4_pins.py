@@ -50,14 +50,48 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel
 
-from daemon.repositories.source.models import ExecutionStatus
-from daemon.repositories.source.repository import SQLModelSourceRepository
+from daemon.repositories.source.models import ExecutionStatus, ScheduleExecution
+from daemon.repositories.source.repository import (
+    DeliveryVerdict,
+    LineageVerdict,
+    SQLModelSourceRepository,
+)
 from daemon.services import scheduled_fire_supervisor as sup
 
 
-# ---------------------------------------------------------------------------
-# Fakes (mirrors test_scheduled_fire_supervisor_pins.py)
-# ---------------------------------------------------------------------------
+def _verdict_from_evidence(evidence: list[dict[str, Any]]) -> DeliveryVerdict:
+    """The fake's ladder — mirrors the real classifier's §3.2 ordering."""
+    if not evidence:
+        return DeliveryVerdict(LineageVerdict.NO_DELIVERY)
+    rows = tuple(evidence)
+    for row in rows:
+        status = str(row.get("task_status") or "")
+        if status in ("pending", "running", "paused"):
+            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True, tasks=rows)
+        if status in ("completed", "failed", "cancelled"):
+            return DeliveryVerdict(
+                LineageVerdict.LANDED,
+                outcome="completed" if status == "completed" else "error",
+                evidence_nonempty=True, tasks=rows,
+            )
+    for row in rows:
+        state = str(row.get("admission_state") or "")
+        if state in ("queued", "active"):
+            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True, job_items=rows)
+        if state == "done":
+            return DeliveryVerdict(
+                LineageVerdict.LANDED,
+                outcome="completed" if str(row.get("terminal_reason")) == "completed" else "error",
+                evidence_nonempty=True, job_items=rows,
+            )
+        if state == "dead":
+            return DeliveryVerdict(LineageVerdict.DEAD, outcome="error",
+                                   evidence_nonempty=True, job_items=rows)
+    for row in rows:
+        status = str(row.get("message_status") or "")
+        if status in ("pending", "ready", "processing", "retrying"):
+            return DeliveryVerdict(LineageVerdict.LIVE, evidence_nonempty=True, messages=rows)
+    return DeliveryVerdict(LineageVerdict.BEGAN, evidence_nonempty=True, messages=rows)
 
 
 class FakeSourceRepo:
@@ -68,45 +102,50 @@ class FakeSourceRepo:
         *,
         evidence: list[dict[str, Any]] | None = None,
         evidence_raises: Exception | None = None,
+        verdict: DeliveryVerdict | None = None,
     ) -> None:
         self.candidates = candidates
         self.claim = claim
         self.claimed: list[str] = []
-        self.terminalized: list[tuple[str, str]] = []
+        self.terminalized: list[tuple[str, str, bool]] = []
         self.advanced: list[tuple[str, str | None, str | None]] = []
         self.evidence = evidence if evidence is not None else []
         self.evidence_raises = evidence_raises
+        self.verdict = verdict
         self.evidence_queries: list[str] = []
+        self.resolve_queries: list[tuple[Any, Any, Any]] = []
         self.healed: list[tuple[str, str, str | None]] = []
 
     def select_supervisor_candidates(self, stale_before, lookback_cutoff, limit):
         return self.candidates
 
-    def claim_execution_redrive(self, eid, stamp, cap):
+    def claim_execution_redrive(self, eid, stamp, cap, *, max_redrive_attempts=None):
         self.claimed.append(eid)
         return self.claim
 
-    def terminalize_execution_redrive_failed(self, eid, reason):
-        self.terminalized.append((eid, reason))
+    def terminalize_execution_redrive_failed(self, eid, reason, *, fire_began=False):
+        self.terminalized.append((eid, reason, fire_began))
+        return None, 1
 
     def advance_execution_redrive_dispatched(self, eid, instance_id, *, outcome=None):
         self.advanced.append((eid, instance_id, outcome))
         return object()
 
-    # ── NIT-1 probe + heal ────────────────────────────────────────────────
+    # ── v5 probe + heal ───────────────────────────────────────────────────
 
-    def find_scheduler_delivery_evidence(self, execution_id, lookback_cutoff, limit=5):
+    def resolve_execution_delivery(self, execution_id, job_item_id=None, *, lookback_cutoff=None):
+        self.resolve_queries.append((execution_id, job_item_id, lookback_cutoff))
         self.evidence_queries.append(execution_id)
         if self.evidence_raises is not None:
             raise self.evidence_raises
-        return self.evidence
+        if self.verdict is not None:
+            return self.verdict
+        return _verdict_from_evidence(self.evidence)
 
     def heal_execution_receipt_executed(self, execution_id, outcome, instance_id=None):
         self.healed.append((execution_id, outcome, instance_id))
         # F1: the REAL heal returns the updated row with status closed
-        # to ``executed``; the supervisor now consumes that status, so
-        # the fake must carry it (an anonymous ``object()`` would read
-        # as an A.1 refusal).
+        # to ``executed``; the supervisor consumes that status.
         return SimpleNamespace(status="executed")
 
 
@@ -255,10 +294,11 @@ class TestNit1DeliveryEvidenceGate:
         assert len(calls) == 1
 
     @pytest.mark.asyncio
-    async def test_dead_evidence_re_drive_proceeds(self):
-        """Evidence of a NON-completed terminal closure (the fire was
-        cancelled/wiped without a completed turn) does NOT heal the
-        receipt — the re-drive is the recovery intent and proceeds."""
+    async def test_dead_evidence_heals_with_error_no_redrive(self):
+        """v5 §3.2: a terminal JobItem (even with a non-completed reason)
+        is LANDED with ``outcome='error'`` — the receipt is healed, NEVER
+        re-driven. A genuinely failed delivery is 'executed'+error, not
+        'failed-to-dispatch'."""
         repo = FakeSourceRepo(
             [_instance_less_candidate()],
             evidence=[
@@ -278,16 +318,15 @@ class TestNit1DeliveryEvidenceGate:
             return {"status": "redriven", "instance_id": "inst-new"}
 
         out = await _supervisor(repo, callback=cb).sweep_once()
-        assert out.redriven == 1, out
-        assert out.healed_receipt == 0, out
-        assert repo.healed == []
-        assert len(calls) == 1
+        assert out.redriven == 0, out
+        assert out.healed_receipt == 1, out
+        assert repo.healed == [("exec-nit1", "error", "inst-dead")]
+        assert calls == []
 
     @pytest.mark.asyncio
-    async def test_probe_failure_fails_open_under_the_cap(self):
-        """The probe raising must not blind the lane: loud log, the
-        re-drive proceeds exactly as before the gate existed, and the
-        cap still bounds it."""
+    async def test_probe_failure_fails_closed(self):
+        """v5 §2.1.3: a lineage read that RAISES ⇒ SKIP, no claim, no
+        terminalize, no second delivery. Fail-open is the pre-v5 bug."""
         repo = FakeSourceRepo(
             [_instance_less_candidate()],
             evidence_raises=RuntimeError("probe down"),
@@ -299,14 +338,18 @@ class TestNit1DeliveryEvidenceGate:
             return {"status": "redriven", "instance_id": "inst-new"}
 
         out = await _supervisor(repo, callback=cb).sweep_once()
-        assert out.redriven == 1, out
-        assert len(calls) == 1
+        assert out.skipped_lineage_unavailable == 1, out
+        assert out.redriven == 0 and out.terminal_dead_lineage == 0, out
+        assert repo.claimed == [] and repo.terminalized == [], out
+        assert calls == []
 
     @pytest.mark.asyncio
     async def test_instance_bearing_rows_skip_the_gate(self):
-        """The gate is instance-less-only: an instance-bearing row
-        never pays the probe (its slow-start + dead-lineage legs own
-        it)."""
+        """v5 (i): the lineage verdict runs for EVERY candidate — an
+        instance-bearing row whose delivery LANDED is healed, never
+        terminalized and never re-driven. (Pre-v5 this asserted
+        ``evidence_queries == []``, pinning the probe-skip that produced
+        the false-terminalization incident.)"""
         repo = FakeSourceRepo(
             [{
                 "execution_id": "exec-bearing",
@@ -319,8 +362,11 @@ class TestNit1DeliveryEvidenceGate:
                        "terminal_reason": "completed"}],
         )
         out = await _supervisor(repo).sweep_once()
-        assert repo.evidence_queries == [], out
-        assert out.recovered + out.redriven >= 1, out
+        assert [q[0] for q in repo.resolve_queries] == ["exec-bearing"], out
+        assert repo.evidence_queries == ["exec-bearing"], out
+        assert repo.terminalized == [], out
+        assert repo.claimed == [], out
+        assert out.recovered + out.redriven == 0, out
 
 
 class TestNit1RealSubstrate:
@@ -707,3 +753,527 @@ class TestNit3CancelledErrorScoping:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+
+
+# ---------------------------------------------------------------------------
+# v5 RECEIPT TRUTH — real substrate (design §8.1 / §8.3)
+# ---------------------------------------------------------------------------
+
+
+class TestReceiptTruthRealSubstrate:
+    """The commission's five-clause smallest test + the real-substrate pins.
+
+    House shape: hermetic in-memory SQLite + the REAL
+    ``SQLModelSourceRepository`` (mirrors ``TestNit1RealSubstrate``). The
+    63-minute fire is MODELLED as data — nothing is ever slept.
+    """
+
+    @pytest.fixture
+    def src_engine(self):
+        eng = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        SQLModel.metadata.create_all(eng)
+        yield eng
+        eng.dispose()
+
+    @pytest.fixture
+    def repo(self, src_engine):
+        return SQLModelSourceRepository(src_engine)
+
+    @staticmethod
+    def _seed_execution(repo, eid, *, status="failed-to-dispatch",
+                        instance_id=None, job_item_id=None, triggered_at=None,
+                        schedule_id="sched-1"):
+        from datetime import datetime, timedelta, timezone
+        from sqlmodel import Session
+
+        with Session(repo.engine) as session:
+            session.add(ScheduleExecution(
+                execution_id=eid, schedule_id=schedule_id, status=status,
+                instance_id=instance_id, job_item_id=job_item_id,
+                triggered_at=triggered_at or (
+                    datetime.now(timezone.utc) - timedelta(minutes=10)
+                ).isoformat(),
+            ))
+            session.commit()
+
+    @staticmethod
+    def _seed_job(eng, job_id, eid, *, admission="done",
+                  terminal_reason="completed", created_at=None,
+                  instance_id="inst-1"):
+        import json
+        from sqlalchemy import text
+
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO job_queue_items "
+                    "(job_id, agent_id, agent_dir, message, source, project_id, "
+                    " queue_id, priority, admission_state, created_at, "
+                    " instance_id, job_type, retry_count, metadata) "
+                    "VALUES (:job_id, 'leader', 'agents/leader', 'fire', "
+                    "        'scheduler', 'proj', NULL, 0, :admission, "
+                    "        :created_at, :instance_id, 'message', 0, :metadata)"
+                ),
+                {
+                    "job_id": job_id, "admission": admission,
+                    "created_at": created_at or "2026-11-27T01:00:00+00:00",
+                    "instance_id": instance_id,
+                    "metadata": json.dumps({"scheduler": {"execution_id": eid}}),
+                },
+            )
+
+    @staticmethod
+    def _seed_message(eng, msg_id, eid, *, status="pending", enqueued_at=None):
+        from datetime import datetime, timezone
+        from daemon.repositories.message_queue.models import MessageQueue
+        from sqlmodel import Session
+
+        with Session(eng) as session:
+            session.add(MessageQueue(
+                message_id=msg_id, instance_id="inst-1", content="fire",
+                source="scheduler", status=status,
+                message_metadata={"scheduler": {"execution_id": eid}},
+                enqueued_at=enqueued_at or datetime.now(timezone.utc).replace(tzinfo=None),
+            ))
+            session.commit()
+
+    @staticmethod
+    def _seed_task(eng, work_id, msg_id, *, status="pending", created_at=None):
+        from datetime import datetime, timezone
+        from daemon.repositories.task.models import Task
+        from sqlmodel import Session
+
+        with Session(eng) as session:
+            session.add(Task(
+                work_id=work_id, instance_id="inst-1", message_id=msg_id,
+                status=status,
+                created_at=created_at or datetime.now(timezone.utc).replace(tzinfo=None),
+            ))
+            session.commit()
+
+    class _Recording:
+        """Delegate to the REAL repo; record the supervisor-observable writes."""
+
+        def __init__(self, real):
+            self._real = real
+            self.terminalized: list[tuple[str, str, bool]] = []
+            self.claimed: list[str] = []
+            self.healed: list[tuple[str, str, str | None]] = []
+            self.resolve_queries: list[tuple[Any, Any, Any]] = []
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+        def resolve_execution_delivery(self, eid, jid=None, *, lookback_cutoff=None):
+            self.resolve_queries.append((eid, jid, lookback_cutoff))
+            return self._real.resolve_execution_delivery(
+                eid, jid, lookback_cutoff=lookback_cutoff
+            )
+
+        def claim_execution_redrive(self, eid, stamp, cap, *, max_redrive_attempts=None):
+            self.claimed.append(eid)
+            return self._real.claim_execution_redrive(
+                eid, stamp, cap, max_redrive_attempts=max_redrive_attempts
+            )
+
+        def terminalize_execution_redrive_failed(self, eid, reason, *, fire_began=False):
+            self.terminalized.append((eid, reason, fire_began))
+            return self._real.terminalize_execution_redrive_failed(
+                eid, reason, fire_began=fire_began
+            )
+
+        def heal_execution_receipt_executed(self, eid, outcome, instance_id=None):
+            self.healed.append((eid, outcome, instance_id))
+            return self._real.heal_execution_receipt_executed(eid, outcome, instance_id)
+
+    @staticmethod
+    def _supervisor(repo, callback=None):
+        return sup.ScheduledFireSupervisor(
+            object(), source_repo=repo, task_repo=None, instance_repo=None,
+            redrive_callback=callback or _accept,
+        )
+
+    @pytest.mark.asyncio
+    async def test_five_clause_receipt_truth(self, src_engine, repo):
+        """The commission's acceptance frame as ONE non-vacuous test:
+        (a) never terminalized, (b) gone next tick, (c) neither counter moves,
+        (d) a refused re-drive moves only redrive_attempts, (e) a 63-minute
+        live fire is skipped — all on the REAL repository."""
+        self._seed_execution(repo, "exec-A", instance_id="inst-1",
+                             job_item_id="job-1")
+        self._seed_job(src_engine, "job-1", "exec-A")
+        rec = self._Recording(repo)
+        calls: list[dict] = []
+
+        async def cb(candidate):
+            calls.append(candidate)
+            return {"status": "redriven", "instance_id": "inst-new"}
+
+        out = await self._supervisor(rec, cb).sweep_once()
+        assert rec.terminalized == [], out                      # (a)
+        assert rec.claimed == [] and calls == [], out           # (a)
+        candidates = repo.select_supervisor_candidates(
+            "2026-11-28T12:00:00+00:00", "2026-11-27T00:00:00+00:00", 200)
+        assert [c["execution_id"] for c in candidates] == []    # (b)
+        row = repo.get_latest_execution("sched-1")
+        assert row.redrive_count == 0 and row.redrive_attempts == 0  # (c)
+        assert row.status == ExecutionStatus.EXECUTED.value
+
+        # (d) a REFUSED re-drive moves redrive_attempts ALONE.
+        self._seed_execution(repo, "exec-B", status="never-started",
+                             schedule_id="sched-d")
+
+        async def refuse(candidate):
+            return {"status": "refused", "error": "no_work"}
+
+        out_d = await self._supervisor(repo, refuse).sweep_once()
+        row_d = repo.get_latest_execution("sched-d")
+        assert row_d.redrive_count == 0                         # (d)
+        assert row_d.redrive_attempts == 1                      # (d)
+        assert out_d.skipped_redrive_refused == 1, out_d
+
+        # (e) 63 minutes old, still LIVE — modelled as data, never slept.
+        from datetime import datetime, timedelta, timezone
+        old = (datetime.now(timezone.utc) - timedelta(minutes=63)).isoformat()
+        self._seed_execution(repo, "exec-C", status="dispatched",
+                             triggered_at=old, schedule_id="sched-e")
+        self._seed_job(src_engine, "job-C", "exec-C", admission="active",
+                       terminal_reason=None)
+        out_e = await self._supervisor(repo, cb).sweep_once()
+        assert out_e.skipped_delivery_in_flight == 1, out_e     # (e)
+        assert repo.get_latest_execution("sched-e").status == "dispatched"
+
+    @pytest.mark.asyncio
+    async def test_refused_redrive_does_not_increment_the_cap(self, repo):
+        """(d) isolated: the BUDGET is untouched by a refusal."""
+        self._seed_execution(repo, "exec-R", status="never-started",
+                             schedule_id="sched-r")
+
+        async def refuse(candidate):
+            return {"status": "refused", "error": "no_task_found"}
+
+        out = await self._supervisor(repo, refuse).sweep_once()
+        row = repo.get_latest_execution("sched-r")
+        assert row.redrive_count == 0
+        assert row.redrive_attempts == 1
+        assert out.skipped_redrive_refused == 1, out
+
+    @pytest.mark.asyncio
+    async def test_healed_row_leaves_the_next_tick_candidate_set(self, src_engine, repo):
+        """(b) the loop CLOSES after the heal — verbatim mirror assertion."""
+        self._seed_execution(repo, "exec-HB", instance_id="inst-1",
+                             job_item_id="job-HB")
+        self._seed_job(src_engine, "job-HB", "exec-HB")
+        await self._supervisor(repo).sweep_once()
+        candidates = repo.select_supervisor_candidates(
+            "2026-11-28T12:00:00+00:00", "2026-11-27T00:00:00+00:00", 200)
+        assert [c["execution_id"] for c in candidates] == []
+
+    @pytest.mark.asyncio
+    async def test_landed_delivery_does_not_bump_the_redrive_budget(self, src_engine, repo):
+        """(c) neither counter moves for a LANDED candidate."""
+        self._seed_execution(repo, "exec-L", instance_id="inst-1",
+                             job_item_id="job-L", schedule_id="sched-l")
+        self._seed_job(src_engine, "job-L", "exec-L")
+        await self._supervisor(repo).sweep_once()
+        row = repo.get_latest_execution("sched-l")
+        assert row.redrive_count == 0 and row.redrive_attempts == 0
+
+    @pytest.mark.asyncio
+    async def test_sixty_three_minute_live_delivery_is_not_terminalized(self, repo):
+        """(e) the 180s bound is an enqueue-grace, never a verdict timer."""
+        from datetime import datetime, timedelta, timezone
+        old = (datetime.now(timezone.utc) - timedelta(minutes=63)).isoformat()
+        self._seed_execution(repo, "exec-63", status="dispatched",
+                             triggered_at=old, schedule_id="sched-63")
+        out = await self._supervisor(repo).sweep_once()
+        assert out.terminal_dead_lineage == 0 and out.terminal_cap == 0, out
+        assert repo.get_latest_execution("sched-63").status == "dispatched"
+
+    @pytest.mark.asyncio
+    async def test_began_fire_with_no_jobitem_is_never_redriven(self, src_engine, repo):
+        """(f) counter-path B: MQ evidence + no JobItem ⇒ BEGAN ⇒ SKIP."""
+        self._seed_execution(repo, "exec-F", schedule_id="sched-f")
+        self._seed_message(src_engine, "msg-f", "exec-F", status="completed")
+        rec = self._Recording(repo)
+        calls: list[dict] = []
+
+        async def cb(candidate):
+            calls.append(candidate)
+            return {"status": "redriven", "instance_id": "inst-new"}
+
+        verdict = repo.resolve_execution_delivery("exec-F", lookback_cutoff="2026-11-27T00:00:00+00:00")
+        assert verdict.state.value == "began"
+        out = await self._supervisor(rec, cb).sweep_once()
+        assert out.skipped_delivery_began == 1, out
+        assert rec.claimed == [] and rec.terminalized == [] and calls == [], out
+
+    @pytest.mark.asyncio
+    async def test_false_terminalized_row_with_handles_mints_no_second_delivery(self, src_engine, repo):
+        """(g) counter-path A: the false verdict is HEALED, not re-driven."""
+        self._seed_execution(repo, "exec-G", instance_id="inst-1",
+                             job_item_id="job-G", schedule_id="sched-g")
+        self._seed_job(src_engine, "job-G", "exec-G")
+        calls: list[dict] = []
+
+        async def cb(candidate):
+            calls.append(candidate)
+            return {"status": "redriven", "instance_id": "inst-new"}
+
+        out = await self._supervisor(repo, cb).sweep_once()
+        assert out.healed_receipt == 1 and out.redriven == 0, out
+        assert calls == []
+        assert repo.get_latest_execution("sched-g").status == "executed"
+
+    @pytest.mark.asyncio
+    async def test_legacy_queued_null_instance_rows_never_enter_the_redrive_path(self, repo):
+        """(h) the designed bound is 0: 48 queued/NULL rows, zero candidates."""
+        from datetime import datetime, timedelta, timezone
+        from sqlmodel import Session
+
+        old = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+        with Session(repo.engine) as session:
+            for i in range(48):
+                session.add(ScheduleExecution(
+                    execution_id=f"queued-{i}", schedule_id="sched-q",
+                    status=ExecutionStatus.QUEUED.value, triggered_at=old,
+                ))
+            session.commit()
+        candidates = repo.select_supervisor_candidates(
+            (datetime.now(timezone.utc)).isoformat(), old, 200)
+        assert [c for c in candidates if c["status"] == "queued"] == []
+        calls: list[dict] = []
+
+        async def cb(candidate):
+            calls.append(candidate)
+            return {"status": "redriven", "instance_id": "inst-new"}
+
+        out = await self._supervisor(repo, cb).sweep_once()
+        assert out.candidates == 0 and calls == [], out
+
+    def test_terminalize_refuses_to_flip_an_executed_row(self, repo):
+        """(k) the direct pin for verified fact 2 (rowcount 0)."""
+        self._seed_execution(repo, "exec-K", status="executed",
+                             instance_id="inst-1", job_item_id="job-K")
+        row, rowcount = repo.terminalize_execution_redrive_failed("exec-K", "late")
+        assert rowcount == 0
+        assert row.status == ExecutionStatus.EXECUTED.value
+        assert row.supervisor_terminalized_at is None
+
+    def test_callback_closes_a_falsely_terminalized_row(self, repo):
+        """(l) (iii): the delivery-completed callback closes an ftd row."""
+        self._seed_execution(repo, "exec-L2", instance_id="inst-1",
+                             job_item_id="job-L2")
+        row = repo.record_execution_terminal_by_job("job-L2", "completed")
+        assert row.status == ExecutionStatus.EXECUTED.value
+        assert row.outcome == "completed"
+
+    def test_heal_closes_a_falsely_terminalized_row(self, repo):
+        """(m) (iii): the heal closes an ftd row keyed by execution_id."""
+        self._seed_execution(repo, "exec-M", instance_id="inst-1")
+        row = repo.heal_execution_receipt_executed("exec-M", "error", None)
+        assert row.status == ExecutionStatus.EXECUTED.value
+        assert row.outcome == "error"
+
+    def test_resurrection_guard_is_not_widened(self, repo):
+        """(n) :1407's resurrection guard stays byte-intact."""
+        self._seed_execution(repo, "exec-N", status="executed",
+                             instance_id="inst-N", job_item_id="job-N")
+        row = repo.upsert_execution_dispatched(
+            "sched-n", "exec-N", "inst-late", "task-late", "job-late")
+        assert row.status == ExecutionStatus.EXECUTED.value
+        assert row.instance_id == "inst-N" and row.job_item_id == "job-N"
+
+    @pytest.mark.parametrize("source", ["job", "message", "task"])
+    def test_claim_refuses_when_the_lineage_shows_a_delivery(self, src_engine, repo, source):
+        """(o) INVARIANT R at the claim: all three sources refuse the CAS."""
+        self._seed_execution(repo, f"exec-O-{source}", status="never-started",
+                             schedule_id=f"sched-o-{source}")
+        if source in ("job", "task"):
+            self._seed_job(src_engine, f"job-O-{source}", f"exec-O-{source}")
+        if source in ("message", "task"):
+            self._seed_message(src_engine, f"msg-O-{source}", f"exec-O-{source}")
+        if source == "task":
+            self._seed_task(src_engine, "work-O", f"msg-O-task")
+        claim = repo.claim_execution_redrive(
+            f"exec-O-{source}", "2026-11-27T05:00:00+00:00", 2)
+        assert claim == "lineage-exists", claim
+        row = repo.get_latest_execution(f"sched-o-{source}")
+        assert row.redrive_attempts == 0 and row.redriven_at is None
+
+    def test_lineage_probe_has_no_time_floor(self, src_engine, repo):
+        """(p) leg A finds evidence OLDER than the lookback (R4)."""
+        self._seed_job(src_engine, "job-P", "exec-P",
+                       created_at="2026-11-01T00:00:00+00:00")
+        verdict = repo.resolve_execution_delivery(
+            "exec-P", lookback_cutoff="2026-11-26T00:00:00+00:00")
+        assert verdict.state.value == "landed"
+        assert [r["job_id"] for r in verdict.job_items] == ["job-P"]
+
+    @pytest.mark.asyncio
+    async def test_redrive_attempts_bounds_the_refusal_loop(self, repo):
+        """(q) a refused-every-tick row is dropped in the SERVICE layer."""
+        self._seed_execution(repo, "exec-Q", status="never-started",
+                             schedule_id="sched-q2")
+
+        async def refuse(candidate):
+            return {"status": "refused", "error": "no_work"}
+
+        last = None
+        for _ in range(7):
+            last = await self._supervisor(repo, refuse).sweep_once()
+        row = repo.get_latest_execution("sched-q2")
+        assert row.redrive_attempts == 6
+        assert row.redrive_count == 0
+        assert last.skipped_attempts_exceeded == 1, last
+
+    def test_marker_lands_on_a_failed_to_dispatch_row(self, repo):
+        """(r) the truth lands on the FALSE verdict row (no 288-tick churn)."""
+        self._seed_execution(repo, "exec-R2", instance_id="inst-1",
+                             job_item_id="job-R2")
+        row = repo.record_execution_terminal_by_job("job-R2", "completed")
+        assert row.status == ExecutionStatus.EXECUTED.value
+        self._seed_execution(repo, "exec-R3", instance_id="inst-1",
+                             schedule_id="sched-r3")
+        healed = repo.heal_execution_receipt_executed("exec-R3", "error", None)
+        assert healed.status == ExecutionStatus.EXECUTED.value
+        assert healed.outcome == "error"
+
+    def test_the_re_drive_path_leaves_the_job_item_id_null(self, repo):
+        """(s) Q-c: the accepted re-drive does NOT adopt the handle."""
+        self._seed_execution(repo, "exec-S", status="never-started",
+                             schedule_id="sched-s")
+        assert repo.claim_execution_redrive(
+            "exec-S", "2026-11-27T05:00:00+00:00", 2) == "claimed"
+        row = repo.advance_execution_redrive_dispatched("exec-S", "inst-S")
+        assert row.job_item_id is None
+        assert row.status == ExecutionStatus.DISPATCHED.value
+        assert row.redrive_count == 1 and row.redrive_attempts == 1
+
+    def test_the_floor_direction(self, src_engine, repo):
+        """(t) the 1h slack is a LOWER bound on lookback_cutoff ONLY."""
+        from datetime import datetime, timedelta, timezone
+
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+        # (iv) THE STRADDLE: 30 min BEFORE the cutoff is still found.
+        self._seed_message(src_engine, "msg-T1", "exec-T1",
+                           enqueued_at=cutoff.replace(tzinfo=None) - timedelta(minutes=30))
+        v1 = repo.resolve_execution_delivery(
+            "exec-T1", lookback_cutoff=cutoff.isoformat())
+        assert v1.state.value == "live"
+        # Beyond the slack: outside the scan window.
+        self._seed_message(src_engine, "msg-T2", "exec-T2",
+                           enqueued_at=cutoff.replace(tzinfo=None) - timedelta(hours=2))
+        v2 = repo.resolve_execution_delivery(
+            "exec-T2", lookback_cutoff=cutoff.isoformat())
+        assert v2.state.value == "no_delivery"
+        # (ii) leg A has no floor at all.
+        self._seed_job(src_engine, "job-T3", "exec-T3",
+                       created_at="2026-11-01T00:00:00+00:00")
+        v3 = repo.resolve_execution_delivery(
+            "exec-T3", lookback_cutoff=cutoff.isoformat())
+        assert v3.state.value == "landed"
+        # (iii) triggered_at newer than enqueued_at is never a floor anchor.
+        self._seed_message(src_engine, "msg-T4", "exec-T4",
+                           enqueued_at=cutoff.replace(tzinfo=None) - timedelta(minutes=5))
+        self._seed_execution(repo, "exec-T4", status="failed-to-dispatch",
+                             triggered_at=(cutoff + timedelta(minutes=5)).isoformat(),
+                             schedule_id="sched-t4")
+        v4 = repo.resolve_execution_delivery(
+            "exec-T4", lookback_cutoff=cutoff.isoformat())
+        assert v4.state.value == "live"
+
+    def test_jobitem_creation_failure_shape_at_probe_and_claim(self, src_engine, repo):
+        """(u) counter-path B is visible at BOTH layers."""
+        self._seed_execution(repo, "exec-U", status="never-started",
+                             schedule_id="sched-u")
+        self._seed_message(src_engine, "msg-U", "exec-U", status="pending")
+        self._seed_task(src_engine, "work-U", "msg-U", status="pending")
+        verdict = repo.resolve_execution_delivery(
+            "exec-U", lookback_cutoff="2026-11-27T00:00:00+00:00")
+        assert verdict.state.value == "live" and verdict.evidence_nonempty
+        assert repo.claim_execution_redrive(
+            "exec-U", "2026-11-27T05:00:00+00:00", 2) == "lineage-exists"
+
+    @pytest.mark.asyncio
+    async def test_two_tick_end_to_end(self, repo):
+        """(v) tick 1 heals; tick 2 selects nothing and acts on nothing."""
+        self._seed_execution(repo, "exec-V", instance_id="inst-1",
+                             job_item_id="job-V")
+        # The heal needs a landed lineage; use the real callback path.
+        repo.record_execution_terminal_by_job("job-V", "completed")
+        first = await self._supervisor(repo).sweep_once()
+        candidates = repo.select_supervisor_candidates(
+            "2026-11-28T12:00:00+00:00", "2026-11-27T00:00:00+00:00", 200)
+        assert [c["execution_id"] for c in candidates] == []
+        assert first.candidates == 0
+
+    def test_the_re_drive_path_writer(self):
+        """(w) the re-drive reuses the SAME execution_id, so its own MQ +
+        JobItem share the needle. The adapter is UNMODIFIED."""
+        import inspect
+        from daemon.sources.adapters.scheduler import SchedulerAdapter
+
+        redrive_src = inspect.getsource(SchedulerAdapter.redrive_execution)
+        assert '_execute_run(' in redrive_src and 'execution_id' in redrive_src
+        assert 'uuid4' not in redrive_src, (
+            "a re-drive that mints a new execution_id would blind the needle"
+        )
+        # The metadata builder lives in _execute_run (the re-drive calls it
+        # with the SAME execution_id); _emit_scheduled_message is its caller.
+        execute_src = inspect.getsource(SchedulerAdapter._execute_run)
+        assert '"execution_id": execution_id' in execute_src
+
+    def test_legacy_queued_versus_the_widened_heal(self, repo):
+        """(x) the widening adds 'failed-to-dispatch' ONLY; 'queued' is
+        already in the pre-existing OPEN set (so the lane grants it no new
+        behavior) and is never re-drive-eligible.
+
+        Design-vs-repo note: §8.3(x) says a handle-bearing legacy 'queued'
+        row is "NOT healed by the widened seams". Literally that is false —
+        the callback/heal were always keyed by handle and 'queued' was
+        always in _RECEIPT_OPEN_STATES. The load-bearing invariant is that
+        the WIDENING admits ftd only, which is what this pin asserts.
+        """
+        assert repo._RECEIPT_CORRECTABLE_STATES == repo._RECEIPT_OPEN_STATES + (
+            ExecutionStatus.FAILED_TO_DISPATCH.value,
+        )
+        assert ExecutionStatus.QUEUED.value not in repo._REDRIVABLE_RECEIPT_STATES
+        self._seed_execution(repo, "exec-X", status="queued",
+                             instance_id="inst-1", job_item_id="job-X")
+        assert repo.select_supervisor_candidates(
+            "2026-11-28T12:00:00+00:00", "2026-11-27T00:00:00+00:00", 200) == []
+
+    def test_malformed_json_metadata_never_raises_on_sqlite(self, src_engine, repo):
+        """DG-N2: the portable LIKE primary cannot parse JSON, so a
+        malformed metadata payload can never make the resolver UNKNOWN."""
+        from sqlalchemy import text
+
+        self._seed_message(src_engine, "msg-BAD", "exec-BAD")
+        with src_engine.begin() as conn:
+            conn.execute(text(
+                "UPDATE message_queue SET metadata = "
+                "'not-json{ \"scheduler\": {\"execution_id\": \"exec-BAD\"}}' "
+                "WHERE message_id = 'msg-BAD'"
+            ))
+        verdict = repo.resolve_execution_delivery(
+            "exec-BAD", lookback_cutoff="2026-11-27T00:00:00+00:00")
+        assert verdict.state.value == "live"
+
+    def test_redrive_attempts_atomic_bound(self, repo):
+        """DG-N1: the attempt bound lives INSIDE the atomic UPDATE."""
+        self._seed_execution(repo, "exec-N1", status="never-started",
+                             schedule_id="sched-n1")
+        for i in range(6):
+            assert repo.claim_execution_redrive(
+                "exec-N1", f"2026-11-27T0{i+1}:00:00+00:00", 2,
+                max_redrive_attempts=6) == "claimed"
+        assert repo.claim_execution_redrive(
+            "exec-N1", "2026-11-27T09:00:00+00:00", 2,
+            max_redrive_attempts=6) == "attempts-exceeded"
+        row = repo.get_latest_execution("sched-n1")
+        assert row.redrive_attempts == 6 and row.redrive_count == 0

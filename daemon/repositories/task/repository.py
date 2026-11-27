@@ -13,12 +13,16 @@ from typing import Any, Callable
 
 from sqlalchemy import (
     DateTime,
+    String,
+    and_,
     bindparam,
     case,
+    cast,
     delete as sql_delete,
     exists,
     func,
     literal,
+    or_,
     text,
 )
 from sqlalchemy.engine import Engine
@@ -863,6 +867,66 @@ class TaskRepository:
                 .where(Task.status == TaskStatus.RUNNING.value)
             )
             return db_session.exec(stmt).first()
+
+    def find_live_by_id(
+        self, execution_id: str, job_item_id: str | None = None
+    ) -> bool:
+        """True iff THIS execution has an in-flight delivery right now.
+
+        The DELIVERY-scoped liveness signal (the three sources, LIVE legs
+        only). It is NOT a replacement for ``find_running_by_instance``
+        (instance scope) — both run: the instance-scoped check is a
+        conservative veto for a slow start on a SHARED instance.
+        """
+        needle = f"%{execution_id}%"
+        job_match = (col(JobItem.job_id) == job_item_id) | (
+            (col(JobItem.source) == "scheduler")
+            & cast(JobItem.job_metadata, String).like(needle)
+        )
+        msg_match = (col(MessageQueue.source) == "scheduler") & cast(
+            MessageQueue.message_metadata, String
+        ).like(needle)
+        with SQLModelSession(self.engine) as db_session:
+            job_ids = (
+                select(JobItem.job_id)
+                .where(col(JobItem.deleted_at).is_(None))
+                .where(job_match)
+            )
+            msg_ids = select(MessageQueue.message_id).where(msg_match)
+            # (C) the Task decides the turn first.
+            live_task = (
+                select(Task.id)
+                .where(col(Task.status).in_(("pending", "running", "paused")))
+                .where(
+                    (col(Task.message_id).in_(msg_ids))
+                    | (col(Task.work_id).in_(job_ids))
+                )
+                .limit(1)
+            )
+            if db_session.exec(live_task).first() is not None:
+                return True
+            # (A) the queue's mirror of the turn.
+            live_job = (
+                select(JobItem.job_id)
+                .where(col(JobItem.deleted_at).is_(None))
+                .where(col(JobItem.admission_state).in_(("queued", "active")))
+                .where(job_match)
+                .limit(1)
+            )
+            if db_session.exec(live_job).first() is not None:
+                return True
+            # (B) the enqueue itself.
+            live_msg = (
+                select(MessageQueue.message_id)
+                .where(msg_match)
+                .where(
+                    col(MessageQueue.status).in_(
+                        ("pending", "ready", "processing", "retrying")
+                    )
+                )
+                .limit(1)
+            )
+            return db_session.exec(live_msg).first() is not None
 
     def find_suspended_turn_for_answer(
         self, instance_id: str
