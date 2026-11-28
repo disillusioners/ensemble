@@ -1023,6 +1023,21 @@ class TestP11BootNoBehaviorChange:
         # the tool-usage block takes. The token is disjoint from the other
         # markers over the span, so no other lane's hunk is carried by it.
         "central maintenance",
+        # ── SCHEDULED-FIRE-SUPERVISOR lane (2026-11-28, receipt-truth P11
+        #    gate fix) — the single marker ─────────────────────────────────
+        # The lane's sanctioned daemon/manager.py drift: the v5 receipt
+        # handles (`redrive_attempts` / `supervisor_terminalized_at`) and
+        # the W6 NOT NULL DEFAULT 0 correction (commits 82b492d85 /
+        # 3535a7730 / 1cafcc2c2). Mirrors the boot-recovery / tool-usage /
+        # central-maintenance blocks above. The hunk's own section header
+        # ("scheduled-fire supervisor") is pre-existing CONTEXT, not an
+        # added line, so the marker is carried by a minimal non-behavioral
+        # marker comment added to that hunk (the house precedent:
+        # checkpoint-retention-lane / boot-recovery). The token is disjoint
+        # from every other marker over the span (verified: zero added lines
+        # of 84124b57..HEAD carried it before this fix), so it sanctions
+        # exactly this lane's own hunk and no other lane's.
+        "scheduled-fire-supervisor",
     )
 
     # ── THE HUNK-MARKER CHECK'S BLIND SPOT (disclosed, not fixed) ────────

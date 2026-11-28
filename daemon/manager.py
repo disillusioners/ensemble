@@ -9381,7 +9381,8 @@ class InstanceManager:
             # v5 — scheduled-fire supervisor receipt truth (scheduled-fire
             # supervisor false-terminalization fix). SQLite counterpart:
             # 20261127_000001_add_schedule_execution_redrive_columns.sql.
-            # W6 — `redrive_attempts` is NOT NULL DEFAULT 0 on BOTH drivers
+            # scheduled-fire-supervisor lane (W6) — `redrive_attempts` is
+            # NOT NULL DEFAULT 0 on BOTH drivers
             # (the SQLModel field is NOT NULL); a NULL counter would make the
             # refusal-loop bound compare NULL and refuse every claim.
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redrive_attempts INTEGER NOT NULL DEFAULT 0",
