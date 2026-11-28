@@ -31,9 +31,6 @@ from daemon.tools.instance import (
 logger = logging.getLogger("husk-recovery")
 
 # ── constants (module-local) ──────────────────────────────────────────────
-HUSK_MIN_AGE_SECONDS = 900
-DEFAULT_HUSK_MIN_AGE_SECONDS = 86400
-CLASSIFY_CAP_PER_TICK = 200
 CLASS4_CAP_PER_TICK = 200
 OBSERVED_RETENTION_DAYS = 30
 OBSERVED_PRUNE_INTERVAL_S = 86400
@@ -59,6 +56,16 @@ ACT_DEFAULTS = {
     "retire": False,
     "terminalize": False,
 }
+
+#: The age floors of the never-dispatched family (R3). The 900 s floor
+#: applies to a STAMPED INBOUND only; every other kind carries the 86400 s
+#: floor. The floor is threaded PER KIND into the delegated detector leg.
+HUSK_MIN_AGE_SECONDS = 900
+DEFAULT_HUSK_MIN_AGE_SECONDS = 86400
+
+#: The shared candidate budget of the tick's steps (1)+(2) — the class-4
+#: rows never travel through this slice (they own CLASS4_CAP_PER_TICK).
+CLASSIFY_CAP_PER_TICK = 200
 ACTIONABLE_INTENTS = {"inbound-message", "schedule-fire", "spawn-brief"}
 MODES = {"observe", "act"}
 
@@ -269,6 +276,23 @@ def classify(candidate: Mapping[str, Any]) -> str:
     # live children / watchers
     if candidate.get("has_live_children") or candidate.get("pending_watcher"):
         return "ZOMBIE_WITH_LIVE_CHILDREN"
+
+    # the never-dispatched family (the tick's step 1) — the taxonomy of
+    # design D3.8: a stamped inbound with a durable payload is REDISPATCHABLE,
+    # a pre-spool row is REUSABLE (surface only), a spawn-brief with a live
+    # parent is RECONSTRUCTABLE (nudge the parent), a schedule key is
+    # REDISPATCHABLE with the schedule's durable prompt.
+    if candidate.get("source") == "never-dispatched":
+        kind = candidate.get("intent") or "unknown"
+        if kind == "inbound-message":
+            if candidate.get("spool_payload_available"):
+                return "RECOVERABLE_REDISPATCHABLE"
+            return "RECOVERABLE_REUSABLE_PAYLOAD_LOST"
+        if kind == "spawn-brief":
+            return "RECOVERABLE_RECONSTRUCTABLE"
+        if kind == "schedule-fire":
+            return "RECOVERABLE_REDISPATCHABLE"
+        return "RECOVERABLE_REUSABLE_PAYLOAD_LOST"
 
     # identity
     if not candidate.get("identity_resolved") and not candidate.get("identity_key"):
@@ -485,6 +509,180 @@ def stable_key(candidate: Mapping[str, Any], act: str) -> str:
     return f"husk-recovery:{instance_id}:{act}:v1"
 
 
+# ── step (1): the instance-side candidate pass ─────────────────────────────
+def _floor_for_intent(kind: str | None) -> int:
+    """The per-kind age floor (R3): 900 s for a stamped inbound, else 86400 s."""
+    if kind == "inbound-message":
+        return HUSK_MIN_AGE_SECONDS
+    return DEFAULT_HUSK_MIN_AGE_SECONDS
+
+
+def _instance_side_rows(manager: Any, *, now: datetime, limit: int) -> list[Any]:
+    """The instance-side candidate ROWS.
+
+    The lane's SQL is EXACTLY ``never_dispatched_state_expr()`` (the
+    single-home state expression) AND ``created_at < now - floor(kind)`` AND
+    the actionable-intent filter. NOTHING ELSE: every H leg (non-terminal,
+    spawn-stamp-only, children, the RAM question pack, the pause marker, the
+    evidence legs and the job-item leg) is DELEGATED to the detector.
+    """
+    from sqlalchemy import case, or_
+    from sqlmodel import Session, select
+
+    from daemon.repositories.instance.models import Instance
+    from daemon.repositories.instance.repository import never_dispatched_state_expr
+
+    kind_expr = Instance.instance_metadata["dispatch_intent"]["kind"].as_string()
+    fast_cut = (now - timedelta(seconds=HUSK_MIN_AGE_SECONDS)).isoformat()
+    slow_cut = (now - timedelta(seconds=DEFAULT_HUSK_MIN_AGE_SECONDS)).isoformat()
+    age_bound = case((kind_expr == "inbound-message", fast_cut), else_=slow_cut)
+    stmt = (
+        select(Instance)
+        .where(never_dispatched_state_expr())
+        .where(Instance.created_at < age_bound)
+        .where(
+            or_(
+                kind_expr.is_(None),
+                kind_expr.in_(tuple(sorted(ACTIONABLE_INTENTS))),
+            )
+        )
+        .limit(int(limit))
+    )
+    engine = getattr(manager, "engine", None)
+    if engine is None:
+        raise RuntimeError("husk-recovery: no engine for the instance-side pass")
+    with Session(engine) as session:
+        return list(session.exec(stmt).all())
+
+
+def _instance_info(row: Any) -> dict[str, Any]:
+    """The detector-shaped info dict for one instance row."""
+    info = row.to_dict() if hasattr(row, "to_dict") else dict(row)
+    info.setdefault("children", [])
+    return info
+
+
+def _instance_candidate(info: Mapping[str, Any], flagged: Mapping[str, Any]) -> dict[str, Any]:
+    """The lane candidate for one surviving never-dispatched instance.
+
+    IDENTITY (plan §5 conjunct 1): the stamp's ``key`` IS the mapping
+    key — ``inbound:{source_id}:{external_msg_id}`` (the mapping key),
+    ``scheduler:{source_id}:slot:{run_at}`` (the schedule key) or
+    ``spawn:{parent}:{child}`` (the spawn key).  It is read from the
+    SINGLE-HOME stamp reader (``read_intent``), never re-derived.
+    """
+    from daemon.services.dispatch_intent import intent_kind, read_intent
+
+    metadata = info.get("metadata") or {}
+    kind = intent_kind(metadata)
+    children = list(info.get("children") or [])
+    stamp = read_intent(metadata) or {}
+    stamp_key = stamp.get("key")
+    parent_id = info.get("parent_id")
+    # the schedule key is its own home (the refusal rule reads it
+    # separately); every other stamp key is the mapping key.
+    schedule_key = stamp_key if kind == "schedule-fire" else None
+    mapping_key = stamp_key if kind != "schedule-fire" else None
+    identity_resolved = bool(stamp_key) or bool(parent_id)
+    return {
+        "instance_id": info.get("instance_id"),
+        "status": info.get("status"),
+        "parent_id": parent_id,
+        "agent_id": info.get("agent_id"),
+        "metadata": metadata,
+        "info": dict(info),
+        "source": "never-dispatched",
+        "intent": kind,
+        # the SAME key the refusal rule (conjunct 2) and the stable key
+        # read — the candidate carries it under BOTH names so neither
+        # needs a second source of truth.
+        "intent_kind": kind,
+        "by_design": flagged.get("by_design"),
+        "identity_resolved": identity_resolved,
+        "identity_key": stamp_key,
+        "mapping_key": mapping_key,
+        "schedule_key": schedule_key,
+        "live_task_count": 0,
+        "live_jobitem": False,
+        "mq_ready_count": 0,
+        "has_live_children": bool(children),
+        "pending_watcher": 0,
+        "age": flagged.get("idle_seconds"),
+        "spool_payload_available": False,
+    }
+
+
+def tick_instance_side(
+    manager: Any,
+    *,
+    now: datetime,
+    limit: int = CLASSIFY_CAP_PER_TICK,
+) -> tuple[list[dict[str, Any]], bool]:
+    """The tick's step (1) — the instance-side candidate pass.
+
+    Returns ``(candidates, degraded)``. EVERY H leg is DELEGATED to the
+    Seam-B detector (``_husk_row_local_candidate`` for the row-local legs,
+    ``_husk_flagged_rows`` for the batched evidence legs) with the age
+    threshold threaded PER KIND. The lane never re-expresses a leg.
+    """
+    from daemon.constants import TERMINAL_INSTANCE_STATUSES
+    from daemon.services.dispatch_intent import intent_kind
+    from daemon.tools.instance_read import (
+        _husk_flagged_rows,
+        _husk_row_local_candidate,
+    )
+
+    try:
+        rows = _instance_side_rows(manager, now=now, limit=limit)
+    except Exception:
+        return [], True
+    if not rows:
+        return [], False
+
+    repo = getattr(manager, "_instance_repository", None)
+    if repo is None:
+        return [], True
+    ids = [row.instance_id for row in rows]
+    try:
+        children_map = repo.list_child_ids_for_parents(ids)
+    except Exception:
+        return [], True
+
+    infos: list[dict[str, Any]] = []
+    for row in rows:
+        info = _instance_info(row)
+        info["children"] = list(children_map.get(row.instance_id, []))
+        infos.append(info)
+
+    # DELEGATED row-local legs (age threshold threaded PER KIND).
+    local: list[tuple[dict[str, Any], int]] = []
+    for info in infos:
+        kind = intent_kind(info.get("metadata"))
+        age = _husk_row_local_candidate(
+            manager,
+            info,
+            now=now,
+            terminal_statuses=TERMINAL_INSTANCE_STATUSES,
+            threshold=_floor_for_intent(kind),
+        )
+        if age is not None:
+            local.append((info, age))
+    if not local:
+        return [], False
+
+    # DELEGATED batched evidence legs.
+    flagged, degraded = _husk_flagged_rows(
+        manager, local, threshold=CLASSIFY_CAP_PER_TICK
+    )
+    by_id = {row.get("instance_id"): row for row in flagged}
+    candidates = [
+        _instance_candidate(info, by_id[info["instance_id"]])
+        for info, _age in local
+        if info.get("instance_id") in by_id
+    ]
+    return candidates, degraded
+
+
 # ── tick_class4 ───────────────────────────────────────────────────────────
 def _is_timeout(exc: BaseException) -> bool:
     """True for a lapsed ``.result(timeout=...)`` (AC-C25(e)).
@@ -575,7 +773,21 @@ def build_husk_recovery_executor(
         refused: dict[str, int] = {}
         degraded = False
 
-        # class-4 candidates
+        # ── step (1): the instance-side never-dispatched candidate pass ──
+        now = datetime.now(timezone.utc)
+        instance_candidates: list[dict[str, Any]] = []
+        if mgr is not None:
+            try:
+                instance_candidates, leg_degraded = tick_instance_side(
+                    mgr, now=now, limit=CLASSIFY_CAP_PER_TICK
+                )
+            except Exception:
+                leg_degraded = True
+                instance_candidates = []
+            if leg_degraded:
+                degraded = True
+
+        # ── class-4 candidates (their OWN cap — never the shared slice) ──
         class4_rows = []
         try:
             if task_repo is not None:
@@ -590,10 +802,71 @@ def build_husk_recovery_executor(
                 "class-4 feed truncated at CLASS4_CAP_PER_TICK — oldest rows may be starved"
             )
 
-        # classify class-4
-        for row in class4_rows:
+        # The shared candidate slice (steps (1)+(2)) — the class-4 rows do
+        # NOT travel through it (they own CLASS4_CAP_PER_TICK).
+        shared_candidates = instance_candidates[:CLASSIFY_CAP_PER_TICK]
+
+        # classify the instance-side candidates
+        for cand in shared_candidates:
             scanned += 1
-            cand = _row_to_candidate(row)
+            cls = classify(cand)
+            by_class[cls] = by_class.get(cls, 0) + 1
+            observed_written = False
+            if ledger_repo is not None:
+                try:
+                    observed_written = _write_observed(
+                        ledger_repo, cand, cls, mode, acts, boot_id=lane_boot_id()
+                    )
+                except Exception:
+                    observed_written = False
+            if cls in (
+                "BY_DESIGN_IDLE",
+                "BY_DESIGN_IDLE_INFERRED",
+                "SESSION_IDLE_BY_DESIGN",
+                "COMPLETED_NOT_LANDED_CHILD",
+                "ZOMBIE_WITH_LIVE_CHILDREN",
+                "ZOMBIE_IDLE_SUSPECTED",
+                "AMBIGUOUS_SURFACE",
+            ):
+                # LEAVE / surface-only — never mutated in v1.
+                continue
+            rule = refusal_rule(
+                cand,
+                cls,
+                mode,
+                acts,
+                re_read=True,
+                ledger_repo=ledger_repo,
+                manager=mgr,
+            )
+            if rule is not None:
+                refused[rule] = refused.get(rule, 0) + 1
+                if ledger_repo is not None and (
+                    rule != "act-switch" or observed_written
+                ):
+                    try:
+                        _write_refused(ledger_repo, cand, cls, rule)
+                    except Exception:
+                        pass
+                continue
+            _act_on_candidate(
+                cand,
+                cls,
+                mgr=mgr,
+                ledger_repo=ledger_repo,
+                main_loop=main_loop,
+                mode=mode,
+                acts=acts,
+                acted=acted,
+                refused=refused,
+            )
+
+        # classify class-4 — their OWN cap, never the shared slice.
+        class4_candidates = [
+            _row_to_candidate(row) for row in class4_rows[:CLASS4_CAP_PER_TICK]
+        ]
+        for cand in class4_candidates:
+            scanned += 1
             cls = classify(cand)
             by_class[cls] = by_class.get(cls, 0) + 1
 
@@ -631,43 +904,17 @@ def build_husk_recovery_executor(
                 continue
 
             # act
-            if acts.get("terminalize", False) and mode == "act":
-                key = stable_key(cand, "terminalize")
-                if ledger_repo is not None and ledger_repo.has_key(key):
-                    # echo
-                    continue
-                # perform
-                try:
-                    coro = _perform_terminalize(mgr, cand, key, ledger_repo, main_loop)
-                    future = asyncio.run_coroutine_threadsafe(coro, main_loop)
-                    result = future.result(timeout=ACT_TIMEOUT_S)
-                    if result:
-                        acted["terminalize"] = acted.get("terminalize", 0) + 1
-                    else:
-                        # Conditional transition lost the race: the sink was
-                        # never invoked, so NO act row and the key stays
-                        # UNCLAIMED — re-classified and retried next tick.
-                        refused["race"] = refused.get("race", 0) + 1
-                        if ledger_repo is not None:
-                            try:
-                                _write_refused(ledger_repo, cand, cls, "race")
-                            except Exception:
-                                pass
-                except Exception as exc:
-                    logger.warning("terminalize act failed: %s", exc)
-                    # AC-C25(e): a timed-out act is recorded as
-                    # ``refused:timeout`` — the outcome is UNKNOWN, not
-                    # failed.  ``TimeoutError`` is the type both
-                    # ``concurrent.futures`` and ``asyncio`` raise for a
-                    # lapsed ``.result(timeout=...)``; the message probe
-                    # stays as a secondary signal.
-                    rule = "timeout" if _is_timeout(exc) else "race"
-                    refused[rule] = refused.get(rule, 0) + 1
-                    if ledger_repo is not None:
-                        try:
-                            _write_refused(ledger_repo, cand, cls, rule)
-                        except Exception:
-                            pass
+            _act_on_candidate(
+                cand,
+                cls,
+                mgr=mgr,
+                ledger_repo=ledger_repo,
+                main_loop=main_loop,
+                mode=mode,
+                acts=acts,
+                acted=acted,
+                refused=refused,
+            )
 
         # (4) lane-owned observed-row prune (n-b) — off the main loop.
         if ledger_repo is not None:
@@ -685,6 +932,84 @@ def build_husk_recovery_executor(
         return digest
 
     return _execute
+
+
+def _performer_for(act: str) -> Callable[..., Any] | None:
+    """The wired performer for an act name (late-bound).
+
+    Each performer takes the MAIN-LOOP coroutine shape
+    ``(mgr, cand, key, ledger_repo, main_loop) -> bool`` and writes its
+    ledger act row INSIDE the act's own transaction (the ``audit_sink``).
+    """
+    if act == "terminalize":
+        return _perform_terminalize
+    if act in ("redispatch", "nudge", "notify"):
+        return _perform_enqueue_act
+    if act == "retire":
+        return _perform_retire
+    return None
+
+
+def _act_on_candidate(
+    cand: Mapping[str, Any],
+    cls: str,
+    *,
+    mgr: Any,
+    ledger_repo: Any,
+    main_loop: Any,
+    mode: str,
+    acts: Mapping[str, bool],
+    acted: dict[str, int],
+    refused: dict[str, int],
+) -> None:
+    """Perform the classification's act (one mutation path, race-safe).
+
+    The act row is written INSIDE the act's own transaction (the
+    ``audit_sink`` hook) — the idempotency key is consumed only by a
+    COMMITTED act. A refused / raced / timed-out act writes NO act row
+    and leaves the key UNCLAIMED, so the next tick retries it.
+    """
+    if mode != "act":
+        return
+    act = _act_for_classification(cls)
+    if act is None:
+        return
+    if not acts.get(act, False):
+        return
+    performer = _performer_for(act)
+    if performer is None:
+        # The act is classified but its performer is not wired yet.
+        return
+    key = stable_key(cand, act)
+    if ledger_repo is not None and ledger_repo.has_key(key):
+        # echo — a COMMITTED act already claimed the key.
+        return
+    try:
+        coro = performer(mgr, cand, key, ledger_repo, main_loop)
+        future = asyncio.run_coroutine_threadsafe(coro, main_loop)
+        result = future.result(timeout=ACT_TIMEOUT_S)
+        if result:
+            acted[act] = acted.get(act, 0) + 1
+        else:
+            # Conditional transition lost the race: the sink was never
+            # invoked, so NO act row and the key stays UNCLAIMED.
+            refused["race"] = refused.get("race", 0) + 1
+            if ledger_repo is not None:
+                try:
+                    _write_refused(ledger_repo, cand, cls, "race")
+                except Exception:
+                    pass
+    except Exception as exc:
+        logger.warning("husk-recovery act %s failed: %s", act, exc)
+        # AC-C25(e): a timed-out act is recorded as ``refused:timeout`` —
+        # the outcome is UNKNOWN, not failed.
+        rule = "timeout" if _is_timeout(exc) else "race"
+        refused[rule] = refused.get(rule, 0) + 1
+        if ledger_repo is not None:
+            try:
+                _write_refused(ledger_repo, cand, cls, rule)
+            except Exception:
+                pass
 
 
 def _row_to_candidate(row: Any) -> dict[str, Any]:
