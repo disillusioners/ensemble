@@ -310,6 +310,9 @@ async def test_handle_message_calls_queue_enqueue(conn, mock_manager):
     
     # Configure mock source repo - not a duplicate
     mock_manager._source_repo.check_and_mark_processed = MagicMock(return_value=False)
+    mock_manager._source_repo.spool_inbound = MagicMock(return_value="new")
+    mock_manager._source_repo.mark_enqueued = MagicMock()
+    mock_manager._source_repo.mark_lost = MagicMock()
     
     # Mock InstanceMapper to return our test instance
     with patch('daemon.sources.registry.InstanceMapper') as MockInstanceMapper, \
@@ -411,6 +414,9 @@ async def test_handle_message_creates_instance_for_new_user(conn, mock_manager):
     
     # Configure mock source repo - not a duplicate
     mock_manager._source_repo.check_and_mark_processed = MagicMock(return_value=False)
+    mock_manager._source_repo.spool_inbound = MagicMock(return_value="new")
+    mock_manager._source_repo.mark_enqueued = MagicMock()
+    mock_manager._source_repo.mark_lost = MagicMock()
     
     # Mock InstanceMapper
     with patch('daemon.sources.registry.InstanceMapper') as MockInstanceMapper, \

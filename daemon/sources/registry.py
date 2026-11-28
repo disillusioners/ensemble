@@ -1205,6 +1205,12 @@ class SourceRegistry:
                         external_msg_id,
                     )
                     return
+                if _spool_decision not in ("new", "redrive"):
+                    raise RuntimeError(
+                        "unexpected spool decision "
+                        f"{_spool_decision!r}: source_id={source_id}, "
+                        f"external_message_id={external_msg_id}"
+                    )
             
             # Get or create instance via InstanceMapper
             mapper = InstanceMapper(self._source_repo, self._manager)
