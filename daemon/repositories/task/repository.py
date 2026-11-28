@@ -1904,6 +1904,58 @@ class TaskRepository:
     # Boot-consistency reconciler (fix/post-outage-recovery SCOPE b)
     # ------------------------------------------------------------------
 
+    def find_terminal_task_on_non_terminal_instances(self, limit: int = 200) -> list[dict[str, Any]]:
+        """Class-4 detection leg for the husk-recovery lane (C5b).
+
+        Non-terminal instances whose LATEST task has a terminal status
+        (completed/failed/cancelled), excluding the known-healthy turn-end
+        shape (instance status == 'idle' AND latest task == 'completed').
+        Newest-first, bounded by ``limit``. Status-agnostic over the task
+        status — the lane classifier applies the act split. New method:
+        ``classify_stranded_running_instances`` is untouched (its boot-epoch
+        short-circuit would hide every class-4 row on a running daemon).
+        """
+        from sqlalchemy import text as _text
+
+        sql = _text(
+            """
+            SELECT i.instance_id AS instance_id,
+                   i.status AS instance_status,
+                   i.parent_id AS parent_id,
+                   i.metadata AS metadata,
+                   t.id AS task_id,
+                   t.work_id AS work_id,
+                   t.status AS task_status,
+                   t.created_at AS task_terminal_at
+            FROM instances i
+            JOIN task t ON t.instance_id = i.instance_id
+            WHERE i.status NOT IN ('completed','error','terminated','failed')
+              AND t.id = (SELECT MAX(t2.id) FROM task t2 WHERE t2.instance_id = i.instance_id)
+              AND t.status IN ('completed','failed','cancelled')
+              AND NOT (i.status = 'idle' AND t.status = 'completed')
+              AND NOT EXISTS (
+                    SELECT 1 FROM task t3
+                    WHERE t3.instance_id = i.instance_id
+                      AND t3.status IN ('pending','running','paused','processing')
+              )
+            ORDER BY t.created_at DESC
+            LIMIT :limit
+            """
+        )
+        rows: list[dict[str, Any]] = []
+        with self.engine.connect() as conn:
+            try:
+                result = conn.execute(sql, {"limit": int(limit)})
+                for r in result.mappings().all():
+                    d = dict(r)
+                    d.setdefault("live_task_count", 0)
+                    d.setdefault("mq_ready_count", 0)
+                    d.setdefault("live_jobitem", False)
+                    rows.append(d)
+            except Exception:
+                rows = []
+        return rows
+
     def find_boot_consistency_candidates(
         self, boot_epoch: datetime
     ) -> list[dict[str, Any]]:

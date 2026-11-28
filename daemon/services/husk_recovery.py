@@ -397,10 +397,8 @@ def tick_class4(repo: Any = None, limit: int = CLASS4_CAP_PER_TICK) -> list[Any]
     """Return class-4 candidates from the repository (status-agnostic)."""
     if repo is None:
         return []
+    # The detection leg is single-homed on TaskRepository (C5b).
     method = getattr(repo, "find_terminal_task_on_non_terminal_instances", None)
-    if method is None:
-        # repo might be a task repository
-        method = getattr(repo, "find_terminal_task_on_non_terminal_instances", None)
     if method is None:
         return []
     try:
@@ -459,6 +457,10 @@ def build_husk_recovery_executor(
                 task_repo = mgr._task_repository
             elif mgr is not None and getattr(mgr, "task_repository", None) is not None:
                 task_repo = mgr.task_repository
+            elif eng is not None:
+                from daemon.repositories.task.repository import TaskRepository
+
+                task_repo = TaskRepository(eng)
         except Exception:
             task_repo = None
 
@@ -471,9 +473,7 @@ def build_husk_recovery_executor(
         # class-4 candidates
         class4_rows = []
         try:
-            if ledger_repo is not None:
-                class4_rows = tick_class4(ledger_repo, CLASS4_CAP_PER_TICK)
-            elif task_repo is not None:
+            if task_repo is not None:
                 class4_rows = tick_class4(task_repo, CLASS4_CAP_PER_TICK)
         except Exception:
             degraded = True
