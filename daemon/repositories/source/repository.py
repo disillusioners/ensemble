@@ -7,9 +7,9 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal, Sequence
 
-from sqlalchemy import delete as sql_delete, insert, text
+from sqlalchemy import delete as sql_delete, insert, text, update as sql_update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
@@ -1227,6 +1227,165 @@ class SQLModelSourceRepository:
                     f"external_message_id={external_message_id}"
                 )
                 return True  # Duplicate
+
+    # ── Seam A2: the inbound spool (tri-state) ──────────────────────────
+    # ``check_and_mark_processed`` above is BYTE-IDENTICAL (CG-2 hash pin).
+    # The registry ALONE uses the methods below; the mapper's True=duplicate
+    # wrapper keeps calling the bool method unchanged.
+
+    def spool_inbound(
+        self,
+        source_id: str,
+        external_message_id: str,
+        *,
+        payload: dict[str, Any],
+        edit_token: str | None = None,
+    ) -> Literal["new", "redrive", "dedup"]:
+        """Persist the inbound BEFORE the mint (W1) and decide delivery.
+
+        The state machine (seam-a §3) — the bool contract is NOT reused:
+
+        * absent row            → ONE INSERT (identity + 'marked' + payload
+          + token) → ``"new"`` (AC-A2.10: no insert-then-update — a
+          ``marked`` row with a NULL payload is a torn/corrupt T5 shape).
+        * state marked | lost   → unchanged → ``"redrive"`` (a prior
+          attempt never reached a delivery commit).
+        * state enqueued, same token (or both None) → ``"dedup"`` (legacy
+          DB-default rows are enqueued ⇒ dedup by construction, W-3).
+        * state enqueued, NEW non-NULL token → UPDATE state/payload/token
+          → ``"redrive"`` (W-8: an EDIT is always dispatched).
+
+        NO payload text is logged here (AC-A2.4) — ids and state only.
+        """
+        with Session(self.engine) as session:
+            now = datetime.now(timezone.utc).isoformat()
+            row = session.get(
+                ProcessedMessage, (source_id, external_message_id)
+            )
+            if row is None:
+                session.add(
+                    ProcessedMessage(
+                        source_id=source_id,
+                        external_message_id=external_message_id,
+                        processed_at=now,
+                        state="marked",
+                        payload=payload,
+                        edit_token=edit_token,
+                    )
+                )
+                try:
+                    session.commit()
+                    return "new"
+                except IntegrityError:
+                    # A concurrent first delivery won the PK race; re-read
+                    # it and apply the same state machine to the winner.
+                    session.rollback()
+                    row = session.get(
+                        ProcessedMessage, (source_id, external_message_id)
+                    )
+                    if row is None:  # pragma: no cover - defensive
+                        raise
+
+            if row.state in ("marked", "lost"):
+                return "redrive"
+            # state == 'enqueued' (includes pre-migration DB-default rows).
+            if edit_token is None or row.edit_token == edit_token:
+                return "dedup"
+            # W-8: a NEW non-NULL token on an enqueued row is an EDIT.
+            row.state = "marked"
+            row.payload = payload
+            row.edit_token = edit_token
+            row.updated_at = now
+            session.commit()
+            return "redrive"
+
+    def mark_enqueued(
+        self,
+        source_id: str,
+        external_message_id: str,
+        *,
+        instance_id: str | None = None,
+    ) -> None:
+        """After a delivery commit: state='enqueued', payload=NULL (R1).
+
+        ONE UPDATE — the payload clear and the state stamp are the same
+        write, so a crash cannot leave an 'enqueued' row holding content.
+        """
+        with Session(self.engine) as session:
+            session.exec(
+                sql_update(ProcessedMessage)
+                .where(
+                    ProcessedMessage.source_id == source_id,
+                    ProcessedMessage.external_message_id == external_message_id,
+                )
+                .values(
+                    state="enqueued",
+                    instance_id=instance_id,
+                    updated_at=datetime.now(timezone.utc).isoformat(),
+                    payload=None,
+                )
+            )
+            session.commit()
+
+    def mark_lost(
+        self,
+        source_id: str,
+        external_message_id: str,
+        *,
+        instance_id: str | None = None,
+        error_class: str | None = None,
+    ) -> None:
+        """On a loss exit: state='lost', payload KEPT (AC-A2.3).
+
+        ``error_class`` is carried by the A4 caller's ledger row; the spool
+        has no error_class column (the A2 model adds exactly 5 columns),
+        so it is used in the id-bearing DEBUG line only — never logged
+        with the payload.
+        """
+        with Session(self.engine) as session:
+            session.exec(
+                sql_update(ProcessedMessage)
+                .where(
+                    ProcessedMessage.source_id == source_id,
+                    ProcessedMessage.external_message_id == external_message_id,
+                )
+                .values(
+                    state="lost",
+                    instance_id=instance_id,
+                    updated_at=datetime.now(timezone.utc).isoformat(),
+                )
+            )
+            session.commit()
+        logger.debug(
+            "Spool row marked lost: source_id=%s, external_message_id=%s, "
+            "error_class=%s",
+            source_id,
+            external_message_id,
+            error_class,
+        )
+
+    def find_spool_rows(
+        self,
+        states: Sequence[str],
+        older_than: str,
+        limit: int,
+    ) -> list[ProcessedMessage]:
+        """Read-only selector for Seam C — NO lane logic here.
+
+        ``older_than`` is an ISO-8601 UTC string compared against the
+        TEXT ``processed_at`` column (the house timestamp frame).
+        """
+        with Session(self.engine) as session:
+            stmt = (
+                select(ProcessedMessage)
+                .where(
+                    col(ProcessedMessage.state).in_(list(states)),
+                    ProcessedMessage.processed_at < older_than,
+                )
+                .order_by(ProcessedMessage.processed_at)
+                .limit(limit)
+            )
+            return list(session.exec(stmt))
 
     def cleanup_old_processed_messages(
         self,

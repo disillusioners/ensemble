@@ -156,12 +156,46 @@ class InstanceMapping(SQLModel, table=True):
 
 
 class ProcessedMessage(SQLModel, table=True):
-    """SQLModel ProcessedMessage table for message deduplication."""
+    """SQLModel ProcessedMessage table for message deduplication.
+
+    Seam A2 — this row is ALSO the inbound spool (R1: one identity, one
+    table). ``payload`` holds the inbound message until a delivery
+    commit clears it; ``state`` is the tri-state decision of
+    :meth:`SQLModelSourceRepository.spool_inbound`.
+
+    THE TWO-DEFAULT DIVERGENCE (W-3 — deliberate, pinned by AC-A2.8):
+
+    * The DB column default is ``'enqueued'`` — a row that existed
+      BEFORE the A2 migration was handled by the pre-spool code and
+      must never be re-processed (dedup).
+    * The ORM default is ``'marked'`` — a NEW row is pending until a
+      durable enqueue / live injection commits, at which point
+      ``mark_enqueued`` flips it to ``'enqueued'`` and clears the payload.
+
+    A crash before that commit leaves ``'marked'`` with the payload
+    intact ⇒ the source redelivery is a ``'redrive'`` (at-least-once
+    DELIVERY); the inbound idempotency key keeps EXECUTION at-most-once.
+    """
+
     __tablename__ = "processed_external_messages"
 
     source_id: str = Field(primary_key=True)
     external_message_id: str = Field(primary_key=True)
     processed_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    #: The inbound payload (JSONB on PG, JSON/TEXT on SQLite). NULL on
+    #: ``enqueued`` rows (R1) — never logged, pruned by retention.
+    payload: dict[str, Any] | None = Field(
+        default=None, sa_column=Column("payload", JSONBType, nullable=True)
+    )
+    #: marked | enqueued | lost — ORM default 'marked' (see docstring).
+    state: str = Field(default="marked")
+    #: Best-effort pointer to the instance that handled the inbound.
+    instance_id: str | None = Field(default=None)
+    #: ISO-8601 UTC of the last state transition.
+    updated_at: str | None = Field(default=None)
+    #: A5 owns the discriminator; A2 only carries the column + token
+    #: semantics in ``spool_inbound`` (a NEW token ⇒ redrive, W-8).
+    edit_token: str | None = Field(default=None)
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for serialization."""
@@ -169,6 +203,10 @@ class ProcessedMessage(SQLModel, table=True):
             "source_id": self.source_id,
             "external_message_id": self.external_message_id,
             "processed_at": self.processed_at,
+            "state": self.state,
+            "instance_id": self.instance_id,
+            "updated_at": self.updated_at,
+            # Payload is NEVER serialized into a log/API surface (R1).
         }
 
 
