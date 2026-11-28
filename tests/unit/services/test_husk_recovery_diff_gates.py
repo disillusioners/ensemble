@@ -530,21 +530,30 @@ def test_ac_c19_detection_is_delegated_to_the_repository_leg():
 
     The class-4 leg's single home is
     ``TaskRepository.find_terminal_task_on_non_terminal_instances``
-    (C5b); with it patched to return nothing, the lane classifies
-    nothing.
+    (C5b); the rows it returns ARE the rows the lane sees (and the rows
+    it rejects are never candidates).
     """
     import daemon.services.husk_recovery as lane
 
     class _Repo:
-        def __init__(self) -> None:
+        def __init__(self, rows=()) -> None:
+            self.rows = list(rows)
             self.calls = 0
 
         def find_terminal_task_on_non_terminal_instances(self, limit=200):
             self.calls += 1
-            return []
+            return list(self.rows)
 
-    repo = _Repo()
-    assert lane.tick_class4(repo) == []
+    empty = _Repo()
+    assert lane.tick_class4(empty) == []
+    assert empty.calls == 1
+
+    row = {"instance_id": "zombie-0001", "task_status": "failed"}
+    repo = _Repo([row])
+    assert lane.tick_class4(repo) == [row], (
+        "the delegated leg's rows must reach the lane — a bypassed leg "
+        "returns nothing"
+    )
     assert repo.calls == 1
 
 
