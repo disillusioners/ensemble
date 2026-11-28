@@ -562,7 +562,13 @@ def _instance_info(row: Any) -> dict[str, Any]:
     return info
 
 
-def _instance_candidate(info: Mapping[str, Any], flagged: Mapping[str, Any]) -> dict[str, Any]:
+def _instance_candidate(
+    info: Mapping[str, Any],
+    flagged: Mapping[str, Any],
+    *,
+    spool_row: Any = None,
+    mapping_present: bool = True,
+) -> dict[str, Any]:
     """The lane candidate for one surviving never-dispatched instance.
 
     IDENTITY (plan §5 conjunct 1): the stamp's ``key`` IS the mapping
@@ -584,6 +590,26 @@ def _instance_candidate(info: Mapping[str, Any], flagged: Mapping[str, Any]) -> 
     schedule_key = stamp_key if kind == "schedule-fire" else None
     mapping_key = stamp_key if kind != "schedule-fire" else None
     identity_resolved = bool(stamp_key) or bool(parent_id)
+    # The TORN-pair verdicts (plan §12).  A torn pair is identified by
+    # the ABSENCE of a later write given the presence of an earlier one:
+    #
+    #   T2 — the instance ∧ its stamp are present but the MAPPING is
+    #        missing (W1+W2, no W3) ⇒ TORN_INSTANCE_WITHOUT_MAPPING;
+    #   T5 — the spool row is present but its PAYLOAD is NULL (W1's
+    #        single INSERT always carries it) ⇒ TORN_SPOOL_PAYLOAD;
+    #   T6 — the stamp is present but the SPOOL ROW is missing
+    #        (W2 without W1) ⇒ TORN_STAMP_WITHOUT_SPOOL.
+    #
+    # The lane NEVER repairs a torn pair by guessing — every torn class
+    # is a REFUSED + SURFACED row carrying the class code.
+    torn_class = None
+    if kind == "inbound-message" and stamp_key:
+        if spool_row is None:
+            torn_class = "TORN_STAMP_WITHOUT_SPOOL"
+        elif getattr(spool_row, "payload", None) is None:
+            torn_class = "TORN_SPOOL_PAYLOAD"
+        elif not mapping_present:
+            torn_class = "TORN_INSTANCE_WITHOUT_MAPPING"
     return {
         "instance_id": info.get("instance_id"),
         "status": info.get("status"),
@@ -608,8 +634,68 @@ def _instance_candidate(info: Mapping[str, Any], flagged: Mapping[str, Any]) -> 
         "has_live_children": bool(children),
         "pending_watcher": 0,
         "age": flagged.get("idle_seconds"),
-        "spool_payload_available": False,
+        "spool_payload_available": spool_row is not None
+        and getattr(spool_row, "payload", None) is not None,
+        "torn": torn_class is not None,
+        "torn_class": torn_class,
+        "mapping_present": mapping_present,
     }
+
+
+# ── step (2): the spool-side candidate pass ───────────────────────────────
+def spool_stamp_key(source_id: str, external_message_id: str) -> str:
+    """The stamp key of a spool row — the ONLY join key (AC-C20).
+
+    The spool's ``instance_id`` column is a BEST-EFFORT pointer, never
+    the join key: the lane joins the spool to the instances on the
+    STAMP key (``inbound:{source_id}:{external_msg_id}``), so a row
+    written by a path that minted no stamp never becomes a candidate.
+    """
+    from daemon.services.dispatch_intent import key_for_inbound
+
+    return key_for_inbound(source_id, external_message_id) or ""
+
+
+def tick_spool_side(
+    manager: Any,
+    *,
+    now: datetime,
+    limit: int = CLASSIFY_CAP_PER_TICK,
+) -> tuple[dict[str, Any], bool]:
+    """The tick's step (2) — the spool-side candidate pass.
+
+    Returns ``(index, degraded)`` where ``index`` maps the STAMP key to
+    the spool row that carries it.  The rows are read through the
+    DELEGATED repository selector (``find_spool_rows`` — Seam A's
+    read-only leg, no lane SQL over the spool table), bounded by the
+    shared candidate cap and the 900 s floor.
+
+    The index is what lets the instance-side pass answer the torn-pair
+    question (T5 / T6): a stamped inbound whose spool row is missing
+    (T6) or whose payload is NULL (T5) is a TORN pair — REFUSE +
+    SURFACE, never repaired by guessing.
+    """
+    source_repo = getattr(manager, "_source_repository", None)
+    if source_repo is None:
+        return {}, True
+    finder = getattr(source_repo, "find_spool_rows", None)
+    if finder is None:
+        return {}, True
+    older_than = (now - timedelta(seconds=HUSK_MIN_AGE_SECONDS)).isoformat()
+    try:
+        rows = finder(states=("marked", "lost"), older_than=older_than, limit=int(limit))
+    except Exception:
+        return {}, True
+    index: dict[str, Any] = {}
+    for row in rows or []:
+        source_id = getattr(row, "source_id", None)
+        ext_id = getattr(row, "external_message_id", None)
+        if not source_id or not ext_id:
+            continue
+        key = spool_stamp_key(source_id, ext_id)
+        if key:
+            index[key] = row
+    return index, False
 
 
 def tick_instance_side(
@@ -617,6 +703,7 @@ def tick_instance_side(
     *,
     now: datetime,
     limit: int = CLASSIFY_CAP_PER_TICK,
+    spool_index: Mapping[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """The tick's step (1) — the instance-side candidate pass.
 
@@ -624,9 +711,13 @@ def tick_instance_side(
     Seam-B detector (``_husk_row_local_candidate`` for the row-local legs,
     ``_husk_flagged_rows`` for the batched evidence legs) with the age
     threshold threaded PER KIND. The lane never re-expresses a leg.
+
+    ``spool_index`` is step (2)'s read-only spool index — the join to
+    the spool is on the STAMP KEY (AC-C20).  It answers the torn-pair
+    question (T5 / T6) for a stamped inbound.
     """
     from daemon.constants import TERMINAL_INSTANCE_STATUSES
-    from daemon.services.dispatch_intent import intent_kind
+    from daemon.services.dispatch_intent import intent_kind, read_intent
     from daemon.tools.instance_read import (
         _husk_flagged_rows,
         _husk_row_local_candidate,
@@ -654,6 +745,31 @@ def tick_instance_side(
         info["children"] = list(children_map.get(row.instance_id, []))
         infos.append(info)
 
+    # The MAPPING read (T2's leg) — DELEGATED to the source repository.
+    # A mapping read that cannot run DEGRADES the pass (conjunct 4):
+    # "no mapping" must never be guessed from an unreadable table.
+    mapping_present: dict[str, bool] = {}
+    source_repo = getattr(manager, "_source_repository", None)
+    mapper = (
+        getattr(source_repo, "get_instance_mapping_by_instance", None)
+        if source_repo is not None
+        else None
+    )
+    if mapper is not None:
+        for info in infos:
+            instance_id = info.get("instance_id") or ""
+            try:
+                mapping_present[instance_id] = mapper(instance_id) is not None
+            except Exception:
+                return [], True
+    else:
+        # No mapping leg available ⇒ every stamped candidate is AMBIGUOUS
+        # (fail-closed): the lane never claims "no mapping" from an
+        # absent reader.
+        mapping_present = {
+            info.get("instance_id") or "": True for info in infos
+        }
+
     # DELEGATED row-local legs (age threshold threaded PER KIND).
     local: list[tuple[dict[str, Any], int]] = []
     for info in infos:
@@ -675,11 +791,23 @@ def tick_instance_side(
         manager, local, threshold=CLASSIFY_CAP_PER_TICK
     )
     by_id = {row.get("instance_id"): row for row in flagged}
-    candidates = [
-        _instance_candidate(info, by_id[info["instance_id"]])
-        for info, _age in local
-        if info.get("instance_id") in by_id
-    ]
+    spool_index = dict(spool_index or {})
+    candidates = []
+    for info, _age in local:
+        instance_id = info.get("instance_id")
+        if instance_id not in by_id:
+            continue
+        stamp = read_intent(info.get("metadata") or {}) or {}
+        stamp_key = stamp.get("key")
+        spool_row = spool_index.get(stamp_key) if stamp_key else None
+        candidates.append(
+            _instance_candidate(
+                info,
+                by_id[instance_id],
+                spool_row=spool_row,
+                mapping_present=mapping_present.get(instance_id, True),
+            )
+        )
     return candidates, degraded
 
 
@@ -773,13 +901,29 @@ def build_husk_recovery_executor(
         refused: dict[str, int] = {}
         degraded = False
 
-        # ── step (1): the instance-side never-dispatched candidate pass ──
+        # ── step (2): the spool-side candidate pass (the stamp-key index)
         now = datetime.now(timezone.utc)
+        spool_index: dict[str, Any] = {}
+        if mgr is not None:
+            try:
+                spool_index, spool_degraded = tick_spool_side(
+                    mgr, now=now, limit=CLASSIFY_CAP_PER_TICK
+                )
+            except Exception:
+                spool_degraded = True
+                spool_index = {}
+            if spool_degraded:
+                degraded = True
+
+        # ── step (1): the instance-side never-dispatched candidate pass ──
         instance_candidates: list[dict[str, Any]] = []
         if mgr is not None:
             try:
                 instance_candidates, leg_degraded = tick_instance_side(
-                    mgr, now=now, limit=CLASSIFY_CAP_PER_TICK
+                    mgr,
+                    now=now,
+                    limit=CLASSIFY_CAP_PER_TICK,
+                    spool_index=spool_index,
                 )
             except Exception:
                 leg_degraded = True
