@@ -111,7 +111,7 @@ class TestResidueSweep:
         assert "SUPERSEDED by D7.9(2)(b)" in row
         assert "stamp ABSENT" in row
         assert "structural CONVERSATION" in row
-        assert "daemon/tools/instance.py:3483" in row
+        assert "daemon/tools/instance.py:3484" in row
 
     def test_b15d_plan_dir_kind_enumerations_are_complete(self):
         kinds = sorted(_design_kinds())

@@ -174,7 +174,7 @@ Evaluated in order; the first match wins. `intent` = the stamp's kind, or `unkno
 | Code | Definition | Disposition | Act |
 |---|---|---|---|
 | `BY_DESIGN_IDLE` | intent `none-by-design` (slash `/new`, typed `/new`, operator mapping route, API/UI spawn, room-join-only) | NOT a husk — excluded from H | none |
-| `BY_DESIGN_IDLE_INFERRED` | **SUPERSEDED by D7.9(2)(b) — restated:** pre-stamp row: stamp ABSENT ∧ structural CONVERSATION (`_is_user_facing_root`, def `daemon/tools/instance.py:3483`). The round-1 mapping conjuncts are WITHDRAWN (D7.9(1) — the mapping signal is DROPPED; the mapping-age conjunct is gone) | LEAVE — observe-only | none (ledger `observed` row so the count is honest) |
+| `BY_DESIGN_IDLE_INFERRED` | **SUPERSEDED by D7.9(2)(b) — restated:** pre-stamp row: stamp ABSENT ∧ structural CONVERSATION (`_is_user_facing_root`, def `daemon/tools/instance.py:3484`). The round-1 mapping conjuncts are WITHDRAWN (D7.9(1) — the mapping signal is DROPPED; the mapping-age conjunct is gone) | LEAVE — observe-only | none (ledger `observed` row so the count is honest) |
 | `PROTECTED_SURFACE` | any `_protection_reasons(...)` non-empty (chat-root, `leader`, protect marker) | surface, never mutate | `refused:protected` row + operator command rendered |
 | `AMBIGUOUS_SURFACE` | any evidence leg degraded/unavailable; state drifted since the candidate read; intent `unknown` AND not classifiable below | surface, never mutate | `refused:ambiguous` row |
 | `UNRECOVERABLE_IDENTITY_LOST` | no stamp, no mapping, no `parent_id`, no schedule link | REFUSE | `refused:identity-lost` row |
@@ -473,7 +473,7 @@ Addendum of record (2026-11-28). Supplements D1-D6; nothing above is rewritten. 
 
 ### D7.1 GATE 0 — the structural agent-kind gate (R7) — **superseded in part by D7.9 (cycle-2 correction: stamp-first ORDER; the mapping signal is dropped)**
 
-**Predicate (reused, unchanged):** `_is_user_facing_root(parent_id=…, source_type=…)` — `daemon/tools/instance.py:3483` (the `def` line — ONE citation form everywhere): parent empty ∧ `source_type ∈ CHAT_SOURCE_TYPES_FOR_ROOT` (frozenset, DEFINED at `daemon/tools/instance.py:3480` — N11; `repository.py:1355` is the base `CHAT_SOURCE_TYPES` tuple) (= `("telegram", "slack", "discord", "whatsapp")`, repository.py:1355); fail-closed on BOTH legs. It is the same predicate `_protection_reasons` uses for the `chat-root` reason (instance_ops.py:380-392), so **the by-design-exempt set equals the act surface's protected set** — an exemption can never become a mutation target. `source_type` is read from `instances.metadata["source_type"]`, written at spawn only when provided (instance_lifecycle.py:2439-2441).
+**Predicate (reused, unchanged):** `_is_user_facing_root(parent_id=…, source_type=…)` — `daemon/tools/instance.py:3484` (the `def` line — ONE citation form everywhere): parent empty ∧ `source_type ∈ CHAT_SOURCE_TYPES_FOR_ROOT` (frozenset, DEFINED at `daemon/tools/instance.py:3480` — N11; `repository.py:1355` is the base `CHAT_SOURCE_TYPES` tuple) (= `("telegram", "slack", "discord", "whatsapp")`, repository.py:1355); fail-closed on BOTH legs. It is the same predicate `_protection_reasons` uses for the `chat-root` reason (instance_ops.py:380-392), so **the by-design-exempt set equals the act surface's protected set** — an exemption can never become a mutation target. `source_type` is read from `instances.metadata["source_type"]`, written at spawn only when provided (instance_lifecycle.py:2439-2441).
 
 | Gate 0 output | Condition | Meaning for the empty/no-task family |
 |---|---|---|
