@@ -118,6 +118,12 @@ def test_down_drops_indexes_then_table_and_up_reapplies(scratch_runner):
     assert "husk_recovery_ledger" in inspect(engine).get_table_names()
 
 
+def test_only_the_marker_line_begins_with_down():
+    for line in MIGRATION_PATH.read_text(encoding="utf-8").splitlines():
+        if re.match(r"^--\s*DOWN", line):
+            assert line.strip() == "-- DOWN", f"stray DOWN-prefixed line: {line!r}"
+
+
 def test_no_semicolon_before_inline_comment():
     for line in MIGRATION_PATH.read_text(encoding="utf-8").splitlines():
         if line.lstrip().startswith("--"):

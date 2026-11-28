@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import inspect as py_inspect
 import re
 from pathlib import Path
 
@@ -123,6 +124,64 @@ def test_cleanup_prunes_old_spool_rows(repo):
     with Session(engine) as s:
         assert s.get(ProcessedMessage, ("s1", "old")) is None
         assert s.get(ProcessedMessage, ("s1", "new")) is not None
+
+
+# ── 0c — PG column materialization (the production gap) ───────────────
+
+
+def _pg_hook_statements() -> list[str]:
+    """The literal ``statements = [...]`` list from the real boot hook."""
+    import ast
+    import textwrap
+
+    from daemon.manager import InstanceManager
+
+    src = textwrap.dedent(py_inspect.getsource(InstanceManager._ensure_postgres_columns))
+    for node in ast.walk(ast.parse(src)):
+        if not isinstance(node, ast.Assign) or not any(
+            getattr(target, "id", None) == "statements" for target in node.targets
+        ):
+            continue
+        if not isinstance(node.value, ast.List):
+            continue
+        # One f-string statement elsewhere in the list makes a whole-list
+        # literal_eval fail; evaluate element-by-element and skip it.
+        found = []
+        for elt in node.value.elts:
+            try:
+                found.append(ast.literal_eval(elt))
+            except ValueError:
+                continue
+        if any("processed_external_messages" in s for s in found):
+            return found
+    pytest.fail("no processed_external_messages DDL list in _ensure_postgres_columns")
+
+
+def test_pg_boot_hook_materializes_exactly_the_five_spool_columns():
+    """0c: an ADDED column on an existing table needs the boot mirror.
+
+    The .sql runner is SQLite-only; without this entry ``spool_inbound``
+    hits a missing column on PG at promote (inbound blackout).
+    """
+    spool_ddl = [
+        s for s in _pg_hook_statements() if "processed_external_messages" in s
+    ]
+    assert spool_ddl == [
+        "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS payload JSONB",
+        "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT 'enqueued'",
+        "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS instance_id TEXT",
+        "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS updated_at TEXT",
+        "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS edit_token TEXT",
+    ]
+
+
+# ── 0d — DOWN marker hygiene ──────────────────────────────────────────
+
+
+def test_only_the_marker_line_begins_with_down():
+    for line in MIGRATION.read_text(encoding="utf-8").splitlines():
+        if re.match(r"^--\s*DOWN", line):
+            assert line.strip() == "-- DOWN", f"stray DOWN-prefixed line: {line!r}"
 
 
 # ── AC-A2.6 — migration idempotent UP / scoped DOWN ────────────────────

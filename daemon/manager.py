@@ -9398,6 +9398,21 @@ class InstanceManager:
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redriven_at VARCHAR",
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redrive_count INTEGER DEFAULT 0",
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redrive_reason VARCHAR",
+            # processed_external_messages spool columns (never-dispatched
+            # husk recovery, Seam A / A2, 2026-11-28): ADDED columns on an
+            # EXISTING table, so ``create_all`` does NOT materialize them
+            # on an already-migrated PG install and the .sql runner is a
+            # SQLite-only NO-OP. Without this mirror ``spool_inbound``
+            # hits a missing column on PG at promote ⇒ inbound blackout.
+            # SQLite counterpart (fresh DBs):
+            # daemon/migrations/versions/20261128_142000_add_processed_message_payload.sql.
+            # The 'enqueued' DB default is load-bearing (W-3): pre-spool
+            # rows were already handled and MUST dedup, never re-drive.
+            "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS payload JSONB",
+            "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT 'enqueued'",
+            "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS instance_id TEXT",
+            "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS updated_at TEXT",
+            "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS edit_token TEXT",
             # source_configs.autostart: whether a source auto-starts on boot
             "ALTER TABLE source_configs ADD COLUMN IF NOT EXISTS autostart BOOLEAN DEFAULT TRUE",
             # instance_ui_prefs.icon_tag: optional UI icon for existing prefs tables

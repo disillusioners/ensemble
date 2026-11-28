@@ -24,13 +24,16 @@
 -- DUAL-DRIVER NOTES: SQLite (this file) is the canonical DDL for a FRESH
 --   database; the runner skips "duplicate column name" on a second apply
 --   (idempotent UP). PostgreSQL gets the columns from SQLModel
---   create_all (the ProcessedMessage model carries them); the .sql runner
---   is a NO-OP on PG. New columns on an ALREADY-MIGRATED PG database are
---   a deferred tester item (AC-A2.8 PG leg) — no ``_ensure_postgres_columns``
---   mirror is added by this lane.
+--   create_all (the ProcessedMessage model carries them) on FRESH
+--   databases. On an ALREADY-MIGRATED PG database these ADDED columns
+--   are materialized by the boot mechanism
+--   ``InstanceManager._ensure_postgres_columns`` (daemon/manager.py),
+--   which mirrors all five ADD COLUMN statements with the same
+--   'enqueued' default. The .sql runner itself is a NO-OP on PG.
+--   Both halves are pinned by tests/unit/repositories/test_intake_spool.py.
 --
 -- No trailing-comment semicolons (the v0.29.3 fresh-SQLite boot lesson).
--- DOWN drops only the 5 columns this migration created, in reverse order.
+-- Teardown drops only the 5 columns this migration created, in reverse order.
 
 -- UP
 
