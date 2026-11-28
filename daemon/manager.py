@@ -1097,6 +1097,16 @@ class InstanceManager:
             EngineJob,
             EngineRun,
         )
+        # husk-recovery A0: register the ledger table BEFORE create_all so
+        # the PG boot path materializes it on existing PG databases. Precedent:
+        # the POK ledger (``POKWriteGateLedger``) rides the module import at
+        # ``from .repositories.pok.models import ...`` above — same pattern,
+        # one explicit import here because the ledger has its own module.
+        # Brand-new table ⇒ NO ``_ensure_postgres_columns`` mirror; the
+        # SQLite path is 20261128_132500_create_husk_recovery_ledger.sql.
+        from .repositories.husk_recovery.models import (  # noqa: F401  # husk-recovery A0: register before create_all
+            HuskRecoveryLedger,
+        )
 
         SQLModel.metadata.create_all(self._engine)
 

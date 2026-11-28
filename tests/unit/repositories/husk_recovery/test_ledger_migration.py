@@ -136,6 +136,40 @@ def test_check_vocabularies_match_the_model_constants():
     assert "HELD_USER_ORIGIN" not in HUSK_LEDGER_CLASSIFICATIONS
 
 
+def test_model_table_args_checks_match_the_migration_sets():
+    """Extend the .sql-equality pin to the MODEL surface (PG create_all).
+
+    A drift between the module constants and the model's declared
+    CHECKs would otherwise escape the pin above — the constants are
+    what this test reads, but ``create_all`` emits the model's
+    ``__table_args__``. Pin both against the migration's sets.
+    """
+    import re
+
+    from sqlalchemy import CheckConstraint
+
+    from daemon.repositories.husk_recovery.models import HuskRecoveryLedger
+
+    sql = MIGRATION_PATH.read_text(encoding="utf-8")
+    model_checks = {
+        c.name: str(c.sqltext)
+        for c in HuskRecoveryLedger.__table__.constraints
+        if isinstance(c, CheckConstraint)
+    }
+    assert set(model_checks) == {
+        "ck_husk_recovery_kind",
+        "ck_husk_recovery_classification",
+    }
+    for column in ("kind", "classification"):
+        m = re.search(
+            rf"{column}\s+IN\s*\(([^)]*)\)", model_checks[f"ck_husk_recovery_{column}"]
+        )
+        assert m, f"model CHECK for {column} has no IN list"
+        assert frozenset(re.findall(r"'([^']+)'", m.group(1))) == _parse_check_set(
+            sql, column
+        )
+
+
 def test_unknown_kind_and_classification_refused_by_migration_schema(scratch_runner):
     runner, engine = scratch_runner
     runner.apply_migration(runner.discover_migrations()[0])
