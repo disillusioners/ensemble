@@ -19,6 +19,15 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping
 
+# AC-C27 — the structural predicate and its chat-source set have EXACTLY
+# ONE home (``daemon/tools/instance.py``).  The lane imports both; it
+# never re-defines them and never carries a chat-source literal of its
+# own (a second copy could drift from the tool layer's).
+from daemon.tools.instance import (
+    CHAT_SOURCE_TYPES_FOR_ROOT,
+    _is_user_facing_root,
+)
+
 logger = logging.getLogger("husk-recovery")
 
 # ── constants (module-local) ──────────────────────────────────────────────
@@ -73,7 +82,17 @@ ACT_KIND_MAP = {
     "retire": "retired",
 }
 
-CHAT_SOURCE_TYPES_FOR_ROOT = frozenset({"telegram", "slack", "discord", "whatsapp"})
+CHAT_SOURCE_TYPES_FOR_ROOT = CHAT_SOURCE_TYPES_FOR_ROOT
+
+#: The ledger ``rule`` id per torn class (§12 / AC-C28).  A torn pair is
+#: REFUSED + SURFACED with its OWN class code — it is never folded into
+#: another rule, because the torn classes are counted separately so the
+#: observe phase can trend the stop-path generator before it is fixed.
+TORN_RULE_IDS = {
+    "TORN_INSTANCE_WITHOUT_MAPPING": "torn-instance-without-mapping",
+    "TORN_SPOOL_PAYLOAD": "torn-spool-payload",
+    "TORN_STAMP_WITHOUT_SPOOL": "torn-stamp-without-spool",
+}
 
 # Core gaps (reported, not worked around) — design D4 G1..G13.
 CORE_GAPS = [
@@ -171,19 +190,6 @@ def build_husk_recovery_spec(config: Any) -> list[Any]:
 
 
 # ── gate 0 ────────────────────────────────────────────────────────────────
-def _is_user_facing_root(parent_id: Any, source_type: Any) -> bool:
-    # Imported lazily to avoid circular import.
-    try:
-        from daemon.tools.instance import _is_user_facing_root as _real
-
-        return bool(_real(parent_id=parent_id, source_type=source_type))
-    except Exception:
-        # Fallback (should never be used — single definition rule).
-        if parent_id not in (None, "", []):
-            return False
-        return source_type in CHAT_SOURCE_TYPES_FOR_ROOT
-
-
 def gate0(stamp_kind: Any, parent_id: Any, source_type: Any) -> tuple[str, str]:
     """Return (outcome, detail): ('exempt','stamped'|'inferred') or ('proceed', kind|'unknown')."""
     kind = stamp_kind if stamp_kind not in (None, "unknown") else "unknown"
@@ -335,6 +341,13 @@ def refusal_rule(
         info = candidate if isinstance(candidate, Mapping) else {}
     instance_id = candidate.get("instance_id")
 
+    # 0 — a torn pair is REFUSED + SURFACED with its own class code
+    # (§12 / AC-C28).  It never reaches an act and is never folded into
+    # another rule.
+    torn_rule = TORN_RULE_IDS.get(classification)
+    if torn_rule is not None:
+        return torn_rule
+
     # 1 — identity resolved. Class 4's identity is the TASK row
     # (task.id + work_id + instance_id); other classes need a mapping key,
     # a parent_id, or a schedule key.
@@ -473,6 +486,18 @@ def stable_key(candidate: Mapping[str, Any], act: str) -> str:
 
 
 # ── tick_class4 ───────────────────────────────────────────────────────────
+def _is_timeout(exc: BaseException) -> bool:
+    """True for a lapsed ``.result(timeout=...)`` (AC-C25(e)).
+
+    ``concurrent.futures.TimeoutError`` and ``asyncio.TimeoutError`` are
+    both the builtin ``TimeoutError`` on Python 3.11+; the message probe
+    stays as a secondary signal for a wrapped timeout.
+    """
+    if isinstance(exc, TimeoutError):
+        return True
+    return "timeout" in str(exc).lower()
+
+
 def tick_class4(repo: Any = None, limit: int = CLASS4_CAP_PER_TICK) -> list[Any]:
     """Return class-4 candidates from the repository (status-agnostic)."""
     if repo is None:
@@ -574,11 +599,14 @@ def build_husk_recovery_executor(
 
             # observed row (dedup per instance+classification per boot)
             # Write observed row unless exempt? We write observed for all.
+            observed_written = False
             if ledger_repo is not None:
                 try:
-                    _write_observed(ledger_repo, cand, cls, mode, acts, boot_id=lane_boot_id())
+                    observed_written = _write_observed(
+                        ledger_repo, cand, cls, mode, acts, boot_id=lane_boot_id()
+                    )
                 except Exception:
-                    pass
+                    observed_written = False
 
             if cls in ("SESSION_IDLE_BY_DESIGN", "COMPLETED_NOT_LANDED_CHILD", "ZOMBIE_WITH_LIVE_CHILDREN", "ZOMBIE_IDLE_SUSPECTED"):
                 # surface only
@@ -591,10 +619,15 @@ def build_husk_recovery_executor(
             if rule is not None:
                 refused[rule] = refused.get(rule, 0) + 1
                 if ledger_repo is not None:
-                    try:
-                        _write_refused(ledger_repo, cand, cls, rule)
-                    except Exception:
-                        pass
+                    # AC-C31(a): the observe-mode ``refused:act-switch``
+                    # twin rides the observed row's key — it is written
+                    # only when the observed row was written, and it is
+                    # NOT an attempt (it never consumed the budget).
+                    if rule != "act-switch" or observed_written:
+                        try:
+                            _write_refused(ledger_repo, cand, cls, rule)
+                        except Exception:
+                            pass
                 continue
 
             # act
@@ -622,12 +655,17 @@ def build_husk_recovery_executor(
                                 pass
                 except Exception as exc:
                     logger.warning("terminalize act failed: %s", exc)
-                    refused["timeout" if "timeout" in str(exc).lower() else "race"] = refused.get(
-                        "timeout" if "timeout" in str(exc).lower() else "race", 0
-                    ) + 1
+                    # AC-C25(e): a timed-out act is recorded as
+                    # ``refused:timeout`` — the outcome is UNKNOWN, not
+                    # failed.  ``TimeoutError`` is the type both
+                    # ``concurrent.futures`` and ``asyncio`` raise for a
+                    # lapsed ``.result(timeout=...)``; the message probe
+                    # stays as a secondary signal.
+                    rule = "timeout" if _is_timeout(exc) else "race"
+                    refused[rule] = refused.get(rule, 0) + 1
                     if ledger_repo is not None:
                         try:
-                            _write_refused(ledger_repo, cand, cls, "race")
+                            _write_refused(ledger_repo, cand, cls, rule)
                         except Exception:
                             pass
 
@@ -674,7 +712,6 @@ def _row_to_candidate(row: Any) -> dict[str, Any]:
         "degraded": False,
         "identity_resolved": True,
         "identity_key": instance_id,
-        "attempts": 0,
         "info": {
             "instance_id": instance_id,
             "status": d.get("status") or "running",
@@ -859,13 +896,9 @@ def prune_observed(ledger_repo) -> int:
     ``observed`` rows. Returns the number of rows deleted.
     """
     cutoff = (datetime.now(timezone.utc) - timedelta(days=OBSERVED_RETENTION_DAYS)).isoformat()
-    total = 0
-    while True:
-        deleted = ledger_repo.prune_observed_before(cutoff, OBSERVED_PRUNE_BATCH)
-        total += int(deleted or 0)
-        if int(deleted or 0) < OBSERVED_PRUNE_BATCH:
-            break
-    return total
+    # ONE batch per tick (AC-C31(f)) — the prune is interval-gated, so a
+    # bounded batch keeps the tick's own latency predictable.
+    return int(ledger_repo.prune_observed_before(cutoff, OBSERVED_PRUNE_BATCH) or 0)
 
 
 def _maybe_prune_observed(ledger_repo, main_loop) -> None:

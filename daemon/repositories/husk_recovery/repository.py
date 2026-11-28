@@ -156,11 +156,29 @@ class HuskRecoveryLedgerRepository:
         return row is not None
 
     def attempts_for(self, instance_id: str) -> int:
-        """Count act rows + refused:race/timeout rows for this instance."""
+        """Count the ATTEMPTS made for this instance.
+
+        An attempt is a committed act row OR a refused try that actually
+        reached the act (``race`` / ``timeout``).  The observe-mode
+        ``refused:act-switch`` twin is NOT an attempt — it never reached
+        the act — and must never consume the poison-husk budget.
+        """
         statement = select(func.count(HuskRecoveryLedger.id)).where(
             HuskRecoveryLedger.instance_id == instance_id,
-            HuskRecoveryLedger.kind.in_(
-                ["redispatched", "nudged", "notified", "retired", "terminalized", "refused"]
+            (
+                HuskRecoveryLedger.kind.in_(
+                    [
+                        "redispatched",
+                        "nudged",
+                        "notified",
+                        "retired",
+                        "terminalized",
+                    ]
+                )
+                | (
+                    (HuskRecoveryLedger.kind == "refused")
+                    & (HuskRecoveryLedger.rule.in_(["race", "timeout"]))
+                )
             ),
         )
         with Session(self._engine) as session:

@@ -4287,7 +4287,12 @@ async def lifespan(app: FastAPI):
             _engine_svc.set_executor(
                 "husk-recovery",
                 build_husk_recovery_executor(
-                    main_loop=asyncio.get_running_loop()
+                    main_loop=asyncio.get_running_loop(),
+                    # AC-C15 (n-d): the manager is LATE-BOUND — the getter
+                    # reads ``manager`` at CALL time (never captured at
+                    # wiring time), exactly like the pilot's
+                    # ``get_dependency_bus as _get_pilot_bus``.
+                    manager_getter=_get_manager,
                 ),
             )
             _engine_svc.set_dependencies(
