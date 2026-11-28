@@ -19,8 +19,9 @@ import logging
 import random
 import time
 import uuid
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from daemon.constants import (
     INJECTION_ELIGIBLE_STATUSES,
@@ -94,6 +95,41 @@ def _new_intake_envelope(
 async def _bounded_intake(awaitable):
     """Bound ONE post-resolution await; deadline is read at call time."""
     return await asyncio.wait_for(awaitable, timeout=INTAKE_DEADLINE_S)
+
+
+def resolve_external_message_id(
+    metadata: Mapping[str, Any] | None,
+) -> tuple[str | None, str | None]:
+    """Flatten adapter metadata into ``(external_message_id, edit_token)``.
+
+    A5 / R2: Telegram and Discord nest their ids under a provider key;
+    the slash-interaction path deliberately carries NO id. Resolution
+    order: top-level ``message_id`` → ``telegram.message_id`` →
+    ``discord.message_id``. The edit discriminator is the provider's
+    native edit stamp — Telegram ``edit_date``; Discord ``edited_at``
+    (discord.py ``Message.edited_at``, surfaced as an ISO-8601 string by
+    the adapter's ADDITIVE inbound key). A falsy stamp (absent / 0)
+    means "not edited" ⇒ no token. Pure: no DB, no I/O, no side effects.
+    """
+    meta = metadata or {}
+    raw_id = meta.get("message_id")
+    if not raw_id:
+        raw_id = (meta.get("telegram") or {}).get("message_id")
+    if not raw_id:
+        raw_id = (meta.get("discord") or {}).get("message_id")
+    external_id = str(raw_id) if raw_id else None
+
+    token = None
+    for provider, discriminator in (
+        ("telegram", "edit_date"),
+        ("discord", "edited_at"),
+    ):
+        nested = meta.get(provider) or {}
+        value = nested.get(discriminator) if isinstance(nested, Mapping) else None
+        if value:
+            token = str(value)
+            break
+    return external_id, token
 
 
 async def _record_intake_failure(envelope: dict, exc: BaseException, source_repo) -> None:
@@ -1129,11 +1165,11 @@ class SourceRegistry:
         # stages are wrapped individually below (W-2).
         envelope = _new_intake_envelope(source_id, None, "unknown")
         try:
-            # Check for duplicates using the message_id from metadata
-            # Try multiple locations for message_id (telegram stores in nested dict)
-            external_msg_id = msg.metadata.get("message_id")
-            if not external_msg_id and msg.metadata.get("telegram"):
-                external_msg_id = msg.metadata.get("telegram", {}).get("message_id")
+            # A5: one resolver for the id AND the edit discriminator; the
+            # slash interaction resolves None (no spool row, no dedupe).
+            external_msg_id, _edit_token = resolve_external_message_id(
+                msg.metadata
+            )
             envelope["external_message_id"] = external_msg_id
             
             logger.debug(f"Checking for duplicate: external_msg_id={external_msg_id}")
@@ -1154,6 +1190,7 @@ class SourceRegistry:
                         "metadata": dict(msg.metadata or {}),
                         "external_user_id": msg.external_user_id,
                     },
+                    edit_token=_edit_token,
                 )
                 if _spool_decision == "dedup":
                     logger.info(
@@ -1252,18 +1289,14 @@ class SourceRegistry:
 
             # Mint intent (Seam A1): the mapper's spawn is the mint
             # point; the shared helper owns the three inbound shapes.
-            _meta = msg.metadata or {}
-            _ext_msg_id = (
-                _meta.get("message_id")
-                or (_meta.get("telegram") or {}).get("message_id")
-                or (_meta.get("discord") or {}).get("message_id")
-            )
+            # A5: consume the SAME resolved id (one definition, no
+            # second nested-id read).
             _mint_intent = build_inbound_intent(
                 source_id=source_id,
-                external_msg_id=_ext_msg_id,
+                external_msg_id=external_msg_id,
                 force_new=force_new,
                 command=command,
-                scheduler_meta=_meta.get("scheduler"),
+                scheduler_meta=(msg.metadata or {}).get("scheduler"),
             )
             envelope["intent"] = _mint_intent
             envelope["intent_kind"] = _mint_intent.get("kind", "unknown")
@@ -1299,6 +1332,35 @@ class SourceRegistry:
                     )
                     await _bounded_intake(adapter.send(confirmation))
                     logger.info(f"✅ Sent /new confirmation to user {msg.external_user_id}")
+                # AC-A5.3: a TYPED /new carries a real message id and
+                # this branch returns WITHOUT a durable enqueue —
+                # mark the spool row here, at the branch's own commit
+                # point, so a redelivery is a dedup and not a second
+                # /new. The slash interaction resolves None ⇒ no row
+                # was created and nothing is marked (AC-A5.4).
+                if external_msg_id:
+                    try:
+                        await _bounded_intake(
+                            asyncio.to_thread(
+                                lambda: self._source_repo.mark_enqueued(
+                                    source_id,
+                                    external_msg_id,
+                                    instance_id=instance_id,
+                                )
+                            )
+                        )
+                    except Exception as _mark_err:
+                        # Best-effort, same contract as the durable
+                        # path: a marking failure never undoes a
+                        # delivered confirmation.
+                        logger.warning(
+                            "Spool mark_enqueued failed after /new "
+                            "confirmation: source_id=%s, "
+                            "external_message_id=%s, error=%s",
+                            source_id,
+                            external_msg_id,
+                            type(_mark_err).__name__,
+                        )
                 return  # Don't queue to agent
             
             # Format source as "{source_id}:{external_user_id}"
