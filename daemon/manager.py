@@ -9,7 +9,7 @@ import contextlib
 import re
 import time
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping  # husk-recovery lane (Seam A/A1)
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12057,7 +12057,7 @@ class InstanceManager:
         version_tag: str | None = None,
         source_type: str | None = None,
         room_join: "RoomJoinSpec | None" = None,  # agent group chat P2 join-at-spawn (D-S3)
-        dispatch_intent: Mapping | None = None,
+        dispatch_intent: Mapping | None = None,  # husk-recovery lane (Seam A/A1)
     ) -> tuple[str, str | None]:
         """Create a new agent instance.
 
@@ -12118,7 +12118,7 @@ class InstanceManager:
             version_tag=version_tag,
             source_type=source_type,
             room_join=room_join,  # agent group chat P2 pass-through (D-S3)
-            dispatch_intent=dispatch_intent,
+            dispatch_intent=dispatch_intent,  # husk-recovery lane (Seam A/A1)
         )
 
     async def ensure_mcp_preloaded(
@@ -15324,7 +15324,7 @@ class InstanceManager:
         instance_id: str,
         terminal_reason: str = "aborted",
         audit_sink=None,
-        target_status=None,
+        target_status=None,  # husk-recovery lane (Seam C/C5c)
         expect_status=None,
         verdict_guard=None,
     ) -> bool:
@@ -15356,6 +15356,7 @@ class InstanceManager:
             target_status=target_status,
             expect_status=expect_status,
             verdict_guard=verdict_guard,
+            # husk-recovery lane (Seam C/C5c): evidence-preserving mode
         )
 
     async def hard_delete_instance(self, instance_id: str) -> dict[str, Any]:
