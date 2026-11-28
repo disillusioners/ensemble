@@ -1305,27 +1305,33 @@ class SQLModelSourceRepository:
         external_message_id: str,
         *,
         instance_id: str | None = None,
+        session=None,
     ) -> None:
         """After a delivery commit: state='enqueued', payload=NULL (R1).
 
         ONE UPDATE — the payload clear and the state stamp are the same
         write, so a crash cannot leave an 'enqueued' row holding content.
+
+        ``session`` (optional): when provided, the UPDATE runs on that
+        session and is NOT committed here (the caller owns the
+        transaction). When None (default), a fresh session is opened and
+        committed — the original behaviour.
         """
-        with Session(self.engine) as session:
-            session.exec(
-                sql_update(ProcessedMessage)
-                .where(
-                    ProcessedMessage.source_id == source_id,
-                    ProcessedMessage.external_message_id == external_message_id,
-                )
-                .values(
-                    state="enqueued",
-                    instance_id=instance_id,
-                    updated_at=datetime.now(timezone.utc).isoformat(),
-                    payload=None,
-                )
-            )
-            session.commit()
+        stmt = sql_update(ProcessedMessage).where(
+            ProcessedMessage.source_id == source_id,
+            ProcessedMessage.external_message_id == external_message_id,
+        ).values(
+            state="enqueued",
+            instance_id=instance_id,
+            updated_at=datetime.now(timezone.utc).isoformat(),
+            payload=None,
+        )
+        if session is None:
+            with Session(self.engine) as own:
+                own.exec(stmt)
+                own.commit()
+            return
+        session.exec(stmt)
 
     def mark_lost(
         self,
