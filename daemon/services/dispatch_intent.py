@@ -89,7 +89,9 @@ def build_intent(
     }
 
 
-def key_for_inbound(source_id: str, ext_id: str) -> str:
+def key_for_inbound(source_id: str, ext_id: str | None) -> str | None:
+    if ext_id is None:
+        return None
     return f"inbound:{source_id}:{ext_id}"
 
 
@@ -152,7 +154,7 @@ def build_inbound_intent(
         "inbound-message",
         "mapper-inbound",
         "intake",
-        key_for_inbound(source_id, str(external_msg_id)),
+        key_for_inbound(source_id, external_msg_id),
         900,
     )
 
