@@ -162,13 +162,10 @@ def never_dispatched_evidence_expr() -> tuple[ColumnElement[bool], ColumnElement
       (evidence ONLY — no status/version conjuncts) — the husk
       detector's probe.
 
-    The twin expression in ``ChildReportsService._ghost_child_filter``
-    (``daemon/services/child_reports.py``) is the OTHER canonical copy;
-    it is pinned in lockstep with
-    ``filter_never_dispatched_ids`` and is DELIBERATELY not re-pointed
-    at this factory in the nest-ops shakedown patch (the parent-completion
-    gate is out of that patch's blast radius) — the clean-up is routed,
-    not cancelled.
+    The strict-state signature is SINGLE-HOMED in
+    :func:`never_dispatched_state_expr` (this module): both the repository
+    probe and ``ChildReportsService._ghost_child_filter`` compose that one
+    factory, so the lockstep pin covers one expression, not two copies.
 
     No import cycle: this module already imports the two models the
     clauses reference.
@@ -182,6 +179,29 @@ def never_dispatched_evidence_expr() -> tuple[ColumnElement[bool], ColumnElement
         select(Task.id).where(Task.instance_id == Instance.instance_id)
     )
     return no_messages, no_tasks
+
+
+def never_dispatched_state_expr() -> ColumnElement[bool]:
+    """The strict NEVER-DISPATCHED STATE expression — SINGLE-HOMED (B-1).
+
+    ``idle ∧ version == 1 ∧ ¬∃msg ∧ ¬∃task`` — ONE combined boolean
+    ``Instance``-scoped expression, composed in the EXISTING clause order
+    of :meth:`SQLModelInstanceRepository.filter_never_dispatched_ids`
+    (status, version, no_messages, no_tasks). Callers apply ``~``
+    themselves where they need the complement. The EVIDENCE conjuncts
+    come from :func:`never_dispatched_evidence_expr` (UNCHANGED).
+
+    The compiled SQL is byte-identical to the legacy inline shape; both
+    the repository probe and ``ChildReportsService._ghost_child_filter``
+    compose this factory (no second copy).
+    """
+    no_messages, no_tasks = never_dispatched_evidence_expr()
+    return (
+        (Instance.status == InstanceStatus.IDLE.value)
+        & (Instance.version == 1)
+        & no_messages
+        & no_tasks
+    )
 
 
 # Safety cap on descendants loaded per page during root-based pagination.
@@ -1012,8 +1032,8 @@ class SQLModelInstanceRepository:
         2026-09-14 — DEFECT B). A "never-dispatched ghost" is a
         spawn-created child that has NEVER received any work: zero
         ``message_queue`` rows, zero ``task`` rows, still ``idle`` at
-        ``version == 1``. The predicate MUST stay in lockstep with the
-        canonical SQL expression
+        ``version == 1``. The predicate is SINGLE-HOMED in
+        :func:`never_dispatched_state_expr`, which is also composed by
         ``ChildReportsService._ghost_child_filter``
         (``daemon/services/child_reports.py`` — the parent-completion
         gate's live-children exclusion); a semantic-equivalence drift
@@ -1042,16 +1062,10 @@ class SQLModelInstanceRepository:
         """
         if not instance_ids:
             return set()
-        no_messages, no_tasks = never_dispatched_evidence_expr()
         stmt = (
             select(Instance.instance_id)
             .where(Instance.instance_id.in_(instance_ids))
-            .where(
-                Instance.status == InstanceStatus.IDLE.value,
-                Instance.version == 1,
-                no_messages,
-                no_tasks,
-            )
+            .where(never_dispatched_state_expr())
         )
         with SQLModelSession(self.engine) as db_session:
             rows = db_session.exec(stmt).all()

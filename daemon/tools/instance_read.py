@@ -2180,9 +2180,10 @@ def _build_health_report(
             "disagreement_pin": (
                 "ChildReportsService._ghost_child_filter / "
                 "InstanceRepository.filter_never_dispatched_ids "
-                "(the never-dispatched EVIDENCE signature — zero "
-                "message_queue rows, zero task rows, via the shared "
-                "expression never_dispatched_evidence_expr). "
+                "(both compose the single-homed strict-state factory "
+                "never_dispatched_state_expr; the EVIDENCE signature — zero "
+                "message_queue rows, zero task rows, comes from the "
+                "single-homed expression never_dispatched_evidence_expr). "
                 "EVIDENCE-CONJUNCT CONTAINMENT ONLY: every husk-flagged "
                 "row satisfies no-message-rows AND no-task-rows (via "
                 "that shared expression) AND non-terminal AND "
