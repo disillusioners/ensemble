@@ -404,3 +404,123 @@ async def test_a4_wired_sink_writes_one_intake_loss_row():
         assert rows == [("loss", "intake")]
     finally:
         dispatch_loss.configure_loss_repository(None)
+
+
+# ── F2 — injection-path mark_enqueued is best-effort (R1) ──────────────
+
+
+@pytest.mark.asyncio
+async def test_f2_injection_mark_enqueued_failure_is_best_effort(monkeypatch, caplog):
+    spool = _Spool()
+    spool.fail_mark_enqueued = True
+    manager = _Manager(status="running", live=True)
+    reg = _registry(monkeypatch, spool, manager)
+    losses = _loss_recorder(monkeypatch)
+    with caplog.at_level("WARNING"):
+        await reg._handle_message(SID, _msg())
+    assert len(manager.injection_calls) == 1
+    assert manager.enqueue_calls == []
+    assert losses == []
+    assert spool.state[EID] == "marked"  # mark failed -> not enqueued
+    mark_warnings = [
+        r for r in caplog.records
+        if r.levelname == "WARNING" and "mark_enqueued" in r.getMessage()
+    ]
+    assert len(mark_warnings) == 1
+
+
+# ── F3 — record_intake_loss runs off the event loop ────────────────────
+
+
+@pytest.mark.asyncio
+async def test_f3_record_intake_loss_runs_in_worker_thread(monkeypatch):
+    import threading
+
+    from sqlalchemy import create_engine
+    from sqlmodel import SQLModel
+
+    from daemon.repositories.husk_recovery.models import HuskRecoveryLedger
+    from daemon.repositories.husk_recovery.repository import HuskRecoveryLedgerRepository
+    from daemon.services import dispatch_loss
+
+    class _ThreadRecordingRepo(HuskRecoveryLedgerRepository):
+        def __init__(self, engine):
+            super().__init__(engine)
+            self.append_threads: list[int] = []
+
+        def append(self, row):
+            self.append_threads.append(threading.get_ident())
+            return super().append(row)
+
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(engine, tables=[HuskRecoveryLedger.__table__])
+    repo = _ThreadRecordingRepo(engine)
+    dispatch_loss.configure_loss_repository(repo)
+    try:
+        loop_thread = threading.get_ident()
+
+        # Exception path.
+        spool = _Spool()
+        manager = _Manager(enqueue_error=RuntimeError("boom"))
+        reg = _registry(monkeypatch, spool, manager)
+        try:
+            await reg._handle_message(SID, _msg())
+        except Exception:
+            pass
+        assert repo.append_threads, "append not called on exception path"
+        assert all(t != loop_thread for t in repo.append_threads)
+
+        # Cancellation path: records AND re-raises.
+        repo2 = _ThreadRecordingRepo(engine)
+        # reuse same engine but fresh repo instance for clean thread list
+        dispatch_loss.configure_loss_repository(repo2)
+        spool2 = _Spool()
+        manager2 = _Manager(enqueue_error=asyncio.CancelledError())
+        reg2 = _registry(monkeypatch, spool2, manager2)
+        with pytest.raises(asyncio.CancelledError):
+            await reg2._handle_message(SID, _msg())
+        assert repo2.append_threads, "append not called on cancellation path"
+        assert all(t != loop_thread for t in repo2.append_threads)
+    finally:
+        dispatch_loss.configure_loss_repository(None)
+
+
+# ── F4 — fail-closed spool decision ────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_f4_unknown_spool_decision_is_loud_loss(monkeypatch, caplog):
+    class _SpoolWeird(_Spool):
+        def spool_inbound(self, *a, **k):
+            super().spool_inbound(*a, **k)
+            return "weird"
+
+    spool = _SpoolWeird()
+    manager = _Manager()
+    reg = _registry(monkeypatch, spool, manager)
+    losses = _loss_recorder(monkeypatch)
+
+    # Capture the exception reaching the loss path to assert it names "weird".
+    captured: list[BaseException] = []
+    import daemon.sources.registry as regmod
+
+    orig = regmod._record_intake_failure
+
+    async def _capture(envelope, exc, source_repo):
+        captured.append(exc)
+        return await orig(envelope, exc, source_repo)
+
+    monkeypatch.setattr(regmod, "_record_intake_failure", _capture)
+    monkeypatch.setattr("daemon.sources.registry._record_intake_failure", _capture)
+
+    with caplog.at_level("ERROR"):
+        await reg._handle_message(SID, _msg())
+
+    assert manager.enqueue_calls == []
+    from daemon.sources.mapper import InstanceMapper
+    assert InstanceMapper.get_or_create_instance.call_count == 0
+    assert len(losses) == 1
+    assert losses[0]["error_class"] == "RuntimeError"
+    assert captured and "weird" in str(captured[0])
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1

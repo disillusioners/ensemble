@@ -288,3 +288,34 @@ async def test_a3_7_terminal_original_is_a_visible_second_delivery(monkeypatch):
     assert len(sub.live_tasks()) == 2  # (d) SECOND delivery is observable
     assert len(sub.mq) == 2
     assert spool.state[EID] == "enqueued"  # (e) payload cleared
+
+
+# ── F1 — id-less, non-/new inbound mints a stamp with key is None ──────
+
+
+@pytest.mark.asyncio
+async def test_f1_id_less_inbound_mints_none_key_stamp(monkeypatch):
+    from daemon.sources.base import IncomingMessage
+    from daemon.sources.mapper import InstanceMapper
+
+    spool = _FakeSpool()
+    sub = _Substrate()
+    reg = _registry(monkeypatch, spool, sub)
+
+    msg = IncomingMessage(
+        external_user_id="u-1",
+        content="hello world",
+        source_id=SID,
+        metadata={},  # no message_id -> id-less inbound
+    )
+
+    await reg._handle_message(SID, msg)
+
+    # The minted stamp must reach the mapper with key=None, never the
+    # degenerate "inbound:{sid}:None" string.
+    call = InstanceMapper.get_or_create_instance.call_args
+    stamp = call.kwargs.get("dispatch_intent") or call.args[-1] if call.args else None
+    # find dispatch_intent in kwargs
+    stamp = call.kwargs["dispatch_intent"]
+    assert stamp["key"] is None
+    assert stamp["key"] != f"inbound:{SID}:None"

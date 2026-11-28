@@ -8,6 +8,7 @@ from daemon.services.dispatch_intent import (
     DISPATCH_INTENT_KEY,
     DispatchIntentConflict,
     build_intent,
+    build_inbound_intent,
     intent_kind,
     key_for_inbound,
     key_for_job,
@@ -76,3 +77,25 @@ def test_conflicting_kind_raises_without_mutating_input():
     with pytest.raises(DispatchIntentConflict):
         merge_dispatch_intent(merged, other)
     assert merged[DISPATCH_INTENT_KEY]["kind"] == "none-by-design"
+
+
+# ── F1 — identity-less inbound stamp carries no key ────────────────────
+
+
+def test_f1_key_for_inbound_none_id_returns_none():
+    assert key_for_inbound("s", None) is None
+
+
+def test_f1_key_for_inbound_non_none_id_shape():
+    assert key_for_inbound("s", "m1") == "inbound:s:m1"
+
+
+def test_f1_build_inbound_intent_none_id_yields_none_key():
+    stamp = build_inbound_intent(
+        source_id="s",
+        external_msg_id=None,
+        force_new=False,
+        command=None,
+        scheduler_meta=None,
+    )
+    assert stamp["key"] is None
