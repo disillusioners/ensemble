@@ -1042,11 +1042,32 @@ class SourceRegistry:
             logger.debug(f"Checking for duplicate: external_msg_id={external_msg_id}")
             
             if external_msg_id:
-                is_dup = await asyncio.to_thread(self._source_repo.check_and_mark_processed, source_id, external_msg_id)
-                if is_dup:
+                # Seam A2/A3 — spool FIRST (W1 before W2: the mint below
+                # must never precede the durable payload write — T6 guard).
+                # CG-2: the bool contract stays byte-identical for the
+                # mapper wrapper; THIS call site alone moves to tri-state.
+                # A brand-new / re-driven row CONTINUES to the handler;
+                # only an 'enqueued' (delivery committed) row is a dedup.
+                _spool_decision = await asyncio.to_thread(
+                    self._source_repo.spool_inbound,
+                    source_id,
+                    external_msg_id,
+                    payload={
+                        "content": msg.content,
+                        "metadata": dict(msg.metadata or {}),
+                        "external_user_id": msg.external_user_id,
+                    },
+                )
+                if _spool_decision == "dedup":
                     logger.info(
                         f"Skipping duplicate message: source_id={source_id}, "
                         f"external_id={external_msg_id}"
+                    )
+                    logger.debug(
+                        "Spool dedup (delivery already committed): "
+                        "source_id=%s, external_message_id=%s",
+                        source_id,
+                        external_msg_id,
                     )
                     return
             
@@ -1353,7 +1374,37 @@ class SourceRegistry:
                 images=msg.images,
                 metadata=msg.metadata,
                 mission_id=_mission_id,
+                # A3: the inbound idempotency key. A crash between the
+                # enqueue commit and mark_enqueued re-drives into a
+                # JobItem dedup hit (idx_job_idempotency) whose phantom
+                # prelude is compensated — at-least-once DELIVERY,
+                # at-most-once EXECUTION while the original is non-terminal.
+                idempotency_key=(
+                    f"inbound:{source_id}:{external_msg_id}"
+                    if external_msg_id
+                    else None
+                ),
             )
+            # A3 / W6: mark AFTER the successful durable enqueue commit —
+            # never before it (M-A3-a). Best-effort (R1): a marking failure
+            # is loud but must not undo a delivered message; A4 owns the
+            # loss-row / stage envelope on the handler's exit paths.
+            if external_msg_id:
+                try:
+                    await asyncio.to_thread(
+                        self._source_repo.mark_enqueued,
+                        source_id,
+                        external_msg_id,
+                        instance_id=instance_id,
+                    )
+                except Exception as _mark_err:
+                    logger.warning(
+                        "Spool mark_enqueued failed after delivery: "
+                        "source_id=%s, external_message_id=%s, error=%s",
+                        source_id,
+                        external_msg_id,
+                        type(_mark_err).__name__,
+                    )
             if _mission_id:
                 await asyncio.to_thread(
                     attach_founding_message_fail_open,
