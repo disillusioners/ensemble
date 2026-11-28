@@ -1637,6 +1637,70 @@ def _activity_is_spawn_stamp_only(
     return 0.0 <= delta <= float(window_seconds)
 
 
+def _husk_gate0(info: dict[str, Any]) -> tuple[str, str]:
+    """Gate 0 of the husk detector — returns ``(intent, by_design)``.
+
+    ORDER IS LOAD-BEARING (R7, cycle-2 correction):
+
+    * a PRESENT stamp DECIDES — ``none-by-design`` ⇒ ``stamped`` (exempt);
+      an actionable kind ⇒ ``none`` (proceed, even on a conversation
+      root — that is how a lost Discord inbound is told apart from
+      ``/new``);
+    * an ABSENT stamp ⇒ the STRUCTURAL test
+      ``_is_user_facing_root(parent_id, source_type)`` — conversation ⇒
+      ``inferred`` (exempt, reported separately), work ⇒ ``none``.
+
+    Fail-closed: a missing / non-chat ``source_type`` is WORK. The
+    Discord mapping-id signal is DROPPED — it is the normal state, not
+    a discriminator.
+    """
+    # Lazy import: daemon/tools/instance.py imports this module, so a
+    # module-level import back into it would close an import cycle.
+    from .instance import _is_user_facing_root
+
+    from ..services.dispatch_intent import intent_kind
+
+    metadata = info.get("metadata")
+    intent = intent_kind(metadata)
+    if intent != "unknown":
+        return intent, "stamped" if intent == "none-by-design" else "none"
+    source_type = metadata.get("source_type") if isinstance(metadata, dict) else None
+    structural = _is_user_facing_root(
+        parent_id=info.get("parent_id"), source_type=source_type
+    )
+    return intent, "inferred" if structural else "none"
+
+
+def _by_design_row(
+    info: dict[str, Any], *, intent: str, by_design: str, age: int
+) -> dict[str, Any]:
+    """One observed by-design row — evidence for an operator disagreement."""
+    from .instance import _is_user_facing_root
+
+    metadata = info.get("metadata")
+    source_type = metadata.get("source_type") if isinstance(metadata, dict) else None
+    row = _flagged_row(
+        info,
+        idle_seconds=age,
+        detail=(
+            f"by-design idle ({by_design}); intent={intent}; "
+            "excluded from the husk list and count"
+        ),
+    )
+    row.update(
+        {
+            "intent": intent,
+            "by_design": by_design,
+            "parent_id": info.get("parent_id"),
+            "source_type": source_type,
+            "structural_user_facing_root": _is_user_facing_root(
+                parent_id=info.get("parent_id"), source_type=source_type
+            ),
+        }
+    )
+    return row
+
+
 def _husk_row_local_candidate(
     manager: Any,
     info: dict[str, Any],
@@ -1644,6 +1708,7 @@ def _husk_row_local_candidate(
     now: datetime,
     terminal_statuses: Any,
     threshold: int,
+    gate: tuple[str, str] | None = None,
 ) -> int | None:
     """The row-local legs of the husk predicate — the candidate's AGE.
 
@@ -1652,9 +1717,11 @@ def _husk_row_local_candidate(
     :data:`SPAWN_STAMP_WINDOW_SECONDS` of ``created_at`` — see
     :func:`_activity_is_spawn_stamp_only`) ∧ no children (E4, the
     per-row attach) ∧ no question pack (E5, RAM) ∧ no pause marker (E6)
-    ∧ age > threshold. ``None`` means "not a candidate". The BATCHED
-    evidence legs (E1/E2/E3) are resolved later, for the whole candidate
-    set at once — see :func:`_husk_flagged_rows`.
+    ∧ age > threshold. ``None`` means "not a candidate". Gate 0
+    (:func:`_husk_gate0`) runs FIRST: a by-design row is never a candidate,
+    whatever its other legs. The BATCHED evidence legs (E1/E2/E3) are
+    resolved later, for the whole candidate set at once — see
+    :func:`_husk_flagged_rows`.
 
     The activity conjunct used to be ``last_activity_at IS NULL``, which
     was BLIND to the spawned-but-never-dispatched class: the
@@ -1665,6 +1732,11 @@ def _husk_row_local_candidate(
     never-enqueued and the spawned-then-swept shapes.
     """
     if info.get("status") in terminal_statuses:
+        return None
+    _, by_design = gate if gate is not None else _husk_gate0(info)
+    if by_design != "none":
+        # Stamped / inferred by-design idles are exempt — excluded by
+        # NARROWING H, never by widening the evidence expression E.
         return None
     if not _activity_is_spawn_stamp_only(info):
         return None
@@ -1777,20 +1849,23 @@ def _husk_flagged_rows(
         # leg is satisfied (the [168 h, infinity) residual band).
         if instance_id in checkpoint_threads:
             continue
-        flagged.append(
-            _flagged_row(
-                info,
-                idle_seconds=age,
-                detail=(
-                    "never dispatched: no activity beyond the spawn stamp "
-                    "(last_activity_at is null, or it lies inside the "
-                    "spawn-stamp window of created_at), no task, no job "
-                    "item, no messages, no children, no question pack, no "
-                    "pause marker, no checkpoint rows; "
-                    f"age {age}s (threshold {threshold}s)"
-                ),
-            )
+        row = _flagged_row(
+            info,
+            idle_seconds=age,
+            detail=(
+                "never dispatched: no activity beyond the spawn stamp "
+                "(last_activity_at is null, or it lies inside the "
+                "spawn-stamp window of created_at), no task, no job "
+                "item, no messages, no children, no question pack, no "
+                "pause marker, no checkpoint rows; "
+                f"age {age}s (threshold {threshold}s)"
+            ),
         )
+        # Render fields (B-2): the stamp kind and the Gate-0 verdict.
+        # Actionable-stamped rows keep their kind; unstamped WORK rows
+        # render 'unknown'/'none'.
+        row["intent"], row["by_design"] = _husk_gate0(info)
+        flagged.append(row)
     return flagged, False
 
 
@@ -1881,6 +1956,10 @@ def _build_health_report(
     # The id list is the ONLY thing that survives the walk — the batched
     # evidence legs are resolved once, after the loop.
     husk_candidates: list[tuple[dict[str, Any], int]] = []
+    # Gate-0 exemptions are OBSERVED but never counted as husks (R6):
+    # stamped none-by-design vs pre-stamp structural conversation.
+    by_design_stamped: list[dict[str, Any]] = []
+    by_design_inferred: list[dict[str, Any]] = []
 
     # Compact cross-row state: the ONLY per-row field a detector needs
     # from another row is the parent's STATUS.
@@ -2059,15 +2138,41 @@ def _build_health_report(
             # settled once, after the walk, over the whole candidate
             # set — two round trips for the whole report, independent
             # of the fleet size.
+            gate = _husk_gate0(info)
             candidate_age = _husk_row_local_candidate(
                 manager,
                 info,
                 now=now,
                 terminal_statuses=TERMINAL_INSTANCE_STATUSES,
                 threshold=DEFAULT_HUSK_MIN_AGE_SECONDS,
+                gate=gate,
             )
             if candidate_age is not None:
                 husk_candidates.append((info, candidate_age))
+            elif gate[1] != "none":
+                # Only report a by-design row if it would OTHERWISE have
+                # been a husk candidate — the exemption is the only thing
+                # that removed it. Re-run the row-local legs with the
+                # gate forced to WORK (no DB writes, cheap probes).
+                otherwise_age = _husk_row_local_candidate(
+                    manager,
+                    info,
+                    now=now,
+                    terminal_statuses=TERMINAL_INSTANCE_STATUSES,
+                    threshold=DEFAULT_HUSK_MIN_AGE_SECONDS,
+                    gate=("unknown", "none"),
+                )
+                if otherwise_age is not None:
+                    observed = _by_design_row(
+                        info,
+                        intent=gate[0],
+                        by_design=gate[1],
+                        age=otherwise_age,
+                    )
+                    if gate[1] == "inferred":
+                        by_design_inferred.append(observed)
+                    else:
+                        by_design_stamped.append(observed)
 
         window_index += 1
     else:
@@ -2166,6 +2271,11 @@ def _build_health_report(
             "detector": "never-dispatched-husk",
             "instances": husk_flagged,
             "count": len(husk_flagged),
+            # Gate-0 exemptions are reported separately — never in the
+            # husk list or its count (R6). Stamped = positive declaration;
+            # inferred = pre-stamp structural conversation.
+            "by_design_stamped": by_design_stamped,
+            "by_design_inferred": by_design_inferred,
             # The evidence-leg state, ON THE ROW THAT CARRIES THE COUNT:
             # "degraded" means an evidence leg could not run, so this
             # count is a LOWER BOUND. Without it, a failed probe and a
