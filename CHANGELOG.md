@@ -5,6 +5,31 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.31.65] — 2026-11-28
+
+### Added — receipt-truth classifier for scheduled fires (commission scheduled-fire-supervisor-receipt)
+
+- Receipt-truth classifier — the scheduled-fire supervisor now classifies a fire's delivery lineage into SIX states (`LIVE` / `LANDED` / `DEAD` / `BEGAN` / `NO_DELIVERY` / `UNKNOWN`) instead of inferring liveness from the session instance's status.
+- Marker columns — `schedule_executions.redrive_attempts` (`INTEGER NOT NULL DEFAULT 0`) and `schedule_executions.supervisor_terminalized_at`, via the additive migration `daemon/migrations/versions/20261127_000001_add_schedule_execution_redrive_columns.sql`; the matching schema-heal ALTERs live in `daemon/manager.py` (the `redrive_attempts` counter is NOT NULL DEFAULT 0 on BOTH drivers — a NULL counter would make the refusal-loop bound compare NULL and refuse every claim).
+
+### Fixed — the scheduled-fire supervisor no longer false-terminalizes a legitimate long-running fire (commission scheduled-fire-supervisor-receipt)
+
+- No more flat-deadline verdict — the supervisor no longer judges a fire by the session instance's status or by a flat 180 s deadline; a legitimate long-running fire (the 63-minute incident) is no longer written `failed-to-dispatch` and re-written on every 300 s tick.
+- Liveness keys on the fire's OWN delivery lineage (JobItem / MessageQueue / Task); a `completed` instance is no longer treated as dead lineage.
+- The delivery-completed callback and the heal seam can now close a wrongly-terminalized receipt; terminalization is sticky and idempotent.
+- Re-drives refuse while delivery lineage exists (the residual second-delivery vector is now designed, not incidental); the re-drive cap no longer counts refused attempts.
+
+### Changed — supervisor log levels (commission scheduled-fire-supervisor-receipt)
+
+- The first terminalization of a receipt logs at WARNING; repeat terminalizations log at INFO.
+
+### Known limitations (honest)
+
+- The 48 legacy `queued`/NULL receipt rows and 15 queued/NULL receipts are a DATA BACKFILL (operator decision) — NOT addressed by this release.
+- Historical false `failed-to-dispatch` rows are not rewritten.
+- PostgreSQL runtime execution of the new lineage SQL was not exercised in this lane (compile-verified only).
+- The frontend tree-level P11 pin remains red upstream (`bd86f6aa7`).
+
 ## [v0.31.61] — 2026-11-26
 
 ### Added — Truthful schedule listing + live-scoped label namespace, Phase 1 (commission schedule-listing-truth-phase1)
