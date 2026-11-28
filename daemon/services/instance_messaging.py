@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 from daemon.services.timestamps import now_utc_iso, now_utc_naive
 from daemon.services.event_registry import record as _event_registry_record
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
@@ -2522,6 +2522,7 @@ class InstanceMessagingService:
         work_id_required: bool = False,
         image_refs: list[str] | None = None,
         mission_id: str | None = None,
+        audit_sink: "Callable[[Any], None] | None" = None,
     ) -> _PreparedEnqueueContext:
         """Shared prelude for ``enqueue_message``.
 
@@ -3116,6 +3117,13 @@ class InstanceMessagingService:
             )
             session.add(event)
 
+            # husk-recovery lane: optional in-transaction act-row sink.
+            # Called INSIDE this WriteGuardSession, before commit, so the
+            # lane's ledger act row + idempotency-key claim commit WITH
+            # the enqueue (a duplicate key raises IntegrityError ⇒ rollback).
+            if audit_sink is not None:
+                audit_sink(session)
+
             session.commit()
             # Phase 5 event registry — class-2 bridge (T5.4/L-10): observe
             # the durable MESSAGE_RECEIVED row AFTER the commit.
@@ -3377,6 +3385,7 @@ class InstanceMessagingService:
         idempotency_key: str | None = None,
         dispatch_chain: dict[str, Any] | None = None,
         mission_id: str | None = None,
+        audit_sink: "Callable[[Any], None] | None" = None,
     ) -> "AsyncMessageResult":
         """Submit a message to the queue as a JobItem (Option B).
 
@@ -3654,6 +3663,9 @@ class InstanceMessagingService:
             # audit column carries refs and the checkpoint kwargs
             # stamp survives via ``_build_graph_input`` later.
             image_refs=image_refs,
+            # husk-recovery lane: in-transaction act-row sink (default None
+            # = byte-identical for every existing caller).
+            audit_sink=audit_sink,
         )
 
         # Preserve the historical synchronous side effects from the

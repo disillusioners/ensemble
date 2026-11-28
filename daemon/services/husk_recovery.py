@@ -62,6 +62,15 @@ TERMINAL_REASON_MAP = {
 TERMINALIZE_GRACE_S = 900
 TERMINALIZE_CAP_PER_TICK = 5
 
+# The ledger ``kind`` written by each act's IN-TRANSACTION sink (§11.3/§11.5).
+ACT_KIND_MAP = {
+    "terminalize": "terminalized",
+    "redispatch": "redispatched",
+    "nudge": "nudged",
+    "notify": "notified",
+    "retire": "retired",
+}
+
 CHAT_SOURCE_TYPES_FOR_ROOT = frozenset({"telegram", "slack", "discord", "whatsapp"})
 
 # Core gaps (reported, not worked around) — design D4 G1..G13.
@@ -530,6 +539,16 @@ def build_husk_recovery_executor(
                     result = future.result(timeout=ACT_TIMEOUT_S)
                     if result:
                         acted["terminalize"] = acted.get("terminalize", 0) + 1
+                    else:
+                        # Conditional transition lost the race: the sink was
+                        # never invoked, so NO act row and the key stays
+                        # UNCLAIMED — re-classified and retried next tick.
+                        refused["race"] = refused.get("race", 0) + 1
+                        if ledger_repo is not None:
+                            try:
+                                _write_refused(ledger_repo, cand, cls, "race")
+                            except Exception:
+                                pass
                 except Exception as exc:
                     logger.warning("terminalize act failed: %s", exc)
                     refused["timeout" if "timeout" in str(exc).lower() else "race"] = refused.get(
@@ -590,6 +609,46 @@ def _row_to_candidate(row: Any) -> dict[str, Any]:
     return cand
 
 
+def make_act_sink(
+    *,
+    instance_id: str,
+    act: str,
+    classification: str,
+    key: str,
+    rule: str | None = None,
+    evidence: Mapping[str, Any] | None = None,
+    boot_id: str | None = None,
+) -> Callable[[Any], None]:
+    """Build the IN-TRANSACTION ledger sink for one act (§11.3, §11.5).
+
+    The returned closure is handed to the act's write transaction
+    (``terminate_instance``'s ``audit_sink`` for terminalize/retire; the
+    enqueue session's ``audit_sink`` for redispatch/nudge/notify). It
+    stages the act row on the SAME session via ``session.add`` — the
+    row (and its UNIQUE ``idempotency_key`` claim) COMMIT with the act,
+    or are DISCARDED with the rollback on race / refusal. The key is
+    consumed ONLY by a committed act.
+    """
+    def _sink(session: Any) -> None:
+        from daemon.repositories.husk_recovery.models import HuskRecoveryLedger
+
+        row = HuskRecoveryLedger(
+            kind=ACT_KIND_MAP.get(act, act),
+            instance_id=instance_id,
+            classification=classification,
+            rule=rule,
+            actor="husk-recovery",
+            action=act,
+            outcome="committed",
+            idempotency_key=key,
+            evidence=dict(evidence or {}),
+            boot_id=boot_id,
+        )
+        session.add(row)
+
+    return _sink
+
+
 async def _perform_terminalize(mgr, cand, key, ledger_repo, main_loop) -> bool:
     instance_id = cand.get("instance_id")
     task_status = cand.get("task_status") or cand.get("latest_task_status")
@@ -605,43 +664,76 @@ async def _perform_terminalize(mgr, cand, key, ledger_repo, main_loop) -> bool:
             ts = None
         return ts == task_status
 
-    audit_sink = None
-    if ledger_repo is not None:
-        def _sink(session):
-            # in-txn append is handled by ledger_repo.append on commit;
-            # here we just record intent; the act row is appended after
-            # commit via ledger_repo. For true in-txn, we'd need session
-            # access; keep simple.
-            pass
-        audit_sink = _sink
-
+    sink = make_act_sink(
+        instance_id=instance_id,
+        act="terminalize",
+        classification="ZOMBIE_TERMINALIZE_TO_MATCH",
+        key=key,
+        rule="gate1-verdict-map",
+        evidence={
+            "task_id": cand.get("task_id"),
+            "work_id": cand.get("work_id"),
+            "task_status": task_status,
+            "task_terminal_at": cand.get("task_terminal_at"),
+        },
+    )
+    # The sink (with the act row + key claim) runs INSIDE terminate_instance's
+    # WriteGuardSession; on race/refusal the guard returns before the sink is
+    # invoked, so NO act row is written and the key stays UNCLAIMED.
     ok = await mgr.terminate_instance(
         instance_id,
         terminal_reason=reason,
-        audit_sink=None,
+        audit_sink=sink,
         target_status=target_status,
         expect_status="running",
         verdict_guard=_guard,
     )
-    if ok and ledger_repo is not None:
-        try:
-            from daemon.repositories.husk_recovery.models import HuskRecoveryLedger
-
-            row = HuskRecoveryLedger(
-                kind="terminalized",
-                instance_id=instance_id,
-                classification="ZOMBIE_TERMINALIZE_TO_MATCH",
-                rule="gate1-verdict-map",
-                actor="husk-recovery",
-                action="terminalize",
-                outcome="committed",
-                idempotency_key=key,
-                evidence={"task_status": task_status},
-            )
-            ledger_repo.append(row)
-        except Exception:
-            pass
     return bool(ok)
+
+
+async def _perform_enqueue_act(
+    mgr, cand, key, act, *, message: str, source: str,
+) -> bool:
+    """REDISPATCH / NUDGE / NOTIFY: enqueue + ledger act row in ONE txn.
+
+    The manager facade's ``audit_sink`` kwarg (default None) forwards the
+    closure into ``_prepare_enqueued_message``'s WriteGuardSession, where
+    it stages the act row before that session's commit. A duplicate key
+    raises IntegrityError at commit ⇒ the enqueue + act row roll back
+    together (at-most-once). Refused / timed-out acts never reach here.
+    """
+    instance_id = cand.get("instance_id")
+    sink = make_act_sink(
+        instance_id=instance_id,
+        act=act,
+        classification=cand.get("classification") or "RECOVERABLE_REDISPATCHABLE",
+        key=key,
+        rule=None,
+        evidence={"intent_kind": cand.get("intent_kind")},
+    )
+    result = await mgr.enqueue_message_job(
+        instance_id,
+        message=message,
+        source=source,
+        idempotency_key=key,
+        audit_sink=sink,
+    )
+    return result is not None
+
+
+async def _perform_retire(mgr, cand, key, *, reason: str) -> bool:
+    """RETIRE (OWNER_GONE only, switch OFF by default): terminate + act row in ONE txn."""
+    instance_id = cand.get("instance_id")
+    sink = make_act_sink(
+        instance_id=instance_id,
+        act="retire",
+        classification="UNRECOVERABLE_OWNER_GONE",
+        key=key,
+        rule=reason,
+    )
+    return bool(await mgr.terminate_instance(
+        instance_id, terminal_reason=reason, audit_sink=sink,
+    ))
 
 
 def _write_observed(ledger_repo, cand, cls, mode, acts):

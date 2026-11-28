@@ -12361,6 +12361,7 @@ class InstanceManager:
         idempotency_key: str | None = None,
         dispatch_chain: dict[str, Any] | None = None,
         mission_id: str | None = None,
+        audit_sink=None,  # husk-recovery: in-txn act-row sink (default None)
     ) -> AsyncMessageResult:
         """POC variant of :meth:`enqueue_message` that also creates a JobItem mirror.
 
@@ -12405,6 +12406,7 @@ class InstanceManager:
             # Proposal B PR1: the mission carrier MUST cross the facade
             # (Facade-Forwarding Discipline — see enqueue_message above).
             mission_id=mission_id,
+            audit_sink=audit_sink,  # husk-recovery in-txn act-row sink
         )
 
     async def _process_message_with_tracking(
