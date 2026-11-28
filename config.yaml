@@ -566,6 +566,11 @@ services:
   waiting_children_watchdog_interval_seconds: ${SERVICES_WAITING_CHILDREN_WATCHDOG_INTERVAL_SECONDS:-3600}
   waiting_children_watchdog_hang_threshold_seconds: ${SERVICES_WAITING_CHILDREN_WATCHDOG_HANG_THRESHOLD_SECONDS:-3600}
 
+  # Orphan-watcher sweep cadence (P0.5 fix: yaml entry + pass-through).
+  orphan_watcher_sweep_interval_seconds: ${SERVICES_ORPHAN_WATCHER_SWEEP_INTERVAL_SECONDS:-90}
+  # Husk-recovery lane cadence.
+  husk_recovery_interval_seconds: ${SERVICES_HUSK_RECOVERY_INTERVAL_SECONDS:-300}
+
 # Job System Settings
 job_system:
   job_retry_scheduler_enabled: null  # null/empty = disabled. Set to true to enable background retry polling.
