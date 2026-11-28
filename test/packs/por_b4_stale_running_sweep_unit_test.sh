@@ -9,9 +9,16 @@
 #   tests/unit/services/test_stale_running_sweep_pins.py
 #   tests/unit/services/test_stale_running_sweep_rider_pins.py
 #   tests/unit/services/test_supervisor_riders_b4_pins.py
-#   Total: 80 nodes (mechanical `--collect-only` census RE-DERIVED in the
-#   tidier-closure pass, pre-commit working tree on base `b46c6ed13`:
-#   20 + 11 + 49 = 80 collected, RC=0, 0 collection errors).
+#   Total: 84 nodes (mechanical `--collect-only` census RE-STAMPED 2026-11-28
+#   on the post-merge tree `c97904ae7` — lane `fix/scheduled-fire-supervisor-
+#   receipt` + origin/latest `02b671a39`: 22 + 13 + 49 = 84 collected, RC=0,
+#   0 collection errors). The +4 vs the 80-node `b46c6ed13` freeze is the
+#   revive-wedge lane's registration drift (upstream commits `1ace8e202` /
+#   `3b61f9779` added 2 nodes to each of the first two files without
+#   re-stamping this row): `test_revive_wedge_victim_lands_in_healed`,
+#   `test_class_young_still_skipped_for_non_victim`,
+#   `test_new_anchor_with_prior_delivered_report_mints_a_second_row`,
+#   `test_same_anchor_re_supplied_with_prior_delivered_report_does_not_mint`.
 #
 #   Shape B — the stale-running sweep must TERMINALIZE (not leave hanging)
 #     every stale-running row it claims, with the terminalization receipt
@@ -34,7 +41,7 @@
 #     census that produced the node count was measured under the SAME filter,
 #     so the pack's node count and the census are comparable.
 #   - SLICING PROOF: the pack re-derives its own node count with
-#     `--collect-only` and FAILS if it drifts from the declared 80 — a
+#     `--collect-only` and FAILS if it drifts from the declared 84 — a
 #     pack that silently runs a different node set is inadmissible.
 #   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL
 #     (a pack that can PASS from an empty run is worthless).
@@ -44,7 +51,7 @@
 set -u
 
 PACK_NAME="por_b4_stale_running_sweep_unit_test"
-EXPECTED_NODES=80
+EXPECTED_NODES=84
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 
