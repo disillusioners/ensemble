@@ -304,80 +304,137 @@ def refusal_rule(
     candidate: Mapping[str, Any],
     classification: str,
     mode: str,
-    acts: Mapping[str, bool],
+    acts: Mapping[str, Any],
     *,
     re_read: bool = True,
+    ledger_repo: Any = None,
+    manager: Any = None,
 ) -> str | None:
-    """Return a rule id if the act must be refused, else None."""
+    """The 7 conjuncts (+ Gate conjunct 8) — identify before re-dispatch.
+
+    Every conjunct is evaluated at ACT time on the main-loop hand-off
+    (``re_read=True``); the strict-state conjunct (3) is additionally
+    re-read INSIDE the act's own conditional transition via the
+    ``expect_status`` / ``verdict_guard`` guards (class 4) or the
+    ``never_dispatched_state_expr`` guard (never-dispatched rows). A
+    failed conjunct returns its rule id; the caller writes a ``refused``
+    ledger row and mutates nothing.
+
+    Conjunct map (plan §5):
+      1 identity resolved            → identity-lost
+      2 intent resolved              → intent-unknown
+      3 strict state (re-read)       → state-drifted (class 4: race)
+      4 evidence complete            → evidence-degraded
+      5 not protected                → protected
+      6 mode + act switch            → act-switch
+      7 budget (attempts < 3)        → budget
+      8 Gate 0 = PROCEED / Gate 1    → gate-kind / zombie-surface
+    """
     info = candidate.get("info") if isinstance(candidate, Mapping) else None
     if not isinstance(info, Mapping):
         info = candidate if isinstance(candidate, Mapping) else {}
+    instance_id = candidate.get("instance_id")
 
-    # 1 identity resolved
+    # 1 — identity resolved. Class 4's identity is the TASK row
+    # (task.id + work_id + instance_id); other classes need a mapping key,
+    # a parent_id, or a schedule key.
+    if classification == "UNRECOVERABLE_IDENTITY_LOST":
+        return "identity-lost"
     identity_ok = bool(
-        candidate.get("identity_resolved")
-        or candidate.get("identity_key")
-        or candidate.get("instance_id")
+        candidate.get("identity_key")
+        or candidate.get("mapping_key")
+        or candidate.get("parent_id")
+        or candidate.get("schedule_key")
     )
-    if classification in ("UNRECOVERABLE_IDENTITY_LOST",):
-        identity_ok = False
-    if not identity_ok and classification.startswith("RECOVERABLE"):
-        identity_ok = True
-    if not identity_ok and classification in ("ZOMBIE_TERMINALIZE_TO_MATCH",):
-        identity_ok = True  # task row is identity
+    if classification == "ZOMBIE_TERMINALIZE_TO_MATCH":
+        identity_ok = bool(
+            candidate.get("task_id") and candidate.get("work_id") and instance_id
+        ) or bool(candidate.get("identity_resolved"))
+    if classification.startswith("RECOVERABLE"):
+        identity_ok = identity_ok or bool(candidate.get("durable_record"))
     if not identity_ok:
         return "identity-lost"
 
-    # 2 intent resolved
-    intent_ok = True
-    if classification in ("AMBIGUOUS_SURFACE",):
-        intent_ok = False
-    stamp_kind = None
-    try:
-        from daemon.services.dispatch_intent import intent_kind
+    # 2 — intent resolved. Stamp kind in ACTIONABLE_INTENTS, or a durable
+    # record (task row for class 4, spool row, live parent, schedule key).
+    stamp_kind = candidate.get("intent_kind")
+    if stamp_kind is None:
+        try:
+            from daemon.services.dispatch_intent import intent_kind
 
-        stamp_kind = intent_kind(info.get("metadata") if isinstance(info, Mapping) else None)
-    except Exception:
-        stamp_kind = "unknown"
-    if stamp_kind == "unknown" and not candidate.get("durable_record"):
-        # allow class 4 (task row is durable record)
-        if classification != "ZOMBIE_TERMINALIZE_TO_MATCH":
-            if not candidate.get("intent_resolved"):
-                intent_ok = False
+            stamp_kind = intent_kind(info.get("metadata") if isinstance(info, Mapping) else None)
+        except Exception:
+            stamp_kind = "unknown"
+    intent_ok = stamp_kind in ACTIONABLE_INTENTS or bool(candidate.get("durable_record"))
+    if classification == "ZOMBIE_TERMINALIZE_TO_MATCH":
+        # The task row's terminal status IS the durable dispatch record —
+        # job_processor spawns carry no stamp in history.
+        intent_ok = candidate.get("task_status") in ACTIONABLE_TASK_STATUSES or (
+            candidate.get("task_status") in TERMINAL_TASK_STATUSES
+        )
+    if classification == "AMBIGUOUS_SURFACE":
+        intent_ok = False
     if not intent_ok:
         return "intent-unknown"
 
-    # 3 strict state
+    # 3 — strict state. The candidate read is re-checked here; the ACTUAL
+    # conditional re-read happens inside the act transaction (guards).
     if candidate.get("state_drifted"):
         return "state-drifted"
+    if classification == "ZOMBIE_TERMINALIZE_TO_MATCH":
+        if candidate.get("status") not in (None, "running"):
+            # idle + failed/cancelled is ZOMBIE_IDLE_SUSPECTED (surface-only);
+            # a non-running class-4 candidate has drifted.
+            return "state-drifted"
+        if candidate.get("task_status") not in ACTIONABLE_TASK_STATUSES:
+            return "state-drifted"
 
-    # 4 evidence complete
-    if candidate.get("degraded"):
+    # 4 — evidence complete. ANY degraded leg ⇒ refuse.
+    if candidate.get("degraded") or candidate.get("evidence_degraded"):
         return "evidence-degraded"
 
-    # 5 protected
+    # 5 — not protected. Import the single predicate; never a second copy.
     if candidate.get("protected"):
         return "protected"
+    if re_read and manager is not None:
+        try:
+            from daemon.tools.instance_ops import _protection_reasons
 
-    # 6 mode + act switch
+            if _protection_reasons(manager, dict(info)):
+                return "protected"
+        except Exception:
+            # If the predicate is unavailable, fail closed to protected.
+            return "protected"
+
+    # 6 — mode + act switch.
     act_name = _act_for_classification(classification)
     if mode != "act":
         return "act-switch"
     if act_name is not None and not acts.get(act_name, False):
         return "act-switch"
 
-    # 7 budget
-    if candidate.get("attempts", 0) >= ATTEMPT_BUDGET:
+    # 7 — budget. An attempt is any non-echo try (committed act OR
+    # refused:race / refused:timeout). Read the ledger when available.
+    attempts = candidate.get("attempts")
+    if attempts is None and ledger_repo is not None and instance_id:
+        try:
+            attempts = ledger_repo.attempts_for(instance_id)
+        except Exception:
+            attempts = 0
+    if attempts is None:
+        attempts = 0
+    if int(attempts) >= ATTEMPT_BUDGET:
         return "budget"
 
-    # 8 gate
+    # 8 — Gate 0 must be PROCEED; class 4 additionally needs the five
+    # §11.2 acting conjuncts and a FAILED/CANCELLED latest task.
     gate_outcome = candidate.get("gate_outcome")
     if gate_outcome == "exempt":
         return "gate-kind"
-
-    # class 4 acting conjuncts
     if classification == "ZOMBIE_TERMINALIZE_TO_MATCH":
         if not candidate.get("acting_ok", True):
+            return "zombie-surface"
+        if candidate.get("task_status") not in ACTIONABLE_TASK_STATUSES:
             return "zombie-surface"
 
     return None
@@ -530,7 +587,7 @@ def build_husk_recovery_executor(
                 continue
 
             # refusal check
-            rule = refusal_rule(cand, cls, mode, acts, re_read=True)
+            rule = refusal_rule(cand, cls, mode, acts, re_read=True, ledger_repo=ledger_repo, manager=mgr)
             if rule is not None:
                 refused[rule] = refused.get(rule, 0) + 1
                 if ledger_repo is not None:
@@ -608,6 +665,10 @@ def _row_to_candidate(row: Any) -> dict[str, Any]:
         "status": d.get("status") or d.get("instance_status") or "running",
         "latest_task_status": d.get("task_status") or d.get("latest_task_status"),
         "task_status": d.get("task_status") or d.get("latest_task_status"),
+        "task_id": d.get("task_id"),
+        "work_id": d.get("work_id"),
+        "intent_kind": d.get("intent_kind"),
+        "task_terminal_at": d.get("task_terminal_at"),
         "is_root": d.get("parent_id") in (None, ""),
         "protected": False,
         "degraded": False,
