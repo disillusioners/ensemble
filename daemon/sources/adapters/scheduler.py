@@ -3347,13 +3347,17 @@ Original scheduled task:
                     "schedule-fire",
                     "scheduler-new-instance",
                     "scheduler",
-                    key_for_schedule(
-                        self.source_id,
-                        str(
-                            getattr(self, "_run_at", None)
-                            or getattr(self, "execution_id", "slot")
-                        ),
-                    ),
+                    # A0 follow-up: the stamp key uses the REAL per-fire
+                    # identity — the ``execution_id`` argument of this
+                    # route — not a shape-guessed getattr chain. The old
+                    # chain read ``self._run_at`` (None for cron/interval
+                    # fires, set only for one-time / chain re-arms) and
+                    # then ``self.execution_id`` (NO such attribute on the
+                    # adapter), so EVERY recurring fire minted the
+                    # degenerate literal ``scheduler:{sid}:slot:slot`` and
+                    # the lane's stamp-key join conflated them. Two
+                    # different executions now carry two different keys.
+                    key_for_schedule(self.source_id, execution_id),
                     900,
                 ),
             )
