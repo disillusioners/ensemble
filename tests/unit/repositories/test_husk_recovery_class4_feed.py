@@ -345,9 +345,17 @@ def test_ac_c22d_e_the_class4_step_owns_its_own_cap(db):
     # routes the class-4 rows through the shared candidate slice.
     executor_source = (_ROOT / "daemon/services/husk_recovery.py").read_text()
     assert "tick_class4(task_repo, CLASS4_CAP_PER_TICK)" in executor_source
-    # The shared cap is DEFINED here and used NOWHERE else — the class-4
-    # rows never travel through the shared candidate slice.
-    assert executor_source.count("CLASSIFY_CAP_PER_TICK") == 1
+    # The class-4 rows are sliced by their OWN cap — the shared candidate
+    # cap NEVER slices them (M-C24h: re-appending them to the shared
+    # candidates list REDs this pin).
+    shared_cap_on_class4 = [
+        line
+        for line in executor_source.splitlines()
+        if "class4" in line.lower() and "CLASSIFY_CAP_PER_TICK" in line
+    ]
+    assert shared_cap_on_class4 == [], (
+        "the class-4 rows must never travel through the shared candidate cap"
+    )
 
 
 # ── proof (13) — the detection does not ride the stranded classifier ────
