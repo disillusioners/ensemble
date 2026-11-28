@@ -143,3 +143,59 @@ class HuskRecoveryLedgerRepository:
             )
         with Session(self._engine) as session:
             return [(row[0], row[1], int(row[2])) for row in session.execute(statement)]
+    def has_key(self, key: str) -> bool:
+        """Return True if a row with this idempotency key exists (committed act)."""
+        if not key:
+            return False
+        statement = select(HuskRecoveryLedger.id).where(
+            HuskRecoveryLedger.idempotency_key == key
+        )
+        with Session(self._engine) as session:
+            row = session.execute(statement).first()
+        return row is not None
+
+    def attempts_for(self, instance_id: str) -> int:
+        """Count act rows + refused:race/timeout rows for this instance."""
+        statement = select(func.count(HuskRecoveryLedger.id)).where(
+            HuskRecoveryLedger.instance_id == instance_id,
+            HuskRecoveryLedger.kind.in_(
+                ["redispatched", "nudged", "notified", "retired", "terminalized", "refused"]
+            ),
+        )
+        with Session(self._engine) as session:
+            value = session.execute(statement).scalar()
+        return int(value or 0)
+
+    def latest_observed(self, instance_id: str) -> "HuskRecoveryLedger | None":
+        """Return the newest ``observed`` row for this instance, if any."""
+        statement = (
+            select(HuskRecoveryLedger)
+            .where(
+                HuskRecoveryLedger.instance_id == instance_id,
+                HuskRecoveryLedger.kind == "observed",
+            )
+            .order_by(HuskRecoveryLedger.created_at.desc())
+            .limit(1)
+        )
+        with Session(self._engine) as session:
+            return session.execute(statement).scalars().first()
+
+    def prune_observed_before(self, cutoff_iso: str, limit: int) -> int:
+        """Delete up to ``limit`` ``observed`` rows older than ``cutoff_iso``."""
+        with Session(self._engine) as session:
+            rows = session.execute(
+                select(HuskRecoveryLedger.id).where(
+                    HuskRecoveryLedger.kind == "observed",
+                    HuskRecoveryLedger.created_at < cutoff_iso,
+                ).limit(limit)
+            ).all()
+            ids = [r[0] for r in rows]
+            if not ids:
+                return 0
+            from sqlalchemy import delete as _delete
+
+            stmt = _delete(HuskRecoveryLedger).where(HuskRecoveryLedger.id.in_(ids))
+            result = session.execute(stmt)
+            session.commit()
+            return int(result.rowcount or 0)
+

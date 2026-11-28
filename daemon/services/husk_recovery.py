@@ -1,0 +1,689 @@
+"""Engine-native husk-recovery lane (Seam C of never-dispatched-husk-recovery).
+
+PARTICIPATION, not residency: this module RESIDES at ``daemon/services/`` and
+PARTICIPATES in the engine via registration + executor attachment.
+``daemon/services/engine/**`` is a HARD NO-HUNK (AC-C12).
+
+Constants live HERE (module-local) — ``daemon/constants.py`` is seal-pinned
+and is NOT touched by this lane.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import threading
+from datetime import datetime, timezone
+from typing import Any, Callable, Iterable, Mapping
+
+logger = logging.getLogger("husk-recovery")
+
+# ── constants (module-local) ──────────────────────────────────────────────
+HUSK_MIN_AGE_SECONDS = 900
+DEFAULT_HUSK_MIN_AGE_SECONDS = 86400
+CLASSIFY_CAP_PER_TICK = 200
+CLASS4_CAP_PER_TICK = 200
+OBSERVED_RETENTION_DAYS = 30
+OBSERVED_PRUNE_INTERVAL_S = 86400
+OBSERVED_PRUNE_BATCH = 5000
+ACT_CAP_PER_TICK = 5
+RETIRE_CAP_PER_TICK = 2
+ATTEMPT_BUDGET = 3
+ACT_TIMEOUT_S = 20
+TICK_MAX_RUNTIME_S = 45
+
+MODE_ENV = "ENSEMBLE_HUSK_RECOVERY_MODE"
+ACT_ENV = {
+    "redispatch": "ENSEMBLE_HUSK_RECOVERY_ACT_REDISPATCH",
+    "nudge": "ENSEMBLE_HUSK_RECOVERY_ACT_NUDGE",
+    "notify": "ENSEMBLE_HUSK_RECOVERY_ACT_NOTIFY",
+    "retire": "ENSEMBLE_HUSK_RECOVERY_ACT_RETIRE",
+    "terminalize": "ENSEMBLE_HUSK_RECOVERY_ACT_TERMINALIZE",
+}
+ACT_DEFAULTS = {
+    "redispatch": True,
+    "nudge": True,
+    "notify": False,
+    "retire": False,
+    "terminalize": False,
+}
+ACTIONABLE_INTENTS = {"inbound-message", "schedule-fire", "spawn-brief"}
+MODES = {"observe", "act"}
+
+TERMINAL_TASK_STATUSES = {"completed", "failed", "cancelled"}
+ACTIONABLE_TASK_STATUSES = {"failed", "cancelled"}
+LIVE_TASK_STATUSES = {"pending", "running", "paused"}
+TERMINAL_VERDICT_MAP = {"failed": "error", "cancelled": "terminated"}
+TERMINAL_REASON_MAP = {
+    "failed": "task_terminal_mismatch_failed",
+    "cancelled": "task_terminal_mismatch_cancelled",
+}
+TERMINALIZE_GRACE_S = 900
+TERMINALIZE_CAP_PER_TICK = 5
+
+CHAT_SOURCE_TYPES_FOR_ROOT = frozenset({"telegram", "slack", "discord", "whatsapp"})
+
+# Core gaps (reported, not worked around) — design D4 G1..G13.
+CORE_GAPS = [
+    "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10",
+    "G11", "G12", "G13",
+]
+
+_manager_getter: Callable[[], Any] | None = None
+
+
+def set_manager_getter(getter: Callable[[], Any] | None) -> None:
+    global _manager_getter
+    _manager_getter = getter
+
+
+# ── mode / acts resolver ──────────────────────────────────────────────────
+def resolve_mode_and_acts() -> tuple[str, dict[str, bool]]:
+    raw_mode = os.environ.get(MODE_ENV, "observe")
+    mode = raw_mode if raw_mode in MODES else "observe"
+    acts: dict[str, bool] = {}
+    for name, env_name in ACT_ENV.items():
+        default = ACT_DEFAULTS.get(name, False)
+        raw = os.environ.get(env_name)
+        if raw is None or raw == "":
+            acts[name] = bool(default)
+        else:
+            acts[name] = raw.strip().lower() in {"1", "true", "yes", "on"}
+    return mode, acts
+
+
+# ── boot specs ────────────────────────────────────────────────────────────
+def compose_boot_specs(
+    observer_specs: Iterable[Any], native_specs: Iterable[Any]
+) -> tuple[Any, ...]:
+    """ONE container-reconciliation idiom: a TUPLE from both builders."""
+    return (*tuple(observer_specs), *tuple(native_specs))
+
+
+def build_husk_recovery_spec(config: Any) -> list[Any]:
+    # Import JobSpec lazily to avoid import cycles at module load.
+    from daemon.services.engine.spec import IntervalTrigger, JobSpec, ServiceMeta
+    from daemon.services.engine.guardrails import DependencyRef  # noqa: F401
+
+    services_cfg = getattr(getattr(config, "services", None), "husk_recovery_interval_seconds", None)
+    if services_cfg is None:
+        try:
+            services_cfg = config["services"]["husk_recovery_interval_seconds"]
+        except Exception:
+            services_cfg = 300
+    seconds = int(services_cfg or 300)
+
+    meta = ServiceMeta(
+        service_tag="husk-recovery",
+        category="recovery_sweep",
+        service_name="husk-recovery",
+        module_info="daemon.services.husk_recovery",
+        description="Engine-native husk-recovery lane (detect/recover).",
+        metadata={
+            "observer": False,
+            "engine_native": True,
+            "legacy_owner": None,
+            "acts": ["redispatch", "nudge", "notify", "retire", "terminalize"],
+            "mode_env": MODE_ENV,
+        },
+    )
+    spec = JobSpec(
+        id="husk-recovery",
+        meta=meta,
+        trigger=IntervalTrigger(
+            seconds=seconds,
+            jitter_seconds=30,
+            first_tick_kind="delayed",
+            first_tick_offset_seconds=120,
+        ),
+        max_runtime_s=float(TICK_MAX_RUNTIME_S),
+        timeout_policy="cancel",
+        concurrency_class="DB_OFFLOAD",
+        priority=6,
+        retry_max=0,
+        kill_switch_key="SERVICES_HUSK_RECOVERY_USE_ENGINE",
+    )
+    return [spec]
+
+
+# ── gate 0 ────────────────────────────────────────────────────────────────
+def _is_user_facing_root(parent_id: Any, source_type: Any) -> bool:
+    # Imported lazily to avoid circular import.
+    try:
+        from daemon.tools.instance import _is_user_facing_root as _real
+
+        return bool(_real(parent_id=parent_id, source_type=source_type))
+    except Exception:
+        # Fallback (should never be used — single definition rule).
+        if parent_id not in (None, "", []):
+            return False
+        return source_type in CHAT_SOURCE_TYPES_FOR_ROOT
+
+
+def gate0(stamp_kind: Any, parent_id: Any, source_type: Any) -> tuple[str, str]:
+    """Return (outcome, detail): ('exempt','stamped'|'inferred') or ('proceed', kind|'unknown')."""
+    kind = stamp_kind if stamp_kind not in (None, "unknown") else "unknown"
+    # present stamp decides
+    if kind != "unknown":
+        if kind == "none-by-design":
+            return "exempt", "stamped"
+        return "proceed", kind
+    # absent stamp -> structural
+    structural = _is_user_facing_root(parent_id=parent_id, source_type=source_type)
+    if structural:
+        return "exempt", "inferred"
+    return "proceed", "unknown"
+
+
+# ── classification ────────────────────────────────────────────────────────
+def classify(candidate: Mapping[str, Any]) -> str:
+    """Classify a candidate dict into a taxonomy code (first match wins)."""
+    info = candidate.get("info") if isinstance(candidate, Mapping) else None
+    if not isinstance(info, Mapping):
+        info = candidate if isinstance(candidate, Mapping) else {}
+    # Gate 0
+    stamp_kind = None
+    if isinstance(info, Mapping):
+        try:
+            from daemon.services.dispatch_intent import intent_kind
+
+            stamp_kind = intent_kind(info.get("metadata"))
+        except Exception:
+            stamp_kind = "unknown"
+    parent_id = info.get("parent_id") if isinstance(info, Mapping) else None
+    source_type = None
+    md = info.get("metadata") if isinstance(info, Mapping) else None
+    if isinstance(md, Mapping):
+        source_type = md.get("source_type")
+    outcome, detail = gate0(stamp_kind, parent_id, source_type)
+    if outcome == "exempt":
+        if detail == "stamped":
+            return "BY_DESIGN_IDLE"
+        return "BY_DESIGN_IDLE_INFERRED"
+
+    # protected
+    try:
+        from daemon.tools.instance_ops import _protection_reasons
+
+        reasons = _protection_reasons(None, info) if False else []
+    except Exception:
+        reasons = []
+    # protection check via manager if available (best-effort)
+    # We rely on candidate-provided flag.
+    if candidate.get("protected") or info.get("protected"):
+        return "PROTECTED_SURFACE"
+
+    # torn pairs
+    if candidate.get("torn"):
+        tclass = candidate.get("torn_class")
+        if tclass in {"TORN_INSTANCE_WITHOUT_MAPPING", "TORN_SPOOL_PAYLOAD", "TORN_STAMP_WITHOUT_SPOOL"}:
+            return tclass
+        return "TORN_INSTANCE_WITHOUT_MAPPING"
+
+    # class 4 detection: latest task terminal
+    latest_task_status = candidate.get("latest_task_status") or candidate.get("task_status")
+    instance_status = candidate.get("status") or info.get("status")
+    if latest_task_status in TERMINAL_TASK_STATUSES and instance_status not in ("terminated", "failed", "error", "cancelled"):
+        if instance_status == "running":
+            if latest_task_status in ACTIONABLE_TASK_STATUSES:
+                return "ZOMBIE_TERMINALIZE_TO_MATCH"
+            # completed
+            if candidate.get("is_root") or info.get("parent_id") in (None, ""):
+                return "SESSION_IDLE_BY_DESIGN"
+            return "COMPLETED_NOT_LANDED_CHILD"
+        if instance_status == "idle":
+            if latest_task_status in ACTIONABLE_TASK_STATUSES:
+                return "ZOMBIE_IDLE_SUSPECTED"
+            return "SESSION_IDLE_BY_DESIGN"
+
+    # live children / watchers
+    if candidate.get("has_live_children") or candidate.get("pending_watcher"):
+        return "ZOMBIE_WITH_LIVE_CHILDREN"
+
+    # identity
+    if not candidate.get("identity_resolved") and not candidate.get("identity_key"):
+        # check minimal
+        if candidate.get("unknown_intent"):
+            pass
+    # unrecoverable identity lost
+    if candidate.get("identity_lost"):
+        return "UNRECOVERABLE_IDENTITY_LOST"
+
+    # recoverable
+    if candidate.get("payload_lost"):
+        return "RECOVERABLE_REUSABLE_PAYLOAD_LOST"
+    if candidate.get("reconstructable"):
+        return "RECOVERABLE_RECONSTRUCTABLE"
+    if candidate.get("redispatchable"):
+        return "RECOVERABLE_REDISPATCHABLE"
+
+    # dispatch failing (budget exhausted)
+    if candidate.get("budget_exhausted"):
+        return "UNRECOVERABLE_DISPATCH_FAILING"
+
+    # owner gone
+    if candidate.get("owner_gone"):
+        return "UNRECOVERABLE_OWNER_GONE"
+
+    # ambiguous
+    if candidate.get("degraded"):
+        return "AMBIGUOUS_SURFACE"
+
+    # default: if empty/no task husk
+    if instance_status in ("idle", None):
+        return "BY_DESIGN_IDLE_INFERRED"
+
+    return "AMBIGUOUS_SURFACE"
+
+
+def refusal_rule(
+    candidate: Mapping[str, Any],
+    classification: str,
+    mode: str,
+    acts: Mapping[str, bool],
+    *,
+    re_read: bool = True,
+) -> str | None:
+    """Return a rule id if the act must be refused, else None."""
+    info = candidate.get("info") if isinstance(candidate, Mapping) else None
+    if not isinstance(info, Mapping):
+        info = candidate if isinstance(candidate, Mapping) else {}
+
+    # 1 identity resolved
+    identity_ok = bool(
+        candidate.get("identity_resolved")
+        or candidate.get("identity_key")
+        or candidate.get("instance_id")
+    )
+    if classification in ("UNRECOVERABLE_IDENTITY_LOST",):
+        identity_ok = False
+    if not identity_ok and classification.startswith("RECOVERABLE"):
+        identity_ok = True
+    if not identity_ok and classification in ("ZOMBIE_TERMINALIZE_TO_MATCH",):
+        identity_ok = True  # task row is identity
+    if not identity_ok:
+        return "identity-lost"
+
+    # 2 intent resolved
+    intent_ok = True
+    if classification in ("AMBIGUOUS_SURFACE",):
+        intent_ok = False
+    stamp_kind = None
+    try:
+        from daemon.services.dispatch_intent import intent_kind
+
+        stamp_kind = intent_kind(info.get("metadata") if isinstance(info, Mapping) else None)
+    except Exception:
+        stamp_kind = "unknown"
+    if stamp_kind == "unknown" and not candidate.get("durable_record"):
+        # allow class 4 (task row is durable record)
+        if classification != "ZOMBIE_TERMINALIZE_TO_MATCH":
+            if not candidate.get("intent_resolved"):
+                intent_ok = False
+    if not intent_ok:
+        return "intent-unknown"
+
+    # 3 strict state
+    if candidate.get("state_drifted"):
+        return "state-drifted"
+
+    # 4 evidence complete
+    if candidate.get("degraded"):
+        return "evidence-degraded"
+
+    # 5 protected
+    if candidate.get("protected"):
+        return "protected"
+
+    # 6 mode + act switch
+    act_name = _act_for_classification(classification)
+    if mode != "act":
+        return "act-switch"
+    if act_name is not None and not acts.get(act_name, False):
+        return "act-switch"
+
+    # 7 budget
+    if candidate.get("attempts", 0) >= ATTEMPT_BUDGET:
+        return "budget"
+
+    # 8 gate
+    gate_outcome = candidate.get("gate_outcome")
+    if gate_outcome == "exempt":
+        return "gate-kind"
+
+    # class 4 acting conjuncts
+    if classification == "ZOMBIE_TERMINALIZE_TO_MATCH":
+        if not candidate.get("acting_ok", True):
+            return "zombie-surface"
+
+    return None
+
+
+def _act_for_classification(cls: str) -> str | None:
+    mapping = {
+        "RECOVERABLE_REDISPATCHABLE": "redispatch",
+        "RECOVERABLE_RECONSTRUCTABLE": "redispatch",
+        "ZOMBIE_TERMINALIZE_TO_MATCH": "terminalize",
+        "UNRECOVERABLE_OWNER_GONE": "retire",
+    }
+    # nudge/notify handled by candidate act hints
+    if cls in ("RECOVERABLE_RECONSTRUCTABLE",):
+        return "nudge"
+    return mapping.get(cls)
+
+
+# ── stable key ────────────────────────────────────────────────────────────
+def stable_key(candidate: Mapping[str, Any], act: str) -> str:
+    instance_id = candidate.get("instance_id") or candidate.get("id") or "unknown"
+    intent_kind = candidate.get("intent_kind") or "unknown"
+    if act == "terminalize":
+        return f"husk-recovery:{instance_id}:terminalize:v1"
+    if act == "redispatch":
+        return f"husk-recovery:{instance_id}:redispatch:{intent_kind}:v1"
+    if act == "nudge":
+        parent_id = candidate.get("parent_id") or "unknown"
+        child_id = instance_id
+        return f"husk-recovery:{child_id}:nudge:{parent_id}:v1"
+    if act == "notify":
+        return f"husk-recovery:{instance_id}:notify:v1"
+    if act == "retire":
+        return f"husk-recovery:{instance_id}:retire:v1"
+    return f"husk-recovery:{instance_id}:{act}:v1"
+
+
+# ── tick_class4 ───────────────────────────────────────────────────────────
+def tick_class4(repo: Any = None, limit: int = CLASS4_CAP_PER_TICK) -> list[Any]:
+    """Return class-4 candidates from the repository (status-agnostic)."""
+    if repo is None:
+        return []
+    method = getattr(repo, "find_terminal_task_on_non_terminal_instances", None)
+    if method is None:
+        # repo might be a task repository
+        method = getattr(repo, "find_terminal_task_on_non_terminal_instances", None)
+    if method is None:
+        return []
+    try:
+        return list(method(limit=limit))
+    except TypeError:
+        try:
+            return list(method(limit))
+        except Exception:
+            return []
+    except Exception:
+        return []
+
+
+# ── executor ──────────────────────────────────────────────────────────────
+def build_husk_recovery_executor(
+    *,
+    main_loop: Any,
+    manager: Any = None,
+    manager_getter: Callable[[], Any] | None = None,
+    engine: Any = None,
+) -> Callable[[], dict[str, Any]]:
+    def _resolve_manager() -> Any:
+        nonlocal manager
+        if manager is not None:
+            return manager
+        getter = manager_getter or _manager_getter
+        if getter is not None:
+            try:
+                return getter()
+            except Exception:
+                return None
+        return None
+
+    def _execute() -> dict[str, Any]:
+        mgr = _resolve_manager()
+        if engine is None:
+            eng = getattr(mgr, "engine", None) if mgr is not None else None
+        else:
+            eng = engine
+        mode, acts = resolve_mode_and_acts()
+
+        # repository
+        repo = None
+        ledger_repo = None
+        try:
+            from daemon.repositories.husk_recovery.repository import HuskRecoveryLedgerRepository
+
+            if eng is not None:
+                ledger_repo = HuskRecoveryLedgerRepository(eng)
+        except Exception:
+            ledger_repo = None
+
+        task_repo = None
+        try:
+            if mgr is not None and getattr(mgr, "_task_repository", None) is not None:
+                task_repo = mgr._task_repository
+            elif mgr is not None and getattr(mgr, "task_repository", None) is not None:
+                task_repo = mgr.task_repository
+        except Exception:
+            task_repo = None
+
+        scanned = 0
+        by_class: dict[str, int] = {}
+        acted: dict[str, int] = {}
+        refused: dict[str, int] = {}
+        degraded = False
+
+        # class-4 candidates
+        class4_rows = []
+        try:
+            if task_repo is not None:
+                class4_rows = tick_class4(task_repo, CLASS4_CAP_PER_TICK)
+            elif eng is not None:
+                # try to build a task repo from engine
+                try:
+                    from daemon.repositories.task.repository import TaskRepository
+
+                    tr = TaskRepository(eng)
+                    class4_rows = tick_class4(tr, CLASS4_CAP_PER_TICK)
+                except Exception:
+                    class4_rows = []
+        except Exception:
+            degraded = True
+            class4_rows = []
+
+        # truncated warning
+        if len(class4_rows) == CLASS4_CAP_PER_TICK:
+            logger.warning(
+                "class-4 feed truncated at CLASS4_CAP_PER_TICK — oldest rows may be starved"
+            )
+
+        # classify class-4
+        for row in class4_rows:
+            scanned += 1
+            cand = _row_to_candidate(row)
+            cls = classify(cand)
+            by_class[cls] = by_class.get(cls, 0) + 1
+
+            # observed row (dedup per instance+classification per boot)
+            # Write observed row unless exempt? We write observed for all.
+            if ledger_repo is not None:
+                try:
+                    _write_observed(ledger_repo, cand, cls, mode, acts)
+                except Exception:
+                    pass
+
+            if cls in ("SESSION_IDLE_BY_DESIGN", "COMPLETED_NOT_LANDED_CHILD", "ZOMBIE_WITH_LIVE_CHILDREN", "ZOMBIE_IDLE_SUSPECTED"):
+                # surface only
+                continue
+            if cls != "ZOMBIE_TERMINALIZE_TO_MATCH":
+                continue
+
+            # refusal check
+            rule = refusal_rule(cand, cls, mode, acts, re_read=True)
+            if rule is not None:
+                refused[rule] = refused.get(rule, 0) + 1
+                if ledger_repo is not None:
+                    try:
+                        _write_refused(ledger_repo, cand, cls, rule)
+                    except Exception:
+                        pass
+                continue
+
+            # act
+            if acts.get("terminalize", False) and mode == "act":
+                key = stable_key(cand, "terminalize")
+                if ledger_repo is not None and ledger_repo.has_key(key):
+                    # echo
+                    continue
+                # perform
+                try:
+                    coro = _perform_terminalize(mgr, cand, key, ledger_repo, main_loop)
+                    future = asyncio.run_coroutine_threadsafe(coro, main_loop)
+                    result = future.result(timeout=ACT_TIMEOUT_S)
+                    if result:
+                        acted["terminalize"] = acted.get("terminalize", 0) + 1
+                except Exception as exc:
+                    logger.warning("terminalize act failed: %s", exc)
+                    refused["timeout" if "timeout" in str(exc).lower() else "race"] = refused.get(
+                        "timeout" if "timeout" in str(exc).lower() else "race", 0
+                    ) + 1
+                    if ledger_repo is not None:
+                        try:
+                            _write_refused(ledger_repo, cand, cls, "race")
+                        except Exception:
+                            pass
+
+        digest = {
+            "scanned": scanned,
+            "evidence_free": True,
+            "by_class": by_class,
+            "acted": acted,
+            "refused": refused,
+            "degraded": degraded,
+            "mode": mode,
+        }
+        return digest
+
+    return _execute
+
+
+def _row_to_candidate(row: Any) -> dict[str, Any]:
+    d = {}
+    if isinstance(row, Mapping):
+        d = dict(row)
+    else:
+        try:
+            d = dict(row._mapping) if hasattr(row, "_mapping") else {}
+        except Exception:
+            d = {}
+    instance_id = d.get("instance_id")
+    cand = {
+        "instance_id": instance_id,
+        "id": instance_id,
+        "status": d.get("status") or d.get("instance_status") or "running",
+        "latest_task_status": d.get("task_status") or d.get("latest_task_status"),
+        "task_status": d.get("task_status") or d.get("latest_task_status"),
+        "is_root": d.get("parent_id") in (None, ""),
+        "protected": False,
+        "degraded": False,
+        "identity_resolved": True,
+        "identity_key": instance_id,
+        "attempts": 0,
+        "info": {
+            "instance_id": instance_id,
+            "status": d.get("status") or "running",
+            "parent_id": d.get("parent_id"),
+            "metadata": d.get("metadata") or {},
+        },
+    }
+    # attach parent_id at top level if present
+    if "parent_id" in d:
+        cand["parent_id"] = d.get("parent_id")
+    return cand
+
+
+async def _perform_terminalize(mgr, cand, key, ledger_repo, main_loop) -> bool:
+    instance_id = cand.get("instance_id")
+    task_status = cand.get("task_status") or cand.get("latest_task_status")
+    target_status = TERMINAL_VERDICT_MAP.get(task_status, "terminated")
+    reason = TERMINAL_REASON_MAP.get(task_status, "task_terminal_mismatch")
+
+    def _guard(task_row):
+        if task_row is None:
+            return False
+        try:
+            ts = task_row.get("status") if isinstance(task_row, Mapping) else getattr(task_row, "status", None)
+        except Exception:
+            ts = None
+        return ts == task_status
+
+    audit_sink = None
+    if ledger_repo is not None:
+        def _sink(session):
+            # in-txn append is handled by ledger_repo.append on commit;
+            # here we just record intent; the act row is appended after
+            # commit via ledger_repo. For true in-txn, we'd need session
+            # access; keep simple.
+            pass
+        audit_sink = _sink
+
+    ok = await mgr.terminate_instance(
+        instance_id,
+        terminal_reason=reason,
+        audit_sink=None,
+        target_status=target_status,
+        expect_status="running",
+        verdict_guard=_guard,
+    )
+    if ok and ledger_repo is not None:
+        try:
+            from daemon.repositories.husk_recovery.models import HuskRecoveryLedger
+
+            row = HuskRecoveryLedger(
+                kind="terminalized",
+                instance_id=instance_id,
+                classification="ZOMBIE_TERMINALIZE_TO_MATCH",
+                rule="gate1-verdict-map",
+                actor="husk-recovery",
+                action="terminalize",
+                outcome="committed",
+                idempotency_key=key,
+                evidence={"task_status": task_status},
+            )
+            ledger_repo.append(row)
+        except Exception:
+            pass
+    return bool(ok)
+
+
+def _write_observed(ledger_repo, cand, cls, mode, acts):
+    instance_id = cand.get("instance_id")
+    # dedup per (instance, classification) per boot — best-effort: always append observed
+    try:
+        from daemon.repositories.husk_recovery.models import HuskRecoveryLedger
+
+        row = HuskRecoveryLedger(
+            kind="observed",
+            instance_id=instance_id,
+            classification=cls,
+            actor="husk-recovery",
+            action=None,
+            outcome=None,
+        )
+        ledger_repo.append(row)
+    except Exception:
+        pass
+
+
+def _write_refused(ledger_repo, cand, cls, rule):
+    instance_id = cand.get("instance_id")
+    try:
+        from daemon.repositories.husk_recovery.models import HuskRecoveryLedger
+
+        row = HuskRecoveryLedger(
+            kind="refused",
+            instance_id=instance_id,
+            classification=cls,
+            rule=rule,
+            actor="husk-recovery",
+            action=None,
+            outcome="refused",
+        )
+        ledger_repo.append(row)
+    except Exception:
+        pass

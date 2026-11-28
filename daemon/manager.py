@@ -15322,6 +15322,9 @@ class InstanceManager:
         instance_id: str,
         terminal_reason: str = "aborted",
         audit_sink=None,
+        target_status=None,
+        expect_status=None,
+        verdict_guard=None,
     ) -> bool:
         """Terminate an instance.
 
@@ -15345,7 +15348,12 @@ class InstanceManager:
             True if termination was successful, False if instance was not found.
         """
         return await self._lifecycle_service.terminate_instance(
-            instance_id, terminal_reason=terminal_reason, audit_sink=audit_sink
+            instance_id,
+            terminal_reason=terminal_reason,
+            audit_sink=audit_sink,
+            target_status=target_status,
+            expect_status=expect_status,
+            verdict_guard=verdict_guard,
         )
 
     async def hard_delete_instance(self, instance_id: str) -> dict[str, Any]:
