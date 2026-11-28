@@ -202,6 +202,7 @@ class TestTwinRepointed:
     def test_disagreement_pin_text_corrected(self):
         src = _INSTANCE_READ_PY.read_text()
         assert "the OTHER canonical copy" not in src
+        assert "the OTHER canonical copy" not in _REPOSITORY_PY.read_text()
         # The pin text is a chain of adjacent string literals; join the
         # constants before asserting on the rendered claim.
         joined = " ".join(
