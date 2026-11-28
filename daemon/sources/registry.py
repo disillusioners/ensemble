@@ -158,7 +158,8 @@ async def _record_intake_failure(envelope: dict, exc: BaseException, source_repo
         error_class,
         error_fp,
     )
-    record_intake_loss(
+    await asyncio.to_thread(
+        record_intake_loss,
         instance_id=envelope["instance_id"],
         source_id=envelope["source_id"],
         external_msg_id=envelope["external_message_id"],
