@@ -1510,15 +1510,25 @@ class SourceRegistry:
                     # — clear the spool payload before returning so a
                     # redelivery is a 'dedup' and no content is retained.
                     if external_msg_id:
-                        await _bounded_intake(
-                            asyncio.to_thread(
-                                lambda: self._source_repo.mark_enqueued(
-                                    source_id,
-                                    external_msg_id,
-                                    instance_id=instance_id,
+                        try:
+                            await _bounded_intake(
+                                asyncio.to_thread(
+                                    lambda: self._source_repo.mark_enqueued(
+                                        source_id,
+                                        external_msg_id,
+                                        instance_id=instance_id,
+                                    )
                                 )
                             )
-                        )
+                        except Exception as _mark_err:  # noqa: BLE001 — best-effort (R1)
+                            logger.warning(
+                                "Spool mark_enqueued failed after delivery: "
+                                "source_id=%s, external_message_id=%s, "
+                                "error=%s",
+                                source_id,
+                                external_msg_id,
+                                type(_mark_err).__name__,
+                            )
                     logger.info(
                         f"⚡ Injected live-turn chat message: "
                         f"source_id={source_id}, "
