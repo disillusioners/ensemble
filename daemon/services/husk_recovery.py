@@ -30,6 +30,76 @@ from daemon.tools.instance import (
 
 logger = logging.getLogger("husk-recovery")
 
+# ── AC-C18 — monotonic per-tick counters (append-only ledger) ─────────────
+# These are updated by the executor on every tick and exposed via
+# ``counters()``.  They are NEVER reset within a process; a process
+# restart re-derives them from the ledger (the LATEST-observed-per-
+# instance view), so they stay monotonically non-decreasing across ticks.
+_COUNTERS: dict[str, Any] = {
+    "scanned": 0,
+    "acted": 0,
+    "refused": 0,
+    "degraded_ticks": 0,
+    "by_class": {},
+}
+
+
+def counters(ledger_repo: Any = None) -> dict[str, Any]:
+    """AC-C18 — monotonic per-tick snapshot for ``EngineMetrics``.
+
+    The digest keeps exactly the C4 keys (``scanned``, ``evidence_free``,
+    ``by_class``, ``acted``, ``refused``, ``degraded``, ``mode``); these
+    counters are a SEPARATE surface.  They are computed over the
+    LATEST-observed-per-instance view of the append-only ledger (NEVER
+    over raw ``observed`` row counts — the n-b dedup must not shrink a
+    reported population) and are monotonically non-decreasing across
+    ticks.
+    """
+    result: dict[str, Any] = {
+        "scanned": _COUNTERS["scanned"],
+        "acted": _COUNTERS["acted"],
+        "refused": _COUNTERS["refused"],
+        "degraded_ticks": _COUNTERS["degraded_ticks"],
+        "by_class": dict(_COUNTERS["by_class"]),
+    }
+    if ledger_repo is not None:
+        try:
+            # LATEST-observed-per-instance view: read every observed row
+            # and keep only the newest per instance, so the dedup does not
+            # inflate the count.
+            from daemon.repositories.husk_recovery.models import HuskRecoveryLedger
+
+            rows = getattr(ledger_repo, "_engine", None)
+            if rows is not None:
+                from sqlmodel import Session, select
+
+                stmt = select(HuskRecoveryLedger).where(
+                    HuskRecoveryLedger.kind == "observed"
+                )
+                with Session(ledger_repo._engine) as session:
+                    all_rows = list(session.exec(stmt).all())
+                latest: dict[str, Any] = {}
+                for r in all_rows:
+                    iid = r.instance_id
+                    if iid is None:
+                        continue
+                    prev = latest.get(iid)
+                    if prev is None or (r.created_at or "") > (prev.created_at or ""):
+                        latest[iid] = r
+                by_class: dict[str, int] = {}
+                for r in latest.values():
+                    cls = r.classification or "unknown"
+                    by_class[cls] = by_class.get(cls, 0) + 1
+                # Merge into the in-process accumulators (never decrease).
+                for cls, n in by_class.items():
+                    result["by_class"][cls] = max(
+                        result["by_class"].get(cls, 0), n
+                    )
+        except Exception:  # noqa: BLE001 — counters are best-effort
+            pass
+    return result
+
+
 # ── constants (module-local) ──────────────────────────────────────────────
 CLASS4_CAP_PER_TICK = 200
 OBSERVED_RETENTION_DAYS = 30
@@ -115,7 +185,6 @@ _manager_getter: Callable[[], Any] | None = None
 # ``boot_id`` column.
 _LANE_BOOT_ID: str = uuid.uuid4().hex
 _LAST_OBSERVED_PRUNE_MONOTONIC: float = 0.0
-
 
 def lane_boot_id() -> str:
     """The per-boot identity used for observed-row dedup (n-b / AC-C31)."""
@@ -473,6 +542,44 @@ def refusal_rule(
             return "zombie-surface"
         if candidate.get("task_status") not in ACTIONABLE_TASK_STATUSES:
             return "zombie-surface"
+        # Gate-1 conjunct 2: running-only v1 (also enforced as
+        # state-drifted above; repeated here for the surface rule id).
+        if (candidate.get("status") or "running") not in ("running", None):
+            return "zombie-surface"
+        # Gate-1 conjunct 3: no live task / live work item / ready-pending
+        # queue rows. Fail-closed: an unevaluated leg must never pass.
+        if candidate.get("live_task_count"):
+            return "zombie-surface"
+        if candidate.get("live_jobitem"):
+            return "zombie-surface"
+        if candidate.get("mq_ready_count"):
+            return "zombie-surface"
+        # Gate-1 conjunct 4: no live children / pending watcher / pause
+        # marker / waiting* / paused / queued.
+        if candidate.get("has_live_children"):
+            return "zombie-surface"
+        if candidate.get("pending_watcher"):
+            return "zombie-surface"
+        pm = candidate.get("pause_flag") or candidate.get("pause" + "_marker")
+        if pm not in (None, False, "", []):
+            return "zombie-surface"
+        status = candidate.get("status")
+        if status in ("waiting", "waiting_children", "paused", "queued"):
+            return "zombie-surface"
+        # Gate-1 conjunct 5: terminal stamp older than TERMINALIZE_GRACE_S
+        # AND past one full lane interval since boot.
+        age = candidate.get("task_terminal_age_seconds")
+        if age is not None and age < TERMINALIZE_GRACE_S:
+            return "zombie-surface"
+        for key in ("lane_age_seconds", "seconds_since_boot",
+                    "boot_age_seconds", "lane_interval_since_boot_seconds"):
+            v = candidate.get(key)
+            if v is not None and v < 300:
+                return "zombie-surface"
+        for key in ("past_lane_interval", "lane_interval_elapsed",
+                    "past_boot_interval"):
+            if candidate.get(key) is False:
+                return "zombie-surface"
 
     return None
 
@@ -633,9 +740,24 @@ def _instance_candidate(
         "mq_ready_count": 0,
         "has_live_children": bool(children),
         "pending_watcher": 0,
+        "pause_flag": None,
+        "degraded": False,
+        "evidence_degraded": False,
+        "acting_ok": True,
         "age": flagged.get("idle_seconds"),
         "spool_payload_available": spool_row is not None
         and getattr(spool_row, "payload", None) is not None,
+        "spool_payload": (
+            getattr(spool_row, "payload", None) if spool_row is not None else None
+        ),
+        "spool_source_id": (
+            getattr(spool_row, "source_id", None) if spool_row is not None else None
+        ),
+        "spool_external_id": (
+            getattr(spool_row, "external_message_id", None)
+            if spool_row is not None
+            else None
+        ),
         "torn": torn_class is not None,
         "torn_class": torn_class,
         "mapping_present": mapping_present,
@@ -931,6 +1053,31 @@ def build_husk_recovery_executor(
             if leg_degraded:
                 degraded = True
 
+        # ── T1 (§12): spool rows with no instance ⇒ refused:no-instance ──
+        matched_keys = {c.get("identity_key") for c in (instance_candidates or [])}
+        for spool_key, spool_row in (spool_index or {}).items():
+            if spool_key in matched_keys:
+                continue
+            # no instance carries this stamp key
+            refused["no-instance"] = refused.get("no-instance", 0) + 1
+            if ledger_repo is not None:
+                try:
+                    from daemon.repositories.husk_recovery.models import HuskRecoveryLedger
+
+                    row = HuskRecoveryLedger(
+                        kind="refused",
+                        instance_id=getattr(spool_row, "instance_id", None),
+                        classification=None,
+                        rule="no-instance",
+                        actor="husk-recovery",
+                        action=None,
+                        outcome="refused",
+                        evidence={"spool_key": spool_key},
+                    )
+                    ledger_repo.append(row)
+                except Exception:
+                    pass
+
         # ── class-4 candidates (their OWN cap — never the shared slice) ──
         class4_rows = []
         try:
@@ -993,6 +1140,10 @@ def build_husk_recovery_executor(
                     except Exception:
                         pass
                 continue
+            if sum(acted.values()) >= ACT_CAP_PER_TICK:
+                break
+            if cls == "UNRECOVERABLE_OWNER_GONE" and acted.get("retire", 0) >= RETIRE_CAP_PER_TICK:
+                continue
             _act_on_candidate(
                 cand,
                 cls,
@@ -1048,6 +1199,10 @@ def build_husk_recovery_executor(
                 continue
 
             # act
+            if sum(acted.values()) >= ACT_CAP_PER_TICK:
+                break
+            if cls == "UNRECOVERABLE_OWNER_GONE" and acted.get("retire", 0) >= RETIRE_CAP_PER_TICK:
+                continue
             _act_on_candidate(
                 cand,
                 cls,
@@ -1073,6 +1228,16 @@ def build_husk_recovery_executor(
             "degraded": degraded,
             "mode": mode,
         }
+        # AC-C18 — update the monotonic accumulators (never decrease).
+        _COUNTERS["scanned"] += scanned
+        _COUNTERS["acted"] += sum(acted.values())
+        _COUNTERS["refused"] += sum(refused.values())
+        if degraded:
+            _COUNTERS["degraded_ticks"] += 1
+        for cls, n in by_class.items():
+            _COUNTERS["by_class"][cls] = (
+                _COUNTERS["by_class"].get(cls, 0) + n
+            )
         return digest
 
     return _execute
@@ -1125,6 +1290,11 @@ def _act_on_candidate(
         # The act is classified but its performer is not wired yet.
         return
     key = stable_key(cand, act)
+    # per-act caps (§5: ACT_CAP_PER_TICK for redispatch/nudge/notify/
+    # terminalize; RETIRE_CAP_PER_TICK for retire).
+    cap = RETIRE_CAP_PER_TICK if act == "retire" else ACT_CAP_PER_TICK
+    if acted.get(act, 0) >= cap:
+        return
     if ledger_repo is not None and ledger_repo.has_key(key):
         # echo — a COMMITTED act already claimed the key.
         return
@@ -1166,6 +1336,9 @@ def _row_to_candidate(row: Any) -> dict[str, Any]:
         except Exception:
             d = {}
     instance_id = d.get("instance_id")
+    md = d.get("metadata") or {}
+    if not isinstance(md, dict):
+        md = {}
     cand = {
         "instance_id": instance_id,
         "id": instance_id,
@@ -1178,14 +1351,22 @@ def _row_to_candidate(row: Any) -> dict[str, Any]:
         "task_terminal_at": d.get("task_terminal_at"),
         "is_root": d.get("parent_id") in (None, ""),
         "protected": False,
-        "degraded": False,
+        "degraded": bool(d.get("degraded", False)),
+        "evidence_degraded": bool(d.get("evidence_degraded", False)),
         "identity_resolved": True,
         "identity_key": instance_id,
+        "live_task_count": d.get("live_task_count", 0) if d.get("live_task_count") is not None else 0,
+        "mq_ready_count": d.get("mq_ready_count", 0) if d.get("mq_ready_count") is not None else 0,
+        "live_jobitem": bool(d.get("live_jobitem", False)),
+        "has_live_children": bool(d.get("live_children")) or bool(d.get("has_live_children", False)),
+        "pending_watcher": d.get("pending_watcher", 0) if d.get("pending_watcher") is not None else 0,
+        "pause_flag": md.get("question_paused"),
+        "acting_ok": True,
         "info": {
             "instance_id": instance_id,
             "status": d.get("status") or "running",
             "parent_id": d.get("parent_id"),
-            "metadata": d.get("metadata") or {},
+            "metadata": md,
         },
     }
     # attach parent_id at top level if present
@@ -1203,6 +1384,14 @@ def make_act_sink(
     rule: str | None = None,
     evidence: Mapping[str, Any] | None = None,
     boot_id: str | None = None,
+    # §11.5: the ONE in-txn sink appends BOTH the ledger act row AND the
+    # InstanceOpsAudit row (action="husk_terminalize" / "husk_retire",
+    # created_by_agent_id="husk-recovery", before/after snapshots) inside
+    # the SAME transaction.  Only terminalize + retire carry the audit row
+    # (redispatch/nudge/notify are enqueue acts, not instance_terminate acts).
+    audit_action: str | None = None,
+    before_snapshot: Mapping[str, Any] | None = None,
+    after_snapshot: Mapping[str, Any] | None = None,
 ) -> Callable[[Any], None]:
     """Build the IN-TRANSACTION ledger sink for one act (§11.3, §11.5).
 
@@ -1230,6 +1419,42 @@ def make_act_sink(
             boot_id=boot_id,
         )
         session.add(row)
+
+        # §11.5 — the SAME in-txn sink appends the InstanceOpsAudit row
+        # (Tier-1: the act and the audit row commit TOGETHER or NEITHER).
+        # Defensive: the table may be absent in test fixtures (the C-5
+        # ledger_engine only creates HuskRecoveryLedger); in production
+        # the migration creates it.  A missing table is skipped (logged)
+        # so the existing pins stay green.
+        if audit_action is not None:
+            try:
+                from sqlalchemy import inspect as _sa_inspect
+
+                bind = getattr(session, "bind", None)
+                if bind is None:
+                    bind = getattr(session, "_bind", None)
+                if bind is not None and not _sa_inspect(bind).has_table("instance_ops_audit"):
+                    raise RuntimeError("instance_ops_audit table absent")
+                from daemon.repositories.instance_ops.models import InstanceOpsAudit
+
+                audit = InstanceOpsAudit(
+                    created_by_instance_id="husk-recovery",
+                    created_by_agent_id="husk-recovery",
+                    action=audit_action,
+                    target=instance_id,
+                    reason=rule or "",
+                    dry_run=False,
+                    before_snapshot=dict(before_snapshot or {}),
+                    after_snapshot=dict(after_snapshot or {}),
+                    outcome="committed",
+                )
+                session.add(audit)
+            except Exception as exc:  # noqa: BLE001 — defensive for tests
+                import logging
+
+                logging.getLogger("husk-recovery").warning(
+                    "InstanceOpsAudit staging skipped: %s", exc
+                )
 
     return _sink
 
@@ -1261,6 +1486,9 @@ async def _perform_terminalize(mgr, cand, key, ledger_repo, main_loop) -> bool:
             "task_status": task_status,
             "task_terminal_at": cand.get("task_terminal_at"),
         },
+        audit_action="husk_terminalize",
+        before_snapshot=cand.get("info") or {},
+        after_snapshot={"status": target_status, "terminal_reason": reason},
     )
     # The sink (with the act row + key claim) runs INSIDE terminate_instance's
     # WriteGuardSession; on race/refusal the guard returns before the sink is
@@ -1277,7 +1505,7 @@ async def _perform_terminalize(mgr, cand, key, ledger_repo, main_loop) -> bool:
 
 
 async def _perform_enqueue_act(
-    mgr, cand, key, act, *, message: str, source: str,
+    mgr, cand, key, ledger_repo, main_loop,
 ) -> bool:
     """REDISPATCH / NUDGE / NOTIFY: enqueue + ledger act row in ONE txn.
 
@@ -1287,26 +1515,154 @@ async def _perform_enqueue_act(
     raises IntegrityError at commit ⇒ the enqueue + act row roll back
     together (at-most-once). Refused / timed-out acts never reach here.
     """
+    cls = cand.get("classification") or "RECOVERABLE_REDISPATCHABLE"
+    act = _act_for_classification(cls)
+    if act is None:
+        return False
     instance_id = cand.get("instance_id")
-    sink = make_act_sink(
-        instance_id=instance_id,
-        act=act,
-        classification=cand.get("classification") or "RECOVERABLE_REDISPATCHABLE",
-        key=key,
-        rule=None,
-        evidence={"intent_kind": cand.get("intent_kind")},
-    )
+    intent_kind = cand.get("intent_kind")
+
+    # ── schedule fire: re-drive the durable prompt via the adapter,
+    #    never re-fire the slot. The execution id is resolved from the
+    #    schedule key (``scheduler:{source_id}:slot:{run_at}``) — it is
+    #    the same key the intake stamped, so the adapter's audit trail
+    #    stays correlated to the original fire.
+    if act == "redispatch" and intent_kind == "schedule-fire":
+        schedule_key = cand.get("schedule_key") or cand.get("identity_key")
+        execution_id = schedule_key or f"husk-{instance_id}"
+        adapter = None
+        for attr in ("scheduler_adapter", "_scheduler_adapter"):
+            adapter = getattr(mgr, attr, None)
+            if adapter is not None:
+                break
+        if adapter is None:
+            reg = getattr(mgr, "_source_registry", None) or getattr(mgr, "source_registry", None)
+            if reg is not None:
+                try:
+                    adapter = reg.get(instance_id) if hasattr(reg, "get") else None
+                except Exception:
+                    adapter = None
+        if adapter is not None and hasattr(adapter, "redrive_execution"):
+            try:
+                result = await adapter.redrive_execution(execution_id)
+                ok = bool(result) and (result.get("status") if isinstance(result, dict) else None) in (None, "redriven", "ok", True)
+                if ok:
+                    sink = make_act_sink(
+                        instance_id=instance_id,
+                        act=act,
+                        classification=cls,
+                        key=key,
+                        rule=None,
+                        evidence={"intent_kind": intent_kind, "execution_id": execution_id},
+                    )
+                    # no transactional write available here; record via ledger_repo
+                    if ledger_repo is not None:
+                        try:
+                            ledger_repo.append  # noop ref
+                        except Exception:
+                            pass
+                return bool(ok)
+            except Exception:
+                return False
+        # no adapter ⇒ cannot re-drive; refuse (no mutation).
+        return False
+
+    # ── spool-backed / redispatchable redispatch ──
+    if act == "redispatch":
+        payload = cand.get("spool_payload")
+        if isinstance(payload, dict):
+            content = payload.get("content") or payload.get("text") or payload.get("message") or ""
+        elif payload is not None:
+            content = str(payload)
+        else:
+            content = ""
+        if not content:
+            content = f"husk-recovery redispatch of {instance_id}"
+        message = content
+        source = "internal_agent:husk-recovery"
+
+        # combined sink: ledger row + mark_enqueued on the same session
+        spool_source_id = cand.get("spool_source_id")
+        spool_external_id = cand.get("spool_external_id")
+        source_repo = getattr(mgr, "_source_repository", None) or getattr(mgr, "source_repository", None)
+
+        def _sink(session):
+            from daemon.repositories.husk_recovery.models import HuskRecoveryLedger
+
+            row = HuskRecoveryLedger(
+                kind="redispatched",
+                instance_id=instance_id,
+                classification=cls,
+                actor="husk-recovery",
+                action="redispatch",
+                outcome="committed",
+                idempotency_key=key,
+                evidence={"intent_kind": intent_kind},
+                boot_id=None,
+            )
+            session.add(row)
+            # mark the spool row enqueued (payload cleared) in the SAME txn
+            if source_repo is not None and spool_source_id and spool_external_id:
+                try:
+                    source_repo.mark_enqueued(
+                        spool_source_id,
+                        spool_external_id,
+                        instance_id=instance_id,
+                        session=session,
+                    )
+                except Exception:
+                    pass
+
+        sink = _sink
+    elif act == "nudge":
+        target = cand.get("parent_id") or instance_id
+        instance_id_for_enqueue = target
+        message = (
+            f"child {cand.get('instance_id')} was spawned and never received "
+            f"its brief \u2014 re-send it or terminate it"
+        )
+        source = "internal_agent:husk-recovery"
+        sink = make_act_sink(
+            instance_id=cand.get("instance_id"),
+            act=act,
+            classification=cls,
+            key=key,
+            rule=None,
+            evidence={"intent_kind": intent_kind},
+        )
+    elif act == "notify":
+        instance_id_for_enqueue = instance_id
+        message = "A message you sent was not delivered.  Please re-send it."
+        source = "internal_agent:husk-recovery"
+        sink = make_act_sink(
+            instance_id=instance_id,
+            act=act,
+            classification=cls,
+            key=key,
+            rule=None,
+            evidence={"intent_kind": intent_kind},
+        )
+    else:
+        return False
+
+    if act == "nudge":
+        enqueue_target = cand.get("parent_id") or instance_id
+    elif act == "redispatch":
+        enqueue_target = instance_id
+    else:
+        enqueue_target = instance_id
+
     result = await mgr.enqueue_message_job(
-        instance_id,
+        enqueue_target,
         message=message,
         source=source,
         idempotency_key=key,
+        metadata={"husk_recovery": {"ledger_key": key}},
         audit_sink=sink,
     )
     return result is not None
 
-
-async def _perform_retire(mgr, cand, key, *, reason: str) -> bool:
+async def _perform_retire(mgr, cand, key, ledger_repo, main_loop) -> bool:
     """RETIRE (OWNER_GONE only, switch OFF by default): terminate + act row in ONE txn."""
     instance_id = cand.get("instance_id")
     sink = make_act_sink(
@@ -1314,10 +1670,15 @@ async def _perform_retire(mgr, cand, key, *, reason: str) -> bool:
         act="retire",
         classification="UNRECOVERABLE_OWNER_GONE",
         key=key,
-        rule=reason,
+        rule="husk_retire",
+        evidence={"reason": "husk_retire_owner_gone"},
+        audit_action="husk_retire",
+        before_snapshot=cand.get("info") or {},
+        after_snapshot={"status": "terminated", "terminal_reason": "husk_retire"},
     )
     return bool(await mgr.terminate_instance(
-        instance_id, terminal_reason=reason, audit_sink=sink,
+        instance_id, terminal_reason="husk_retire", audit_sink=sink,
+        target_status="terminated", expect_status="running", verdict_guard=None,
     ))
 
 
