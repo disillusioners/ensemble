@@ -14,7 +14,9 @@ import asyncio
 import logging
 import os
 import threading
-from datetime import datetime, timezone
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping
 
 logger = logging.getLogger("husk-recovery")
@@ -80,6 +82,18 @@ CORE_GAPS = [
 ]
 
 _manager_getter: Callable[[], Any] | None = None
+
+# "This boot" for observed-row dedup: one id per process lifetime (the
+# daemon boot). Re-generated on each process start, so a row from a prior
+# boot never suppresses a fresh observation. Stored in the ledger's
+# ``boot_id`` column.
+_LANE_BOOT_ID: str = uuid.uuid4().hex
+_LAST_OBSERVED_PRUNE_MONOTONIC: float = 0.0
+
+
+def lane_boot_id() -> str:
+    """The per-boot identity used for observed-row dedup (n-b / AC-C31)."""
+    return _LANE_BOOT_ID
 
 
 def set_manager_getter(getter: Callable[[], Any] | None) -> None:
@@ -505,7 +519,7 @@ def build_husk_recovery_executor(
             # Write observed row unless exempt? We write observed for all.
             if ledger_repo is not None:
                 try:
-                    _write_observed(ledger_repo, cand, cls, mode, acts)
+                    _write_observed(ledger_repo, cand, cls, mode, acts, boot_id=lane_boot_id())
                 except Exception:
                     pass
 
@@ -559,6 +573,10 @@ def build_husk_recovery_executor(
                             _write_refused(ledger_repo, cand, cls, "race")
                         except Exception:
                             pass
+
+        # (4) lane-owned observed-row prune (n-b) — off the main loop.
+        if ledger_repo is not None:
+            _maybe_prune_observed(ledger_repo, main_loop)
 
         digest = {
             "scanned": scanned,
@@ -736,12 +754,24 @@ async def _perform_retire(mgr, cand, key, *, reason: str) -> bool:
     ))
 
 
-def _write_observed(ledger_repo, cand, cls, mode, acts):
+def _write_observed(ledger_repo, cand, cls, mode, acts, *, boot_id=None) -> bool:
+    """Write an ``observed`` row ONLY on first-seen / classification change
+    per (instance, classification) per boot (n-b / AC-C31).
+
+    Dedup key = (instance_id, classification, boot_id). The newest observed
+    row for the instance is read from the lane ledger; an identical triple
+    is a duplicate and no row is written. The observe-mode ``refused:act-switch``
+    twin rides the same key — it is not an attempt and is never counted in
+    the budget.
+    """
     instance_id = cand.get("instance_id")
-    # dedup per (instance, classification) per boot — best-effort: always append observed
+    boot = boot_id or lane_boot_id()
     try:
         from daemon.repositories.husk_recovery.models import HuskRecoveryLedger
 
+        latest = ledger_repo.latest_observed(instance_id)
+        if latest is not None and latest.boot_id == boot and latest.classification == cls:
+            return False
         row = HuskRecoveryLedger(
             kind="observed",
             instance_id=instance_id,
@@ -749,10 +779,46 @@ def _write_observed(ledger_repo, cand, cls, mode, acts):
             actor="husk-recovery",
             action=None,
             outcome=None,
+            boot_id=boot,
+            detail={"counted_as_husk": cls not in (
+                "SESSION_IDLE_BY_DESIGN", "BY_DESIGN_IDLE", "BY_DESIGN_IDLE_INFERRED",
+            )},
         )
         ledger_repo.append(row)
+        return True
     except Exception:
-        pass
+        return False
+
+
+def prune_observed(ledger_repo) -> int:
+    """Lane-owned retention (n-b / AC-C31): delete ``observed`` rows older
+    than ``OBSERVED_RETENTION_DAYS`` in batches of ``OBSERVED_PRUNE_BATCH``.
+
+    Act / refusal / loss rows are NEVER pruned — only the lane's own
+    ``observed`` rows. Returns the number of rows deleted.
+    """
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=OBSERVED_RETENTION_DAYS)).isoformat()
+    total = 0
+    while True:
+        deleted = ledger_repo.prune_observed_before(cutoff, OBSERVED_PRUNE_BATCH)
+        total += int(deleted or 0)
+        if int(deleted or 0) < OBSERVED_PRUNE_BATCH:
+            break
+    return total
+
+
+def _maybe_prune_observed(ledger_repo, main_loop) -> None:
+    """At most once per ``OBSERVED_PRUNE_INTERVAL_S``, off the main loop."""
+    global _LAST_OBSERVED_PRUNE_MONOTONIC
+    now = time.monotonic()
+    if now - _LAST_OBSERVED_PRUNE_MONOTONIC < OBSERVED_PRUNE_INTERVAL_S:
+        return
+    _LAST_OBSERVED_PRUNE_MONOTONIC = now
+    try:
+        coro = asyncio.to_thread(prune_observed, ledger_repo)
+        asyncio.run_coroutine_threadsafe(coro, main_loop).result(timeout=ACT_TIMEOUT_S)
+    except Exception as exc:
+        logger.warning("observed-row prune failed: %s", exc)
 
 
 def _write_refused(ledger_repo, cand, cls, rule):
