@@ -14,6 +14,7 @@ three-clause invariant helper, not a file boundary.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import random
 import time
@@ -29,6 +30,7 @@ from daemon.constants import (
 )
 from daemon.repositories.source.models import SourceConfig as SourceConfigRow
 from daemon.services.dispatch_intent import build_inbound_intent
+from daemon.services.dispatch_loss import record_intake_loss
 from daemon.services.mission_record_service import (
     attach_founding_message_fail_open,
     resolve_or_mint_fail_open,
@@ -61,6 +63,96 @@ _executor = ThreadPoolExecutor(max_workers=4)
 # per-provider reply-path verdicts (verified that outbound routing
 # does NOT depend on per-message metadata that only the durable path
 # carries) are documented at the constant's definition site.
+
+
+# ── Seam A4 — loud id-bearing loss envelope (module-local by design) ───
+# Never in daemon/constants.py (sealed leaf module). Every await AFTER
+# mapping resolution goes through ``_bounded_intake`` on BOTH delivery
+# paths; pre-resolution writes (spool INSERT, mapping delete, the mint
+# itself) are deliberately unwrapped (F3 / W-2).
+INTAKE_DEADLINE_S = 120
+INTAKE_STAGES = frozenset(
+    {"mint", "mapping", "mission", "inject", "enqueue", "post"}
+)
+
+
+def _new_intake_envelope(
+    source_id: str, external_msg_id: str | None, intent_kind: str
+) -> dict:
+    """The one stage-tracked envelope carried through ``_handle_message``."""
+    return {
+        "source_id": source_id,
+        "external_message_id": external_msg_id,
+        "instance_id": None,
+        "stage": "mapping",
+        "intent": None,
+        "intent_kind": intent_kind,
+        "loss_recorded": False,
+    }
+
+
+async def _bounded_intake(awaitable):
+    """Bound ONE post-resolution await; deadline is read at call time."""
+    return await asyncio.wait_for(awaitable, timeout=INTAKE_DEADLINE_S)
+
+
+async def _record_intake_failure(envelope: dict, exc: BaseException, source_repo) -> None:
+    """ONE id-bearing ERROR + loss row + spool 'lost' per handler failure.
+
+    Exception text never reaches a log line: only its class name and a
+    short sha256 fingerprint prefix (AC-A2.4 scope — message payloads
+    can be embedded in exception strings).
+    """
+    if envelope["loss_recorded"]:
+        return
+    envelope["loss_recorded"] = True
+    error_class = type(exc).__name__
+    error_fp = hashlib.sha256(
+        str(exc).encode("utf-8", errors="replace")
+    ).hexdigest()[:12]
+    logger.error(
+        "[husk-recovery] intake loss: instance_id=%s source_id=%s "
+        "external_message_id=%s stage=%s intent_kind=%s "
+        "error_class=%s error_fp=%s",
+        envelope["instance_id"],
+        envelope["source_id"],
+        envelope["external_message_id"],
+        envelope["stage"],
+        envelope["intent_kind"],
+        error_class,
+        error_fp,
+    )
+    record_intake_loss(
+        instance_id=envelope["instance_id"],
+        source_id=envelope["source_id"],
+        external_msg_id=envelope["external_message_id"],
+        stage=envelope["stage"],
+        intent_kind=envelope["intent_kind"],
+        error_class=error_class,
+        detail={"error_fp": error_fp},
+    )
+    eid = envelope["external_message_id"]
+    if not eid:
+        return
+    try:
+        await _bounded_intake(
+            asyncio.to_thread(
+                source_repo.mark_lost,
+                envelope["source_id"],
+                eid,
+                instance_id=envelope["instance_id"],
+                error_class=error_class,
+            )
+        )
+    except Exception as mark_err:  # noqa: BLE001 — loudness must not mask the loss
+        logger.warning(
+            "[husk-recovery] mark_lost failed after intake loss: "
+            "instance_id=%s source_id=%s external_message_id=%s error_class=%s",
+            envelope["instance_id"],
+            envelope["source_id"],
+            eid,
+            type(mark_err).__name__,
+        )
 
 
 def _is_text_only_payload_for_chat_injection(
@@ -1032,12 +1124,17 @@ class SourceRegistry:
             f"_handle_message called: source_id={source_id}, "
             f"user={msg.external_user_id}, content={msg.content[:50] if msg.content else None}..."
         )
+        # Seam A4 — one stage-tracked envelope for the whole handler.
+        # Pre-resolution writes stay UNBOUNDED (F3); the post-resolution
+        # stages are wrapped individually below (W-2).
+        envelope = _new_intake_envelope(source_id, None, "unknown")
         try:
             # Check for duplicates using the message_id from metadata
             # Try multiple locations for message_id (telegram stores in nested dict)
             external_msg_id = msg.metadata.get("message_id")
             if not external_msg_id and msg.metadata.get("telegram"):
                 external_msg_id = msg.metadata.get("telegram", {}).get("message_id")
+            envelope["external_message_id"] = external_msg_id
             
             logger.debug(f"Checking for duplicate: external_msg_id={external_msg_id}")
             
@@ -1168,6 +1265,10 @@ class SourceRegistry:
                 command=command,
                 scheduler_meta=_meta.get("scheduler"),
             )
+            envelope["intent"] = _mint_intent
+            envelope["intent_kind"] = _mint_intent.get("kind", "unknown")
+            # F3: the mint commit itself is PRE-resolution — never wrapped.
+            envelope["stage"] = "mint"
 
             # Get or create the instance
             instance_id = await mapper.get_or_create_instance(
@@ -1180,6 +1281,9 @@ class SourceRegistry:
                 dispatch_intent=_mint_intent,
             )
             
+            envelope["instance_id"] = instance_id
+            envelope["stage"] = "post"  # every await below is now bounded
+
             logger.debug(f"Got instance_id={instance_id}")
             
             # Handle special commands that don't need agent processing
@@ -1193,7 +1297,7 @@ class SourceRegistry:
                         content="✨ Started new conversation! Your chat history has been reset.",
                         source_id=source_id,
                     )
-                    await adapter.send(confirmation)
+                    await _bounded_intake(adapter.send(confirmation))
                     logger.info(f"✅ Sent /new confirmation to user {msg.external_user_id}")
                 return  # Don't queue to agent
             
@@ -1269,6 +1373,10 @@ class SourceRegistry:
                     should_inject_live = True
 
             if should_inject_live:
+                # CG-3c: the live-injection (follow-up) path is stage
+                # 'inject'; a cancellation / timeout here is LOUD and
+                # ledgered, never reported as a delivered message.
+                envelope["stage"] = "inject"
                 # message-display-latency fix (mirrors
                 # ``routers/messages.py:454``): mint a stable
                 # server-side ``echo_id`` here and thread it through
@@ -1296,57 +1404,96 @@ class SourceRegistry:
                 # must keep accepting this kwarg — a binding TypeError
                 # here escapes the fail-open try and DROPS the message).
                 # FAIL-OPEN, record-side only.
-                await asyncio.to_thread(
-                    resolve_or_mint_fail_open,
-                    getattr(self._manager, "mission_record_service", None),
-                    instance_id,
-                    "chat",
-                    founding_source="chat",
-                    founding_message_id=echo_id,
-                )
-                self._manager.set_injection(
-                    instance_id,
-                    msg.content,
-                    source=source,
-                    echo_id=echo_id,
-                )
-                logger.info(
-                    f"⚡ Injected live-turn chat message: "
-                    f"source_id={source_id}, "
-                    f"user={msg.external_user_id}, "
-                    f"instance={instance_id[:8]}..., "
-                    f"echo_id={echo_id}"
-                )
-
-                # Typing indicator on the injection branch (iteration 2,
-                # 2026-09-19 — leader decision: FIRE IT). Chat users have
-                # no 202/SSE echo like web; ``start_typing`` on inject
-                # is their only "message received" signal. Mirror the
-                # same call shape the durable path uses below (~:1110-):
-                # same adapter lookup, same ``hasattr`` guard, same
-                # ``reply_chat_id`` resolution with ``external_user_id``
-                # fallback. Byte-identical to the durable path's call —
-                # only the timing differs (the durable path fires AFTER
-                # ``enqueue_message_job`` completes; here we fire AFTER
-                # ``set_injection``).
-                typing_adapter = self.get(source_id)
-                if typing_adapter and hasattr(typing_adapter, 'start_typing'):
-                    typing_chat_id = (
-                        msg.metadata.get("reply_chat_id", msg.external_user_id)
-                        if msg.metadata
-                        else msg.external_user_id
+                await _bounded_intake(
+                    asyncio.to_thread(
+                        resolve_or_mint_fail_open,
+                        getattr(self._manager, "mission_record_service", None),
+                        instance_id,
+                        "chat",
+                        founding_source="chat",
+                        founding_message_id=echo_id,
                     )
-                    await typing_adapter.start_typing(typing_chat_id)  # type: ignore
-                    logger.debug(
-                        f"Started typing indicator for chat {typing_chat_id}"
+                )
+                try:
+                    await _bounded_intake(
+                        asyncio.to_thread(
+                            lambda: self._manager.set_injection(
+                                instance_id,
+                                msg.content,
+                                source=source,
+                                echo_id=echo_id,
+                            )
+                        )
+                    )
+                except asyncio.CancelledError:
+                    raise  # the outer handler records stage='inject' + re-raises
+                except TimeoutError:
+                    raise  # a timed-out inject is a LOSS, never a fallback
+                except Exception as inject_err:
+                    # CG-3b: set_injection raised while the message is
+                    # still in hand — fall back to the durable enqueue
+                    # in this SAME handler. No loss row: not lost.
+                    logger.warning(
+                        "[husk-recovery] live injection failed — durable "
+                        "enqueue fallback: instance_id=%s source_id=%s "
+                        "external_message_id=%s error_class=%s",
+                        instance_id,
+                        source_id,
+                        external_msg_id,
+                        type(inject_err).__name__,
+                    )
+                    should_inject_live = False
+                else:
+                    # CG-3a / AC-A2.7: the injection IS a delivery commit
+                    # — clear the spool payload before returning so a
+                    # redelivery is a 'dedup' and no content is retained.
+                    if external_msg_id:
+                        await _bounded_intake(
+                            asyncio.to_thread(
+                                lambda: self._source_repo.mark_enqueued(
+                                    source_id,
+                                    external_msg_id,
+                                    instance_id=instance_id,
+                                )
+                            )
+                        )
+                    logger.info(
+                        f"⚡ Injected live-turn chat message: "
+                        f"source_id={source_id}, "
+                        f"user={msg.external_user_id}, "
+                        f"instance={instance_id[:8]}..., "
+                        f"echo_id={echo_id}"
                     )
 
-                # Skip durable enqueue — the agent is already in an
-                # active turn and will drain the FIFO on its next
-                # ``agent_node`` pass. Typing indicator already fired
-                # above; no further state to advance on the injection
-                # branch.
-                return
+                    # Typing indicator on the injection branch (iteration 2,
+                    # 2026-09-19 — leader decision: FIRE IT). Chat users have
+                    # no 202/SSE echo like web; ``start_typing`` on inject
+                    # is their only "message received" signal. Mirror the
+                    # same call shape the durable path uses below: same
+                    # adapter lookup, same ``hasattr`` guard, same
+                    # ``reply_chat_id`` resolution with ``external_user_id``
+                    # fallback. Only the timing differs (the durable path
+                    # fires AFTER ``enqueue_message_job`` completes).
+                    typing_adapter = self.get(source_id)
+                    if typing_adapter and hasattr(typing_adapter, 'start_typing'):
+                        typing_chat_id = (
+                            msg.metadata.get("reply_chat_id", msg.external_user_id)
+                            if msg.metadata
+                            else msg.external_user_id
+                        )
+                        await _bounded_intake(
+                            typing_adapter.start_typing(typing_chat_id)  # type: ignore
+                        )
+                        logger.debug(
+                            f"Started typing indicator for chat {typing_chat_id}"
+                        )
+
+                    # Skip durable enqueue — the agent is already in an
+                    # active turn and will drain the FIFO on its next
+                    # ``agent_node`` pass. Typing indicator already fired
+                    # above; no further state to advance on the injection
+                    # branch.
+                    return
 
             # Phase 5 (cutover): external sources always dispatch through
             # ``enqueue_message_job`` so the JobItem mirror is created
@@ -1359,43 +1506,52 @@ class SourceRegistry:
             _mission_record_service = getattr(
                 self._manager, "mission_record_service", None
             )
-            _mission_id = await asyncio.to_thread(
-                resolve_or_mint_fail_open,
-                _mission_record_service,
-                instance_id,
-                "chat",
-                founding_source="chat",
+            envelope["stage"] = "mission"
+            _mission_id = await _bounded_intake(
+                asyncio.to_thread(
+                    resolve_or_mint_fail_open,
+                    _mission_record_service,
+                    instance_id,
+                    "chat",
+                    founding_source="chat",
+                )
             )
-            _enqueue_result = await self._manager.enqueue_message_job(
-                instance_id=instance_id,
-                message=msg.content,
-                source=source,
-                priority=priority,
-                images=msg.images,
-                metadata=msg.metadata,
-                mission_id=_mission_id,
-                # A3: the inbound idempotency key. A crash between the
-                # enqueue commit and mark_enqueued re-drives into a
-                # JobItem dedup hit (idx_job_idempotency) whose phantom
-                # prelude is compensated — at-least-once DELIVERY,
-                # at-most-once EXECUTION while the original is non-terminal.
-                idempotency_key=(
-                    f"inbound:{source_id}:{external_msg_id}"
-                    if external_msg_id
-                    else None
-                ),
+            envelope["stage"] = "enqueue"
+            _enqueue_result = await _bounded_intake(
+                self._manager.enqueue_message_job(
+                    instance_id=instance_id,
+                    message=msg.content,
+                    source=source,
+                    priority=priority,
+                    images=msg.images,
+                    metadata=msg.metadata,
+                    mission_id=_mission_id,
+                    # A3: the inbound idempotency key. A crash between the
+                    # enqueue commit and mark_enqueued re-drives into a
+                    # JobItem dedup hit (idx_job_idempotency) whose phantom
+                    # prelude is compensated — at-least-once DELIVERY,
+                    # at-most-once EXECUTION while the original is non-terminal.
+                    idempotency_key=(
+                        f"inbound:{source_id}:{external_msg_id}"
+                        if external_msg_id
+                        else None
+                    ),
+                )
             )
+            envelope["stage"] = "post"
             # A3 / W6: mark AFTER the successful durable enqueue commit —
             # never before it (M-A3-a). Best-effort (R1): a marking failure
             # is loud but must not undo a delivered message; A4 owns the
             # loss-row / stage envelope on the handler's exit paths.
             if external_msg_id:
                 try:
-                    await asyncio.to_thread(
-                        self._source_repo.mark_enqueued,
-                        source_id,
-                        external_msg_id,
-                        instance_id=instance_id,
+                    await _bounded_intake(
+                        asyncio.to_thread(
+                            self._source_repo.mark_enqueued,
+                            source_id,
+                            external_msg_id,
+                            instance_id=instance_id,
+                        )
                     )
                 except Exception as _mark_err:
                     logger.warning(
@@ -1406,11 +1562,13 @@ class SourceRegistry:
                         type(_mark_err).__name__,
                     )
             if _mission_id:
-                await asyncio.to_thread(
-                    attach_founding_message_fail_open,
-                    _mission_record_service,
-                    _mission_id,
-                    _enqueue_result.message_id,
+                await _bounded_intake(
+                    asyncio.to_thread(
+                        attach_founding_message_fail_open,
+                        _mission_record_service,
+                        _mission_id,
+                        _enqueue_result.message_id,
+                    )
                 )
             logger.info(
                 f"✅ Queued message: source_id={source_id}, "
@@ -1423,8 +1581,17 @@ class SourceRegistry:
             adapter = self.get(source_id)
             if adapter and hasattr(adapter, 'start_typing'):
                 reply_chat_id = msg.metadata.get("reply_chat_id", msg.external_user_id) if msg.metadata else msg.external_user_id
-                await adapter.start_typing(reply_chat_id)  # type: ignore
+                await _bounded_intake(adapter.start_typing(reply_chat_id))  # type: ignore
                 logger.debug(f"Started typing indicator for chat {reply_chat_id}")
             
-        except Exception as e:
-            logger.error(f"❌ Error in _handle_message: {e}", exc_info=True)
+        except asyncio.CancelledError as exc:
+            # A4.2 / A4.7: record loudly, then RE-RAISE so adapter stop
+            # keeps working. No payload / raw exception text in the log.
+            await _record_intake_failure(envelope, exc, self._source_repo)
+            raise
+        except Exception as exc:
+            await _record_intake_failure(envelope, exc, self._source_repo)
+            if envelope["stage"] == "inject" or isinstance(exc, TimeoutError):
+                # A4.3 / A4.7: a bounded wait that EXPIRED is a loud
+                # failure — never report it as a handled message.
+                raise

@@ -543,9 +543,18 @@ class InstanceMapper:
             return agent_instance_id
             
         except Exception as e:
+            # Seam A4 — id-bearing: the pre-generated instance_id is
+            # minted above, so the loss point can be joined back to the
+            # inbound even when the spawn itself failed. Exception TEXT
+            # is never logged (it can embed user content); class only.
             logger.error(
-                f"Failed to create instance: source_id={source_id}, "
-                f"external_user_id={external_user_id}, error={e}"
+                "[husk-recovery] intake loss at mapper mint: "
+                "instance_id=%s source_id=%s external_user_id=%s "
+                "error_class=%s",
+                instance_id,
+                source_id,
+                external_user_id,
+                type(e).__name__,
             )
             raise
     

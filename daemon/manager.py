@@ -1890,6 +1890,18 @@ class InstanceManager:
         # Must be created before SourceRegistry
         self._source_repository = create_source_repository(engine=self._engine, create_tables=False)
 
+        # Seam A4 (2026-11-28) — install the ONE intake loss sink. The
+        # repository wraps the manager's engine (no engine of its own);
+        # ``record_intake_loss`` stays fail-open when the ledger table
+        # is not yet present, so boot never depends on this write.
+        # House pattern: configure at init next to the sibling repo.
+        from daemon.repositories.husk_recovery.repository import (
+            HuskRecoveryLedgerRepository,
+        )
+        from daemon.services.dispatch_loss import configure_loss_repository
+
+        configure_loss_repository(HuskRecoveryLedgerRepository(engine=self._engine))
+
         # Scheduled-tasks (phase 2+4): the shared scheduling service module.
         # Mounted LAZILY via the ``scheduling_service`` property — first
         # access wires the source repo + registry deps. No daemon-restart
