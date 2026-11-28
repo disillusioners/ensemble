@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 from daemon.repositories.instance.models import InstanceStatus
 from daemon.repositories.job_queue.models import AdmissionState
 from daemon.services.dependency_bus import get_dependency_bus
+from daemon.services.dispatch_intent import build_intent, key_for_job
 from daemon.services.messaging_types import _assert_linkage_contract
 from daemon.services.pool_orchestrator import safe_notify_all_pools
 from daemon.services.job_queue_service import (
@@ -1296,6 +1297,10 @@ class JobProcessor:
                                     agent_id=proc_job.agent_id,
                                     instance_id=proc_job.instance_id,  # Reuse existing valid UUID
                                     project_id=proc_job.project_id,
+                                    dispatch_intent=build_intent(
+                                        "schedule-fire", "job-processor", "scheduler",
+                                        key_for_job(str(proc_job.job_id)), 900,
+                                    ),
                                 )
                                 # F11: the reserved delegation key, read off the job
                                 # row — forwarded ONLY when present.
@@ -1398,6 +1403,10 @@ class JobProcessor:
                             agent_id=proc_job.agent_id,
                             instance_id=proc_job.instance_id,
                             project_id=proc_job.project_id,
+                            dispatch_intent=build_intent(
+                                "schedule-fire", "job-processor", "scheduler",
+                                key_for_job(str(proc_job.job_id)), 900,
+                            ),
                         )
                         # F11: the reserved delegation key, read off the job
                         # row — forwarded ONLY when present.
@@ -1678,6 +1687,10 @@ class JobProcessor:
                         agent_id=job.agent_id,
                         instance_id=started_job.instance_id,
                         project_id=job.project_id,
+                        dispatch_intent=build_intent(
+                            "schedule-fire", "job-processor", "scheduler",
+                            key_for_job(str(job.job_id)), 900,
+                        ),
                     )
                 except Exception as e:
                     logger.error(f"Failed to spawn instance for job {job.job_id}: {e}")

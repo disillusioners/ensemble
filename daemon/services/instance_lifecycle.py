@@ -37,7 +37,7 @@ gains that justify the current size. Track in
 """
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import concurrent.futures
 import json
 import logging
@@ -71,6 +71,7 @@ from ..repositories.room import membership as room_membership
 from ..repositories.room.membership import RoomJoinSpec
 from ..write_pause_guard import WriteGuardSession
 from .cancellation import CancellationService
+from .dispatch_intent import merge_dispatch_intent
 from .pool_orchestrator import safe_notify_all_pools
 from .dependency_bus import Outcome, get_dependency_bus
 from .event_publisher import EventPublisherService
@@ -1832,6 +1833,7 @@ class InstanceLifecycleService:
         version_tag: str | None = None,
         source_type: str | None = None,
         room_join: RoomJoinSpec | None = None,
+        dispatch_intent: Mapping | None = None,
     ) -> tuple[str, str | None]:
         """Create a new agent instance.
 
@@ -1878,6 +1880,12 @@ class InstanceLifecycleService:
                 and the per-room lock MUST be held across this call — this
                 layer performs no admission of its own (fail at the tool
                 layer, before any row exists).
+            dispatch_intent: Optional write-once mint stamp. Threaded into
+                ``_spawn_instance_db_sync`` and merged into
+                ``effective_metadata`` INSIDE the spawn transaction — the
+                stamp commits with the instance row, never above the hop.
+                A different ``kind`` raises ``DispatchIntentConflict`` in
+                that transaction, rolling back the whole spawn.
 
         Returns:
             A ``(instance_id, validated_model_override)`` tuple where
@@ -2493,6 +2501,7 @@ class InstanceLifecycleService:
             project_id=project_id,
             instance_metadata=instance_metadata,
             room_join=room_join,
+            dispatch_intent=dispatch_intent,
         )
 
         if room_join is not None and spawn_result.member_name:
@@ -5764,6 +5773,7 @@ class InstanceLifecycleService:
         project_id: str | None,
         instance_metadata: dict[str, Any],
         room_join: RoomJoinSpec | None = None,
+        dispatch_intent: Mapping | None = None,
     ) -> _SpawnResult:
         """Sync DB half of ``spawn_instance`` (M8 fix).
 
@@ -5821,6 +5831,15 @@ class InstanceLifecycleService:
             effective_metadata = dict(instance_metadata or {})
             if inherited_source and "original_source" not in effective_metadata:
                 effective_metadata["original_source"] = inherited_source
+
+            # ── Dispatch intent (Seam A1, write-once) ── the stamp is
+            # merged INSIDE this transaction, so the instance row and
+            # its intent commit together (the ``member_name``
+            # precedent). A conflicting second kind raises HERE and
+            # rolls back the whole spawn — no row, no torn stamp.
+            effective_metadata = merge_dispatch_intent(
+                effective_metadata, dispatch_intent
+            )
 
             # ── P2 room join (agent group chat, D-S3) ── the suffix
             # registry runs INSIDE this transaction so the FINAL

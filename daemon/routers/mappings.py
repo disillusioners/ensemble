@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 
 from daemon.auth.decorators import scope_required
+from daemon.services.dispatch_intent import build_intent
 from daemon.models import (
     InstanceMappingCreate,
     InstanceMappingInfo,
@@ -119,6 +120,7 @@ async def create_mapping(source_id: str, mapping_create: InstanceMappingCreate, 
             agent_id=resolved_agent_id,
             instance_id=instance_id,
             source_type=source.source_type,
+            dispatch_intent=build_intent("none-by-design", "operator-mapping", "operator", None, 0),
         )
     except Exception as e:
         raise HTTPException(

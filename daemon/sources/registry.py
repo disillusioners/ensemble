@@ -28,6 +28,7 @@ from daemon.constants import (
     SOURCE_CONFIG_SCAN_MAX_ROWS,
 )
 from daemon.repositories.source.models import SourceConfig as SourceConfigRow
+from daemon.services.dispatch_intent import build_inbound_intent
 from daemon.services.mission_record_service import (
     attach_founding_message_fail_open,
     resolve_or_mint_fail_open,
@@ -1131,6 +1132,22 @@ class SourceRegistry:
                         f"user={msg.external_user_id}. Routing may fail."
                     )
 
+            # Mint intent (Seam A1): the mapper's spawn is the mint
+            # point; the shared helper owns the three inbound shapes.
+            _meta = msg.metadata or {}
+            _ext_msg_id = (
+                _meta.get("message_id")
+                or (_meta.get("telegram") or {}).get("message_id")
+                or (_meta.get("discord") or {}).get("message_id")
+            )
+            _mint_intent = build_inbound_intent(
+                source_id=source_id,
+                external_msg_id=_ext_msg_id,
+                force_new=force_new,
+                command=command,
+                scheduler_meta=_meta.get("scheduler"),
+            )
+
             # Get or create the instance
             instance_id = await mapper.get_or_create_instance(
                 source_id=source_id,
@@ -1139,6 +1156,7 @@ class SourceRegistry:
                 force_new=force_new,
                 extra_mapping_metadata=extra_mapping_metadata,
                 source_type=source_type,
+                dispatch_intent=_mint_intent,
             )
             
             logger.debug(f"Got instance_id={instance_id}")

@@ -9,6 +9,7 @@ import contextlib
 import re
 import time
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12019,6 +12020,7 @@ class InstanceManager:
         version_tag: str | None = None,
         source_type: str | None = None,
         room_join: "RoomJoinSpec | None" = None,  # agent group chat P2 join-at-spawn (D-S3)
+        dispatch_intent: Mapping | None = None,
     ) -> tuple[str, str | None]:
         """Create a new agent instance.
 
@@ -12079,6 +12081,7 @@ class InstanceManager:
             version_tag=version_tag,
             source_type=source_type,
             room_join=room_join,  # agent group chat P2 pass-through (D-S3)
+            dispatch_intent=dispatch_intent,
         )
 
     async def ensure_mcp_preloaded(
