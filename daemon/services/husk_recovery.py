@@ -471,17 +471,10 @@ def build_husk_recovery_executor(
         # class-4 candidates
         class4_rows = []
         try:
-            if task_repo is not None:
+            if ledger_repo is not None:
+                class4_rows = tick_class4(ledger_repo, CLASS4_CAP_PER_TICK)
+            elif task_repo is not None:
                 class4_rows = tick_class4(task_repo, CLASS4_CAP_PER_TICK)
-            elif eng is not None:
-                # try to build a task repo from engine
-                try:
-                    from daemon.repositories.task.repository import TaskRepository
-
-                    tr = TaskRepository(eng)
-                    class4_rows = tick_class4(tr, CLASS4_CAP_PER_TICK)
-                except Exception:
-                    class4_rows = []
         except Exception:
             degraded = True
             class4_rows = []
