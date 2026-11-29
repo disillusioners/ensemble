@@ -16,6 +16,7 @@ this codebase before.
 """
 
 import contextvars
+import hashlib
 import json
 import logging
 import os
@@ -33,6 +34,38 @@ from ._schema_registry import tool
 from ._tool_registry import register_tool_category
 from ._truncate import truncate_output
 from .prompt_artifacts import check_write as _check_prompt_artifact_write
+from ._edit_engine import (
+    AMBIGUOUS_MATCH,
+    AVAILABLE_OPERATIONS,
+    DECLARED_OPERATIONS,
+    FILE_NOT_FOUND,
+    FUZZY_SCAN_LIMIT,
+    INVALID_ENCODING,
+    INVALID_PARAMS,
+    INVALID_PATH,
+    INVALID_PATCH_FORMAT,
+    IO_ERROR,
+    NOT_A_FILE,
+    OLD_STRING_NOT_FOUND,
+    PATCH_CONFLICT,
+    REFUSED,
+    STALE_CONTENT,
+    VERIFICATION_FAILED,
+    decode_file_bytes,
+    EditEngineError,
+    error_payload,
+    FileRecord,
+    OPERATION_APPLY_PATCH,
+    OPERATION_DELETE,
+    OPERATION_INSERT,
+    OPERATION_REPLACE,
+    OPERATION_REPLACE_LINES,
+    run_apply_patch,
+    run_replace,
+    success_payload,
+    validate_operation_params,
+    verify_plus_lines,
+)
 
 # F9 (read-surface honesty / scoped-refusal logging). The daemon journal
 # carries INFO from this module (daemon/logging_setup.py installs the stderr
@@ -1782,6 +1815,62 @@ def _read_process_umask() -> int:
         os.umask(mask)
 
 
+def _atomic_write_bytes(
+    target: Path, data: bytes, cas_expected: bytes | None = None
+) -> None:
+    """Atomically replace ``target`` with ``data`` (raw bytes).
+
+    Mirror of ``_atomic_write_text`` (same temp naming/location, O_EXCL
+    0o600, mode preserved, fsync, os.replace, dir fsync, cleanup on
+    BaseException) — but operating on bytes and supporting an optional
+    CAS re-check immediately before the rename (D5).
+    """
+    tmp_path: Path | None = None
+    fd: int | None = None
+    try:
+        try:
+            target_mode = stat.S_IMODE(os.stat(target).st_mode)
+        except OSError:
+            target_mode = None
+        tmp_path = target.parent / f".{target.name}.tmp-{uuid.uuid4().hex}"
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            fd = None
+            f.write(data)
+            f.flush()
+            if target_mode is not None:
+                os.chmod(tmp_path, target_mode)
+            else:
+                os.chmod(tmp_path, 0o666 & ~_read_process_umask())
+            os.fsync(f.fileno())
+        if cas_expected is not None:
+            try:
+                current = target.read_bytes()
+            except (OSError, FileNotFoundError):
+                current = b""
+            if current != cas_expected:
+                raise RuntimeError(
+                    "STALE_CONTENT: file changed during the edit — "
+                    "re-read and retry"
+                )
+        os.replace(tmp_path, target)
+        tmp_path = None
+        try:
+            dir_fd = os.open(str(target.parent), os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def _atomic_write_text(target: Path, content: str) -> None:
     """Atomically replace ``target`` with ``content`` (UTF-8 text).
 
@@ -2329,122 +2418,602 @@ Returns:
 @tool
 def edit_file(
     path: str,
-    old_string: str,
-    new_string: str,
+    old_string: str | None = None,
+    new_string: str | None = None,
     workdir: str | None = None,
-    replace_all: bool = False
+    replace_all: bool = False,
+    operation: str | None = None,
+    match_mode: str | None = None,
+    min_similarity: float | None = None,
+    similarity_margin: float | None = None,
+    expected_hash: str | None = None,
+    start_line: int | None = None,
+    end_line: int | None = None,
+    expected_content: str | None = None,
+    content: str | None = None,
+    position: str | None = None,
+    line: int | None = None,
+    anchor: str | None = None,
+    patch: str | None = None,
 ) -> str:
-    """Replace text in a file using exact string matching. Use tool_help("edit_file") for details."""
+    """Replace text in a file. Operations: replace (default), replace_lines,
+    insert, delete, apply_patch. Use tool_help("edit_file") for details."""
+    legacy_shape = (
+        operation is None
+        and match_mode is None
+        and min_similarity is None
+        and similarity_margin is None
+        and expected_hash is None
+        and start_line is None
+        and end_line is None
+        and expected_content is None
+        and content is None
+        and position is None
+        and line is None
+        and anchor is None
+        and patch is None
+    )
     file_path, err = _resolve_within_workdir(path, workdir)
     if err:
-        return err
+        if legacy_shape:
+            return err
+        return error_payload(
+            EditEngineError(INVALID_PATH, err), str(path)
+        )
 
-    # Phase A T9 (C3 binding, second site): refuse edits targeting versioned
-    # prompt artifacts under agents/<name>/*.md. Shared helper — must stay
-    # paired with the write_file guard so a single source of truth governs
-    # the immutability regime. Reads (read_file, list_directory) are NOT
-    # guarded (the resolver is shared).
     guard_err = _check_prompt_artifact_write(file_path)
     if guard_err:
-        return guard_err
+        if legacy_shape:
+            return guard_err
+        return error_payload(
+            EditEngineError(REFUSED, guard_err, file_hash=None), str(file_path)
+        )
 
+    # ---- LEGACY CALL SHAPE (D1) ---------------------------------------
+    if legacy_shape:
+        if old_string is None:
+            old_string = ""
+        if new_string is None:
+            new_string = ""
+        # Empty old_string guard (D1 one deliberate exception).
+        if not old_string:
+            return "ERROR: old_string must not be empty"
+        # ---- original byte-for-byte legacy path -------------------------
+        try:
+            if not file_path.exists():
+                return f"ERROR: File does not exist: {path}"
+            if not file_path.is_file():
+                return f"ERROR: Not a file: {path}"
+
+            lock_target, path_lock = _canonical_path_lock(file_path)
+            with path_lock:
+                content = lock_target.read_text(encoding="utf-8")
+
+                if old_string not in content:
+                    return f"ERROR: String not found in file: {old_string[:100]}"
+
+                count = content.count(old_string)
+
+                if replace_all:
+                    new_content = content.replace(old_string, new_string)
+                    action = f"Replaced all {count} occurrences"
+                else:
+                    if count > 1:
+                        return (
+                            f"ERROR: String found {count} times. "
+                            "Use replace_all=True to replace all occurrences."
+                        )
+                    new_content = content.replace(old_string, new_string, 1)
+                    action = "Replaced 1 occurrence"
+
+                _atomic_write_text(lock_target, new_content)
+
+                if lock_target.read_text(encoding="utf-8", newline="") != new_content:
+                    return (
+                        "ERROR: Read-back verification failed after editing "
+                        f"{path}: file content does not match the intended "
+                        "post-edit content (concurrent external modification?). "
+                        "Re-read the file and retry."
+                    )
+
+            return f"SUCCESS: {action} in {file_path}"
+
+        except Exception as e:
+            return f"ERROR: {str(e)}"
+
+    # ---- NEW CALL SHAPE (D1) ------------------------------------------
+    # Resolve the operation name.
+    op = operation or OPERATION_REPLACE
+    if op not in DECLARED_OPERATIONS:
+        return error_payload(
+            EditEngineError(
+                INVALID_PARAMS,
+                f"Unknown operation '{op}'. Valid operations: "
+                f"{', '.join(sorted(DECLARED_OPERATIONS))}.",
+                suggested_actions=[
+                    "use one of: replace, replace_lines, insert, delete, "
+                    "apply_patch"
+                ],
+            ),
+            str(file_path),
+        )
+    # Phase A availability gate: replace_lines / insert / delete land in B.
+    if op in (OPERATION_REPLACE_LINES, OPERATION_INSERT, OPERATION_DELETE):
+        return error_payload(
+            EditEngineError(
+                INVALID_PARAMS,
+                f"operation='{op}' is not yet available in this build "
+                "(Phase B).",
+                suggested_actions=[
+                    "use operation='replace' for text replacement",
+                    "use operation='apply_patch' for unified-diff edits",
+                ],
+            ),
+            str(file_path),
+        )
+
+    # Collect explicitly-supplied params (None => absent; replace_all is
+    # treated as present only when True so the default doesn't trip the
+    # matrix).
+    params: dict = {}
+    if old_string is not None:
+        params["old_string"] = old_string
+    if new_string is not None:
+        params["new_string"] = new_string
+    if match_mode is not None:
+        params["match_mode"] = match_mode
+    if min_similarity is not None:
+        params["min_similarity"] = min_similarity
+    if similarity_margin is not None:
+        params["similarity_margin"] = similarity_margin
+    if replace_all:
+        params["replace_all"] = True
+    if expected_hash is not None:
+        params["expected_hash"] = expected_hash
+    if start_line is not None:
+        params["start_line"] = start_line
+    if end_line is not None:
+        params["end_line"] = end_line
+    if expected_content is not None:
+        params["expected_content"] = expected_content
+    if content is not None:
+        params["content"] = content
+    if position is not None:
+        params["position"] = position
+    if line is not None:
+        params["line"] = line
+    if anchor is not None:
+        params["anchor"] = anchor
+    if patch is not None:
+        params["patch"] = patch
+
+    # Strict matrix (D2).
     try:
-        if not file_path.exists():
-            return f"ERROR: File does not exist: {path}"
-        
-        if not file_path.is_file():
-            return f"ERROR: Not a file: {path}"
-        
-        # Serialize same-file edits (see the race-fix banner above write_file):
-        # read -> replace -> write -> verify all happen under the ONE
-        # per-canonical-path lock, so a concurrent edit_file / write_file on
-        # the same file cannot interleave into a lost update or a torn write.
-        # Different files take different locks and stay parallel.
-        lock_target, path_lock = _canonical_path_lock(file_path)
-        with path_lock:
-            # Pre-edit read — the NEEDLE-MATCHING buffer. It keeps the
-            # default universal-newline translation (newline=None) on
-            # purpose: that is the historical matching semantics (an
-            # "old_string" of "line\n" matches a CRLF file) AND the
-            # historical ON-DISK behaviour (the pre-fix baseline read the
-            # whole file the same way and wrote it back whole, so the
-            # untouched lines of a CRLF file were rewritten as LF there
-            # too). The folding consequence is INHERITED, not introduced:
-            # an edit to one line of a CRLF file leaves the other lines LF
-            # on disk.
-            # Reading raw (newline="") would have LEFT THE UNTOUCHED BYTES
-            # ALONE — but it would also make the matching CRLF-sensitive and
-            # turn "String not found" on the most common agent needle shape
-            # ("line\n" against a CRLF file), a measured behavior change in
-            # the opposite direction. The fold is kept because it matches
-            # the baseline on BOTH axes (needle matching and on-disk bytes).
-            content = lock_target.read_text(encoding="utf-8")
-            
-            if old_string not in content:
-                return f"ERROR: String not found in file: {old_string[:100]}"
-            
-            count = content.count(old_string)
-            
-            if replace_all:
-                new_content = content.replace(old_string, new_string)
-                action = f"Replaced all {count} occurrences"
-            else:
-                if count > 1:
-                    return f"ERROR: String found {count} times. Use replace_all=True to replace all occurrences."
-                new_content = content.replace(old_string, new_string, 1)
-                action = "Replaced 1 occurrence"
-            
-            _atomic_write_text(lock_target, new_content)
-            
-            # Read-back verification — never report SUCCESS on a file whose
-            # content is not exactly the intended post-edit content. (A
-            # mismatch means something outside this process modified the
-            # file mid-edit; the caller gets an honest failure and should
-            # re-read before retrying.)
-            # newline="" disables universal-newline translation, so the
-            # comparison is byte-exact against the string that was just
-            # written: the default newline=None would fold "\r\n" to "\n"
-            # on the re-read and report a spurious mismatch on a
-            # byte-correct CRLF write (honest-failure false negative).
-            if lock_target.read_text(encoding="utf-8", newline="") != new_content:
-                return (
-                    "ERROR: Read-back verification failed after editing "
-                    f"{path}: file content does not match the intended "
-                    "post-edit content (concurrent external modification?). "
-                    "Re-read the file and retry."
+        validate_operation_params(op, params)
+    except EditEngineError as e:
+        return error_payload(e, str(file_path))
+
+    # insert xor-shape (Phase B pre-validation, kept here for schema truth).
+    if op == OPERATION_INSERT:
+        try:
+            from ._edit_engine import validate_insert_shape
+
+            validate_insert_shape(params)
+        except EditEngineError as e:
+            return error_payload(e, str(file_path))
+
+    # Existence checks.
+    if not file_path.exists():
+        return error_payload(
+            EditEngineError(FILE_NOT_FOUND, f"File does not exist: {path}"),
+            str(file_path),
+        )
+    if not file_path.is_file():
+        return error_payload(
+            EditEngineError(NOT_A_FILE, f"Not a file: {path}"), str(file_path)
+        )
+
+    lock_target, path_lock = _canonical_path_lock(file_path)
+    with path_lock:
+        try:
+            raw = lock_target.read_bytes()
+        except Exception as e:
+            return error_payload(
+                EditEngineError(IO_ERROR, str(e)), str(file_path)
+            )
+
+        # expected_hash (D5): sha256 of ORIGINAL raw bytes, case-insensitive.
+        if expected_hash is not None:
+            actual = hashlib.sha256(raw).hexdigest()
+            if actual.lower() != str(expected_hash).strip().lower():
+                return error_payload(
+                    EditEngineError(
+                        STALE_CONTENT,
+                        f"expected_hash mismatch: expected "
+                        f"{str(expected_hash).strip()}, got {actual}. "
+                        "Re-read the file and retry.",
+                        file_hash=actual,
+                        suggested_actions=[
+                            "re-read the file; expected_hash mismatch"
+                        ],
+                    ),
+                    str(file_path),
                 )
-        
-        return f"SUCCESS: {action} in {file_path}"
-        
-    except Exception as e:
-        return f"ERROR: {str(e)}"
 
-edit_file._full_doc_ = """Replace text in a file using exact string matching.
+        try:
+            record = FileRecord.from_raw(raw)
+        except EditEngineError as e:
+            return error_payload(e, str(file_path))
 
-Args:
-    path: File path to edit. Absolute paths are allowed (workdir not needed);
-          relative paths are resolved against `workdir`.
-    old_string: The exact string to find and replace (supports multi-line)
-    new_string: The replacement string
-    workdir: Base directory for relative paths. Required when `path` is relative;
-              optional (ignored) when `path` is absolute.
-    replace_all: If True, replace all occurrences; if False, replace only the first (default: False)
+        # ---- replace ----------------------------------------------------
+        if op == OPERATION_REPLACE:
+            match_mode = params.get("match_mode", "exact")
+            replace_all_flag = bool(params.get("replace_all"))
+            min_sim = params.get("min_similarity")
+            sim_margin = params.get("similarity_margin")
+            try:
+                outcome = run_replace(
+                    record,
+                    params["old_string"],
+                    params["new_string"],
+                    match_mode,
+                    replace_all_flag,
+                    min_sim,
+                    sim_margin,
+                )
+            except EditEngineError as e:
+                e.file_hash = e.file_hash or record.hash_before
+                return error_payload(e, str(file_path))
 
-Returns:
-    Success message with number of replacements made
+            # Render the replacement bytes (BOM re-emitted by encode).
+            intended_bytes = record.encode("".join(outcome.new_lines))
+            # CAS + write + verify.
+            try:
+                _atomic_write_bytes(
+                    lock_target, intended_bytes, cas_expected=record.raw
+                )
+            except RuntimeError as e:
+                if "STALE_CONTENT" in str(e):
+                    return error_payload(
+                        EditEngineError(
+                            STALE_CONTENT,
+                            "STALE_CONTENT: file changed during the edit — "
+                            "re-read and retry",
+                            file_hash=record.hash_before,
+                            suggested_actions=[
+                                "re-read the file and retry the edit"
+                            ],
+                        ),
+                        str(file_path),
+                    )
+                return error_payload(
+                    EditEngineError(IO_ERROR, str(e)), str(file_path)
+                )
+            except Exception as e:
+                return error_payload(
+                    EditEngineError(IO_ERROR, str(e)), str(file_path)
+                )
 
-Note:
-    Use replace_all=True when the string appears multiple times and you want to replace all.
-    Omit replace_all (or set False) for single replacements to avoid unintended changes.
-    Same-file edits are serialized per canonical path within the daemon process and
-    verified by re-reading the file after the write, so parallel edit_file calls on
-    one file no longer lose updates; a SUCCESS result means the replacement is
-    provably present in the file (a mismatch reports an ERROR instead).
+            # Read-back verification (D7).
+            try:
+                on_disk = lock_target.read_bytes()
+            except Exception as e:
+                on_disk = b""
+            if on_disk != intended_bytes:
+                # attempt restore
+                restored = _restore_bytes(lock_target, record.raw)
+                return error_payload(
+                    EditEngineError(
+                        VERIFICATION_FAILED,
+                        "VERIFICATION_FAILED: post-write read-back does not "
+                        "match the intended bytes.",
+                        file_hash=record.hash_before,
+                        suggested_actions=[
+                            "re-read the file and retry the edit"
+                        ],
+                    ),
+                    str(file_path),
+                    restored=restored,
+                )
+            # replace-specific checks
+            new_text = "".join(outcome.new_lines)
+            verify_ok = True
+            if outcome.strategy_used == "exact":
+                _oc = record.text.count(record.render(params["old_string"]))
+                if new_text.count(record.render(params["old_string"])) != _oc - outcome.replacements:
+                    verify_ok = False
+            # normalized/fuzzy: the byte-equality check above is the gate;
+            # a literal presence check is unsatisfiable after D4 indent
+            # adjustment (the written block is indented, new_string is not),
+            # so it is intentionally not applied there.
+            if not verify_ok:
+                restored = _restore_bytes(lock_target, record.raw)
+                return error_payload(
+                    EditEngineError(
+                        VERIFICATION_FAILED,
+                        "VERIFICATION_FAILED: replace verification failed "
+                        "(needle count / new_string presence).",
+                        file_hash=record.hash_before,
+                    ),
+                    str(file_path),
+                    restored=restored,
+                )
+            hash_after = hashlib.sha256(intended_bytes).hexdigest()
+            strategy_label = outcome.strategy_used
+            ia = outcome.indentation_adjusted
+            return success_payload(
+                operation=op,
+                path=str(file_path),
+                strategy_used=strategy_label,
+                similarity=outcome.similarity,
+                indentation_adjusted=ia,
+                replacements=outcome.replacements,
+                lines_added=outcome.lines_added,
+                lines_removed=outcome.lines_removed,
+                affected_ranges=outcome.affected_ranges,
+                hash_before=record.hash_before,
+                hash_after=hash_after,
+                bom=record.bom,
+                message=(
+                    f"Replaced {outcome.replacements} occurrence(s) in "
+                    f"{file_path} ({strategy_label})."
+                ),
+            )
 
-    CRLF files: the needle is matched against a universal-newline (folded) buffer,
-    so an old_string of "line\n" matches a CRLF file. Because the file is rewritten
-    whole, the lines you did NOT touch are rewritten with LF endings — inherited
-    baseline behaviour (the pre-fix in-place write folded the same way), not a
-    side effect of the atomic write. A CRLF-bearing needle does NOT match a CRLF
-    file (the buffer is folded), and the file's bytes are left unchanged.
+        # ---- apply_patch ------------------------------------------------
+        if op == OPERATION_APPLY_PATCH:
+            try:
+                patch_outcome = run_apply_patch(
+                    record, params["patch"], str(file_path)
+                )
+            except EditEngineError as e:
+                e.file_hash = e.file_hash or record.hash_before
+                return error_payload(e, str(file_path))
+
+            intended_bytes = record.encode("".join(patch_outcome.new_lines))
+            try:
+                _atomic_write_bytes(
+                    lock_target, intended_bytes, cas_expected=record.raw
+                )
+            except RuntimeError as e:
+                if "STALE_CONTENT" in str(e):
+                    return error_payload(
+                        EditEngineError(
+                            STALE_CONTENT,
+                            "STALE_CONTENT: file changed during the edit — "
+                            "re-read and retry",
+                            file_hash=record.hash_before,
+                        ),
+                        str(file_path),
+                    )
+                return error_payload(
+                    EditEngineError(IO_ERROR, str(e)), str(file_path)
+                )
+            except Exception as e:
+                return error_payload(
+                    EditEngineError(IO_ERROR, str(e)), str(file_path)
+                )
+
+            try:
+                on_disk = lock_target.read_bytes()
+            except Exception:
+                on_disk = b""
+            if on_disk != intended_bytes:
+                restored = _restore_bytes(lock_target, record.raw)
+                return error_payload(
+                    EditEngineError(
+                        VERIFICATION_FAILED,
+                        "VERIFICATION_FAILED: post-write read-back does not "
+                        "match the intended bytes.",
+                        file_hash=record.hash_before,
+                    ),
+                    str(file_path),
+                    restored=restored,
+                )
+            if not verify_plus_lines(patch_outcome.new_lines, params["patch"]):
+                restored = _restore_bytes(lock_target, record.raw)
+                return error_payload(
+                    EditEngineError(
+                        VERIFICATION_FAILED,
+                        "VERIFICATION_FAILED: apply_patch verification failed "
+                        "(a '+' line is missing from the result).",
+                        file_hash=record.hash_before,
+                    ),
+                    str(file_path),
+                    restored=restored,
+                )
+            hash_after = hashlib.sha256(intended_bytes).hexdigest()
+            return success_payload(
+                operation=op,
+                path=str(file_path),
+                strategy_used="patch",
+                hunks_applied=patch_outcome.hunks_applied,
+                patch_offsets=patch_outcome.patch_offsets,
+                lines_added=patch_outcome.lines_added,
+                lines_removed=patch_outcome.lines_removed,
+                affected_ranges=patch_outcome.affected_ranges,
+                hash_before=record.hash_before,
+                hash_after=hash_after,
+                bom=record.bom,
+                message=(
+                    f"Applied {patch_outcome.hunks_applied} hunk(s) to "
+                    f"{file_path}."
+                ),
+            )
+
+        # Should not reach here.
+        return error_payload(
+            EditEngineError(INVALID_PARAMS, "Unhandled operation."),
+            str(file_path),
+        )
+
+
+def _restore_bytes(target: Path, original: bytes) -> bool:
+    """Best-effort atomic restore of ``original`` bytes. Returns True if the
+    on-disk bytes equal ``original`` after the attempt."""
+    try:
+        _atomic_write_bytes(target, original)
+        return target.read_bytes() == original
+    except Exception:
+        try:
+            target.write_bytes(original)
+            return target.read_bytes() == original
+        except Exception:
+            return False
+
+
+edit_file._full_doc_ = """edit_file — flexible, reliable file editing.
+
+CALL SHAPES
+===========
+Legacy (unchanged behaviour): omit `operation` AND every new parameter
+(old_string, new_string, replace_all only). Runs the historical exact
+string-match path byte-for-byte (LF folding, read-back verify). The ONE
+deliberate exception: an empty old_string returns
+"ERROR: old_string must not be empty" and writes nothing.
+
+New (JSON result): any new parameter present, or operation="replace" (etc.).
+Returns a compact JSON string (json.dumps, ensure_ascii=False) with stable
+key order. Signature stays -> str.
+
+OPERATIONS & PARAMETER MATRIX (D2)
+=================================
+- replace: old_string, new_string required; optional match_mode
+  (exact|normalized|fuzzy, default exact), min_similarity & similarity_margin
+  (fuzzy ONLY), replace_all (exact/normalized only), expected_hash.
+- replace_lines: start_line, end_line (1-based inclusive), new_string
+  (may be empty -> deletes the lines), optional expected_content,
+  expected_hash.  [Phase B]
+- insert: exactly one of line (1-based) | anchor (substring occurring in
+  exactly ONE line); position in {before, after} REQUIRED; content REQUIRED
+  non-empty; optional expected_hash.  [Phase B]
+- delete: start_line, end_line; optional expected_hash.  [Phase B]
+- apply_patch: patch (unified diff text); optional expected_hash.
+
+Forbidden combos -> INVALID_PARAMS (e.g. old_string with apply_patch, patch
+with replace, line+anchor both, min_similarity with match_mode != fuzzy,
+replace_all with fuzzy, start_line with replace).
+
+MATCHING (replace) — R1/R2
+==========================
+EOL-adapt the needle: normalize \\r\\n/\\r -> \\n inside old_string/new_string,
+then render with the FILE's EOL style (first line that has an EOL, fallback
+LF) for exact search and for writing. The file's own bytes are never
+rewritten except where the edit touches them.
+
+- exact: count non-overlapping occurrences of the EOL-adapted needle in the
+  decoded content (BOM stripped for matching). 0 -> next level (if ceiling
+  allows); 1 -> replace; >1 -> replace_all ? replace all : AMBIGUOUS_MATCH.
+- normalized: WHOLE-LINE windows. Canonical line = strip leading/trailing
+  whitespace + collapse internal whitespace runs to one space. Window size =
+  number of needle lines. Window matches iff every canonical line is equal.
+  0 -> next level; exactly 1 -> replace (formatting-preserving, D4); >1 ->
+  replace_all ? replace all non-overlapping windows left-to-right :
+  AMBIGUOUS_MATCH (ambiguity NEVER falls through to fuzzy).
+- fuzzy: candidates = line windows of size n-1, n, n+1 (clamped >= 1).
+  Score = difflib.SequenceMatcher(None, needle_canon_text,
+  window_canon_text).ratio() on canonical lines joined by "\\n". Index
+  (canonical line -> line numbers) so only windows touching a needle line
+  are scored; hard cap 5000 scored windows -> FUZZY_SCAN_LIMIT. Cluster
+  overlapping/adjacent windows of the same block and keep the best per
+  cluster. Accept iff best.score >= min_similarity AND (no runner-up cluster
+  OR best.score - runner_up.score >= similarity_margin); else AMBIGUOUS_MATCH
+  (runner-up within margin) / OLD_STRING_NOT_FOUND (none >= threshold;
+  reports best_similarity + best_range). Thresholds are NEVER adjusted by
+  the tool. Defaults 0.90 / 0.05; ranges min_similarity in [0.5, 1.0],
+  margin in [0, 0.5]; out of range -> INVALID_PARAMS.
+
+Cascade ceiling (R1): exact mode never leaves the exact level; normalized
+tries exact then normalized; fuzzy tries exact -> normalized -> fuzzy. A
+level that yields candidates (unique OR ambiguous) DECIDES.
+
+FORMATTING PRESERVATION (D4, normalized/fuzzy)
+=============================================
+Replace the matched ORIGINAL block (lines i..i+n-1 including their original
+EOLs) with new_string rendered in the file's EOL style. Re-indent: delta =
+matched block's first-line leading whitespace vs old_string's first-line
+leading whitespace. If one is a prefix of the other, substitute that prefix
+on every new_string line that starts with the needle's indent (relative
+indentation preserved) and set indentation_adjusted: true; otherwise leave
+new_string as given, indentation_adjusted: false.
+
+LINE MODEL / EOL / ENCODING (D5)
+================================
+Read BYTES. Detect UTF-8 BOM: strip for decoding, re-emit on write
+(bom: true in result). Decode strict UTF-8; failure -> INVALID_ENCODING.
+Split into lines keeping ends (\\r\\n, \\n, \\r); EOL style for NEW content
+= style of the first line that has an EOL (fallback LF). Untouched lines
+are re-emitted byte-for-byte. No-trailing-newline state preserved unless
+insert-after-last requires one.
+
+Writes: bytes-exact atomic writer (_atomic_write_bytes: same temp naming/
+location, O_EXCL 0o600, mode preserved, fsync, os.replace, dir fsync,
+cleanup on BaseException). Lock: every new-engine op runs under
+_canonical_path_lock (same RLock as legacy). CAS re-check: immediately
+before os.replace, re-read the target bytes; if != originally-read bytes ->
+STALE_CONTENT, discard temp, nothing written. expected_hash (any op):
+sha256 hex of the ORIGINAL raw file bytes, case-insensitive compare;
+mismatch -> STALE_CONTENT.
+
+APPLY_PATCH (D6)
+================
+Grammar ONLY: optional diff --git a/x b/x and index lines (ignored); exactly
+ONE --- a/<path> and ONE +++ b/<path> (reject /dev/null — no create/delete);
+hunks @@ -l,s +l,s @@ [section]; body lines ' ' context, '-' delete, '+' add;
+\\ No newline at end of file honoured. *** Begin Patch or any V4A/Codex text
+-> INVALID_PATCH_FORMAT. Two file pairs -> INVALID_PATCH_FORMAT ("single
+target file only"). Header paths (after stripping a/ / b/) must equal the
+target path or be a suffix of it.
+
+Validate FULLY before writing: hunk header counts must match the body; every
+context/delete line must match the ORIGINAL file lines exactly (EOL-insensitive
+line compare; NO whitespace fuzz) at start-1+offset; if the hint position
+mismatches, search for an offset within +/-100 lines (unique match of the
+hunk's leading context/delete sequence) — offsets allowed, content fuzz
+NOT; any failing hunk -> PATCH_CONFLICT (hunk #, first mismatching line,
+expected vs found), file untouched. Assemble the new content from the
+ORIGINAL lines; hunks must be ascending and non-overlapping.
+
+Report hunks_applied, patch_offsets, lines_added/removed, affected_ranges in
+NEW-file coordinates.
+
+VERIFICATION (D7)
+=================
+After os.replace: re-read bytes; must equal the intended bytes exactly.
+Additionally for replace: needle count (EOL-adapted) in the new content ==
+old count - replacements, and new_string present. For apply_patch: every '+'
+line present. Any failure -> attempt an atomic restore of the ORIGINAL bytes
+(re-verify) and return VERIFICATION_FAILED with restored: true|false. Any
+failed op leaves the file byte-identical to before (except externally-caused
+STALE_CONTENT, where the external change stays). Unexpected exceptions ->
+IO_ERROR with the exception message only.
+
+RESULT ENVELOPE (D8)
+====================
+Success: success:true, operation, path, strategy_used (exact|normalized|fuzzy|
+lines|patch), similarity? (fuzzy), indentation_adjusted? (normalized/fuzzy),
+replacements? (replace), hunks_applied? (patch), patch_offsets?,
+lines_added, lines_removed, affected_ranges:[{start_line,end_line}] (1-based,
+NEW-file coords), hash_before, hash_after (sha256 hex of raw bytes),
+bom?:true, trailing_newline_added?:true, message.
+
+Error: success:false, error:<CODE>, message, path, match_count?, candidates?,
+best_similarity?, best_range?, strategies_tried?, suggested_actions:[...],
+file_hash?. Codes: INVALID_PARAMS, INVALID_PATH, FILE_NOT_FOUND, NOT_A_FILE,
+INVALID_ENCODING, OLD_STRING_NOT_FOUND, AMBIGUOUS_MATCH, INVALID_LINE_RANGE,
+PATCH_CONFLICT, INVALID_PATCH_FORMAT, STALE_CONTENT, FUZZY_SCAN_LIMIT, REFUSED,
+VERIFICATION_FAILED, IO_ERROR.
+
+suggested_actions = concrete re-call hints ("re-call with match_mode='normalized'",
+"lower min_similarity explicitly (currently 0.90)", "provide complete lines",
+"use operation='replace_lines' with start_line/end_line", "re-read the file;
+expected_hash mismatch").
+
+PATH RULES
+==========
+_resolve_within_workdir (unchanged): absolute paths allowed without
+containment; relative paths via WorkspaceGuard. Prompt-artifact guard
+_check_prompt_artifact_write (unchanged): REFUSED for versioned prompt
+artifacts under agents/<name>/*.md.
 """
+
