@@ -623,6 +623,11 @@ def _apply_indent_adjustment(
     n, f = needle_first_indent, file_first_indent
     if not (n.startswith(f) or f.startswith(n)):
         return new_content_lines, False
+    # Edge case: needle has no indent (n == "") but the new content already
+    # carries the file's indent (f). Re-prefixing would double-indent, so
+    # leave it untouched.
+    if n == "" and new_content_lines and new_content_lines[0].startswith(f):
+        return new_content_lines, False
     adjusted: list[str] = []
     changed = False
     for line in new_content_lines:
@@ -749,8 +754,10 @@ def _exact_level(
         end_line = line_index_at(final_starts, end_char) + 1
         if final_len == 0:
             cap = max(1, len(new_lines))
-            raw_start = final_pos
-            raw_end = final_pos + 1
+            # Map the deletion char position to a 1-based line number.
+            del_line = line_index_at(final_starts, final_pos) + 1
+            raw_start = del_line - 1  # 0-based "before" count, per F2 convention
+            raw_end = del_line  # 1-based line after (clamped below)
             cs = max(1, min(raw_start, cap))
             ce = max(1, min(raw_end, cap))
             if cs > ce:
@@ -1060,6 +1067,20 @@ def _fuzzy_level(
                 "narrow old_string to a smaller, more distinctive block",
                 "use operation='replace_lines' with start_line/end_line",
                 "re-call with match_mode='normalized' if only whitespace differs",
+            ],
+            file_hash=record.hash_before,
+        )
+
+    if not candidates:
+        raise EditEngineError(
+            OLD_STRING_NOT_FOUND,
+            "old_string not found (no fuzzy candidate windows: none of the "
+            "needle's lines appear in the file). Nothing was written.",
+            match_count=0,
+            strategies_tried=strategies_tried,
+            suggested_actions=[
+                "re-read the file and re-check old_string",
+                "use operation='replace_lines' with start_line/end_line",
             ],
             file_hash=record.hash_before,
         )
@@ -1621,10 +1642,13 @@ def assemble_patch(record: FileRecord, parsed: ParsedPatch) -> PatchOutcome:
         for ki, body in enumerate(hunk.body):
             if body.kind == " ":
                 line = record.lines[cursor]
-                if body.no_newline:
-                    output_follows = suffix_output[ki + 1] or later_output_exists
-                    if output_follows and not line.endswith(("\n", "\r")):
-                        line = line + record.eol
+                # If an unterminated context line has output following it,
+                # it must receive an EOL so the following output is not
+                # concatenated onto it (covers both the marked case and the
+                # missing-marker case).
+                output_follows = suffix_output[ki + 1] or later_output_exists
+                if output_follows and not line.endswith(("\n", "\r")):
+                    line = line + record.eol
                 out.append(line)
                 cursor += 1
                 output_count += 1
@@ -1744,6 +1768,22 @@ def _validate_no_newline_markers(record: FileRecord, parsed: ParsedPatch) -> Non
                         f"Hunk #{hi}: '\\ No newline at end of file' marker "
                         f"follows a '+' line that is not the last line of the "
                         f"post-image (line '{b.content[:60]}').",
+                    )
+                # The marker is only legal when NO further output follows in
+                # the entire file (last hunk, no trailing tail) — otherwise the
+                # unterminated line would be concatenated with later output.
+                if hi < len(parsed.hunks):
+                    raise EditEngineError(
+                        INVALID_PATCH_FORMAT,
+                        f"Hunk #{hi}: '\\ No newline at end of file' marker "
+                        f"on a '+' line is only allowed on the last hunk.",
+                    )
+                if (hunk.old_start - 1 + (hunk.applied_offset or 0) + hunk.old_count) < len(record.lines):
+                    raise EditEngineError(
+                        INVALID_PATCH_FORMAT,
+                        f"Hunk #{hi}: '\\ No newline at end of file' marker "
+                        f"on a '+' line requires the hunk to reach EOF (no "
+                        f"trailing context lines).",
                     )
             else:
                 raise EditEngineError(
@@ -2040,10 +2080,26 @@ def verify_plus_lines(new_lines: list[str], patch_text: str) -> bool:
 
 def _iter_body_lines(patch_text: str):
     """Re-walk the parsed '+' lines for the verification pass (cheap; the
-    parse already succeeded once)."""
+    parse already succeeded once).
+
+    The `+++` header exclusion applies ONLY to the patch header region
+    (before the first `@@` hunk header); an added line whose content
+    begins with `++` (rendered in the diff as `+++...`) must still be
+    verified. Restricting the exclusion to the header region fixes the
+    `+++counter;` skip bug.
+    """
     lines = normalize_newlines(patch_text).split("\n")
     if lines and lines[-1] == "":
         lines.pop()
+    in_header = True
     for line in lines:
-        if line.startswith("+") and not line.startswith("+++"):
+        if line.startswith("@@"):
+            in_header = False
+        if in_header:
+            # header region: skip +++ (and ---, index, diff --git) lines
+            if line.startswith("+++"):
+                continue
+            # don't yield anything in the header region
+            continue
+        if line.startswith("+"):
             yield PatchBodyLine("+", line[1:])

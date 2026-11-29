@@ -2708,8 +2708,14 @@ def edit_file(
             new_text = "".join(outcome.new_lines)
             verify_ok = True
             if outcome.strategy_used == "exact":
-                _oc = record.text.count(record.render(params["old_string"]))
-                if new_text.count(record.render(params["old_string"])) != _oc - outcome.replacements:
+                rendered_old = record.render(params["old_string"])
+                rendered_new = record.render(params["new_string"])
+                _oc = record.text.count(rendered_old)
+                net_expected = (
+                    _oc - outcome.replacements
+                    + (outcome.replacements * rendered_new.count(rendered_old))
+                )
+                if new_text.count(rendered_old) != net_expected:
                     verify_ok = False
             # D7 new_string presence check: when new_string as written
             # (EOL-rendered, after any indent adjustment) is non-empty it must
