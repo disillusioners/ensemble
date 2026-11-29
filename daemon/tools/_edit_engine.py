@@ -368,6 +368,7 @@ def success_payload(
     lines_added: int,
     lines_removed: int,
     affected_ranges: list[dict],
+    matched_ranges: list[dict] | None = None,
     hash_before: str,
     hash_after: str,
     similarity: float | None = None,
@@ -398,6 +399,8 @@ def success_payload(
     payload["lines_added"] = lines_added
     payload["lines_removed"] = lines_removed
     payload["affected_ranges"] = affected_ranges
+    if matched_ranges is not None:
+        payload["matched_ranges"] = matched_ranges
     payload["hash_before"] = hash_before
     payload["hash_after"] = hash_after
     if bom:
@@ -583,6 +586,7 @@ class ReplaceOutcome:
     similarity: float | None = None
     indentation_adjusted: bool | None = None
     rendered_replacement: str = ""
+    trailing_newline_added: bool = False
 
 
 def _needle_lines(normalized_needle: str) -> list[str]:
@@ -1576,6 +1580,7 @@ class PatchOutcome:
     lines_added: int
     lines_removed: int
     affected_ranges: list[dict]
+    matched_ranges: list[dict] = field(default_factory=list)
 
 
 def assemble_patch(record: FileRecord, parsed: ParsedPatch) -> PatchOutcome:
@@ -1592,6 +1597,7 @@ def assemble_patch(record: FileRecord, parsed: ParsedPatch) -> PatchOutcome:
     old_idx = 0  # 0-based cursor into record.lines
     patch_offsets: list[int] = []
     affected_raw: list[tuple[int, int]] = []  # (hunk_out_start, output_count)
+    matched_raw: list[dict] = []
     lines_added = 0
     lines_removed = 0
 
@@ -1635,6 +1641,20 @@ def assemble_patch(record: FileRecord, parsed: ParsedPatch) -> PatchOutcome:
         old_idx = cursor
         patch_offsets.append(hunk.applied_offset)
         affected_raw.append((hunk_out_start, output_count))
+        # matched range in OLD coords
+        L0 = hunk.old_start - 1 + (hunk.applied_offset or 0)  # 0-based insertion point
+        if hunk.old_count > 0:
+            L1 = hunk.old_start + (hunk.applied_offset or 0)  # 1-based start
+            matched_raw.append(_range(L1, L1 + hunk.old_count - 1))
+        else:
+            n = len(record.lines)
+            cs = max(1, L0)
+            ce = min(n, L0 + 1) if n > 0 else 1
+            if ce < cs:
+                ce = cs
+            if n == 0:
+                cs, ce = 1, 1
+            matched_raw.append(_range(cs, ce))
 
     # Tail after the last hunk, byte-for-byte.
     out.extend(record.lines[old_idx:])
@@ -1667,6 +1687,7 @@ def assemble_patch(record: FileRecord, parsed: ParsedPatch) -> PatchOutcome:
         lines_added=lines_added,
         lines_removed=lines_removed,
         affected_ranges=affected,
+        matched_ranges=matched_raw,
     )
 
 
@@ -1730,6 +1751,273 @@ def _validate_no_newline_markers(record: FileRecord, parsed: ParsedPatch) -> Non
                     f"Hunk #{hi}: '\\ No newline at end of file' marker in "
                     f"an unexpected position.",
                 )
+
+
+def _first_diff_line(actual_joined: str, expected_joined: str) -> int | None:
+    """Return the 1-based index (within the range) of the first differing
+    line, or None if the two (EOL-normalised, single-trailing-newline-stripped)
+    contents are equal. The line index is relative to the compared content
+    (1 = first line of the range)."""
+    a = actual_joined
+    e = expected_joined
+    if a.endswith("\n"):
+        a = a[:-1]
+    if e.endswith("\n"):
+        e = e[:-1]
+    if a == e:
+        return None
+    a_lines = a.split("\n") if a != "" else []
+    e_lines = e.split("\n") if e != "" else []
+    n = max(len(a_lines), len(e_lines))
+    for k in range(n):
+        av = a_lines[k] if k < len(a_lines) else "<missing>"
+        ev = e_lines[k] if k < len(e_lines) else "<missing>"
+        if av != ev:
+            return k + 1
+    return n + 1 if n == 0 else n
+
+
+def run_replace_lines(
+    record: FileRecord,
+    start_line: int,
+    end_line: int,
+    new_string: str,
+    expected_content: str | None,
+) -> "ReplaceOutcome":
+    """Phase B: replace_lines. Validates range, optional expected_content,
+    splices the rendered new block (empty new_string deletes the lines)."""
+    if not isinstance(start_line, int) or not isinstance(end_line, int):
+        raise EditEngineError(
+            INVALID_LINE_RANGE,
+            f"start_line and end_line must be integers (got "
+            f"start_line={start_line!r}, end_line={end_line!r}).",
+            suggested_actions=["provide integer line numbers"],
+            file_hash=record.hash_before,
+        )
+    line_count = len(record.lines)
+    if (
+        start_line < 1
+        or end_line < 1
+        or start_line > end_line
+        or end_line > line_count
+    ):
+        raise EditEngineError(
+            INVALID_LINE_RANGE,
+            f"Invalid line range [{start_line}, {end_line}] for a file with "
+            f"{line_count} line(s).",
+            suggested_actions=[
+                "use 1-based inclusive lines within 1..line_count",
+                "re-read the file to get the current line count",
+            ],
+            file_hash=record.hash_before,
+        )
+
+    # expected_content check (D: EOL-normalise both, strip one trailing \n)
+    if expected_content is not None:
+        actual_joined = "\n".join(
+            strip_line_terminator(l) for l in record.lines[start_line - 1 : end_line]
+        )
+        expected_joined = normalize_newlines(expected_content)
+        if actual_joined.endswith("\n"):
+            actual_joined = actual_joined[:-1]
+        if expected_joined.endswith("\n"):
+            expected_joined = expected_joined[:-1]
+        if actual_joined != expected_joined:
+            diff = _first_diff_line(actual_joined, expected_joined)
+            raise EditEngineError(
+                STALE_CONTENT,
+                f"expected_content mismatch at line {start_line + (diff or 1) - 1} "
+                f"(within the range): the file's content differs from the "
+                f"expected snapshot.",
+                suggested_actions=[
+                    "re-read the file; expected_content mismatch",
+                ],
+                file_hash=record.hash_before,
+            )
+
+    n_removed = end_line - start_line + 1
+    # render new block
+    if new_string == "":
+        new_block: list[str] = []
+        adjusted = False
+    else:
+        new_block, adjusted = _render_replacement_block(
+            record, new_string, record.lines[start_line - 1 : end_line], ""
+        )
+    # For replace_lines the indent adjustment base is the matched block's
+    # own indent (the needle IS the block), so adjustment is a no-op unless
+    # the caller's new_string carries a different indent — which we leave
+    # to the D4 rule with needle_first_indent == matched_first_indent.
+    # Re-render without indent shifting: override by recomputing with equal
+    # indents (no shift) — simpler: re-render treating needle indent == file
+    # indent.
+    if new_string != "":
+        new_block, adjusted = _render_replacement_block(
+            record,
+            new_string,
+            record.lines[start_line - 1 : end_line],
+            _leading_indent(
+                strip_line_terminator(record.lines[start_line - 1])
+            ),
+        )
+
+    idx = start_line - 1
+    new_lines = _splice(record.lines, idx, n_removed, new_block)
+    new_count = len(new_block)
+    # affected range in NEW coords
+    if new_count == 0:
+        cap = max(1, len(new_lines))
+        raw_start = idx
+        raw_end = idx + 1
+        cs = max(1, min(raw_start, cap))
+        ce = max(1, min(raw_end, cap))
+        if cs > ce:
+            cs = ce
+        affected = [_range(cs, ce)]
+    else:
+        affected = [_range(idx + 1, idx + new_count)]
+    return ReplaceOutcome(
+        strategy_used="lines",
+        new_lines=new_lines,
+        affected_ranges=affected,
+        match_ranges=[_range(start_line, end_line)],
+        lines_added=new_count,
+        lines_removed=n_removed,
+        replacements=1,
+        similarity=None,
+        indentation_adjusted=adjusted if new_string != "" else None,
+        rendered_replacement="".join(new_block),
+        trailing_newline_added=False,
+    )
+
+
+def run_insert(
+    record: FileRecord,
+    line: int | None,
+    anchor: str | None,
+    position: str,
+    content: str,
+) -> "ReplaceOutcome":
+    """Phase B: insert. Exactly one of line/anchor; position before|after."""
+    if anchor is not None and "\n" in anchor:
+        raise EditEngineError(
+            INVALID_PARAMS,
+            "anchor must be a single-line substring (no newline).",
+            suggested_actions=["remove the newline from anchor"],
+            file_hash=record.hash_before,
+        )
+
+    line_count = len(record.lines)
+
+    # Resolve the anchor to a line index (0-based) if given.
+    anchor_line_idx: int | None = None
+    if anchor is not None:
+        matches = [
+            i for i, l in enumerate(record.lines)
+            if anchor in strip_line_terminator(l)
+        ]
+        if len(matches) == 0:
+            raise EditEngineError(
+                OLD_STRING_NOT_FOUND,
+                f"anchor '{anchor}' not found in any line.",
+                suggested_actions=["re-read the file and re-check anchor"],
+                file_hash=record.hash_before,
+            )
+        if len(matches) >= 2:
+            raise EditEngineError(
+                AMBIGUOUS_MATCH,
+                f"anchor '{anchor}' occurs in {len(matches)} lines; it must "
+                "occur in exactly one line.",
+                candidates=[{"start_line": i + 1, "end_line": i + 1} for i in matches],
+                match_count=len(matches),
+                suggested_actions=["make anchor more specific"],
+                file_hash=record.hash_before,
+            )
+        anchor_line_idx = matches[0]
+
+    # Determine the 0-based insertion index in record.lines.
+    if line is not None:
+        if not isinstance(line, int):
+            raise EditEngineError(
+                INVALID_LINE_RANGE,
+                f"line must be an integer (got {line!r}).",
+                suggested_actions=["provide an integer line number"],
+                file_hash=record.hash_before,
+            )
+        if position == "before":
+            if line < 1 or line > line_count + 1:
+                raise EditEngineError(
+                    INVALID_LINE_RANGE,
+                    f"Invalid line {line} for 'before' insert in a file with "
+                    f"{line_count} line(s) (allowed 1..{line_count + 1}).",
+                    suggested_actions=["use 1..line_count+1"],
+                    file_hash=record.hash_before,
+                )
+            insert_index = line - 1
+        else:  # after
+            if line < 1 or line > line_count:
+                raise EditEngineError(
+                    INVALID_LINE_RANGE,
+                    f"Invalid line {line} for 'after' insert in a file with "
+                    f"{line_count} line(s) (allowed 1..{line_count}).",
+                    suggested_actions=["use 1..line_count"],
+                    file_hash=record.hash_before,
+                )
+            insert_index = line
+    else:
+        # anchor
+        assert anchor_line_idx is not None
+        if position == "before":
+            insert_index = anchor_line_idx
+        else:
+            insert_index = anchor_line_idx + 1
+
+    # trailing newline on the last line if we're appending after it and it
+    # lacks an EOL.
+    trailing_added = False
+    lines = list(record.lines)
+    appending_at_eof = insert_index == len(lines)
+    if appending_at_eof and lines and not lines[-1].endswith(("\n", "\r")):
+        lines[-1] = lines[-1] + record.eol
+        trailing_added = True
+
+    # render content in file EOL style
+    content_rendered = record.render(content)
+    inserted_block = split_lines_keepends(content_rendered)
+
+    new_lines = lines[:insert_index] + inserted_block + lines[insert_index:]
+    new_count = len(inserted_block)
+    # affected range in NEW coords
+    if new_count == 0:
+        affected = []
+    else:
+        affected = [_range(insert_index + 1, insert_index + new_count)]
+    return ReplaceOutcome(
+        strategy_used="insert",
+        new_lines=new_lines,
+        affected_ranges=affected,
+        match_ranges=[],
+        lines_added=new_count,
+        lines_removed=0,
+        replacements=1,
+        similarity=None,
+        indentation_adjusted=None,
+        rendered_replacement="".join(inserted_block),
+        trailing_newline_added=trailing_added,
+    )
+
+
+def run_delete(
+    record: FileRecord,
+    start_line: int,
+    end_line: int,
+) -> "ReplaceOutcome":
+    """Phase B: delete — equivalent to replace_lines with empty new_string."""
+    out = run_replace_lines(record, start_line, end_line, "", None)
+    out.strategy_used = "delete" if False else "lines"
+    # mark strategy as 'delete' via a sentinel stored in rendered_replacement? 
+    # We keep strategy_used="lines" but the tool body overrides to "delete".
+    return out
 
 
 def run_apply_patch(

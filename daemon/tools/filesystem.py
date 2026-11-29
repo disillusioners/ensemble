@@ -61,7 +61,10 @@ from ._edit_engine import (
     OPERATION_REPLACE,
     OPERATION_REPLACE_LINES,
     run_apply_patch,
+    run_delete,
+    run_insert,
     run_replace,
+    run_replace_lines,
     success_payload,
     validate_operation_params,
     verify_plus_lines,
@@ -2427,17 +2430,18 @@ def edit_file(
     min_similarity: float | None = None,
     similarity_margin: float | None = None,
     expected_hash: str | None = None,
-    start_line: int | None = None,
-    end_line: int | None = None,
+    start_line: int | str | None = None,
+    end_line: int | str | None = None,
     expected_content: str | None = None,
     content: str | None = None,
     position: str | None = None,
-    line: int | None = None,
+    line: int | str | None = None,
     anchor: str | None = None,
     patch: str | None = None,
 ) -> str:
     """Replace text in a file. Operations: replace (default), replace_lines,
-    insert, delete, apply_patch. Use tool_help("edit_file") for details."""
+    insert, delete, apply_patch. Use tool_help("edit_file") for details.
+    insert: content + position before|after + line or anchor."""
     legacy_shape = (
         operation is None
         and match_mode is None
@@ -2537,21 +2541,6 @@ def edit_file(
             ),
             str(file_path),
         )
-    # Phase A availability gate: replace_lines / insert / delete land in B.
-    if op in (OPERATION_REPLACE_LINES, OPERATION_INSERT, OPERATION_DELETE):
-        return error_payload(
-            EditEngineError(
-                INVALID_PARAMS,
-                f"operation='{op}' is not yet available in this build "
-                "(Phase B).",
-                suggested_actions=[
-                    "use operation='replace' for text replacement",
-                    "use operation='apply_patch' for unified-diff edits",
-                ],
-            ),
-            str(file_path),
-        )
-
     # Collect explicitly-supplied params (None => absent; replace_all is
     # treated as present only when True so the default doesn't trip the
     # matrix).
@@ -2754,6 +2743,7 @@ def edit_file(
                 lines_added=outcome.lines_added,
                 lines_removed=outcome.lines_removed,
                 affected_ranges=outcome.affected_ranges,
+                matched_ranges=outcome.match_ranges,
                 hash_before=record.hash_before,
                 hash_after=hash_after,
                 bom=record.bom,
@@ -2761,6 +2751,159 @@ def edit_file(
                     f"Replaced {outcome.replacements} occurrence(s) in "
                     f"{file_path} ({strategy_label})."
                 ),
+            )
+
+        # ---- replace_lines ---------------------------------------------
+        if op == OPERATION_REPLACE_LINES:
+            try:
+                outcome = run_replace_lines(
+                    record,
+                    params["start_line"],
+                    params["end_line"],
+                    params["new_string"],
+                    params.get("expected_content"),
+                )
+            except EditEngineError as e:
+                e.file_hash = e.file_hash or record.hash_before
+                return error_payload(e, str(file_path))
+            intended_bytes = record.encode("".join(outcome.new_lines))
+            try:
+                _atomic_write_bytes(lock_target, intended_bytes, cas_expected=record.raw)
+            except RuntimeError as e:
+                if "STALE_CONTENT" in str(e):
+                    return error_payload(
+                        EditEngineError(STALE_CONTENT, "STALE_CONTENT: file changed during the edit — re-read and retry", file_hash=record.hash_before),
+                        str(file_path),
+                    )
+                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
+            except Exception as e:
+                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
+            try:
+                on_disk = lock_target.read_bytes()
+            except Exception:
+                on_disk = b""
+            if on_disk != intended_bytes:
+                restored = _restore_bytes(lock_target, record.raw)
+                return error_payload(
+                    EditEngineError(VERIFICATION_FAILED, "VERIFICATION_FAILED: post-write read-back does not match the intended bytes.", file_hash=record.hash_before),
+                    str(file_path),
+                    restored=restored,
+                )
+            hash_after = hashlib.sha256(intended_bytes).hexdigest()
+            strategy_label = "lines"
+            return success_payload(
+                operation=op,
+                path=str(file_path),
+                strategy_used=strategy_label,
+                lines_added=outcome.lines_added,
+                lines_removed=outcome.lines_removed,
+                affected_ranges=outcome.affected_ranges,
+                matched_ranges=outcome.match_ranges,
+                hash_before=record.hash_before,
+                hash_after=hash_after,
+                bom=record.bom,
+                trailing_newline_added=outcome.trailing_newline_added,
+                message=f"Replaced lines {params['start_line']}-{params['end_line']} in {file_path}.",
+            )
+
+        # ---- delete ----------------------------------------------------
+        if op == OPERATION_DELETE:
+            try:
+                outcome = run_delete(
+                    record, params["start_line"], params["end_line"]
+                )
+            except EditEngineError as e:
+                e.file_hash = e.file_hash or record.hash_before
+                return error_payload(e, str(file_path))
+            intended_bytes = record.encode("".join(outcome.new_lines))
+            try:
+                _atomic_write_bytes(lock_target, intended_bytes, cas_expected=record.raw)
+            except RuntimeError as e:
+                if "STALE_CONTENT" in str(e):
+                    return error_payload(
+                        EditEngineError(STALE_CONTENT, "STALE_CONTENT: file changed during the edit — re-read and retry", file_hash=record.hash_before),
+                        str(file_path),
+                    )
+                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
+            except Exception as e:
+                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
+            try:
+                on_disk = lock_target.read_bytes()
+            except Exception:
+                on_disk = b""
+            if on_disk != intended_bytes:
+                restored = _restore_bytes(lock_target, record.raw)
+                return error_payload(
+                    EditEngineError(VERIFICATION_FAILED, "VERIFICATION_FAILED: post-write read-back does not match the intended bytes.", file_hash=record.hash_before),
+                    str(file_path),
+                    restored=restored,
+                )
+            hash_after = hashlib.sha256(intended_bytes).hexdigest()
+            return success_payload(
+                operation=op,
+                path=str(file_path),
+                strategy_used="lines",
+                lines_added=outcome.lines_added,
+                lines_removed=outcome.lines_removed,
+                affected_ranges=outcome.affected_ranges,
+                matched_ranges=outcome.match_ranges,
+                hash_before=record.hash_before,
+                hash_after=hash_after,
+                bom=record.bom,
+                message=f"Deleted lines {params['start_line']}-{params['end_line']} in {file_path}.",
+            )
+
+        # ---- insert ----------------------------------------------------
+        if op == OPERATION_INSERT:
+            # validate_insert_shape already called above
+            try:
+                outcome = run_insert(
+                    record,
+                    params.get("line"),
+                    params.get("anchor"),
+                    params["position"],
+                    params["content"],
+                )
+            except EditEngineError as e:
+                e.file_hash = e.file_hash or record.hash_before
+                return error_payload(e, str(file_path))
+            intended_bytes = record.encode("".join(outcome.new_lines))
+            try:
+                _atomic_write_bytes(lock_target, intended_bytes, cas_expected=record.raw)
+            except RuntimeError as e:
+                if "STALE_CONTENT" in str(e):
+                    return error_payload(
+                        EditEngineError(STALE_CONTENT, "STALE_CONTENT: file changed during the edit — re-read and retry", file_hash=record.hash_before),
+                        str(file_path),
+                    )
+                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
+            except Exception as e:
+                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
+            try:
+                on_disk = lock_target.read_bytes()
+            except Exception:
+                on_disk = b""
+            if on_disk != intended_bytes:
+                restored = _restore_bytes(lock_target, record.raw)
+                return error_payload(
+                    EditEngineError(VERIFICATION_FAILED, "VERIFICATION_FAILED: post-write read-back does not match the intended bytes.", file_hash=record.hash_before),
+                    str(file_path),
+                    restored=restored,
+                )
+            hash_after = hashlib.sha256(intended_bytes).hexdigest()
+            return success_payload(
+                operation=op,
+                path=str(file_path),
+                strategy_used="insert",
+                lines_added=outcome.lines_added,
+                lines_removed=outcome.lines_removed,
+                affected_ranges=outcome.affected_ranges,
+                matched_ranges=outcome.match_ranges,
+                hash_before=record.hash_before,
+                hash_after=hash_after,
+                bom=record.bom,
+                trailing_newline_added=outcome.trailing_newline_added,
+                message=f"Inserted content into {file_path}.",
             )
 
         # ---- apply_patch ------------------------------------------------
@@ -2835,6 +2978,7 @@ def edit_file(
                 lines_added=patch_outcome.lines_added,
                 lines_removed=patch_outcome.lines_removed,
                 affected_ranges=patch_outcome.affected_ranges,
+                matched_ranges=patch_outcome.matched_ranges,
                 hash_before=record.hash_before,
                 hash_after=hash_after,
                 bom=record.bom,
@@ -3011,8 +3155,13 @@ replacements? (replace), hunks_applied? (patch), patch_offsets?,
 lines_added, lines_removed, affected_ranges:[{start_line,end_line}] (1-based
 NEW-file coords for EVERY operation — the lines the replacement now
 occupies; for an empty replacement (deletion) the range brackets the
-deletion point per the F2 convention), hash_before, hash_after (sha256 hex
-of raw bytes), bom?:true, trailing_newline_added?:true, message.
+deletion point per the F2 convention), matched_ranges:[{start_line,end_line}]
+(1-based OLD-file coords of what was matched/removed; insert ⇒ [];
+replace ⇒ every replaced block under replace_all; apply_patch ⇒ each
+hunk's pre-image range with applied offset — old_count>0 ⇒
+{L,L+old_count-1}, old_count==0 ⇒ bracket {max(1,L),min(n,L+1)};
+replace_lines/delete ⇒ {start_line,end_line}), hash_before, hash_after
+(sha256 hex of raw bytes), bom?:true, trailing_newline_added?:true, message.
 
 Error: success:false, error:<CODE>, message, path, match_count?, candidates?,
 best_similarity?, best_range?, strategies_tried?, suggested_actions:[...],
