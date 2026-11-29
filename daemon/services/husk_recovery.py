@@ -360,6 +360,11 @@ def classify(candidate: Mapping[str, Any]) -> str:
         if kind == "spawn-brief":
             return "RECOVERABLE_RECONSTRUCTABLE"
         if kind == "schedule-fire":
+            # A schedule-fire with NO stamped schedule key is
+            # identity-unresolved: the fabricated ``husk-{instance_id}``
+            # execution id is forbidden. Surface as identity-lost.
+            if not (candidate.get("schedule_key") or candidate.get("identity_key")):
+                return "UNRECOVERABLE_IDENTITY_LOST"
             return "RECOVERABLE_REDISPATCHABLE"
         return "RECOVERABLE_REUSABLE_PAYLOAD_LOST"
 
@@ -446,12 +451,18 @@ def refusal_rule(
     # a parent_id, or a schedule key.
     if classification == "UNRECOVERABLE_IDENTITY_LOST":
         return "identity-lost"
-    identity_ok = bool(
-        candidate.get("identity_key")
-        or candidate.get("mapping_key")
-        or candidate.get("parent_id")
-        or candidate.get("schedule_key")
-    )
+    _intent = candidate.get("intent_kind") or candidate.get("intent")
+    if _intent == "schedule-fire":
+        # For a schedule-fire, identity requires the SCHEDULE key
+        # specifically; a parent_id / mapping_key must NOT satisfy it.
+        identity_ok = bool(candidate.get("schedule_key"))
+    else:
+        identity_ok = bool(
+            candidate.get("identity_key")
+            or candidate.get("mapping_key")
+            or candidate.get("parent_id")
+            or candidate.get("schedule_key")
+        )
     if classification == "ZOMBIE_TERMINALIZE_TO_MATCH":
         identity_ok = bool(
             candidate.get("task_id") and candidate.get("work_id") and instance_id
@@ -1529,7 +1540,11 @@ async def _perform_enqueue_act(
     #    stays correlated to the original fire.
     if act == "redispatch" and intent_kind == "schedule-fire":
         schedule_key = cand.get("schedule_key") or cand.get("identity_key")
-        execution_id = schedule_key or f"husk-{instance_id}"
+        # Act-level defense: refuse (never act) when no stamped schedule key.
+        # No fabricated ``husk-{instance_id}`` execution id, ever.
+        if not schedule_key:
+            return False
+        execution_id = schedule_key
         adapter = None
         for attr in ("scheduler_adapter", "_scheduler_adapter"):
             adapter = getattr(mgr, attr, None)
