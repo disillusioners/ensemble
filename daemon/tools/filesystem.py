@@ -35,23 +35,15 @@ from ._tool_registry import register_tool_category
 from ._truncate import truncate_output
 from .prompt_artifacts import check_write as _check_prompt_artifact_write
 from ._edit_engine import (
-    AMBIGUOUS_MATCH,
-    AVAILABLE_OPERATIONS,
     DECLARED_OPERATIONS,
     FILE_NOT_FOUND,
-    FUZZY_SCAN_LIMIT,
-    INVALID_ENCODING,
     INVALID_PARAMS,
     INVALID_PATH,
-    INVALID_PATCH_FORMAT,
     IO_ERROR,
     NOT_A_FILE,
-    OLD_STRING_NOT_FOUND,
-    PATCH_CONFLICT,
     REFUSED,
     STALE_CONTENT,
     VERIFICATION_FAILED,
-    decode_file_bytes,
     EditEngineError,
     error_payload,
     FileRecord,
@@ -67,6 +59,7 @@ from ._edit_engine import (
     run_replace_lines,
     success_payload,
     validate_operation_params,
+    validate_insert_shape,
     verify_plus_lines,
 )
 
@@ -1818,6 +1811,11 @@ def _read_process_umask() -> int:
         os.umask(mask)
 
 
+class _StaleContentError(RuntimeError):
+    """Raised by _atomic_write_bytes on a CAS mismatch."""
+    pass
+
+
 def _atomic_write_bytes(
     target: Path, data: bytes, cas_expected: bytes | None = None
 ) -> None:
@@ -1849,10 +1847,10 @@ def _atomic_write_bytes(
         if cas_expected is not None:
             try:
                 current = target.read_bytes()
-            except (OSError, FileNotFoundError):
+            except FileNotFoundError:
                 current = b""
             if current != cas_expected:
-                raise RuntimeError(
+                raise _StaleContentError(
                     "STALE_CONTENT: file changed during the edit — "
                     "re-read and retry"
                 )
@@ -2585,8 +2583,6 @@ def edit_file(
     # insert xor-shape (Phase B pre-validation, kept here for schema truth).
     if op == OPERATION_INSERT:
         try:
-            from ._edit_engine import validate_insert_shape
-
             validate_insert_shape(params)
         except EditEngineError as e:
             return error_payload(e, str(file_path))
@@ -2654,109 +2650,47 @@ def edit_file(
                 e.file_hash = e.file_hash or record.hash_before
                 return error_payload(e, str(file_path))
 
-            # Render the replacement bytes (BOM re-emitted by encode).
-            intended_bytes = record.encode("".join(outcome.new_lines))
-            # CAS + write + verify.
-            try:
-                _atomic_write_bytes(
-                    lock_target, intended_bytes, cas_expected=record.raw
-                )
-            except RuntimeError as e:
-                if "STALE_CONTENT" in str(e):
-                    return error_payload(
-                        EditEngineError(
-                            STALE_CONTENT,
-                            "STALE_CONTENT: file changed during the edit — "
-                            "re-read and retry",
-                            file_hash=record.hash_before,
-                            suggested_actions=[
-                                "re-read the file and retry the edit"
-                            ],
-                        ),
-                        str(file_path),
+            def _verify_replace(new_text):
+                verify_ok = True
+                if outcome.strategy_used == "exact":
+                    rendered_old = record.render(params["old_string"])
+                    rendered_new = record.render(params["new_string"])
+                    _oc = record.text.count(rendered_old)
+                    net_expected = (
+                        _oc - outcome.replacements
+                        + (outcome.replacements * rendered_new.count(rendered_old))
                     )
-                return error_payload(
-                    EditEngineError(IO_ERROR, str(e)), str(file_path)
-                )
-            except Exception as e:
-                return error_payload(
-                    EditEngineError(IO_ERROR, str(e)), str(file_path)
-                )
-
-            # Read-back verification (D7).
-            try:
-                on_disk = lock_target.read_bytes()
-            except Exception as e:
-                on_disk = b""
-            if on_disk != intended_bytes:
-                # attempt restore
-                restored = _restore_bytes(lock_target, record.raw)
-                return error_payload(
-                    EditEngineError(
-                        VERIFICATION_FAILED,
-                        "VERIFICATION_FAILED: post-write read-back does not "
-                        "match the intended bytes.",
-                        file_hash=record.hash_before,
-                        suggested_actions=[
-                            "re-read the file and retry the edit"
-                        ],
-                    ),
-                    str(file_path),
-                    restored=restored,
-                )
-            # replace-specific checks
-            new_text = "".join(outcome.new_lines)
-            verify_ok = True
-            if outcome.strategy_used == "exact":
-                rendered_old = record.render(params["old_string"])
-                rendered_new = record.render(params["new_string"])
-                _oc = record.text.count(rendered_old)
-                net_expected = (
-                    _oc - outcome.replacements
-                    + (outcome.replacements * rendered_new.count(rendered_old))
-                )
-                if new_text.count(rendered_old) != net_expected:
-                    verify_ok = False
-            # D7 new_string presence check: when new_string as written
-            # (EOL-rendered, after any indent adjustment) is non-empty it must
-            # occur in the new content at least once. Empty new_string is a
-            # deletion and skips this check. Count check (exact) is kept above.
-            if outcome.rendered_replacement.strip():
-                if outcome.rendered_replacement not in new_text:
-                    verify_ok = False
-            if not verify_ok:
-                restored = _restore_bytes(lock_target, record.raw)
-                return error_payload(
-                    EditEngineError(
-                        VERIFICATION_FAILED,
+                    if new_text.count(rendered_old) != net_expected:
+                        verify_ok = False
+                if outcome.rendered_replacement.strip():
+                    if outcome.rendered_replacement not in new_text:
+                        verify_ok = False
+                if not verify_ok:
+                    return False, (
                         "VERIFICATION_FAILED: replace verification failed "
-                        "(needle count / new_string presence).",
-                        file_hash=record.hash_before,
-                    ),
-                    str(file_path),
-                    restored=restored,
-                )
-            hash_after = hashlib.sha256(intended_bytes).hexdigest()
-            strategy_label = outcome.strategy_used
-            ia = outcome.indentation_adjusted
-            return success_payload(
-                operation=op,
-                path=str(file_path),
-                strategy_used=strategy_label,
-                similarity=outcome.similarity,
-                indentation_adjusted=ia,
-                replacements=outcome.replacements,
+                        "(needle count / new_string presence)."
+                    )
+                return True, ""
+
+            return _commit_edit(
+                file_path,
+                lock_target,
+                record,
+                outcome.new_lines,
+                op=op,
+                strategy_used=outcome.strategy_used,
                 lines_added=outcome.lines_added,
                 lines_removed=outcome.lines_removed,
                 affected_ranges=outcome.affected_ranges,
                 matched_ranges=outcome.match_ranges,
-                hash_before=record.hash_before,
-                hash_after=hash_after,
-                bom=record.bom,
+                similarity=outcome.similarity,
+                indentation_adjusted=outcome.indentation_adjusted,
+                replacements=outcome.replacements,
                 message=(
                     f"Replaced {outcome.replacements} occurrence(s) in "
-                    f"{file_path} ({strategy_label})."
+                    f"{file_path} ({outcome.strategy_used})."
                 ),
+                verify=_verify_replace,
             )
 
         # ---- replace_lines ---------------------------------------------
@@ -2772,42 +2706,17 @@ def edit_file(
             except EditEngineError as e:
                 e.file_hash = e.file_hash or record.hash_before
                 return error_payload(e, str(file_path))
-            intended_bytes = record.encode("".join(outcome.new_lines))
-            try:
-                _atomic_write_bytes(lock_target, intended_bytes, cas_expected=record.raw)
-            except RuntimeError as e:
-                if "STALE_CONTENT" in str(e):
-                    return error_payload(
-                        EditEngineError(STALE_CONTENT, "STALE_CONTENT: file changed during the edit — re-read and retry", file_hash=record.hash_before),
-                        str(file_path),
-                    )
-                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
-            except Exception as e:
-                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
-            try:
-                on_disk = lock_target.read_bytes()
-            except Exception:
-                on_disk = b""
-            if on_disk != intended_bytes:
-                restored = _restore_bytes(lock_target, record.raw)
-                return error_payload(
-                    EditEngineError(VERIFICATION_FAILED, "VERIFICATION_FAILED: post-write read-back does not match the intended bytes.", file_hash=record.hash_before),
-                    str(file_path),
-                    restored=restored,
-                )
-            hash_after = hashlib.sha256(intended_bytes).hexdigest()
-            strategy_label = "lines"
-            return success_payload(
-                operation=op,
-                path=str(file_path),
-                strategy_used=strategy_label,
+            return _commit_edit(
+                file_path,
+                lock_target,
+                record,
+                outcome.new_lines,
+                op=op,
+                strategy_used="lines",
                 lines_added=outcome.lines_added,
                 lines_removed=outcome.lines_removed,
                 affected_ranges=outcome.affected_ranges,
                 matched_ranges=outcome.match_ranges,
-                hash_before=record.hash_before,
-                hash_after=hash_after,
-                bom=record.bom,
                 trailing_newline_added=outcome.trailing_newline_added,
                 message=f"Replaced lines {params['start_line']}-{params['end_line']} in {file_path}.",
             )
@@ -2821,41 +2730,17 @@ def edit_file(
             except EditEngineError as e:
                 e.file_hash = e.file_hash or record.hash_before
                 return error_payload(e, str(file_path))
-            intended_bytes = record.encode("".join(outcome.new_lines))
-            try:
-                _atomic_write_bytes(lock_target, intended_bytes, cas_expected=record.raw)
-            except RuntimeError as e:
-                if "STALE_CONTENT" in str(e):
-                    return error_payload(
-                        EditEngineError(STALE_CONTENT, "STALE_CONTENT: file changed during the edit — re-read and retry", file_hash=record.hash_before),
-                        str(file_path),
-                    )
-                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
-            except Exception as e:
-                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
-            try:
-                on_disk = lock_target.read_bytes()
-            except Exception:
-                on_disk = b""
-            if on_disk != intended_bytes:
-                restored = _restore_bytes(lock_target, record.raw)
-                return error_payload(
-                    EditEngineError(VERIFICATION_FAILED, "VERIFICATION_FAILED: post-write read-back does not match the intended bytes.", file_hash=record.hash_before),
-                    str(file_path),
-                    restored=restored,
-                )
-            hash_after = hashlib.sha256(intended_bytes).hexdigest()
-            return success_payload(
-                operation=op,
-                path=str(file_path),
+            return _commit_edit(
+                file_path,
+                lock_target,
+                record,
+                outcome.new_lines,
+                op=op,
                 strategy_used="lines",
                 lines_added=outcome.lines_added,
                 lines_removed=outcome.lines_removed,
                 affected_ranges=outcome.affected_ranges,
                 matched_ranges=outcome.match_ranges,
-                hash_before=record.hash_before,
-                hash_after=hash_after,
-                bom=record.bom,
                 message=f"Deleted lines {params['start_line']}-{params['end_line']} in {file_path}.",
             )
 
@@ -2873,41 +2758,17 @@ def edit_file(
             except EditEngineError as e:
                 e.file_hash = e.file_hash or record.hash_before
                 return error_payload(e, str(file_path))
-            intended_bytes = record.encode("".join(outcome.new_lines))
-            try:
-                _atomic_write_bytes(lock_target, intended_bytes, cas_expected=record.raw)
-            except RuntimeError as e:
-                if "STALE_CONTENT" in str(e):
-                    return error_payload(
-                        EditEngineError(STALE_CONTENT, "STALE_CONTENT: file changed during the edit — re-read and retry", file_hash=record.hash_before),
-                        str(file_path),
-                    )
-                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
-            except Exception as e:
-                return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
-            try:
-                on_disk = lock_target.read_bytes()
-            except Exception:
-                on_disk = b""
-            if on_disk != intended_bytes:
-                restored = _restore_bytes(lock_target, record.raw)
-                return error_payload(
-                    EditEngineError(VERIFICATION_FAILED, "VERIFICATION_FAILED: post-write read-back does not match the intended bytes.", file_hash=record.hash_before),
-                    str(file_path),
-                    restored=restored,
-                )
-            hash_after = hashlib.sha256(intended_bytes).hexdigest()
-            return success_payload(
-                operation=op,
-                path=str(file_path),
+            return _commit_edit(
+                file_path,
+                lock_target,
+                record,
+                outcome.new_lines,
+                op=op,
                 strategy_used="insert",
                 lines_added=outcome.lines_added,
                 lines_removed=outcome.lines_removed,
                 affected_ranges=outcome.affected_ranges,
                 matched_ranges=outcome.match_ranges,
-                hash_before=record.hash_before,
-                hash_after=hash_after,
-                bom=record.bom,
                 trailing_newline_added=outcome.trailing_newline_added,
                 message=f"Inserted content into {file_path}.",
             )
@@ -2922,76 +2783,32 @@ def edit_file(
                 e.file_hash = e.file_hash or record.hash_before
                 return error_payload(e, str(file_path))
 
-            intended_bytes = record.encode("".join(patch_outcome.new_lines))
-            try:
-                _atomic_write_bytes(
-                    lock_target, intended_bytes, cas_expected=record.raw
-                )
-            except RuntimeError as e:
-                if "STALE_CONTENT" in str(e):
-                    return error_payload(
-                        EditEngineError(
-                            STALE_CONTENT,
-                            "STALE_CONTENT: file changed during the edit — "
-                            "re-read and retry",
-                            file_hash=record.hash_before,
-                        ),
-                        str(file_path),
-                    )
-                return error_payload(
-                    EditEngineError(IO_ERROR, str(e)), str(file_path)
-                )
-            except Exception as e:
-                return error_payload(
-                    EditEngineError(IO_ERROR, str(e)), str(file_path)
-                )
-
-            try:
-                on_disk = lock_target.read_bytes()
-            except Exception:
-                on_disk = b""
-            if on_disk != intended_bytes:
-                restored = _restore_bytes(lock_target, record.raw)
-                return error_payload(
-                    EditEngineError(
-                        VERIFICATION_FAILED,
-                        "VERIFICATION_FAILED: post-write read-back does not "
-                        "match the intended bytes.",
-                        file_hash=record.hash_before,
-                    ),
-                    str(file_path),
-                    restored=restored,
-                )
-            if not verify_plus_lines(patch_outcome.new_lines, params["patch"]):
-                restored = _restore_bytes(lock_target, record.raw)
-                return error_payload(
-                    EditEngineError(
-                        VERIFICATION_FAILED,
+            def _verify_patch(new_text):
+                if not verify_plus_lines(patch_outcome.new_lines, params["patch"]):
+                    return False, (
                         "VERIFICATION_FAILED: apply_patch verification failed "
-                        "(a '+' line is missing from the result).",
-                        file_hash=record.hash_before,
-                    ),
-                    str(file_path),
-                    restored=restored,
-                )
-            hash_after = hashlib.sha256(intended_bytes).hexdigest()
-            return success_payload(
-                operation=op,
-                path=str(file_path),
+                        "(a '+' line is missing from the result)."
+                    )
+                return True, ""
+
+            return _commit_edit(
+                file_path,
+                lock_target,
+                record,
+                patch_outcome.new_lines,
+                op=op,
                 strategy_used="patch",
-                hunks_applied=patch_outcome.hunks_applied,
-                patch_offsets=patch_outcome.patch_offsets,
                 lines_added=patch_outcome.lines_added,
                 lines_removed=patch_outcome.lines_removed,
                 affected_ranges=patch_outcome.affected_ranges,
                 matched_ranges=patch_outcome.matched_ranges,
-                hash_before=record.hash_before,
-                hash_after=hash_after,
-                bom=record.bom,
+                hunks_applied=patch_outcome.hunks_applied,
+                patch_offsets=patch_outcome.patch_offsets,
                 message=(
                     f"Applied {patch_outcome.hunks_applied} hunk(s) to "
                     f"{file_path}."
                 ),
+                verify=_verify_patch,
             )
 
         # Should not reach here.
@@ -2999,6 +2816,112 @@ def edit_file(
             EditEngineError(INVALID_PARAMS, "Unhandled operation."),
             str(file_path),
         )
+
+
+
+def _commit_edit(
+    file_path,
+    lock_target,
+    record,
+    new_lines,
+    *,
+    op,
+    strategy_used,
+    lines_added,
+    lines_removed,
+    affected_ranges,
+    matched_ranges=None,
+    trailing_newline_added=False,
+    similarity=None,
+    indentation_adjusted=None,
+    replacements=None,
+    hunks_applied=None,
+    patch_offsets=None,
+    message="",
+    verify=None,
+) -> str:
+    """Shared write/CAS/read-back/verify commit path for all edit_file ops.
+
+    `verify` is an optional callable taking the new text (str) and returning
+    (ok: bool, failure_message: str). On failure the original bytes are
+    restored and a VERIFICATION_FAILED envelope is returned.
+    """
+    intended_bytes = record.encode("".join(new_lines))
+    try:
+        _atomic_write_bytes(lock_target, intended_bytes, cas_expected=record.raw)
+    except _StaleContentError:
+        return error_payload(
+            EditEngineError(
+                STALE_CONTENT,
+                "STALE_CONTENT: file changed during the edit — re-read and retry",
+                file_hash=record.hash_before,
+                suggested_actions=["re-read the file and retry the edit"],
+            ),
+            str(file_path),
+        )
+    except Exception as e:
+        return error_payload(EditEngineError(IO_ERROR, str(e)), str(file_path))
+
+    try:
+        on_disk = lock_target.read_bytes()
+    except Exception:
+        on_disk = b""
+    if on_disk != intended_bytes:
+        restored = _restore_bytes(lock_target, record.raw)
+        return error_payload(
+            EditEngineError(
+                VERIFICATION_FAILED,
+                "VERIFICATION_FAILED: post-write read-back does not match the "
+                "intended bytes.",
+                file_hash=record.hash_before,
+                suggested_actions=["re-read the file and retry the edit"],
+            ),
+            str(file_path),
+            restored=restored,
+        )
+
+    new_text = "".join(new_lines)
+    if verify is not None:
+        ok, vmsg = verify(new_text)
+        if not ok:
+            restored = _restore_bytes(lock_target, record.raw)
+            return error_payload(
+                EditEngineError(
+                    VERIFICATION_FAILED,
+                    vmsg,
+                    file_hash=record.hash_before,
+                ),
+                str(file_path),
+                restored=restored,
+            )
+
+    hash_after = hashlib.sha256(intended_bytes).hexdigest()
+    kwargs = {
+        "operation": op,
+        "path": str(file_path),
+        "strategy_used": strategy_used,
+        "lines_added": lines_added,
+        "lines_removed": lines_removed,
+        "affected_ranges": affected_ranges,
+        "matched_ranges": matched_ranges if matched_ranges is not None else [],
+        "hash_before": record.hash_before,
+        "hash_after": hash_after,
+        "bom": record.bom,
+        "message": message,
+    }
+    if trailing_newline_added:
+        kwargs["trailing_newline_added"] = True
+    if similarity is not None:
+        kwargs["similarity"] = similarity
+    if indentation_adjusted is not None:
+        kwargs["indentation_adjusted"] = indentation_adjusted
+    if replacements is not None:
+        kwargs["replacements"] = replacements
+    if hunks_applied is not None:
+        kwargs["hunks_applied"] = hunks_applied
+    if patch_offsets is not None:
+        kwargs["patch_offsets"] = patch_offsets
+    return success_payload(**kwargs)
 
 
 def _restore_bytes(target: Path, original: bytes) -> bool:
@@ -3146,8 +3069,8 @@ VERIFICATION (D7)
 =================
 After os.replace: re-read bytes; must equal the intended bytes exactly.
 Additionally for replace: needle count (EOL-adapted) in the new content ==
-old count - replacements, and new_string present. For apply_patch: every '+'
-line present. Any failure -> attempt an atomic restore of the ORIGINAL bytes
+old count - replacements + (replacements * new_string.count(old_string)),
+and new_string present. For apply_patch: every '+' line present. Any failure -> attempt an atomic restore of the ORIGINAL bytes
 (re-verify) and return VERIFICATION_FAILED with restored: true|false. Any
 failed op leaves the file byte-identical to before (except externally-caused
 STALE_CONTENT, where the external change stays). Unexpected exceptions ->
@@ -3156,7 +3079,7 @@ IO_ERROR with the exception message only.
 RESULT ENVELOPE (D8)
 ====================
 Success: success:true, operation, path, strategy_used (exact|normalized|fuzzy|
-lines|patch), similarity? (fuzzy), indentation_adjusted? (normalized/fuzzy),
+lines|patch|insert), similarity? (fuzzy), indentation_adjusted? (normalized/fuzzy),
 replacements? (replace), hunks_applied? (patch), patch_offsets?,
 lines_added, lines_removed, affected_ranges:[{start_line,end_line}] (1-based
 NEW-file coords for EVERY operation — the lines the replacement now

@@ -1,13 +1,12 @@
-"""Pure edit engine behind ``filesystem.edit_file``'s new call shape.
+"""Pure edit engine behind ``filesystem.edit_file``.
 
-This module holds the OPERATION core introduced by the edit-file
-flexibility lane (task edit-file-flex-20261129, Phase A):
-
-  * the line model (EOL-aware split/join, canonical-line normalisation),
-  * the ``replace`` match cascade (exact -> normalized -> fuzzy),
-  * the ``apply_patch`` unified-diff parser / validator / assembler,
-  * the strict per-operation parameter matrix, and
-  * the JSON result envelope (stable key order).
+This module holds the OPERATION core of the edit-file flexibility lane
+(task edit-file-flex-20261129): the three-level ``replace`` cascade
+(exact -> normalized -> fuzzy), the ``apply_patch`` unified-diff parser /
+validator / assembler, and the three line-addressed operations
+(``replace_lines``, ``insert``, ``delete``), plus the line model, the
+strict per-operation parameter matrix, and the JSON result envelope
+(stable key order).
 
 It is PURE on purpose: no filesystem I/O, no locks, no imports from
 ``daemon.tools.filesystem`` (which imports this module). Orchestration —
@@ -19,16 +18,15 @@ can monkeypatch the I/O seams (``os.replace``, ``os.fsync``) without
 touching this module, and this module can be unit-tested without a
 single file on disk.
 
-Scope note (Phase A): ``replace_lines`` / ``insert`` / ``delete`` are
-DECLARED in the parameter matrix and the tool schema but are rejected
-with ``INVALID_PARAMS`` ("operation not yet available") until Phase B
-wires them. The line model below (whole-file line list in, line list
-out, affected ranges in NEW-file coordinates) is exactly what makes
-those three trivial later.
+The module is kept cohesive in a single file because it is a pure
+transformation engine with zero I/O: splitting it would only scatter
+tightly coupled helpers (line model, cascade, patch assembly) across
+modules without reducing any real dependency.
 """
 
 from __future__ import annotations
 
+import bisect
 import difflib
 import hashlib
 import json
@@ -65,7 +63,6 @@ OPERATION_INSERT = "insert"
 OPERATION_DELETE = "delete"
 OPERATION_APPLY_PATCH = "apply_patch"
 
-AVAILABLE_OPERATIONS = frozenset({OPERATION_REPLACE, OPERATION_APPLY_PATCH})
 DECLARED_OPERATIONS = frozenset(
     {
         OPERATION_REPLACE,
@@ -283,8 +280,6 @@ def line_index_at(starts: list[int], offset: int) -> int:
     """
     if not starts:
         return 0
-    import bisect
-
     idx = bisect.bisect_right(starts, offset) - 1
     return max(0, min(idx, len(starts) - 1))
 
@@ -499,10 +494,13 @@ def validate_operation_params(op: str, params: dict) -> None:
         return
 
     mode = params.get("match_mode")
-    if mode is not None and mode not in MATCH_MODES:
-        raise _param_error(
-            f"match_mode must be one of {', '.join(MATCH_MODES)}; got '{mode}'."
-        )
+    if mode is not None:
+        if not isinstance(mode, str):
+            raise _param_error("match_mode must be a string.")
+        if mode not in MATCH_MODES:
+            raise _param_error(
+                f"match_mode must be one of {', '.join(MATCH_MODES)}; got '{mode}'."
+            )
 
     if mode != MATCH_MODE_FUZZY:
         for threshold_param in ("min_similarity", "similarity_margin"):
@@ -522,25 +520,32 @@ def validate_operation_params(op: str, params: dict) -> None:
             )
 
     min_sim = params.get("min_similarity")
-    if min_sim is not None and not (
-        MIN_SIMILARITY_FLOOR <= min_sim <= MIN_SIMILARITY_CEILING
-    ):
-        raise _param_error(
-            f"min_similarity must be within [{MIN_SIMILARITY_FLOOR}, "
-            f"{MIN_SIMILARITY_CEILING}]; got {min_sim}."
-        )
+    if min_sim is not None:
+        if not isinstance(min_sim, (int, float)) or isinstance(min_sim, bool):
+            raise _param_error("min_similarity must be a number.")
+        if not (MIN_SIMILARITY_FLOOR <= min_sim <= MIN_SIMILARITY_CEILING):
+            raise _param_error(
+                f"min_similarity must be within [{MIN_SIMILARITY_FLOOR}, "
+                f"{MIN_SIMILARITY_CEILING}]; got {min_sim}."
+            )
     margin = params.get("similarity_margin")
-    if margin is not None and not (
-        SIMILARITY_MARGIN_FLOOR <= margin <= SIMILARITY_MARGIN_CEILING
-    ):
-        raise _param_error(
-            f"similarity_margin must be within [{SIMILARITY_MARGIN_FLOOR}, "
-            f"{SIMILARITY_MARGIN_CEILING}]; got {margin}."
-        )
+    if margin is not None:
+        if not isinstance(margin, (int, float)) or isinstance(margin, bool):
+            raise _param_error("similarity_margin must be a number.")
+        if not (SIMILARITY_MARGIN_FLOOR <= margin <= SIMILARITY_MARGIN_CEILING):
+            raise _param_error(
+                f"similarity_margin must be within [{SIMILARITY_MARGIN_FLOOR}, "
+                f"{SIMILARITY_MARGIN_CEILING}]; got {margin}."
+            )
 
     old_string = params.get("old_string")
+    if old_string is not None and not isinstance(old_string, str):
+        raise _param_error("old_string must be a string.")
     if old_string == "":
         raise _param_error("old_string must not be empty.")
+    new_string = params.get("new_string")
+    if new_string is not None and not isinstance(new_string, str):
+        raise _param_error("new_string must be a string.")
 
 
 def validate_insert_shape(params: dict) -> None:
@@ -1581,7 +1586,11 @@ def _validate_ascending_and_nonoverlap(parsed: ParsedPatch, record: FileRecord) 
 
     prev_applied_end = -1
     for idx, hunk in enumerate(parsed.hunks, start=1):
-        assert hunk.applied_offset is not None
+        if hunk.applied_offset is None:
+            raise EditEngineError(
+                INVALID_PATCH_FORMAT,
+                "A hunk has no applied offset (internal error).",
+            )
         start0 = hunk.old_start - 1 + hunk.applied_offset
         if start0 <= prev_applied_end:
             raise EditEngineError(
@@ -1624,7 +1633,11 @@ def assemble_patch(record: FileRecord, parsed: ParsedPatch) -> PatchOutcome:
 
     hunks_list = parsed.hunks
     for hi, hunk in enumerate(hunks_list):
-        assert hunk.applied_offset is not None
+        if hunk.applied_offset is None:
+            raise EditEngineError(
+                INVALID_PATCH_FORMAT,
+                "A hunk has no applied offset (internal error).",
+            )
         start0 = hunk.old_start - 1 + hunk.applied_offset
         # Untouched lines before the hunk, byte-for-byte.
         out.extend(record.lines[old_idx:start0])
@@ -1690,7 +1703,6 @@ def assemble_patch(record: FileRecord, parsed: ParsedPatch) -> PatchOutcome:
         if output_count == 0:
             # Pure deletion: bracket the deletion point in NEW coords,
             # clamped into [1, max(1, new_line_count)].
-            s = max(1, min(hunk_out_start, cap))  # hunk_out_start is 0-based count == "before" 1-based line
             # spec: {start_line: hunk_out_start, end_line: hunk_out_start+1} clamped
             raw_start = hunk_out_start
             raw_end = hunk_out_start + 1
@@ -1997,7 +2009,12 @@ def run_insert(
             insert_index = line
     else:
         # anchor
-        assert anchor_line_idx is not None
+        if anchor_line_idx is None:
+            raise EditEngineError(
+                INVALID_PARAMS,
+                "anchor resolution failed (internal error).",
+                file_hash=record.hash_before,
+            )
         if position == "before":
             insert_index = anchor_line_idx
         else:

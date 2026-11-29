@@ -1,9 +1,11 @@
-"""Phase A tests for edit_file flexibility + reliability (new call shape).
+"""Phase A+B tests for edit_file flexibility + reliability (new call shape).
 
-Covers D1-D9 for `replace` (exact/normalized/fuzzy) and `apply_patch`,
-plus the shared engine (line model, EOL/BOM, bytes atomic writer, lock,
-CAS, verification/restore, JSON envelope, legacy isolation). New file only;
-no existing test file is modified.
+Covers the two-engine dispatch, the three-level `replace` cascade, `apply_patch`,
+and the line-addressed operations (replace_lines/insert/delete), plus the
+shared engine (line model, EOL/BOM, bytes atomic writer, lock, CAS,
+verification/restore, JSON envelope, legacy isolation). The module is a
+single cohesive pure-transformation engine with zero I/O. New file only; no
+existing test file is modified.
 """
 
 from __future__ import annotations
