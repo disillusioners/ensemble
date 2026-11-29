@@ -35,7 +35,7 @@ def test_every_reference_classified():
     assert total >= 60
     # exact counts pin the census
     assert len(writers) == 5, len(writers)
-    assert len(dead) == 1, len(dead)
+    assert len(dead) == 0, len(dead)
 
 
 def test_dead_writer_not_relied_upon():

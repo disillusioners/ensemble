@@ -152,6 +152,9 @@ COMMISSION_CREATED = "2026-01-01T00:05:00Z"
 #: §13.1) the FC-6 disjointness proof is measured against.
 BASE_SHA = "3b71dd0c3"
 FREVIVE_BASE = "5cc5912f7"
+#: Liveness-instrument-truth lane tip (the P2 hunk lands here; the merged
+#: tree additionally carries the husk Seam B hunk at 38808b105/v0.31.67).
+LIVENESS_SHA = "df962f7c9"
 
 #: The gate's owned band + its single caller (phase2-plan P2-6 / P2-6b).
 GATE_BAND = (3395, 3435)
@@ -698,7 +701,10 @@ def test_pin_fc6_01_the_gate_diff_is_one_hunk_inside_the_band():
     path = "daemon/services/child_reports.py"
 
     # ── (a) P2's own diff: exactly ONE hunk, inside the band ───────
-    hunks = _diff_hunks(BASE_SHA, "--", path)
+    # Scoped to the liveness lane range (BASE_SHA..LIVENESS_SHA): the
+    # merged tree also carries the husk Seam B hunk (38808b105/v0.31.67)
+    # in the same file, so a working-tree diff would show 2 hunks.
+    hunks = _diff_hunks(f"{BASE_SHA}..{LIVENESS_SHA}", "--", path)
     assert len(hunks) == 1, (
         f"P2's {path} diff must be EXACTLY ONE hunk inside the "
         f"[{band_lo}, {band_hi}] band; found {len(hunks)}: {hunks}"
