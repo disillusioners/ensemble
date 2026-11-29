@@ -46,6 +46,8 @@ if [ ! -x "$PYTHON_BIN" ]; then
   exit 1
 fi
 
+"$PYTHON_BIN" -c 'import daemon, os, sys; sys.exit(0 if os.path.realpath(daemon.__file__).startswith(os.path.realpath(sys.argv[1]) + os.sep) else 1)' "$PROJECT_DIR" || { echo "FENCE FAILURE: import daemon does not resolve under ${PROJECT_DIR} (foreign tree)" >&2; echo "RESULT: FAIL (import fence)"; exit 1; }
+
 UNIT_FILES=(
   tests/unit/test_edit_file_flexibility.py
   tests/unit/test_filesystem_write_race_fix.py
