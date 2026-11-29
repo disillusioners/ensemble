@@ -127,6 +127,29 @@ class TestExact:
         assert data["replacements"] == 3
         assert target.read_text() == "y\ny\ny\n"
 
+    def test_exact_replace_all_multiline_affected_ranges(self, tmp_path):
+        # exact + replace_all multi-window: pos_in_orig sign must map each
+        # window to its own original line range (regression for the sign bug).
+        target = tmp_path / "ra2.txt"
+        target.write_text("a\nb\na\nb\na\nb\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="a\nb",
+            new_string="z",
+            operation="replace",
+            match_mode="exact",
+            replace_all=True,
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data["replacements"] == 3
+        assert data["affected_ranges"] == [
+            {"start_line": 1, "end_line": 1},
+            {"start_line": 2, "end_line": 2},
+            {"start_line": 3, "end_line": 3},
+        ]
+        assert target.read_bytes() == b"z\nz\nz\n"
+
 
 # ---------------------------------------------------------------------------
 # normalized (D3/D4)
@@ -812,7 +835,7 @@ class TestFixF1NonOverlappingReplaceAll:
         data = _json(res)
         assert data["success"] is True
         assert data["replacements"] == 1
-        assert data["affected_ranges"] == [{"start_line": 1, "end_line": 2}]
+        assert data["affected_ranges"] == [{"start_line": 1, "end_line": 1}]
         assert target.read_bytes() == b"b\na\n"
 
     def test_three_windows(self, tmp_path):
@@ -830,11 +853,48 @@ class TestFixF1NonOverlappingReplaceAll:
         assert data["success"] is True
         assert data["replacements"] == 3
         assert data["affected_ranges"] == [
-            {"start_line": 1, "end_line": 2},
-            {"start_line": 3, "end_line": 4},
-            {"start_line": 5, "end_line": 6},
+            {"start_line": 1, "end_line": 1},
+            {"start_line": 2, "end_line": 2},
+            {"start_line": 3, "end_line": 3},
         ]
         assert target.read_bytes() == b"b\nb\nb\n"
+
+    def test_new_coords_convention_single(self, tmp_path):
+        # replace a 3-line block with a 2-line block starting at line 4
+        target = tmp_path / "conv.txt"
+        target.write_text("x\nx\nx\nA\nB\nC\ny\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="A\nB\nC",
+            new_string="P\nQ",
+            operation="replace",
+            match_mode="normalized",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data["affected_ranges"] == [{"start_line": 4, "end_line": 5}]
+        assert target.read_bytes() == b"x\nx\nx\nP\nQ\ny\n"
+
+    def test_new_coords_convention_replace_all(self, tmp_path):
+        target = tmp_path / "conv2.txt"
+        target.write_text("A\nB\nC\nD\nA\nB\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="A\nB",
+            new_string="P\nQ\nR",
+            operation="replace",
+            match_mode="normalized",
+            replace_all=True,
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data["replacements"] == 2
+        # each 2-line block -> 3-line block; first at new lines 1-3,
+        # second at new lines 4-6 (non-overlapping, L-to-R)
+        assert data["affected_ranges"] == [
+            {"start_line": 1, "end_line": 3},
+            {"start_line": 6, "end_line": 8},
+        ]
 
 
 class TestFixF2PureDeletionRange:
