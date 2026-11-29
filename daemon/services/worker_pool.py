@@ -1146,7 +1146,7 @@ class Worker(threading.Thread):
                     work_id=work_id,
                     message_id=task.message_id,
                     error_type="task_failed",
-                    exc_class=exc_class or type(Exception).__name__,
+                    exc_class=exc_class or "Exception",
                     error_text=error,
                 )
             except Exception:
