@@ -56,7 +56,11 @@ from daemon.loader import estimate_tokens
 from .pok_injection import (  # noqa: F401 — __all__ re-export; the block lives in pok_context
     POK_INJECTION_FLAG,
 )
-from .skill_identity_dedupe import inject_skills_deduped
+from .skill_identity_dedupe import (
+    inject_skills_deduped,
+    strip_duplicate_skill_sections,
+    turn1_skill_dedup_enabled,
+)
 from .skill_metrics_service import REPLACED_SKILLS_METADATA_KEY
 
 # Phase-2 selector lazy import keeps the module-level surface
@@ -126,6 +130,38 @@ CONTEXT_KIND_PROJECT_SCOPE_GUIDE = "project_scope_guide"
 # filters) key on — phase3-plan.md Risk 4: consumers filter by
 # ``context_kind``, never by index or title.
 CONTEXT_KIND_SHARED_META_KV = "shared_meta_kv"
+
+
+# ── Phase 0 QW3 — blueprint progressive disclosure ──────────────────────────
+#: Default ON. ``ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`` restores the legacy full
+#: verbatim blueprint dump (kill switch). The compact index emits a title, a
+#: ~200-char summary and a ``blueprint_get`` pointer per matched blueprint.
+_BLUEPRINT_PROGRESSIVE_ENV = "ENSEMBLE_BLUEPRINT_PROGRESSIVE"
+_BLUEPRINT_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
+_BLUEPRINT_SUMMARY_CHARS = 200
+
+
+def blueprint_progressive_enabled() -> bool:
+    """Return whether compact blueprint injection is active (default: True)."""
+    return (
+        os.environ.get(_BLUEPRINT_PROGRESSIVE_ENV, "1").strip().lower()
+        not in _BLUEPRINT_DISABLE_VALUES
+    )
+
+
+# ── Phase 0 QW5 — metadata absolute-cap supersession ─────────────────────────
+#: Default ON. ``ENSEMBLE_METADATA_ABSOLUTE_CAP=0`` re-opens the legacy
+#: ``dropped == len(variable_keys)`` recovery hatch (POK §4.8 AC6/AC15).
+_METADATA_CAP_ENV = "ENSEMBLE_METADATA_ABSOLUTE_CAP"
+_METADATA_CAP_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def metadata_absolute_cap_enabled() -> bool:
+    """Return whether the absolute 16,384-char metadata cap is active."""
+    return (
+        os.environ.get(_METADATA_CAP_ENV, "1").strip().lower()
+        not in _METADATA_CAP_DISABLE_VALUES
+    )
 # Hallucination-recovery ladder phase 1 (A-4/T-11): the durable loop
 # repair doc ("what was attempted" summary emitted by
 # ``daemon/services/symptom_repair_engine.py``). Stamping the doc with
@@ -1118,6 +1154,45 @@ POK_METADATA_ALLOWLIST: frozenset[str] = frozenset(
 )
 POK_METADATA_ALLOWLIST_PREFIXES: tuple[str, ...] = ("plugin_",)
 
+# QW5 — declared shed priority (LOWEST priority first). When the absolute cap
+# forces shedding, these keys go before operationally critical ones. The
+# recovery INTENT of the old hatch is preserved: critical keys survive first.
+_POK_METADATA_SHED_PRIORITY: tuple[str, ...] = (
+    "staged_release_v0290_ceremony_notes",
+    "opendesign_decisions",
+    "deferred_key_rotation_f7_addition",
+    "self_provisioning_directive",
+    "dependency_self_install_philosophy",
+    "upgrade_workflow_preference",
+    "ari_plane_tracking_policy",
+    "plane_workspace_discipline",
+    "deferred_key_rotation",
+    "upgrade_policy",
+    "blueprint_active",
+)
+# Conservative role gate: only these families are deprioritised for the named
+# roles, and ONLY under cap pressure (never dropped when the section fits).
+_ROLE_DEPRIORITISED_RANK_BOOST: int = 100
+_POK_ROLE_DEPRIORITISED: dict[str, frozenset[str]] = {
+    "ari_plane_tracking_policy": frozenset({"developer", "reviewer", "tester", "worker"}),
+    "deferred_key_rotation_f7_addition": frozenset(
+        {"developer", "reviewer", "tester", "worker"}
+    ),
+}
+
+
+def _pok_shed_rank(key: str, agent_id: str | None) -> int:
+    """Lower rank = shed earlier. Prefix-family keys shed first."""
+    if key.startswith(POK_METADATA_ALLOWLIST_PREFIXES):
+        rank = 0
+    elif key in _POK_METADATA_SHED_PRIORITY:
+        rank = 1 + _POK_METADATA_SHED_PRIORITY.index(key)
+    else:
+        rank = 1 + len(_POK_METADATA_SHED_PRIORITY)
+    if agent_id in _POK_ROLE_DEPRIORITISED.get(key, ()):
+        rank -= _ROLE_DEPRIORITISED_RANK_BOOST
+    return rank
+
 # Non-allowlisted metadata values cap at 2,000 serialized chars per key
 # (truncation marker appended, design "2000c/key"). The whole rendered
 # section caps at 16,384 chars measured on the FULL render (header +
@@ -1196,7 +1271,11 @@ def _copy_with_metadata_dropped(project_dict: dict, dropped_keys: set[str]) -> d
     return out
 
 
-def _format_project_json_section(project: Any, critical_notes: list[dict]) -> str:
+def _format_project_json_section(
+    project: Any,
+    critical_notes: list[dict],
+    agent_id: str | None = None,
+) -> str:
     """Render the ``## Related Project`` JSON block for the builder.
 
     Pretty-prints the project dict inside a ``json`` fence with
@@ -1263,30 +1342,73 @@ def _format_project_json_section(project: Any, critical_notes: list[dict]) -> st
             else []
         )
 
-        # POK §4.8 stage 2 — whole-section block cap (16,384 chars measured
-        # on the FULL rendered section incl. wrapper, escaped payload
-        # included). Selection is original-order greedy: the EARLIEST
-        # non-allowlisted keys survive; overflow keys are dropped from the
-        # END and counted in the synthetic tail key. Allowlisted keys are
-        # NEVER dropped or truncated (AC6/AC15 — the allowlist is the
-        # recovery path and binds over the block cap).
-        final_dict: Any = project_dict
-        dropped = 0
-        while isinstance(metadata, dict) and metadata and variable_keys:
-            if dropped:
-                trial = _copy_with_metadata_dropped(
-                    project_dict, set(variable_keys[len(variable_keys) - dropped :])
-                )
-                trial[POK_METADATA_OMITTED_TAIL_KEY] = dropped
-            else:
-                trial = project_dict
+        def _section_len(dropped_keys: set[str]) -> int:
+            trial = _copy_with_metadata_dropped(project_dict, dropped_keys)
+            if dropped_keys:
+                trial[POK_METADATA_OMITTED_TAIL_KEY] = len(dropped_keys)
             rendered = json.dumps(trial, indent=2, ensure_ascii=True)
             rendered = escape_for_context_block(rendered)
-            section = "## Related Project\n\n```json\n" + rendered + "\n```\n"
-            if len(section) <= POK_METADATA_SECTION_CAP_CHARS or dropped == len(variable_keys):
-                final_dict = trial
-                break
-            dropped += 1
+            return len("## Related Project\n\n```json\n" + rendered + "\n```\n")
+
+        final_dict: Any = project_dict
+        dropped = 0
+        if metadata_absolute_cap_enabled():
+            # QW5 SUPERSEDES the AC6/AC15 recovery hatch. ONE behaviour:
+            # build a single shed order — non-allowlisted keys from the END
+            # (original-order greedy survivors), then allowlisted keys in
+            # declared priority order (lowest first, role gate applied) —
+            # and shed until the ABSOLUTE 16,384-char cap is met. Critical
+            # keys survive first; nothing bypasses the cap.
+            shed_order: list[str] = list(reversed(variable_keys))
+            allowlisted_keys = [
+                key for key in metadata if _is_pok_allowlisted_metadata_key(key)
+            ] if isinstance(metadata, dict) and metadata else []
+            shed_order.extend(
+                sorted(
+                    allowlisted_keys,
+                    key=lambda k: (_pok_shed_rank(k, agent_id), k),
+                )
+            )
+            while (
+                dropped < len(shed_order)
+                and _section_len(set(shed_order[:dropped])) > (
+                    POK_METADATA_SECTION_CAP_CHARS
+                )
+            ):
+                dropped += 1
+            if _section_len(set(shed_order[:dropped])) > (
+                POK_METADATA_SECTION_CAP_CHARS
+            ):
+                # Even the fully-shed section cannot fit: the violation comes
+                # from non-metadata fields, which cannot be shed. Keep the
+                # metadata (highest fidelity) and accept the oversized section.
+                logger.warning(
+                    "[ContextMessages] Project metadata section still exceeds "
+                    "the 16,384-char cap after dropping all sheddable keys; "
+                    "accepting the oversized section (non-metadata fields)."
+                )
+                dropped = 0
+            if dropped:
+                final_dict = _copy_with_metadata_dropped(
+                    project_dict, set(shed_order[:dropped])
+                )
+                final_dict[POK_METADATA_OMITTED_TAIL_KEY] = dropped
+        else:
+            # Kill switch OFF — legacy hatch (POK §4.8 AC6/AC15): allowlisted
+            # keys are never dropped; when every variable key is gone the
+            # oversized section is accepted as-is.
+            while isinstance(metadata, dict) and metadata and variable_keys:
+                trial_len = _section_len(
+                    set(variable_keys[len(variable_keys) - dropped :]) if dropped else set()
+                )
+                if trial_len <= POK_METADATA_SECTION_CAP_CHARS or dropped == len(variable_keys):
+                    if dropped:
+                        final_dict = _copy_with_metadata_dropped(
+                            project_dict, set(variable_keys[len(variable_keys) - dropped :])
+                        )
+                        final_dict[POK_METADATA_OMITTED_TAIL_KEY] = dropped
+                    break
+                dropped += 1
 
         payload = json.dumps(final_dict, indent=2, ensure_ascii=True)
     except (TypeError, ValueError) as exc:
@@ -1308,6 +1430,7 @@ def build_project_context_message(
     *,
     instance_id: str | None = None,
     notes_pre_ordered: bool = False,
+    agent_id: str | None = None,
 ) -> HumanMessage | None:
     """Build the merged ``[SYSTEM CONTEXT: Related Project]`` message.
 
@@ -1372,7 +1495,7 @@ def build_project_context_message(
     # Render each subsection. Empty inputs return empty strings; the
     # trailing ``+`` concatenation below skips them cleanly.
     project_section = _format_project_json_section(
-        project, critical_notes or []
+        project, critical_notes or [], agent_id=agent_id
     )
     notes_section = _format_critical_notes_section(
         critical_notes or [], pre_ordered=notes_pre_ordered,
@@ -1626,6 +1749,7 @@ def build_shared_context_message(
 def build_auto_load_skills_message(
     body: str,
     skill_ids: list[str] | None = None,
+    skill_names: list[str] | None = None,
     instance_id: str | None = None,
     agent_id: str | None = None,
 ) -> HumanMessage | None:
@@ -1687,6 +1811,8 @@ def build_auto_load_skills_message(
     }
     if skill_ids:
         kwargs["auto_load_skill_ids"] = list(skill_ids)
+    if skill_names:
+        kwargs["auto_load_skill_names"] = list(skill_names)
 
     return HumanMessage(
         content=f"{CONTEXT_PREFIX}Auto-Load Skills{CONTEXT_SUFFIX}{body}\n",
@@ -1855,28 +1981,24 @@ async def _build_auto_load_block(
         instance_repository=instance_repository,
     )
     al_sections: list[str] = []
+    al_trackable_names: list[str] = []
     for _skill in al_skills:
         _content = (getattr(_skill, "content", "") or "").strip()
         if _content:
-            # F7(b) (2026-11-26): the auto-load TEXT used to print the
-            # skill bodies with NO id and NO name — the ids rode ONLY
-            # in ``additional_kwargs["auto_load_skill_ids"]`` (a
-            # machine-side dedup channel the agent never reads), so an
-            # agent asked to give feedback on an auto-loaded skill had
-            # no consumable id to name. Render BOTH inline (house
-            # style: ``skill_injection_service._render`` — "📋
-            # **Skill: {name}** (id: {id}, ...)"), ahead of the body.
             _al_name = (getattr(_skill, "name", "") or "").strip()
             _al_id = getattr(_skill, "id", None)
             _al_label = _al_name or str(_al_id or "")
             _al_header = f"📋 **Skill: {_al_label}** (id: {_al_id})"
             al_sections.append(f"{_al_header}\n\n{_content}")
+            if _al_name:
+                al_trackable_names.append(_al_name)
     if not al_sections:
         return None
     al_body = "\n\n---\n\n".join(al_sections)
     msg = build_auto_load_skills_message(
         body=al_body,
         skill_ids=al_trackable_ids,
+        skill_names=al_trackable_names,
         instance_id=instance_id,
         agent_id=al_agent_id,
     )
@@ -1940,6 +2062,28 @@ def build_skills_message(
         title="Skills",
         content=body.rstrip() + "\n",
     )
+
+
+def _dedupe_turn1_skills(
+    injection_text: str | None,
+    auto_load_msg: HumanMessage | None,
+) -> str | None:
+    """QW4 — drop BM25 skill bodies duplicated by the auto-load block.
+
+    ``auto_load_msg`` carries the already-rendered skill ids AND names in
+    ``additional_kwargs``. When the QW4 switch is on, those ids and names are
+    removed from the BM25 injection text before it is rendered into the
+    ``[SYSTEM CONTEXT: Skills]`` message. A no-op when there is no auto-load
+    block, no ids/names, or the switch is off.
+    """
+    if not turn1_skill_dedup_enabled() or auto_load_msg is None:
+        return injection_text
+    kwargs = getattr(auto_load_msg, "additional_kwargs", None) or {}
+    ids = kwargs.get("auto_load_skill_ids") or []
+    names = kwargs.get("auto_load_skill_names") or []
+    if not ids and not names:
+        return injection_text
+    return strip_duplicate_skill_sections(injection_text, set(str(x) for x in ids), set(str(x) for x in names))
 
 
 # ─── Async orchestrator ──────────────────────────────────────────────────────
@@ -2151,19 +2295,79 @@ async def _run_skill_search(
         return (None, [])
 
 
-def _build_blueprint_block_text(matched: list) -> str:
-    """Format matched blueprints into injection message text."""
-    lines = ["Matched Project Blueprints:"]
+
+def _agent_has_blueprint_get(agent_meta: Any) -> bool:
+    """QW3 — does the recipient agent expose a ``blueprint_get`` tool?
+
+    Compact progressive disclosure instructs the agent to pull full content
+    via ``blueprint_get``; emitting that pointer to an agent that lacks the
+    tool is a dead instruction. We inspect the agent's ``tools.allow``
+    list (categories and explicit names are both allowed forms).
+    """
+    if agent_meta is None:
+        return False
+    tools = getattr(agent_meta, "tools", None)
+    allow = None
+    if isinstance(tools, dict):
+        allow = tools.get("allow")
+    else:
+        allow = getattr(tools, "allow", None)
+    if not isinstance(allow, (list, tuple, set, frozenset)):
+        return False
+    lowered = {str(x).lower() for x in allow}
+    return "blueprint" in lowered or "blueprint_get" in lowered
+
+
+def _build_blueprint_block_text(matched: list, agent_meta: Any = None) -> str:
+    """Format matched blueprints into injection message text.
+
+    QW3 (Phase 0): by default emit a COMPACT INDEX — title, ~200-char summary
+    and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
+    agent pulls full content on demand via ``blueprint_get(id)``. Setting
+    ``ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`` restores the legacy verbatim block.
+    """
+    # QW3: compact only when the switch is on AND the recipient can
+    # actually call blueprint_get; otherwise render the full verbatim block
+    # so agents without the tool are never deprived of content nor told to
+    # call a tool they do not possess.
+    if not (blueprint_progressive_enabled() and _agent_has_blueprint_get(agent_meta)):
+        lines = ["Matched Project Blueprints:"]
+        for bp in matched:
+            source_tag = "core" if bp.kind == "core" else "matched"
+            lines.append(f"✓ {bp.name} (score: {bp.score:.2f}, source: {source_tag})")
+        lines.append("")  # blank line
+        for bp in matched:
+            lines.append(f"--- {bp.name} ---")
+            lines.append(bp.content)
+            if bp.file_refs:
+                lines.append(f"For more detail read: {', '.join(bp.file_refs)}")
+            lines.append("")
+        return "\n".join(lines)
+
+    lines = [
+        "Matched Project Blueprints: compact index — call "
+        "blueprint_get(<id>) for full content:"
+    ]
     for bp in matched:
-        source_tag = "core" if bp.kind == "core" else "matched"
-        lines.append(f"✓ {bp.name} (score: {bp.score:.2f}, source: {source_tag})")
-    lines.append("")  # blank line
-    for bp in matched:
-        lines.append(f"--- {bp.name} ---")
-        lines.append(bp.content)
-        if bp.file_refs:
-            lines.append(f"For more detail read: {', '.join(bp.file_refs)}")
-        lines.append("")
+        if bp is None:
+            continue
+        bp_kind = getattr(bp, "kind", None)
+        source_tag = "core" if bp_kind == "core" else "matched"
+        bp_name = str(getattr(bp, "name", "") or "")
+        bp_id = getattr(bp, "id", None) or bp_name
+        try:
+            score_text = f"{float(getattr(bp, 'score', 0.0)):.2f}"
+        except (TypeError, ValueError):
+            score_text = "0.00"
+        lines.append(
+            f"✓ {bp_name} (score: {score_text}, source: {source_tag}, id: {bp_id})"
+        )
+        # Collapse whitespace so a summary is one readable line, and cap it
+        # at the declared budget. The pointer guarantees no context is lost.
+        summary = " ".join(str(getattr(bp, "content", "") or "").split())
+        if len(summary) > _BLUEPRINT_SUMMARY_CHARS:
+            summary = summary[:_BLUEPRINT_SUMMARY_CHARS] + "…"
+        lines.append(f"  Summary: {summary}")
     return "\n".join(lines)
 
 
@@ -2341,6 +2545,7 @@ async def assemble_context_messages(
                 if kv_msg is not None:
                     persistent_after_inject.append(kv_msg)
 
+        al_msg: HumanMessage | None = None
         if auto_load_invalidated:
             al_msg = await _build_auto_load_block(
                 agent_meta=agent_meta,
@@ -2364,7 +2569,9 @@ async def assemble_context_messages(
                     message_id=message_id,
                     agent_id=getattr(agent_meta, "id", None),
                 )
-            skills_msg = build_skills_message(injection_text)
+            skills_msg = build_skills_message(
+                _dedupe_turn1_skills(injection_text, al_msg)
+            )
             if skills_msg is not None:
                 # Skills are now PERSISTENT (checkpointed). The pre-refactor
                 # ephemeral path returned ``([], [skills_msg])`` — kept as a
@@ -2536,6 +2743,7 @@ async def assemble_context_messages(
             history_entries,
             instance_id=instance_id,
             notes_pre_ordered=notes_pre_ordered,
+            agent_id=getattr(agent_meta, "id", None),
         )
         if project_msg is not None:
             persistent_msgs.append(project_msg)
@@ -2687,7 +2895,7 @@ async def assemble_context_messages(
                 matched = []
 
             if matched:
-                blueprint_text = _build_blueprint_block_text(matched)
+                blueprint_text = _build_blueprint_block_text(matched, agent_meta=agent_meta)
                 persistent_msgs.append(
                     _make_context_message(
                         CONTEXT_KIND_BLUEPRINT,
@@ -2751,7 +2959,9 @@ async def assemble_context_messages(
                 agent_id=getattr(agent_meta, "id", None),
             )
 
-        skills_msg = build_skills_message(injection_text)
+        skills_msg = build_skills_message(
+            _dedupe_turn1_skills(injection_text, al_msg)
+        )
         if skills_msg is not None:
             # Skills are now PERSISTENT (checkpointed) — prepended to
             # ``graph_input`` by the messaging path, not re-injected
@@ -2852,6 +3062,9 @@ __all__ = [
     "cap_snapshot_digest_for_injection",
     # Shared helpers
     "escape_for_context_block",
+    # Phase 0 quick-win switches
+    "blueprint_progressive_enabled",
+    "metadata_absolute_cap_enabled",
     # Async orchestrator
     "assemble_context_messages",
 ]

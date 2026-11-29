@@ -74,6 +74,7 @@ payload via :func:`openai_tool_payloads`.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from typing import Any, Callable, Sequence
 
@@ -88,7 +89,71 @@ __all__ = [
     "registry_stats",
     "clear_registry",
     "warm_schema_registry",
+    "slim_docstrings_enabled",
 ]
+
+
+# ---------------------------------------------------------------------------
+# QW1 — slim tool docstrings (ENSEMBLE_SLIM_TOOL_DOCSTRINGS)
+# ---------------------------------------------------------------------------
+
+#: Default ON. Only the explicit string ``0`` (case-insensitive, whitespace
+#: trimmed) disables slimming; every other value — including unset — keeps the
+#: slim model-facing description. Mirrors the other Phase-0 kill switches.
+_SLIM_DOCSTRINGS_ENV = "ENSEMBLE_SLIM_TOOL_DOCSTRINGS"
+_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def slim_docstrings_enabled() -> bool:
+    """Return whether slim tool descriptions are active (default: True).
+
+    ``ENSEMBLE_SLIM_TOOL_DOCSTRINGS=0`` restores the full internal docstring
+    (``_full_doc_``) as the serialized tool description at schema assembly
+    time. This is the QW1 kill switch — a clean revert with no source surgery.
+    """
+    return os.environ.get(_SLIM_DOCSTRINGS_ENV, "1").strip().lower() not in _DISABLE_VALUES
+
+
+#: Only these two tools' docstrings are slimming targets (QW1). Other tools
+#: already carry ``_full_doc_`` for ``tool_help`` but keep their short
+#: serialized description; the kill switch must NOT inflate those.
+_QW1_SLIM_TARGETS = frozenset({"spawn_instance", "send_message"})
+
+
+def _full_doc_for(tool_obj: Any) -> str | None:
+    """Return the non-serialized full docstring carried by a QW1 target tool.
+
+    ``_full_doc_`` is set on the tool object by the factory (the established
+    repository pattern — see ``daemon/tools/agent_mother.py``) and registered
+    with ``tool_help`` by ``scan_tools_for_full_docs``. It is never serialized
+    while slimming is enabled.
+    """
+    name = getattr(tool_obj, "name", "")
+    if name not in _QW1_SLIM_TARGETS:
+        return None
+    full = getattr(tool_obj, "_full_doc_", None)
+    return full if isinstance(full, str) and full else None
+
+
+def _apply_docstring_mode(payload: dict, tool_obj: Any, slim: bool) -> dict:
+    """Swap in the full docstring when the QW1 kill switch is disabled.
+
+    Applied AFTER the payload cache lookup so the cache stays mode-independent
+    (it always stores the slim payload); the full-doc variant is derived fresh
+    per call. This lets a process flip the switch at runtime without serving a
+    stale cached payload. Parameter schemas are never touched.
+    """
+    if slim:
+        return payload
+    full = _full_doc_for(tool_obj)
+    if not full:
+        return payload
+    function = payload.get("function")
+    if not isinstance(function, dict):
+        return payload
+    out = dict(payload)
+    out["function"] = {**function, "description": full}
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -387,17 +452,20 @@ def openai_tool_payloads(tools: Sequence[Any]) -> list[dict]:
     """
     from langchain_core.utils.function_calling import convert_to_openai_tool
 
+    slim = slim_docstrings_enabled()
     payloads: list[dict] = []
     for tool_obj in tools:
         key = _payload_key(tool_obj)
         if key is None:
-            payloads.append(convert_to_openai_tool(tool_obj))
+            payloads.append(
+                _apply_docstring_mode(convert_to_openai_tool(tool_obj), tool_obj, slim)
+            )
             continue
         with _LOCK:
             hit = _PAYLOADS.get(key)
         if hit is not None:
             _STATS["payload_hits"] += 1
-            payloads.append(hit)
+            payloads.append(_apply_docstring_mode(hit, tool_obj, slim))
             continue
         payload = convert_to_openai_tool(tool_obj)
         with _LOCK:
@@ -407,7 +475,7 @@ def openai_tool_payloads(tools: Sequence[Any]) -> list[dict]:
                     _PAYLOADS.pop(stale, None)
             _PAYLOADS[key] = payload
         _STATS["payload_misses"] += 1
-        payloads.append(payload)
+        payloads.append(_apply_docstring_mode(payload, tool_obj, slim))
     return payloads
 
 

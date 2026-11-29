@@ -1,0 +1,70 @@
+{
+  "basis": {
+    "encoding": "cl100k_base",
+    "python": "3.13.15",
+    "serialization": "json.dumps(sort_keys=True, separators=(',', ':'))",
+    "tiktoken_version": "0.12.0"
+  },
+  "context_block_tokens": {
+    "blueprint": {
+      "chars": 25161,
+      "tokens": 4464
+    },
+    "metadata": {
+      "chars": 31943,
+      "tokens": 5172
+    },
+    "skills_turn1": {
+      "chars": 5948,
+      "tokens": 1249
+    }
+  },
+  "docstring_tokens": {
+    "send_message": 2508,
+    "spawn_instance": 1674
+  },
+  "fc9_per_role": {
+    "developer": {
+      "allowed_growth_tokens": 10000,
+      "baseline_tokens": 19775,
+      "current_tokens": 19775,
+      "growth_pct": 0.0,
+      "growth_tokens": 0,
+      "pass": true
+    },
+    "leader": {
+      "allowed_growth_tokens": 10000,
+      "baseline_tokens": 24587,
+      "current_tokens": 24587,
+      "growth_pct": 0.0,
+      "growth_tokens": 0,
+      "pass": true
+    },
+    "reviewer": {
+      "allowed_growth_tokens": 10000,
+      "baseline_tokens": 22062,
+      "current_tokens": 22062,
+      "growth_pct": 0.0,
+      "growth_tokens": 0,
+      "pass": true
+    },
+    "tester": {
+      "allowed_growth_tokens": 10000,
+      "baseline_tokens": 24213,
+      "current_tokens": 24213,
+      "growth_pct": 0.0,
+      "growth_tokens": 0,
+      "pass": true
+    }
+  },
+  "schema_tokens_per_role": {
+    "developer": 19775,
+    "leader": 24587,
+    "reviewer": 22062,
+    "tester": 24213
+  },
+  "target_tool_schema_tokens": {
+    "send_message": 3015,
+    "spawn_instance": 3097
+  }
+}

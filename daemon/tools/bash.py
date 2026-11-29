@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Sequence
 from pydantic import BaseModel
 
 from ._schema_registry import tool
+from ._tail_truncate import compact_bash_output
 from ._tool_registry import register_tool_category
 # Shared pure intent guard (2026-11-18 triple outage). The matcher lives in
 # ``_systemctl_guard`` so the bash lane AND the proc lane (proc_run reaches
@@ -1814,16 +1815,14 @@ async def bash(
                 )
             return content + f"ERROR: Command timed out after {timeout} seconds"
 
-        # Apply character limit only (no line limit)
-        if len(content) > 150000:
-            truncated = content[:150000] + "\n\n--- OUTPUT TRUNCATED ---"
-            hint = """
-**⚠️ Output truncated at 150,000 characters.**
-
-For full output, redirect to file:
-  `command > /tmp/output.txt` then use `read_file`
-"""
-            content = truncated + hint
+        # QW2 (Phase 0): replace the legacy front-slice (``content[:150000]``)
+        # with tail-preserving truncation. Test summaries, failure counts and
+        # exit status live at the BOTTOM of command output — front-slicing made
+        # the model blind to exactly the signal it needed. The shared helper
+        # keeps head 15k + tail 12k chars with an explicit omission marker;
+        # ``ENSEMBLE_BASH_COMPACT=0`` disables ONLY the cosmetic ANSI strip and
+        # line cap, never the head+tail correctness fix.
+        content = compact_bash_output(content)
         # ── The additive RAM surfaces (arch §15 B25) — they ride AFTER
         # the truncation so they are never swallowed, and they are
         # ADDITIVE: the command's output is never swallowed. ──
@@ -1947,7 +1946,8 @@ Returns:
     output: {"ok": false, "code": "ram_limit_exceeded", "surface": "bash.exec",
     "reason": ..., "limit_bytes": ..., "rearm_threshold_bytes": ...,
     "observed_peak_bytes": ..., ...}. Parse it as JSON — it is the whole return.
-    Output is truncated at 150,000 characters — redirect to file for full results.
+    Output is tail-preserving truncated (head 15,000 + tail 12,000 chars with
+    an explicit omission marker) — redirect to file for full results.
 """
 
 

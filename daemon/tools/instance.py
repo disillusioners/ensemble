@@ -3591,128 +3591,14 @@ def create_instance_tools(
     @register_tool_category("instance")
     @tool(args_schema=SpawnInstanceInput)
     async def spawn_instance(agent_id: Annotated[str, Field(description="Agent ID (e.g., 'developer', 'leader')")], project_id: Annotated[str | None, Field(default=None, description="Optional project ID for context injection. Pass None or 'null' if no project context is needed.")] = None, instance_name: Annotated[str | None, Field(default=None, description="Optional short name for the instance (e.g., 'create-feature-a', 'fix-bug-b').")] = None, model: Annotated[str | None, Field(default=None, description="Optional LLM model override for this instance (highest priority — overrides meta.json and env). If provided but not in config.llm.allowed_models, silently falls back to default.")] = None, model_tier: Annotated[Literal["high"] | None, Field(default=None, description="Opt-in: spawn child with high-intelligence model (see SpawnInstanceInput.model_tier for full semantics). When set, raises ValueError if the resolved model is not in allowed_models. Use ONLY when you specifically want the configured high-tier model.")] = None, task: Annotated[str | None, Field(default=None, description="Self-contained task to auto-dispatch as the child's first turn (R18). With auto_dispatch=True (default) no follow-up send_message is needed. Omit for the legacy two-step ritual.")] = None, auto_dispatch: Annotated[bool, Field(default=True, description="Auto-enqueue task as the child's first turn (R18). Only meaningful when task is non-empty; task absent = legacy two-step behavior.")] = True, join_room: Annotated[str | None, Field(default=None, description="Optional chatroom UUID to join at spawn (agent group chat). Admission validated BEFORE any row is written; membership + instance join metadata commit in ONE transaction; the final per-room name is returned in the result.")] = None, member_name: Annotated[str | None, Field(default=None, description="Optional parent-provided purpose name in the joined room (naming-cascade tier 1, preferred). Omitted → quick-model generation (tier 2, bounded 3s) → agent-name fallback (tier 3); in-room collisions get a numeric suffix (tier 4). Final name always returned.")] = None, snapshot_id: Annotated[str | None, Field(default=None, description="Explicit snapshot to warm-start from; omit to search. Verify-fail falls back to cold + warning. Only consulted when the TARGET agent has snapshot_enabled: true.")] = None, tags: Annotated[list[str], Field(description="Optional R8 tags steering the internal snapshot search when snapshot_id is omitted. Only consulted when the TARGET agent has snapshot_enabled: true.")] = [], verify: Annotated[Literal["metadata", "git"], Field(default="metadata", description="Snapshot staleness depth: 'metadata' (default) or 'git' repo-divergence anchor.")] = "metadata", allow_cross_project: Annotated[bool, Field(default=False, description="D8 handoff: explicit cross-project snapshot consume override. False (default) = mismatch is a verify-fail cold fallback.")] = False) -> str:
-        """Spawn a new agent instance and return its instance_id.
+        """Spawn a new agent instance and return its instance_id (first line).
 
-        IMPORTANT: After spawning, you MUST use send_message(instance_id, message)
-        to communicate with the new instance. The spawned instance will not do anything
-        until you send it a message. (Exception: when you pass ``task`` with the
-        default ``auto_dispatch=True``, the task is enqueued as the child's first
-        turn automatically — do NOT send it again.)
-
-        Snapshot warm start (unify-spawn-tools, canonical contract — every
-        prompt surface cites THIS paragraph; do not re-state it elsewhere):
-        when the TARGET agent is enabled for snapshot warm-starts (today:
-        tester + developer[v2]), you may pass ``snapshot_id``/``tags``/
-        ``verify``/``allow_cross_project`` to warm-start the child from a
-        matching snapshot; any miss / expiry / verify-failure degrades to
-        a plain cold spawn and the result carries a ``[snapshot] started:
-        warm|cold — …`` citation line to cite in your report. vsss
-        (version-scoped snapshot spaces): the automatic search resolves
-        to the TARGET VERSION's OWN space (keyed by the registry
-        composite identity, e.g. ``developer[v2]``) — versions never
-        consume each other's snapshots; version-unattributable rows
-        match no version's automatic warm-start, while an explicit
-        ``snapshot_id`` is still honored across spaces.
-
-        Two-outcome precision for the return contract:
-
-        * gate OFF, NO ``snapshot_id``/``tags`` passed ⇒ NO
-          ``[snapshot] started:`` line is appended at all (plain
-          legacy cold spawn — exactly the pre-unification contract).
-        * gate OFF, ``snapshot_id``/``tags`` passed ⇒ exactly ONE
-          informational line (``[snapshot] ignored: …``) and the
-          spawn stays a plain cold spawn (steering is silently
-          dropped, never an error).
-        * gate ON, warm/cold ⇒ the ``[snapshot] started: warm|cold —
-          …`` citation line is appended (warm = snapshot id + age +
-          tags; cold = ``searched``/``reason``).
-        * auth/membership denials ⇒ plain ``ERROR: ...`` string (no
-          citation line — the spawn never happened).
-
-        The R18 auto-dispatch tail semantics (``auto-dispatched as
-        first turn`` on success; ``auto-dispatch SKIPPED: task was
-        empty`` when the task was whitespace; ``auto_dispatch=False:
-        caller MUST call send_message(...)`` on the legacy ritual;
-        ``auto-dispatch ERROR: ...`` on enqueue failure) are
-        documented in the per-tool ``_auto_dispatch_tail`` helper
-        alongside this docstring — the prompt surfaces link here for
-        the canonical statement of the citation / tail contract.
-
-        Args:
-            agent_id: Agent ID to spawn (e.g., 'developer', 'leader').
-            project_id: Optional project ID for context injection. Use None or 'null' if no project context is needed.
-            instance_name: Optional short name for the instance (e.g., 'create-feature-a', 'fix-bug-b').
-            model: Optional LLM model override. If provided and in the allowed models
-                list (config.llm.allowed_models), it overrides the default model with
-                the HIGHEST priority — above meta.json's llm_model and the env OPENAI_MODEL.
-                If the list is non-empty and the model is not in it, the override is
-                silently ignored and the default model is used.
-            model_tier: Optional opt-in to spawn this child with the configured
-                high-intelligence model (default 'agentic'; override via env
-                SPAWN_INTELLIGENCE_TIER_HIGH_MODEL). Use this when re-spawning
-                a child that is busy-slow on a low-tier model. Pass the literal
-                model_tier='high' (the only supported value) — the daemon
-                resolves it to the configured high-tier model name. ASYMMETRY:
-                this param raises ValueError if the resolved model is not in
-                allowed_models; the legacy ``model=`` param silently falls back
-                to default in the same situation. If None, the spawn proceeds
-                via today's weighted-pool default (or the model= legacy
-                override). Full semantics (D2 / D12 / A5): if the resolved
-                model is not in config.llm.allowed_models, raises ValueError;
-                if both ``model_tier`` and ``model=`` are passed, ``model_tier``
-                wins with a visible ``[NOTE]`` supersede line in the return;
-                ``allowed_models`` empty is treated as unrestricted (pass-through,
-                no WARN, no ERROR) per the A2 contract.
-            task: Optional self-contained task description. When provided (and
-                auto_dispatch=True, the default), it is enqueued as the child's
-                first turn INSIDE this tool — do NOT call send_message again.
-                Omit (None) for the legacy two-step ritual: spawn, then
-                send_message yourself. An explicitly empty/whitespace task is
-                a loud no-op (nothing enqueued; the result tells you to send
-                the first message).
-            auto_dispatch: Auto-dispatch the task as the child's first turn
-                (R18). Default True. Only meaningful when task is non-empty;
-                task absent ⇒ exactly the legacy two-step behavior.
-            join_room: Optional chatroom UUID to join at spawn (agent group
-                chat, P2). Admission is validated BEFORE any instance row is
-                written — room exists ∧ state=active ∧ same tree root ∧
-                active members < 16 (owner counts, LEFT rows free) ∧ tree
-                under its active-room budget — every failed conjunct is a
-                distinct typed refusal (ERROR string, no instance created).
-                On success the membership row + the instance's join metadata
-                commit in ONE transaction.
-            member_name: Optional parent-provided purpose name for the child
-                in the joined room (naming-cascade tier 1 — the preferred
-                form; Ruling B: naming is MANDATORY when using chatrooms).
-                Omitted → tier 2 inline quick-model generation (bounded
-                3.0s) → tier 3 agent-name fallback (instant); in-room name
-                collisions resolve to a per-room numeric suffix under the
-                room lock (tier 4). The FINAL name is ALWAYS returned in
-                the spawn result — no silent naming.
-            snapshot_id: Optional explicit snapshot to warm-start from (only
-                when the TARGET agent has ``"snapshot_enabled": true``).
-                Verified (exists, project match, status active, staleness);
-                any verify failure falls back to a cold spawn with a warning —
-                never an error. Omit to let the tool search for the best
-                active match itself (the search uses ``task`` as the query).
-            tags: Optional R8 ``dim:value`` tags steering the internal snapshot
-                search when snapshot_id is omitted (gate-on targets only).
-            verify: Snapshot staleness depth: 'metadata' (default — age +
-                runtime version + post-capture advance) or 'git' (additionally
-                counts repo divergence since the snapshot's recorded commit).
-            allow_cross_project: D8 handoff — explicit cross-project snapshot
-                consume override. Default False (fail-closed): a mismatch is a
-                verify-fail cold fallback with a warning. Only meaningful when
-                snapshot_id is supplied; internal-search results are always
-                project-scoped.
-
-        Returns:
-            A string starting with the new instance's instance_id (parse the
-            UUID from the first line). With the snapshot gate on, a
-            ``[snapshot] started: warm|cold — …`` citation line is appended;
-            with ``task`` given, an ``auto-dispatch`` status tail is appended
-            (including a loud ERROR tail if the enqueue failed after a
-            successful spawn — then call send_message explicitly).
+        Pass ``task`` with ``auto_dispatch=True`` (default) to enqueue the child's
+        first turn inside this tool — do NOT send_message again. Otherwise call
+        send_message(instance_id, message) after spawning. Snapshot warm-start
+        (target agents with snapshot_enabled): pass snapshot_id / tags / verify /
+        allow_cross_project; a miss degrades to a cold spawn. Room join via
+        join_room + optional member_name. Full contract: tool_help('spawn_instance').
         """
         # ─── Authorization gate (BEFORE any DB transaction) ───────────────
         # The caller agent (the instance invoking this tool) is the closure
@@ -4178,6 +4064,130 @@ def create_instance_tools(
                 return f"ERROR: {error_msg}"
         except Exception as e:
             return f"ERROR: Failed to spawn instance: {str(e)}"
+    spawn_instance._full_doc_ = """\
+Spawn a new agent instance and return its instance_id.
+
+IMPORTANT: After spawning, you MUST use send_message(instance_id, message)
+to communicate with the new instance. The spawned instance will not do anything
+until you send it a message. (Exception: when you pass ``task`` with the
+default ``auto_dispatch=True``, the task is enqueued as the child's first
+turn automatically — do NOT send it again.)
+
+Snapshot warm start (unify-spawn-tools, canonical contract — every
+prompt surface cites THIS paragraph; do not re-state it elsewhere):
+when the TARGET agent is enabled for snapshot warm-starts (today:
+tester + developer[v2]), you may pass ``snapshot_id``/``tags``/
+``verify``/``allow_cross_project`` to warm-start the child from a
+matching snapshot; any miss / expiry / verify-failure degrades to
+a plain cold spawn and the result carries a ``[snapshot] started:
+warm|cold — …`` citation line to cite in your report. vsss
+(version-scoped snapshot spaces): the automatic search resolves
+to the TARGET VERSION's OWN space (keyed by the registry
+composite identity, e.g. ``developer[v2]``) — versions never
+consume each other's snapshots; version-unattributable rows
+match no version's automatic warm-start, while an explicit
+``snapshot_id`` is still honored across spaces.
+
+Two-outcome precision for the return contract:
+
+* gate OFF, NO ``snapshot_id``/``tags`` passed ⇒ NO
+  ``[snapshot] started:`` line is appended at all (plain
+  legacy cold spawn — exactly the pre-unification contract).
+* gate OFF, ``snapshot_id``/``tags`` passed ⇒ exactly ONE
+  informational line (``[snapshot] ignored: …``) and the
+  spawn stays a plain cold spawn (steering is silently
+  dropped, never an error).
+* gate ON, warm/cold ⇒ the ``[snapshot] started: warm|cold —
+  …`` citation line is appended (warm = snapshot id + age +
+  tags; cold = ``searched``/``reason``).
+* auth/membership denials ⇒ plain ``ERROR: ...`` string (no
+  citation line — the spawn never happened).
+
+The R18 auto-dispatch tail semantics (``auto-dispatched as
+first turn`` on success; ``auto-dispatch SKIPPED: task was
+empty`` when the task was whitespace; ``auto_dispatch=False:
+caller MUST call send_message(...)`` on the legacy ritual;
+``auto-dispatch ERROR: ...`` on enqueue failure) are
+documented in the per-tool ``_auto_dispatch_tail`` helper
+alongside this docstring — the prompt surfaces link here for
+the canonical statement of the citation / tail contract.
+
+Args:
+    agent_id: Agent ID to spawn (e.g., 'developer', 'leader').
+    project_id: Optional project ID for context injection. Use None or 'null' if no project context is needed.
+    instance_name: Optional short name for the instance (e.g., 'create-feature-a', 'fix-bug-b').
+    model: Optional LLM model override. If provided and in the allowed models
+        list (config.llm.allowed_models), it overrides the default model with
+        the HIGHEST priority — above meta.json's llm_model and the env OPENAI_MODEL.
+        If the list is non-empty and the model is not in it, the override is
+        silently ignored and the default model is used.
+    model_tier: Optional opt-in to spawn this child with the configured
+        high-intelligence model (default 'agentic'; override via env
+        SPAWN_INTELLIGENCE_TIER_HIGH_MODEL). Use this when re-spawning
+        a child that is busy-slow on a low-tier model. Pass the literal
+        model_tier='high' (the only supported value) — the daemon
+        resolves it to the configured high-tier model name. ASYMMETRY:
+        this param raises ValueError if the resolved model is not in
+        allowed_models; the legacy ``model=`` param silently falls back
+        to default in the same situation. If None, the spawn proceeds
+        via today's weighted-pool default (or the model= legacy
+        override). Full semantics (D2 / D12 / A5): if the resolved
+        model is not in config.llm.allowed_models, raises ValueError;
+        if both ``model_tier`` and ``model=`` are passed, ``model_tier``
+        wins with a visible ``[NOTE]`` supersede line in the return;
+        ``allowed_models`` empty is treated as unrestricted (pass-through,
+        no WARN, no ERROR) per the A2 contract.
+    task: Optional self-contained task description. When provided (and
+        auto_dispatch=True, the default), it is enqueued as the child's
+        first turn INSIDE this tool — do NOT call send_message again.
+        Omit (None) for the legacy two-step ritual: spawn, then
+        send_message yourself. An explicitly empty/whitespace task is
+        a loud no-op (nothing enqueued; the result tells you to send
+        the first message).
+    auto_dispatch: Auto-dispatch the task as the child's first turn
+        (R18). Default True. Only meaningful when task is non-empty;
+        task absent ⇒ exactly the legacy two-step behavior.
+    join_room: Optional chatroom UUID to join at spawn (agent group
+        chat, P2). Admission is validated BEFORE any instance row is
+        written — room exists ∧ state=active ∧ same tree root ∧
+        active members < 16 (owner counts, LEFT rows free) ∧ tree
+        under its active-room budget — every failed conjunct is a
+        distinct typed refusal (ERROR string, no instance created).
+        On success the membership row + the instance's join metadata
+        commit in ONE transaction.
+    member_name: Optional parent-provided purpose name for the child
+        in the joined room (naming-cascade tier 1 — the preferred
+        form; Ruling B: naming is MANDATORY when using chatrooms).
+        Omitted → tier 2 inline quick-model generation (bounded
+        3.0s) → tier 3 agent-name fallback (instant); in-room name
+        collisions resolve to a per-room numeric suffix under the
+        room lock (tier 4). The FINAL name is ALWAYS returned in
+        the spawn result — no silent naming.
+    snapshot_id: Optional explicit snapshot to warm-start from (only
+        when the TARGET agent has ``"snapshot_enabled": true``).
+        Verified (exists, project match, status active, staleness);
+        any verify failure falls back to a cold spawn with a warning —
+        never an error. Omit to let the tool search for the best
+        active match itself (the search uses ``task`` as the query).
+    tags: Optional R8 ``dim:value`` tags steering the internal snapshot
+        search when snapshot_id is omitted (gate-on targets only).
+    verify: Snapshot staleness depth: 'metadata' (default — age +
+        runtime version + post-capture advance) or 'git' (additionally
+        counts repo divergence since the snapshot's recorded commit).
+    allow_cross_project: D8 handoff — explicit cross-project snapshot
+        consume override. Default False (fail-closed): a mismatch is a
+        verify-fail cold fallback with a warning. Only meaningful when
+        snapshot_id is supplied; internal-search results are always
+        project-scoped.
+
+Returns:
+    A string starting with the new instance's instance_id (parse the
+    UUID from the first line). With the snapshot gate on, a
+    ``[snapshot] started: warm|cold — …`` citation line is appended;
+    with ``task`` given, an ``auto-dispatch`` status tail is appended
+    (including a loud ERROR tail if the enqueue failed after a
+    successful spawn — then call send_message explicitly).
+    """
 
     # ─── Phase 2: council tools ──────────────────────────────────────────
     # spawn_councilor / clear_councilor_errors are defined as closures INSIDE
@@ -4832,175 +4842,14 @@ def create_instance_tools(
             ),
         ] = None,
     ) -> str:
-        """Send a message to another instance.
+        """Send a message to another instance and return a routing status string.
 
-        Phase 1 (agent-instance-tools): the tool now routes the
-        message through the same delivery machinery as the user-facing
-        HTTP API based on the target's status at the moment of
-        invocation:
-
-          * ``RUNNING`` (with a LIVE graph consumer — verified via
-            ``manager.has_live_graph_task``) → INJECTION
-            (``manager.set_injection(...)``). The message lands in the
-            target's live turn on the next ``agent_node`` pass. Tool
-            pairing safety is preserved by the existing
-            ``_ensure_tool_result_pairing`` guard at
-            ``daemon/graph.py:2893`` — no new guard site is added.
-            Provenance (quick-win #1): agent-tool injected sends carry
-            an ``internal_agent:<caller_instance_id>`` marker on the
-            downstream ``HumanMessage.additional_kwargs["source"]``;
-            user-API injected sends carry no ``source`` (back-compat).
-            EXCEPTION: a send bearing ``load_skill`` or a non-empty
-            ``context`` routes via ENQUEUE even for these statuses —
-            both parameters are enqueue-pipeline-only (the ``<meta>``
-            tag parser and the ``metadata`` channel live in
-            ``enqueue_message``'s pipeline) and would be lost or land
-            as raw tag text on the injection branch.
-            BUSY-GUARD FALLBACK (2026-09-25, incident c3d1a722): a
-            context-bearing send that the enqueue lane's queue-busy
-            guard would reject (target mid-turn, processing > 0) is
-            re-checked against fresh state and — when the target is
-            still ``running`` with a live graph — delivered via
-            ``set_injection`` with the context block flattened inline
-            into the message body. ``load_skill`` sends are NEVER
-            flattened (the tag parser is enqueue-only); graphless or
-            non-running targets keep the busy-guard rejection.
-            EXCEPTION (DEFECT A fix, 2026-09-14): a ``running`` target
-            with NO live graph consumer (spawn-created child that was
-            cascade-paused and cascade-resumed without ever being
-            dispatched) routes via ENQUEUE — the durable dispatch
-            pipeline. The RAM-FIFO injection lane is valid ONLY for a
-            live mid-turn graph; without one the injected message
-            would sit in ``_pending_injections`` forever (silent
-            stranding). ``manager.has_live_graph_task`` is the
-            verifier.
-          * ``COMPLETED`` / ``TERMINATED`` / ``ERROR`` / ``FAILED`` →
-            REVIVE + ENQUEUE. All four terminal states flow through the
-            shared ``_prepare_enqueued_message`` path
-            (``daemon/services/instance_messaging.py:1522-1540``); the
-            tool result pre-pends ``"Instance was {prior_status} —
-            revived and message dispatched."``
-            REVIVE-ONCE GUARD (quick-win #7, scoped — feature/fix-revive-guard-scope
-            2026-09-05): only revives whose prior status is ``ERROR`` or
-            ``FAILED`` CONSUME the manager's per-child revive counter;
-            revives from ``COMPLETED`` or ``TERMINATED`` are GRANTED
-            without incrementing (they are normal follow-up turns on a
-            successful / cleanly-stopped child, not failure revives).
-            The manager keeps an in-memory cumulative counter keyed by
-            child instance id — a daemon restart resets it, and the
-            user-API revive path neither increments it nor is blocked
-            by it (agent-tool path only). Once a real ERROR / FAILED
-            revive has consumed the budget (counter >= 1), the next
-            agent-tool revive attempt of ANY terminal kind is refused
-            with guidance to spawn a replacement (mirroring
-            ``RECOVERY_GUIDANCE_HINT`` semantics) and dispatches
-            nothing. The accepted-edge case (a child whose first revive
-            was an ERROR-revive that consumed the budget, which later
-            transitions to ``COMPLETED`` — a subsequent ``COMPLETED``
-            revive is still refused by the stale counter) is
-            INTENTIONAL; it preserves "one revive per error child".
-          * ``IDLE`` / ``WAITING`` / ``QUEUED`` (and any other
-            non-eligible non-terminal state) → ENQUEUE parity with the
-            pre-Phase 1 behavior.
-          * ``PAUSED`` → REJECT. The agent-tool path deliberately does
-            NOT auto-resume (architect §2-O1 R-O1 verdict). The
-            ``messages`` HTTP route auto-resumes PAUSED targets — that
-            asymmetry is intentional (human authority resumes; agent
-            sends wait). No ``resume_instance`` reference (no such
-            tool exists; only ``Manager.pause_instance_cascade`` /
-            ``Manager.resume_instance_cascade`` are operator/lifecycle
-            methods).
-
-        Empty / whitespace-only content is rejected before routing
-        (Task 2c, §7 #7) — a blank message injected into a live turn
-        wastes an LLM turn. The trim-check mirrors S4 at
-        ``daemon/routers/messages.py:181-188``.
-
-        Ordering semantics (W5, architect §2-O4 R-O4):
-            Delivery is FIFO but may interleave with concurrent senders — do not assume order between injection and enqueue. Injections land before child reports in the same wake-up turn.
-
-        Stranding-race exposure (R-O2 verbatim, leader decision b):
-            In-flight injected messages share the same pause / clear /
-            crash loss profile as the user messages API. The tool
-            result for the injection branch surfaces this caveat
-            verbatim — see the post-dispatch text returned for that
-            branch.
-
-        Args:
-            instance_id: The ID of the target instance.
-            message: The message content to send. Must be non-empty
-                after stripping whitespace.
-            load_skill: Optional skill name (e.g. 'unit-test'). When
-                provided, a ``<meta>{"load_skill": "<name>"}</meta>``
-                tag is appended to the message so the skill is
-                injected into the recipient's context for clean 1:1
-                attribution. Omit or pass None for backward-compatible
-                behavior (no meta-tag appended). Sends bearing
-                ``load_skill`` always dispatch via the enqueue
-                pipeline (the only path with a meta-tag parser) —
-                even when the target is injection-eligible.
-            context: Optional structured context dict to inject before
-                the task message. Keys are free-form (suggested:
-                'files', 'notes', 'plan_ref', 'conventions'). Values
-                may be lists or strings. When provided and non-empty,
-                formatted into a ``[SYSTEM CONTEXT: Task Context]``
-                block and injected as a separate HumanMessage BEFORE
-                the task message. Omit or pass None for
-                backward-compatible behavior (no context injected).
-                Sends bearing a non-empty ``context`` always dispatch
-                via the enqueue pipeline (the only path with a
-                metadata channel for the context block).
-
-        Returns:
-            A human-readable status string. The shape varies by
-            routing branch:
-              * ``"Message content is empty; nothing to send."``
-                (trim-check reject — no dispatch).
-              * ``"Instance '<id>' not found; no message dispatched."``
-                (not-found — no dispatch).
-              * ``"Instance '<id>' is PAUSED. …"`` (PAUSED reject —
-                no dispatch; full text in ``_full_doc_``).
-              * ``"Message injected into {prior_status} target. …"``
-                (injection; includes the R-O2 W3 stranding caveat).
-              * ``"Instance was {prior_status} — revived and message
-                dispatched. Message queued and sent to <id>. …"``
-                (terminal-revive).
-              * ``"Refused: Instance '<id>' has already been revived
-                once and failed again. Spawn a replacement instance
-                instead."`` (revive-once refusal — the next agent-tool
-                revive after a real ERROR / FAILED revive consumed the
-                budget; no dispatch).
-              * ``"Message queued and sent to <id>. …"`` (enqueue
-                parity — IDLE / WAITING / QUEUED / future additions).
-
-        Example outputs::
-
-            # trim-check reject:
-            "Message content is empty; nothing to send."
-
-            # injection (RUNNING only — B1 fix removed WC injection):
-            "Message injected into running target. The next agent_node
-            cycle will deliver it to the live turn.
-
-            Note: if the target is paused or the daemon restarts before
-            delivery, an in-flight injected message may be dropped
-            (pause-loss parity with the user messages API)."
-
-            # terminal revive (COMPLETED / TERMINATED / ERROR / FAILED):
-            "Instance was completed — revived and message dispatched.
-            Message queued and sent to <id>. The completion report …"
-
-            # revive-once refusal (SECOND agent-tool revive attempt after
-            # a real ERROR / FAILED revive consumed the budget — no
-            # dispatch; spawn a replacement instead. Same wording applies
-            # to a subsequent COMPLETED / TERMINATED revive attempt when
-            # the counter is already >= 1 from a prior failure revive
-            # — the accepted-edge case documented at the call site):
-            "Refused: Instance '<id>' has already been revived once
-            and failed again. Spawn a replacement instance instead."
-
-            # PAUSED reject (no dispatch):
-            "Instance '<id>' is PAUSED. Paused instances cannot receive messages; delivery is rejected to respect the pause (operator/lifecycle intent). Wait for it to be resumed via the API/UI, or proceed with other work."
+        Targets: RUNNING with a live graph → injected into the current turn;
+        terminal (COMPLETED / TERMINATED / ERROR / FAILED) → revived and enqueued;
+        IDLE / WAITING / QUEUED → enqueued; PAUSED → rejected. A ``context`` dict or
+        ``load_skill`` forces the enqueue lane. After spawning without
+        auto_dispatch, use this to give the child its first task. Full contract:
+        tool_help('send_message').
         """
         # ── Trim-check (Task 2c, §7 #7) ─────────────────────────────────────
         # Mirrors S4 at ``daemon/routers/messages.py:181-188``. Applies to

@@ -43,6 +43,8 @@ resolution sites (:mod:`daemon.services.instance_messaging` and
 from __future__ import annotations
 
 import logging
+import os
+import re
 from typing import Any, Sequence
 
 logger = logging.getLogger(__name__)
@@ -54,6 +56,8 @@ __all__ = [
     "inject_skills_deduped",
     "select_canonical_variant",
     "skill_identity_key",
+    "strip_duplicate_skill_sections",
+    "turn1_skill_dedup_enabled",
     "variant_generation",
 ]
 
@@ -328,3 +332,101 @@ async def inject_skills_deduped(
         message_id=message_id,
         agent_id=agent_id,
     )
+
+
+# ─────────────────────────────────────────────────────────────
+# QW4 — turn-1 auto-load / BM25 double-injection dedup (rendered form)
+# ─────────────────────────────────────────────────────────────
+
+_TURN1_DEDUP_ENV = "ENSEMBLE_SKILL_DEDUP_TURN1"
+_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
+
+_SKILL_HEADER_RE = re.compile(r"^📋 \*\*Skill: (?P<name>.*?)\*\* \(id: (?P<id>[^,)]+)")
+
+
+def _normalise_skill_id(value: str) -> str:
+    """Reduce a project-file address to its trailing name.
+
+    ``pf:<ns>:<name>`` → ``<name>``. Everything else passes through, so a
+    uuid4 id and the ``pf-<sha16>`` pseudo-id stay themselves.
+    """
+    if value.startswith("pf:"):
+        return value.rsplit(":", 1)[-1]
+    return value
+_SECTION_BOUNDARY_PREFIXES = (
+    "📋 **Other available skills**",
+    "Use `skill_search`",
+)
+
+
+def turn1_skill_dedup_enabled() -> bool:
+    """Return whether turn-1 skill dedup is active (default: True)."""
+    return (
+        os.environ.get(_TURN1_DEDUP_ENV, "1").strip().lower() not in _DISABLE_VALUES
+    )
+
+
+def strip_duplicate_skill_sections(
+    injection_text: str | None,
+    already_injected_ids: set[str] | frozenset[str] | list[str] | None = None,
+    already_injected_names: set[str] | frozenset[str] | list[str] | None = None,
+) -> str | None:
+    """Drop BM25 skill sections whose id or name is already present via auto-load.
+
+    On turn 1 the agent's own ``auto_load=True`` skill can appear BOTH in the
+    persistent auto-load block and in the BM25 ``[SYSTEM CONTEXT: Skills]``
+    block (``last_injected_skill_ids`` is not populated yet). This removes the
+    duplicate FULL BODY from the BM25 block while leaving the skill visible in
+    the auto-load block — so no skill is omitted, only the duplicate rendering.
+
+    Deduplication keys (any match drops the section):
+
+    * the rendered skill ``id`` (literal match), including normalised
+      project-file forms — ``pf:<ns>:<name>`` reduces to its trailing name so
+      a project-file skill present in both blocks is collapsed;
+    * the rendered skill ``name`` (literal match), so auto-load clones and
+      evolved variants sharing a name are not double-injected.
+
+    Section boundaries are the rendered skill headers, the "Other available
+    skills" header and the closing ``Use skill_search`` hint. Low-match
+    one-liners are never stripped (they carry no full body and no duplication
+    cost). Input is returned unchanged when there is nothing to strip.
+
+    Args:
+        injection_text: Rendered BM25 injection markdown (or ``None``).
+        already_injected_ids: Skill ids already rendered in the auto-load block.
+        already_injected_names: Skill names already rendered in the auto-load
+            block (optional, for clone/evolved-variant dedup).
+
+    Returns:
+        The text with duplicate sections removed, or the original text.
+    """
+    excluded_ids = {str(x) for x in (already_injected_ids or ()) if x is not None}
+    excluded_names = {str(x) for x in (already_injected_names or ()) if x is not None}
+    normalised_excluded_ids = {_normalise_skill_id(value) for value in excluded_ids}
+    if not injection_text or not (excluded_ids or excluded_names):
+        return injection_text
+
+    kept: list[str] = []
+    skipping = False
+    for line in injection_text.splitlines(keepends=True):
+        match = _SKILL_HEADER_RE.match(line)
+        is_boundary = bool(match) or line.lstrip().startswith(_SECTION_BOUNDARY_PREFIXES)
+        if is_boundary:
+            if match:
+                name = (match.group("name") or "").strip()
+                sid = (match.group("id") or "").strip()
+                sid_norm = _normalise_skill_id(sid)
+                duplicate = (
+                    sid in normalised_excluded_ids
+                    or sid_norm in normalised_excluded_ids
+                    or name in excluded_names
+                    or (name and name in normalised_excluded_ids)
+                )
+                skipping = duplicate
+            else:
+                skipping = False
+        if not skipping:
+            kept.append(line)
+    result = "".join(kept)
+    return result if result != injection_text else injection_text
