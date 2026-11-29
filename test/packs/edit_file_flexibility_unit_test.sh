@@ -28,7 +28,7 @@
 set -u
 
 PACK_NAME="edit_file_flexibility_unit_test"
-EXPECTED_NODES=222
+EXPECTED_NODES=223
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 
