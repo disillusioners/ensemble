@@ -540,6 +540,26 @@ class StaleTaskRecovery:
                                 f"Stale task permanently failed after "
                                 f"{self._max_retries} retries"
                             )
+                            if failed_task is not None:
+                                try:
+                                    work_id = getattr(task, "work_id", None)
+                                    if not work_id:
+                                        try:
+                                            work_id = self._task_repo._resolve_work_id(task.id)
+                                        except Exception:
+                                            work_id = None
+                                    from daemon.services.message_processing_errors import log_task_failure_ids
+                                    log_task_failure_ids(
+                                        instance_id=task.instance_id,
+                                        task_id=task.id,
+                                        work_id=work_id,
+                                        message_id=task.message_id,
+                                        error_type="stale_task_permanent_failure",
+                                        exc_class="StaleTaskPermanentFailure",
+                                        error_text=f"Stale task permanently failed after {self._max_retries} retries",
+                                    )
+                                except Exception:
+                                    pass
                             logger.warning(
                                 f"Step 4: Task {task.id} permanently failed "
                                 f"(max retries {self._max_retries} exceeded)"
@@ -608,6 +628,26 @@ class StaleTaskRecovery:
                                 f"Stale task permanently failed after "
                                 f"{self._max_retries} retries"
                             )
+                            if failed_task is not None:
+                                try:
+                                    work_id = getattr(task, "work_id", None)
+                                    if not work_id:
+                                        try:
+                                            work_id = self._task_repo._resolve_work_id(task.id)
+                                        except Exception:
+                                            work_id = None
+                                    from daemon.services.message_processing_errors import log_task_failure_ids
+                                    log_task_failure_ids(
+                                        instance_id=task.instance_id,
+                                        task_id=task.id,
+                                        work_id=work_id,
+                                        message_id=task.message_id,
+                                        error_type="stale_task_permanent_failure",
+                                        exc_class="StaleTaskPermanentFailure",
+                                        error_text=f"Stale task permanently failed after {self._max_retries} retries",
+                                    )
+                                except Exception:
+                                    pass
                             self._log_recovery_event(task, "permanently_failed")
                             task_acted_upon = True
                             # NEW: Notify parent
@@ -807,6 +847,26 @@ class StaleTaskRecovery:
                             task.id,
                             f"Startup recovery: max retries ({self._max_retries}) exceeded"
                         )
+                        if failed_task is not None:
+                            try:
+                                work_id = getattr(task, "work_id", None)
+                                if not work_id:
+                                    try:
+                                        work_id = self._task_repo._resolve_work_id(task.id)
+                                    except Exception:
+                                        work_id = None
+                                from daemon.services.message_processing_errors import log_task_failure_ids
+                                log_task_failure_ids(
+                                    instance_id=task.instance_id,
+                                    task_id=task.id,
+                                    work_id=work_id,
+                                    message_id=task.message_id,
+                                    error_type="stale_task_permanent_failure",
+                                    exc_class="StaleTaskPermanentFailure",
+                                    error_text=f"Startup recovery: max retries ({self._max_retries}) exceeded",
+                                )
+                            except Exception:
+                                pass
                         logger.warning(
                             f"Startup recovery: task {task.id} permanently failed"
                         )
@@ -889,6 +949,26 @@ class StaleTaskRecovery:
                             task.id,
                             f"Startup recovery (orphan): max retries ({self._max_retries}) exceeded"
                         )
+                        if failed_task is not None:
+                            try:
+                                work_id = getattr(task, "work_id", None)
+                                if not work_id:
+                                    try:
+                                        work_id = self._task_repo._resolve_work_id(task.id)
+                                    except Exception:
+                                        work_id = None
+                                from daemon.services.message_processing_errors import log_task_failure_ids
+                                log_task_failure_ids(
+                                    instance_id=task.instance_id,
+                                    task_id=task.id,
+                                    work_id=work_id,
+                                    message_id=task.message_id,
+                                    error_type="stale_task_permanent_failure",
+                                    exc_class="StaleTaskPermanentFailure",
+                                    error_text=f"Startup recovery (orphan): max retries ({self._max_retries}) exceeded",
+                                )
+                            except Exception:
+                                pass
                         self._log_recovery_event(task, "orphan_permanently_failed")
                         recovered += 1
                         # NEW: Notify parent

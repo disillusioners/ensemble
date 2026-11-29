@@ -650,7 +650,7 @@ class Worker(threading.Thread):
                 f"Worker {self.worker_id} failed task {task.id}: {error_msg}",
                 exc_info=True
             )
-            self._handle_task_failure(task, error_msg)
+            self._handle_task_failure(task, error_msg, exc_class=type(e).__name__)
             
         finally:
             monitor.stop()
@@ -872,6 +872,26 @@ class Worker(threading.Thread):
                     f"Task cancelled after {self._max_retries} retries"
                 )
                 self._tasks_failed += 1
+                if failed_task is not None:
+                    try:
+                        work_id = getattr(task, "work_id", None)
+                        if not work_id:
+                            try:
+                                work_id = self._task_processor._task_repo._resolve_work_id(task.id)
+                            except Exception:
+                                work_id = None
+                        from daemon.services.message_processing_errors import log_task_failure_ids
+                        log_task_failure_ids(
+                            instance_id=task.instance_id,
+                            task_id=task.id,
+                            work_id=work_id,
+                            message_id=task.message_id,
+                            error_type="max_retries_exceeded",
+                            exc_class="MaxRetriesExceeded",
+                            error_text=f"Task cancelled after {self._max_retries} retries",
+                        )
+                    except Exception:
+                        pass
                 logger.warning(
                     f"Worker {self.worker_id}: task {task.id} permanently failed "
                     f"after {self._max_retries} retries"
@@ -1060,6 +1080,25 @@ class Worker(threading.Thread):
                 f"actor; no report composed"
             )
             return
+        try:
+            work_id = getattr(task, "work_id", None)
+            if not work_id:
+                try:
+                    work_id = task_repo._resolve_work_id(task.id) if hasattr(task_repo, "_resolve_work_id") else None
+                except Exception:
+                    work_id = None
+            from daemon.services.message_processing_errors import log_task_failure_ids
+            log_task_failure_ids(
+                instance_id=task.instance_id,
+                task_id=task.id,
+                work_id=work_id,
+                message_id=task.message_id,
+                error_type="usage_limit_deadline",
+                exc_class=type(err).__name__,
+                error_text=error_text,
+            )
+        except Exception:
+            pass
         self._notify_parent_of_failure(
             instance_id=task.instance_id,
             error=(
@@ -1081,7 +1120,7 @@ class Worker(threading.Thread):
             f"{first_seen.isoformat()})"
         )
 
-    def _handle_task_failure(self, task: "Task", error: str) -> None:
+    def _handle_task_failure(self, task: "Task", error: str, exc_class: str | None = None) -> None:
         """Handle task failure — schedule retry or permanent fail."""
         # For now: fail permanently. Retry-on-error is a separate feature.
         # Timeout cancellation already handles retry.
@@ -1092,6 +1131,26 @@ class Worker(threading.Thread):
         # status=running guard race). Without this guard, a concurrent
         # recovery call could double-notify the same watcher.
         if failed_task is not None:
+            # E-2 (R9 ii): full-id, text-free ERROR at the failure point.
+            try:
+                work_id = getattr(task, "work_id", None)
+                if not work_id:
+                    try:
+                        work_id = self._task_processor._task_repo._resolve_work_id(task.id)
+                    except Exception:
+                        work_id = None
+                from daemon.services.message_processing_errors import log_task_failure_ids
+                log_task_failure_ids(
+                    instance_id=task.instance_id,
+                    task_id=task.id,
+                    work_id=work_id,
+                    message_id=task.message_id,
+                    error_type="task_failed",
+                    exc_class=exc_class or type(Exception).__name__,
+                    error_text=error,
+                )
+            except Exception:
+                pass
             self._schedule_work_notification(failed_task, "failed", error=error)
 
     def _schedule_work_notification(

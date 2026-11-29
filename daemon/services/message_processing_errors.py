@@ -37,6 +37,7 @@ Design notes:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 from typing import TYPE_CHECKING, Any
@@ -179,6 +180,47 @@ def _classify_error_type(e: Exception) -> str:
     return "execution_error"
 
 
+def log_task_failure_ids(
+    *,
+    instance_id: Any,
+    task_id: Any,
+    work_id: Any,
+    message_id: Any,
+    error_type: str,
+    exc_class: str,
+    error_text: str,
+) -> None:
+    """Log ONE full-id, text-free ERROR line for a task failure (R9 ii).
+
+    Carries the FULL ids (no ``[:8]`` truncation) and an
+    ``error_sha256`` prefix of the error text — NEVER the text itself,
+    so exception messages (which may embed user content) never reach a
+    log.
+
+    Args:
+        instance_id: The failing instance id.
+        task_id: The task primary key (or its string form).
+        work_id: The task's ``work_id`` UUID (or ``None``).
+        message_id: The triggering message id (or ``None``).
+        error_type: Classified error type.
+        exc_class: Exception class name.
+        error_text: The raw error text (used only for the sha256 prefix).
+    """
+    try:
+        sha = hashlib.sha256(str(error_text).encode()).hexdigest()[:12]
+    except Exception:
+        sha = ""
+    try:
+        logger.error(
+            f"task_failed_ids: instance_id={instance_id} task_id={task_id} "
+            f"work_id={work_id} message_id={message_id} "
+            f"error_type={error_type} exc_class={exc_class} "
+            f"error_sha256={sha}"
+        )
+    except Exception:
+        pass
+
+
 async def handle_message_processing_error(
     instance_manager: Any,
     instance_id: str,
@@ -186,6 +228,7 @@ async def handle_message_processing_error(
     message_id: str | None = None,
     job_id: str | None = None,
     task_id: str | None = None,
+    work_id: str | None = None,
 ) -> None:
     """Unified error handling for message processing failures.
 
@@ -266,6 +309,20 @@ async def handle_message_processing_error(
             f"error_type={error_type} error={error_msg}",
             exc_info=True,
         )
+
+    # E-2 (R9 ii): full-id, text-free ERROR at the failure point.
+    try:
+        log_task_failure_ids(
+            instance_id=instance_id,
+            task_id=task_id,
+            work_id=work_id,
+            message_id=message_id,
+            error_type=error_type,
+            exc_class=type(error).__name__,
+            error_text=str(error),
+        )
+    except Exception:
+        pass
 
     # 1. Error event in DB
     if getattr(instance_manager, "_event_bus", None):
@@ -351,6 +408,63 @@ async def handle_message_processing_error(
                 f"handle_message_processing_error: failed to send error report "
                 f"to parent for {instance_id[:8]}...: {report_err}"
             )
+
+    # E-3 (R9 iii): root-internal failure files an anomaly report, fail-open.
+    # Determine root-ness from the instance row (parent_id empty/None).
+    try:
+        _inst_repo = getattr(instance_manager, "_instance_repository", None)
+        _meta = None
+        if _inst_repo is not None:
+            try:
+                _meta = _inst_repo.get(instance_id)
+            except Exception:
+                _meta = None
+        _parent_id = getattr(_meta, "parent_id", None) if _meta is not None else None
+        if not _parent_id:
+            _agent_id = getattr(_meta, "agent_id", None) if _meta is not None else None
+            if not _agent_id:
+                _agent_id = instance_id
+            _service = None
+            try:
+                from daemon.tools.nest_report import _anomaly_service as _resolve_anomaly_service
+                _service = _resolve_anomaly_service(instance_manager)
+            except Exception:
+                _service = None
+            if _service is None:
+                logger.warning(
+                    f"handle_message_processing_error: anomaly service unavailable "
+                    f"for root instance {instance_id}; skipping anomaly report"
+                )
+            else:
+                try:
+                    _sha = hashlib.sha256(str(error).encode()).hexdigest()[:12]
+                except Exception:
+                    _sha = ""
+                _desc = (
+                    f"root task failed; instance_id={instance_id} "
+                    f"task_id={task_id} work_id={work_id} "
+                    f"message_id={message_id} error_type={error_type} "
+                    f"error_sha256={_sha}"
+                )
+                try:
+                    await _service.accept_report(
+                        agent_id=_agent_id,
+                        instance_id=instance_id,
+                        category="wedge-suspected",
+                        severity="major",
+                        description=_desc,
+                        suspected_cause="root task failed; instance terminalization path (husk-recovery Seam E)",
+                    )
+                except Exception as anom_err:
+                    logger.warning(
+                        f"handle_message_processing_error: anomaly report failed "
+                        f"for {instance_id[:8]}...: {anom_err}"
+                    )
+    except Exception as _outer:
+        logger.warning(
+            f"handle_message_processing_error: anomaly step failed for "
+            f"{instance_id[:8]}...: {_outer}"
+        )
 
     # 4. Job completion (JobQueue path only)
     if job_id:
