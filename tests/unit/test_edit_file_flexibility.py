@@ -1,0 +1,792 @@
+"""Phase A tests for edit_file flexibility + reliability (new call shape).
+
+Covers D1-D9 for `replace` (exact/normalized/fuzzy) and `apply_patch`,
+plus the shared engine (line model, EOL/BOM, bytes atomic writer, lock,
+CAS, verification/restore, JSON envelope, legacy isolation). New file only;
+no existing test file is modified.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+import threading
+from pathlib import Path
+
+import pytest
+
+from daemon.tools.filesystem import edit_file
+
+
+def _invoke(path, **kw):
+    return edit_file.invoke({"path": str(path), **kw})
+
+
+def _json(res):
+    return json.loads(res)
+
+
+# ---------------------------------------------------------------------------
+# Legacy isolation (D1)
+# ---------------------------------------------------------------------------
+
+
+class TestLegacyIsolation:
+    def test_legacy_exact_strings_unchanged(self, tmp_path):
+        target = tmp_path / "legacy.txt"
+        target.write_text("hello world\n", encoding="utf-8")
+        res = _invoke(target, old_string="hello", new_string="hi")
+        assert res == f"SUCCESS: Replaced 1 occurrence in {target}"
+
+    def test_legacy_crlf_fold_untouched_become_lf(self, tmp_path):
+        target = tmp_path / "crlf.txt"
+        target.write_bytes(b"alpha=1\r\nbeta=2\r\n")
+        res = _invoke(target, old_string="alpha=1\n", new_string="ALPHA=1\n")
+        assert res.startswith("SUCCESS")
+        assert target.read_bytes() == b"ALPHA=1\nbeta=2\n"
+
+    def test_explicit_operation_replace_returns_json(self, tmp_path):
+        target = tmp_path / "j.txt"
+        target.write_text("hello world\n", encoding="utf-8")
+        res = _invoke(target, old_string="hello", new_string="hi", operation="replace")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["strategy_used"] == "exact"
+        assert data["operation"] == "replace"
+
+    def test_legacy_empty_old_string_error_no_write(self, tmp_path):
+        target = tmp_path / "e.txt"
+        target.write_bytes(b"unchanged")
+        res = _invoke(target, old_string="", new_string="x")
+        assert res == "ERROR: old_string must not be empty"
+        assert target.read_bytes() == b"unchanged"
+
+    def test_new_shape_empty_old_string_invalid_params(self, tmp_path):
+        target = tmp_path / "e2.txt"
+        target.write_bytes(b"unchanged")
+        res = _invoke(target, old_string="", new_string="x", operation="replace")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+        assert target.read_bytes() == b"unchanged"
+
+    def test_legacy_ambiguous_rejected(self, tmp_path):
+        target = tmp_path / "amb.txt"
+        target.write_text("x\nx\n", encoding="utf-8")
+        res = _invoke(target, old_string="x", new_string="y")
+        assert res.startswith("ERROR: String found 2 times")
+
+
+# ---------------------------------------------------------------------------
+# exact (D3)
+# ---------------------------------------------------------------------------
+
+
+class TestExact:
+    def test_unique(self, tmp_path):
+        target = tmp_path / "u.txt"
+        target.write_text("foo bar\n", encoding="utf-8")
+        res = _invoke(target, old_string="foo", new_string="baz", operation="replace")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["strategy_used"] == "exact"
+        assert data["replacements"] == 1
+        assert target.read_text() == "baz bar\n"
+
+    def test_not_found(self, tmp_path):
+        target = tmp_path / "nf.txt"
+        target.write_text("foo bar\n", encoding="utf-8")
+        orig = target.read_bytes()
+        res = _invoke(target, old_string="zzz", new_string="y", operation="replace")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "OLD_STRING_NOT_FOUND"
+        assert "suggested_actions" in data
+        assert target.read_bytes() == orig
+
+    def test_ambiguous(self, tmp_path):
+        target = tmp_path / "am.txt"
+        target.write_text("x\nx\n", encoding="utf-8")
+        res = _invoke(target, old_string="x", new_string="y", operation="replace")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "AMBIGUOUS_MATCH"
+        assert data["match_count"] == 2
+        assert len(data["candidates"]) == 2
+
+    def test_replace_all(self, tmp_path):
+        target = tmp_path / "ra.txt"
+        target.write_text("x\nx\nx\n", encoding="utf-8")
+        res = _invoke(
+            target, old_string="x", new_string="y", operation="replace", replace_all=True
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data["replacements"] == 3
+        assert target.read_text() == "y\ny\ny\n"
+
+
+# ---------------------------------------------------------------------------
+# normalized (D3/D4)
+# ---------------------------------------------------------------------------
+
+
+class TestNormalized:
+    def test_indent_drift_2_vs_4(self, tmp_path):
+        target = tmp_path / "ind.txt"
+        target.write_text("class A:\n        self.x = 1\n        self.y = 2\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="self.x = 1\nself.y = 2",
+            new_string="self.x = 9\nself.y = 10",
+            operation="replace",
+            match_mode="normalized",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data["strategy_used"] == "normalized"
+        assert data["indentation_adjusted"] is True
+        assert target.read_text() == "class A:\n        self.x = 9\n        self.y = 10\n"
+
+    def test_tabs_vs_spaces(self, tmp_path):
+        target = tmp_path / "tabs.txt"
+        target.write_text("\tdef f():\n\t    return 1\n\t    return 2\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="return 1\nreturn 2",
+            new_string="return 9\nreturn 10",
+            operation="replace",
+            match_mode="normalized",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_text() == "\tdef f():\n\t    return 9\n\t    return 10\n"
+
+    def test_intra_line_whitespace(self, tmp_path):
+        target = tmp_path / "ws.txt"
+        target.write_text("a   b\nc\td\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="a b\nc d",
+            new_string="A B\nC D",
+            operation="replace",
+            match_mode="normalized",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_text() == "A B\nC D\n"
+
+    def test_two_identical_blocks_ambiguous(self, tmp_path):
+        target = tmp_path / "two.txt"
+        target.write_text("x = 1\ny = 2\nx = 1\ny = 2\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="x = 1\ny = 2",
+            new_string="X",
+            operation="replace",
+            match_mode="normalized",
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "AMBIGUOUS_MATCH"
+
+    def test_indentation_adjusted_false(self, tmp_path):
+        target = tmp_path / "same.txt"
+        target.write_text("    a = 1\n    b = 2\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="    a  =  1\n    b  =  2",
+            new_string="    a = 9\n    b = 10",
+            operation="replace",
+            match_mode="normalized",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data["indentation_adjusted"] is False
+
+    def test_partial_line_needle_not_found(self, tmp_path):
+        target = tmp_path / "part.txt"
+        target.write_text("hello world\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="wor x",
+            new_string="W",
+            operation="replace",
+            match_mode="normalized",
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "OLD_STRING_NOT_FOUND"
+
+
+# ---------------------------------------------------------------------------
+# fuzzy (D3)
+# ---------------------------------------------------------------------------
+
+
+class TestFuzzy:
+    def test_unique_similar(self, tmp_path):
+        target = tmp_path / "f.txt"
+        target.write_text("alpha one\nalpha two\nalpha three\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="alpha one\nalpha TOO\nalpha three",
+            new_string="REPLACED",
+            operation="replace",
+            match_mode="fuzzy",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data["strategy_used"] == "fuzzy"
+        assert "similarity" in data
+        assert data["similarity"] >= 0.9
+        assert target.read_text().startswith("REPLACED")
+
+    def test_two_clusters_within_margin_ambiguous(self, tmp_path):
+        # two distinct similar blocks (both close to the needle)
+        target = tmp_path / "f2.txt"
+        target.write_text(
+            "alpha one\nalpha two\nalpha three\n\n"
+            "alpha one\nalpha two\nalpha three\n",
+            encoding="utf-8",
+        )
+        res = _invoke(
+            target,
+            old_string="alpha one\nalpha TOO\nalpha three",
+            new_string="REPLACED",
+            operation="replace",
+            match_mode="fuzzy",
+            similarity_margin=0.5,
+        )
+        data = _json(res)
+        # With a huge margin, runner-up is within margin -> ambiguous.
+        assert data["success"] is False
+        assert data["error"] == "AMBIGUOUS_MATCH"
+
+    def test_0_89_not_found_unless_lowered(self, tmp_path):
+        target = tmp_path / "f3.txt"
+        target.write_text("alpha one\nalpha two\nalpha three\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="alpha one\nalpha XXXXXXXXXXXXXXXXXX\nalpha three",
+            new_string="REPLACED",
+            operation="replace",
+            match_mode="fuzzy",
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "OLD_STRING_NOT_FOUND"
+        # lowered threshold succeeds
+        res2 = _invoke(
+            target,
+            old_string="alpha one\nalpha XXXXXXXXXXXXXXXXXX\nalpha three",
+            new_string="REPLACED",
+            operation="replace",
+            match_mode="fuzzy",
+            min_similarity=0.5,
+        )
+        data2 = _json(res2)
+        assert data2["success"] is True
+
+    def test_overlapping_windows_no_self_ambiguate(self, tmp_path):
+        target = tmp_path / "f4.txt"
+        target.write_text("alpha one\nalpha two\nalpha three\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="alpha one\nalpha two\nalpha three",
+            new_string="REPLACED",
+            operation="replace",
+            match_mode="fuzzy",
+        )
+        data = _json(res)
+        assert data["success"] is True
+
+    def test_fuzzy_scan_limit(self, tmp_path):
+        # 6000 lines of 'x' -> candidate windows exceed 5000
+        target = tmp_path / "big.txt"
+        target.write_text(("x\n" * 6000), encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="x\ny",
+            new_string="R",
+            operation="replace",
+            match_mode="fuzzy",
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "FUZZY_SCAN_LIMIT"
+
+    def test_out_of_range_thresholds(self, tmp_path):
+        target = tmp_path / "t.txt"
+        target.write_text("a\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="a",
+            new_string="b",
+            operation="replace",
+            match_mode="fuzzy",
+            min_similarity=1.5,
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+        res2 = _invoke(
+            target,
+            old_string="a",
+            new_string="b",
+            operation="replace",
+            match_mode="fuzzy",
+            similarity_margin=-0.1,
+        )
+        data2 = _json(res2)
+        assert data2["success"] is False
+        assert data2["error"] == "INVALID_PARAMS"
+
+    def test_fuzzy_plus_replace_all_invalid(self, tmp_path):
+        target = tmp_path / "t2.txt"
+        target.write_text("a\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="a",
+            new_string="b",
+            operation="replace",
+            match_mode="fuzzy",
+            replace_all=True,
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+
+    def test_min_similarity_with_exact_invalid(self, tmp_path):
+        target = tmp_path / "t3.txt"
+        target.write_text("a\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="a",
+            new_string="b",
+            operation="replace",
+            match_mode="exact",
+            min_similarity=0.9,
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+
+
+# ---------------------------------------------------------------------------
+# EOL / BOM (D5)
+# ---------------------------------------------------------------------------
+
+
+class TestEolBom:
+    def test_crlf_preserved(self, tmp_path):
+        target = tmp_path / "crlf.txt"
+        target.write_bytes(b"alpha=1\r\nbeta=2\r\n")
+        # normalized replace of the whole first line block
+        res = _invoke(
+            target,
+            old_string="alpha=1\nbeta=2",
+            new_string="ALPHA=1\nBETA=2",
+            operation="replace",
+            match_mode="normalized",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"ALPHA=1\r\nBETA=2\r\n"
+
+    def test_lf_stays_lf(self, tmp_path):
+        target = tmp_path / "lf.txt"
+        target.write_bytes(b"alpha=1\nbeta=2\n")
+        res = _invoke(
+            target,
+            old_string="alpha=1",
+            new_string="ALPHA=1",
+            operation="replace",
+        )
+        assert target.read_bytes() == b"ALPHA=1\nbeta=2\n"
+
+    def test_mixed_eol_untouched_preserved(self, tmp_path):
+        target = tmp_path / "mixed.txt"
+        target.write_bytes(b"line1\r\nline2\nline3\r")
+        res = _invoke(
+            target,
+            old_string="line2",
+            new_string="LINE2",
+            operation="replace",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"line1\r\nLINE2\nline3\r"
+
+    def test_bom_preserved_and_matching(self, tmp_path):
+        target = tmp_path / "bom.txt"
+        target.write_bytes(b"\xef\xbb\xbf" + b"alpha=1\nbeta=2\n")
+        res = _invoke(
+            target,
+            old_string="alpha=1",
+            new_string="ALPHA=1",
+            operation="replace",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data.get("bom") is True
+        assert target.read_bytes().startswith(b"\xef\xbb\xbf")
+        assert b"ALPHA=1" in target.read_bytes()
+
+    def test_no_trailing_newline_preserved(self, tmp_path):
+        target = tmp_path / "notrail.txt"
+        target.write_bytes(b"alpha=1\nbeta=2")
+        res = _invoke(
+            target,
+            old_string="alpha=1\nbeta=2",
+            new_string="ALPHA=1\nBETA=2",
+            operation="replace",
+            match_mode="normalized",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"ALPHA=1\nBETA=2"
+
+
+# ---------------------------------------------------------------------------
+# atomicity (D5/D7)
+# ---------------------------------------------------------------------------
+
+
+class TestAtomicity:
+    def test_os_replace_fault_bytes_identical(self, tmp_path, monkeypatch):
+        target = tmp_path / "atom.txt"
+        target.write_text("original content\n", encoding="utf-8")
+        original = target.read_bytes()
+
+        def boom(src, dst):
+            raise OSError("injected: rename failed")
+
+        monkeypatch.setattr(os, "replace", boom)
+        res = _invoke(target, old_string="original", new_string="edited", operation="replace")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "IO_ERROR"
+        assert target.read_bytes() == original
+        assert list(tmp_path.glob(".*.tmp-*")) == []
+
+    def test_read_back_mismatch_verification_failed_restored(self, tmp_path, monkeypatch):
+        import daemon.tools.filesystem as fs
+
+        target = tmp_path / "drift.txt"
+        target.write_text("alpha=1\n", encoding="utf-8")
+        original = target.read_bytes()
+
+        real_replace = os.replace
+        calls = {"n": 0}
+
+        def evil_replace(src, dst):
+            # corrupt on the FIRST replace only (the write); the restore's
+            # replace must succeed so restored:true.
+            calls["n"] += 1
+            real_replace(src, dst)
+            if calls["n"] == 1:
+                with open(dst, "ab") as f:
+                    f.write(b"CORRUPT")
+
+        monkeypatch.setattr(os, "replace", evil_replace)
+        res = _invoke(target, old_string="alpha=1", new_string="ALPHA=1", operation="replace")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "VERIFICATION_FAILED"
+        assert data.get("restored") is True
+        assert target.read_bytes() == original
+
+    def test_cas_stale_content_external_change_intact(self, tmp_path, monkeypatch):
+        target = tmp_path / "cas.txt"
+        target.write_text("original content\n", encoding="utf-8")
+        original = target.read_bytes()
+
+        real_fsync = os.fsync
+        fired = {"n": 0}
+
+        def racing_fsync(fd):
+            real_fsync(fd)
+            if fired["n"] == 0:
+                fired["n"] += 1
+                target.write_bytes(b"EXTERNAL\r\n")
+
+        monkeypatch.setattr(os, "fsync", racing_fsync)
+        res = _invoke(target, old_string="original", new_string="edited", operation="replace")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "STALE_CONTENT"
+        # external change stays
+        assert target.read_bytes() == b"EXTERNAL\r\n"
+
+    def test_expected_hash_mismatch(self, tmp_path):
+        target = tmp_path / "hash.txt"
+        target.write_text("alpha=1\n", encoding="utf-8")
+        original = target.read_bytes()
+        res = _invoke(
+            target,
+            old_string="alpha=1",
+            new_string="ALPHA=1",
+            operation="replace",
+            expected_hash="0" * 64,
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "STALE_CONTENT"
+        assert "file_hash" in data
+        assert target.read_bytes() == original
+
+
+# ---------------------------------------------------------------------------
+# path rules (D5/D9)
+# ---------------------------------------------------------------------------
+
+
+class TestPathRules:
+    def test_relative_with_workdir_ok(self, tmp_path):
+        target = tmp_path / "rel.txt"
+        target.write_text("hi\n", encoding="utf-8")
+        res = _invoke(target.name, old_string="hi", new_string="bye", operation="replace", workdir=str(tmp_path))
+        data = _json(res)
+        assert data["success"] is True
+        assert (tmp_path / "rel.txt").read_text() == "bye\n"
+
+    def test_escape_invalid_path(self, tmp_path):
+        res = _invoke("../../../../../../etc/passwd", old_string="x", new_string="y", operation="replace", workdir=str(tmp_path))
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PATH"
+
+    def test_prompt_artifact_refused(self, tmp_path, monkeypatch):
+        import daemon.tools.prompt_artifacts as pa
+
+        pa.reset_agents_roots_cache()
+        agents_root = tmp_path / "agents"
+        agents_root.mkdir()
+        baby = agents_root / "_baby_template"
+        baby.mkdir()
+        test_agent = agents_root / "test_agent"
+        test_agent.mkdir()
+        for d in (baby, test_agent):
+            for fname in ("soul.md",):
+                (d / fname).write_text("# soul\n", encoding="utf-8")
+        monkeypatch.setattr(pa, "_DEFAULT_AGENTS_ROOTS_CACHE", (agents_root,))
+        target = test_agent / "soul.md"
+        original = target.read_bytes()
+        res = _invoke(target, old_string="# soul", new_string="# changed", operation="replace")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "REFUSED"
+        assert target.read_bytes() == original
+        pa.reset_agents_roots_cache()
+
+
+# ---------------------------------------------------------------------------
+# concurrency (race-fix pattern)
+# ---------------------------------------------------------------------------
+
+
+class TestConcurrency:
+    def test_threads_no_lost_update(self, tmp_path):
+        target = tmp_path / "conc.txt"
+        n = 8
+        target.write_text("".join(f"line{i}=0\n" for i in range(n)), encoding="utf-8")
+        errors = []
+
+        def worker(i):
+            try:
+                res = _invoke(
+                    target,
+                    old_string=f"line{i}=0",
+                    new_string=f"line{i}=1",
+                    operation="replace",
+                )
+                data = _json(res)
+                if not data["success"]:
+                    errors.append((i, res))
+            except Exception as e:
+                errors.append((i, str(e)))
+
+        ts = [threading.Thread(target=worker, args=(i,)) for i in range(n)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        assert errors == [], errors
+        text = target.read_text()
+        for i in range(n):
+            assert f"line{i}=1" in text
+
+
+# ---------------------------------------------------------------------------
+# apply_patch (D6)
+# ---------------------------------------------------------------------------
+
+
+class TestApplyPatch:
+    def test_valid_single_hunk(self, tmp_path):
+        target = tmp_path / "p.txt"
+        target.write_bytes(b"def foo():\n    return 1\n\ndef bar():\n    return 2\n")
+        patch = "--- a/p.txt\n+++ b/p.txt\n@@ -1,2 +1,2 @@\n def foo():\n-    return 1\n+    return 42\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["hunks_applied"] == 1
+        assert data["patch_offsets"] == [0]
+        assert target.read_bytes() == b"def foo():\n    return 42\n\ndef bar():\n    return 2\n"
+
+    def test_multi_hunk(self, tmp_path):
+        target = tmp_path / "m.txt"
+        target.write_bytes(b"a\nb\nc\nd\ne\n")
+        patch = (
+            "--- a/m.txt\n+++ b/m.txt\n"
+            "@@ -1,1 +1,1 @@\n-a\n+A\n"
+            "@@ -5,1 +5,1 @@\n-e\n+E\n"
+        )
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["hunks_applied"] == 2
+        assert target.read_bytes() == b"A\nb\nc\nd\nE\n"
+
+    def test_offset(self, tmp_path):
+        target = tmp_path / "off.txt"
+        target.write_bytes(b"xxx\n" + b"a\nb\nc\n" + b"yyy\n")
+        patch = "--- a/off.txt\n+++ b/off.txt\n@@ -1,1 +1,1 @@\n-a\n+A\n"
+        # declared start line 1 mismatches; unique match at offset +1 (after the xxx)
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["patch_offsets"] == [1]
+        assert b"A" in target.read_bytes()
+
+    def test_conflict_bytes_unchanged(self, tmp_path):
+        target = tmp_path / "cf.txt"
+        target.write_bytes(b"def foo():\n    return 1\n")
+        original = target.read_bytes()
+        patch = "--- a/cf.txt\n+++ b/cf.txt\n@@ -1,2 +1,2 @@\n def foo():\n-    return 999\n+    return 42\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "PATCH_CONFLICT"
+        assert target.read_bytes() == original
+
+    def test_partially_applicable_conflict(self, tmp_path):
+        target = tmp_path / "pa.txt"
+        target.write_bytes(b"a\nb\nc\n")
+        original = target.read_bytes()
+        patch = (
+            "--- a/pa.txt\n+++ b/pa.txt\n"
+            "@@ -1,2 +1,2 @@\n-a\n+A\n-b\n+B\n"
+            "@@ -10,1 +10,1 @@\n-z\n+Z\n"
+        )
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] in ("PATCH_CONFLICT", "INVALID_PATCH_FORMAT")
+        assert target.read_bytes() == original
+
+    def test_bad_counts(self, tmp_path):
+        target = tmp_path / "bc.txt"
+        target.write_bytes(b"a\nb\n")
+        res = _invoke(
+            target,
+            patch="--- a/bc.txt\n+++ b/bc.txt\n@@ -1,3 +1,1 @@\n-a\n+b\n",
+            operation="apply_patch",
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PATCH_FORMAT"
+
+    def test_begin_patch_invalid_format(self, tmp_path):
+        target = tmp_path / "bp.txt"
+        target.write_bytes(b"a\n")
+        res = _invoke(
+            target,
+            patch="*** Begin Patch\n*** Update File: bp.txt\n@@\n-a\n+b\n",
+            operation="apply_patch",
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PATCH_FORMAT"
+
+    def test_two_file_pairs(self, tmp_path):
+        target = tmp_path / "two.txt"
+        target.write_bytes(b"a\n")
+        res = _invoke(
+            target,
+            patch=(
+                "--- a/two.txt\n+++ b/two.txt\n@@ -1,1 +1,1 @@\n-a\n+A\n"
+                "--- a/other.txt\n+++ b/other.txt\n@@ -1,1 +1,1 @@\n-x\n+X\n"
+            ),
+            operation="apply_patch",
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PATCH_FORMAT"
+
+    def test_path_mismatch(self, tmp_path):
+        target = tmp_path / "pm.txt"
+        target.write_bytes(b"a\n")
+        res = _invoke(
+            target,
+            patch="--- a/other.txt\n+++ b/other.txt\n@@ -1,1 +1,1 @@\n-a\n+A\n",
+            operation="apply_patch",
+        )
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PATCH_FORMAT"
+
+    def test_no_newline_marker(self, tmp_path):
+        target = tmp_path / "nn.txt"
+        target.write_bytes(b"a\nb")
+        res = _invoke(
+            target,
+            patch="--- a/nn.txt\n+++ b/nn.txt\n@@ -1,2 +1,2 @@\n a\n-b\n+B\n\\ No newline at end of file\n",
+            operation="apply_patch",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"a\nB"
+
+    def test_crlf_file_preserved(self, tmp_path):
+        target = tmp_path / "crlf.txt"
+        target.write_bytes(b"def foo():\r\n    return 1\r\n")
+        patch = "--- a/crlf.txt\n+++ b/crlf.txt\n@@ -1,2 +1,2 @@\n def foo():\n-    return 1\n+    return 42\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"def foo():\r\n    return 42\r\n"
+
+    def test_ranges_reported(self, tmp_path):
+        target = tmp_path / "rg.txt"
+        target.write_bytes(b"a\nb\nc\n")
+        patch = "--- a/rg.txt\n+++ b/rg.txt\n@@ -2,1 +2,1 @@\n-b\n+B\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["affected_ranges"] == [{"start_line": 2, "end_line": 2}]
+        assert data["lines_added"] == 1
+        assert data["lines_removed"] == 1
+
+    def test_strict_param_matrix(self, tmp_path):
+        target = tmp_path / "sp.txt"
+        target.write_text("a\n", encoding="utf-8")
+        # old_string with apply_patch -> INVALID_PARAMS
+        res = _invoke(target, old_string="a", patch="x", operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+        # unknown op
+        res2 = _invoke(target, old_string="a", new_string="b", operation="frob")
+        data2 = _json(res2)
+        assert data2["success"] is False
+        assert data2["error"] == "INVALID_PARAMS"
+        # replace_all with replace_lines op presence (phase B)
+        res3 = _invoke(target, start_line=1, end_line=1, new_string="b", operation="replace_lines")
+        data3 = _json(res3)
+        assert data3["success"] is False
+        assert data3["error"] == "INVALID_PARAMS"
+        assert "not yet available" in data3["message"]
