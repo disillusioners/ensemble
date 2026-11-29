@@ -1015,3 +1015,61 @@ class TestFixF4NoNewlineMarker:
         assert data["success"] is False
         assert data["error"] == "INVALID_PATCH_FORMAT"
         assert target.read_bytes() == original
+
+
+# ---------------------------------------------------------------------------
+# Fix-iteration 3 (G1, G2)
+# ---------------------------------------------------------------------------
+
+
+class TestFixG1EmptyReplacementLinesAdded:
+    def test_exact_level(self, tmp_path):
+        target = tmp_path / "g1e.txt"
+        target.write_text("a\nb\nc\n", encoding="utf-8")
+        res = _invoke(target, old_string="a\nb", new_string="", operation="replace")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["lines_added"] == 0
+        assert data["lines_removed"] == 2
+        # F2 bracketing of the deletion point in NEW coords
+        assert data["affected_ranges"] == [{"start_line": 1, "end_line": 1}]
+        assert target.read_bytes() == b"\nc\n"
+
+    def test_normalized_level(self, tmp_path):
+        target = tmp_path / "g1n.txt"
+        target.write_text("    a = 1\n    b = 2\n    c = 3\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="a = 1\nb = 2",
+            new_string="",
+            operation="replace",
+            match_mode="normalized",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data["lines_added"] == 0
+        assert data["lines_removed"] == 2
+        assert target.read_bytes() == b"    c = 3\n"
+
+
+class TestFixG2BothNoNewlineMarkers:
+    def test_both_markers(self, tmp_path):
+        target = tmp_path / "g2.txt"
+        target.write_bytes(b"a\nb")
+        patch = (
+            "--- a/g2.txt\n+++ b/g2.txt\n"
+            "@@ -1,2 +1,3 @@\n"
+            " a\n"
+            " b\n"
+            "\\ No newline at end of file\n"
+            "+c\n"
+            "\\ No newline at end of file\n"
+        )
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True, res
+        assert data["hunks_applied"] == 1
+        assert data["lines_added"] == 1
+        assert data["lines_removed"] == 0
+        assert target.read_bytes() == b"a\nb\nc"
+        assert not target.read_bytes().endswith(b"\n")
