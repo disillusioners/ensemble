@@ -49,31 +49,28 @@ never mean "the tree is stale". Only the guard's TREE-WALK errors
 fail open. See :func:`_member_alive_companion_verdict` and the
 fail-MISS invariant in the design doc §2.10.3.
 
-**Zombie backstop — anchored to TREE ACTIVITY (U7 fix,
-2026-09-28).** The pre-U7 anchor was the work row's
-``completed_at`` — a per-work stamp that captured the per-turn
-settle moment. On a long-lived mission (the wave-3 evidence: a 6h5m
-mission where the leader was still mid-LLM) ``completed_at`` is
-hours old while tree members continue to wake/sleep/respond, so the
-backstop fired 73s pre-terminal on a live row, consuming the
-exactly-once notify row with stale text. The new anchor is the freshest
-tree signal available in the guard's read path.
+**Zombie backstop — anchored to WITNESS RECENCY (U7 fix,
+2026-09-28; liveness-instrument-truth lane P3-2 re-anchor 2026-11-28).**
+The pre-U7 anchor was the work row's ``completed_at`` — a per-work
+stamp that captured the per-turn settle moment. On a long-lived
+mission (the wave-3 evidence: a 6h5m mission where the leader was
+still mid-LLM) ``completed_at`` is hours old while tree members
+continue to wake/sleep/respond, so the backstop fired 73s pre-terminal
+on a live row, consuming the exactly-once notify row with stale text.
+The new anchor is the freshest witness signal in the guard's read
+path — ``TaskRepository.freshest_witness_at`` (task creation / claim /
+heartbeat plus message enqueue), NOT an enqueue-only instance stamp.
 
-**Anchor scope correction (2026-10-21, running-zombie cycle 2).**
-The U7 anchor was the max over the WHOLE tree — the root's own
-``last_activity_at`` INCLUDED:
-
-    tree_anchor = max(
-        root.last_activity_at,
-        max(d.last_activity_at for d in descendants),
-    )
-
-That inclusion is the defect the running-zombie strand closed: the
-root's own stamp is refreshed on EVERY message enqueue
+**Anchor scope correction (2026-10-21, running-zombie cycle 2;
+liveness-instrument-truth P3-2 — the anchor is now WITNESS-based).**
+The U7 anchor originally included the ROOT's own stamp. That
+inclusion is the defect the running-zombie strand closed: the root's
+enqueue stamp is refreshed on EVERY message enqueue
 (``daemon/services/instance_messaging.py:2455``), so a stranded root
 that keeps receiving messages looks PERMANENTLY fresh to the
 backstop. The live 2026-10-21 repro logged a 22s-old "freshest tree
-last_activity_at" on a root whose mission had been dead for hours —
+activity" stamp on a root whose mission had been dead for hours
+(liveness-instrument-truth P3-2: that stamp is no longer read at all) —
 the 22s WAS the root's own enqueue-refreshed stamp, and it made the
 6h backstop unreachable, so the pre-stamp hold
 (``daemon/services/child_reports.py``) refused the COMPLETED stamp
@@ -82,27 +79,35 @@ and the root stayed ``running`` forever.
 The anchor is now computed over the NON-ROOT members only:
 
     tree_anchor = max(
-        d.last_activity_at for d in descendants
-    )            # fallback: the root's own stamp when the tree has
+        freshest_witness_at(member_id) for member in non_root_members
+    )            # liveness-instrument-truth P3-2: the root's own witness
+                 # is the fallback when the tree has
                  # no members at all (a childless root — the root IS
-                 # the whole tree, so its stamp is the tree signal)
+                 # the whole tree, so its witness is the tree signal)
+                 # liveness-instrument-truth P3-2
 
 A childless root therefore keeps its historical behaviour exactly
-(its own activity is the tree activity), while a tree WITH members
+(its own witness is the tree witness — liveness-instrument-truth
+P3-2), while a tree WITH members
 can no longer be kept "alive" by the root's enqueue-refreshed stamp.
-The anchor is still collected during the legs (b)/(c) tree walk (same
-one read, no extra DB round-trip). On a live tree the anchor rolls
-forward each tick and the backstop never fires; on a truly quiet tree
-(no member activity for ``MISSION_LIVE_ORPHAN_TIMEOUT_SECONDS``) the
-backstop fires as before.
+On a live tree the anchor rolls forward each tick and the backstop
+never fires; on a truly quiet tree (no witness for
+``MISSION_LIVE_ORPHAN_TIMEOUT_SECONDS``) the backstop fires as before.
 
-The pre-existing missing-anchor disarm rule is preserved: a tree where
-no instance has ever recorded ``last_activity_at`` cannot fire the
-backstop (data gap, not evidence of a zombie); the leg verdict — all
-terminal + bus quiet — decides the row (terminal, finalize).
+**NO witnesses ⇒ UNKNOWN ⇒ HOLD (liveness-instrument-truth P3-2).**
+A tree where no member has ANY witness row is a data gap, not zombie
+evidence: the guard returns ``live=True, error=True, timed_out=False``
+with a WARNING naming the machine token and a per-tick
+``witness_unknown_holds`` tally. A witness-probe fault takes the SAME
+fail-MISS path (HOLD, never a release). NAMED RESIDUAL (W7): for a
+witness-less husk-shaped tree the 6h backstop is now DISARMED — the
+guard holds UNKNOWN every tick rather than releasing on a stale spawn
+stamp. The trade is a recoverable HOLD vs an unrecoverable wrong
+release; that population's exit is the husk lane's never-dispatched
+recovery, not this guard.
 
 **MEMBER-ALIVE companion leg (2026-10-21, council F1 + RULING-1b).**
-``instances.last_activity_at`` is written on the enqueue / child-report
+liveness-instrument-truth lane P3-2: instance activity stamps are written on the enqueue / child-report
 / observer paths — NOT on turn progress. So a member inside a long
 (>6h) turn reads STALE to the backstop even though it is working right
 now, and the backstop would break the tree (finalize the root) while
@@ -167,7 +172,7 @@ import logging
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable  # liveness-instrument-truth: P3-1 seam typing
 
 from daemon.constants import (
     NON_TERMINAL_TASK_STATUSES,
@@ -182,12 +187,49 @@ if TYPE_CHECKING:  # pragma: no cover - import for type checkers only
 
 logger = logging.getLogger(__name__)
 
+
+# liveness-instrument-truth (P3-1): the witness seam is derived INSIDE
+# the guard from the instance repository's engine (never from a manager
+# reference, never by forking P1's witness SQL).
+def _witness_reader_from(instance_repository) -> Callable[[str], datetime | None] | None:
+    """Return ``freshest_witness_at`` bound over the repository's engine.
+
+    ``None`` when the repository is unwired or exposes no engine — the
+    caller then treats the witness probe as UNKNOWN (HOLD), never as a
+    stale tree. The TaskRepository is built over the SAME engine as the
+    instance repository (RF §1.3 AA-2: the attribute is ``.engine``).
+    """
+    engine = getattr(instance_repository, "engine", None)
+    if engine is None:
+        return None
+    from daemon.repositories.task.repository import TaskRepository
+
+    return TaskRepository(engine).freshest_witness_at
+
+
+def _witness_probe_symbol(witness_reader: Callable[..., object]) -> str:
+    # liveness-instrument-truth (P3-2): name the faulting probe in the
+    # machine token so an UNKNOWN HOLD is operator-traceable.
+    owner = getattr(witness_reader, "__self__", None)
+    name = getattr(witness_reader, "__name__", None)
+    if owner is not None and name:
+        return f"{type(owner).__name__}.{name}"
+    return name or type(witness_reader).__name__
+
+
+# liveness-instrument-truth (P3-2 / W7): the operator-visible tally of
+# witness-less / probe-faulted UNKNOWN holds, incremented once per tick.
+witness_unknown_holds: int = 0
+
+# liveness-instrument-truth (P3-2): the anchor is now a WITNESS row,
+# never an instance activity stamp.
+# liveness-instrument-truth (P3-2): the anchor is a WITNESS row.
 # Orphan age-timeout backstop — when the mission-live guard has been
 # deferring a finalize candidate continuously and the mission tree has
-# shown NO activity (freshest ``last_activity_at`` across the
-# permanent lineage) for longer than this, the guard falls through and
-# the caller finalizes (fail-open). Value rationale:
-#
+# shown NO witness (freshest witness across the permanent lineage) for
+# longer than this, the guard falls through and the caller finalizes
+# (fail-open). Value rationale:
+# liveness-instrument-truth P3-2 — the anchor is a witness row.
 # * Real multi-agent missions legitimately run for hours (waiting
 #   children, defer queues); the timeout must exceed the longest
 #   normal mission so the guard never fires mid-mission while the tree
@@ -202,17 +244,21 @@ logger = logging.getLogger(__name__)
 # * A pre-existing terminal-izer (stale-instance cancel, f1, operator
 #   terminate) flips zombie rows terminal well before this window,
 #   which re-opens the guard naturally.
-# * U7 (2026-09-28): the anchor is now the FRESHEST tree signal
-#   (``max(d.last_activity_at)`` over the DESCENDANTS), not the
-#   per-work ``task_completed_at``. A live tree rolls the anchor
+# * U7 (2026-09-28; liveness-instrument-truth P3-2 — witness rows):
+#   the anchor is the FRESHEST tree witness
+#   (``max(freshest_witness_at(member_id))`` over the DESCENDANTS), not
+#   the per-work ``task_completed_at``. A live tree rolls the anchor
 #   forward indefinitely, so the backstop fires only on a
 #   genuinely-quiet ≥timeout tree — the wave-3 misfire class
 #   (live-tree anchor pinned at per-turn settle) is closed.
 # * 2026-10-21 (running-zombie cycle 2): the anchor is computed over
-#   the NON-ROOT members only (the root's own stamp is refreshed on
-#   every message enqueue, so it can never prove a tree is quiet).
-#   A childless root falls back to its OWN stamp — the root IS the
-#   whole tree there, so its activity is the tree activity.
+#   the NON-ROOT members only (the root's own enqueue stamp can be
+#   refreshed by messages forever, so it can never prove a tree is
+#   quiet). A childless root falls back to its OWN witness — the root
+#   IS the whole tree there, so its witness is the tree witness.
+# * W7 (liveness-instrument-truth P3-2): a tree with NO witness row
+#   HOLDS UNKNOWN on every tick instead of aging out on a stale stamp
+#   — a recoverable hold beats an unrecoverable wrong release.
 # * The horizon family is a DEFAULT, NOT an invariant: this constant is
 #   FIXED (6 h), while the reconciliation sweep's commission TTL
 #   (``ENSEMBLE_MISSION_COMMISSION_TTL_SECONDS``) is INDEPENDENTLY
@@ -332,29 +378,38 @@ async def evaluate_mission_live(
     timeout_seconds: int = MISSION_LIVE_ORPHAN_TIMEOUT_SECONDS,
     skip_root: bool = False,
     discount_instance_id: str | None = None,
+    # liveness-instrument-truth: P3-1 — the additive witness seam.
+    witness_reader: Callable[[str], datetime | None] | None = None,
 ) -> MissionLiveVerdict:
     """Evaluate the three-leg mission-live guard (+ zombie backstop).
 
-    U7 (2026-09-28): the zombie backstop is anchored to the FRESHEST
-    tree signal available in the read path —
-    ``max(d.last_activity_at) for d in descendants`` — NOT to the
-    per-work ``completed_at`` (which on a long-lived mission is hours
-    old while tree members continue to wake / sleep / respond, and
-    which misfired 73s pre-terminal on the wave-3 evidence).
+    U7 (2026-09-28; liveness-instrument-truth P3-2 — witness rows):
+    the zombie backstop is anchored to the FRESHEST
+    witness signal available in the read path —
+    ``max(freshest_witness_at(member_id) for member in non_root_members)``
+    — NOT to the per-work ``completed_at`` (which on a long-lived
+    mission is hours old while tree members continue to wake / sleep /
+    respond, and which misfired 73s pre-terminal on the wave-3
+    evidence).
 
-    2026-10-21 (running-zombie cycle 2): the anchor is computed over
-    the NON-ROOT members only. The root's own ``last_activity_at`` is
+    2026-10-21 (running-zombie cycle 2; liveness-instrument-truth
+    P3-2): the anchor is computed over
+    the NON-ROOT members only. The root's own enqueue stamp is
     refreshed on every message enqueue
     (``daemon/services/instance_messaging.py:2455``), so including it
     made the backstop unreachable for a stranded-but-messaged root
-    (the live 2026-10-21 repro: a 22s-old "freshest tree
-    last_activity_at" on a root whose mission had been dead for
-    hours). A tree with NO members (a childless root) falls back to
-    the root's own stamp — there the root IS the whole tree.
+    (the live 2026-10-21 repro: a 22s-old "freshest tree activity"
+    stamp on a root whose mission had been dead for hours —
+    liveness-instrument-truth P3-2 reads witnesses, not that stamp). A tree
+    with NO members (a childless root) falls back to the root's own
+    witness — there the root IS the whole tree.
 
     2026-10-21 (council F1 + RULING-1b): the MEMBER-ALIVE companion
-    leg. ``last_activity_at`` is NOT written on turn progress, so a
-    member inside a long turn reads stale and the backstop would break
+    leg. The instance activity stamp (the legacy column, no longer read
+    — liveness-instrument-truth P3-2) is NOT written on turn progress, so
+    a member inside a long turn reads stale and the backstop would break
+    (liveness-instrument-truth P3-2 — the leg's evidence is the task
+    row's own stamps).
     a tree that is still working. A non-terminal member that owns a
     LIVE task row YOUNGER than the staleness horizon HOLDS the tree
     (the backstop does not fire). The leg is UNCONDITIONAL — every
@@ -363,8 +418,9 @@ async def evaluate_mission_live(
     running-zombie healer's tree leg) — and it needs NO new plumbing:
     it asks the instance repository the guard already holds.
 
-    The anchor is collected during the same legs (b)/(c) tree walk;
-    no extra DB round-trip.
+    The witness anchor is read through the seam AFTER the single tree
+    walk; the walk itself stays one pass with no extra DB round-trip
+    (liveness-instrument-truth P3-2).
 
     Args:
         instance_repository: Instance repository for the permanent
@@ -410,7 +466,10 @@ async def evaluate_mission_live(
         errors collapse to ``live=False, error=True`` (fail-open; the
         caller finalizes). A MEMBER-ALIVE probe error does NOT fail
         open: it HOLDS (``live=True``, ``error=True``) — see the
-        fail-MISS invariant in the design doc §2.10.3.
+        fail-MISS invariant in the design doc §2.10.3. A missing
+        witness or a witness-probe fault also HOLDS (UNKNOWN,
+        ``error=True``, ``timed_out=False``) — liveness-instrument-truth
+        P3-2 / §8.4.
     """
     try:
         return await _evaluate_legs(
@@ -420,6 +479,8 @@ async def evaluate_mission_live(
             timeout_seconds=timeout_seconds,
             skip_root=skip_root,
             discount_instance_id=discount_instance_id,
+            # liveness-instrument-truth: P3-1 — the additive seam.
+            witness_reader=witness_reader,
         )
     except Exception as exc:  # noqa: BLE001 — fail-open is the contract
         logger.warning(
@@ -476,16 +537,18 @@ def _member_live_task_attempt_at(
     instance_repository: "SQLModelInstanceRepository",
     instance_id: str,
 ) -> datetime | None:
-    """The newest ATTEMPT stamp among ``instance_id``'s non-terminal
-    task rows — ``None`` when the instance owns NO non-terminal task
-    row.
+    """The newest ATTEMPT/HEARTBEAT stamp among ``instance_id``'s
+    non-terminal task rows — ``None`` when the instance owns NO
+    non-terminal task row.
 
-    The stamp is the row's ``started_at`` (when the worker claimed the
-    turn), falling back to ``created_at`` (the row was minted but not
-    yet claimed). Naive-UTC digits per the naive-UTC binding
-    convention — :func:`parse_completed_at_naive` normalises an aware
-    or a naive input, and an unparseable stamp is DROPPED (never
-    guessed).
+    liveness-instrument-truth P3-2b: the evidence is the freshest of
+    ``started_at`` (claim), ``created_at`` (minted but unclaimed) and
+    ``last_heartbeat_at`` (turn progress) per row. The status filter
+    stays the canonical ``NON_TERMINAL_TASK_STATUSES`` — never a
+    pending/running-only subset (that would WEAKEN a HOLD leg).
+    Naive-UTC digits per the naive-UTC binding convention —
+    :func:`parse_completed_at_naive` normalises an aware or a naive
+    input, and an unparseable stamp is DROPPED (never guessed).
 
     **UNDATEABLE ROW ⇒ fail-MISS (review C1 + W-3b).** ``None`` is
     returned ONLY when the member owns **NO** non-terminal task row at
@@ -533,26 +596,44 @@ def _member_live_task_attempt_at(
             "mission_live_guard: the instance repository exposes no "
             "engine — the member-task age read cannot be evaluated"
         )
+    # liveness-instrument-truth (P3-2b): the heartbeat witness is added
+    # as a COLUMN on the same canonical non-terminal-task SELECT; the
+    # status predicate itself is byte-identical to the base.
     with Session(engine) as session:
         rows = session.exec(
-            select(Task.started_at, Task.created_at).where(
+            # liveness-instrument-truth P3-2b: the heartbeat witness is
+            # ADDED as a column; the status predicate is untouched.
+            select(
+                Task.started_at,
+                Task.created_at,
+                Task.last_heartbeat_at,
+            ).where(
                 Task.instance_id == instance_id,
                 Task.status.in_(sorted(NON_TERMINAL_TASK_STATUSES)),
             )
         ).all()
     stamps: list[datetime] = []
     for row in rows:
-        started_at, created_at = row[0], row[1]
-        parsed = parse_completed_at_naive(
+        started_at, created_at, last_heartbeat_at = row[0], row[1], row[2]
+        # liveness-instrument-truth (P3-2b): the ATTEMPT stamp keeps its
+        # started_at→created_at fallback; the heartbeat is a SECOND,
+        # ADDITIVE witness for the same row.
+        attempt_at = parse_completed_at_naive(
             started_at if started_at is not None else created_at
         )
-        if parsed is None:
+        # liveness-instrument-truth P3-2b: the chosen attempt stamp is
+        # kept separate from the heartbeat witness.
+        if attempt_at is None:
             # The CHOSEN stamp is undateable — bound the row by its
             # own ``created_at`` (the row's AGE) so a hold can never
             # last forever (W-3b).
-            parsed = parse_completed_at_naive(created_at)
-        if parsed is not None:
-            stamps.append(parsed)
+            attempt_at = parse_completed_at_naive(created_at)
+        heartbeat_at = parse_completed_at_naive(last_heartbeat_at)
+        # liveness-instrument-truth P3-2b: the freshest of the attempt
+        # stamp and the heartbeat is the member's evidence.
+        for parsed in (attempt_at, heartbeat_at):
+            if parsed is not None:
+                stamps.append(parsed)
     if stamps:
         return max(stamps)
     if not rows:
@@ -560,10 +641,11 @@ def _member_live_task_attempt_at(
         # in-flight turn ⇒ NOT held (the ADDITIVE invariant).
         return None
     # The member OWNS a non-terminal task row, but NOT ONE dateable
-    # stamp (neither ``started_at`` nor ``created_at``) — unreachable
-    # today (see the docstring), kept as the fail-MISS floor: the ROW
-    # EXISTS, so the member may be mid-turn and the tree must NOT be
-    # finalized (review C1).
+    # stamp — unreachable today (see the docstring), kept as the
+    # fail-MISS floor: the ROW EXISTS, so the member may be mid-turn
+    # and the tree must NOT be finalized (review C1).
+    # liveness-instrument-truth: P3-2b — the fail-MISS floor is
+    # UNCHANGED by the heartbeat strengthening.
     return now_utc_naive()
 
 
@@ -767,6 +849,8 @@ async def _evaluate_legs(
     timeout_seconds: int,
     skip_root: bool = False,
     discount_instance_id: str | None = None,
+    # liveness-instrument-truth: P3-1 — the additive witness seam.
+    witness_reader: Callable[[str], datetime | None] | None = None,
 ) -> MissionLiveVerdict:
     """Leg evaluation (async — blocking repo reads go through
     ``asyncio.to_thread`` per the repo's standard pattern). Raises on
@@ -777,27 +861,31 @@ async def _evaluate_legs(
     path. The decision tree after the walk:
 
     * **ALL-TERMINAL tree** (root + every descendant terminal) →
-      ``live=False`` IMMEDIATELY. The tree-activity anchor plays NO
-      role here. This is the wave-3 overshoot's exact failure mode
+      ``live=False`` IMMEDIATELY. The witness anchor plays NO role
+      (liveness-instrument-truth P3-2)
+      here. This is the wave-3 overshoot's exact failure mode
       (the pre-fixback fall-through returned ``live=True`` for
       all-terminal + fresh anchor, poisoning the natural notify path
       and demanding 6h backstop hold for every ordinary terminal).
-    * **Non-terminal member present** + tree-activity anchor stale ≥6h
+    * **Non-terminal member present** + witness anchor stale ≥6h
+      (liveness-instrument-truth P3-2)
       → ``live=False, timed_out=True`` (zombie-break). The anchor's
       ONLY legitimate role. A tree that LOOKS live (children still
       nominally non-terminal) but has gone quiet for ≥6h is
       backstop-fired so the at-least-once guarantee holds.
-    * **Non-terminal member present** + tree-activity anchor fresh
+    * **Non-terminal member present** + witness anchor fresh
+      (liveness-instrument-truth P3-2)
       → ``live=True`` (defer; the mission is plausibly alive).
-    * **Non-terminal member present** + no anchor on any member
-      → ``live=True`` (pre-U7 data-gap disarm preserved — missing
-      anchor is not zombie evidence).
+    * **Non-terminal member present** + NO witness row at all (or a
+      witness-probe fault) → ``live=True, error=True, timed_out=False``
+      (liveness-instrument-truth P3-2)
+      (UNKNOWN HOLD, WARNING + ``witness_unknown_holds`` counter).
+      UNKNOWN is never collapsed into a release — liveness-instrument-
+      truth P3-2 / overview §8.4.
 
-    The single-walk optimization is preserved (per pre-fixback
-    review): ``freshest_activity`` is the in-memory MAX over
-    ``last_activity_at`` seen during the loop; no extra DB
-    round-trip. The pre-U7 missing-anchor disarm rule now lives at
-    the non-terminal branch only.
+    The single-walk optimization is preserved: the walk records the
+    member set once; the witness anchor is read afterwards through the
+    seam (no extra tree walk).
     """
     # ── Leg (a): bus pending watchers ─────────────────────────────
     if bus_pending_count is not None and bus_pending_count > 0:
@@ -881,10 +969,12 @@ async def _evaluate_legs(
     # live. Unknown parent status (row vanished mid-walk) counts as
     # live — fail-closed.
     any_non_terminal = False        # FIXBACK: drives the all-terminal short-circuit
-    freshest_activity = None        # max ``last_activity_at`` over the NON-ROOT members
-    root_activity = None            # the root's OWN ``last_activity_at`` (fallback only)
+    # liveness-instrument-truth P3-2: the freshest-activity /
+    # root-activity accumulators are DELETED — the witness anchor
+    # replaces them (read after the walk, through the seam).
     member_count = 0                # non-root members seen during the walk
-    anchor_missing = True           # a single non-NULL value flips this to False
+    # liveness-instrument-truth P3-2: the anchor_missing flag is DELETED —
+    # a missing witness is now an UNKNOWN HOLD, not a silent disarm.
     member_status: dict[str, str | None] = {}
     member_parent: dict[str, str | None] = {}
     member_updated: dict[str, object] = {}
@@ -915,38 +1005,13 @@ async def _evaluate_legs(
             )
         ):
             any_non_terminal = True
-        # ANCHOR SCOPE (2026-10-21, running-zombie cycle 2): the
-        # backstop anchor is computed over the NON-ROOT members only.
-        # The root's own ``last_activity_at`` is refreshed on EVERY
-        # message enqueue (``daemon/services/instance_messaging.py``
-        # :2455) — a stranded-but-messaged root therefore looks
-        # PERMANENTLY fresh and the 6h backstop is unreachable for it
-        # (the live 2026-10-21 repro: a 22s-old "freshest tree
-        # last_activity_at" on a root dead for hours). The root's
-        # stamp is collected SEPARATELY and used ONLY as the fallback
-        # for a tree with no members at all (a childless root — there
-        # the root IS the whole tree, so its activity is the tree
-        # activity). A live descendant's recent activity keeps the
-        # backstop from firing on a tree that is plausibly still alive
-        # — that remains the legitimate zombie-break input.
-        activity_str = getattr(instance, "last_activity_at", None)
-        parsed_activity = parse_completed_at_naive(activity_str)
-        if tree_id == instance_id:
-            root_activity = parsed_activity
-            continue
-        member_count += 1
-        if parsed_activity is not None:
-            anchor_missing = False
-            if freshest_activity is None or parsed_activity > freshest_activity:
-                freshest_activity = parsed_activity
-
-    # The anchor fallback: a tree with NO members (a childless root)
-    # keeps its historical behaviour — the root's own stamp IS the
-    # tree signal there. A tree WITH members never falls back to the
-    # root's stamp (that is the fix).
-    if member_count == 0 and root_activity is not None:
-        freshest_activity = root_activity
-        anchor_missing = False
+        # liveness-instrument-truth (P3-2): the in-walk activity anchor
+        # is DELETED. The zombie backstop is now anchored to witness
+        # rows, read after the walk through ``witness_reader``; the
+        # root's enqueue-refreshed stamp can no longer keep a stranded
+        # tree permanently fresh. Only the member set is collected.
+        if tree_id != instance_id:
+            member_count += 1
 
     # ── Strand exclusion (see STRAND INVARIANT above) ─────────────
     # One extra batched query (``filter_never_dispatched_ids`` — the
@@ -1028,74 +1093,129 @@ async def _evaluate_legs(
             ),
         )
 
-    # ── Non-terminal members present: anchor check (zombie-break) ──
-    # The tree LOOKS live (at least one non-terminal member). The
-    # only remaining failure mode is a zombie: the tree is stuck in
-    # a non-terminal posture but the freshest tree activity is
-    # older than ``timeout_seconds``. The pre-U7 missing-anchor
-    # disarm is preserved here — a non-terminal tree with no anchor
-    # data is "data gap, not zombie evidence"; the leg verdict
-    # wins (``live=True``).
-    if anchor_missing:
-        # FIXBACK: pre-U7 missing-anchor disarm contract preserved
-        # verbatim, now scoped to the non-terminal branch (the
-        # all-terminal branch above covers the all-terminal case).
+    # ── Witness anchor (liveness-instrument-truth P3-2) ───────────────
+    # The anchor is the freshest witness over NON-ROOT members; a
+    # childless root falls back to its OWN witness. NO witness row and
+    # a probe fault are BOTH UNKNOWN ⇒ HOLD, never a release.
+    if witness_reader is None:
+        witness_reader = _witness_reader_from(instance_repository)
+    if witness_reader is None:
+        # liveness-instrument-truth (P3-2): an underivable reader is a
+        # PROBE FAULT, not "no witness" — HOLD with a traceable token.
+        witness_fault = "probe-fault:_witness_reader_from:no-engine"
+    else:
+        witness_fault = None
+    probe_ids = [
+        tid for tid in member_status if tid != instance_id
+    ] or [instance_id]
+    freshest_witness: datetime | None = None
+    if witness_fault is None:
+        for member_id in probe_ids:
+            try:
+                value = witness_reader(member_id)
+                parsed = parse_completed_at_naive(value)  # liveness-instrument-truth: W1
+            except Exception as exc:  # noqa: BLE001 — UNKNOWN HOLD, never release
+                witness_fault = (
+                    f"probe-fault:{_witness_probe_symbol(witness_reader)}:"
+                    f"{type(exc).__name__}"
+                )
+                break
+            if parsed is not None and (
+                freshest_witness is None or parsed > freshest_witness
+            ):
+                freshest_witness = parsed
+
+    if witness_fault is not None or freshest_witness is None:
+        # liveness-instrument-truth (P3-2 / D3.4): an UNKNOWN verdict is
+        # never silent and never a release. The per-tick counter keeps
+        # a witness-less (husk-shaped) tree visible on every sweep.
+        from daemon.liveness_vocabulary import (
+            UNKNOWN_REASON_NO_WITNESS_ROWS,
+        )
+
+        global witness_unknown_holds
+        witness_unknown_holds += 1
+        unknown_reason = witness_fault or UNKNOWN_REASON_NO_WITNESS_ROWS
+        logger.warning(
+            "mission_live_guard: witness unknown for %s... — "
+            "unknown_reason=%s — HOLDING the tree (UNKNOWN; "
+            "recoverable, never a terminal release)",
+            instance_id[:8], unknown_reason,
+        )
         return MissionLiveVerdict(
             live=True,
             reason=(
-                "non-terminal member present but no "
-                "last_activity_at anchor on any non-root tree member — "
-                "backstop disarmed (data gap, not zombie evidence); "
-                "the live leg holds by default"
+                # liveness-instrument-truth P3-2 — the reason names the
+                # UNKNOWN token so the verdict is machine-greppable.
+                f"witness_unknown: no usable witness for instance "
+                f"{instance_id[:8]}... (unknown_reason={unknown_reason}) "
+                "— the backstop is disarmed; HOLD (fail-miss, "
+                "recoverable on the next tick)"
             ),
+            # liveness-instrument-truth P3-2 — UNKNOWN is an ERROR flag
+            # (the caller must not read it as a liveness proof).
+            error=True,
         )
 
+
+    # ── MEMBER-ALIVE companion leg (2026-10-21, council F1 + RULING-1b;
+    # liveness-instrument-truth P3-2b evidence) ─────────────────────
+    # The leg asks the ONE question that decides a member's real state:
+    # does a non-terminal member own a LIVE task row — and is that row
+    # (or its heartbeat) YOUNG?
+    #
+    # liveness-instrument-truth P3-2: the instance activity stamp is
+    # written on enqueue / child-report paths — NOT on turn progress —
+    # so a member inside a long (>6h) turn reads STALE to the backstop
+    # even though it is working right now. Breaking the tree there
+    # would finalize a root whose member is mid-turn: a FALSE
+    # COMPLETION. The ruling (leader, cycle 3) is fail-MISS over
+    # false-completion: a member with a live task row counts as
+    # ALIVE, not stale.
+    #
+    # TIME-BOUND (RULING-1b): only evidence YOUNGER than the horizon
+    # holds the tree. An OLDER row (a crash / kill mid-turn) does NOT —
+    # otherwise the leg would trade one permanent strand for another.
+    #
+    # UNCONDITIONAL (council F1): the leg lives in the guard, so EVERY
+    # consumer inherits it — no opt-in parameter, no new plumbing.
+    # liveness-instrument-truth P3-2: with the witness anchor the
+    # leg's HOLD verdict is now the leg that DECIDES the tick for a
+    # working tree (the witness anchor only decides the zombie-break),
+    # so the leg is consulted for EVERY tree that carries non-terminal
+    # members — its ``member_task_hold`` signal stays observable for
+    # the consumers that read it (the sweep's skip classes, the strand
+    # healer's tree leg).
+    #
+    # COST: PER-MEMBER probes (the repository's ``has_live_work`` + one
+    # task read per candidate member), run only when the tree carries
+    # non-terminal members.
+    _hold_verdict = await _member_alive_companion_verdict(
+        instance_repository=instance_repository,
+        instance_id=instance_id,
+        member_status=member_status,
+        stranded_excluded=stranded_excluded,
+        timeout_seconds=timeout_seconds,
+    )
+    if _hold_verdict is not None:
+        return _hold_verdict
+
     age_seconds = (
-        now_utc_naive() - freshest_activity
+        # liveness-instrument-truth P3-2 — the age is measured on the
+        # WITNESS anchor.
+        now_utc_naive() - freshest_witness
     ).total_seconds()
     if age_seconds >= timeout_seconds:
-        # ── MEMBER-ALIVE companion leg (2026-10-21, council F1 +
-        # RULING-1b) ─────────────────────────────────────────────────
-        # The tree LOOKS stale (no member activity for >= the backstop
-        # window). Before breaking it, ask the ONE question that
-        # decides a member's real state: does a non-terminal member
-        # own a LIVE task row — and is that row YOUNG?
-        #
-        # ``instances.last_activity_at`` is written on the enqueue /
-        # child-report / observer paths — NOT on turn progress — so a
-        # member inside a long (>6h) turn reads STALE here while it
-        # is working right now. Breaking the tree there would
-        # finalize a root whose member is mid-turn: a FALSE
-        # COMPLETION. The ruling (leader, cycle 3) is fail-MISS over
-        # false-completion: a member with a live task row counts as
-        # ALIVE, not stale.
-        #
-        # TIME-BOUND (RULING-1b): only a task row YOUNGER than the
-        # horizon holds the tree. An OLDER row (a crash / kill
-        # mid-turn) does NOT — otherwise the leg would trade one
-        # permanent strand for another.
-        #
-        # UNCONDITIONAL (council F1): the leg lives in the guard, so
-        # EVERY consumer inherits it — no opt-in parameter, no new
-        # plumbing.
-        #
-        # COST: PER-MEMBER probes (the repository's ``has_live_work``
-        # + one task read per candidate member), and they run ONLY on
-        # this staleness branch, so a live tree pays nothing.
-        _hold_verdict = await _member_alive_companion_verdict(
-            instance_repository=instance_repository,
-            instance_id=instance_id,
-            member_status=member_status,
-            stranded_excluded=stranded_excluded,
-            timeout_seconds=timeout_seconds,
-        )
-        if _hold_verdict is not None:
-            return _hold_verdict
+        # liveness-instrument-truth P3-2 — the member-alive companion leg
+        # is consulted ABOVE (it now decides every non-terminal tree, so
+        # its ``member_task_hold`` signal stays observable end-to-end).
         return MissionLiveVerdict(
             live=False,
             reason=(
                 f"mission-tree backstop fires: non-terminal members "
-                f"present AND freshest tree-member last_activity_at "
+                # liveness-instrument-truth P3-2 — the anchor named here
+                # is the witness anchor.
+                f"present AND freshest witness "
                 f"(root excluded) is {int(age_seconds)}s old "
                 f"(>{timeout_seconds}s threshold) — zombie-break, "
                 f"at-least-once terminal delivery takes precedence"
@@ -1108,7 +1228,9 @@ async def _evaluate_legs(
         live=True,
         reason=(
             f"non-terminal member present (live leg holds) and "
-            f"freshest tree-member last_activity_at (root excluded) is "
+            # liveness-instrument-truth: the anchor reason names the
+            # witness anchor (P3-2), never the instance activity stamp.
+            f"freshest witness (root excluded) is "
             f"{int(age_seconds)}s old (<{timeout_seconds}s threshold) "
             f"— mission is plausibly alive; defer to the next tick"
         ),

@@ -15,6 +15,25 @@ Two PR2 behaviours live here:
 """
 
 from __future__ import annotations
+# liveness-instrument-truth lane — P2 fix pass: collection-time import
+# provenance (plan-overview §10 base-leg rule). Must run BEFORE any
+# daemon.* import resolves, so a wrong-tree import fails collection
+# instead of faking a base leg.
+from pathlib import Path as _P2ProvPath
+
+_P2_REPO_ROOT = _P2ProvPath(__file__).resolve().parents[2]
+
+import daemon as _p2_prov_daemon  # noqa: E402
+
+assert _P2ProvPath(_p2_prov_daemon.__file__).resolve().is_relative_to(_P2_REPO_ROOT), (
+    f"wrong-tree import: daemon={_p2_prov_daemon.__file__} is not under {_P2_REPO_ROOT}"
+)
+
+print(
+    f"IMPORT_PROVENANCE daemon_package={_p2_prov_daemon.__file__} "
+    f"repo_root={_P2_REPO_ROOT}"
+)
+
 
 import uuid
 from pathlib import Path
@@ -164,20 +183,34 @@ class TestL3MissionLeg:
         assert allowed is True
         assert reason is None
 
-    async def test_the_unknown_sentinel_fails_open(self, engine):
+    async def test_the_unknown_sentinel_fails_open(self, engine, monkeypatch):
         """A failed read must NEVER hold the publish (the gate's
         fail-open posture: a missing terminal is worse than an extra
         premature one)."""
         iid = _seed_instance(engine, str(uuid.uuid4()))
         reports, manager = _child_reports(engine)
+        # liveness-instrument-truth lane — P2-6 (DISCLOSED fixture
+        # amendment — this file is NOT in P2's owned-edit list): the gate's
+        # reader is now the SHARED primitive
+        # (``mission_record_reads.read_mission_obligation``) — the manager
+        # facade is NO LONGER the gate's read seam — so the UNKNOWN
+        # sentinel is injected on BOTH seams (the facade AND the shared
+        # primitive's count read): the file stays green at base AND at
+        # head. The ASSERTION is unchanged (the claim is preserved, not
+        # weakened).
+        import daemon.services.mission_record_reads as _mrr
+
         manager.count_outstanding_commissions = lambda _iid: -1
+        monkeypatch.setattr(
+            _mrr, "count_outstanding_commissions", lambda _engine, _anchor: -1
+        )
 
         allowed, _reason, _wait = await reports._root_completion_gate(
             None, iid
         )
         assert allowed is True
 
-    async def test_the_fail_open_is_logged(self, engine, caplog):
+    async def test_the_fail_open_is_logged(self, engine, caplog, monkeypatch):
         """The −1 fail-open is NOT silent: the read fault is logged
         (parity with the attestation gate's own short-circuit log) so
         the operator can see that the L3 mission leg degraded to
@@ -185,10 +218,24 @@ class TestL3MissionLeg:
         iid = _seed_instance(engine, str(uuid.uuid4()))
         reports, manager = _child_reports(engine)
 
+        # liveness-instrument-truth lane — P2-6 (DISCLOSED fixture
+        # amendment — this file is NOT in P2's owned-edit list): the read
+        # fault is injected on BOTH read seams (the manager facade AND the
+        # shared primitive's count read the gate now uses), so the file
+        # stays green at base AND at head. The ASSERTIONS below are
+        # UNCHANGED.
+        import daemon.services.mission_record_reads as _mrr
+
         def _boom(_iid):
             raise RuntimeError("commission read is down")
 
+        def _boom_primitive(_engine, _anchor):
+            raise RuntimeError("commission read is down")
+
         manager.count_outstanding_commissions = _boom
+        monkeypatch.setattr(
+            _mrr, "count_outstanding_commissions", _boom_primitive
+        )
 
         with caplog.at_level("WARNING"):
             allowed, _reason, _wait = await reports._root_completion_gate(
@@ -201,15 +248,50 @@ class TestL3MissionLeg:
             for record in caplog.records
         ), [record.message for record in caplog.records]
 
-    async def test_a_missing_facade_is_inactive(self, engine):
+    async def test_a_missing_facade_is_inactive(self, engine, caplog, monkeypatch):
+        """The head seam is ``manager._engine`` (D2-16): the gate reads
+        P1's shared primitive through it and never consults the manager
+        facade. Without an engine the shared read faults ⇒ UNKNOWN ⇒
+        the gate fails OPEN — ``allowed is True`` — and the fault is
+        LOGGED (the ``-1`` WARNING), matching its dual-seamed siblings
+        above.
+
+        P2 fix pass N2: the previous shape deleted
+        ``manager.count_outstanding_commissions`` — dead at head (the
+        facade is no longer read) — which made this pin VACUOUS (it
+        passed trivially on an empty mission). Re-pinned onto the seam
+        the head actually reads.
+        """
         iid = _seed_instance(engine, str(uuid.uuid4()))
         reports, manager = _child_reports(engine)
-        del manager.count_outstanding_commissions
+        # liveness-instrument-truth lane — P2 fix pass N2: the seam is
+        # now ``manager._engine``. Enforce mode is FORCED so the
+        # primitive actually consults the (now missing) engine instead
+        # of short-circuiting on the ladder's inactive REAL-False
+        # (which would make this pin vacuous again by another route).
+        # The gate is handed a REAL session so ONLY the mission read
+        # starves (``owns_session`` False keeps the pending_count leg
+        # alive) — ``manager._engine = None`` then faults exactly the
+        # head seam under test.
+        monkeypatch.setenv(MISSION_RECORDS_MODE_ENV, "enforce")
+        manager._engine = None
 
-        allowed, _reason, _wait = await reports._root_completion_gate(
-            None, iid
+        with Session(engine) as session:
+            with caplog.at_level("WARNING"):
+                allowed, _reason, _wait = await reports._root_completion_gate(
+                    session, iid
+                )
+
+        assert allowed is True, (
+            "a missing engine must fail OPEN — the publish proceeds"
         )
-        assert allowed is True
+        assert any(
+            "mission-commission count failed" in record.message
+            for record in caplog.records
+        ), (
+            "the fail-open must be LOGGED (the -1 WARNING), not silent; "
+            f"got {[record.message for record in caplog.records]}"
+        )
 
     async def test_the_bus_pending_leg_is_untouched(self, engine):
         """The watchers stay as they are — the mission leg is ADDITIVE."""

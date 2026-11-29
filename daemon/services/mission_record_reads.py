@@ -67,6 +67,8 @@ family). No naive-datetime binds are involved in this module, so the
 from __future__ import annotations
 
 import logging
+# liveness-instrument-truth lane — P1-8: the stdlib dataclass for the ONE shared mission-obligation primitive
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..repositories.mission_record.models import (
@@ -289,6 +291,104 @@ def count_outstanding_commissions(
         return MISSION_READ_UNKNOWN
 
 
+# liveness-instrument-truth lane — P1-8: the ONE shared mission-obligation
+# primitive (``MissionObligation``) + its boolean adapter. ADDITIVE ONLY — no
+# existing function's behaviour changes here, and the repository is NOT
+# touched (AM-3: a second reader on the same predicate would be a fork).
+#
+# The three load-bearing decisions (plan-overview §7.3):
+#
+# * MODE-AWARE — the mode ladder is consulted FIRST. When it is not
+#   ``enforce`` the answer is a REAL ``False`` (``source="inactive"``) —
+#   the feature is OFF, not UNKNOWN — matching
+#   ``InstanceManager.count_outstanding_commissions`` (daemon/manager.py)
+#   byte-for-byte in spirit.
+# * COUNT-SHAPED PRIMITIVE + BOOLEAN ADAPTER — the root-completion gate
+#   needs the COUNT (its block reason is ``mission_commissions={N}``) while
+#   the watchdog needs a TRI-STATE boolean. One read, two adapters, ONE
+#   authoritative copy of the fact.
+# * UNKNOWN IS FIRST-CLASS — ``count == MISSION_READ_UNKNOWN`` (``-1``) is
+#   NOT ``0``: ``0`` is a real answer ("nothing outstanding"), ``-1`` is
+#   "cannot decide". The predicate returns ``None`` on the unknown path —
+#   never ``False``.
+#
+# The advisory exclusion (``advisory_backfill IS FALSE``) and the
+# CROSS-EPOCH scope (the anchor's OPEN **and** SUPERSEDED epochs) are
+# INHERITED from ``count_outstanding_commissions_for_anchor`` — they are
+# NOT re-implemented here.
+@dataclass(frozen=True, eq=False)
+class MissionObligation:
+    """The ONE shape of the mission-obligation fact.
+
+    Attributes:
+        instance_id: The anchor instance the fact is about.
+        count: ``0`` (nothing outstanding) | ``N>0`` | ``MISSION_READ_UNKNOWN``
+            (``-1`` — the read faulted). NEVER a degraded ``0``.
+        unsettled: ``True`` (has unsettled commission) | ``False`` (settled /
+            the ladder is inactive) | ``None`` (UNKNOWN — ``None`` ⇔ ``count
+            == MISSION_READ_UNKNOWN``).
+        source: ``"enforce"`` (the record was consulted) | ``"inactive"``
+            (the mode ladder is OFF — a REAL false, not unknown).
+    """
+
+    instance_id: str
+    count: int
+    unsettled: bool | None
+    source: str
+
+
+# liveness-instrument-truth lane — P1-8: the single read of "does this
+# instance owe unsettled mission commissions?"
+def read_mission_obligation(
+    engine: "Engine",
+    instance_id: str,
+) -> MissionObligation:
+    """THE single read of "does this instance owe unsettled commissions?".
+
+    MODE-AWARE: when the ladder is not in ``enforce`` the answer is a REAL
+    ``False`` (``source="inactive"``) — the feature is OFF, not unknown —
+    matching ``manager.count_outstanding_commissions`` exactly.
+
+    Otherwise the count comes from :func:`count_outstanding_commissions` —
+    anchor-scoped, ``advisory_backfill`` IS FALSE, cross-epoch, ``-1`` on a
+    read fault. ``unsettled`` is ``None`` iff ``count ==
+    MISSION_READ_UNKNOWN``, else ``count > 0``.
+    """
+    if not mission_records_enforce_enabled():
+        # The ladder is OFF: a REAL zero / a REAL false — the feature is
+        # not engaged, which is NOT the same as "cannot decide".
+        return MissionObligation(
+            instance_id=instance_id,
+            count=0,
+            unsettled=False,
+            source="inactive",
+        )
+    count = count_outstanding_commissions(engine, instance_id)
+    unsettled = None if count == MISSION_READ_UNKNOWN else count > 0
+    return MissionObligation(
+        instance_id=instance_id,
+        count=count,
+        unsettled=unsettled,
+        source="enforce",
+    )
+
+
+# liveness-instrument-truth lane — P1-8: the boolean adapter over the ONE
+# shared mission-obligation primitive (a thin projection — no second read).
+def anchor_has_unsettled_commission(
+    engine: "Engine",
+    instance_id: str,
+) -> bool | None:
+    """THE predicate. ``None`` ⇔ UNKNOWN (the read faulted).
+
+    A thin adapter over :func:`read_mission_obligation`: it returns the
+    ``unsettled`` field verbatim (``False`` = settled, ``True`` = unsettled,
+    ``None`` = UNKNOWN).
+    """
+    obligation = read_mission_obligation(engine, instance_id)
+    return obligation.unsettled
+
+
 def list_outstanding_commissions(
     engine: "Engine",
     anchor_instance_id: str,
@@ -343,4 +443,8 @@ __all__ = [
     "count_outstanding_commissions",
     "list_outstanding_commissions",
     "read_mission_id",
+    # liveness-instrument-truth lane — P1-8: the shared mission-obligation surface
+    "MissionObligation",
+    "read_mission_obligation",
+    "anchor_has_unsettled_commission",
 ]

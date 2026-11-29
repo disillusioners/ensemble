@@ -56,6 +56,25 @@ callsite).
 """
 
 from __future__ import annotations
+# liveness-instrument-truth lane — P2 fix pass: collection-time import
+# provenance (plan-overview §10 base-leg rule). Must run BEFORE any
+# daemon.* import resolves, so a wrong-tree import fails collection
+# instead of faking a base leg.
+from pathlib import Path as _P2ProvPath
+
+_P2_REPO_ROOT = _P2ProvPath(__file__).resolve().parents[3]
+
+import daemon as _p2_prov_daemon  # noqa: E402
+
+assert _P2ProvPath(_p2_prov_daemon.__file__).resolve().is_relative_to(_P2_REPO_ROOT), (
+    f"wrong-tree import: daemon={_p2_prov_daemon.__file__} is not under {_P2_REPO_ROOT}"
+)
+
+print(
+    f"IMPORT_PROVENANCE daemon_package={_p2_prov_daemon.__file__} "
+    f"repo_root={_P2_REPO_ROOT}"
+)
+
 
 import time
 
@@ -135,6 +154,7 @@ def _build_task_repo_mock(*, heartbeat_results: list[bool] | None = None):
         # Default — never suppress (the gate is permissive when the
         # repo returns False).
         repo.child_has_recent_heartbeat = MagicMock(return_value=False)
+        repo.child_has_recent_live_heartbeat = MagicMock(return_value=False)
     else:
         results = list(heartbeat_results)
 
@@ -146,6 +166,7 @@ def _build_task_repo_mock(*, heartbeat_results: list[bool] | None = None):
             return results.pop(0)
 
         repo.child_has_recent_heartbeat = MagicMock(side_effect=_list_helper)
+        repo.child_has_recent_live_heartbeat = MagicMock(side_effect=_list_helper)
     return repo
 
 
@@ -462,7 +483,7 @@ class TestA5B3ReleaseWedgeRace:
             return_value=set()
         )
         # No live carrier → wedge predicate fires.
-        task_repo.list_live_process_report_carriers_for_instance = (
+        task_repo.list_live_delivery_tasks_for_instance = (
             lambda instance_id: []
         )
 
@@ -550,7 +571,7 @@ class TestA5B3DifferentParentsCounters:
         )
         # parent-A has no live carrier → wedge predicate fires.
         task_repo = MagicMock()
-        task_repo.list_live_process_report_carriers_for_instance = (
+        task_repo.list_live_delivery_tasks_for_instance = (
             lambda instance_id: []
         )
         task_repo.child_has_recent_heartbeat = MagicMock(

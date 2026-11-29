@@ -45,6 +45,25 @@ test below is the test that would have caught the v1 defect.
 """
 
 from __future__ import annotations
+# liveness-instrument-truth lane — P2 fix pass: collection-time import
+# provenance (plan-overview §10 base-leg rule). Must run BEFORE any
+# daemon.* import resolves, so a wrong-tree import fails collection
+# instead of faking a base leg.
+from pathlib import Path as _P2ProvPath
+
+_P2_REPO_ROOT = _P2ProvPath(__file__).resolve().parents[3]
+
+import daemon as _p2_prov_daemon  # noqa: E402
+
+assert _P2ProvPath(_p2_prov_daemon.__file__).resolve().is_relative_to(_P2_REPO_ROOT), (
+    f"wrong-tree import: daemon={_p2_prov_daemon.__file__} is not under {_P2_REPO_ROOT}"
+)
+
+print(
+    f"IMPORT_PROVENANCE daemon_package={_p2_prov_daemon.__file__} "
+    f"repo_root={_P2_REPO_ROOT}"
+)
+
 
 import asyncio
 from datetime import datetime, timedelta, timezone
@@ -490,6 +509,13 @@ class TestRunOnceHealthyTree:
             "parents_skipped_paused": 0,
             "notices_enqueued": 0,
             "errors": 0,
+            "wedge_notices_enqueued_tick": 0,
+            "wedge_suppressed_dedup_tick": 0,
+            "wedge_suppressed_leg_tick": 0,
+            "legs_unknown_tick": 0,
+            "legs_no_evidence_tick": 0,
+            "legs_mode_inactive_tick": 0,
+            "wedge_ratchet_cleared_tick": 0,
         }
         manager.enqueue_message.assert_not_called()
         assert w.notified_episodes == frozenset()
@@ -909,6 +935,13 @@ class TestRunOnceErrorIsolation:
             "parents_skipped_paused": 0,
             "notices_enqueued": 0,
             "errors": 1,
+            "wedge_notices_enqueued_tick": 0,
+            "wedge_suppressed_dedup_tick": 0,
+            "wedge_suppressed_leg_tick": 0,
+            "legs_unknown_tick": 0,
+            "legs_no_evidence_tick": 0,
+            "legs_mode_inactive_tick": 0,
+            "wedge_ratchet_cleared_tick": 0,
         }
 
 
@@ -1044,6 +1077,13 @@ class TestRunOnceDisabled:
             "parents_skipped_paused": 0,
             "notices_enqueued": 0,
             "errors": 0,
+            "wedge_notices_enqueued_tick": 0,
+            "wedge_suppressed_dedup_tick": 0,
+            "wedge_suppressed_leg_tick": 0,
+            "legs_unknown_tick": 0,
+            "legs_no_evidence_tick": 0,
+            "legs_mode_inactive_tick": 0,
+            "wedge_ratchet_cleared_tick": 0,
         }
         manager.enqueue_message.assert_not_called()
 
@@ -1493,13 +1533,18 @@ class TestWedgeSkipsBGuardedParents:
         task_repo.list_live_process_report_carriers_for_instance = (
             lambda instance_id: []
         )
-        return WaitingChildrenWatchdog(
+        task_repo.list_live_delivery_tasks_for_instance = (
+            lambda instance_id: []
+        )
+        wd = WaitingChildrenWatchdog(
             repo,
             manager,
             interval_seconds=1,
             hang_threshold_seconds=1,
             task_repository=task_repo,
         )
+        wd._leg_unsettled_mission_commission = lambda parent_id: False
+        return wd
 
     async def test_b_notice_suppresses_wedge_for_same_episode(
         self, repo, manager, make_instance
@@ -1608,13 +1653,18 @@ class TestWedgeRearmAfterCooldown:
         task_repo.list_live_process_report_carriers_for_instance = (
             lambda instance_id: []
         )
-        return WaitingChildrenWatchdog(
+        task_repo.list_live_delivery_tasks_for_instance = (
+            lambda instance_id: []
+        )
+        wd = WaitingChildrenWatchdog(
             repo,
             manager,
             interval_seconds=1,
             hang_threshold_seconds=1,
             task_repository=task_repo,
         )
+        wd._leg_unsettled_mission_commission = lambda parent_id: False
+        return wd
 
     async def test_episode_end_on_condition_false_and_recurrence_notifies(
         self, repo, manager, make_instance
@@ -1651,6 +1701,9 @@ class TestWedgeRearmAfterCooldown:
         carrier_rows: list = []
         task_repo = MagicMock()
         task_repo.list_live_process_report_carriers_for_instance = (
+            lambda instance_id: list(carrier_rows)
+        )
+        task_repo.list_live_delivery_tasks_for_instance = (
             lambda instance_id: list(carrier_rows)
         )
 
@@ -1716,6 +1769,7 @@ class TestWedgeRearmAfterCooldown:
             hang_threshold_seconds=1,
             task_repository=task_repo,
         )
+        w._leg_unsettled_mission_commission = lambda parent_id: False
 
         # Tick 1: notice #1 (the episode opens).
         await w.run_once()
@@ -1760,18 +1814,13 @@ class TestWedgeRearmAfterCooldown:
             "again — a permanently-silenced parent is the B2 defect"
         )
 
-    async def test_episode_survives_leave_wc_and_ends_on_the_row_check(
+    async def test_episode_ends_on_terminal_parent_p2_4(
         self, repo, manager, make_instance
     ) -> None:
-        """S4: the episode-end boundary is the ROW-CHECK, NOT WC
-        membership.
+        """P2-4: a TERMINAL parent clears the NO_LIVE_CARRIER episode.
 
-        The notice's OWN enqueue flips WC→RUNNING — so a
-        membership-based end would end its own episode and restore the
-        hourly re-notification loop. The entry therefore SURVIVES the
-        parent leaving WAITING_CHILDREN, and is dropped only when the
-        row-check stops holding (the parent's S4 subject is empty
-        while it still has PENDING watchers).
+        The original S4 claim (a NON-terminal WC→RUNNING flip must NOT
+        end the episode) is kept alive in the sibling test below.
         """
         parent_id = make_instance(
             status=InstanceStatus.WAITING_CHILDREN,
@@ -1792,7 +1841,32 @@ class TestWedgeRearmAfterCooldown:
             session.add(row)
             session.commit()
         await w.run_once()
+        assert parent_id not in w.wedge_episodes, (
+            "P2-4: a terminal parent clears the NO_LIVE_CARRIER episode"
+        )
+
+    async def test_episode_survives_leave_wc_non_terminal_s4(
+        self, repo, manager, make_instance
+    ) -> None:
+        """S4: leaving WAITING_CHILDREN while staying NON-terminal must
+        NOT end the episode (the notice's own WC→RUNNING flip would
+        otherwise end its own episode and restore hourly re-notice)."""
+        parent_id = make_instance(
+            status=InstanceStatus.WAITING_CHILDREN,
+            instance_id="wc-parent-leave-nonterm",
+        )
+        make_instance(status=InstanceStatus.COMPLETED, parent_id=parent_id)
+        w = self._watchdog(repo, manager)
+        await w.run_once()
+        assert w.wedge_notices_enqueued == 1
+        assert parent_id in w.wedge_episodes
+        from daemon.repositories.instance.models import Instance as I
+        with Session(w._repo.engine) as session:
+            row = session.get(I, parent_id)
+            row.status = InstanceStatus.RUNNING.value
+            session.add(row)
+            session.commit()
+        await w.run_once()
         assert parent_id in w.wedge_episodes, (
-            "S4: leaving WAITING_CHILDREN must NOT end the episode — the "
-            "notice's own WC→RUNNING flip would end its own episode"
+            "S4: a non-terminal WC→RUNNING flip must not end the episode"
         )

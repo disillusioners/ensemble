@@ -278,6 +278,22 @@ def _seed_zombie_tree(
         agent_id="worker",
         last_activity_at=now_utc_naive() - child_activity_age,
     )
+    # W7 witness seeding: mirror child activity age into a witness row.
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO message_queue "
+                "(message_id, instance_id, content, type, status, "
+                "priority, retry_count, max_retries, enqueued_at) "
+                "VALUES (:mid, :iid, 'x', 'agent', 'ready', 1, 0, 5, "
+                ":ea)"
+            ),
+            {
+                "mid": f"mq-{CHILD}-witness",
+                "iid": CHILD,
+                "ea": (now_utc_naive() - child_activity_age).isoformat(),
+            },
+        )
     if with_task:
         _insert_task(
             engine,
@@ -381,6 +397,22 @@ def _seed_incident_tree(
     # the never-dispatched ghost signature. ``member_task_status=None``
     # seeds NO task row at all (the cycle-3 "member with no task row"
     # shape — the observed zombie member).
+    # Default witness/companion stamps: keep non-terminal (live) tasks
+    # fresh so the companion leg can hold when intended, and age terminal
+    # tasks to the member's activity age so the witness anchor matches.
+    if member_task_created_at is None:
+        if member_task_status in ("pending", "running", "processing"):
+            _default_member_stamp = now_utc_naive()
+        else:
+            _default_member_stamp = (
+                now_utc_naive() - member_activity_age
+            )
+    else:
+        _default_member_stamp = member_task_created_at
+    if member_task_started_at is None:
+        _default_member_started = _default_member_stamp
+    else:
+        _default_member_started = member_task_started_at
     if member_task_status is not None:
         _insert_task(
             engine,
@@ -391,8 +423,36 @@ def _seed_incident_tree(
                 if member_task_status == "completed" else None
             ),
             work_id="work-incident-member",
-            created_at=member_task_created_at,
-            started_at=member_task_started_at,
+            created_at=_default_member_stamp,
+            started_at=_default_member_started,
+        )
+    # W7 witness seeding: always add a message_queue witness row whose
+    # stamp tracks the member's activity age, so the guard's witness
+    # anchor reflects the fixture's intended activity (independent of
+    # the task row's companion stamps). Match the frame (naive/aware)
+    # of the task row's created_at to avoid mixing frames in max().
+    if member_task_created_at is not None:
+        _base_now = (
+            datetime.now(timezone.utc)
+            if member_task_created_at.tzinfo is not None
+            else now_utc_naive()
+        )
+    else:
+        _base_now = now_utc_naive()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO message_queue "
+                "(message_id, instance_id, content, type, status, "
+                "priority, retry_count, max_retries, enqueued_at) "
+                "VALUES (:mid, :iid, 'x', 'agent', 'ready', 1, 0, 5, "
+                ":ea)"
+            ),
+            {
+                "mid": f"mq-{INCIDENT_MEMBER}-witness",
+                "iid": INCIDENT_MEMBER,
+                "ea": (_base_now - member_activity_age).isoformat(),
+            },
         )
     if with_ghost:
         # The never-dispatched ghost: idle, version 1, zero messages,
@@ -1376,6 +1436,17 @@ class TestRunningZombieAnchorFix:
             agent_id="worker",
             last_activity_at=stale,
         )
+        with zombie_harness.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO message_queue "
+                    "(message_id, instance_id, content, type, status, "
+                    "priority, retry_count, max_retries, enqueued_at) "
+                    "VALUES (:mid, :iid, 'x', 'agent', 'ready', 1, 0, 5, "
+                    ":ea)"
+                ),
+                {"mid": "mq-child-witness", "iid": CHILD, "ea": stale.isoformat()},
+            )
         verdict = await evaluate_mission_live(
             instance_repository=zombie_harness.instance_repo,
             instance_id=ROOT,
@@ -1412,6 +1483,21 @@ class TestRunningZombieAnchorFix:
                 agent_id="leader",
                 last_activity_at=now_utc_naive() - age,
             )
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO message_queue "
+                        "(message_id, instance_id, content, type, status, "
+                        "priority, retry_count, max_retries, enqueued_at) "
+                        "VALUES (:mid, :iid, 'x', 'agent', 'ready', 1, 0, 5, "
+                        ":ea)"
+                    ),
+                    {
+                        "mid": f"mq-childless-{label}",
+                        "iid": f"childless-{label}",
+                        "ea": (now_utc_naive() - age).isoformat(),
+                    },
+                )
             verdict = await evaluate_mission_live(
                 instance_repository=zombie_harness.instance_repo,
                 instance_id=f"childless-{label}",
@@ -1572,6 +1658,12 @@ class TestRunningZombieCycle2TreeLeg:
             zombie_harness.engine,
             member_activity_age=timedelta(minutes=10),
             member_task_status="running",
+            member_task_created_at=(
+                datetime.now(timezone.utc) - timedelta(hours=26)
+            ),
+            member_task_started_at=(
+                datetime.now(timezone.utc) - timedelta(hours=26)
+            ),
         )
         healer = _make_healer(zombie_harness)
         outcome = await healer.heal_running_zombie(ROOT)
@@ -1678,13 +1770,15 @@ class TestRunningZombieReArmWiring:
             zombie_harness.engine,
             member_activity_age=timedelta(minutes=30),
         )
+
         with _patch_drive_seams():
             await zombie_harness.service\
                 ._process_child_completion_and_notify_parent(
                     ROOT, "msg-incident-1",
                 )
-        for _ in range(3):
-            await asyncio.sleep(0)
+        import asyncio as _aio
+        for _ in range(5):
+            await _aio.sleep(0.1)
         healer.heal_running_zombie.assert_awaited_once_with(ROOT)
         # The stamp was NOT applied — the hold still holds.
         assert _get_instance_row(
@@ -2048,7 +2142,10 @@ class TestRunningZombieMemberAliveCompanionLeg:
             completed_at=None,
             work_id="work-terminal-sibling",
             created_at=(
-                datetime.now(timezone.utc) - timedelta(minutes=5)
+                datetime.now(timezone.utc) - timedelta(hours=26)
+            ),
+            started_at=(
+                datetime.now(timezone.utc) - timedelta(hours=26)
             ),
         )
         verdict = await evaluate_mission_live(
@@ -2093,10 +2190,13 @@ class TestRunningZombieMemberAliveCompanionLeg:
         # TWO distinct stamps: ``started_at`` is the one the probe
         # CHOOSES (and the one made undatable); ``created_at`` is the
         # FALLBACK the bound uses (so it must not be the same value).
-        started = datetime.now(timezone.utc) - timedelta(hours=26)
-        created = datetime.now(timezone.utc) - timedelta(
+        # ``created_at`` is kept the LATER stamp so the witness anchor
+        # (MAX of the row's stamps) stays dateable while ``started_at``
+        # is undatable.
+        started = datetime.now(timezone.utc) - timedelta(
             hours=26, minutes=17,
         )
+        created = datetime.now(timezone.utc) - timedelta(hours=26)
         _seed_incident_tree(
             zombie_harness.engine,
             member_status=InstanceStatus.IDLE.value,

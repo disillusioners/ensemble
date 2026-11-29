@@ -139,6 +139,12 @@ def _seed_task(
     status: str = "running",
     retry_count: int = 0,
 ) -> int:
+    # Fresh witness anchor: the mission-live guard's zombie-backstop
+    # reads Task.created_at (never instances.last_activity_at), so a
+    # wall-clock-stale literal here would fire zombie-break mid-mission.
+    from daemon.services.timestamps import now_utc_naive
+
+    created_at = now_utc_naive() - timedelta(minutes=5)
     with eng.begin() as c:
         result = c.execute(
             text(
@@ -146,9 +152,15 @@ def _seed_task(
                 "status, retry_count, created_at, cancel_requested, "
                 "retry_scheduled, work_id, is_deferred, is_background) "
                 "VALUES ('process_message', :iid, 'm1', :status, :rc, "
-                "'2026-10-11T08:00:00', 0, 0, :wid, 0, 0)"
+                ":created_at, 0, 0, :wid, 0, 0)"
             ),
-            {"iid": instance_id, "status": status, "rc": retry_count, "wid": work_id},
+            {
+                "iid": instance_id,
+                "status": status,
+                "rc": retry_count,
+                "created_at": created_at,
+                "wid": work_id,
+            },
         )
         return result.lastrowid
 

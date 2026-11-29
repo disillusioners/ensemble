@@ -666,6 +666,17 @@ class TestShapeBTraps:
             agent_id="worker",
             last_activity_at=now_utc_naive() - timedelta(seconds=30),
         )
+        # Witness seed (liveness-instrument-truth W7): the guard's
+        # recency anchor is a WITNESS row read over NON-ROOT members —
+        # a fresh task row on the live child (created_at is a witness
+        # column) makes the fixture a tree with recent activity.
+        _insert_task(
+            engine,
+            instance_id=LIVE_CHILD,
+            status="completed",
+            completed_at=now_utc_naive(),
+            work_id="work-srs-live-witness",
+        )
         sweep = _make_sweep(srs_harness)
         result = await sweep.sweep_once()
         assert result.healed == 0, result

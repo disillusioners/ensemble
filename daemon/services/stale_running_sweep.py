@@ -180,6 +180,28 @@ DEFAULT_INTERVAL_SECONDS = 300
 #: sweep tick after the bound.
 DEFAULT_AGE_BOUND_SECONDS = 7200
 
+# liveness-instrument-truth: P3-3/D3.10 — the heartbeat-freshness horizon
+# is the system's ALREADY-CANONICAL "a RUNNING task is dead" horizon:
+# ``stale_task_recovery_threshold_minutes × 60`` in ``daemon/config.py``
+# (default 10 min = 600s); the task heartbeat is refreshed every 30s, so a
+# live task's heartbeat is at most one interval old. One horizon, one
+# predicate — the sweep and the recovery service agree on liveness. NO new
+# config knob (``daemon/config.py`` is untouched). Pinned by
+# PIN-SRS-HB-HORIZON-PARITY.
+HEARTBEAT_FRESHNESS_SECONDS = 600
+
+# liveness-instrument-truth: P3-3/D3.9 — the LIVE-WORK status set feeding
+# clause (ii)'s NOT EXISTS and leg 2's _count_non_terminal_tasks IN LOCKSTEP.
+# Narrowed from the canonical NON_TERMINAL_TASK_STATUSES by dropping
+# ``paused`` (an operator-paused task is not live work); ``processing`` is
+# KEPT (dropping it would be a behaviour regression vs P1-4's
+# pending/running-only probe). The completion-evidence disjunction (clause
+# iii) is UNCHANGED, so a paused task with NO completion evidence stays
+# excluded. Pinned by PIN-SRS-LEG2-STATUS-SET-PARITY.
+_LIVE_WORK_TASK_STATUSES: frozenset[str] = (
+    NON_TERMINAL_TASK_STATUSES - {"paused"}
+)
+
 #: Batch cap per sweep pass — the healer's running-zombie cap (25).
 DEFAULT_BATCH_CAP = 25
 
@@ -301,8 +323,11 @@ def _candidate_selection_statement() -> TextClause:
     — the durable lesson: SQLite-substrate pins false-pass PG-dialect
     SQL, so dialect-sensitive SQL needs at least one PG-executed leg.
     """
-    non_terminal_tasks = ",".join(
-        f"'{s}'" for s in sorted(NON_TERMINAL_TASK_STATUSES)
+    # liveness-instrument-truth: P3-3/D3.9 — clause (ii)'s NOT EXISTS set is
+    # the narrowed LIVE-WORK set (paused dropped) IN LOCKSTEP with leg 2's
+    # _count_non_terminal_tasks. The base clause (iii) below is unchanged.
+    live_work_tasks = ",".join(
+        f"'{s}'" for s in sorted(_LIVE_WORK_TASK_STATUSES)
     )
     terminal_msgs = ",".join(
         f"'{s}'" for s in sorted(_TERMINAL_MESSAGE_STATUSES)
@@ -338,7 +363,7 @@ def _candidate_selection_statement() -> TextClause:
               AND NOT EXISTS (
                   SELECT 1 FROM task t
                   WHERE t.instance_id = i.instance_id
-                    AND t.status IN ({non_terminal_tasks})
+                    AND t.status IN ({live_work_tasks})  -- liveness-instrument-truth: live-work set
               )
               AND NOT EXISTS (
                   SELECT 1 FROM message_queue mq
@@ -346,16 +371,36 @@ def _candidate_selection_statement() -> TextClause:
                     AND mq.status NOT IN ({terminal_msgs})
               )
               AND (
-                  EXISTS (
-                      SELECT 1 FROM task t3
-                      WHERE t3.instance_id = i.instance_id
-                        AND t3.status = 'completed'
-                        AND t3.completed_at IS NOT NULL
+                  -- DISJUNCT 1: the BASE completion-evidence clause, VERBATIM.
+                  -- liveness-instrument-truth: disjunct-1 restructure
+                  (
+                    EXISTS (
+                        SELECT 1 FROM task t3
+                        WHERE t3.instance_id = i.instance_id
+                          AND t3.status = 'completed'
+                          AND t3.completed_at IS NOT NULL
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM message_queue m3
+                        WHERE m3.instance_id = i.instance_id
+                          AND m3.status = 'completed'
+                    )
                   )
-                  OR EXISTS (
-                      SELECT 1 FROM message_queue m3
-                      WHERE m3.instance_id = i.instance_id
-                        AND m3.status = 'completed'
+                  OR
+                  -- liveness-instrument-truth: P3-3/D3.6(c) DISJUNCT 2 — the
+                  -- STATUS_CLAIM_REFUTED (precedence 5) completed-latest child
+                  -- (F3-C): the correlated LATEST task (created_at DESC, id
+                  -- DESC — the same tie-break as the existing ORDER BY, no
+                  -- datetime function so SQLite/PG agree) is COMPLETED.
+                  -- NON-ROOT only (D3.11): the base candidate set (roots
+                  -- included) is untouched — this is an ADDITIVE path.
+                  (
+                    i.parent_id IS NOT NULL
+                    AND (
+                        SELECT t4.status FROM task t4
+                        WHERE t4.instance_id = i.instance_id
+                        ORDER BY t4.created_at DESC, t4.id DESC LIMIT 1
+                    ) = 'completed'
                   )
               )
         ) AS stale_candidates
@@ -419,6 +464,9 @@ class SweepResult:
     skipped_bus_pending: int = 0
     skipped_live_tree: int = 0
     skipped_member_live_task: int = 0
+    # liveness-instrument-truth: P3-3/D3.7 — a DELIVERY_CARRIER_ABSENT
+    # instance is SKIPped (it needs a CARRIER, not a status flip).
+    skipped_delivery_carrier_absent: int = 0
     skipped_pending_question: int = 0
     skipped_young: int = 0
     skipped_posture_changed: int = 0
@@ -543,7 +591,9 @@ class StaleRunningSweepService:
                     select(func.count())
                     .select_from(Task)
                     .where(Task.instance_id == instance_id)
-                    .where(Task.status.in_(NON_TERMINAL_TASK_STATUSES))
+                    # liveness-instrument-truth: P3-3/D3.9 — LOCKSTEP with
+                    # clause (ii)'s narrowed live-work set (paused dropped).
+                    .where(Task.status.in_(_LIVE_WORK_TASK_STATUSES))
                 ) or 0
             )
 
@@ -673,6 +723,201 @@ class StaleRunningSweepService:
             )
         except Exception:  # noqa: BLE001 — fail-closed
             return None
+
+    # ── liveness-instrument-truth: P3-3 witness / Class-2 legs ──────────────
+
+    def _task_repository(self):
+        """liveness-instrument-truth: P3-3 — a TaskRepository over the SAME
+        engine as the instance repository. Built lazily: the hot path never
+        needs it unless a candidate reaches the witness/Class-2 legs.
+        """
+        from daemon.repositories.task.repository import TaskRepository
+
+        return TaskRepository(self._manager.engine)
+
+    def _graph_task_live(self, instance_id: str) -> bool:
+        """liveness-instrument-truth: P3-3 — the in-memory graph probe.
+
+        Strict ``is True`` so a duck-typed/non-bool probe can never be read
+        as a POSITIVE liveness proof (fail-closed on ambiguity).
+        """
+        probe = getattr(self._manager, "has_live_graph_task", None)
+        if probe is None:
+            return False
+        return probe(instance_id) is True
+
+    def _witness_recency_hold(
+        self, instance_id: str, result: SweepResult,
+    ) -> bool:
+        """liveness-instrument-truth: P3-3/D3.6(a),(d) — the PER-CANDIDATE
+        PYTHON witness-recency leg, applied AFTER the static SQL selection
+        (NOT in the SQL builder — no new predicate/JOIN/query).
+
+        Consumes P1's ``freshest_witness_at`` (the recency ANCHOR, logged
+        for visibility — NEVER a second AGE bound; D3.10 retains the
+        completion-evidence bound) and ``child_has_recent_live_heartbeat``
+        at the canonical 600s horizon (the fleet form is
+        ``freshest_witness_at_batch``). A live graph task or a fresh live
+        heartbeat HOLDS the posture; ANY probe fault SKIPs fail-closed.
+        Returns True iff the candidate was SKIPped.
+        """
+        try:
+            task_repo = self._task_repository()
+            freshest = task_repo.freshest_witness_at(instance_id)
+            graph_live = self._graph_task_live(instance_id)
+            fresh_hb = task_repo.child_has_recent_live_heartbeat(
+                instance_id, HEARTBEAT_FRESHNESS_SECONDS,
+            )
+        except Exception as exc:  # noqa: BLE001 — fail-closed
+            result.skipped_probe_error += 1
+            logger.error(
+                "[STALE_RUNNING_SWEEP_PROBE_ERROR] instance=%s "
+                "leg=witness-recency %s: %s — fail-closed",
+                str(instance_id)[:8], type(exc).__name__, exc,
+            )
+            return True
+        if graph_live or fresh_hb:
+            result.skipped_live_tree += 1
+            logger.info(
+                "[STALE_RUNNING_SWEEP] SKIP instance=%s "
+                "class=live-witness detail=graph=%s heartbeat=%s "
+                "freshest_witness=%s (horizon=%ds)",
+                str(instance_id)[:8], graph_live, fresh_hb,
+                freshest, HEARTBEAT_FRESHNESS_SECONDS,
+            )
+            return True
+        return False
+
+    def _classify_for_exclusion(self, instance_id: str, task_repo):
+        """liveness-instrument-truth: P3-3/D3.7 / overview CM-10 — call
+        P1's classifier with the precedence-6 inputs wired to REAL data:
+        ``final_report_probe`` = ``find_delivered_for_pair`` (report
+        injections), ``bus_pending_probe`` = ``count_pending_for_target``
+        (dependency watchers), plus the mission/report-obligation probes.
+        P1 symbols are imported LAZILY (no module-top-level dependency).
+        """
+        from daemon.liveness_vocabulary import (
+            FLAVOR_NO_CARRIER_RUNNING,
+            LivenessClass,
+        )
+        from daemon.repositories.dependency_bus.repository import (
+            DependencyWatcherRepository,
+        )
+        from daemon.repositories.report_injection.repository import (
+            ReportInjectionRepository,
+        )
+        from daemon.services.liveness_truth import classify_instance_liveness
+        from daemon.services.mission_record_reads import (
+            anchor_has_unsettled_commission,
+        )
+
+        engine = self._manager.engine
+        report_repo = ReportInjectionRepository(engine)
+        watcher_repo = DependencyWatcherRepository(engine)
+
+        def _final_report(parent_id: str, child_id: str) -> bool:
+            return bool(report_repo.find_delivered_for_pair(parent_id, child_id))
+
+        def _mission_obligation(iid: str):
+            # None (a read fault) is passed through — the classifier records
+            # it as a probe fault and precedence 6 becomes ineligible.
+            return anchor_has_unsettled_commission(engine, iid)
+
+        def _report_obligation(iid: str) -> bool:
+            return self._count_open_report_injections(iid) > 0
+
+        def _bus_pending_count(iid: str) -> int:  # liveness-instrument-truth: S6
+            return int(watcher_repo.count_pending_for_target(iid))
+
+        verdict = classify_instance_liveness(
+            instance_id=instance_id,
+            instance_repository=self._manager._instance_repository,
+            task_repository=task_repo,
+            graph_task_probe=lambda iid: self._graph_task_live(iid),
+            live_delivery_probe=task_repo.list_live_delivery_tasks_for_instance,
+            mission_obligation_reader=_mission_obligation,
+            report_obligation_probe=_report_obligation,
+            final_report_probe=_final_report,
+            bus_pending_probe=_bus_pending_count,  # liveness-instrument-truth: S6
+            user_facing_root_probe=None,
+        )
+        return verdict, LivenessClass, FLAVOR_NO_CARRIER_RUNNING
+
+    def _class2_exclusion_gate(
+        self, instance_id: str, row, result: SweepResult,
+    ) -> bool:
+        """liveness-instrument-truth: P3-3/D3.7/D3.8 — the
+        DELIVERY_CARRIER_ABSENT exclusion leg, BEFORE the drive.
+
+        Cheap fail-closed PRE-GATE: status running AND no live graph task
+        AND no live delivery task AND NO terminal TASK witness (I4(b)).
+        The I4(b) discriminator — NOT raw completion evidence — keeps a
+        message-completed fixture REACHING the gate (a completed
+        message_queue row alone is NOT an I4(b) witness). The pre-gate also
+        enforces the precedence: a STATUS_CLAIM_REFUTED completed-latest
+        child HAS a terminal Task witness, so it bypasses this gate and is
+        driven (never an OR between the two classes). Any probe fault SKIPs
+        fail-closed. Returns True iff the candidate was SKIPped.
+        """
+        if row.status != "running":
+            return False
+        try:
+            task_repo = self._task_repository()
+            if self._graph_task_live(instance_id):
+                return False
+            if task_repo.list_live_delivery_tasks_for_instance(instance_id):
+                return False
+            terminal_tasks = task_repo.get_by_instance(instance_id)
+        except Exception as exc:  # noqa: BLE001 — fail-closed
+            result.skipped_probe_error += 1
+            logger.error(
+                "[STALE_RUNNING_SWEEP_PROBE_ERROR] instance=%s "
+                "leg=class2-pre-gate %s: %s — fail-closed",
+                str(instance_id)[:8], type(exc).__name__, exc,
+            )
+            return True
+        if any(
+            getattr(t, "status", None) in ("completed", "failed", "cancelled")
+            for t in (terminal_tasks or [])
+        ):
+            # Precedence 5 (STATUS_CLAIM_REFUTED) WINS before precedence 6 —
+            # the completed-latest child is driven, never swallowed here.
+            return False
+
+        try:
+            verdict, LivenessClass, FLAVOR_NO_CARRIER_RUNNING = (
+                self._classify_for_exclusion(instance_id, task_repo)
+            )
+        except Exception as exc:  # noqa: BLE001 — fail-closed
+            result.skipped_probe_error += 1
+            logger.error(
+                "[STALE_RUNNING_SWEEP_PROBE_ERROR] instance=%s "
+                "leg=class2-classifier %s: %s — fail-closed",
+                str(instance_id)[:8], type(exc).__name__, exc,
+            )
+            return True
+        if any("probe-fault:" in r for r in (verdict.reasons or [])):
+            result.skipped_probe_error += 1
+            logger.error(
+                "[STALE_RUNNING_SWEEP_PROBE_ERROR] instance=%s "
+                "leg=class2-classifier detail=%s — fail-closed",
+                str(instance_id)[:8], verdict.reasons,
+            )
+            return True
+        if (
+            verdict.klass == LivenessClass.DELIVERY_CARRIER_ABSENT
+            and verdict.flavor == FLAVOR_NO_CARRIER_RUNNING
+            and verdict.policy_exempt is False
+        ):
+            result.skipped_delivery_carrier_absent += 1
+            logger.info(
+                "[STALE_RUNNING_SWEEP] SKIP instance=%s "
+                "class=delivery-carrier-absent detail=%s — the instance "
+                "needs a CARRIER, not a status flip (no re-dispatch)",
+                str(instance_id)[:8], verdict.reasons,
+            )
+            return True
+        return False
 
     async def _pending_question_in_tree(
         self, probe_ids: list[str], statuses: dict[str, str],
@@ -804,16 +1049,21 @@ class StaleRunningSweepService:
         finally:
             result.duration_seconds = time.monotonic() - loop_started
 
+        # liveness-instrument-truth: P3-3 — the carrier-absent skip counter
+        # is operator-visible in the summary (D3.7).
         logger.info(
             "[STALE_RUNNING_SWEEP] summary: candidates=%d healed=%d "
             "downgraded=%d no_effect=%d skips(task=%d msg=%d inj=%d bus=%d "
-            "tree=%d member_task=%d question=%d young=%d posture=%d "
+            "tree=%d member_task=%d carrier_absent=%d question=%d young=%d "  # liveness-instrument-truth
+            "posture=%d "
             "truncated=%d probe_err=%d) errors=%d duration_s=%.3f mode=%s",
             result.candidates, result.healed, result.gate_downgraded,
             result.drive_no_effect, result.skipped_non_terminal_task,
             result.skipped_holding_message, result.skipped_open_injection,
             result.skipped_bus_pending, result.skipped_live_tree,
-            result.skipped_member_live_task, result.skipped_pending_question,
+            result.skipped_member_live_task,
+            result.skipped_delivery_carrier_absent,  # liveness-instrument-truth
+            result.skipped_pending_question,
             result.skipped_young, result.skipped_posture_changed,
             result.skipped_tree_truncated, result.skipped_probe_error,
             result.errors, result.duration_seconds, result.mode,
@@ -1103,6 +1353,24 @@ class StaleRunningSweepService:
             )
             return
 
+        # ── liveness-instrument-truth: P3-3 — Leg 10: the per-candidate
+        #    PYTHON witness-recency hold gate (AFTER the static SQL
+        #    selection; a live graph task or a fresh live heartbeat HOLDS).
+        # ─────────────────────────────────────────────────────────────────
+        if await asyncio.to_thread(
+            self._witness_recency_hold, instance_id, result,
+        ):
+            return
+
+        # ── liveness-instrument-truth: P3-3 — Leg 11: the carrier-absence
+        #    exclusion leg, BEFORE the drive. A DELIVERY_CARRIER_ABSENT
+        #    instance needs a CARRIER, not a status flip — NEVER terminalize.
+        # ─────────────────────────────────────────────────────────────────
+        if await asyncio.to_thread(
+            self._class2_exclusion_gate, instance_id, row, result,
+        ):
+            return
+
         # ── Drive the PRODUCTION completion chain ─────────────────────
         await self._drive(instance_id, candidate, result)
 
@@ -1328,6 +1596,8 @@ __all__ = [
     "INTERVAL_ENV",
     "AGE_BOUND_ENV",
     "BATCH_CAP_ENV",
+    # liveness-instrument-truth: P3-3/D3.10 — the canonical heartbeat horizon.
+    "HEARTBEAT_FRESHNESS_SECONDS",
     "NO_HOLDING_MESSAGE",
     "TERMINAL_REASON_METADATA_KEY",
     "TERMINAL_REASON_VALUE",

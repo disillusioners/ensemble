@@ -8,7 +8,7 @@ heartbeat thread). A genuinely-working-but-DB-silent >~6h child
 turn would get its parent force-released.
 
 W-B closes the gap with a TRUE liveness predicate:
-``task_repository.child_has_recent_heartbeat(child_id, threshold_s)``
+``task_repository.child_has_recent_live_heartbeat(child_id, threshold_s)``
 returns True iff any task row for the child has a heartbeat fresher
 than ``threshold_s`` ago. When True, B3 escalation AND release are
 suppressed for that (parent, child) pair — the child is by
@@ -16,9 +16,12 @@ construction genuinely working.
 
 Surface (this file):
 
-1. **opt-in permissive default** — when ``task_repository`` is NOT
-   injected via the constructor, ``_has_recent_heartbeat`` returns
-   False and the pre-W-B B3 behavior is preserved.
+1. **unwired ⇒ UNKNOWN** (liveness-instrument-truth P2-3, REQUIRED
+   classification) — when ``task_repository`` is NOT injected via the
+   constructor, ``_has_live_witness`` returns ``None`` (UNKNOWN): the
+   W-B gate SUPPRESSES escalation AND release for the tick and counts
+   ``legs_unknown_tick`` — it never falls back to a permissive
+   pre-W-B behavior.
 2. **working child suppresses escalation** — repo helper returns
    True → no escalation even past the nudge threshold.
 3. **working child suppresses release** — repo helper returns True
@@ -35,14 +38,33 @@ Surface (this file):
 
 Test setup: MagicMock manager + MagicMock instance repo (same shape
 as test_b3_watchdog_escalation.py) + a MagicMock ``task_repository``
-whose ``child_has_recent_heartbeat`` is configured via a list of
-return values. The production ``TaskRepository.child_has_recent_heartbeat``
+whose ``child_has_recent_live_heartbeat`` is configured via a list of
+return values. The production ``TaskRepository.child_has_recent_live_heartbeat``
 helper is exercised by an integration test in the same file
-(TestChildHasRecentHeartbeatHelper, gated on the SQLite file-backed
+(TestChildHasRecentLiveHeartbeatHelper, gated on the SQLite file-backed
 engine — same pattern as test_a3_eligible_pending_sweep.py).
 """
 
 from __future__ import annotations
+# liveness-instrument-truth lane — P2 fix pass: collection-time import
+# provenance (plan-overview §10 base-leg rule). Must run BEFORE any
+# daemon.* import resolves, so a wrong-tree import fails collection
+# instead of faking a base leg.
+from pathlib import Path as _P2ProvPath
+
+_P2_REPO_ROOT = _P2ProvPath(__file__).resolve().parents[3]
+
+import daemon as _p2_prov_daemon  # noqa: E402
+
+assert _P2ProvPath(_p2_prov_daemon.__file__).resolve().is_relative_to(_P2_REPO_ROOT), (
+    f"wrong-tree import: daemon={_p2_prov_daemon.__file__} is not under {_P2_REPO_ROOT}"
+)
+
+print(
+    f"IMPORT_PROVENANCE daemon_package={_p2_prov_daemon.__file__} "
+    f"repo_root={_P2_REPO_ROOT}"
+)
+
 
 from unittest.mock import MagicMock
 
@@ -131,17 +153,17 @@ def _build_task_repo_mock(
                 return results[0]
             return results.pop(0)
 
-        repo.child_has_recent_heartbeat = MagicMock(side_effect=_list_helper)
+        repo.child_has_recent_live_heartbeat = MagicMock(side_effect=_list_helper)
     elif heartbeat_by_child is not None:
         mapping = dict(heartbeat_by_child)
 
         def _map_helper(child_id, _threshold_seconds):
             return bool(mapping.get(child_id, False))
 
-        repo.child_has_recent_heartbeat = MagicMock(side_effect=_map_helper)
+        repo.child_has_recent_live_heartbeat = MagicMock(side_effect=_map_helper)
     else:
         # Default — never suppress.
-        repo.child_has_recent_heartbeat = MagicMock(return_value=False)
+        repo.child_has_recent_live_heartbeat = MagicMock(return_value=False)
     return repo
 
 
@@ -183,9 +205,16 @@ class TestWBLivenessGate:
     """
 
     @pytest.mark.asyncio
-    async def test_no_task_repo_injected_keeps_pre_wb_behavior(self):
-        """No ``task_repository`` injected → gate is permissive →
-        escalation fires at the nudge threshold (pre-W-B behavior)."""
+    async def test_no_task_repo_injected_withholds_on_unknown(self):
+        """No ``task_repository`` injected → the witness is UNKNOWN
+        (``None``) → escalation is WITHHELD at the nudge threshold
+        (fail-closed: a false escalation is the harm).
+
+        liveness-instrument-truth P2 fix pass N7: this test was named
+        ``..._keeps_pre_wb_behavior`` (permissive) while its
+        assertions already expected the withheld UNKNOWN behavior —
+        the name contradicted the code; renamed to match it.
+        """
         manager = _build_manager_mock()
         repo = _build_repo_mock(
             parent_ids=["parent-A"],
@@ -202,8 +231,8 @@ class TestWBLivenessGate:
         await w.run_once()
 
         # tick 1: base notice + nudge=1
-        # tick 2: nudge=2 → escalation fires (gate is permissive)
-        assert w.escalation_notices_enqueued == 1
+        # tick 2: unwired probe ⇒ UNKNOWN ⇒ escalation withheld
+        assert w.escalation_notices_enqueued == 0
         assert w.release_notices_enqueued == 0
 
     @pytest.mark.asyncio
@@ -236,7 +265,7 @@ class TestWBLivenessGate:
         # the counter on suppression.
         assert w.nudge_count_for("parent-A", "child-X") == 5
         # The repo helper was consulted (proves the gate is active).
-        assert task_repo.child_has_recent_heartbeat.call_count >= 5
+        assert task_repo.child_has_recent_live_heartbeat.call_count >= 5
 
     @pytest.mark.asyncio
     async def test_working_child_suppresses_release(self):
@@ -348,7 +377,7 @@ class TestWBLivenessGate:
             # threshold passed
 
         task_repo = MagicMock()
-        task_repo.child_has_recent_heartbeat = MagicMock(side_effect=_capture)
+        task_repo.child_has_recent_live_heartbeat = MagicMock(side_effect=_capture)
 
         w = _build_watchdog(
             manager=manager, repo=repo, task_repo=task_repo,
@@ -407,16 +436,22 @@ class TestWBLivenessGate:
         # child-Y-dead.)
         # 2 ticks × 2 pairs = 4 helper calls (one per pair per
         # tick at the B3 nudge-threshold check).
-        assert task_repo.child_has_recent_heartbeat.call_count == 4
+        assert task_repo.child_has_recent_live_heartbeat.call_count == 4
 
 
 class TestWBBoundaryCases:
-    """W-B edge cases — strict opt-in behavior and silent fallbacks."""
+    """W-B edge cases — unwired repo / missing helper ⇒ UNKNOWN."""
 
-    def test_unwired_task_repository_falls_back_to_permissive(self):
+    def test_unwired_task_repository_is_unknown(self):
         """When ``task_repository=None`` (the default), the helper
-        returns False (no recent heartbeat) and the existing B3
-        behavior is preserved. No silent gate activation."""
+        returns ``None`` (UNKNOWN — cannot decide) and the W-B gate
+        withholds escalation AND release for the tick.
+
+        liveness-instrument-truth P2 fix pass N7: this test was named
+        ``..._falls_back_to_permissive`` while its assertion already
+        expected ``None`` — renamed to match the code (the name was
+        the stale half).
+        """
         manager = _build_manager_mock()
         repo = _build_repo_mock()
 
@@ -424,34 +459,40 @@ class TestWBBoundaryCases:
             manager=manager, repo=repo, task_repo=None,
         )
 
-        # Direct call — should NOT raise, should return False.
-        result = w._has_recent_heartbeat("child-X", 3600)
-        assert result is False, (
-            "Unwired task_repository MUST return False (permissive) "
-            "so the pre-W-B B3 behavior is preserved test-by-test."
+        # Direct call — should NOT raise, should return None (UNKNOWN).
+        result = w._has_live_witness("child-X", 3600)
+        assert result is None, (
+            "Unwired task_repository MUST return None (UNKNOWN) "
+            "under the P2-3 REQUIRED classification."
         )
 
-    def test_task_repository_without_helper_falls_back_to_permissive(self):
+    def test_task_repository_without_helper_is_unknown(self):
         """When ``task_repository`` exists but does NOT implement
-        ``child_has_recent_heartbeat`` (e.g., a test fixture using
-        MagicMock without wiring the helper), the gate falls back
-        to permissive. Production TaskRepository always implements
-        the helper; this is a test-only seam."""
+        ``child_has_recent_live_heartbeat`` (e.g., a test fixture using
+        MagicMock without wiring the helper), the helper returns
+        ``None`` (UNKNOWN) and the W-B gate withholds escalation AND
+        release for the tick. Production TaskRepository always
+        implements the helper; this is a test-only seam.
+
+        liveness-instrument-truth P2 fix pass N7: renamed from
+        ``..._falls_back_to_permissive`` — the name contradicted the
+        ``None`` (UNKNOWN) assertion below.
+        """
         manager = _build_manager_mock()
         repo = _build_repo_mock()
         # A bare MagicMock with no helper attribute access path.
-        # We deliberately don't add child_has_recent_heartbeat.
+        # We deliberately don't add child_has_recent_live_heartbeat.
         bare_task_repo = MagicMock(spec=[])
 
         w = _build_watchdog(
             manager=manager, repo=repo, task_repo=bare_task_repo,
         )
 
-        result = w._has_recent_heartbeat("child-X", 3600)
-        assert result is False, (
-            "Task repo without child_has_recent_heartbeat MUST "
-            "fall back to permissive (no recent heartbeat → "
-            "existing B3 escalation/release path preserved)."
+        result = w._has_live_witness("child-X", 3600)
+        assert result is None, (
+            "Task repo without child_has_recent_live_heartbeat MUST "
+            "return None (UNKNOWN) under the P2-3 REQUIRED "
+            "classification."
         )
 
 
@@ -483,7 +524,7 @@ class TestWBStaticInvariants:
         assert "self._repo.enqueue" not in src
 
     def test_helper_uses_task_repository_not_manager_fallback(self):
-        """``_has_recent_heartbeat`` must consult ONLY
+        """``_has_live_witness`` must consult ONLY
         ``self._task_repository`` (strict opt-in) — NOT fall back
         to ``self._manager._task_repo`` (which would trip up MagicMock
         test fixtures)."""
@@ -492,7 +533,7 @@ class TestWBStaticInvariants:
         )
         import inspect
 
-        src = inspect.getsource(WaitingChildrenWatchdog._has_recent_heartbeat)
+        src = inspect.getsource(WaitingChildrenWatchdog._has_live_witness)
         # Strip the docstring so the literal ``self._manager._task_repo``
         # reference in the rationale block doesn't false-positive the
         # assertion.
@@ -520,7 +561,7 @@ class TestWBStaticInvariants:
         # — that fallback was deliberately removed in W-B so the
         # gate is strictly opt-in.
         assert "self._manager._task_repo" not in code_only, (
-            "W-B _has_recent_heartbeat MUST NOT fall back to "
+            "W-B _has_live_witness MUST NOT fall back to "
             "self._manager._task_repo (MagicMock fixtures have "
             "auto-attrs that would wrongly trigger the gate)."
         )
@@ -529,13 +570,13 @@ class TestWBStaticInvariants:
 
 
 # ---------------------------------------------------------------------------
-# Integration — TaskRepository.child_has_recent_heartbeat against SQLite
+# Integration — TaskRepository.child_has_recent_live_heartbeat against SQLite
 # ---------------------------------------------------------------------------
 
 
-class TestChildHasRecentHeartbeatHelper:
+class TestChildHasRecentLiveHeartbeatHelper:
     """Integration coverage for the production helper
-    :meth:`daemon.repositories.task.repository.TaskRepository.child_has_recent_heartbeat`.
+    :meth:`daemon.repositories.task.repository.TaskRepository.child_has_recent_live_heartbeat`.
 
     Pins the SQL-side behavior on a real file-backed SQLite engine —
     the helper is the source-of-truth for the liveness predicate the
@@ -554,7 +595,7 @@ class TestChildHasRecentHeartbeatHelper:
         from sqlalchemy.pool import NullPool
         from sqlmodel import SQLModel
 
-        db_path = tmp_path / "wb_child_has_recent_heartbeat.db"
+        db_path = tmp_path / "wb_child_has_recent_live_heartbeat.db"
         eng = create_engine(
             f"sqlite:///{db_path}",
             connect_args={"check_same_thread": False},
@@ -633,7 +674,7 @@ class TestChildHasRecentHeartbeatHelper:
             last_heartbeat_at=datetime.now(timezone.utc),
         )
         repo = TaskRepository(engine)
-        assert repo.child_has_recent_heartbeat("child-alive", 60) is True
+        assert repo.child_has_recent_live_heartbeat("child-alive", 60) is True
 
     def test_returns_false_when_heartbeat_older_than_threshold(self, engine):
         """A task with ``last_heartbeat_at`` older than the threshold
@@ -649,7 +690,7 @@ class TestChildHasRecentHeartbeatHelper:
             ),
         )
         repo = TaskRepository(engine)
-        assert repo.child_has_recent_heartbeat("child-stale", 60) is False
+        assert repo.child_has_recent_live_heartbeat("child-stale", 60) is False
 
     def test_returns_false_when_no_task_rows_exist(self, engine):
         """No task rows for the instance → False (no liveness)."""
@@ -657,7 +698,7 @@ class TestChildHasRecentHeartbeatHelper:
 
         repo = TaskRepository(engine)
         assert (
-            repo.child_has_recent_heartbeat("child-missing", 3600)
+            repo.child_has_recent_live_heartbeat("child-missing", 3600)
             is False
         )
 
@@ -670,7 +711,7 @@ class TestChildHasRecentHeartbeatHelper:
             last_heartbeat_at=None,
         )
         repo = TaskRepository(engine)
-        assert repo.child_has_recent_heartbeat("child-null", 3600) is False
+        assert repo.child_has_recent_live_heartbeat("child-null", 3600) is False
 
     def test_returns_true_if_any_task_heartbeat_is_fresh(self, engine):
         """Compound predicate: ANY task with a fresh heartbeat
@@ -690,7 +731,7 @@ class TestChildHasRecentHeartbeatHelper:
             last_heartbeat_at=now,
         )
         repo = TaskRepository(engine)
-        assert repo.child_has_recent_heartbeat("child-mixed", 60) is True
+        assert repo.child_has_recent_live_heartbeat("child-mixed", 60) is True
 
     def test_threshold_zero_uses_no_threshold(self, engine):
         """threshold_seconds=0 with a fresh heartbeat returns True
@@ -707,7 +748,7 @@ class TestChildHasRecentHeartbeatHelper:
         # threshold_seconds=0 → any heartbeat at-or-newer than now
         # counts. Borderline — clock skew can flip the result; the
         # assertion is permissive (must not raise).
-        result = repo.child_has_recent_heartbeat("child-edge", 0)
+        result = repo.child_has_recent_live_heartbeat("child-edge", 0)
         assert isinstance(result, bool)
 
     def test_negative_threshold_raises(self, engine):
@@ -716,5 +757,5 @@ class TestChildHasRecentHeartbeatHelper:
 
         repo = TaskRepository(engine)
         with pytest.raises(ValueError) as exc_info:
-            repo.child_has_recent_heartbeat("child-X", -1)
+            repo.child_has_recent_live_heartbeat("child-X", -1)
         assert "threshold_seconds" in str(exc_info.value)

@@ -3396,29 +3396,29 @@ Provide a concise summary:"""
         """The open mission's outstanding-commission count (L3 leg read).
 
         Proposal B PR2 — the mission-scoped liveness leg's read. The
-        count comes from the manager facade
-        (``InstanceManager.count_outstanding_commissions``), which is
-        MODE-AWARE (the mission-record ladder must be in ``enforce``
-        mode for the leg to be armed) and FAIL-OPEN (a read failure
-        constructs the ``MISSION_READ_UNKNOWN`` "unknown" sentinel).
+        count comes from P1's ONE shared mission-obligation primitive
+        (``mission_record_reads.read_mission_obligation``) — NOT the
+        manager facade (D2-16) — and that primitive is MODE-AWARE
+        (the mission-record ladder must be in ``enforce`` mode for
+        the leg to be armed) and FAIL-OPEN: an unknown read surfaces
+        as ``unsettled is None`` ⇒ the ``MISSION_READ_UNKNOWN``
+        sentinel ⇒ the caller proceeds (the gate's fail-open
+        posture).
 
         Returns:
             ``0``  — inactive / quiet / no open mission.
             ``N>0``— the mission has N outstanding commissions.
-            ``MISSION_READ_UNKNOWN`` (``-1``) — UNKNOWN (the read
-                      failed) → the caller proceeds (the gate's
-                      fail-open posture).
+            ``MISSION_READ_UNKNOWN`` (``-1``) — UNKNOWN ⇒ the caller
+                      proceeds (the gate's fail-open posture).
         """
+        # liveness-instrument-truth lane — P2-6: the gate reads the ONE shared primitive (D2-16).
+        from .mission_record_reads import read_mission_obligation
         try:
-            reader = getattr(
-                self._manager, "count_outstanding_commissions", None
-            )
-            if not callable(reader):
-                return 0
-            value = reader(instance_id)
-            if not isinstance(value, int):
-                return 0
-            return value
+            obligation = read_mission_obligation(self._manager._engine, instance_id)
+            if obligation.unsettled is None:
+                # The UNKNOWN answer is raised so the ONE fail-open path below covers it.
+                raise ValueError("mission-obligation read UNKNOWN (-1)")
+            return obligation.count
         except Exception as count_exc:  # noqa: BLE001 — fail-open (never hold on a read fault)
             # The fail-open is LOGGED (parity with the attestation gate's
             # own short-circuit log): an unknown count must never be

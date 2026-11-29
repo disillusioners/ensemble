@@ -134,7 +134,7 @@ def _make_manager():
         job_queue_service.complete_job = AsyncMock()
 
         instance_repository = MagicMock()
-        instance_repository.update_instance = MagicMock()
+        instance_repository.transition_status_if = MagicMock()
         # Default: instance is RUNNING with no pending children. The
         # resume path's ``waiting_for > 0`` check would raise TypeError
         # on a bare MagicMock; the real-looking object avoids that.
@@ -278,7 +278,7 @@ class TestResumeGateWrapping:
         # (tested below) — the happy path delegates finalization to
         # the observer.
         manager._job_queue_service.complete_job.assert_not_called()
-        manager._instance_repository.update_instance.assert_not_called()
+        manager._instance_repository.transition_status_if.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_gate_uses_message_job_kind_not_resume(self, _make_manager):
@@ -368,10 +368,10 @@ class TestResumeGateWrapping:
         # — covered by ``test_get_by_work_id_returns_none_...`` below.
         manager._job_queue_service.complete_job.assert_not_called()
 
-        # Instance is still marked ERROR (unconditional).
-        manager._instance_repository.update_instance.assert_called_once()
-        ui_kwargs = manager._instance_repository.update_instance.call_args.kwargs
-        assert ui_kwargs["status"] == InstanceStatus.ERROR.value
+        # Instance ERROR transition runs (only if still `running`).
+        manager._instance_repository.transition_status_if.assert_called_once()
+        tsi_call = manager._instance_repository.transition_status_if.call_args
+        assert tsi_call.args[1] == InstanceStatus.ERROR.value
 
 
 class TestResumeCleanupAndCancellation:
@@ -589,11 +589,11 @@ class TestResumeFailureWorkIdResolution:
         assert ft_args[1].startswith("Resume failed")
         assert "boom" in ft_args[1]
 
-        # Instance is still marked ERROR (unconditional on the
-        # resume path's failure branch).
-        manager._instance_repository.update_instance.assert_called_once()
-        ui_kwargs = manager._instance_repository.update_instance.call_args.kwargs
-        assert ui_kwargs["status"] == InstanceStatus.ERROR.value
+        # Instance ERROR transition runs (only if still `running`)
+        # on the resume path's failure branch.
+        manager._instance_repository.transition_status_if.assert_called_once()
+        tsi_call = manager._instance_repository.transition_status_if.call_args
+        assert tsi_call.args[1] == InstanceStatus.ERROR.value
 
         # No JobItem completion on the post-D13 resume path.
         manager._job_queue_service.complete_job.assert_not_called()
@@ -602,8 +602,8 @@ class TestResumeFailureWorkIdResolution:
     async def test_get_by_work_id_returns_none_skips_fail_task_gracefully(self, _make_manager, caplog):
         """Test B: when ``get_by_work_id`` returns ``None`` (orphan
         work_id), the resume path does NOT call ``fail_task`` and does
-        NOT raise. The instance ERROR transition still runs (it's
-        unconditional on the failure branch). The per-instance guard
+        NOT raise. The instance ERROR transition runs (only if still `running`)
+        on the failure branch. The per-instance guard
         release that ``fail_task`` would normally provide is lost in
         this orphan fallback path — that's a known limitation,
         documented inline at ``daemon/manager.py:~3331``.
@@ -653,10 +653,10 @@ class TestResumeFailureWorkIdResolution:
             f"{orphan_work_id!r}' in caplog; got: {debug_messages}"
         )
 
-        # Instance ERROR transition still runs (unconditional).
-        manager._instance_repository.update_instance.assert_called_once()
-        ui_kwargs = manager._instance_repository.update_instance.call_args.kwargs
-        assert ui_kwargs["status"] == InstanceStatus.ERROR.value
+        # Instance ERROR transition runs (only if still `running`).
+        manager._instance_repository.transition_status_if.assert_called_once()
+        tsi_call = manager._instance_repository.transition_status_if.call_args
+        assert tsi_call.args[1] == InstanceStatus.ERROR.value
 
         # No JobItem completion on the post-D13 resume path.
         manager._job_queue_service.complete_job.assert_not_called()

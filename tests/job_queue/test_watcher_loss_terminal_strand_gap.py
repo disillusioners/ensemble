@@ -245,6 +245,21 @@ def _make_healer(harness):
     )
 
 
+def _seed_gap_witness(engine, instance_id):
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO task (work_id, task_type, instance_id, status, "
+                "retry_count, retry_scheduled, cancel_requested, is_deferred, is_background, "
+                "created_at, started_at, last_heartbeat_at) "
+                "VALUES (:w, 'process_message', :iid, 'completed', "
+                "0, 0, 0, 0, 0, :ts, :ts, :ts)"
+            ),
+            {"w": str(uuid.uuid4()), "iid": instance_id, "ts": now_iso},
+        )
+
+
 def _backdate_ghost(harness) -> None:
     """Backdate the ghost's ``updated_at`` past the healer's
     ORPHAN_MIN_AGE_SECONDS race guard (60s) so the safety-bound legs
@@ -514,6 +529,7 @@ class TestG2_GhostProbeFailClosed:
         ``_evaluate_legs`` so it does NOT propagate up — the
         verdict stays ``error=False``, ``live=True``."""
         _seed_poison_tree(gap_harness.engine, with_ghost=True)
+        _seed_gap_witness(gap_harness.engine, TESTER)
 
         with patch.object(
             gap_harness.instance_repo,
@@ -658,6 +674,7 @@ class TestG4_UnknownParentGhost:
         excluded; the non-terminal orphan keeps the mission
         held (``live=True``)."""
         _seed_poison_tree(gap_harness.engine, with_ghost=True)
+        _seed_gap_witness(gap_harness.engine, GHOST)
 
         # Monkeypatch the tree walk to EXCLUDE TESTER — same
         # mechanism as the healer test. The orphan stays reachable
@@ -1197,6 +1214,7 @@ class TestG9_ReadSideAgeMirror:
         message, so the row keeps holding mission liveness (same
         race-guard philosophy as the healer's write side)."""
         _seed_poison_tree(gap_harness.engine, with_ghost=True)
+        _seed_gap_witness(gap_harness.engine, TESTER)
         _stamp_ghost_age(gap_harness, aged=False)
         # Stamp the root (the emission-gate-time posture — the sync
         # helper has already stamped COMPLETED when the gate walks).

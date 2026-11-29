@@ -7,6 +7,7 @@ import logging
 import os
 import uuid
 from contextlib import nullcontext
+from collections.abc import Sequence  # liveness-instrument-truth lane — P1-6: witness-batch type
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -507,6 +508,9 @@ class TaskRepository:
         """
         self.engine = engine
         self._on_pending_task = on_pending_task
+        # liveness-instrument-truth lane — P1-7: cumulative drift volume
+        # counter; surfaced per call as ``turn_mirror_drift_count``.
+        self._turn_mirror_drift_count = 0
 
     # --------------------------------------------------------
     # D8 chokepoint helpers (Phase 4a, increment3-plan §6a/6b/6.5)
@@ -712,13 +716,19 @@ class TaskRepository:
             instance_id: Instance ID.
 
         Returns:
-            List of Task objects, newest first.
+            List of Task objects, newest first; among rows with an identical
+            ``created_at`` the greatest ``id`` comes first — the tie-break
+            that makes the I4(b) terminal witness and the drift sink's flavour
+            deterministic.
+
+        # liveness-instrument-truth lane — P1-6: deterministic id DESC tie-break for get_by_instance
         """
         with SQLModelSession(self.engine) as db_session:
             stmt = (
                 select(Task)
                 .where(Task.instance_id == instance_id)
-                .order_by(col(Task.created_at).desc())
+                # liveness-instrument-truth lane — P1-6: deterministic id DESC tie-break
+                .order_by(col(Task.created_at).desc(), col(Task.id).desc())
             )
             return list(db_session.exec(stmt))
 
@@ -2839,6 +2849,39 @@ class TaskRepository:
                 stmt = stmt.limit(limit)
             return list(db_session.exec(stmt))
 
+    def list_live_delivery_tasks_for_instance(
+        self, instance_id: str
+    ) -> list[Task]:
+        """Return every live Task row for ``instance_id`` — ANY kind.
+
+        liveness-instrument-truth lane — P1-4: RESTORED 2026-11-28 from
+        93da27b29 (removed by 5f28bd29b — "surface-first doctrine (retire
+        proven-dead by default)").
+
+        Wedge-fix backstop helper (waiting_children_watchdog): the GENERIC
+        "can anything still deliver to this instance?" probe. Duck-typed by
+        the watchdog's Leg 1, so its absence was indistinguishable from
+        "no live delivery task" — anomaly a370b036's class (four false wedge
+        notices on root 77ddcb9f, 2026-11-21→22).
+
+        "Live" = ``status IN ('pending', 'running')`` — the SAME vocabulary
+        as the carrier helper (PAUSED is NOT live: a paused task row cannot
+        deliver on its own). Unlike
+        :meth:`list_live_process_report_carriers_for_instance`, ANY task_type
+        counts here — a live process_message row can deliver too.
+        """
+        with SQLModelSession(self.engine) as db_session:
+            stmt = (
+                select(Task)
+                .where(Task.instance_id == instance_id)
+                .where(Task.status.in_([
+                    TaskStatus.PENDING.value,
+                    TaskStatus.RUNNING.value,
+                ]))
+                .order_by(col(Task.created_at).desc())
+            )
+            return list(db_session.exec(stmt))
+
     def list_live_process_report_carriers_for_instance(
         self, instance_id: str
     ) -> list[Task]:
@@ -2979,8 +3022,111 @@ class TaskRepository:
             count = db_session.exec(stmt).one()
             return int(count or 0) > 0
 
+    def child_has_recent_live_heartbeat(
+        self,
+        instance_id: str,
+        threshold_seconds: int,
+    ) -> bool:
+        """Like child_has_recent_heartbeat, but only LIVE task rows count.
+
+        liveness-instrument-truth lane — P1-5: ADDITIVE 2026-11-28. The
+        sibling helper has NO status filter, so a COMPLETED/FAILED row's
+        last_heartbeat_at satisfies it — a dead child reads as "recently
+        alive" and suppresses the watchdog's hang notice. This helper adds
+        ``Task.status IN ('pending','running')`` to the predicate, nothing
+        else. The sibling is left byte-identical: a different population of
+        callers depends on its current semantics.
+        """
+        if threshold_seconds < 0:
+            raise ValueError(
+                f"threshold_seconds must be >= 0; got "
+                f"{threshold_seconds!r}"
+            )
+        # Naive-UTC frame (DC-A fix) — same frame as the stored
+        # last_heartbeat_at digits; bound as a parameter (NOT SQL now())
+        # so the SQL stays dialect-portable, exactly as in the sibling.
+        threshold = (
+            now_utc_naive()
+            - timedelta(seconds=threshold_seconds)
+        )
+        with SQLModelSession(self.engine) as db_session:
+            stmt = (
+                select(func.count())
+                .select_from(Task)
+                .where(Task.instance_id == instance_id)
+                .where(Task.status.in_([
+                    TaskStatus.PENDING.value,
+                    TaskStatus.RUNNING.value,
+                ]))
+                .where(Task.last_heartbeat_at.isnot(None))
+                .where(Task.last_heartbeat_at > threshold)
+            )
+            count = db_session.exec(stmt).one()
+            return int(count or 0) > 0
+
+    def freshest_witness_at(
+        self, instance_id: str
+    ) -> datetime | None:
+        """The freshest WITNESS row for ``instance_id`` — or None.
+
+        liveness-instrument-truth lane — P1-6: witness primitive
+        (POK idle-gate-01-witness-recency-anchor). Witness columns are:
+          task.created_at, task.started_at, task.last_heartbeat_at,
+          message_queue.enqueued_at
+        NEVER ``instances.last_activity_at`` — that column is stamped only
+        at enqueue and at turn end, so it freezes while an instance works.
+
+        ``None`` means "there is NO witness row at all" ⇒ UNKNOWN, never
+        "stale". The MAX is computed in Python over the fetched values
+        (portable across SQLite and PostgreSQL), in the naive-UTC frame
+        consistent with the sibling readers. The raw datetime (not a
+        string) is returned so the classifier can use it as its I4(a)
+        recency anchor.
+        """
+        with SQLModelSession(self.engine) as db_session:
+            task_witnesses = db_session.exec(
+                select(
+                    Task.created_at,
+                    Task.started_at,
+                    Task.last_heartbeat_at,
+                ).where(Task.instance_id == instance_id)
+            ).all()
+            queue_witnesses = db_session.exec(
+                select(MessageQueue.enqueued_at).where(
+                    MessageQueue.instance_id == instance_id
+                )
+            ).all()
+
+        candidates: list[datetime] = []
+        for created_at, started_at, last_heartbeat_at in task_witnesses:
+            for value in (created_at, started_at, last_heartbeat_at):
+                if value is not None:
+                    candidates.append(value)
+        for enqueued_at in queue_witnesses:
+            if enqueued_at is not None:
+                candidates.append(enqueued_at)
+        return max(candidates) if candidates else None
+
+    def freshest_witness_at_batch(
+        self, instance_ids: Sequence[str]
+    ) -> dict[str, datetime | None]:
+        """The fleet form of :meth:`freshest_witness_at`.
+
+        liveness-instrument-truth lane — P1-6: a key is returned for EVERY
+        requested id; a missing key ⇒ None ⇒ UNKNOWN.
+        """
+        return {
+            instance_id: self.freshest_witness_at(instance_id)
+            for instance_id in instance_ids
+        }
+
     def reconcile_turn_mirror(
-        self, work_id: str, connection: Any | None = None
+        self,
+        work_id: str,
+        connection: Any | None = None,
+        *,
+        # liveness-instrument-truth lane — P1-7: optional keyword-only drift feed
+        drift_sink: Callable[[dict], None] | None = None,
     ) -> dict[str, Any]:
         """Reconcile one Task's cross-system turn mirrors atomically.
 
@@ -2989,6 +3135,12 @@ class TaskRepository:
         lifecycle transition turns the reconciliation writes into no-ops.
         When ``connection`` is supplied, reconciliation joins the caller's
         transaction instead of opening a nested transaction.
+
+        liveness-instrument-truth lane — P1-7: ``drift_sink`` is an OPTIONAL
+        keyword-only, read-side feed (default ``None`` ⇒ existing callers
+        unaffected). A raising sink is logged and swallowed — the reconciler
+        never fails because of the feed channel, and NEVER writes
+        ``instances.status``.
         """
         terminal_statuses = (
             TaskStatus.COMPLETED.value,
@@ -3002,6 +3154,11 @@ class TaskRepository:
         )
         updated_counts: dict[str, int] = {}
         drift_flags: dict[str, Any] = {}
+        # liveness-instrument-truth lane — P1-7: additive truth surface.
+        # ``drift_flags`` and its two-key shape stay untouched; the new
+        # dict holds the SAME record objects handed to the sink.
+        turn_mirror_drift: dict[str, Any] = {}
+        pending_drift_records: list[dict[str, Any]] = []
 
         transaction = (
             nullcontext(connection) if connection is not None else self.engine.begin()
@@ -3024,6 +3181,9 @@ class TaskRepository:
                 "snapshot_status": snapshot_status,
                 "updated_counts": updated_counts,
                 "drift_flags": drift_flags,
+                # liveness-instrument-truth lane — P1-7: strict superset.
+                "turn_mirror_drift": turn_mirror_drift,
+                "turn_mirror_drift_count": self._turn_mirror_drift_count,
             }
 
             terminal = not found or snapshot_status in terminal_statuses
@@ -3387,24 +3547,42 @@ class TaskRepository:
                         "instance_id": params["task_instance_id"],
                         "status": instance_row["status"],
                     }
-                    # DEBUG, not WARNING (P2 fix, 2026-08-02): this drift
-                    # is a KNOWN transient window artifact of the
-                    # pause→resume transition. The resume cascade
-                    # cancels the old Task (PAUSED→CANCELLED) and
-                    # flips the instance to RUNNING before the new
-                    # resume task is scheduled via the outbox. The
-                    # reconciler catches the gap but it self-heals
-                    # within ~1 second when the resume outbox schedules
-                    # the replacement work. Downgraded from WARNING to
-                    # avoid log noise; the drift_flags dict above is
-                    # retained as diagnostic data for any caller that
-                    # inspects the reconciler result.
-                    logger.debug(
+                    # 2026-08-02 rationale (P2 fix): this drift is a KNOWN
+                    # transient window artifact of the pause→resume
+                    # transition. The resume cascade cancels the old Task
+                    # (PAUSED→CANCELLED) and flips the instance to RUNNING
+                    # before the new resume task is scheduled via the
+                    # outbox; the gap self-heals within ~1 second.
+                    # liveness-instrument-truth lane — P1-7: level raised
+                    # to WARNING + structured payload because the drift was
+                    # invisible at DEBUG and the reconciler never writes
+                    # instances.status (so nothing else surfaces it).
+                    drift_record = {
+                        "instance_id": params["task_instance_id"],
+                        "status": instance_row["status"],
+                        "work_id": work_id,
+                        "detected_at": now_utc_iso(),
+                    }
+                    turn_mirror_drift[
+                        "instance_running_without_inflight_task"
+                    ] = drift_record
+                    self._turn_mirror_drift_count += 1
+                    result["turn_mirror_drift_count"] = (
+                        self._turn_mirror_drift_count
+                    )
+                    logger.warning(
                         "Turn mirror drift: instance %s is running without in-flight tasks "
                         "(work_id=%s)",
                         params["task_instance_id"],
                         work_id,
+                        # liveness-instrument-truth lane — P1-7: structured drift payload
+                        extra={"liveness_drift": drift_record},
                     )
+                    # Feed AFTER the transaction closes (see the sink loop
+                    # below): a sink may open its own DB session, and on a
+                    # StaticPool that would share the open connection.
+                    # liveness-instrument-truth lane — P1-7: the feed runs after the transaction
+                    pending_drift_records.append(drift_record)
 
             # FP2b (2026-10-03, report-delivery-bug-family) — guard
             # the job_watchers DELETE arm with the same alive-
@@ -3495,7 +3673,22 @@ class TaskRepository:
                 )
                 raise error
 
-            return result
+        # liveness-instrument-truth lane — P1-7: the feed runs AFTER the
+        # transaction block. A sink may open its own repository session;
+        # calling it inside an open engine.begin() would share the
+        # connection on SQLite StaticPool and could roll this work back.
+        # FAIL-OPEN: a raising sink is logged and swallowed — the feed is
+        # observability only and never changes reconciliation outcomes.
+        for drift_record in pending_drift_records:
+            if drift_sink is not None:
+                try:
+                    drift_sink(drift_record)
+                except Exception:
+                    logger.exception(
+                        "Turn mirror drift sink failed (work_id=%s)", work_id
+                    )
+
+        return result
 
     # --------------------------------------------------------
     # CLAIM (Atomic)
