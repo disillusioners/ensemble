@@ -3030,11 +3030,11 @@ OPERATIONS & PARAMETER MATRIX (D2)
   (fuzzy ONLY), replace_all (exact/normalized only), expected_hash.
 - replace_lines: start_line, end_line (1-based inclusive), new_string
   (may be empty -> deletes the lines), optional expected_content,
-  expected_hash.  [Phase B]
+  expected_hash.
 - insert: exactly one of line (1-based) | anchor (substring occurring in
   exactly ONE line); position in {before, after} REQUIRED; content REQUIRED
-  non-empty; optional expected_hash.  [Phase B]
-- delete: start_line, end_line; optional expected_hash.  [Phase B]
+  non-empty; optional expected_hash.
+- delete: start_line, end_line; optional expected_hash.
 - apply_patch: patch (unified diff text); optional expected_hash.
 
 Forbidden combos -> INVALID_PARAMS (e.g. old_string with apply_patch, patch

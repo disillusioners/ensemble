@@ -1836,29 +1836,20 @@ def run_replace_lines(
             )
 
     n_removed = end_line - start_line + 1
-    # render new block
+    # Render ONCE. replace_lines replaces whole lines, so no indent
+    # adjustment is needed: pass the matched block's own indent as the
+    # needle indent (the D4 shift is then a no-op). Empty new_string
+    # renders to zero lines (deletion).
     if new_string == "":
         new_block: list[str] = []
         adjusted = False
     else:
-        new_block, adjusted = _render_replacement_block(
-            record, new_string, record.lines[start_line - 1 : end_line], ""
-        )
-    # For replace_lines the indent adjustment base is the matched block's
-    # own indent (the needle IS the block), so adjustment is a no-op unless
-    # the caller's new_string carries a different indent — which we leave
-    # to the D4 rule with needle_first_indent == matched_first_indent.
-    # Re-render without indent shifting: override by recomputing with equal
-    # indents (no shift) — simpler: re-render treating needle indent == file
-    # indent.
-    if new_string != "":
+        matched_block = record.lines[start_line - 1 : end_line]
         new_block, adjusted = _render_replacement_block(
             record,
             new_string,
-            record.lines[start_line - 1 : end_line],
-            _leading_indent(
-                strip_line_terminator(record.lines[start_line - 1])
-            ),
+            matched_block,
+            _leading_indent(strip_line_terminator(matched_block[0])),
         )
 
     idx = start_line - 1
