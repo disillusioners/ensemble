@@ -80,6 +80,7 @@ from typing import Any, List, Optional, Union
 
 
 from ._schema_registry import tool
+from ._tail_truncate import tail_truncate
 from ._tool_registry import register_tool_category
 # agent-secrets P2 (design §1b) — resolver vocabulary is IMPORTED
 # (never redefined; commission hard constraint). No import cycle:
@@ -181,8 +182,26 @@ _MEMORY_SPILL_KEEP_RATIO: float = 0.5
 _DEFAULT_LOG_LINES: int = 50
 
 #: Max lines that ``proc_logs`` will materialize in one call. Protects
-#: against runaway reads from a misbehaving agent.
+#: against runaway reads from a misbehaving agent. QW6 lowers the DEFAULT
+#: bound; ``ENSEMBLE_PROC_LOGS_BOUND=0`` restores the legacy 5,000-line cap
+#: (line cap only — head+tail truncation stays on unconditionally).
 _MAX_LOG_LINES: int = 5000
+_BOUNDED_LOG_LINES: int = 500
+_PROC_LOGS_BOUND_ENV = "ENSEMBLE_PROC_LOGS_BOUND"
+_PROC_LOGS_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def proc_logs_bound_enabled() -> bool:
+    """Return whether the QW6 bounded line cap is active (default: True)."""
+    return (
+        os.environ.get(_PROC_LOGS_BOUND_ENV, "1").strip().lower()
+        not in _PROC_LOGS_DISABLE_VALUES
+    )
+
+
+def proc_logs_line_cap() -> int:
+    """Effective per-call line cap (500 bounded, 5,000 with kill switch off)."""
+    return _BOUNDED_LOG_LINES if proc_logs_bound_enabled() else _MAX_LOG_LINES
 
 #: Seconds to wait between SIGTERM and SIGKILL during graceful stop.
 _STOP_GRACE_SECONDS: float = 5.0
@@ -2707,7 +2726,8 @@ Returns:
         Args:
             process_id: The id returned by ``proc_run``.
             lines: How many recent lines to return (default ``50``,
-                max ``5000``). Output is oldest→newest.
+                max ``500`` bounded; ``5000`` with the kill switch off).
+                Output is oldest→newest.
 
         Returns:
             Text of recent logs, or ``"Error: ..."`` on failure.
@@ -2726,6 +2746,8 @@ Returns:
             return f"Error: lines must be an integer, got {lines!r}"
         if n <= 0:
             return f"Error: lines must be > 0, got {n}"
+        # QW6 — bound the per-call line cap (kill switch restores 5,000).
+        n = min(n, proc_logs_line_cap())
 
         # Empty buffer fast path — guard so the caller doesn't get a
         # confusing empty string with no status hint.
@@ -2744,6 +2766,13 @@ Returns:
                 f"(no output captured yet; status={info.status})"
             )
 
+        # QW6 — head+tail truncation + ANSI stripping are ALWAYS on (the
+        # kill switch only reverts the line cap above). A 4 MB spill buffer
+        # could otherwise return ~100k tokens in one call; the shared helper
+        # bounds it to head 15k + tail 12k chars with an explicit marker,
+        # preserving the failure summary at the bottom.
+        body = tail_truncate(body, max_lines=None)
+
         # Annotate with status so the agent can decide whether to
         # wait or stop.
         header = f"--- proc_logs {process_id} (last {n} lines, status={info.status}) ---"
@@ -2761,7 +2790,9 @@ memory holds.
 
 Args:
     process_id: ``process_id`` returned by ``proc_run``.
-    lines: Number of lines to return (default 50, max 5000).
+    lines: Number of lines to return (default 50, max 500 bounded;
+        5000 with ``ENSEMBLE_PROC_LOGS_BOUND=0``). Output is tail-bounded
+        (head 15k + tail 12k chars) with ANSI stripping always on.
         Output ordering is oldest → newest.
 
 Returns:

@@ -865,10 +865,11 @@ class TestReviveOnceGuard:
         assert manager.get_agent_tool_revive_count("child-1") == 1
         manager.enqueue_message.assert_awaited_once()
 
-    def test_refusal_text_documented_in_docstring_and_full_doc(self):
+    def test_refusal_text_documented_in_full_doc(self):
         """Spec quick-win #7: the guard is documented in the tool's
-        ``_full_doc_`` (and docstring — D10 parity): in-memory counter,
-        daemon-restart reset, agent-tool-path-only, refusal shape."""
+        ``_full_doc_`` (QW1: the slim docstring no longer carries it):
+        in-memory counter, daemon-restart reset, agent-tool-path-only,
+        refusal shape."""
         from daemon.tools.instance import create_instance_tools
 
         patches = _patch_heavy_helpers()
@@ -888,18 +889,16 @@ class TestReviveOnceGuard:
         # Normalize whitespace: the docs line-wrap the phrases, but the
         # runtime refusal string is single-line and locked exactly by
         # ``test_t2_second_agent_tool_revive_refused``.
-        docstring = " ".join(send_message_tool.description.split())
         full_doc = " ".join(send_message_tool._full_doc_.split())
 
+        # QW1 (Phase 0): the docstring is slimmed; the full contract lives
+        # in ``_full_doc_`` (the ``ENSEMBLE_SLIM_TOOL_DOCSTRINGS`` swap
+        # target). The docstring no longer carries these internal notes.
         for phrase in (
             "Refused: ",
             "has already been revived once and failed again",
             "Spawn a replacement instance instead",
         ):
-            assert phrase in docstring, (
-                f"Docstring must document the revive-once guard "
-                f"({phrase!r}); got: {docstring[:300]!r}"
-            )
             assert phrase in full_doc, (
                 f"_full_doc_ must document the revive-once guard "
                 f"({phrase!r}); got: {full_doc[:300]!r}"
@@ -915,12 +914,11 @@ class TestReviveOnceGuard:
                 f"_full_doc_ must document guard caveat {caveat!r}"
             )
 
-    def test_provenance_documented_in_docstring_and_full_doc(self):
-        """Quick-win #1 (D10 parity): the injection provenance marker
-        is documented in BOTH the docstring and ``_full_doc_`` —
-        ``internal_agent:<caller_instance_id>`` source on the
-        downstream HumanMessage for agent-tool sends; no ``source``
-        for user-API sends (back-compat)."""
+    def test_provenance_documented_in_full_doc(self):
+        """Quick-win #1 (QW1): the injection provenance marker is
+        documented in ``_full_doc_`` — ``internal_agent:<caller_instance_id>``
+        source on the downstream HumanMessage for agent-tool sends; no
+        ``source`` for user-API sends (back-compat)."""
         from daemon.tools.instance import create_instance_tools
 
         patches = _patch_heavy_helpers()
@@ -938,19 +936,15 @@ class TestReviveOnceGuard:
             t for t in tools if getattr(t, "name", None) == "send_message"
         )
         # Normalize whitespace: the docs line-wrap the phrases.
-        docstring = " ".join(send_message_tool.description.split())
         full_doc = " ".join(send_message_tool._full_doc_.split())
 
+        # QW1 (Phase 0): provenance notes live in ``_full_doc_`` only.
         for phrase in (
             "Provenance (quick-win #1)",
             "internal_agent:<caller_instance_id>",
             'HumanMessage.additional_kwargs["source"]',
             "user-API injected sends carry no",
         ):
-            assert phrase in docstring, (
-                f"Docstring must document injection provenance "
-                f"({phrase!r}); got: {docstring[:300]!r}"
-            )
             assert phrase in full_doc, (
                 f"_full_doc_ must document injection provenance "
                 f"({phrase!r}); got: {full_doc[:300]!r}"
@@ -2283,7 +2277,7 @@ class TestDocstringParity:
     ordering sentence appears in BOTH.
     """
 
-    def test_w5_ordering_sentence_in_docstring_and_full_doc(self):
+    def test_w5_ordering_sentence_in_full_doc(self):
         from daemon.tools.instance import create_instance_tools
 
         patches = _patch_heavy_helpers()
@@ -2302,25 +2296,21 @@ class TestDocstringParity:
         )
         # The tool object's ``description`` is the docstring; ``_full_doc_``
         # is the long-form docs.
-        docstring = send_message_tool.description
         full_doc = send_message_tool._full_doc_
 
-        # W5 ordering sentence verbatim.
+        # QW1 (Phase 0): W5 ordering sentence lives in ``_full_doc_`` only.
         w5_sentence = (
             "Delivery is FIFO but may interleave with concurrent senders "
             "— do not assume order between injection and enqueue. "
             "Injections land before child reports in the same wake-up turn."
         )
-        assert w5_sentence in docstring, (
-            f"Docstring must contain W5 ordering sentence; got: {docstring[:300]!r}"
-        )
         assert w5_sentence in full_doc, (
             f"_full_doc_ must contain W5 ordering sentence; got: {full_doc[:300]!r}"
         )
 
-    def test_docstring_full_doc_share_paused_rejection_text(self):
-        """The PAUSED rejection text MUST appear verbatim in both
-        docstring and ``_full_doc_`` (D10 parity + R-O1 verbatim)."""
+    def test_paused_rejection_text_in_full_doc(self):
+        """The PAUSED rejection text MUST appear verbatim in ``_full_doc_``
+        (R-O1 verbatim; QW1 moved it out of the slim docstring)."""
         from daemon.tools.instance import create_instance_tools
 
         patches = _patch_heavy_helpers()
@@ -2337,16 +2327,15 @@ class TestDocstringParity:
         send_message_tool = next(
             t for t in tools if getattr(t, "name", None) == "send_message"
         )
-        docstring = send_message_tool.description
         full_doc = send_message_tool._full_doc_
 
+        # QW1 (Phase 0): PAUSED text lives in ``_full_doc_`` only.
         paused_phrase = "Paused instances cannot receive messages"
-        assert paused_phrase in docstring
         assert paused_phrase in full_doc
 
-    def test_docstring_full_doc_share_w3_stranding_caveat(self):
-        """The W3 stranding sentence MUST appear verbatim in both
-        docstring and ``_full_doc_`` (leader decision b)."""
+    def test_w3_stranding_caveat_in_full_doc(self):
+        """The W3 stranding sentence MUST appear verbatim in ``_full_doc_``
+        (leader decision b; QW1 moved it out of the slim docstring)."""
         from daemon.tools.instance import create_instance_tools
 
         patches = _patch_heavy_helpers()
@@ -2363,11 +2352,10 @@ class TestDocstringParity:
         send_message_tool = next(
             t for t in tools if getattr(t, "name", None) == "send_message"
         )
-        docstring = send_message_tool.description
         full_doc = send_message_tool._full_doc_
 
+        # QW1 (Phase 0): W3 stranding caveat lives in ``_full_doc_`` only.
         w3_phrase = "pause-loss parity with the user messages API"
-        assert w3_phrase in docstring
         assert w3_phrase in full_doc
 
 

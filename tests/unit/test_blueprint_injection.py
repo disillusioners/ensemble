@@ -24,6 +24,8 @@ matcher call sites use ``AsyncMock``.
 
 from __future__ import annotations
 
+import os
+
 import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -152,7 +154,13 @@ class TestBuildBlueprintBlockText:
                 score=0.62,
             ),
         ]
-        text = _build_blueprint_block_text(bps)
+        # QW3 (Phase 0): full verbatim rendering is now gated behind
+        # ENSEMBLE_BLUEPRINT_PROGRESSIVE=0 (default is the compact index).
+        os.environ["ENSEMBLE_BLUEPRINT_PROGRESSIVE"] = "0"
+        try:
+            text = _build_blueprint_block_text(bps)
+        finally:
+            os.environ.pop("ENSEMBLE_BLUEPRINT_PROGRESSIVE", None)
 
         # Header enumerates both
         assert "Matched Project Blueprints:" in text
