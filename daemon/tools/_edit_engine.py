@@ -654,7 +654,12 @@ def _render_replacement_block(
     D5).
 
     Returns (new_block_lines, indentation_adjusted).
+
+    An empty new_string renders to ZERO lines (deletion) — no indent is
+    synthesized, since there is no content to indent.
     """
+    if new_string == "":
+        return [], False
     content_lines = normalize_newlines(new_string).split("\n")
     matched_first_indent = (
         _leading_indent(strip_line_terminator(matched_block[0]))
@@ -747,9 +752,12 @@ def _exact_level(
             if cs > ce:
                 cs = ce
             affected.append(_range(cs, ce))
+            # D8: lines_added is the number of lines the rendered
+            # replacement occupies — 0 for an empty new_string.
+            lines_added_total += 0
         else:
             affected.append(_range(start_line, end_line))
-        lines_added_total += max(1, end_line - start_line + 1)
+            lines_added_total += end_line - start_line + 1
 
     return ReplaceOutcome(
         strategy_used=MATCH_MODE_EXACT,
