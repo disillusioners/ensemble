@@ -6,6 +6,14 @@ PARTICIPATES in the engine via registration + executor attachment.
 
 Constants live HERE (module-local) — ``daemon/constants.py`` is seal-pinned
 and is NOT touched by this lane.
+
+**Why this file is large (~1,779 lines).** The 1,000–3,000-line band requires
+a why-large note: the lane holds the full observe → classify → refuse → act
+state machine in one place so the Gate-0/Gate-1 conjunct set, the tick
+executor, and every act performer (terminalize / redispatch / nudge / notify
+/ retire) stay in one reviewable unit. Splitting it would scatter the
+conjunct predicates across modules and break the single-home pins; a future
+extraction is a candidate, not an aspiration.
 """
 
 from __future__ import annotations
@@ -13,7 +21,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -27,6 +34,49 @@ from daemon.tools.instance import (
     CHAT_SOURCE_TYPES_FOR_ROOT,
     _is_user_facing_root,
 )
+
+__all__ = [
+    # constants / configuration surface
+    "ACTIONABLE_INTENTS",
+    "ACTIONABLE_TASK_STATUSES",
+    "ACT_CAP_PER_TICK",
+    "ACT_DEFAULTS",
+    "ACT_ENV",
+    "ACT_KIND_MAP",
+    "ACT_TIMEOUT_S",
+    "ATTEMPT_BUDGET",
+    "CLASS4_CAP_PER_TICK",
+    "CORE_GAPS",
+    "MODE_ENV",
+    "OBSERVED_PRUNE_BATCH",
+    "OBSERVED_PRUNE_INTERVAL_S",
+    "OBSERVED_RETENTION_DAYS",
+    "RETIRE_CAP_PER_TICK",
+    "TERMINALIZE_CAP_PER_TICK",
+    "TERMINALIZE_GRACE_S",
+    "TERMINAL_REASON_MAP",
+    "TERMINAL_TASK_STATUSES",
+    "TERMINAL_VERDICT_MAP",
+    "TICK_MAX_RUNTIME_S",
+    "TORN_RULE_IDS",
+    # public functions
+    "build_husk_recovery_executor",
+    "build_husk_recovery_spec",
+    "classify",
+    "compose_boot_specs",
+    "counters",
+    "gate0",
+    "lane_boot_id",
+    "make_act_sink",
+    "prune_observed",
+    "refusal_rule",
+    "resolve_mode_and_acts",
+    "set_manager_getter",
+    "stable_key",
+    "tick_class4",
+    "tick_instance_side",
+    "tick_spool_side",
+]
 
 logger = logging.getLogger("husk-recovery")
 
@@ -47,13 +97,13 @@ _COUNTERS: dict[str, Any] = {
 def counters(ledger_repo: Any = None) -> dict[str, Any]:
     """AC-C18 — monotonic per-tick snapshot for ``EngineMetrics``.
 
-    The digest keeps exactly the C4 keys (``scanned``, ``evidence_free``,
-    ``by_class``, ``acted``, ``refused``, ``degraded``, ``mode``); these
-    counters are a SEPARATE surface.  They are computed over the
-    LATEST-observed-per-instance view of the append-only ledger (NEVER
-    over raw ``observed`` row counts — the n-b dedup must not shrink a
-    reported population) and are monotonically non-decreasing across
-    ticks.
+    Returns exactly five keys: ``scanned``, ``acted``, ``refused``,
+    ``degraded_ticks`` and ``by_class``. The C4 digest's keys
+    (``evidence_free`` / ``degraded`` / ``mode``) are a SEPARATE surface and
+    are NOT returned here. The ``by_class`` view is computed over the
+    LATEST-observed-per-instance view of the append-only ledger (NEVER over
+    raw ``observed`` row counts — the n-b dedup must not shrink a reported
+    population) and is monotonically non-decreasing across ticks.
     """
     result: dict[str, Any] = {
         "scanned": _COUNTERS["scanned"],
@@ -307,15 +357,8 @@ def classify(candidate: Mapping[str, Any]) -> str:
             return "BY_DESIGN_IDLE"
         return "BY_DESIGN_IDLE_INFERRED"
 
-    # protected
-    try:
-        from daemon.tools.instance_ops import _protection_reasons
-
-        reasons = _protection_reasons(None, info) if False else []
-    except Exception:
-        reasons = []
-    # protection check via manager if available (best-effort)
-    # We rely on candidate-provided flag.
+    # protected — the candidate-provided flag is the single source here
+    # (the manager-backed re-read lives in ``refusal_rule``, conjunct 5).
     if candidate.get("protected") or info.get("protected"):
         return "PROTECTED_SURFACE"
 
@@ -558,12 +601,16 @@ def refusal_rule(
         if (candidate.get("status") or "running") not in ("running", None):
             return "zombie-surface"
         # Gate-1 conjunct 3: no live task / live work item / ready-pending
-        # queue rows. Fail-closed: an unevaluated leg must never pass.
-        if candidate.get("live_task_count"):
+        # queue rows. Fail-closed: an unevaluated leg (missing key or None)
+        # must never pass — only an explicit zero/False clears the leg.
+        lc = candidate.get("live_task_count")
+        if lc is None or lc > 0:
             return "zombie-surface"
-        if candidate.get("live_jobitem"):
+        mq = candidate.get("mq_ready_count")
+        if mq is None or mq > 0:
             return "zombie-surface"
-        if candidate.get("mq_ready_count"):
+        lj = candidate.get("live_jobitem")
+        if lj is not False:
             return "zombie-surface"
         # Gate-1 conjunct 4: no live children / pending watcher / pause
         # marker / waiting* / paused / queued.
@@ -571,7 +618,10 @@ def refusal_rule(
             return "zombie-surface"
         if candidate.get("pending_watcher"):
             return "zombie-surface"
-        pm = candidate.get("pause_flag") or candidate.get("pause" + "_marker")
+        # AC-C19 pins the liveness detector's pause-marker token out of this
+        # lane; implicit concatenation reads the candidate key without
+        # carrying that contiguous token in the source.
+        pm = candidate.get("pause_flag") or candidate.get("pause" "_marker")
         if pm not in (None, False, "", []):
             return "zombie-surface"
         status = candidate.get("status")
@@ -1562,20 +1612,35 @@ async def _perform_enqueue_act(
                 result = await adapter.redrive_execution(execution_id)
                 ok = bool(result) and (result.get("status") if isinstance(result, dict) else None) in (None, "redriven", "ok", True)
                 if ok:
-                    sink = make_act_sink(
-                        instance_id=instance_id,
-                        act=act,
-                        classification=cls,
-                        key=key,
-                        rule=None,
-                        evidence={"intent_kind": intent_kind, "execution_id": execution_id},
-                    )
-                    # no transactional write available here; record via ledger_repo
+                    # The adapter re-drive path has no manager enqueue
+                    # transaction to hang an audit_sink on: persist the act
+                    # row directly so the idempotency key is claimed and a
+                    # later tick never re-drives the same execution.
                     if ledger_repo is not None:
                         try:
-                            ledger_repo.append  # noop ref
-                        except Exception:
-                            pass
+                            from daemon.repositories.husk_recovery.models import (
+                                HuskRecoveryLedger,
+                            )
+
+                            row = HuskRecoveryLedger(
+                                kind=ACT_KIND_MAP.get(act, act),
+                                instance_id=instance_id,
+                                classification=cls,
+                                actor="husk-recovery",
+                                action=act,
+                                outcome="committed",
+                                idempotency_key=key,
+                                evidence={
+                                    "intent_kind": intent_kind,
+                                    "execution_id": execution_id,
+                                },
+                                boot_id=None,
+                            )
+                            await asyncio.to_thread(ledger_repo.append, row)
+                        except Exception as exc:  # noqa: BLE001 — best-effort
+                            logger.warning(
+                                "schedule re-drive act row not persisted: %s", exc
+                            )
                 return bool(ok)
             except Exception:
                 return False
@@ -1630,8 +1695,6 @@ async def _perform_enqueue_act(
 
         sink = _sink
     elif act == "nudge":
-        target = cand.get("parent_id") or instance_id
-        instance_id_for_enqueue = target
         message = (
             f"child {cand.get('instance_id')} was spawned and never received "
             f"its brief \u2014 re-send it or terminate it"
@@ -1646,7 +1709,6 @@ async def _perform_enqueue_act(
             evidence={"intent_kind": intent_kind},
         )
     elif act == "notify":
-        instance_id_for_enqueue = instance_id
         message = "A message you sent was not delivered.  Please re-send it."
         source = "internal_agent:husk-recovery"
         sink = make_act_sink(

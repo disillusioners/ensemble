@@ -135,6 +135,26 @@ def test_gate1_live_work_legs_refuse_zombie_surface(field, value):
     ) == "zombie-surface"
 
 
+@pytest.mark.parametrize(
+    "field", ["live_task_count", "mq_ready_count", "live_jobitem"]
+)
+@pytest.mark.parametrize("unset", ["missing", "none"])
+def test_gate1_unset_live_work_legs_fail_closed(field, unset):
+    """An unevaluated gate-1 live-work leg (key absent or None) refuses.
+
+    Only an explicit 0 / False clears the leg — a missing leg must never
+    be read as "no live work" and let a class-4 act through.
+    """
+    cand = _zombie()
+    if unset == "missing":
+        cand.pop(field, None)
+    else:
+        cand[field] = None
+    assert lane.refusal_rule(
+        cand, "ZOMBIE_TERMINALIZE_TO_MATCH", "act", {"terminalize": True}
+    ) == "zombie-surface"
+
+
 def test_gate1_clean_legs_pass():
     cand = _zombie(task_terminal_age_seconds=1200, lane_age_seconds=900)
     assert lane.refusal_rule(
@@ -266,6 +286,47 @@ def test_schedule_redrive_uses_adapter_and_never_refires_slot(loop_, monkeypatch
     assert sched.redriven[0] == cand["schedule_key"]
     assert sched.fired == []
     assert mgr.enqueues == []  # no message enqueue for a schedule re-drive
+
+
+def test_schedule_redrive_persists_act_row_and_claims_key(loop_, monkeypatch):
+    """The adapter re-drive records a committed act row with the key claimed."""
+    _env(monkeypatch)
+    engine = _db()
+    sched = _FakeScheduler()
+    mgr = _FakeManager(scheduler_adapter=sched, engine=engine)
+
+    class _LedgerRepo:
+        def __init__(self, engine):
+            self.engine = engine
+
+        def append(self, row):
+            with Session(self.engine) as session:
+                session.add(row)
+                session.commit()
+
+    ledger = _LedgerRepo(engine)
+    cand = {
+        "instance_id": "inst-shape",
+        "classification": "RECOVERABLE_REDISPATCHABLE",
+        "intent_kind": "schedule-fire",
+        "schedule_key": "scheduler:scheduler:slot:2026-11-28T01:00:00+00:00",
+    }
+    ok = asyncio.run_coroutine_threadsafe(
+        lane._perform_enqueue_act(
+            mgr, cand, "key-sched-ledger", ledger, loop_.loop
+        ),
+        loop_.loop,
+    ).result(timeout=5)
+    assert ok is True
+    assert len(sched.redriven) == 1
+    with Session(engine) as session:
+        rows = session.query(HuskRecoveryLedger).all()
+    assert len(rows) == 1
+    assert rows[0].kind == "redispatched"
+    assert rows[0].action == "redispatch"
+    assert rows[0].outcome == "committed"
+    assert rows[0].idempotency_key == "key-sched-ledger"
+    assert rows[0].evidence["execution_id"] == cand["schedule_key"]
 
 
 def test_t1_spool_without_instance_is_refused_no_instance(loop_, monkeypatch):

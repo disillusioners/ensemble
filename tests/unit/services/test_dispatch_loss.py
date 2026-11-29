@@ -63,6 +63,15 @@ def test_no_message_text_is_stored_even_if_detail_carries_it(repo):
     assert row.detail["attempt"] == "2"
 
 
+def test_error_fingerprint_is_preserved_but_text_is_still_dropped(repo):
+    """The registry's ``error_fp`` survives the allowlist; content does not."""
+    dispatch_loss.configure_loss_repository(repo)
+    _call(detail={"error_fp": "sha256:abc123", "content": "SECRET TEXT"})
+    row = repo.latest_per_instance(["instance-1"])["instance-1"]
+    assert row.detail["error_fp"] == "sha256:abc123"
+    assert "SECRET TEXT" not in str(row.detail)
+
+
 def test_repository_failure_fails_open_with_one_warning(repo, caplog):
     class Exploding:
         def append(self, row):

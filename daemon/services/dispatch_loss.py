@@ -45,6 +45,7 @@ _DETAIL_ALLOWED_KEYS: frozenset[str] = frozenset(
         "instance_id",
         "attempt",
         "idempotency_key",
+        "error_fp",
     }
 )
 
