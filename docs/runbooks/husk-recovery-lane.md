@@ -89,6 +89,27 @@ SELECT classification, count(*) FROM husk_recovery_ledger
 
 The detector's read surface renders per row: `intent` (the dispatch-intent stamp kind: `inbound-message` / `schedule-fire` / `spawn-brief` / `none-by-design` / absent), `by_design` (`stamped` — an explicit `none-by-design` stamp; `inferred` — the structural conversation test on a legacy row; `none`), `classification` (the 18-code vocabulary above), and `lane_disposition`. **How to read the by-design lists:** `BY_DESIGN_IDLE_INFERRED` rows are a SEPARATE list, not husks — an operator seeing a session there does nothing; the husk list is actionable-candidates only (Gate 0: when a stamp is PRESENT it decides — `none-by-design` ⇒ exempt whatever the structure; `inbound-message` on a conversation root ⇒ a CANDIDATE, the lost-Discord-inbound case). The mapping's `message_id IS NULL` is NOT a signal (12 of 14 Discord-root mappings carry NULL — the normal state).
 
+## 6b. Reading `instance_health` — the by-design lists
+
+`instance_health` (the wedge report — `daemon/tools/instance_read.py:1112`, `async def instance_health(stale_minutes=...)`) runs SEVEN read-only detectors and never repairs anything. It is a DIFFERENT surface from the `instance_read` husk list of §6 (which is the detector's classification read surface); `instance_health` is the operator's WEDGE report. The by-design lists live ON the seventh detector row (`never-dispatched-husk`), not at the top level of the payload.
+
+**What `stale_minutes` does — and does NOT do.** It sets the idle threshold in seconds (`threshold_seconds = stale_minutes * 60`) for the FIRST SIX detectors (`stale-running`, `waiting-on-a-dead-parent`, `question-paused-without-task-row`, `zombie-pending`, `orphans`, `failed-with-unreported-result`). It does NOT touch the seventh detector: `never-dispatched-husk` uses its own age floor `DEFAULT_HUSK_MIN_AGE_SECONDS` (86400 s) — a husk is aged ≥ 24 h regardless of the `stale_minutes` you pass. Passing `stale_minutes=90` will not hide a 25-hour husk, and `stale_minutes=1` will not surface a 23-hour one.
+
+**The seventh detector's extra fields** (`daemon/tools/instance_read.py`, `_build_health_report` at `:1872`; the Gate-0 helper at `:1641` `_husk_gate0`; the row builder at `:1674` `_by_design_row`): in addition to the standard row shape (`detector`, `instances`, `count`, `disagreement_pin`), the `never-dispatched-husk` row carries:
+- `by_design_stamped` — rows that WOULD have been husks but were exempted because an explicit `none-by-design` stamp was present (a positive declaration — e.g. `none-by-design/slash-new`, `none-by-design/operator-mapping`).
+- `by_design_inferred` — rows that WOULD have been husks but were exempted by the STRUCTURAL conversation test on a legacy (pre-stamp) row.
+- `evidence_legs` — `"ok"` or `"degraded"`; `"degraded"` means an evidence leg could not run, so the husk `count` is a LOWER BOUND, not the truth.
+Each by-design row carries `instance_id`, `agent_id`, `status`, `idle_seconds` (the AGE since `created_at` — a husk never did anything, so "idle since" has no answer), `pause_marker`, `detail` (e.g. `"by-design idle (stamped); intent=none-by-design; excluded from the husk list and count"`), `intent`, `by_design` (`"stamped"` or `"inferred"`), `parent_id`, `source_type`.
+
+**How to read the by-design lists — they are EVIDENCE, not defects:**
+- A by-design row is a session the detector PROVED would otherwise be a husk candidate, but Gate 0 (`_husk_gate0`) exempted it. It is reported so an operator can DISAGREE with the exemption — not because anything is broken.
+- `by_design_stamped` (`by_design="stamped"`) maps to the ledger classification **`BY_DESIGN_IDLE`** — the operator (or the `/new` path) declared it a session. If you believe it is actually a husk, the stamp is wrong: fix the stamp, do not delete the row.
+- `by_design_inferred` (`by_design="inferred"`) maps to **`BY_DESIGN_IDLE_INFERRED`** — a pre-stamp row whose structural kind is a conversation (Gate 0's `_is_user_facing_root(parent_id, source_type)`). The specimen `4ae353b5` lands here. If you disagree, the disagreement is about the structural test, not about this row.
+- Neither list is a husk, and neither counts toward `total_flagged`'s husk contribution. The husk `count` is the actionable population only.
+- Relation to the class-4 family: `SESSION_IDLE_BY_DESIGN` (a running root with a COMPLETED latest task — the lane's observe-only class) is a DIFFERENT class produced by the lane's class-4 classifier, NOT by `instance_health`. `instance_health` does not render class-4 rows; the lane does (ledger `observed` rows + the detector report). Do not conflate the two.
+
+**Operator disagreement playbook:** a by-design row you think is a husk is a disagreement about the EXEMPTION, not about the detector. Check (in order): (1) does the row carry a `none-by-design` stamp that should not be there? (2) for inferred rows, is `source_type` actually `discord`/a conversation source, or was it mis-stamped? (3) is the row's `age` past the 24 h floor? If all three hold and you still disagree, file it as a routed finding — the lane never auto-acts on a by-design row.
+
 ## 7. Rollback / disable
 
 - Stop the lane entirely: `SERVICES_HUSK_RECOVERY_USE_ENGINE=0` (tick-scoped, no restart — level 3 read per tick).
