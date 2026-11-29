@@ -9041,8 +9041,9 @@ class InstanceManager:
         For ROOT instances (no parent), also fires the wedge-resolution hook
         ``_process_child_completion_and_notify_parent``: this re-evaluates the
         root-completion gate so the dead-letter wedge closes event-driven.
-        ``_send_error_report`` is a no-op for roots (no parent to notify),
-        so the gate hook is the only path that can transition a wedged root
+        ``_send_error_report`` is a no-op for roots on this call path
+        (explicit opt-out — husk-recovery Seam E / E-1, ruling E-Q1), so
+        the gate hook is the only path that can transition a wedged root
         out of WAITING_CHILDREN.
 
         Args:
