@@ -807,12 +807,11 @@ class TestApplyPatch:
         data2 = _json(res2)
         assert data2["success"] is False
         assert data2["error"] == "INVALID_PARAMS"
-        # replace_all with replace_lines op presence (phase B)
-        res3 = _invoke(target, start_line=1, end_line=1, new_string="b", operation="replace_lines")
+        # replace_all is forbidden with replace_lines (phase B wired)
+        res3 = _invoke(target, start_line=1, end_line=1, new_string="b", operation="replace_lines", replace_all=True)
         data3 = _json(res3)
         assert data3["success"] is False
         assert data3["error"] == "INVALID_PARAMS"
-        assert "not yet available" in data3["message"]
 
 
 # ---------------------------------------------------------------------------
@@ -1073,3 +1072,442 @@ class TestFixG2BothNoNewlineMarkers:
         assert data["lines_removed"] == 0
         assert target.read_bytes() == b"a\nb\nc"
         assert not target.read_bytes().endswith(b"\n")
+
+
+# ---------------------------------------------------------------------------
+# Phase B — replace_lines / insert / delete
+# ---------------------------------------------------------------------------
+
+
+class TestPhaseBReplaceLines:
+    def test_valid_lf(self, tmp_path):
+        target = tmp_path / "rl.txt"
+        target.write_text("l1\nl2\nl3\nl4\n", encoding="utf-8")
+        res = _invoke(target, operation="replace_lines", start_line=2, end_line=3, new_string="X\nY")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["lines_added"] == 2
+        assert data["lines_removed"] == 2
+        assert data["matched_ranges"] == [{"start_line": 2, "end_line": 3}]
+        assert target.read_bytes() == b"l1\nX\nY\nl4\n"
+
+    def test_crlf_untouched_preserved(self, tmp_path):
+        target = tmp_path / "rlc.txt"
+        target.write_bytes(b"l1\r\nl2\r\nl3\r\nl4\r\n")
+        res = _invoke(target, operation="replace_lines", start_line=2, end_line=2, new_string="X")
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"l1\r\nX\r\nl3\r\nl4\r\n"
+
+    def test_empty_deletes(self, tmp_path):
+        target = tmp_path / "rle.txt"
+        target.write_text("l1\nl2\nl3\n", encoding="utf-8")
+        res = _invoke(target, operation="replace_lines", start_line=2, end_line=2, new_string="")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["lines_added"] == 0
+        assert data["lines_removed"] == 1
+        assert target.read_bytes() == b"l1\nl3\n"
+
+    def test_invalid_ranges(self, tmp_path):
+        target = tmp_path / "rlv.txt"
+        target.write_text("a\nb\nc\n", encoding="utf-8")
+        lc = 3
+        for sl, el in [(0, 1), (1, 0), (2, 1), (1, 4), (1, 3)]:
+            if sl == 1 and el == 3:
+                continue
+            res = _invoke(target, operation="replace_lines", start_line=sl, end_line=el, new_string="X")
+            data = _json(res)
+            assert data["success"] is False
+            assert data["error"] == "INVALID_LINE_RANGE", (sl, el, data)
+            assert str(lc) in data["message"]
+        # non-int
+        res = _invoke(target, operation="replace_lines", start_line="a", end_line=1, new_string="X")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_LINE_RANGE"
+
+    def test_expected_content_match(self, tmp_path):
+        target = tmp_path / "rlec.txt"
+        target.write_text("l1\nl2\nl3\n", encoding="utf-8")
+        res = _invoke(target, operation="replace_lines", start_line=2, end_line=2, new_string="X", expected_content="l2")
+        data = _json(res)
+        assert data["success"] is True
+
+    def test_expected_content_crlf_equiv(self, tmp_path):
+        target = tmp_path / "rlecc.txt"
+        target.write_bytes(b"l1\r\nl2\r\nl3\r\n")
+        res = _invoke(target, operation="replace_lines", start_line=2, end_line=2, new_string="X", expected_content="l2\n")
+        data = _json(res)
+        assert data["success"] is True
+
+    def test_expected_content_mismatch(self, tmp_path):
+        target = tmp_path / "rlecm.txt"
+        target.write_text("l1\nl2\nl3\n", encoding="utf-8")
+        original = target.read_bytes()
+        res = _invoke(target, operation="replace_lines", start_line=2, end_line=2, new_string="X", expected_content="nope")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "STALE_CONTENT"
+        assert target.read_bytes() == original
+
+    def test_expected_hash_mismatch(self, tmp_path):
+        target = tmp_path / "rlh.txt"
+        target.write_text("l1\nl2\nl3\n", encoding="utf-8")
+        original = target.read_bytes()
+        res = _invoke(target, operation="replace_lines", start_line=2, end_line=2, new_string="X", expected_hash="0" * 64)
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "STALE_CONTENT"
+        assert target.read_bytes() == original
+
+    def test_cas_stale(self, tmp_path, monkeypatch):
+        import os
+        target = tmp_path / "rlcas.txt"
+        target.write_text("l1\nl2\nl3\n", encoding="utf-8")
+        original = target.read_bytes()
+        real_fsync = os.fsync
+        fired = {"n": 0}
+
+        def racing_fsync(fd):
+            real_fsync(fd)
+            if fired["n"] == 0:
+                fired["n"] += 1
+                target.write_bytes(b"EXTERNAL\n")
+
+        monkeypatch.setattr(os, "fsync", racing_fsync)
+        res = _invoke(target, operation="replace_lines", start_line=2, end_line=2, new_string="X")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "STALE_CONTENT"
+        assert target.read_bytes() == b"EXTERNAL\n"
+
+
+class TestPhaseBDelete:
+    def test_valid_first(self, tmp_path):
+        target = tmp_path / "d.txt"
+        target.write_text("a\nb\nc\n", encoding="utf-8")
+        res = _invoke(target, operation="delete", start_line=1, end_line=1)
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"b\nc\n"
+        assert data["matched_ranges"] == [{"start_line": 1, "end_line": 1}]
+
+    def test_valid_middle(self, tmp_path):
+        target = tmp_path / "dm.txt"
+        target.write_text("a\nb\nc\n", encoding="utf-8")
+        res = _invoke(target, operation="delete", start_line=2, end_line=2)
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"a\nc\n"
+
+    def test_valid_last(self, tmp_path):
+        target = tmp_path / "dl.txt"
+        target.write_text("a\nb\nc\n", encoding="utf-8")
+        res = _invoke(target, operation="delete", start_line=3, end_line=3)
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"a\nb\n"
+
+    def test_valid_whole(self, tmp_path):
+        target = tmp_path / "dw.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        res = _invoke(target, operation="delete", start_line=1, end_line=2)
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b""
+
+    def test_invalid(self, tmp_path):
+        target = tmp_path / "di.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        res = _invoke(target, operation="delete", start_line=0, end_line=1)
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_LINE_RANGE"
+
+    def test_forbidden_replace_all(self, tmp_path):
+        target = tmp_path / "df.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        res = _invoke(target, operation="delete", start_line=1, end_line=1, replace_all=True)
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+
+
+class TestPhaseBInsert:
+    def test_before_first(self, tmp_path):
+        target = tmp_path / "i1.txt"
+        target.write_text("a\nb\nc\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="X\n", position="before", line=1)
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"X\na\nb\nc\n"
+
+    def test_after_middle(self, tmp_path):
+        target = tmp_path / "i2.txt"
+        target.write_text("a\nb\nc\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="X\n", position="after", line=2)
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"a\nb\nX\nc\n"
+
+    def test_before_append(self, tmp_path):
+        target = tmp_path / "i3.txt"
+        target.write_bytes(b"a\nb")
+        res = _invoke(target, operation="insert", content="X\n", position="before", line=3)
+        data = _json(res)
+        assert data["success"] is True
+        assert data.get("trailing_newline_added") is True
+        assert target.read_bytes() == b"a\nb\nX\n"
+
+    def test_after_last_append_with_trailing_eol(self, tmp_path):
+        target = tmp_path / "i4.txt"
+        target.write_bytes(b"a\nb")
+        res = _invoke(target, operation="insert", content="X\n", position="after", line=2)
+        data = _json(res)
+        assert data["success"] is True
+        assert data.get("trailing_newline_added") is True
+        assert target.read_bytes() == b"a\nb\nX\n"
+
+    def test_after_last_append_without_trailing_eol(self, tmp_path):
+        target = tmp_path / "i5.txt"
+        target.write_bytes(b"a\nb")
+        res = _invoke(target, operation="insert", content="X", position="after", line=2)
+        data = _json(res)
+        assert data["success"] is True
+        assert data.get("trailing_newline_added") is True
+        assert target.read_bytes() == b"a\nb\nX"
+
+    def test_content_with_trailing_newline(self, tmp_path):
+        target = tmp_path / "i6.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="X\nY\n", position="before", line=2)
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"a\nX\nY\nb\n"
+
+    def test_content_without_trailing_newline(self, tmp_path):
+        target = tmp_path / "i7.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="X\nY", position="before", line=2)
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"a\nX\nYb\n"
+
+    def test_anchor_before(self, tmp_path):
+        target = tmp_path / "ia.txt"
+        target.write_text("foo\nbar\nbaz\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="Q\n", position="before", anchor="bar")
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"foo\nQ\nbar\nbaz\n"
+
+    def test_anchor_after(self, tmp_path):
+        target = tmp_path / "ib.txt"
+        target.write_text("foo\nbar\nbaz\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="Q\n", position="after", anchor="bar")
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"foo\nbar\nQ\nbaz\n"
+
+    def test_anchor_not_found(self, tmp_path):
+        target = tmp_path / "ic.txt"
+        target.write_text("foo\nbar\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="Q", position="after", anchor="nope")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "OLD_STRING_NOT_FOUND"
+
+    def test_anchor_ambiguous(self, tmp_path):
+        target = tmp_path / "id.txt"
+        target.write_text("x\nx\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="Q", position="after", anchor="x")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "AMBIGUOUS_MATCH"
+        assert data["candidates"] == [{"start_line": 1, "end_line": 1}, {"start_line": 2, "end_line": 2}]
+
+    def test_anchor_with_newline_invalid(self, tmp_path):
+        target = tmp_path / "ie.txt"
+        target.write_text("foo\nbar\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="Q", position="after", anchor="foo\nbar")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+
+    def test_missing_content(self, tmp_path):
+        target = tmp_path / "if.txt"
+        target.write_text("a\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", position="before", line=1)
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+
+    def test_missing_position(self, tmp_path):
+        target = tmp_path / "ig.txt"
+        target.write_text("a\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="Q", line=1)
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+
+    def test_both_line_and_anchor(self, tmp_path):
+        target = tmp_path / "ih.txt"
+        target.write_text("a\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="Q", position="before", line=1, anchor="a")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+
+    def test_neither_line_nor_anchor(self, tmp_path):
+        target = tmp_path / "ii.txt"
+        target.write_text("a\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="Q", position="before")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+
+    def test_line_out_of_range(self, tmp_path):
+        target = tmp_path / "ij.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="Q", position="before", line=5)
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_LINE_RANGE"
+
+    def test_crlf_rendering(self, tmp_path):
+        target = tmp_path / "icrlf.txt"
+        target.write_bytes(b"a\r\nb\r\n")
+        res = _invoke(target, operation="insert", content="X\n", position="after", line=1)
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"a\r\nX\r\nb\r\n"
+
+    def test_matched_ranges_empty(self, tmp_path):
+        target = tmp_path / "im.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="X\n", position="before", line=1)
+        data = _json(res)
+        assert data["success"] is True
+        assert data["matched_ranges"] == []
+
+    def test_cas_stale(self, tmp_path, monkeypatch):
+        import os
+        target = tmp_path / "icas.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        original = target.read_bytes()
+        real_fsync = os.fsync
+        fired = {"n": 0}
+
+        def racing_fsync(fd):
+            real_fsync(fd)
+            if fired["n"] == 0:
+                fired["n"] += 1
+                target.write_bytes(b"EXTERNAL\n")
+
+        monkeypatch.setattr(os, "fsync", racing_fsync)
+        res = _invoke(target, operation="insert", content="X\n", position="before", line=1)
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "STALE_CONTENT"
+        assert target.read_bytes() == b"EXTERNAL\n"
+
+    def test_expected_hash_mismatch(self, tmp_path):
+        target = tmp_path / "ih.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        original = target.read_bytes()
+        res = _invoke(target, operation="insert", content="X\n", position="before", line=1, expected_hash="0" * 64)
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "STALE_CONTENT"
+        assert target.read_bytes() == original
+
+
+class TestPhaseBOperationDefault:
+    def test_new_params_without_operation_returns_json_replace(self, tmp_path):
+        target = tmp_path / "od.txt"
+        target.write_text("hello world\n", encoding="utf-8")
+        res = _invoke(target, old_string="hello", new_string="hi", match_mode="exact")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["strategy_used"] == "exact"
+        assert isinstance(data, dict)
+
+    def test_new_params_missing_required_returns_invalid_params(self, tmp_path):
+        target = tmp_path / "od2.txt"
+        target.write_text("hello world\n", encoding="utf-8")
+        res = _invoke(target, expected_hash="abc")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PARAMS"
+        assert "old_string" in data["message"] or "new_string" in data["message"]
+
+    def test_legacy_shape_unchanged(self, tmp_path):
+        target = tmp_path / "od3.txt"
+        target.write_text("hello world\n", encoding="utf-8")
+        res = _invoke(target, old_string="hello", new_string="hi")
+        assert res == f"SUCCESS: Replaced 1 occurrence in {target}"
+
+
+class TestPhaseBApplyPatchMatchedRanges:
+    def test_pure_insertion_hunk_bracket(self, tmp_path):
+        target = tmp_path / "pi.txt"
+        target.write_text("b\nc\n", encoding="utf-8")
+        patch = "--- a/pi.txt\n+++ b/pi.txt\n@@ -0,0 +1,1 @@\n+a\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["matched_ranges"] == [{"start_line": 1, "end_line": 1}]
+
+    def test_replace_matched_ranges(self, tmp_path):
+        target = tmp_path / "rm.txt"
+        target.write_text("a\nb\nc\na\nb\nc\n", encoding="utf-8")
+        res = _invoke(target, old_string="a\nb", new_string="X", operation="replace", replace_all=True)
+        data = _json(res)
+        assert data["success"] is True
+        assert data["matched_ranges"] == [{"start_line": 1, "end_line": 2}, {"start_line": 4, "end_line": 5}]
+
+    def test_apply_patch_matched_ranges_normal(self, tmp_path):
+        target = tmp_path / "ap.txt"
+        target.write_text("a\nb\nc\n", encoding="utf-8")
+        patch = "--- a/ap.txt\n+++ b/ap.txt\n@@ -2,1 +2,1 @@\n-b\n+B\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["matched_ranges"] == [{"start_line": 2, "end_line": 2}]
+
+
+class TestPhaseBEnvelopeKeys:
+    def test_replace_keys(self, tmp_path):
+        target = tmp_path / "ek.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        res = _invoke(target, old_string="a", new_string="A", operation="replace")
+        data = _json(res)
+        for k in ("success", "operation", "path", "strategy_used", "lines_added", "lines_removed", "affected_ranges", "matched_ranges", "hash_before", "hash_after", "message"):
+            assert k in data, k
+
+    def test_insert_keys(self, tmp_path):
+        target = tmp_path / "ek2.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        res = _invoke(target, operation="insert", content="X\n", position="before", line=1)
+        data = _json(res)
+        for k in ("success", "operation", "path", "strategy_used", "lines_added", "lines_removed", "affected_ranges", "matched_ranges", "hash_before", "hash_after", "message"):
+            assert k in data, k
+        assert data["matched_ranges"] == []
+
+    def test_delete_keys(self, tmp_path):
+        target = tmp_path / "ek3.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        res = _invoke(target, operation="delete", start_line=1, end_line=1)
+        data = _json(res)
+        for k in ("success", "operation", "path", "strategy_used", "lines_added", "lines_removed", "affected_ranges", "matched_ranges", "hash_before", "hash_after", "message"):
+            assert k in data, k
+
+    def test_apply_patch_keys(self, tmp_path):
+        target = tmp_path / "ek4.txt"
+        target.write_text("a\nb\n", encoding="utf-8")
+        patch = "--- a/ek4.txt\n+++ b/ek4.txt\n@@ -1,1 +1,1 @@\n-a\n+A\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        for k in ("success", "operation", "path", "strategy_used", "lines_added", "lines_removed", "affected_ranges", "matched_ranges", "hunks_applied", "patch_offsets", "hash_before", "hash_after", "message"):
+            assert k in data, k
