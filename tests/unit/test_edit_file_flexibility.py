@@ -1530,3 +1530,88 @@ class TestPhaseBTrailingNewlineFlagNegative:
         assert data2["success"] is True
         assert data2.get("trailing_newline_added") is not True
         assert target2.read_bytes() == b"a\nX\nb\nc\n"
+
+
+# ---------------------------------------------------------------------------
+# Reviewer-feedback regression tests (7 findings)
+# ---------------------------------------------------------------------------
+
+
+class TestReviewFeedback:
+    def test_new_string_contains_old_string(self, tmp_path):
+        target = tmp_path / "ns.txt"
+        target.write_text("foo bar\n", encoding="utf-8")
+        res = _invoke(target, old_string="foo", new_string="foobar", operation="replace")
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_text() == "foobar bar\n"
+        # second shape
+        target2 = tmp_path / "ns2.txt"
+        target2.write_text("x = 1\n", encoding="utf-8")
+        res2 = _invoke(target2, old_string="x", new_string="x + 1", operation="replace")
+        data2 = _json(res2)
+        assert data2["success"] is True
+        assert target2.read_text() == "x + 1 = 1\n"
+
+    def test_fuzzy_absent_needle_not_io_error(self, tmp_path):
+        target = tmp_path / "fz.txt"
+        target.write_text("hello world\n", encoding="utf-8")
+        res = _invoke(target, old_string="zzzzzzzzzz", new_string="R", operation="replace", match_mode="fuzzy")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "OLD_STRING_NOT_FOUND"
+        assert data.get("match_count") == 0
+        assert "strategies_tried" in data
+        assert data["error"] != "IO_ERROR"
+
+    def test_midfile_no_newline_marker_invalid(self, tmp_path):
+        target = tmp_path / "mn.txt"
+        target.write_bytes(b"a\nb\nc\n")
+        original = target.read_bytes()
+        patch = (
+            "--- a/mn.txt\n+++ b/mn.txt\n"
+            "@@ -1,3 +1,4 @@\n"
+            " a\n"
+            " b\n"
+            "\\ No newline at end of file\n"
+            " c\n"
+            "+d\n"
+        )
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PATCH_FORMAT"
+        assert target.read_bytes() == original
+
+    def test_midfile_deletion_affected_range(self, tmp_path):
+        target = tmp_path / "md.txt"
+        target.write_text("a\nb\nc\nd\ne\n", encoding="utf-8")
+        res = _invoke(target, old_string="c", new_string="", operation="replace")
+        data = _json(res)
+        assert data["success"] is True
+        # deletion at line 3 -> bracket {2,3} (not a char offset / bottom)
+        assert data["affected_ranges"] == [{"start_line": 2, "end_line": 3}]
+
+    def test_added_line_starting_pp(self, tmp_path):
+        target = tmp_path / "pp.txt"
+        target.write_text("a\n", encoding="utf-8")
+        patch = "--- a/pp.txt\n+++ b/pp.txt\n@@ -1,1 +1,2 @@\n a\n+++counter;\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        assert target.read_bytes() == b"a\n++counter;\n"
+
+    def test_reindent_no_double_indent(self, tmp_path):
+        target = tmp_path / "ri.txt"
+        target.write_text("    a = 1\n    b = 2\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="a = 1\nb = 2",
+            new_string="    a = 9\n    b = 10",
+            operation="replace",
+            match_mode="normalized",
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data["indentation_adjusted"] is False
+        assert target.read_text() == "    a = 9\n    b = 10\n"
