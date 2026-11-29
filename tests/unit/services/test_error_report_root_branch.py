@@ -78,6 +78,9 @@ def test_root_already_terminal_no_write(db_engine, terminal):
 
 
 # ── AC-E2(a): child-block hash pin ────────────────────────────────────────
+# Pinned span: "    def _send_error_report_db_sync(" -> "    def _config("
+# = the WHOLE _send_error_report_db_sync function (stronger than the child
+# block alone).
 CHILD_BLOCK_SHA256 = "4c9870fb08a364f6a9190afbad10c652b221674670651d5340a9e38447ddc1b1"
 
 
@@ -106,11 +109,12 @@ def test_ac_e2b_child_transcript(db_engine):
     with patch("daemon.services.dependency_bus.get_dependency_bus", return_value=bus):
         asyncio.run(svc._send_error_report(instance_id=child_id, error="boom", error_type="execution_error", message_id=None))
 
-    # NOTE (defect reported): with the bus present, db_sync does not commit
-    # the child-status write (no session.commit() on the bus path), so the
-    # DB row stays "running". The enqueue below still fires (async caller).
-    # Asserting the parent-side enqueue (the observable, committed-by-caller
-    # effect) rather than the uncommitted child status.
+    # NOTE: child status persistence on the bus-present path is NOT
+    # asserted here — routed finding F29 (pre-existing; child block
+    # byte-identical by ruling): db_sync has no session.commit() on the
+    # bus-present / all_children_done path, so the child row may stay
+    # non-terminal. Only the parent-side enqueue (observable, committed
+    # by the async caller) is asserted.
 
     # exactly one enqueue with internal_error_report source
     calls = [c for c in mgr.enqueue_message.call_args_list]
@@ -143,7 +147,8 @@ def test_ac_e2c_root_zero_parent_side_calls(db_engine):
 
 
 # ── AC-E5: one lifecycle event ─────────────────────────────────────────────
-def test_ac_e5_one_lifecycle_event():
+def test_e5_placeholder_root_report_no_crash():
+    """NOT AC-E5 — real AC-E5 wiring lands with E-3 (handle_message_processing_error)."""
     if not hasattr(ErrorReportingService, "_terminalize_root_on_failure"):
         pytest.skip("HEAD-only (E-1)")
     # recording events service
