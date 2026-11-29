@@ -604,7 +604,7 @@ Rule: a torn pair is identified by the ABSENCE of a later write given the presen
 
 ### D7.9 — CYCLE-2 CORRECTION (live census 2026-11-28 05:03Z — binding; supersedes D7.1's secondary-confirmation rule, D7.1.4's exclusion wording, and D7.2's `completed → completed` verdict)
 
-**Evidence:** `evidence.md` §5 (14 flagged ids; 12 of 14 Discord-root Ari mappings carry `message_id IS NULL` — the census fact behind (1) — the signal was DROPPED; 3 leader roots `running` with completed tasks; 7 completed-latest children; parent `51239018` `waiting_children` ≥ 29 h on child `2f964ca3`).
+**Evidence:** `evidence.md` §5 (14 flagged ids; 12 of 14 Discord-root Ari mappings carry `message_id IS NULL` — the census fact behind (1) — the signal was DROPPED; 3 leader roots `running` with completed tasks — DB status `running`; classified `SESSION_IDLE_BY_DESIGN` (the census wording is a historical snapshot, the classification is the interpretation); 7 completed-latest children; parent `51239018` `waiting_children` ≥ 29 h on child `2f964ca3`).
 
 **1. The mapping `discord.message_id IS NULL` signal is DROPPED entirely** — from the design and from every pin. It is the NORMAL state of these mappings (sessions predating any `/new` path and a live `waiting_children` session included), not a discriminator. (D7.1's "secondary confirmation", D3.8's third conjunct and T3's wording are superseded to that extent.)
 

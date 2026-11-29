@@ -88,7 +88,7 @@ Scope: the 14 currently flagged instances + the engine tables + all 14 Discord-r
 | orphan-watcher | **954 runs / 24 h**, all shadow | the pilot is dormant too |
 | Discord-root Ari mappings with `message_id IS NULL` | **12 of 14** — including sessions minted 11-09…11-20 (predating any `/new` path) and a live `waiting_children` session from 11-25 | the mapping NULL is the NORMAL state ⇒ signal DROPPED |
 | Discord mapping rows pointing at ids with NO `instances` row | **11 of 14** (dangling) | routed **F25** |
-| Leader ROOTS `running` with a COMPLETED latest task | **3** (awaiting follow-ups, by design) | `SESSION_IDLE_BY_DESIGN` — not a defect, not counted |
+| Leader ROOTS `running` with a COMPLETED latest task | **3** (awaiting follow-ups, by design) | `SESSION_IDLE_BY_DESIGN` — not a defect, not counted. **DB status `running`; classified `SESSION_IDLE_BY_DESIGN` — the census wording is a historical snapshot, the classification is the interpretation** |
 | CHILDREN with a COMPLETED latest task | **7**; parent `51239018` in `waiting_children` ≥ 29 h on child `2f964ca3` whose carrier completed 39 h ago | `COMPLETED_NOT_LANDED_CHILD` (surface-only); routed **F24** |
 | Stale-running detector on a heartbeating worker | fires on a live 65-min turn — `instances.last_activity_at` does not advance during a turn | routed **F26** (same root as F18) |
 | `#data-center` inbounds | NONE landed after **11:41:37Z** on any instance | no live inbound to reconcile at census time |
