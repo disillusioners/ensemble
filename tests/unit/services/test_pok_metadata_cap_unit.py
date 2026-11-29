@@ -115,9 +115,12 @@ DESIGN_LITERAL_EXACT_NAMES: frozenset[str] = frozenset(
 
 
 class TestAC6AllowlistVerbatim:
-    def test_named_allowlisted_key_renders_verbatim_untruncated(self) -> None:
+    def test_named_allowlisted_key_renders_verbatim_untruncated(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """THE AC6 pin: ari_plane_tracking_policy renders whole — fails if
         absent or truncated. 50,000 chars of policy text must survive."""
+        # AC6/AC15 legacy hatch contract — valid only with ENSEMBLE_METADATA_ABSOLUTE_CAP=0
+        # (QW5 supersedes the hatch; default ON sheds allowlisted keys by priority).
+        monkeypatch.setenv("ENSEMBLE_METADATA_ABSOLUTE_CAP", "0")
         big = "ari-plane-tracking-rule " * 2_000  # 50,000 chars
         section = _format_project_json_section(
             _project({"ari_plane_tracking_policy": big}), []
@@ -126,12 +129,15 @@ class TestAC6AllowlistVerbatim:
         body = _section_body(section)["metadata"]["ari_plane_tracking_policy"]
         assert body == big, "allowlisted value was truncated or altered"
 
-    def test_all_exact_families_render_verbatim(self) -> None:
+    def test_all_exact_families_render_verbatim(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Every exact name of §4.8 renders whole in one payload.
 
         Values exceed the per-key cap deliberately: if any name were
         removed from the allowlist, its value would come back truncated
         (this pin catches membership removal, not just value alteration)."""
+        # AC6/AC15 legacy hatch contract — valid only with ENSEMBLE_METADATA_ABSOLUTE_CAP=0
+        # (QW5 supersedes the hatch; default ON sheds allowlisted keys by priority).
+        monkeypatch.setenv("ENSEMBLE_METADATA_ABSOLUTE_CAP", "0")
         values = {
             name: f"policy-body-for-{name} " * 100 for name in DESIGN_LITERAL_EXACT_NAMES
         }
@@ -235,8 +241,11 @@ class TestAC6BlockCap:
 
 
 class TestAC15RecoveryPath:
-    def test_allowlist_survives_block_cap_pressure(self) -> None:
+    def test_allowlist_survives_block_cap_pressure(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Under pressure the allowlisted keys stay verbatim; the bulk drops."""
+        # AC6/AC15 legacy hatch contract — valid only with ENSEMBLE_METADATA_ABSOLUTE_CAP=0
+        # (QW5 supersedes the hatch; default ON sheds allowlisted keys by priority).
+        monkeypatch.setenv("ENSEMBLE_METADATA_ABSOLUTE_CAP", "0")
         ceremony = "ceremony-note " * 2_000  # ~28,000c — bigger than the cap alone
         bulk = {f"bulk_{i:02d}": "b" * 2_100 for i in range(20)}
         section = _format_project_json_section(
