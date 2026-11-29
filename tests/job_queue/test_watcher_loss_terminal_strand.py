@@ -1597,6 +1597,20 @@ class TestBackstopReachability:
                     "r": ROOT, "t": TESTER, "g": GHOST,
                 },
             )
+        # Witness rows must be stale too (W7): add a task row for the
+        # non-ghost terminal member so freshest_witness_at is 7h old.
+        stale_iso = (now_utc_naive() - timedelta(hours=7)).isoformat()
+        with strand_harness.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO task (work_id, task_type, instance_id, status, "
+                    "retry_count, retry_scheduled, cancel_requested, is_deferred, is_background, "
+                    "created_at, started_at, last_heartbeat_at) "
+                    "VALUES (:w, 'process_message', :iid, 'completed', "
+                    "0, 0, 0, 0, 0, :ts, :ts, :ts)"
+                ),
+                {"w": str(__import__("uuid").uuid4()), "iid": TESTER, "ts": stale_iso},
+            )
         verdict = await _mlg.evaluate_mission_live(
             instance_repository=strand_harness.instance_repo,
             instance_id=ROOT,

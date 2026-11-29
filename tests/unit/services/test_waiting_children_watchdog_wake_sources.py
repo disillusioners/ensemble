@@ -42,6 +42,25 @@ branch without edits.
 """
 
 from __future__ import annotations
+# liveness-instrument-truth lane — P2 fix pass: collection-time import
+# provenance (plan-overview §10 base-leg rule). Must run BEFORE any
+# daemon.* import resolves, so a wrong-tree import fails collection
+# instead of faking a base leg.
+from pathlib import Path as _P2ProvPath
+
+_P2_REPO_ROOT = _P2ProvPath(__file__).resolve().parents[3]
+
+import daemon as _p2_prov_daemon  # noqa: E402
+
+assert _P2ProvPath(_p2_prov_daemon.__file__).resolve().is_relative_to(_P2_REPO_ROOT), (
+    f"wrong-tree import: daemon={_p2_prov_daemon.__file__} is not under {_P2_REPO_ROOT}"
+)
+
+print(
+    f"IMPORT_PROVENANCE daemon_package={_p2_prov_daemon.__file__} "
+    f"repo_root={_P2_REPO_ROOT}"
+)
+
 
 import inspect
 from types import SimpleNamespace
@@ -58,6 +77,19 @@ from daemon.repositories.instance.repository import SQLModelInstanceRepository
 from daemon.services.waiting_children_watchdog import WaitingChildrenWatchdog
 
 WEDGE_PREFIX = "system:watchdog"
+
+
+@pytest.fixture(autouse=True)
+def _p2_leg5_predicate(monkeypatch):
+    """P2-8 fixture amendment: the shared predicate is decisive
+    (settled ⇒ False) on these mock-engine fixtures, so Leg 5 does not
+    collapse the wedge-notice scenarios into UNKNOWN. No assertion is
+    changed. The commission-raising case overrides this patch."""
+    import daemon.services.waiting_children_watchdog as _wcw
+    monkeypatch.setattr(
+        _wcw, "anchor_has_unsettled_commission",
+        lambda engine, instance_id: False,
+    )
 
 
 # ─── Core fixtures ───────────────────────────────────────────────────────────
@@ -533,6 +565,15 @@ class TestTriStateFailClosed:
             )
             mrs.commission_repository = lambda: cr
             manager._mission_record_service = mrs
+
+            def _raise_predicate(engine, instance_id):
+                raise RuntimeError("leg5 down")
+
+            monkeypatch.setattr(
+                "daemon.services.waiting_children_watchdog."
+                "anchor_has_unsettled_commission",
+                _raise_predicate,
+            )
         else:
             raise AssertionError(leg)
         await w.run_once()

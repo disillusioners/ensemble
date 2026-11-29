@@ -946,6 +946,30 @@ class TestF1LaneGuardAnchorNeutralityPin:
             parent_id="inst-e1-worker",
             last_activity_at=stale,
         )
+        # Witness rows must be stale too (W7): backdate the worker's
+        # existing tasks so freshest_witness_at is 9h old.
+        stale_iso = stale.isoformat()
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE task SET created_at = :ts, started_at = :ts, "
+                    "last_heartbeat_at = :ts "
+                    "WHERE instance_id = :iid"
+                ),
+                {"ts": stale_iso, "iid": "inst-e1-worker"},
+            )
+            # Witness row for the member (non-root) so freshest_witness_at
+            # is stale (9h) instead of unknown.
+            conn.execute(
+                text(
+                    "INSERT INTO task (work_id, task_type, instance_id, status, "
+                    "retry_count, retry_scheduled, cancel_requested, is_deferred, is_background, "
+                    "created_at, started_at, last_heartbeat_at) "
+                    "VALUES (:w, 'process_message', :iid, 'pending', "
+                    "0, 0, 0, 0, 0, :ts, :ts, :ts)"
+                ),
+                {"w": str(__import__("uuid").uuid4()), "iid": "inst-e1-member", "ts": stale_iso},
+            )
         jq = _boundary_mock(repository)
         service = _make_service(
             engine=engine,

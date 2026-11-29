@@ -36,6 +36,25 @@ admission_state writer / JobItem creator / work_id mint site.
 """
 
 from __future__ import annotations
+# liveness-instrument-truth lane — P2 fix pass: collection-time import
+# provenance (plan-overview §10 base-leg rule). Must run BEFORE any
+# daemon.* import resolves, so a wrong-tree import fails collection
+# instead of faking a base leg.
+from pathlib import Path as _P2ProvPath
+
+_P2_REPO_ROOT = _P2ProvPath(__file__).resolve().parents[3]
+
+import daemon as _p2_prov_daemon  # noqa: E402
+
+assert _P2ProvPath(_p2_prov_daemon.__file__).resolve().is_relative_to(_P2_REPO_ROOT), (
+    f"wrong-tree import: daemon={_p2_prov_daemon.__file__} is not under {_P2_REPO_ROOT}"
+)
+
+print(
+    f"IMPORT_PROVENANCE daemon_package={_p2_prov_daemon.__file__} "
+    f"repo_root={_P2_REPO_ROOT}"
+)
+
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock
@@ -50,9 +69,22 @@ def _build_manager_mock():
     """Build a mock manager exposing the ``enqueue_message`` surface."""
     mgr = MagicMock()
     mgr.enqueue_message = AsyncMock()
+    # P2-8b fixture amendment: bind the W-B graph-task seam so the
+    # REQUIRED witness probe is decisive (False = no live graph task).
+    mgr.has_live_graph_task = MagicMock(return_value=False)
     # Track calls (the return value is unused for the watchdog,
     # which only checks that ``enqueue_message`` was awaited).
     return mgr
+
+
+@pytest.fixture(autouse=True)
+def _p2_liveness_fixtures(monkeypatch):
+    """Bind the P2 seams on the doubles; no assertion is changed."""
+    import daemon.services.waiting_children_watchdog as _wcw
+    monkeypatch.setattr(
+        _wcw, "anchor_has_unsettled_commission",
+        lambda engine, instance_id: False, raising=False,
+    )
 
 
 def _build_repo_mock(
@@ -110,10 +142,19 @@ def _build_watchdog(
     """Build a WaitingChildrenWatchdog with the mock collaborators."""
     from daemon.services.waiting_children_watchdog import WaitingChildrenWatchdog
 
+    # P2-8b fixture amendment: bind the live-only heartbeat witness
+    # (False = no recent heartbeat on a genuinely hung child).
+    task_repo = MagicMock()
+    task_repo.child_has_recent_live_heartbeat = MagicMock(return_value=False)
+    task_repo.child_has_recent_heartbeat = MagicMock(return_value=False)
+    task_repo.list_live_delivery_tasks_for_instance = MagicMock(return_value=[])
+    task_repo.list_live_process_report_carriers_for_instance = MagicMock(return_value=[])
+    manager._task_repo = task_repo
     return WaitingChildrenWatchdog(
         instance_repository=repo,
         manager=manager,
         enabled=True,
+        task_repository=task_repo,
         interval_seconds=interval_seconds,
         hang_threshold_seconds=hang_threshold_seconds,
         escalation_nudge_count=escalation_nudge_count,

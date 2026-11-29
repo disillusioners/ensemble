@@ -1045,6 +1045,15 @@ class TestP11BootNoBehaviorChange:
         # of 84124b57..HEAD carried it before this fix), so it sanctions
         # exactly this lane's own hunk and no other lane's.
         "scheduled-fire-supervisor",
+        # ── LIVENESS-INSTRUMENT-TRUTH lane (2026-11-28) — the single marker ──
+        # The lane's sanctioned daemon/manager.py drift: TWO hunks —
+        # (1) the resume-failure block (the dead write repaired with the
+        # CAS form transition_status_if, allowed_from=RESUME_FAILURE_ALLOWED_FROM)
+        # and (2) the module-level constants band carrying the frozen
+        # RESUME_FAILURE_ALLOWED_FROM = ("running",) tuple. Both hunks carry
+        # the "liveness-instrument-truth" marker. Token is disjoint from all
+        # other markers over the span.
+        "liveness-instrument-truth",
     )
 
     # ── THE HUNK-MARKER CHECK'S BLIND SPOT (disclosed, not fixed) ────────

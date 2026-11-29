@@ -1,7 +1,7 @@
 """B3 DB-error fail-closed gap tests (feature/fix-wc-wake-resilience).
 
 These tests close the audit gap where the W-B liveness gate's
-``child_has_recent_heartbeat`` probe is not wrapped in a try/except
+``child_has_recent_live_heartbeat`` probe is not wrapped in a try/except
 around the repo call — the audit flagged that a DB error on the
 heartbeat probe is NOT explicitly fail-closed at the B3 release /
 escalation decision.
@@ -9,15 +9,15 @@ escalation decision.
 Mission spec: "DB-error on heartbeat probe → release WITHHELD
 (fail-closed direction)".
 
-The audit's concern: ``WaitingChildrenWatchdog._has_recent_heartbeat``
+The audit's concern: ``WaitingChildrenWatchdog._has_live_witness``
 (documented at lines 740-857 of
 ``daemon/services/waiting_children_watchdog.py``) calls the repo's
-``child_has_recent_heartbeat(child_id, threshold_seconds)`` and
+``child_has_recent_live_heartbeat(child_id, threshold_seconds)`` and
 returns ``bool(method(...))``. There is NO ``try/except`` around the
 ``method(...)`` call. If the repo raises (e.g.,
 ``sqlalchemy.exc.OperationalError`` on a transient DB blip, or a
 ``TimeoutError`` from a wedged connection pool), the exception
-propagates OUT of ``_has_recent_heartbeat`` and OUT of the per-pair
+propagates OUT of ``_has_live_witness`` and OUT of the per-pair
 loop. The watchdog's per-tick ``try/except Exception`` around the
 per-parent scan catches it — but the broader question is whether
 this is the intended fail-closed direction.
@@ -25,7 +25,7 @@ this is the intended fail-closed direction.
 There are two failure modes to consider:
 
 1. **Propagate-up fail-closed** (current observed behavior per the
-   audit): the exception escapes ``_has_recent_heartbeat``,
+   audit): the exception escapes ``_has_live_witness``,
    bubbles to the per-parent ``try/except`` at line 1267 (catch and
    log; ``stats['errors'] += 1``; advance to next parent). The
    release / escalation decision is NEVER taken on this tick — the
@@ -33,11 +33,13 @@ There are two failure modes to consider:
    escalation branches. **This is fail-closed by accident, not by
    design.**
 
-2. **Wrapped fail-closed** (the mission spec): the helper wraps the
-   repo call in a try/except, catches the DB error, logs at
-   WARNING, and returns False ("no recent heartbeat"). The B3
-   release / escalation then fires on the silent-child assumption —
-   exactly the pre-W-B behavior. **This is fail-closed by design.**
+2. **Wrapped fail-closed** (the contract, re-pointed by
+   liveness-instrument-truth P2-3): the helper wraps the repo call
+   in a try/except, catches the DB error, logs at WARNING, and
+   returns ``None`` (UNKNOWN — the witness cannot decide). The W-B
+   gate then SUPPRESSES the B3 release / escalation for the tick
+   and counts ``legs_unknown_tick`` — a probe fault is never read
+   as "verified absent". **This is fail-closed by design.**
 
 The audit's question: which direction is correct? If the test
 asserts that no release / escalation fires on a DB-error tick
@@ -46,16 +48,35 @@ exception out of the tick, the test is documenting the defect.
 
 The test design follows the audit's "If the real code instead
 propagates the exception out of the tick (audit suspects the
-``_has_recent_heartbeat`` wrapper at waiting_children_watchdog.py:740-859
+``_has_live_witness`` wrapper at waiting_children_watchdog.py:740-859
 does NOT catch repo exceptions), let the test fail with evidence —
 that IS the finding."
 
 Harness: MagicMock manager + MagicMock instance repo + a
-``task_repository`` whose ``child_has_recent_heartbeat`` raises
+``task_repository`` whose ``child_has_recent_live_heartbeat`` raises
 ``sqlalchemy.exc.OperationalError`` on the heartbeat probe.
 """
 
 from __future__ import annotations
+# liveness-instrument-truth lane — P2 fix pass: collection-time import
+# provenance (plan-overview §10 base-leg rule). Must run BEFORE any
+# daemon.* import resolves, so a wrong-tree import fails collection
+# instead of faking a base leg.
+from pathlib import Path as _P2ProvPath
+
+_P2_REPO_ROOT = _P2ProvPath(__file__).resolve().parents[3]
+
+import daemon as _p2_prov_daemon  # noqa: E402
+
+assert _P2ProvPath(_p2_prov_daemon.__file__).resolve().is_relative_to(_P2_REPO_ROOT), (
+    f"wrong-tree import: daemon={_p2_prov_daemon.__file__} is not under {_P2_REPO_ROOT}"
+)
+
+print(
+    f"IMPORT_PROVENANCE daemon_package={_p2_prov_daemon.__file__} "
+    f"repo_root={_P2_REPO_ROOT}"
+)
+
 
 from unittest.mock import AsyncMock, MagicMock
 
@@ -114,7 +135,7 @@ def _build_task_repo_raising(
     *, exception_factory=None,
 ) -> MagicMock:
     """Build a task_repository mock whose
-    ``child_has_recent_heartbeat`` raises on every call.
+    ``child_has_recent_live_heartbeat`` raises on every call.
 
     ``exception_factory`` — optional callable that returns the
     exception instance. Defaults to a function that produces a
@@ -127,7 +148,7 @@ def _build_task_repo_raising(
             return OperationalError("DB blip", params=None, orig=Exception("connection reset"))
 
     repo = MagicMock()
-    repo.child_has_recent_heartbeat = MagicMock(
+    repo.child_has_recent_live_heartbeat = MagicMock(
         side_effect=exception_factory
     )
     return repo
@@ -172,7 +193,7 @@ class TestB3ReleaseFailClosedOnProbeError:
     not see a release-notice row land in MessageQueue while the
     DB is unhealthy.
 
-    The audit observed: ``_has_recent_heartbeat`` (lines 740-857)
+    The audit observed: ``_has_live_witness`` (lines 740-857)
     does NOT wrap the repo call in try/except. The exception
     propagates up to the per-parent ``try/except`` at line 1267,
     which catches ``Exception`` (DB-level included), logs at ERROR,
@@ -257,9 +278,11 @@ class TestB3ReleaseFailClosedOnProbeError:
         # (release + escalation), not the informational base
         # notice; the release+escalation gate is explicitly
         # fail-closed by the helper's
-        # ``return bool(method(...))`` wrapped in
-        # ``try/except Exception: return True`` at
-        # ``waiting_children_watchdog.py:_has_recent_heartbeat``.
+        # ``return None`` (UNKNOWN) in its
+        # ``try/except Exception`` arms at
+        # ``waiting_children_watchdog.py:_has_live_witness``
+        # (liveness-instrument-truth P2-3: a probe fault is UNKNOWN —
+        # never "verified absent", never "assume alive").
         # The base notice is allowed to fire because suppressing
         # it would require incidental broad-catch behavior that
         # the polish item is replacing with explicit fail-closed.
@@ -274,11 +297,11 @@ class TestB3ReleaseFailClosedOnProbeError:
         )
         # The heartbeat probe was consulted at least once (proves
         # the failure mode was reached — not bypassed).
-        assert task_repo.child_has_recent_heartbeat.call_count >= 1, (
+        assert task_repo.child_has_recent_live_heartbeat.call_count >= 1, (
             "Heartbeat probe MUST be consulted on a tick with a "
             "hung child; if it was bypassed, the test setup is "
             "wrong. Got call_count="
-            f"{task_repo.child_has_recent_heartbeat.call_count}"
+            f"{task_repo.child_has_recent_live_heartbeat.call_count}"
         )
         # If the watchdog propagated the exception out of the
         # tick WITHOUT the helper catching it, the test records
@@ -286,15 +309,16 @@ class TestB3ReleaseFailClosedOnProbeError:
         # shape the polish replaces).
         if exception_caught is not None:
             pytest.fail(
-                "FINDING: WaitingChildrenWatchdog._has_recent_heartbeat "
+                "FINDING: WaitingChildrenWatchdog._has_live_witness "
                 "did NOT contain the exception — the helper "
                 "failed to fail-closed, the exception escaped "
                 f"the per-pair scan. exc={exception_caught!r}. "
-                "Mission spec requires explicit fail-closed: the "
-                "helper MUST catch the exception, log at WARNING, "
-                "and return True (assume alive — suppress B3 "
-                "release/escalation). The current explicit try/"
-                "except at waiting_children_watchdog.py:_has_recent_heartbeat "
+                "The contract (liveness-instrument-truth P2-3) "
+                "requires the helper to catch the exception, log at "
+                "WARNING, and return None (UNKNOWN — the W-B gate "
+                "then suppresses B3 release/escalation and counts "
+                "the unknown). The current explicit try/"
+                "except at waiting_children_watchdog.py:_has_live_witness "
                 "keeps the assertion green for the explicit case; "
                 "this branch only fires when the helper regresses."
             )
@@ -311,7 +335,7 @@ class TestB3EscalationFailClosedOnProbeError:
 
     The release and escalation branches are siblings in the B3
     ladder (``waiting_children_watchdog.py:1113-1207``); both gate
-    on ``self._has_recent_heartbeat`` returning False. If the
+    on ``self._has_live_witness`` returning False. If the
     probe raises, both must be withheld.
 
     Same harness as the release test, but with a tighter
@@ -367,23 +391,24 @@ class TestB3EscalationFailClosedOnProbeError:
         # fail-closed target is B3 corrective actions (release +
         # escalation), not the informational base notice.
         # Sibling of the release test's assertion block.
-        assert task_repo.child_has_recent_heartbeat.call_count >= 1, (
+        assert task_repo.child_has_recent_live_heartbeat.call_count >= 1, (
             "Heartbeat probe MUST be consulted on a tick with a "
             "hung child; if it was bypassed, the test setup is "
             "wrong. Got call_count="
-            f"{task_repo.child_has_recent_heartbeat.call_count}"
+            f"{task_repo.child_has_recent_live_heartbeat.call_count}"
         )
         if exception_caught is not None:
             pytest.fail(
-                "FINDING: WaitingChildrenWatchdog._has_recent_heartbeat "
+                "FINDING: WaitingChildrenWatchdog._has_live_witness "
                 "did NOT contain the exception — the helper "
                 "failed to fail-closed, the exception escaped "
                 f"the per-pair scan. exc={exception_caught!r}. "
-                "Mission spec requires explicit fail-closed: the "
-                "helper MUST catch the exception, log at WARNING, "
-                "and return True (assume alive — suppress B3 "
-                "release/escalation). The current explicit try/"
-                "except at waiting_children_watchdog.py:_has_recent_heartbeat "
+                "The contract (liveness-instrument-truth P2-3) "
+                "requires the helper to catch the exception, log at "
+                "WARNING, and return None (UNKNOWN — the W-B gate "
+                "then suppresses B3 release/escalation and counts "
+                "the unknown). The current explicit try/"
+                "except at waiting_children_watchdog.py:_has_live_witness "
                 "keeps the assertion green for the explicit case; "
                 "this branch only fires when the helper regresses."
             )
@@ -456,7 +481,7 @@ class TestB3RecoversAfterProbeError:
 
         # ── Tick 2: probe recovers (returns False). The watchdog
         # resumes its B3 cadence.
-        task_repo.child_has_recent_heartbeat = MagicMock(
+        task_repo.child_has_recent_live_heartbeat = MagicMock(
             return_value=False
         )
         await w.run_once()

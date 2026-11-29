@@ -48,6 +48,25 @@ Test surface:
 """
 
 from __future__ import annotations
+# liveness-instrument-truth lane — P2 fix pass: collection-time import
+# provenance (plan-overview §10 base-leg rule). Must run BEFORE any
+# daemon.* import resolves, so a wrong-tree import fails collection
+# instead of faking a base leg.
+from pathlib import Path as _P2ProvPath
+
+_P2_REPO_ROOT = _P2ProvPath(__file__).resolve().parents[3]
+
+import daemon as _p2_prov_daemon  # noqa: E402
+
+assert _P2ProvPath(_p2_prov_daemon.__file__).resolve().is_relative_to(_P2_REPO_ROOT), (
+    f"wrong-tree import: daemon={_p2_prov_daemon.__file__} is not under {_P2_REPO_ROOT}"
+)
+
+print(
+    f"IMPORT_PROVENANCE daemon_package={_p2_prov_daemon.__file__} "
+    f"repo_root={_P2_REPO_ROOT}"
+)
+
 
 import time
 
@@ -224,10 +243,15 @@ class TestWedgeEpisodeEndPurges:
         )
         task_repo = MagicMock()
         # Live carrier exists → :1517 fires.
-        task_repo.list_live_process_report_carriers_for_instance = (
+        task_repo.list_live_delivery_tasks_for_instance = (
             lambda instance_id: [MagicMock(id=1, instance_id=instance_id)]
         )
-        task_repo.child_has_recent_heartbeat = MagicMock(return_value=False)
+        # liveness-instrument-truth lane — P2 fix pass G9: wire the NEW
+        # witness seam (the watchdog no longer consults
+        # ``child_has_recent_heartbeat``; the old wiring was inert).
+        task_repo.child_has_recent_live_heartbeat = MagicMock(
+            return_value=False
+        )
         w = _build_watchdog(
             manager=manager, repo=repo, task_repo=task_repo,
         )

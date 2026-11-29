@@ -213,6 +213,21 @@ def _insert_tree_member(
         )
 
 
+def _seed_witness(engine, instance_id, when):
+    iso = when.isoformat() if hasattr(when, "isoformat") else str(when)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO task (work_id, task_type, instance_id, status, "
+                "retry_count, retry_scheduled, cancel_requested, is_deferred, is_background, "
+                "created_at, started_at, last_heartbeat_at) "
+                "VALUES (:w, 'process_message', :iid, 'completed', "
+                "0, 0, 0, 0, 0, :ts, :ts, :ts)"
+            ),
+            {"w": str(uuid4()), "iid": instance_id, "ts": iso},
+        )
+
+
 def _add_watch(
     engine,
     *,
@@ -525,6 +540,8 @@ class TestW2QuietTreeFiresBackstop:
             parent_id=root_instance_id,
             last_activity_at=quiet_time,
         )
+        _seed_witness(engine, root_instance_id, quiet_time)
+        _seed_witness(engine, descendant_instance_id, quiet_time)
         _add_watch(
             engine, work_id=work_id,
             instance_id=watcher_id,
@@ -586,6 +603,8 @@ class TestW2QuietTreeFiresBackstop:
             parent_id="root-w2-sentinel",
             last_activity_at=quiet_time,
         )
+        _seed_witness(engine, "root-w2-sentinel", quiet_time)
+        _seed_witness(engine, "desc-w2-sentinel", quiet_time)
 
         async def _drive():
             return await evaluate_mission_live(
@@ -644,6 +663,8 @@ class TestW2QuietTreeFiresBackstop:
             parent_id="root-w2-caplog",
             last_activity_at=quiet_time,
         )
+        _seed_witness(engine, "root-w2-caplog", quiet_time)
+        _seed_witness(engine, "desc-w2-caplog", quiet_time)
 
         work_id = f"wid-w2-caplog-{uuid4().hex[:8]}"
         watcher_id = "watcher-w2-caplog"

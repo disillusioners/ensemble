@@ -326,6 +326,13 @@ INSTANCE_CACHE_MAX_ENTRIES = 64
 # is WARN-logged and retried next cycle, never raised).
 PROJECT_SKILL_GC_INTERVAL_HOURS: float = 24.0
 
+# liveness-instrument-truth: frozen allowed_from tuple for the resume-failure
+# CAS write (P3-4 / D3.12). Passed BY NAME to transition_status_if; a row
+# that is not still `running` (e.g. already completed by a natural
+# completion, or a legitimately-parked waiting_children parent) is NOT
+# clobbered and the call reports "no transition" (WARNING path).
+RESUME_FAILURE_ALLOWED_FROM = ("running",)
+
 
 def _effective_instance_cache_ttl_hours(manager: Any) -> int:
     """Effective post-terminal TTL (hours) for ``manager``'s graph cache.
@@ -17138,15 +17145,27 @@ class InstanceManager:
                             f"{type(notify_err).__name__}: {notify_err}"
                         )
 
-                # Update instance status to ERROR
+                # Update instance status to ERROR (CAS form — liveness-instrument-truth:
+                # never an unconditional terminal write; bound to resume-eligible status).
                 try:
-                    self._instance_repository.update_instance(
-                        instance_id,
-                        status=InstanceStatus.ERROR.value,
-                    )
-                    logger.info(f"[RESUME] instance={instance_id[:8]} status set to ERROR")
-                except Exception:
-                    pass
+                    # liveness-instrument-truth: CAS terminal write — never an
+                    # unconditional ERROR flip (P3-4/D3.12).
+                    transitioned = self._instance_repository.transition_status_if(
+                        instance_id, InstanceStatus.ERROR.value,
+                        allowed_from=RESUME_FAILURE_ALLOWED_FROM)
+                    # liveness-instrument-truth: CAS outcome reported, never
+                    # assumed — a non-transition HOLDS the prior status.
+                    if transitioned:
+                        logger.info(f"[RESUME] instance={instance_id[:8]} status set to ERROR")
+                    else:
+                        logger.warning(
+                            f"[RESUME] instance={instance_id[:8]} no transition — no flip "
+                            f"(row-vanished | status-not-resume-eligible)"
+                        )
+                except Exception as exc:
+                    logger.error(
+                        f"[RESUME] instance={instance_id[:8]} transition_status_if "
+                        f"failed: {type(exc).__name__}")
         finally:
             # W3: Per-instance cleanup runs exactly once — on every
             # exit path of this background task. Without this, an

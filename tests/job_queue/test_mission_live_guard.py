@@ -380,6 +380,13 @@ class TestMissionLiveGuardUnit:
             engine, "root-1", status="running",
             last_activity_at=recent,
         )
+        # Witness seed (liveness-instrument-truth W7): the guard's
+        # recency anchor is a WITNESS row (task.created_at), not
+        # ``last_activity_at`` — a fresh witness row makes this fixture
+        # represent a tree with recent activity.
+        _insert_completed_task(
+            engine, work_id="w-witness-leg-c", instance_id="root-1",
+        )
         repo = SQLModelInstanceRepository(engine=engine)
         verdict = await _mlg.evaluate_mission_live(
             instance_repository=repo,
@@ -398,6 +405,12 @@ class TestMissionLiveGuardUnit:
         _insert_instance(
             engine, "child-2", status="running",
             parent_id="root-2", last_activity_at=recent,
+        )
+        # Witness seed (liveness-instrument-truth W7): the anchor reads
+        # the freshest witness over NON-ROOT members — child-2 needs a
+        # fresh witness row of its own.
+        _insert_completed_task(
+            engine, work_id="w-witness-leg-b", instance_id="child-2",
         )
         repo = SQLModelInstanceRepository(engine=engine)
         verdict = await _mlg.evaluate_mission_live(
@@ -557,6 +570,14 @@ class TestMissionLiveGuardUnit:
             engine, "child-zombie", status="waiting_children",
             parent_id="root-zombie", last_activity_at=stale_activity,
         )
+        # Witness seed (liveness-instrument-truth W7): the backstop's
+        # anchor is a WITNESS row — a witness stamped at the SAME stale
+        # moment preserves the fixture's intent (activity ceased >6h
+        # ago) so the zombie-break path is exercised.
+        _insert_completed_task(
+            engine, work_id="w-witness-u7z", instance_id="child-zombie",
+            completed_at=stale_activity,
+        )
         repo = SQLModelInstanceRepository(engine=engine)
         verdict = await _mlg.evaluate_mission_live(
             instance_repository=repo,
@@ -649,6 +670,14 @@ class TestMissionLiveGuardUnit:
             status="waiting_children",
             parent_id="root-quiet",
             last_activity_at=stale_activity,
+        )
+        # Witness seed (liveness-instrument-truth W7): the backstop's
+        # anchor is a WITNESS row — a witness stamped at the SAME stale
+        # moment preserves the fixture's intent (activity ceased >6h
+        # ago) so the zombie-break path is exercised.
+        _insert_completed_task(
+            engine, work_id="w-witness-quiet", instance_id="child-quiet",
+            completed_at=stale_activity,
         )
         repo = SQLModelInstanceRepository(engine=engine)
         verdict = await _mlg.evaluate_mission_live(

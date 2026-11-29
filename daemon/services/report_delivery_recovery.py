@@ -120,9 +120,10 @@ context-less dispatcher call (d).
 
 **LANE-6 EXCEPTION (G4-r4, 2026-10-05; commit this commit,
  ``decisions.md §12d`` companion note; supersedes the
- G4-r3 exception at commit ``4b601955``).** The seam-(a)
- blanket prohibition above is UNCHANGED for every other
- caller. **The ONE explicit exception is
+ G4-r3 exception at commit ``4b601955``; AMENDED by the
+ liveness-instrument-truth lane — P2-7, 2026-11-28).** The
+ seam-(a) blanket prohibition above is UNCHANGED for every
+ other caller. **The TWO explicit exceptions are
  ``_run_stuck_wake_lane``** (this module, at :1041 —
  the dispatch site), which calls
  ``self._manager.enqueue_message(parent_id, message,
@@ -131,7 +132,24 @@ context-less dispatcher call (d).
  (``run_coroutine_threadsafe(...).result(8.0)`` — the same
  pattern as ``_handle_recover_deferred_report`` at
  ``manager.py:8586-8596`` and the revival seam at
- ``manager.py:9118``).
+ ``manager.py:9118``), **and
+ ``_re_evaluate_mission_anchor``** (this module — the
+ mission→instance re-evaluation hook, P2-7 / D2-10), which
+ calls ``self._manager.enqueue_message(anchor, message,
+ source="system:mission-settled", priority=1, metadata=…)``
+ DIRECTLY from the sweep thread through the SAME manager-loop
+ bridge (``run_coroutine_threadsafe(...).result(8.0)``). Both
+ exceptions carry the SAME deadlock rationale (the
+ cross-loop seam is the point: the wake must land on the
+ manager's own loop, never on an ephemeral one) and the same
+ "wake-only, never a status write" posture — the second
+ exception writes NO instance status either (F-CORE): the
+ messaging service owns the ``waiting_children → RUNNING``
+ auto-resume. No OTHER caller may use seam (a).
+
+ The SECOND sanctioned caller was added by the
+ liveness-instrument-truth lane — P2-7 (the mission→instance
+ re-evaluation hook).
 
   **Why ``enqueue_message`` (and not the G4-r3 call to
   ``_process_child_completion_and_notify_parent``):** the
@@ -498,6 +516,13 @@ MISSION_ABANDON_REASON_WORKER_TERMINAL = "worker_terminal_no_report"
 MISSION_ABANDON_REASON_TTL = "ttl_expired_not_live"
 MISSION_ABANDON_REASON_WORKER_MISSING = "worker_row_missing"
 
+# liveness-instrument-truth lane — P2-7: the mission→instance re-evaluation
+# hook's wake SOURCE (D2-10). It is PREFIX-DISTINCT from every other source
+# family (``system:watchdog``, ``system:watchdog:wedge``,
+# ``system:wedge-resolve``, ``system:resume_wake`` …) so a mission-settled
+# wake is never mistaken for a wedge notice (or counted as one).
+MISSION_SETTLED_WAKE_SOURCE: str = "system:mission-settled"
+
 # The worker-terminal set for R1 — the host's OWN parent-terminal
 # family (``_PARENT_TERMINAL_STATUSES``: COMPLETED / ERROR /
 # TERMINATED / FAILED). ``PAUSED`` / ``WAITING_CHILDREN`` / ``RUNNING``
@@ -621,6 +646,16 @@ class MissionReconciliationLaneResult(LaneResult):
       its OWN counter, exactly like ``masked_probe_errors`` (the same
       house precedent: an OBSERVABILITY probe's fault must not borrow
       ``probe_errors``, whose contract says "the row was HELD").
+    * The last two counters are the liveness-instrument-truth lane's
+      (P2-7): they make the mission→instance re-evaluation hook visible.
+    * ``mission_settled_reevaluations`` — the mission→instance
+      re-evaluation hook (P2-7) WOKE the parked anchor (the
+      ``system:mission-settled`` sentinel was enqueued). One per
+      successful wake.
+    * ``mission_settled_reevaluation_skips`` — the hook did NOT wake
+      the anchor (the anchor is unresolved / not parked / still busy /
+      the ladder is not enforcing / the hook is disabled / the enqueue
+      timed out). Every skip is COUNTED — the hook is never invisible.
     """
 
     abandoned_worker_terminal: int = 0
@@ -635,6 +670,9 @@ class MissionReconciliationLaneResult(LaneResult):
     probe_errors: int = 0
     masked_probe_errors: int = 0
     diagnostic_probe_errors: int = 0
+    # liveness-instrument-truth lane — P2-7: the re-evaluation hook's counters.
+    mission_settled_reevaluations: int = 0
+    mission_settled_reevaluation_skips: int = 0
 
     def to_dict(self) -> dict[str, int]:
         base = super().to_dict()
@@ -652,6 +690,13 @@ class MissionReconciliationLaneResult(LaneResult):
                 "probe_errors": self.probe_errors,
                 "masked_probe_errors": self.masked_probe_errors,
                 "diagnostic_probe_errors": self.diagnostic_probe_errors,
+                # liveness-instrument-truth lane — P2-7: the hook's counters.
+                "mission_settled_reevaluations": (
+                    self.mission_settled_reevaluations
+                ),
+                "mission_settled_reevaluation_skips": (
+                    self.mission_settled_reevaluation_skips
+                ),
             }
         )
         return base
@@ -772,6 +817,8 @@ class ReportDeliveryRecoveryService:
         dependency_bus: Any = None,
         job_repo: Any = None,
         mission_commission_ttl_seconds: int | None = None,
+        # liveness-instrument-truth lane — P2-7: the hook's enablement lever.
+        wake_mission_settled_root: bool = True,
     ) -> None:
         """Initialize the recovery service.
 
@@ -834,6 +881,15 @@ class ReportDeliveryRecoveryService:
                 (the time-bounded fail-MISS backstop). ``None`` → the
                 ``ENSEMBLE_MISSION_COMMISSION_TTL_SECONDS`` env knob
                 (default 21600s = 6h).
+            wake_mission_settled_root: The mission→instance
+                re-evaluation hook's ENABLEMENT lever (P2-7 / D2-11 — the
+                liveness-instrument-truth lane's lever). ``True`` (default)
+                ⇒ retiring the last outstanding commission of a parked
+                ``waiting_children`` anchor wakes that anchor
+                (``system:mission-settled``). ``False`` ⇒ the hook never
+                fires (the skip is counted). This is a REAL lever at the
+                RDR seam — there is NO config knob for it in v1 (D2-14: no
+                ``Field``, no env var, no settings key).
         """
         self._task_repo = task_repo
         self._report_injection_repo = report_injection_repo
@@ -863,6 +919,14 @@ class ReportDeliveryRecoveryService:
         # The unwired-degrade INFO line is logged ONCE per service
         # lifetime (not once per sweep pass).
         self._mission_lane_degrade_logged = False
+        # liveness-instrument-truth lane — P2-7: the hook's enablement lever
+        # (D2-11) + its PER-ANCHOR in-memory guard (LS-2 — belt-and-braces,
+        # never global: a global guard would silently drop a concurrent
+        # retirement for a DIFFERENT anchor). The guard dies with the
+        # process; the DURABLE exactly-once key is the commission row's
+        # guarded transition (LS-1).
+        self._wake_mission_settled_root = bool(wake_mission_settled_root)
+        self._mission_settled_wake_guard: set[str] = set()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -3643,6 +3707,35 @@ class ReportDeliveryRecoveryService:
                                    transition="abandoned", abandon_reason=reason,
                                    commission_id=commission.commission_id,
                                    lag_seconds=_p5_row_age_seconds(commission.created_at))
+            # liveness-instrument-truth lane — P2-7: the mission→instance
+            # re-evaluation hook (D2-10). It sits INSIDE the
+            # ``if enforcing:`` block (LS-3 — ENFORCE-ONLY) and is called
+            # ONLY on the guarded transition's True edge (LS-1).
+            #
+            # liveness-instrument-truth lane — P2-7 (G1): the hook is
+            # EXCEPTION-SAFE at the call site — LS-5 belt-and-braces. An
+            # unexpected fault inside the hook must degrade to
+            # "skip + count" (the wedge notice stays the durable
+            # backstop, LS-4); it must NEVER abort the rest of the lane
+            # pass or the sweep aggregation.
+            try:
+                self._re_evaluate_mission_anchor(commission, out)
+            except Exception as hook_exc:  # noqa: BLE001 — never abort the pass
+                out.mission_settled_reevaluation_skips += 1
+                logger.warning(
+                    "sweep mission_reconciliation mission-settled "
+                    "re-evaluation FAULTED (mission_id=%s, "
+                    "commission_id=%s) — %s: %s; counted as a skip (LS-5)",
+                    commission.mission_id,
+                    commission.commission_id,
+                    type(hook_exc).__name__,
+                    hook_exc,
+                )
+        else:
+            # The dry ladder NEVER re-evaluates (LS-3): the hook is
+            # enforce-only. The skip is COUNTED so the operator can see
+            # that the dry preview would not have woken the anchor.
+            out.mission_settled_reevaluation_skips += 1
         # The DETECTION counters move in every mode (in ``dry`` they are
         # the dry-run evidence that tunes the TTL default).
         if reason == MISSION_ABANDON_REASON_WORKER_TERMINAL:
@@ -3718,6 +3811,30 @@ class ReportDeliveryRecoveryService:
                                    transition="satisfied_on_evidence",
                                    commission_id=commission.commission_id,
                                    lag_seconds=_p5_row_age_seconds(commission.created_at))
+            # liveness-instrument-truth lane — P2-7: the mission→instance
+            # re-evaluation hook (D2-10) — inside the ``if enforcing:``
+            # block (LS-3), on the guarded transition's True edge (LS-1).
+            #
+            # liveness-instrument-truth lane — P2-7 (G1): EXCEPTION-SAFE at
+            # the call site (LS-5 belt-and-braces) — an unexpected fault ⇒
+            # logged + counted as a skip, never an abort of the pass.
+            try:
+                self._re_evaluate_mission_anchor(commission, out)
+            except Exception as hook_exc:  # noqa: BLE001 — never abort the pass
+                out.mission_settled_reevaluation_skips += 1
+                logger.warning(
+                    "sweep mission_reconciliation mission-settled "
+                    "re-evaluation FAULTED (mission_id=%s, "
+                    "commission_id=%s) — %s: %s; counted as a skip (LS-5)",
+                    commission.mission_id,
+                    commission.commission_id,
+                    type(hook_exc).__name__,
+                    hook_exc,
+                )
+        else:
+            # The dry ladder NEVER re-evaluates (LS-3) — the skip is
+            # COUNTED (the operator sees it in the lane counters).
+            out.mission_settled_reevaluation_skips += 1
         out.satisfied_on_evidence += 1
         # WARNING is for sweep ACTIONS only (a REAL ledger write); the
         # dry-run preview is INFO.
@@ -3733,4 +3850,207 @@ class ReportDeliveryRecoveryService:
             commission.worker_instance_id,
             getattr(commission, "lane", ""),
             int(age_seconds),
+        )
+
+    # liveness-instrument-truth lane — P2-7: the mission→instance
+    # re-evaluation hook (D2-10). ONE call site per guarded transition,
+    # so the later central-core migration is a RE-POINT, not a rewrite.
+    #
+    # LOOP SAFETY — the six constraints (LS-1…LS-6) are AUTHORITATIVE in
+    # phase2-plan D2-9b; they are CITED here, never restated:
+    #
+    # * LS-1 — the durable exactly-once key is the commission row's
+    #   GUARDED transition (``rowcount == 1``): this method is called
+    #   ONLY on that edge, and a retired commission is never re-admitted
+    #   by the lane's admission query.
+    # * LS-2 — the in-memory guard is PER-ANCHOR (never global).
+    # * LS-3 — ENFORCE-ONLY placement: the hook's call sites sit INSIDE
+    #   the existing ``if enforcing:`` blocks AND the hook's re-read
+    #   ADDITIONALLY requires ``source == "enforce"`` (D2-10) — the
+    #   boolean adapter erases "settled" from "ladder OFF", so a
+    #   ``dry``/mid-pass flip must never read as settled and fire a
+    #   spurious wake.
+    # * LS-4 — the REAL race is BEFORE the enqueue (nothing is atomic
+    #   across the retirement commit and the enqueue commit): the durable
+    #   backstop is the WATCHDOG's wedge notice, which fires when the
+    #   block releases and no wake source exists. NO status write may
+    #   substitute (F-CORE).
+    # * LS-5 — the enqueue timeout is CAUGHT + COUNTED, never propagated.
+    # * LS-6 — benign extras are accepted and counted.
+    def _re_evaluate_mission_anchor(
+        self,
+        commission: MissionCommission,
+        out: MissionReconciliationLaneResult,
+    ) -> None:
+        """Wake the ANCHOR whose last outstanding commission was retired.
+
+        The trigger is D2-10's conjunction (the transition already
+        returned True — LS-1): the anchor's obligation is SETTLED on the
+        DIRECT re-read (``source == "enforce"`` AND ``unsettled is
+        False`` — LS-3 tightened), the anchor row exists and is
+        ``waiting_children``, the anchor is not busy, the hook is
+        enabled, and the call site sits inside the ``if enforcing:``
+        blocks (LS-3 placement).
+
+        The ACTION is the EXISTING wake-only primitive
+        (``enqueue_message`` — the same seam the manual ping uses), so NO
+        instance status is written here (F-CORE): the messaging service
+        owns the ``waiting_children → RUNNING`` auto-resume. The message
+        is a SENTINEL — never a child re-dispatch (F-HUSK).
+
+        The ANCHOR is woken, never the commissioner (C-5): the anchor
+        lives on the mission's epoch row, so it is resolved with
+        ``read_mission_anchor_instance_id(engine, mission_id)``. A
+        ``None`` anchor ⇒ NO re-evaluation (the skip is counted with
+        reason ``anchor_unresolved``).
+        """
+        # The P1 symbols are imported INSIDE the hook (the same
+        # function-level-import discipline as the gate's reader swap):
+        # the module import block stays untouched, and the hook's
+        # dependencies are visible at the call site that owns them.
+        from daemon.services.mission_record_reads import (
+            read_mission_anchor_instance_id,
+            read_mission_obligation,
+        )
+
+        if not self._wake_mission_settled_root:
+            out.mission_settled_reevaluation_skips += 1
+            logger.info(
+                "sweep mission_reconciliation mission-settled re-evaluation "
+                "SKIPPED (mission_id=%s, commission_id=%s) — "
+                "reason=hook_disabled",
+                commission.mission_id,
+                commission.commission_id,
+            )
+            return
+
+        engine = getattr(self._manager, "_engine", None)
+        anchor = read_mission_anchor_instance_id(engine, commission.mission_id)
+        if anchor is None:
+            out.mission_settled_reevaluation_skips += 1
+            logger.info(
+                "sweep mission_reconciliation mission-settled re-evaluation "
+                "SKIPPED (mission_id=%s, commission_id=%s) — "
+                "reason=anchor_unresolved",
+                commission.mission_id,
+                commission.commission_id,
+            )
+            return
+
+        # LS-2 — the guard is PER-ANCHOR: a retirement for another anchor
+        # is NEVER suppressed by this one. The key is the ANCHOR plus the
+        # retired commission id — a global (anchor-less) key would silently
+        # drop a concurrent retirement for a DIFFERENT anchor.
+        wake_key = f"{anchor}:{commission.commission_id}"
+        if wake_key in self._mission_settled_wake_guard:
+            out.mission_settled_reevaluation_skips += 1
+            return
+
+        # THE predicate (D2-10 ii + LS-3 tightened — review N5): the
+        # anchor's obligation is settled ⇔ the DIRECT re-read reports
+        # ``source == "enforce"`` AND ``unsettled is False``. The
+        # boolean adapter (``anchor_has_unsettled_commission``) erases
+        # the mode axis — a ``source == "inactive"`` obligation (a
+        # mid-pass ladder flip; D2-1's REAL-False rule) would collapse
+        # into "settled" and fire a SPURIOUS wake. ``unsettled is None``
+        # is UNKNOWN — an unknown is NEVER "settled" ⇒ NO re-evaluation
+        # (the LS-4 wedge notice stays the durable backstop).
+        # liveness-instrument-truth lane — P2 fix pass N5: read the
+        # obligation record DIRECTLY (the field names are P1's
+        # ``MissionObligation`` contract) instead of the collapsing
+        # boolean adapter.
+        obligation = read_mission_obligation(engine, anchor)
+        if obligation.source != "enforce" or obligation.unsettled is not False:
+            out.mission_settled_reevaluation_skips += 1
+            return
+
+        try:
+            row = self._instance_repo.get(anchor)
+        except Exception as exc:  # noqa: BLE001 — fail-safe (no wake)
+            out.mission_settled_reevaluation_skips += 1
+            logger.warning(
+                "sweep mission_reconciliation mission-settled re-evaluation "
+                "SKIPPED (anchor=%s..., mission_id=%s, commission_id=%s) — "
+                "the anchor row read failed (%s: %s); reason=anchor_unreadable",
+                anchor[:8],
+                commission.mission_id,
+                commission.commission_id,
+                type(exc).__name__,
+                exc,
+            )
+            return
+        if getattr(row, "status", None) != InstanceStatus.WAITING_CHILDREN.value:
+            out.mission_settled_reevaluation_skips += 1
+            return
+
+        try:
+            busy = self._task_repo.has_instance_busy(anchor)
+        except Exception as exc:  # noqa: BLE001 — fail-closed (busy)
+            # The house precedent (the lanes' busy-check): a busy-check
+            # failure means BUSY — a transient fault must not let the
+            # sweep race a live anchor turn.
+            out.mission_settled_reevaluation_skips += 1
+            logger.warning(
+                "sweep mission_reconciliation mission-settled re-evaluation "
+                "SKIPPED (anchor=%s..., mission_id=%s, commission_id=%s) — "
+                "the busy-check failed (%s: %s); reason=busy_check_failed",
+                anchor[:8],
+                commission.mission_id,
+                commission.commission_id,
+                type(exc).__name__,
+                exc,
+            )
+            return
+        if busy:
+            out.mission_settled_reevaluation_skips += 1
+            return
+
+        message = (
+            "[system:mission-settled] Your mission's outstanding "
+            "commissions are settled — re-evaluate your parked state."
+        )
+        try:
+            loop = self._get_event_loop()
+            coroutine = self._manager.enqueue_message(
+                anchor,
+                message,
+                source=MISSION_SETTLED_WAKE_SOURCE,
+                priority=1,
+                metadata={
+                    "mission_settled": True,
+                    "mission_id": commission.mission_id,
+                    "commission_id": commission.commission_id,
+                },
+            )
+            future = asyncio.run_coroutine_threadsafe(coroutine, loop)
+            future.result(timeout=8.0)
+        except Exception as exc:
+            # LS-5 — the timeout (and any enqueue fault) is CAUGHT +
+            # COUNTED, NEVER propagated: a slow DB must not kill the
+            # sweep thread, and a lost enqueue falls back to LS-4's
+            # wedge-notice backstop.
+            out.mission_settled_reevaluation_skips += 1
+            out.errors += 1
+            logger.warning(
+                "sweep mission_reconciliation mission-settled wake failed "
+                "(anchor=%s..., mission_id=%s, commission_id=%s) — %s: %s; "
+                "the wedge notice remains the durable backstop",
+                anchor[:8],
+                commission.mission_id,
+                commission.commission_id,
+                type(exc).__name__,
+                exc,
+            )
+            return
+
+        self._mission_settled_wake_guard.add(wake_key)
+        out.mission_settled_reevaluations += 1
+        logger.info(
+            "sweep mission_reconciliation mission-settled re-evaluation "
+            "(anchor=%s..., mission_id=%s, commission_id=%s) — the anchor was "
+            "woken (source=%s)",
+            anchor[:8],
+            commission.mission_id,
+            commission.commission_id,
+            MISSION_SETTLED_WAKE_SOURCE,
         )
