@@ -1,3 +1,15 @@
+<!-- edit-file-flexibility-pack-registration-20261129-begin -->
+## EDIT-FILE FLEXIBILITY — PHASE A+B UNIT PACK (NEW 2026-11-29; lane `feature/edit-file-flexibility`, base `3b71dd0c3`)
+
+> **What this block registers.** The Phase A+B `edit_file` flexibility + reliability lane: the two-engine dispatch (legacy byte-for-byte path + JSON new shape), the three-level `replace` cascade, `apply_patch`, and Phase B's `replace_lines` / `insert` / `delete`, with `matched_ranges` (OLD coords) alongside `affected_ranges` (NEW coords) on every success envelope.
+>
+> **Fence state — HERMETIC.** Unit-only, `tmp_path` fixtures; no postgres lane, no live daemon, no write outside `tmp_path`. The pack script owns its fences (per-variable env scrub, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly, `ENSEMBLE_SELF_ENV=dev` normalised with a self-verifying assert, `PYTHONDONTWRITEBYTECODE=1`, dual-layer timeout, `--collect-only` slicing proof, vacuous-verdict guard).
+
+| Pack / leg | Invocation | Scope | Last run | Status |
+|---|---|---|---|---|
+| `edit_file_flexibility_unit_test` (NEW 2026-11-29; lane `feature/edit-file-flexibility`, base `3b71dd0c3`) | `cd $WT && timeout 300 bash test/packs/edit_file_flexibility_unit_test.sh` | `tests/unit/test_edit_file_flexibility.py` (**113**) + `tests/unit/test_filesystem_write_race_fix.py` (**42**) + `tests/unit/test_filesystem_absolute_path.py` (**31**) + `tests/test_prompt_artifact_guards.py` (**36**) — the lane's new flexibility file plus the three legacy gate files that pin the unchanged legacy call shape, atomic writer / CAS / fault injection, path rules, and prompt-artifact refusal. **222 nodes** (mechanical `--collect-only` census at registration: 222 collected, RC=0, 0 collection errors). | 2026-11-29 @ worktree tip (branch `feature/edit-file-flexibility`, base `3b71dd0c3`) | ✅ **PASS 220/220** — 220 passed, 2 platform-skips in 7.74 s; slicing proof `SLICING PROOF: OK (222 nodes collected, expected 222)`; pack exit 0, `RESULT: PASS` |
+<!-- edit-file-flexibility-pack-registration-20261129-end -->
+
 <!-- revive-wedge-component-c-pack-registration-20261126-begin -->
 ## REVIVE-WEDGE TERMINALIZATION (Component C) — PARENT-COMPLETION SEAM (2026-11-26; lane `fix/revive-wedge-terminalization`, base `35ec50e3c`)
 
