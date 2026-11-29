@@ -6,11 +6,11 @@
 #       edit_file flexibility + reliability commission.
 #
 # WHAT IT PINS
-#   tests/unit/test_edit_file_flexibility.py  (113 nodes)
+#   tests/unit/test_edit_file_flexibility.py  (120 nodes)
 #   tests/unit/test_filesystem_write_race_fix.py (42 nodes)
 #   tests/unit/test_filesystem_absolute_path.py (31 nodes)
 #   tests/test_prompt_artifact_guards.py (36 nodes)
-#   Total: 222 nodes (mechanical `--collect-only` census at this freeze).
+#   Total: 229 nodes (mechanical `--collect-only` census at this freeze).
 #
 # CONTRACT (house shape — mirrors pok_gate_prompt_mutations_scratch_unit_test.sh)
 #   - Dual-layer timeout: inner `timeout 280`; caller wraps with 300.
@@ -28,7 +28,7 @@
 set -u
 
 PACK_NAME="edit_file_flexibility_unit_test"
-EXPECTED_NODES=223
+EXPECTED_NODES=229
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 
