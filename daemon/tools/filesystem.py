@@ -2722,10 +2722,13 @@ def edit_file(
                 _oc = record.text.count(record.render(params["old_string"]))
                 if new_text.count(record.render(params["old_string"])) != _oc - outcome.replacements:
                     verify_ok = False
-            # normalized/fuzzy: the byte-equality check above is the gate;
-            # a literal presence check is unsatisfiable after D4 indent
-            # adjustment (the written block is indented, new_string is not),
-            # so it is intentionally not applied there.
+            # D7 new_string presence check: when new_string as written
+            # (EOL-rendered, after any indent adjustment) is non-empty it must
+            # occur in the new content at least once. Empty new_string is a
+            # deletion and skips this check. Count check (exact) is kept above.
+            if outcome.rendered_replacement.strip():
+                if outcome.rendered_replacement not in new_text:
+                    verify_ok = False
             if not verify_ok:
                 restored = _restore_bytes(lock_target, record.raw)
                 return error_payload(
@@ -2975,7 +2978,19 @@ expected vs found), file untouched. Assemble the new content from the
 ORIGINAL lines; hunks must be ascending and non-overlapping.
 
 Report hunks_applied, patch_offsets, lines_added/removed, affected_ranges in
-NEW-file coordinates.
+NEW-file coordinates. affected_ranges for a pure-deletion hunk (no output
+lines) brackets the deletion point: {start_line: hunk_out_start,
+end_line: hunk_out_start + 1} clamped into [1, max(1, new_line_count)]
+(top-of-file -> {1,1}; mid -> {k,k+1}; EOF -> {n,n}; empty file -> {1,1});
+start <= end always.
+
+apply_patch honours "\\ No newline at end of file" wherever it LEGALLY
+appears: after a context or "-" line it asserts the pre-image's last line
+has no EOL (validated against the original; else PATCH_CONFLICT) and, when
+that line is retained as context with output following, it receives the
+file's EOL style so lines are never concatenated; after a "+" line it emits
+that line with no terminator. A marker after a line that is not the last of
+its image -> INVALID_PATCH_FORMAT. Both markers may appear in one hunk.
 
 VERIFICATION (D7)
 =================

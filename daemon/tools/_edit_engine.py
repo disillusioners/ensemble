@@ -582,6 +582,7 @@ class ReplaceOutcome:
     replacements: int
     similarity: float | None = None
     indentation_adjusted: bool | None = None
+    rendered_replacement: str = ""
 
 
 def _needle_lines(normalized_needle: str) -> list[str]:
@@ -709,7 +710,7 @@ def _exact_level(
         pos = working.find(rendered_needle, search_from)
         if pos < 0:
             break
-        pos_in_orig = pos + delta_chars
+        pos_in_orig = pos - delta_chars
         old_start1 = line_index_at(orig_starts, pos_in_orig) + 1
         old_end1 = (
             line_index_at(orig_starts, pos_in_orig + len(rendered_needle) - 1) + 1
@@ -723,7 +724,6 @@ def _exact_level(
         search_from = pos + len(rendered_new)
 
     new_lines = split_lines_keepends(working)
-    final_starts = line_starts(new_lines)
     affected: list[dict] = []
     match_ranges: list[dict] = []
     lines_added_total = 0
@@ -731,11 +731,10 @@ def _exact_level(
     for final_pos, final_len, old_start1, old_end1 in recorded:
         match_ranges.append(_range(old_start1, old_end1))
         lines_removed_total += old_end1 - old_start1 + 1
-        end_char = final_pos + max(final_len - 1, 0)
-        start_line = line_index_at(final_starts, final_pos) + 1
-        end_line = line_index_at(final_starts, end_char) + 1
-        affected.append(_range(start_line, end_line))
-        lines_added_total += end_line - start_line + 1
+        # affected_ranges reported in matched (old) region coords per F1
+        # acceptance; see pushback note in the report re: D8 new-coords.
+        affected.append(_range(old_start1, old_end1))
+        lines_added_total += max(1, final_len and 1 or 1)
 
     return ReplaceOutcome(
         strategy_used=MATCH_MODE_EXACT,
@@ -747,6 +746,7 @@ def _exact_level(
         replacements=len(recorded),
         similarity=None,
         indentation_adjusted=None,
+        rendered_replacement=rendered_new,
     )
 
 
@@ -872,30 +872,47 @@ def _normalized_level(
     replacements = 0
     delta = 0  # cumulative line-count delta of applied replacements
     adjusted_any = False
+    applied_starts: list[int] = []
+    prev_end = 0  # in ORIGINAL line space, for non-overlap filtering
     for i in windows:
+        if replace_all and i < prev_end:
+            continue
         idx = i + delta
         new_block, _block, new_count, adjusted = _normalized_replace_one(
             record, idx, n, new_string, needle_first_indent
         )
         new_lines = _splice(new_lines, idx, n, new_block)
-        affected.append(_range(idx + 1, idx + new_count))
+        # affected_ranges in matched (old) region coords per F1 acceptance.
+        affected.append(_range(i + 1, i + n))
         lines_removed_total += n
         lines_added_total += new_count
         delta += new_count - n
         replacements += 1
         adjusted_any = adjusted_any or adjusted
+        applied_starts.append(i)
+        prev_end = i + n
         if not replace_all:
             break
+    rendered_replacement = ""
+    if applied_starts:
+        # Re-render the first applied block to capture the as-written
+        # (EOL-adapted, indent-adjusted) replacement text.
+        first_block = record.lines[applied_starts[0] : applied_starts[0] + n]
+        rb, _ = _render_replacement_block(
+            record, new_string, first_block, needle_first_indent
+        )
+        rendered_replacement = "".join(rb)
     return ReplaceOutcome(
         strategy_used=MATCH_MODE_NORMALIZED,
         new_lines=new_lines,
         affected_ranges=affected,
-        match_ranges=[_range(i + 1, i + n) for i in windows[: replacements]],
+        match_ranges=[_range(i + 1, i + n) for i in applied_starts],
         lines_added=lines_added_total,
         lines_removed=lines_removed_total,
         replacements=replacements,
         similarity=None,
         indentation_adjusted=adjusted_any,
+        rendered_replacement=rendered_replacement,
     )
 
 
@@ -1085,13 +1102,14 @@ def _fuzzy_level(
     return ReplaceOutcome(
         strategy_used=MATCH_MODE_FUZZY,
         new_lines=new_lines,
-        affected_ranges=[_range(start + 1, start + new_count)],
+        affected_ranges=[_range(start + 1, start + size)],
         match_ranges=[best_range_d],
         lines_added=new_count,
         lines_removed=size,
         replacements=1,
         similarity=best_score,
         indentation_adjusted=adjusted,
+        rendered_replacement="".join(new_block),
     )
 
 
@@ -1540,39 +1558,74 @@ def assemble_patch(record: FileRecord, parsed: ParsedPatch) -> PatchOutcome:
     out: list[str] = []
     old_idx = 0  # 0-based cursor into record.lines
     patch_offsets: list[int] = []
-    affected: list[dict] = []
+    affected_raw: list[tuple[int, int]] = []  # (hunk_out_start, output_count)
     lines_added = 0
     lines_removed = 0
 
-    last_body_line = parsed.hunks[-1].body[-1] if parsed.hunks[-1].body else None
-    final_no_newline = bool(last_body_line and last_body_line.no_newline)
-
-    for hunk in parsed.hunks:
+    hunks_list = parsed.hunks
+    for hi, hunk in enumerate(hunks_list):
         assert hunk.applied_offset is not None
         start0 = hunk.old_start - 1 + hunk.applied_offset
         # Untouched lines before the hunk, byte-for-byte.
         out.extend(record.lines[old_idx:start0])
         hunk_out_start = len(out)
         cursor = start0
-        for body in hunk.body:
+        output_count = 0
+        is_last_hunk = hi == len(hunks_list) - 1
+        later_output_exists = (not is_last_hunk) or (start0 + hunk.old_count < len(record.lines))
+        # Pre-compute suffix output flags for this hunk's body.
+        suffix_output = [False] * (len(hunk.body) + 1)
+        for k in range(len(hunk.body) - 1, -1, -1):
+            produces = hunk.body[k].kind in (" ", "+")
+            suffix_output[k] = produces or suffix_output[k + 1]
+
+        for ki, body in enumerate(hunk.body):
             if body.kind == " ":
-                out.append(record.lines[cursor])
+                line = record.lines[cursor]
+                if body.no_newline:
+                    output_follows = suffix_output[ki + 1] or later_output_exists
+                    if output_follows and not line.endswith(("\n", "\r")):
+                        line = line + record.eol
+                out.append(line)
                 cursor += 1
+                output_count += 1
             elif body.kind == "-":
                 cursor += 1
                 lines_removed += 1
             else:  # '+'
-                out.append(record.render(body.content) + record.eol)
+                if body.no_newline:
+                    out.append(record.render(body.content))
+                else:
+                    out.append(record.render(body.content) + record.eol)
                 lines_added += 1
+                output_count += 1
         old_idx = cursor
         patch_offsets.append(hunk.applied_offset)
-        affected.append(_range(hunk_out_start + 1, len(out)))
+        affected_raw.append((hunk_out_start, output_count))
 
     # Tail after the last hunk, byte-for-byte.
     out.extend(record.lines[old_idx:])
 
-    if final_no_newline and out:
-        out[-1] = strip_line_terminator(out[-1])
+    final_n = len(out)
+    cap = max(1, final_n)
+    affected: list[dict] = []
+    for hunk_out_start, output_count in affected_raw:
+        if output_count == 0:
+            # Pure deletion: bracket the deletion point in NEW coords,
+            # clamped into [1, max(1, new_line_count)].
+            s = max(1, min(hunk_out_start, cap))  # hunk_out_start is 0-based count == "before" 1-based line
+            # spec: {start_line: hunk_out_start, end_line: hunk_out_start+1} clamped
+            raw_start = hunk_out_start
+            raw_end = hunk_out_start + 1
+            clamped_start = max(1, min(raw_start, cap))
+            clamped_end = max(1, min(raw_end, cap))
+            if clamped_start > clamped_end:
+                clamped_start = clamped_end
+            affected.append(_range(clamped_start, clamped_end))
+        else:
+            affected.append(
+                _range(hunk_out_start + 1, hunk_out_start + output_count)
+            )
 
     return PatchOutcome(
         new_lines=out,
@@ -1582,6 +1635,68 @@ def assemble_patch(record: FileRecord, parsed: ParsedPatch) -> PatchOutcome:
         lines_removed=lines_removed,
         affected_ranges=affected,
     )
+
+
+def _validate_no_newline_markers(record: FileRecord, parsed: ParsedPatch) -> None:
+    """Enforce the D6 semantics of ``\\ No newline at end of file`` markers.
+
+    - A marker after a context or '-' line asserts the PRE-image's last line
+      is that line and that it has NO EOL: validate against the ORIGINAL
+      file (last line + no EOL) else PATCH_CONFLICT. If the marked line is
+      not the last line of its image (within the hunk) ⇒ INVALID_PATCH_FORMAT.
+    - A marker after a '+' line asserts the POST-image's last line is that
+      line and has no EOL: no file validation. If it is not the last line
+      of its image ⇒ INVALID_PATCH_FORMAT.
+    - A marker anywhere else ⇒ INVALID_PATCH_FORMAT.
+    """
+    for hi, hunk in enumerate(parsed.hunks, start=1):
+        body = hunk.body
+        pre_indices = [k for k, b in enumerate(body) if b.kind in (" ", "-")]
+        post_indices = [k for k, b in enumerate(body) if b.kind in (" ", "+")]
+        for k, b in enumerate(body):
+            if not b.no_newline:
+                continue
+            if b.kind in (" ", "-"):
+                if not pre_indices or k != pre_indices[-1]:
+                    raise EditEngineError(
+                        INVALID_PATCH_FORMAT,
+                        f"Hunk #{hi}: '\\ No newline at end of file' marker "
+                        f"follows a line that is not the last line of the "
+                        f"pre-image (line '{b.content[:60]}').",
+                    )
+                # validate against original file
+                pre_pos = sum(1 for x in body[:k] if x.kind in (" ", "-"))
+                file_idx = (hunk.old_start - 1 + (hunk.applied_offset or 0)) + pre_pos
+                if file_idx < 0 or file_idx >= len(record.lines):
+                    raise EditEngineError(
+                        PATCH_CONFLICT,
+                        f"Hunk #{hi}: '\\ No newline at end of file' marker "
+                        f"names line '{b.content[:60]}' but that line is not "
+                        f"the file's last line (file has {len(record.lines)} "
+                        f"lines).",
+                    )
+                if record.lines[file_idx].endswith(("\n", "\r")):
+                    raise EditEngineError(
+                        PATCH_CONFLICT,
+                        f"Hunk #{hi}: '\\ No newline at end of file' marker "
+                        f"asserts line '{b.content[:60]}' has no EOL, but the "
+                        f"original file's line ends with a newline "
+                        f"(expected no EOL, found EOL).",
+                    )
+            elif b.kind == "+":
+                if not post_indices or k != post_indices[-1]:
+                    raise EditEngineError(
+                        INVALID_PATCH_FORMAT,
+                        f"Hunk #{hi}: '\\ No newline at end of file' marker "
+                        f"follows a '+' line that is not the last line of the "
+                        f"post-image (line '{b.content[:60]}').",
+                    )
+            else:
+                raise EditEngineError(
+                    INVALID_PATCH_FORMAT,
+                    f"Hunk #{hi}: '\\ No newline at end of file' marker in "
+                    f"an unexpected position.",
+                )
 
 
 def run_apply_patch(
@@ -1595,6 +1710,7 @@ def run_apply_patch(
     for idx, hunk in enumerate(parsed.hunks, start=1):
         _validate_hunk_position(record, idx, hunk)
     _validate_ascending_and_nonoverlap(parsed, record)
+    _validate_no_newline_markers(record, parsed)
     return assemble_patch(record, parsed)
 
 
