@@ -4019,21 +4019,17 @@ Provide a concise summary:"""
 
         Returns the ``Instance``-scoped boolean expression; callers wrap it
         with ``~`` (NOT) to exclude ghosts from an active-children count.
+        The strict-state predicate is SINGLE-HOMED in
+        :func:`never_dispatched_state_expr`; this method only re-points at
+        that factory — no inline copy lives here.
         """
-        no_messages = ~exists(
-            select(MessageQueue.message_id).where(
-                MessageQueue.instance_id == Instance.instance_id
-            )
-        )
-        no_tasks = ~exists(
-            select(Task.id).where(Task.instance_id == Instance.instance_id)
-        )
-        return (
-            (Instance.status == InstanceStatus.IDLE.value)
-            & (Instance.version == 1)
-            & no_messages
-            & no_tasks
-        )
+        # Lazy import: daemon.services.__init__ imports this module while
+        # the instance repository is still initializing (task.repository →
+        # job_state_machine → services). A module-level import would close
+        # that cycle.
+        from ..repositories.instance.repository import never_dispatched_state_expr
+
+        return never_dispatched_state_expr()
 
     def _count_actionable_pending_tasks(
         self,

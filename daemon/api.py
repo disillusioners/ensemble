@@ -4255,6 +4255,59 @@ async def lifespan(app: FastAPI):
         # N dormant observer specs — execute_fn withheld by construction.
         _observer_specs = build_observer_specs(config)
 
+        # Husk-recovery lane (engine-native). FAIL-SOFT: a raise leaves the
+        # observer specs + the pilot executor intact (W-6).
+        _native_specs: list = []
+        _all_specs = _observer_specs
+        try:
+            from daemon.services.husk_recovery import (
+                build_husk_recovery_spec,
+                compose_boot_specs,
+                build_husk_recovery_executor,
+            )
+
+            _native_specs = build_husk_recovery_spec(config)
+            _all_specs = compose_boot_specs(_observer_specs, _native_specs)
+
+            async def _husk_registration_pass():
+                for _spec in _native_specs:
+                    await _engine_registry.aregister(_spec)
+
+            await run_boot_pass(
+                _husk_registration_pass(),
+                float(_engine_cfg.boot_pass_deadline_seconds),
+                "husk_recovery_registration",
+            )
+
+            # Attach unconditionally (the lane has no legacy loop to
+            # suppress — the core's tick-time gates are the only gates).
+            def _get_manager():
+                return manager
+
+            _engine_svc.set_executor(
+                "husk-recovery",
+                build_husk_recovery_executor(
+                    main_loop=asyncio.get_running_loop(),
+                    # AC-C15 (n-d): the manager is LATE-BOUND — the getter
+                    # reads ``manager`` at CALL time (never captured at
+                    # wiring time), exactly like the pilot's
+                    # ``get_dependency_bus as _get_pilot_bus``.
+                    manager_getter=_get_manager,
+                ),
+            )
+            _engine_svc.set_dependencies(
+                "husk-recovery",
+                [DependencyRef(label="manager", getter=_get_manager)],
+            )
+            logger.info(
+                "husk-recovery: engine executor registered; "
+                "dependency 'manager' late-bound at tick"
+            )
+        except Exception as _exc:  # noqa: BLE001 — fail-soft (W-6)
+            logger.error("husk-recovery registration failed: %s", _exc)
+            _native_specs = []
+            _all_specs = _observer_specs
+
         _engine_gated_t0 = time.perf_counter()
 
         async def _engine_registration_pass():
@@ -4307,7 +4360,7 @@ async def lifespan(app: FastAPI):
         _engine_wiring_report = assert_dependencies_resolvable(
             [
                 (_spec, _engine_svc.get_dependencies(_spec.id))
-                for _spec in _observer_specs
+                for _spec in _all_specs
             ]
         )
         if not _engine_wiring_report.ok:

@@ -750,6 +750,12 @@ class TestP11BootNoBehaviorChange:
     GROUP_CHAT_LANE_SANCTIONED_PATH = "daemon/manager.py"
     GROUP_CHAT_LANE_MARKER = "group chat"
 
+    # The HUSK-RECOVERY lane's sanctioned changes to daemon/manager.py.
+    # Mirrors the decision/memoir/group-chat precedent. Every hunk of the
+    # husk-recovery drift carries the marker "husk" (per-hunk-complete).
+    HUSK_RECOVERY_LANE_SANCTIONED_PATH = "daemon/manager.py"
+    HUSK_RECOVERY_LANE_MARKER = "husk"
+
     # The GROUP-CHAT (P6 FE-UI) lane's sanctioned changes to frontend/.
     # Mirrors the DECISION-lane precedent (commit c81dd0dea, "scoped
     # source-gc sanction") and the memoir / group-chat manager.py
@@ -941,6 +947,7 @@ class TestP11BootNoBehaviorChange:
         "memoir",
         "group chat",
         "compact-note",
+        "husk",
         # cycle-3 (2026-11-20): the SELF-SERVICE-PROMOTE lane's sanctioned
         # changes to daemon/manager.py — the executor unit-identity stamper
         # (D3-E3), the spawn-mode-derived reaper unit (M2), and the legacy
@@ -1449,6 +1456,24 @@ class TestP11BootNoBehaviorChange:
         source-gc lane must not drift manager.py) is preserved; only
         sanctioned lanes' own wiring is allowed. Mirrors the memoir-lane
         block and the decision-lane precedent (c81dd0dea).
+        """
+        merge = self._git(
+            "rev-list", "--first-parent", "--merges", "-1", "HEAD"
+        ).strip()
+        assert merge, "no first-parent merge found"
+        span = f"{merge}..HEAD"
+        assert self._manager_hunks_missing_sanctioned_marker(span) == []
+
+    def test_the_husk_recovery_lane_manager_drift_is_confined_to_sanctioned_lane_hunks(
+        self,
+    ):
+        """The SANCTIONED husk-recovery lane manager.py drift.
+
+        Every hunk of the daemon/manager.py drift in the post-merge span
+        must carry a sanctioned-lane marker, and this pin documents the
+        HUSK-RECOVERY lane's own claim: all manager.py hunks carry "husk"
+        in their added lines (per-hunk-complete). Mirrors the
+        decision/memoir/group-chat precedent.
         """
         merge = self._git(
             "rev-list", "--first-parent", "--merges", "-1", "HEAD"

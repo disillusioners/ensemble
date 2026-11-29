@@ -30,6 +30,7 @@ from daemon.models import (
     ResumeRequest,
 )
 from daemon.routers.answer_helper import AnswerRequest
+from daemon.services.dispatch_intent import build_intent
 from daemon.services.instance_ops_service import (
     DismissCascadeFailed,
     DismissInstanceNotFound,
@@ -408,6 +409,7 @@ async def create_instance(
             instance_id=instance_id,
             project_id=instance_create.project_id,
             version_tag=instance_create.version_tag,
+            dispatch_intent=build_intent("none-by-design", "api-spawn", "operator", None, 0),
         )
     except ValueError as e:
         # Governor Recursion Guard (2026-08-30): the legacy 429 /

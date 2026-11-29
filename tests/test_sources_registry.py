@@ -7,7 +7,7 @@ import asyncio
 import sqlite3
 import tempfile
 import os
-from unittest.mock import Mock, AsyncMock, MagicMock, patch
+from unittest.mock import Mock, AsyncMock, MagicMock, patch, ANY
 
 from daemon.sources.registry import SourceRegistry
 from daemon.sources.base import (
@@ -310,6 +310,9 @@ async def test_handle_message_calls_queue_enqueue(conn, mock_manager):
     
     # Configure mock source repo - not a duplicate
     mock_manager._source_repo.check_and_mark_processed = MagicMock(return_value=False)
+    mock_manager._source_repo.spool_inbound = MagicMock(return_value="new")
+    mock_manager._source_repo.mark_enqueued = MagicMock()
+    mock_manager._source_repo.mark_lost = MagicMock()
     
     # Mock InstanceMapper to return our test instance
     with patch('daemon.sources.registry.InstanceMapper') as MockInstanceMapper, \
@@ -341,7 +344,14 @@ async def test_handle_message_calls_queue_enqueue(conn, mock_manager):
 
 @pytest.mark.asyncio
 async def test_handle_message_checks_duplicate(conn, mock_manager):
-    """Test that handle_message checks for duplicate messages."""
+    """Test that handle_message skips a message whose delivery already committed.
+
+    A-3 lineage: the registry's dedup seam is the TRI-STATE
+    ``spool_inbound`` ('new' | 'redrive' | 'dedup') — NOT the bool
+    ``check_and_mark_processed``. Only a 'dedup' row (a row whose
+    DELIVERY commit already happened) is skipped; a 'redrive' row (a
+    prior attempt that never committed) CONTINUES to the handler.
+    """
     registry = SourceRegistry(mock_manager._source_repo, mock_manager)
     
     # Create a test message with a message_id
@@ -352,17 +362,41 @@ async def test_handle_message_checks_duplicate(conn, mock_manager):
         metadata={"message_id": "duplicate-msg-id"}
     )
     
-    # Configure mock source repo to return True (duplicate)
-    mock_manager._source_repo.check_and_mark_processed = MagicMock(return_value=True)
+    # A-3: the spool row is already 'enqueued' => the delivery commit
+    # happened => this redelivery is a dedup.
+    mock_manager._source_repo.spool_inbound = MagicMock(return_value="dedup")
+    mock_manager._source_repo.mark_enqueued = MagicMock()
+    mock_manager._source_repo.mark_lost = MagicMock()
     
     # Call handle_message
-    await registry._handle_message("test-source", msg)
+    with patch('daemon.sources.registry.InstanceMapper') as MockInstanceMapper:
+        mock_mapper_instance = MagicMock()
+        mock_mapper_instance.get_or_create_instance = AsyncMock(return_value="instance-123")
+        MockInstanceMapper.return_value = mock_mapper_instance
+        
+        with patch('daemon.sources.registry.record_intake_loss') as mock_record_loss:
+            await registry._handle_message("test-source", msg)
     
-    # Verify duplicate check was called
-    mock_manager._source_repo.check_and_mark_processed.assert_called_once_with("test-source", "duplicate-msg-id")
+    # The spool decision was taken ONCE, with the resolved source id and
+    # the resolved external message id (the real call's shape: two
+    # positional ids + the payload/edit_token keywords).
+    mock_manager._source_repo.spool_inbound.assert_called_once()
+    _spool_args, _spool_kwargs = mock_manager._source_repo.spool_inbound.call_args
+    assert _spool_args == ("test-source", "duplicate-msg-id")
+    assert _spool_kwargs["edit_token"] is None
+    assert _spool_kwargs["payload"]["content"] == "Hello"
+    assert _spool_kwargs["payload"]["external_user_id"] == "user123"
     
-    # enqueue_message_job should NOT be called for duplicates
+    # A dedup skip returns BEFORE the mint: no instance, no enqueue, no
+    # delivery mark and no loss row (a skip is not a loss).
+    MockInstanceMapper.assert_not_called()
     mock_manager.enqueue_message_job.assert_not_called()
+    mock_manager._source_repo.mark_enqueued.assert_not_called()
+    mock_manager._source_repo.mark_lost.assert_not_called()
+    mock_record_loss.assert_not_called()
+    
+    # CG-2: the bool contract is not the registry's dedup seam anymore.
+    mock_manager._source_repo.check_and_mark_processed.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -380,6 +414,9 @@ async def test_handle_message_creates_instance_for_new_user(conn, mock_manager):
     
     # Configure mock source repo - not a duplicate
     mock_manager._source_repo.check_and_mark_processed = MagicMock(return_value=False)
+    mock_manager._source_repo.spool_inbound = MagicMock(return_value="new")
+    mock_manager._source_repo.mark_enqueued = MagicMock()
+    mock_manager._source_repo.mark_lost = MagicMock()
     
     # Mock InstanceMapper
     with patch('daemon.sources.registry.InstanceMapper') as MockInstanceMapper, \
@@ -420,8 +457,11 @@ async def test_handle_message_uses_agent_dir_from_metadata(conn, mock_manager):
         metadata={"message_id": "msg-003", "agent_dir": "/custom/agents"}
     )
     
-    # Configure mock source repo - not a duplicate
-    mock_manager._source_repo.check_and_mark_processed = MagicMock(return_value=False)
+    # A-3: a brand-new spool row ('new') => the handler CONTINUES to the
+    # mint; the delivery commit is marked afterwards.
+    mock_manager._source_repo.spool_inbound = MagicMock(return_value="new")
+    mock_manager._source_repo.mark_enqueued = MagicMock()
+    mock_manager._source_repo.mark_lost = MagicMock()
     
     # Mock InstanceMapper
     with patch('daemon.sources.registry.InstanceMapper') as MockInstanceMapper, \
@@ -439,7 +479,11 @@ async def test_handle_message_uses_agent_dir_from_metadata(conn, mock_manager):
         
         await registry._handle_message("test-source", msg)
         
-        # Verify get_or_create_instance was called with custom agent_dir
+        # Verify get_or_create_instance was called with custom agent_dir.
+        # A-1 lineage: the mint also carries the write-once dispatch
+        # intent stamp — it is matched with ANY here and asserted on its
+        # own below, so the stamp's minted_at timestamp never makes the
+        # exact-match brittle.
         mock_mapper_instance.get_or_create_instance.assert_called_once_with(
             source_id="test-source",
             external_user_id="user123",
@@ -447,7 +491,26 @@ async def test_handle_message_uses_agent_dir_from_metadata(conn, mock_manager):
             force_new=False,
             extra_mapping_metadata=None,
             source_type=None,
+            dispatch_intent=ANY,
         )
+        
+        # The intent stamp itself (A-1) — A-5: its key carries the SAME
+        # resolved external message id the spool was keyed with.
+        _intent = mock_mapper_instance.get_or_create_instance.call_args.kwargs["dispatch_intent"]
+        assert _intent["v"] == 1
+        assert _intent["kind"] == "inbound-message"
+        assert _intent["key"] == "inbound:test-source:msg-003"
+        
+        # A-3: the spool write precedes the mint, and the delivery commit
+        # is marked AFTER the durable enqueue (M-A3-a).
+        mock_manager._source_repo.spool_inbound.assert_called_once()
+        assert mock_manager._source_repo.spool_inbound.call_args.args == ("test-source", "msg-003")
+        mock_manager._source_repo.mark_enqueued.assert_called_once()
+        assert mock_manager._source_repo.mark_enqueued.call_args.args == ("test-source", "msg-003")
+        assert mock_manager._source_repo.mark_enqueued.call_args.kwargs["instance_id"] == "instance-123"
+        
+        # CG-2: the bool contract is not the registry's dedup seam anymore.
+        mock_manager._source_repo.check_and_mark_processed.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -463,8 +526,11 @@ async def test_handle_message_uses_default_agent_dir(conn, mock_manager):
         metadata={"message_id": "msg-004"}  # No agent_dir
     )
     
-    # Configure mock source repo - not a duplicate
-    mock_manager._source_repo.check_and_mark_processed = MagicMock(return_value=False)
+    # A-3: a brand-new spool row ('new') => the handler CONTINUES to the
+    # mint; the delivery commit is marked afterwards.
+    mock_manager._source_repo.spool_inbound = MagicMock(return_value="new")
+    mock_manager._source_repo.mark_enqueued = MagicMock()
+    mock_manager._source_repo.mark_lost = MagicMock()
     
     # Mock InstanceMapper
     with patch('daemon.sources.registry.InstanceMapper') as MockInstanceMapper, \
@@ -484,6 +550,10 @@ async def test_handle_message_uses_default_agent_dir(conn, mock_manager):
 
         # Verify get_or_create_instance was called with the default "ari" agent
         # under the configured base agents directory (not the bare base dir).
+        # A-1 lineage: the mint also carries the write-once dispatch intent
+        # stamp — it is matched with ANY here and asserted on its own below,
+        # so the stamp's minted_at timestamp never makes the exact-match
+        # brittle.
         mock_mapper_instance.get_or_create_instance.assert_called_once_with(
             source_id="test-source",
             external_user_id="user123",
@@ -491,7 +561,26 @@ async def test_handle_message_uses_default_agent_dir(conn, mock_manager):
             force_new=False,
             extra_mapping_metadata=None,
             source_type=None,
+            dispatch_intent=ANY,
         )
+        
+        # The intent stamp itself (A-1) — A-5: its key carries the SAME
+        # resolved external message id the spool was keyed with.
+        _intent = mock_mapper_instance.get_or_create_instance.call_args.kwargs["dispatch_intent"]
+        assert _intent["v"] == 1
+        assert _intent["kind"] == "inbound-message"
+        assert _intent["key"] == "inbound:test-source:msg-004"
+        
+        # A-3: the spool write precedes the mint, and the delivery commit
+        # is marked AFTER the durable enqueue (M-A3-a).
+        mock_manager._source_repo.spool_inbound.assert_called_once()
+        assert mock_manager._source_repo.spool_inbound.call_args.args == ("test-source", "msg-004")
+        mock_manager._source_repo.mark_enqueued.assert_called_once()
+        assert mock_manager._source_repo.mark_enqueued.call_args.args == ("test-source", "msg-004")
+        assert mock_manager._source_repo.mark_enqueued.call_args.kwargs["instance_id"] == "instance-123"
+        
+        # CG-2: the bool contract is not the registry's dedup seam anymore.
+        mock_manager._source_repo.check_and_mark_processed.assert_not_called()
 
 
 # ==================== Additional Tests ====================

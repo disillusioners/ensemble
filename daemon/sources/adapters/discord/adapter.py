@@ -1077,6 +1077,19 @@ class DiscordAdapter(MessageSourceAdapter):
         thread_id = getattr(channel, "id", None) if getattr(channel, "parent_id", None) is not None else None
         parent_channel_id = getattr(channel, "parent_id", None)
 
+        # P0.2 (Seam A5): discord.py 2.x ``Message.edited_at`` is the
+        # native edit discriminator (datetime | None). Surface it
+        # ADDITIVELY as an ISO-8601 string so an edit re-arriving with
+        # the same message id carries a distinct spool edit token
+        # (W-8: edits are dispatched, never deduped away). First
+        # deliveries carry None. The slash path has no message object
+        # and stays message_id=None — no edit key there.
+        edited_at = getattr(message, "edited_at", None)
+        if edited_at and hasattr(edited_at, "isoformat"):
+            edited_at = edited_at.isoformat()
+        elif edited_at:
+            edited_at = str(edited_at)
+
         discord_meta: dict[str, Any] = {
             "guild_id": str(getattr(guild, "id", "")) if guild else None,
             "guild_name": getattr(guild, "name", None) if guild else None,
@@ -1090,6 +1103,7 @@ class DiscordAdapter(MessageSourceAdapter):
             "user_name": getattr(author, "name", None) if author else None,
             "user_display_name": getattr(author, "display_name", None) if author else None,
             "message_id": str(getattr(message, "id", "")) or None,
+            "edited_at": edited_at,
             "is_dm": is_dm,
             "is_group_dm": is_group_dm,
         }

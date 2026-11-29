@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from .base import IncomingMessage
 from ..registry import get_registry
+from ..services.dispatch_intent import build_intent, key_for_inbound
 
 if TYPE_CHECKING:
     from .manager import InstanceManager
@@ -364,6 +365,7 @@ class InstanceMapper:
         force_new: bool = False,
         extra_mapping_metadata: dict | None = None,
         source_type: str | None = None,
+        dispatch_intent: dict | None = None,
     ) -> str:
         """Get existing instance or create a new one.
 
@@ -487,6 +489,7 @@ class InstanceMapper:
                 instance_id=instance_id,
                 agent_id=effective_agent_id,
                 source_type=source_type,
+                dispatch_intent=dispatch_intent,
             )
             
             # Create mapping
@@ -540,9 +543,18 @@ class InstanceMapper:
             return agent_instance_id
             
         except Exception as e:
+            # Seam A4 — id-bearing: the pre-generated instance_id is
+            # minted above, so the loss point can be joined back to the
+            # inbound even when the spawn itself failed. Exception TEXT
+            # is never logged (it can embed user content); class only.
             logger.error(
-                f"Failed to create instance: source_id={source_id}, "
-                f"external_user_id={external_user_id}, error={e}"
+                "[husk-recovery] intake loss at mapper mint: "
+                "instance_id=%s source_id=%s external_user_id=%s "
+                "error_class=%s",
+                instance_id,
+                source_id,
+                external_user_id,
+                type(e).__name__,
             )
             raise
     
@@ -595,10 +607,24 @@ class InstanceMapper:
         
         # Get or create instance
         try:
+            _msg_meta = msg.metadata or {}
+            _ext_id = (
+                _msg_meta.get("message_id")
+                or (_msg_meta.get("telegram") or {}).get("message_id")
+                or (_msg_meta.get("discord") or {}).get("message_id")
+                or "unknown"
+            )
             agent_instance_id = await self.get_or_create_instance(
                 source_id=msg.source_id,
                 external_user_id=validated_user_id,
-                agent_id=agent_id
+                agent_id=agent_id,
+                dispatch_intent=build_intent(
+                    "inbound-message",
+                    "mapper-inbound",
+                    "intake",
+                    key_for_inbound(msg.source_id, str(_ext_id)),
+                    900,
+                ),
             )
         except Exception as e:
             logger.error(f"Failed to get/create instance: {e}")

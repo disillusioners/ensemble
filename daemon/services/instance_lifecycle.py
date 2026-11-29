@@ -37,7 +37,7 @@ gains that justify the current size. Track in
 """
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import concurrent.futures
 import json
 import logging
@@ -71,6 +71,7 @@ from ..repositories.room import membership as room_membership
 from ..repositories.room.membership import RoomJoinSpec
 from ..write_pause_guard import WriteGuardSession
 from .cancellation import CancellationService
+from .dispatch_intent import merge_dispatch_intent
 from .pool_orchestrator import safe_notify_all_pools
 from .dependency_bus import Outcome, get_dependency_bus
 from .event_publisher import EventPublisherService
@@ -795,6 +796,7 @@ class _TerminateResult(NamedTuple):
     all_jobs_cancelled: int
     message_queue_removed: int
     tasks_removed: int
+    effective_target_status: str | None = None
 
 
 class _SpawnResult(NamedTuple):
@@ -1832,6 +1834,7 @@ class InstanceLifecycleService:
         version_tag: str | None = None,
         source_type: str | None = None,
         room_join: RoomJoinSpec | None = None,
+        dispatch_intent: Mapping | None = None,
     ) -> tuple[str, str | None]:
         """Create a new agent instance.
 
@@ -1878,6 +1881,12 @@ class InstanceLifecycleService:
                 and the per-room lock MUST be held across this call — this
                 layer performs no admission of its own (fail at the tool
                 layer, before any row exists).
+            dispatch_intent: Optional write-once mint stamp. Threaded into
+                ``_spawn_instance_db_sync`` and merged into
+                ``effective_metadata`` INSIDE the spawn transaction — the
+                stamp commits with the instance row, never above the hop.
+                A different ``kind`` raises ``DispatchIntentConflict`` in
+                that transaction, rolling back the whole spawn.
 
         Returns:
             A ``(instance_id, validated_model_override)`` tuple where
@@ -2493,6 +2502,7 @@ class InstanceLifecycleService:
             project_id=project_id,
             instance_metadata=instance_metadata,
             room_join=room_join,
+            dispatch_intent=dispatch_intent,
         )
 
         if room_join is not None and spawn_result.member_name:
@@ -2650,6 +2660,9 @@ class InstanceLifecycleService:
         instance_id: str,
         terminal_reason: str = "aborted",
         audit_sink: "Callable[[Session], None] | None" = None,
+        target_status: "str | None" = None,
+        expect_status: "str | None" = None,
+        verdict_guard: "Callable[[Any], bool] | None" = None,
     ) -> bool:
         """Terminate an instance.
 
@@ -2957,6 +2970,9 @@ class InstanceLifecycleService:
                 instance_id,
                 terminal_reason,
                 audit_sink,
+                target_status,
+                expect_status,
+                verdict_guard,
             )
 
             if db_result.skip:
@@ -3019,7 +3035,9 @@ class InstanceLifecycleService:
                 # 5.5. Emit status_change SSE event for the terminated instance.
                 try:
                     await self._manager._live_hub.stream_status_change(
-                        instance_id, "terminated", agent_id=agent_id
+                        instance_id,
+                        getattr(db_result, "effective_target_status", None) or "terminated",
+                        agent_id=agent_id,
                     )
                 except Exception as e:
                     logger.warning(
@@ -3205,7 +3223,7 @@ class InstanceLifecycleService:
                     try:
                         await self._events_service._publish_instance_lifecycle_event(
                             instance_id=instance_id,
-                            status="terminated",
+                            status=getattr(db_result, "effective_target_status", None) or "terminated",
                             error=None,
                             parent_id=parent_id,
                         )
@@ -5405,6 +5423,9 @@ class InstanceLifecycleService:
         instance_id: str,
         terminal_reason: str = "aborted",
         audit_sink: "Callable[[Session], None] | None" = None,
+        target_status: "str | None" = None,
+        expect_status: "str | None" = None,
+        verdict_guard: "Callable[[Any], bool] | None" = None,
     ) -> _TerminateResult:
         """Sync DB half of ``terminate_instance`` (H10 fix).
 
@@ -5482,6 +5503,7 @@ class InstanceLifecycleService:
                     all_jobs_cancelled=0,
                     message_queue_removed=0,
                     tasks_removed=0,
+                    effective_target_status=None,
                 )
             if instance.status in TERMINAL_STATUSES:
                 # Re-entrancy guard re-discovered here. The async caller
@@ -5511,7 +5533,58 @@ class InstanceLifecycleService:
                     all_jobs_cancelled=0,
                     message_queue_removed=0,
                     tasks_removed=0,
+                    effective_target_status=instance.status,
                 )
+
+            # Evidence-preserving guard (husk-recovery class 4): when the
+            # caller supplies an expect_status / verdict_guard, the act is
+            # conditional — a mismatch means the row drifted between read
+            # and act, so we refuse (race) and leave the row untouched.
+            _evidence_preserving = (
+                target_status is not None
+                or expect_status is not None
+                or verdict_guard is not None
+            )
+            _effective_target_status = target_status or "terminated"
+            if expect_status is not None and instance.status != expect_status:
+                return _TerminateResult(
+                    skip=True,
+                    parent_id=instance.parent_id,
+                    agent_id=instance.agent_id,
+                    message_jobs_cancelled=0,
+                    all_jobs_cancelled=0,
+                    message_queue_removed=0,
+                    tasks_removed=0,
+                    effective_target_status=instance.status,
+                )
+            if verdict_guard is not None:
+                # Fetch the latest task row for this instance; the guard
+                # decides whether the act may proceed.
+                try:
+                    _task_row = session.execute(
+                        text(
+                            "SELECT * FROM task WHERE instance_id = :iid "
+                            "ORDER BY created_at DESC, id DESC LIMIT 1"
+                        ),
+                        {"iid": instance_id},
+                    ).mappings().first()
+                except Exception:
+                    _task_row = None
+                try:
+                    _guard_ok = bool(verdict_guard(_task_row))
+                except Exception:
+                    _guard_ok = False
+                if not _guard_ok:
+                    return _TerminateResult(
+                        skip=True,
+                        parent_id=instance.parent_id,
+                        agent_id=instance.agent_id,
+                        message_jobs_cancelled=0,
+                        all_jobs_cancelled=0,
+                        message_queue_removed=0,
+                        tasks_removed=0,
+                        effective_target_status=instance.status,
+                    )
 
             # Capture fields needed for post-commit side effects BEFORE
             # we mutate the row. Row is detached after commit.
@@ -5520,16 +5593,33 @@ class InstanceLifecycleService:
 
             # ── Step 1: atomic instance UPDATE (status only) ──
             # Single-statement update keeps the status transition atomic.
-            session.execute(
+            _upd_result = session.execute(
                 text(
                     "UPDATE instances "
-                    "SET status = 'terminated', "
+                    "SET status = :status, "
                     "    updated_at = :now, "
                     "    version = COALESCE(version, 1) + 1 "
                     "WHERE instance_id = :iid"
+                    + (" AND status = :expect_status" if expect_status is not None else "")
                 ),
-                {"iid": instance_id, "now": now_iso},
+                {
+                    "iid": instance_id,
+                    "now": now_iso,
+                    "status": _effective_target_status,
+                    **({"expect_status": expect_status} if expect_status is not None else {}),
+                },
             )
+            if getattr(_upd_result, "rowcount", 1) == 0:
+                return _TerminateResult(
+                    skip=True,
+                    parent_id=parent_id,
+                    agent_id=agent_id,
+                    message_jobs_cancelled=0,
+                    all_jobs_cancelled=0,
+                    message_queue_removed=0,
+                    tasks_removed=0,
+                    effective_target_status=instance.status,
+                )
 
 # ── Step 2: cancel jobs in the SAME transaction ──
             # Imported lazily to keep the module-level import surface
@@ -5684,26 +5774,22 @@ class InstanceLifecycleService:
             )
 
             # ── Step 4b: delete ``task`` rows for this instance ─────────
-            # Closes the orphan window: the WorkerPool's per-instance
-            # guard eventually releases once the instance row is gone
-            # (it can no longer find the ``status='processing'`` job's
-            # parent instance), and a worker would claim a PENDING
-            # ``task`` whose ``message_id`` no longer resolves (the
-            # matching ``message_queue`` row was just deleted in Step
-            # 4). ``task_processor.process`` would then raise
-            # ``ValueError: Message <UUID> not found in message_queue
-            # for task <N>`` at
-            # ``daemon/services/task_processor.py:184``. Deleting the
-            # ``task`` row in the same transaction as the
-            # ``message_queue`` row guarantees the worker cannot
-            # observe a task whose backing message row is gone.
-            task_result = session.execute(
-                text("DELETE FROM task WHERE instance_id = :iid"),
-                {"iid": instance_id},
-            )
-            tasks_removed = (
-                task_result.rowcount if task_result.rowcount is not None else 0
-            )
+            # Closes the orphan window (see above). SKIPPED in the
+            # evidence-preserving mode (husk-recovery class 4) so the
+            # terminal task row survives as the audit evidence that
+            # justifies the verdict; conjunct 3 of the class-4 acting
+            # rule guarantees no live work on the row, so the orphan
+            # window cannot open.
+            if _evidence_preserving:
+                tasks_removed = 0
+            else:
+                task_result = session.execute(
+                    text("DELETE FROM task WHERE instance_id = :iid"),
+                    {"iid": instance_id},
+                )
+                tasks_removed = (
+                    task_result.rowcount if task_result.rowcount is not None else 0
+                )
 
             # ── Step 5: clean up ``instance_hierarchy`` rows where this ──
             # instance is the parent. We keep the child rows themselves
@@ -5748,6 +5834,7 @@ class InstanceLifecycleService:
                 all_jobs_cancelled=all_jobs_cancelled,
                 message_queue_removed=message_queue_removed,
                 tasks_removed=tasks_removed,
+                effective_target_status=_effective_target_status,
             )
 
     def _spawn_instance_db_sync(
@@ -5764,6 +5851,7 @@ class InstanceLifecycleService:
         project_id: str | None,
         instance_metadata: dict[str, Any],
         room_join: RoomJoinSpec | None = None,
+        dispatch_intent: Mapping | None = None,
     ) -> _SpawnResult:
         """Sync DB half of ``spawn_instance`` (M8 fix).
 
@@ -5821,6 +5909,15 @@ class InstanceLifecycleService:
             effective_metadata = dict(instance_metadata or {})
             if inherited_source and "original_source" not in effective_metadata:
                 effective_metadata["original_source"] = inherited_source
+
+            # ── Dispatch intent (Seam A1, write-once) ── the stamp is
+            # merged INSIDE this transaction, so the instance row and
+            # its intent commit together (the ``member_name``
+            # precedent). A conflicting second kind raises HERE and
+            # rolls back the whole spawn — no row, no torn stamp.
+            effective_metadata = merge_dispatch_intent(
+                effective_metadata, dispatch_intent
+            )
 
             # ── P2 room join (agent group chat, D-S3) ── the suffix
             # registry runs INSIDE this transaction so the FINAL

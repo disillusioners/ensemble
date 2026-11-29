@@ -342,6 +342,7 @@ from ._tool_registry import (
 )
 from daemon.services.project_normalizer import normalize_project_id
 from daemon.services.instance_lifecycle import _resolve_intelligence_tier  # Feature #1 (spawn-time intelligence override)
+from daemon.services.dispatch_intent import build_intent, key_for_spawn
 from daemon.utils import DEFAULT_FUZZY_MATCH_DISTANCE
 from daemon.constants import DEFAULT_PAGE_LIMIT
 from daemon import constants
@@ -3961,10 +3962,18 @@ def create_instance_tools(
                     new_instance_id, validated_model_override = manager.spawn_instance(
                         **spawn_kwargs,
                         room_join=room_join_spec,
+                        dispatch_intent=build_intent(
+                            "spawn-brief", "spawn-tool", current_instance_id,
+                            key_for_spawn(str(current_instance_id), str(child_uuid)), 3600,
+                        ),
                     )
             else:
                 new_instance_id, validated_model_override = manager.spawn_instance(
-                    **spawn_kwargs
+                    **spawn_kwargs,
+                    dispatch_intent=build_intent(
+                        "spawn-brief", "spawn-tool", current_instance_id,
+                        key_for_spawn(str(current_instance_id), str(child_uuid)), 3600,
+                    ),
                 )
             room_join_line = ""
             if room_join_spec is not None:
@@ -4317,6 +4326,10 @@ def create_instance_tools(
                 instance_name=instance_name,
                 model=canonical_model,
                 version_tag=version_tag,
+                dispatch_intent=build_intent(
+                    "spawn-brief", "council-spawn", current_instance_id,
+                    key_for_spawn(str(current_instance_id), str(councilor_uuid)), 3600,
+                ),
             )
         except ValueError as spawn_err:
             # Governor Recursion Guard / Section 4 (2026-08-30): the bare
@@ -4514,6 +4527,10 @@ def create_instance_tools(
             project_id=gov_project_id,
             instance_name=instance_name,
             version_tag=gov_version_tag,
+            dispatch_intent=build_intent(
+                "spawn-brief", "governor-spawn", current_instance_id,
+                key_for_spawn(str(current_instance_id), str(gov_uuid)), 3600,
+            ),
         )
 
         message_text = (
@@ -4722,6 +4739,10 @@ def create_instance_tools(
             project_id=gov_project_id,
             instance_name=instance_name,
             version_tag=gov_version_tag,
+            dispatch_intent=build_intent(
+                "spawn-brief", "governor-spawn", current_instance_id,
+                key_for_spawn(str(current_instance_id), str(gov_uuid)), 3600,
+            ),
         )
 
         message_text = (

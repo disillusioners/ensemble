@@ -130,6 +130,48 @@ class ErrorReportingService:
         self._manager = manager
         self._events_service = events_service
 
+    def _terminalize_root_on_failure(
+        self, instance_id: str, target_status: str
+    ) -> None:
+        """Instance half ONLY for a ROOT task failure (R9 i).
+
+        Conditional ``UPDATE instances SET status=:target, updated_at=:now
+        WHERE instance_id=:id AND status NOT IN (terminal set)``. Rowcount 0
+        => ONE INFO "already terminal" and return. NO parent enqueue, NO
+        parent counter/cache, NO hierarchy deletion, NO parent report, NO
+        second lifecycle event.
+        """
+        from sqlalchemy import update as sql_update
+        from sqlmodel import Session as _Session, col
+        from ..repositories.instance.repository import TERMINAL_INSTANCE_STATUSES
+        terminal = list(TERMINAL_INSTANCE_STATUSES)
+
+        stmt = (
+            sql_update(Instance)
+            .where(Instance.instance_id == instance_id)
+            .where(col(Instance.status).not_in(terminal))
+            .values(
+                status=target_status,
+                updated_at=datetime.now(timezone.utc).isoformat(),
+            )
+        )
+        with WriteGuardSession(
+            _Session(self._manager.engine), self._manager.write_guard
+        ) as session:
+            result = session.execute(stmt)
+            session.commit()
+            rowcount = getattr(result, "rowcount", 0) or 0
+            if rowcount == 0:
+                logger.info(
+                    f"Instance {instance_id} already terminal; "
+                    f"root failure terminalization skipped"
+                )
+            else:
+                logger.info(
+                    f"Instance {instance_id} terminalized to {target_status} "
+                    f"on root task failure"
+                )
+
     def _send_error_report_db_sync(
         self,
         instance_id: str,
@@ -437,11 +479,12 @@ class ErrorReportingService:
         return self._manager._queue_repository
 
     async def _send_error_report(
-        self, 
-        instance_id: str, 
+        self,
+        instance_id: str,
         error: str,
         error_type: str = "execution_error",
-        message_id: str | None = None
+        message_id: str | None = None,
+        root_failure_status: str | None = InstanceStatus.ERROR.value,
     ) -> None:
         """Send error report to parent instance when child fails permanently.
         
@@ -504,6 +547,12 @@ class ErrorReportingService:
             
             parent_id = meta.parent_id
             if not parent_id:
+                if root_failure_status:
+                    await asyncio.to_thread(
+                        self._terminalize_root_on_failure,
+                        instance_id,
+                        root_failure_status,
+                    )
                 logger.debug(f"Instance {instance_id} has no parent, skipping error report")
                 return
             

@@ -151,6 +151,7 @@ from daemon.repositories.source.models import ExecutionStatus
 from daemon.repositories.task.models import TaskStatus
 from daemon.registry import get_registry
 from daemon.sources.mapper import BoundCallerRefusal
+from daemon.services.dispatch_intent import build_intent, key_for_schedule
 from daemon.services.mission_record_service import (
     _mode_is_off,
     resolve_or_mint_fail_open,
@@ -3353,6 +3354,23 @@ Original scheduled task:
                 external_user_id=self.source_id,
                 agent_id=agent_id,
                 force_new=force_new,
+                dispatch_intent=build_intent(
+                    "schedule-fire",
+                    "scheduler-new-instance",
+                    "scheduler",
+                    # A0 follow-up: the stamp key uses the REAL per-fire
+                    # identity — the ``execution_id`` argument of this
+                    # route — not a shape-guessed getattr chain. The old
+                    # chain read ``self._run_at`` (None for cron/interval
+                    # fires, set only for one-time / chain re-arms) and
+                    # then ``self.execution_id`` (NO such attribute on the
+                    # adapter), so EVERY recurring fire minted the
+                    # degenerate literal ``scheduler:{sid}:slot:slot`` and
+                    # the lane's stamp-key join conflated them. Two
+                    # different executions now carry two different keys.
+                    key_for_schedule(self.source_id, execution_id),
+                    900,
+                ),
             )
 
             # D4 idempotency — R1 (fix/post-outage-recovery b2): the

@@ -2723,6 +2723,14 @@ class ServicesConfig(BaseSettings):
             "SERVICES_ORPHAN_WATCHER_SWEEP_INTERVAL_SECONDS env var."
         ),
     )
+    husk_recovery_interval_seconds: int = Field(
+        default=300,
+        ge=60,
+        description=(
+            "How often the husk-recovery lane runs (seconds). Default 300s. "
+            "Override via SERVICES_HUSK_RECOVERY_INTERVAL_SECONDS env var."
+        ),
+    )
     orphan_watcher_sweep_grace_seconds: int = Field(
         default=30,
         ge=0,
@@ -9429,6 +9437,31 @@ def load_config(config_path: str | None = None) -> Config:
             services_config.get("service_tool_reconcile_interval_seconds"),
         )
     )
+    # P0.5 fix: pass-through for orphan_watcher + husk_recovery intervals.
+    if "orphan_watcher_sweep_interval_seconds" not in services_config:
+        services_config["orphan_watcher_sweep_interval_seconds"] = int(
+            os.environ.get(
+                "SERVICES_ORPHAN_WATCHER_SWEEP_INTERVAL_SECONDS", "90"
+            )
+        )
+    else:
+        services_config["orphan_watcher_sweep_interval_seconds"] = int(
+            os.environ.get(
+                "SERVICES_ORPHAN_WATCHER_SWEEP_INTERVAL_SECONDS",
+                services_config["orphan_watcher_sweep_interval_seconds"],
+            )
+        )
+    if "husk_recovery_interval_seconds" not in services_config:
+        services_config["husk_recovery_interval_seconds"] = int(
+            os.environ.get("SERVICES_HUSK_RECOVERY_INTERVAL_SECONDS", "300")
+        )
+    else:
+        services_config["husk_recovery_interval_seconds"] = int(
+            os.environ.get(
+                "SERVICES_HUSK_RECOVERY_INTERVAL_SECONDS",
+                services_config["husk_recovery_interval_seconds"],
+            )
+        )
     config_dict["services"] = services_config
     if "job_system" in processed_config:
         config_dict["job_system"] = processed_config["job_system"]

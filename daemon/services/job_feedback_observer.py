@@ -4864,6 +4864,16 @@ class JobFeedbackObserver:
                     agent_id=started_job.agent_id,
                     instance_id=instance_id,
                     project_id=started_job.project_id,
+                    # Seam A1 is the ONLY permitted hunk in this file:
+                    # an inline import keeps the stamp's single home in
+                    # daemon.services.dispatch_intent without a second
+                    # executable hunk elsewhere in the observer.
+                    dispatch_intent=__import__(
+                        "daemon.services.dispatch_intent", fromlist=["build_intent"]
+                    ).build_intent(
+                        "spawn-brief", "feedback-observer", "job-processor",
+                        f"job:{started_job.job_id}", 900,
+                    ),
                 )
                 spawn_succeeded = True
             except Exception as e:

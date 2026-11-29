@@ -90,6 +90,8 @@ _STATUS_CANONICAL_MAP: Final[dict[str, str]] = {
     "queued": "processing",
     "error": "failed",
     "terminated": "cancelled",
+    "task_terminal_mismatch_failed": "failed",
+    "task_terminal_mismatch_cancelled": "cancelled",
     # Phase 4 (Job as Queue Proxy) admission-state source value — the
     # JobItem ``admission_state`` spelling of the dead admission state.
     # This is the canonical mapping used by ``_job_to_record`` (when a

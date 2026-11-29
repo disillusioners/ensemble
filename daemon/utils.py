@@ -724,6 +724,7 @@ async def invoke_agent_and_wait(
         ``(error_string, instance_id)``.
     """
     from .services.completion_registry import get_completion_registry
+    from .services.dispatch_intent import build_intent, key_for_spawn
 
     semaphore = _get_invoke_semaphore()
     registry = get_completion_registry()
@@ -752,7 +753,13 @@ async def invoke_agent_and_wait(
         )
         if model is not None:
             spawn_kwargs["model"] = model
-        instance_id = await manager.spawn_instance_with_mcp(**spawn_kwargs)
+        instance_id = await manager.spawn_instance_with_mcp(
+            **spawn_kwargs,
+            dispatch_intent=build_intent(
+                "spawn-brief", "sync-subagent", parent_id,
+                key_for_spawn(str(parent_id), str(instance_id)), 3600,
+            ),
+        )
 
         # 2. Register IMMEDIATELY after spawn (before enqueue)
         # Buffered completion handles race if complete() fires before this

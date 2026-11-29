@@ -10,6 +10,8 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Awaitable, Callable
 
+from daemon.services.dispatch_intent import build_intent, key_for_slack_thread
+
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
@@ -217,6 +219,13 @@ class ThreadManager:
             instance_id, _validated_model_override = self._manager.spawn_instance(
                 agent_id=agent_id,
                 instance_id=instance_id,
+                dispatch_intent=build_intent(
+                    "inbound-message",
+                    "slack-thread",
+                    "intake",
+                    key_for_slack_thread(workspace_id, channel_id, thread_ts),
+                    900,
+                ),
             )
             await self._register_thread_unlocked(workspace_id, channel_id, thread_ts, instance_id)
             return instance_id

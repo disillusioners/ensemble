@@ -9,6 +9,7 @@ import contextlib
 import re
 import time
 import json
+from collections.abc import Mapping  # husk-recovery lane (Seam A/A1)
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1096,6 +1097,16 @@ class InstanceManager:
             EngineJob,
             EngineRun,
         )
+        # husk-recovery A0: register the ledger table BEFORE create_all so
+        # the PG boot path materializes it on existing PG databases. Precedent:
+        # the POK ledger (``POKWriteGateLedger``) rides the module import at
+        # ``from .repositories.pok.models import ...`` above — same pattern,
+        # one explicit import here because the ledger has its own module.
+        # Brand-new table ⇒ NO ``_ensure_postgres_columns`` mirror; the
+        # SQLite path is 20261128_132500_create_husk_recovery_ledger.sql.
+        from .repositories.husk_recovery.models import (  # noqa: F401  # husk-recovery A0: register before create_all
+            HuskRecoveryLedger,
+        )
 
         SQLModel.metadata.create_all(self._engine)
 
@@ -1878,6 +1889,18 @@ class InstanceManager:
         # NEW: Source repository for source config and session mapping management
         # Must be created before SourceRegistry
         self._source_repository = create_source_repository(engine=self._engine, create_tables=False)
+
+        # Seam A4 (2026-11-28) — install the ONE intake loss sink. The
+        # repository wraps the manager's engine (no engine of its own);
+        # ``record_intake_loss`` stays fail-open when the ledger table
+        # is not yet present, so boot never depends on this write.
+        # House pattern: configure at init next to the sibling repo.
+        from daemon.repositories.husk_recovery.repository import (
+            HuskRecoveryLedgerRepository,
+        )
+        from daemon.services.dispatch_loss import configure_loss_repository
+
+        configure_loss_repository(HuskRecoveryLedgerRepository(engine=self._engine))
 
         # Scheduled-tasks (phase 2+4): the shared scheduling service module.
         # Mounted LAZILY via the ``scheduling_service`` property — first
@@ -9018,8 +9041,9 @@ class InstanceManager:
         For ROOT instances (no parent), also fires the wedge-resolution hook
         ``_process_child_completion_and_notify_parent``: this re-evaluates the
         root-completion gate so the dead-letter wedge closes event-driven.
-        ``_send_error_report`` is a no-op for roots (no parent to notify),
-        so the gate hook is the only path that can transition a wedged root
+        ``_send_error_report`` is a no-op for roots on this call path
+        (explicit opt-out — husk-recovery Seam E / E-1, ruling E-Q1), so
+        the gate hook is the only path that can transition a wedged root
         out of WAITING_CHILDREN.
 
         Args:
@@ -9034,6 +9058,7 @@ class InstanceManager:
                 error=error,
                 error_type="stale_task_failure",
                 message_id=message_id,
+                root_failure_status=None,  # husk-recovery lane (Seam E/E-1)
             )
         )
 
@@ -9396,6 +9421,21 @@ class InstanceManager:
             # refusal-loop bound compare NULL and refuse every claim.
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS redrive_attempts INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE schedule_executions ADD COLUMN IF NOT EXISTS supervisor_terminalized_at VARCHAR",
+            # processed_external_messages spool columns (never-dispatched
+            # husk recovery, Seam A / A2, 2026-11-28): ADDED columns on an
+            # EXISTING table, so ``create_all`` does NOT materialize them
+            # on an already-migrated PG install and the .sql runner is a
+            # SQLite-only NO-OP. Without this mirror ``spool_inbound``
+            # hits a missing column on PG at promote ⇒ inbound blackout.
+            # SQLite counterpart (fresh DBs):
+            # daemon/migrations/versions/20261128_142000_add_processed_message_payload.sql.
+            # The 'enqueued' DB default is load-bearing (W-3): pre-spool
+            # rows were already handled and MUST dedup, never re-drive.
+            "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS payload JSONB",
+            "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT 'enqueued'",
+            "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS instance_id TEXT",
+            "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS updated_at TEXT",
+            "ALTER TABLE processed_external_messages ADD COLUMN IF NOT EXISTS edit_token TEXT",
             # source_configs.autostart: whether a source auto-starts on boot
             "ALTER TABLE source_configs ADD COLUMN IF NOT EXISTS autostart BOOLEAN DEFAULT TRUE",
             # instance_ui_prefs.icon_tag: optional UI icon for existing prefs tables
@@ -12028,6 +12068,7 @@ class InstanceManager:
         version_tag: str | None = None,
         source_type: str | None = None,
         room_join: "RoomJoinSpec | None" = None,  # agent group chat P2 join-at-spawn (D-S3)
+        dispatch_intent: Mapping | None = None,  # husk-recovery lane (Seam A/A1)
     ) -> tuple[str, str | None]:
         """Create a new agent instance.
 
@@ -12088,6 +12129,7 @@ class InstanceManager:
             version_tag=version_tag,
             source_type=source_type,
             room_join=room_join,  # agent group chat P2 pass-through (D-S3)
+            dispatch_intent=dispatch_intent,  # husk-recovery lane (Seam A/A1)
         )
 
     async def ensure_mcp_preloaded(
@@ -12330,6 +12372,7 @@ class InstanceManager:
         idempotency_key: str | None = None,
         dispatch_chain: dict[str, Any] | None = None,
         mission_id: str | None = None,
+        audit_sink=None,  # husk-recovery: in-txn act-row sink (default None)
     ) -> AsyncMessageResult:
         """POC variant of :meth:`enqueue_message` that also creates a JobItem mirror.
 
@@ -12374,6 +12417,7 @@ class InstanceManager:
             # Proposal B PR1: the mission carrier MUST cross the facade
             # (Facade-Forwarding Discipline — see enqueue_message above).
             mission_id=mission_id,
+            audit_sink=audit_sink,  # husk-recovery in-txn act-row sink
         )
 
     async def _process_message_with_tracking(
@@ -14348,7 +14392,8 @@ class InstanceManager:
         instance_id: str, 
         error: str,
         error_type: str = "execution_error",
-        message_id: str | None = None
+        message_id: str | None = None,
+        root_failure_status: str | None = InstanceStatus.ERROR.value,  # husk-recovery lane (Seam E/E-1)
     ) -> None:
         """Send error report to parent instance when child fails permanently.
         
@@ -14378,6 +14423,7 @@ class InstanceManager:
             error=error,
             error_type=error_type,
             message_id=message_id,
+            root_failure_status=root_failure_status,  # husk-recovery lane (Seam E/E-1)
         )
 
     async def _get_last_assistant_message(
@@ -15291,6 +15337,9 @@ class InstanceManager:
         instance_id: str,
         terminal_reason: str = "aborted",
         audit_sink=None,
+        target_status=None,  # husk-recovery lane (Seam C/C5c)
+        expect_status=None,
+        verdict_guard=None,
     ) -> bool:
         """Terminate an instance.
 
@@ -15314,7 +15363,13 @@ class InstanceManager:
             True if termination was successful, False if instance was not found.
         """
         return await self._lifecycle_service.terminate_instance(
-            instance_id, terminal_reason=terminal_reason, audit_sink=audit_sink
+            instance_id,
+            terminal_reason=terminal_reason,
+            audit_sink=audit_sink,
+            target_status=target_status,
+            expect_status=expect_status,
+            verdict_guard=verdict_guard,
+            # husk-recovery lane (Seam C/C5c): evidence-preserving mode
         )
 
     async def hard_delete_instance(self, instance_id: str) -> dict[str, Any]:
