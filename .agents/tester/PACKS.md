@@ -1,3 +1,13 @@
+<!-- liveness-instrument-truth-pack-registration-20261129-begin -->
+## LIVENESS INSTRUMENT TRUTH (2026-11-29; lane `fix/liveness-instrument-truth`, base `3b71dd0c3`)
+
+| Pack / leg | Invocation | Scope | Last run | Status |
+|---|---|---|---|---|
+| `liveness_truth_new_pins` | `timeout 300 tests/packs/run_liveness_truth_new_pins.sh` | 8 new pin suites (168 tests) | 2026-11-29 | PASS (168/168) |
+| `liveness_truth_scoped_regression` | `timeout 300 tests/packs/run_liveness_truth_scoped_regression.sh` | 11 scoped regression suites (236 tests) | 2026-11-29 | 235 PASS / 1 UPSTREAM BASELINE |
+| `liveness_truth_legacy_job_queue` | `timeout 300 tests/packs/run_liveness_truth_legacy_job_queue.sh` | 7 seeded legacy suites (172 tests) | 2026-11-29 | PASS (172/172) |
+<!-- liveness-instrument-truth-pack-registration-20261129-end -->
+
 <!-- revive-wedge-component-c-pack-registration-20261126-begin -->
 ## REVIVE-WEDGE TERMINALIZATION (Component C) — PARENT-COMPLETION SEAM (2026-11-26; lane `fix/revive-wedge-terminalization`, base `35ec50e3c`)
 

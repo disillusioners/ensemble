@@ -698,7 +698,7 @@ def test_pin_fc6_01_the_gate_diff_is_one_hunk_inside_the_band():
     path = "daemon/services/child_reports.py"
 
     # ── (a) P2's own diff: exactly ONE hunk, inside the band ───────
-    hunks = _diff_hunks("--", path)
+    hunks = _diff_hunks(BASE_SHA, "--", path)
     assert len(hunks) == 1, (
         f"P2's {path} diff must be EXACTLY ONE hunk inside the "
         f"[{band_lo}, {band_hi}] band; found {len(hunks)}: {hunks}"
