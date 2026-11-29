@@ -3008,9 +3008,11 @@ RESULT ENVELOPE (D8)
 Success: success:true, operation, path, strategy_used (exact|normalized|fuzzy|
 lines|patch), similarity? (fuzzy), indentation_adjusted? (normalized/fuzzy),
 replacements? (replace), hunks_applied? (patch), patch_offsets?,
-lines_added, lines_removed, affected_ranges:[{start_line,end_line}] (1-based,
-NEW-file coords), hash_before, hash_after (sha256 hex of raw bytes),
-bom?:true, trailing_newline_added?:true, message.
+lines_added, lines_removed, affected_ranges:[{start_line,end_line}] (1-based
+NEW-file coords for EVERY operation — the lines the replacement now
+occupies; for an empty replacement (deletion) the range brackets the
+deletion point per the F2 convention), hash_before, hash_after (sha256 hex
+of raw bytes), bom?:true, trailing_newline_added?:true, message.
 
 Error: success:false, error:<CODE>, message, path, match_count?, candidates?,
 best_similarity?, best_range?, strategies_tried?, suggested_actions:[...],

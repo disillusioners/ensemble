@@ -724,6 +724,7 @@ def _exact_level(
         search_from = pos + len(rendered_new)
 
     new_lines = split_lines_keepends(working)
+    final_starts = line_starts(new_lines)
     affected: list[dict] = []
     match_ranges: list[dict] = []
     lines_added_total = 0
@@ -731,10 +732,24 @@ def _exact_level(
     for final_pos, final_len, old_start1, old_end1 in recorded:
         match_ranges.append(_range(old_start1, old_end1))
         lines_removed_total += old_end1 - old_start1 + 1
-        # affected_ranges reported in matched (old) region coords per F1
-        # acceptance; see pushback note in the report re: D8 new-coords.
-        affected.append(_range(old_start1, old_end1))
-        lines_added_total += max(1, final_len and 1 or 1)
+        # affected_ranges are 1-based NEW-file coords (D8): the lines the
+        # replacement now occupies. Empty replacement (deletion) brackets
+        # the deletion point per the F2 convention.
+        end_char = final_pos + max(final_len - 1, 0)
+        start_line = line_index_at(final_starts, final_pos) + 1
+        end_line = line_index_at(final_starts, end_char) + 1
+        if final_len == 0:
+            cap = max(1, len(new_lines))
+            raw_start = final_pos
+            raw_end = final_pos + 1
+            cs = max(1, min(raw_start, cap))
+            ce = max(1, min(raw_end, cap))
+            if cs > ce:
+                cs = ce
+            affected.append(_range(cs, ce))
+        else:
+            affected.append(_range(start_line, end_line))
+        lines_added_total += max(1, end_line - start_line + 1)
 
     return ReplaceOutcome(
         strategy_used=MATCH_MODE_EXACT,
@@ -882,8 +897,18 @@ def _normalized_level(
             record, idx, n, new_string, needle_first_indent
         )
         new_lines = _splice(new_lines, idx, n, new_block)
-        # affected_ranges in matched (old) region coords per F1 acceptance.
-        affected.append(_range(i + 1, i + n))
+        # affected_ranges are 1-based NEW-file coords (D8).
+        if new_count == 0:
+            cap = max(1, len(new_lines))
+            raw_start = idx
+            raw_end = idx + 1
+            cs = max(1, min(raw_start, cap))
+            ce = max(1, min(raw_end, cap))
+            if cs > ce:
+                cs = ce
+            affected.append(_range(cs, ce))
+        else:
+            affected.append(_range(idx + 1, idx + new_count))
         lines_removed_total += n
         lines_added_total += new_count
         delta += new_count - n
@@ -1102,7 +1127,7 @@ def _fuzzy_level(
     return ReplaceOutcome(
         strategy_used=MATCH_MODE_FUZZY,
         new_lines=new_lines,
-        affected_ranges=[_range(start + 1, start + size)],
+        affected_ranges=[_range(start + 1, start + new_count)],
         match_ranges=[best_range_d],
         lines_added=new_count,
         lines_removed=size,
