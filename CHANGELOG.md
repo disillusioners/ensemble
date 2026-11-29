@@ -5,6 +5,16 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.31.68] — 2026-11-29
+
+### Added — liveness instrument truth (commission fix/liveness-instrument-truth, merged onto v0.31.67)
+
+- Liveness Truth Surface (read-side): `daemon/liveness_vocabulary.py` (stdlib-only leaf) + `daemon/services/liveness_truth.py` (classifier, two-class model, first-class `UNKNOWN`); `TaskRepository.list_live_delivery_tasks_for_instance` / `list_live_process_report_carriers_for_instance` restored; shared mission-obligation predicate; reconciler drift sink; deterministic `get_by_instance` ordering (`created_at DESC, id DESC`).
+- Watchdog convergence: Leg-1 REQUIRED tri-state, Leg-5 mode-aware via the shared predicate, `None`-is-`UNKNOWN` at the dispatch site, ratchet clears on terminal / wake-source / live-delivery-task, per-tick stats; `child_reports` reader swap; RDRS mission-settled re-evaluation hook with LS-1..LS-6 loop safety.
+- Witness-anchored recency (`last_activity_at` no longer read): heartbeat leg, `stale_running_sweep` C1I/C2 relaxation, and the dead resume-failure write replaced with a guarded CAS (`transition_status_if`, `allowed_from=("running",)`).
+- Fix-loss only — zero migration delta vs v0.31.67 (`rollback_safe` by adjudication); no new config knob, no new terminal writer; husk lane and F-REVIVE landed hunks untouched. Every predicate change carries head-GREEN + base-RED + mutation legs with `PYTHONPATH` import provenance.
+- Merge-time test debt: two stale lane-local structural pins re-stamped for the merged husk ⊕ liveness tree (`d142e92cc`, `bcc56eaa1`); liveness packs registered in `.agents/tester/PACKS.md`.
+
 ## [v0.31.67] — 2026-11-29
 
 ### Added — Engine-native husk-recovery lane + dispatch-intent stamp (commission never-dispatched-husk-recovery)
