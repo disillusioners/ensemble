@@ -39,14 +39,14 @@ def _manager(engine):
     mgr._events_service = None
     mgr._live_hub = None
     mgr._task_repo = None
-    # recording enqueue
-    mgr.enqueue_message = MagicMock()
+    # recording enqueue (non-recursive; avoids "coroutine never awaited")
+    mgr._enq_calls = []
     async def _enq(**kw):
-        mgr.enqueue_message(**kw)
+        mgr._enq_calls.append(kw)
         r = MagicMock()
         r.message_id = "msg-1"
         return r
-    mgr.enqueue_message.side_effect = _enq
+    mgr.enqueue_message = _enq
     return mgr, repo
 
 
@@ -117,9 +117,9 @@ def test_ac_e2b_child_transcript(db_engine):
     # by the async caller) is asserted.
 
     # exactly one enqueue with internal_error_report source
-    calls = [c for c in mgr.enqueue_message.call_args_list]
+    calls = mgr._enq_calls
     assert len(calls) >= 1
-    matching = [c for c in calls if (c.kwargs or {}).get("source") == f"internal_error_report:{child_id}"]
+    matching = [c for c in calls if c.get("source") == f"internal_error_report:{child_id}"]
     assert len(matching) >= 1
 
 
@@ -132,15 +132,14 @@ def test_ac_e2c_root_zero_parent_side_calls(db_engine):
     repo.create(instance_id=iid, agent_id="dev", agent_dir="/tmp", status="running", parent_id=None)
 
     # recording fakes
-    enq_calls = []
-    mgr.enqueue_message = MagicMock()
+    mgr._enq_calls = []
     async def _enq(**kw):
-        enq_calls.append(kw)
+        mgr._enq_calls.append(kw)
         r = MagicMock(); r.message_id = "m"; return r
-    mgr.enqueue_message.side_effect = _enq
+    mgr.enqueue_message = _enq
 
     svc = ErrorReportingService(manager=mgr)
     asyncio.run(svc._send_error_report(instance_id=iid, error="boom", error_type="execution_error", message_id=None))
-    assert enq_calls == []
+    assert mgr._enq_calls == []
     # instance terminalized
     assert repo.get(iid).status == "error"

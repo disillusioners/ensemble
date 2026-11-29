@@ -9041,9 +9041,9 @@ class InstanceManager:
         For ROOT instances (no parent), also fires the wedge-resolution hook
         ``_process_child_completion_and_notify_parent``: this re-evaluates the
         root-completion gate so the dead-letter wedge closes event-driven.
-        ``_send_error_report`` is a no-op for roots on this call path
-        (explicit opt-out), so the gate hook is the only path that can
-        transition a wedged root out of WAITING_CHILDREN.
+        ``_send_error_report`` is a no-op for roots (no parent to notify),
+        so the gate hook is the only path that can transition a wedged root
+        out of WAITING_CHILDREN.
 
         Args:
             instance_id: The instance ID that had the stale task.
@@ -9057,7 +9057,7 @@ class InstanceManager:
                 error=error,
                 error_type="stale_task_failure",
                 message_id=message_id,
-                root_failure_status=None,
+                root_failure_status=None,  # husk-recovery lane (Seam E/E-1)
             )
         )
 
@@ -14378,12 +14378,12 @@ class InstanceManager:
                 }
 
     async def _send_error_report(
-        self,
-        instance_id: str,
+        self, 
+        instance_id: str, 
         error: str,
         error_type: str = "execution_error",
         message_id: str | None = None,
-        root_failure_status: str | None = InstanceStatus.ERROR.value,
+        root_failure_status: str | None = InstanceStatus.ERROR.value,  # husk-recovery lane (Seam E/E-1)
     ) -> None:
         """Send error report to parent instance when child fails permanently.
         
@@ -14413,7 +14413,7 @@ class InstanceManager:
             error=error,
             error_type=error_type,
             message_id=message_id,
-            root_failure_status=root_failure_status,
+            root_failure_status=root_failure_status,  # husk-recovery lane (Seam E/E-1)
         )
 
     async def _get_last_assistant_message(
