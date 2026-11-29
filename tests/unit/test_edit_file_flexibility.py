@@ -790,3 +790,168 @@ class TestApplyPatch:
         assert data3["success"] is False
         assert data3["error"] == "INVALID_PARAMS"
         assert "not yet available" in data3["message"]
+
+
+# ---------------------------------------------------------------------------
+# Fix-iteration 1 acceptance tests (F1, F2, F4)
+# ---------------------------------------------------------------------------
+
+
+class TestFixF1NonOverlappingReplaceAll:
+    def test_single_overlap(self, tmp_path):
+        target = tmp_path / "f1.txt"
+        target.write_text("a\na\na\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="a\na",
+            new_string="b",
+            operation="replace",
+            match_mode="normalized",
+            replace_all=True,
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data["replacements"] == 1
+        assert data["affected_ranges"] == [{"start_line": 1, "end_line": 2}]
+        assert target.read_bytes() == b"b\na\n"
+
+    def test_three_windows(self, tmp_path):
+        target = tmp_path / "f1b.txt"
+        target.write_text("a\na\na\na\na\na\n", encoding="utf-8")
+        res = _invoke(
+            target,
+            old_string="a\na",
+            new_string="b",
+            operation="replace",
+            match_mode="normalized",
+            replace_all=True,
+        )
+        data = _json(res)
+        assert data["success"] is True
+        assert data["replacements"] == 3
+        assert data["affected_ranges"] == [
+            {"start_line": 1, "end_line": 2},
+            {"start_line": 3, "end_line": 4},
+            {"start_line": 5, "end_line": 6},
+        ]
+        assert target.read_bytes() == b"b\nb\nb\n"
+
+
+class TestFixF2PureDeletionRange:
+    def test_pure_deletion_range(self, tmp_path):
+        target = tmp_path / "f2.txt"
+        target.write_text("l1\nl2\nl3\nl4\n", encoding="utf-8")
+        patch = "--- a/f2.txt\n+++ b/f2.txt\n@@ -2,2 +2,0 @@\n-l2\n-l3\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        for r in data["affected_ranges"]:
+            assert r["start_line"] <= r["end_line"]
+            assert 1 <= r["start_line"] <= len(target.read_text().splitlines())
+            assert 1 <= r["end_line"] <= len(target.read_text().splitlines())
+        # exact documented value for a mid-file deletion of lines 2-3
+        assert data["affected_ranges"] == [{"start_line": 1, "end_line": 2}]
+        assert target.read_bytes() == b"l1\nl4\n"
+
+    def test_top_of_file_deletion(self, tmp_path):
+        target = tmp_path / "f2top.txt"
+        target.write_text("l1\nl2\n", encoding="utf-8")
+        patch = "--- a/f2top.txt\n+++ b/f2top.txt\n@@ -1,1 +1,0 @@\n-l1\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["affected_ranges"] == [{"start_line": 1, "end_line": 1}]
+
+    def test_eof_deletion(self, tmp_path):
+        target = tmp_path / "f2eof.txt"
+        target.write_text("l1\nl2\n", encoding="utf-8")
+        patch = "--- a/f2eof.txt\n+++ b/f2eof.txt\n@@ -2,1 +2,0 @@\n-l2\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["affected_ranges"] == [{"start_line": 1, "end_line": 1}]
+
+    def test_empty_file_after_patch(self, tmp_path):
+        target = tmp_path / "f2empty.txt"
+        target.write_text("l1\n", encoding="utf-8")
+        patch = "--- a/f2empty.txt\n+++ b/f2empty.txt\n@@ -1,1 +1,0 @@\n-l1\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True
+        assert data["affected_ranges"] == [{"start_line": 1, "end_line": 1}]
+
+
+class TestFixF4NoNewlineMarker:
+    def test_context_marker_appends_newline_when_output_follows(self, tmp_path):
+        target = tmp_path / "f4.txt"
+        target.write_bytes(b"last line")
+        patch = (
+            "--- a/f4.txt\n+++ b/f4.txt\n"
+            "@@ -1 +1,2 @@\n"
+            " last line\n"
+            "\\ No newline at end of file\n"
+            "+new line\n"
+        )
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True, res
+        assert target.read_bytes() == b"last line\nnew line\n"
+
+    def test_context_marker_crlf_variant(self, tmp_path):
+        target = tmp_path / "f4c.txt"
+        target.write_bytes(b"first\r\nlast line")
+        patch = (
+            "--- a/f4c.txt\n+++ b/f4c.txt\n"
+            "@@ -2,1 +2,2 @@\n"
+            " last line\n"
+            "\\ No newline at end of file\n"
+            "+new line\n"
+        )
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True, res
+        assert target.read_bytes() == b"first\r\nlast line\r\nnew line\r\n"
+
+    def test_has_eol_conflict(self, tmp_path):
+        target = tmp_path / "f4e.txt"
+        target.write_bytes(b"last line\n")
+        patch = (
+            "--- a/f4e.txt\n+++ b/f4e.txt\n"
+            "@@ -1 +1,2 @@\n"
+            " last line\n"
+            "\\ No newline at end of file\n"
+            "+new line\n"
+        )
+        original = target.read_bytes()
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "PATCH_CONFLICT"
+        assert target.read_bytes() == original
+
+    def test_plus_marker_no_trailing_newline(self, tmp_path):
+        target = tmp_path / "f4p.txt"
+        target.write_bytes(b"a\n")
+        patch = "--- a/f4p.txt\n+++ b/f4p.txt\n@@ -1 +1,2 @@\n a\n+new line\n\\ No newline at end of file\n"
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is True, res
+        assert target.read_bytes() == b"a\nnew line"
+
+    def test_marker_not_last_of_image_invalid(self, tmp_path):
+        target = tmp_path / "f4i.txt"
+        target.write_bytes(b"a\nb\n")
+        original = target.read_bytes()
+        patch = (
+            "--- a/f4i.txt\n+++ b/f4i.txt\n"
+            "@@ -1,2 +1,2 @@\n"
+            " a\n"
+            "\\ No newline at end of file\n"
+            " b\n"
+            "+c\n"
+        )
+        res = _invoke(target, patch=patch, operation="apply_patch")
+        data = _json(res)
+        assert data["success"] is False
+        assert data["error"] == "INVALID_PATCH_FORMAT"
+        assert target.read_bytes() == original
