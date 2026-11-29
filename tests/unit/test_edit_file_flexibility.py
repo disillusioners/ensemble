@@ -1511,3 +1511,22 @@ class TestPhaseBEnvelopeKeys:
         data = _json(res)
         for k in ("success", "operation", "path", "strategy_used", "lines_added", "lines_removed", "affected_ranges", "matched_ranges", "hunks_applied", "patch_offsets", "hash_before", "hash_after", "message"):
             assert k in data, k
+
+
+class TestPhaseBTrailingNewlineFlagNegative:
+    def test_flag_absent_for_append_with_eol_and_middle(self, tmp_path):
+        target = tmp_path / "tn1.txt"
+        target.write_bytes(b"a\nb\n")
+        res = _invoke(target, operation="insert", content="X\n", position="after", line=2)
+        data = _json(res)
+        assert data["success"] is True
+        assert data.get("trailing_newline_added") is not True
+        assert target.read_bytes() == b"a\nb\nX\n"
+
+        target2 = tmp_path / "tn2.txt"
+        target2.write_bytes(b"a\nb\nc\n")
+        res2 = _invoke(target2, operation="insert", content="X\n", position="after", line=1)
+        data2 = _json(res2)
+        assert data2["success"] is True
+        assert data2.get("trailing_newline_added") is not True
+        assert target2.read_bytes() == b"a\nX\nb\nc\n"
