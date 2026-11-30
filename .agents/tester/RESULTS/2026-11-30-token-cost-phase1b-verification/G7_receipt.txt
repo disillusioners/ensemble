@@ -1,0 +1,103 @@
+=== Phase 1b G7 consolidated receipt ===
+date: 2026-11-30T15:01:48Z
+WT: <worktree>
+WT HEAD: d09bcac86f18762b4687bbfeb4920491daf7e59b (== dispatched tip d09bcac86, no drift)
+clone path: <scratch> (removed at teardown: YES)
+
+--- R1 clone assertions ---
+=== <worktree> HEAD ===
+d09bcac86f18762b4687bbfeb4920491daf7e59b
+=== <worktree> porcelain BEFORE ===
+ M .agents/tidier/notes.md
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/
+=== clone ===
+clone rc=0
+checkout rc=0
+=== HEAD assertion ===
+clone HEAD: d09bcac86f18762b4687bbfeb4920491daf7e59b
+expected  : d09bcac86
+HEAD MATCH: PASS
+git-dir: .git
+worktree-list hits for tc-p1b-clone: 0
+branch: feature/token-cost-p1b-output-compactor
+
+--- R2 1b suite (tests/unit/test_output_compactor.py) ---
+44 tests collected in 2.66s
+node count: 44
+44 passed in 7.68s
+exit=0 runtime=15s
+provenance (4 files, all under clone):
+<scratch>
+<scratch>
+<scratch>
+<scratch>
+provenance rc=0
+
+--- R3 harness tests (tests/unit/test_output_compactor_harness.py) ---
+node count: 20
+20 passed in 7.23s
+exit=0 runtime=14s
+harness --current rc=0 (import guard passed; compactor present; stale_prefixes=[] in plain clone; M4/M5/M6 GREEN)
+
+--- R4 ORDER mutation (bash.py seam) ---
+file: daemon/tools/bash.py  hunk: lines 1850-1851 swapped (compaction AFTER tail net)
+sha BEFORE: fe3b8c82ed2cbe40220b574a650353e1b8b01d0cb55fc6913b9767880b3f9fad
+RED: test_order_structural @ tests/unit/test_output_compactor.py:448 (assert _call_order_ok(bash_src) -> False); 1 failed, 1 passed, 42 deselected; exit=1; runtime 9s
+GREEN rerun: 44 passed in 7.79s; exit=0; runtime 13s
+sha AFTER (restore): fe3b8c82ed2cbe40220b574a650353e1b8b01d0cb55fc6913b9767880b3f9fad == BEFORE (PASS)
+
+--- R5 base absence + path deps ---
+=== C1: git show bc54655419d9d99c62a3bf8e538e3694207c2c71:tests/unit/test_output_compactor.py (must FAIL) ===
+fatal: path 'tests/unit/test_output_compactor.py' exists on disk, but not in 'bc54655419d9d99c62a3bf8e538e3694207c2c71'
+exit=128
+=== C1b: base tree listing ===
+0
+0 (absent at base)
+=== C2: path-dependency grep ===
+-- test_output_compactor.py <abs-path> --
+0
+-- test_output_compactor.py ensemble-src-wt --
+0
+-- test_output_compactor_harness.py <abs-path> --
+0
+-- test_output_compactor_harness.py ensemble-src-wt --
+0
+-- _output_compactor.py <abs-path> --
+0
+-- _output_compactor.py ensemble-src-wt --
+0
+-- bash.py <abs-path> --
+0
+-- bash.py ensemble-src-wt --
+0
+-- proc_tools.py <abs-path> --
+0
+-- proc_tools.py ensemble-src-wt --
+0
+=== C2b: broad path-literal sweep (suite + compactor) ===
+(end sweep)
+
+--- R6 teardown ---
+clone removed: YES
+WT tracked diff (pre-existing notes.md only):
+ .agents/tidier/notes.md | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+WT porcelain AFTER: see G7_porcelain_after.txt
+
+--- evidence files (mine) ---
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_clone_assertions.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_collect_suite.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_harness_collect.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_harness_current.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_harness_help.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_harness_nodeids.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_harness_run.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_mut_order_green.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_mut_order_red.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_mut_order_shas.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_porcelain_after.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_provenance.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_receipt.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_stepC_base_and_paths.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_suite_nodeids.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_suite_run.txt

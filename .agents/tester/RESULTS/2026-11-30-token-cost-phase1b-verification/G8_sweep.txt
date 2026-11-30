@@ -1,0 +1,60 @@
+========================================================================================================
+PHASE 1b GATE G8 — THE EMPEROR'S SWEEP over the committed 1b set
+========================================================================================================
+WT=<worktree>
+TIP=d09bcac86f18762b4687bbfeb4920491daf7e59b
+BASE=bc54655419d9d99c62a3bf8e538e3694207c2c71
+SCOPE: 68 committed files (64 fixtures + 2 benchmarks + 2 receipts)
+
+PER-CLASS COUNTS
+   IPv4                 0
+   credential-url       1
+   AWS-AKIA             0
+   AWS-ASIA             0
+   PEM                  0
+   secret-assign        3
+   UUID                 0
+   hostport             1
+   port-literal         1
+   abs-host-path        2
+   TOTAL                8
+
+EXEMPT-BY-RULE counts (hex>=32 / base64>=32 — the git-diff family NEEDS blob SHAs):
+   hex>=32            186
+   b64>=32            989
+
+EVERY HIT (path:line + excerpt):
+  [IPv4] 0
+  [credential-url] 1
+     tests/benchmarks/fixtures/output_compactor/README.md:3: > **SCRUBBED on 2026-11-30** (`tc-p1b-output-compactor-scrub-v1`). Scrub classes: IPv4, credential U  (literal=scheme://user:pass@)
+  [AWS-AKIA] 0
+  [AWS-ASIA] 0
+  [PEM] 0
+  [secret-assign] 3
+     tests/benchmarks/fixtures/output_compactor/README.md:50: * **Type annotations:** `token: str) -> bool:` and friends (4 lines in `git_diff/027_G5_site_diffs.t  (literal=token = match.group)
+     tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:759: +        token = match.group(1)  (literal=token = match.group)
+     tests/benchmarks/build_output_corpus.py:43: SECRET = re.compile(  (literal=SECRET = re.compile)
+  [UUID] 0
+  [hostport] 1
+     tests/benchmarks/fixtures/output_compactor/README.md:49: * **Source refs:** `psycopg_binary/_psycopg/waiting.pyx:241` (4 lines in `pytest/002_g1r-pg-lane.log  (literal=<host>:<pg-port>)
+  [port-literal] 1
+     tests/benchmarks/fixtures/output_compactor/README.md:49: * **Source refs:** `psycopg_binary/_psycopg/waiting.pyx:241` (4 lines in `pytest/002_g1r-pg-lane.log  (literal=:<pg-port>)
+  [abs-host-path] 2
+     tests/benchmarks/measure_output_tokens.py:35:         --output-dir <scratch>  (literal=<scratch>)
+     tests/benchmarks/measure_output_tokens.py:38:         --output-dir <scratch> --delta-output <scratch>  (literal=<scratch>)
+
+========================================================================================================
+EXEMPT SAMPLE (first 5 per class)
+========================================================================================================
+  [hex>=32] 186 total
+     tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:1: 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+     tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:41: 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+     tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:75: 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+     tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:108: 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+     tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:368: 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+  [b64>=32] 989 total
+     tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:1: 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+     tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:41: 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+     tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:75: 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+     tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:108: 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+     tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:368: 10f4a0261ae36d4c45f89af8c7006846d11a0e49

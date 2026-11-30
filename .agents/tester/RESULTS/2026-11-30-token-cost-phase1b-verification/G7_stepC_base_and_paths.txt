@@ -1,0 +1,29 @@
+=== C1: git show bc54655419d9d99c62a3bf8e538e3694207c2c71:tests/unit/test_output_compactor.py (must FAIL) ===
+fatal: path 'tests/unit/test_output_compactor.py' exists on disk, but not in 'bc54655419d9d99c62a3bf8e538e3694207c2c71'
+exit=128
+=== C1b: base tree listing ===
+0
+0 (absent at base)
+=== C2: path-dependency grep ===
+-- test_output_compactor.py <abs-path> --
+0
+-- test_output_compactor.py ensemble-src-wt --
+0
+-- test_output_compactor_harness.py <abs-path> --
+0
+-- test_output_compactor_harness.py ensemble-src-wt --
+0
+-- _output_compactor.py <abs-path> --
+0
+-- _output_compactor.py ensemble-src-wt --
+0
+-- bash.py <abs-path> --
+0
+-- bash.py ensemble-src-wt --
+0
+-- proc_tools.py <abs-path> --
+0
+-- proc_tools.py ensemble-src-wt --
+0
+=== C2b: broad path-literal sweep (suite + compactor) ===
+(end sweep)

@@ -1,0 +1,18 @@
+G6 — Phase 1b acceptance instrument (M4) — using harness _extract_markers + check_markers
+tip=d09bcac86  compactor_sha=88ad93f948aadd0c37c863b416ad7740b557114ba489e0f83766d31462d362f9
+corpus_entries=62  families=['git_diff', 'grep', 'ls', 'ls_find', 'pytest', 'pytest_collect']
+total_marker_assertions=9180
+violations=0  M4_pass=True
+never_worse_violations=0
+marker_wrong=0  marker_placement_violations=0
+compacted=88  noop=98
+all_pass=True
+M3 behavioural delta (one per family):
+  pytest: pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-gate.md.txt in=701 out=696 removed=6 added=1 kinds={'other': 6} kept_subset=True compacted=True
+    removed_sample=['........                                                    ', '.............................                               ', '................................................            ', '............................................................']
+  pytest_collect: pytest_collect/018_g1-ab-base-identity.txt.txt in=292 out=292 removed=0 added=0 kinds={} kept_subset=True compacted=False
+  git_diff: git_diff/027_G5_site_diffs.txt.txt in=1302 out=1217 removed=86 added=1 kinds={'other': 32, 'context_or_payload': 54} kept_subset=True compacted=True
+    removed_sample=[' ', '                         CONTEXT_KIND_BLUEPRINT,', '                     _make_context_message(', '                 persistent_msgs.append(']
+  grep: grep/039_flipgate_b3_42_daemon.txt.txt in=5373 out=5373 removed=0 added=0 kinds={} kept_subset=True compacted=False
+  ls_find: ls_find/050_failed.rehead.txt.txt in=346 out=346 removed=0 added=0 kinds={} kept_subset=True compacted=False
+  ls: ls/062_dest_listing.txt.txt in=56 out=56 removed=0 added=0 kinds={} kept_subset=True compacted=False

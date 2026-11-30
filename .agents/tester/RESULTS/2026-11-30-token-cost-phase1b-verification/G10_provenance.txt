@@ -1,0 +1,5 @@
+daemon.tools._output_compactor           <worktree>/daemon/tools/_output_compactor.py  UNDER_TREE=True
+daemon.tools.bash                        <worktree>/daemon/tools/bash.py  UNDER_TREE=True
+daemon.tools.proc_tools                  <worktree>/daemon/tools/proc_tools.py  UNDER_TREE=True
+daemon.services.context_messages         <worktree>/daemon/services/context_messages.py  UNDER_TREE=True
+ALL_FOUR_MODULE_PATHS_UNDER_TREE: PASS

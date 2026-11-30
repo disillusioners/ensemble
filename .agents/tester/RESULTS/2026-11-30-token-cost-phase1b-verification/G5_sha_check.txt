@@ -1,0 +1,10 @@
+actual len: 64
+pinned len: 61
+actual : 7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02
+pinned : 7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c02
+equal  : False
+first diff at 59 '2' '0'
+leader  : 9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b
+explorer: efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54
+leader==9ab83b80...: True
+explorer==efb15f7223...: True

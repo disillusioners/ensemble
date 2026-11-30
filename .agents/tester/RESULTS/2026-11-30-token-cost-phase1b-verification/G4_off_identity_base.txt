@@ -1,0 +1,2 @@
+wrote <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_off_identity_base.json  mode=base files=62 head=bc54655419d9
+probe sha256: c3529779c7ecf694dda97c456d9002fa21296cea301d4eb898b161b4f166bcb2

@@ -1,0 +1,49 @@
+usage: measure_output_tokens.py [-h] (--baseline | --current)
+                                [--output OUTPUT] [--output-dir OUTPUT_DIR]
+                                [--delta-output DELTA_OUTPUT]
+                                [--write-phase1b] [--force]
+                                [--expect-prefix EXPECT_PREFIX]
+                                [--stale-prefix STALE_PREFIX]
+
+Phase 1b — per-family output-compactor measurement harness (B2, TEST-ONLY).
+This is the SINGLE measurement instrument for Phase 1b. It is a NEW sibling of
+``measure_tokens.py`` (the 1a harness, which is NOT rewritten). It measures
+the committed output corpus in ``tests/benchmarks/fixtures/output_compactor/``
+(the manifest's entries are the count — no hard-coded file count) against
+``daemon.tools._output_compactor`` (a LATER task, B4). Contract (authoritative
+spec: phase1b-plan.md): * §6.1 the adjudicated git-resident selection (see
+``selection_assertion_target``) * §6.3 scrub classes must be ZERO hits in the
+stored corpus (AC1) * §2 the MUST-SURVIVE marker contract (M4 — the acceptance
+instrument) * §3.1 exactly one ``compacted: N lines -> M`` marker per
+compacted output (M6) * §4 the two switches (M5) * §6.4 M1..M6 * §1.5 EVERY
+figure is CORPUS-RELATIVE — never a fleet-level claim. Estimator: tiktoken
+0.12.0. Every figure carries BOTH ``cl100k_base`` and ``o200k_base`` and names
+the estimator. Output discipline (1a R2 precedent): a NORMAL run writes
+NOTHING into the repo. Use ``--output <path>`` / ``--output-dir <dir>`` for a
+snapshot, and the explicit ``--write-phase1b`` for the two committed receipts.
+The BASELINE receipt is IMMUTABLE — overwriting it needs ``--write-phase1b
+--baseline --force``. The compactor may be ABSENT at baseline time.
+``--baseline`` therefore reports the BEFORE side + corpus facts only, with an
+explicit note. ``--current`` REFUSES (non-zero) when the compactor cannot be
+imported — a vacuous green is never emitted. Usage (project venv, from
+anywhere):: <venv>/bin/python tests/benchmarks/measure_output_tokens.py
+--baseline --output-dir <scratch> <venv>/bin/python
+tests/benchmarks/measure_output_tokens.py --current --output-dir <scratch>
+--delta-output <scratch>
+
+options:
+  -h, --help            show this help message and exit
+  --baseline            BEFORE side + corpus facts only
+  --current             BEFORE/AFTER + M3/M4/M5/M6 + band
+  --output OUTPUT       write the snapshot to this exact path
+  --output-dir OUTPUT_DIR
+                        write <dir>/phase1b_{baseline,current}_tokens.json
+  --delta-output DELTA_OUTPUT
+                        write the full per-file M3 delta JSON to this path
+  --write-phase1b       write the committed phase1b receipt (explicit request
+                        only)
+  --force               allow overwriting the IMMUTABLE baseline receipt
+  --expect-prefix EXPECT_PREFIX
+                        import-guard prefix (default: tree root)
+  --stale-prefix STALE_PREFIX
+                        extra stale tree prefix (repeatable)

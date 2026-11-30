@@ -1,0 +1,4 @@
+== [BASE] module-resolution assert (CWD=<scratch>) ==
+<scratch>
+<scratch>
+<scratch>

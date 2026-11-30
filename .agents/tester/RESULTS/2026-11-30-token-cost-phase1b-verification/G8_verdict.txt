@@ -1,0 +1,74 @@
+========================================================================================================
+PHASE 1b GATE G8 — THE EMPEROR'S SWEEP + OVER-REDACTION CHECK + RE-DERIVATION
+========================================================================================================
+WT=<worktree>
+TIP=d09bcac86f18762b4687bbfeb4920491daf7e59b
+BASE=bc54655419d9d99c62a3bf8e538e3694207c2c71
+
+1) SWEEP — per-class counts over the committed 1b set (68 paths: 64 fixtures + 2 benchmarks + 2 receipts)
+   IPv4                0
+   credential-url      0   (1 sweep-regex FP, classified below)
+   AWS-AKIA            0
+   AWS-ASIA            0
+   PEM                 0
+   secret-assign       0   (3 sweep-regex FPs, classified below)
+   UUID                0
+   hostport            0   (1 sweep-regex FP, classified below)
+   port-literal        0   (1 sweep-regex FP, classified below)
+   abs-host-path       0   (2 sweep-regex FPs, classified below)
+   TOTAL real hits     0
+
+   EXEMPT-BY-RULE: hex>=32 = 186 ; base64>=32 = 989  (git blob SHAs / checksums / node ids /
+   path-embedded hashes — the git_diff family NEEDS them; blanket redaction would destroy the SHAs)
+
+   SWEEP-REGEX FALSE POSITIVES (8) — every one is documentation or code vocabulary, NOT a secret:
+   tests/benchmarks/fixtures/output_compactor/README.md                           L3     credential-url 'scheme://user:pass@'  DOC — the README's own scrub-class list, quoting the PATTERN it applies
+   tests/benchmarks/fixtures/output_compactor/README.md                           L49    hostport       '<host>:<pg-port>'       DOC — the over-redaction-fix note, quoting a host:port example of what IS still scrubbed
+   tests/benchmarks/fixtures/output_compactor/README.md                           L49    port-literal   ':<pg-port>'                DOC — same line as above
+   tests/benchmarks/fixtures/output_compactor/README.md                           L50    secret-assign  'token = match.group'  DOC — the over-redaction-fix note, quoting a code expression that is NOT a secret
+   tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt  L759   secret-assign  'token = match.group(1 CORPUS CONTENT — a code line (13-char value, no quotes); the builder's SECRET pattern correctly RETAINS it
+   tests/benchmarks/build_output_corpus.py                                        L43    secret-assign  'SECRET = re.compile'  CODE — the builder's own SECRET-pattern definition line
+   tests/benchmarks/measure_output_tokens.py                                      L35    abs-host-path  '<scratch>'             DOC — the tool's own documented --output-dir example
+   tests/benchmarks/measure_output_tokens.py                                      L38    abs-host-path  '<scratch>'             DOC — same flag, second example
+
+2) OVER-REDACTION CHECK — the must-survive lines
+   `condition_waiting.pyx:241` (task's name) -> the corpus actually carries
+   `psycopg_binary/_psycopg/waiting.pyx:241` — PRESENT VERBATIM at 4 lines:
+      tests/benchmarks/fixtures/output_compactor/pytest/002_g1r-pg-lane.log.txt:324: psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
+      tests/benchmarks/fixtures/output_compactor/pytest/002_g1r-pg-lane.log.txt:368: psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
+      tests/benchmarks/fixtures/output_compactor/pytest/002_g1r-pg-lane.log.txt:387: psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
+      tests/benchmarks/fixtures/output_compactor/pytest/002_g1r-pg-lane.log.txt:431: psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
+      and NO `<port>` on any of those lines.
+   `token: str) -> bool:` — PRESENT VERBATIM at:
+      tests/benchmarks/fixtures/output_compactor/git_diff/027_G5_site_diffs.txt.txt:731: +def _looks_like_path(token: str) -> bool:
+      and NO `<secret>` on that line (nor anywhere in the corpus outside the README's fix note).
+
+   PLACEHOLDER AUDIT — every `<port>/<secret>/<uuid>/<host>` in the corpus is a LEGITIMATE
+   redaction of a real value (scrubbed PG engines, instance UUIDs, PORT= env lines), never a
+   source reference or type annotation. 0 over-redactions remain.
+
+3) CORPUS RE-DERIVATION
+   Builder run in a <scratch> export of the tree (`git archive HEAD` -> <scratch>, never a
+   write into $WT) with the canonical venv interpreter (<canonical-venv>,
+   tiktoken 0.12.0).
+   builder output: entries=62 changed=0 hits={'credential_url':50,'secret_assignment':0,'ipv4':158,
+                   'word_form_port':138,'host_port':15,'orphan_host_port':2}
+   independent sha256 comparison: 64 files compared, 0 mismatches, 1,735,127 B produced.
+   VERDICT: the committed corpus reproduces byte-for-byte from the git-resident originals.
+
+4) RECEIPTS
+   phase1b_baseline_tokens.json     sha256=9eb80692693132f293e4e4d7d0fc9693d078a927a2ff5d14c57bbc88b7ff4f2e MATCH   bytes=15696 MATCH
+   phase1b_current_tokens.json      sha256=6e02600c78eb44018baa3758adc796fffc4c4d65f592d848d11418161be06929 MATCH   bytes=42150 MATCH
+   1a + phase0 receipts untouched by the 1b diff:
+     git diff --stat bc5465541..d09bcac86 -- phase1a_*.json phase0_*.json -> (EMPTY)
+
+5) MANIFEST + README PINS
+   manifest.json  committed sha256=17f273bab7932c59d2970b45347bcd96091ec078fa14093d225fd58c8835d646
+                  plan pin          =c21b4d803ee3ef1769f09703fb1c82a641a79524ddb25709223607a496f6e85d   *** MISMATCH — plan pin is STALE; committed blob is authoritative ***
+   README.md      committed sha256=a95dd28b6c8541f613673a7fc9e213b38d2953a99733971bfdaca96448d39156
+                  plan pin          =1eb560900d41d7bb0b83b91cf2ad4912eeefb6987dac527cddb17291c6bb4742   *** MISMATCH — plan pin is STALE; committed blob is authoritative ***
+
+6) COMMITTED-SET SIZE
+   tracked files = 64 (plan said 64) ; total bytes = 1735127 (plan said 1,732,934)
+   delta vs plan: +2193 B. The manifest's own selection is 62 entries / 1,667,093 B / 433,181 tok
+   o200k_base; the 64 count = those 62 + manifest.json + README.md.

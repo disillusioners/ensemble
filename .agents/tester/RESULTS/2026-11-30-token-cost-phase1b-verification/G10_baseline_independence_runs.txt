@@ -1,0 +1,10 @@
+=== baseline WITH compactor removed (copy <scratch>) ===
+rc=3 runtime=7s
+=== baseline at TIP (fresh, with compactor present) ===
+rc=0 runtime=10s
+   === Phase 1b BASELINE — estimator tiktoken 0.12.0 (cl100k_base + o200k_base) ===
+   tree-resolution stamp: daemon.tools._tail_truncate -> <worktree>/daemon/tools/_tail_truncate.py (ok)
+   M1 per family (tokens [CORPUS-RELATIVE §1.5]):
+     TOTAL files=62 before[cl100k=427149 o200k=431942] after[n/a] [CORPUS-RELATIVE §1.5]
+   compactor: before-side only — the compactor is not imported in baseline mode — AFTER side is EMPTY (no fabrication)
+   snapshot written to <scratch>

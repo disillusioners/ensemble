@@ -1,0 +1,16 @@
+=== TEARDOWN 2026-11-30T15:19:21Z ===
+--- worktree entries matching tc-p1b-g5-base (before) ---
+1
+remove_rc=0
+prune_rc=0
+--- worktree entries matching tc-p1b-g5-base (after, expect 0) ---
+0
+--- dir exists? (expect NO) ---
+NO
+--- FAKE_HOME cleanup ---
+REMOVED <scratch>
+REMOVED <scratch>
+REMOVED <scratch>
+REMOVED <scratch>
+--- WT porcelain (tracked only) ---
+ M .agents/tidier/notes.md

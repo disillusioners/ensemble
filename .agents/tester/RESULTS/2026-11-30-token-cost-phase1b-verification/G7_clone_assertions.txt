@@ -1,0 +1,15 @@
+=== <worktree> HEAD ===
+d09bcac86f18762b4687bbfeb4920491daf7e59b
+=== <worktree> porcelain BEFORE ===
+ M .agents/tidier/notes.md
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/
+=== clone ===
+clone rc=0
+checkout rc=0
+=== HEAD assertion ===
+clone HEAD: d09bcac86f18762b4687bbfeb4920491daf7e59b
+expected  : d09bcac86
+HEAD MATCH: PASS
+git-dir: .git
+worktree-list hits for tc-p1b-clone: 0
+branch: feature/token-cost-p1b-output-compactor

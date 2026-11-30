@@ -1,0 +1,29 @@
+  UNSET              -> enabled  (expected enabled)  PASS
+  1                  -> enabled  (expected enabled)  PASS
+  0                  -> DISABLED  (expected DISABLED)  PASS
+  false              -> DISABLED  (expected DISABLED)  PASS
+  FALSE              -> DISABLED  (expected DISABLED)  PASS
+  False              -> DISABLED  (expected DISABLED)  PASS
+  no                 -> DISABLED  (expected DISABLED)  PASS
+  NO                 -> DISABLED  (expected DISABLED)  PASS
+  off                -> DISABLED  (expected DISABLED)  PASS
+  OFF                -> DISABLED  (expected DISABLED)  PASS
+  ' 0 ' (spaces)     -> DISABLED  (expected DISABLED)  PASS
+  '0 ' (trailing)    -> DISABLED  (expected DISABLED)  PASS
+  ' 0' (leading)     -> DISABLED  (expected DISABLED)  PASS
+  '' (empty)         -> enabled  (expected enabled)  PASS
+  yes                -> enabled  (expected enabled)  PASS
+  on                 -> enabled  (expected enabled)  PASS
+  true               -> enabled  (expected enabled)  PASS
+  2                  -> enabled  (expected enabled)  PASS
+
+STATIC DELEGATION CHECK
+  env_flag_enabled call site      : line 194: return env_flag_enabled(GLOBAL_SWITCH)
+  env_flag_enabled import site    : line 103: from .._env_flag import env_flag_enabled
+  os.environ.get sites            : [(204, 'raw = os.environ.get(FAMILY_SWITCH)')]
+  family-switch read site         : line 204: raw = os.environ.get(FAMILY_SWITCH)
+  own _DISABLE_VALUES-style const : NONE (good)
+  verdict                         : PASS
+
+wrote <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_truth_table.json  cells=18 verdict=PASS delegation=PASS
+probe sha256: 86baf8bba73f42fb3ac291bc06070608f0493f5aaf5343d1681c39622c8d97bb

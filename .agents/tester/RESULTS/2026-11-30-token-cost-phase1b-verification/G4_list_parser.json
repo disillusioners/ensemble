@@ -1,0 +1,423 @@
+{
+  "known_families": [
+    "git_diff",
+    "grep",
+    "ls",
+    "ls_find",
+    "pytest",
+    "pytest_collect"
+  ],
+  "parse_cases": [
+    {
+      "case": "UNSET",
+      "expected": [],
+      "raw": null,
+      "resolved_disabled_families": [],
+      "verdict": "PASS",
+      "warn_messages": [],
+      "warn_records": 0
+    },
+    {
+      "case": "empty string",
+      "expected": [],
+      "raw": "",
+      "resolved_disabled_families": [],
+      "verdict": "PASS",
+      "warn_messages": [],
+      "warn_records": 0
+    },
+    {
+      "case": "whitespace-only",
+      "expected": [],
+      "raw": "   ",
+      "resolved_disabled_families": [],
+      "verdict": "PASS",
+      "warn_messages": [],
+      "warn_records": 0
+    },
+    {
+      "case": "pytest_collect",
+      "expected": [
+        "pytest_collect"
+      ],
+      "raw": "pytest_collect",
+      "resolved_disabled_families": [
+        "pytest_collect"
+      ],
+      "verdict": "PASS",
+      "warn_messages": [],
+      "warn_records": 0
+    },
+    {
+      "case": "pytest_collect,git_diff",
+      "expected": [
+        "git_diff",
+        "pytest_collect"
+      ],
+      "raw": "pytest_collect,git_diff",
+      "resolved_disabled_families": [
+        "git_diff",
+        "pytest_collect"
+      ],
+      "verdict": "PASS",
+      "warn_messages": [],
+      "warn_records": 0
+    },
+    {
+      "case": "' pytest , git_diff ' (whitespace)",
+      "expected": [
+        "git_diff",
+        "pytest"
+      ],
+      "raw": " pytest , git_diff ",
+      "resolved_disabled_families": [
+        "git_diff",
+        "pytest"
+      ],
+      "verdict": "PASS",
+      "warn_messages": [],
+      "warn_records": 0
+    },
+    {
+      "case": "PYTEST_COLLECT (case)",
+      "expected": [
+        "pytest_collect"
+      ],
+      "raw": "PYTEST_COLLECT",
+      "resolved_disabled_families": [
+        "pytest_collect"
+      ],
+      "verdict": "PASS",
+      "warn_messages": [],
+      "warn_records": 0
+    },
+    {
+      "case": "pytest,pytest (duplicates)",
+      "expected": [
+        "pytest"
+      ],
+      "raw": "pytest,pytest",
+      "resolved_disabled_families": [
+        "pytest"
+      ],
+      "verdict": "PASS",
+      "warn_messages": [],
+      "warn_records": 0
+    },
+    {
+      "case": "bogus (unknown)",
+      "expected": [],
+      "raw": "bogus",
+      "resolved_disabled_families": [],
+      "verdict": "PASS",
+      "warn_messages": [
+        "output-compactor: ignoring unknown family name(s) in ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES: bogus (known: git_diff, grep, ls, ls_find, pytest, pytest_collect)"
+      ],
+      "warn_records": 1
+    },
+    {
+      "case": "pytest_collect,bogus",
+      "expected": [
+        "pytest_collect"
+      ],
+      "raw": "pytest_collect,bogus",
+      "resolved_disabled_families": [
+        "pytest_collect"
+      ],
+      "verdict": "PASS",
+      "warn_messages": [
+        "output-compactor: ignoring unknown family name(s) in ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES: bogus (known: git_diff, grep, ls, ls_find, pytest, pytest_collect)"
+      ],
+      "warn_records": 1
+    }
+  ],
+  "parse_verdict": "PASS",
+  "probe": "G4_list_parser",
+  "semantics": {
+    "caveat": "grep / ls / ls_find have NO compacting representative on the committed corpus (31 of 62 entries are strict never_worse no-ops); for those families the disable is byte-identical in both states by construction.",
+    "representatives": {
+      "git_diff": {
+        "file": "git_diff/027_G5_site_diffs.txt.txt",
+        "note": "compacts when enabled (marker + strictly shorter)"
+      },
+      "grep": {
+        "file": "grep/039_flipgate_b3_42_daemon.txt.txt",
+        "note": "NO compacting representative exists on this corpus (every file in this family is a strict never_worse no-op \u2014 output == input, no marker, even fully enabled); the disable-vs-enabled comparison is byte-identical both ways."
+      },
+      "ls": {
+        "file": "ls/062_dest_listing.txt.txt",
+        "note": "NO compacting representative exists on this corpus (every file in this family is a strict never_worse no-op \u2014 output == input, no marker, even fully enabled); the disable-vs-enabled comparison is byte-identical both ways."
+      },
+      "ls_find": {
+        "file": "ls_find/050_failed.rehead.txt.txt",
+        "note": "NO compacting representative exists on this corpus (every file in this family is a strict never_worse no-op \u2014 output == input, no marker, even fully enabled); the disable-vs-enabled comparison is byte-identical both ways."
+      },
+      "pytest": {
+        "file": "pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-gate.md.txt",
+        "note": "compacts when enabled (marker + strictly shorter)"
+      },
+      "pytest_collect": {
+        "file": "pytest_collect/020_flip_tier2_head.grepfull.c.txt",
+        "note": "compacts when enabled (marker + strictly shorter)"
+      }
+    },
+    "rows": [
+      {
+        "disabled_family": "git_diff",
+        "reps": {
+          "git_diff": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "disabled (must be uncompacted)",
+            "verdict": "PASS"
+          },
+          "grep": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "ls": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "ls_find": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "pytest": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          },
+          "pytest_collect": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          }
+        },
+        "verdict": "PASS"
+      },
+      {
+        "disabled_family": "grep",
+        "reps": {
+          "git_diff": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          },
+          "grep": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "disabled (must be uncompacted)",
+            "verdict": "PASS"
+          },
+          "ls": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "ls_find": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "pytest": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          },
+          "pytest_collect": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          }
+        },
+        "verdict": "PASS"
+      },
+      {
+        "disabled_family": "ls",
+        "reps": {
+          "git_diff": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          },
+          "grep": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "ls": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "disabled (must be uncompacted)",
+            "verdict": "PASS"
+          },
+          "ls_find": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "pytest": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          },
+          "pytest_collect": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          }
+        },
+        "verdict": "PASS"
+      },
+      {
+        "disabled_family": "ls_find",
+        "reps": {
+          "git_diff": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          },
+          "grep": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "ls": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "ls_find": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "disabled (must be uncompacted)",
+            "verdict": "PASS"
+          },
+          "pytest": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          },
+          "pytest_collect": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          }
+        },
+        "verdict": "PASS"
+      },
+      {
+        "disabled_family": "pytest",
+        "reps": {
+          "git_diff": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          },
+          "grep": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "ls": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "ls_find": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "pytest": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "disabled (must be uncompacted)",
+            "verdict": "PASS"
+          },
+          "pytest_collect": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          }
+        },
+        "verdict": "PASS"
+      },
+      {
+        "disabled_family": "pytest_collect",
+        "reps": {
+          "git_diff": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          },
+          "grep": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "ls": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "ls_find": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "other (no-op family \u2014 byte-identical in both states)",
+            "verdict": "PASS"
+          },
+          "pytest": {
+            "has_marker": true,
+            "output_equals_input": false,
+            "role": "other (must still compact)",
+            "verdict": "PASS"
+          },
+          "pytest_collect": {
+            "has_marker": false,
+            "output_equals_input": true,
+            "role": "disabled (must be uncompacted)",
+            "verdict": "PASS"
+          }
+        },
+        "verdict": "PASS"
+      }
+    ],
+    "verdict": "PASS"
+  },
+  "tree": "<worktree>",
+  "tree_head": "d09bcac86f18762b4687bbfeb4920491daf7e59b",
+  "verdict": "PASS"
+}

@@ -1,0 +1,36 @@
+=== Phase 1b CURRENT — estimator tiktoken 0.12.0 (cl100k_base + o200k_base) ===
+CAVEAT: CORPUS-RELATIVE (plan §1.5): a test-runner corpus (62 git-resident files), NOT a fleet-relative measurement. Per-family only; the old 65-85% headline is PARTLY SUPPORTED (pytest) / REFUTED (git).
+tree-resolution stamp: daemon.tools._tail_truncate -> <worktree>/daemon/tools/_tail_truncate.py (ok)
+tree-resolution stamp: daemon.tools._output_compactor -> <worktree>/daemon/tools/_output_compactor.py (ok)
+corpus: present=True entries=62 selection_mismatches=0 entry_mismatches=0 [CORPUS-RELATIVE §1.5]
+scrub ipv4: 0 hits [CORPUS-RELATIVE §1.5]
+scrub credential_url: 0 hits [CORPUS-RELATIVE §1.5]
+scrub secret_assignment: 0 hits [CORPUS-RELATIVE §1.5]
+scrub host_port: 0 hits [CORPUS-RELATIVE §1.5]
+scrub word_form_port: 0 hits [CORPUS-RELATIVE §1.5]
+scrub orphan_host_port: 0 hits [CORPUS-RELATIVE §1.5]
+scrub uuid: 0 hits [CORPUS-RELATIVE §1.5]
+git-residency: checked=62 tracked=62 untracked=0 install_root_src=0 manifest_git_resident_only=True failures=0 [CORPUS-RELATIVE §1.5]
+plan_table_deviation: §6.1 table={"bytes": 2064596, "files": 55, "per_family": {"git_diff": {"bytes": 599899, "files": 4, "tokens_cl100k_base": 151343, "tokens_o200k_base": 152299}, "grep": {"bytes": 599823, "files": 12, "tokens_cl100k_base": 203256, "tokens_o200k_base": 211898}, "ls": {"bytes": 3592, "files": 1, "tokens_cl100k_base": 1638, "tokens_o200k_base": 1531}, "ls_find": {"bytes": 61407, "files": 12, "tokens_cl100k_base": 12879, "tokens_o200k_base": 13107}, "pytest": {"bytes": 399961, "files": 17, "tokens_cl100k_base": 98604, "tokens_o200k_base": 99343}, "pytest_collect": {"bytes": 399914, "files": 9, "tokens_cl100k_base": 91981, "tokens_o200k_base": 94051}}, "tokens_o200k_base": 572229}
+plan_table_deviation: reason=the §6.1 table was computed over ALL corpus sources including the install-root data/evidence set (5 of its 55 files, 43.8% of its bytes), which the same section forbids committing; this corpus excludes them, so the byte/token totals differ — the leader must re-pin AC1
+plan_table_deviation: leader_repin_requested=True
+M1 per family (tokens [CORPUS-RELATIVE §1.5]):
+  git_diff        files=12 before[cl100k=55535 o200k=55243] after[cl100k=53365 o200k=53056] band=~3% (REFUTED as a headline — the `del` payload IS the diff) [CORPUS-RELATIVE §1.5]
+  grep            files=11 before[cl100k=166512 o200k=168667] after[cl100k=166512 o200k=168667] band=~4% without a per-file cap (cap default OFF in 1b) [CORPUS-RELATIVE §1.5]
+  ls              files= 1 before[cl100k=1638 o200k=1531] after[cl100k=1638 o200k=1531] band=NO MEASURED BASIS (inventory report, not ls output) [CORPUS-RELATIVE §1.5]
+  ls_find         files=12 before[cl100k=12879 o200k=13107] after[cl100k=12879 o200k=13107] band=NO MEASURED BASIS (inventory report, not find output) [CORPUS-RELATIVE §1.5]
+  pytest          files=17 before[cl100k=98604 o200k=99343] after[cl100k=95283 o200k=96034] band=~60-85% (PARTLY SUPPORTED — measured anatomy) [CORPUS-RELATIVE §1.5]
+  pytest_collect  files= 9 before[cl100k=91981 o200k=94051] after[cl100k=37395 o200k=38307] band=~100% of the node-list payload (NO failure signal to lose) [CORPUS-RELATIVE §1.5]
+  TOTAL files=62 before[cl100k=427149 o200k=431942] after[cl100k=367072 o200k=370702] [CORPUS-RELATIVE §1.5]
+compactor: present=True entrypoint=daemon.tools._output_compactor.compact — compactor active via daemon.tools._output_compactor.compact
+M4/M5/M6: passed=True violations=0 states=8 [CORPUS-RELATIVE §1.5]
+  global_on            compacted=31/62 m4=0 m6=0 [CORPUS-RELATIVE §1.5]
+  global_off           compacted=0/62 m4=0 m6=0 [CORPUS-RELATIVE §1.5]
+  disable_git_diff     compacted=23/62 m4=0 m6=0 [CORPUS-RELATIVE §1.5]
+  disable_grep         compacted=31/62 m4=0 m6=0 [CORPUS-RELATIVE §1.5]
+  disable_ls           compacted=31/62 m4=0 m6=0 [CORPUS-RELATIVE §1.5]
+  disable_ls_find      compacted=31/62 m4=0 m6=0 [CORPUS-RELATIVE §1.5]
+  disable_pytest       compacted=14/62 m4=0 m6=0 [CORPUS-RELATIVE §1.5]
+  disable_pytest_collect compacted=25/62 m4=0 m6=0 [CORPUS-RELATIVE §1.5]
+snapshot written to <scratch>
+M4/M5/M6: GREEN

@@ -1,0 +1,32 @@
+=== M1 per-family before figures (cl100k_base + o200k_base), CORPUS-RELATIVE ===
+family           committed                      fresh tip                      compactor stubbed              equal
+git_diff         {"cl100k_base": 55535, "o200k_base": 55243} {"cl100k_base": 55535, "o200k_base": 55243} {"cl100k_base": 55535, "o200k_base": 55243} True
+grep             {"cl100k_base": 166512, "o200k_base": 168667} {"cl100k_base": 166512, "o200k_base": 168667} {"cl100k_base": 166512, "o200k_base": 168667} True
+ls               {"cl100k_base": 1638, "o200k_base": 1531} {"cl100k_base": 1638, "o200k_base": 1531} {"cl100k_base": 1638, "o200k_base": 1531} True
+ls_find          {"cl100k_base": 12879, "o200k_base": 13107} {"cl100k_base": 12879, "o200k_base": 13107} {"cl100k_base": 12879, "o200k_base": 13107} True
+pytest           {"cl100k_base": 98604, "o200k_base": 99343} {"cl100k_base": 98604, "o200k_base": 99343} {"cl100k_base": 98604, "o200k_base": 99343} True
+pytest_collect   {"cl100k_base": 91981, "o200k_base": 94051} {"cl100k_base": 91981, "o200k_base": 94051} {"cl100k_base": 91981, "o200k_base": 94051} True
+
+=== corpus_total ===
+  committed receipt                          {"after_tokens": null, "before_tokens": {"basis": "cl100k_base + o200k_base", "estimator": "tiktoken 0.12.0", "tokens": {"cl100k_base": 427149, "o200k_base": 431942}}, "files": 62, "savings": null}
+  fresh tip baseline                         {"after_tokens": null, "before_tokens": {"basis": "cl100k_base + o200k_base", "estimator": "tiktoken 0.12.0", "tokens": {"cl100k_base": 427149, "o200k_base": 431942}}, "files": 62, "savings": null}
+  baseline / compactor CALL stubbed to raise {"after_tokens": null, "before_tokens": {"basis": "cl100k_base + o200k_base", "estimator": "tiktoken 0.12.0", "tokens": {"cl100k_base": 427149, "o200k_base": 431942}}, "files": 62, "savings": null}
+
+=== estimator / compactor / mode ===
+  committed receipt                          estimator={"bases": ["cl100k_base", "o200k_base"], "library": "tiktoken", "runtime_version": "0.12.0", "version": "0.12.0"}
+                                             compactor={"entrypoint": null, "error": null, "mode": "baseline", "note": "before-side only \u2014 the compactor is not imported in baseline mode", "present": false}
+                                             mode=baseline
+  fresh tip baseline                         estimator={"bases": ["cl100k_base", "o200k_base"], "library": "tiktoken", "runtime_version": "0.12.0", "version": "0.12.0"}
+                                             compactor={"entrypoint": null, "error": null, "mode": "baseline", "note": "before-side only \u2014 the compactor is not imported in baseline mode", "present": false}
+                                             mode=baseline
+  baseline / compactor CALL stubbed to raise estimator={"bases": ["cl100k_base", "o200k_base"], "library": "tiktoken", "runtime_version": "0.12.0", "version": "0.12.0"}
+                                             compactor={"entrypoint": null, "error": null, "mode": "baseline", "note": "before-side only \u2014 the compactor is not imported in baseline mode", "present": false}
+                                             mode=baseline
+
+=== equality of the figure-bearing sections ===
+  M1_per_family_savings      committed==tip: True | committed==stubbed: True
+  M2_worst_case              committed==tip: True | committed==stubbed: True
+  corpus                     committed==tip: True | committed==stubbed: True
+  estimator                  committed==tip: True | committed==stubbed: True
+  mode                       committed==tip: True | committed==stubbed: True
+  tree_resolution differs only by tree paths: True

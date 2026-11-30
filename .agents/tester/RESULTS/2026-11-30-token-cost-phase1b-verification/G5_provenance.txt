@@ -1,0 +1,36 @@
+GATE G5 — Phase 1b CROSS-LANE (1a lever + Phase-0 levers unmovable by 1b seam edits)
+captured_utc=2026-11-30T15:20:18Z
+TIP=d09bcac86f18762b4687bbfeb4920491daf7e59b
+WT=<worktree>
+WT_TIP=d09bcac86f18762b4687bbfeb4920491daf7e59b
+BASE=bc54655419d9d99c62a3bf8e538e3694207c2c71
+BASE_SCRATCH=<scratch> @bc5465541 (removed+pruned)
+interpreter=<canonical-venv> + pytest
+env_fence=per-var scrub POSTGRES_*/DATABASE_URL*/ENSEMBLE_CONFIG + ENSEMBLE_SELF_ENV=dev + ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 + PYTHONDONTWRITEBYTECODE=1 + HOME=$FAKE_HOME
+pytest=addopts DEFAULT (-m not integration/postgres/slow/conformance) ; -p no:cacheprovider --tb=short -q ; explicit file ; no -x ; timeout 300
+truth_table=108 cells per leg (6 switches x 18 values) ; one isolated subprocess per cell ; driver timeout 900 (300 was insufficient: 74/108 cells in 300s on first attempt, re-run clean)
+--- probe sha256 ---
+70b1d9dcbc99565d9665baa623f150d1be7d1292ee648b9614551886cba8938b  <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G5_G4_matrix_1b.py
+77e26f65c5b723d617b6d00c9aae025a8e124c992d5b06eefda3ea93441da382  <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G5_extract_matrix.py
+0de27b2682ff0ef5659bdc99a15e24d1f67eba4ddb9f57471ee3c516e8608e39  <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G5_tree_assert.py
+b1c928055f512f060b484093e17d841a387a8f59159ff481d1dad612eb470f18  <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G5_truth_table.py
+e28eb57cad443322c93c5fd3ccc143375076e3ee8882d171d5acd6f9affbeb49  <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G5_truth_table_driver.py
+64e7ea740c18466e84072c1c6e67bc5c2f6c6c3204b3fd4e419f63d3aa630448  <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G5_import_check.py
+--- evidence files ---
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_G4_matrix_1b.json
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_G4_matrix_1b_extract.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_G4_matrix_1b_run.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_fc9_baseline_run.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_head_vs_base_diff.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_import_check.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_provenance.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_quick_wins_run.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_receipts.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_sha_check.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_sha_check2.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_teardown.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_tree_assert.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_truth_table_BASE.tsv
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_truth_table_BASE_run.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_truth_table_HEAD.tsv
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_truth_table_HEAD_run.txt

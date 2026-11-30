@@ -1,0 +1,9 @@
+=== BEFORE sha256 (bash.py) ===
+fe3b8c82ed2cbe40220b574a650353e1b8b01d0cb55fc6913b9767880b3f9fad  <scratch>
+=== seam (before) ===
+        # ── Phase 1b: the DOMAIN compactor runs BEFORE the tail net (R4). ──
+        # ORDER (binding) — see daemon/tools/_output_compactor.py, THE ORDER:
+        # domain compaction BEFORE the tail net. Degrades to no compaction.
+        content = _apply_output_compaction(content, command)
+        content = compact_bash_output(content)
+        # ── The additive RAM surfaces (arch §15 B25) — they ride AFTER

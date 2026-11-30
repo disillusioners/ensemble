@@ -1,0 +1,16 @@
+=== fresh --current x2 into <scratch> ===
+  run1 rc=0 runtime=13s sha=6e02600c78eb44018baa3758adc796fffc4c4d65f592d848d11418161be06929 size=42150
+  run2 rc=0 runtime=14s sha=6e02600c78eb44018baa3758adc796fffc4c4d65f592d848d11418161be06929 size=42150
+  two fresh runs byte-identical: YES
+  committed phase1b_current: sha=6e02600c78eb44018baa3758adc796fffc4c4d65f592d848d11418161be06929 size=42150
+  fresh == committed receipt: YES
+  committed phase1b_baseline: sha=9eb80692693132f293e4e4d7d0fc9693d078a927a2ff5d14c57bbc88b7ff4f2e size=15696
+
+=== 1b diff must not touch phase0/1a receipts ===
+  diff rc=0 (empty output above = untouched)
+  tracked status of receipts dir:
+  (no receipt dirt)
+
+=== default run no-write proof ===
+no output requested — nothing was written (use --output/--output-dir/--write-phase1b)
+no output requested — nothing was written (use --output/--output-dir/--write-phase1b)

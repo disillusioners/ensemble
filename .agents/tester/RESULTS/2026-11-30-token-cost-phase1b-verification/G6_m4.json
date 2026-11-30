@@ -1,0 +1,2292 @@
+{
+  "tip": "d09bcac86f18762b4687bbfeb4920491daf7e59b",
+  "compactor_file": "daemon/tools/_output_compactor.py",
+  "compactor_sha256": "88ad93f948aadd0c37c863b416ad7740b557114ba489e0f83766d31462d362f9",
+  "corpus_entries": 62,
+  "families": [
+    "git_diff",
+    "grep",
+    "ls",
+    "ls_find",
+    "pytest",
+    "pytest_collect"
+  ],
+  "total_marker_assertions": 9180,
+  "violations": [],
+  "violation_count": 0,
+  "M4_pass": true,
+  "never_worse_violations": 0,
+  "marker_wrong": 0,
+  "marker_placement_violations": 0,
+  "compacted_count": 88,
+  "noop_count": 98,
+  "compacted_vs_noop": "88 compacted / 98 no-op",
+  "per_file": [
+    {
+      "id": "001",
+      "family": "pytest",
+      "file": "pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-gate.md.txt",
+      "input_bytes": 68019,
+      "input_lines": 702,
+      "markers_in_input": 30,
+      "shapes": {
+        "bash": {
+          "output_bytes": 67567,
+          "output_lines": 697,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 30,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 67567,
+          "output_lines": 697,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 30,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 67567,
+          "output_lines": 697,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 30,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "002",
+      "family": "pytest",
+      "file": "pytest/002_g1r-pg-lane.log.txt",
+      "input_bytes": 44284,
+      "input_lines": 627,
+      "markers_in_input": 65,
+      "shapes": {
+        "bash": {
+          "output_bytes": 43912,
+          "output_lines": 623,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 65,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 43912,
+          "output_lines": 623,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 65,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 43912,
+          "output_lines": 623,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 65,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "003",
+      "family": "pytest",
+      "file": "pytest/003_failing-traceback.txt.txt",
+      "input_bytes": 48431,
+      "input_lines": 1191,
+      "markers_in_input": 12,
+      "shapes": {
+        "bash": {
+          "output_bytes": 48381,
+          "output_lines": 1191,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 12,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 48381,
+          "output_lines": 1191,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 12,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 48381,
+          "output_lines": 1191,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 12,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "004",
+      "family": "pytest",
+      "file": "pytest/004_chunk_003.full.txt",
+      "input_bytes": 31734,
+      "input_lines": 318,
+      "markers_in_input": 54,
+      "shapes": {
+        "bash": {
+          "output_bytes": 31282,
+          "output_lines": 313,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 54,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 31282,
+          "output_lines": 313,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 54,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 31282,
+          "output_lines": 313,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 54,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "005",
+      "family": "pytest",
+      "file": "pytest/005_chunk_039.full.txt",
+      "input_bytes": 20896,
+      "input_lines": 265,
+      "markers_in_input": 16,
+      "shapes": {
+        "bash": {
+          "output_bytes": 20444,
+          "output_lines": 260,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 16,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 20444,
+          "output_lines": 260,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 16,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 20444,
+          "output_lines": 260,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 16,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "006",
+      "family": "pytest",
+      "file": "pytest/006_chunk_019.full.txt",
+      "input_bytes": 18305,
+      "input_lines": 200,
+      "markers_in_input": 52,
+      "shapes": {
+        "bash": {
+          "output_bytes": 17853,
+          "output_lines": 195,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 52,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 17853,
+          "output_lines": 195,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 52,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 17853,
+          "output_lines": 195,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 52,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "007",
+      "family": "pytest",
+      "file": "pytest/007_chunk_008.full.txt",
+      "input_bytes": 17750,
+      "input_lines": 250,
+      "markers_in_input": 18,
+      "shapes": {
+        "bash": {
+          "output_bytes": 17298,
+          "output_lines": 245,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 18,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 17298,
+          "output_lines": 245,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 18,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 17298,
+          "output_lines": 245,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 18,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "008",
+      "family": "pytest",
+      "file": "pytest/008_verbatim-G2.5-postgres.log.txt",
+      "input_bytes": 17421,
+      "input_lines": 328,
+      "markers_in_input": 1,
+      "shapes": {
+        "bash": {
+          "output_bytes": 17369,
+          "output_lines": 328,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 17369,
+          "output_lines": 328,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 17369,
+          "output_lines": 328,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 1,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "009",
+      "family": "pytest",
+      "file": "pytest/009_chunk_057.full.txt",
+      "input_bytes": 17404,
+      "input_lines": 166,
+      "markers_in_input": 21,
+      "shapes": {
+        "bash": {
+          "output_bytes": 16952,
+          "output_lines": 161,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 21,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 16952,
+          "output_lines": 161,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 21,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 16952,
+          "output_lines": 161,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 21,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "010",
+      "family": "pytest",
+      "file": "pytest/010_b08f40fe-pair.log.txt",
+      "input_bytes": 16971,
+      "input_lines": 190,
+      "markers_in_input": 9,
+      "shapes": {
+        "bash": {
+          "output_bytes": 12760,
+          "output_lines": 177,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 9,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 12760,
+          "output_lines": 177,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 9,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 12760,
+          "output_lines": 177,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 9,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "011",
+      "family": "pytest",
+      "file": "pytest/011_g1-ab-base-attestation.log.txt",
+      "input_bytes": 14867,
+      "input_lines": 143,
+      "markers_in_input": 16,
+      "shapes": {
+        "bash": {
+          "output_bytes": 8119,
+          "output_lines": 116,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 16,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 8119,
+          "output_lines": 116,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 16,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 8119,
+          "output_lines": 116,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 16,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "012",
+      "family": "pytest",
+      "file": "pytest/012_chunk_005.full.txt",
+      "input_bytes": 15547,
+      "input_lines": 153,
+      "markers_in_input": 21,
+      "shapes": {
+        "bash": {
+          "output_bytes": 15095,
+          "output_lines": 148,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 21,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 15095,
+          "output_lines": 148,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 21,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 15095,
+          "output_lines": 148,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 21,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "013",
+      "family": "pytest",
+      "file": "pytest/013_chunk_040.full.txt",
+      "input_bytes": 15033,
+      "input_lines": 203,
+      "markers_in_input": 14,
+      "shapes": {
+        "bash": {
+          "output_bytes": 14581,
+          "output_lines": 198,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 14,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 14581,
+          "output_lines": 198,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 14,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 14581,
+          "output_lines": 198,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 14,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "014",
+      "family": "pytest",
+      "file": "pytest/014_chunk_025.full.txt",
+      "input_bytes": 14871,
+      "input_lines": 156,
+      "markers_in_input": 41,
+      "shapes": {
+        "bash": {
+          "output_bytes": 14419,
+          "output_lines": 151,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 41,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 14419,
+          "output_lines": 151,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 41,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 14419,
+          "output_lines": 151,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 41,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "015",
+      "family": "pytest",
+      "file": "pytest/015_chunk_006.full.txt",
+      "input_bytes": 14434,
+      "input_lines": 149,
+      "markers_in_input": 16,
+      "shapes": {
+        "bash": {
+          "output_bytes": 13982,
+          "output_lines": 144,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 16,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 13982,
+          "output_lines": 144,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 16,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 13982,
+          "output_lines": 144,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 16,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "016",
+      "family": "pytest",
+      "file": "pytest/016_chunk_015.full.txt",
+      "input_bytes": 13911,
+      "input_lines": 156,
+      "markers_in_input": 5,
+      "shapes": {
+        "bash": {
+          "output_bytes": 13539,
+          "output_lines": 152,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 5,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 13539,
+          "output_lines": 152,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 5,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 13539,
+          "output_lines": 152,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 5,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "017",
+      "family": "pytest",
+      "file": "pytest/017_chunk_046.full.txt",
+      "input_bytes": 8992,
+      "input_lines": 91,
+      "markers_in_input": 2,
+      "shapes": {
+        "bash": {
+          "output_bytes": 8538,
+          "output_lines": 86,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 2,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 8538,
+          "output_lines": 86,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 2,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 8538,
+          "output_lines": 86,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 2,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "018",
+      "family": "pytest_collect",
+      "file": "pytest_collect/018_g1-ab-base-identity.txt.txt",
+      "input_bytes": 71527,
+      "input_lines": 293,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 71527,
+          "output_lines": 293,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 71527,
+          "output_lines": 293,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 71527,
+          "output_lines": 293,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "019",
+      "family": "pytest_collect",
+      "file": "pytest_collect/019_g1r-identity.txt.txt",
+      "input_bytes": 61887,
+      "input_lines": 431,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 61887,
+          "output_lines": 431,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 61887,
+          "output_lines": 431,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 61887,
+          "output_lines": 431,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "020",
+      "family": "pytest_collect",
+      "file": "pytest_collect/020_flip_tier2_head.grepfull.c.txt",
+      "input_bytes": 65503,
+      "input_lines": 586,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 3192,
+          "output_lines": 22,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 65503,
+          "output_lines": 586,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 3192,
+          "output_lines": 22,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "021",
+      "family": "pytest_collect",
+      "file": "pytest_collect/021_flip_tier2_base.grepfull.c.txt",
+      "input_bytes": 63752,
+      "input_lines": 572,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 2447,
+          "output_lines": 15,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 63752,
+          "output_lines": 572,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 2447,
+          "output_lines": 15,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "022",
+      "family": "pytest_collect",
+      "file": "pytest_collect/022_flip_tier2_head.bareid.c.txt",
+      "input_bytes": 63146,
+      "input_lines": 575,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 835,
+          "output_lines": 11,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 63146,
+          "output_lines": 575,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 835,
+          "output_lines": 11,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "023",
+      "family": "pytest_collect",
+      "file": "pytest_collect/023_flip_tier2_base.bareid.c.txt",
+      "input_bytes": 61601,
+      "input_lines": 562,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 295,
+          "output_lines": 5,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 61601,
+          "output_lines": 562,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 295,
+          "output_lines": 5,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "024",
+      "family": "pytest_collect",
+      "file": "pytest_collect/024_ladder_classification.tsv.txt",
+      "input_bytes": 9646,
+      "input_lines": 55,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 9646,
+          "output_lines": 55,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 9646,
+          "output_lines": 55,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 9646,
+          "output_lines": 55,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "025",
+      "family": "pytest_collect",
+      "file": "pytest_collect/025_base_only_gone.ids.txt",
+      "input_bytes": 2241,
+      "input_lines": 23,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 249,
+          "output_lines": 5,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 2241,
+          "output_lines": 23,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 249,
+          "output_lines": 5,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "026",
+      "family": "pytest_collect",
+      "file": "pytest_collect/026_R3_G6b_ac11_selected_nodes.txt.txt",
+      "input_bytes": 313,
+      "input_lines": 6,
+      "markers_in_input": 1,
+      "shapes": {
+        "bash": {
+          "output_bytes": 307,
+          "output_lines": 7,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 307,
+          "output_lines": 7,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 307,
+          "output_lines": 7,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 1,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "027",
+      "family": "git_diff",
+      "file": "git_diff/027_G5_site_diffs.txt.txt",
+      "input_bytes": 53482,
+      "input_lines": 1303,
+      "markers_in_input": 41,
+      "shapes": {
+        "bash": {
+          "output_bytes": 51117,
+          "output_lines": 1218,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 41,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 51117,
+          "output_lines": 1218,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 41,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 51117,
+          "output_lines": 1218,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 41,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "028",
+      "family": "git_diff",
+      "file": "git_diff/028_2026-11-13-sonic-v11-parallel-dryrun.md.txt",
+      "input_bytes": 34890,
+      "input_lines": 303,
+      "markers_in_input": 9,
+      "shapes": {
+        "bash": {
+          "output_bytes": 34755,
+          "output_lines": 303,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 9,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 34755,
+          "output_lines": 303,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 9,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 34755,
+          "output_lines": 303,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 9,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "029",
+      "family": "git_diff",
+      "file": "git_diff/029_G8b_production_diffset.txt.txt",
+      "input_bytes": 29096,
+      "input_lines": 521,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 29096,
+          "output_lines": 521,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 29096,
+          "output_lines": 521,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 29096,
+          "output_lines": 521,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "030",
+      "family": "git_diff",
+      "file": "git_diff/030_R3_G5_site_diffs.txt.txt",
+      "input_bytes": 26622,
+      "input_lines": 626,
+      "markers_in_input": 43,
+      "shapes": {
+        "bash": {
+          "output_bytes": 23981,
+          "output_lines": 533,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 43,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 23981,
+          "output_lines": 533,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 43,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 23981,
+          "output_lines": 533,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 43,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "031",
+      "family": "git_diff",
+      "file": "git_diff/031_install-audit.side-effect.diff.txt",
+      "input_bytes": 8468,
+      "input_lines": 40,
+      "markers_in_input": 5,
+      "shapes": {
+        "bash": {
+          "output_bytes": 8468,
+          "output_lines": 40,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 5,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 8468,
+          "output_lines": 40,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 5,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 8468,
+          "output_lines": 40,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 5,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "032",
+      "family": "git_diff",
+      "file": "git_diff/032_G6b_ac14_context_messages_diff.txt.txt",
+      "input_bytes": 12069,
+      "input_lines": 259,
+      "markers_in_input": 10,
+      "shapes": {
+        "bash": {
+          "output_bytes": 10781,
+          "output_lines": 224,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 10,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 10781,
+          "output_lines": 224,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 10,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 10781,
+          "output_lines": 224,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 10,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "033",
+      "family": "git_diff",
+      "file": "git_diff/033_install-audit.side-effect.diff.txt",
+      "input_bytes": 7748,
+      "input_lines": 37,
+      "markers_in_input": 5,
+      "shapes": {
+        "bash": {
+          "output_bytes": 7748,
+          "output_lines": 37,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 5,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 7748,
+          "output_lines": 37,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 5,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 7748,
+          "output_lines": 37,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 5,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "034",
+      "family": "git_diff",
+      "file": "git_diff/034_R3_G6a_full_builder_diff.txt.txt",
+      "input_bytes": 11601,
+      "input_lines": 256,
+      "markers_in_input": 14,
+      "shapes": {
+        "bash": {
+          "output_bytes": 9372,
+          "output_lines": 195,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 14,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 9372,
+          "output_lines": 195,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 14,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 9372,
+          "output_lines": 195,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 14,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "035",
+      "family": "git_diff",
+      "file": "git_diff/035_regression-tests.diff.txt",
+      "input_bytes": 6929,
+      "input_lines": 158,
+      "markers_in_input": 10,
+      "shapes": {
+        "bash": {
+          "output_bytes": 6929,
+          "output_lines": 158,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 10,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 6929,
+          "output_lines": 158,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 10,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 6929,
+          "output_lines": 158,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 10,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "036",
+      "family": "git_diff",
+      "file": "git_diff/036_defect1-instance_messaging.persist-in-wrong-branch.diff.txt",
+      "input_bytes": 4044,
+      "input_lines": 60,
+      "markers_in_input": 5,
+      "shapes": {
+        "bash": {
+          "output_bytes": 3853,
+          "output_lines": 58,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 5,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 3853,
+          "output_lines": 58,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 5,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 3853,
+          "output_lines": 58,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 5,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "037",
+      "family": "git_diff",
+      "file": "git_diff/037_defect2-task_processor.enqueue-race.diff.txt",
+      "input_bytes": 1504,
+      "input_lines": 27,
+      "markers_in_input": 5,
+      "shapes": {
+        "bash": {
+          "output_bytes": 1369,
+          "output_lines": 25,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 5,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 1369,
+          "output_lines": 25,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 5,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 1369,
+          "output_lines": 25,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 5,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "038",
+      "family": "git_diff",
+      "file": "git_diff/038_03-planted-diff.txt.txt",
+      "input_bytes": 1110,
+      "input_lines": 23,
+      "markers_in_input": 6,
+      "shapes": {
+        "bash": {
+          "output_bytes": 786,
+          "output_lines": 18,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 6,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 786,
+          "output_lines": 18,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 6,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 786,
+          "output_lines": 18,
+          "compacted": true,
+          "marker_count": 1,
+          "markers_checked": 6,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "039",
+      "family": "grep",
+      "file": "grep/039_flipgate_b3_42_daemon.txt.txt",
+      "input_bytes": 368251,
+      "input_lines": 5374,
+      "markers_in_input": 381,
+      "shapes": {
+        "bash": {
+          "output_bytes": 368251,
+          "output_lines": 5374,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 381,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 368251,
+          "output_lines": 5374,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 381,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 368251,
+          "output_lines": 5374,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 381,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "040",
+      "family": "grep",
+      "file": "grep/040_induction.log.txt.txt",
+      "input_bytes": 9551,
+      "input_lines": 95,
+      "markers_in_input": 48,
+      "shapes": {
+        "bash": {
+          "output_bytes": 9551,
+          "output_lines": 95,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 48,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 9551,
+          "output_lines": 95,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 48,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 9551,
+          "output_lines": 95,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 48,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "041",
+      "family": "grep",
+      "file": "grep/041_G8_s1_code_fixture_hits.txt.txt",
+      "input_bytes": 197765,
+      "input_lines": 1898,
+      "markers_in_input": 1876,
+      "shapes": {
+        "bash": {
+          "output_bytes": 197765,
+          "output_lines": 1898,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1876,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 197765,
+          "output_lines": 1898,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1876,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 197765,
+          "output_lines": 1898,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1876,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "042",
+      "family": "grep",
+      "file": "grep/042_driver.status.txt",
+      "input_bytes": 7681,
+      "input_lines": 81,
+      "markers_in_input": 80,
+      "shapes": {
+        "bash": {
+          "output_bytes": 7681,
+          "output_lines": 81,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 80,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 7681,
+          "output_lines": 81,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 80,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 7681,
+          "output_lines": 81,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 80,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "043",
+      "family": "grep",
+      "file": "grep/043_driver.status.txt",
+      "input_bytes": 7644,
+      "input_lines": 81,
+      "markers_in_input": 80,
+      "shapes": {
+        "bash": {
+          "output_bytes": 7644,
+          "output_lines": 81,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 80,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 7644,
+          "output_lines": 81,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 80,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 7644,
+          "output_lines": 81,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 80,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "044",
+      "family": "grep",
+      "file": "grep/044_chunks.tsv.txt",
+      "input_bytes": 5009,
+      "input_lines": 79,
+      "markers_in_input": 34,
+      "shapes": {
+        "bash": {
+          "output_bytes": 5009,
+          "output_lines": 79,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 34,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 5009,
+          "output_lines": 79,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 34,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 5009,
+          "output_lines": 79,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 34,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "045",
+      "family": "grep",
+      "file": "grep/045_boot_log_excerpt.txt.txt",
+      "input_bytes": 1412,
+      "input_lines": 21,
+      "markers_in_input": 7,
+      "shapes": {
+        "bash": {
+          "output_bytes": 1412,
+          "output_lines": 21,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 7,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 1412,
+          "output_lines": 21,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 7,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 1412,
+          "output_lines": 21,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 7,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "046",
+      "family": "grep",
+      "file": "grep/046_LOG.txt",
+      "input_bytes": 377,
+      "input_lines": 4,
+      "markers_in_input": 3,
+      "shapes": {
+        "bash": {
+          "output_bytes": 377,
+          "output_lines": 4,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 3,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 377,
+          "output_lines": 4,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 3,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 377,
+          "output_lines": 4,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 3,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "047",
+      "family": "grep",
+      "file": "grep/047_pilot_gate_D_plant_meta.txt.txt",
+      "input_bytes": 75,
+      "input_lines": 2,
+      "markers_in_input": 1,
+      "shapes": {
+        "bash": {
+          "output_bytes": 75,
+          "output_lines": 2,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 75,
+          "output_lines": 2,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 75,
+          "output_lines": 2,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "048",
+      "family": "grep",
+      "file": "grep/048_started_at.txt.txt",
+      "input_bytes": 21,
+      "input_lines": 2,
+      "markers_in_input": 1,
+      "shapes": {
+        "bash": {
+          "output_bytes": 21,
+          "output_lines": 2,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 21,
+          "output_lines": 2,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 21,
+          "output_lines": 2,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "049",
+      "family": "grep",
+      "file": "grep/049_finished_at.txt.txt",
+      "input_bytes": 21,
+      "input_lines": 2,
+      "markers_in_input": 1,
+      "shapes": {
+        "bash": {
+          "output_bytes": 21,
+          "output_lines": 2,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 21,
+          "output_lines": 2,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 21,
+          "output_lines": 2,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "050",
+      "family": "ls_find",
+      "file": "ls_find/050_failed.rehead.txt.txt",
+      "input_bytes": 40174,
+      "input_lines": 347,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 40174,
+          "output_lines": 347,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 40174,
+          "output_lines": 347,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 40174,
+          "output_lines": 347,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "051",
+      "family": "ls_find",
+      "file": "ls_find/051_wi1f-g9-head-fails-full.txt.txt",
+      "input_bytes": 3413,
+      "input_lines": 28,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 3413,
+          "output_lines": 28,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 3413,
+          "output_lines": 28,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 3413,
+          "output_lines": 28,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "052",
+      "family": "ls_find",
+      "file": "ls_find/052_wi1f-g9-head-fails.txt.txt",
+      "input_bytes": 3413,
+      "input_lines": 28,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 3413,
+          "output_lines": 28,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 3413,
+          "output_lines": 28,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 3413,
+          "output_lines": 28,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "053",
+      "family": "ls_find",
+      "file": "ls_find/053_wi1f-g9-base-fails-full.txt.txt",
+      "input_bytes": 2389,
+      "input_lines": 20,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 2389,
+          "output_lines": 20,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 2389,
+          "output_lines": 20,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 2389,
+          "output_lines": 20,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "054",
+      "family": "ls_find",
+      "file": "ls_find/054_wi1f-g9-base-fails.txt.txt",
+      "input_bytes": 2389,
+      "input_lines": 20,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 2389,
+          "output_lines": 20,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 2389,
+          "output_lines": 20,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 2389,
+          "output_lines": 20,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "055",
+      "family": "ls_find",
+      "file": "ls_find/055_wi1f-g9-both-ids.txt.txt",
+      "input_bytes": 2253,
+      "input_lines": 19,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 2253,
+          "output_lines": 19,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 2253,
+          "output_lines": 19,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 2253,
+          "output_lines": 19,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "056",
+      "family": "ls_find",
+      "file": "ls_find/056_gate_027.failed.txt",
+      "input_bytes": 1688,
+      "input_lines": 15,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 1688,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 1688,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 1688,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "057",
+      "family": "ls_find",
+      "file": "ls_find/057_rerun_027.failed.txt",
+      "input_bytes": 1688,
+      "input_lines": 15,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 1688,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 1688,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 1688,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "058",
+      "family": "ls_find",
+      "file": "ls_find/058_rerun_008.failed.txt",
+      "input_bytes": 1753,
+      "input_lines": 15,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 1753,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 1753,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 1753,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "059",
+      "family": "ls_find",
+      "file": "ls_find/059_gate_008.failed.txt",
+      "input_bytes": 1737,
+      "input_lines": 15,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 1737,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 1737,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 1737,
+          "output_lines": 15,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "060",
+      "family": "ls_find",
+      "file": "ls_find/060_wi1f-g10-head-delivery.ids.txt",
+      "input_bytes": 255,
+      "input_lines": 3,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 255,
+          "output_lines": 3,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 255,
+          "output_lines": 3,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 255,
+          "output_lines": 3,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "061",
+      "family": "ls_find",
+      "file": "ls_find/061_wi1f-g10-base-delivery.ids.txt",
+      "input_bytes": 255,
+      "input_lines": 3,
+      "markers_in_input": 0,
+      "shapes": {
+        "bash": {
+          "output_bytes": 255,
+          "output_lines": 3,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 255,
+          "output_lines": 3,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 255,
+          "output_lines": 3,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 0,
+          "violations": 0
+        }
+      }
+    },
+    {
+      "id": "062",
+      "family": "ls",
+      "file": "ls/062_dest_listing.txt.txt",
+      "input_bytes": 3592,
+      "input_lines": 57,
+      "markers_in_input": 1,
+      "shapes": {
+        "bash": {
+          "output_bytes": 3592,
+          "output_lines": 57,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "proc_logs": {
+          "output_bytes": 3592,
+          "output_lines": 57,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        },
+        "direct": {
+          "output_bytes": 3592,
+          "output_lines": 57,
+          "compacted": false,
+          "marker_count": 0,
+          "markers_checked": 1,
+          "violations": 0
+        }
+      }
+    }
+  ],
+  "M3_behavioural_delta": [
+    {
+      "file": "pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-gate.md.txt",
+      "family": "pytest",
+      "id": "001",
+      "input_lines": 701,
+      "output_lines": 696,
+      "removed_lines": 6,
+      "added_lines": 1,
+      "removed_kinds": {
+        "other": 6
+      },
+      "kept_lines_verbatim": true,
+      "compacted": true,
+      "removed_sample": [
+        {
+          "line": "........                                                                 [100%]",
+          "count": 1,
+          "kind": "other"
+        },
+        {
+          "line": ".............................                                            [100%]",
+          "count": 1,
+          "kind": "other"
+        },
+        {
+          "line": "................................................                         [100%]",
+          "count": 1,
+          "kind": "other"
+        },
+        {
+          "line": "........................................................................ [ 90%]",
+          "count": 1,
+          "kind": "other"
+        },
+        {
+          "line": "..........ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssFFF. [ 41%]",
+          "count": 1,
+          "kind": "other"
+        },
+        {
+          "line": "..FF...................................................ssssssssssssssss. [ 83%]",
+          "count": 1,
+          "kind": "other"
+        }
+      ]
+    },
+    {
+      "file": "pytest_collect/018_g1-ab-base-identity.txt.txt",
+      "family": "pytest_collect",
+      "id": "018",
+      "input_lines": 292,
+      "output_lines": 292,
+      "removed_lines": 0,
+      "added_lines": 0,
+      "removed_kinds": {},
+      "kept_lines_verbatim": true,
+      "compacted": false,
+      "removed_sample": []
+    },
+    {
+      "file": "git_diff/027_G5_site_diffs.txt.txt",
+      "family": "git_diff",
+      "id": "027",
+      "input_lines": 1302,
+      "output_lines": 1217,
+      "removed_lines": 86,
+      "added_lines": 1,
+      "removed_kinds": {
+        "other": 32,
+        "context_or_payload": 54
+      },
+      "kept_lines_verbatim": true,
+      "compacted": true,
+      "removed_sample": [
+        {
+          "line": " ",
+          "count": 32,
+          "kind": "other"
+        },
+        {
+          "line": "                         CONTEXT_KIND_BLUEPRINT,",
+          "count": 1,
+          "kind": "context_or_payload"
+        },
+        {
+          "line": "                     _make_context_message(",
+          "count": 1,
+          "kind": "context_or_payload"
+        },
+        {
+          "line": "                 persistent_msgs.append(",
+          "count": 1,
+          "kind": "context_or_payload"
+        },
+        {
+          "line": "         \"Matched Project Blueprints: compact index \u2014 call \"",
+          "count": 1,
+          "kind": "context_or_payload"
+        },
+        {
+          "line": "         \"blueprint_get(<id>) for full content:\"",
+          "count": 1,
+          "kind": "context_or_payload"
+        },
+        {
+          "line": "     \"\"\"",
+          "count": 1,
+          "kind": "context_or_payload"
+        },
+        {
+          "line": "     \"\"\"Return whether compact blueprint injection is active (default: True).\"\"\"",
+          "count": 1,
+          "kind": "context_or_payload"
+        }
+      ]
+    },
+    {
+      "file": "grep/039_flipgate_b3_42_daemon.txt.txt",
+      "family": "grep",
+      "id": "039",
+      "input_lines": 5373,
+      "output_lines": 5373,
+      "removed_lines": 0,
+      "added_lines": 0,
+      "removed_kinds": {},
+      "kept_lines_verbatim": true,
+      "compacted": false,
+      "removed_sample": []
+    },
+    {
+      "file": "ls_find/050_failed.rehead.txt.txt",
+      "family": "ls_find",
+      "id": "050",
+      "input_lines": 346,
+      "output_lines": 346,
+      "removed_lines": 0,
+      "added_lines": 0,
+      "removed_kinds": {},
+      "kept_lines_verbatim": true,
+      "compacted": false,
+      "removed_sample": []
+    },
+    {
+      "file": "ls/062_dest_listing.txt.txt",
+      "family": "ls",
+      "id": "062",
+      "input_lines": 56,
+      "output_lines": 56,
+      "removed_lines": 0,
+      "added_lines": 0,
+      "removed_kinds": {},
+      "kept_lines_verbatim": true,
+      "compacted": false,
+      "removed_sample": []
+    }
+  ],
+  "all_pass": true
+}

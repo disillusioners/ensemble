@@ -1,0 +1,12 @@
+F.                                                                       [100%]
+=================================== FAILURES ===================================
+____________________________ test_order_structural _____________________________
+tests/unit/test_output_compactor.py:448: in test_order_structural
+    assert _call_order_ok(bash_src), "bash: compaction must precede compact_bash_output"
+E   AssertionError: bash: compaction must precede compact_bash_output
+E   assert False
+E    +  where False = _call_order_ok('"""Bash execution tool for running shell commands."""\n\n# Module-band rationale: one module by design (~2050 lines) ..."ENSEMBLE_FENCED_TEST_CONTEXT") == "1":\n        return None\n    return _systemctl_guard_overlay_violation(command)\n')
+=========================== short test summary info ============================
+FAILED tests/unit/test_output_compactor.py::test_order_structural - Assertion...
+1 failed, 1 passed, 42 deselected in 2.47s
+exit=1 runtime=9s

@@ -1,0 +1,28 @@
+G5 Phase 1b cross-lane — receipts
+captured_utc=2026-11-30T15:19:10Z
+
+### ITEM 2: receipts byte-identical base..tip (diff stat must be EMPTY) ###
+--- git diff --stat bc54655419d9d99c62a3bf8e538e3694207c2c71..d09bcac86f18762b4687bbfeb4920491daf7e59b -- [7 receipts] ---
+(empty above = PASS)
+--- git show HEAD:<path> | sha256sum ---
+6fee5a7eb40e83a2e64124bca1d1b36d9e3dc67aa55d4acae81da858522405a0  .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json
+c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab  .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json
+96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145  .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json
+faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748  .agents/shared/planning/token-cost-optimization/phase0_baseline_tokens.json
+54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec  .agents/shared/planning/token-cost-optimization/phase0_current_tokens.json
+1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd  tests/benchmarks/fixtures/blueprints/real-matched-set.json
+ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377  tests/benchmarks/fixtures/task_texts/manifest.json
+
+### ITEM 5: 1a switches untouched (diff stat must be EMPTY) ###
+--- git diff --stat bc54655419d9d99c62a3bf8e538e3694207c2c71..d09bcac86f18762b4687bbfeb4920491daf7e59b -- context_messages.py _blueprint_scope.py ---
+(empty above = PASS)
+--- blob shas base vs tip ---
+daemon/services/context_messages.py base=040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb tip=040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb IDENTICAL
+daemon/services/_blueprint_scope.py base=483dede67bfba89205ce42b3295f878bebb067d164458825ecc0678bead6e597 tip=483dede67bfba89205ce42b3295f878bebb067d164458825ecc0678bead6e597 IDENTICAL
+daemon/_env_flag.py base=e2e8c34727dc1beb1acae777edbab1db964231e632ec661651fa0a589d56f764 tip=e2e8c34727dc1beb1acae777edbab1db964231e632ec661651fa0a589d56f764 IDENTICAL
+
+### ITEM 1: 1a render matrix pins ###
+scoped(leader,C1)  expected 9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b
+compact(explorer,C1) expected efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54
+full(watcher,C1)   task pin 7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c02 (61 chars)
+column digests: c11d11a2... / b1069c84... / 50788a08... / 50788a08...

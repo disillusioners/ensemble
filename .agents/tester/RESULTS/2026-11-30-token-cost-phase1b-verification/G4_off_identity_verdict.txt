@@ -1,0 +1,8 @@
+comparisons       : 186 (62 files x 3 shapes)
+mismatches        : 0
+marker-on-OFF     : 0 -> PASS
+raw presence (c)  : 62/62 equal to input -> PASS
+tail-net fired a/b: 32 files (Phase-0 positional net, identical both trees)
+GATE VERDICT      : PASS
+wrote <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_off_identity_verdict.json
+probe sha256: 78c37e3a13c3e979948198c3ca6cb45bdfc6988ab97bd2049f028dc8a4d140b6
