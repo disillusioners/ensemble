@@ -42,7 +42,7 @@ Six modules, disjoint file sets, merged `--no-ff` in merge-order slots, no confl
 **Developer-authored (sonic-developer, the integration layer):**
 - `.agents/shared/planning/sonic-team/pok-frontdoor-audit-lane/HANDOFF.md` (this file)
 
-**Total vs `origin/latest`:** **13 non-handoff files changed, 1,409 insertions(+), 6 deletions(-)** (the six modules' 11 files at +947/−6, plus the sonic-tester's two artifacts at +412/−1 and the re-dispatch #1 documentation fix at +44/−5) — plus this handoff's own rewrite (+~200/−90) for **14 files changed, ~1,511 insertions(+), ~96 deletions(-)** overall. Resolve exactly with `git diff --shortstat origin/latest..feature/pok-frontdoor-audit-fix2`.
+**Total vs `origin/latest`:** **13 non-handoff files changed, 1,409 insertions(+), 6 deletions(-)** — EXACT and stable (the six modules' 11 files at +947/−6, the sonic-tester's two artifacts at +412/−1, and the re-dispatch #1 documentation fix at +44/−5). This handoff's own rewrite is **self-referential** — its diff changes as this file is edited, so no number for it can be final here: resolve the true total with `git diff --shortstat origin/latest..feature/pok-frontdoor-audit-fix2`.
 
 ## What changed
 
