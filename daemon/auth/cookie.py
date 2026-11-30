@@ -255,7 +255,7 @@ def validate_browser_lane_origin(
        (the 127.0.0.0/8 blanket is GONE, C-2b), behind BOTH the dev
        gate (``allow_insecure_cookie``) and the loopback TCP-peer gate
        (C-2a — a remote client can send ``Host: localhost`` and
-       ``Origin: http://localhost:4199``; it cannot make its peer
+       ``Origin: http://<host>:<port>``; it cannot make its peer
        address loopback).
     """
     origin = headers.get(_ORIGIN_HEADER) or headers.get(_REFERER_HEADER)

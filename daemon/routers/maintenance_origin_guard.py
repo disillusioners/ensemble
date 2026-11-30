@@ -36,7 +36,7 @@ Rule order (fail-closed at the end):
        ``127.0.0.0/8`` IPv4 loopback address, ``[::1]``, any port,
        http/https) → allow.
        Zero-config dev: FE dev server on :4199 proxies to :8079;
-       the daemon sees ``Origin: http://localhost:4199``.
+       the daemon sees ``Origin: http://<host>:<port>``.
     4. ``Origin ∈ MAINTENANCE_TRUSTED_ORIGINS`` (CSV env, default
        empty) → allow (LAN-browser opt-in).
     5. Anything else (incl. ``Origin: null`` from sandboxed iframes /

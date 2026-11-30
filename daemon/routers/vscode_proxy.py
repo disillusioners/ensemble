@@ -667,7 +667,7 @@ async def _buffer_and_maybe_rewrite_webview(
     The ``request`` argument supplies the browser-facing
     host[:port] used to compute the per-request virtual-host origin
     the meta-CSP must permit. The daemon port the browser sees
-    determines the encoded host (e.g. ``localhost:8079`` →
+    determines the encoded host (e.g. ``<host>:<port>`` →
     ``localhost-003a8079``); a different port would yield a
     different encoded host that the browser cannot match.
 

@@ -1718,7 +1718,7 @@ def _hostname_from_host_header(host_header: str | None) -> str | None:
       the brackets delimit the literal, everything after ``]`` is
       the port suffix and is dropped);
     * ``[::1]`` → ``::1``;
-    * ``localhost:9797`` / ``127.0.0.1:9797`` → single colon ⇒ the
+    * ``<host>:<port>`` / ``<host>:<port>`` → single colon ⇒ the
       suffix is a port;
     * a BARE IPv6 literal (``::1``, ``::ffff:127.0.0.1``) carries
       colons of its own ⇒ NOT split, returned verbatim.
