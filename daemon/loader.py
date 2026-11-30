@@ -1249,8 +1249,13 @@ def estimate_tokens(text: str) -> int:
         from ._token_encoder import publish_encoder
 
         publish_encoder(encoder, source="loader")
-    except Exception:  # noqa: BLE001 — publication must never break counting
-        pass
+    except Exception as exc:  # noqa: BLE001 — publication must never break counting
+        # Log the exception TYPE only — never the text (it can carry
+        # agent-readable content).
+        logger.warning(
+            "loader: publishing the shared token encoder failed (%s)",
+            type(exc).__name__,
+        )
 
     if not _token_count_exact_requested():
         threshold = _token_count_env_int(_THRESHOLD_ENV, _TOKEN_CHUNK_THRESHOLD_DEFAULT)

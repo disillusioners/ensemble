@@ -81,7 +81,6 @@ from typing import Any, List, Optional, Union
 # Phase 1a (tidier B2): policy-as-data helper in the neutral daemon leaf.
 from .._env_flag import env_flag_enabled
 
-
 from ._schema_registry import tool
 from ._tail_truncate import tail_truncate
 from ._tool_registry import register_tool_category
