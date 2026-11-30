@@ -7,9 +7,9 @@
   },
   "basis_1a": {
     "blueprint_legs_progressive": "0",
-    "calibration_sha256": "93bbb235b796e020361c9cb377774cf68ff2c8ed755a34276de0edde006c3451",
+    "calibration_sha256": "cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659",
     "context_messages_module_path": "daemon/services/context_messages.py",
-    "context_messages_sha256": "ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a",
+    "context_messages_sha256": "040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb",
     "corpus_manifest_sha256": "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377",
     "encodings": [
       "cl100k_base",
@@ -81,12 +81,12 @@
       "char_mismatches": [],
       "digest_mismatches": [],
       "entries": 28,
-      "manifest": "<worktree>/tests/benchmarks/fixtures/task_texts/manifest.json",
+      "manifest": "<tree-root>/tests/benchmarks/fixtures/task_texts/manifest.json",
       "manifest_sha256": "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377",
       "manifest_version": 1,
       "missing_files": [],
       "note": "",
-      "path": "<worktree>/tests/benchmarks/fixtures/task_texts",
+      "path": "<tree-root>/tests/benchmarks/fixtures/task_texts",
       "present": true
     },
     "per_role": {
@@ -1399,7 +1399,7 @@
       }
     },
     "real_set_fixture": {
-      "path": "<worktree>/tests/benchmarks/fixtures/blueprints/real-matched-set.json",
+      "path": "<tree-root>/tests/benchmarks/fixtures/blueprints/real-matched-set.json",
       "row_count": 5,
       "sha256": "1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd",
       "sha256_verified": true
@@ -3131,7 +3131,7 @@
       "Frontend Architecture",
       "Self-Upgrade Pipeline (Shell Substrate)"
     ],
-    "path": "<worktree>/tests/benchmarks/fixtures/blueprints/real-matched-set.json",
+    "path": "<tree-root>/tests/benchmarks/fixtures/blueprints/real-matched-set.json",
     "row_count": 5,
     "scores": [
       1.0,
