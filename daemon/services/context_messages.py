@@ -51,9 +51,21 @@ from typing import Any, NamedTuple
 from langchain_core.messages import HumanMessage
 
 from daemon import constants as _constants
-from daemon.constants import BLUEPRINT_ACTIVE_METADATA_KEY, SYSTEM_DEFAULT_PROJECT_NAME
 from daemon.config import _resolve_kv_ambient_system_default_enabled
+from daemon.constants import BLUEPRINT_ACTIVE_METADATA_KEY, SYSTEM_DEFAULT_PROJECT_NAME
 from daemon.loader import estimate_tokens
+
+# Phase 1a T3 — neutral leaves: the shared env-flag helper and the blueprint
+# scoper. Both are imported here so the Phase 0 kill switches and the Phase 1a
+# scope switch share ONE polarity rule, and so the file-refs helper exists once.
+from .._env_flag import env_flag_enabled
+from ._blueprint_scope import (
+    BLUEPRINT_SCOPE_ENV,
+    RULE_SCOPE_SWITCH_OFF,
+    RULE_SCOPER_EXCEPTION,
+    build_scoped_blueprint_block,
+    safe_file_refs,
+)
 from .pok_injection import (  # noqa: F401 — __all__ re-export; the block lives in pok_context
     POK_INJECTION_FLAG,
 )
@@ -63,16 +75,6 @@ from .skill_identity_dedupe import (
     turn1_skill_dedup_enabled,
 )
 from .skill_metrics_service import REPLACED_SKILLS_METADATA_KEY
-# Phase 1a T3 — the shared env-flag helper (leaf module: ``os`` only) and the
-# blueprint scoper (leaf module: stdlib only). Both are imported here so the
-# Phase 0 kill switches and the Phase 1a scope switch share ONE polarity rule.
-from .._env_flag import env_flag_enabled
-from ._blueprint_scope import (
-    BLUEPRINT_SCOPE_ENV,
-    build_scoped_blueprint_block,
-    RULE_SCOPE_SWITCH_OFF,
-    RULE_SCOPER_EXCEPTION,
-)
 
 # Phase-2 selector lazy import keeps the module-level surface
 # small; the orchestrator itself owns imports of the heavier
@@ -2358,19 +2360,6 @@ def blueprint_scope_rule_counts() -> dict[str, int]:
         return dict(BLUEPRINT_SCOPE_RULE_COUNTS)
 
 
-def _blueprint_file_refs(bp: Any) -> list[str]:
-    """The row's ``file_refs`` as a list of strings — TOTAL.
-
-    A missing, ``None`` or wrong-typed ``file_refs`` yields ``[]``. A
-    wrong-typed value (e.g. an int) is NEVER iterated — that would raise
-    inside the renderer and escape the fail-open guard.
-    """
-    refs = getattr(bp, "file_refs", None)
-    if not isinstance(refs, (list, tuple)):
-        return []
-    return [str(ref) for ref in refs]
-
-
 def _build_blueprint_full_block(matched: list[Any]) -> str:
     """Render the FULL verbatim blueprint block (today's block, unchanged).
 
@@ -2407,7 +2396,7 @@ def _build_blueprint_full_block(matched: list[Any]) -> str:
         lines.append(f"--- {name} ---")
         content = getattr(bp, "content", None)
         lines.append(content if isinstance(content, str) else "")
-        refs = _blueprint_file_refs(bp)
+        refs = safe_file_refs(bp)
         if refs:
             lines.append(f"For more detail read: {', '.join(refs)}")
         lines.append("")
@@ -2504,13 +2493,8 @@ def _build_blueprint_block_text(
     try:
         full_block = _build_blueprint_full_block(matched)
     except Exception as exc:  # noqa: BLE001 — the renderer itself failed
-        # The full block is UNAVAILABLE: re-raise so the seam logs ERROR and
-        # omits the blueprint block cleanly instead of crashing the turn.
-        logger.error(
-            "[ContextMessages] Blueprint full-block render failed (%s); "
-            "omitting the blueprint block",
-            type(exc).__name__,
-        )
+        # The full block is UNAVAILABLE: re-raise so the SEAM logs the single
+        # ERROR and counts the failure. Never re-enter the renderer here.
         raise
 
     try:
@@ -3071,19 +3055,21 @@ async def assemble_context_messages(
                     blueprint_text = _build_blueprint_block_text(
                         matched, agent_meta=agent_meta, user_query=user_query
                     )
-                except Exception as exc:  # noqa: BLE001 — omit, never crash
-                    logger.error(
-                        "[ContextMessages] Blueprint block render failed (%s); "
-                        "omitting the blueprint block",
-                        type(exc).__name__,
-                    )
-                else:
                     persistent_msgs.append(
                         _make_context_message(
                             CONTEXT_KIND_BLUEPRINT,
                             "Project Blueprint",
                             blueprint_text,
                         )
+                    )
+                except Exception as exc:  # noqa: BLE001 — omit, never crash
+                    # The ONE error log and the ONE failure counter for this
+                    # path live here (the inner renderer only re-raises).
+                    _count_scope_rule("full_block_render_failed")
+                    logger.error(
+                        "[ContextMessages] Blueprint block render failed (%s); "
+                        "omitting the blueprint block",
+                        type(exc).__name__,
                     )
 
         # ── 3.7. Snapshot digest (warm-start) — PERSISTENT (once-per-instance) ──
@@ -3250,7 +3236,6 @@ __all__ = [
     # Phase 1a switch
     "blueprint_scope_trim_enabled",
     # Phase 1a M4 — per-rule fail-open counters
-    "BLUEPRINT_SCOPE_RULE_COUNTS",
     "blueprint_scope_rule_counts",
     # Async orchestrator
     "assemble_context_messages",

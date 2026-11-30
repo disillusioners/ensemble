@@ -26,11 +26,12 @@ Contract (``phase1a-plan.md`` §4, §5):
   verbatim block (never a partial render).
 * **§4.6 template** — the frozen render template (byte-level layout).
 
-This module is a **LEAF**: standard library only, no daemon imports, no DB, no
-network, no side effects at import time. The BM25 + tokenizer are local
-mirrors of the production implementations (see :func:`_tokenize` /
-:func:`_bm25_score`) — mirroring, not re-deriving, so the scoper stays
-importable from anywhere without dragging the service import graph in.
+This module is a **LEAF**: standard library plus the neutral
+``daemon._token_encoder`` leaf (no service-layer imports, no DB, no network,
+no side effects at import time). The BM25 + tokenizer are local mirrors of
+the production implementations (see :func:`_tokenize` / :func:`_bm25_score`)
+— mirroring, not re-deriving, so the scoper stays importable from anywhere
+without dragging the service import graph in.
 """
 
 from __future__ import annotations
@@ -382,7 +383,7 @@ def _dirname(path: str) -> str:
     return trimmed.rsplit("/", 1)[0]
 
 
-def file_refs_match(file_refs: Any, path_tokens: list[str]) -> bool:
+def file_refs_match(file_refs: object, path_tokens: list[str]) -> bool:
     """Whether a blueprint's ``file_refs`` intersect the inferred path tokens.
 
     §4.2 — the ``file_refs`` matching surface: **basename** OR
@@ -447,7 +448,7 @@ def _trigger_queries_text(bp: BlueprintRowProtocol) -> str:
     return ""
 
 
-def row_is_malformed(bp: Any) -> bool:
+def row_is_malformed(bp: object) -> bool:
     """Whether a matched row is malformed (None row, or wrong-typed fields).
 
     A malformed row must DEGRADE, never raise: the scoper's fail-open
@@ -547,7 +548,7 @@ class _Paragraph:
     counts: dict[str, int]
 
 
-def _blueprint_attr(bp: Any, name: str, default: Any = "") -> Any:
+def _blueprint_attr(bp: object, name: str, default: Any = "") -> Any:
     """Read a blueprint attribute defensively (duck-typed rows).
 
     TOTAL: a ``None`` row or a wrong-typed attribute never raises here —
@@ -559,8 +560,10 @@ def _blueprint_attr(bp: Any, name: str, default: Any = "") -> Any:
     return default if value is None else value
 
 
-def _safe_file_refs(bp: Any) -> list[str]:
+def safe_file_refs(bp: object) -> list[str]:
     """The row's ``file_refs`` as a list of strings — TOTAL.
+
+    PUBLIC (shared with ``context_messages.py`` so the helper exists once).
 
     A missing, ``None`` or wrong-typed ``file_refs`` yields ``[]``; a
     wrong-typed value is never iterated (that would raise).
@@ -700,10 +703,11 @@ def build_scoped_blueprint_block(
         detail["reason"] = "role capability is ambiguous (tools.allow empty/absent)"
         return ScopeOutcome(None, RULE_AMBIGUOUS_CAPABILITY, detail)
 
-    blueprints = list(matched or [])
-    # Malformed rows DEGRADE (never raise): count them and emit ONE summary
-    # log per call (no per-row spam).
-    malformed_rows = sum(1 for bp in blueprints if row_is_malformed(bp))
+    all_rows = list(matched or [])
+    # Malformed rows DEGRADE (never raise): count them — INCLUDING dropped
+    # None rows, so they stay observable — and emit ONE summary log per call
+    # (no per-row spam).
+    malformed_rows = sum(1 for bp in all_rows if row_is_malformed(bp))
     if malformed_rows:
         detail["malformed_rows"] = malformed_rows
         logger.warning(
@@ -711,11 +715,14 @@ def build_scoped_blueprint_block(
             malformed_rows,
         )
 
+    # Drop None rows ONCE, before partitioning. _render_scoped receives THIS
+    # filtered list, so area_pos[id(bp)] can never KeyError on a None row —
+    # which would be swallowed by rule 4 and INFLATE the AC13 fallback rate.
+    blueprints = [bp for bp in all_rows if bp is not None]
+
     core: list[BlueprintRowProtocol] = []
     area: list[BlueprintRowProtocol] = []
     for bp in blueprints:
-        if bp is None:
-            continue
         kind = str(_blueprint_attr(bp, "kind", "") or "")
         (core if kind == "core" else area).append(bp)
 
@@ -881,7 +888,7 @@ def _render_scoped(
         if kind == "core":
             lines.append(_SCOPED_DIVIDER.format(name=_blueprint_attr(bp, "name", "")))
             lines.append(str(_blueprint_attr(bp, "content", "")))
-            refs = _safe_file_refs(bp)
+            refs = safe_file_refs(bp)
             if refs:
                 lines.append(_SCOPED_FILE_REFS.format(refs=", ".join(refs)))
             continue
@@ -894,7 +901,7 @@ def _render_scoped(
             if index:
                 lines.append("")
             lines.append(paragraph.text)
-        refs = _safe_file_refs(bp)
+        refs = safe_file_refs(bp)
         if refs:
             lines.append(_SCOPED_FILE_REFS.format(refs=", ".join(refs)))
 
@@ -932,6 +939,7 @@ def _render_scoped(
 __all__ = [
     "ALL_RULES",
     "BLUEPRINT_SCOPE_ENV",
+    "BlueprintRowProtocol",
     "BUDGET_TOKENS_CL100K",
     "FILE_REFS_BOOST",
     "FLOOR_CHARS",
@@ -955,5 +963,7 @@ __all__ = [
     "infer_path_tokens",
     "paragraph_index",
     "paragraph_title",
+    "row_is_malformed",
+    "safe_file_refs",
     "split_paragraphs",
 ]
