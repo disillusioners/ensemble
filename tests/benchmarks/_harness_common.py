@@ -138,8 +138,10 @@ def strip_absolute_paths(
                 return STALE_TREE_PLACEHOLDER + text[len(prefix) :]
         # Embedded occurrences (prose, error messages) — longest first.
         text = text.replace(root + os.sep, "")
+        text = text.replace(root, placeholder)
         for prefix in stale:
             text = text.replace(prefix + os.sep, STALE_TREE_PLACEHOLDER + "/")
+            text = text.replace(prefix, STALE_TREE_PLACEHOLDER)
         if os.path.isabs(text):
             return placeholder + os.sep + text.lstrip(os.sep)
         return text

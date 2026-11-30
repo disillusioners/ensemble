@@ -46,7 +46,6 @@ import contextlib
 import hashlib
 import importlib
 import importlib.util
-import inspect
 import json
 import os
 import re
@@ -449,10 +448,9 @@ def _git_tracked(source_path: str) -> tuple[bool | None, str]:
     return proc.returncode == 0, ""
 
 
-def load_corpus() -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Load + verify the committed corpus. A missing corpus is an explicit EMPTY
-    leg (never a fabricated number); a PRESENT but drifting corpus is a RED."""
-    facts: dict[str, Any] = {
+def _empty_corpus_facts() -> dict[str, Any]:
+    """The EMPTY-leg facts shape — used verbatim when the corpus is absent."""
+    return {
         "present": False,
         "path": str(CORPUS_DIR),
         "manifest": str(MANIFEST_PATH),
@@ -474,18 +472,23 @@ def load_corpus() -> tuple[list[dict[str, Any]], dict[str, Any]]:
         "plan_table_deviation": None,
         "selection_source": "unknown",
     }
+
+
+def _resolve_manifest(facts: dict[str, Any]) -> dict[str, Any] | None:
+    """Load the manifest and record selection / deviation / residency facts.
+
+    Returns None when the corpus is absent (the EMPTY leg — never fabricated).
+    """
     if not MANIFEST_PATH.exists():
-        return [], facts
+        return None
     raw = MANIFEST_PATH.read_bytes()
     manifest = json.loads(raw)
     entries_raw = manifest.get("entries")
     if not isinstance(entries_raw, list):
         raise IntegrityError("manifest.entries missing or not a list")
-    selection_mismatches = _check_selection(manifest)
-    # Echo the manifest's deviation block verbatim when present; otherwise
-    # synthesise one from the §6.1 reference table. NEVER silently drop it.
     deviation = manifest.get("plan_table_deviation")
     if not isinstance(deviation, dict):
+        # Echo the §6.1 reference table when the manifest omits the block.
         deviation = {
             "plan_table": PLAN_61_TABLE,
             "reason": (
@@ -501,9 +504,10 @@ def load_corpus() -> tuple[list[dict[str, Any]], dict[str, Any]]:
             "note": "",
             "manifest_sha256": sha256_bytes(raw),
             "manifest_version": manifest.get("version"),
-            "selection_mismatches": selection_mismatches,
+            "selection_mismatches": _check_selection(manifest),
             "plan_table_deviation": deviation,
             "selection_source": manifest.get("selection_source", "unknown"),
+            "raw_entries": entries_raw,
         }
     )
     residency = facts["git_residency"]
@@ -511,109 +515,86 @@ def load_corpus() -> tuple[list[dict[str, Any]], dict[str, Any]]:
     residency["manifest_git_resident_only"] = manifest_gro
     if manifest_gro is False:
         residency["failures"].append("manifest.git_resident_only is False")
+    return manifest
 
-    entry_mismatches: list[dict[str, Any]] = []
-    loaded: list[dict[str, Any]] = []
-    per_family_counts: collections.Counter[str] = collections.Counter()
-    for idx, entry in enumerate(entries_raw):
-        eid = str(entry.get("id", idx))
-        family = str(entry.get("family", "?"))
-        rel = str(entry.get("file", ""))
-        path = CORPUS_DIR / rel
-        per_family_counts[family] += 1
 
-        # AC1 git-residency: source_path must be a TRACKED path; no install-root
-        # src. Read-only `git ls-files --error-unmatch`, no DB and no network.
-        residency = facts["git_residency"]
-        residency["entries_checked"] += 1
-        src = str(entry.get("src", "") or "")
-        source_path = str(entry.get("source_path", "") or "")
-        if any(marker in src for marker in INSTALL_ROOT_SRC_MARKERS):
-            residency["install_root_src"].append({"id": eid, "src": src})
-            residency["failures"].append(f"{eid}: install-root src {src}")
-        tracked, reason = _git_tracked(source_path)
-        if tracked is True:
-            residency["tracked"] += 1
-        elif tracked is False:
-            residency["untracked"].append({"id": eid, "source_path": source_path})
-            residency["failures"].append(f"{eid}: source_path not git-tracked: {source_path}")
-        else:
-            residency["probe_unknown"].append({"id": eid, "reason": reason})
-        manifest_tracked = entry.get("git_tracked", "unknown")
-        if isinstance(manifest_tracked, bool) and tracked is not None and manifest_tracked != tracked:
-            residency["git_tracked_field_mismatches"].append(
-                {"id": eid, "manifest": manifest_tracked, "git_ls_files": tracked}
-            )
+def _verify_entry_residency(entry: dict[str, Any], eid: str, residency: dict[str, Any]) -> None:
+    """AC1 git-residency for ONE entry (read-only ``git ls-files``)."""
+    residency["entries_checked"] += 1
+    src = str(entry.get("src", "") or "")
+    source_path = str(entry.get("source_path", "") or "")
+    if any(marker in src for marker in INSTALL_ROOT_SRC_MARKERS):
+        residency["install_root_src"].append({"id": eid, "src": src})
+        residency["failures"].append(f"{eid}: install-root src {src}")
+    tracked, reason = _git_tracked(source_path)
+    if tracked is True:
+        residency["tracked"] += 1
+    elif tracked is False:
+        residency["untracked"].append({"id": eid, "source_path": source_path})
+        residency["failures"].append(f"{eid}: source_path not git-tracked: {source_path}")
+    else:
+        residency["probe_unknown"].append({"id": eid, "reason": reason})
+    manifest_tracked = entry.get("git_tracked", "unknown")
+    if isinstance(manifest_tracked, bool) and tracked is not None and manifest_tracked != tracked:
+        residency["git_tracked_field_mismatches"].append(
+            {"id": eid, "manifest": manifest_tracked, "git_ls_files": tracked}
+        )
 
-        if not path.is_file():
-            entry_mismatches.append({"id": eid, "file": rel, "problem": "missing file"})
+
+def _load_entry_text(
+    entry: dict[str, Any],
+    eid: str,
+    rel: str,
+    entry_mismatches: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Read + digest-verify ONE stored entry. None when the file is missing."""
+    path = CORPUS_DIR / rel
+    if not path.is_file():
+        entry_mismatches.append({"id": eid, "file": rel, "problem": "missing file"})
+        return None
+    data = path.read_bytes()
+    text = data.decode("utf-8")
+    actual = {
+        "sha256": sha256_bytes(data),
+        "stored_bytes": len(data),
+        "stored_lines": line_counts(text),
+        "stored_tokens_o200k_base": token_counts(text)["o200k_base"],
+        "stored_tokens_cl100k_base": token_counts(text)["cl100k_base"],
+    }
+    for key, got in actual.items():
+        want = entry.get(key)
+        if want is None:
             continue
-        data = path.read_bytes()
-        text = data.decode("utf-8")
-        actual = {
-            "sha256": sha256_bytes(data),
-            "stored_bytes": len(data),
-            "stored_lines": line_counts(text),
-            "stored_tokens_o200k_base": token_counts(text)["o200k_base"],
-            "stored_tokens_cl100k_base": token_counts(text)["cl100k_base"],
-        }
-        for key, got in actual.items():
-            want = entry.get(key)
-            if want is None:
-                continue
-            if key == "stored_lines":
-                # Accept either line-count convention (B1 uses split_newline).
-                if want not in got.values():
-                    entry_mismatches.append(
-                        {
-                            "id": eid,
-                            "file": rel,
-                            "field": key,
-                            "expected": want,
-                            "actual": got,
-                        }
-                    )
-            elif got != want:
+        if key == "stored_lines":
+            # Accept either line-count convention (B1 uses split_newline).
+            if want not in got.values():
                 entry_mismatches.append(
                     {"id": eid, "file": rel, "field": key, "expected": want, "actual": got}
                 )
-        loaded.append(
-            {
-                "id": eid,
-                "family": family,
-                "file": rel,
-                "source_path": entry.get("source_path"),
-                "text": text,
-                "failure_bearing": bool(entry.get("failure_bearing")),
-                "truncated": bool(entry.get("truncated")),
-                "stored_bytes": actual["stored_bytes"],
-                "stored_lines": actual["stored_lines"],
-                "tokens": token_counts(text),
-                "sha256": actual["sha256"],
-            }
-        )
-    for fam, want_files in EXPECTED_SELECTION["per_family"].items():
-        if per_family_counts[fam] != want_files["files"]:
+        elif got != want:
             entry_mismatches.append(
-                {
-                    "id": f"family:{fam}",
-                    "field": "entry_count",
-                    "expected": want_files["files"],
-                    "actual": per_family_counts[fam],
-                }
+                {"id": eid, "file": rel, "field": key, "expected": want, "actual": got}
             )
-    if len(loaded) != EXPECTED_SELECTION["files"]:
-        entry_mismatches.append(
-            {
-                "id": "corpus",
-                "field": "entry_count",
-                "expected": EXPECTED_SELECTION["files"],
-                "actual": len(loaded),
-            }
-        )
+    return {
+        "id": eid,
+        "family": str(entry.get("family", "?")),
+        "file": rel,
+        "source_path": entry.get("source_path"),
+        "text": text,
+        "failure_bearing": bool(entry.get("failure_bearing")),
+        "truncated": bool(entry.get("truncated")),
+        "stored_bytes": actual["stored_bytes"],
+        "stored_lines": actual["stored_lines"],
+        "tokens": token_counts(text),
+        "sha256": actual["sha256"],
+    }
 
-    # §6.3 + corrections 2/3 — rescan the STORED bytes with the CLASSIFIER.
-    # Counts only; never print matched text (a hit could itself be a secret).
+
+def _scrub_check(loaded: list[dict[str, Any]]) -> dict[str, Any]:
+    """§6.3 + corrections 2/3 — rescan the STORED bytes with the CLASSIFIER.
+
+    Counts only; never prints matched text (a hit could itself be a secret).
+    """
     scrub_hits: dict[str, dict[str, Any]] = {}
     filtered_anchors = 0
     for cls, scanner in SCRUB_SCANNERS.items():
@@ -627,14 +608,66 @@ def load_corpus() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                     hits.append({"file": item["file"], "line": lineno, "count": n})
         scrub_hits[cls] = {"hit_count": sum(h["count"] for h in hits), "locations": hits[:20]}
     scrub_hits["host_port"]["filtered_source_line_anchors"] = filtered_anchors
-    scrub_hits["host_port"]["classifier"] = "P1(host+ext-aware)/P2(word port)/P3(port-context paren)/orphan-host"
+    scrub_hits["host_port"]["classifier"] = (
+        "P1(host+ext-aware)/P2(word port)/P3(port-context paren)/orphan-host"
+    )
+    return scrub_hits
 
+
+def _verify_entry_counts(
+    loaded: list[dict[str, Any]],
+    per_family_counts: dict[str, int],
+    entry_mismatches: list[dict[str, Any]],
+) -> None:
+    """Per-family file counts + the total must match the assertion target."""
+    for fam, want_files in EXPECTED_SELECTION["per_family"].items():
+        if per_family_counts.get(fam, 0) != want_files["files"]:
+            entry_mismatches.append(
+                {
+                    "id": f"family:{fam}",
+                    "field": "entry_count",
+                    "expected": want_files["files"],
+                    "actual": per_family_counts.get(fam, 0),
+                }
+            )
+    if len(loaded) != EXPECTED_SELECTION["files"]:
+        entry_mismatches.append(
+            {
+                "id": "corpus",
+                "field": "entry_count",
+                "expected": EXPECTED_SELECTION["files"],
+                "actual": len(loaded),
+            }
+        )
+
+
+def load_corpus() -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Load + verify the committed corpus. A missing corpus is an explicit EMPTY
+    leg (never a fabricated number); a PRESENT but drifting corpus is a RED."""
+    facts = _empty_corpus_facts()
+    if _resolve_manifest(facts) is None:
+        return [], facts
+    residency = facts["git_residency"]
+    entry_mismatches: list[dict[str, Any]] = []
+    loaded: list[dict[str, Any]] = []
+    per_family_counts: dict[str, int] = {}
+    for idx, entry in enumerate(facts.pop("raw_entries")):
+        eid = str(entry.get("id", idx))
+        family = str(entry.get("family", "?"))
+        rel = str(entry.get("file", ""))
+        per_family_counts[family] = per_family_counts.get(family, 0) + 1
+        _verify_entry_residency(entry, eid, residency)
+        item = _load_entry_text(entry, eid, rel, entry_mismatches)
+        if item is None:
+            continue
+        loaded.append(item)
+    _verify_entry_counts(loaded, per_family_counts, entry_mismatches)
     facts.update(
         {
             "entries": len(loaded),
             "entry_mismatches": entry_mismatches,
-            "scrub_hits": scrub_hits,
-            "per_family_entry_counts": dict(per_family_counts),
+            "scrub_hits": _scrub_check(loaded),
+            "per_family_entry_counts": per_family_counts,
             **estimator_stamp(),
         }
     )
@@ -826,9 +859,8 @@ def compute_delta(input_text: str, output_text: str) -> dict[str, Any]:
 #   compact(text: str, *, family: str | None = None, command: str | None = None) -> str
 # Accepted aliases + positional variants keep the harness usable across the
 # small signature drift that a later production task may introduce.
-_CANDIDATE_NAMES = ("compact", "compact_output", "compact_command_output")
-_FAMILY_KWARGS = ("family", "command_family", "tool_family", "source_family", "kind")
-_COMMAND_KWARGS = ("command", "cmd", "argv", "command_name")
+# The B4 compactor contract is FIXED: compact(text, *, family, command). No
+# hypothetical-API probing (M7).
 _FAMILY_COMMAND = {
     "pytest": "pytest",
     "pytest_collect": "pytest --collect-only -q",
@@ -863,7 +895,14 @@ def _env_state(global_switch: str | None, disabled_families: tuple[str, ...]) ->
 
 
 class CompactorAdapter:
-    """Discover + invoke the B4 compactor without importing it at module load."""
+    """Import the B4 compactor's KNOWN entrypoint — no API probing (M7).
+
+    The contract is fixed and small: ``compact(text, *, family=None,
+    command=None) -> str`` plus ``reset_config()`` (called once per switch
+    state so each M5 state is genuinely exercised). An ImportError -> absent is
+    legal ONLY in ``--baseline`` mode; ``main`` refuses a CURRENT run on it.
+    Anything else surfaces — a real break is never masked.
+    """
 
     def __init__(self) -> None:
         self.present = False
@@ -877,60 +916,33 @@ class CompactorAdapter:
             return
         try:
             self.module = importlib.import_module(COMPACTOR_MODULE)
-        except Exception as exc:  # defensive: a broken WIP module must not crash the harness
+        except ImportError as exc:
+            # Legal ONLY in --baseline mode; --current refuses (M1).
             self.error = f"import of {COMPACTOR_MODULE} failed: {type(exc).__name__}: {exc}"
-            self.note = "compactor present but import failed — BEFORE side only"
+            self.note = "compactor import failed — BEFORE side only"
             return
-        for name in _CANDIDATE_NAMES:
-            candidate = getattr(self.module, name, None)
-            if callable(candidate):
-                self.func = candidate
-                self.entrypoint = f"{COMPACTOR_MODULE}.{name}"
-                break
-        if self.func is None:
-            self.error = f"no callable among {_CANDIDATE_NAMES} in {COMPACTOR_MODULE}"
-            self.note = "compactor present but no entrypoint found — BEFORE side only"
+        func = getattr(self.module, "compact", None)
+        if not callable(func):
+            self.error = f"{COMPACTOR_MODULE}.compact is missing or not callable"
+            self.note = "compactor present but no `compact` entrypoint"
             return
+        self.func = func
+        self.entrypoint = f"{COMPACTOR_MODULE}.compact"
         self.present = True
         self.note = f"compactor active via {self.entrypoint}"
 
     def _call(self, text: str, family: str) -> Any:
         assert self.func is not None
-        try:
-            sig = inspect.signature(self.func)
-        except (TypeError, ValueError):
-            sig = None
-        kwargs: dict[str, Any] = {}
-        if sig is not None:
-            params = sig.parameters
-            for key in _FAMILY_KWARGS:
-                if key in params:
-                    kwargs[key] = family
-                    break
-            for key in _COMMAND_KWARGS:
-                if key in params:
-                    kwargs[key] = _FAMILY_COMMAND.get(family, family)
-                    break
-            accepts_positional = any(
-                p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) for p in params.values()
-            )
-            if accepts_positional:
-                return self.func(text, **kwargs)
-            # Keyword-only text parameter.
-            for key in ("text", "content", "output", "body", "s"):
-                if key in params:
-                    kwargs[key] = text
-                    return self.func(**kwargs)
-        return self.func(text, family)  # last resort
+        return self.func(text, family=family, command=_FAMILY_COMMAND.get(family, family))
 
     def compact(
         self, text: str, family: str, global_switch: str | None, disabled: tuple[str, ...]
     ) -> str:
         if not self.present:
             raise CompactorCallError(self.note)
-        # Some compactor designs cache env at import; call a reset hook if one
-        # exists so each M5 switch state is genuinely exercised.
-        reset = getattr(self.module, "reset_config", None) or getattr(self.module, "_reset", None)
+        # Some compactor designs cache env at import; call the reset hook if
+        # one exists so each M5 switch state is genuinely exercised.
+        reset = getattr(self.module, "reset_config", None)
         with _env_state(global_switch, disabled):
             if callable(reset):
                 reset()
@@ -1429,14 +1441,34 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     mode = "baseline" if args.baseline else "current"
 
+    # M3 — a failed stale-prefix derivation must REFUSE, never run unfenced.
+    if _STALE_DERIVATION_ERROR:
+        print(f"STALE-PREFIX DERIVATION FAILED: {_STALE_DERIVATION_ERROR}", file=sys.stderr)
+        return 8
+
     try:
         snapshot = build_snapshot(mode, args)
     except ImportGuardError as exc:
         print(f"IMPORT GUARD FAILED: {exc}", file=sys.stderr)
         return 3
-    except (IntegrityError, CompactorCallError, ValueError, KeyError, OSError) as exc:
-        print(f"CORPUS/COMPACTOR INTEGRITY FAILED: {exc}", file=sys.stderr)
+    except IntegrityError as exc:
+        print(f"CORPUS INTEGRITY FAILED: {exc}", file=sys.stderr)
         return 4
+    except CompactorCallError as exc:
+        print(f"COMPACTOR CALL FAILED: {exc}", file=sys.stderr)
+        return 4
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"CORPUS/COMPACTOR DATA FAILED: {exc}", file=sys.stderr)
+        return 4
+    # Any other exception type is NOT swallowed by a closed ladder — it
+    # propagates with its traceback (a real bug must stay visible).
+
+    # M1 — a CURRENT run with an unimportable/absent compactor would otherwise
+    # emit a vacuous green (after side = before side, zero violations). REFUSE.
+    if mode == "current" and not snapshot["compactor"]["present"]:
+        detail = snapshot["compactor"].get("error") or snapshot["compactor"].get("note")
+        print(f"CURRENT REFUSED — compactor unavailable: {detail}", file=sys.stderr)
+        return 9
 
     # AC1 is a HARD gate when the corpus is present: any selection/digest/scrub
     # mismatch is RED. A missing corpus is an explicit EMPTY leg, not a failure.
@@ -1452,6 +1484,10 @@ def main(argv: list[str] | None = None) -> int:
                 if info["hit_count"]
             ]
             + [f"git_residency:{p}" for p in residency.get("failures", [])]
+            + [
+                f"git_residency_unknown:{p.get('id')}:{p.get('reason')}"
+                for p in residency.get("probe_unknown", [])
+            ]
         )
         if problems:
             print(f"AC1 CORPUS INTEGRITY FAILED: {problems[:10]}", file=sys.stderr)
