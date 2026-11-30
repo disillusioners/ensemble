@@ -166,6 +166,7 @@ class TestCurrentRequiresCompactor:
 class TestReceiptHasNoHostPaths:
     def _sample_snapshot(self) -> dict:
         root = str(h._REPO_ROOT)
+        synthetic_stale = "/synthetic/other-checkout"  # never a real host path
         return {
             "corpus": {
                 "present": True,
@@ -174,7 +175,7 @@ class TestReceiptHasNoHostPaths:
             },
             "tree_resolution": {
                 "expected_prefix": root,
-                "stale_prefixes": ["/home/nea/ensemble-src"],
+                "stale_prefixes": [synthetic_stale],
                 "modules": {
                     "daemon.tools._tail_truncate": {
                         "resolved": f"{root}/daemon/tools/_tail_truncate.py",
