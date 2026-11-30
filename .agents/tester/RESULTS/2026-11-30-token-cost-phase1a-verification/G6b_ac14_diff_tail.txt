@@ -1,0 +1,64 @@
++        return _build_blueprint_compact_index(matched)
++
++    if not (progressive and blueprint_scope_trim_enabled() and not has_tool):
++        return _build_blueprint_full_block(matched)
++
++    # Scoped path: the full block is the fail-open FALLBACK and is built INSIDE
++    # the guard (M1) so a malformed row degrades gracefully instead of dropping
++    # the whole context block. None-safe accessors in _build_blueprint_full_block
++    # mean it will not raise on a bad row; the guard covers the unexpected.
++    try:
++        full_block = _build_blueprint_full_block(matched)
++        outcome = build_scoped_blueprint_block(
++            matched,
++            user_query,
++            agent_meta=agent_meta,
++            full_block_chars=len(full_block),
++        )
++    except Exception as exc:  # noqa: BLE001 — rule 4: fail open, never partial
++        BLUEPRINT_SCOPE_RULE_COUNTS[RULE_SCOPER_EXCEPTION] = (
++            BLUEPRINT_SCOPE_RULE_COUNTS.get(RULE_SCOPER_EXCEPTION, 0) + 1
++        )
++        # Log the exception TYPE only — never the text (it can carry
++        # agent-readable content).
++        logger.warning(
++            "[ContextMessages] Blueprint scope-trim failed (%s), using the full block",
++            type(exc).__name__,
++        )
++        return _build_blueprint_full_block(matched)
++    if outcome.text is not None:
++        return outcome.text
++    # M4 — a fail-open RULE fired (not an exception): count + DEBUG (routine).
++    rule = outcome.rule
++    if rule is not None:
++        BLUEPRINT_SCOPE_RULE_COUNTS[rule] = BLUEPRINT_SCOPE_RULE_COUNTS.get(rule, 0) + 1
++        logger.debug("[ContextMessages] Blueprint scope-trim fail-open: rule=%s", rule)
++    return full_block
++
++
+ async def assemble_context_messages(
+     instance_id: str,
+     user_query: str,
+@@ -2895,7 +3014,9 @@ async def assemble_context_messages(
+                 matched = []
+ 
+             if matched:
+-                blueprint_text = _build_blueprint_block_text(matched, agent_meta=agent_meta)
++                blueprint_text = _build_blueprint_block_text(
++                    matched, agent_meta=agent_meta, user_query=user_query
++                )
+                 persistent_msgs.append(
+                     _make_context_message(
+                         CONTEXT_KIND_BLUEPRINT,
+@@ -3065,6 +3186,11 @@ __all__ = [
+     # Phase 0 quick-win switches
+     "blueprint_progressive_enabled",
+     "metadata_absolute_cap_enabled",
++    # Phase 1a switch
++    "blueprint_scope_trim_enabled",
++    # Phase 1a M4 — per-rule fail-open counters
++    "BLUEPRINT_SCOPE_RULE_COUNTS",
++    "blueprint_scope_rule_counts",
+     # Async orchestrator
+     "assemble_context_messages",
+ ]

@@ -1,0 +1,40 @@
+label_repr	SLIM_TOOL_DOCSTRINGS	BASH_COMPACT	PROC_LOGS_BOUND	BLUEPRINT_PROGRESSIVE	METADATA_ABSOLUTE_CAP	SKILL_DEDUP_TURN1	BLUEPRINT_SCOPE_TRIM
+'UNSET'	T	T	T	T	T	T	T
+'1'	T	T	T	T	T	T	T
+'0'	F	F	F	F	F	F	F
+'false'	F	F	F	F	F	F	F
+'FALSE'	F	F	F	F	F	F	F
+'False'	F	F	F	F	F	F	F
+'no'	F	F	F	F	F	F	F
+'NO'	F	F	F	F	F	F	F
+'off'	F	F	F	F	F	F	F
+'OFF'	F	F	F	F	F	F	F
+' 0 '	F	F	F	F	F	F	F
+'0 '	F	F	F	F	F	F	F
+' 0'	F	F	F	F	F	F	F
+''	T	T	T	T	T	T	T
+'yes'	T	T	T	T	T	T	T
+'on'	T	T	T	T	T	T	T
+'true'	T	T	T	T	T	T	T
+'2'	T	T	T	T	T	T	T
+
+BASE comparison (6 Phase-0 switches):
+label_repr	SLIM_TOOL_DOCSTRINGS	BASH_COMPACT	PROC_LOGS_BOUND	BLUEPRINT_PROGRESSIVE	METADATA_ABSOLUTE_CAP	SKILL_DEDUP_TURN1
+'UNSET'	T	T	T	T	T	T
+'1'	T	T	T	T	T	T
+'0'	F	F	F	F	F	F
+'false'	F	F	F	F	F	F
+'FALSE'	F	F	F	F	F	F
+'False'	F	F	F	F	F	F
+'no'	F	F	F	F	F	F
+'NO'	F	F	F	F	F	F
+'off'	F	F	F	F	F	F
+'OFF'	F	F	F	F	F	F
+' 0 '	F	F	F	F	F	F
+'0 '	F	F	F	F	F	F
+' 0'	F	F	F	F	F	F
+''	T	T	T	T	T	T
+'yes'	T	T	T	T	T	T
+'on'	T	T	T	T	T	T
+'true'	T	T	T	T	T	T
+'2'	T	T	T	T	T	T

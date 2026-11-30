@@ -1,0 +1,66 @@
+resolved_context_messages = /home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py
+fixture sha = 1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd rows = 5
+corpus manifest sha = 53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60 entries = 28
+receivers = 51 tool_less = 47 tool_bearing = 3 ambiguous = 1
+digest_mismatches = [] missing = []
+full_block: o200k=6903 cl100k=6862 chars=27494 sha=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02
+
+=== INDEPENDENT per-corpus stats (11 headline tool-less roles) ===
+  leader           o200k mean= 3314.464 median=  2716.5 worst= 6903 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 | fallback=4/28=14.29%
+  developer        o200k mean= 3314.464 median=  2716.5 worst= 6903 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 | fallback=4/28=14.29%
+  developer[v2]    o200k mean= 3314.464 median=  2716.5 worst= 6903 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 | fallback=4/28=14.29%
+  reviewer         o200k mean= 3314.464 median=  2716.5 worst= 6903 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 | fallback=4/28=14.29%
+  planner          o200k mean= 3314.464 median=  2716.5 worst= 6903 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 | fallback=4/28=14.29%
+  architect        o200k mean= 3314.464 median=  2716.5 worst= 6903 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 | fallback=4/28=14.29%
+  tidier           o200k mean= 3314.464 median=  2716.5 worst= 6903 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 | fallback=4/28=14.29%
+  approver         o200k mean= 3314.464 median=  2716.5 worst= 6903 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 | fallback=4/28=14.29%
+  giter            o200k mean= 3314.464 median=  2716.5 worst= 6903 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 | fallback=4/28=14.29%
+  devops           o200k mean= 3314.464 median=  2716.5 worst= 6903 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 | fallback=4/28=14.29%
+  doc-writer       o200k mean= 3314.464 median=  2716.5 worst= 6903 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 | fallback=4/28=14.29%
+
+=== AGGREGATE (leader; all eligible roles identical by construction) ===
+  o200k: {"best": 1501, "count": 28, "mean": 3314.464, "median": 2716.5, "worst": 6903}
+  cl100k: {"best": 1484, "count": 28, "mean": 3293.107, "median": 2696.0, "worst": 6862}
+  fallback_count = 4 rate = 0.14285714285714285 (14.2857%)
+  band: mean <= 3452 o200k -> True | reduction vs 6905 = 51.999 % (>=50 -> True ) | fallback <= 20% -> True
+
+=== SINGLE-QUERY per-role (scope_off -> scope_on; default corpus[0] query) ===
+  leader           tool_less            off(o/c)=6903/6862 -> on(o/c)=2224/2213 delta_o=-4679
+  developer        tool_less            off(o/c)=6903/6862 -> on(o/c)=2224/2213 delta_o=-4679
+  developer[v2]    tool_less            off(o/c)=6903/6862 -> on(o/c)=2224/2213 delta_o=-4679
+  reviewer         tool_less            off(o/c)=6903/6862 -> on(o/c)=2224/2213 delta_o=-4679
+  planner          tool_less            off(o/c)=6903/6862 -> on(o/c)=2224/2213 delta_o=-4679
+  architect        tool_less            off(o/c)=6903/6862 -> on(o/c)=2224/2213 delta_o=-4679
+  tidier           tool_less            off(o/c)=6903/6862 -> on(o/c)=2224/2213 delta_o=-4679
+  approver         tool_less            off(o/c)=6903/6862 -> on(o/c)=2224/2213 delta_o=-4679
+  giter            tool_less            off(o/c)=6903/6862 -> on(o/c)=2224/2213 delta_o=-4679
+  devops           tool_less            off(o/c)=6903/6862 -> on(o/c)=2224/2213 delta_o=-4679
+  doc-writer       tool_less            off(o/c)=6903/6862 -> on(o/c)=2224/2213 delta_o=-4679
+  explorer         tool_bearing         off(o/c)=417/424 -> on(o/c)=417/424 delta_o=+0
+  tester           tool_bearing         off(o/c)=417/424 -> on(o/c)=417/424 delta_o=+0
+  wanderer         tool_bearing         off(o/c)=417/424 -> on(o/c)=417/424 delta_o=+0
+
+=== COMPACT roles vs committed snapshots ===
+  phase1a_baseline_tokens.json
+    explorer   scope_off o/c=6903/6862 scope_on o/c=6903/6862 equal=True
+    tester     scope_off o/c=6903/6862 scope_on o/c=6903/6862 equal=True
+    wanderer   scope_off o/c=6903/6862 scope_on o/c=6903/6862 equal=True
+  phase1a_current_tokens.json
+    explorer   scope_off o/c=417/424 scope_on o/c=417/424 equal=True
+    tester     scope_off o/c=417/424 scope_on o/c=417/424 equal=True
+    wanderer   scope_off o/c=417/424 scope_on o/c=417/424 equal=True
+  phase1a_progressive_off_tokens.json
+    explorer   scope_off o/c=6903/6862 scope_on o/c=6903/6862 equal=True
+    tester     scope_off o/c=6903/6862 scope_on o/c=6903/6862 equal=True
+    wanderer   scope_off o/c=6903/6862 scope_on o/c=6903/6862 equal=True
+  phase0_current_tokens.json context_block_tokens.blueprint = {'chars': 370, 'tokens': 79} (synthetic fixture; phase0 receipt has NO per-role compact blueprint figures)
+
+=== COMPARE vs developer records ===
+  o200k mean   : measured=3314.464 snapshot=3314.464 calib=3314.464
+  o200k median : measured=2716.5 snapshot=2716.5 calib=2716.5
+  o200k worst  : measured=6903 snapshot=6903 calib=6903
+  cl100k mean   : measured=3293.107 snapshot=3293.107 calib=3293.107
+  cl100k median : measured=2696.0 snapshot=2696.0 calib=2696.0
+  cl100k worst  : measured=6862 snapshot=6862 calib=6862
+  fallback: measured=4/28 snapshot=4/28 calib_pct=14.286
+  frozen_tau = 0.7 (plan reference tau = 0.4 )

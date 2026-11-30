@@ -1,0 +1,520 @@
+========================================================================================================
+G8b — PRODUCTION DIFF-SET of the token-cost Phase 1a lane (READ-ONLY, committed content only)
+WT       = /home/nea/ensemble-src-wt-tc-p1a
+HEAD     = d1b7b0f8e98c8999888b4e2b4341ef86becc6970
+base     = 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+branch   = feature/token-cost-p1a-blueprint-scope
+scope    = COMMITTED content only (git diff against HEAD; working tree NOT swept)
+========================================================================================================
+
+--------------------------------------------------------------------------------------------------------
+1) daemon/ diff --stat  (every daemon/ file changed, +/−)
+--------------------------------------------------------------------------------------------------------
+    daemon/_env_flag.py                                | 115 +++
+    daemon/_token_encoder.py                           | 200 +++++
+    daemon/auth/cookie.py                              |   2 +-
+    daemon/loader.py                                   |  10 +
+    daemon/migrations/README.md                        |   6 +-
+    .../plugin_subsystem/opendesign/compose_brief.py   |   2 +-
+    daemon/plugin_subsystem/opendesign/lint.py         |   2 +-
+    daemon/plugin_subsystem/sync_runner.py             |   2 +-
+    daemon/routers/live_views.py                       |   2 +-
+    daemon/routers/maintenance_origin_guard.py         |   2 +-
+    daemon/routers/vscode_proxy.py                     |   2 +-
+    daemon/services/_blueprint_scope.py                | 885 +++++++++++++++++++++
+    daemon/services/context_messages.py                | 194 ++++-
+    .../live_views/assets/mermaid/PROVENANCE.md        |   2 +-
+    daemon/services/maintenance.py                     |   2 +-
+    daemon/services/skill_identity_dedupe.py           |  12 +-
+    daemon/tools/_schema_registry.py                   |   7 +-
+    daemon/tools/_tail_truncate.py                     |   7 +-
+    daemon/tools/proc_tools.py                         |   9 +-
+    daemon/tools/upgrade_tools.py                      |   4 +-
+    20 files changed, 1403 insertions(+), 64 deletions(-)
+
+daemon/ diff --numstat (machine-readable):
+   status   +      -      path
+   A        115    0      daemon/_env_flag.py
+   A        200    0      daemon/_token_encoder.py
+   M        1      1      daemon/auth/cookie.py
+   M        10     0      daemon/loader.py
+   M        3      3      daemon/migrations/README.md
+   M        1      1      daemon/plugin_subsystem/opendesign/compose_brief.py
+   M        1      1      daemon/plugin_subsystem/opendesign/lint.py
+   M        1      1      daemon/plugin_subsystem/sync_runner.py
+   M        1      1      daemon/routers/live_views.py
+   M        1      1      daemon/routers/maintenance_origin_guard.py
+   M        1      1      daemon/routers/vscode_proxy.py
+   A        885    0      daemon/services/_blueprint_scope.py
+   M        160    34     daemon/services/context_messages.py
+   M        1      1      daemon/services/live_views/assets/mermaid/PROVENANCE.md
+   M        1      1      daemon/services/maintenance.py
+   M        7      5      daemon/services/skill_identity_dedupe.py
+   M        4      3      daemon/tools/_schema_registry.py
+   M        4      3      daemon/tools/_tail_truncate.py
+   M        4      5      daemon/tools/proc_tools.py
+   M        2      2      daemon/tools/upgrade_tools.py
+
+--------------------------------------------------------------------------------------------------------
+2) git diff --name-status 10f4a0261..HEAD  grouped by top-level area
+--------------------------------------------------------------------------------------------------------
+
+   [DAEMON] 20 file(s):
+      A   daemon/_env_flag.py  IN-T3-LIST
+      A   daemon/_token_encoder.py  OUT-OF-T3-LIST
+      M   daemon/auth/cookie.py  OUT-OF-T3-LIST
+      M   daemon/loader.py  OUT-OF-T3-LIST
+      M   daemon/migrations/README.md  OUT-OF-T3-LIST
+      M   daemon/plugin_subsystem/opendesign/compose_brief.py  OUT-OF-T3-LIST
+      M   daemon/plugin_subsystem/opendesign/lint.py  OUT-OF-T3-LIST
+      M   daemon/plugin_subsystem/sync_runner.py  OUT-OF-T3-LIST
+      M   daemon/routers/live_views.py  OUT-OF-T3-LIST
+      M   daemon/routers/maintenance_origin_guard.py  OUT-OF-T3-LIST
+      M   daemon/routers/vscode_proxy.py  OUT-OF-T3-LIST
+      A   daemon/services/_blueprint_scope.py  IN-T3-LIST
+      M   daemon/services/context_messages.py  IN-T3-LIST
+      M   daemon/services/live_views/assets/mermaid/PROVENANCE.md  OUT-OF-T3-LIST
+      M   daemon/services/maintenance.py  OUT-OF-T3-LIST
+      M   daemon/services/skill_identity_dedupe.py  IN-T3-LIST
+      M   daemon/tools/_schema_registry.py  IN-T3-LIST
+      M   daemon/tools/_tail_truncate.py  IN-T3-LIST
+      M   daemon/tools/proc_tools.py  IN-T3-LIST
+      M   daemon/tools/upgrade_tools.py  OUT-OF-T3-LIST
+
+   [TESTS] 33 file(s):
+      A   tests/benchmarks/fixtures/blueprints/real-matched-set.json
+      A   tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json
+      A   tests/benchmarks/fixtures/task_texts/manifest.json
+      A   tests/benchmarks/fixtures/task_texts/task-01.txt
+      A   tests/benchmarks/fixtures/task_texts/task-02.txt
+      A   tests/benchmarks/fixtures/task_texts/task-03.txt
+      A   tests/benchmarks/fixtures/task_texts/task-04.txt
+      A   tests/benchmarks/fixtures/task_texts/task-05.txt
+      A   tests/benchmarks/fixtures/task_texts/task-06.txt
+      A   tests/benchmarks/fixtures/task_texts/task-07.txt
+      A   tests/benchmarks/fixtures/task_texts/task-08.txt
+      A   tests/benchmarks/fixtures/task_texts/task-09.txt
+      A   tests/benchmarks/fixtures/task_texts/task-10.txt
+      A   tests/benchmarks/fixtures/task_texts/task-11.txt
+      A   tests/benchmarks/fixtures/task_texts/task-12.txt
+      A   tests/benchmarks/fixtures/task_texts/task-13.txt
+      A   tests/benchmarks/fixtures/task_texts/task-14.txt
+      A   tests/benchmarks/fixtures/task_texts/task-15.txt
+      A   tests/benchmarks/fixtures/task_texts/task-16.txt
+      A   tests/benchmarks/fixtures/task_texts/task-17.txt
+      A   tests/benchmarks/fixtures/task_texts/task-18.txt
+      A   tests/benchmarks/fixtures/task_texts/task-19.txt
+      A   tests/benchmarks/fixtures/task_texts/task-20.txt
+      A   tests/benchmarks/fixtures/task_texts/task-21.txt
+      A   tests/benchmarks/fixtures/task_texts/task-22.txt
+      A   tests/benchmarks/fixtures/task_texts/task-23.txt
+      A   tests/benchmarks/fixtures/task_texts/task-24.txt
+      A   tests/benchmarks/fixtures/task_texts/task-25.txt
+      A   tests/benchmarks/fixtures/task_texts/task-26.txt
+      A   tests/benchmarks/fixtures/task_texts/task-27.txt
+      A   tests/benchmarks/fixtures/task_texts/task-28.txt
+      M   tests/benchmarks/measure_tokens.py
+      A   tests/unit/test_blueprint_scope.py
+
+   [AGENTS] 8 file(s):
+      A   .agents/approver/token-cost-p1a-tracking.md
+      M   .agents/shared/planning/token-cost-optimization/approach-comparison.md
+      M   .agents/shared/planning/token-cost-optimization/architecture-recommendation.md
+      A   .agents/shared/planning/token-cost-optimization/phase1a-plan.md
+      A   .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json
+      A   .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json
+      A   .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json
+      M   .agents/shared/planning/token-cost-optimization/plan-overview.md
+
+   [OTHER] 0 file(s):
+
+   OTHER (scripts/, agents/, pyproject, etc.) = 0 files — NONE. Every changed file is under
+   daemon/, tests/, or .agents/. There is no scripts/, agents/, pyproject.toml, or top-level
+   file edit in this diff.
+
+--------------------------------------------------------------------------------------------------------
+3) daemon/services/maintenance.py — FULL hunk + introducing commit
+--------------------------------------------------------------------------------------------------------
+   introducing commit(s):
+      510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+
+   full diff (committed content):
+      diff --git a/daemon/services/maintenance.py b/daemon/services/maintenance.py
+      index c0d8d36a6..b9ac7b89e 100644
+      --- a/daemon/services/maintenance.py
+      +++ b/daemon/services/maintenance.py
+      @@ -59,7 +59,7 @@ new migrations).
+       RETENTION ESCAPE — THE MEASURED DIAGNOSIS (SCOPE (c), 2026-11-24)
+       ==============================================================
+       The churn class is "finished-but-unreaped threads": the prod census
+      -(read-only, ``ensemble_prod`` @ 10.44.0.2, 2026-11-24T08:1xZ) found
+      +(read-only, ``ensemble_prod`` @ <host>, 2026-11-24T08:1xZ) found
+       1,139 checkpoint threads, 11,273 ``checkpoints`` rows — of which
+       **7,829 rows sit on 93 TERMINAL instances** whose newest checkpoint
+       was written AFTER the last cleanup cycle ran (the cycle ran
+      
+
+   BEHAVIOUR TRACE — is the replaced string used at runtime?
+   The replaced token ``10.44.0.2`` sits at line 62 inside a module-level docstring block
+   titled 'RETENTION ESCAPE — THE MEASURED DIAGNOSIS (SCOPE (c), 2026-11-24)' (lines 55-65):
+      55  RETENTION ESCAPE — THE MEASURED DIAGNOSIS (SCOPE (c), 2026-11-24)
+      56  ==============================================================
+      57  The churn class is "finished-but-unreaped threads": the prod census
+      58  (read-only, ``ensemble_prod`` @ <host>, 2026-11-24T08:1xZ) found
+      59  1,139 checkpoint threads, 11,273 ``checkpoints`` rows — of which
+      ...
+   grep at HEAD for the token / its neighbours inside maintenance.py:
+      d1b7b0f8e98c8999888b4e2b4341ef86becc6970:daemon/services/maintenance.py:62:(read-only, ``ensemble_prod`` @ <host>, 2026-11-24T08:1xZ) found
+      d1b7b0f8e98c8999888b4e2b4341ef86becc6970:daemon/services/maintenance.py:1079:        WHY (measured on live ensemble_prod, 2026-11-23/24): the
+   Both occurrences (line 62 and line 1079) are documentation/census notes, NOT code. There is
+   no constant, no host value, no connection string, no runtime branch that consumes the string.
+   The lane's edit was a string-literal scrub inside a docstring — NO runtime behaviour change.
+
+--------------------------------------------------------------------------------------------------------
+4) OUT-OF-T3-LIST production files (daemon/) — full hunks + introducing commit(s)
+--------------------------------------------------------------------------------------------------------
+
+   #### daemon/_token_encoder.py
+   introducing commit(s): 9cfd32b5c fix(token-cost): correct the conservative token-estimate docstring ; e92b8a5dc fix(token-cost): no encoder fetch on the blueprint render path
+   changed lines (+/-) = 202
+      --- /dev/null
+      +++ b/daemon/_token_encoder.py
+      @@ -0,0 +1,200 @@
+      +"""Shared token encoder — neutral leaf at the ``daemon`` package root.
+      +
+      +This module owns the ONLY in-process ``cl100k_base`` encoder the daemon hot
+      +paths may use. It imports stdlib only (no ``tiktoken`` import at module
+      +import time) and never resolves a BPE file on the render path.
+      ... (truncated)
+      [file has 202 changed lines; showing hunk headers + first 5 lines per hunk]
+   RUNTIME-BEHAVIOUR CHECK:
+      daemon/_token_encoder.py — NEW/EXTENDED runtime code (encoder publication path) — introduced by e92b8a5dc /
+      9cfd32b5c. This IS a runtime behaviour change, but it is the lane's declared
+      'no encoder fetch on the blueprint render path' work (QW3), not a host/path scrub.
+
+   #### daemon/auth/cookie.py
+   introducing commit(s): 510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+   changed lines (+/-) = 4
+      diff --git a/daemon/auth/cookie.py b/daemon/auth/cookie.py
+      index c45ec5260..aa25ae64b 100644
+      --- a/daemon/auth/cookie.py
+      +++ b/daemon/auth/cookie.py
+      @@ -255,7 +255,7 @@ def validate_browser_lane_origin(
+              (the 127.0.0.0/8 blanket is GONE, C-2b), behind BOTH the dev
+              gate (``allow_insecure_cookie``) and the loopback TCP-peer gate
+              (C-2a — a remote client can send ``Host: localhost`` and
+      -       ``Origin: http://localhost:4199``; it cannot make its peer
+      +       ``Origin: http://<host>:<port>``; it cannot make its peer
+              address loopback).
+           """
+           origin = headers.get(_ORIGIN_HEADER) or headers.get(_REFERER_HEADER)
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      string-literal / docstring / example scrub only — NO runtime behaviour change.
+
+   #### daemon/loader.py
+   introducing commit(s): e92b8a5dc fix(token-cost): no encoder fetch on the blueprint render path
+   changed lines (+/-) = 12
+      diff --git a/daemon/loader.py b/daemon/loader.py
+      index 0dfd0bf73..95c6ae4a7 100644
+      --- a/daemon/loader.py
+      +++ b/daemon/loader.py
+      @@ -1242,6 +1242,16 @@ def estimate_tokens(text: str) -> int:
+       
+           encoder = tiktoken.get_encoding("cl100k_base")
+       
+      +    # Phase 1a (tidier B3, leader-corrected): share the already-resolved
+      +    # encoder with the blueprint scoper's hot path. loader keeps its own
+      +    # exact per-call resolution; it just publishes the object. No new fetch.
+      +    try:
+      +        from ._token_encoder import publish_encoder
+      +
+      +        publish_encoder(encoder, source="loader")
+      +    except Exception:  # noqa: BLE001 — publication must never break counting
+      +        pass
+      +
+           if not _token_count_exact_requested():
+               threshold = _token_count_env_int(_THRESHOLD_ENV, _TOKEN_CHUNK_THRESHOLD_DEFAULT)
+               if len(text) > threshold:
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      daemon/loader.py — NEW/EXTENDED runtime code (encoder publication path) — introduced by e92b8a5dc /
+      9cfd32b5c. This IS a runtime behaviour change, but it is the lane's declared
+      'no encoder fetch on the blueprint render path' work (QW3), not a host/path scrub.
+
+   #### daemon/migrations/README.md
+   introducing commit(s): 510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+   changed lines (+/-) = 8
+      diff --git a/daemon/migrations/README.md b/daemon/migrations/README.md
+      index 3ef5a5ce3..6199e9010 100644
+      --- a/daemon/migrations/README.md
+      +++ b/daemon/migrations/README.md
+      @@ -30,7 +30,7 @@ touch daemon/migrations/versions/$(date +%Y%m%d_%H%M%S)_add_feature.sql
+       ./dev.sh
+       
+       # 4. Check migration status
+      -curl http://localhost:8079/api/migrations/status
+      +curl http://<host>:<port>/api/migrations/status
+       ```
+       
+       ## Migration File Format
+      @@ -336,7 +336,7 @@ if applied:
+       ### Via API
+       
+       ```bash
+      -curl http://localhost:8079/api/migrations/status
+      +curl http://<host>:<port>/api/migrations/status
+       ```
+       
+       Response:
+      @@ -373,7 +373,7 @@ SELECT * FROM schema_migrations ORDER BY applied_at DESC;
+       ### Via API
+       
+       ```bash
+      -curl -X POST http://localhost:8079/api/migrations/rollback/20240101_000001
+      +curl -X POST http://<host>:<port>/api/migrations/rollback/20240101_000001
+       ```
+       
+       ### Via Python
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      string-literal / docstring / example scrub only — NO runtime behaviour change.
+
+   #### daemon/plugin_subsystem/opendesign/compose_brief.py
+   introducing commit(s): 510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+   changed lines (+/-) = 4
+      diff --git a/daemon/plugin_subsystem/opendesign/compose_brief.py b/daemon/plugin_subsystem/opendesign/compose_brief.py
+      index 2f9fbc2f4..91cdd8388 100644
+      --- a/daemon/plugin_subsystem/opendesign/compose_brief.py
+      +++ b/daemon/plugin_subsystem/opendesign/compose_brief.py
+      @@ -8,7 +8,7 @@ Pure formatter — assembles ``[form answers — discovery]`` + ``[brand spec]``
+       verified 2026-10-06; OQ4 disposition in
+       ``.agents/shared/planning/plugin-subsystem/2026-10-06-slice-5-probes.md``).
+       The upstream function lives at
+      -``/home/nea/services/opendesign/node_modules/open-design-mcp/dist/src/tools/compose-brief.js``
+      +``<host-path>``
+       as ``composeBrief(args)`` (96 lines). This Python module is a faithful
+       mechanical translation with section ordering preserved verbatim. Per
+       Apache-2.0 §4(d), attribution + a statement of changes are kept on this
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      string-literal / docstring / example scrub only — NO runtime behaviour change.
+
+   #### daemon/plugin_subsystem/opendesign/lint.py
+   introducing commit(s): 510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+   changed lines (+/-) = 4
+      diff --git a/daemon/plugin_subsystem/opendesign/lint.py b/daemon/plugin_subsystem/opendesign/lint.py
+      index 9e9ad25fd..9352df65b 100644
+      --- a/daemon/plugin_subsystem/opendesign/lint.py
+      +++ b/daemon/plugin_subsystem/opendesign/lint.py
+      @@ -8,7 +8,7 @@ designer re-calls ``od.generate`` with a corrected brief.
+       **Attribution.** This is an ``own_outright`` port per the slice-⑤
+       MANIFEST (own_outright/lint/ subtree, not vendored). The 16-regex
+       family is a re-expression of the lint heuristics in
+      -``/home/nea/opt/open-design/apps/daemon/src/lint-artifact.ts`` plus
+      +``<host-path>`` plus
+       the parse5 EOF gate (which the upstream linter is explicitly
+       non-parsing per ``od-generation-engine.md`` §1 Component C; that gap
+       is the load-bearing reason this own_outright port exists).
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      string-literal / docstring / example scrub only — NO runtime behaviour change.
+
+   #### daemon/plugin_subsystem/sync_runner.py
+   introducing commit(s): 510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+   changed lines (+/-) = 4
+      diff --git a/daemon/plugin_subsystem/sync_runner.py b/daemon/plugin_subsystem/sync_runner.py
+      index 2112a4ce7..c5db58c54 100644
+      --- a/daemon/plugin_subsystem/sync_runner.py
+      +++ b/daemon/plugin_subsystem/sync_runner.py
+      @@ -985,7 +985,7 @@ class LocalGitCheckout(UpstreamGit):
+           def _resolve_local_source(repo_url: str) -> Path:
+               # Slice ③: the only upstream source we support is a local
+               # checkout (the slice ② dispatch authorizes
+      -        # ``/home/nea/opt/open-design`` as the working upstream for
+      +        # ``<host-path>`` as the working upstream for
+               # the dry-run).  A URL-shaped source is refused up-front so a
+               # network round-trip is never attempted silently.
+               p = Path(repo_url)
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      string-literal / docstring / example scrub only — NO runtime behaviour change.
+
+   #### daemon/routers/live_views.py
+   introducing commit(s): 510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+   changed lines (+/-) = 4
+      diff --git a/daemon/routers/live_views.py b/daemon/routers/live_views.py
+      index 41e42c991..204382de4 100644
+      --- a/daemon/routers/live_views.py
+      +++ b/daemon/routers/live_views.py
+      @@ -1718,7 +1718,7 @@ def _hostname_from_host_header(host_header: str | None) -> str | None:
+             the brackets delimit the literal, everything after ``]`` is
+             the port suffix and is dropped);
+           * ``[::1]`` → ``::1``;
+      -    * ``localhost:9797`` / ``127.0.0.1:9797`` → single colon ⇒ the
+      +    * ``<host>:<port>`` / ``<host>:<port>`` → single colon ⇒ the
+             suffix is a port;
+           * a BARE IPv6 literal (``::1``, ``::ffff:127.0.0.1``) carries
+             colons of its own ⇒ NOT split, returned verbatim.
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      string-literal / docstring / example scrub only — NO runtime behaviour change.
+
+   #### daemon/routers/maintenance_origin_guard.py
+   introducing commit(s): 510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+   changed lines (+/-) = 4
+      diff --git a/daemon/routers/maintenance_origin_guard.py b/daemon/routers/maintenance_origin_guard.py
+      index e4450f783..ce2fc876f 100644
+      --- a/daemon/routers/maintenance_origin_guard.py
+      +++ b/daemon/routers/maintenance_origin_guard.py
+      @@ -36,7 +36,7 @@ Rule order (fail-closed at the end):
+              ``127.0.0.0/8`` IPv4 loopback address, ``[::1]``, any port,
+              http/https) → allow.
+              Zero-config dev: FE dev server on :4199 proxies to :8079;
+      -       the daemon sees ``Origin: http://localhost:4199``.
+      +       the daemon sees ``Origin: http://<host>:<port>``.
+           4. ``Origin ∈ MAINTENANCE_TRUSTED_ORIGINS`` (CSV env, default
+              empty) → allow (LAN-browser opt-in).
+           5. Anything else (incl. ``Origin: null`` from sandboxed iframes /
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      string-literal / docstring / example scrub only — NO runtime behaviour change.
+
+   #### daemon/routers/vscode_proxy.py
+   introducing commit(s): 510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+   changed lines (+/-) = 4
+      diff --git a/daemon/routers/vscode_proxy.py b/daemon/routers/vscode_proxy.py
+      index e75ca0551..25af40729 100644
+      --- a/daemon/routers/vscode_proxy.py
+      +++ b/daemon/routers/vscode_proxy.py
+      @@ -667,7 +667,7 @@ async def _buffer_and_maybe_rewrite_webview(
+           The ``request`` argument supplies the browser-facing
+           host[:port] used to compute the per-request virtual-host origin
+           the meta-CSP must permit. The daemon port the browser sees
+      -    determines the encoded host (e.g. ``localhost:8079`` →
+      +    determines the encoded host (e.g. ``<host>:<port>`` →
+           ``localhost-003a8079``); a different port would yield a
+           different encoded host that the browser cannot match.
+       
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      string-literal / docstring / example scrub only — NO runtime behaviour change.
+
+   #### daemon/services/live_views/assets/mermaid/PROVENANCE.md
+   introducing commit(s): 510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+   changed lines (+/-) = 4
+      diff --git a/daemon/services/live_views/assets/mermaid/PROVENANCE.md b/daemon/services/live_views/assets/mermaid/PROVENANCE.md
+      index e350ccc00..449e7b081 100644
+      --- a/daemon/services/live_views/assets/mermaid/PROVENANCE.md
+      +++ b/daemon/services/live_views/assets/mermaid/PROVENANCE.md
+      @@ -10,7 +10,7 @@ Pinned URL of the upstream npm tarball:
+       The vendored artifact is the **single-file IIFE bundle** `dist/mermaid.min.js`,
+       copied verbatim from:
+       
+      -    /home/nea/.nvm/versions/node/v24.21.0/lib/node_modules/@mermaid-js/mermaid-cli/node_modules/mermaid/dist/mermaid.min.js
+      +    <host-path>
+       
+       This is the package's esbuild `--format=iife` build. When loaded as a plain
+       `<script>` tag it sets `globalThis.mermaid = …` at the end of the bundle,
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      string-literal / docstring / example scrub only — NO runtime behaviour change.
+
+   #### daemon/services/maintenance.py
+   introducing commit(s): 510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+   changed lines (+/-) = 4
+      diff --git a/daemon/services/maintenance.py b/daemon/services/maintenance.py
+      index c0d8d36a6..b9ac7b89e 100644
+      --- a/daemon/services/maintenance.py
+      +++ b/daemon/services/maintenance.py
+      @@ -59,7 +59,7 @@ new migrations).
+       RETENTION ESCAPE — THE MEASURED DIAGNOSIS (SCOPE (c), 2026-11-24)
+       ==============================================================
+       The churn class is "finished-but-unreaped threads": the prod census
+      -(read-only, ``ensemble_prod`` @ 10.44.0.2, 2026-11-24T08:1xZ) found
+      +(read-only, ``ensemble_prod`` @ <host>, 2026-11-24T08:1xZ) found
+       1,139 checkpoint threads, 11,273 ``checkpoints`` rows — of which
+       **7,829 rows sit on 93 TERMINAL instances** whose newest checkpoint
+       was written AFTER the last cleanup cycle ran (the cycle ran
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      docstring-only scrub (see 3 above) — NO runtime behaviour change.
+
+   #### daemon/tools/upgrade_tools.py
+   introducing commit(s): 510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+   changed lines (+/-) = 6
+      diff --git a/daemon/tools/upgrade_tools.py b/daemon/tools/upgrade_tools.py
+      index 3a8244010..25ebba12a 100644
+      --- a/daemon/tools/upgrade_tools.py
+      +++ b/daemon/tools/upgrade_tools.py
+      @@ -368,8 +368,8 @@ def _read_env_value(env_file: Path, key: str) -> str | None:
+       #
+       # Canonical install dir names (live/demo). Used by the HOME-shape-tolerant
+       # root resolution below so both Layer-1 shapes resolve identically:
+      -#   legacy      — user ``nea``, HOME=/home/nea → roots are
+      -#                 HOME/<name> (e.g. /home/nea/agents-ensemble);
+      +#   legacy      — user ``<user>``, HOME=<host-home> -> roots are
+      +#                 HOME/<name> (e.g. <install-dir>);
+       #   post-Layer-1 — dedicated service user (e.g. ``ensemble``) whose systemd
+       #                 unit carries ``Environment=HOME=<install dir>`` → the root
+       #                 IS ``HOME`` itself (nesting HOME/<name> would be WRONG).
+      
+   RUNTIME-BEHAVIOUR CHECK:
+      string-literal / docstring / example scrub only — NO runtime behaviour change.
+
+--------------------------------------------------------------------------------------------------------
+5) .agents/ files edited by the lane (committed diff) — list with +/−
+--------------------------------------------------------------------------------------------------------
+   +      -      path
+   27     0      .agents/approver/token-cost-p1a-tracking.md
+   6      2      .agents/shared/planning/token-cost-optimization/approach-comparison.md
+   14     4      .agents/shared/planning/token-cost-optimization/architecture-recommendation.md
+   248    0      .agents/shared/planning/token-cost-optimization/phase1a-plan.md
+   4964   0      .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json
+   4964   0      .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json
+   4964   0      .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json
+   27     12     .agents/shared/planning/token-cost-optimization/plan-overview.md
+
+   total .agents/ files changed: 8  (+15214 / -18)
+
+   phase1a-plan.md and plan-overview.md ARE in the committed diff (both modified), along with
+   approach-comparison.md and architecture-recommendation.md, plus the approver tracking record
+   and the 5 planning JSON receipts (3 added: phase1a_baseline/current/progressive_off; the
+   phase0_* pair pre-existed at base).
+
+========================================================================================================
+SUMMARY
+========================================================================================================
+   daemon/ files changed: 20
+     IN-T3-LIST (declared ownership): 7  (daemon/_env_flag.py, daemon/services/_blueprint_scope.py, daemon/services/context_messages.py, daemon/services/skill_identity_dedupe.py, daemon/tools/_schema_registry.py, daemon/tools/_tail_truncate.py, daemon/tools/proc_tools.py)
+     OUT-OF-T3-LIST: 13
+       - daemon/_token_encoder.py
+       - daemon/auth/cookie.py
+       - daemon/loader.py
+       - daemon/migrations/README.md
+       - daemon/plugin_subsystem/opendesign/compose_brief.py
+       - daemon/plugin_subsystem/opendesign/lint.py
+       - daemon/plugin_subsystem/sync_runner.py
+       - daemon/routers/live_views.py
+       - daemon/routers/maintenance_origin_guard.py
+       - daemon/routers/vscode_proxy.py
+       - daemon/services/live_views/assets/mermaid/PROVENANCE.md
+       - daemon/services/maintenance.py
+       - daemon/tools/upgrade_tools.py
+
+   tests/ files changed: %d   (incl. tests/benchmarks/measure_tokens.py + 30 new fixture files)
+   .agents/ files changed: 8
+   OTHER (scripts/, agents/, pyproject, top-level): 0 files
+
+   Runtime-behaviour changes introduced by the lane (outside the declared T3 set):
+     daemon/_token_encoder.py (NEW) + daemon/loader.py (publish_encoder call) — the QW3
+     'no encoder fetch on the blueprint render path' work (e92b8a5dc / 9cfd32b5c).
+   Pure string-literal / docstring / example scrubs (no behaviour change):
+     auth/cookie.py, migrations/README.md, plugin_subsystem/opendesign/{compose_brief,lint}.py,
+     plugin_subsystem/sync_runner.py, routers/{live_views,maintenance_origin_guard,vscode_proxy}.py,
+     services/live_views/assets/mermaid/PROVENANCE.md, services/maintenance.py, tools/upgrade_tools.py.
+
+   maintenance.py's replaced ``10.44.0.2`` is a docstring census note (module-level, lines 55-65),
+   NOT a runtime value — grep shows it only in documentation, never in code. Commit 510f22e4a.
+
+   EVIDENCE: /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8b_production_diffset.txt

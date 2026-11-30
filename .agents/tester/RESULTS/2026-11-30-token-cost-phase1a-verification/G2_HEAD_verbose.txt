@@ -1,0 +1,31 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.15, pytest-9.0.2, pluggy-1.6.0
+rootdir: /home/nea/ensemble-src-wt-tc-p1a
+configfile: pyproject.toml
+plugins: anyio-4.12.1, hypothesis-6.165.10, asyncio-1.3.0, mock-3.15.1, xdist-3.8.0, langsmith-0.7.7, timeout-2.4.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 30.0s
+timeout method: thread
+timeout func_only: False
+collected 11 items
+
+tests/unit/test_tool_selection_golden.py ...........                     [100%]
+
+==================================== PASSES ====================================
+_ test_golden_prompt_tool_is_exposed[spawn a new developer agent to implement the feature-spawn_instance-roles0] _
+------------------------------ Captured log call -------------------------------
+WARNING  daemon.registry:registry.py:1589 Tool config validation: Agent 'maintenancer': deny entry 'git_commit' is neither a known category nor a known tool
+WARNING  daemon.tools.memoir_knob:memoir_knob.py:169 [Memoir] ENSEMBLE_MEMOIR_ENABLED is unset — memoir surface ENABLED by default; set `ENSEMBLE_MEMOIR_ENABLED=false` to disable
+=========================== short test summary info ============================
+PASSED tests/unit/test_tool_selection_golden.py::test_golden_prompt_tool_is_exposed[spawn a new developer agent to implement the feature-spawn_instance-roles0]
+PASSED tests/unit/test_tool_selection_golden.py::test_golden_prompt_tool_is_exposed[create a tester child with a self-contained task-spawn_instance-roles1]
+PASSED tests/unit/test_tool_selection_golden.py::test_golden_prompt_tool_is_exposed[send a message to the running instance and give it more context-send_message-roles2]
+PASSED tests/unit/test_tool_selection_golden.py::test_golden_prompt_tool_is_exposed[wake up the completed child with a follow-up question-send_message-roles3]
+PASSED tests/unit/test_tool_selection_golden.py::test_parameter_schema_is_frozen[send_message]
+PASSED tests/unit/test_tool_selection_golden.py::test_parameter_schema_is_frozen[spawn_instance]
+PASSED tests/unit/test_tool_selection_golden.py::test_slim_description_retains_selection_keywords[send_message]
+PASSED tests/unit/test_tool_selection_golden.py::test_slim_description_retains_selection_keywords[spawn_instance]
+PASSED tests/unit/test_tool_selection_golden.py::test_kill_switch_swaps_description_only[send_message]
+PASSED tests/unit/test_tool_selection_golden.py::test_kill_switch_swaps_description_only[spawn_instance]
+PASSED tests/unit/test_tool_selection_golden.py::test_all_roles_expose_both_target_tools
+============================== 11 passed in 5.47s ==============================
