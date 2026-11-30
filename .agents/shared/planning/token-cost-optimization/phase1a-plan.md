@@ -69,14 +69,16 @@ Core is 4,067 chars / **911 tok o200k_base** (cl100k_base to be derived by the h
 ### 4.5 Confidence rule ⇒ FULL block (fail-open)
 The scoped render is abandoned and today's **full verbatim** block is returned when ANY of these holds:
 1. the task text is below the floor (**< 6 tokens or < 40 chars**);
-2. **zero** paragraphs score ≥ `τ` across the trimmable blueprints;
+2. **zero** paragraphs score ≥ `τ` across the trimmable blueprints (the scorer-side trigger — the render-side backstop for the same zero-contribution predicate is rule 6 / AC8);
 3. the scoped block would be **≥ the full block in characters** (scoping bought nothing);
 4. **any exception** is raised inside the scoper (fail-open, never a partial render);
 5. the scope kill switch is OFF;
-6. the **retention floor** trips: retained tokens **< 900** (o200k_base; cl100k_base derived by the harness) ⇒ full block. Rationale: a tool-less role has **no pull-back mechanism**, so a scoped render that retains less than the plan's 900-token ceiling is a low-confidence outcome — trimming bought too little to justify the omission risk, and the fail-open path is cheap. (The tool-bearing roles' compact index measures 512 o200k_base — the scoped path must therefore retain materially MORE than the compact path, which is correct: the compact path hands the role a pull-back pointer, the scoped path does not.)
+6. **zero contribution** — the matcher admits ≥ 1 area blueprint and the scoper retains zero trimmable paragraphs ⇒ the scoped render is **byte-identical to the full verbatim block** (AC8) — the matcher admitted a blueprint the scoper then dropped, so scorer and matcher disagree entirely ⇒ full block.
 7. the role's capability is **ambiguous**: `tools.allow` is empty or absent (⇒ the runtime grants **every** tool, `daemon/registry.py:124`, `daemon/tools/instance.py:487`), so the role may in fact hold `blueprint_get` while the gate says it does not. The scoped path refuses to trim such a role ⇒ it stays on the full block. This is the `watcher` case (§12 S1): its gate answer is wrong, and the fail-open direction is the safe one.
 
 A **trimmable** blueprint whose best paragraph scores < `τ` is **omitted whole** (title only in the index). Core is never omitted. Rule 7 removes `watcher` from the scannable set ⇒ **49 of the 50 gate-tool-less roles are scannable** (F5).
+
+**Zero-contribution predicate (rules 2 and 6, GR2, AC8).** Rules 2 and 6 are the two sides of ONE predicate: rule 2 fires on the scorer (nothing cleared `τ`), rule 6 on the render (nothing survived into the render even though the matcher admitted an area blueprint). Both are the same fail-open outcome. The acceptance form is fixed by **AC8** — "the matcher admits ≥ 1 area blueprint and the scoper retains zero trimmable paragraphs" — and **GR2** is the matching rule: a role is scoped only when ≥ 1 TRIMMABLE paragraph is retained from the matched set; a matched area blueprint with no paragraph ≥ `τ` is omitted whole and listed by title.
 
 ### 4.6 Omitted index shape — "titles only, NO pointer"
 - **Paragraph TITLE** = first sentence, whitespace-collapsed, head-capped at **100 chars + "…"**. Per omitted blueprint: one line — `✓ {name} (score, source) — {k} sections omitted` (`k` = omitted paragraph count; "sections" is the Emperor's word for paragraphs, §4.1). Per omitted paragraph **inside a retained blueprint**: one line — `- {title}`.
@@ -97,14 +99,14 @@ else                                                              -> full verbat
 | OFF | ON | compact index | full verbatim | identical |
 | OFF | OFF | full verbatim | full verbatim | identical |
 
-`ENSEMBLE_BLUEPRINT_PROGRESSIVE=0` is a **master restore** of the full verbatim block for every role (its documented meaning at `context_messages.py:2326-2327`); `ENSEMBLE_BLUEPRINT_SCOPE_TRIM` is the separate lever for the scoped path and has its own default (ON). **The only behavioural delta 1a introduces is the top row's tool-less column** — in every other cell all 53 receivers render byte-identical to today (rows 2–4) or to today's tool-bearing rendering (row 1, tool-bearing column). §14 Q1 records the alternative reading (fully independent scope switch).
+`ENSEMBLE_BLUEPRINT_PROGRESSIVE=0` is a **master restore** of the full verbatim block for every role (its documented meaning at `context_messages.py:2326-2327`); `ENSEMBLE_BLUEPRINT_SCOPE_TRIM` is the separate lever for the scoped path and has its own default (ON). **The only behavioural delta 1a introduces is the top row's tool-less column** — in every other cell all 53 receivers render byte-identical to today (rows 2–4) or to today's tool-bearing rendering (row 1, tool-bearing column). §14 Q1 records the planner's ruling (master restore).
 
 ## 5. Guard rails (D4 as testable rules)
 
 | # | Rule | Testable form |
 |---|---|---|
 | GR1 | Fail-open | any confidence-rule trigger ⇒ output is **byte-identical** to today's full verbatim block (sha256 per role) |
-| GR2 | Never under-inject a tool-less role | a role is only ever scoped when ≥1 paragraph per relevant blueprint is retained; no partial paragraph is ever emitted |
+| GR2 | Never under-inject a tool-less role | a role is scoped only when ≥ 1 TRIMMABLE paragraph is retained from the matched set (zero-contribution rule, AC8); no partial paragraph is ever emitted; a matched area blueprint with no paragraph ≥ τ is omitted whole and listed by title |
 | GR3 | Tool-bearing roles untouched | explorer/tester/wanderer render byte-identical (sha256) before and after, in both scope states |
 | GR4 | Scope OFF ⇒ today | with `ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0`, all 53 receivers render byte-identical (sha256) to the pre-1a commit |
 | GR5 | Own kill switch | `ENSEMBLE_BLUEPRINT_SCOPE_TRIM`, default ON, disable values {`0`,`false`,`no`,`off`}, case/whitespace-insensitive |
@@ -120,7 +122,7 @@ else                                                              -> full verbat
 | T2 | **Baseline run** → commit `phase1a_baseline_tokens.json` | new file `.agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json` | AC10, AC11, AC12 |
 | T3 | **Production change** — new `daemon/services/_env_flag.py` (leaf helper), new `daemon/services/_blueprint_scope.py` (scoper), 7th switch + scoped branch in `context_messages.py` (sequential over QW3/QW5), ≤ 6 one-line behaviour-identical env-flag swaps | `daemon/services/_env_flag.py` (new), `daemon/services/_blueprint_scope.py` (new), `daemon/services/context_messages.py` (branch + switch), `daemon/tools/_schema_registry.py`, `daemon/tools/_tail_truncate.py`, `daemon/tools/proc_tools.py`, `daemon/services/skill_identity_dedupe.py` (swaps only) | AC1–AC9, AC14 |
 | T4 | **Current run** → commit `phase1a_current_tokens.json` | new file `.agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json` | AC10, AC11, AC13 |
-| T5 | **Unit tests** | new `tests/unit/test_blueprint_scope.py` | AC1–AC9, AC14 |
+| T5 | **Unit tests** | new `tests/unit/test_blueprint_scope.py` | AC1–AC9, AC14 (AC8 = the zero-contribution case) |
 | T6 | **Gates** — reviewer + tidier + tester | no production edit | AC12 |
 
 Order is load-bearing: **T2 (baseline) precedes T3 (any production change)**. Phase 0 files are "sequential over QW3/QW5" — Phase 1a never re-owns a Phase 0 edit; the ≤ 6 env-flag swaps are behaviour-identical refactors of Phase 0 switch readers, not re-implementations.
@@ -134,7 +136,7 @@ Order is load-bearing: **T2 (baseline) precedes T3 (any production change)**. Ph
 - **AC5** — The omitted index carries **titles only**: exactly one `✓ {name}` line per omitted blueprint, exactly one `- {title}` line per omitted paragraph of a retained blueprint, every title ≤ 101 chars.
 - **AC6** — Whole-paragraph granularity: every retained paragraph is a **verbatim substring** of its source blueprint `content`; every omitted paragraph's text is **absent** (no partial truncation, no front-slice).
 - **AC7** — The Core Architecture body appears **byte-identical** in every scoped render.
-- **AC8** — Retention floor: a render retaining < 900 tok (o200k_base) is byte-identical to the full verbatim block.
+- **AC8** — Zero-contribution rule: whenever the matcher admits ≥ 1 area blueprint and the scoper retains zero trimmable paragraphs, the render is byte-identical to the full verbatim block (a test constructs this case; mutating the rule turns it RED).
 - **AC9** — Env-flag truth table: the new helper and each of the ≤ 6 swapped call sites agree on absent / `1` / `0` / `false` / `no` / `off` / case variants / whitespace variants, and each swapped site is byte-equivalent to its pre-swap behaviour (pinned by the previous implementation's truth table).
 - **AC10** — The harness emits the sibling keys `blueprint_per_role`, `blueprint_real_set_per_role`, `blueprint_fallback_rate` **without** changing the committed JSON shape, and the committed `phase0_baseline_tokens.json` / `phase0_current_tokens.json` are **unmodified** (sha256 unchanged).
 - **AC11** — Every 1a snapshot figure carries **both** encodings (`cl100k_base` and `o200k_base`) with its basis line, plus the resolved `context_messages.__file__` path proving the worktree tree was measured.
@@ -147,7 +149,7 @@ Order is load-bearing: **T2 (baseline) precedes T3 (any production change)**. Ph
 Extends the Phase 0 harness along the verification report's 5 points (VR `:388-396` — per-role `tools.allow` source; loop `measure_blueprint_block()` over roles; carry the per-role map through `measure_context_blocks()`; surface it in `measure_all()`; print one line per role plus the per-role delta).
 **(a) Per-role `tools.allow` loader** — reads `agents/<role>/meta.json` → `tools.allow`, including bracket-named dirs (`developer[v2]`, `planner[v2]`, …). Drift assumption disclosed: the `*[v2]` dirs may diverge from their base role's allow list; the loader reads each directory literally, so base-vs-versioned drift stays visible as a measurement difference (§12).
 **(b) REAL 5-blueprint fixture** — committed, provenance-stamped JSON `tests/benchmarks/fixtures/blueprints/real-matched-set.json`: 5 rows verbatim from the live project rows at export time, produced by the developer via a **read-only PG export**, no secrets. Loaded **when present**; the synthetic single-blueprint fixture remains the deterministic regression fixture.
-**(c) Task-text corpus** — `tests/benchmarks/fixtures/task_texts/*.txt`: N de-identified first-user-messages, no secrets ⇒ fallback rate + worst case.
+**(c) Task-text corpus** — `tests/benchmarks/fixtures/task_texts/*.txt`: N de-identified first-user-messages, no secrets ⇒ **fallback rate = corpus texts where any §4.5 rule fires ÷ N; worst case = max scoped-render tokens over the corpus (= the full block whenever a rule fires)**.
 **(d) Both tokenizers** — every figure carries `cl100k_base` **and** `o200k_base` with its basis line; every snapshot stamps the resolved `context_messages.__file__` (tree-resolution guard, F13).
 **(e) New sibling JSON keys** — `blueprint_per_role`, `blueprint_real_set_per_role`, `blueprint_fallback_rate`; the committed shape is not broken; **`phase0_*.json` is NEVER rewritten** (historical gate receipts) — the misleading best-case booking is corrected by annotation in this plan and by the sibling keys (§14 Q2).
 **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0 six. **(g) Run from INSIDE the worktree** with the project venv: `cd /home/nea/ensemble-src-wt-tc-p1a && /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/measure_tokens.py --baseline` — the venv editable install points at the stale main checkout, so `_REPO_ROOT` must win by CWD (F13). The harness writes JSON into the plan dir; **ad-hoc read-only runs use a `/tmp` copy** of the tree.
@@ -156,7 +158,7 @@ Extends the Phase 0 harness along the verification report's 5 points (VR `:388-3
 
 ## 9. Kill switch + env-flag helper policy
 
-- **7th switch:** `ENSEMBLE_BLUEPRINT_SCOPE_TRIM`, **default ON**, disable values {`0`, `false`, `no`, `off`}, case/whitespace-insensitive, independent of `ENSEMBLE_BLUEPRINT_PROGRESSIVE` (§4.7). **Shared leaf helper:** new `daemon/services/_env_flag.py` — pure `os` import, **no dependencies**, importable from `daemon/tools/` and `daemon/services/` without cycles (it is a leaf module; it imports nothing from the daemon).
+- **7th switch:** `ENSEMBLE_BLUEPRINT_SCOPE_TRIM`, **default ON**, disable values {`0`, `false`, `no`, `off`}, case/whitespace-insensitive; own env var and default — the scoped branch additionally requires `ENSEMBLE_BLUEPRINT_PROGRESSIVE=ON` (master restore — §4.7). **Shared leaf helper:** new `daemon/services/_env_flag.py` — pure `os` import, **no dependencies**, importable from `daemon/tools/` and `daemon/services/` without cycles (it is a leaf module; it imports nothing from the daemon).
 - **Migration of the Phase 0 copies:** the six Phase 0 switch readers may be migrated **only** as one-line, behaviour-identical swaps. Each keeps its **own** env-var constant; the truth table (absent / `1` / `0` / `false` / `no` / `off` / case / whitespace) must be **identical** to today, pinned by a test (AC9). The **12 pre-existing** copies are **OUT of scope** (§13).
 - **Size guard + fallback:** the intended shape is ≈ 1 leaf module + ≤ 6 one-line swaps. **If that cannot hold, the plan says so and leaves the decision to the leader** — fallback = inline 7th copy (a 7th duplicate), helper deferred. The plan does not silently grow the helper.
 
@@ -196,8 +198,8 @@ Extends the Phase 0 harness along the verification report's 5 points (VR `:388-3
 
 **Follow-ups raised by 1a:** `file_refs` sub-scoping (drop the 24/34/35-path lists to the relevant subset for retained blueprints); paragraph-level metadata authoring (so scoping stops guessing from prose); base-vs-versioned `tools.allow` drift (S3); `watcher` gate semantics (S1).
 
-## 14. Open questions for the leader (0–3)
+## 14. Open questions for the leader (0–3) — Q1 decided; Q2 and Q3 open
 
-1. **Scope/progressive interaction.** The contract treats `ENSEMBLE_BLUEPRINT_PROGRESSIVE=0` as a **master restore** of the full block for every role (scope ON + progressive OFF ⇒ full verbatim for tool-less roles), honouring the switch's documented meaning at `context_messages.py:2326-2327` and the never-under-inject rule. The alternative — fully independent scope, so scope ON + progressive OFF still scopes tool-less roles — is also defensible. **Recommendation: master restore.** If the leader prefers independence, only §4.7's matrix changes; §4.5, §5 and the ACs are unaffected.
+1. **Scope/progressive interaction — Decided by planner — master restore** (leader may override; only §4.7's matrix changes if so). `ENSEMBLE_BLUEPRINT_PROGRESSIVE=0` returns the whole fleet to the full verbatim block for every role (scope ON + progressive OFF ⇒ full verbatim for tool-less roles), honouring the switch's documented meaning at `context_messages.py:2326-2327` and the never-under-inject rule. If the leader overrides, §4.5, §5 and the ACs are unaffected.
 2. **D2's "fix the misleading best-case booking" — annotation vs mutation.** 1a treats the committed `phase0_baseline_tokens.json` / `phase0_current_tokens.json` as **historical gate receipts and does not rewrite them**; the correction lands as annotation here plus the new sibling keys. **Recommendation: keep the history immutable.** Correcting the headline *in* the Phase 0 files is a record-mutation decision needing an explicit ruling.
-3. **Ratify the numeric targets.** AC13's band (**≥ 50 % smaller than 6,905 tok o200k_base at fallback ≤ 20 %**) and §4.5's retention floor (**900 tok o200k_base**) are **PROPOSED**. Ratify, or set other numbers — they drive `τ` calibration in T1/T3.
+3. **Ratify the numeric target.** AC13's band (**≥ 50 % smaller than 6,905 tok o200k_base at fallback ≤ 20 %**) is **PROPOSED**. Ratify, or set other numbers — it drives `τ` calibration in T1/T3.
