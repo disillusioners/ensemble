@@ -29,7 +29,7 @@
   "note_reasoning": "Scrub removes IPv4 / credential-URLs / secret-assignments / host:port but keeps internal project vocabulary (family markers, node ids, assertion lines, git headers, domain terms) because that vocabulary IS the measurement signal the compactor rules key on.",
   "rationale": "an out-of-tree corpus makes the suite non-reproducible on a plain clone — the same defect class the reviewer blocked on in 1a",
   "corpus_relative_caveat": "every figure is CORPUS-RELATIVE — a test-runner corpus, NOT a fleet-representative sample of what agents run",
-  "source_evidence": "/tmp/wanderer-tc-p1b/{index,tokened}.json (ranking evidence only; NEVER committed)",
+  "source_evidence": "<wanderer-scratch>/{index,tokened}.json (ranking evidence only; NEVER committed)",
   "estimator": {
     "library": "tiktoken",
     "version": "0.12.0",

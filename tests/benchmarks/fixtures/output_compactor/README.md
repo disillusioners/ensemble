@@ -20,7 +20,7 @@ The plan §6.1 **table** (55 files / 2,064,596 B / 572,229 tok `o200k_base`) was
 
 ## Why this corpus stays in the tree
 
-The corpus stays in the tree, scrubbed and self-describing, so a reader can reproduce the suite from a plain clone with no out-of-tree evidence. An out-of-tree corpus makes the suite non-reproducible on a plain clone — the same defect class the reviewer blocked on in 1a. The only out-of-tree artifacts are the ranking evidence (`/tmp/wanderer-tc-p1b/{index,tokened}.json`), which are **NEVER committed**.
+The corpus stays in the tree, scrubbed and self-describing, so a reader can reproduce the suite from a plain clone with no out-of-tree evidence. An out-of-tree corpus makes the suite non-reproducible on a plain clone — the same defect class the reviewer blocked on in 1a. The only out-of-tree artifacts are the ranking evidence (`<wanderer-scratch>/{index,tokened}.json`), which are **NEVER committed**.
 
 ## Corpus-relative caveat
 
