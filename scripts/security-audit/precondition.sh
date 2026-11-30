@@ -256,7 +256,7 @@ check_trivy_db() {
         add_result 0 "trivy-db" "$_ctd_meta has no \"NextUpdate\" field — DB expired/unverifiable; re-run mirror-refresh.sh on the HOST"
         return 0
     fi
-    _ctd_epoch="$(rfc3339_epoch "$_ctd_next")"
+    _ctd_epoch="$(rfc3339_epoch "$_ctd_next" || true)"
     if [ -z "$_ctd_epoch" ]; then
         add_result 0 "trivy-db" "$_ctd_meta NextUpdate=\"$_ctd_next\" is unparseable — DB expired/unverifiable; re-run mirror-refresh.sh on the HOST"
         return 0
