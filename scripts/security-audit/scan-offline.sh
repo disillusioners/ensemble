@@ -106,6 +106,19 @@ file_url() {
     printf 'file://%s\n' "$_fu"
 }
 
+# rfc3339_epoch <ts> -> epoch seconds on stdout (empty on parse failure).
+rfc3339_epoch() {
+    _re_ts="${1:-}"
+    [ -n "$_re_ts" ] || return 1
+    _re_base="${_re_ts%%.*}"
+    _re_base="${_re_base%Z}"
+    _re_e="$(date -u -d "$_re_base" +%s 2>/dev/null || true)"
+    if [ -n "$_re_e" ]; then printf '%s\n' "$_re_e"; return 0; fi
+    _re_e="$(date -j -u -f "%Y-%m-%dT%H:%M:%S" "$_re_base" +%s 2>/dev/null || true)"
+    if [ -n "$_re_e" ]; then printf '%s\n' "$_re_e"; return 0; fi
+    return 1
+}
+
 die() { # <code> <message>
     echo "REFUSAL (exit $1): $2" >&2
     exit "$1"
@@ -187,8 +200,22 @@ if [ "$age" -lt 0 ] || [ "$age" -gt "$max_age" ]; then
     die 3 "freshness stamp STALE (age ${age}s, max ${max_age}s) — re-run mirror-refresh.sh on the HOST"
 fi
 
-[ -f "$TRIVY_DB_DIR/db/metadata.json" ] || [ -f "$TRIVY_DB_DIR/db/trivy.db" ] || \
-    die 3 "trivy DB missing: $TRIVY_DB_DIR/db (set SECURITY_AUDIT_TRIVY_DB_DIR)"
+_sod_meta="$TRIVY_DB_DIR/db/metadata.json"
+if [ ! -f "$_sod_meta" ]; then
+    die 3 "trivy DB missing: $_sod_meta (set SECURITY_AUDIT_TRIVY_DB_DIR)"
+fi
+_sod_next="$(sed -n 's/.*"NextUpdate":"\([^"]*\)".*/\1/p' "$_sod_meta" | head -n 1)"
+if [ -z "$_sod_next" ]; then
+    die 3 "trivy DB expired/unverifiable: $_sod_meta has no \"NextUpdate\" field — re-run mirror-refresh.sh on the HOST"
+fi
+_sod_epoch="$(rfc3339_epoch "$_sod_next")"
+if [ -z "$_sod_epoch" ]; then
+    die 3 "trivy DB expired/unverifiable: NextUpdate=\"$_sod_next\" unparseable — re-run mirror-refresh.sh on the HOST"
+fi
+_sod_now="$(date -u +%s)"
+if [ "$_sod_epoch" -le "$_sod_now" ]; then
+    die 3 "trivy DB EXPIRED: NextUpdate=$_sod_next <= now — re-run mirror-refresh.sh on the HOST"
+fi
 
 # --- artifacts destination ---------------------------------------------------
 

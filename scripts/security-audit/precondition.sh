@@ -17,7 +17,7 @@
 #   trivy        present, version == 0.76.2
 #   osv-snapshot dir present with >= 1000 <ID>.json entries
 #   freshness stamp present and age <= SECURITY_AUDIT_MAX_AGE_HOURS (168)
-#   trivy-db     present (db/metadata.json or db/trivy.db)
+#   trivy-db     present AND its NextUpdate is in the future (expiry check)
 #
 # Output: human report on stdout; `--json` emits one JSON object.
 #
@@ -127,6 +127,21 @@ stamp_epoch() {
     return 1
 }
 
+# rfc3339_epoch <ts> -> epoch seconds on stdout (empty on parse failure).
+# Trivy's metadata.json carries NextUpdate as an RFC3339 timestamp that may
+# include fractional seconds; strip them before asking the local date(1).
+rfc3339_epoch() {
+    _re_ts="${1:-}"
+    [ -n "$_re_ts" ] || return 1
+    _re_base="${_re_ts%%.*}"
+    _re_base="${_re_base%Z}"
+    _re_e="$(date -u -d "$_re_base" +%s 2>/dev/null || true)"
+    if [ -n "$_re_e" ]; then printf '%s\n' "$_re_e"; return 0; fi
+    _re_e="$(date -j -u -f "%Y-%m-%dT%H:%M:%S" "$_re_base" +%s 2>/dev/null || true)"
+    if [ -n "$_re_e" ]; then printf '%s\n' "$_re_e"; return 0; fi
+    return 1
+}
+
 # --- checks ----------------------------------------------------------------
 
 # Results accumulate IN MEMORY only — this probe writes nothing, anywhere.
@@ -231,10 +246,26 @@ check_stamp() {
 }
 
 check_trivy_db() {
-    if [ -f "$TRIVY_DB_DIR/db/metadata.json" ] || [ -f "$TRIVY_DB_DIR/db/trivy.db" ]; then
-        add_result 1 "trivy-db" "$TRIVY_DB_DIR/db present"
+    _ctd_meta="$TRIVY_DB_DIR/db/metadata.json"
+    if [ ! -f "$_ctd_meta" ]; then
+        add_result 0 "trivy-db" "missing $_ctd_meta (set SECURITY_AUDIT_TRIVY_DB_DIR)"
+        return 0
+    fi
+    _ctd_next="$(sed -n 's/.*"NextUpdate":"\([^"]*\)".*/\1/p' "$_ctd_meta" | head -n 1)"
+    if [ -z "$_ctd_next" ]; then
+        add_result 0 "trivy-db" "$_ctd_meta has no \"NextUpdate\" field — DB expired/unverifiable; re-run mirror-refresh.sh on the HOST"
+        return 0
+    fi
+    _ctd_epoch="$(rfc3339_epoch "$_ctd_next")"
+    if [ -z "$_ctd_epoch" ]; then
+        add_result 0 "trivy-db" "$_ctd_meta NextUpdate=\"$_ctd_next\" is unparseable — DB expired/unverifiable; re-run mirror-refresh.sh on the HOST"
+        return 0
+    fi
+    _ctd_now="$(date -u +%s)"
+    if [ "$_ctd_epoch" -le "$_ctd_now" ]; then
+        add_result 0 "trivy-db" "trivy DB EXPIRED: NextUpdate=$_ctd_next <= now; re-run mirror-refresh.sh on the HOST"
     else
-        add_result 0 "trivy-db" "missing $TRIVY_DB_DIR/db/{metadata.json,trivy.db} (set SECURITY_AUDIT_TRIVY_DB_DIR)"
+        add_result 1 "trivy-db" "$TRIVY_DB_DIR/db present (NextUpdate=$_ctd_next)"
     fi
 }
 
