@@ -87,7 +87,7 @@
 | **git diff** | `diff --git a/… b/…` headers; `index <sha>..<sha> <mode>`; hunk headers `@@ -a,b +c,d @@`; `--- a/` / `+++ b/`; `new file mode` / `deleted file mode` / `rename from` / `rename to`; every `fatal:` / `error:` / `warning:` line (5 corpus files). **The `del` / `add` payload is the diff's CONTENT — it must NOT be dropped** (88.5 % of the family's tokens) |
 | **grep** | the match lines `path:line:content` are **PRESERVED VERBATIM — in 1b NO match line is dropped** (the matches-per-file cap mechanism ships but is **default OFF**, so its value is unmeasured ⇒ measured in B2); PLUS `Binary file <path> matches`; `grep: <path>: No such file or directory`; `Permission denied`; any match-count summary |
 | **ls / find** | `No such file or directory`; `Permission denied`; `ls: …` / `find: …` error lines; the `total <N>` count line (real values: `total 80`, `total 80352`) |
-| **ALL families (universal)** | **the bash tool's own `EXIT CODE: {returncode}` line** (`daemon/tools/bash.py:1798`) — **a non-zero exit code MUST ALWAYS survive**, in every family, without exception |
+| **ALL families (universal)** | **the bash tool's own `EXIT CODE: {returncode}` line** (`daemon/tools/bash.py:1798`) — **a non-zero exit code MUST ALWAYS survive**, in every family, without exception. **⚠️ See §11 T1: an unterminated captured block must never run to EOF over this line** (the blocker, fixed by dropping ONLY header-terminated blocks) |
 
 **Droppable, by family (the complement of the MUST-SURVIVE set):**
 - **pytest:** the `platform linux …` / `plugins: …` / `rootdir:` / `configfile:` / `asyncio: mode=…` / `timeout: 30.0s` banner; per-test `PASSED` lines; captured-log blocks containing no assertion; progress dots.
@@ -216,7 +216,12 @@ The committable corpus draws **only** from the git-resident `.agents/**` trees a
 
 **PINNED metadata (digests computed from the committed blobs, prefix…suffix cross-checked):** manifest `tests/benchmarks/fixtures/output_compactor/manifest.json` sha256 `c21b4d803ee3ef1769f09703fb1c82a641a79524ddb25709223607a496f6e85d` (60,208 B); `tests/benchmarks/fixtures/output_compactor/README.md` sha256 `1eb560900d41d7bb0b83b91cf2ad4912eeefb6987dac527cddb17291c6bb4742` (7,457 B) ⇒ **64 tracked files / 1,732,934 B** under `tests/benchmarks/fixtures/output_compactor/`.
 
-**⚠️ FLAG — recorded, NOT pinned:** the leader-reported figures **1,667,093 B / 433,181 tok** reproduce under **NO composition** (entries-only = 1,665,269 B / 431,888 tok; all-64 = 1,732,934 B / 453,538 tok, incl. 21,650 tok of manifest+README) ⇒ recorded as **"developer-reported, UNREPRODUCED from the committed blobs"**. The two reproducible figures above are the pinned ones.
+**COUNTS RECONCILIATION — the committed manifest carries TWO blocks, and both are now labelled precisely (this resolves last round's flag):**
+- **`selection` block** = the **PRE-scrub git-resident source blobs**: **62 files / 1,667,093 B / 433,181 tok `o200k_base` / 428,297 tok `cl100k_base`** — asserted by the corpus README §"How to reproduce" step 2 (README `:67`).
+- **`stored` block (STORED)** = the **POST-scrub committed bytes**: **62 files / 1,665,269 B / 431,888 tok `o200k_base` / 427,099 tok `cl100k_base`** — the table above.
+- **The delta between them is entirely scrubbing** (README `:47` "Stored vs selection delta (scrub / truncation)").
+
+**The §6.1 table above is the STORED block.** The table-deviation receipt itself lives in the corpus README `:9` (the plan-§6.1-table deviation block). Both figures are labelled wherever this section cites them; nothing is pinned in this round (the developer's fix round re-pins the receipts).
 
 **Location:** under `tests/benchmarks/fixtures/` — the 1a fixture+corpus precedent (`tests/benchmarks/fixtures/blueprints/`, `tests/benchmarks/fixtures/task_texts/`).
 
@@ -227,6 +232,9 @@ The committable corpus draws **only** from the git-resident `.agents/**` trees a
 3. **≤ 12 files per family** (the `ls` family has only 1 available).
 4. A **per-family byte budget** caps the selection.
 5. **Worst-case exemplars are stored TRUNCATED-WITH-MARKER** — the corpus's largest members (a 2.5M-token inventory report, a 3.4 MB node-id dump) cannot be committed at full size.
+   **HONEST DEVIATION (leader ruling): truncation was satisfied only VACUOUSLY — and that is correct, do NOT truncate artificially.** **0/62 required truncation; the largest corpus file is 368,602 B (selection; 368,336 B stored) vs the threshold 1,000,000 B** (corpus README: "Truncation (§6.2 rule 5) was **not triggered** …"). Rule 5 stays on the books as a guard, not an expectation.
+   **Per-family byte budgets, for the record:** `{pytest:400000, pytest_collect:400000, git_diff:600000, grep:600000, ls_find:600000, ls:50000}`.
+   **The 12-file fill cap applies ONLY to the volume-fill pass** — the failure-bearing pass is byte-capped only, which is why **pytest has 17** files.
 
 ### 6.3 SCRUB (before anything is written into the tree)
 
@@ -242,6 +250,8 @@ The committable corpus draws **only** from the git-resident `.agents/**` trees a
 | hex ≥ 32, base64 ≥ 32 non-path | **DO NOT blanket-redact** — mostly **false positives** (sha256 manifest lines, long node ids, long paths); blanket redaction would **destroy the git-blob SHAs the diff family depends on**. Triage individually. |
 
 **The corpus STAYS IN THE TREE, scrubbed, and self-describing** (Emperor's corpus ruling, 1a precedent): the fixture header records the **scrub set + the date + why it stays** ("scrubbed, vocabulary retained as the measurement signal"). Rationale: an out-of-tree corpus makes the suite **non-reproducible on a plain clone** — the exact defect class the reviewer blocked on in 1a.
+
+**C6 LESSON — scrub patterns must be value-shaped AND context-aware** (source `file:line` refs and type annotations are NOT ports/secrets); **the scrub builder is committed alongside the corpus** so the corpus is re-derivable and auditable. **Evidence:** the port heuristic matched a SOURCE reference (`condition_waiting.pyx:241` → `<port>`) and the secret heuristic matched a TYPE ANNOTATION (`token: str) -> bool:` → `<secret>`), damaging must-survive fixture lines; **the fix adds source extensions to the exemption and requires an actual assignment for the secret pattern**. Over-redaction is the mirror image of under-injection: it destroys must-survive fixture lines and then makes M4 vacuous.
 
 ### 6.4 Measurement protocol (the acceptance instrument)
 
@@ -275,7 +285,7 @@ The committable corpus draws **only** from the git-resident `.agents/**` trees a
 
 ### 7.2 Acceptance criteria (mechanically checkable)
 
-- **AC1** — The committed corpus matches the §6.1 table exactly (**62 git-resident entries / 1,665,269 B / 431,888 tok `o200k_base` / 427,099 tok `cl100k_base`**) and the metadata pins match (§6.1: manifest + README ⇒ **64 tracked files / 1,732,934 B**); every file is git-resident, and the scrub classes of §6.3 are 0 hits in the committed corpus (verified by the harness, not by prose).
+- **AC1** — The committed corpus matches the §6.1 table exactly (**62 git-resident entries / 1,665,269 B / 431,888 tok `o200k_base` / 427,099 tok `cl100k_base`**) and the metadata pins match (§6.1: manifest + README ⇒ **64 tracked files / 1,732,934 B**); every file is git-resident, and the scrub classes of §6.3 are 0 hits in the committed corpus (verified by the harness, not by prose). **Truncation deviation (honest, leader-ratified): 0/62 required truncation; the largest corpus file is 368,602 B (selection; 368,336 B stored) vs the threshold 1,000,000 B** (§6.2 rule 5). The `selection` block (62 / 1,667,093 B / 433,181 `o200k_base` / 428,297 `cl100k_base`) reconciles to the `stored` block by scrubbing alone.
 - **AC2** — The harness emits per-family before/after token counts in **both** `cl100k_base` and `o200k_base`, the estimator named (tiktoken 0.12.0), plus the per-family **worst case** and the **behavioural-delta** report; the baseline receipt is committed and **immutable** (a normal run never overwrites it — the 1a R2 output-path precedent applies).
 - **AC3** — **M4 — the failure-visibility check:** for **every** file in the committed corpus, **every** §2 must-survive marker present in the input is present **VERBATIM** in the compacted output. **0 violations.** A violation is RED.
 - **AC4** — **Both switch states verified:** with `ENSEMBLE_OUTPUT_COMPACTOR=0` the output is the raw captured string (no `compacted:` marker, every input line present) — this raw-presence leg stays **switch-keyed**; with the per-family disable set to each family in turn, that family's output is uncompacted and the other families are compacted — and the AC3 assertions hold in every state.
@@ -329,3 +339,27 @@ The committable corpus draws **only** from the git-resident `.agents/**` trees a
 - **R7 (leader, 2026-11-30) — `proc_logs` has no command ⇒ conservative CONTENT detection:** an unrecognised body is returned **unchanged, never guessed**. → §5.2.
 - **R8 (leader, 2026-11-30) — the test lane ran IN PARALLEL with the production lane, against the FROZEN contract:** the two lanes were not serialised; the test lane asserted the frozen §2/§3 contract while the production lane implemented it. → §6.4, §7.2.
 - **R4 — ORDER: the domain compactor runs BEFORE `_tail_truncate`** (blind positional cut; the pytest FAILURES block is mid-output; the order costs no extra memory; the net stays the unconditional final safety net). → §5.1.
+
+## 10. Reviewer PASS receipts (exit evidence — C4)
+
+**Bound to the fix-tip commits `a760e07d5 -> fdf1216a6`** (commit order as reported). Receipts are RECORDED here, not re-pinned — the developer's fix round re-pins the receipts.
+
+- **ORDER at both seams, with binding comments** — the reviewer cites `bash.py:1841→1845` and `proc_tools.py:2787→2788` **as reported for the fix tip**; at the lane tip `13768f94e` the ORDER comments + calls sit at **`bash.py:1828-1830`** and **`proc_tools.py:2781-2783`** (the fix tip moved them). The comment "the DOMAIN compactor runs BEFORE the tail net (R4)" is present at both seams.
+- **Switches via the SHARED `env_flag_enabled`** — the global truth table matches the fleet policy; the per-family switch is exact-match with warn-once unknown families (`_WARNED_UNKNOWN_FAMILIES`).
+- **OFF byte-identical over all 62 files × 3 call shapes** — `ENSEMBLE_OUTPUT_COMPACTOR=0` returns the raw captured string.
+- **Must-survive: 62/62 mechanical + 10 by hand, 0 missing.**
+- **Adversarial `--collect-only` inputs preserved** — `test_collect.py` / `-k collect` / `--co` / mixed-body all preserve FAILURES.
+- **`never_worse`: 0 outputs grew; 31 no-ops byte-identical** (STRICT rule, §3.3).
+- **Marker LAST** (`MARKER_AT_END = True`) — the normative placement (§3.1) over the §3.2 illustrative block.
+- **< 2 ms on every largest file, 3× identical** (the perf budget).
+- **Corpus scrub: 0 IPv4 / cred-URL / AKIA / PEM / UUID**; **install-root prohibition PROVEN** — 62/62 `selection_bytes` equal the git blob size at base, and 0/1,344 install-root files are byte-identical.
+- **Commit order `a760e07d5 -> fdf1216a6`**; **phase0/1a receipts untouched**; the per-family table reports **two decimals**; **12/12 worst cases ≤ 1.0**; **33/33 unit tests**.
+
+## 11. Traps to carry
+
+| # | trap |
+|---|---|
+| **T1** | ⚠️ **THE BLOCKER (C5):** the captured-block drop never consulted the keep-rules ⇒ a captured section that is the **LAST** section (a run killed mid-report — exit 137; a QW6-capped `proc_logs` window ending inside it) ran to EOF and **SWALLOWED the bash tool's `EXIT CODE:` line** (reproduced: `EXIT CODE: 137 in output: False`). **The fix drops ONLY header-terminated blocks (zero savings lost).** TRAP TEXT, verbatim: **"an unterminated captured block must never run to EOF over a failure-signal line — drop only header-terminated blocks."** This trap is tied to the §2 universal must-survive row: **`bash.py`'s `EXIT CODE:` line must ALWAYS survive.** |
+| **T2** | **Over-redaction is the mirror image of under-injection** (§6.3 C6): a value-shaped-but-context-blind scrub destroys must-survive fixture lines and makes M4 vacuous. Scrub patterns must be value-shaped AND context-aware; the scrub builder is committed. |
+| **T3** | **ANSI stripping is NOT the 1b global switch** (C1): it is `_tail_truncate`'s Phase 0 (QW2) behaviour behind `ENSEMBLE_BASH_COMPACT`. Never fold the two switches together in prose. |
+| **T4** | **`selection` ≠ `stored`** (C2): selection = PRE-scrub git-resident source blobs; stored = POST-scrub committed bytes. Label which block any figure comes from, or the counts look inconsistent. |

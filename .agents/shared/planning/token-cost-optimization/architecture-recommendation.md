@@ -325,14 +325,14 @@ Applied as the final pass if domain-compacted text still exceeds `max_chars` (de
 
 ### 3.5 The `never_worse` Fallback & Kill-Switch Reconciled Contract
 1. **Unconditional Tail Preservation:**
-   Head+tail truncation is a permanent, unconditional bugfix. Setting `ENSEMBLE_OUTPUT_COMPACTOR=0` does **not** revert to the legacy front-slicing defect; instead, it disables domain heuristics and ANSI stripping while **always retaining head+tail preservation**.
+   Head+tail truncation is a permanent, unconditional bugfix. Setting `ENSEMBLE_OUTPUT_COMPACTOR=0` does **not** revert to the legacy front-slicing defect; instead, it disables **the domain compaction ONLY** while **always retaining head+tail preservation**. **ANSI stripping is NOT gated by this switch** — it is `_tail_truncate`'s Phase 0 (QW2) behaviour behind `ENSEMBLE_BASH_COMPACT` (`daemon/tools/_tail_truncate.py:25`: "`ENSEMBLE_BASH_COMPACT=0` disables ONLY ANSI stripping and the line cap").
 2. **Phase 0 Baseline Kill Switch (`ENSEMBLE_BASH_COMPACT=0`):**
    `ENSEMBLE_BASH_COMPACT=0` disables ONLY ANSI stripping and line caps (cosmetics); head+tail truncation is ALWAYS retained — there is no switch that reverts to legacy front-slicing because the front-slice is the bug.
 3. **Signal Retention Post-Condition:**
    If raw output contained an exit code indicator (`EXIT CODE: \d+`) or test summary (`\d+ failed`), the compacted output is asserted to retain that pattern. If missing, the compactor aborts domain compaction and returns the tail-preserving raw text.
 4. **Granular Kill Switches:**
    - `ENSEMBLE_OUTPUT_COMPACTOR=0` falls back to tail-preserving raw text.
-   - `ENSEMBLE_OUTPUT_COMPACTOR_DISABLE=git_diff,pytest` disables specific named heuristics.
+   - `ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES=git_diff,pytest` disables specific named heuristics (comma-separated family names; parsed by the dedicated list parser `disabled_families()`, exact-match with warn-once `_WARNED_UNKNOWN_FAMILIES`; the global switch uses the SHARED `env_flag_enabled`).
 
 ### 3.6 ANSI Stripping
 Stripping executes *first*, before any heuristic evaluation:
@@ -666,8 +666,8 @@ Every architectural capability is governed by an environment kill switch. **All 
 |---|---|---|---|---|---|
 | `ENSEMBLE_SLIM_TOOL_DOCSTRINGS` | `1` | `1` | Docstrings revert to full legacy descriptions via `_full_doc_` swap | None | +5,619 schema tokens/turn |
 | `ENSEMBLE_BASH_COMPACT` | `1` | `1` | Disables ANSI strip and line cap; head+tail truncation ALWAYS retained | None | Loss of ANSI stripping; un-capped line count |
-| `ENSEMBLE_OUTPUT_COMPACTOR` | `1` | `1` | Disables domain heuristics & ANSI strip; falls back to tail net | None | Command outputs cost 65–85% more tokens (HISTORICAL; PARTLY SUPPORTED (pytest) / REFUTED (git) — see phase1b-plan.md §1.2/§1.5/§8); tail preserved |
-| `ENSEMBLE_OUTPUT_COMPACTOR_DISABLE` | `""` | e.g. `"pytest"`| Disables named domain heuristic state machines | None | Selected domains revert to tail net |
+| `ENSEMBLE_OUTPUT_COMPACTOR` | `1` | `1` | Disables the DOMAIN compaction only (ANSI stripping is Phase 0's `ENSEMBLE_BASH_COMPACT`, untouched); OFF ⇒ tail-preserving raw text via Phase 0's net | None | Command outputs cost 65–85% more tokens (HISTORICAL; PARTLY SUPPORTED (pytest) / REFUTED (git) — see phase1b-plan.md §1.2/§1.5/§8); tail preserved |
+| `ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES` | `""` | e.g. `"git_diff,pytest"` (comma-separated family names) | Disables named domain heuristic state machines via the dedicated list parser `disabled_families()` (exact-match, warn-once) | None | Selected domains revert to tail net |
 | `ENSEMBLE_BLUEPRINT_PROGRESSIVE` | `1` | `1` | Injects full verbatim ~25k-char Blueprint block | None | +5,340 context tokens/instance |
 | `ENSEMBLE_SKILL_DEDUP_TURN1` | `1` | `1` | BM25 search does not exclude auto-load skills | None | +2,500 duplicate tokens on turn 1 |
 | `ENSEMBLE_METADATA_ABSOLUTE_CAP` | `1` | `1` | Re-opens `dropped == len(variable_keys)` escape hatch | None | +2,600 tokens; metadata cap bypassed |
