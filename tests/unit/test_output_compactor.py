@@ -35,8 +35,7 @@ GLOBAL_SWITCH = "ENSEMBLE_OUTPUT_COMPACTOR"
 FAMILY_SWITCH = "ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES"
 FAMILIES = ("pytest", "pytest_collect", "git_diff", "grep", "ls", "ls_find")
 
-import daemon.tools._output_compactor as oc  # noqa: E402
-from daemon.tools._output_compactor import compact, reset_config  # noqa: E402
+from daemon.tools._output_compactor import compact, reset_config, detect_family_from_command  # noqa: E402
 from daemon.tools._tail_truncate import tail_truncate  # noqa: E402
 
 
@@ -179,8 +178,9 @@ def _reset():
     os.environ.pop(FAMILY_SWITCH, None)
     try:
         reset_config()
-    except Exception:
-        pass
+    except (RuntimeError, ValueError) as exc:
+        import logging as _logging
+        _logging.debug("reset_config failed: %s", exc)
     yield
     os.environ.pop(GLOBAL_SWITCH, None)
     os.environ.pop(FAMILY_SWITCH, None)
@@ -228,8 +228,7 @@ def test_must_survive_discriminating_control(fam):
         if "exit_code" not in m.kind:
             target = m.text
             break
-    if target is None:
-        pytest.skip("no non-exit marker")
+    assert target is not None, "input carries only exit-code markers"
     ctrl, removed = _control_input(text, target)
     assert removed, "control removal failed"
     ctrl_markers = _extract_markers(fam, ctrl)
@@ -414,18 +413,58 @@ def test_collect_only_hint():
 # ---------------------------------------------------------------------------
 
 
+import ast as _ast
+
+
+def _call_order_ok(source: str) -> bool:
+    """Pure checker: in some FunctionDef, a compaction call precedes the tail net.
+
+    The compaction call may be ``compact_output`` (direct) or
+    ``_apply_output_compaction`` (the failure-boundary wrapper, B2); the tail
+    net is ``compact_bash_output`` (bash) or ``tail_truncate`` (proc_logs).
+    """
+    tree = _ast.parse(source)
+    FIRST = {"compact_output", "_apply_output_compaction"}
+    SECOND = {"compact_bash_output", "tail_truncate"}
+    for node in _ast.walk(tree):
+        if not isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+            continue
+        first_lineno = None
+        second_lineno = None
+        for child in _ast.walk(node):
+            if isinstance(child, _ast.Call) and isinstance(child.func, _ast.Name):
+                if child.func.id in FIRST and first_lineno is None:
+                    first_lineno = child.lineno
+                elif child.func.id in SECOND and second_lineno is None:
+                    second_lineno = child.lineno
+        if first_lineno is not None and second_lineno is not None and first_lineno < second_lineno:
+            return True
+    return False
+
+
 def test_order_structural():
     bash_src = (REPO_ROOT / "daemon" / "tools" / "bash.py").read_text()
     proc_src = (REPO_ROOT / "daemon" / "tools" / "proc_tools.py").read_text()
-    # domain compactor must be referenced before the tail net
-    # bash: output_compactor before compact_bash_output
-    if "output_compactor" in bash_src:
-        assert bash_src.index("output_compactor") < bash_src.index("compact_bash_output"), \
-            "bash: domain compactor must precede compact_bash_output"
-    # proc: output_compactor before tail_truncate
-    if "output_compactor" in proc_src:
-        assert proc_src.index("output_compactor") < proc_src.index("tail_truncate"), \
-            "proc: domain compactor must precede tail_truncate"
+    assert _call_order_ok(bash_src), "bash: compaction must precede compact_bash_output"
+    assert _call_order_ok(proc_src), "proc: compaction must precede tail_truncate"
+
+    # Mutation proof: swapping the two call statements must make the checker
+    # return False.
+    bash_swapped = bash_src.replace(
+        "        content = _apply_output_compaction(content, command)\n"
+        "        content = compact_bash_output(content)",
+        "        content = compact_bash_output(content)\n"
+        "        content = _apply_output_compaction(content, command)",
+    )
+    assert not _call_order_ok(bash_swapped), "mutation: swapped bash order must be rejected"
+
+    proc_swapped = proc_src.replace(
+        "        body = _apply_output_compaction(body)\n"
+        "        body = tail_truncate(body, max_lines=None)",
+        "        body = tail_truncate(body, max_lines=None)\n"
+        "        body = _apply_output_compaction(body)",
+    )
+    assert not _call_order_ok(proc_swapped), "mutation: swapped proc order must be rejected"
 
 
 def test_order_functional_regression():
@@ -468,8 +507,175 @@ def test_import_guard():
 
 
 # ---------------------------------------------------------------------------
+# CRLF regression suite (B1) — the corpus has 0 CR bytes
+# ---------------------------------------------------------------------------
+
+
+def test_crlf_repro_returns_input_byte_identical():
+    # (i) the repro input returns exactly the input, no marker
+    inp = "x\r\n" * 200
+    out = compact(inp, family="pytest")
+    assert out == inp
+    assert "compacted:" not in out
+
+
+def test_crlf_compacts_preserving_cr():
+    # (ii) a CRLF pytest output WITH droppable progress lines compacts — every
+    # surviving line keeps its \r\n, exactly one marker
+    inp = ("........ [ 10%]\r\n" * 5) + "EXIT CODE: 0\r\n"
+    out = compact(inp, family="pytest")
+    assert "compacted:" in out
+    assert len([ln for ln in out.splitlines() if MARKER_RE.match(ln)]) == 1
+    # every surviving (non-marker) line keeps its trailing \r
+    for ln in out.split("\n"):
+        if ln == "":
+            continue
+        if MARKER_RE.match(ln.rstrip("\r")):
+            continue
+        assert ln.endswith("\r"), f"lost CR: {ln!r}"
+    assert len(out) < len(inp)
+
+
+def test_crlf_adversarial_property():
+    # (iii) property test over adversarial inputs
+    import random
+    random.seed(42)
+    chars = ["x", "\r", "\n", " ", "\t", "a", "F", ".", "%", "[", "]", ":", "0", chr(92)]
+    for _ in range(3000):
+        n = random.randint(0, 50)
+        s = "".join(random.choice(chars) for _ in range(n))
+        out = compact(s, family="pytest")
+        assert len(out) <= len(s), f"grew: {s!r} -> {out!r}"
+        if "compacted:" not in out:
+            assert out == s, f"non-identical no-op: {s!r} -> {out!r}"
+
+
+# ---------------------------------------------------------------------------
+# EXIT-CODE survival (captured-block drop must never swallow EXIT CODE)
+# ---------------------------------------------------------------------------
+
+
+def test_exit_code_survives_killed_run_last_captured():
+    # A killed run (exit 137) whose captured section runs to EOF must still
+    # carry the bash tool's own EXIT CODE line.
+    text = (
+        "STDOUT:\n"
+        "============================= Captured log call =============================\n"
+        "INFO daemon: something\n"
+        "EXIT CODE: 137\n"
+    )
+    out = compact(text, family="pytest")
+    assert "EXIT CODE: 137" in out, "non-zero exit code dropped by captured-block rule"
+
+
+def test_exit_code_survives_capped_window_inside_captured():
+    # A capped proc_logs window ending INSIDE the captured block: the block is
+    # unterminated, so it must NOT be dropped.
+    text = (
+        "============================= Captured log call =============================\n"
+        "INFO daemon: line 1\n"
+        "INFO daemon: line 2\n"
+    )
+    out = compact(text, family="pytest")
+    assert "INFO daemon: line 1" in out
+    assert "INFO daemon: line 2" in out
+
+
+def test_exit_code_survives_custom_reporter():
+    # A custom reporter shape: captured section last, no trailing header.
+    text = (
+        "tests/test_x.py::test_a PASSED\n"
+        "----- Captured stdout call -----\n"
+        "custom reporter output\n"
+        "EXIT CODE: 1\n"
+    )
+    out = compact(text, family="pytest")
+    assert "EXIT CODE: 1" in out
+
+
+# ---------------------------------------------------------------------------
+# Collect-only aliases + collection-error survival
+# ---------------------------------------------------------------------------
+
+
+def test_collect_only_aliases():
+    text = PYTEST_COLLECT_INPUT
+    for alias in ("--co", "--collectonly"):
+        out = compact(text, command=f"pytest {alias} -q")
+        assert "compacted:" in out, f"{alias} did not compact"
+    # each alias resolves to pytest_collect
+    assert detect_family_from_command("pytest --co -q") == "pytest_collect"
+    assert detect_family_from_command("pytest --collectonly -q") == "pytest_collect"
+
+
+def test_collect_only_collection_error_survives():
+    text = (
+        "============================= test session starts =============================\n"
+        "collected 0 items / 1 error\n"
+        "ERROR collecting tests/test_x.py\n"
+        "Traceback (most recent call last):\n"
+        '  File "tests/test_x.py", line 1, in <module>\n'
+        "    import boom\n"
+        "ModuleNotFoundError: No module named 'boom'\n"
+        "short test summary info\n"
+        "ERROR tests/test_x.py - ModuleNotFoundError: No module named 'boom'\n"
+    )
+    out = compact(text, family="pytest_collect")
+    assert "ERROR collecting tests/test_x.py" in out
+    assert "short test summary info" in out
+    assert "ModuleNotFoundError" in out
+    assert "EXIT CODE:" not in text or "EXIT CODE:" in out
+
+
+# ---------------------------------------------------------------------------
+# B2 — failure boundary at both seams
+# ---------------------------------------------------------------------------
+
+
+def test_b2_helper_returns_input_on_raise(monkeypatch):
+    import sys
+    bash_mod = sys.modules["daemon.tools.bash"]
+    proc_mod = sys.modules["daemon.tools.proc_tools"]
+
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(bash_mod, "compact_output", boom)
+    monkeypatch.setattr(proc_mod, "compact_output", boom)
+    inp = "STDOUT:\nhello\nEXIT CODE: 137\n"
+    assert bash_mod._apply_output_compaction(inp, "pytest -q") == inp
+    assert proc_mod._apply_output_compaction(inp) == inp
+
+
+def test_b2_seam_level_captured_output_survives(monkeypatch):
+    # Calling the helper directly (the tool function cannot run in isolation
+    # without an instance_id/manager): the captured output + EXIT CODE survive.
+    import sys
+    bash_mod = sys.modules["daemon.tools.bash"]
+    monkeypatch.setattr(bash_mod, "compact_output", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    inp = "STDOUT:\nhello\nEXIT CODE: 137\n"
+    out = bash_mod._apply_output_compaction(inp, "pytest -q")
+    assert out == inp
+    assert "EXIT CODE: 137" in out
+
+
+# ---------------------------------------------------------------------------
+# M2 — type guard
+# ---------------------------------------------------------------------------
+
+
+def test_m2_non_str_raises_typeerror():
+    with pytest.raises(TypeError):
+        compact(123, family="pytest")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        compact(b"bytes", family="pytest")  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
 # M4 over committed corpus
 # ---------------------------------------------------------------------------
+
+
 
 
 def test_corpus_m4():
@@ -485,6 +691,4 @@ def test_corpus_m4():
         if vs:
             all_violations.append((e["id"], vs))
     assert not all_violations, f"M4 violations: {all_violations[:5]}"
-    # report total marker count (visible in test output via print)
-    print(f"TOTAL_MARKERS_ASSERTED={total_markers}")
     assert total_markers > 0

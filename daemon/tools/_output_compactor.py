@@ -68,10 +68,9 @@ THE NEVER-WORSE POST-CONDITION (STRICT — leader ruling)
 "compacted" means CHANGED, not merely ELIGIBLE. The compactor builds the
 candidate (body + marker) and returns the input UNCHANGED — byte-identical,
 no marker — unless the candidate is STRICTLY shorter than the input. No output
-ever grows; the marker tax on a no-op call disappears. The marker reports the
-TRUE ``N`` and ``M`` (so a rule that found nothing droppable reads
-``N lines -> N``: an honest no-op, never a false savings claim). A genuinely
-shrinking input is returned with exactly one marker and is strictly shorter.
+ever grows; the marker tax on a no-op call disappears. A no-op returns the
+input unchanged — no marker. A genuinely shrinking input is returned with
+exactly one marker and is strictly shorter.
 
 THE SWITCHES (plan §4)
 ----------------------
@@ -148,6 +147,12 @@ KNOWN_FAMILIES: frozenset[str] = frozenset(
         FAMILY_LS_FIND,
     }
 )
+
+# Named thresholds (avoid bare magic numbers in the hot path).
+_GREP_MIN_MATCH_LINES: int = 3
+_LS_FIND_MIN_ENTRIES: int = 3
+_LS_FIND_MIN_RUN: int = 5
+_COMMON_DIR_MIN_LEN: int = 3
 
 #: The marker line format (plan §3.1) — exactly ``compacted: N lines -> M``.
 MARKER_FORMAT = "compacted: {n} lines -> {m}"
@@ -267,7 +272,10 @@ def _segment_program(segment: str) -> tuple[str, list[str]]:
 def _classify_program(program: str, tokens: Sequence[str]) -> str | None:
     """Map a program name + its tokens onto a family (or ``None``)."""
     if program in ("pytest", "py.test"):
-        if any(token == "--collect-only" for token in tokens):
+        if any(
+            token in ("--collect-only", "--co", "--collectonly")
+            for token in tokens
+        ):
             return FAMILY_PYTEST_COLLECT
         return FAMILY_PYTEST
     if program == "git":
@@ -352,11 +360,11 @@ def detect_family_from_content(text: str) -> str | None:
     if any(_PYTEST_COUNTS_LINE_RE.match(line) for line in lines):
         return FAMILY_PYTEST
     match_lines = sum(1 for line in lines if _GREP_MATCH_RE.match(line))
-    if match_lines >= 3 and match_lines * 2 >= len(lines):
+    if match_lines >= _GREP_MIN_MATCH_LINES and match_lines * 2 >= len(lines):
         return FAMILY_GREP
     if any(_LS_TOTAL_RE.match(line) for line in lines):
         return FAMILY_LS
-    if sum(1 for line in lines if line.startswith("./")) >= 3:
+    if sum(1 for line in lines if line.startswith("./")) >= _LS_FIND_MIN_ENTRIES:
         return FAMILY_LS_FIND
     return None
 
@@ -389,6 +397,10 @@ def resolve_family(
 # ═══════════════════════════════════════════════════════════════════════════
 
 _EXIT_CODE_RE = re.compile(r"\bEXIT CODE:\s*-?\d+\b")
+
+# Shared error strings (single source — never duplicate).
+_PERMISSION_DENIED = "Permission denied"
+_NO_SUCH_FILE_OR_DIR = "No such file or directory"
 
 # pytest
 _PYTEST_FAILURES_HEADER = "=== FAILURES ==="
@@ -428,13 +440,13 @@ _GIT_ERROR_RE = re.compile(r"^(?:fatal|error|warning):", re.IGNORECASE)
 # grep
 _GREP_BINARY_RE = re.compile(r"^Binary file .* matches$")
 _GREP_MISSING_RE = re.compile(r"^grep: .*No such file or directory")
-_GREP_PERMISSION = "Permission denied"
+_GREP_PERMISSION = _PERMISSION_DENIED
 _GREP_MATCH_RE = re.compile(r"^[^:\s][^:]*:\d+:")
 _GREP_COUNT_RE = re.compile(r"\b\d+\s+matches?\b")
 
 # ls / find
-_LS_NO_SUCH_FILE = "No such file or directory"
-_LS_PERMISSION = "Permission denied"
+_LS_NO_SUCH_FILE = _NO_SUCH_FILE_OR_DIR
+_LS_PERMISSION = _PERMISSION_DENIED
 _LS_ERROR_RE = re.compile(r"^(?:ls|find):\s")
 _LS_TOTAL_RE = re.compile(r"^total \d+\s*$")
 
@@ -561,7 +573,11 @@ def _rule_pytest(lines: list[str]) -> list[str]:
             while end < total and not _SECTION_HEADER_RE.match(lines[end]):
                 end += 1
             block = lines[index:end]
-            if not any(_CAPTURED_SIGNAL_RE.search(entry) for entry in block[1:]):
+            # Drop ONLY header-terminated blocks carrying no failure signal.
+            # An unterminated block (runs to EOF -- a killed run, a custom
+            # reporter, a capped window) is NEVER dropped: it may contain the
+            # bash tool's own EXIT CODE line, which must always survive.
+            if end < total and not any(_CAPTURED_SIGNAL_RE.search(entry) for entry in block[1:]):
                 # Captured log with no assertion ⇒ droppable noise.
                 index = end
                 continue
@@ -756,9 +772,9 @@ def _rule_ls_find(lines: list[str]) -> list[str]:
             while end < total and _FIND_ENTRY_RE.match(lines[end]):
                 end += 1
             run = lines[index:end]
-            if len(run) >= 5:
+            if len(run) >= _LS_FIND_MIN_RUN:
                 head = _common_directory(run)
-                if len(head) >= 3:
+                if len(head) >= _COMMON_DIR_MIN_LEN:
                     head = head + "/"
                     rewritten = [run[0]] + [
                         "  " + entry[len(head) :] for entry in run[1:]
@@ -795,7 +811,7 @@ def compact(text: str, *, family: str | None = None, command: str | None = None)
 
     Args:
         text: The captured output (stdout/stderr of ``bash``, the body of
-            ``proc_logs``).
+            ``proc_logs``). Must be a ``str``; a non-str raises ``TypeError``.
         family: The explicit family, when the caller knows it. A known name
             wins; an UNKNOWN name means "no rule ships for this" and the text
             is returned unchanged.
@@ -811,40 +827,56 @@ def compact(text: str, *, family: str | None = None, command: str | None = None)
         family is disabled by the per-family switch, or the candidate
         (body + marker) is not STRICTLY shorter than the input.
     """
-    if not isinstance(text, str) or not text:
+    if not isinstance(text, str):
+        raise TypeError(
+            "compact() expects str, got " + type(text).__name__
+        )
+    if not text:
         return text
     if not global_enabled():
         return text
     resolved = resolve_family(family=family, command=command, text=text)
     if resolved is None:
-        # Unknown family ⇒ untouched. Never guess destructively.
+        # Unknown family => untouched. Never guess destructively.
         return text
     if resolved in disabled_families():
         return text
 
-    lines = text.splitlines()
+    # Split on "\n" ONLY so a trailing "\r" stays inside the line text and
+    # "\n".join(text.split("\n")) == text for EVERY input (CRLF, lone \r,
+    # no trailing newline, empty). Body bytes of surviving lines are preserved
+    # exactly; rules may match on line.rstrip("\r").
+    lines = text.split("\n")
+    trailing_empty = len(lines) > 1 and lines[-1] == ""
+    body_input = lines[:-1] if trailing_empty else lines
     rule = _RULES.get(resolved)
-    body = rule(lines) if rule is not None else list(lines)
+    body = rule(body_input) if rule is not None else list(body_input)
 
+    # The marker may adopt the input's line-ending convention.
+    crlf = "\r\n" in text
+    marker = MARKER_FORMAT.format(n=len(body_input), m=len(body) + 1)
+    if crlf:
+        marker = marker + "\r"
 
-
-
-    # ── STRICT never_worse post-condition (leader ruling) ──
-    # "compacted" means CHANGED, not merely ELIGIBLE. Build the candidate
-    # (body + marker) and return the input UNCHANGED — byte-identical, no
-    # marker — unless the candidate is STRICTLY shorter than the input. No
-    # output ever grows; the marker tax on a no-op call disappears.
-    marker = MARKER_FORMAT.format(n=len(lines), m=len(body) + 1)
+    # STRICT never_worse post-condition (leader ruling): "compacted" means
+    # CHANGED, not merely ELIGIBLE. Build the candidate (body + marker) and
+    # return the input UNCHANGED -- byte-identical, no marker -- unless the
+    # candidate is STRICTLY shorter than the input. No output ever grows.
     if MARKER_AT_END:
-        output_lines = body + [marker]
+        if trailing_empty:
+            output_lines = body + [marker, ""]
+        else:
+            output_lines = body + [marker]
     else:
-        output_lines = [marker] + body
+        if trailing_empty:
+            output_lines = [marker] + body + [""]
+        else:
+            output_lines = [marker] + body
     candidate = "\n".join(output_lines)
-    if text.endswith("\n"):
-        candidate += "\n"
     if len(candidate) >= len(text):
         return text
     return candidate
+
 
 
 #: Aliases — the measurement harness accepts any of these names.
