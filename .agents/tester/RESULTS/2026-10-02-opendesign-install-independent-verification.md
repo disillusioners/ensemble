@@ -5,10 +5,10 @@ Commissioner: leader (independent verification of devops installer's report; ins
 Tester instance: this tester (test leader) + 3 dispatched workers (all read-only)
 
 Instance IDs used:
-- bedb24be-1348-4640-b279-3e4a2de3ccd1 (od-verify-ac1-host, no skill) — AC1 host evidence
-- 58cb7548-9fbc-42c7-abb6-709d71f7cd13 (od-verify-ac2ac4-seam, no skill) — AC2+AC4 JSON-RPC seam probes
-- e6741718-0194-4e95-993d-9d77c349bc7f (od-verify-ac3-skill, load_skill=opendesign-verify) — FAILED at skill pre-flight (capability_missing: bash); zero tool calls
-- 0e85150d-c256-4ff3-82e6-6712de5a12ce (od-verify-ac3-retry2, manual skill_search→skill_view load) — AC3 PASS (one permitted re-dispatch, different load mechanism)
+- `<uuid>` (od-verify-ac1-host, no skill) — AC1 host evidence
+- `<uuid>` (od-verify-ac2ac4-seam, no skill) — AC2+AC4 JSON-RPC seam probes
+- `<uuid>` (od-verify-ac3-skill, load_skill=opendesign-verify) — FAILED at skill pre-flight (capability_missing: bash); zero tool calls
+- `<uuid>` (od-verify-ac3-retry2, manual skill_search→skill_view load) — AC3 PASS (one permitted re-dispatch, different load mechanism)
 
 ## Summary
 
@@ -32,7 +32,7 @@ Verification of a HOST install (systemd unit, daemon, MCP seam, skill) — not r
 
 - Health: `{"ok":true,"version":"0.23.1","amrTerminalReporter":{...all-zero...}}` — HTTP 200, 10.7 ms loopback.
 - Unit: `is-active` → active; `Restart=on-failure`, `MainPID=2965860`, `ActiveState=active/running`.
-- Unit file ~/.config/systemd/user/opendesign-daemon.service: `ExecStart=/home/nea/.nvm/versions/node/v24.21.0/bin/node apps/daemon/dist/cli.js --no-open` (nvm ABSOLUTE path ✓), `Restart=on-failure` ✓, `RestartSec=5` ✓, `WantedBy=default.target` ✓; plus OD_PORT=7456, OD_BIND_HOST=127.0.0.1, NoNewPrivileges/PrivateTmp hardening.
+- Unit file ~/.config/systemd/user/opendesign-daemon.service: `ExecStart=<abs-path> apps/daemon/dist/cli.js --no-open` (nvm ABSOLUTE path ✓), `Restart=on-failure` ✓, `RestartSec=5` ✓, `WantedBy=default.target` ✓; plus OD_PORT=7456, OD_BIND_HOST=127.0.0.1, NoNewPrivileges/PrivateTmp hardening.
 - Linger: `Linger=yes` (user nea).
 - Live process: PID 2965860, ppid 2965344 (systemd --user), cmdline EXACT match, etime 16m22s at check.
 - Node: nvm v24.21.0 present at ExecStart path; system node /usr/bin/node v22.23.2 UNTOUCHED; unit does not depend on shell PATH.
@@ -44,7 +44,7 @@ Verification of a HOST install (systemd unit, daemon, MCP seam, skill) — not r
 ## AC2 — seam end-to-end: PASS (worker 58cb7548; caller-specified fallback path)
 
 - STEP 0 on MY instance: `mcp_opendesign_od_list_projects` NOT a valid runtime tool (documented in prompt tool table, rejected at runtime) → fallback mandated and used. Same symptom reproduced on the fresh seam worker. (Finding F2.)
-- JSON-RPC MCP handshake vs proxy (OD_DAEMON_URL=http://127.0.0.1:7456): initialize OK — serverInfo open-design-mcp 0.16.1, protocol 2024-11-05; cold start 447 ms.
+- JSON-RPC MCP handshake vs proxy (OD_DAEMON_URL=http://`<host>`:`<port>`): initialize OK — serverInfo open-design-mcp 0.16.1, protocol 2024-11-05; cold start 447 ms.
 - `tools/list` → exactly 10 od_* tools (matches expected surface).
 - `od_list_projects` → `{"projects":[]}` / "No projects found." — EMPTY (pristine baseline), 83 ms.
 - No project created at any point; final `od_list_projects` after all probes → still EMPTY.
@@ -52,10 +52,10 @@ Verification of a HOST install (systemd unit, daemon, MCP seam, skill) — not r
 ## AC3 — opendesign-verify skill: PASS (worker 0e85150d; mechanism deviation disclosed)
 
 - Attempt 1 (e6741718, sanctioned load_skill path): DIED at skill pre-flight — `{"kind":"capability_missing","capability":"bash","detection_evidence":"pre_flight: tools.allow.contains('bash') -> not in []"}` — zero tool calls; treated as interim per REPORT SANITY marker; NOT a skill failure. (Finding F1.)
-- Attempt 2 (permitted re-dispatch, same task, manual load): skill FOUND via skill_search (id 5aeef425-f39d-4af4-b2bd-9e844f190b01, name opendesign-verify, v1.0.0, category worker-skill-set), loaded via skill_view, EXECUTED per its body.
+- Attempt 2 (permitted re-dispatch, same task, manual load): skill FOUND via skill_search (id `<uuid>`, name opendesign-verify, v1.0.0, category worker-skill-set), loaded via skill_view, EXECUTED per its body.
 - Skill verdict: **PASS — "opendesign capability present"** (capability_check gate satisfied; verification route GET /api/projects → `{"projects":[]}`).
 - 10-tool surface listed (project-oriented): od_list_projects, od_get_project, od_create_project, od_update_project, od_delete_project, od_compose_brief, od_generate_design, od_save_project_file, od_save_artifact, od_lint_artifact.
-- Extra corroboration: GET /api/version → version 0.23.1, `packaged:false` (source build), platform linux/x64; listener 127.0.0.1:7456 owned by PID 2965860 (unit's MainPID).
+- Extra corroboration: GET /api/version → version 0.23.1, `packaged:false` (source build), platform linux/x64; listener `<host>`:`<port>` owned by PID 2965860 (unit's MainPID).
 - skill_feedback recorded by worker: applied=true, usefulness 6/10, improvement notes = F1 pre-flight bug + stale tool-name examples in skill body.
 - Daemon pristine after: YES (final GET /api/projects empty).
 

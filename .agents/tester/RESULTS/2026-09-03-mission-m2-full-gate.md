@@ -109,7 +109,7 @@ One seeded dead_letter row (ERROR instance + DEAD JobItem): `mission_terminal_re
 ## 7. Quarantined / Gaps
 - Quarantined skipped by packs: TestAccessMemoryArchive ×5 (tools partition deselects) + pack-carried deselects (dependency_bus ×1, turn_state_machine ×1, pause_after_spawn ×1).
 - Coverage gap (documented, house shape): integration-marked tests excluded from the partition by pyproject `addopts` marker filter (~262) — prior-gate-comparable baseline; M2 integration coverage carried by the dedicated binding pack + both probes (one marked, one not — the unmarked probe also runs in-suite).
-- Stale M1 worktree `/private/tmp/m1-gate-base` still present (pre-existing, not removed — not this gate's).
+- Stale M1 worktree `/private<scratch>` still present (pre-existing, not removed — not this gate's).
 - `TESTER_CANT_OPTIMIZE_TEST_PACK`: **not needed** — no pack approached limits (max 68s vs 300s cap).
 
 ## 8. Commit-Chain Note (RESOLVED)

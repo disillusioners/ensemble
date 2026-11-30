@@ -5,7 +5,7 @@
 **VERDICT HISTORY:** 🔴 NO-GO at `48e0ab662` — the branch introduced **3 net-new test failures** in a touched test file (green at base `6b644f770`, red at `48e0ab662`), attributable to the consume-arm space re-check landed in `5c81fbbbc`. → Developer fix cycle 2 (`7d96affaf`, test-only, 2 files +79/−3, `daemon/` byte-identical) → re-gate (§10): NO-GO cleared.
 
 - Date: 2026-11-12
-- Worktree: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-vsss`
+- Worktree: `<abs-path>`
 - Branch: `feature/version-scoped-snapshot-spaces` @ TIP **`48e0ab6623e30f05f78608fea629168ca1097c2a`**
 - Base: **`6b644f7700f90ec930a41cfcacc990faf699eef5`** (= origin/latest tip)
 - Commits: `ac19e40ce` (core+tests+backfill) → `a1f66da38` (docs+SHA re-pin) → `5c81fbbbc` (REVIEW-1 fix: SQLite migration + consume-arm re-check) → `48e0ab662` (post-approve follow-up)
@@ -62,7 +62,7 @@ Whichever the owner rules, **as committed the branch reds a previously-green tou
 
 ## 3. Gate 5 — A/B evidence (fresh legs, env parity)
 
-Both legs: detached worktree under `/tmp`, `uv sync --frozen` exit 0 (117 pkgs, `ensemble==0.29.21` from the tree path), Python **3.13.3**, import proofs from tree cwd AND neutral `/tmp` cwd both resolving `/private/tmp/<leg>/daemon/__init__.py`; trees removed + pruned after capture.
+Both legs: detached worktree under `<scratch>`, `uv sync --frozen` exit 0 (117 pkgs, `ensemble==0.29.21` from the tree path), Python **3.13.3**, import proofs from tree cwd AND neutral `<scratch>` cwd both resolving `/private<scratch><leg>/daemon/__init__.py`; trees removed + pruned after capture.
 
 | Cell (identical commands both legs) | BASE `6b644f770` | TIP `48e0ab662` | Verdict |
 |---|---|---|---|
@@ -130,8 +130,8 @@ Scope freeze/anchor map `255350bf` · new pack `8b7966d1` (31P) · pintools+pin 
 
 - Re-gate plan accepted and materialized (11-node graph): fix-cycle-2 verification, mutants A–E, gate-3 remainder (integrated + SHA-seal tripwire), gate 2h (migration comprehensive + critical-notes), gate 7 (backfill), then final verdict.
 - Wave 1 dispatched (2 workers, single-slot discipline):
-  - `ced74204-df78-4874-8ddd-65aa6000dab3` — vsss-r1-fixverify (scope freeze 48e0ab662..7d96affaf + 4 spot gates 73/32/10/6P + diagnosis audit) → **status `error`** (insufficient_balance), no report.
-  - `8f5c4843-52b8-48df-8530-b98f8e6ff458` — vsss-r2-mut-d (mutant D at 7d96affaf) → **status `error`** (insufficient_balance) at 14:33Z, no report.
+  - `<uuid>` — vsss-r1-fixverify (scope freeze 48e0ab662..7d96affaf + 4 spot gates 73/32/10/6P + diagnosis audit) → **status `error`** (insufficient_balance), no report.
+  - `<uuid>` — vsss-r2-mut-d (mutant D at 7d96affaf) → **status `error`** (insufficient_balance) at 14:33Z, no report.
 - Both died on the wallet wall (`insufficient_balance` cascade; anomalies `15daba64` / `9d48080c` / reported cluster `d25422f6`). Retry ladder not re-run per the orchestrator budget caveat (record and stand down; do not burn turns).
 - Consequently: **zero re-gate evidence** — no scope-freeze output, no spot-gate counts, no mutant verdicts, no integrated run, no migration 2h, no backfill matrix at 7d96affaf. The developer's claims (2 files +79/−3, daemon/ empty, 73P/32P expected) remain **unverified by the tester**.
 
@@ -182,7 +182,7 @@ Every leg: baseline green (32P; E: pin solo 1P), mutant red, restore sha-verifie
 
 ## E. Gate 7 — **BLOCKED (receipt)**
 
-- Worker `748bcd1d-8eef-443b-a7f1-9626ea2bc53e` — backfill matrix: **`error` (insufficient_balance)**; single revive dispatched → **failed identically**. Per protocol: stopped, no further retries.
+- Worker `<uuid>` — backfill matrix: **`error` (insufficient_balance)**; single revive dispatched → **failed identically**. Per protocol: stopped, no further retries.
 - Consequence: the matrix (dry-run exit 0 + counts · column-absent exit 3 clean · `--apply` stamps resolvable only · second apply no-op · deleted rows stay NULL · optional PG boot-DDL) is **unexecuted**. Script contract is documented from source (§5) and the script is **dry-run by default** with a **required explicit `--db-url`** and opt-in `--apply` — merge is not gated on it; **run the matrix before first operational use**.
 
 ## F. Final gate board @ `7d96affaf`

@@ -3,7 +3,7 @@
 **Date**: 2026-09-10
 **Branch / SHA**: `feature/fix-critical-notes-matcher` @ `53b63630` (3 commits over base `d84952dc`)
 **Review-approved**: yes (2 rounds, all findings closed, shim-verified test honesty)
-**Worktree**: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble` (1 untracked file `docs/llm-stream-stall-hardening.md`, pre-existing, no tracked-file writes)
+**Worktree**: `<abs-path>` (1 untracked file `docs/llm-stream-stall-hardening.md`, pre-existing, no tracked-file writes)
 **Gate posture**: verify-only (0 repo writes, 0 commits, 0 pushes); 4 parallel workers, dual-layer timeouts, drift-pinned per pack
 
 ---
@@ -51,8 +51,8 @@ Full test suite NOT requested. Blast radius = single tool (`daemon/tools/critica
 ### 2a. New PG file (`tests/postgres/test_critical_notes_repository_pg.py`) — **VERIFIED**
 
 - **Drift pin**: ✓ @ `53b63630`
-- **Setup**: Option A — fresh disposable PG cluster via `/opt/homebrew/opt/postgresql@14/bin/initdb -A trust -U $(whoami)` on `/tmp/critnotes-pgdata-23148`, port 15432, database `ensemble_test_critnotes`. OS user = cluster superuser → zero CREATE-on-public risk class.
-- **Env**: wholesale scrub of `POSTGRES_*` + `ENSEMBLE_TEST_PG_URL` + `PG_TEST_*`; connection URL `postgresql+psycopg://nguyenminhkha:@localhost:15432/ensemble_test_critnotes` — `ensemble_prod` **never** appeared in any URL.
+- **Setup**: Option A — fresh disposable PG cluster via `<abs-path>@14/bin/initdb -A trust -U $(whoami)` on `<scratch>`, port 15432, database `ensemble_test_critnotes`. OS user = cluster superuser → zero CREATE-on-public risk class.
+- **Env**: wholesale scrub of `POSTGRES_*` + `ENSEMBLE_TEST_PG_URL` + `PG_TEST_*`; connection URL `postgresql+psycopg://nguyenminhkha:@<host>:<port>/ensemble_test_critnotes` — `ensemble_prod` **never** appeared in any URL.
 - **Conftest env var**: `tests/postgres/conftest.py` consumes **`PG_TEST_*`** (not `ENSEMBLE_TEST_PG_URL` as the task note suggested — minor doc drift).
 - **Run**: `timeout 300 env PG_TEST_*=… uv run python -m pytest tests/postgres/test_critical_notes_repository_pg.py -q --tb=short`
 - **Verbatim summary**: `2 passed in 0.33s` (exit 0)
@@ -75,11 +75,11 @@ Full test suite NOT requested. Blast radius = single tool (`daemon/tools/critica
 
 ### 2d. Teardown (mandatory, verified)
 
-- `pg_ctl -D /tmp/critnotes-pgdata-23148 stop -m fast` → "server stopped"
+- `pg_ctl -D <scratch> stop -m fast` → "server stopped"
 - `pg_ctl status` → "no server running"
-- `rm -rf /tmp/critnotes-pgdata-23148` → cleaned
+- `rm -rf <scratch>` → cleaned
 - `lsof -i :15432` → empty (port freed)
-- `ls /tmp/critnotes-pgdata-*` → "No such file or directory"
+- `ls <scratch>*` → "No such file or directory"
 
 ## 3. Default-run isolation + static check
 

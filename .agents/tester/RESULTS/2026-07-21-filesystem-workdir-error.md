@@ -60,8 +60,8 @@ All 4 required edge cases are explicitly covered in the test files:
 - `tests/unit/test_filesystem_absolute_path.py:269-278` — `test_absolute_path_with_workdir_still_works` for write_file
 
 ### 4. Hallucinated/typo username in workdir path → workdir error ✅
-- `tests/unit/test_filesystem_absolute_path.py:111-128` — uses `/Users/ngienminhkha/projects/agents-ensemble` (missing 'u'); asserts the original typo string is echoed verbatim so the agent can spot its own typo
-- `tests/test_tools.py:385-401` — uses `/Users/ngienminhkha/All/Code/missing-project` (missing 'u'); docstring notes this reproduces the real-world failure mode where an LLM types the wrong username
+- `tests/unit/test_filesystem_absolute_path.py:111-128` — uses `<abs-path>` (missing 'u'); asserts the original typo string is echoed verbatim so the agent can spot its own typo
+- `tests/test_tools.py:385-401` — uses `<abs-path>` (missing 'u'); docstring notes this reproduces the real-world failure mode where an LLM types the wrong username
 
 ## ensure.md Validation Results
 

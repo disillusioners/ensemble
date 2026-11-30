@@ -1,6 +1,6 @@
 # Midflight-QA-Channel Acceptance Gate — FINAL REPORT
 
-**Date:** 2026-09-21 · **Branch:** `feature/midflight-qa-channel` @ `1222d0d7c54434382718b8ee8533fa2119f7b678` · **Base:** `246b7325` (v0.13.9, direct ancestor, linear) · **Worktree:** `/home/nea/ensemble-worktrees/qa-channel` (editable-install verified CLEAN, py 3.13.15)
+**Date:** 2026-09-21 · **Branch:** `feature/midflight-qa-channel` @ `1222d0d7c54434382718b8ee8533fa2119f7b678` · **Base:** `246b7325` (v0.13.9, direct ancestor, linear) · **Worktree:** `<abs-path>` (editable-install verified CLEAN, py 3.13.15)
 **Verdict: ✅ PASS_WITH_EXCEPTIONS** — all 8 acceptance criteria (a–h) PASS; every exception is pre-existing with A/B or artifact proof; **zero new failures vs base**.
 
 ## Per-criterion verdicts
@@ -28,7 +28,7 @@
 - Note: pack script header still documents the `child_reports.py:2007` blocker as OPEN — stale doc drift; `e3d60849` fixed it (test green).
 
 ### (f) No new failures vs base — **PASS**
-- **job_queue full A/B** (byte-identical invocations, scrubbed env, `timeout 300`): base `246b7325` = 11F/1776P/38S/3DS (246.5s, temp worktree `/tmp/mfq-gate/wt-base-246b7325`, import-verified in-worktree); feature `1222d0d7` = 11F/1820P/38S/3DS (243.2s). **Failure sets node-for-node IDENTICAL (11/11).** Delta +44P = 42 midflight + 2 real-chain tests, all green. 8 of 11 are QUARANTINED-FAMILY; 3 not-listed (terminal_write_census ×2, wedge_resolver event-loop RuntimeError, dev_sh hardcoded-path env-defect — all base-failing).
+- **job_queue full A/B** (byte-identical invocations, scrubbed env, `timeout 300`): base `246b7325` = 11F/1776P/38S/3DS (246.5s, temp worktree `<scratch>`, import-verified in-worktree); feature `1222d0d7` = 11F/1820P/38S/3DS (243.2s). **Failure sets node-for-node IDENTICAL (11/11).** Delta +44P = 42 midflight + 2 real-chain tests, all green. 8 of 11 are QUARANTINED-FAMILY; 3 not-listed (terminal_write_census ×2, wedge_resolver event-loop RuntimeError, dev_sh hardcoded-path env-defect — all base-failing).
 - **Adjacent units** (51 files / 1061 tests, 44.1s): **1027P / 34F — all QUARANTINED-FAMILY** (injection_api MagicMock-await ×25 — `daemon/routers/messages.py` empty branch diff; devops meta-drift ×3 + coder_agent ×1 + coder_migration ×5 — meta.json diffs are `tools.allow`-only). Zero non-quarantined failures → base leg skipped per contract. All 328 watchover tests GREEN (47-node watchover quarantine family appears healed — re-adjudication candidate).
 - **e2e adjudication:** `test_answer_dismiss_flow.py::test_full_answer_lifecycle_pause_answer_resume_complete` FAILS at feature with signature **byte-identical to base** (line 599, `job_item_admission == 'done'` got `'active'`, AssertionError; test file byte-identical across legs; both ~1–2s; in-memory SQLite, no live daemon) → **PRE-EXISTING-CONFIRMED**; developer attribution corroborated. Consistent with known Task↔JobItem mirror debt.
 - Caveat (not a new failure): `test_terminal_write_census` red at BOTH revisions; feature-leg signature additionally names `manager.py:5047 _on_stale_task_permanent_failure` as unlisted — possible branch-extended drift inside an already-red census; census refresh = test-debt follow-up.
@@ -50,11 +50,11 @@
 5. **ensure.md Release-Gate E2E items** (live-daemon LLM tests) — not runnable: boot prerequisite blocked by exception 3; out of this commission's scoped gates (a–h).
 
 ## Safety record
-Zero live-system contact: ports 9797/7979/8388/54329 untouched; `ensemble_prod` ambient POSTGRES_* (present in worker shells — hazard re-confirmed) scrubbed on every invocation via the 7-var `env -u` set; only scrubbed SQLite boots in worktree; no kills; `/home/nea/ensemble-src` untouched.
+Zero live-system contact: ports 9797/7979/8388/54329 untouched; `ensemble_prod` ambient POSTGRES_* (present in worker shells — hazard re-confirmed) scrubbed on every invocation via the 7-var `env -u` set; only scrubbed SQLite boots in worktree; no kills; `<abs-path>` untouched.
 
 ## Artifacts & state
 - **New test (UNCOMMITTED, per commission default):** `tests/job_queue/test_answer_resume_real_chain.py` (+ registered as ad-hoc pack `answer_resume_real_chain_unit_test` in PACKS.md).
-- Temp A/B worktrees left in place (reusable): `/tmp/mfq-gate/wt-base-246b7325`, `/tmp/mfq-gate/wt-base-e2e-246b7325`; logs under `/tmp/mfq-gate/`, `/tmp/feature_leg_jq.out`.
+- Temp A/B worktrees left in place (reusable): `<scratch>`, `<scratch>`; logs under `<scratch>`, `<scratch>`.
 - Feature worktree HEAD unchanged `1222d0d7`; git status delta = the new untracked test only (+ pre-existing scratch).
 
 ## Workers (11 dispatches, 0 re-dispatches needed)

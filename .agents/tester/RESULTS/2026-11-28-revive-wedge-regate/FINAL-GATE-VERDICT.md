@@ -2,7 +2,7 @@
 
 Date: 2026-11-28
 Lane: `fix/revive-wedge-terminalization`
-Worktree: `/home/nea/ensemble-src-wt-revive-wedge`
+Worktree: `<worktree>`
 Tip under test: **`3a04a78b41344b8f3e7986d3b97672edc843d513`** (merge of origin/latest `5cc5912f7` into the lane — "landing prep 2")
 Base (origin/latest, narrow guard ABSENT): `5cc5912f706fda7cc2793973aaf8521aceec19d1`
 `daemon/services/child_reports.py` sha256 at tip: `717c9fc4cf00dbb0801346b30316f71763d7aad08a187288b26ea61b508a22a5` (matches the commission)
@@ -102,7 +102,7 @@ no-op (`7ce534a7…` ≠ base `a27c4d4d…`), and an **in-session probe** provin
 prohibited — it silently resolves `daemon` to the TIP tree and would have produced a **false green**.
 
 **Corroboration:** a second worker reached the same RED independently via a `git archive 5cc5912f7`
-extract in `/tmp/rw_vacuum` (same captured skip line; the isolated (d) check fails with
+extract in `<scratch>` (same captured skip line; the isolated (d) check fails with
 `report_injections rows: 1` — the revived lifecycle mints none).
 
 ### A correction to the commission's wording (evidence-cited)
@@ -228,9 +228,9 @@ No red at the tip required classification as pre-existing vs net-new, because th
   names; that idiom is a silent no-op).
 - **No production code modified.** The only production-file edits were the M1/M2 mutations, each
   restored byte-exact (`717c9fc4…`) and proven with `git diff --stat -- daemon/` empty.
-- **Trees**: the three excluded trees (`/home/nea/ensemble-src`, `…-wt-liveness-truth`,
+- **Trees**: the three excluded trees (`<abs-path>`, `…-wt-liveness-truth`,
   `…-wt-husk-recovery`) untouched. The ONE authorized extra worktree
-  (`/home/nea/ensemble-src-wt-revive-gate-base`) was created detached at `5cc5912f7`, restored clean
+  (`<worktree>`) was created detached at `5cc5912f7`, restored clean
   after the base leg, and removed at cleanup.
 - **The 82 prior-gate untracked files** under `RESULTS/2026-11-26-revive-wedge-gate/` were left
   untouched and **not committed** (preserved as-is; the commission left that to the gate's judgement).

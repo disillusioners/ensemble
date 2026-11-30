@@ -1,6 +1,6 @@
 # Scratch daemon-boot repro harness — recipe + gotchas (wi-b97ec302)
 
-Reusable recipe for booting a scratch ensemble daemon from an arbitrary checkout/rev against a throwaway PG DB, with faithful `source_configs` seeding. Proven on 2026-11-07 (wi-b97ec302 phase-2 repro). The /tmp harness (`/tmp/wi-b97ec302-repro/harness/`) is NOT durable — this file is the durable copy; the fix lane should repo-ify it as the regression pin.
+Reusable recipe for booting a scratch ensemble daemon from an arbitrary checkout/rev against a throwaway PG DB, with faithful `source_configs` seeding. Proven on 2026-11-07 (wi-b97ec302 phase-2 repro). The `<scratch>` harness (`<scratch>`) is NOT durable — this file is the durable copy; the fix lane should repo-ify it as the regression pin.
 
 ## Boot flow per leg (chicken-egg: schema comes from create_all on boot)
 

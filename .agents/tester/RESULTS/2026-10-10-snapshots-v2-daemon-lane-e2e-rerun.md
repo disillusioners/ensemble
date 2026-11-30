@@ -1,8 +1,8 @@
 # Snapshots v2 Redesign — DAEMON-LANE E2E RE-RUN (rebased spec @ 64b351b8b) — VERDICT: ❌ GREEN CRITERIA NOT MET — 11/12 PASS; sole red = TEST-SIDE response-arming race (§2.3 wire contract PROVEN CORRECT — not a product regression)
 
-Date: 2026-10-10 · Re-run after spec rebase commit `64b351b8b` ("test(e2e): rebase 5 v1 snapshots legs to Design A v2 contracts (pin 53fa39ec)", sole file `frontend/e2e/snapshots.spec.ts`, +212/−65) on branch `test/snapshots-v2-spec-rebase`, executed in the developer's worktree `/tmp/ens-wt-snapv2-rebase` (reused; left intact + clean; HEAD `64b351b8b49accf0ff5905e62cf41c0f44f484f3` verified).
+Date: 2026-10-10 · Re-run after spec rebase commit `64b351b8b` ("test(e2e): rebase 5 v1 snapshots legs to Design A v2 contracts (pin 53fa39ec)", sole file `frontend/e2e/snapshots.spec.ts`, +212/−65) on branch `test/snapshots-v2-spec-rebase`, executed in the developer's worktree `<scratch>` (reused; left intact + clean; HEAD `64b351b8b49accf0ff5905e62cf41c0f44f484f3` verified).
 
-Worker instance: `c60c890f-ab5d-4243-b3bb-fb2654847f33` (e2e-test, feedback 8/10 re-recorded). Evidence: `/tmp/ens-snapv2-e2e-evidence-rerun/` (report.json, html/, run-stdout.log, daemon-myrun.log, boot.log, canary.json, test-results/, **leg3-trace.zip + leg3-trace/**). Run #1 evidence untouched at `/tmp/ens-snapv2-e2e-evidence/`.
+Worker instance: `<uuid>` (e2e-test, feedback 8/10 re-recorded). Evidence: `<scratch>` (report.json, html/, run-stdout.log, daemon-myrun.log, boot.log, canary.json, test-results/, **leg3-trace.zip + leg3-trace/**). Run #1 evidence untouched at `<scratch>`.
 
 ### Summary
 - Total: 12 | Passed: 11 | Failed: 1 | Flaky: 0 | Skipped: 0 — `1 failed, 11 passed (1.5m)`, 89.4s, single invocation within `timeout 300`
@@ -11,7 +11,7 @@ Worker instance: `c60c890f-ab5d-4243-b3bb-fb2654847f33` (e2e-test, feedback 8/10
 - GREEN CRITERIA (12/12): **NOT met** — one spec-side predicate fix away
 
 ### Lane record
-Daemon banner `Starting Ensemble v0.18.5` @ 127.0.0.1:18279; native PG16 :15532 (`/tmp/pg_e2e_snap_2933144` main, `…2933993` focused diagnostic); ng serve :14199; canary `status:'ready'` all-true; env fenced (`env -u POSTGRES_* -u DATABASE_URL`, `ENSEMBLE_SELF_ENV=dev`, placeholder `OPENAI_API_KEY`, 0 LLM activity); ports pre-checked free; teardown verified (0 listeners on 15532/18279/14199; protected ports untouched; `/tmp/pg_e2e_snap_*` removed; worktree `status --porcelain` empty at end, HEAD unchanged, no commits/pushes).
+Daemon banner `Starting Ensemble v0.18.5` @ `<host>`:`<port>`; native PG16 :15532 (`<scratch>` main, `…2933993` focused diagnostic); ng serve :14199; canary `status:'ready'` all-true; env fenced (`env -u POSTGRES_* -u DATABASE_URL`, `ENSEMBLE_SELF_ENV=dev`, placeholder `OPENAI_API_KEY`, 0 LLM activity); ports pre-checked free; teardown verified (0 listeners on 15532/18279/14199; protected ports untouched; `<scratch>*` removed; worktree `status --porcelain` empty at end, HEAD unchanged, no commits/pushes).
 
 ### Per-test results (12/12 executed)
 | # | Test | Result | Evidence |

@@ -1,6 +1,6 @@
 ========================================================================================================
 G8b — PRODUCTION DIFF-SET of the token-cost Phase 1a lane (READ-ONLY, committed content only)
-WT       = /home/nea/ensemble-src-wt-tc-p1a
+WT       = <worktree>
 HEAD     = d1b7b0f8e98c8999888b4e2b4341ef86becc6970
 base     = 10f4a0261ae36d4c45f89af8c7006846d11a0e49
 branch   = feature/token-cost-p1a-blueprint-scope
@@ -203,7 +203,7 @@ daemon/ diff --numstat (machine-readable):
               (the 127.0.0.0/8 blanket is GONE, C-2b), behind BOTH the dev
               gate (``allow_insecure_cookie``) and the loopback TCP-peer gate
               (C-2a — a remote client can send ``Host: localhost`` and
-      -       ``Origin: http://localhost:4199``; it cannot make its peer
+      -       ``Origin: http://<host>:<port>``; it cannot make its peer
       +       ``Origin: http://<host>:<port>``; it cannot make its peer
               address loopback).
            """
@@ -253,7 +253,7 @@ daemon/ diff --numstat (machine-readable):
        ./dev.sh
        
        # 4. Check migration status
-      -curl http://localhost:8079/api/migrations/status
+      -curl http://<host>:<port>/api/migrations/status
       +curl http://<host>:<port>/api/migrations/status
        ```
        
@@ -262,7 +262,7 @@ daemon/ diff --numstat (machine-readable):
        ### Via API
        
        ```bash
-      -curl http://localhost:8079/api/migrations/status
+      -curl http://<host>:<port>/api/migrations/status
       +curl http://<host>:<port>/api/migrations/status
        ```
        
@@ -271,7 +271,7 @@ daemon/ diff --numstat (machine-readable):
        ### Via API
        
        ```bash
-      -curl -X POST http://localhost:8079/api/migrations/rollback/20240101_000001
+      -curl -X POST http://<host>:<port>/api/migrations/rollback/20240101_000001
       +curl -X POST http://<host>:<port>/api/migrations/rollback/20240101_000001
        ```
        
@@ -291,7 +291,7 @@ daemon/ diff --numstat (machine-readable):
        verified 2026-10-06; OQ4 disposition in
        ``.agents/shared/planning/plugin-subsystem/2026-10-06-slice-5-probes.md``).
        The upstream function lives at
-      -``/home/nea/services/opendesign/node_modules/open-design-mcp/dist/src/tools/compose-brief.js``
+      -``<abs-path>``
       +``<host-path>``
        as ``composeBrief(args)`` (96 lines). This Python module is a faithful
        mechanical translation with section ordering preserved verbatim. Per
@@ -311,7 +311,7 @@ daemon/ diff --numstat (machine-readable):
        **Attribution.** This is an ``own_outright`` port per the slice-⑤
        MANIFEST (own_outright/lint/ subtree, not vendored). The 16-regex
        family is a re-expression of the lint heuristics in
-      -``/home/nea/opt/open-design/apps/daemon/src/lint-artifact.ts`` plus
+      -``<abs-path>`` plus
       +``<host-path>`` plus
        the parse5 EOF gate (which the upstream linter is explicitly
        non-parsing per ``od-generation-engine.md`` §1 Component C; that gap
@@ -331,7 +331,7 @@ daemon/ diff --numstat (machine-readable):
            def _resolve_local_source(repo_url: str) -> Path:
                # Slice ③: the only upstream source we support is a local
                # checkout (the slice ② dispatch authorizes
-      -        # ``/home/nea/opt/open-design`` as the working upstream for
+      -        # ``<abs-path>`` as the working upstream for
       +        # ``<host-path>`` as the working upstream for
                # the dry-run).  A URL-shaped source is refused up-front so a
                # network round-trip is never attempted silently.
@@ -351,7 +351,7 @@ daemon/ diff --numstat (machine-readable):
              the brackets delimit the literal, everything after ``]`` is
              the port suffix and is dropped);
            * ``[::1]`` → ``::1``;
-      -    * ``localhost:9797`` / ``127.0.0.1:9797`` → single colon ⇒ the
+      -    * ``<host>:<port>`` / ``<host>:<port>`` → single colon ⇒ the
       +    * ``<host>:<port>`` / ``<host>:<port>`` → single colon ⇒ the
              suffix is a port;
            * a BARE IPv6 literal (``::1``, ``::ffff:127.0.0.1``) carries
@@ -371,7 +371,7 @@ daemon/ diff --numstat (machine-readable):
               ``127.0.0.0/8`` IPv4 loopback address, ``[::1]``, any port,
               http/https) → allow.
               Zero-config dev: FE dev server on :4199 proxies to :8079;
-      -       the daemon sees ``Origin: http://localhost:4199``.
+      -       the daemon sees ``Origin: http://<host>:<port>``.
       +       the daemon sees ``Origin: http://<host>:<port>``.
            4. ``Origin ∈ MAINTENANCE_TRUSTED_ORIGINS`` (CSV env, default
               empty) → allow (LAN-browser opt-in).
@@ -391,7 +391,7 @@ daemon/ diff --numstat (machine-readable):
            The ``request`` argument supplies the browser-facing
            host[:port] used to compute the per-request virtual-host origin
            the meta-CSP must permit. The daemon port the browser sees
-      -    determines the encoded host (e.g. ``localhost:8079`` →
+      -    determines the encoded host (e.g. ``<host>:<port>`` →
       +    determines the encoded host (e.g. ``<host>:<port>`` →
            ``localhost-003a8079``); a different port would yield a
            different encoded host that the browser cannot match.
@@ -411,7 +411,7 @@ daemon/ diff --numstat (machine-readable):
        The vendored artifact is the **single-file IIFE bundle** `dist/mermaid.min.js`,
        copied verbatim from:
        
-      -    /home/nea/.nvm/versions/node/v24.21.0/lib/node_modules/@mermaid-js/mermaid-cli/node_modules/mermaid/dist/mermaid.min.js
+      -    <abs-path>@mermaid-js/mermaid-cli/node_modules/mermaid/dist/mermaid.min.js
       +    <host-path>
        
        This is the package's esbuild `--format=iife` build. When loaded as a plain
@@ -451,8 +451,8 @@ daemon/ diff --numstat (machine-readable):
        #
        # Canonical install dir names (live/demo). Used by the HOME-shape-tolerant
        # root resolution below so both Layer-1 shapes resolve identically:
-      -#   legacy      — user ``nea``, HOME=/home/nea → roots are
-      -#                 HOME/<name> (e.g. /home/nea/agents-ensemble);
+      -#   legacy      — user ``nea``, HOME=<abs-path> → roots are
+      -#                 HOME/<name> (e.g. <abs-path>);
       +#   legacy      — user ``<user>``, HOME=<host-home> -> roots are
       +#                 HOME/<name> (e.g. <install-dir>);
        #   post-Layer-1 — dedicated service user (e.g. ``ensemble``) whose systemd
@@ -517,4 +517,4 @@ SUMMARY
    maintenance.py's replaced ``10.44.0.2`` is a docstring census note (module-level, lines 55-65),
    NOT a runtime value — grep shows it only in documentation, never in code. Commit 510f22e4a.
 
-   EVIDENCE: /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8b_production_diffset.txt
+   EVIDENCE: <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8b_production_diffset.txt

@@ -1,0 +1,66 @@
+====================================================================================================
+FILE .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json   sha256=6fee5a7eb40e83a2e64124bca1d1b36d9e3dc67aa55d4acae81da858522405a0  bytes=138779  lines=4961
+  abs_path_home              count=0
+  abs_path_tmp               count=0
+  abs_path_opt               count=0
+  abs_path_leading_slash     count=0
+  abs_path_generic           count=4
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json:84  '>/tests/benchmarks'
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json:89  '>/tests/benchmarks'
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json:1402  '>/tests/benchmarks'
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json:3134  '>/tests/benchmarks'
+  hostport_named             count=0
+  hostport_pg                count=0
+  uuid                       count=0
+  TOTAL pattern hits = 4
+  64-hex digests still visible = 215 (unique 7)
+  placeholder tokens (<...>)   = 4 (unique ['<tree-root>'])
+====================================================================================================
+FILE .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json   sha256=c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab  bytes=139992  lines=4961
+  abs_path_home              count=0
+  abs_path_tmp               count=0
+  abs_path_opt               count=0
+  abs_path_leading_slash     count=0
+  abs_path_generic           count=4
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json:84  '>/tests/benchmarks'
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json:89  '>/tests/benchmarks'
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json:1402  '>/tests/benchmarks'
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json:3134  '>/tests/benchmarks'
+  hostport_named             count=0
+  hostport_pg                count=0
+  uuid                       count=0
+  TOTAL pattern hits = 4
+  64-hex digests still visible = 215 (unique 11)
+  placeholder tokens (<...>)   = 4 (unique ['<tree-root>'])
+====================================================================================================
+FILE .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json   sha256=96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145  bytes=138680  lines=4961
+  abs_path_home              count=0
+  abs_path_tmp               count=0
+  abs_path_opt               count=0
+  abs_path_leading_slash     count=0
+  abs_path_generic           count=4
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json:84  '>/tests/benchmarks'
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json:89  '>/tests/benchmarks'
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json:1402  '>/tests/benchmarks'
+      HIT .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json:3134  '>/tests/benchmarks'
+  hostport_named             count=0
+  hostport_pg                count=0
+  uuid                       count=0
+  TOTAL pattern hits = 4
+  64-hex digests still visible = 215 (unique 7)
+  placeholder tokens (<...>)   = 4 (unique ['<tree-root>'])
+====================================================================================================
+FILE tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json   sha256=cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659  bytes=21093  lines=526
+  abs_path_home              count=0
+  abs_path_tmp               count=0
+  abs_path_opt               count=0
+  abs_path_leading_slash     count=0
+  abs_path_generic           count=0
+  hostport_named             count=0
+  hostport_pg                count=0
+  uuid                       count=0
+  TOTAL pattern hits = 0
+  64-hex digests still visible = 3 (unique 3)
+  placeholder tokens (<...>)   = 4 (unique ['<blueprint-id>', '<port>', '<project-uuid>', '<worktree>'])
+====================================================================================================
+REDACTION VERDICT: ZERO hits across all four artifacts = False

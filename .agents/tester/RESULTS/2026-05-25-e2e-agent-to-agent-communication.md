@@ -15,8 +15,8 @@ Agent-to-agent communication: Leader spawns coder instance, sends message, coder
 
 | Instance | ID | Agent | Final Status | Parent |
 |----------|----|-------|-------------|--------|
-| test-leader-clean | d9e96961-c0db-4e7d-97e9-905904399d23 | leader | completed | null |
-| (spawned coder) | 4fa85e7f-ab05-48a8-aa0d-d2ff8e6478e9 | coder | terminated | d9e96961... |
+| test-leader-clean | `<uuid>` | leader | completed | null |
+| (spawned coder) | `<uuid>` | coder | terminated | d9e96961... |
 
 ## State Transitions
 

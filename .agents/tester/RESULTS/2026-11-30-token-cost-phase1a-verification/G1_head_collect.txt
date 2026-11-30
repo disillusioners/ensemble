@@ -541,7 +541,7 @@ tests/unit/test_instance_ops_registration.py::TestKillSwitchSurface::test_the_re
 
 =============================== warnings summary ===============================
 tests/unit/tools/test_instance_tools.py:309
-  /home/nea/ensemble-src-wt-tc-p1a/tests/unit/tools/test_instance_tools.py:309: SyntaxWarning: invalid escape sequence '\s'
+  <worktree>/tests/unit/tools/test_instance_tools.py:309: SyntaxWarning: invalid escape sequence '\s'
     """``grep -n "INJECTION_ELIGIBLE_STATUSES\s*=\s*{" daemon/`` returns
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

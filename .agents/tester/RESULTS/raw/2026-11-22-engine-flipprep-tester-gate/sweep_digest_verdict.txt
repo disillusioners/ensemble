@@ -1,7 +1,7 @@
 === the whole-tree FAILED-set verdict (house canon) ===
-  BASE list: /tmp/flipprep-leg4/out/verdict/base.grepfull.input.txt
-  HEAD list: /tmp/flipprep-leg4/out/verdict/head.grepfull.input.txt
-  out dir:   /tmp/flipprep-leg4/out/verdict/sweep
+  BASE list: <scratch>
+  HEAD list: <scratch>
+  out dir:   <scratch>
   date(UTC): 2026-11-22T20:35:21Z
   collation: LC_ALL=C (pinned on BOTH sort and comm)
   BASE raw unique lines: 571   HEAD raw unique lines: 585
@@ -138,4 +138,4 @@
 === FINAL VERDICT ===
 NET-NEW is NOT EMPTY in at least one form — the whole-tree leg's net-new claim does NOT hold as stated.
 The per-id adjudication (each id in ISOLATION, 3 runs per side) is the next step.
-  the verdict log: /tmp/flipprep-leg4/out/verdict/sweep/sweep_digest_verdict.log
+  the verdict log: <scratch>

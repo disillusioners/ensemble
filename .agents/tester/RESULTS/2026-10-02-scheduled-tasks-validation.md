@@ -3,7 +3,7 @@
 - **Date:** 2026-10-02
 - **Commissioner:** leader (independent empirical TEST VALIDATION)
 - **Change set:** `8cebe211..3a939a76` (9 commits: feature phases 1–5, D4 fix, W4/W5, regression tests, tidier pass)
-- **Worktree:** `/home/nea/ensemble-src-wt-scheduled-tasks` (branch `feature/scheduled-tasks`, HEAD `3a939a76d8d18d07a7a3bf532cc532cc5aa3f385bc909` verified by every worker; shared checkout `/home/nea/ensemble-src` never touched; no daemon boot; no ports 9797/7979/8088 contact)
+- **Worktree:** `<worktree>` (branch `feature/scheduled-tasks`, HEAD `3a939a76d8d18d07a7a3bf532cc532cc5aa3f385bc909` verified by every worker; shared checkout `<abs-path>` never touched; no daemon boot; no ports 9797/7979/8088 contact)
 - **Method:** 7 parallel dispatched workers (val-pack, val-suites-core, val-suites-rest, val-tz, val-reg, val-rest, val-regress); dispatcher executed nothing directly. All runs `ENSEMBLE_SELF_ENV=dev`, `daemon.__file__` verified in-worktree on every leg, per-invocation `timeout` wrappers, no code changes / no quick fixes applied (independent-gate mandate).
 
 ## VERDICT: **FAIL** — 3 findings (F2 🔴, F1 🟠, F3 🟠); everything else green
@@ -33,7 +33,7 @@ Per the commission's verdict rule (conjunctive):
 | 2 | 157P / 0F / 0S | 0 | 21.88 s |
 
 - Identical test set AND execution order across runs (sorted + ordered diffs empty) — deterministic, zero flake.
-- Pack internals: dual-layer timeout (outer 600 s caller wrapper + pyproject `timeout=30`/thread via pytest-timeout); hermetic (TestClient `127.0.0.1:123`, no daemon boot, no live ports); aggregates adapter 85 + api 66 + e2e 6 = 157; `set -euo pipefail`, exit = pytest exit.
+- Pack internals: dual-layer timeout (outer 600 s caller wrapper + pyproject `timeout=30`/thread via pytest-timeout); hermetic (TestClient `<host>:<port>`, no daemon boot, no live ports); aggregates adapter 85 + api 66 + e2e 6 = 157; `set -euo pipefail`, exit = pytest exit.
 - Cosmetic: 9 identical pre-existing SQLAlchemy sqlite-datetime DeprecationWarnings per run.
 
 ## 2. Commissioned surface (item 2) — all 9 exact
@@ -54,7 +54,7 @@ Per the commission's verdict rule (conjunctive):
 
 ## 3. Integration happy path + one-uuid contract (item 3) — PROVEN
 
-All six contract legs verified with quoted assertions; two e2e coverage gaps were closed by a driver through the REAL adapter loop (`/tmp/schedval/happy_path_driver.py`, 2/2 PASS, 83 s):
+All six contract legs verified with quoted assertions; two e2e coverage gaps were closed by a driver through the REAL adapter loop (`<scratch>`, 2/2 PASS, 83 s):
 
 - **(a) one-shot → exactly ONE dispatch at due time, targeted agent:** e2e asserts `len(items) == 1` + `item.instance_id == seeded_instance`; due-time firing (e2e drove `_emit_scheduled_message()` manually) closed by driver: real loop, due=now+3 s, exactly 1 JobItem, no re-fire +5 s.
 - **(b) one-uuid `Task.work_id == JobItem.job_id`:** real `TaskRepository` read-back (`task.work_id == item.job_id` + uuid-parse + re-lookup identity); reinforced by real-stack dedup class.
@@ -67,7 +67,7 @@ Positive incidental: dispatch failures log ERROR loudly (driver's first failed a
 
 ## 4. TZ/DST spot-proofs (item 4) — driven, NOT trusted → **2 findings**
 
-Production code driven: `daemon/util/tz.py::resolve_timezone` + `anchor_local_to_utc` + `detect_host_local_timezone`; `daemon/services/scheduling_service.py::_compute_next_run` (croniter path). Driver `/tmp/schedval/tz_spotproof.py` computes all expectations itself from zoneinfo.
+Production code driven: `daemon/util/tz.py::resolve_timezone` + `anchor_local_to_utc` + `detect_host_local_timezone`; `daemon/services/scheduling_service.py::_compute_next_run` (croniter path). Driver `<scratch>` computes all expectations itself from zoneinfo.
 
 | Scenario | Independent expectation | Actual | Verdict |
 |---|---|---|---|
@@ -96,7 +96,7 @@ Consequence: since the D4 idempotency gate is one-shot-only by design (cron fire
 
 ## 6. REST surface (item 6) — R1–R8 covered
 
-6 behaviors covered by existing tests (cited file:line); 2 gaps closed by driver `/tmp/schedval/rest_gap_driver.py` (5/5 PASS, 4.69 s): R6 DELETE→GET round-trip (200 + `status="cancelled"` + `cancelled_at`) and R8 write-pause on PUT/trigger/start/stop (all 503; all 6 `is_write_paused` guards in `daemon/routers/schedules.py` fire). Write-pause is simulated via the established `mock_manager.is_write_paused = True` TestClient pattern. Tautology audit: no pure tautologies; 5 thin pass-through field assertions characterized (each retains an independent route-behavior assertion).
+6 behaviors covered by existing tests (cited file:line); 2 gaps closed by driver `<scratch>` (5/5 PASS, 4.69 s): R6 DELETE→GET round-trip (200 + `status="cancelled"` + `cancelled_at`) and R8 write-pause on PUT/trigger/start/stop (all 503; all 6 `is_write_paused` guards in `daemon/routers/schedules.py` fire). Write-pause is simulated via the established `mock_manager.is_write_paused = True` TestClient pattern. Tautology audit: no pure tautologies; 5 thin pass-through field assertions characterized (each retains an independent route-behavior assertion).
 
 ## 7. Regression neighborhood + attribution (item 7)
 
@@ -112,7 +112,7 @@ Consequence: since the D4 idempotency gate is one-shot-only by design (cron fire
 ### F3 🟠 — one new red attributable to the diff (test-debt, mechanical)
 `tests/services/test_instance_messaging_queue_routing.py::TestEnqueueMessageJobQueueIdResolution::test_manager_wrapper_forwards_queue_id` (:695) — exact-kwargs pin; the diff threads `idempotency_key=None` through the manager wrapper (`instance_messaging.py`, `manager.py` both in diff) and the pin was not updated. PASSES at BASE 8cebe211, FAILS at HEAD. One-line test fix (update expected call); **not applied** per the independent-gate no-fix mandate.
 
-BASE attribution leg: detached worktree `/tmp/schedval/base` @ 8cebe211, fresh `uv sync` venv, in-worktree import verified, removed after use.
+BASE attribution leg: detached worktree `<scratch>` @ 8cebe211, fresh `uv sync` venv, in-worktree import verified, removed after use.
 
 ## ensure.md status (scoped to this change set)
 
@@ -137,7 +137,7 @@ BASE attribution leg: detached worktree `/tmp/schedval/base` @ 8cebe211, fresh `
 
 ## Evidence
 
-Worker reports (verbatim) in tester session; driver scripts + logs under `/tmp/schedval/` (pack_run{1,2}.log, core_{1..3}.log, rest_{1..8}.log, tz_spotproof.py, rest_gap_driver.py, happy_path_driver.py, base-leg logs).
+Worker reports (verbatim) in tester session; driver scripts + logs under `<scratch>` (pack_run{1,2}.log, core_{1..3}.log, rest_{1..8}.log, tz_spotproof.py, rest_gap_driver.py, happy_path_driver.py, base-leg logs).
 
 ---
 
@@ -158,7 +158,7 @@ Worker reports (verbatim) in tester session; driver scripts + logs under `/tmp/s
 | Pack + suites exact | ✅ 164P/0F/0S ×3 deterministic; 9/9 suites exact (92/12/66/52/16/8/23/14/6) |
 | No new reds | ✅ red set = prior 36 − 1 (F3 green); zero new/changed-signature reds |
 
-## F2 verification detail (driver `/tmp/schedval/tz_reproof.py`, 26 scenarios, expectations computed from zoneinfo in-driver)
+## F2 verification detail (driver `<scratch>`, 26 scenarios, expectations computed from zoneinfo in-driver)
 
 - **Daily `0 6 * * *` NY:** Mar 7 11:00Z · **Mar 8 EXACTLY ONE 10:00Z** (old 09:00Z phantom dead — 3-call adversarial window probe all land 10:00Z, 0 warnings) · Mar 9 10:00Z · Oct 31 10:00Z · **Nov 1 EXACTLY ONE 11:00Z** (old 12:00Z drift dead) · Nov 2 11:00Z. Chain gaps 24h±DST correct; no duplicate dates.
 - **In-gap `30 2 * * *`:** Mar 7 07:30Z · **Mar 8 07:00Z (first-existing 03:00 EDT, +2 expected gap-shift WARNs)** · Mar 9 06:30Z. Monotonic guard does NOT skip the legitimate repair (probe from seed 07:30:01Z Mar 7).
@@ -190,7 +190,7 @@ Empirical basis (H3 hourly fold-night enumeration + I-scenarios): wrapper fires 
 1. **F4 fix** (date-source change in the reconstruct path + `0 23` fall-back regression from post-fire seed) → then a targeted re-drive of F4 + C/D/E/G scenarios (~5 min worker) clears the last blocker.
 2. Doc pass: fold rationale wording (condition 1) + literal/non-literal fold residual note (condition 2).
 
-Evidence: worker reports in session; `/tmp/schedval/tz_reproof.py`, `/tmp/schedval2/pack_run{1,2,2b}.log`, suite logs.
+Evidence: worker reports in session; `<scratch>`, `<scratch>{1,2,2b}.log`, suite logs.
 
 ---
 
@@ -209,7 +209,7 @@ Evidence: worker reports in session; `/tmp/schedval/tz_reproof.py`, `/tmp/schedv
 | Pack + suites exact | ✅ 166P/0F/0S ×2 deterministic (growth 164→166 = exactly 2 F4 regressions, additions-only); suites 9/9 (94/13/66/52/16/8/23/14/6); F3 pin green; concurrency 98P/0F/74S; dev.sh flag |
 | Doc conditions verbatim (item 4) | ⚠️ **(a) NOT landed — self-contradictory wording; (b) partial** → pre-merge doc correction (below), non-gating |
 
-## F4 verification detail (driver `/tmp/schedval/tz_f4.py`, 31 scenarios)
+## F4 verification detail (driver `<scratch>`, 31 scenarios)
 
 `0 23 * * *` NY: Oct 30 seed → Oct 31 23:00 EDT (03:00Z) · **Oct 31 23:00 EDT post-fire seed → Nov 1 23:00 EST = 04:00Z Nov 2 (the F4 leg — was Nov 3 04:00Z)** · Nov 1 00:00 EDT seed → same Nov 1 23:00 EST · Nov 1 23:00 EST post-fire seed → Nov 2 23:00 EST (04:00Z Nov 3). Exactly-once window walk: 1 unique fire, no Oct 31 duplicate, no Nov 2 skip, 0 warnings. Spring mirror `0 0 * * *`: Mar 8 00:00 EST = 05:00Z single fire (no phantom/skip); Mar 9 → 04:00Z.
 
@@ -234,4 +234,4 @@ tz-suite rename adjudicated: `test_same_date_phantom_advances_and_logs_warning` 
 
 Gate history: round 1 FAIL (F1+F2+F3) @ 3a939a76 → re-gate FAIL (F4) @ 34b4db96 → **closing gate PASS** @ 0cf56de0. Feature is empirically merge-ready pending the 2-minute decisions.md doc correction.
 
-Evidence: worker reports in session; `/tmp/schedval/tz_f4.py`, `/tmp/schedval3/pack_run{1,2}.log`, suite logs.
+Evidence: worker reports in session; `<scratch>`, `<scratch>{1,2}.log`, suite logs.

@@ -1,8 +1,8 @@
 # TEST RESULTS — sonic relcur-pointer (integration / TEST half)
 
 - Verdict: **TEST: PASS**
-- Tree: worktree `/home/nea/ensemble-src-wt-relcur`, branch `sonic/relcur-pointer`, tip `27f913009`; base `a1130e257` (verified ancestor).
-- Fences: worktree `.env` only (dev `ensemble_dev` @127.0.0.1:5432, `DAEMON_PORT=8079`); all pytest runs with 5× `POSTGRES_*` + `DATABASE_URL` unset and `ENSEMBLE_SELF_ENV=dev`; no live promote, no `promote.sh`, no writes to live tree.
+- Tree: worktree `<worktree>`, branch `sonic/relcur-pointer`, tip `27f913009`; base `a1130e257` (verified ancestor).
+- Fences: worktree `.env` only (dev `ensemble_dev` @`<host>`:`<pg-port>`, `DAEMON_PORT=8079`); all pytest runs with 5× `POSTGRES_*` + `DATABASE_URL` unset and `ENSEMBLE_SELF_ENV=dev`; no live promote, no `promote.sh`, no writes to live tree.
 
 ## Packs (all timeout-wrapped)
 | pack | result |
@@ -32,5 +32,5 @@
 
 ## Read-only corroboration
 - `bash -n` on `lib.sh`, `promote.sh`, `pointer-alias-repair.sh`: OK.
-- Live pointers: `/home/nea/agents-ensemble/current` → `releases/v0.31.42`; `/home/nea/agents-ensemble/releases/current` → `v0.31.42` (repaired, healthy).
+- Live pointers: `<abs-path>` → `releases/v0.31.42`; `<abs-path>` → `v0.31.42` (repaired, healthy).
 - Staged binary sha256 `8509ed12af66048cf246cebb41e4fadfc70af12314c43f3428164d474a8d8107` matches handoff 4-way value.

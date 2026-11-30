@@ -54,7 +54,7 @@ Practical form:
 
 ## Recovery (for the record)
 
-The PACKS.md block was recoverable because its source text had been staged to `/tmp` before the
+The PACKS.md block was recoverable because its source text had been staged to `<scratch>` before the
 write; the recipe section was re-typed from the session transcript. Both were then re-applied and
 committed in the same sitting. Total loss: one re-application cycle, no gate result invalidated
 (the FE legs' per-leg results were captured before the revert and are unaffected by a docs-only

@@ -27,7 +27,7 @@ Full-dir sweeps warranted (not reduced): change intersects the job/task/queue ex
 
 ## ENV safety (ambient LIVE hazard)
 
-Ambient `POSTGRES_DB=ensemble_prod` @ 10.44.0.2:5432 confirmed present in worker shells. All 8 dispatches carried the mandatory `unset POSTGRES_PASSWORD POSTGRES_HOST POSTGRES_USER POSTGRES_PORT POSTGRES_DB POSTGRES_URL DATABASE_URL` block; each worker verified `env | grep -i postgres` empty pre-run. Boot gate engine log confirmed `localhost:5432/ensemble_dev` (dev.sh .env guard overrode ambient LIVE vars — designed protection fired). Live 9797 / demo 7979 / self 8088 untouched throughout. Parked mission f27e2d15 untouched (in-process synthetic fixtures only, ids `scn-*`).
+Ambient `POSTGRES_DB=ensemble_prod` @ `<host>`:`<pg-port>` confirmed present in worker shells. All 8 dispatches carried the mandatory `unset POSTGRES_PASSWORD POSTGRES_HOST POSTGRES_USER POSTGRES_PORT POSTGRES_DB POSTGRES_URL DATABASE_URL` block; each worker verified `env | grep -i postgres` empty pre-run. Boot gate engine log confirmed `<host>:<pg-port>/ensemble_dev` (dev.sh .env guard overrode ambient LIVE vars — designed protection fired). Live 9797 / demo 7979 / self 8088 untouched throughout. Parked mission f27e2d15 untouched (in-process synthetic fixtures only, ids `scn-*`).
 
 ---
 
@@ -67,7 +67,7 @@ Setup: mission `scn-mission-001`, 13 receipts = 9 already-terminal + 4 live.
 | Gate | Result | Evidence |
 |---|---|---|
 | dev.sh static (`--timeout-graceful-shutdown 10`) | ✅ PASS | dev.sh:102 |
-| dev.sh boot | ✅ PASS | engine `localhost:5432/ensemble_dev`; livez 200 (14s), readyz 200 (db/queue/services true); clean 1s shutdown; live daemons untouched |
+| dev.sh boot | ✅ PASS | engine `<host>:<pg-port>/ensemble_dev`; livez 200 (14s), readyz 200 (db/queue/services true); clean 1s shutdown; live daemons untouched |
 | Full `tests/job_queue/` | 🟢 GREEN MODULO KNOWN | 13F/1,860P/38S of 1,911 in ~64s; **0 NEW reds**; all 13 adjudicated KNOWN (verbatim signatures) |
 | Full `tests/unit/tools/` | ✅ PASS | 2,840P/0F/6S/5-deselected in 41.6s; +103 net-new vs baseline (branch growth) |
 | concurrency_atomic (ensure.md Core) | ✅ PASS | 98P/0F/74S in 68s; observer race + no-sync-DB-on-loop thread-identity tests green |
@@ -77,7 +77,7 @@ Setup: mission `scn-mission-001`, 13 receipts = 9 already-terminal + 4 live.
 
 Documented families: 3× Site1 MagicMock-JSON (@repository.py:2602) + 4× instance-derived-status (incl. observer-skip + phase2) + 1× dev_sh hardcoded-path + 3× settled-rename + 2× census drift + 1× wedge_resolver event-loop = 14. This run: 13 in-dir (wedge_resolver PASSED — timing-flake, treat flake-susceptible). enqueue_shared idle→running drift lives at `tests/test_enqueue_shared.py` (outside this dir) — covered by A/B below.
 
-**A/B spot-check vs clean base 6ed47fca (detached worktree /tmp/jw-ab-base, editable-install trap mitigated):** 4/4 FAIL→FAIL with byte-identical signatures — 3× TestSite1InlineMirrorFinalize (`TypeError MagicMock not JSON serializable` @ repository.py:2602) + enqueue_shared `assert 2 == 1` idle→running. **Pre-existing confirmed; developer's stash-verified claim independently corroborated.** Worktree removed post-run.
+**A/B spot-check vs clean base 6ed47fca (detached worktree `<scratch>`, editable-install trap mitigated):** 4/4 FAIL→FAIL with byte-identical signatures — 3× TestSite1InlineMirrorFinalize (`TypeError MagicMock not JSON serializable` @ repository.py:2602) + enqueue_shared `assert 2 == 1` idle→running. **Pre-existing confirmed; developer's stash-verified claim independently corroborated.** Worktree removed post-run.
 
 ### ensure.md Validation Results (Core, blast-radius scoped)
 

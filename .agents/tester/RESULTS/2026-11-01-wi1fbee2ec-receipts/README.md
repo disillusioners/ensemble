@@ -7,8 +7,8 @@
   code; drift diff proven non-executable — see gate-evidence/wi1f-g3-drift-evidence.txt) and the
   receipt snapshots verbatim for M2/M4/M6 (child_reports.py byte-identical at HEAD).
 - harness/: the re-runner (run_receipt.sh) + run_mutation.sh + m1..m8.py + backup.py, ADAPTED from
-  /tmp/wi1fbee2ec-mut (WT= repointed to the isolated mutation worktree /home/nea/ensemble-src-wt-obligation-mut).
-  Resolves the claimed-but-uncommitted discrepancy: the original existed only in /tmp (git log --all
+  `<scratch>` (WT= repointed to the isolated mutation worktree `<worktree>`).
+  Resolves the claimed-but-uncommitted discrepancy: the original existed only in `<scratch>` (git log --all
   empty by path and -S); committing it here makes the claim true and durable.
 - gate-evidence/: per-lane run logs (G1/G2 base+head, G3 legs, G5 packs, G7, G9 driver+accounting+
   disposition probes, G10 legs). PG password material excluded/redacted.

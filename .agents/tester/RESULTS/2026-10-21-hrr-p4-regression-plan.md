@@ -2,7 +2,7 @@
 
 **TIP:** `4641b17d5f3bc644b0a0dfd5c2acafa75b86333c`
 **TRUE pre-fix BASE:** `4c888fbbbe630ebf0c52877beda0a1b839f7cbd5`
-**Base worktree:** `/tmp/hrr-base-4c888fbb` (shared, READ-ONLY) — created by lane `a756e31a`.
+**Base worktree:** `<scratch>` (shared, READ-ONLY) — created by lane `a756e31a`.
 
 ## Method (net-new-failure discipline)
 
@@ -50,13 +50,13 @@ as a pass.
 
 ## Per-partition lane contract
 
-1. Build the EXPLICIT file list (`ls`/glob) and write it to `/tmp/hrr-part-<id>.list`.
-2. **TIP leg:** `cd <tip worktree> && .venv/bin/pytest $(cat /tmp/hrr-part-<id>.list) --tb=no -q -rf`
-   → parse the `FAILED <nodeid> - <class>` lines into `/tmp/hrr-part-<id>.tip-failed.txt`.
+1. Build the EXPLICIT file list (`ls`/glob) and write it to `<scratch><id>.list`.
+2. **TIP leg:** `cd <tip worktree> && .venv/bin/pytest $(cat <scratch><id>.list) --tb=no -q -rf`
+   → parse the `FAILED <nodeid> - <class>` lines into `<scratch><id>.tip-failed.txt`.
    Record: collected / passed / failed / errors / skipped / deselected / xfailed.
 3. **BASE leg:** the IDENTICAL command from the base worktree with the base interpreter
-   (path + cwd reported by lane `a756e31a`) → `/tmp/hrr-part-<id>.base-failed.txt`.
-   **The base leg MUST import-prove** `daemon.__file__` inside `/tmp/hrr-base-4c888fbb` — a base
+   (path + cwd reported by lane `a756e31a`) → `<scratch><id>.base-failed.txt`.
+   **The base leg MUST import-prove** `daemon.__file__` inside `<scratch>` — a base
    leg that imports the TIP tree is void.
 4. Diff the two FAILED lists → net-new set, red-at-base set, fixed-by-this-branch set.
 5. **Flaky re-proof:** any node that failed on ONE leg only (tip-fail+base-pass, or the reverse)
@@ -75,17 +75,17 @@ as a pass.
   INSIDE the child:
   `env -u POSTGRES_HOST -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_PORT -u POSTGRES_URL -u DATABASE_URL_POSTGRES -u PGHOST -u PGPORT -u PGDATABASE -u PGUSER -u PGPASSWORD -u PGPASSFILE -u PGSSLMODE -u PGSERVICE -u PGSERVICEFILE -u SSL_CERT_FILE -u SSL_CERT_DIR -u ENSEMBLE_SELF_ENV -u ENSEMBLE_UPGRADE_LIVE sh -c '[ "${POSTGRES_DB:-}" != "ensemble_prod" ] || { echo "FENCE BREACH"; exit 1; }; exec "$@"' sh …`
 - The scrub must be IDENTICAL on both legs — that is part of "identical commands".
-- Never touch: live daemon (:9797), live demo (:7979), `/home/nea/agents-ensemble`,
+- Never touch: live daemon (:9797), live demo (:7979), `<abs-path>`,
   `10.44.0.2/ensemble_prod`, port 8088, `/etc/systemd/system/*`.
 - The base worktree is **READ-ONLY** for regression lanes: do not write into it (no venv
-  creation, no caches that change tracked files). If a lane needs a writable artifact, use /tmp.
+  creation, no caches that change tracked files). If a lane needs a writable artifact, use `<scratch>`.
 
 ## PG-marked partition (D3) — special
 
 `tests/postgres/` + `tests/vfy_pg/` are `postgres`-marked and are DESELECTED under the default
 addopts. This lane runs them with the marker ENABLED, against a **throwaway local PG16 role+DB**
 (`sudo -n -u postgres psql -c "CREATE ROLE … LOGIN PASSWORD …"` + `CREATE DATABASE … OWNER …`;
-`POSTGRES_*` pointed at 127.0.0.1:5432). NEVER `ensemble_prod`, NEVER 10.44.0.2, NEVER grant
+`POSTGRES_*` pointed at `<host>`:`<pg-port>`). NEVER `ensemble_prod`, NEVER 10.44.0.2, NEVER grant
 CREATEDB to a shared role. If the house `ensemble_sandbox` DB name is REQUIRED by the tests and
 does not exist locally, create a purpose-named DB and report the name mismatch as a fact — or,
 if the tests hard-require `ensemble_sandbox`, provision it, run, and DROP it, reporting both.

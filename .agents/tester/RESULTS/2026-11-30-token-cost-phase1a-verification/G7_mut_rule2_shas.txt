@@ -1,2 +1,2 @@
 === BEFORE sha256 ===
-a690db20096462868de5c462d04c7eb66869197a338a878fcf8ba658e296d5df  /tmp/tc-p1a-clone/daemon/services/_blueprint_scope.py
+a690db20096462868de5c462d04c7eb66869197a338a878fcf8ba658e296d5df  <scratch>

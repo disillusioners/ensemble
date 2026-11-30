@@ -9,15 +9,15 @@
 
 | Item | Value |
 |---|---|
-| Worktree | `/home/nea/ens-src-wt-r18` (branch `feature/spawn-hot-auto-enqueue`) |
+| Worktree | `<abs-path>` (branch `feature/spawn-hot-auto-enqueue`) |
 | Commission commit | `6cb0a2ec` ("chore: R18 hygiene bundle") |
 | Actual branch tip under test | `d4eeecad` ("test: pin message_id field in F2 census test (review W1)") — one test-only commit on top of 6cb0a2ec; `git describe` = `v0.16.12-25-gd4eeecad` |
 | Daemon version (livez) | `0.16.12` |
 | Port | 8079 ONLY (pid 3558741 during run; verified via `ss -tlnp` before killing predecessor) |
-| DB | PostgreSQL `ensemble_dev` @ 127.0.0.1:5432 (user `ensemble_dev_app`) — see isolation evidence |
-| Data dir | `/home/nea/dev-daemon-8079-r18/data` (ensemble.json copied verbatim from `/home/nea/dev-daemon-8079-srcfix/data/ensemble.json`) |
-| Boot wrapper | `/tmp/r18-boot.sh` (env-scrub → source `/home/nea/dev-daemon-8079-v0.16.11/boot.env` → `ENSEMBLE_DATA_DIR=/home/nea/dev-daemon-8079-r18/data` → `cd /home/nea/ens-src-wt-r18 && exec .venv/bin/python -m daemon`) |
-| Prior daemon freed | pid 3392589 (`python -m daemon`, cwd `/home/nea/ens-src-wt-snapshotfix`, PORT=8079 verified via `ps -fp` + `/proc environ`) — killed by pid, never by name; 9797/7979/8088 untouched |
+| DB | PostgreSQL `ensemble_dev` @ `<host>`:`<pg-port>` (user `ensemble_dev_app`) — see isolation evidence |
+| Data dir | `<abs-path>` (ensemble.json copied verbatim from `<abs-path>`) |
+| Boot wrapper | `<scratch>` (env-scrub → source `<abs-path>` → `ENSEMBLE_DATA_DIR=<abs-path>` → `cd <abs-path> && exec .venv/bin/python -m daemon`) |
+| Prior daemon freed | pid 3392589 (`python -m daemon`, cwd `<abs-path>`, PORT=8079 verified via `ps -fp` + `/proc environ`) — killed by pid, never by name; 9797/7979/8088 untouched |
 
 **Boot-pattern provenance note:** the referenced pattern doc
 `.agents/tester/RESULTS/2026-10-04-agent-snapshot-v1-dev-e2e.md` was **MISSING from disk AND git** in
@@ -28,9 +28,9 @@ ENSEMBLE_DATA_DIR observed live before kill).
 
 ### Isolation evidence (all four, mandatory)
 
-a. **Engine line** (`/home/nea/dev-daemon-8079-r18/logs/daemon-r18.stdout.log:14`):
+a. **Engine line** (`<abs-path>:14`):
    ```
-   14:50:42 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: 127.0.0.1:5432/ensemble_dev
+   14:50:42 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev
    ```
 b. **livez** (poll hit after ~8s): `{"status":"alive","uptime_seconds":0.74,"version":"0.16.12"}` — branch version, NOT 0.16.11 ✓
 c. **readyz**: `{"status":"ready","components":{"database":true,"queue_freshness":true,"services":true},...}` ✓
@@ -55,10 +55,10 @@ Snapshot-create gate: `PUT /api/settings/snapshot-create {"enabled": true}` → 
 - **Parent agent:** `tester` (holds `instance` category → `spawn_hot_instance`; AND `snapshot_create`/`snapshot_search` — the only candidate satisfying the same-parent snapshot+spawn requirement; ari excluded by design, `worker`/`explorer` lack the instance category).
 - **Child agent:** `worker` (in tester's `team_members=['explorer','worker']` + implied {kb-writer, image-reader}).
   ⚠️ Deviation from the suggested `wanderer` child: **wanderer is NOT in tester's allow-set** — spawning it would deterministically hit the E4 permission gate (`_check_team_membership`, daemon/tools/_auth.py:54; effective allow-set verified in the live E4 error text). The commission explicitly allows "another lightweight agent you confirm". `wanderer` was used for E4 instead — a guaranteed-denied pairing.
-- **Parent instance:** `b986c31e-83f5-485c-9381-78d14fcbaa89` (created 14:54:17Z, project `d395d775-853f-432a-8598-66f94b77fd66`, fresh project `r18-e2e-auto-dispatch` created for the run).
-- **Warm baseline:** parent called `snapshot_create` on itself → snapshot `cb75f8ba-7dd0-4179-8aa2-8843ed317f6c` (tool result status "running"; DB row flipped to `active` before the spawn — verified via read-only psql).
+- **Parent instance:** `<uuid>` (created 14:54:17Z, project `<uuid>`, fresh project `r18-e2e-auto-dispatch` created for the run).
+- **Warm baseline:** parent called `snapshot_create` on itself → snapshot `<uuid>` (tool result status "running"; DB row flipped to `active` before the spawn — verified via read-only psql).
 - Poll method: `GET /api/instances/{id}` + `GET /api/instances/{id}/messages` every 5s; children received **NO follow-up message** in E1–E4 (E5's manual follow-up is the scenario itself).
-- All artifacts: `/home/nea/dev-daemon-8079-r18/logs/e2e-artifacts/` (raw JSON payloads, poll transcripts, census greps).
+- All artifacts: `<abs-path>` (raw JSON payloads, poll transcripts, census greps).
 
 ---
 
@@ -82,7 +82,7 @@ Step timings (UTC):
 Tool-result JSON captured verbatim from parent's reply:
 
 ```json
-{"instance_id": "979cdaa9-a4e8-4874-8a99-b70b6df5dc55", "started": "warm", "snapshot_id": "cb75f8ba-7dd0-4179-8aa2-8843ed317f6c", "staleness": {"snapshot_age_days": 0.001, "freshness": "fresh", "warnings": [], "repo_state": null}, "hint": "Warm-started from snapshot cb75f8ba-7dd0-4179-8aa2-8843ed317f6c (age 0.001d; tags project:d395d775-853f-432a-8598-66f94b77fd66, agent:tester, role:tester, lineage:b986c31e-83f5-485c-9381-78d14fcbaa89, runtime:0.16.12, kind:investigation, subsystem:snapshot, topic:r18-e2e-warm) — auto-dispatched as first turn (do NOT call send_message again — the child is already working on this task)", "error": null}
+{"instance_id": "<uuid>", "started": "warm", "snapshot_id": "<uuid>", "staleness": {"snapshot_age_days": 0.001, "freshness": "fresh", "warnings": [], "repo_state": null}, "hint": "Warm-started from snapshot <uuid> (age 0.001d; tags project:<uuid>, agent:tester, role:tester, lineage:<uuid>, runtime:0.16.12, kind:investigation, subsystem:snapshot, topic:r18-e2e-warm) — auto-dispatched as first turn (do NOT call send_message again — the child is already working on this task)", "error": null}
 ```
 
 **Warm-ordering check (step 5)** — child message history `e1-child-messages.json`:
@@ -103,20 +103,20 @@ Child final answer: "✅ Task Complete: Computed 17 × 23 … **391** (verified 
 spawn-call → completion ≈ **33.6s** (deadline 4 min ✓). Tool result:
 
 ```json
-{"instance_id": "2a2d53eb-8d0a-4238-8029-acd679f82099", "started": "cold", "snapshot_id": null, "staleness": {}, "hint": "No matching snapshot — spawned cold (searched: Compute 12+30, state the result, then finish.; reason: no-hit) — auto-dispatched as first turn (do NOT call send_message again — the child is already working on this task)", "error": null}
+{"instance_id": "<uuid>", "started": "cold", "snapshot_id": null, "staleness": {}, "hint": "No matching snapshot — spawned cold (searched: Compute 12+30, state the result, then finish.; reason: no-hit) — auto-dispatched as first turn (do NOT call send_message again — the child is already working on this task)", "error": null}
 ```
 
 Child history has **NO digest block** (cold parity ✓): system → project ctx → skills ctx → task → answer "**12 + 30 = 42**". Auto-started with no follow-up ✓.
 
 ### E3 — Census log: **PASS**
 
-Verbatim lines from `/home/nea/dev-daemon-8079-r18/logs/daemon-r18.stdout.log` (the daemon's only log sink in this boot pattern; no file log written under data/logs):
+Verbatim lines from `<abs-path>` (the daemon's only log sink in this boot pattern; no file log written under data/logs):
 
 ```
-14:56:10 - daemon.tools.snapshot_tools - INFO - [SnapshotSpawnWarm] {"snapshot_id": "cb75f8ba-7dd0-4179-8aa2-8843ed317f6c", "new_instance_id": "979cdaa9-a4e8-4874-8a99-b70b6df5dc55", "counter": "spawn_warm", "project_id": "d395d775-853f-432a-8598-66f94b77fd66"}
-14:56:10 - daemon.tools.snapshot_tools - INFO - [SnapshotAutoDispatch] {"event": "spawn_hot_auto_dispatch", "caller_iid": "b986c31e-83f5-485c-9381-78d14fcbaa89", "target_iid": "979cdaa9-a4e8-4874-8a99-b70b6df5dc55", "content_len": 45, "message_id": "1540ffed-2157-4f80-b34b-4fe03006d98a"}
-14:57:27 - daemon.tools.snapshot_tools - INFO - [SnapshotAutoDispatch] {"event": "spawn_hot_auto_dispatch", "caller_iid": "b986c31e-83f5-485c-9381-78d14fcbaa89", "target_iid": "2a2d53eb-8d0a-4238-8029-acd679f82099", "content_len": 45, "message_id": "85fa9cef-acac-4ff5-9544-8df2c1d41a4c"}
-14:59:52 - daemon.tools.snapshot_tools - INFO - [SnapshotAutoDispatch] {"event": "spawn_hot_auto_dispatch", "caller_iid": "b986c31e-83f5-485c-9381-78d14fcbaa89", "target_iid": "fc288cf5-b38d-4d62-bbd0-00d775eddf02", "content_len": 46, "message_id": "c1b57037-b860-4680-9d4d-45efe438580e"}
+14:56:10 - daemon.tools.snapshot_tools - INFO - [SnapshotSpawnWarm] {"snapshot_id": "<uuid>", "new_instance_id": "<uuid>", "counter": "spawn_warm", "project_id": "<uuid>"}
+14:56:10 - daemon.tools.snapshot_tools - INFO - [SnapshotAutoDispatch] {"event": "spawn_hot_auto_dispatch", "caller_iid": "<uuid>", "target_iid": "<uuid>", "content_len": 45, "message_id": "<uuid>"}
+14:57:27 - daemon.tools.snapshot_tools - INFO - [SnapshotAutoDispatch] {"event": "spawn_hot_auto_dispatch", "caller_iid": "<uuid>", "target_iid": "<uuid>", "content_len": 45, "message_id": "<uuid>"}
+14:59:52 - daemon.tools.snapshot_tools - INFO - [SnapshotAutoDispatch] {"event": "spawn_hot_auto_dispatch", "caller_iid": "<uuid>", "target_iid": "<uuid>", "content_len": 46, "message_id": "<uuid>"}
 ```
 
 Exactly one line per dispatched spawn (E1 warm, E2 cold, E5); **zero lines for E4 (blocked)** ✓. `content_len` matches each task byte-length (45/45/46).
@@ -136,7 +136,7 @@ Absence evidence:
 
 ### E5 — No-double-enqueue smoke (auto + manual follow-up): **PASS**
 
-- Spawn (topic:r18-e5-double-echo) → cold, child `fc288cf5-b38d-4d62-bbd0-00d775eddf02`, auto-dispatched at 14:59:52.4 (census), auto answer "100 − 58 = **42**" at 15:00:02.9.
+- Spawn (topic:r18-e5-double-echo) → cold, child `<uuid>`, auto-dispatched at 14:59:52.4 (census), auto answer "100 − 58 = **42**" at 15:00:02.9.
 - Manual legacy follow-up POSTed at 15:00:07.1 ("Legacy-habit follow-up (E2E): ALSO compute 7*7…") → arrived as a new user turn at 15:00:16.8 → second answer "7 × 7 = **49**" at 15:00:23.4; status completed 15:00:27; **no crash**.
 - History shows BOTH messages: auto-dispatched task turn AND manual follow-up turn, each with its own assistant completion — v1 behavior honestly documented: the manual message does NOT collide, dedupe, or abort the auto-dispatched turn; the child simply processes two sequential turns.
 
@@ -184,6 +184,6 @@ branch tip 6cb0a2ec; key commits 4e5d14f4, b9982225, ba963551, 6cb0a2ec.
 Final verified proof lives in the commission report; the steps below are the executed procedure.)
 
 - R18 daemon (pid 3558741, verified owner of 8079 via `ss -tlnp` immediately before kill) stopped.
-- 8079 restored to frozen v0.16.11 via `bash /home/nea/dev-daemon-8079-v0.16.11/boot.sh`; livez re-verified: version 0.16.11, engine line `ensemble_dev`.
-- Worktrees removed from the main repo: `/tmp/r18-base-2ae91046` and `/home/nea/ens-src-wt-r18` (evidence commit confirmed in `git log` of the branch ref first).
-- Main tree `/home/nea/ensemble-src` never modified (verification-only commission; single commit = this evidence file on the feature branch).
+- 8079 restored to frozen v0.16.11 via `bash <abs-path>`; livez re-verified: version 0.16.11, engine line `ensemble_dev`.
+- Worktrees removed from the main repo: `<scratch>` and `<abs-path>` (evidence commit confirmed in `git log` of the branch ref first).
+- Main tree `<abs-path>` never modified (verification-only commission; single commit = this evidence file on the feature branch).

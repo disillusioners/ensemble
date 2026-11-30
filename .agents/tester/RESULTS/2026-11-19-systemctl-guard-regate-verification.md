@@ -4,12 +4,12 @@
 **Tip under test:** `eb520859f7d88ed27769e957e967809ca63de388` (branch `fix/systemctl-guard-pipe-shapes`)
 **Pre-revision tip:** `4d2c54487614bcb9c9c56132c136d89a1fb055ca` · **Base:** `c36c3e07c2f00947cd1257a7d1fc01190c56c376`
 **Scratch worktrees (mine, created and removed for this gate):**
-`/home/nea/ensemble-src-wt-guard-reverify` @ `eb520859f` ·
-`/home/nea/ensemble-src-wt-guard-pre` @ `4d2c54487` ·
-`/home/nea/ensemble-src-wt-guard-rebase` @ `c36c3e07c` — each with its own
+`<worktree>` @ `eb520859f` ·
+`<worktree>` @ `4d2c54487` ·
+`<worktree>` @ `c36c3e07c` — each with its own
 `uv sync` venv (Python 3.14.7), `daemon.__file__` proved to resolve INSIDE the
 worktree, the lane fence `.env` copied in (mode 600, `POSTGRES_DB=ensemble_dev`,
-`POSTGRES_USER=ensemble_dev_app`, `127.0.0.1:5432`, `PORT=8079`,
+`POSTGRES_USER=ensemble_dev_app`, `<host>:<pg-port>`, `PORT=8079`,
 `ENSEMBLE_SELF_ENV=dev`, `grep -c ensemble_prod .env` = **0**), and
 `git status --porcelain --untracked-files=all` clean before and after every leg.
 All probing ran from the worktree root; every live-pattern literal was
@@ -77,7 +77,7 @@ all entry points and both seams:
 | `timeout 5 env -S '…'` | AG-1 |
 | `if env -S '…'; then true; fi` | AG-1 |
 | `cat <<'EOF' \| cat \| bash` (mutating body) | AG-2 |
-| `cat <<'EOF' \| tee /tmp/x \| bash` | AG-2 |
+| `cat <<'EOF' \| tee <scratch> \| bash` | AG-2 |
 | `cat <<'EOF' \| cat \| at now` | AG-2 |
 | `xargs systemd-run systemctl restart <U>` | AG-3 |
 | `xargs su -c '…'` | AG-3 |
@@ -201,9 +201,9 @@ claimed 79 (N-01).**
 
 New safety properties, all verified **empirically**:
 * **refuses a dirty tree** → `REFUSED M6g: … is not clean in git` ✓
-* **refuses a non-worktree** → pointed at `/home/nea/ensemble-src` (`.git` is a
+* **refuses a non-worktree** → pointed at `<abs-path>` (`.git` is a
   directory): `REFUSED: … is not a linked worktree (.git is not a FILE)`; same
-  for a plain `/tmp` directory ✓
+  for a plain `<scratch>` directory ✓
 * **`--leg both` no longer exists** → `error: argument --leg: invalid choice:
   'both' (choose from 'all', 'M6g', … 'M7h')` ✓
 * **child pytest env scrubbed of `POSTGRES_*`** → `_SCRUB_ENV` tuple
@@ -216,7 +216,7 @@ New safety properties, all verified **empirically**:
   unambiguous)
 
 **M6j isolation (my first pass's F-02) — CLOSED.** My own single-defence plants
-at tip (`/tmp/guard_verify/regate_mutation.py`, own anchors):
+at tip (`<scratch>`, own anchors):
 
 | plant | reds | which pins |
 |---|---|---|
@@ -266,12 +266,12 @@ ALLOW pin** (`tests/…:215-217`). **F-02 is closed.**
 
 ### G6 — CLEANUP — **PASS (already clean)**
 
-`/tmp/wt-base-c36c`, `/tmp/wt-mut-fin` and `/tmp/wt-mut-w5` were **already
+`<scratch>`, `<scratch>` and `<scratch>` were **already
 absent** from the filesystem; `git worktree remove --force` on each correctly
 returned `not a working tree`. `git worktree prune -v` ran clean and
 `.git/worktrees/` holds **no** stale records for them. The three PROTECTED
-worktrees are untouched and still registered: `/tmp/skillfix-regbase`
-(`0181dadbf`), `/tmp/vmr-base3` (`85ed86b46`), `/tmp/wt-b2` (`e387d2297`) ✓.
+worktrees are untouched and still registered: `<scratch>`
+(`0181dadbf`), `<scratch>` (`85ed86b46`), `<scratch>` (`e387d2297`) ✓.
 My own three scratch worktrees are removed at the end of this gate.
 
 ### G7 — WRITE + COMMIT — **DONE**
@@ -328,11 +328,11 @@ This file, committed as the ONLY change (explicit pathspec, no push).
 
 | artefact | path |
 |---|---|
-| delta probe (G1/G2, 102 shapes × 3 commits) | `/tmp/guard_verify/regate_probe.py` + `regate_{tip,pre,base}.json` |
-| delta differ (base→tip and pre→tip) | `/tmp/guard_verify/regate_diff.py`, `rev_diff.py` + `regate_delta.json`, `rev_delta.json` |
-| single-defence mutation legs (G4/M6j isolation) | `/tmp/guard_verify/regate_mutation.py` |
-| pack legs (G3) | `/tmp/guard_verify/g3_{tip,base}.log`, `g3_runner.log` |
-| mutation harness run (G4) | `/tmp/guard_verify/m7_all.log` |
+| delta probe (G1/G2, 102 shapes × 3 commits) | `<scratch>` + `regate_{tip,pre,base}.json` |
+| delta differ (base→tip and pre→tip) | `<scratch>`, `rev_diff.py` + `regate_delta.json`, `rev_delta.json` |
+| single-defence mutation legs (G4/M6j isolation) | `<scratch>` |
+| pack legs (G3) | `<scratch>{tip,base}.log`, `g3_runner.log` |
+| mutation harness run (G4) | `<scratch>` |
 
 **Verdict: PASS-WITH-NOTES — every gate finding is closed and verified on the
 real seams; the notes are doc-accuracy items (N-01, N-02, N-04) plus one

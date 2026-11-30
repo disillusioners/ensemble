@@ -1,7 +1,7 @@
 # Test Report: Engine Arc Phase-1 live-defects lane — regression + original-symptom gate
 
 Date: 2026-11-21T15:30Z
-Lane: `fix/phase1-live-defects` @ HEAD `c8db252e8` (base `b71742fe3`), worktree `/home/nea/ensemble-src-wt-live-defects-p1`
+Lane: `fix/phase1-live-defects` @ HEAD `c8db252e8` (base `b71742fe3`), worktree `<worktree>`
 Worker instances: e768a315 (regression A/B), 8bd65120 (D1 boot smoke), 3a90ac60 (D2 retention/D-6), cdb033f9 (D-2/D-3 edges), a0a7b435 (prep/git investigation)
 Evidence root: `.agents/tester/EVIDENCE/2026-11-21-live-defects-p1/` (330 files, ~1.5 MB, all `.txt`, mode 600/dir 700)
 
@@ -17,12 +17,12 @@ Evidence root: `.agents/tester/EVIDENCE/2026-11-21-live-defects-p1/` (330 files,
 ## Gate item 1 — QUARANTINE pre-check + TRUE base FAILED-list
 
 - QUARANTINE.md pre-check: no existing row covered the 4 reaper reds (rows 157/183/185 are different defect classes). **DECISION: rows ADDED** (2 rows, appended 2026-11-21). Rationale: deterministic, present in EVERY env shape, 3 of 4 sit in a lane-TOUCHED test file (every future family gate re-trips them), base-EXECUTED attribution now exists (not derived), and the dev's EVIDENCE-only pointer referenced a DIFFERENT lane's base — a standing row prevents re-derivation.
-- TRUE base list: executed at detached worktree `/tmp/live-defects-base-b71742fe3` (removed after); uv.lock sha256[:16] `ad418aa6d2fe4ca3` BOTH legs; venv freeze diff EMPTY; Python 3.14.7/117 pkgs both legs.
+- TRUE base list: executed at detached worktree `<scratch>` (removed after); uv.lock sha256[:16] `ad418aa6d2fe4ca3` BOTH legs; venv freeze diff EMPTY; Python 3.14.7/117 pkgs both legs.
 - Dev's attribution RE-VERIFIED and CORRECTED: all 4 reds confirmed byte-identical (node id + first error line) at base and HEAD — but they are **every-shape reds, not "ambient-dependent"** (2×2 PG-pin × ambient-scrub measured: the 4 survive all shapes; only the 2 stamp reds vanish under PG-off+scrubbed). The dev's 2026-11-02 EVIDENCE pointer was a different lane's base — superseded by this gate's executed base.
 
 ## Gate item 2 — Full regression on touched scopes
 
-Scopes from `git diff b71742fe3..c8db252e8 --stat` (5 prod + 4 test files) + grep-derived referencing files (12 + 1 PG pair). All commands identical both legs, per-variable env fence (`ENSEMBLE_SELF_ENV=dev`, five `POSTGRES_*` pinned to ensemble_dev @127.0.0.1:5432), every run `timeout`-wrapped.
+Scopes from `git diff b71742fe3..c8db252e8 --stat` (5 prod + 4 test files) + grep-derived referencing files (12 + 1 PG pair). All commands identical both legs, per-variable env fence (`ENSEMBLE_SELF_ENV=dev`, five `POSTGRES_*` pinned to ensemble_dev @`<host>`:`<pg-port>`), every run `timeout`-wrapped.
 
 | Scope | base | head | verdict |
 |---|---|---|---|

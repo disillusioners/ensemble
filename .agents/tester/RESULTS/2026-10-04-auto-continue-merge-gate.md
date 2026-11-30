@@ -2,7 +2,7 @@
 
 Date: 2026-10-04 (09:06–10:45 UTC)
 Tester instance: 77e37f35 (Test Leader) — 17 worker instances dispatched, all reported
-Subject: branch `feature/auto-continue-running-after-restart`, DEDICATED worktree `/home/nea/ensemble-src-wt-auto-continue`, impl `649c7e70..35ab0aa9` (+ verified-inert `148dd3c7` on top — 4 unused-import removals + 1 decisions.md wording; `daemon/api.py` diff = 1 redundant inline import, symbol still resolves via module-level import; zero behavior change, verified line-by-line)
+Subject: branch `feature/auto-continue-running-after-restart`, DEDICATED worktree `<worktree>`, impl `649c7e70..35ab0aa9` (+ verified-inert `148dd3c7` on top — 4 unused-import removals + 1 decisions.md wording; `daemon/api.py` diff = 1 redundant inline import, symbol still resolves via module-level import; zero behavior change, verified line-by-line)
 Gate type: MERGE GATE (independent validation; nothing trusted from prior tails)
 
 ## Overall Verdict
@@ -32,7 +32,7 @@ Quick fixes applied: none (nothing quick-fixable failed). Commits made by test l
 
 ## 2. Full-Dir Gate + Definitive A/B (impl HEAD vs fresh base worktree @649c7e70)
 
-Method: fresh detached worktree `/home/nea/ensemble-src-wt-ac-base` @ `649c7e70` + own `uv sync` venv (import-gate verified both sides); identical file sets; failure identities (nodeid :: first-error-line) compared as sets; services halves split at identical sorted midpoint (files 1–60 / 61–120, boundary `test_kv_ambient_fresh_c3.py`). Artifacts: `/tmp/ac-gate/*identity*.txt`, verdict at `/tmp/ac-gate/ab-compare-verdict.md`.
+Method: fresh detached worktree `<worktree>` @ `649c7e70` + own `uv sync` venv (import-gate verified both sides); identical file sets; failure identities (nodeid :: first-error-line) compared as sets; services halves split at identical sorted midpoint (files 1–60 / 61–120, boundary `test_kv_ambient_fresh_c3.py`). Artifacts: `<scratch>*identity*.txt`, verdict at `<scratch>`.
 
 | Dir | BASE | IMPL | Pre-existing (both) | REGRESSION (impl-only) | Base-only |
 |---|---|---|---|---|---|
@@ -44,7 +44,7 @@ Method: fresh detached worktree `/home/nea/ensemble-src-wt-ac-base` @ `649c7e70`
 
 - **The caller's "17 claimed-pre-existing failures" is CONFIRMED exactly**: base census = 17; impl = 16; the single delta (`test_context_injection.py::TestSharedContextHints::test_always_include_highest_match_even_at_zero`) fails at base AND fails 3/3 deterministically in isolation at impl (passed only inside the impl chunked run) — order/env-sensitive pre-existing failure, zero branch delta on its code paths (git log/diff empty). Zero merge impact; no quarantine (fails identically at base; blocks no pack).
 - Impl-only additions: `test_auto_continue_candidates.py` (+490 lines, 26 repo tests) — all green.
-- Pre-existing red clusters (for a separate triage commission — F-3): `test_job_queue_proxy_phase1` (7, instance-derived JobItem status mapping serves 'pending'), anti-drift source-scan drift (`test_compact_executor` WS-2.4, `test_proactive_compaction_fix_p1` T6 ×2, `test_f16_legacy_status`), `test_post_restart_arm_notify_sweep` ×2 (TerminalStateGating), `test_b1_wc_durable_send` ×2 (one bakes a macOS absolute path `/Users/nguyenminhkha/...` — portability bug), `test_service_tool_manager` stop_pid KeyError.
+- Pre-existing red clusters (for a separate triage commission — F-3): `test_job_queue_proxy_phase1` (7, instance-derived JobItem status mapping serves 'pending'), anti-drift source-scan drift (`test_compact_executor` WS-2.4, `test_proactive_compaction_fix_p1` T6 ×2, `test_f16_legacy_status`), `test_post_restart_arm_notify_sweep` ×2 (TerminalStateGating), `test_b1_wc_durable_send` ×2 (one bakes a macOS absolute path `<abs-path>` — portability bug), `test_service_tool_manager` stop_pid KeyError.
 
 ## 3. PG Boot Smoke (reviewer carry) — PASS
 
@@ -56,7 +56,7 @@ Deployed committed tree via `git archive 35ab0aa9` → `~/ac-pg-smoke/rel1` (out
 
 ## 4. PHASE 5 DEMO E2E (the centerpiece) — core scenario PASS; T5.4c partial (F-1)
 
-Setup: staging deploy from worktree (`git archive HEAD` = 148dd3c7, ancestor-verified) → `~/ac-e2e-demo/rel-A`, own venv, demo-configured (ensemble_demo PG DB + demo env), port 17980, `ENSEMBLE_SELF_ENV=demo`, kill-switch default ON. Real demo daemon (7979) stopped gracefully while idle (sanctioned; restored at the end via `systemctl start ensemble-demo.service`, healthy). All boots used a hardened env-guard wrapper (see INCIDENT-1). Evidence: `/tmp/ac-e2e/evidence.md` (633 lines), logs `~/ac-e2e-demo/logs/boot{1-retry,2,3,4,5}.log`.
+Setup: staging deploy from worktree (`git archive HEAD` = 148dd3c7, ancestor-verified) → `~/ac-e2e-demo/rel-A`, own venv, demo-configured (ensemble_demo PG DB + demo env), port 17980, `ENSEMBLE_SELF_ENV=demo`, kill-switch default ON. Real demo daemon (7979) stopped gracefully while idle (sanctioned; restored at the end via `systemctl start ensemble-demo.service`, healthy). All boots used a hardened env-guard wrapper (see INCIDENT-1). Evidence: `<scratch>` (633 lines), logs `~/ac-e2e-demo/logs/boot{1-retry,2,3,4,5}.log`.
 
 ### Core user scenario (AC8) — PASS (scenario-5, restart 49.2s INTO the sleep)
 - Leader-dev workflow via staging API: leader `e50161c5` → child worker `5ef2a000` (task 30, work `119e23d5`) with sleep-then-say-hello task; parent sat `WAITING_CHILDREN`; child RUNNING mid-sleep.
@@ -64,7 +64,7 @@ Setup: staging deploy from worktree (`git archive HEAD` = 148dd3c7, ancestor-ver
 - (a) **Auto-continue from checkpoint**: `[RESUME] instance=5ef2a000 has_checkpoint=True` — resumed turn proceeded from committed history (5.4b audit below proves no rollback/no committed refire). MID-NODE restart classification recorded (restart landed inside the uncommitted sleep tool call → node re-executed from zero — at-least-once, expected; the child's LLM additionally retried the sleep in 3 chunks after two ~60s tool-timeout kills — visible, benign, and exactly the at-least-once pattern the plan tolerates).
 - (b) **Sleep+hello completes, hello arrives once**: child final reply verbatim `"hello"` (10:15:40); parent synthesis delivered 10:25:10 containing the child's word. ZERO manual pings throughout (verified: no human/API message sent to any scenario instance between t_stop and hello).
 - (c) **Child report wakes parked parent**: dependency_watchers for parent5 `FIRED` + `enqueued_at=10:22:05` and `10:24:44`; parent resumed AFTER child terminal; synthesis produced without any manual message — bus-owned durable wake path works across restart.
-- (d) **T5.4b no-committed-refire audit — PASS**: post-completion checkpoint history (ormsgpack decode of checkpoint_blobs, same aget semantics): 6/6 AIMessage.tool_calls ↔ ToolMessage matched, **0 duplicated committed (tool_call_id, name, args) tuples**; uncommitted interrupted-node pattern tolerated as specified. (NOTE: the planned `tests/e2e_helpers/audit_committed_tool_refires.py` was NEVER delivered on the branch — audit implemented inline at `/tmp/ac-e2e/audit_refires.py`; intent honored, delivery gap flagged.)
+- (d) **T5.4b no-committed-refire audit — PASS**: post-completion checkpoint history (ormsgpack decode of checkpoint_blobs, same aget semantics): 6/6 AIMessage.tool_calls ↔ ToolMessage matched, **0 duplicated committed (tool_call_id, name, args) tuples**; uncommitted interrupted-node pattern tolerated as specified. (NOTE: the planned `tests/e2e_helpers/audit_committed_tool_refires.py` was NEVER delivered on the branch — audit implemented inline at `<scratch>`; intent honored, delivery gap flagged.)
 - (e) **T5.4c second restart — PARTIAL**: restart-1 (+1s into the turn, scenario-3) had passed every contract incl. msg-count continuity (`[RESUME] msg_count=4` = pre-restart 4). Restart-2 (~80s into re-executed sleep): boot3 `ContinueResult(candidates=0)` — **no further [BOOT_CONTINUE]** → F-1. Zero `already_resuming` across ALL FIVE boots ✓ (per-instance dedup path proven); no double-schedule; no second hello (none possible — see F-1 wedge).
 - (f) **Loop-breaker (5.11)**: NO PRIOR LOOP (max identical tool_call fingerprint count 2 < 3); no `repair-` summary on the resumed turn.
 - 5.8 turn duration: `[BOOT_CONTINUE]` 10:13:29 → child COMPLETED ≈ **139s ≪ 600s** → **NO ESCALATION** (R20 stays 🟡).
@@ -112,8 +112,8 @@ First staging-boot attempt ran under `/bin/sh` (dash) where `source` is not a bu
 
 - NONE to production or test code. No quick fixes were needed. Worktree dirty-state audit: only `.agents/shared/planning/designer-agent/install-audit.jsonl` (pre-existing append from a PARALLEL commission + KMS unit-test audit sink) — left uncommitted, untouched.
 - Committed by this gate: ONLY this RESULTS file (per caller constraint).
-- Infrastructure created and REMOVED: base worktree `/home/nea/ensemble-src-wt-ac-base` (removed, exit 0), `~/ac-pg-smoke` (removed), staging `~/ac-e2e-demo` + daemon (stopped; port 17980 free; logs preserved), 12 E2E instances (deleted via API; pre-existing ari demo instances untouched). Demo daemon restored (7979 healthy, v0.16.3). Live untouched (see §5).
-- Evidence retained: `/tmp/ac-e2e/*` (evidence.md 633 lines, state.json, audit_refires.py, boot logs), `/tmp/ac-gate/*` (identity files, ab-compare-verdict.md, chunk logs). /tmp is volatile — copy into the repo post-merge if durable copies are wanted.
+- Infrastructure created and REMOVED: base worktree `<worktree>` (removed, exit 0), `~/ac-pg-smoke` (removed), staging `~/ac-e2e-demo` + daemon (stopped; port 17980 free; logs preserved), 12 E2E instances (deleted via API; pre-existing ari demo instances untouched). Demo daemon restored (7979 healthy, v0.16.3). Live untouched (see §5).
+- Evidence retained: `<scratch>*` (evidence.md 633 lines, state.json, audit_refires.py, boot logs), `<scratch>*` (identity files, ab-compare-verdict.md, chunk logs). `<scratch>` is volatile — copy into the repo post-merge if durable copies are wanted.
 
 ## 9. Post-merge follow-ups (tester lane + commissions)
 
@@ -122,4 +122,4 @@ First staging-boot attempt ran under `/bin/sh` (dash) where `source` is not a bu
 3. Commission: F-1/F-2 restart-durability gaps (discard-on-startup status-based deletion vs in-flight semantics + WC-wake straddle window) — includes deciding whether the DependencyBus None-error flip is feature-adjacent.
 4. Commission: F-3 pre-existing reds triage (16 identities, §2) + F-4 order-sensitive context_injection.
 5. Operator: re-run 5.9 429 measurement with proxy log access (boot-pass window); R23 verdict pending that measurement.
-6. Deliver the planned `tests/e2e_helpers/audit_committed_tool_refires.py` (or adopt the inline `/tmp/ac-e2e/audit_refires.py` implementation as the helper).
+6. Deliver the planned `tests/e2e_helpers/audit_committed_tool_refires.py` (or adopt the inline `<scratch>` implementation as the helper).

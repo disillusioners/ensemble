@@ -1,15 +1,15 @@
 # Test Report: schedule-fire-notify Verification Gate
 Date: 2026-11-21
 Branch: `feature/schedule-fire-notify` @ HEAD `5ec666e3e` (base `0b5624dc9`)
-Worktree: `/home/nea/ensemble-src-wt-schedule-fire-notify`
+Worktree: `<worktree>`
 Worker Instances Used:
-- `9692f6ff-4e62-4045-8b27-2426e83e1271` (sfn-mockaudit / discover & env verification, concurrency pack)
-- `4471e75d-a66d-4566-bd81-4281fc15f60a` (sfn-mockaudit / TrueAuto mock fidelity audit)
-- `70ba4f22-6d58-40d5-bca0-8b05ec15b0e4` (sfn-deferred / T6 deferred legs disposition analysis)
-- `d96a215e-801e-4f9a-91aa-387a823001d3` (sfn-pack-acceptance / acceptance pack execution)
-- `d4f06127-bbd5-4677-829e-a80b61f90dc2` (sfn-pack-unit / unit suites execution & time-bomb quick fix)
-- `2e1c3cb4-2d18-476c-bdaa-45476922f290` (sfn-services-sweep / tests/unit/services/ sweep at HEAD)
-- `41bd1a2a-2cb8-4e2c-9235-528da8daf89a` (sfn-base-runner / base worktree setup & FAILED-digest comparison)
+- `<uuid>` (sfn-mockaudit / discover & env verification, concurrency pack)
+- `<uuid>` (sfn-mockaudit / TrueAuto mock fidelity audit)
+- `<uuid>` (sfn-deferred / T6 deferred legs disposition analysis)
+- `<uuid>` (sfn-pack-acceptance / acceptance pack execution)
+- `<uuid>` (sfn-pack-unit / unit suites execution & time-bomb quick fix)
+- `<uuid>` (sfn-services-sweep / tests/unit/services/ sweep at HEAD)
+- `<uuid>` (sfn-base-runner / base worktree setup & FAILED-digest comparison)
 
 ---
 

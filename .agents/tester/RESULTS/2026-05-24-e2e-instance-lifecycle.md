@@ -11,7 +11,7 @@ Session: opencode ses_1a603f55cffeo7YmBmD5REmuOo
 
 | Detail | Value |
 |--------|-------|
-| Instance ID | f778a111-e39c-4717-a352-8edd9ea5b89a |
+| Instance ID | `<uuid>` |
 | Agent | coder |
 | Final Status | completed |
 | Response | "Hello world" |
@@ -26,9 +26,9 @@ The simple coder instance correctly reached `completed` state after processing a
 
 | Detail | Value |
 |--------|-------|
-| Leader Instance ID | b5654b65-005f-457b-a09a-b305d99103b5 |
+| Leader Instance ID | `<uuid>` |
 | Leader Status | **paused** (STUCK — expected `completed`) |
-| Coder Instance ID | ee0d3d64-b74b-4ebf-a70b-56d67fbbfd39 |
+| Coder Instance ID | `<uuid>` |
 | Coder Status | **paused** (expected `completed` or `terminated`) |
 | Orphan Detection | NONE (stuck in waiting_children first, then paused) |
 
@@ -55,7 +55,7 @@ All have `child_instance_ids: None` and `parent_instance_id: None`.
 
 | Detail | Value |
 |--------|-------|
-| Leader Instance ID | 501aa43f-a2a2-4428-8fe4-efff36f8f44f |
+| Leader Instance ID | `<uuid>` |
 | Leader Status | completed ✅ |
 | Messages Sent | 3 |
 | Messages Delivered | **2 of 3** (Message 2 dropped) |

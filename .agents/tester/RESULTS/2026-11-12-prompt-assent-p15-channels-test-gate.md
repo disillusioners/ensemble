@@ -2,9 +2,9 @@
 
 **Date:** 2026-11-12 (UTC)
 **Commission:** TEST GATE — every refusal cell re-proven for the new channel surface AND the DM cells unchanged.
-**Worktree under test:** `/home/nea/ensemble-src-wt-assent-p15-channels` — branch `feature/assent-designated-channels`
+**Worktree under test:** `<worktree>` — branch `feature/assent-designated-channels`
 **Exact sha tested:** `569eacdbbca00f80e1d154da9d03e941d6dfca8e` (`569eacdbb`) — the conditional "quality pass" commit never landed; HEAD was exactly the expected sha at every phase (W1 orientation, before/after every mutation cycle, final check).
-**Base:** `efa8aaae28153b8e9c49b86abe19e92be5458ebe` (= origin/latest), provisioned as detached worktree `/home/nea/ensemble-src-wt-assent-p15-base` (removed after evidence capture).
+**Base:** `efa8aaae28153b8e9c49b86abe19e92be5458ebe` (= origin/latest), provisioned as detached worktree `<worktree>` (removed after evidence capture).
 **Worker instances:** W1-orient `ff835275` · W2-tier1 `f4d556a9` · W3-lane `f3545a0d` (skill: test-pack-execution) · W4-mutate `f7e60fe0` (skill: test-pack-execution) · W-final (commit/cleanup).
 
 ---
@@ -95,7 +95,7 @@ Worktree clean at the tested sha after ALL legs (W3, W4 post-mutation sweep: ful
 
 ## Integrity / fences
 
-Canonical checkout `/home/nea/ensemble-src` never touched (porcelain sha identical before/after W2: `0af069d11af9c766…`). No daemon boots, no process kills, no ports approached, no pushes/branches/KV writes. All mutations reverted in-cycle; tree clean at the single tested sha throughout. Env scrubbing per-variable everywhere (no `env -u` globs). Per-variable scrub list used: POSTGRES_{DB,USER,PASSWORD,HOST,PORT}, DATABASE_URL, ENSEMBLE_SELF_ENV, ENSEMBLE_PROMPT_ASSENT_DESIGNATED_CHANNELS, PYTEST_XDIST_WORKER, ENSEMBLE_AUTH_{ENABLED,ISSUER,DISCOVERY_URL,CLIENT_ID,CLIENT_SECRET,ALLOWED_ORIGINS,EXTERNAL_REDIRECT_BASE}.
+Canonical checkout `<abs-path>` never touched (porcelain sha identical before/after W2: `0af069d11af9c766…`). No daemon boots, no process kills, no ports approached, no pushes/branches/KV writes. All mutations reverted in-cycle; tree clean at the single tested sha throughout. Env scrubbing per-variable everywhere (no `env -u` globs). Per-variable scrub list used: POSTGRES_{DB,USER,PASSWORD,HOST,PORT}, DATABASE_URL, ENSEMBLE_SELF_ENV, ENSEMBLE_PROMPT_ASSENT_DESIGNATED_CHANNELS, PYTEST_XDIST_WORKER, ENSEMBLE_AUTH_{ENABLED,ISSUER,DISCOVERY_URL,CLIENT_ID,CLIENT_SECRET,ALLOWED_ORIGINS,EXTERNAL_REDIRECT_BASE}.
 
 ## ensure.md status (scoped, Tier 1)
 

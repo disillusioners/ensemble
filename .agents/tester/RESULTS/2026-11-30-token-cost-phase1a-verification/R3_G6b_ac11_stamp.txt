@@ -25,14 +25,14 @@
 
 === sha256 cross-check ===
   stamp context_messages_sha256      : ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a
-  actual /home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py: ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a
+  actual <worktree>/daemon/services/context_messages.py: ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a
   git show HEAD blob sha             : ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a
 
 === absolute-path grep across 1a snapshots + freshly emitted snapshot ===
-  phase1a_baseline_tokens.json: /home/=0 /tmp/=0 ensemble-src-wt=0
-  phase1a_current_tokens.json: /home/=0 /tmp/=0 ensemble-src-wt=0
-  phase1a_progressive_off_tokens.json: /home/=0 /tmp/=0 ensemble-src-wt=0
-  R3_G6b_current_det_1.json: /home/=0 /tmp/=0 ensemble-src-wt=0
+  phase1a_baseline_tokens.json: /home/=0 <scratch>=0 ensemble-src-wt=0
+  phase1a_current_tokens.json: /home/=0 <scratch>=0 ensemble-src-wt=0
+  phase1a_progressive_off_tokens.json: /home/=0 <scratch>=0 ensemble-src-wt=0
+  R3_G6b_current_det_1.json: /home/=0 <scratch>=0 ensemble-src-wt=0
 
 === import-guard test inventory ===
 41

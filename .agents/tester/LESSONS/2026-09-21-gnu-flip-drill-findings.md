@@ -19,7 +19,7 @@ Branch `fix/portable-atomic-flip-linux` @ a89c56cb. Drill worker 84adeb01. Full 
 - Options when the drill next runs on GNU: split drill phases into separately-timed invocations, shorten stop windows via drill env override, or raise the wrapper for the drill (runbook-sanctioned) — never for pack scripts.
 
 ## 4. Sandbox provisioning gaps hit during drill (environmental)
-- Sandbox install `.env` had NO PG config (3 keys only) — daemon unbootable until worker provisioned throwaway local PG (127.0.0.1:54329, DB `ensemble_sandbox`, data `/tmp/p21-sbx-pg`, still running; stop: `pg_ctl -D /tmp/p21-sbx-pg/pgdata stop`). `.env.pre-drill-backup` retained.
+- Sandbox install `.env` had NO PG config (3 keys only) — daemon unbootable until worker provisioned throwaway local PG (`<host>`:`<port>`, DB `ensemble_sandbox`, data `<scratch>`, still running; stop: `pg_ctl -D <scratch> stop`). `.env.pre-drill-backup` retained.
 - `config.yaml` missing from INSTALL_DIR — promote hit halt-no-previous until fixture copied in.
 - `make(1)` not installed on host → T9 drill row FAIL (environmental, not a defect).
 - Ambient env leak CONFIRMED on this host: `PORT=9797 POSTGRES_DB=ensemble_prod POSTGRES_HOST=10.44.0.2` — the POSTGRES_* scrub is load-bearing before EVERY spawned subprocess (matches prior Phase-D probe incident).

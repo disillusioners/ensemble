@@ -1,7 +1,7 @@
 # Independent Staged-Release Verification — v0.27.3 (commission `scheduler-deferred-alarm-delivery`)
 
 - **Date:** 2026-10-22 (19:1x–19:4x UTC)
-- **Artifact:** `/home/nea/agents-ensemble/releases/v0.27.3` (STAGED — promote = user 3-factor nonce ceremony)
+- **Artifact:** `<abs-path>` (STAGED — promote = user 3-factor nonce ceremony)
 - **Build tree:** `6768724dd3dc265b17982a273e9b9abdf7518510` (== bump commit; origin/latest at stage time)
 - **Tag:** `v0.27.3` = annotated `a46420aa5859a68b46e7724f0b10ee05b3123fcf` → `6768724dd` — **LOCAL-ONLY** (`git ls-remote origin | grep -c 'v0\.27'` → 0; 895 remote refs scanned)
 - **Binary sha256 (3-way, recomputed):** `d9c937bcfa6bb0b9ab89c780c291363be65fdcd73c2dbadc9b80a0c285688115`
@@ -32,7 +32,7 @@ disk     d9c937bcfa6bb0b9ab89c780c291363be65fdcd73c2dbadc9b80a0c285688115
 manifest d9c937bcfa6bb0b9ab89c780c291363be65fdcd73c2dbadc9b80a0c285688115
 sidecar  d9c937bcfa6bb0b9ab89c780c291363be65fdcd73c2dbadc9b80a0c285688115
 ```
-- Sidecars (2, in the KEPT staging worktree `/home/nea/ensemble-src-wt-stage-v0273`): `dist/ensemble-prod.build-provenance.json` + `frontend/dist/frontend/browser/index.html.build-provenance.json` — BOTH `git_head=6768724dd3dc265b17982a273e9b9abdf7518510`, `git_dirty=false`.
+- Sidecars (2, in the KEPT staging worktree `<worktree>`): `dist/ensemble-prod.build-provenance.json` + `frontend/dist/frontend/browser/index.html.build-provenance.json` — BOTH `git_head=6768724dd3dc265b17982a273e9b9abdf7518510`, `git_dirty=false`.
 - FE index `960d78b8aa95f03b6f65a3ffe709dd48575392fc1b8321c0ca1e8839bbb3457d` byte-identical to v0.27.2 (sidecar value corroborated by manifest-map + on-disk re-hash in BOTH releases). Disclosure: the v0.27.2 worktree no longer exists, so the v0.27.2 FE sidecar file itself was unreadable — the manifest+disk re-hash pair is the equivalent (stronger) evidence.
 - Tag: annotated `a46420aa…` peels to `6768724dd…`; `ls-remote origin` → **0** `v0.27*` refs; staging worktree HEAD `6768724dd…`, porcelain 0.
 
@@ -68,23 +68,23 @@ Method: `CArchiveReader` → `open_embedded_archive('PYZ.pyz')` → per-module `
 
 ## 5 — Isolated boot smoke: PASS
 
-Scratch install-layout copy (`$S/releases/v0.27.3s/` — **F1 mitigation in force**: path derivation binds SCRATCH, never the live root), scratch PG role+DB `ens_smoke_v0273` on local 127.0.0.1:5432, system-level transient unit `ensemble-smoke-v0273.service`, port 19121 with BOTH `PORT`+`DAEMON_PORT` exported (8088 never bound).
+Scratch install-layout copy (`$S/releases/v0.27.3s/` — **F1 mitigation in force**: path derivation binds SCRATCH, never the live root), scratch PG role+DB `ens_smoke_v0273` on local `<host>`:`<pg-port>`, system-level transient unit `ensemble-smoke-v0273.service`, port 19121 with BOTH `PORT`+`DAEMON_PORT` exported (8088 never bound).
 
 - **cgroup isolation proven:** smoke `/system.slice/ensemble-smoke-v0273.service` (MainPID 2958789) vs live `/system.slice/ensemble-main.service` (MainPID 2199019).
-- **F1 neutralized by evidence:** `UpgradeJournalSweepService started: … install_dir=/tmp/v0273smoke.5gfciE` — the sweep bound the scratch root, NOT `/home/nea/agents-ensemble`.
+- **F1 neutralized by evidence:** `UpgradeJournalSweepService started: … install_dir=<scratch>` — the sweep bound the scratch root, NOT `<abs-path>`.
 - **Banner (verbatim):** `daemon.api - INFO - Starting Ensemble v0.27.3` ×2.
 - **livez** 200 `{"status":"alive",…,"version":"0.27.3"}` · **readyz** 200 all-true (`database/queue_freshness/services/checkpoint_saver`), `draining=false`.
 - Error census: 7 ERRORs, ALL the known-benign `computer-use` MCP `libXtst.so.6` class; fatal-pattern census 0 (`42804`/`DatatypeMismatch`/startup-failed/`DuplicateMigrationVersionError`/`InsufficientPrivilege`/CRITICAL). Skill seeding `{'new': 64, 'errors': 0}`.
-- **No prod contact:** 8/8 smoke PG sockets → 127.0.0.1:5432; sockets to 10.44.0.2 from smoke pids = 0; local `pg_stat_activity` only `ens_smoke_v0273`; local `ensemble_prod` DBs = 0.
+- **No prod contact:** 8/8 smoke PG sockets → `<host>`:`<pg-port>`; sockets to 10.44.0.2 from smoke pids = 0; local `pg_stat_activity` only `ens_smoke_v0273`; local `ensemble_prod` DBs = 0.
 - **Teardown:** SIGTERM-only (`Result=success`, `ExecMainStatus=0`), port freed, scratch DB+role dropped (catalog 0/0), scratch dir removed, staged payload re-sha == `d9c937bc…` (NOT mutated by the boot).
 
 ## 6 — Prompt-artifact seal: PASS
 
 ```
-cd /home/nea/ensemble-src-wt-stage-v0273 && timeout 240 python3 scripts/protection/generate_prompt_artifact_baseline.py --check
+cd <worktree> && timeout 240 python3 scripts/protection/generate_prompt_artifact_baseline.py --check
 → PROMPT-BASELINE: OK — 161 versioned artifact(s) match .prompt-artifacts.sha256   RC=0
 (porcelain 0 pre/post — --check wrote nothing)
-cd /home/nea/agents-ensemble/releases/v0.27.3 && sha256sum -c agents/.prompt-artifacts.sha256
+cd <abs-path> && sha256sum -c agents/.prompt-artifacts.sha256
 → RC=0 | OK: 161 | FAILED: 0
 ```
 
@@ -103,7 +103,7 @@ cd /home/nea/agents-ensemble/releases/v0.27.3 && sha256sum -c agents/.prompt-art
 | `state.json` sha | `76d477cb955f9215d81105dee8386e3e65549b0a516779bb063e30636dc503a9` | identical (mtime unchanged) |
 | `releases/` listing | state.json + 2 baks + v0.26.3/0.27.0/0.27.1/0.27.2/0.27.3 | identical |
 
-Live-install write-detector (`find /home/nea/agents-ensemble -newermt 19:20`, excl. the live daemon's own log): **0 files**. No eviction performed (machinery-owned).
+Live-install write-detector (`find <abs-path> -newermt 19:20`, excl. the live daemon's own log): **0 files**. No eviction performed (machinery-owned).
 
 ---
 
@@ -113,7 +113,7 @@ Live-install write-detector (`find /home/nea/agents-ensemble -newermt 19:20`, ex
 2. Smoke runs 1–3 were harness faults in the worker's own wrapper (runs 1–2 died pre-`exec` on a `set -u` self-unset bug — no daemon, no port, no PG contact, no live write; run 3 booted but with a harness-induced agents-tree miss). **Run 4 alone carries the verdict** (clean, agents wired, both warnings gone). Fully contained and disclosed.
 3. CPython-3.14 reader requirement for PYZ inspection (3.13 SIGSEGVs) — recorded to KB by the worker; affects future binary-level lanes.
 4. v0.27.2 FE sidecar file unreadable (staging worktree evicted) — equivalent evidence supplied (§1).
-5. `PostgreSQL checkpointer (localhost:5432/ensemble)` boot-log label is the persisted-config default, not the DSN; real DB contact proven PG-side (§5).
+5. `PostgreSQL checkpointer (<host>:<pg-port>/ensemble)` boot-log label is the persisted-config default, not the DSN; real DB contact proven PG-side (§5).
 
 ## Ceremony path (for the record — the user's 3-factor nonce gate owns everything after this)
 
@@ -121,4 +121,4 @@ Live-install write-detector (`find /home/nea/agents-ensemble -newermt 19:20`, ex
 ENSEMBLE_UPGRADE_LIVE=1 VERSION=v0.27.3 bash scripts/upgrade/promote.sh live --f2-verified-closed
 ```
 
-Workers: integrity `6dbaf8be-f2bd-4873-8159-034572ac47e3` · migseal `359d69a7-16ce-4ca9-af7b-91fe6f481cb8` · binary `0f22bf83-07bd-45e1-b13b-f9155c7c70f9` · smoke `cb452da1-e4e7-457f-a4b9-5d9e9fe4e000`. Skills consumed: `independent-staged-release-integrity-verification`, `release-build-provenance-recovery`, `pyinstaller-co-consts-doc-surface-proof`, `binary-rollback-posture-co-consts-schema-delta`, `staged-binary-boot-smoke`, `host-isolated-drill-harness` (feedback + 2 skill_fix requests filed by the lanes).
+Workers: integrity `<uuid>` · migseal `<uuid>` · binary `<uuid>` · smoke `<uuid>`. Skills consumed: `independent-staged-release-integrity-verification`, `release-build-provenance-recovery`, `pyinstaller-co-consts-doc-surface-proof`, `binary-rollback-posture-co-consts-schema-delta`, `staged-binary-boot-smoke`, `host-isolated-drill-harness` (feedback + 2 skill_fix requests filed by the lanes).

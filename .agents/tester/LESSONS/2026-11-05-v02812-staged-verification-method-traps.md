@@ -67,7 +67,7 @@ Measured: the ceremony-retained staging worktree carried **97 verification-windo
 
 ## 7. The import-shadow hazard is REAL, not theoretical
 
-Running a pack against a disposable worktree resolves `import daemon` to the **MAIN** checkout: the shell CWD (`sys.path[0]=''`) wins over the editable `.pth`. A probe showed **all three** worktree venvs (lane 3.14.7, stage 3.14.7, main 3.13.15) importing `daemon` from `/home/nea/ensemble-src`.
+Running a pack against a disposable worktree resolves `import daemon` to the **MAIN** checkout: the shell CWD (`sys.path[0]=''`) wins over the editable `.pth`. A probe showed **all three** worktree venvs (lane 3.14.7, stage 3.14.7, main 3.13.15) importing `daemon` from `<abs-path>`.
 
 Unforced, a staged-tree pack re-run would have silently tested the **wrong tree** and reported green for a tree that was never executed. Force with `PYTHONPATH=<worktree>` + cwd, and **prove** it before trusting any result:
 
@@ -87,7 +87,7 @@ Companion: `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` must be **pinned explicitl
 
 ## 9. A scratch harness that captures the ambient env writes the LIVE secrets to disk
 
-**What happened (2026-11-05, v0.28.12 S2 boot smoke).** The harness files `harness/pg.env`, `harness/boot.dryrun.sh`, `harness/boot.materialised.sh` and the scratch `daemon.log` each carried the **live `OPENAI_API_KEY`** (sha256 prefix `e33c34f5af4278a0` — byte-identical to `/home/nea/agents-ensemble/.env`) at **mode 644, world-readable**, for ~25 minutes before the prune.
+**What happened (2026-11-05, v0.28.12 S2 boot smoke).** The harness files `harness/pg.env`, `harness/boot.dryrun.sh`, `harness/boot.materialised.sh` and the scratch `daemon.log` each carried the **live `OPENAI_API_KEY`** (sha256 prefix `e33c34f5af4278a0` — byte-identical to `<abs-path>`) at **mode 644, world-readable**, for ~25 minutes before the prune.
 
 **Root cause.** An agent shell on this host inherits the live install's `.env` exports — `POSTGRES_DB=ensemble_prod`, `POSTGRES_HOST=10.44.0.2`, `PORT=9797`, `ENSEMBLE_SELF_ENV=live`, `ENSEMBLE_UPGRADE_LIVE=1`, the live `OPENAI_API_KEY`, `SSL_CERT_*` from the live `_MEIPASS`. Any harness step that captures the ambient env — an `env` dump, `export -p`, a verbose launcher log, a `PG*`-prefixed capture — persists **every** live credential at default permissions. This is a CLASS, not a one-off: every staged-release boot smoke runs in a shell with the live env ambient.
 

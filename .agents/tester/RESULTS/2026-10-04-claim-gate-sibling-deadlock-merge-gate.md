@@ -22,14 +22,14 @@ The original deadlock itself IS closed (pins 14/14, PG predicate 49/49, e2e casc
 
 | Pack | Result | Runtime | Evidence |
 |---|---|---|---|
-| `test_claim_gate_sibling_deadlock_pins.py` (6 pins) | **6/6 PASS** | 3.73s | /tmp/claimgate-ab/pinA.{xml,log} |
-| `test_chat_pool_starvation_pins.py` (8 pins) | **8/8 PASS** | 4.26s | /tmp/claimgate-ab/pinB.{xml,log} |
+| `test_claim_gate_sibling_deadlock_pins.py` (6 pins) | **6/6 PASS** | 3.73s | `<scratch>`{xml,log} |
+| `test_chat_pool_starvation_pins.py` (8 pins) | **8/8 PASS** | 4.26s | `<scratch>`{xml,log} |
 
 Independent confirmation of dev's two green runs. Includes `test_two_rapid_messages_both_drain_in_order` — the ORIGINAL incident scenario (critical note 6ab92289/8fe271db family) proven drained in order. Tree byte-stable pre/post (porcelain verified).
 
 ## Gate 2 — Full-dir tests/job_queue/ A/B vs base 2ae91046: ✅ attribution complete
 
-Method: established drill — fix leg in main checkout (cwd-resolved daemon), base leg in detached worktree `/tmp/ens-claimgate-base-2ae91046` (HEAD-proof + `daemon.__file__` inside-worktree proof per pack, `.env` parity, same interpreter/invocation), 8 balanced partitions (104 common files, 2010 tests; the 2 fix-only pin files are Gate 1 territory), JUnit XML both legs, per-file verbatim comparison. json-report absent → `--junitxml` capture.
+Method: established drill — fix leg in main checkout (cwd-resolved daemon), base leg in detached worktree `<scratch>` (HEAD-proof + `daemon.__file__` inside-worktree proof per pack, `.env` parity, same interpreter/invocation), 8 balanced partitions (104 common files, 2010 tests; the 2 fix-only pin files are Gate 1 territory), JUnit XML both legs, per-file verbatim comparison. json-report absent → `--junitxml` capture.
 
 **Fix side: 1956P / 15F / 39S (2010). Base side true reds: 14F (identical files/tests) — after resolving 3 location-artifact F.**
 
@@ -54,9 +54,9 @@ All green groups identical both legs (g4 232P/0F/19S, g7 252P/0F, g3-rest 250P, 
 
 | Leg | Result | Evidence |
 |---|---|---|
-| FIX @ aced9ead | **97P / 1F / 74S** (65.5s) | /tmp/claimgate-ab/concurrency.log |
-| BASE @ 2ae91046 | **98P / 0F / 74S baseline-exact** (73s; target test PASS verbatim via `-rA` reporting re-run) | /tmp/claimgate-ab/base-concurrency{,-verbose}.log |
-| Flake budget | 3/3 deterministic FAIL, identical assertion (0.3s each) | /tmp/claimgate-rca (flakecheck) |
+| FIX @ aced9ead | **97P / 1F / 74S** (65.5s) | `<scratch>` |
+| BASE @ 2ae91046 | **98P / 0F / 74S baseline-exact** (73s; target test PASS verbatim via `-rA` reporting re-run) | `<scratch>`{,-verbose}.log |
+| Flake budget | 3/3 deterministic FAIL, identical assertion (0.3s each) | `<scratch>` (flakecheck) |
 
 ### RCA-1 (merge blocker): cross-system guard over-relaxation — production code
 
@@ -98,7 +98,7 @@ Teardown proof: PID 3527684 killed (own child only), :8090 free, :8088 never tou
 
 ## Gate 5 — PG predicate smoke (optional, high-value): ✅ PASS 49/49
 
-Real `_chat_source_exists_sql()` (imported, task/repository.py:60) embedded in production-shape claim UPDATE…RETURNING, executed on live ensemble_dev PG (rollback-wrapped, 7-table zero-leftover proof): positive path claims; all 6 over-match variants (LIKE-underscore, case, interior substring, no-colon, extended, suffix) correctly REJECTED end-to-end (claim → None, task stays pending). 7 groups × 7 patterns. **PG residual-risk note closed.** Evidence: /tmp/claimgate-pgsmoke/run.{py,log}.
+Real `_chat_source_exists_sql()` (imported, task/repository.py:60) embedded in production-shape claim UPDATE…RETURNING, executed on live ensemble_dev PG (rollback-wrapped, 7-table zero-leftover proof): positive path claims; all 6 over-match variants (LIKE-underscore, case, interior substring, no-colon, extended, suffix) correctly REJECTED end-to-end (claim → None, task stays pending). 7 groups × 7 patterns. **PG residual-risk note closed.** Evidence: `<scratch>`{py,log}.
 
 ---
 
@@ -109,7 +109,7 @@ Full gate pack run — warranted: execution-lane change (claim gate + admission 
 ## Tooling notes (report-only)
 
 1. `test/packs/concurrency_atomic_unit_test.sh`: `set -euo pipefail` + `EXIT_CODE=$?` after the pytest line suppresses `RESULT: FAIL` output on red runs (invisible on green). Parse pytest summary/exit as authoritative.
-2. Worktree legs needing `.venv/bin/pytest` (child-process tests): symlink bridge `.venv → /home/nea/ensemble-src/.venv` works, but the editable `.pth` wins over `PYTHONPATH` for **child** daemon imports (direct pytest resolves correctly via cwd/PYTHONPATH — proven per-pack). Stricter isolation needs per-worktree `uv sync` venv.
+2. Worktree legs needing `.venv/bin/pytest` (child-process tests): symlink bridge `.venv → <canonical-venv>` works, but the editable `.pth` wins over `PYTHONPATH` for **child** daemon imports (direct pytest resolves correctly via cwd/PYTHONPATH — proven per-pack). Stricter isolation needs per-worktree `uv sync` venv.
 3. `tee` masks pytest exit under `/bin/sh` (no pipefail/PIPESTATUS) — all workers cross-checked JUnit XML + summary lines (done consistently).
 
 ## Action Needed (dev/leader)

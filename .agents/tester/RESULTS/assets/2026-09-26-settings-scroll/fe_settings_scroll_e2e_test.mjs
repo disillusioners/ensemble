@@ -4,7 +4,7 @@
  * Commission: fix/settings-scroll @ dd14d975 — Settings page must scroll in a real
  * browser and the R15 Snapshot toggle must be reachable + operable.
  *
- * Run: cd /home/nea/ensemble-src/frontend && timeout 280 node <this-file>
+ * Run: cd <abs-path>/frontend && timeout 280 node <this-file>
  * Playwright resolved from frontend/node_modules via absolute createRequire.
  *
  * Dual-layer timeout:
@@ -18,11 +18,11 @@
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 
-const requireFromFe = createRequire('/home/nea/ensemble-src/frontend/node_modules/');
+const requireFromFe = createRequire('<abs-path>/frontend/node_modules/');
 const { chromium } = requireFromFe('playwright');
 
-const BASE = 'http://127.0.0.1:4199';
-const DIR = '/home/nea/ensemble-src/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll';
+const BASE = 'http://<host>:<port>';
+const DIR = '<abs-path>/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll';
 const WATCHDOG_MS = 240_000;
 
 mkdirSync(DIR, { recursive: true });

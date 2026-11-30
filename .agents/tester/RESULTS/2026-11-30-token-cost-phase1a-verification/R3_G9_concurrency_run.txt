@@ -95,11 +95,11 @@ E   sqlalchemy.orm.exc.DetachedInstanceError: Instance <Instance at 0x7955da418f
 =============================== warnings summary ===============================
 tests/test_deadlock_fix.py::TestProcessChildCompletionDbSyncOffloaded::test_process_child_completion_db_sync_runs_off_loop_thread
 tests/test_deadlock_fix.py::TestProcessChildCompletionDbSyncOffloaded::test_process_child_completion_db_sync_is_scheduled_via_to_thread
-  /home/nea/ensemble-src/.venv/lib/python3.13/site-packages/sqlmodel/orm/session.py:75: SAWarning: The engine provided as bind produced a connection that is already in a transaction. This is usually caused by a core event, such as 'engine_connect', that has left a transaction open. The effective join transaction mode used by this session is 'create_savepoint'. To silence this warning, do not leave transactions open
+  <canonical-venv>:75: SAWarning: The engine provided as bind produced a connection that is already in a transaction. This is usually caused by a core event, such as 'engine_connect', that has left a transaction open. The effective join transaction mode used by this session is 'create_savepoint'. To silence this warning, do not leave transactions open
     results = super().execute(
 
 tests/test_report_lane_phase2.py: 55 warnings
-  /home/nea/ensemble-src/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:952: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+  <canonical-venv>:952: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
     cursor.execute(statement, parameters)
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

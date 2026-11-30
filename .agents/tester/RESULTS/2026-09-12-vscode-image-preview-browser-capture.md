@@ -15,10 +15,10 @@ Captured in real Chromium (Playwright headless, dev daemon on 8079, own code-ser
 
 | # | Method | URL (exact, as captured) | Failure |
 |---|--------|--------------------------|---------|
-| 1 | GET | `https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/opt/homebrew/Cellar/code-server/4.112.0_1/libexec/lib/vscode/extensions/media-preview/media/imagePreview.css` | **csp** (browser-level block; no HTTP status — request never left the browser) |
+| 1 | GET | `https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net<abs-path>` | **csp** (browser-level block; no HTTP status — request never left the browser) |
 | 2 | GET | `https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/…/media-preview/media/imagePreview.js` | **csp** |
 
-- `003a8079` is the dotted-hex encoding of `:8079` — the virtual host rewrites to `http://localhost:8079/vscode-remote-resource` territory. **NOT** `127.0.0.1:62682` (P_cs was never contacted by the failing fetches) and **NOT** a 404.
+- `003a8079` is the dotted-hex encoding of `:8079` — the virtual host rewrites to `http://<host>:<port>/vscode-remote-resource` territory. **NOT** `<host>:<port>` (P_cs was never contacted by the failing fetches) and **NOT** a 404.
 - DOM evidence: tab `"Deepcode.png, preview"` active; 1 webview (`extensionId=vscode.media-preview`); **rendered images: 0**; the "error occurred while loading the image" dialog text **absent from DOM** — the dialog is rendered by the very JS that CSP blocks.
 
 ## G2 — Served-endpoint query shape: **CLOSED**
@@ -77,13 +77,13 @@ The user-observed dialog ("An error occurred while loading the image…") did **
 ## Environment restored (Task 5)
 
 - **B's tree:** fully killed with PID-ancestry proof (dev.sh 83132 → uvicorn 83138/83140 → code-server 83206/83207 + MCP child); ports **8079 and 62682 free** post-cleanup (lsof verified).
-- **C's tree:** standalone 4.137.0 stopped by recorded PIDs (84830/84844, earlier 81840/81853), port 18080 free, `/tmp/vscode-sbs-work` + `/tmp/vscode-sbs-venv` removed, brew install + `~/.config` untouched.
+- **C's tree:** standalone 4.137.0 stopped by recorded PIDs (84830/84844, earlier 81840/81853), port 18080 free, `<scratch>` + `<scratch>` removed, brew install + `~/.config` untouched.
 - **A:** audit-only + the two proven stray kills. **48426 (ensemble-prod) alive throughout, never touched; ports 8088/9797 never touched.**
 - **Repo:** zero changes, zero commits (RESULTS + assets written as untracked files, per mission constraint).
 
 ## Artifacts
 
-- **Ephemeral (dies with /tmp):** `/tmp/vscode-capture-2026-09-12/` — `network.json` (95 events), `failing-request.png`, `before-open.png`, `evidence-summary.txt`, `capture.py`, `workbench-html.html`, `dev-boot.log`, `cleanup-log.txt`, `side-by-side/{newer-version.png, network.json (61 events), render-probe.json, image-urls.json, code-server.log}`
+- **Ephemeral (dies with `<scratch>`):** `<scratch>` — `network.json` (95 events), `failing-request.png`, `before-open.png`, `evidence-summary.txt`, `capture.py`, `workbench-html.html`, `dev-boot.log`, `cleanup-log.txt`, `side-by-side/{newer-version.png, network.json (61 events), render-probe.json, image-urls.json, code-server.log}`
 - **Durable copies:** `.agents/tester/RESULTS/assets/2026-09-12-vscode-capture/` *(populated by final sweep — see Addendum)*
 - **Reusable skill:** `playwright-code-server-webbench-capture` (38919a09)
 - **Key screenshot:** failing 4.112.0 state → `failing-request.png`; working 4.137.0 state → `side-by-side/newer-version.png`
@@ -98,7 +98,7 @@ A: ~6 min audit + ~1 min kill · B: ~22 min of 45-min budget (8 capture iteratio
 
 - Env name CONFIRMED `VSCODE_BINARY_PATH` (`config.py:1980-1988`: `VSCodeConfig`, `env_prefix="VSCODE_"`, field `binary_path`). Env reached the daemon process (`ps eww` proof) — but the daemon spawned brew 4.112.0 anyway.
 - **Root cause (product defect):** pydantic-settings **init-kwarg-beats-env inversion** at `config.py:2820-2824` — the yaml `vscode:` section (with `binary_path: null`) is passed as init kwargs to `Config(...)`, which beats the env var. Same trap class as compaction (`config.py:2334`); the vscode section lacks the `_resolve_*` pattern (compare `_resolve_compaction_model` :2724, `_resolve_proactive_enabled`).
-- Manager flow: `vscode_server_manager.py:719-755` `_resolve_binary()` reads `config.binary_path` → None → falls back to `shutil.which("code-server")` → brew; spawn `:267-279` uses it verbatim. `PUT /api/settings/editor` response even reported `binary_path: /opt/homebrew/bin/code-server`.
+- Manager flow: `vscode_server_manager.py:719-755` `_resolve_binary()` reads `config.binary_path` → None → falls back to `shutil.which("code-server")` → brew; spawn `:267-279` uses it verbatim. `PUT /api/settings/editor` response even reported `binary_path: <abs-path>`.
 - **brew formula: stable 4.112.0, DEPRECATED** ("non-FOSS @github/copilot since 4.113.0; disabled 2027-04-11") → `brew upgrade` is NOT a route; **standalone binary is the only upgrade path** — and the env knob that should enable it is silently dead today.
 - Evidence: `RESULTS/assets/2026-09-12-vscode-capture/proxy-4137/` (`blocked-by-override-proof.txt`, `brew-info.json`, `dev-boot.log`, `editor-enable-response.txt`, `log-baseline.txt`).
 - **Fix design (developer scope, ~20 lines):** add `_resolve_vscode_binary_path` resolver before `Config(**config_dict)` (mirror `_resolve_proactive_enabled`), or drop `binary_path: null` from config.yaml's vscode section.
@@ -106,10 +106,10 @@ A: ~6 min audit + ~1 min kill · B: ~22 min of 45-min budget (8 capture iteratio
 
 ## Follow-up Run 2 — decisive version-isolation run (PATH-shim): **BLOCKED — version is NOT the fix** (~9 min)
 
-- Mechanism: `VSCODE_BINARY_PATH` env is dead (Run 1 config inversion), so the binary swap went through `shutil.which` control — `/tmp` shim dir prepended to the daemon's PATH; the manager spawned the 4.137.0 tarball binary with identical args.
-- **Proof it was really 4.137.0 under the proxy:** spawned cmdline `/tmp/vscode-proxy-4137/code-server-4.137.0-macos-arm64/lib/node … --bind-addr 127.0.0.1:0 --auth none --user-data-dir data_dev/vscode-user-data <main checkout>`; PUT response `binary_path: /tmp/vscode-proxy-4137/shim/code-server`; daemon log `code-server started: pid=92082 port=58934`; webview URL content-hash `stable-b11dabdaca0d3369986975be285db92c8795cea5` = the 4.137.0 build id.
+- Mechanism: `VSCODE_BINARY_PATH` env is dead (Run 1 config inversion), so the binary swap went through `shutil.which` control — `<scratch>` shim dir prepended to the daemon's PATH; the manager spawned the 4.137.0 tarball binary with identical args.
+- **Proof it was really 4.137.0 under the proxy:** spawned cmdline `<scratch> … --bind-addr 127.0.0.1:0 --auth none --user-data-dir data_dev/vscode-user-data <main checkout>`; PUT response `binary_path: <scratch>`; daemon log `code-server started: pid=92082 port=58934`; webview URL content-hash `stable-b11dabdaca0d3369986975be285db92c8795cea5` = the 4.137.0 build id.
 - **VERDICT: BLOCKED** — in-iframe naturalWidth probe TIMEOUT: 0 rendered images, no dialog (silent-blank variant, same as 4.112.0 via proxy).
-- **Exact CSP violations (console, verbatim class):** `Loading the stylesheet 'https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/private/tmp/vscode-proxy-4137/code-server-4.137.0-macos-arm64/lib/vscode/extensions/media-preview/media/imagePreview.css' violates … "style-src 'self' 'unsafe-inline'"` and the same for `imagePreview.js` vs `"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:"`. Virtual host still encodes the PROXY port 8079; blocked paths point into the 4.137.0 tarball. Note: the console violations are reported against the **header** CSP fallback directives — the meta-CSP (only bundled-sha256 differs: `sha256-24Qq…` vs 4.112.0's `sha256-nQZh…`) blocks at least as strictly.
+- **Exact CSP violations (console, verbatim class):** `Loading the stylesheet 'https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/private<scratch>' violates … "style-src 'self' 'unsafe-inline'"` and the same for `imagePreview.js` vs `"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:"`. Virtual host still encodes the PROXY port 8079; blocked paths point into the 4.137.0 tarball. Note: the console violations are reported against the **header** CSP fallback directives — the meta-CSP (only bundled-sha256 differs: `sha256-24Qq…` vs 4.112.0's `sha256-nQZh…`) blocks at least as strictly.
 - **Three-run matrix (the decisive evidence):**
 
 | Run | Version | Access | Result |
@@ -174,7 +174,7 @@ All spawned trees killed (uvicorn-first; SIGKILL after the SIGTERM-absorb discov
 - Ports: **8079 EMPTY** · **53279 EMPTY** · 9797 + 53280 prod-owned and untouched · 8088 never involved.
 - **Zero orphaned code-server processes** — end state is cleaner than found (found state carried strays 79925/79926).
 
-**Durable evidence:** 11/11 files `cp -p`-preserved to `.agents/tester/RESULTS/assets/2026-09-12-vscode-capture/` (mtime/mode verified; /tmp originals untouched): `capture.py` (reusable harness), `network.json` (95 events), `side-by-side-network.json` (61 events), `evidence-summary.txt`, `failing-request.png`, `before-open.png`, `newer-version.png`, `render-probe.json`, `workbench-html.html`, `cleanup-log.txt`, `code-server.log`.
+**Durable evidence:** 11/11 files `cp -p`-preserved to `.agents/tester/RESULTS/assets/2026-09-12-vscode-capture/` (mtime/mode verified; `<scratch>` originals untouched): `capture.py` (reusable harness), `network.json` (95 events), `side-by-side-network.json` (61 events), `evidence-summary.txt`, `failing-request.png`, `before-open.png`, `newer-version.png`, `render-probe.json`, `workbench-html.html`, `cleanup-log.txt`, `code-server.log`.
 
  `cleanup-log.txt`, `code-server.log`.
 

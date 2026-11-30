@@ -1,10 +1,10 @@
 # Engine Arc Phase 2 PILOT — Tester Gate Report (the operational greenlight evidence)
 
 - **Date:** 2026-11-22 · **Tester role:** dispatch-only gate (all legs worker-executed)
-- **Tree:** `/home/nea/ensemble-src-wt-pilot-orphanwatcher` · branch `feature/pilot-orphanwatcher-engine`
+- **Tree:** `<worktree>` · branch `feature/pilot-orphanwatcher-engine`
 - **Tips exercised:** boots A/B @ `e6f7d7169` · flag-shadow, flag-exec, all 8 ceremony legs, the Tier-2 regression @ `21eb5bc3a0d71e061bda6a7f93d37742fa28d08c` (the lane moved +`5b562165e` rider fix +`21eb5bc3a` PACKS refresh mid-gate; every leg is commit-pinned and the movement is disclosed per-leg)
 - **TRUE family base:** `8894f86a853c5fcba2173ab29405f02c71c1f3ef`
-- **Evidence:** `raw/2026-11-22-engine-arc-p2-pilot-gate/` (24 artifacts: 4 boot daemon logs + evidence dumps, 8 ceremony transcripts, Tier-2 digests/ladder/verdict; the 18 shard transcripts + 337 per-node ladder runs + 2 collection dumps remain in `/tmp/pilot-tier2-*` / `/tmp/pilot-gate/` with paths recorded below)
+- **Evidence:** `raw/2026-11-22-engine-arc-p2-pilot-gate/` (24 artifacts: 4 boot daemon logs + evidence dumps, 8 ceremony transcripts, Tier-2 digests/ladder/verdict; the 18 shard transcripts + 337 per-node ladder runs + 2 collection dumps remain in `<scratch>*` / `<scratch>` with paths recorded below)
 
 ---
 
@@ -69,7 +69,7 @@ Base `8894f86a` vs head `21eb5bc3a`; BASE's 40,549 node-ids run on BOTH legs (sy
 - **Sweep-level: 17 head-only / 39 base-only** (GREP-FULL and BARE-ID agree); comparator non-vacuous.
 - **Adjudicated NET-NEW = ZERO**: all 56 union ids re-run 3× isolated per side (**336 runs**) — 0 ids are HEAD-FAIL-while-BASE-PASS. Every head-only id is an equal-rate flake or composition artifact with standing QUARANTINE rows (29/103/191/69/145/62/156/184); `git diff 8894f86a..21eb5bc3a -- <file>` **EMPTY for all 8 net-new files** (no lane reach). The lone base-only engine diff is `test_engine_diff_audit.py` itself: base-RED → head-GREEN = the lane's pin re-anchor (a pin FIX — the documented census/count-pin caveat).
 - Projection: probe 598 n/min ⇒ projected 135-min breach (advisory-only) → shard-0 re-projection 1,258 n/min ⇒ 75.5 min ⇒ within budget; **actual end-to-end ≈95 min — ADVISORY BREACHED end-to-end, reported loudly** (sweep+ladder alone = 80.65 min, within).
-- Shard transcripts `/tmp/pilot-tier2-{base,head}-shard-{00..08}-133787.txt`; ladder TSV + canonical digests + verdict log committed under `raw/…/pilot-tier2-*`.
+- Shard transcripts `<scratch>{base,head}-shard-{00..08}-133787.txt`; ladder TSV + canonical digests + verdict log committed under `raw/…/pilot-tier2-*`.
 
 ## 6. Greenlight scorecard (phase2-pilot-recommendation §5 — 10 criteria; the mission's 1-8 emphasized)
 
@@ -93,7 +93,7 @@ Base `8894f86a` vs head `21eb5bc3a`; BASE's 40,549 node-ids run on BOTH legs (sy
 - **F3 (🟢 phase info):** engine orphan ticks sit +3.2 s after legacy ticks in the shadow boots — harmless while single-executor; note for flip-day observability.
 - **F4 (🟢 pre-existing):** the `Starting Ensemble` banner logs twice per boot (`create_app()` executed at `api.py:7230` AND `:7233`).
 
-Harness-side (mine, disclosed): boot-C's readyz-green instant is a log-derived bound (its poll loop bug — upper bound 31.07 s, still 3.8× under SLO); boot-C's first `pg_ctl` start needed the socket dir mkdir'd; the Tier-2 end-to-end advisory breach (§5); the two `/tmp/pilot-{base,head}-*` inspection worktrees are removed at commit time.
+Harness-side (mine, disclosed): boot-C's readyz-green instant is a log-derived bound (its poll loop bug — upper bound 31.07 s, still 3.8× under SLO); boot-C's first `pg_ctl` start needed the socket dir mkdir'd; the Tier-2 end-to-end advisory breach (§5); the two `<scratch>{base,head}-*` inspection worktrees are removed at commit time.
 
 ## 8. QUARANTINE cross-check
 

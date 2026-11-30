@@ -8,7 +8,7 @@
 ## VERDICT: ✅ READY-WITH-NOTES
 Feature **works end-to-end on a real full stack**; **nothing pre-existing regressed** (every non-green signal base-proven or transient). One deterministic branch-introduced **test-fixture drift** (7 assertions in `tests/unit/test_hide_kb_instances.py`) requires a small test-side follow-up — production behavior is proven correct; the reds are stale `assert_called_once_with` expectations missing the new `source=None` kwarg.
 
-- Worktree: `/home/nea/ensemble-src-wt-projects-chat-tab` @ `2bf999db` (base `ac1bf7b9` = origin/latest, 6 commits: 213a2c71→2bf999db). READ-ONLY held: **zero repo modifications, zero commits, tree byte-stable and CLEAN at close**.
+- Worktree: `<worktree>` @ `2bf999db` (base `ac1bf7b9` = origin/latest, 6 commits: 213a2c71→2bf999db). READ-ONLY held: **zero repo modifications, zero commits, tree byte-stable and CLEAN at close**.
 - Workers: 11 (W0 e2fe162a env-prep · W1 897acc2a be-suites · W2 0bae39c9 unit-sweep · W3 cfca5b02 api-sweep + base-attribution · W4 3beb7246 fe-touched · W5 32ddf3d1 fe-full · W6 41a25abb e2e · W7 424b17bc concurrency · W8 4ac0d003 fe-jobs-base · W10 259b0614 unit-base-compare · W11 9af40004 retry-budget). All temp worktrees (`base-`, `base2-`, `base3-ac1bf7b9`) removed; live listeners 9797/7979 (and 8079, came up mid-run from a parallel commission) untouched throughout.
 
 ---
@@ -16,9 +16,9 @@ Feature **works end-to-end on a real full stack**; **nothing pre-existing regres
 ## A. Backend regression
 
 ### A1. Feature's own 4 suites — PASS 55/55
-`timeout 300 bash /tmp/ens-chatgate/chatgate_be_suites_test.sh` (~14.2s):
+`timeout 300 bash <scratch>` (~14.2s):
 - non-PG 42/42 in 4.05s (`test_instance_source_filter.py` 31 + `test_manager_list_instances_source.py` 5 + `test_list_instances_source_param.py` 6)
-- PG 13/13 in 10.18s (`test_instance_source_filter_pg.py`, `-m postgres --override-ini="addopts="`, conftest disposable `ensemble_test` @ localhost:5432 — **gotcha**: pyproject addopts silently deselect PG without the override)
+- PG 13/13 in 10.18s (`test_instance_source_filter_pg.py`, `-m postgres --override-ini="addopts="`, conftest disposable `ensemble_test` @ `<host>`:`<pg-port>` — **gotcha**: pyproject addopts silently deselect PG without the override)
 
 ### A2. Broad unit sweep — 14,609/14,609 executed (9 partitions, all ≤270s internal; 1 partition re-split after timeout)
 Totals: **14,410P / 117F / 23E / 59S** (wall ~27 min). Zero quarantined-family hits (`test_mcp_server_crud.py` PASSED in clean worktree); zero interpreter-rot collection errors.
@@ -42,12 +42,12 @@ Failure adjudication (W10 base-compare @ `ac1bf7b9`, PYTHONPATH-pinned temp work
 - Full suite (103 spec files): **3679P/4F/3683** (22.3s). The 4 failures EXACT-MATCH base-proven pre-existing (W8 temp-worktree run @ ac1bf7b9, same ids + error literals): `jobs-grouping.model.spec.ts` ×3 ("ago" vs rendered date), `jobs-filter-state.model.spec.ts` ×1 (union drift "completed (gate escalated — unverified)"). Zero FE failures attributable to the branch.
 
 ## C. E2E — TrueAuto full-stack, 4/4 scenarios PASS (no skips, no mock fallback engaged)
-Disposable stack: BE `daemon.api:app` @ 127.0.0.1:8179 (livez `{"status":"alive","version":"0.16.13"}`), FE `ng serve` @ 4299 with proxy repointed to 8179 (bundle 20.9s); seeded 8 instances (5 chat: telegram×2/slack/discord/whatsapp + webhook/scheduler/no-metadata) via direct DB insert (`InstanceCreate` has no metadata field — API cannot set source_type, see F4); verified `GET /api/instances` → 8, `?source=chat` → exactly the 5 chat ids. Playwright (chromium, cached):
+Disposable stack: BE `daemon.api:app` @ `<host>`:`<port>` (livez `{"status":"alive","version":"0.16.13"}`), FE `ng serve` @ 4299 with proxy repointed to 8179 (bundle 20.9s); seeded 8 instances (5 chat: telegram×2/slack/discord/whatsapp + webhook/scheduler/no-metadata) via direct DB insert (`InstanceCreate` has no metadata field — API cannot set source_type, see F4); verified `GET /api/instances` → 8, `?source=chat` → exactly the 5 chat ids. Playwright (chromium, cached):
 1. **Tabs**: All + Chat both visible; close affordance count 0 on both (template omits `close-btn` on special tabs) — `shots/scenario1.png`
 2. **Chat filter**: wire URL `…?limit=10&offset=0&exclude_kb=true&include_descendants=true&source=chat`; 5 chtg-* rows render; ncht-web-1/ncht-sch-1/nometa-1 absent — `scenario2.png`
 3. **Context preservation**: row-click → `/projects/chat/instances/chtg-tg-1`; Chat tab still `.tab.active` — `scenario3.png`
 4. **All unchanged**: next list request has NO source param; non-chat rows return — `scenario4.png`
-Evidence: `/tmp/ens-chatgate/e2e-evidence.txt`, `shots/scenario{1-4}.png`, 13 captured URLs, `backend.log`, `fe.log`, `seed.sql`, spec+config.
+Evidence: `<scratch>`, `shots/scenario{1-4}.png`, 13 captured URLs, `backend.log`, `fe.log`, `seed.sql`, spec+config.
 Teardown verified: port-owned PIDs only killed after `ss -ltnp` ownership check; 8179/4299 freed; disposable PG `ensemble_e2e_chatgate` DROPPED.
 
 ## Findings (reported, NOT fixed — read-only gate)
@@ -56,7 +56,7 @@ Teardown verified: port-owned PIDs only killed after `ss -ltnp` ownership check;
 - **F3 🟡 test-debt leak**: unit tests append `kms_issue` lines to TRACKED `.agents/shared/planning/designer-agent/install-audit.jsonl` (29 lines during sweep; caused W6-window drift + the F-transient p3 failures). Restored to byte-identical baseline under strict diff-condition (W10 step 7); root fix = tests must write to tmp paths.
 - **F4 🟢 API gap**: `POST /api/instances` cannot set `instance_metadata` (no metadata field on `InstanceCreate`) — seeding for e2e required direct DB insert.
 - **F5 🟢 briefing divergences**: ensure.md is the 53-line pack-mapped doc (NOT a 4-line boot probe — grep-verified both main + branch copies, byte-identical); port 8079 was NOT listening at gate start (9797/7979 are the live listeners; a parallel commission brought 8079 up mid-run — never touched).
-- **F6 🟢 pre-existing unit red backlog**: 103F/38 files + 23E documented families — recommend a dedicated test-debt/quarantine commission (out of gate scope; base-proof in `/tmp/ens-chatgate/evidence.txt` + W10 matrix).
+- **F6 🟢 pre-existing unit red backlog**: 103F/38 files + 23E documented families — recommend a dedicated test-debt/quarantine commission (out of gate scope; base-proof in `<scratch>` + W10 matrix).
 
 ## ensure.md validation (Core scoped; Release Gate NOT triggered — feature blast radius, not architecture/release)
 - Core #1 changed packs: be_suites PASS, e2e PASS, fe PASS — **with F1 exception noted** (related-lane test drift) → satisfied-with-note.
@@ -68,7 +68,7 @@ Teardown verified: port-owned PIDs only killed after `ss -ltnp` ownership check;
 Closing-gate verification, not a full release: ran feature suites + broad unit/api/FE slices + concurrency (repository.py in change set) + focused e2e. Release-Gate e2e_workflows (parent→child LLM flows) NOT run — execution lane untouched by this branch (listing/filter only, per diff evidence: instances.py/manager.py/instance_lifecycle.py/repository.py + FE). Full test/packs inventory NOT re-run (documented baselines consulted instead).
 
 ## Code Changes Summary
-**None.** Zero modifications, zero commits by the gate; worktree `status --porcelain` EMPTY at close; HEAD `2bf999db55ccae3f6f3e2b8147fae2afc0a851f0`. All artifacts in `/tmp/ens-chatgate/` (packs, logs, evidence, screenshots, base-comparison scripts, retry outputs).
+**None.** Zero modifications, zero commits by the gate; worktree `status --porcelain` EMPTY at close; HEAD `2bf999db55ccae3f6f3e2b8147fae2afc0a851f0`. All artifacts in `<scratch>` (packs, logs, evidence, screenshots, base-comparison scripts, retry outputs).
 
 ## Overall Status
 - Unit: ✅ (0 branch reds outside F1; F1 = 7 stale assertions, one file)

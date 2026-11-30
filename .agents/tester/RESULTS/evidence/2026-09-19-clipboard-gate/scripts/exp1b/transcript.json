@@ -1,5 +1,5 @@
 {
-  "id_d": "0f40bde9-5dbf-4285-b62a-4f1939be4b27",
+  "id_d": "<uuid>",
   "injection_http": 202,
   "inject_latency_after_running": 4.01,
   "delivered": false,
@@ -9,10 +9,10 @@
       "label": "1. create ID_D2",
       "http_status": 201,
       "body": {
-        "instance_id": "0f40bde9-5dbf-4285-b62a-4f1939be4b27",
+        "instance_id": "<uuid>",
         "agent_id": "experiencer",
-        "project_id": "71931ae0-0f25-5fbf-853b-2a78cc978d7e",
-        "agent_dir": "/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/agents/experiencer",
+        "project_id": "<uuid>",
+        "agent_dir": "<abs-path>",
         "status": "idle",
         "title": null,
         "initiative_message": null,
@@ -40,7 +40,7 @@
       "label": "2. long-story POST",
       "http_status": 200,
       "body": {
-        "message_id": "33dd8ed5-1ecb-4786-bf99-ec2940c0d59e",
+        "message_id": "<uuid>",
         "role": "assistant",
         "content": "",
         "thinking": null,
@@ -48,7 +48,7 @@
         "tool_calls": null,
         "images": null,
         "created_at": "2026-09-19T23:32:27.797644Z",
-        "job_id": "e57948ac-63be-4931-b9a8-c0d88c3810d3",
+        "job_id": "<uuid>",
         "queued": false,
         "auto_resumed": false,
         "resume_info": null
@@ -59,19 +59,19 @@
       "http_status": 202,
       "body": {
         "status": "injected",
-        "instance_id": "0f40bde9-5dbf-4285-b62a-4f1939be4b27",
+        "instance_id": "<uuid>",
         "content": "QUICKNOTE-8842 plain text injection delayed 4s",
         "timestamp": "2026-09-19T23:32:31.816777+00:00",
         "created_at": "2026-09-19T23:32:31.816777+00:00",
         "pending_count": 1,
-        "message_id": "97e56240-11fa-4eb5-82bf-7f490e4c1484"
+        "message_id": "<uuid>"
       }
     },
     {
       "label": "5. GET /injection",
       "http_status": 200,
       "body": {
-        "instance_id": "0f40bde9-5dbf-4285-b62a-4f1939be4b27",
+        "instance_id": "<uuid>",
         "pending": true,
         "pending_count": 1,
         "content": "QUICKNOTE-8842 plain text injection delayed 4s",

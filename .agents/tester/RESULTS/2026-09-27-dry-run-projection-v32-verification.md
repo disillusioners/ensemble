@@ -2,7 +2,7 @@
 
 Date: 2026-09-27 (11:41–13:00 UTC window)
 Branch: `feature/dry-run-projection-v3.2` @ **`df89da37`** vs base **`1989b3b5`** (v0.16.0). 3-commit window touching only: `daemon/checkpoint_adapter.py` (+101), `daemon/routers/schemas.py` (+40 additive), `daemon/services/maintenance.py` (+73), `daemon/services/maintenance_api_service.py` (+60), FE checkpoint-cleanup surface (+models/index.ts, components, spec), CHANGELOG, runbook doc.
-Commissioner task: independent re-run of dev's claimed suites + contract probes + Playwright 14 + whole-tree delta vs re-baselined base + SQL delta-semantics proof. Source mods: **ZERO**. Test adds: probe pack at `/tmp/ens-probe-v32/` (untracked, spec in MOCK_TESTS.md). Commits by this commission: **NONE** (23 workers, all read-only).
+Commissioner task: independent re-run of dev's claimed suites + contract probes + Playwright 14 + whole-tree delta vs re-baselined base + SQL delta-semantics proof. Source mods: **ZERO**. Test adds: probe pack at `<scratch>` (untracked, spec in MOCK_TESTS.md). Commits by this commission: **NONE** (23 workers, all read-only).
 
 ## Overall Verdict — ✅ READY TO MERGE
 
@@ -31,7 +31,7 @@ Commissioner task: independent re-run of dev's claimed suites + contract probes 
 
 ## 2. Contract probes (the amendment's normative semantics, end-to-end through the REAL router)
 
-Pack: `/tmp/ens-probe-v32/` (MOCK_TESTS.md spec §"Dry-Run Projection Contract v3.2"). Author leg + independent execution leg (harness-sanity adjudicated: real `include_router(maintenance_router)` + ASGITransport; real `MaintenanceApiService`/`AsyncPostgresSaver`/`PostgresCheckpointerAdapter` stack; sole mock = auxiliary `instance_repo`; P5 tamper = real asyncpg UPDATE on `maintenance_runs.summary_json`; P4 drift = real INSERT into `checkpoint_blobs`).
+Pack: `<scratch>` (MOCK_TESTS.md spec §"Dry-Run Projection Contract v3.2"). Author leg + independent execution leg (harness-sanity adjudicated: real `include_router(maintenance_router)` + ASGITransport; real `MaintenanceApiService`/`AsyncPostgresSaver`/`PostgresCheckpointerAdapter` stack; sole mock = auxiliary `instance_repo`; P5 tamper = real asyncpg UPDATE on `maintenance_runs.summary_json`; P4 drift = real INSERT into `checkpoint_blobs`).
 
 | Scenario | Assertion | Result |
 |---|---|---|
@@ -47,7 +47,7 @@ Zero product-defect findings. Env knobs verified from source: `CHECKPOINT_BLOB_P
 
 ## 3. Whole-tree regression delta (THE verdict)
 
-Method: 10 HEAD shards (main checkout @ df89da37) + 10 BASE shards (detached worktree /tmp/ens-base-v320-1989b3b5 @ 1989b3b5), same invocation contract (`unset POSTGRES_*; timeout 300 uv run python -m pytest <scope> --tb=short -q`, default addopts), `test_*.py`-strict T/U enumeration (F3 lesson applied — zero 56-class artifacts), 34-file attestation family per-file (timeout 150/120) both sides (227P+2S ≡ 227P+2S). Node-level comm after log-spew cleaning; every head-only node re-run both sides.
+Method: 10 HEAD shards (main checkout @ df89da37) + 10 BASE shards (detached worktree `<scratch>` @ 1989b3b5), same invocation contract (`unset POSTGRES_*; timeout 300 uv run python -m pytest <scope> --tb=short -q`, default addopts), `test_*.py`-strict T/U enumeration (F3 lesson applied — zero 56-class artifacts), 34-file attestation family per-file (timeout 150/120) both sides (227P+2S ≡ 227P+2S). Node-level comm after log-spew cleaning; every head-only node re-run both sides.
 
 - **HEAD 326 raw F/E nodes; BASE 294; common 287; head-only 39; base-only 7** (healed-at-HEAD, informational: filesystem guardrails ×5 U1, empty_guard ×1 + vscode_routing ×2 S5c).
 
@@ -61,7 +61,7 @@ Method: 10 HEAD shards (main checkout @ df89da37) + 10 BASE shards (detached wor
 
 Base-Only (7, healed at HEAD): `test_filesystem_walk_guardrails` ×4 + `test_filesystem_workdir` ×1 (U1), `test_empty_guard_error_lineage` ×1 + `test_vscode_routing_e2e` ×2 (S5c).
 
-**VERDICT: ZERO new failures attributable to `feature/dry-run-projection-v3.2`.** Artifacts: `/tmp/v32-wt-{head,base}-*` (20 shard logs/node files), `/tmp/v32-wt-delta/adjudication.md` (+ lists, solo legs, file triage).
+**VERDICT: ZERO new failures attributable to `feature/dry-run-projection-v3.2`.** Artifacts: `<scratch>{head,base}-*` (20 shard logs/node files), `<scratch>` (+ lists, solo legs, file triage).
 
 ### Baseline ledger replacement (per task directive)
 The prior authoritative 204-node pre-existing set (vs `666c089d` @ c939aaa0) is SUPERSEDED: v0.16.0 absorbed council/governor + spawn-intelligence + signature-drift test debt. **New authoritative pre-existing set vs `1989b3b5`: 287 common + 7 base-only + (21 S5c-cohort + 2 env + 1 flake observed head-only) ≈ 318-node class**, none branch-caused. Rising pre-existing debt is a quality signal for the v0.16.x line (council/governor cluster alone = 43 of T1's 64) — flagged to leader, out of this branch's scope.
@@ -89,9 +89,9 @@ The prior authoritative 204-node pre-existing set (vs `666c089d` @ c939aaa0) is 
 3ba9fe52 unit-family · 6d69ff5c pg-api · 27b75c3c fe-jest · b38b72e0 fe-static · 2230aa18 pw-e2e (×1 attempt, clean) · 20f2ab25 base-setup · b40ca5da probe-author · d9121aec probe-run · d7e0654f real-saver · HEAD shards 049e2ec1/339c314a/15ebe6b9/c6181c70/c97e6848/b965b038/9d996c28/a0df67ea/6945cc4f/367e1d4e · BASE shards 1889e636/c08a3e54/873a1987/4bbb51b3/aa2b272c/255f7d9c/39c2705f/51eeda1e/d670fee3/16910084 · 575d0696 delta-agg.
 
 ## 8. Hygiene
-- Zero repo modifications by any worker (porcelain deltas = pre-existing foreign `.agents/` edits + the KMS test-exercise appends, all disclosed; base worktree restored to pristine and left pinned at 1989b3b5; HEAD scratch /tmp/ens-head-v32-agg left in place pending cleanup).
+- Zero repo modifications by any worker (porcelain deltas = pre-existing foreign `.agents/` edits + the KMS test-exercise appends, all disclosed; base worktree restored to pristine and left pinned at 1989b3b5; HEAD scratch `<scratch>` left in place pending cleanup).
 - All disposable PGs (15532/15534/15540 + e2e 15432) torn down with port-free proofs; ensemble_prod / 10.44.0.2 never contacted; ports 8088/8079 never touched.
-- Evidence logs under /tmp/v32-* and /tmp/ens-probe-v32/ (ephemeral; key numbers preserved in this report).
+- Evidence logs under `<scratch>`* and `<scratch>` (ephemeral; key numbers preserved in this report).
 
 ### Overall Status
 - Claimed suites: ✅ all CONFIRMED · Probes: ✅ 8/8 · E2E: ✅ 14/14 · Whole-tree delta: ✅ ZERO branch-caused · ensure.md: ✅ scoped PASS

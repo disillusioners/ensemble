@@ -1,4 +1,4 @@
-=== /home/nea/agents-ensemble/releases/v0.28.7/ensemble-prod
+=== <abs-path>
   embedded .sql entries : 119
   distinct prefixes     : 119
   duplicate prefixes    : (none - uniq -d empty)

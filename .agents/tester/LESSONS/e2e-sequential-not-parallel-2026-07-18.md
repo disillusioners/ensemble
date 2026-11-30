@@ -5,7 +5,7 @@
 
 ## Root Cause
 
-E2E tests from `tests/e2e/test_e2e_workflows.py` share the **same daemon instance** at `localhost:8079` and the **same job queue**. Running them in parallel causes cross-test interference:
+E2E tests from `tests/e2e/test_e2e_workflows.py` share the **same daemon instance** at `<host>:<port>` and the **same job queue**. Running them in parallel causes cross-test interference:
 
 - Tests create instances, spawn children, and enqueue jobs that persist in the shared queue
 - A test that creates deferred jobs leaves them in `pending` state
@@ -23,7 +23,7 @@ During the 2026-07-18 run:
 
 1. **Run E2E tests one-by-one (sequential)** — never parallel
 2. **Clean the job queue before EVERY test**:
-   - Check: `curl -s "http://localhost:8079/api/jobs?status=pending"`
+   - Check: `curl -s "http://<host>:<port>/api/jobs?status=pending"`
    - Also check processing/active jobs
    - Cancel/delete all stale jobs before running
 3. **Wait for each test to fully complete** before launching the next
@@ -32,13 +32,13 @@ During the 2026-07-18 run:
 
 ```bash
 # Check for stale jobs
-curl -s "http://localhost:8079/api/jobs?status=pending"
-curl -s "http://localhost:8079/api/jobs?status=processing"
+curl -s "http://<host>:<port>/api/jobs?status=pending"
+curl -s "http://<host>:<port>/api/jobs?status=processing"
 
 # Clean up (cancel each stale job by ID)
-curl -s -X DELETE "http://localhost:8079/api/jobs/{job_id}"
+curl -s -X DELETE "http://<host>:<port>/api/jobs/{job_id}"
 # Or use cleanup endpoint if available
-curl -s -X POST "http://localhost:8079/api/jobs/cleanup"
+curl -s -X POST "http://<host>:<port>/api/jobs/cleanup"
 ```
 
 ## Impact

@@ -1,6 +1,6 @@
 {
   "ac15_artefact_verification": {
-    "committed_artefact": "/home/nea/ensemble-src-wt-tc-p1a/.agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json",
+    "committed_artefact": "<worktree>/.agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json",
     "committed_artefact_sha256": "23c356d27ddc7945a123c07f84713cf75e8fdc6b8e710f5ee53a142d890d1f27",
     "comparison_basis": "per role: harness snapshot blueprint_real_set_per_role[*].scope_off/.scope_on .sha256 + .cl100k_base.chars  vs  the BASE-tree PROGRESSIVE=0 render of the SAME committed REAL fixture rows with the SAME corpus[0] task text (task-01)",
     "mismatches": [],
@@ -721,7 +721,7 @@
       }
     },
     "rerun_is_byte_identical_to_committed": true,
-    "rerun_snapshot": "/home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_ac15_rerun_snapshot.json",
+    "rerun_snapshot": "<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_ac15_rerun_snapshot.json",
     "rerun_snapshot_sha256": "23c356d27ddc7945a123c07f84713cf75e8fdc6b8e710f5ee53a142d890d1f27",
     "roles_compared": 51,
     "verdict": "PASS"
@@ -4265,7 +4265,7 @@
     ]
   },
   "provenance": {
-    "base_context_messages_file": "/tmp/tc-p1a-base-matrix/daemon/services/context_messages.py",
+    "base_context_messages_file": "<scratch>",
     "base_encoder_status": {
       "available": false,
       "source": "n/a (no daemon._token_encoder)"
@@ -4273,7 +4273,7 @@
     "base_import_guard": "PASS",
     "base_scoper_available": false,
     "base_sha": "10f4a0261ae36d4c45f89af8c7006846d11a0e49",
-    "base_tree": "/tmp/tc-p1a-base-matrix",
+    "base_tree": "<scratch>",
     "fixture": {
       "bytes": 36774,
       "content_chars_total": 22691,
@@ -4291,7 +4291,7 @@
         "Frontend Architecture",
         "Self-Upgrade Pipeline (Shell Substrate)"
       ],
-      "path": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/blueprints/real-matched-set.json",
+      "path": "<worktree>/tests/benchmarks/fixtures/blueprints/real-matched-set.json",
       "row_count": 5,
       "scores": [
         1.0,
@@ -4303,7 +4303,7 @@
       "sha256": "1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd",
       "sha256_verified": true
     },
-    "head_context_messages_file": "/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py",
+    "head_context_messages_file": "<worktree>/daemon/services/context_messages.py",
     "head_encoder_status": {
       "available": true,
       "source": "loader",
@@ -4312,14 +4312,14 @@
     "head_import_guard": "PASS",
     "head_scoper_available": true,
     "head_sha": "d1b7b0f8e98c8999888b4e2b4341ef86becc6970",
-    "head_tree": "/home/nea/ensemble-src-wt-tc-p1a",
+    "head_tree": "<worktree>",
     "task_text": {
       "chars": 664,
       "chars_match_manifest": true,
       "expected_chars": 664,
       "expected_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
-      "file": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/task_texts/task-01.txt",
-      "manifest": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/task_texts/manifest.json",
+      "file": "<worktree>/tests/benchmarks/fixtures/task_texts/task-01.txt",
+      "manifest": "<worktree>/tests/benchmarks/fixtures/task_texts/manifest.json",
       "manifest_sha256": "53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60",
       "sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
       "sha256_matches_manifest": true,

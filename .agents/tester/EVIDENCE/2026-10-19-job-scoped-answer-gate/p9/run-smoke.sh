@@ -3,11 +3,11 @@
 # Fenced: FAKE_HOME, dev-only env, in-process app (binds nothing), timeout 300.
 set -uo pipefail
 
-EVIDENCE=/tmp/jaaf-p9
+EVIDENCE=<scratch>
 mkdir -p "$EVIDENCE"
 
 # ── Fence 1: FAKE_HOME ────────────────────────────────────────────────
-FAKE_HOME="$(mktemp -d /tmp/jaaf-p9-home.XXXXXX)"
+FAKE_HOME="$(mktemp -d <scratch>)"
 export HOME="$FAKE_HOME"
 export FAKE_HOME
 echo "[fence] FAKE_HOME=$FAKE_HOME"
@@ -17,7 +17,7 @@ unset POSTGRES_HOST POSTGRES_USER POSTGRES_PASSWORD POSTGRES_PORT POSTGRES_DB \
       POSTGRES_URL DATABASE_URL ENSEMBLE_SELF_ENV ENSEMBLE_UPGRADE_LIVE \
       ENSEMBLE_UPGRADE_SCRIPTS_DIR ENSEMBLE_JOB_SYSTEM_JOB_RETRY_SCHEDULER_ENABLED \
       PGPASSWORD PGHOST PGPORT PGUSER PGDATABASE DATA_DIR ENSEMBLE_DATA_DIR
-cd /home/nea/ensemble-src-wt-job-answer-asker-fix || exit 2
+cd <worktree> || exit 2
 set -a; source ./.env; set +a
 
 if [ "${POSTGRES_DB:-}" != "ensemble_dev" ]; then
@@ -43,7 +43,7 @@ RC=${PIPESTATUS[0]}
 
 # ── Escape-guarded teardown of FAKE_HOME ──────────────────────────────
 case "$FAKE_HOME" in
-  /tmp/jaaf-p9-home.*) rm -rf "$FAKE_HOME" && echo "[fence] FAKE_HOME removed" ;;
+  <scratch>*) rm -rf "$FAKE_HOME" && echo "[fence] FAKE_HOME removed" ;;
   *) echo "[fence] REFUSE to delete non-fenced path: $FAKE_HOME" ;;
 esac
 

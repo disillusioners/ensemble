@@ -1,7 +1,7 @@
 # Soak-Gate + MCP-Warmup — Independent Functional Gate (2026-10-28)
 
 **Commission:** functional gate for `feature/soak-gate-mcp-warmup` (promote soak-gate fix + MCP warmup degradation fix)
-**Worktree:** `/home/nea/ensemble-src-wt-soak-gate` · HEAD `0f2d854af85b779cb67e349aeec13a0fc809a66c` · base `d5a4e4ad92d19f3265b97bc29c5aa3943f026ed2` (54 commits, brief said ~30 — disclosed)
+**Worktree:** `<worktree>` · HEAD `0f2d854af85b779cb67e349aeec13a0fc809a66c` · base `d5a4e4ad92d19f3265b97bc29c5aa3943f026ed2` (54 commits, brief said ~30 — disclosed)
 **Tester:** independent gate lane; every number below is the TESTER'S OWN worker runs, never the developer lanes' evidence.
 **Plan authority:** `.agents/shared/planning/soak-gate-mcp-warmup/requirements.md` §4.1–§4.7 (normative), §5 ACs; `decisions.md` §10 rulings.
 **Migration gate:** `git diff --name-only d5a4e4ad9..0f2d854af -- daemon/migrations/versions/` = **EMPTY** (verified against git objects by recon worker 5568fa40).
@@ -88,11 +88,11 @@ Pack-fidelity defects (routed to developer lane): **PF-1** stub maps soft-green 
 | Default (addopts deselect int/pg/slow/conf) | **30,853** (1,033 deselected) | 30,205 | **322** | 296 | 25 |
 | Integration (`--override-ini="addopts=" -m integration --timeout=600`) | **575** | 460 | **31** | 58 | 0 |
 
-Digests: `/tmp/g3head/failed_default.digest` (322 lines, sha256 `b8b658cfff23d0f3838db961f5d5985e7e175bcd5505742fdfe54c9eabc8e0ac`), `/tmp/g3head/failed_integration.digest` (31 lines, sha256 `cde1a9a531fda4038e8fbf70d682ff626a663429de36357ffc28d905d9e58ad6`). Non-zero collection ASSERTED on both lanes.
+Digests: `<scratch>` (322 lines, sha256 `b8b658cfff23d0f3838db961f5d5985e7e175bcd5505742fdfe54c9eabc8e0ac`), `<scratch>` (31 lines, sha256 `cde1a9a531fda4038e8fbf70d682ff626a663429de36357ffc28d905d9e58ad6`). Non-zero collection ASSERTED on both lanes.
 
 Adapted recipe (replayed identically at base — disclosed): `--ignore=tests/packs/g7_unique_index_smoke_test.py` (module `sys.exit(0)` → INTERNALERROR) + `--ignore=tests/e2e/test_context_injection_hybrid.py` (collection-time HTTP to :8079); `ENSEMBLE_SELF_ENV=dev` (ambient `live` hard-aborts T12 family); default lane `--timeout=120` (thread-timeout 30 does not fire for async tests — the hang class); chunk splits on hang (chunk_08 → 08a/08b; integration i01 → 3-way). Zero fence incidents; port-string matches were pytest tmpdir names, not bindings.
 
-**BASE side: COMPLETE (worker 590fd172 — report delivered post-termination; ~8.5h wall).** Full coverage: **1336/1336 default files** (chunk-union == collection list, verified) across 14 chunk-runs; **74/74 integration files** across 4 chunk-runs. Base digests: `/tmp/g3base/failed_default.digest` **324 lines** (sha256 `234cd043973093d31f3340022369b583f32c2c1a97f3f12fb0b5c5c2094b8d53`), `failed_integration.digest` **33 lines** (sha256 `52113e9444fba6b5492bdd6c65f70502685d6af25a535d017298bb85806be052`). Totals — default: 30,043 passed / 324 failed / 296 skipped / 25 errors / 5 xfailed (30,693 collected, 1,019 deselected; >10,000 assert PASS); integration: 445/33/57 (561 collected; >5 assert PASS). Non-zero collection asserted on both lanes.
+**BASE side: COMPLETE (worker 590fd172 — report delivered post-termination; ~8.5h wall).** Full coverage: **1336/1336 default files** (chunk-union == collection list, verified) across 14 chunk-runs; **74/74 integration files** across 4 chunk-runs. Base digests: `<scratch>` **324 lines** (sha256 `234cd043973093d31f3340022369b583f32c2c1a97f3f12fb0b5c5c2094b8d53`), `failed_integration.digest` **33 lines** (sha256 `52113e9444fba6b5492bdd6c65f70502685d6af25a535d017298bb85806be052`). Totals — default: 30,043 passed / 324 failed / 296 skipped / 25 errors / 5 xfailed (30,693 collected, 1,019 deselected; >10,000 assert PASS); integration: 445/33/57 (561 collected; >5 assert PASS). Non-zero collection asserted on both lanes.
 
 **comm comparison (delivered):**
 - `comm -13 base head` default = **9 net-new reds**; integration = **0** (empty).
@@ -112,7 +112,7 @@ Adapted recipe (replayed identically at base — disclosed): `--ignore=tests/pac
 
 **Remediation package (test-side only, zero daemon-code delta; NOT applied by this gate — developer lane owns):** update the 8 stale assertions to the tuple contract + re-pin the static guard to `resolve_spawn_env` (keep BOTH static and behavior guards — static still covers the do-not-touch invariants). **⚠️ Still unfixed at branch tip `19fc11c8b`** (diff on all three affected test files empty vs 0f2d854af) — they will redden any future whole-tree/postgres gate until folded.
 
-**Base-side disclosures:** recipe adaptation was mandatory (same 4 adaptations as HEAD + `--timeout=120`; the unadapted recipe hangs async tests AND `os._exit(1)`-without-summary silently truncates digests — disclosed for reproducibility); 2 base files isolated as chunk-hangs (`test_attestation_attest_first_e2e.py`, `test_attestation_bound_escalation.py` — both pass standalone rc=0 at base; neither appears in the net-new set); chunk_00/02 split into reconstructible halves; base flake-band of 5 perf-sensitive lines between two independent full base run-sets — **the net-new set is identical across both**, verdict stable; 2 tracked files dirtied BY THE TESTS THEMSELVES (KMS audit + p0-gate-evidence appends) were backed up to `/tmp/g3base/sideeffect-backup/` and `git checkout --` restored; final worktree status = 10 untracked harness files only, zero tracked modifications; zero fence incidents (no prod contact, no protected ports, live daemon uptime-continuous).
+**Base-side disclosures:** recipe adaptation was mandatory (same 4 adaptations as HEAD + `--timeout=120`; the unadapted recipe hangs async tests AND `os._exit(1)`-without-summary silently truncates digests — disclosed for reproducibility); 2 base files isolated as chunk-hangs (`test_attestation_attest_first_e2e.py`, `test_attestation_bound_escalation.py` — both pass standalone rc=0 at base; neither appears in the net-new set); chunk_00/02 split into reconstructible halves; base flake-band of 5 perf-sensitive lines between two independent full base run-sets — **the net-new set is identical across both**, verdict stable; 2 tracked files dirtied BY THE TESTS THEMSELVES (KMS audit + p0-gate-evidence appends) were backed up to `<scratch>` and `git checkout --` restored; final worktree status = 10 untracked harness files only, zero tracked modifications; zero fence incidents (no prod contact, no protected ports, live daemon uptime-continuous).
 
 **⚠️ HEAD-tip drift disclosure:** the HEAD digest was harvested at 03:37Z @ `0f2d854af`; the feature branch has since advanced (worker observed `19fc11c8b`, ~27 shipped-tree commits — post-gate lane activity). **This gate's verdict is anchored at `0f2d854af`**; the leader must re-derive coverage for commits beyond it.
 
@@ -145,7 +145,7 @@ Worker c53bac5d: the "8 packs" in the brief = F6's **6** + 2 pre-existing alread
 |---|---|---|---|
 | F-1 | 🟠 | 6 lane packs UNREGISTERED in PACKS.md (both copies, 0 hits) | tester (registering now) + developer lane convention |
 | F-2 | 🟠 | Acceptance pack declares a 2400s internal watchdog that is NOT implemented (single-layer timeout only) | developer lane (pack hygiene) |
-| F-3 | 🟠 | Journal env-snapshot dumps live secrets (OPENAI_API_KEY, SYSTEM_ENCRYPTION_KEY…) into pack stdout → /tmp logs at 644 (pre-existing `upgrade_journal.py:2171` behavior; tester chmod 600'd its own evidence logs) | hygiene lane |
+| F-3 | 🟠 | Journal env-snapshot dumps live secrets (OPENAI_API_KEY, SYSTEM_ENCRYPTION_KEY…) into pack stdout → `<scratch>` logs at 644 (pre-existing `upgrade_journal.py:2171` behavior; tester chmod 600'd its own evidence logs) | hygiene lane |
 | F-4 | 🟡 | d3 gate in acceptance pack asserts name-presence only (cannot distinguish PASSED vs SKIPPED) — compensated by unit pin + mutation baseline | developer lane |
 | F-5 | 🟡 | 8 false-confidence mutation legs + PF-1/PF-2 pack-stub fidelity defects (details Gate 2) — follow-up pin work | developer lane |
 | F-6 | 🟡 | B7 burst leg flaky 1/13 at baseline — QUARANTINE.md WATCH entry | developer lane |

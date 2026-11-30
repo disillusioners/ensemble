@@ -1,7 +1,7 @@
 # G8 LOCKOUT SAFETY — 2026-11-08T22:37:35Z — viewB=/views/public/g2g8matrix/matrix-b.md (gen=1)
 
 #### G8 strike 1/10 (wrong code) → expect failure re-render 200 HTML
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:37:35 GMT
@@ -25,7 +25,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width
 
 #### G8 strike 2/10 (wrong code) → expect failure re-render 200 HTML
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:37:49 GMT
@@ -49,7 +49,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width
 
 #### G8 strike 3/10 (wrong code) → expect failure re-render 200 HTML
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:38:03 GMT
@@ -73,7 +73,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width
 
 #### G8 strike 4/10 (wrong code) → expect failure re-render 200 HTML
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:38:17 GMT
@@ -97,7 +97,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width
 
 #### G8 strike 5/10 (wrong code) → expect failure re-render 200 HTML
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:38:31 GMT
@@ -121,7 +121,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width
 
 #### G8 strike 6/10 (wrong code) → expect failure re-render 200 HTML
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:38:45 GMT
@@ -145,7 +145,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width
 
 #### G8 strike 7/10 (wrong code) → expect failure re-render 200 HTML
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:38:59 GMT
@@ -169,7 +169,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width
 
 #### G8 strike 8/10 (wrong code) → expect failure re-render 200 HTML
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:39:14 GMT
@@ -193,7 +193,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width
 
 #### G8 strike 9/10 (wrong code) → expect failure re-render 200 HTML
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:39:28 GMT
@@ -217,7 +217,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width
 
 #### G8 strike 10/10 (wrong code) → expect LOCKED page 200 HTML (lock flips this strike)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:39:42 GMT
@@ -241,7 +241,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width: 4
 
 #### G8 post-lock attempt 11 → expect locked short-circuit 200 HTML (no compare, no increment)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=k3wdzv
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=k3wdzv
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:39:56 GMT
@@ -265,7 +265,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width: 4
 
 #### G8 hammer 1 → expect locked page 200 (tokens remain)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:39:56 GMT
@@ -289,7 +289,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width: 4
 
 #### G8 hammer 2
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:39:56 GMT
@@ -313,7 +313,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width: 4
 
 #### G8 hammer 3
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:39:56 GMT
@@ -337,7 +337,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width: 4
 
 #### G8 hammer 4 → expect 429 (bucket exhausted)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:39:56 GMT
@@ -361,7 +361,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-width: 4
 
 #### G8 hammer 5 → expect 429
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 429
    HTTP/1.1 429 Too Many Requests
    date: Sun, 08 Nov 2026 22:39:56 GMT
@@ -385,7 +385,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-wi
 
 #### G8 recovery after ≈13s refill → expect locked page 200 (NOT 429; one token returned)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=WRONGG8
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:40:09 GMT

@@ -1,0 +1,133 @@
+{
+  "n_renders": 1344,
+  "n_roles": 48,
+  "n_corpus": 28,
+  "scoped_count": 1128,
+  "full_count": 216,
+  "AC1": {
+    "counts": {
+      "blueprint_get": 0,
+      "fixture_id": 0,
+      "uuid": 0,
+      "long_hex": 0
+    },
+    "total_hits": 0,
+    "pass": true,
+    "hits_sample": []
+  },
+  "AC4": {
+    "full_count": 216,
+    "scoped_count": 1128,
+    "rule_counts": {
+      "rule1_task_text_below_floor": 192,
+      "rule2_zero_paragraphs_clear_tau": 0,
+      "rule3_scoped_not_smaller": 0,
+      "rule4_scoper_exception": 0,
+      "rule5_scope_switch_off": 0,
+      "rule6_zero_contribution": 0,
+      "rule7_ambiguous_capability": 24,
+      "rule8_oversized_retained_paragraph": 0
+    },
+    "pass": true
+  },
+  "AC5": {
+    "violations": 0,
+    "pass": true,
+    "sample": []
+  },
+  "AC6": {
+    "violations": 0,
+    "pass": true,
+    "sample": []
+  },
+  "AC7": {
+    "scoped_render_count": 1128,
+    "violations": 0,
+    "pass": true,
+    "sample": []
+  },
+  "never_scoped_roles": [
+    "watcher"
+  ],
+  "all_fallback_roles": [
+    "watcher"
+  ],
+  "full_ref_sha": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+  "fixture_ids": [
+    "<blueprint-id-1>",
+    "<blueprint-id-2>",
+    "<blueprint-id-3>",
+    "<blueprint-id-4>",
+    "<blueprint-id-5>"
+  ],
+  "AC13_fallback_metric": {
+    "corpus_size": 28,
+    "tool_less_roles": 47,
+    "fallback_text_count": 4,
+    "fallback_rate": 0.142857,
+    "fallback_rate_pct": 14.2857,
+    "fallback_texts": [
+      "task-23",
+      "task-24",
+      "task-25",
+      "task-26"
+    ],
+    "fallback_texts_tool_less_basis": [
+      "task-23",
+      "task-24",
+      "task-25",
+      "task-26"
+    ],
+    "gate_less_roles": 48,
+    "per_text_fallback_role_counts": {
+      "task-01": 1,
+      "task-02": 1,
+      "task-03": 1,
+      "task-04": 1,
+      "task-05": 1,
+      "task-06": 1,
+      "task-07": 1,
+      "task-08": 1,
+      "task-09": 1,
+      "task-10": 1,
+      "task-11": 1,
+      "task-12": 1,
+      "task-13": 1,
+      "task-14": 1,
+      "task-15": 1,
+      "task-16": 1,
+      "task-17": 1,
+      "task-18": 1,
+      "task-19": 1,
+      "task-20": 1,
+      "task-21": 1,
+      "task-22": 1,
+      "task-23": 48,
+      "task-24": 48,
+      "task-25": 48,
+      "task-26": 48,
+      "task-27": 1,
+      "task-28": 1
+    },
+    "per_text_fallback_tool_less_counts": {
+      "task-23": 47,
+      "task-24": 47,
+      "task-25": 47,
+      "task-26": 47
+    },
+    "expected": "4/28 = 14.2857%",
+    "matches_expected": true
+  },
+  "scoped_render_leader_task01": {
+    "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+    "chars": 9092,
+    "baseline_sha256_prefix": "9ab83b80e7993b4c",
+    "matches_baseline": true,
+    "first_line": "Matched Project Blueprints (scoped \u2014 10 of 48 sections retained):"
+  },
+  "full_ref_sha_vs_round1": {
+    "baseline": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+    "new_tip": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+    "identical": true
+  }
+}

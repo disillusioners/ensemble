@@ -1,7 +1,7 @@
 # GROUP B — CELL (i) + G1 SHAPE — 2026-11-09T00:09:23Z — view=/views/public/g27fix/reprobe.md (correct code, XFP https, browser Accept)
 
 #### B1 CELL(i): Origin: null, NO Sec-Fetch-Site → EXPECT 303 + grant
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: null --data code=m2enz6
+$ curl -X POST http://<host>:<port>/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: null --data code=m2enz6
 -- status: 303
    HTTP/1.1 303 See Other
    date: Mon, 09 Nov 2026 00:09:23 GMT
@@ -18,7 +18,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: t
 
 
 #### B2 CELL(i) discriminator: Origin: null + Sec-Fetch-Site: cross-site → EXPECT 403 HTML, no cookie
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: null -H Sec-Fetch-Site: cross-site --data code=m2enz6
+$ curl -X POST http://<host>:<port>/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: null -H Sec-Fetch-Site: cross-site --data code=m2enz6
 -- status: 403
    HTTP/1.1 403 Forbidden
    date: Mon, 09 Nov 2026 00:09:37 GMT
@@ -44,7 +44,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: t
    .wrap { max-widt
 
 #### B3 G1-SHAPE (null branch BEFORE anchors): Host: evil.example + Origin: null, no SFS → EXPECT 303 + grant (grant with NO evil anchor proves null-allow precedes anchor consult)
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: evil.example -H Origin: null --data code=m2enz6
+$ curl -X POST http://<host>:<port>/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: evil.example -H Origin: null --data code=m2enz6
 -- status: 303
    HTTP/1.1 303 See Other
    date: Mon, 09 Nov 2026 00:09:55 GMT

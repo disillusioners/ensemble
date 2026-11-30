@@ -29,7 +29,7 @@
     :: E   daemon.tools.compare_tools.VisionModelNotAllowedError: compare_images: 'vision' model is missing from config.llm.allowed_models (['gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro']). Silent default resolution is FORBIDDEN per arch §8 🔴. A
 [NEW?] FAILED tests/test_council_tools.py::TestSpawnCouncilor::test_invalid_councilor_agent_id_raises_value_error
     :: E   daemon.tools.compare_tools.VisionModelNotAllowedError: compare_images: 'vision' model is missing from config.llm.allowed_models (['gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro']). Silent default resolution is FORBIDDEN per arch §8 🔴. A
-[NEW?] FAILED tests/test_council_tools.py::TestSpawnCouncilor::test_non_team_member_agent_raises_value_error/home/nea/ensemble
+[NEW?] FAILED tests/test_council_tools.py::TestSpawnCouncilor::test_non_team_member_agent_raises_value_error<abs-path>
     :: src-wt-auto-continue/.venv/lib/python3.13/site-packages/_pytest/unraisableexception.py:33: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
 [NEW?] FAILED tests/test_council_tools.py::TestSpawnCouncilor::test_invalid_model_raises_value_error_no_fallback
     :: E   daemon.tools.compare_tools.VisionModelNotAllowedError: compare_images: 'vision' model is missing from config.llm.allowed_models (['gpt-4o', 'claude-3-5-sonnet', 'gemini-1.5-pro']). Silent default resolution is FORBIDDEN per arch §8 🔴. A
@@ -140,9 +140,9 @@
 [NEW?] FAILED tests/test_memory_integration.py::TestRegressionChecks::test_compound_request_backward_compatibility
     :: E   TypeError: expected string or bytes-like object, got 'MagicMock'
 [NEW?] FAILED tests/test_migration_api_comprehensive.py::TestIntegration::test_api_tests_pass
-    :: E   FileNotFoundError: [Errno 2] No such file or directory: '/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble'
+    :: E   FileNotFoundError: [Errno 2] No such file or directory: '<abs-path>'
 [NEW?] FAILED tests/test_migration_api_comprehensive.py::TestIntegration::test_manager_tests_pass
-    :: E   FileNotFoundError: [Errno 2] No such file or directory: '/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble'
+    :: E   FileNotFoundError: [Errno 2] No such file or directory: '<abs-path>'
 [NEW?] FAILED tests/test_models.py::TestErrorCodes::test_error_codes_values
     :: Assert...
 

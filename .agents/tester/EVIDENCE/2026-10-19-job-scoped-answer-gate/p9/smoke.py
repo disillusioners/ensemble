@@ -17,8 +17,8 @@ import uuid
 from datetime import datetime, timezone
 
 START = time.monotonic()
-WT = "/home/nea/ensemble-src-wt-job-answer-asker-fix"
-EVIDENCE = "/tmp/jaaf-p9"
+WT = "<worktree>"
+EVIDENCE = "<scratch>"
 RUN_TAG = f"jaaf-p9-{datetime.now(timezone.utc).strftime('%H%M%S')}"
 PROJECT_ID = RUN_TAG  # unique per-run project id for my rows
 
@@ -123,7 +123,7 @@ def seed_instance(status: str, parent_id: str | None, agent_id: str) -> str:
         session.add(Instance(
             instance_id=iid,
             agent_id=agent_id,
-            agent_dir="/tmp",
+            agent_dir="<scratch>",
             project_id=PROJECT_ID,
             status=status,
             version=1,

@@ -18,8 +18,8 @@ context blocks:
   skills_turn1     tokens=   242 chars=   1147
 fc9 (vs itself): PASS
 === Phase 1a CURRENT ===
-import guard: PASS  context_messages=/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py
-expected prefix: /home/nea/ensemble-src-wt-tc-p1a  stale prefixes: ['/home/nea/ensemble-src']
+import guard: PASS  context_messages=<worktree>/daemon/services/context_messages.py
+expected prefix: <worktree>  stale prefixes: ['<abs-path>']
 synthetic full-verbatim pin: PASS  sha256=6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353 chars=25161  cl100k_base=4464  o200k_base=4463
 real-set fixture:  sha256=1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd verified=True  rows=5 content_chars=22691
 receivers: 51 (tool_bearing=3 tool_less=47 capability_ambiguous=1)  opted_out=['blueprinter', 'kb-writer']
@@ -96,7 +96,7 @@ FC9 (baseline vs current):
   developer  growth=  -4384 pct=-0.222 pass=True
   reviewer   growth=  -4384 pct=-0.199 pass=True
   tester     growth=  -4384 pct=-0.181 pass=True
-snapshot written to /tmp/g4_ac15/g4_prog_off_snapshot.json
+snapshot written to <scratch>
 FC9: PASS
 === Phase 1a deltas (baseline -> current), REAL 5-set, scope_on leg ===
   aegis              o200k   6903 ->   6903  delta=    +0

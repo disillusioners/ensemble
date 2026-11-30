@@ -203,11 +203,11 @@ daemon/manager.py:7343: in _ensure_postgres_columns
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 E   AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_overloaded_image_refs_rows'
 _ ERROR at setup of TestC4NullConsumerAudit.test_reconcile_turn_mirror_null_message_task_excludes_null_keyed_row _
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1967: in _exec_single_context
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1967: in _exec_single_context
     self.dialect.do_execute(
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:952: in do_execute
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:952: in do_execute
     cursor.execute(statement, parameters)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/cursor.py:117: in execute
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/cursor.py:117: in execute
     raise ex.with_traceback(None)
 E   psycopg.errors.DeadlockDetected: deadlock detected
 E   DETAIL:  Process 909706 waits for AccessExclusiveLock on relation 1063485 of database 16386; blocked by process 910653.
@@ -223,23 +223,23 @@ tests/postgres/test_report_deferred_migration_pg.py:321: in _run_hook
     InstanceManager._ensure_postgres_columns(proxy)
 daemon/manager.py:7164: in _ensure_postgres_columns
     conn.execute(text(stmt))
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1419: in execute
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1419: in execute
     return meth(
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/sql/elements.py:527: in _execute_on_connection
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/sql/elements.py:527: in _execute_on_connection
     return connection._execute_clauseelement(
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1641: in _execute_clauseelement
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1641: in _execute_clauseelement
     ret = self._execute_context(
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1846: in _execute_context
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1846: in _execute_context
     return self._exec_single_context(
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1986: in _exec_single_context
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1986: in _exec_single_context
     self._handle_dbapi_exception(
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2363: in _handle_dbapi_exception
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2363: in _handle_dbapi_exception
     raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1967: in _exec_single_context
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1967: in _exec_single_context
     self.dialect.do_execute(
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:952: in do_execute
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:952: in do_execute
     cursor.execute(statement, parameters)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/cursor.py:117: in execute
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/cursor.py:117: in execute
     raise ex.with_traceback(None)
 E   sqlalchemy.exc.OperationalError: (psycopg.errors.DeadlockDetected) deadlock detected
 E   DETAIL:  Process 909706 waits for AccessExclusiveLock on relation 1063485 of database 16386; blocked by process 910653.
@@ -312,20 +312,20 @@ E
 E     - CANCELLED
 E     + PENDING
 _______ test_list_queues_with_admittable_work_includes_queued_and_active _______
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1145: in _commit_impl
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1145: in _commit_impl
     self.engine.dialect.do_commit(self.connection)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:715: in do_commit
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:715: in do_commit
     dbapi_connection.commit()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/connection.py:305: in commit
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:305: in commit
     self.wait(self._commit_gen())
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
     return waiting.wait(gen, self.pgconn.socket, interval=interval)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
     ???
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
     yield from self._exec_command(b"COMMIT")
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:483: in _exec_command
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:483: in _exec_command
     raise e.error_from_result(result, encoding=self.pgconn._encoding)
 E   psycopg.errors.IntegrityConstraintViolation: admission_state=active requires a job_locks row (instance_id=<NULL>)
 E   CONTEXT:  PL/pgSQL function job_queue_items_active_lock_guard() line 1 at RAISE
@@ -336,59 +336,59 @@ tests/postgres/test_list_queues_with_admittable_work_pg.py:264: in test_list_que
          ^^^^^^^^^^^^^^^^^
 ../.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/contextlib.py:148: in __exit__
     next(self.gen)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:3258: in begin
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:3258: in begin
     with conn.begin():
          ^^^^^^^^^^^^
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py:147: in __exit__
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py:147: in __exit__
     with util.safe_reraise():
          ^^^^^^^^^^^^^^^^^^^
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py:121: in __exit__
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py:121: in __exit__
     raise exc_value.with_traceback(exc_tb)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py:145: in __exit__
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py:145: in __exit__
     self.commit()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2640: in commit
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2640: in commit
     self._do_commit()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2745: in _do_commit
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2745: in _do_commit
     self._connection_commit_impl()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2716: in _connection_commit_impl
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2716: in _connection_commit_impl
     self.connection._commit_impl()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1147: in _commit_impl
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1147: in _commit_impl
     self._handle_dbapi_exception(e, None, None, None, None)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2363: in _handle_dbapi_exception
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2363: in _handle_dbapi_exception
     raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1145: in _commit_impl
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1145: in _commit_impl
     self.engine.dialect.do_commit(self.connection)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:715: in do_commit
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:715: in do_commit
     dbapi_connection.commit()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/connection.py:305: in commit
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:305: in commit
     self.wait(self._commit_gen())
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
     return waiting.wait(gen, self.pgconn.socket, interval=interval)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
     ???
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
     yield from self._exec_command(b"COMMIT")
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:483: in _exec_command
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:483: in _exec_command
     raise e.error_from_result(result, encoding=self.pgconn._encoding)
 E   sqlalchemy.exc.IntegrityError: (psycopg.errors.IntegrityConstraintViolation) admission_state=active requires a job_locks row (instance_id=<NULL>)
 E   CONTEXT:  PL/pgSQL function job_queue_items_active_lock_guard() line 1 at RAISE
 E   (Background on this error at: https://sqlalche.me/e/20/gkpj)
 ___________ test_list_queues_with_admittable_work_4_shapes_combined ____________
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1145: in _commit_impl
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1145: in _commit_impl
     self.engine.dialect.do_commit(self.connection)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:715: in do_commit
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:715: in do_commit
     dbapi_connection.commit()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/connection.py:305: in commit
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:305: in commit
     self.wait(self._commit_gen())
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
     return waiting.wait(gen, self.pgconn.socket, interval=interval)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
     ???
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
     yield from self._exec_command(b"COMMIT")
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:483: in _exec_command
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:483: in _exec_command
     raise e.error_from_result(result, encoding=self.pgconn._encoding)
 E   psycopg.errors.IntegrityConstraintViolation: admission_state=active requires a job_locks row (instance_id=<NULL>)
 E   CONTEXT:  PL/pgSQL function job_queue_items_active_lock_guard() line 1 at RAISE
@@ -399,40 +399,40 @@ tests/postgres/test_list_queues_with_admittable_work_pg.py:382: in test_list_que
          ^^^^^^^^^^^^^^^^^
 ../.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/contextlib.py:148: in __exit__
     next(self.gen)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:3258: in begin
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:3258: in begin
     with conn.begin():
          ^^^^^^^^^^^^
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py:147: in __exit__
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py:147: in __exit__
     with util.safe_reraise():
          ^^^^^^^^^^^^^^^^^^^
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py:121: in __exit__
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/util/langhelpers.py:121: in __exit__
     raise exc_value.with_traceback(exc_tb)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py:145: in __exit__
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/util.py:145: in __exit__
     self.commit()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2640: in commit
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2640: in commit
     self._do_commit()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2745: in _do_commit
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2745: in _do_commit
     self._connection_commit_impl()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2716: in _connection_commit_impl
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2716: in _connection_commit_impl
     self.connection._commit_impl()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1147: in _commit_impl
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1147: in _commit_impl
     self._handle_dbapi_exception(e, None, None, None, None)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2363: in _handle_dbapi_exception
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:2363: in _handle_dbapi_exception
     raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1145: in _commit_impl
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/base.py:1145: in _commit_impl
     self.engine.dialect.do_commit(self.connection)
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:715: in do_commit
+../<worktree>/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:715: in do_commit
     dbapi_connection.commit()
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/connection.py:305: in commit
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:305: in commit
     self.wait(self._commit_gen())
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
     return waiting.wait(gen, self.pgconn.socket, interval=interval)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
     ???
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
     yield from self._exec_command(b"COMMIT")
-../ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:483: in _exec_command
+../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:483: in _exec_command
     raise e.error_from_result(result, encoding=self.pgconn._encoding)
 E   sqlalchemy.exc.IntegrityError: (psycopg.errors.IntegrityConstraintViolation) admission_state=active requires a job_locks row (instance_id=<NULL>)
 E   CONTEXT:  PL/pgSQL function job_queue_items_active_lock_guard() line 1 at RAISE
@@ -449,16 +449,16 @@ E   AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_ove
 ---------------------------- Captured log teardown -----------------------------
 ERROR    tests.postgres.test_report_deferred_migration_pg:test_report_deferred_migration_pg.py:384 Failed to restore report_injections baseline
 Traceback (most recent call last):
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 382, in _restore_baseline
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 382, in _restore_baseline
     _reset_report_injections_baseline(pg_engine)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 345, in _reset_report_injections_baseline
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 345, in _reset_report_injections_baseline
     _run_hook(pg_engine)
     ~~~~~~~~~^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 321, in _run_hook
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 321, in _run_hook
     InstanceManager._ensure_postgres_columns(proxy)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/daemon/manager.py", line 7343, in _ensure_postgres_columns
+  File "<worktree>/daemon/manager.py", line 7343, in _ensure_postgres_columns
     self._migrate_overloaded_image_refs_rows()
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_overloaded_image_refs_rows'
@@ -478,16 +478,16 @@ E   AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_ove
 ---------------------------- Captured log teardown -----------------------------
 ERROR    tests.postgres.test_report_deferred_migration_pg:test_report_deferred_migration_pg.py:384 Failed to restore report_injections baseline
 Traceback (most recent call last):
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 382, in _restore_baseline
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 382, in _restore_baseline
     _reset_report_injections_baseline(pg_engine)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 345, in _reset_report_injections_baseline
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 345, in _reset_report_injections_baseline
     _run_hook(pg_engine)
     ~~~~~~~~~^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 321, in _run_hook
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 321, in _run_hook
     InstanceManager._ensure_postgres_columns(proxy)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/daemon/manager.py", line 7343, in _ensure_postgres_columns
+  File "<worktree>/daemon/manager.py", line 7343, in _ensure_postgres_columns
     self._migrate_overloaded_image_refs_rows()
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_overloaded_image_refs_rows'
@@ -507,16 +507,16 @@ E   AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_ove
 ---------------------------- Captured log teardown -----------------------------
 ERROR    tests.postgres.test_report_deferred_migration_pg:test_report_deferred_migration_pg.py:384 Failed to restore report_injections baseline
 Traceback (most recent call last):
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 382, in _restore_baseline
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 382, in _restore_baseline
     _reset_report_injections_baseline(pg_engine)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 345, in _reset_report_injections_baseline
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 345, in _reset_report_injections_baseline
     _run_hook(pg_engine)
     ~~~~~~~~~^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 321, in _run_hook
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 321, in _run_hook
     InstanceManager._ensure_postgres_columns(proxy)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/daemon/manager.py", line 7343, in _ensure_postgres_columns
+  File "<worktree>/daemon/manager.py", line 7343, in _ensure_postgres_columns
     self._migrate_overloaded_image_refs_rows()
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_overloaded_image_refs_rows'
@@ -536,16 +536,16 @@ E   AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_ove
 ---------------------------- Captured log teardown -----------------------------
 ERROR    tests.postgres.test_report_deferred_migration_pg:test_report_deferred_migration_pg.py:384 Failed to restore report_injections baseline
 Traceback (most recent call last):
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 382, in _restore_baseline
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 382, in _restore_baseline
     _reset_report_injections_baseline(pg_engine)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 345, in _reset_report_injections_baseline
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 345, in _reset_report_injections_baseline
     _run_hook(pg_engine)
     ~~~~~~~~~^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 321, in _run_hook
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 321, in _run_hook
     InstanceManager._ensure_postgres_columns(proxy)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/daemon/manager.py", line 7343, in _ensure_postgres_columns
+  File "<worktree>/daemon/manager.py", line 7343, in _ensure_postgres_columns
     self._migrate_overloaded_image_refs_rows()
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_overloaded_image_refs_rows'
@@ -563,28 +563,28 @@ E   AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_ove
 ---------------------------- Captured log teardown -----------------------------
 ERROR    tests.postgres.test_report_deferred_migration_pg:test_report_deferred_migration_pg.py:384 Failed to restore report_injections baseline
 Traceback (most recent call last):
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 382, in _restore_baseline
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 382, in _restore_baseline
     _reset_report_injections_baseline(pg_engine)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 345, in _reset_report_injections_baseline
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 345, in _reset_report_injections_baseline
     _run_hook(pg_engine)
     ~~~~~~~~~^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/tests/postgres/test_report_deferred_migration_pg.py", line 321, in _run_hook
+  File "<worktree>/tests/postgres/test_report_deferred_migration_pg.py", line 321, in _run_hook
     InstanceManager._ensure_postgres_columns(proxy)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
-  File "/home/nea/ensemble-src-wt-durability/daemon/manager.py", line 7343, in _ensure_postgres_columns
+  File "<worktree>/daemon/manager.py", line 7343, in _ensure_postgres_columns
     self._migrate_overloaded_image_refs_rows()
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_overloaded_image_refs_rows'
 =============================== warnings summary ===============================
 tests/postgres/test_critical_notes_repository_pg.py::TestUpdateCriticalNoteReferenceNone::test_reference_none_preserves_stored_reference
-  /home/nea/ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/httpcore/_exceptions.py:38: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+  <worktree>/.venv/lib/python3.13/site-packages/httpcore/_exceptions.py:38: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
     class LocalProtocolError(ProtocolError):
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/postgres/test_critical_notes_repository_pg.py::TestUpdateCriticalNoteReferenceNone::test_reference_none_preserves_stored_reference
-  /home/nea/ensemble-src-wt-auto-continue/.venv/lib/python3.13/site-packages/httpcore/_exceptions.py:38: RuntimeWarning: coroutine 'InstanceMessagingService._maybe_store_initiative_message' was never awaited
+  <worktree>/.venv/lib/python3.13/site-packages/httpcore/_exceptions.py:38: RuntimeWarning: coroutine 'InstanceMessagingService._maybe_store_initiative_message' was never awaited
     class LocalProtocolError(ProtocolError):
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.

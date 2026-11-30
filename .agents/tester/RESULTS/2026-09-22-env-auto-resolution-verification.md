@@ -1,17 +1,17 @@
 # ENSEMBLE_SELF_ENV Auto-Resolution — Independent Functional Verification
 
-**Commission**: ENSEMBLE_SELF_ENV auto-resolution feature, branch `feature/env-auto-resolution` @ `ba295fec` (base `b024bb09` = v0.13.10), worktree `/home/nea/ensemble-worktrees/env-autodetect`. Review gates already passed (deep-review + confirm-pass, 0 blocking). Tester mandate: independent functional verification with mock scrutiny.
+**Commission**: ENSEMBLE_SELF_ENV auto-resolution feature, branch `feature/env-auto-resolution` @ `ba295fec` (base `b024bb09` = v0.13.10), worktree `<abs-path>`. Review gates already passed (deep-review + confirm-pass, 0 blocking). Tester mandate: independent functional verification with mock scrutiny.
 
 **Date**: 2026-09-22 · **Tester verdict: ✅ GATES-PASS** (0 branch-caused failures; all mandated scenarios + hard invariants PROVEN; mock audit found no claim-invalidating divergence; 3 non-blocking findings).
 
 **Workers (5 dispatched, 5 reported, 0 re-dispatches)**:
 | Node | Worker | Instance ID | Skill | Result |
 |---|---|---|---|---|
-| W-A mock audit | env-resolve-mock-audit | `53459e35-53e7-456f-9e6a-ba3b9e48bf8c` | — (infra) | ✅ no invalidating divergence; frozen-binary path exercised for real |
-| W-B scenario matrix | env-resolve-scenario-matrix | `d927525d-48ef-4dbf-ba5e-b8410869953e` | — (infra) | ✅ 45/45 PASS incl. hard invariants |
-| W-C tools file | env-resolve-reg-tools-file | `7ac682db-e5d6-4f9b-b30c-214ca346157e` | test-pack-execution | ✅ PASS 144/144 (exact match vs claim) |
-| W-D tools dir | env-resolve-reg-tools-dir | `4161b839-e66e-41ad-af8c-6988ead85856` | test-pack-execution | ✅ PASS 2836P/0F/5S/5-des |
-| W-E shell stage lane | env-resolve-reg-shell-stage | `b6547d40-8fba-4b46-b39d-a7669864dcb9` | test-pack-execution | ⚠️ 225P/43F — ALL 43 pre-existing host-arch (adjudicated, quarantined) |
+| W-A mock audit | env-resolve-mock-audit | `<uuid>` | — (infra) | ✅ no invalidating divergence; frozen-binary path exercised for real |
+| W-B scenario matrix | env-resolve-scenario-matrix | `<uuid>` | — (infra) | ✅ 45/45 PASS incl. hard invariants |
+| W-C tools file | env-resolve-reg-tools-file | `<uuid>` | test-pack-execution | ✅ PASS 144/144 (exact match vs claim) |
+| W-D tools dir | env-resolve-reg-tools-dir | `<uuid>` | test-pack-execution | ✅ PASS 2836P/0F/5S/5-des |
+| W-E shell stage lane | env-resolve-reg-shell-stage | `<uuid>` | test-pack-execution | ⚠️ 225P/43F — ALL 43 pre-existing host-arch (adjudicated, quarantined) |
 
 All runs on verified SHA `ba295fecace0e5176e42ef898764ede1fe760951`. Safety held throughout: no daemon boot, no drills/staging/promote, live (9797) / demo (7979) untouched, mandatory `env -u` POSTGRES_*+DATABASE_URL scrub on every invocation, verify-only (zero repo edits/commits by workers).
 
@@ -19,7 +19,7 @@ All runs on verified SHA `ba295fecace0e5176e42ef898764ede1fe760951`. Safety held
 
 ## 1. Scenario Matrix (W-B — in-process, real `daemon.tools.upgrade_tools` imported, only paths/env/seams monkeypatched) — 45/45 PASS
 
-Driver `/tmp/envres-matrix/driver.py`, log `/tmp/envres-matrix/final_run.log`.
+Driver `<scratch>`, log `<scratch>`.
 
 | Scenario | Cases | Verdict | Evidence highlights |
 |---|---|---|---|
@@ -37,7 +37,7 @@ Driver `/tmp/envres-matrix/driver.py`, log `/tmp/envres-matrix/final_run.log`.
 Full table in worker report; 14 dimensions audited against REAL host layouts (read-only).
 
 **Key results**:
-- **Frozen-binary sandbox path exercised FOR REAL (first time)** — reviewer carry-forward ("only statically inferred") closed. A1 uncanonical dir + frozen binary → `sandbox`; A2 canonical live dir + frozen binary → `live` (install-dir guard holds). Both match unit-test claims exactly. Artifacts: `/tmp/envres-audit/audit.py` + trees.
+- **Frozen-binary sandbox path exercised FOR REAL (first time)** — reviewer carry-forward ("only statically inferred") closed. A1 uncanonical dir + frozen binary → `sandbox`; A2 canonical live dir + frozen binary → `live` (install-dir guard holds). Both match unit-test claims exactly. Artifacts: `<scratch>` + trees.
 - **Demo-misresolution concern RESOLVED**: real daemons are ELF (`file` → "ELF 64-bit"), `sys.frozen=False` in production ⇒ frozen-binary rule never fires on this host; demo resolves via explicit marker (`ENSEMBLE_SELF_ENV=demo` in demo `.env`) or, marker-less, via install-dir + POSTGRES_DB=ensemble_demo cross-check → `demo`. No misresolution.
 - **Real-install resolution table (read-only inspection)**: LIVE `~/agents-ensemble` (.env: no marker, POSTGRES_DB=ensemble_prod, no releases/ — pre-P2.1) → auto-derive `live` — the standing "env=unresolved self-ID gap" critical note on port 9797 closes at next deploy of this feature. DEMO → `demo` (explicit marker). DEV/sandbox `~/agents-ensemble-dev` → `sandbox` (explicit marker; POSTGRES_DB=ensemble_sandbox).
 - **Marker source matches**: code reads `os.environ["ENSEMBLE_SELF_ENV"]`; launcher exports from `INSTALL_DIR/.env`; tests patch the same source. `_read_env_value` parser over-covers real `.env` shapes (plain KEY=VALUE) — good.
@@ -54,7 +54,7 @@ Full table in worker report; 14 dimensions audited against REAL host layouts (re
 |---|---|---|---|
 | `env_resolution_tools_file_unit_test` (ad-hoc) | `tests/unit/tools/test_upgrade_tools.py` exact | **PASS — 144 passed / 0 failed / 0 skipped** — EXACT match vs developer claim | 7.07s |
 | `env_resolution_tools_dir_unit_test` (ad-hoc) | `tests/unit/tools/` full dir | **PASS — 2836 passed / 0 failed** / 5 skipped (in-source env-conditional: PG-only SQL ×2, ENSEMBLE_TEST_PG_URL unset ×2, Windows-only ×1 — benign) / 5 deselected (exact `TestAccessMemoryArchive` quarantined family per QUARANTINE.md; 6th family member not quarantined, ran+passed) | 179.10s |
-| `release_journal_unit_test` (registered `test/packs/release_journal_unit_test.sh`) | scripts/upgrade/ pipeline (stage.sh lane) | **225 passed / 43 failed — ALL 43 pre-existing host-arch** (see below). Log `/tmp/pack-run-envautodetect.log` | 93s |
+| `release_journal_unit_test` (registered `test/packs/release_journal_unit_test.sh`) | scripts/upgrade/ pipeline (stage.sh lane) | **225 passed / 43 failed — ALL 43 pre-existing host-arch** (see below). Log `<scratch>` | 93s |
 
 **43-failure adjudication (PRE-EXISTING, 0 branch-caused)**: root cause = GNU `date` lacks BSD `-j`/`-v` (`date: invalid option -- 'j'` saturates the log before every cluster) at `lib.sh:86 _iso_to_epoch`, `lib.sh:709 cooldown arm`, retention eviction + `tests/test_release_journal.sh:460,735-736,936,988,1033` — exactly the standing "P2.1 GNU debt, 3 sites" critical note. Proof: `git diff b024bb09..ba295fec --stat` **EMPTY** over every failing file (byte-identical to base); branch's stage.sh delta is comment-only (24 lines, 0 executable lines). First Linux-host run of this pack (243→271/271 green history = BSD host). Consolidated QUARANTINE.md row added 2026-09-22 (this worktree) so future Linux gates don't re-litigate. All Linux-runnable sections (journal atomicity, torn-write, manifest, version-smoke, live-guard, no-.env-in-release, idempotent re-stage) PASS.
 
@@ -94,7 +94,7 @@ No contradictions with ensure.md methods this gate. No `pytest -x` used anywhere
 
 ## 8. Side effects
 
-NONE. No daemon restart/boot, no staging/promote/tag, no live(9797)/demo(9799?→7979) contact (W-A verified daemons via read-only livez; W-B patched spawn seam to raise; `spawn_calls=0` asserted), no POSTGRES_* leakage (11-var scrub on every invocation), zero worker edits/commits/pushes. Scratch artifacts in `/tmp/envres-audit/`, `/tmp/envres-matrix/`, `/tmp/pack-run-envautodetect.log` only.
+NONE. No daemon restart/boot, no staging/promote/tag, no live(9797)/demo(9799?→7979) contact (W-A verified daemons via read-only livez; W-B patched spawn seam to raise; `spawn_calls=0` asserted), no POSTGRES_* leakage (11-var scrub on every invocation), zero worker edits/commits/pushes. Scratch artifacts in `<scratch>`, `<scratch>`, `<scratch>` only.
 
 ## Overall
 
@@ -115,14 +115,14 @@ NONE. No daemon restart/boot, no staging/promote/tag, no live(9797)/demo(9799?�
 
 | Item | Worker / Instance | Result | vs Prior run |
 |---|---|---|---|
-| Import sanity | R1 `db256988-132b-454d-b900-76d7cc969502` | ✅ `import daemon` → `/home/nea/ensemble-worktrees/env-autodetect/daemon/__init__.py` (inside worktree; editable-install trap avoided) | n/a (new check) |
+| Import sanity | R1 `<uuid>` | ✅ `import daemon` → `<abs-path>` (inside worktree; editable-install trap avoided) | n/a (new check) |
 | Our lane pack: `tests/unit/tools/test_upgrade_tools.py` | R1 | ✅ **144 passed / 0 failed / 0 skipped** in 8.24s, exit 0 | EXACT match (144P/0F @ ba295fec, 7.07s; +1.17s = normal variance) |
-| CORE spot-check C1 — auto-resolved LIVE keeps 3-factor gate + restart refusal (5 sub-checks: identity `live`/`auto`; `live-restart-refused`; `user-confirmation-missing` ×2 factor-drop legs; `nonce-mismatch`) | R2 `936e17ea-0bec-470c-ad34-79988eb161c4` | ✅ 5/5 PASS | IDENTICAL tokens/bodies vs prior S4 |
+| CORE spot-check C1 — auto-resolved LIVE keeps 3-factor gate + restart refusal (5 sub-checks: identity `live`/`auto`; `live-restart-refused`; `user-confirmation-missing` ×2 factor-drop legs; `nonce-mismatch`) | R2 `<uuid>` | ✅ 5/5 PASS | IDENTICAL tokens/bodies vs prior S4 |
 | CORE spot-check C2 — false marker ⇒ fail-closed (7 sub-checks: resolution `None`/`opted-out` with live shape on disk ×3 variants; tool-layer `env-marker-absent` on system_upgrade + system_restart ×3 variants) | R2 | ✅ 7/7 PASS | IDENTICAL vs prior S3 |
 | CORE spot-check C3 — release_info marker-less surfaces `env=live` + `ENSEMBLE_SELF_ENV ABSENT — auto-derived` line | R2 | ✅ 1/1 PASS | IDENTICAL output shape vs prior S5 |
-| Q&A good-neighbor slice: `test_midflight_qa.py` + `test_answer_gate_resume_chain.py` + `test_answer_resume_real_chain.py` | R3 `c013f967-bd0e-40aa-bc87-b6681c1c8a20` | ✅ **54/54** (42+10+2, all files present, no fallback) in 7.00s, exit 0 | Zero deviation vs latest post-merge gate (54/54 @ ca4ab125) — merge did NOT break the Q&A side |
+| Q&A good-neighbor slice: `test_midflight_qa.py` + `test_answer_gate_resume_chain.py` + `test_answer_resume_real_chain.py` | R3 `<uuid>` | ✅ **54/54** (42+10+2, all files present, no fallback) in 7.00s, exit 0 | Zero deviation vs latest post-merge gate (54/54 @ ca4ab125) — merge did NOT break the Q&A side |
 
-**Method notes (R2)**: prior driver `/tmp/envres-matrix/driver.py` reused as module + trimmed runner `/tmp/envres-regate/runner_regate.py`; per-check wiped scratch homes (`/tmp/envres-regate/{c1,c2,c3}/`); `spawn_executor` patched to RAISE across C1 — never fired (refusals resolve upstream of the spawn seam). Full evidence at `/tmp/envres-regate/`.
+**Method notes (R2)**: prior driver `<scratch>` reused as module + trimmed runner `<scratch>`; per-check wiped scratch homes (`<scratch>{c1,c2,c3}/`); `spawn_executor` patched to RAISE across C1 — never fired (refusals resolve upstream of the spawn seam). Full evidence at `<scratch>`.
 
 **Cross-lane intersection**: `daemon.tools.upgrade_tools` + `daemon.tools.upgrade_journal` import cleanly on the merged tree; all harness seams intact; no behavioral change in the upgrade-tools lane attributable to the 20 Q&A commits; no unexpected warnings / new refusal tokens / changed output text.
 

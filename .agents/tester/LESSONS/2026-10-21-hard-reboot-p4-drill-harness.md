@@ -100,7 +100,7 @@ logger falls back to `lastResort` (WARNING) and the INFO record is discarded —
 
 Consequence: **the G6 preflight's success is invisible to operators** on the `python -m daemon`
 / frozen-binary entry points. The drill had to assert a different, stronger marker
-(`Creating PostgreSQL engine: 127.0.0.1:5432/<db>`, which also proves it bound to the SCRATCH PG).
+(`Creating PostgreSQL engine: <host>:<pg-port>/<db>`, which also proves it bound to the SCRATCH PG).
 This is a **daemon-side observability defect** for operators, not a drill artifact — reported,
 not fixed (daemon code was out of the tester's scope).
 

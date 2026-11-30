@@ -1,8 +1,8 @@
 # ari-plane-tracking — Functional Gate (right-sized, prompt-only lane)
 
-**Commission:** tester gate for ari-plane-tracking @ 5ab2009c0 (spec 1ce41535f; base 17413bca5; branch feature/ari-plane-tracking; worktree /home/nea/ensemble-src-wt-ari-plane).
+**Commission:** tester gate for ari-plane-tracking @ 5ab2009c0 (spec 1ce41535f; base 17413bca5; branch feature/ari-plane-tracking; worktree `<worktree>`).
 **Gate shape:** right-sized per commission — G1–G5 only; NO Tier-2 whole-tree; NO councils. Reviewer verdict upstream: APPROVE-WITH-ADVISORIES 0C/1W/4A; the W-1 action (exact pre-existing-red enumeration) is closed by G3 below.
-**Execution:** 2026-11-06; tester dispatcher + 3 parallel workers + evidence worker. Interpreter /home/nea/ensemble-src/.venv/bin/python (worktree .venv absent), cwd=worktree; per-variable env scrub on every run (ambient PORT/ENSEMBLE_SELF_ENV/POSTGRES_* poison found in the agent shell — scrubbed; fence held, zero live contact).
+**Execution:** 2026-11-06; tester dispatcher + 3 parallel workers + evidence worker. Interpreter `<canonical-venv>` (worktree .venv absent), cwd=worktree; per-variable env scrub on every run (ambient PORT/ENSEMBLE_SELF_ENV/POSTGRES_* poison found in the agent shell — scrubbed; fence held, zero live contact).
 
 ## VERDICT: GO for staging
 All legs PASS. Net-new failures = ∅. 10 pre-existing reds (exact ids below). No quick fixes; zero code changes by the gate; sole commit = this evidence rider.
@@ -43,7 +43,7 @@ Pinned entries observed at tests/test_chart_image_delivery_e2e.py line 1500 (rul
 
 ## G3 — Scoped net-new census: PASS — net-new = ∅ (reviewer W-1 CLOSED)
 - Suite source: committed spec at `.agents/shared/planning/ari-plane-tracking/plan.md` §3.3 (verbatim command + §3.3 table / reviewer W-1 additions: tests/test_charter_render_capture.py, tests/unit/tools/test_prompt_section_reference_integrity.py). Command list archived: EVIDENCE/ari-plane-tracking-gate/G3-commands.txt.
-- Method: BASE = `git archive 17413bca5` → /tmp scratch (lane worktree untouched); TIP = worktree; identical commands, same interpreter (/home/nea/ensemble-src/.venv/bin/python), per-var env scrub, `timeout 300` + `--timeout=120`, `-p no:cacheprovider -p no:randomly`. Import-shadow proof: BASE leg resolved daemon=/tmp/ari-plane-gate/base/daemon/__init__.py; TIP leg resolved daemon=<worktree>/daemon/__init__.py — each leg exercises its own tree, no shadow.
+- Method: BASE = `git archive 17413bca5` → `<scratch>` scratch (lane worktree untouched); TIP = worktree; identical commands, same interpreter (`<canonical-venv>`), per-var env scrub, `timeout 300` + `--timeout=120`, `-p no:cacheprovider -p no:randomly`. Import-shadow proof: BASE leg resolved daemon=`<scratch>`; TIP leg resolved daemon=`<worktree>`/daemon/__init__.py — each leg exercises its own tree, no shadow.
 - BASE failed ids (10) and TIP failed ids (10): **byte-identical**; `diff` of sorted lists exit 0 ⇒ **net-new = ∅**. No ERROR lines either leg. No differing ids ⇒ no 3× isolation needed. Runtimes: BASE 2.23s/9.87s; TIP 1.70s/12.06s.
 - Untouched byte-identity: `git diff --name-only 17413bca5..5ab2009c0 -- agents/project-manager/ agents/charter/` → EMPTY; tree hashes identical both refs: project-manager `b8c4e391e7c4a4fa0ce74ddbb8ad4b0c970a744f`, charter `a97c6d89c1d74d4285121e93e80fb618297f9a46`.
 - **Count correction (verified, supersedes reviewer's estimate):** the plan-named suite carries 5 pre-existing reds (2 PM TestPromptComposition + 3 test_charter_render_capture); tests/unit/tools/test_prompt_section_reference_integrity.py carries **5** (not ~10): 3× test_no_bare_md_filename_tokens_in_prompts (install-mermaid-cli.md, workflow.md12, workflow.md19) + 2× test_odd_fence_count_fails (rule.md4, workflow.md4). Total = 10.
@@ -75,5 +75,5 @@ Therefore no new pin is built; this section is the recorded adjudication.
 
 ## Evidence artifacts
 - .agents/tester/EVIDENCE/ari-plane-tracking-gate/ (durable copies: G3 commands + both failed-id lists + G3 leg logs + G1 check log + G2/G4 summaries)
-- /tmp/ari-plane-gate/ (session originals)
+- `<scratch>` (session originals)
 - Evidence rider: this commit (see branch log; not pushed).

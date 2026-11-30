@@ -30,7 +30,7 @@
   (none)
 
 ## S3  tests/unit/services/test_bash_spawn_retention_sweep.py — HEAD-ONLY (no base counterpart)
-  (transcript missing: /home/nea/ensemble-src-wt-live-defects-p1/.agents/tester/EVIDENCE/2026-11-21-live-defects-p1/S3-retention-head-only-c8db252e8-.txt)
+  (transcript missing: <worktree>/.agents/tester/EVIDENCE/2026-11-21-live-defects-p1/S3-retention-head-only-c8db252e8-.txt)
 
 ## S4  test/packs/bash_spawn_repository_pg_test.sh (transcript S4-pg-pack-head-c8db252e8.txt)
   (none)

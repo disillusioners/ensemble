@@ -1,7 +1,7 @@
 # v0.28.10 — Staged Verification (lane wi-76d89e11, skill-list-full-uuid)
 
 - **Date**: 2026-11-03 (verification window ~22:50–23:30Z)
-- **Staged artifact**: `/home/nea/agents-ensemble/releases/v0.28.10` — binary sha256 `50d8610c1233f05cb896bb7ed6ac8970b059c946e64702171c29dbc713ab5342`
+- **Staged artifact**: `<abs-path>` — binary sha256 `50d8610c1233f05cb896bb7ed6ac8970b059c946e64702171c29dbc713ab5342`
 - **Lineage** (re-verified both hops): merge `8c8e79d8e` (parents `c4161335b` + `9247210c8`) → changelog `e0d6e388f` → bump `a287775f3` (exactly 4 files, 1 line each). Tag `v0.28.10` = annotated `283542969d…` → `a287775f31f015552e73f24b6c41aad466be5e1c`, PUSHED. `origin/latest == a287775f3 == staged tree == stage-worktree HEAD` — zero tip drift.
 - **Live at verification**: v0.28.9 (current → releases/v0.28.9; MainPID 3175816, epoch 15:43:16Z, NRestarts=0).
 - **Workers**: W-A `5a43b8be` (S1+S4) · W-B `d1a3f6e6` (S2) · W-C `d06e6276` (S3+S5) · branch setup `53d30e0f`.
@@ -27,7 +27,7 @@ Full critical-note fence set, no exception relaxed:
 - **Banner** (twin-logger, known): `Starting Ensemble v0.28.10` ×2. **/livez** 200 `{"status":"alive",…,"version":"0.28.10"}`. **/readyz** 200 — `status:"ready"`, ALL components true, **`reasons: []`**, `grace_active:false`, `leak_signal:false`, MCP context7/webfetch/plane `ok`, `skill_sources.enabled:true` (full body captured).
 - Schema landed in the throwaway DB: **87 tables, all owned by `ensemble_dev_app`** (privilege-independent census pre-DROP).
 - **Isolation: PRIMARY form** — `systemd-run --user --scope` unit `ensemble-smoke-v02810-231019`; `/proc/<pid>/cgroup` proofs for BOTH processes inside the user scope (not `ensemble-main.service`); scope `Result=success` on exit.
-- **state.json fence**: live `/home/nea/agents-ensemble/releases/state.json` sha256 `e7c5db34fbd00faa8ea940cc5e9a9f23dbd75276fa4502db9b4f06891310dd98` **PRE == MID == POST** (mtime 15:45:15.644Z unchanged); the scratch root bound **no journal** (`install_dir=<none — dev/unresolved>`, no `/releases`), so no live nonce was prunable.
+- **state.json fence**: live `<abs-path>` sha256 `e7c5db34fbd00faa8ea940cc5e9a9f23dbd75276fa4502db9b4f06891310dd98` **PRE == MID == POST** (mtime 15:45:15.644Z unchanged); the scratch root bound **no journal** (`install_dir=<none — dev/unresolved>`, no `/releases`), so no live nonce was prunable.
 - **Live fence**: :9797 GET-only ×4 — uptime monotone 26826.6 → 26832.4 → 26891.8 → 27033.9s, version 0.28.9 every probe, MainPID 3175816 unchanged, NRestarts=0. Independent PG-server-log proof: 0 ensemble_prod sessions; local PG contains no ensemble_prod at all (live prod is remote 10.44.0.2) — a local smoke physically cannot reach prod.
 - **Teardown**: SIGTERM only → graceful shutdown logs → exit 143 in ~3s; pids gone; orphans EMPTY; port 18097 freed; throwaway DB **dropped with proof** (catalog 0); scratch GONE; staged payload untouched (`find -newermt` → 0); stage worktree porcelain still empty.
 
@@ -43,7 +43,7 @@ One-way discriminators (staged `50d8610c…` vs live `40d20a50…`, both == thei
 ## S4 — Ceremony inputs: 5/5 PASS
 
 - **Version slot**: releases/ = exactly {v0.28.7, v0.28.8, v0.28.9, v0.28.10} = 4 vs keep-3; no v0.28.11+ dir; highest local AND remote tag = v0.28.10.
-- **Ceremony command (RECORDED, NEVER RUN)**: `ENSEMBLE_UPGRADE_LIVE=1 VERSION=v0.28.10 bash scripts/upgrade/promote.sh live --f2-verified-closed` — CWD `/home/nea/ensemble-src-wt-scripts-pin` (@ 84df6b55c) **or** `/home/nea/ensemble-src-wt-stage-v02810`; NEVER the stale main checkout. `promote.sh` present + identical at both permitted CWDs.
+- **Ceremony command (RECORDED, NEVER RUN)**: `ENSEMBLE_UPGRADE_LIVE=1 VERSION=v0.28.10 bash scripts/upgrade/promote.sh live --f2-verified-closed` — CWD `<worktree>` (@ 84df6b55c) **or** `<worktree>`; NEVER the stale main checkout. `promote.sh` present + identical at both permitted CWDs.
 - **Scripts-pin arm-readiness**: pin HEAD `84df6b55c8cdb2cbe515a63c75cd10de5343640f` (porcelain clean); `PIPELINE_SCRIPTS_FLOOR_COMMIT` (upgrade_tools.py:3923) == `PIPELINE_SCRIPTS_REV` (lib.sh:95) == `2147c0298a09a5d7c5a0caeea04cdc51ed1ebcaa`; `merge-base --is-ancestor 2147c0298 84df6b55c` → 0; floor is ALSO an ancestor of the staged tree → **arm-time guard returns ARM**.
 - **Journal**: current v0.28.9 / previous v0.28.8 / in_flight null / pending_op null / **quarantined ["v0.28.5"]** (target v0.28.10 clean); cooldown_until past (expired); rollback counter 2/3 window lapsed — stale-and-inert.
 - **Rollback + retention**: migration delta EMPTY at 3 levels (git diff, disk census, embedded census 119==119) → `rollback_safe=true source=explicit` (delta-empty-legitimate); auto-rollback safe (live binary references no new symbols); consequence = **FIX-LOSS not incompatibility**. Retention 4 vs keep-3; promote-time eviction candidate v0.28.7 — machinery-owned, nothing evicted by this verification.
@@ -64,11 +64,11 @@ One-way discriminators (staged `50d8610c…` vs live `40d20a50…`, both == thei
 - **N3 (precision)**: `to_dict()` is reached via the generic `_json_default` fallback (`:84-95`, used at `:649-650`/`:672`) as well as the explicit `_pf_skill_payload` builder — both seams lane-covered; do not imply `to_dict()` is the only live `skill_list` path.
 - **N4 (S2 process)**: two aborted harness attempts archived (credential-probe bug; PostgreSQL identifier lowercase-folding — the uppercase `T/Z` DB name folded, caught via `current_database()` assertion, abandoned DB dropped); run 1 used compensating isolation (missing `XDG_RUNTIME_DIR`) and was superseded by run 2 under real cgroup isolation — both boots clean; one script assertion misfired on a port-owner race (the `/proc` cgroup reads are authoritative). Benign boot warnings enumerated (MetricsListener disabled — :9798 live-owned; Plane workspace-refused ⇒ no live-Plane contact; f1 warning self-induced by the kill-switch; 7× worker-stop warnings at shutdown; fresh-schema first-boot PG notices expected).
 - **N5 (doc drift, no action)**: architecture-ruling.md:59/:204 cite `:1211` (pre-correction); staged source is `:1213`; the plan already carries the correction.
-- **N6 (foreign WIP observation, lane-owner visibility)**: the shared checkout `/home/nea/ensemble-src` (still @ 013895287) carries ~20 uncommitted modifications including skill-lane files — pre-existing, untouched by this verification.
+- **N6 (foreign WIP observation, lane-owner visibility)**: the shared checkout `<abs-path>` (still @ 013895287) carries ~20 uncommitted modifications including skill-lane files — pre-existing, untouched by this verification.
 
 ## Artifacts
 
-- W-A: `/tmp/staged-ver-v02810-s1s4/` · W-B: `/tmp/v02810-s2-artifacts-run2-20261103T231017Z/` (incl. `prior-run-compensating-isolation/`) · W-C: `/tmp/s3s5-v02810/`
+- W-A: `<scratch>` · W-B: `<scratch>` (incl. `prior-run-compensating-isolation/`) · W-C: `<scratch>`
 - Worker snapshot `6cd91f4f` (release-gate); skill feedback 4× recorded; 2 `skill_fix` recorded-not-dispatched (evolution lane disabled).
 
 ## Gaps

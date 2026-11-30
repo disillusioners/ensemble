@@ -1,5 +1,5 @@
 G8 — committed blob shas at HEAD
-WT=/home/nea/ensemble-src-wt-tc-p1a
+WT=<worktree>
 HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970
 base=10f4a0261ae36d4c45f89af8c7006846d11a0e49
 object format: sha1
@@ -79,8 +79,8 @@ SUPPLEMENTARY checks — diff vs base (ADDED lines only)
   b/.agents/shared/planning/token-cost-optimization/architecture-recommendation.md :: port literal :PORT (any) :: - **Precondition (Phase 1a amendment):** the pointer is emitted ONLY when the recipient's `tools.allow` grants the `blueprint` category — gate `daemon
   b/.agents/shared/planning/token-cost-optimization/architecture-recommendation.md :: word 'blueprint_get' (case-insens.) :: - **Precondition (Phase 1a amendment):** the pointer is emitted ONLY when the recipient's `tools.allow` grants the `blueprint` category — gate `daemon
   b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: # Phase 1a — Blueprint scope-trimming for roles WITHOUT `blueprint_get`
-  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: any absolute posix path :: - **Worktree:** `/home/nea/ensemble-src-wt-tc-p1a` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `10f4a0261ae36d4c45f89af8c700684
-  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: any absolute posix path :: - **Binding evidence:** `/tmp/wanderer-tc-p1a/VERIFICATION-REPORT.md` §1–§9 (Wanderer, read-only, tree `@10f4a0261`). §10 is Phase 1b, out of scope he
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: any absolute posix path :: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `10f4a0261ae36d4c45f89af8c700684
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: any absolute posix path :: - **Binding evidence:** `<scratch>` §1–§9 (Wanderer, read-only, tree `@10f4a0261`). §10 is Phase 1b, out of scope he
   b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: **Emperor's design goal.** Roles that do NOT hold `blueprint_get` receive only the blueprint sections relevant to their task — scoped from the task te
   b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: - **D3 — amend the ratified plan.** Retroactively authorise the existing `_agent_has_blueprint_get` gate; add Phase 1a; correct the baselines; record 
   b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F1 | Live full-verbatim block, real 5-blueprint set | 27,488 chars / **6,905 tok o200k_base** / **6,864 tok cl100k_base** | VR §5 `:158-162` |
@@ -185,9 +185,9 @@ SUPPLEMENTARY checks — diff vs base (ADDED lines only)
   b/tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json :: port literal :PORT (any) ::   "created_at": "2026-11-30T07:37:23+00:00",
   b/tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json :: port literal :PORT (any) ::   "scorer_description": "min-max normalised BM25 per AREA paragraph (Core excluded), mirroring daemon/services/blueprint_matcher.py:342-363; additive 
   b/tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json :: any absolute posix path ::     "why_not_o200k_in_production": "tiktoken would resolve o200k_base by fetching a separate ~3.6 MB BPE file over the network (its default cache, /tm
-  b/tests/benchmarks/measure_tokens.py :: any absolute posix path :: #: PATH-COMPONENT aware: ``/home/nea/ensemble-src-wt-tc-p1a`` is NOT under
-  b/tests/benchmarks/measure_tokens.py :: any absolute posix path :: #: ``/home/nea/ensemble-src``.
-  b/tests/benchmarks/measure_tokens.py :: any absolute posix path :: STALE_TREE_PREFIXES: tuple[str, ...] = ("/home/nea/ensemble-src",)
+  b/tests/benchmarks/measure_tokens.py :: any absolute posix path :: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+  b/tests/benchmarks/measure_tokens.py :: any absolute posix path :: #: ``<abs-path>``.
+  b/tests/benchmarks/measure_tokens.py :: any absolute posix path :: STALE_TREE_PREFIXES: tuple[str, ...] = ("<abs-path>",)
   b/tests/benchmarks/measure_tokens.py :: word 'blueprint_get' (case-insens.) ::     """Classify a role by the ``blueprint_get`` gate (plan §4.5 rule 7).
   b/tests/benchmarks/measure_tokens.py :: word 'blueprint_get' (case-insens.) ::     ``tool_bearing``     — the gate says the role CAN call ``blueprint_get``.
   b/tests/benchmarks/measure_tokens.py :: word 'blueprint_get' (case-insens.) ::     if "blueprint" in lowered or "blueprint_get" in lowered:

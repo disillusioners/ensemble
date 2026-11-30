@@ -4,7 +4,7 @@
 **Branch:** `feature/vscode-overlay-toolbar`
 **Commit:** `341a06d5`
 **Pack:** `test/packs/workspace_frontend_unit_test.sh`
-**Worker:** `eb95aea2-e2ba-468a-b60b-8907c316cc68` (run-workspace-frontend-pack)
+**Worker:** `<uuid>` (run-workspace-frontend-pack)
 **Skill:** `test-pack-execution`
 
 ## Summary
@@ -57,7 +57,7 @@ Verified against `frontend/src/app/pages/workspace/workspace.component.spec.ts`:
 
 **Date:** 2026-07-29
 **Commit:** `15c5d351` ("fix: overlay button position, keyboard shortcuts, accessibility")
-**Worker:** `eb95aea2-e2ba-468a-b60b-8907c316cc68` (reused — full context)
+**Worker:** `<uuid>` (reused — full context)
 
 ### Summary
 

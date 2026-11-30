@@ -55,7 +55,7 @@
 
 ## Environment
 
-- **Daemon:** dev daemon started via `./dev.sh` on `localhost:8079`
+- **Daemon:** dev daemon started via `./dev.sh` on `<host>:<port>`
 - **DB:** separate dev DB (system project `71931ae0-...`), independent from prod daemon on port 9797
 - **Python:** 3.13, pytest via `.venv/bin/pytest`
 - **SSL:** `SSL_CERT_FILE` and `SSL_CERT_DIR` unset before each run (per ensure.md prerequisite)

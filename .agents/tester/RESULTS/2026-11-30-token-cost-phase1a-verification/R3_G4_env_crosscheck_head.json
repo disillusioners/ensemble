@@ -54,6 +54,6 @@
   },
   "note": "each cell re-rendered in a FRESH process whose ambient env was the OPPOSITE of the cell; the per-role sha256+chars match the in-process render \u21d2 the renderer reads the switches at CALL time, not at import time, and every cell is reproducible.",
   "probe": "G4_env_crosscheck",
-  "tree": "/home/nea/ensemble-src-wt-tc-p1a",
+  "tree": "<worktree>",
   "verdict": "PASS"
 }

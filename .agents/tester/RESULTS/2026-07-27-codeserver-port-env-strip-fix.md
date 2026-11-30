@@ -34,7 +34,7 @@
 ### Pack 1: `vscode_server_manager_unit_test`
 - **File:** `tests/unit/test_vscode_server_manager.py`
 - **Runtime:** 4.31s (well under 2-min unit target and 5-min hard cap)
-- **Worker:** `vscode-server-unit-test` (id: f18cce29-ec14-4f51-9d70-456e954418b4)
+- **Worker:** `vscode-server-unit-test` (id: `<uuid>`)
 - **Skill:** `test-pack-execution` (usefulness 10/10)
 - **Timeout enforcement:** outer `timeout 300` + inner `--override-ini="timeout=120"` ✅ dual-layer
 - **Counts:** 50 passed / 0 failed / 0 errors / 0 skipped
@@ -53,7 +53,7 @@
 ### Pack 2: `vscode_editor_settings_api_test`
 - **File:** `tests/api/test_editor_settings.py`
 - **Runtime:** ~2s (well under 2-min unit target)
-- **Worker:** `editor-settings-api-test` (id: 502552a0-1917-4dd2-aefe-407c3374f230)
+- **Worker:** `editor-settings-api-test` (id: `<uuid>`)
 - **Skill:** `test-pack-execution` (usefulness 9/10)
 - **Timeout enforcement:** outer `timeout 300` + inner `--override-ini="timeout=120"` ✅ dual-layer
 - **Counts:** 32 passed / 0 failed / 0 errors / 0 skipped

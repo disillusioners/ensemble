@@ -2,7 +2,7 @@
 
 **Date**: 2026-05-25  
 **Session**: ses_1a4dd794affe8jZGWv3ALzLFFj  
-**Project**: agents-ensemble (83da04de-a410-4fb5-9e92-251a99d28a52)
+**Project**: agents-ensemble (`<uuid>`)
 
 ## Summary
 
@@ -10,7 +10,7 @@ All E2E tests **PASSED**. Both fixes verified working correctly.
 
 ## Test 1: pending_count Fix (3 Messages to Coder)
 
-- **Instance ID**: 37bd8982-e237-4053-9436-2109d4f03d11
+- **Instance ID**: `<uuid>`
 - **Agent**: coder
 - **Messages sent**: 3 ("Say hello", "Say goodbye", "Say thanks")
 - **All messages**: completed successfully
@@ -22,9 +22,9 @@ All E2E tests **PASSED**. Both fixes verified working correctly.
 
 ## Test 2: Agent-to-Agent (Leader → Coder)
 
-- **Leader Instance ID**: 0e2cd1ab-11ab-4c3e-b26c-2169716e632d
+- **Leader Instance ID**: `<uuid>`
 - **Leader Agent**: leader
-- **Child instances**: 1 (fcb4d9ef-11bf-4ecc-a0a1-9c654b850baf)
+- **Child instances**: 1 (`<uuid>`)
 - **Leader final status**: `completed` ✅
 - **All jobs completed**: yes (0 stuck in processing) ✅
 - **No orphan warnings**: clean flow ✅

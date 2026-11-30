@@ -4,13 +4,13 @@ TEST: FAIL — 6 claim-level mismatches (F1–F6) against ~120 probed claims; al
 five probe families executed read-only against the SAME trees as HANDOFF.md.
 
 ## Trees used
-- Stage worktree /home/nea/ensemble-src-wt-stage-v0300, HEAD bb4daa596
+- Stage worktree `<worktree>`, HEAD bb4daa596
   (= origin/latest ee2b46d3b minus ONE tester-evidence doc commit;
   cited-path diff ee2b46d3b..bb4daa596 EMPTY — verification equivalent).
-- Canonical checkout /home/nea/ensemble-src (detached 013895287, v0.27.8-era)
+- Canonical checkout `<abs-path>` (detached 013895287, v0.27.8-era)
   — used for the v0.27.8 notify staged-verification record + blast probe.
 - Tags v0.29.0 / v0.29.7 / v0.29.15 via `git tag -l --format`, `git show`.
-- External repo /home/nea/Code/data-center-scripts (read-only log/branch).
+- External repo `<abs-path>` (read-only log/branch).
 
 ## FAIL items
 - F1 memoir §5 "The five tools": SIX memoir tools registered —
@@ -85,4 +85,4 @@ Canonical porcelain = documented baseline EXACTLY: staged 6
 (2A scripts/audit/borrow_census.py + scripts/upgrade/journal_read.py;
 4M scripts/upgrade/{lib,promote,stage,status}.sh) + 15 unstaged M — no new
 entries. Stage-v0300 worktree porcelain-clean ✓. All probe commands
-read-only; no writes outside /home/nea/Code/guidelines-drafts/.
+read-only; no writes outside `<abs-path>`

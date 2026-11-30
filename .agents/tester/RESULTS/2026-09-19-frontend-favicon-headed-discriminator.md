@@ -16,7 +16,7 @@ No "favicon.svg" string anywhere in any run's netlog; ICO confirmed via netlog U
 
 ## Headed-mode confirmation (multi-signal)
 - Chrome 153.0.8010.52 (--version)
-- Launch argv contained NO --headless (full flags logged: --incognito, per-run --user-data-dir=/tmp/chrome-headed{N}, --log-net-log, --net-log-capture-mode=Everything, window size/position)
+- Launch argv contained NO --headless (full flags logged: --incognito, per-run --user-data-dir=`<scratch>`{N}, --log-net-log, --net-log-capture-mode=Everything, window size/position)
 - Visible window: osascript System Events query returned Google Chrome in visible processes (Run 1)
 - Multi-process renderer tree (Helper Renderer, GPU, network service) — headed characteristic
 - 0 occurrences of "headless" in every netlog
@@ -32,7 +32,7 @@ No "favicon.svg" string anywhere in any run's netlog; ICO confirmed via netlog U
 The sizes="any" disambiguation does not flip Chromium's icon choice in EITHER mode. On Chrome 153 (headed and headless), this declaration set renders the multi-size ICO on the tab; the SVG is served 200 but never requested. Per the pre-committed tree: caller routes ONE fallback to the developer (option 2: drop the ICO <link>, SVG-only; /favicon.ico stays convention-served for legacy clients), one harness re-run after, then merge regardless — both artifacts carry the new design, user-visible outcome safe either way.
 
 ## Hygiene
-Server PID 15053 killed; port 10091 freed; 3 Chrome test instances killed; worktree /tmp/agents-ens-icon-verify3 removed; main checkout (feature/chat-lane-followups, foreign session) untouched; 8088 never touched. Runtime ~4 min.
+Server PID 15053 killed; port 10091 freed; 3 Chrome test instances killed; worktree `<scratch>` removed; main checkout (feature/chat-lane-followups, foreign session) untouched; 8088 never touched. Runtime ~4 min.
 
 ## Overall Status
 - Discriminator: ✅ executed as specified — BRANCH (b)

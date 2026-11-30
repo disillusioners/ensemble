@@ -1,0 +1,53 @@
+token_encoder: using the conservative byte-basis estimator (no cl100k_base encoder published yet).
+import guard resolved = <worktree>/daemon/services/context_messages.py
+fixture sha = 1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd rows = 5
+corpus manifest sha = ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377 entries = 28
+receivers = 51 tool_less = 47 tool_bearing = 3 ambiguous = 1
+digest_mismatches = [] missing = []
+full block: o200k = 6903 cl100k = 6862 chars = 27494 sha = 7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02
+
+=== independent per-corpus stats (11 headline tool-less roles) ===
+  leader           o200k mean= 3314.464 median=  2716.5 worst= 6903 best= 1501 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 best= 1484 | fallback=4/28=14.29%
+  developer        o200k mean= 3314.464 median=  2716.5 worst= 6903 best= 1501 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 best= 1484 | fallback=4/28=14.29%
+  developer[v2]    o200k mean= 3314.464 median=  2716.5 worst= 6903 best= 1501 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 best= 1484 | fallback=4/28=14.29%
+  reviewer         o200k mean= 3314.464 median=  2716.5 worst= 6903 best= 1501 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 best= 1484 | fallback=4/28=14.29%
+  planner          o200k mean= 3314.464 median=  2716.5 worst= 6903 best= 1501 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 best= 1484 | fallback=4/28=14.29%
+  architect        o200k mean= 3314.464 median=  2716.5 worst= 6903 best= 1501 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 best= 1484 | fallback=4/28=14.29%
+  tidier           o200k mean= 3314.464 median=  2716.5 worst= 6903 best= 1501 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 best= 1484 | fallback=4/28=14.29%
+  approver         o200k mean= 3314.464 median=  2716.5 worst= 6903 best= 1501 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 best= 1484 | fallback=4/28=14.29%
+  giter            o200k mean= 3314.464 median=  2716.5 worst= 6903 best= 1501 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 best= 1484 | fallback=4/28=14.29%
+  devops           o200k mean= 3314.464 median=  2716.5 worst= 6903 best= 1501 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 best= 1484 | fallback=4/28=14.29%
+  doc-writer       o200k mean= 3314.464 median=  2716.5 worst= 6903 best= 1501 | cl100k mean= 3293.107 median=  2696.0 worst= 6862 best= 1484 | fallback=4/28=14.29%
+
+=== AGGREGATE (leader; all eligible roles identical by construction) ===
+  o200k: {"best": 1501, "count": 28, "mean": 3314.464, "median": 2716.5, "worst": 6903}
+  cl100k: {"best": 1484, "count": 28, "mean": 3293.107, "median": 2696.0, "worst": 6862}
+  fallback: 4 / 28 rate = 14.2857 %
+
+=== MARGINS ===
+  vs ceiling 3452 o200k: 137.536 tokens headroom (3.984%); mean/ceiling = 96.016%
+  vs denominator 6905: reduction = 51.999% (need >= 50%)
+  band PASS = True
+
+=== COMPARE vs developer record (committed phase1a_current + calibration) ===
+  o200k  mean   : measured=3314.464 recorded=3314.464 match=True
+  o200k  median : measured=2716.5 recorded=2716.5 match=True
+  o200k  worst  : measured=6903 recorded=6903 match=True
+  o200k  best   : measured=1501 recorded=1501 match=True
+  cl100k mean   : measured=3293.107 recorded=3293.107 match=True
+  cl100k median : measured=2696.0 recorded=2696.0 match=True
+  cl100k worst  : measured=6862 recorded=6862 match=True
+  cl100k best   : measured=1484 recorded=1484 match=True
+  fallback: measured=4/28 recorded=4/28 calib_pct=14.286
+  frozen_tau = 0.7 | plan reference = 0.4
+
+=== MOVEMENT vs R1/R3 ===
+  R1/R3: o200k mean 3314.464 | cl100k mean 3293.107 | fallback 4 | margin 137.536 tok = 3.984 %
+  R4   : o200k mean 3314.464 | cl100k mean 3293.107 | fallback 4 | margin 137.536 tok = 3.984 %
+  DELTA o200k mean = 0.0 | DELTA cl100k mean = 0.0 | DELTA fallback count = 0 | DELTA margin tok = 0.0
+
+=== ESTIMATOR (R4: byte/1 + estimator block) ===
+  _CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN = 1
+  encoder_status = {"available": true, "source": "loader", "warmed_at": 584165.843745257}
+  max fixture paragraph bytes = 1614 | rule-8 budget tokens = 2338 | rule-8 trips = False
+  conservative estimate (bytes/1) of that paragraph = 1614

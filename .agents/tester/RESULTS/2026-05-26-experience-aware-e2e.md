@@ -23,7 +23,7 @@
 ### Text 1 — K8s DB Connection Timeout (Expected: `experience`)
 | Field | Value |
 |-------|-------|
-| Instance ID | `d8930988-ff75-4979-b9e9-0afbe8aae8e1` |
+| Instance ID | `<uuid>` |
 | Status | ✅ completed |
 | Entity Name | `K8s DB Connection Timeout` |
 | **Entity Type** | **`experience`** ✅ |
@@ -32,7 +32,7 @@
 ### Text 2 — SQLite over PostgreSQL (Expected: `decision`)
 | Field | Value |
 |-------|-------|
-| Instance ID | `b5e956a4-da76-4b98-9a8b-6642bf215fce` |
+| Instance ID | `<uuid>` |
 | Status | ✅ completed |
 | Entity Name | `SQLite over PostgreSQL for Job Queue Storage` |
 | **Entity Type** | **`Decision`** ✅ |
@@ -41,7 +41,7 @@
 ### Text 3 — Model Import Convention (Expected: `convention`)
 | Field | Value |
 |-------|-------|
-| Instance ID | `4b4b6405-7b04-4e87-b527-a304d19d7888` |
+| Instance ID | `<uuid>` |
 | Status | ✅ completed |
 | Entity Name | `Model Import Convention` |
 | **Entity Type** | **`convention`** ✅ |
@@ -59,7 +59,7 @@
 ### Query 1 — "database connection issues in the job queue" (Matching experiences exist)
 | Field | Value |
 |-------|-------|
-| Instance ID | `4cb95299-7c84-4c94-a234-f26ce34e2c45` |
+| Instance ID | `<uuid>` |
 | `## Related Experience` section | ✅ Present |
 | Content relevance | ✅ Relevant |
 
@@ -76,7 +76,7 @@
 ### Query 2 — "what tools does the explorer agent have?" (No matching experiences)
 | Field | Value |
 |-------|-------|
-| Instance ID | `bd0cee73-6433-42a9-a3dc-348c74dc8c22` |
+| Instance ID | `<uuid>` |
 | `## Related Experience` section | ✅ Present |
 | Graceful handling | ✅ "No related experiences found" |
 

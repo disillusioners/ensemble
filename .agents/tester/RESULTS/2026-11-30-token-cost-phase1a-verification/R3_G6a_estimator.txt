@@ -1,5 +1,5 @@
 R3 G6a estimator proof
-cache_check={'cl100k_base': {'path': '/tmp/data-gym-cache/9b5ad71b2ce5302211f9c61530b329a4922fc6a4', 'exists': True, 'bytes': 1681126}, 'o200k_base': {'path': '/tmp/data-gym-cache/fb374d419588a4632f3f557e76b4b70aebbca790', 'exists': True, 'bytes': 3613922}}
+cache_check={'cl100k_base': {'path': '<scratch>', 'exists': True, 'bytes': 1681126}, 'o200k_base': {'path': '<scratch>', 'exists': True, 'bytes': 3613922}}
 network_fetch=False divisor=1
 per-case (label | est | true_cl | true_o2 | ratio_cl | ratio_o2 | ge_cl | ge_o2):
   ascii-prose | 26 | 6 | 6 | 4.333 | 4.333 | True | True

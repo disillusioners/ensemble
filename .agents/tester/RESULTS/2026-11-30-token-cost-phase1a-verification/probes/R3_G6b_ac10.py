@@ -3,7 +3,7 @@ import json
 import pathlib
 import subprocess
 
-WT = pathlib.Path("/home/nea/ensemble-src-wt-tc-p1a")
+WT = Path(__file__).resolve().parents[5]
 EVID = WT / ".agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification"
 p = WT / ".agents/shared/planning/token-cost-optimization"
 

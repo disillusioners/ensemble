@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # g2g8 lib — views-session-bypass HTTP behavior matrix (2026-11-09).
-# FENCE: one mktemp root /tmp/lvg2g8.*; escape-guarded; never resolves
+# FENCE: one mktemp root <scratch>*; escape-guarded; never resolves
 # live-shaped/HOME-derived paths. DB: dev PG ensemble_dev (asserted).
 # KEY: ONE drill Fernet key per fence, reused across reboots.
 # PORT: 8082 (fallback 8083). NEVER 8088. NEVER 8081/8443 (other worker).
@@ -8,9 +8,9 @@
 # (never env -u — this shell is a daemon child).
 set -uo pipefail
 
-export WT="/home/nea/ensemble-src-wt-views-session-bypass"
+export WT="<worktree>"
 EV="$WT/.agents/tester/RESULTS/assets/2026-11-09-views-session-bypass/g2g8"
-MIRROR="/tmp/g2g8-evidence"
+MIRROR="<scratch>"
 export EV MIRROR
 mkdir -p "$EV" "$MIRROR"
 
@@ -19,11 +19,11 @@ FENCE_FILE="$EV/.fence-path"
 if [ -f "$FENCE_FILE" ]; then
   FENCE="$(cat "$FENCE_FILE")"
 else
-  FENCE="$(mktemp -d /tmp/lvg2g8.XXXXXX)"
-  case "$FENCE" in /tmp/lvg2g8.*) ;; *) echo "FENCE FAIL: $FENCE"; exit 99;; esac
+  FENCE="$(mktemp -d <scratch>)"
+  case "$FENCE" in <scratch>*) ;; *) echo "FENCE FAIL: $FENCE"; exit 99;; esac
   echo "$FENCE" > "$FENCE_FILE"
 fi
-case "$FENCE" in /tmp/lvg2g8.*) ;; *) echo "FENCE GUARD FAIL: $FENCE"; exit 99;; esac
+case "$FENCE" in <scratch>*) ;; *) echo "FENCE GUARD FAIL: $FENCE"; exit 99;; esac
 export FENCE
 
 export PORT="${G2G8_PORT:-8082}"

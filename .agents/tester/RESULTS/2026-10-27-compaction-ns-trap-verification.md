@@ -1,8 +1,8 @@
 # Verification Report — Compaction ns-trap fix (L2 precall-95 + L3 CLE `checkpoint_ns` empty-StateSnapshot trap)
 
 - **Date**: 2026-10-27T12:14Z
-- **Verifier**: Tester instance `157f568d-5049-4499-8d6a-ac9a369a7c82` (Test Leader) via 4 workers:
-  W1 `1821dfb2-a376-4a44-9e30-2768e3a0d149` (baseline+L1) · W2 `1521b9d2-2e02-4187-bd33-e81e5a34a3be` (broader) · W3 `2127bdea-6ad1-463d-a7f6-616d21a0be47` (mock-vs-real+symptom) · W4 `e6883c71-1a98-451d-b206-45cc0cdc5914` (mutations, exclusive)
+- **Verifier**: Tester instance `<uuid>` (Test Leader) via 4 workers:
+  W1 `<uuid>` (baseline+L1) · W2 `<uuid>` (broader) · W3 `<uuid>` (mock-vs-real+symptom) · W4 `<uuid>` (mutations, exclusive)
 - **Target**: worktree `agents-ensemble-wt-compact-ns-trap-fix` · branch `fix/precall-compaction-ns-trap` @ `e8b0dded942c642ad03541d1e95412d02902dd0b` (base `373ea47ca`, 3 commits)
 - **Branch blast radius** (git diff --stat base..HEAD): `daemon/graph.py` (+159), `tests/unit/services/test_proactive_compaction_fix_p1b.py` (+55), `tests/unit/services/test_proactive_compaction_ns_trap_fix.py` (+427). Nothing else.
 
@@ -46,7 +46,7 @@ Premise correction (benign): worktree already had a worktree-local venv (`.venv/
 - Integration fast-pack: **none exists** (only `compaction_unit_test.sh`; `tests/integration/test_compaction_e2e.py` is harness-blocked pre-existing — `tests/conftest.py` installs a mock `langgraph` namespace; ImportError under `-m integration`; branch diff on conftest/pyproject/uv.lock empty).
 
 ### Item 3 — Mock-vs-real (TrueAuto rule) ✅ PROVEN in REAL langgraph 1.0.9 (project pin matches)
-No pre-existing real-langgraph ns-trap test existed; `/tmp/ns_trap_real_proof.py` (pure langgraph, no daemon imports):
+No pre-existing real-langgraph ns-trap test existed; `<scratch>` (pure langgraph, no daemon imports):
 ```
 langgraph version: 1.0.9
 A: bool(snapshot)= True next= () messages_len= 3      ← root/thread-id-only config returns REAL state
@@ -103,7 +103,7 @@ BASE `daemon/graph.py` (`git show 373ea47ca:…`; sha `2edaffe2…` ≠ HEAD sha
 
 ## B1 RESOLUTION ADDENDUM (2026-10-27T12:31Z) — FINAL VERDICT: **SHIP**
 
-Pre-specified confirmation scope executed exactly (worker `4e0ce6c9-c98e-4e89-bc36-56f703936efd`; nothing else re-ran).
+Pre-specified confirmation scope executed exactly (worker `<uuid>`; nothing else re-ran).
 
 **Commit verified**: `1440c5fc0f128395c192902f5dd5b1b1a59ef942` ("test(compaction): refresh reactive as_node pin to the seam-routed CLE call site"), commit #4 on top of `e8b0dded9`.
 

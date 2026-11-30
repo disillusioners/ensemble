@@ -2,7 +2,7 @@
 
 Date: 2026-09-07 · Tester lane
 Branch: `feature/leader-completion-attestation` @ `d6e30d9d` (base `bb052fce`; delta 2 commits: `7a899517` judge feature + `d6e30d9d` pre-merge punch list)
-Worktree: `/Users/nguyenminhkha/All/Code/opensource-projects/ens-lca-judge`. Main worktree untouched (currently on `feature/job-queue-mission-tree` per live-probe drift check).
+Worktree: `<abs-path>`. Main worktree untouched (currently on `feature/job-queue-mission-tree` per live-probe drift check).
 Workers: 6 dispatched (matrix / e2e / liveprobe / neighborhood / pg / bootsmoke). Tester evidence commits may land on the branch during the gate (`test:` prefix, `.agents/tester/RESULTS/*` paths only — coordination addendum issued).
 
 ## Job 3 — LIVE-LLM judge probe: ✅ PASS-WITH-NOTES (worker d446d422, commit b42f7237)
@@ -26,7 +26,7 @@ Workers: 6 dispatched (matrix / e2e / liveprobe / neighborhood / pg / bootsmoke)
 
 - Drift: runs at `d6e30d9d` (worktree-local venv verified via `daemon.__file__`); re-checked under relaxed rule (H=`b42f7237`, ancestor OK, Results-only diff, 3 test files + daemon/ = 0 differing paths).
 - Counts — exact executed-vs-skipped parity: baseline (default dialect) **72P/0F/0S/0E** 1.69s · real-PG **72P/0F/0S/0E** 1.48s · real-PG + engine-spy plugin **72P/0F/0S/0E** 1.56s. No dialect-conditional skips.
-- Dialect canary: (a) engine-spy (external pytest plugin, `/tmp` only) observed **0 engine/connection builds of any dialect** → the 3 judge suites are pure-unit, PG-inert at run time (valid finding per pack definition, not a failure). (b) Positive engine-path proof: `daemon/persistence.py::_build_pg_connection_string` exercised under wired env — BOTH env branches → `postgresql` dialect, `current_database() = ensemble_lcajudge_pg_d6e30d9d`, `PostgreSQL 14.22`; asyncpg leg same DB. `DIALECT CANARY: ALL OK` (no silent SQLite fallback possible under this env).
+- Dialect canary: (a) engine-spy (external pytest plugin, `<scratch>` only) observed **0 engine/connection builds of any dialect** → the 3 judge suites are pure-unit, PG-inert at run time (valid finding per pack definition, not a failure). (b) Positive engine-path proof: `daemon/persistence.py::_build_pg_connection_string` exercised under wired env — BOTH env branches → `postgresql` dialect, `current_database() = ensemble_lcajudge_pg_d6e30d9d`, `PostgreSQL 14.22`; asyncpg leg same DB. `DIALECT CANARY: ALL OK` (no silent SQLite fallback possible under this env).
 - DB lifecycle: CREATE → existence proof → pre-drop conn count 0 → `DROP DATABASE … WITH (FORCE)` → `LIKE 'ensemble_lcajudge%'` scan = 0 rows. `ensemble_prod` untouched (read-only witness).
 
 ## Job 2 — Independent E2E: ✅ PASS 10/10 (worker 23336ef7, 1.4s, commit fdec1e9f)
@@ -53,8 +53,8 @@ Artifact `.agents/tester/RESULTS/2026-09-07-lca-judge-e2e-scenarios.py` (1365 li
 
 ## Job 6 — Boot smoke: ✅ PASS (worker 9d7a1afc, ~4 min wall, commit 2a43904c)
 
-- **Boot-log MUST lines confirmed** (log `ens-lca-judge/data/logs/ensemble.log`; evidence copy `/tmp/lca_judge_boot_ensemble_run1_run2.log`): run-2 **L168** (same shape run-1 L18): `Leader completion attestation resolved: mode=enforce window=3 deny_bound=3 attestation_enabled=true llm_judge_enabled=true llm_judge_model=quick … ENSEMBLE_LEADER_ATTESTATION_LLM_JUDGE_ENABLED=<unset> … Restart required to flip` → judge flag **default-ON with env unset**, resolved model **`quick`** (OPENAI_MODEL_KEYWORDS hit). Logging home `attestation_resolver.py:506-533` (`emit_attestation_boot_log` from `InstanceManager.__init__`) — exists and fires; no absence finding.
-- Engine discriminator run-2 **L160**: `Creating PostgreSQL engine: localhost:5432/ensemble_smoke_lcajudge_d6e30d9d`; 0 `ensemble_prod` mentions in the run-2 region.
+- **Boot-log MUST lines confirmed** (log `ens-lca-judge/data/logs/ensemble.log`; evidence copy `<scratch>`): run-2 **L168** (same shape run-1 L18): `Leader completion attestation resolved: mode=enforce window=3 deny_bound=3 attestation_enabled=true llm_judge_enabled=true llm_judge_model=quick … ENSEMBLE_LEADER_ATTESTATION_LLM_JUDGE_ENABLED=<unset> … Restart required to flip` → judge flag **default-ON with env unset**, resolved model **`quick`** (OPENAI_MODEL_KEYWORDS hit). Logging home `attestation_resolver.py:506-533` (`emit_attestation_boot_log` from `InstanceManager.__init__`) — exists and fires; no absence finding.
+- Engine discriminator run-2 **L160**: `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_smoke_lcajudge_d6e30d9d`; 0 `ensemble_prod` mentions in the run-2 region.
 - **dev.sh ensure.md static check**: `--timeout-graceful-shutdown 10` PRESENT (comment `dev.sh:99`, flag on launch line ~:104). Boots replicated launch minus `--reload` (documented deviation — sibling evidence commits would trip the reloader).
 - **Deny-drive SKIPPED per escape clause** (stated reason: judge stub requires shared `OPENAI_BASE_URL` override which starves the leader's own planning calls; multi-minute delegated drive > remaining budget). Nudge-content incl. `ReportJudge` node is covered by E2E scenario (b) — no coverage hole.
 - **FINDING 🟠 MEDIUM ops / LOW data-impact — PRE-EXISTING (known F-DR1-2 class, not introduced by this delta)**: `POSTGRES_URL` is honored by persistence/checkpointer but ignored by `repositories/factory.py::create_postgres_engine` (:180-210 — per-field `POSTGRES_*` envs only) → run-1 repository engine fell through to `ensemble_prod` defaults (idle 6s boot, zero instance data, graceful dispose; delta introduces zero schema DDL → exposure bounded to no-op DDL guards/reads). Corrected full-env recipe committed in the smoke script; run-2 never touched prod.

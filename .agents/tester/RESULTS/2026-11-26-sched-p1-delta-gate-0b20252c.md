@@ -48,7 +48,7 @@ prior gate and remain the leader's call.
 ## 3. L1 — BASE PROOF (REUSED)
 
 `origin/latest` has **not** moved, so `d7c15d45f` is still the correct base for this merge. The prior
-gate's base-leg artifacts live under `/tmp/gate61/l3/`.
+gate's base-leg artifacts live under `<scratch>`.
 
 | Check | Stored | Live / recomputed | |
 |---|---|---|---|
@@ -338,17 +338,17 @@ ledger and the script disagree. Doc-only, leader's call.
 ## 13. FENCES HONOURED
 
 No push · no tag · no promote · no settings flip · no daemon restart · no live-system contact ·
-no Docker · no worktree removal · no ref mutation in `/home/nea/ensemble-src` (HEAD still
+no Docker · no worktree removal · no ref mutation in `<abs-path>` (HEAD still
 `bf4bfde6e`) · no commit · no live/prod DB contact · port 8088 untouched · no process killed.
 `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` **pinned**, never `env -u`'d. PG family scrubbed
 **per variable by name** (`env -u POSTGRES_*` is a silent no-op).
 
-**Trees:** `/home/nea/ensemble-src-wt-gate61b-0b20252c` (mine, @ `0b20252c`, porcelain = this report
-only) · `/home/nea/ensemble-src-wt-gate61-l3base` (@ `d7c15d45f`) ·
-`/home/nea/ensemble-src-wt-gate61-gated` (@ `3ce82bde2`) · `/tmp/gate61b/scratch-mut` ·
-`/tmp/gate61b/scratch-gc` · anchor `/home/nea/ensemble-src-wt-sched-p1-merge` @ `0b20252c` — **untouched**.
+**Trees:** `<worktree>` (mine, @ `0b20252c`, porcelain = this report
+only) · `<worktree>` (@ `d7c15d45f`) ·
+`<worktree>` (@ `3ce82bde2`) · `<scratch>` ·
+`<scratch>` · anchor `<worktree>` @ `0b20252c` — **untouched**.
 
-**Evidence root:** `/tmp/gate61b/` (`L1/ L2/ L4/ L4-old/ L4-new/ L5/ L6/ L7/ L8/ FS/` + `fence.sh`
+**Evidence root:** `<scratch>` (`L1/ L2/ L4/ L4-old/ L4-new/ L5/ L6/ L7/ L8/ FS/` + `fence.sh`
 + `failedset.sh`).
 
 *This report is UNTRACKED (no commit) — the fence forbids ref mutation and this gate changes no code.

@@ -1,6 +1,6 @@
 # P1 Investigation — PACK-COVERAGE Registration Lane (2026-11-25)
 
-**Lane:** `feature/pack-coverage-registration` @ `ed8ab508c` (== origin/latest), worktree `/home/nea/ensemble-src-wt-pack-coverage`
+**Lane:** `feature/pack-coverage-registration` @ `ed8ab508c` (== origin/latest), worktree `<worktree>`
 **Commission:** diagnosis + proof for three "functionally never run anywhere" integration files. NO PACKS.md edits (implementer-owned). No commits.
 **Workers:** static diagnosis `d5c32784`; per-file measurement `443d6880` (first pass) → `4f780bf6` (follow-up, fresh after wedge); pack diagnosis `71a83c76` (static) → `7c028f79` (micro-demo, fresh after wedge); final verbatim verification `f049fb8a`.
 
@@ -23,14 +23,14 @@ All three confirmed at origin/latest, each carrying `pytestmark = pytest.mark.in
 
 ### F1 — `tests/integration/test_skill_audit_pg_url_rewrite.py` (the PIN) — ✅ **(i) ZERO-TOUCH REGISTRATION**
 - **Invocation (verbatim):**
-  `cd /home/nea/ensemble-src-wt-pack-coverage && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_skill_audit_pg_url_rewrite.py -p no:randomly -q --tb=short -rfE`
+  `cd <worktree> && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_skill_audit_pg_url_rewrite.py -p no:randomly -q --tb=short -rfE`
 - **Measured:** **4 nodes** (`grep -c '::'` with the same flags); **RC 0**; **4 passed / 0 failed / 0 skipped / 0 xfail**; 9.30s wall.
-- **Needs:** dev PG `ensemble_dev` @ 127.0.0.1:5432 (fenced `.env`) + psycopg3. No LLM, no daemon.
+- **Needs:** dev PG `ensemble_dev` @ `<host>`:`<pg-port>` (fenced `.env`) + psycopg3. No LLM, no daemon.
 - No test-file edit; no marker re-scope.
 
 ### F2 — `tests/integration/test_pok_gate_llm_integration.py` — ❌ **(i)-shape but EXPECTED-RED** (product defect, NOT missing infra)
 - **Invocation (verbatim):**
-  `cd /home/nea/ensemble-src-wt-pack-coverage && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_pok_gate_llm_integration.py -p no:randomly -q --tb=short -rfE --timeout=120`
+  `cd <worktree> && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_pok_gate_llm_integration.py -p no:randomly -q --tb=short -rfE --timeout=120`
 - **Measured:** **3 nodes**; **RC 1 on 3/3 final runs** (1 failed / 2 passed; the failing node rotates between `TestLiveJudge::test_the_live_judge_returns_a_closed_set_verdict` (`:72`) and `::test_the_live_judge_answers_the_gate_question` (`:91`)); wall 54–94s.
 - **Run record across all workers:** 2 green (first pass: `-o addopts=""` 44.4s; `-m integration --timeout=120` 61.9s) vs 5 red with adequate timeout; at the default `timeout = 30` per-test ceiling the run dies with a pytest-timeout and **no summary** (RC 1).
 - **Root cause (diagnosed, not guessed):** the judge model returns `"family": null`, violating `JSON_OUTPUT_CONTRACT` (`daemon/services/pok_gate.py:740-745` — `family` is a non-nullable enum `boundary|reason|durability|redundancy|scope`); the fail-closed parser (`pok_gate.py:937`) raises `POKGateUnavailable("unparsable")`. The one-retry budget (`GATE_MAX_RETRIES=1`) does not help — the model repeats the null. Raw-capture spy on `pok_gate._house_llm_call`: `deploy-02-rollback-rule` → 0/3 OK, `family` null on 6/6 raw calls (deterministic); `deploy-03-freeze-window` → 2/3 OK (variable).
@@ -39,7 +39,7 @@ All three confirmed at origin/latest, each carrying `pytestmark = pytest.mark.in
 
 ### F3 — `tests/integration/test_skill_capture_admission_e2e_dev.py` — ✅ **(i) ZERO-TOUCH REGISTRATION**
 - **Invocation (verbatim):**
-  `cd /home/nea/ensemble-src-wt-pack-coverage && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_skill_capture_admission_e2e_dev.py -p no:randomly -q --tb=short -rfE`
+  `cd <worktree> && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_skill_capture_admission_e2e_dev.py -p no:randomly -q --tb=short -rfE`
 - **Measured:** **1 node**; **RC 0**; **1 passed / 0 failed / 0 skipped**; 10.24s wall.
 - **Needs:** dev PG only (real-enqueue path, synthetic row + teardown). No LLM, no daemon.
 
@@ -87,14 +87,14 @@ All three confirmed at origin/latest, each carrying `pytestmark = pytest.mark.in
 ## PACK-COVERAGE P1 — NAMED ROWS FOR THE INTEGRATION TRIO (2026-11-25; lane `feature/pack-coverage-registration`, HEAD `ed8ab508c`)
 
 > **What this block registers.** Three `tests/integration/` files carrying `pytestmark = pytest.mark.integration` (line 37) that the `integration_test` directory sweep (L4207) selects only *incidentally* — never by a named row. Default addopts (`-m 'not integration and …'`, pyproject.toml:105) deselects them in every bare run; selection requires `--override-ini="addopts=" -m integration`.
-> **Fence.** Dev DB only: `set -a && . ./.env && set +a` (fenced `.env` → `ensemble_dev` @ 127.0.0.1:5432), `ENSEMBLE_SELF_ENV=dev`, `timeout 300`. ⚔️ `scripts/run_tests_scrubbed.sh` is NOT usable for this trio: its scrub unsets `POSTGRES_*` (L47-53) ⇒ DB files fall back to `user=postgres` and SKIP (vacuous green, RC 0 with 0 nodes exercised).
+> **Fence.** Dev DB only: `set -a && . ./.env && set +a` (fenced `.env` → `ensemble_dev` @ <host>:<pg-port>), `ENSEMBLE_SELF_ENV=dev`, `timeout 300`. ⚔️ `scripts/run_tests_scrubbed.sh` is NOT usable for this trio: its scrub unsets `POSTGRES_*` (L47-53) ⇒ DB files fall back to `user=postgres` and SKIP (vacuous green, RC 0 with 0 nodes exercised).
 > **Zero-touch.** No test-file edit, no marker re-scope — both zero-touch idioms select 4/3/1 nodes (measured).
 
 | Pack / leg | Invocation | Scope | Last run | Status |
 |---|---|---|---|---|
-| `skill_audit_pg_url_rewrite_integration_test` (NEW 2026-11-25) | `cd /home/nea/ensemble-src-wt-pack-coverage && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_skill_audit_pg_url_rewrite.py -p no:randomly -q --tb=short -rfE` | **4 nodes** (1 file — the PG-URL-rewrite PIN). Dev PG + psycopg3; no LLM, no daemon. | 2026-11-25 @ `ed8ab508c` | ✅ **PASS 4/4** (RC 0, 9.3s wall) — zero-touch |
-| `pok_gate_llm_integration_named_test` (NEW 2026-11-25) | `cd /home/nea/ensemble-src-wt-pack-coverage && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_pok_gate_llm_integration.py -p no:randomly -q --tb=short -rfE --timeout=120` | **3 nodes** (1 file — live-LLM path; needs AMBIENT `OPENAI_BASE_URL`/`OPENAI_API_KEY`, the worktree `.env` provides none ⇒ skips without; no DB, no daemon). `--timeout=120` required (default 30s ⇒ TIMEOUT). | 2026-11-25 @ `ed8ab508c` | ❌ **EXPECTED-RED 3/3 runs** (1 failed / 2 passed; failing node rotates `:72`↔`:91`) — root cause: judge model returns `"family": null`, violating `JSON_OUTPUT_CONTRACT` (pok_gate.py:740-745); fail-closed parser `:937` raises `POKGateUnavailable("unparsable")`. Unblock: pin `POK_GATE_MODEL` to a contract-adherent alias OR fix prompt/parser contract. POK `pok-gate-l11-family-null-expected-red`. |
-| `skill_capture_admission_e2e_dev_integration_test` (NEW 2026-11-25) | `cd /home/nea/ensemble-src-wt-pack-coverage && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_skill_capture_admission_e2e_dev.py -p no:randomly -q --tb=short -rfE` | **1 node** (1 file — real-enqueue e2e admission proof on the dev DB). Dev PG; no LLM, no daemon. | 2026-11-25 @ `ed8ab508c` | ✅ **PASS 1/1** (RC 0, 10.2s wall) — zero-touch |
+| `skill_audit_pg_url_rewrite_integration_test` (NEW 2026-11-25) | `cd <worktree> && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_skill_audit_pg_url_rewrite.py -p no:randomly -q --tb=short -rfE` | **4 nodes** (1 file — the PG-URL-rewrite PIN). Dev PG + psycopg3; no LLM, no daemon. | 2026-11-25 @ `ed8ab508c` | ✅ **PASS 4/4** (RC 0, 9.3s wall) — zero-touch |
+| `pok_gate_llm_integration_named_test` (NEW 2026-11-25) | `cd <worktree> && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_pok_gate_llm_integration.py -p no:randomly -q --tb=short -rfE --timeout=120` | **3 nodes** (1 file — live-LLM path; needs AMBIENT `OPENAI_BASE_URL`/`OPENAI_API_KEY`, the worktree `.env` provides none ⇒ skips without; no DB, no daemon). `--timeout=120` required (default 30s ⇒ TIMEOUT). | 2026-11-25 @ `ed8ab508c` | ❌ **EXPECTED-RED 3/3 runs** (1 failed / 2 passed; failing node rotates `:72`↔`:91`) — root cause: judge model returns `"family": null`, violating `JSON_OUTPUT_CONTRACT` (pok_gate.py:740-745); fail-closed parser `:937` raises `POKGateUnavailable("unparsable")`. Unblock: pin `POK_GATE_MODEL` to a contract-adherent alias OR fix prompt/parser contract. POK `pok-gate-l11-family-null-expected-red`. |
+| `skill_capture_admission_e2e_dev_integration_test` (NEW 2026-11-25) | `cd <worktree> && set -a && . ./.env && set +a && ENSEMBLE_SELF_ENV=dev timeout 300 .venv/bin/pytest --override-ini="addopts=" -m integration tests/integration/test_skill_capture_admission_e2e_dev.py -p no:randomly -q --tb=short -rfE` | **1 node** (1 file — real-enqueue e2e admission proof on the dev DB). Dev PG; no LLM, no daemon. | 2026-11-25 @ `ed8ab508c` | ✅ **PASS 1/1** (RC 0, 10.2s wall) — zero-touch |
 <!-- pack-coverage-p1-integration-trio-pack-registration-20261125-end -->
 ```
 

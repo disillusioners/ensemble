@@ -23,7 +23,7 @@
 
 Proves a candidate tree introduces **zero net-new test failures** vs a true pre-fix base, by running the identical suite on both legs and comparing the sorted FAILED node-id digests.
 
-> Canonical in-repo version. Supersedes dynamic-skill `76e3e1a7-1a5a-4228-957f-f8e556e04213` (DB copy retained for searchability; SUPERSEDED preamble requested via `skill_fix`, pending evolution-lane enablement — not yet applied; canonized 2026-10-31, commission tiered-gate-doctrine). Serves BOTH tiers — on Tier-1 (blast-radius) legs the identical discipline applies over the DECLARED set from `.agents/tester/skills/blast-radius-leg/`.
+> Canonical in-repo version. Supersedes dynamic-skill `<uuid>` (DB copy retained for searchability; SUPERSEDED preamble requested via `skill_fix`, pending evolution-lane enablement — not yet applied; canonized 2026-10-31, commission tiered-gate-doctrine). Serves BOTH tiers — on Tier-1 (blast-radius) legs the identical discipline applies over the DECLARED set from `.agents/tester/skills/blast-radius-leg/`.
 
 ## When to use
 
@@ -33,12 +33,12 @@ Any "this branch/release adds no regressions" claim — Tier 1 (scoped set) or T
 
 ```sh
 # 1. Two throwaway DETACHED worktrees. NEVER the shared dirty checkout.
-git -C /home/nea/ensemble-src worktree add --detach <BASE_WT> <BASE_SHA>
-git -C /home/nea/ensemble-src worktree add --detach <HEAD_WT> <HEAD_SHA>
+git -C <abs-path> worktree add --detach <BASE_WT> <BASE_SHA>
+git -C <abs-path> worktree add --detach <HEAD_WT> <HEAD_SHA>
 
 # 2. Per-tree venv. Assert the import resolves INSIDE that tree (a shared .venv
 #    pins the other branch via the editable .pth).
-cd <WT> && /home/nea/.local/bin/uv sync
+cd <WT> && <abs-path> sync
 .venv/bin/python -c "import daemon; print(daemon.__file__)"   # must be inside <WT>
 
 # 3. IDENTICAL command, BASE LEG FIRST, then HEAD LEG. Never concurrently —
@@ -81,10 +81,10 @@ comm -13 base.nodeids.txt head.nodeids.txt   # head-only  -> NET-NEW reds
 #    fix-and-rerun until net-new = empty, with a +N/-N fingerprint.
 
 # 8. TEARDOWN (must not leave worktree metadata behind)
-git -C /home/nea/ensemble-src worktree remove --force <BASE_WT>
-git -C /home/nea/ensemble-src worktree remove --force <HEAD_WT>
-git -C /home/nea/ensemble-src worktree prune
-git -C /home/nea/ensemble-src worktree list | grep -c <slug>   # expect 0
+git -C <abs-path> worktree remove --force <BASE_WT>
+git -C <abs-path> worktree remove --force <HEAD_WT>
+git -C <abs-path> worktree prune
+git -C <abs-path> worktree list | grep -c <slug>   # expect 0
 ```
 
 ## Digest form — the trap

@@ -1,6 +1,6 @@
 # unit-secret-exposure — INDEPENDENT FUNCTIONAL GATE VERIFICATION (2026-10-24)
 
-**Lane:** `fix/unit-secret-exposure` @ FROZEN HEAD `b374963c3f689df6611f5c79c53fce5f6f60d4a6` (base `9fc95176b8dcf6c98c6dd55f346ebe4e4916cb7d`), worktree `/home/nea/ensemble-src-wt-unit-secret-exposure`.
+**Lane:** `fix/unit-secret-exposure` @ FROZEN HEAD `b374963c3f689df6611f5c79c53fce5f6f60d4a6` (base `9fc95176b8dcf6c98c6dd55f346ebe4e4916cb7d`), worktree `<worktree>`.
 **Spec:** `.agents/shared/planning/unit-secret-exposure/` (plan-overview ACs; dev-evidence = claims; MEASURED counts + git history authoritative — the adopt pack evolved 75 → 77 → 80 across folds).
 **Change shape:** `scripts/` (adopt-unit.sh generator strip + deploy.sh/stage.sh `.env` 0600 fences) + `docs/runbooks/` + `tests/test_adopt_unit.sh` only. **Zero daemon code, zero payload-tree content** (launcher.sh untouched).
 
@@ -20,7 +20,7 @@ All 8 gate deliverables PASS. Notes §8 are disclosures (one doc-amendment item 
 - **Count parity:** 65+15 = 80 = HEAD total (same pack both legs). The dev's recorded base numbers (62/13 @ 75-assert pack) are **superseded** — fresh derivation at the 80-assert pack is **65/15**.
 - **The 15 base REDs** (FAIL@parent proof, by family): zero-env content pins (2: no minted PORT / no minted POSTGRES_*) · masking-banner pins (2: no masked-section banner, zero-env section announced) · in-pack zero-env mutation baseline/restore legs (2) · static mode pins (5: deploy installed-copy `install -m 600`, deploy demo-guard generate-mv→chmod, stage marker rewrite-mv, stage marker append-mv, stage create path) · mode-pin mutation legs (4: stage create-site baseline/restore + deploy demo-guard baseline/restore).
 - **Expected asymmetry (not a defect):** the in-pack mutation *RED* legs ("planted line DETECTED") PASS at base — the base generator mints on its own, so the detector fires both ways; only the GREEN baseline/restore legs are base-divergent.
-- Evidence retained: `/tmp/adopt-verify.NzVlu5/` (`leg1_head.out`, `leg2_base.out`).
+- Evidence retained: `<scratch>` (`leg1_head.out`, `leg2_base.out`).
 
 ## §2 Out-of-band mutation legs (worker `781a8787`; throwaway `git archive` copies, never repo files)
 
@@ -68,20 +68,20 @@ Same 8 names both sides (override/refusal-journaling family — `(vi)` ×4, `(vi
 | **SC3 token gate** (`__ENV_LINES__` in `scripts/ scripts/systemd/ docs/runbooks/`) | **PASS — 0 hits** |
 | **Named-skips byte-untouched** (`tests/test_supervision_e2e.sh`, `test/packs/hard_reboot_drill_e2e_test.sh`) | **PASS — diff empty; NOT RUN tonight** (real user-bus units / `sudo systemctl stop` — forbidden by the no-live-mutation constraint; §19 named-skip precedent) |
 | **Zero edits outside the adopt pack** (`git diff --stat base..HEAD -- tests/ test/`) | **PASS — exactly 1 file: `tests/test_adopt_unit.sh`** (+251/−21) |
-| **WEIGH — adopt-unit.sh:443 silent chmod** (leader default = keep) | **KEEP — no concrete hazard**: (1) failure delta is ∅ — the silent chmod runs after additive staging + read-back verify; on failure the file keeps its *pre-adoption* mode (the identical pre-existing exposure — a loud refusal could not reduce it); (2) exploitability requires traversal the host already blocks (`/home/nea` 750, `nea` group has **no members** — exclusion delta ∅ verified on-host); (3) the D-Bus surface is closed by the generator strip, not the mode; caller class is a polkit-gated operator. Live `.env` is currently 0644 — remediation stays the D10 user-decision item |
+| **WEIGH — adopt-unit.sh:443 silent chmod** (leader default = keep) | **KEEP — no concrete hazard**: (1) failure delta is ∅ — the silent chmod runs after additive staging + read-back verify; on failure the file keeps its *pre-adoption* mode (the identical pre-existing exposure — a loud refusal could not reduce it); (2) exploitability requires traversal the host already blocks (`<abs-path>` 750, `nea` group has **no members** — exclusion delta ∅ verified on-host); (3) the D-Bus surface is closed by the generator strip, not the mode; caller class is a polkit-gated operator. Live `.env` is currently 0644 — remediation stays the D10 user-decision item |
 
 ## §5 Scratch-install boot smoke — T4.6 fixture (worker `08c87851`) — **PASS on all 8 gated items**
 
-Route A used: `systemd-run --user` transient (`ens-bootsmoke-097d0d.service`), **zero `--setenv`** (user-manager env pre-verified clean of `PORT`/`POSTGRES_*`/`HOST`/`ENSEMBLE_*`) → a *true zero-env unit*. Fences: mktemp `$WORK` + `FAKE_HOME` + escape guard; scratch port 10995 (10000-19999 range, verified free); throwaway PG16 role+DB on 127.0.0.1:5432 (`sudo -u postgres`, DUMMY credentials, DROP-verified); per-variable POSTGRES_* scrub (never `env -u POSTGRES_*`); `POSTGRES_DB != ensemble_prod` asserted; binary = newest staged `ensemble-prod` **copied read-only into the scratch releases/ tree** (cn cc3d107b — install-root derivation lands inside scratch); `ENSEMBLE_SELF_ENV=sandbox` explicit in the scratch `.env`.
+Route A used: `systemd-run --user` transient (`ens-bootsmoke-097d0d.service`), **zero `--setenv`** (user-manager env pre-verified clean of `PORT`/`POSTGRES_*`/`HOST`/`ENSEMBLE_*`) → a *true zero-env unit*. Fences: mktemp `$WORK` + `FAKE_HOME` + escape guard; scratch port 10995 (10000-19999 range, verified free); throwaway PG16 role+DB on `<host>`:`<pg-port>` (`sudo -u postgres`, DUMMY credentials, DROP-verified); per-variable POSTGRES_* scrub (never `env -u POSTGRES_*`); `POSTGRES_DB != ensemble_prod` asserted; binary = newest staged `ensemble-prod` **copied read-only into the scratch releases/ tree** (cn cc3d107b — install-root derivation lands inside scratch); `ENSEMBLE_SELF_ENV=sandbox` explicit in the scratch `.env`.
 
 1. **Unit content gate (fixed generator, fenced DRY_RUN preview): PASS** — zero `Environment=PORT=`, zero `Environment=POSTGRES_`, zero `__ENV_LINES__`; comment-stripped directive count = **1**, exactly `Environment=MALLOC_ARENA_MAX=2`; zero systemctl calls (stub), 0 `__TOKEN__` survivors; substitutions rode through (ExecStart absolute, WorkingDirectory `%h/…`, User).
 2. **Boot + health: PASS** — `livez` 200 (`version 0.27.5`), `readyz` 200 (database/queue_freshness/services/checkpoint_saver all true, draining false); **time-to-healthy 18 s**; PG checkpointer on the throwaway DB; loopback only.
 3. **Process-env provenance: PASS (decisive pair)** — launcher (unit MainPID) `/proc/<pid>/environ`: **0** matches for `PORT`/`POSTGRES_*`/`HOST` (the unit supplied NOTHING); daemon (port owner) environ: `PORT`, `HOST`, all 5 `POSTGRES_*` keys (DB/User = throwaway names, PASSWORD = DUMMY matched exactly), `ENSEMBLE_SELF_ENV=sandbox`, `MALLOC_ARENA_MAX=2` — exactly the scratch `.env`. **Zero `OPENAI_*` keys** → no LLM credentials held; real-LLM contact structurally impossible.
 4. **Missing-`.env` leg: PASS** — launcher WARN "env file not found … continuing with inherited environment" → daemon `PostgreSQL unreachable at boot … fe_sendauth: no password supplied` → **`exiting 75 EX_TEMPFAIL; launcher will retry with capped backoff`** (ladder 5s→10s→20s→40s observed, `NOTIFY[tempfail-75]`, unit stayed active; bounded 90 s). See NOTE-5 (75, not 78 — recorded as observed).
 5. **Unreadable-`.env` leg: PASS** — `launcher.sh: line 146: … Permission denied` (the `load_env_file` redirect) → **zero exports** (no `PORT`/`POSTGRES_*` in the unit env) → same boot-block 75 → retry 60 s cap. Extra TEST-NET leg (`192.0.2.10`): `ConnectionTimeout` → 75 → 60 s cap (tempfail classification independently confirmed).
-6. **Cleanup: all six verified** — transient units stopped+reset-failed (4), `list-units 'ens-bootsmoke*'` = 0; throwaway DB+role dropped (pg_database/pg_roles counts 0/0); `$WORK` removed (escape-guarded; no `/tmp/boot-smoke.*`); port 10995 free, :8088/:8079 never bound; live/demo PIDs unchanged (9797→3523329, 7979→1147), no file under `/home/nea/agents-ensemble` mtime-newer than run start; worktree porcelain 0, HEAD `b374963c3` unchanged.
+6. **Cleanup: all six verified** — transient units stopped+reset-failed (4), `list-units 'ens-bootsmoke*'` = 0; throwaway DB+role dropped (pg_database/pg_roles counts 0/0); `$WORK` removed (escape-guarded; no `<scratch>*`); port 10995 free, :8088/:8079 never bound; live/demo PIDs unchanged (9797→3523329, 7979→1147), no file under `<abs-path>` mtime-newer than run start; worktree porcelain 0, HEAD `b374963c3` unchanged.
 
-Disclosed deviations (all benign): health poll cap 120 s→180 s (actual 18 s); `ensemble.json` replicated in installed-norm *shape* with scratch values (empty password — exactly the live norm's `password: ""` shape, which is what makes the missing-`.env` leg boot-block); `WorkingDirectory=%h/…` preview is a FAKE_HOME fixture artifact (DRY_RUN only, nothing installed); pre-existing `/tmp/boot-smoke-scratch-path` file (2026-10-21, prior lane) left in place.
+Disclosed deviations (all benign): health poll cap 120 s→180 s (actual 18 s); `ensemble.json` replicated in installed-norm *shape* with scratch values (empty password — exactly the live norm's `password: ""` shape, which is what makes the missing-`.env` leg boot-block); `WorkingDirectory=%h/…` preview is a FAKE_HOME fixture artifact (DRY_RUN only, nothing installed); pre-existing `<scratch>` file (2026-10-21, prior lane) left in place.
 
 ## §6 Lone-`Environment=` reset validation (worker `5f5c1e72`) — **GATE PASS** (systemd 255, user scope, 8 throwaway probes, zero live contact)
 
@@ -123,14 +123,14 @@ Disclosed deviations (all benign): health poll cap 120 s→180 s (actual 18 s); 
 
 | Worker | Instance | Skill | Deliverable | Result |
 |---|---|---|---|---|
-| adopt-head-base | `27b3dc76-e845-46d5-ad6d-5a17818b1ffe` | test-pack-execution | §1 | PASS |
-| adopt-mutation-legs | `781a8787-edbf-4f47-b538-1f480dea457f` | test-pack-execution | §2 | PASS |
-| release-journal-diff | `e42ccf27-63e5-4e4b-bdf6-a750b63d57d6` | test-pack-execution | §3.1 | PASS |
-| stage-freshness-diff | `d0057396-f179-495e-b4ae-a263a828c1f3` | test-pack-execution | §3.2 | PASS |
-| static-doc-gates (+1 revival) | `b0724b16-6678-4de5-95ad-b2a1111706cf` | none (infra) | §4 + §6 conformance | PASS |
-| lone-env-probe | `5f5c1e72-6b7a-4a80-95cd-34673b866c72` | none (infra) | §6 | PASS |
-| bootsmoke-scratch-install | `08c87851-a3d2-4334-8960-281ea90da1fd` | e2e-test | §5 | PASS |
+| adopt-head-base | `<uuid>` | test-pack-execution | §1 | PASS |
+| adopt-mutation-legs | `<uuid>` | test-pack-execution | §2 | PASS |
+| release-journal-diff | `<uuid>` | test-pack-execution | §3.1 | PASS |
+| stage-freshness-diff | `<uuid>` | test-pack-execution | §3.2 | PASS |
+| static-doc-gates (+1 revival) | `<uuid>` | none (infra) | §4 + §6 conformance | PASS |
+| lone-env-probe | `<uuid>` | none (infra) | §6 | PASS |
+| bootsmoke-scratch-install | `<uuid>` | e2e-test | §5 | PASS |
 
-Fence attestation (all workers): zero live contact (no systemctl system-bus mutations; no writes under `/home/nea/agents-ensemble`; live/demo PIDs unchanged; ports 8088/9797/7979/8079 untouched); worktree READ-ONLY throughout (porcelain 0, HEAD `b374963c3` unchanged, no commits); per-variable POSTGRES_* scrubs; secrets hygiene (key names + lengths, DUMMYs only in throwaway contexts). Persistent evidence: `/tmp/adopt-verify.NzVlu5/`, `/tmp/sf-guard-verify/` (all other scratch removed and verified gone).
+Fence attestation (all workers): zero live contact (no systemctl system-bus mutations; no writes under `<abs-path>`; live/demo PIDs unchanged; ports 8088/9797/7979/8079 untouched); worktree READ-ONLY throughout (porcelain 0, HEAD `b374963c3` unchanged, no commits); per-variable POSTGRES_* scrubs; secrets hygiene (key names + lengths, DUMMYs only in throwaway contexts). Persistent evidence: `<scratch>`, `<scratch>` (all other scratch removed and verified gone).
 
 **Overall: Unit/pack gates ✅ · Deferred packs net-new ∅ ✅ · Static gates ✅ · Boot smoke ✅ · Lone-env validation ✅ · Named-skips confirmed ✅ — PASS-WITH-NOTES, GO.**

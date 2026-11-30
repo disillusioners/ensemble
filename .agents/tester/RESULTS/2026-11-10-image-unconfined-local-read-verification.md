@@ -10,7 +10,7 @@ local), magic-byte/MIME validation, and path normalization.
 | | |
 |---|---|
 | **Branch** | `feature/image-tools-unconfined-read` |
-| **Worktree** | `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-img-unconfined-read` |
+| **Worktree** | `<abs-path>` |
 | **TIP pin** | `c310fe49231c9f4d2cb55d835a64432cf57dfbb5` (verified == HEAD throughout; **no scope mutation** observed) |
 | **BASE leg** | `0efdf106f3f66ccb400405f4137694592b72097d` (branch point; contains the CONFINED tree) |
 | **Parent chain** | `c310fe492 ← 32bd02a70 ← 0efdf106f` |
@@ -46,14 +46,14 @@ separately and gated on a hard import proof.
 
 | Step | Result |
 |---|---|
-| Base worktree | `git worktree add --detach /tmp/img-ab-base 0efdf106f` → exit 0; HEAD `0efdf106f3f66ccb400405f4137694592b72097d` |
-| Per-tree venv | **`uv sync --frozen`** (exit 0) — `--frozen` keeps `uv.lock` byte-identical (`sha256 cfde5fe4…c13392` before AND after); plain `uv sync` could have re-locked and dirtied the tree. No `.venv` copy → no `.pth`/shebang rewrite needed; uv generated a fresh BASE pin (`/private/tmp/img-ab-base`). |
-| **Import proof — BASE** | `daemon.__file__ = /private/tmp/img-ab-base/daemon/__init__.py` — INSIDE the tree, from tree cwd **and from neutral cwd `/tmp`** with an absolute venv path (the neutral-cwd run proves the **pin itself** resolves, not `sys.path[0]` shadowing) |
-| **Import proof — TIP** | `daemon.__file__ = /Users/…/agents-ensemble-wt-img-unconfined-read/daemon/__init__.py` — INSIDE the tree, both cwds |
+| Base worktree | `git worktree add --detach <scratch> 0efdf106f` → exit 0; HEAD `0efdf106f3f66ccb400405f4137694592b72097d` |
+| Per-tree venv | **`uv sync --frozen`** (exit 0) — `--frozen` keeps `uv.lock` byte-identical (`sha256 cfde5fe4…c13392` before AND after); plain `uv sync` could have re-locked and dirtied the tree. No `.venv` copy → no `.pth`/shebang rewrite needed; uv generated a fresh BASE pin (`/private<scratch>`). |
+| **Import proof — BASE** | `daemon.__file__ = /private<scratch>` — INSIDE the tree, from tree cwd **and from neutral cwd `<scratch>`** with an absolute venv path (the neutral-cwd run proves the **pin itself** resolves, not `sys.path[0]` shadowing) |
+| **Import proof — TIP** | `daemon.__file__ = <abs-path>…/agents-ensemble-wt-img-unconfined-read/daemon/__init__.py` — INSIDE the tree, both cwds |
 | Isolation | `scripts/run_tests_scrubbed.sh` `cd`s to **its own** repo root and `exec`s **its own** `.venv/bin/pytest` → each leg's own script gives per-leg isolation automatically |
 
-macOS `/tmp` → `/private/tmp` is a symlink; every containment comparison used **resolved** paths, never a
-literal `/tmp` prefix string.
+macOS `<scratch>` → `/private<scratch>` is a symlink; every containment comparison used **resolved** paths, never a
+literal `<scratch>` prefix string.
 
 **House scrubber:** `scripts/run_tests_scrubbed.sh` (present, byte-identical both legs, `sha a58dd7c7…`)
 unsets 18 names — `POSTGRES_{HOST,DB,USER,PASSWORD,PORT,URL}`, `DATABASE_URL_POSTGRES`,
@@ -74,12 +74,12 @@ object, recording its `images` argument). The manager stub is `types.SimpleNames
 MagicMock, which auto-creates attributes and would fabricate a scope root): project `main_directory` =
 that leg's tree root, `related_directories = []` — so the ONLY scope root is the tree root.
 
-**Fixtures** (`/tmp/img-ab-fixtures/outside`, outside every project scope — asserted
+**Fixtures** (`<scratch>`, outside every project scope — asserted
 `fixture_inside_tree: false` on both legs):
 
 ```
 real.png    73 B  real PNG (magic + IHDR/IDAT/IEND, sha256 97a3a410c9bca540…29)
-link.png -> /tmp/img-ab-fixtures/outside/real.png
+link.png -> <scratch>
 missing.png        ABSENT (asserted in preflight)
 adir/              empty directory
 ```
@@ -92,14 +92,14 @@ adir/              empty directory
 | directory | scope refusal (see D-1) | `Path is not a regular file: …` |
 
 **BASE scope refusal, verbatim:**
-> `Error: Failed to load image '/tmp/img-ab-fixtures/outside/real.png': Path '/tmp/img-ab-fixtures/outside/real.png' is outside the project's allowed directories; it must resolve inside one of [/private/tmp/img-ab-base]. Remedy: copy the image under one of those directories, or add its directory to the project's related directories.`
+> `Error: Failed to load image '<scratch>': Path '<scratch>' is outside the project's allowed directories; it must resolve inside one of [/private<scratch>]. Remedy: copy the image under one of those directories, or add its directory to the project's related directories.`
 
 **Payload authenticity (beyond a prefix check):** the captured TIP data URI was base64-decoded → **73 bytes,
 byte-identical** to `real.png` (`sha256 97a3a410c9bca540512251c37ce63982edccbed54c6f2e1d06ec717b9f753e29`,
 PNG magic `\x89PNG\r\n\x1a\n` verified); the symlink case decoded to the same bytes as its target.
 
 **Structural corroboration:** BASE still exposes `_is_within_scope` + `_resolve_scope_roots`
-(scope computed = `["/private/tmp/img-ab-base"]`); TIP exposes **neither** — only `_get_project_base_dir`.
+(scope computed = `["/private<scratch>"]`); TIP exposes **neither** — only `_get_project_base_dir`.
 
 **`compare_images` (the renamed surface):**
 
@@ -152,7 +152,7 @@ dispatch, no data URI) holds at both legs.
 
 ## AC-3 — Cap + MIME floor at TIP · ✅ **PASS** (6/6 assertions)
 
-Fixtures outside every project scope (`/tmp/img-unconfined-fixtures/outside`):
+Fixtures outside every project scope (`<scratch>`):
 `big.png` **11,534,417 B > 10,485,760 B** cap (a real PNG — chunk stream `IHDR,IDAT,prVt,IEND`, every
 chunk CRC32-verified), `notimage.png` 32,000 B of non-image bytes with a `.png` extension, `small.png` 69 B
 real PNG (control).
@@ -163,8 +163,8 @@ real PNG (control).
 | **B** | big.png | PASS | `cap_mentioned=True`, `scope_vocab_hit=[]`, `dispatch_called=False` |
 | **C** | notimage.png | PASS | `magic_mentioned=True`, `scope_vocab_hit=[]`, `dispatch_called=False` |
 
-> **B)** `Error: Failed to load image '/tmp/img-unconfined-fixtures/outside/big.png': Image file exceeds maximum size of 10485760 bytes: /tmp/img-unconfined-fixtures/outside/big.png`
-> **C)** `Error: Failed to load image '/tmp/img-unconfined-fixtures/outside/notimage.png': Could not determine image format for '…': magic bytes did not match any supported format.`
+> **B)** `Error: Failed to load image '<scratch>': Image file exceeds maximum size of 10485760 bytes: <scratch>`
+> **C)** `Error: Failed to load image '<scratch>': Could not determine image format for '…': magic bytes did not match any supported format.`
 
 Neither rejection string contains scope vocabulary → the rejection reason **is the floor**, not a scope
 refusal. Both manager shapes (`scoped` and `noproject`) returned byte-identical strings.
@@ -181,13 +181,13 @@ outside every scope**, so the TIP floor rejections cannot be a fixture artifact.
 ## AC-4 — TIP suites · ✅ **PASS** (199/199)
 
 ```
-cd <TIP> && timeout 300 bash /tmp/img-gate-packs/img_tip_suite_test.sh
+cd <TIP> && timeout 300 bash <scratch>
 ```
 - Slicing proof: `tests/test_image_tools.py` **116** collected · `tests/test_compare_tools.py` **83**
   collected · total **199** — executed **199**, so executed == collected for each file.
 - pytest summary (verbatim): **`199 passed in 0.96s`** · pack exit **0** · wall **3 s** · `RESULT: PASS`.
 - No failures, no errors, no skips, no xfails.
-- Independently re-verified by the tester: log at `/tmp/img-gate-packs/tip_suite.out`, `RESULT: PASS`,
+- Independently re-verified by the tester: log at `<scratch>`, `RESULT: PASS`,
   worktree clean, HEAD unmoved.
 
 ---
@@ -291,7 +291,7 @@ Both prefixes captured (GAP-2 satisfied — the `^FAILED `-only blind spot does 
 | **F-2** | 🟠 important | **`agents/canary/rule.md` never received the canonical nest-anomaly-report duty block.** Live trunk obligation (not diff-induced) behind 4 of the 7 ARM-4 reds. The pack's tripwire did its job; the obligation is still unpaid. **Filed, not closed.** |
 | **F-3** | 🟡 minor | **The 177-entry baseline expectation in the anomaly-duty pack is the stale side.** Trunk is 181; the regenerated 181-entry file matches disk bytes on all 181 rows (ARM-2 OK at both legs). The pin, not the artifact, needs re-baselining. |
 | **F-4** | 🟡 minor | 5 pre-existing prompt-section-reference reds (`agents/charter/{rule,workflow}.md` odd fence counts; `agents/developer{,[v2]}/workflow.md` + `agents/charter/skills-template/install-mermaid-cli.md` bare-md tokens) — byte-identical at both legs. |
-| **F-5** | 🟡 minor | **PACKS.md registration gap.** `tests/test_image_tools.py` and `tests/test_compare_tools.py` are in **no registered pack** — the F-2 "blind-spot class" (a surface no gate can see). Both were run here as ad-hoc scratch packs under `/tmp/img-gate-packs/` with the full dual-layer contract, **not** committed (the mission requires a path-limited RESULTS-only commit that must ride the merge). Registering a pack needs a decision on where it lands. |
+| **F-5** | 🟡 minor | **PACKS.md registration gap.** `tests/test_image_tools.py` and `tests/test_compare_tools.py` are in **no registered pack** — the F-2 "blind-spot class" (a surface no gate can see). Both were run here as ad-hoc scratch packs under `<scratch>` with the full dual-layer contract, **not** committed (the mission requires a path-limited RESULTS-only commit that must ride the merge). Registering a pack needs a decision on where it lands. |
 | **F-6** | 🟡 minor | **POK store is at its 64/64 active-entry cap** — `pok_upsert` refuses all writes (`pok_active_cap`); only a leader/PM can archive. A contradicting pair was identified: `install-dir-01-relative-path-allowed` ("ALLOWS a relative INSTALL_DIR … UNMERGED") vs leader-authored `install-dir-02-relative-path-refused` ("arm 3b ≡ F6 refuses relative INSTALL_DIR, exit 78, SHIPPED in v0.29.10"). Archive is forward-only, so the first is the candidate to supersede. |
 | **F-7** | 🟡 minor | **`wt.claim.img-unconfined-read` row is stale** — `wt_branch_head` records `0efdf106f` (the branch point) while the real tip is `c310fe492`; `heartbeat_at` is ~2.7 h stale. |
 | **F-8** | ⚪ cosmetic | Foreign stale `.pyc` residue in the TIP tree's `tests/__pycache__/` from a prior worker (`_baseleg_test_image_tools`, `_baseleg_test_compare_tools`, …) — their `.py` sources are already deleted. Gitignored (worktree stays clean); harmless for collection (AC-4 collected exactly 116) but it pollutes any `grep -rl` over `tests/` and is evidence that a **prior attempt ran BASE legs inside the TIP tree** — the exact wrong-tree trap this gate was provisioned to avoid. Left in place (not purged). |
@@ -310,7 +310,7 @@ Both prefixes captured (GAP-2 satisfied — the `^FAILED `-only blind spot does 
 - **D-2 — the `file://` leg-to-leg difference predicted in the brief does not exist** (both legs are
   behaviour-identical — see AC-2). The corrected mechanism is recorded above.
 - **D-3 — a worker pack leaked an orphan `sleep 270`** (its own watchdog's child survived `trap … EXIT`).
-  Self-inflicted, `/tmp`-only, fixed by killing the watchdog's children; the pack was re-run in full and
+  Self-inflicted, `<scratch>`-only, fixed by killing the watchdog's children; the pack was re-run in full and
   the PASS above is the post-fix run; `ps` showed 0 orphans. No tree file touched.
 - **D-4 — the Tier-1 leg ran serially, not `-n auto` within a leg** (house canon §(d) prefers xdist): the
   identical-command-string invariant is what carries the proof, and `pytest-randomly` is **not installed**
@@ -329,7 +329,7 @@ Both prefixes captured (GAP-2 satisfied — the `^FAILED `-only blind spot does 
   before this session began) — the known tidier EOF-append trap; left untouched.
 - Both repo trees clean at close: TIP `git status --porcelain` empty, HEAD `c310fe492`; BASE empty, HEAD
   `0efdf106f`. **Nothing committed anywhere except the path-limited RESULTS commit described below.**
-- No network fetch of remote images; no DB write; fixtures confined to `/tmp`.
+- No network fetch of remote images; no DB write; fixtures confined to `<scratch>`.
 - Every pack ran under a dual-layer timeout (command-level ≤ 240 s, script-internal 270 s); no pack exceeded
   the 5-minute cap; the longest observed wall was 54 s.
 - No product code was modified and no fix was applied — findings were returned to the mission owner.
@@ -340,20 +340,20 @@ Both prefixes captured (GAP-2 satisfied — the `^FAILED `-only blind spot does 
 
 | artefact | path |
 |---|---|
-| TIP pack (AC-4) | `/tmp/img-gate-packs/img_tip_suite_test.sh` · log `tip_suite.out` |
-| A/B behavioural pack (AC-1) | `/tmp/img-gate-packs/img_ab_behavior_test.sh` · driver `ab_probe.py` · `ab_base.jsonl` / `ab_tip.jsonl` |
-| SSRF pack (AC-2) | `/tmp/img-gate-packs/img_ab_ssrf_test.sh` · driver `ssrf_probe.py` · `ssrf_base.jsonl` / `ssrf_tip.jsonl` |
-| Cap/MIME pack (AC-3) | `/tmp/img-gate-packs/img_capmime_tip_test.sh` · driver `capmime_probe.py` · `capmime.out` / `capmime.base.out` |
-| Adjacent-lanes pack (AC-5/6, TIP) | `/tmp/img-gate-packs/img_adjacent_lanes_test.sh` · `adjacent.out` |
-| Adjacent-lanes pack (AC-5/6, BASE) | `/tmp/img-gate-packs/img_adjacent_lanes_base_test.sh` · `adjacent_base.out` |
-| Tier-1 digest pack | `/tmp/img-gate-packs/img_tier1_digest_test.sh` · `digest_base.out` / `digest_tip.out` |
-| Collection census | `/tmp/img-ab-base-collect.txt` (191) · `/tmp/img-ab-tip-collect.txt` (199) · `/tmp/img-ab-both-collect.txt` (168) · `/tmp/img-ab-base-only.txt` (23) · `/tmp/img-ab-tip-only.txt` (31) |
-| Base leg tree | `/tmp/img-ab-base` @ `0efdf106f3f66ccb400405f4137694592b72097d` (import-proven, left intact) |
-| Fixtures | `/tmp/img-ab-fixtures/outside/` · `/tmp/img-unconfined-fixtures/outside/` · `/tmp/img-ab-ssrf-fixtures/outside/` |
+| TIP pack (AC-4) | `<scratch>` · log `tip_suite.out` |
+| A/B behavioural pack (AC-1) | `<scratch>` · driver `ab_probe.py` · `ab_base.jsonl` / `ab_tip.jsonl` |
+| SSRF pack (AC-2) | `<scratch>` · driver `ssrf_probe.py` · `ssrf_base.jsonl` / `ssrf_tip.jsonl` |
+| Cap/MIME pack (AC-3) | `<scratch>` · driver `capmime_probe.py` · `capmime.out` / `capmime.base.out` |
+| Adjacent-lanes pack (AC-5/6, TIP) | `<scratch>` · `adjacent.out` |
+| Adjacent-lanes pack (AC-5/6, BASE) | `<scratch>` · `adjacent_base.out` |
+| Tier-1 digest pack | `<scratch>` · `digest_base.out` / `digest_tip.out` |
+| Collection census | `<scratch>` (191) · `<scratch>` (199) · `<scratch>` (168) · `<scratch>` (23) · `<scratch>` (31) |
+| Base leg tree | `<scratch>` @ `0efdf106f3f66ccb400405f4137694592b72097d` (import-proven, left intact) |
+| Fixtures | `<scratch>` · `<scratch>` · `<scratch>` |
 
 **Base-leg teardown:** the base worktree was deliberately **left intact** (not removed) — it is the
 re-runnable base leg for this mission and removing it would destroy the reproduction path. Its metadata
-lives in the repo's `.git/worktrees/`; `git worktree remove /tmp/img-ab-base` + `git worktree prune` clears
+lives in the repo's `.git/worktrees/`; `git worktree remove <scratch>` + `git worktree prune` clears
 it when the mission closes.
 
 ---

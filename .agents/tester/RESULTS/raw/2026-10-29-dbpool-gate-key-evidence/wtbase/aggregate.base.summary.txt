@@ -1,7 +1,7 @@
 === dbpool-idle-txn whole-tree BASE leg — aggregate summary ===
 base_commit            : 19fc11c8b52239813fd91327ee0c1961c5b6fc87 (detached)
-worktree               : /home/nea/ensemble-src-wt-tdbp-base-wt
-interpreter            : /home/nea/ensemble-src/.venv/bin/python (pytest 9.0.2)
+worktree               : <worktree>
+interpreter            : <canonical-venv> (pytest 9.0.2)
 census command         : pytest --collect-only -q --ignore=tests/packs/g7_unique_index_smoke_test.py --ignore=tests/e2e/test_context_injection_hybrid.py
 base_collected         : 30975   (of 32022; 1047 deselected by default addopts)
 ids_executed           : 30975

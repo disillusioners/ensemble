@@ -1,8 +1,8 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.0.2, pluggy-1.6.0 -- /home/nea/ensemble-src-wt-engine-flipprep/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.0.2, pluggy-1.6.0 -- <worktree>/.venv/bin/python
 cachedir: .pytest_cache
 hypothesis profile 'default'
-rootdir: /tmp/fcer_slo_20261122T190116Z
+rootdir: <scratch>
 configfile: pyproject.toml
 plugins: anyio-4.12.1, hypothesis-6.165.10, asyncio-1.3.0, mock-3.15.1, xdist-3.8.0, langsmith-0.7.7, timeout-2.4.0
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
@@ -34,8 +34,8 @@ tests/unit/services/engine/test_boot.py::test_jitter_removed_is_red PASSED [ 95%
 tests/unit/services/engine/test_boot.py::test_compute_initial_due_times PASSED [100%]
 
 =============================== warnings summary ===============================
-../../home/nea/ensemble-src-wt-engine-flipprep/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
-  /home/nea/ensemble-src-wt-engine-flipprep/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+../..<worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
     from pydantic.v1.fields import FieldInfo as FieldInfoV1
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
@@ -43,6 +43,6 @@ tests/unit/services/engine/test_boot.py::test_compute_initial_due_times PASSED [
 SUMMARY: ======================== 21 passed, 1 warning in 1.31s =========================
 LEG unit: PASS
 LEG doc-equality: PASS (WARM=250 COLD=360; doc=.agents/shared/planning/engine-arc-phase1/boot-slo-measurement.md §9.7)
-LEG warm-boot: PASS (gated=198.310ms <= bound=250ms; posture fields present; livez=34863ms readyz=34863ms; transcript=/tmp/fcer_slo_20261122T190116Z/.f2gate-transcripts/warm-20261122T190328Z-529173.txt)
+LEG warm-boot: PASS (gated=198.310ms <= bound=250ms; posture fields present; livez=34863ms readyz=34863ms; transcript=<scratch>)
 LEG cold-class: DISCLOSED (bound=360ms; constant pinned by LEG 2; fresh-PG/contended boots are tester-lane — no pack measurement leg)
 RESULT: PASS

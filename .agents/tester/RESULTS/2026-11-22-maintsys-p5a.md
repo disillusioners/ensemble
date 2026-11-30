@@ -1,7 +1,7 @@
 # P5 LEG A — Full Verification Matrix — Central Maintenance System (maintsys-p5a)
 
 - **Date:** 2026-11-22 (17:37Z–20:0xZ)
-- **Lane:** `feature/central-maintenance-system` @ worktree `/home/nea/ensemble-src-wt-maintsys`
+- **Lane:** `feature/central-maintenance-system` @ worktree `<worktree>`
 - **Leg span:** base `7fd7af010` (staged v0.31.31 source = origin/latest tip) → final HEAD `475884dd4` (authoring entered at `a882de317`; +8 P5A commits)
 - **Binding spec:** `.agents/shared/planning/maintenance-system/phase5-plan.md` (T5.1–T5.7, AC1–AC8) + `decisions.md` §A (incl. P1/P5 TEST-PATH ADOPTION) + dispatch envelope (AC8 four-surface amendment, F1/Y1/Y2/G3/F3/G5 carried items)
 - **Tester:** leader instance `2cf25411` (dispatch only); worker roster below
@@ -24,7 +24,7 @@ Full matrix requested AND warranted (cross-module branch: scheduler adapter, man
 | W2F T5.6+AC8 | `4f09108b` | `manual_trigger_provenance` (12) + `results_root_equivalence` (9) | `57a2fe6ff` + `82cc7da0c` |
 | W2G F1+Y1 | `7abbad8b` | router `\Z` pin file (15) + Y1 pack fence | `b44d5d784` |
 | W2H G3 | `70b117dc` | FE fail-closed fix + 7 spec pins + fenced npm ci | `b5488e4ef` |
-| W3A Tier-2 | `045797fe` | whole-tree dual-side gate (evidence `/tmp/p5a-reg-scratch/`) | — |
+| W3A Tier-2 | `045797fe` | whole-tree dual-side gate (evidence `<scratch>`) | — |
 | W3B packs+Core | `1e0f9377` | packs 177/181/51 + Core a–d + Y2 ledger | `d7656190f` |
 | W3C FE evidence | `a0c37faf` | jest 93/93 + tsc + AOT | — |
 | W4C cures | `d94c0ac8` | 7+2 carried cures + scoped re-verify | `475884dd4` |

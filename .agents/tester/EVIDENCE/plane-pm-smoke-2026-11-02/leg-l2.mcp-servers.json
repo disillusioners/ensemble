@@ -1,7 +1,7 @@
 {
  "mcp_servers": [
   {
-   "id": "2e16e776-2dc3-42c6-9b88-70b2e73f5fbb",
+   "id": "<uuid>",
    "name": "webfetch",
    "description": "Fetch and read web page content. Allows agents to access web URLs and retrieve readable page content.",
    "config": {

@@ -9,12 +9,12 @@ the file byte-for-byte. A pin that does not go RED under its own plant is
 not evidence.
 
 NUMBERING NOTE: this file starts at M6g. M6a-M6f were the PRIOR lane's
-legs; they lived only in /tmp and were never checked in.
+legs; they lived only in <scratch> and were never checked in.
 
 THIS SCRIPT EDITS ``daemon/tools/_systemctl_guard.py`` IN PLACE.
    * NEVER run it from CI, from a pack, or from a release step.
    * ALWAYS give it a THROWAWAY worktree
-     (``git worktree add --detach /tmp/wt-mut <sha>``) - never a live
+     (``git worktree add --detach <scratch> <sha>``) - never a live
      checkout; it REFUSES anything that is not a linked worktree (a
      ``.git`` FILE).
    * It REFUSES to run unless the target file is CLEAN in git (and it
@@ -28,7 +28,7 @@ THIS SCRIPT EDITS ``daemon/tools/_systemctl_guard.py`` IN PLACE.
 USAGE
 =====
     python3 .agents/tester/mutation/systemctl_guard_m6_mutation.py \\
-        --worktree /tmp/wt-mut --leg all --python /path/to/python
+        --worktree <scratch> --leg all --python /path/to/python
     ... --discover   # print the red count of every leg, check nothing
 
 INTEGRITY

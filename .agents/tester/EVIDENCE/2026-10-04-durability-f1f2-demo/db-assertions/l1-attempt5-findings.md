@@ -3,8 +3,8 @@
 **Result:** MIXED — wedge caught, parent healed via WaitingChildrenWatchdog (not lane 2)
 
 ## Setup
-- Parent: f165c8f1-9d16-4771-9ec1-e826cf5097c4 (tester)
-- Child: f539e51c-4406-4225-9494-cfc540b5bff3 (worker, slept 25s)
+- Parent: `<uuid>` (tester)
+- Child: `<uuid>` (worker, slept 25s)
 - Wedge caught at: i=8777 t=34838ms (after ~30s of polling)
 - Condition: child=completed, parent=waiting_children, wake_msg=ready, wake_task=running
 

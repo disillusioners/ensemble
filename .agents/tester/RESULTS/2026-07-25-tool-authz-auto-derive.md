@@ -2,8 +2,8 @@
 Date: 2026-07-25
 Branch: `feature/tool-authz-auto-derive` @ `3b94ba85`
 Worker instances:
-- `e80664ca-2710-45dd-9065-b0b6dc13e617` (authz-auto-derive-unit, skill: test-pack-execution)
-- `46d8e004-f1e2-4eee-ae95-f95fffc91a45` (job-queue-regression, skill: test-pack-execution)
+- `<uuid>` (authz-auto-derive-unit, skill: test-pack-execution)
+- `<uuid>` (job-queue-regression, skill: test-pack-execution)
 
 ## Feature Under Test
 New module `daemon/tools/_auth.py` centralizes spawn authorization.

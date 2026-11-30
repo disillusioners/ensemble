@@ -37,7 +37,7 @@ Create `root_id` as a real root Instance FIRST, then create `parent_id` with `pa
 instance_repo.create(
     instance_id=parent_id,
     agent_id="developer",
-    agent_dir="/tmp/test/developer",
+    agent_dir="<scratch>",
     parent_id=None,
     project_id="default",
     metadata={"title": "parent"},
@@ -50,7 +50,7 @@ instance_repo.update(parent_id, parent_id=root_id)
 instance_repo.create(
     instance_id=root_id,
     agent_id="developer",
-    agent_dir="/tmp/test/developer",
+    agent_dir="<scratch>",
     parent_id=None,
     project_id="default",
     metadata={"title": "root"},
@@ -58,7 +58,7 @@ instance_repo.create(
 instance_repo.create(
     instance_id=parent_id,
     agent_id="developer",
-    agent_dir="/tmp/test/developer",
+    agent_dir="<scratch>",
     parent_id=root_id,
     project_id="default",
     metadata={"title": "parent"},

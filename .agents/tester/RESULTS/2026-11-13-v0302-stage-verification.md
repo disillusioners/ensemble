@@ -29,18 +29,18 @@ Identity chain re-derived end-to-end:
 1. Branch tip is `c50a7631a` (docs-only ceremony record), ONE commit ahead of tag commit `afc172de7` — dispatch said "post-fold tip afc172de7". Stage identity unaffected (stage worktree sits exactly at the tag).
 2. `scripts/` IS present in the release payload — v0.30.1-parity, manifest-covered (`scripts_manifest` + tree sha). The "NO scripts/" expectation was stale claim text.
 
-**System-defect disclosure:** stage took the FRESHNESS OVERRIDE (tip-identity mismatch vs `c1d81593e`) and the override's journal append FAILED best-effort (`reason=non-tip-tree`) — the SAME known defect class as v0.30.1 (anomaly then filed by leader). Audit trail for the override is stdout-only (`/tmp/stage_v0302.txt` line 2-3). Artifact integrity is independently proven by the 4-way sha + sidecar git_head==tag-commit, matching the v0.30.1 acceptance rationale.
+**System-defect disclosure:** stage took the FRESHNESS OVERRIDE (tip-identity mismatch vs `c1d81593e`) and the override's journal append FAILED best-effort (`reason=non-tip-tree`) — the SAME known defect class as v0.30.1 (anomaly then filed by leader). Audit trail for the override is stdout-only (`<scratch>` line 2-3). Artifact integrity is independently proven by the 4-way sha + sidecar git_head==tag-commit, matching the v0.30.1 acceptance rationale.
 
 ## S2 — Counter-mutation fresh run: PASS
 
 - Self-test (stage worktree, `--self-test`, exit 0, <1s): **55/55 counter-mutation legs RED, 0 vacuous**; good fixture 14/14 GREEN; new `A3-tester-add-image` leg present and RED (adding `image` to sonic-tester's allow is caught). Per-leg attribution clean — every RED names its own assertion family + agent/file (the 1fe263aaf harness-isolation fix holds). Pack lines verbatim: `SELF-TEST: PASS` / `CHECKS: PASS`.
-- End-to-end counter-mutation OUTSIDE the harness: scratch worktree `git worktree add --detach /tmp/v0302-e2e-mut v0.30.2`; removed exactly `"image"` from sonic-reviewer allow → static layer RED with single-failure attribution (`actual=[… 'pok' …] expected=[… 'image', 'pok' …]`, other 13 assertions green) → `git restore` → sha256 `5146ad5280da764ab2e0a6ceb9031c46a85842b1f934fe99569864df5debe376` byte-exact before==after → scratch worktree removed. The new support-parity grant IS pinned.
-- Disclosure: the checks script carries no internal timer (wrapper `timeout 300` was the sole layer); runs complete <1s so the dual-layer intent is moot. Evidence: `/tmp/v0302-s2-selftest.txt`, `/tmp/v0302-s2-e2e.txt`.
+- End-to-end counter-mutation OUTSIDE the harness: scratch worktree `git worktree add --detach <scratch> v0.30.2`; removed exactly `"image"` from sonic-reviewer allow → static layer RED with single-failure attribution (`actual=[… 'pok' …] expected=[… 'image', 'pok' …]`, other 13 assertions green) → `git restore` → sha256 `5146ad5280da764ab2e0a6ceb9031c46a85842b1f934fe99569864df5debe376` byte-exact before==after → scratch worktree removed. The new support-parity grant IS pinned.
+- Disclosure: the checks script carries no internal timer (wrapper `timeout 300` was the sole layer); runs complete <1s so the dual-layer intent is moot. Evidence: `<scratch>`, `<scratch>`.
 
 ## S3 — Fenced boot-scan (staged release binary): PASS
 
 - Boot: frozen release binary via fd-fence launcher mirroring `fenced-launch.py` (`os.closerange(3,4096)` + execv); ready ~18s; `/livez` → `version 0.30.2`; `/readyz` all 4 components true.
-- Fences held: `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly; `PORT=8079` explicit (verified free first; no fallback); `env -i` + five `POSTGRES_*` per-variable (never the glob form); `ENSEMBLE_SELF_ENV=dev`; scratch data/log/HOME under `/tmp/v0302-scan` (umask 077).
+- Fences held: `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly; `PORT=8079` explicit (verified free first; no fallback); `env -i` + five `POSTGRES_*` per-variable (never the glob form); `ENSEMBLE_SELF_ENV=dev`; scratch data/log/HOME under `<scratch>` (umask 077).
 - **Registration table (runtime, from the release tree):**
 
 | Agent | Version | Team/spawn set | Image grant |
@@ -68,7 +68,7 @@ All 8 checks MATCH the S1 before-state (captured 13:40:30Z, before any leg): `cu
 
 ## Defects & disclosures register (this lane)
 
-1. **Malformed worktree `.env`** (`/home/nea/ensemble-src-wt-sonic-team-v0302/.env` line 9 = bare POSTGRES_PASSWORD value, no key): sourcing executes it and echoes the value. Two one-time dev-credential echoes into worker transcripts (sha256 prefix `abbb408e73d5` — DISTINCT from the F7 live-key `e33c34f5…`). Anomalies `e5bc2dc4`, `86925d60`. File left byte-unmodified; **repair routed to giter/leader** (add `POSTGRES_PASSWORD=` prefix to line 9). All legs switched to non-sourcing per-line extraction; safe pattern recorded as POK `env-nonsource-wt-sonic-v0302`.
+1. **Malformed worktree `.env`** (`<worktree>/.env` line 9 = bare POSTGRES_PASSWORD value, no key): sourcing executes it and echoes the value. Two one-time dev-credential echoes into worker transcripts (sha256 prefix `abbb408e73d5` — DISTINCT from the F7 live-key `e33c34f5…`). Anomalies `e5bc2dc4`, `86925d60`. File left byte-unmodified; **repair routed to giter/leader** (add `POSTGRES_PASSWORD=` prefix to line 9). All legs switched to non-sourcing per-line extraction; safe pattern recorded as POK `env-nonsource-wt-sonic-v0302`.
 2. **stage.sh freshness-override journal append fails for non-tip trees** (recurrence of the v0.30.1 defect; stdout-only audit trail) — owner: upgrade/staging-pipeline lane.
 3. **RAM-guard envelope false-positives** (`ram_breach_observed=true` on trivial read-only calls; guard staged-not-live v0.29.21): anomalies `2e5ca405`, `29c71561`, `ff194f3f` (clustered). No output/exit-code impact.
 4. **Non-sonic resolver warning:** `Agent 'maintenancer': deny entry 'git_commit' is neither a known category nor a known tool` — pre-existing, non-blocking, surfaced by S5a; routing to leader for disposition.
@@ -78,4 +78,4 @@ All 8 checks MATCH the S1 before-state (captured 13:40:30Z, before any leg): `cu
 
 **ZERO live contact · NO promote · NO tag moves · steady team untouched · worktrees clean · release payload byte-stable.** Promote remains the user's ceremony.
 
-Evidence files (mode 600): `/tmp/v0302-s1-evidence.txt`, `/tmp/v0302-s2-{selftest,e2e}.txt`, `/tmp/v0302-s3-evidence.txt`, `/tmp/v0302-s4-evidence.txt`, `/tmp/v0302-s5a.txt`, `/tmp/v0302-s5b-{1,2,3,4,5,5-collect}.txt`.
+Evidence files (mode 600): `<scratch>`, `<scratch>{selftest,e2e}.txt`, `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>{1,2,3,4,5,5-collect}.txt`.

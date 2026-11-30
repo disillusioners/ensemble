@@ -44,7 +44,7 @@ Consolidated 6-file run, single `timeout 300` invocation, guard `HEAD/d348ad4e` 
 Rename: `TestExploreNoManualInjection` collects and runs 5/5 (all 5 test names recorded); old name 0 hits in tests/docs/daemon. Skip = deliberate env skip (`langgraph.graph.message unavailable`), identical to round 1.
 
 ### Item 4 — Upstreamed pack integrity @ tip — ✅ CONFIRMED (assertions STRONG, no weakening)
-Diff vs tester's round-1 evidence (`/tmp/tester-evidence-explorer-ctx/test_explorer_shared_context_paths.py`, present):
+Diff vs tester's round-1 evidence (`<scratch>`, present):
 1. L5 docstring: volatile `b2e44d1e` SHA pin removed (the "minus volatile sha" claim — exact match);
 2. +10-line `ATTRIBUTION:` block (durable provenance, additive only);
 3. dead `from types import SimpleNamespace` import removed (zero refs in both versions).

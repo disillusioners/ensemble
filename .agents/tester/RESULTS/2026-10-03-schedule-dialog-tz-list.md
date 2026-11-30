@@ -47,7 +47,7 @@ Audit results:
 
 ## Item 5b — Runtime dev-boot check — ⚠️ SKIPPED (port fence) — criterion (b) via substitute evidence chain
 
-- **Fence event:** port 8079 occupied by a SIBLING lane's daemon — `/home/nea/dev-daemon-8079-v0.16.11/payload/ensemble-prod` (pid 3170090, started 08:35:26, cwd ≠ repo). Per fence: STOP, inspect-only, no signal. Context indicates this is the od-smoke lane's post-promote dev-DB smoke (its RESULTS file actively growing per commission). Worker honored the fence exactly; live 9797 + demo 7979 verified 200 throughout.
+- **Fence event:** port 8079 occupied by a SIBLING lane's daemon — `<abs-path>` (pid 3170090, started 08:35:26, cwd ≠ repo). Per fence: STOP, inspect-only, no signal. Context indicates this is the od-smoke lane's post-promote dev-DB smoke (its RESULTS file actively growing per commission). Worker honored the fence exactly; live 9797 + demo 7979 verified 200 throughout.
 - **Options rejected:** (1) kill/wait on pid 3170090 — cross-lane sabotage risk, never; (2) cross-tenant curl of that daemon — INVALID evidence: it runs v0.16.11 (promoted 04:36Z) which PREDATES the tz-picker branch merge, so it likely lacks `/api/settings/timezones` entirely, and a different code version can't evidence this commit; (3) boot on an alternate port — dev.sh's `.env`-sourced port + a second daemon on the shared dev DB would risk interfering with the sibling smoke mid-flight.
 - **Substitute evidence chain for criterion (b):**
   1. Endpoint contract at THIS commit: item-3's 37/37 incl. all 5 `TestGetTimezoneOptions` invariants (sorted; `Asia/Ho_Chi_Minh` included; every entry ZoneInfo-valid) — real router + real PG at 0b1ba048.
@@ -71,7 +71,7 @@ Audit results:
 
 - This file: untracked, finalize lane commits. `RESULTS/2026-10-03-odsp-grand-finale-od-smoke.md` untouched by all workers (verified).
 - LESSONS addendum: `LESSONS/2026-10-03-port-8079-multi-lane-fence.md` (sibling-lane daemon fence pattern).
-- Evidence temp files: `/tmp/schedsmoke-*.log|json` (static worker; runtime boot never attempted).
+- Evidence temp files: `<scratch>*.log|json` (static worker; runtime boot never attempted).
 
 Worker instances: ba906272 (FE), 786b13c6 (BE+sched), 9b2fc2de (static+runtime-fence).
 

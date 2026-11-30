@@ -8,7 +8,7 @@
 set +e  # Defensive: never let set -e abort the scrub loop on a transient miss.
 set +u
 
-LOG_DIR="/home/nea/ensemble-src/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll"
+LOG_DIR="<abs-path>/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll"
 LOG="${LOG_DIR}/dev_daemon.log"
 mkdir -p "$LOG_DIR"
 
@@ -30,5 +30,5 @@ echo "POSTGRES_SURVIVORS=$(env | grep -c '^POSTGRES_' || true)"
 
 # Capture evidence to artifact log FIRST (so we capture the POSTGRES_SURVIVORS=0 line
 # even if dev.sh errors out). Real daemon logs are also captured by proc_run.
-exec >>/home/nea/ensemble-src/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll/dev_daemon.log 2>&1
+exec >><abs-path>/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll/dev_daemon.log 2>&1
 echo "=== boot_dev_daemon.sh @ $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="

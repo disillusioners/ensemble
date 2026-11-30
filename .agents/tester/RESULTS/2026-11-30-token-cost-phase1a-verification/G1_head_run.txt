@@ -40,11 +40,11 @@ E     {'ENSEMBLE_BASH_TRACKING_ID': '7e70ce84a47240cfafc9ff5c3d3eee57'}
 E     Use -v to get more diff
 =============================== warnings summary ===============================
 tests/unit/tools/test_instance_tools.py:309
-  /home/nea/ensemble-src-wt-tc-p1a/tests/unit/tools/test_instance_tools.py:309: SyntaxWarning: invalid escape sequence '\s'
+  <worktree>/tests/unit/tools/test_instance_tools.py:309: SyntaxWarning: invalid escape sequence '\s'
     """``grep -n "INJECTION_ELIGIBLE_STATUSES\s*=\s*{" daemon/`` returns
 
 tests/unit/tools/test_instance_tools.py: 35 warnings
-  /home/nea/ensemble-src/.venv/lib/python3.13/site-packages/sqlmodel/orm/session.py:136: SAWarning: The engine provided as bind produced a connection that is already in a transaction. This is usually caused by a core event, such as 'engine_connect', that has left a transaction open. The effective join transaction mode used by this session is 'create_savepoint'. To silence this warning, do not leave transactions open
+  <canonical-venv>:136: SAWarning: The engine provided as bind produced a connection that is already in a transaction. This is usually caused by a core event, such as 'engine_connect', that has left a transaction open. The effective join transaction mode used by this session is 'create_savepoint'. To silence this warning, do not leave transactions open
     return super().execute(
 
 tests/unit/test_context_messages.py::TestAssembleAutoLoadSkills::test_auto_load_table_injected_on_first_turn_independent_of_skill_injection
@@ -53,7 +53,7 @@ tests/unit/test_context_messages.py::TestAssembleAutoLoadSkills::test_auto_load_
 tests/unit/test_context_messages.py::TestAssembleAutoLoadSkills::test_auto_load_respects_explicitly_replaced_ids
 tests/unit/test_context_messages.py::TestAssembleAutoLoadSkills::test_auto_load_no_skill_repo_returns_no_block
 tests/unit/test_context_messages.py::TestAssembleAutoLoadSkills::test_auto_load_filtered_rebuild_when_replaced
-  /home/nea/ensemble-src/.venv/lib/python3.13/site-packages/sqlmodel/orm/session.py:75: SAWarning: The engine provided as bind produced a connection that is already in a transaction. This is usually caused by a core event, such as 'engine_connect', that has left a transaction open. The effective join transaction mode used by this session is 'create_savepoint'. To silence this warning, do not leave transactions open
+  <canonical-venv>:75: SAWarning: The engine provided as bind produced a connection that is already in a transaction. This is usually caused by a core event, such as 'engine_connect', that has left a transaction open. The effective join transaction mode used by this session is 'create_savepoint'. To silence this warning, do not leave transactions open
     results = super().execute(
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

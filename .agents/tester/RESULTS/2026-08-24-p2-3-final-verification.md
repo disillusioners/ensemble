@@ -33,7 +33,7 @@
 
 ### Batches B/D/F1/F2/G — remaining 71 packs
 
-PASS: 59 packs (full tables in /tmp/p23-*.log; counts verbatim in worker reports). FAIL: 6 packs / 9 failure clusters — **ALL attributed PRE-EXISTING at base `74040e64` by worktree re-run** (§4):
+PASS: 59 packs (full tables in `<scratch>`*.log; counts verbatim in worker reports). FAIL: 6 packs / 9 failure clusters — **ALL attributed PRE-EXISTING at base `74040e64` by worktree re-run** (§4):
 
 | Pack (batch) | HEAD result | Base result | Attribution |
 |---|---|---|---|
@@ -50,7 +50,7 @@ PASS: 59 packs (full tables in /tmp/p23-*.log; counts verbatim in worker reports
 
 ### Standing rule — concurrency multi-run evidence
 
-**Alerting t10d battery: 12 sequential runs (≥10 required), 12/12 PASS, zero variance.** Durations 2.919–3.028s (mean 2.961s, σ=0.030s, **CV 1.01%**). Per-run table preserved in worker report + `/tmp/p23-alerting-run{1..12}.log`; direct xtrace evidence: `SCENARIO t10d: PASS — journal NEVER torn | torn=[]` and `tmp-name uniqueness | unique=120/120 clashes=0` (5 unique t10 marker lines, all PASS).
+**Alerting t10d battery: 12 sequential runs (≥10 required), 12/12 PASS, zero variance.** Durations 2.919–3.028s (mean 2.961s, σ=0.030s, **CV 1.01%**). Per-run table preserved in worker report + `<scratch>{1..12}.log`; direct xtrace evidence: `SCENARIO t10d: PASS — journal NEVER torn | torn=[]` and `tmp-name uniqueness | unique=120/120 clashes=0` (5 unique t10 marker lines, all PASS).
 
 ## 2. Quarantine confirmation
 
@@ -70,7 +70,7 @@ Ruling: developer + reviewer five-path ∅ claim **independently confirmed**. Re
 
 ## 4. Pre-existing failure register (base-attribution evidence)
 
-Dedicated worker recreated base `74040e64` in `/tmp/p23-base-wt` (`uv sync --extra dev`) and re-ran every failing scope. **All 9 clusters reproduce identically; the branch contains zero commits touching the affected files.** Root causes (for the hygiene backlog, NOT this merge):
+Dedicated worker recreated base `74040e64` in `<scratch>` (`uv sync --extra dev`) and re-ran every failing scope. **All 9 clusters reproduce identically; the branch contains zero commits touching the affected files.** Root causes (for the hygiene backlog, NOT this merge):
 
 1. **Migration `20260714_000001`** ships PG-only `ALTER TABLE … DROP CONSTRAINT IF EXISTS`; SQLite runner rejects → kills every `InstanceManager(mock_config)` construction on SQLite. Accounts for c2_core 38F, c2_pg_manager 38F, shared_context 41F (via nested core_unit run), core_unit 41F (documented baseline), integration cluster A 14F. Files last touched 2026-07-14/07-31 — pre-branch.
 2. **`hypothesis` undeclared** (absent from pyproject/uv.lock at base AND HEAD) → turn_transitions pack collects 0 tests (exit 2) — pack never runs its 4 target suites.

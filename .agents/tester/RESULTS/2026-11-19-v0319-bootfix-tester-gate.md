@@ -5,7 +5,7 @@
 | field | value |
 |---|---|
 | lane | `fix/v0.31.9-boot-crash` (v0.31.10 combined release target) |
-| worktree | `/home/nea/ensemble-src-wt-v0319-boot-crash` |
+| worktree | `<worktree>` |
 | HEAD | `b2d54e849` (5 commits over base) |
 | base | `28ec14338` (TRUE pre-fix base) |
 | tier | **Tier 1** — scoped dual-side FAILED-digest diff (mechanical: neither changed path is on the ensure.md core-seam list) |
@@ -43,7 +43,7 @@ Expected 47 / 33 — **both exact**. Sole warning is the pre-existing `langchain
 
 ## 3. Gate 4 — mutation-verified regression pin (independent re-verification)
 
-Mutation: both per-key `except` arms in `apply_db_settings_overrides` → `raise` (fail-soft removed), applied in a **throwaway** `/tmp/v0319-mutate` detached worktree (`uv sync --frozen`; `daemon.__file__` = `/tmp/v0319-mutate/daemon/__init__.py`).
+Mutation: both per-key `except` arms in `apply_db_settings_overrides` → `raise` (fail-soft removed), applied in a **throwaway** `<scratch>` detached worktree (`uv sync --frozen`; `daemon.__file__` = `<scratch>`).
 
 - RED: `3 failed, 44 passed, 1 warning in 6.74s` — exactly the fail-soft pins:
   `TestFailSoftBootApply::test_wrong_path_nonexistent_attr_skipped`, `::test_wrong_path_section_root_skipped`, `::test_resolver_failure_isolated_per_key_boot_never_aborts` (3 reds, **0 extras**).
@@ -105,7 +105,7 @@ No ledgered node was absent at head. **10 un-ledgered pre-existing reds = ledger
 
 - **N-1 (ledger gap, 🟠):** 10 pre-existing reds are absent from QUARANTINE.md — they will red any future pack that includes those files. QUARANTINE.md rows were NOT added: this commission's writes are restricted to `.agents/tester/RESULTS/`.
 - **N-2 (pack not yet exercised, 🟠):** the lane's registered pack `boot_smoke_v0319` (packaged-artifact boot smoke) is **not executed** here — the packaged artifact does not exist pre-merge. Stays pending the devops/tester staged-artifact run; the v0319 PACKS.md row already says *REGISTERED — pending tester stage+run*.
-- **N-3 (doctrine, 🟡):** the Tier-1 leg ran **46 m 48 s** (10:43:07Z → 11:29:55Z) against ensure.md's *≤30 min HARD* line — breached, fail-loud, authorized by the tester lead for this leg only. Root cause: per-file process isolation (52 processes/side ≈ 19 min of startup overhead) on a set that contained **no** in-process polluter. Anomaly `65bfb1a2` filed; proposal: multi-file legs default to the registered single-invocation form or LPT shards. (Ledger: `/tmp/v0319-base-logs/`, `/tmp/v0319-head-logs/`, `/tmp/base.d{1,2,3}.txt`, `/tmp/head.d{1,2,3}.txt`.)
+- **N-3 (doctrine, 🟡):** the Tier-1 leg ran **46 m 48 s** (10:43:07Z → 11:29:55Z) against ensure.md's *≤30 min HARD* line — breached, fail-loud, authorized by the tester lead for this leg only. Root cause: per-file process isolation (52 processes/side ≈ 19 min of startup overhead) on a set that contained **no** in-process polluter. Anomaly `65bfb1a2` filed; proposal: multi-file legs default to the registered single-invocation form or LPT shards. (Ledger: `<scratch>`, `<scratch>`, `<scratch>{1,2,3}.txt`, `<scratch>{1,2,3}.txt`.)
 - **N-4 (process, 🟢):** the declared set shipped with 2 wrong paths (`tests/test_settings_peak_hours.py`, `tests/test_maintenancer_agent.py` — the real files are under `tests/unit/`); caught by the leg worker's MISSING report and corrected before the head leg, so both legs ran the identical 52-file set.
 - **N-5 (measurement, 🟢):** the HEAD slicing proof used one multi-file `--collect-only -q` (read-only) instead of 52 per-file invocations; per-file counts derived from the node-id listing, leg total from pytest's summary (`1549 tests collected in 8.83s`). The RUN form was per-file and byte-identical on both legs ⇒ no measurement impact.
 - **N-6 (coverage gap, 🟡):** `tests/test_settings_api.py` (37 postgres-marked nodes, settings-API persistence) stayed out-of-leg: it needs `--override-ini="addopts=" -m postgres` plus dev-DB writes, which this commission fences (never CREATE DATABASE; `ensemble_dev_app` has rolcreatedb=FALSE). Needs a DB-write-authorized commission.
@@ -113,17 +113,17 @@ No ledgered node was absent at head. **10 un-ledgered pre-existing reds = ledger
 
 ## 7. Safety attestation
 
-No daemon boot. No `ensemble_prod` contact (not even reads). No process killed (port 8088 untouched). No `CREATE DATABASE`; dev-family DB only. `scripts/upgrade/boot_smoke.sh` NOT executed. No source/test/PACKS.md modification in either tree: HEAD worktree `git status --porcelain` = 0 lines (byte-pristine, no `__pycache__` created); main-checkout porcelain sha before == after = `488f6522e8937a638ec576ada2195861c70cde9fc066dc89de17aefd8080c244`. Scratch worktree `/tmp/v0319-base-28ec14338` removed + pruned (0 matches). Writes confined to `/tmp` and this file. Per-variable `env -u` scrub everywhere (never the `POSTGRES_*` glob no-op).
+No daemon boot. No `ensemble_prod` contact (not even reads). No process killed (port 8088 untouched). No `CREATE DATABASE`; dev-family DB only. `scripts/upgrade/boot_smoke.sh` NOT executed. No source/test/PACKS.md modification in either tree: HEAD worktree `git status --porcelain` = 0 lines (byte-pristine, no `__pycache__` created); main-checkout porcelain sha before == after = `488f6522e8937a638ec576ada2195861c70cde9fc066dc89de17aefd8080c244`. Scratch worktree `<scratch>` removed + pruned (0 matches). Writes confined to `<scratch>` and this file. Per-variable `env -u` scrub everywhere (never the `POSTGRES_*` glob no-op).
 
 ## 8. Reproduction
 
 ```sh
-cd /home/nea/ensemble-src-wt-v0319-boot-crash
+cd <worktree>
 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL -u PORT \
   bash -c 'set -a; source ./.env; set +a
     [ "$POSTGRES_DB" = ensemble_dev ] || exit 97
     timeout 300 .venv/bin/python -m pytest tests/test_settings_resolution.py -p no:randomly -q --tb=short -rEf'
-# base leg: git worktree add --detach /tmp/v0319-base-28ec14338 28ec14338 && uv sync --frozen, same command, same order
+# base leg: git worktree add --detach <scratch> 28ec14338 && uv sync --frozen, same command, same order
 # digest: grep -E '^(FAILED|ERROR)' … | sort | sed -E 's/^(FAILED|ERROR) //; s/ - .*$//'
 ```
 

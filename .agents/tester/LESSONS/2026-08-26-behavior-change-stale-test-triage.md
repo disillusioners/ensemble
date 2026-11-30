@@ -7,7 +7,7 @@
 
 A deliberate contract change (RUNNING targets: enqueue → injection) broke 2 pre-branch tests that encode the old behavior. Full-tree sweeps + strict "any NEW failure is a blocker" rules will surface these every time a routing contract changes. The protocol that resolved it cleanly (all 3 steps dispatchable in parallel):
 
-1. **Base-evidence worktree** (`git worktree add --detach /tmp/<name> <base>`): re-run failing files at base with the main `.venv` by absolute path. Classifies NEW vs PRE-EXISTING with byte-identical-file guarantee. Cheap (~5-9s for hundreds of tests). Worked flawlessly with venv reuse — no install needed.
+1. **Base-evidence worktree** (`git worktree add --detach <scratch><name> <base>`): re-run failing files at base with the main `.venv` by absolute path. Classifies NEW vs PRE-EXISTING with byte-identical-file guarantee. Cheap (~5-9s for hundreds of tests). Worked flawlessly with venv reuse — no install needed.
 2. **Branch-side deep-dive**: read the test's stub shape (what status does it report? what does it assert?) + the new routing table → verdict STALE-TEST vs REGRESSION. The discriminator: does the new code land in the branch the contract SAYS it should? If yes + test asserts the old branch → stale test. If the new code lands in the WRONG branch → regression.
 3. **Report as blocker-with-disposition**: stale ≠ not-blocking (the test suite is red either way), but the fix is a test-only assertion update (~5 lines), not a production revert.
 

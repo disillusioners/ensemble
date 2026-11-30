@@ -2,7 +2,7 @@
 
 Date: 2026-10-09 (06:10Z gate open → 06:5xZ certified close)
 Branch: `fix/tool-pairing-invalid-tool-calls` · commissioned tip `5869fcce0` · tested chain `1ef37932c (base, v0.18.4 tip) → 5869fcce0 → 375aed46 → 013ec310b → e69b03492` (3 fix commits + 3 test-lane commits; `git diff 5869fcce0..e69b03492 -- daemon/ scripts/ migrations/` = **EMPTY**)
-Worktree: `/home/nea/ensemble-src-wt-pairing-heal-2` (Python 3.14.7, daemon-import fence verified, clean tree)
+Worktree: `<worktree>` (Python 3.14.7, daemon-import fence verified, clean tree)
 Incident class: v0.18.4 live gap (task 10816) — round-1 heal stripped a DB-repair synth TM answering an `invalid_tool_calls` call → W2 retry re-shipped the unanswered call → 2013 loop (empirically observed).
 Full per-arc mock report: `RESULTS/2026-10-09-tool-pairing-original-symptom-v2-mock-test.md`.
 

@@ -1,7 +1,7 @@
 # Tier-2 Whole-Tree Dual-Side Artifact — lane `promote-handback-halt` (Phase A ceremony gate)
 
 **Commission:** independent tester functional gate, Phase A (council UNV#1: "the Tier-2 artifact must gate the ceremony"). Incident `r-20261101-212542-8279`.
-**Tester instance:** ca6584a3 (dispatcher) · corpus/setup worker `bcceb6a0-1566-4d9e-ac48-385c1d36c1b3`.
+**Tester instance:** ca6584a3 (dispatcher) · corpus/setup worker `<uuid>`.
 **Executed:** 2026-11-02 22:08Z → 2026-11-03 02:39Z (≈4h31m total wall; per-leg budgets below).
 **Recipe:** `.agents/tester/rules/ensure.md` § Gate Tiers (Tier 2) + `whole-tree-base-proven-diff` v1.0.1 + `failed-digest-equality-gate` v1.0.2 (file canon, loaded before execution).
 
@@ -16,7 +16,7 @@
 
 ## 1. Scope
 
-- **Sides:** detached scratch trees `/home/nea/ensemble-src-wt-phh-t2-base` @ `941cb63215f0fe0948f4d48f93821aec4c169527` and `-head` @ `023f47b16dfa275bc6c4f58708a84209ec84cc31`; per-tree venvs (`uv sync`), `import daemon` asserted inside each tree (editable-pth trap closed). Python 3.14.7.
+- **Sides:** detached scratch trees `<worktree>` @ `941cb63215f0fe0948f4d48f93821aec4c169527` and `-head` @ `023f47b16dfa275bc6c4f58708a84209ec84cc31`; per-tree venvs (`uv sync`), `import daemon` asserted inside each tree (editable-pth trap closed). Python 3.14.7.
 - **Corpus:** default suite (`tests/`, default addopts, recipe pre-exclusions `--ignore=tests/packs` + `--ignore=tests/e2e/test_context_injection_hybrid.py`) + integration (`--override-ini="addopts=" -m integration`). `-m postgres` legs NOT in the dispatched corpus — **excluded, disclosed** (lane's daemon surface is covered by the default corpus's unit set + the Phase B pack matrix).
 - **Legs sequential, never concurrent** (DF-4 rule). Shards ≤3300 nodes, per-shard `timeout 1750`, xdist `-n auto` within default parallel shards only; serial shards for the scratch-DB node families (78 default / 2 integration, source-derived union — literal node-id grep was vacuous, disclosed).
 
@@ -41,9 +41,9 @@
 | integration | `f2d01a6a…` (33) | `8e24d5c7…` (34) | rc=1 | 1 | 0 |
 | combined | `be7a2b23…` (484) | `31b538d8…` (484) | rc=1 | 7 | 7 |
 
-Diff lists: `/tmp/phh-t2/diff-{netnew,fixed}-{default,integration,combined}.txt`.
+Diff lists: `<scratch>{netnew,fixed}-{default,integration,combined}.txt`.
 
-**Digest-form correction (in-flight finding):** pytest `-rEf` prints `FAILED <id> - <message>`; the recipe's prefix-strip alone leaves the message attached, making the same node appear as both net-new and fixed (shard-01: 7/7 raw → 4/4 corrected). All four legs re-derived from persisted logs via longest-known-id-prefix (`/tmp/phh-t2/redigest.sh`). Recommend the `failed-digest-equality-gate` skill body document the message-suffix trap.
+**Digest-form correction (in-flight finding):** pytest `-rEf` prints `FAILED <id> - <message>`; the recipe's prefix-strip alone leaves the message attached, making the same node appear as both net-new and fixed (shard-01: 7/7 raw → 4/4 corrected). All four legs re-derived from persisted logs via longest-known-id-prefix (`<scratch>`). Recommend the `failed-digest-equality-gate` skill body document the message-suffix trap.
 
 ## 4. 3× isolation ladder (all 14 diff nodes, serial, fenced, no `-n`)
 
@@ -78,14 +78,14 @@ This artifact is anchored at `023f47b16` **per the Phase A commission**. The 5-c
 
 1. **Live daemon promoted v0.28.4→v0.28.7 mid-run (operator, 23:37–23:40Z)** — the boot sweep killed the corpus's `proc_run` tree (documented hazard class; daemon-child process, `setsid`≠cgroup). Recovered via `service_start` (survives daemon restarts) + the runner's resume-safe manifest skip. Zero evidence lost (incremental per-shard persistence). Deviation from the `proc_run` instruction disclosed and justified.
 2. **Integration legs** — both anomalies are teardown/session-shape artifacts of the corpus (integration tests boot the FastAPI app in-process and leave background threads), NOT lane effects; recovery via leaf re-runs applied symmetrically.
-3. **Worktree writer #2 (new finding, routed):** a corpus test appends to `.agents/shared/planning/mcps-gateway-interop/p0-gate-evidence.md` — undocumented side effect alongside the known `install-audit.jsonl` writer. Drift preserved at `/tmp/phh-t2/drift-evidence-20261103T023920Z/`, trees restored (porcelain=0). **Routed to the mcps-gateway interop lane** for a repo note; not this lane's gate item.
+3. **Worktree writer #2 (new finding, routed):** a corpus test appends to `.agents/shared/planning/mcps-gateway-interop/p0-gate-evidence.md` — undocumented side effect alongside the known `install-audit.jsonl` writer. Drift preserved at `<scratch>`, trees restored (porcelain=0). **Routed to the mcps-gateway interop lane** for a repo note; not this lane's gate item.
 4. **Pre-exclusions honored:** `tests/packs` (g7 trap), `tests/e2e/test_context_injection_hybrid.py` (import-time HTTP), PG legs (out of dispatched corpus). Host load shared with another lane's concurrent Tier-2 + the Phase B pack matrix — load-context disclosed for the flake ledger.
 5. **Anchor trees left standing** (teardown deferred — Phase B BASE legs reuse `phh-t2-base`; final teardown happens with evidence-branch assembly).
 
 ## 7. Fence / prod-boundary attestation
 
-Fence proven on live children via `/proc/<pid>/environ`: POSTGRES_*/PG*/DATABASE_URL = 0, API keys = 0, SYSTEM_ENCRYPTION_KEY = 0, PLANE workspace slug = 0, ENSEMBLE_SELF_ENV = 0; pins `OPENAI_BASE_URL=127.0.0.1:9/v1` (LLM fence), `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` (pinned, never `-u`), `MCP_DISABLE_BUILT_IN_WEBFETCH=true`, fenced HOMEs under `/home/nea/.phh-t2-home/`. Live install untouched (mtime 23:39Z = the operator's promote); port 9797 pid unchanged; 8088 untouched; no daemon starts by the corpus; no other-lane process killed; ambient `POSTGRES_DB=ensemble_prod` (10.44.0.2) scrubbed per-variable every leg.
+Fence proven on live children via `/proc/<pid>/environ`: POSTGRES_*/PG*/DATABASE_URL = 0, API keys = 0, SYSTEM_ENCRYPTION_KEY = 0, PLANE workspace slug = 0, ENSEMBLE_SELF_ENV = 0; pins `OPENAI_BASE_URL=127.0.0.1:9/v1` (LLM fence), `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` (pinned, never `-u`), `MCP_DISABLE_BUILT_IN_WEBFETCH=true`, fenced HOMEs under `<abs-path>`. Live install untouched (mtime 23:39Z = the operator's promote); port 9797 pid unchanged; 8088 untouched; no daemon starts by the corpus; no other-lane process killed; ambient `POSTGRES_DB=ensemble_prod` (10.44.0.2) scrubbed per-variable every leg.
 
 ## 8. Evidence root
 
-`/tmp/phh-t2/` (48 MB): `run_leg.sh` `run_all.sh` `fence.sh` `redigest.sh` `ladder.sh` `isolate.sh` `run_leaf.sh` `final_analysis.sh` `drift_disposition.sh`; per-leg `manifest.tsv` + `log/` + `digest/`; diff lists; ladder TSVs; hang tables; drift-evidence dir; `README.md`. Logs preserved with paths recorded per the commission.
+`<scratch>` (48 MB): `run_leg.sh` `run_all.sh` `fence.sh` `redigest.sh` `ladder.sh` `isolate.sh` `run_leaf.sh` `final_analysis.sh` `drift_disposition.sh`; per-leg `manifest.tsv` + `log/` + `digest/`; diff lists; ladder TSVs; hang tables; drift-evidence dir; `README.md`. Logs preserved with paths recorded per the commission.

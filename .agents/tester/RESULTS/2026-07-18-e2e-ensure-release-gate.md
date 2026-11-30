@@ -32,7 +32,7 @@ Full E2E Release Gate run — warranted: user explicitly requested ensure.md E2E
 - **e2e-test-4** (test_wave_spawn_with_defer_queue): Initial run FAILED — 4 stale active/paused jobs (left by parallel runs) blocked the defer queue, causing deferred job to remain pending for 120s. **Fix**: Cancelled 4 stale jobs, verified pending+processing queues empty, re-ran → PASS. Commit: N/A (environment cleanup only).
 
 ## Prerequisites Verified
-- ✅ Daemon running at localhost:8079 (./dev.sh, PostgreSQL)
+- ✅ Daemon running at `<host>`:`<port>` (./dev.sh, PostgreSQL)
 - ✅ SSL_CERT_FILE / SSL_CERT_DIR unset before each test
 - ✅ PYTEST_TIMEOUT=280 + --override-ini="timeout=280" applied
 - ✅ Queue cleanup before each test (pending jobs deleted)

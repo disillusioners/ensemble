@@ -15,7 +15,7 @@
 | # | Scope item | Result | Evidence |
 |---|---|---|---|
 | 1 | Full regression vs baseline | ✅ 0 NEW | §3 packs all exact; §4 sweeps 6/7 exact + subdirs pre-existing (§5) |
-| 2 | Orphan-guard on real rows | ✅ 27/27 | probe: DONE+pending→0, DEAD→0, active/queued→counted, no-JobItem→counted (JAFP), soft-deleted-mirror→COUNTED (guard ignores deleted_at-set mirrors), cross-instance asymmetrics (work-id pairing wins, JobItem.instance_id ignored), window closes INSTANTLY at query time (2.3ms, no reconciler), facade pass-through + degraded `{}` path. **Drift tests non-vacuous**: red/green pair on identical tests — pre-fix production 3 RED (verbatim assert diffs in /tmp/subtree_status_drift_red_pre_fix.log), 1 deliberate safety-pin green both sides, post-fix 7/7 |
+| 2 | Orphan-guard on real rows | ✅ 27/27 | probe: DONE+pending→0, DEAD→0, active/queued→counted, no-JobItem→counted (JAFP), soft-deleted-mirror→COUNTED (guard ignores deleted_at-set mirrors), cross-instance asymmetrics (work-id pairing wins, JobItem.instance_id ignored), window closes INSTANTLY at query time (2.3ms, no reconciler), facade pass-through + degraded `{}` path. **Drift tests non-vacuous**: red/green pair on identical tests — pre-fix production 3 RED (verbatim assert diffs in `<scratch>`), 1 deliberate safety-pin green both sides, post-fix 7/7 |
 | 3 | Tool behavior end-to-end (real fn) | ✅ 59/59 | probe: true-size header, caller-first (caller sorts LAST alphabetically — proven), iid[:8]+agent≤24(23+…) rows, statuses/ages/pending match seeds, cap 50 default + clamp 200 (250-tree → exactly 200; default → 50; notice names TRUE size 250/4), max≤0 → ERROR text, drill-down subtree-scoped + caller-first within it, cross-subtree refusal verbatim (no partial output), outside-instance absent, get_instance_info bad-row skip, registration seam pinned by shipped test (real AgentRegistry discover + get_version/get_resolved) + registry pack zero unknown-tool warnings |
 | 4 | Token safety | ✅ | NO message content: get_messages NEVER called across all invocations; planted SECRET string never surfaced; 250-tree@cap200 = 12,402 chars < 16k ceiling; every row ≤59 chars; ceiling math (200×69+overhead=14,240) unreachable with normal input — defense-in-depth only |
 | 5 | Mock fidelity (new tests) | ✅ CLEAN | 17/17 patch targets exist at HEAD; mock shapes match production (sync/async, dict[str,int]); drift tests use REAL SQL via real SQLModelSession (zero mocks); no bypass-seeds; StaticPool antipattern present in the pre-existing conftest (low-risk single-threaded; flagged, not disqualifying) |
@@ -47,7 +47,7 @@ Branch run: 48F + 108E (107 httpx `TypeError: object.__new__()`). Base 31981df5 
 
 ## 6. Gate actions
 1. **Un-quarantine EXECUTED**: job_continue ×4 (4 consecutive green runs post has_instance_busy fix) — pack deselects removed (commit `d663ec9a`), 80/80 stable ×2, QUARANTINE.md rows → Resolved.
-2. Red-on-pre-fix gap CLOSED with artifact (was narrative-only): /tmp/subtree_status_drift_red_pre_fix.log.
+2. Red-on-pre-fix gap CLOSED with artifact (was narrative-only): `<scratch>`
 
 ## 7. ensure.md
 Core Critical 4/4, Important 2/2 (statics + concurrency pack + scoped packs). Release Gate: full non-integration coverage via packs+sweeps, all failures attributed; E2E daemon/LLM items NOT TRIGGERED (read-only tool + repo query; no job/task/queue semantics changed). No contradictions.

@@ -71,7 +71,7 @@ Documented non-material divergences (intentional, pinned, not mock-vs-reality mi
 | Core #3 no sync DB on event loop | ✅ PASS | same pack (thread-identity tests) |
 | Core #4 dev.sh `--timeout-graceful-shutdown 10` | ✅ PASS | `dev.sh:102` exact flag on launch line |
 | Release Gate | NOT RUN — justified | feature-scoped change (additive tools over existing service layer; no architecture refactor, not a release); lane intersection covered by boot gate |
-| Lane gate (convention: judge by execution-lane intersection) | ✅ PASS | scrubbed `./dev.sh` boot: engine line `Creating PostgreSQL engine: localhost:5432/ensemble_dev` (DEV DB — NOT ensemble_prod), `Uvicorn running on http://127.0.0.1:8079`, `Application startup complete`, T+30s+ alive, zero Traceback/ImportError, clean uvicorn shutdown; teardown all 5 spawned PIDs gone, 8079 freed, **port 9797 (ensemble-prod, live) untouched throughout** |
+| Lane gate (convention: judge by execution-lane intersection) | ✅ PASS | scrubbed `./dev.sh` boot: engine line `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev` (DEV DB — NOT ensemble_prod), `Uvicorn running on http://<host>:<port>`, `Application startup complete`, T+30s+ alive, zero Traceback/ImportError, clean uvicorn shutdown; teardown all 5 spawned PIDs gone, 8079 freed, **port 9797 (ensemble-prod, live) untouched throughout** |
 
 ensure.md Improvement Notices: none — no contradictions this run (boot-probe safety fence applied: `env -u POSTGRES_* DATABASE_URL` on every invocation, per the 2026-08 live-DB incident note).
 

@@ -29,10 +29,10 @@ Change touches job_processor + claim-guard semantics → ensure.md critical note
 
 ### 3. Release Gate on ensemble_dev (Phase-5 closure) — ✅ PASS
 Fresh daemon, main repo `.env` (no worktree — direct route to ensemble_dev):
-- **DB identity (engine log):** `Creating PostgreSQL engine: localhost:5432/ensemble_dev` ✓ (the /api/health trap avoided — it reports type only)
-- **Confound held pre-run:** system-default `71931ae0-0f25-5fbf-853b-2a78cc978d7e` at **rank #189 of 338 projects** (updated_at DESC) — same context as the archived base failure
+- **DB identity (engine log):** `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev` ✓ (the /api/health trap avoided — it reports type only)
+- **Confound held pre-run:** system-default `<uuid>` at **rank #189 of 338 projects** (updated_at DESC) — same context as the archived base failure
 - **Boot health:** 0 ERROR / 0 Traceback in boot window; pre-test pending jobs = 0
-- **Gate pack** `e2e_workflows_ensure_test` (log /tmp/ens_gate_dev_fix.log): **RESULT: PASS** — 3 passed / 1 deselected (quarantine preserved) in 231.8s
+- **Gate pack** `e2e_workflows_ensure_test` (log `<scratch>`): **RESULT: PASS** — 3 passed / 1 deselected (quarantine preserved) in 231.8s
   | Test (originally failing set) | Result | Duration |
   |---|---|---|
   | test_parent_child_workflow_happy_path | ✅ PASS | ~58s |
@@ -40,7 +40,7 @@ Fresh daemon, main repo `.env` (no worktree — direct route to ensemble_dev):
   | test_three_level_cascade_reports | ✅ PASS | ~127s (3-worker staggered wave, reports delivered) |
   | test_pause_after_spawn_then_resume | ➖ deselected (QUARANTINE.md); run separately — see §4 |
 
-**Signature evidence vs archived baseline (original failing observations, 2026-08-20, branch-tip ×3 on this same DB; decisive base-on-dev run /tmp/ens_db_confound.log = F/F/F/P with failing leaders at 0 admissions/0 processing):**
+**Signature evidence vs archived baseline (original failing observations, 2026-08-20, branch-tip ×3 on this same DB; decisive base-on-dev run `<scratch>` = F/F/F/P with failing leaders at 0 admissions/0 processing):**
 | Signal | Baseline (failing, pre-fix code) | This run (fix @ cc35959a) |
 |---|---|---|
 | `[GUARD] ... queue-admission` storm | 243 lines (original 2026-08-20 storm); decisive confound run had 0 GUARD but 3/4 FAIL from 0 admissions | **5 lines**, single 3-second window (12:34:57-12:35:00) at run tail |
@@ -59,14 +59,14 @@ Read-only forensics (instance c7841560):
 - **Literal-criterion note:** string-match count is 5 (vs 243 in the original storm), but the string is a static list; mechanistically **no task was blocked by queue-admission** — admission counter (5 found-PENDING) and processing counter (42) prove the starvation path dead. Follow-up (non-blocking): enhance guard diagnostic to log candidate task_id + matched guard (select instance_id instead of COUNT-only).
 
 ### 4. Quarantined pause test (informational) — ✅ PASS (bonus, non-un-quarantining)
-`test_pause_after_spawn_then_resume` run standalone on the same fresh daemon: **1 passed in 49.6s** (log /tmp/ens_gate_dev_pause.log). Signature does NOT match either the reconciliation-gap flake family (no WAIT_COMPLETE stall, no last_status=running) or the never-claimed family (PROCESSING>0). Per QUARANTINE.md, un-quarantine still requires 3× clean re-run on base — this is +1 clean run evidence, recorded in QUARANTINE.md.
+`test_pause_after_spawn_then_resume` run standalone on the same fresh daemon: **1 passed in 49.6s** (log `<scratch>`). Signature does NOT match either the reconciliation-gap flake family (no WAIT_COMPLETE stall, no last_status=running) or the never-claimed family (PROCESSING>0). Per QUARANTINE.md, un-quarantine still requires 3× clean re-run on base — this is +1 clean run evidence, recorded in QUARANTINE.md.
 
 ### 5. Cleanup discipline
-Daemon stopped via verified-PID SIGTERM (cmdline checked = uvicorn daemon.api:app :8079 before kill; :8088 untouched), graceful shutdown logged ("claimed=8, completed=6, failed=0"), `:8079` confirmed free, final pending jobs = 0, no repo mutation from the gate task, /tmp logs preserved.
+Daemon stopped via verified-PID SIGTERM (cmdline checked = uvicorn daemon.api:app :8079 before kill; :8088 untouched), graceful shutdown logged ("claimed=8, completed=6, failed=0"), `:8079` confirmed free, final pending jobs = 0, no repo mutation from the gate task, `<scratch>` logs preserved.
 
 ### Quick Fixes / Commits (test-infra only)
 - `678709d3` — 3 new pack scripts (admission_starvation_unit, admittable_work_pg, claim_guard_locks)
 
 ### Logs
-- /tmp/admission_starvation_unit_test.log · /tmp/admittable_work_pg_test_output.log (+_verbose.log) · /tmp/job_queue_unit_test_run.log · /tmp/turn_transitions_reconciler_pack.log · /tmp/concurrency_atomic_unit_test.log · /tmp/claim_guard_locks_unit_test.log
-- Gate logs (pending): /tmp/ens_gate_dev_fix.log · /tmp/ens_gate_dev_pause.log
+- `<scratch>` · `<scratch>` (+_verbose.log) · `<scratch>` · `<scratch>` · `<scratch>` · `<scratch>`
+- Gate logs (pending): `<scratch>` · `<scratch>`

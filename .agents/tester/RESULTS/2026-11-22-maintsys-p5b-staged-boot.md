@@ -1,9 +1,9 @@
 # P5 LEG B — Staged-Boot Manual-Trigger Proof — Central Maintenance System (maintsys-p5b)
 
 - **Date:** 2026-11-22 (20:33Z–21:30Z)
-- **Lane:** `feature/central-maintenance-system` @ worktree `/home/nea/ensemble-src-wt-maintsys` @ `edf698031`
+- **Lane:** `feature/central-maintenance-system` @ worktree `<worktree>` @ `edf698031`
 - **Commission deliverable:** *"document and prove the exact trigger path in staging, with its receipt shape"*
-- **Binary under test:** frozen `v0.31.34` — `/home/nea/agents-ensemble/releases/v0.31.34/ensemble-prod` (live-install dir, NOT the worktree source)
+- **Binary under test:** frozen `v0.31.34` — `<abs-path>` (live-install dir, NOT the worktree source)
 - **Verdict:** ✅ **PASS — the manual trigger path is proven end-to-end in a staged boot, and the receipt shape is captured verbatim.**
 - **Sibling leg:** P5A (`2026-11-22-maintsys-p5a.md`) — the static/AST matrix. This leg adds the LIVE proof Leg A could not make: a real boot, a real fire, real lane children, real artifacts.
 
@@ -16,7 +16,7 @@
 | Fence | Applied | Evidence |
 |---|---|---|
 | Frozen binary booted with an EXPLICIT, PER-VARIABLE scrubbed env | ✅ | 17 ambient `ENSEMBLE_*` names scrubbed one-by-one (§1.2) |
-| NEVER sourced `/home/nea/agents-ensemble/.env` (the LIVE env) | ✅ | only the **worktree** fence `.env` was sourced |
+| NEVER sourced `<abs-path>` (the LIVE env) | ✅ | only the **worktree** fence `.env` was sourced |
 | `env -u POSTGRES_*` never used as a glob idiom | ✅ | per-variable `-u` only; the ambient `POSTGRES_*` were in fact **unset**, so the dev fence values were the only ones present |
 | `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` **PINNED EXPLICITLY** | ✅ | set (not unset) — the 2026-10-31 frozen-sweep kill incident is structurally avoided |
 | Port 8079 free-check before boot | ✅ | `ss -ltn` — 8079 free; live daemon left alone on its own port |
@@ -28,7 +28,7 @@
 
 **Additional fences this leg added (beyond the dispatch brief):**
 
-- `cwd` = scratch dir under `/tmp` — the frozen daemon resolves most runtime paths **cwd-relative** (`./data`), so the live install's `data/` was never written.
+- `cwd` = scratch dir under `<scratch>` — the frozen daemon resolves most runtime paths **cwd-relative** (`./data`), so the live install's `data/` was never written.
 - `DAEMON_LOG_DIR` = scratch — the default is `./data/logs` (cwd-relative), which would have **clobbered the live daemon's `ensemble.log`**.
 - `ENSEMBLE_DATA_DIR` = scratch — keeps the live install's `data/` clean.
 - `ENSEMBLE_CONFIG` = the **frozen release's own** `config.yaml` (the release dir has no `docs/` and its own config; the live install's `config.yaml` is v0.31.x-live-shaped).
@@ -36,7 +36,7 @@
 
 ### 0.2 The one deviation, stated plainly
 
-**The staged release tree has NO `docs/` directory.** The runbook was therefore read from the **branch worktree copy** (`/home/nea/ensemble-src-wt-maintsys/docs/runbooks/central-maintenance-manual-trigger.md`, 85 lines, mtime 2026-11-22 20:14) — the fallback the dispatch brief sanctions. The frozen release ships `agents/`, `daemon/`, `config.yaml`, `frontend/`, `plugins/`, `guidelines/`, `scripts/`, `manifest.json`, `launcher.sh` — but not `docs/`. **Consequence for the release lane: the operator-facing runbook is NOT in the staged release artifact and would not ship with it.** (Finding F1 below.)
+**The staged release tree has NO `docs/` directory.** The runbook was therefore read from the **branch worktree copy** (`<worktree>/docs/runbooks/central-maintenance-manual-trigger.md`, 85 lines, mtime 2026-11-22 20:14) — the fallback the dispatch brief sanctions. The frozen release ships `agents/`, `daemon/`, `config.yaml`, `frontend/`, `plugins/`, `guidelines/`, `scripts/`, `manifest.json`, `launcher.sh` — but not `docs/`. **Consequence for the release lane: the operator-facing runbook is NOT in the staged release artifact and would not ship with it.** (Finding F1 below.)
 
 ---
 
@@ -45,7 +45,7 @@
 ### 1.1 PRE-PICTURE (file evidence only — no livez query)
 
 ```
-$ cat /home/nea/agents-ensemble/releases/state.json | head -c 200
+$ cat <abs-path> | head -c 200
 {"current":"v0.31.31","previous":"v0.31.27","in_flight":null,...
 $ sha256sum …/releases/state.json
 b2792e90dbfb13eeb177c2215210894a7a7a31c39722f50c293d467ac6a17a48
@@ -53,15 +53,15 @@ b2792e90dbfb13eeb177c2215210894a7a7a31c39722f50c293d467ac6a17a48
 
 `current` = **v0.31.31** (as expected — v0.31.34 is STAGED, not promoted).
 
-**/tmp picture (PRE):**
+**`<scratch>` picture (PRE):**
 
 | Metric | Value |
 |---|---|
 | `ensemble-hbk-*` files (maxdepth 1) | **13 459** |
 | `ensemble-hbk-*` bytes | **51 310** |
 | `ensemble-hbk-*` POPULATED (>0 B) | **308** |
-| `/tmp/gate-hbk-base*` | `357 808 776` B, **19 194** inodes (1 dir) |
-| `/tmp` total | **52 220 860 451** B, **2 151 686** inodes |
+| `<scratch>*` | `357 808 776` B, **19 194** inodes (1 dir) |
+| `<scratch>` total | **52 220 860 451** B, **2 151 686** inodes |
 
 ### 1.2 The scrubbed env (proved before boot)
 
@@ -124,7 +124,7 @@ not `ensemble_prod`, and the boot identity marker is an explicit `dev`.
 
 | Item | Value |
 |---|---|
-| Binary | `/home/nea/agents-ensemble/releases/v0.31.34/ensemble-prod` (frozen, PyInstaller) |
+| Binary | `<abs-path>` (frozen, PyInstaller) |
 | PID | **806181** (own session, `SID=806181`) — recorded before start |
 | Port | **8079** (`DAEMON_PORT=8079` + `PORT=8079`; release `config.yaml` binds `daemon.port: ${PORT:-8088}`) |
 | Boot start | `2026-11-22T20:46:55Z` (epoch 1795380415) |
@@ -144,14 +144,14 @@ dev DB before this boot — it was created by the staged boot, which is itself p
 
 ```
 20:47:13 - daemon.repositories.source.maintenance_seed - INFO - [CentralMaintenance] seeded the weekly chain row
-             067cdc8d-6b4e-5acf-8023-52fe1ee381db (run_at=2026-11-28T21:15:00+00:00)
+             <uuid> (run_at=2026-11-28T21:15:00+00:00)
 20:47:13 - daemon.manager - INFO - [CentralMaintenance] chain guard: action=created source_id=067cdc8d-… run_at=2026-11-28T21:15:00+00:00 (chain row created)
 ```
 
 **Row (verbatim, dev DB `ensemble_dev.source_configs`):**
 
 ```
-source_id   | 067cdc8d-6b4e-5acf-8023-52fe1ee381db
+source_id   | <uuid>
 source_type | scheduler
 name        | central-maintenance-weekly
 enabled     | t        autostart | t        status | running
@@ -176,7 +176,7 @@ updated_at  | 2026-11-22T20:48:20.925346+00:00
     "message": "Weekly central maintenance run.\n\ntrigger: scheduled\n\nExecute the weekly maintenance run:\n1. Dispatch the five maintenance lane children (one per lane, per the\n   maintenancer orchestrator workflow).\n2. Collect the lane results and dispatch the report writer child with\n   them.\n3. Parse the `trigger:` token from this message body and pass the parsed\n   value as `trigger_type` in the writer child's dispatch envelope.\n",
     "timezone": "Asia/Ho_Chi_Minh",
     "local_time": "04:15",
-    "project_id": "71931ae0-0f25-5fbf-853b-2a78cc978d7e",
+    "project_id": "<uuid>",
     "recurrence": "once",
     "instance_mode": "new_instance"
 }
@@ -216,7 +216,7 @@ Executed through **this daemon's own API** (`POST /api/schedules` — the router
 the scheduling tool category's `task_schedule` semantics"*), REST field names mapped by the frozen router
 (`label ← name`, `agent ← agent_id`, `when ← run_at` for `recurrence=once`):
 
-**Request body (verbatim, `POST http://127.0.0.1:8079/api/schedules`):**
+**Request body (verbatim, `POST http://<host>:<port>/api/schedules`):**
 
 ```json
 {
@@ -224,7 +224,7 @@ the scheduling tool category's `task_schedule` semantics"*), REST field names ma
   "name": "central-maintenance-manual-20261122T204859Z",
   "agent_id": "maintenancer",
   "message": "trigger: manual\nExecute one manual Central Maintenance run now: dispatch the five lane children + report writer per the orchestrator workflow; parse the trigger token and pass trigger_type to the writer child.",
-  "project_id": "71931ae0-0f25-5fbf-853b-2a78cc978d7e",
+  "project_id": "<uuid>",
   "priority": 5,
   "instance_mode": "new_instance",
   "recurrence": "once",
@@ -241,25 +241,25 @@ Message bytes (repr, proving the token is on its **own line**):
 **Response (verbatim, HTTP 201):**
 
 ```json
-{"id":"ca41563d-795a-425e-bbcc-fa59f2b9ebd5","source_id":"ca41563d-795a-425e-bbcc-fa59f2b9ebd5","label":"central-maintenance-manual-20261122T204859Z","status":"starting","next_run_at_local":null,"next_run_at_utc":null,"tz_warning":""}
+{"id":"<uuid>","source_id":"<uuid>","label":"central-maintenance-manual-20261122T204859Z","status":"starting","next_run_at_local":null,"next_run_at_utc":null,"tz_warning":""}
 ```
 
-`project_id` = the **same** project the chain row uses (`__system_default__`, `71931ae0-0f25-5fbf-853b-2a78cc978d7e`)
+`project_id` = the **same** project the chain row uses (`__system_default__`, `<uuid>`)
 — the scheduler needs a project for the instance-mapper lookup.
 
 ### 3.2 The FIRE — no idle gate (design proof #2, live)
 
 ```
-20:48:59 - daemon.sources.registry - INFO - Creating adapter for ca41563d-795a-425e-bbcc-fa59f2b9ebd5: config={'agent': 'maintenancer', 'run_at': '2026-11-22T20:48:59.055474+00:00', 'message': 'trigger: manual\nExecute one manual Central Maintenance run now: …', 'timezone': 'Etc/UTC', 'local_time': '2026-11-22T20:48:59.055474+00:00', 'project_id': '71931ae0-…', 'recurrence': 'once', 'instance_mode': 'new_instance'}
+20:48:59 - daemon.sources.registry - INFO - Creating adapter for <uuid>: config={'agent': 'maintenancer', 'run_at': '2026-11-22T20:48:59.055474+00:00', 'message': 'trigger: manual\nExecute one manual Central Maintenance run now: …', 'timezone': 'Etc/UTC', 'local_time': '2026-11-22T20:48:59.055474+00:00', 'project_id': '71931ae0-…', 'recurrence': 'once', 'instance_mode': 'new_instance'}
 20:48:59 - daemon.services.scheduling_service - INFO - scheduling_service: created schedule ca41563d-… (label='central-maintenance-manual-20261122T204859Z', agent=maintenancer, caller=/rest-api, started=True)
 20:48:59 - daemon.sources.mapper - INFO - Creating new instance: source_id=ca41563d-…, external_user_id=ca41563d-…, agent_id=maintenancer
-20:49:02 - daemon.sources.adapters.scheduler - INFO - One-time schedule executed: ca41563d-795a-425e-bbcc-fa59f2b9ebd5
+20:49:02 - daemon.sources.adapters.scheduler - INFO - One-time schedule executed: <uuid>
 ```
 
 **Execution row (verbatim, `GET /api/schedules/ca41563d-…/executions`):**
 
 ```json
-{"execution_id":"7372f4c3-6660-4590-909f-fbd843c8306a","schedule_id":"ca41563d-795a-425e-bbcc-fa59f2b9ebd5","triggered_at":"2026-11-22T20:48:59.328197Z","instance_id":null,"status":"queued","error_message":null,"completed_at":"2026-11-22T20:49:02.522128Z"}
+{"execution_id":"<uuid>","schedule_id":"<uuid>","triggered_at":"2026-11-22T20:48:59.328197Z","instance_id":null,"status":"queued","error_message":null,"completed_at":"2026-11-22T20:49:02.522128Z"}
 ```
 
 **Fire delta:** `run_at` (created) `20:48:59.055474Z` → `triggered_at` `20:48:59.328197Z` = **0.272723 s ≈ 273 ms**.
@@ -271,7 +271,7 @@ retired `status=stopped`, `enabled=f` (one-shot semantics), while the WEEKLY cha
 **Manual row (verbatim, dev DB):**
 
 ```
-source_id   | ca41563d-795a-425e-bbcc-fa59f2b9ebd5
+source_id   | <uuid>
 source_type | scheduler
 name        | central-maintenance-manual-20261122T204859Z
 enabled     | f   autostart | t   status | stopped
@@ -282,7 +282,7 @@ config      | { "agent": "maintenancer",
               |   "message": "trigger: manual\nExecute one manual Central Maintenance run now: …",
               |   "timezone": "Etc/UTC",
               |   "local_time": "2026-11-22T20:48:59.055474+00:00",
-              |   "project_id": "71931ae0-0f25-5fbf-853b-2a78cc978d7e",
+              |   "project_id": "<uuid>",
               |   "recurrence": "once", "_defer_count": 0, "_defer_since": null,
               |   "instance_mode": "new_instance", "_defer_message_id": null }
 ```
@@ -300,7 +300,7 @@ No `chain` block and **no `creator_instance_id`** — exactly the documented RES
 | Time (UTC) | Actor | Event |
 |---|---|---|
 | 20:48:59.328 | scheduler | one-shot **fires** (273 ms after `run_at`) |
-| 20:49:02.183 | **orchestrator** `d83bfed4-e020-4bac-b6d0-e171288afccd` (agent=maintenancer) | spawned; title **"Manual Central Maintenance Run"**; `initiative_message` = the exact runbook string incl. `trigger: manual` |
+| 20:49:02.183 | **orchestrator** `<uuid>` (agent=maintenancer) | spawned; title **"Manual Central Maintenance Run"**; `initiative_message` = the exact runbook string incl. `trigger: manual` |
 | 20:49:20–21 | daemon | 6 skills cloned from the bank: `lane-disk-sweep`, `lane-pok-sweep`, `lane-skill-check`, `lane-abnormality-check`, `lane-metrics-watch`, `run-report-writer` |
 | 20:51:25 | `explorer` | "Weekly Central Maintenance Dispatch" (orchestrator's first dispatch) → completed 20:53:00 |
 | 20:53:57 | `explorer` | **lane-pok-sweep** → completed 20:55:46 |
@@ -345,7 +345,7 @@ is the top `needs_emperor_word` item in the receipt.
 **Artifact root — PROMOTE-STABLE install root, NOT a release dir (as designed):**
 
 ```
-/home/nea/agents-ensemble/.agents/maintenancer/RESULTS/
+<abs-path>
 ├── INDEX.md                                              812 B
 ├── evidence/                                            (per-run evidence)
 ├── receipt-ckpt-20261122_211850382091-68589da3.md     4 514 B
@@ -371,7 +371,7 @@ sha256: `run…` `f6f30c598de0c0597c2b872ac6dd0e47df584e7708634f9c0406b3199b37d5
 - started_at: 2026-11-22T20:48:59Z
 - ended_at: 2026-11-22T21:19:31Z (report-writer write time)
 - overall_status: `degraded`
-- artifact root: `/home/nea/agents-ensemble/.agents/maintenancer/RESULTS/` (LIVE INSTALL v0.31.31, PostgreSQL)
+- artifact root: `<abs-path>` (LIVE INSTALL v0.31.31, PostgreSQL)
 
 ## Lane status roll-up
 
@@ -424,8 +424,8 @@ Routing legend: `auto_fix_now` = safe, bounded, in-lane authoring already comple
 
 ## Evidence (ABSOLUTE paths)
 
-- abnormality lane: `/home/nea/agents-ensemble/.agents/maintenancer/RESULTS/evidence/run-manual-20261122T204859Z/watch-lane-abnormality-check.md`
-- disk-sweep lane (12 files): `/home/nea/ensemble-src/.agents/maintenancer/RESULTS/evidence/run-manual-20261122T204859Z/` — metrics-summary.txt, hbk-breakdown.txt, hbk-legacy.txt, hbk-legacy2.txt, hbk-sizes.txt, hbk-recency.txt, scratch-classes.txt, recency.txt, protect-list.txt, open-files-tmp.txt, open-paths.txt, worktree-drift.txt
+- abnormality lane: `<abs-path>`
+- disk-sweep lane (12 files): `<abs-path>/.agents/maintenancer/RESULTS/evidence/run-manual-20261122T204859Z/` — metrics-summary.txt, hbk-breakdown.txt, hbk-legacy.txt, hbk-legacy2.txt, hbk-sizes.txt, hbk-recency.txt, scratch-classes.txt, recency.txt, protect-list.txt, open-files-tmp.txt, open-paths.txt, worktree-drift.txt
 
 Full lane detail (verbatim PD-4a blocks): `run-ckpt-20261122_211850382091-68589da3.md` (same directory).
 ```
@@ -442,12 +442,12 @@ Full lane detail (verbatim PD-4a blocks): `run-ckpt-20261122_211850382091-68589d
 | lane blocks | **exactly five** PD-4a blocks (pok-sweep, metrics-watch, skill-check, abnormality-check, disk-sweep) | ✅ |
 | per-lane fields | `status`, `measured_at`, `recovery` (+ full PD-4a detail in the run file: `summary`, `metrics`, `actions_taken`, `recommendations`, `evidence`) | ✅ |
 | recommendation classes | `auto_fix_now` (1) / `needs_emperor_word` (6) / `route_to_lane` (10) — **never collapsed** | ✅ |
-| artifact root | `/home/nea/agents-ensemble/.agents/maintenancer/RESULTS/` (LIVE INSTALL) | ✅ AC8 |
+| artifact root | `<abs-path>` (LIVE INSTALL) | ✅ AC8 |
 
 ### 5.2 The report's summary section (verbatim)
 
 ```
-- run_id: `ckpt-20261122_211850382091-68589da3` (minted by report-writer, BR-14 primary rung: `/home/nea/ensemble-src/.venv/bin/python` → `daemon/services/maintenance_run_identity.py:new_maintenance_run_id()`)
+- run_id: `ckpt-20261122_211850382091-68589da3` (minted by report-writer, BR-14 primary rung: `<canonical-venv>` → `daemon/services/maintenance_run_identity.py:new_maintenance_run_id()`)
 - run_token: `run-manual-20261122T204859Z` (envelope linkage — recorded in run, receipt, and INDEX row so dedup survives re-mints)
 - trigger_type: `manual` (VERBATIM from envelope; never derived, never read from a DB)
 - started_at: 2026-11-22T20:48:59Z (manual trigger; one-shot task_schedule arm 20:32:52Z)
@@ -455,7 +455,7 @@ Full lane detail (verbatim PD-4a blocks): `run-ckpt-20261122_211850382091-68589d
 - overall_status: `degraded` — 1 ok, 1 degraded, 3 failed; two failed lanes recovered by orchestrator supplements, one unrecoverable
 - deadline: all five lanes resolved before deadline; NO watchdog/long-tool-nudge wake fired (lanes resolved 20:55:04Z–21:12:14Z)
 - writer: run-report-writer (L0 rung); write order honored: run → receipt → INDEX last
-- artifact root: `/home/nea/agents-ensemble/.agents/maintenancer/RESULTS/` — LIVE INSTALL (v0.31.31, PostgreSQL; see `/home/nea/agents-ensemble/data/ensemble.json`). `/home/nea/ensemble-src` is the SOURCE CHECKOUT (venv + run-identity helper + this run's disk-sweep evidence live there). Root correction proven this run by lane-abnormality-check.
+- artifact root: `<abs-path>` — LIVE INSTALL (v0.31.31, PostgreSQL; see `<abs-path>`). `<abs-path>` is the SOURCE CHECKOUT (venv + run-identity helper + this run's disk-sweep evidence live there). Root correction proven this run by lane-abnormality-check.
 ```
 
 **Five PD-4a lane blocks present in the run file** (each with `summary`, `metrics`/`actions_taken`,
@@ -466,7 +466,7 @@ Full lane detail (verbatim PD-4a blocks): `run-ckpt-20261122_211850382091-68589d
 ```markdown
 # Central Maintenance Run INDEX
 
-Ledger of weekly-run top-level artifacts at this root (LIVE INSTALL `/home/nea/agents-ensemble`). One row per run_id; appended by run-report-writer after run → receipt. `run_token` is recorded per row so dedup survives report-writer re-mints. Evidence roots are per-run and may be split across the live install and the source checkout (`/home/nea/ensemble-src`) — see the run file for the verbatim split.
+Ledger of weekly-run top-level artifacts at this root (LIVE INSTALL `<abs-path>`). One row per run_id; appended by run-report-writer after run → receipt. `run_token` is recorded per row so dedup survives report-writer re-mints. Evidence roots are per-run and may be split across the live install and the source checkout (`<abs-path>`) — see the run file for the verbatim split.
 
 | run_id | run_token | trigger_type | started_at | ended_at | overall_status | run_file | receipt_file |
 |---|---|---|---|---|---|---|---|
@@ -480,7 +480,7 @@ Write order honored: **run → receipt → INDEX last** ✅.
 ## 6. LIST DOOR
 
 ```
-$ curl -s -w '\nHTTP %{http_code} content-type=%{content_type}\n' http://127.0.0.1:8079/api/maintenance-reports
+$ curl -s -w '\nHTTP %{http_code} content-type=%{content_type}\n' http://<host>:<port>/api/maintenance-reports
 {"detail":{"error":"AUTH_NOT_CONFIGURED","message":"Auth not configured (fail-closed)"}}
 ---HTTP 503--- content-type=application/json
 ```
@@ -509,22 +509,22 @@ The `.md` renderer wraps the artifact in the live-views HTML shell (FE-renderabl
 
 ---
 
-## 7. AFTER-PICTURE + /tmp discipline
+## 7. AFTER-PICTURE + `<scratch>` discipline
 
 | Metric | PRE | POST | Verdict |
 |---|---|---|---|
 | `ensemble-hbk-*` files | 13 459 | **13 459** | ✅ identical |
 | `ensemble-hbk-*` bytes | 51 310 | **51 310** | ✅ identical |
 | `ensemble-hbk-*` **populated** (>0 B) | 308 | **308** | ✅ **ALL POPULATED FILES RETAINED** |
-| `/tmp/gate-hbk-base*` bytes | 357 808 776 | **357 808 776** | ✅ identical |
-| `/tmp/gate-hbk-base*` inodes | 19 194 | **19 194** | ✅ identical |
-| `/tmp` total bytes | 52 220 860 451 | 52 380 993 051 | +160 132 600 |
-| `/tmp` total inodes | 2 151 686 | 2 152 967 | +1 281 |
+| `<scratch>*` bytes | 357 808 776 | **357 808 776** | ✅ identical |
+| `<scratch>*` inodes | 19 194 | **19 194** | ✅ identical |
+| `<scratch>` total bytes | 52 220 860 451 | 52 380 993 051 | +160 132 600 |
+| `<scratch>` total inodes | 2 151 686 | 2 152 967 | +1 281 |
 
 **Delta attribution:** this leg's own scratch footprint is **7 580 881 B / 14 inodes**
-(`/tmp/p5b-20261122T204234Z`). The remainder (+152.5 MB / +1 267 inodes) is **other lanes' traffic on this
-host** (`/tmp/pytest-of-nea` 3.88 GB, `/tmp/flipprep-leg4` 958 MB, `/tmp/vkey-emulator.log`, kotlin-daemon
-logs, `/tmp/wt-list.txt`) — **not** this run. The disk lane itself performed **ZERO deletions**
+(`<scratch>`). The remainder (+152.5 MB / +1 267 inodes) is **other lanes' traffic on this
+host** (`<scratch>` 3.88 GB, `<scratch>` 958 MB, `<scratch>`, kotlin-daemon
+logs, `<scratch>`) — **not** this run. The disk lane itself performed **ZERO deletions**
 (`actions_taken: none (reads only)`, "envelope forbade"), and the hbk classes + gate-hbk-base are
 byte-for-byte identical, which is the proof that the empty-hbk sweep was **eligible but NOT executed**
 (`auto_fix_now … eligible, NOT executed`).
@@ -535,7 +535,7 @@ byte-for-byte identical, which is the proof that the empty-hbk sweep was **eligi
 
 ```
 $ tr '\0' ' ' < /proc/806181/cmdline
-/home/nea/agents-ensemble/releases/v0.31.34/ensemble-prod        ← exact-target verified BEFORE kill
+<abs-path>        ← exact-target verified BEFORE kill
 $ kill -TERM 806181      (21:22:39Z)
 GONE after 3s ; confirmed gone
 $ ss -ltn | grep ':8079'   → (my port 8079 free)
@@ -599,7 +599,7 @@ file-level delta is the live daemon's own concurrent journal appends.**
 |---|---|---|---|
 | **F1** | **The staged release does not ship `docs/`.** `releases/v0.31.34/` contains `agents/ daemon/ config.yaml frontend/ guidelines/ plugins/ scripts/ manifest.json launcher.sh` — but **no `docs/runbooks/`**, so the canonical manual-trigger runbook is NOT in the release artifact. This leg had to read the branch worktree copy (the dispatch brief's sanctioned fallback). | **major** (operator-facing deliverable absent from the artifact) | release lane / stage.sh manifest |
 | **F2** | The chain's `weekday` knob is evaluated against the **UTC** date of `run_at_utc` while the window is a **local ICT** clock window — a "Sunday 01:00–05:00" chain actually fires **Monday 04:15 ICT** (2026-11-28T21:15Z = 2026-11-29 04:15 ICT). Self-consistent with the P5A picker, but operator-surprising. | minor (doc clarity) | plan / operator docs |
-| **F3** | **Lane evidence roots SPLIT across two roots.** The report + receipt + INDEX landed in the LIVE INSTALL root (AC8 ✅), but the **disk-sweep lane wrote its 12 evidence files to `/home/nea/ensemble-src/.agents/maintenancer/RESULTS/evidence/…`** (the SOURCE CHECKOUT) while the **abnormality lane wrote to the install root**. Root resolution for a *lane child* is agent/cwd-dependent, unlike the writer's. Both paths are recorded absolutely in the receipt (verbatim, nothing moved) — but the "PROMOTE-STABLE root" guarantee currently holds only for the three top-level artifacts. | **major** (AC8 surface-split; the disk lane's evidence would be lost by a checkout reset) | maintenance-seed root resolver / lane prompt |
+| **F3** | **Lane evidence roots SPLIT across two roots.** The report + receipt + INDEX landed in the LIVE INSTALL root (AC8 ✅), but the **disk-sweep lane wrote its 12 evidence files to `<abs-path>/.agents/maintenancer/RESULTS/evidence/…`** (the SOURCE CHECKOUT) while the **abnormality lane wrote to the install root**. Root resolution for a *lane child* is agent/cwd-dependent, unlike the writer's. Both paths are recorded absolutely in the receipt (verbatim, nothing moved) — but the "PROMOTE-STABLE root" guarantee currently holds only for the three top-level artifacts. | **major** (AC8 surface-split; the disk lane's evidence would be lost by a checkout reset) | maintenance-seed root resolver / lane prompt |
 | **F4** | **`GET /api/maintenance-reports` returns 503 `AUTH_NOT_CONFIGURED` on any auth-OFF deployment** (the shipped default). The FE Report page cannot read the run list unless the deployment enables auth. The door's fail-closed posture is *correct* (BR-17), but it means the AC8 list-door surface is only reachable on an auth-enabled install. | **major** (AC8 list door unreachable by default) | FE + auth posture decision |
 | **F5** | `pok-sweep` **fails on the live leg**: the spawned child's `project_id` does not bind (child resolved `__system_default__`), `pok_query` refuses `pok_default_project` (AC10), the re-dispatch escape valve is exhausted, and the orchestrator seat is non-scoped too — so **no** orchestrator supplement is possible. Real, reproducible, invisible to the static matrix. | **major** (lane non-functional) | instance→project resolution for `pok_*` in daemon-global dispatch |
 | **F6** | `metrics-watch` and `skill-check` failed as *children* (the `metrics_read` / `skill_*` families are absent from the `explorer` child surface) and were rescued by orchestrator supplements — i.e. the run's correctness currently depends on the orchestrator seat's broader tool surface. | major | agent seat / tool registration |
@@ -612,25 +612,25 @@ file-level delta is the live daemon's own concurrent journal appends.**
 
 ```bash
 # 1. boot the frozen binary with the scrubbed env (see §1.2 for the exact set/scrub lists)
-P5B_SCRATCH=/tmp/p5b-<ts> P5B_PIDFILE=$SCRATCH/daemon.pid \
-  setsid bash -c 'exec bash /tmp/p5b-boot.sh' > /tmp/p5b-boot-<ts>.log 2>&1 < /dev/null &
+P5B_SCRATCH=<scratch><ts> P5B_PIDFILE=$SCRATCH/daemon.pid \
+  setsid bash -c 'exec bash <scratch>' > <scratch><ts>.log 2>&1 < /dev/null &
 # 2. tier-1 DB config (mode 600, NO password — env wins)
 cat > $SCRATCH/data/ensemble.json <<'JSON'
 { "database": "postgres",
-  "postgres": {"host":"127.0.0.1","port":5432,"db":"ensemble_dev","user":"ensemble_dev_app","password":""},
+  "postgres": {"host":"127.0.0.1","port":<pg-port>,"db":"ensemble_dev","user":"ensemble_dev_app","password":""},
   "sqlite": {"instances_db":"./data/instances.db","checkpoints_db":"./data/checkpoints.db"} }
 JSON
 # 3. the canonical manual trigger (the runbook's invocation, byte-exact)
-curl -s -X POST http://127.0.0.1:8079/api/schedules -H 'Content-Type: application/json' --data-binary @payload.json
+curl -s -X POST http://<host>:<port>/api/schedules -H 'Content-Type: application/json' --data-binary @payload.json
 # 4. read the receipt
-cat /home/nea/agents-ensemble/.agents/maintenancer/RESULTS/receipt-<run_id>.md
+cat <abs-path><run_id>.md
 ```
 
-**Scratch artifacts (this leg):** `/tmp/p5b-boot-20261122T204234Z.log` (attempt 1, the refusal),
-`/tmp/p5b-boot-20261122T204234Z-attempt2.log` (the green boot, 175 KB),
-`/tmp/p5b-20261122T204234Z/` (scratch data/logs/cwd + `ensemble.json`),
-`/tmp/p5b-env-probe.sh` + `/tmp/p5b-env-probe-<pid>.log` (the env proof),
-`/tmp/p5b-boot.sh` (the launcher), `/tmp/p5b-trigger-payload.json` (the exact request body).
+**Scratch artifacts (this leg):** `<scratch>` (attempt 1, the refusal),
+`<scratch>` (the green boot, 175 KB),
+`<scratch>` (scratch data/logs/cwd + `ensemble.json`),
+`<scratch>` + `<scratch><pid>.log` (the env proof),
+`<scratch>` (the launcher), `<scratch>` (the exact request body).
 
 ---
 
@@ -646,7 +646,7 @@ binary against the dev DB:
 5. **report + receipt + INDEX land in the PROMOTE-STABLE install root** (AC8 ✅), the receipt carries
    **`trigger_type: manual` round-tripped from the message-body token**, the five PD-4a lane blocks and the
    three recommendation classes;
-6. the `/tmp` picture is **byte-identical** across the run (populated hbk files all retained);
+6. the `<scratch>` picture is **byte-identical** across the run (populated hbk files all retained);
 7. the daemon shut down cleanly on its exact PID and the **live install's promote state is unchanged**.
 
 **Carried:** F1 (runbook not shipped in the release), F3 (lane evidence-root split), F4 (list door 503 on

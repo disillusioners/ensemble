@@ -45,4 +45,4 @@ overlays. All tester commits go path-limited (`git add -- <explicit paths>`), ne
 - Playwright JS-level `request.headers` is NOT wire evidence (drops sec-fetch-*, hides Set-Cookie
   on 3xx). Use a CDP session (`requestWillBeSent*`/`responseReceived*`) for closure-grade browser
   proofs. Working recipe: `assets/2026-11-09-views-session-bypass/g1/scripts/g1_browser_cdp.py`
-  (/tmp/pwenv playwright 1.64.1 + executable_path to chromium-1223).
+  (`<scratch>` playwright 1.64.1 + executable_path to chromium-1223).

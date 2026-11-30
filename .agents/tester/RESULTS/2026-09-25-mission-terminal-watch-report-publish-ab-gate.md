@@ -4,9 +4,9 @@ Date: 2026-09-25 (gate window 19:58–21:00 UTC)
 Branch: `fix/mission-terminal-watch-report-publish` @ `fe9692ad` (local-only; not pushed/merged by tester)
 Base: `db71500a` (v0.14.2 tip)
 Commission commits: `6e4e6171` (C1+C2+C3) → `fe71e450` (fixback 1) → `fe9692ad` (fixback 2)
-Workdir: /home/nea/ensemble-src
+Workdir: `<abs-path>`
 Worker instances: base-leg `79294c14`, feature-leg `e4520bcd`, spotchecks `82cb659f`, flake/parity `27c506eb`, boot `0c7a98a0`, concurrency pack `1d6fa980`
-Evidence logs: `/tmp/abgate-base-db71500a-run.log`, `/tmp/abgate-feature-fe9692ad-run.log`, `/tmp/abgate-wave2-logs/` (25 matrix logs + parity + collect), `/tmp/abgate-boot.log`, `/tmp/abgate-concurrency-pack.log`
+Evidence logs: `<scratch>`, `<scratch>`, `<scratch>` (25 matrix logs + parity + collect), `<scratch>`, `<scratch>`
 
 ## VERDICT: ✅ PASS — CLEARED FOR MERGE (giter --no-ff merge + push)
 
@@ -18,7 +18,7 @@ Zero feature-only (NEW-at-feature) failures across the full `tests/job_queue/` A
 
 Invocation (identical shape both legs, POSTGRES_*/SSL_CERT_* scrubbed and verified empty, `-q --tb=short -p no:cacheprovider`, `timeout 1500` command-level cap — documented deviation from the 5-min pack cap, mandated by the full-dir gate and applied identically to both legs; pytest-timeout absent from venv, noted):
 
-- **Base leg:** detached worktree `/tmp/abgate-base-db71500a` @ `db71500a`, `PYTHONPATH`-pinned, `daemon.__file__` verified resolving INSIDE the worktree (editable-install trap avoided). 1934 collected → **19F / 1874P / 0E / 38S / 3deselect**, 251.59s.
+- **Base leg:** detached worktree `<scratch>` @ `db71500a`, `PYTHONPATH`-pinned, `daemon.__file__` verified resolving INSIDE the worktree (editable-install trap avoided). 1934 collected → **19F / 1874P / 0E / 38S / 3deselect**, 251.59s.
 - **Feature leg:** main checkout @ `fe9692ad` on the feature branch (HEAD verified, untouched). 1941 collected → **16F / 1884P / 0E / 38S / 3deselect**, 271.95s. (+7 collected = new commission pin file.)
 
 ### Failure adjudication table
@@ -33,7 +33,7 @@ Invocation (identical shape both legs, POSTGRES_*/SSL_CERT_* scrubbed and verifi
 | 6 | TestJobAnswerRegistration::test_create_job_tools_returns_job_answer (test_job_answer_tool.py:676) | RED | RED | Pre-existing — 'job_resume' vs 'job_answer' registration-order drift |
 | 7 | TestObserverSkipsTerminated::test_observer_skips_terminated_status (test_job_feedback_observer.py:328) | RED | RED | Pre-existing — observer consults JQS on TERMINATED |
 | 8 | TestJoberWatchIntegration::test_tool_registration (test_jober_watch_integration.py:686) | RED | RED | Pre-existing — tool surface 24≠22 AT BASE (predates commission; consistent with job_pause/job_resume landing on latest) |
-| 9 | TestJoberWatchIntegration::test_ensure_dev_sh_still_works (:878) | RED | RED | Pre-existing env-defect — hardcoded macOS path `/Users/nguyenminhkha/…` (b1_wc hardcoded-cwd family) |
+| 9 | TestJoberWatchIntegration::test_ensure_dev_sh_still_works (:878) | RED | RED | Pre-existing env-defect — hardcoded macOS path `<abs-path>…` (b1_wc hardcoded-cwd family) |
 | 10 | TestJobWatcherRepository::test_add_watch_creates_record (:944) | RED | RED | Pre-existing — default watch_events drift; `'settled'` present AT BASE (10-item actual vs pinned canonical 5-token) → vocabulary change predates db71500a |
 | 11 | TestObserverObserverBehavior::test_observer_completion_then_termination_skips_termination (test_phase2_feedback_verify.py:497) | RED | RED | Pre-existing — same terminated-skip family as #7 |
 | 12 | TestStaleTaskRecoveryWedgeHook::test_wedge_resolver_end_to_end_for_dead_letter_root (test_round2_council_fixes.py:935) | RED | RED | Pre-existing — deprecated `asyncio.get_event_loop()` RuntimeError |
@@ -60,7 +60,7 @@ Invocation (identical shape both legs, POSTGRES_*/SSL_CERT_* scrubbed and verifi
 
 - ensure.md in-scope items executed (Core static + boot probe); release-gate E2E (real LLM) intentionally out of scope for a fix-branch gate.
 - Static: `dev.sh:102` carries `--timeout-graceful-shutdown 10` ✅ (Core-Critical requirement).
-- Boot: `./dev.sh` → `http://localhost:8079/api/health` **HTTP 200 at t=6s** — `{"status":"healthy","uptime_seconds":1.329,"version":"0.14.2","current_database":"postgres",…}`; log shows `localhost:5432/ensemble_dev` (LOCAL DEV).
+- Boot: `./dev.sh` → `http://<host>:<port>/api/health` **HTTP 200 at t=6s** — `{"status":"healthy","uptime_seconds":1.329,"version":"0.14.2","current_database":"postgres",…}`; log shows `<host>:<pg-port>/ensemble_dev` (LOCAL DEV).
 - **Scrub proven necessary:** pre-scrub env held `POSTGRES_DB=ensemble_prod`, `POSTGRES_HOST=10.44.0.2`, `POSTGRES_USER=ensemble`, `POSTGRES_PORT=5432`, `POSTGRES_PASSWORD=***` — exactly the LIVE-DB incident signature from 2026-09-21. Post-scrub `printenv | grep POSTGRES_` empty; daemon resolved to `ensemble_dev`. Backlog-clear ran against the dev DB and found 0/0 (safe).
 - Port safety: 8088 never bound/touched; 8079 owned exclusively by the gate's own dev.sh tree (PID descent verified); all 7 tree PIDs exited at t=2s on TERM (no KILL escalation); 8079 free after. Live (9797) / demo (7979) daemons untouched.
 - Graceful-shutdown sequence verified end-to-end (`WorkerPool stopped` → … → `Graceful shutdown complete`).
@@ -86,7 +86,7 @@ The ~60ms Task.result commit-visibility race class did not manifest in any of 25
 | Requirement | Status | Evidence |
 |---|---|---|
 | Core: no regressions in changed scope | ✅ PASS | Full-dir A/B §1 — 0 feature-only failures (method note: full-dir-per-merge lesson governs the job_queue lane; leader-mandated) |
-| Core: deadlock/concurrency integrity (concurrency_atomic_unit_test; observer race coverage) | ✅ PASS | 98P/0F/74S in 58.59s @ fe9692ad — exact baseline match (2026-09-24: 98P/0F/74S/60.86s); all 13 pack files incl. observer_race1/correlation/late_msg ran; dual-layer timeout (300 outer / 280 inner, neither hit); POSTGRES-scrubbed (`env -u`, live-DB ambient signature stripped again); log /tmp/abgate-concurrency-pack.log |
+| Core: deadlock/concurrency integrity (concurrency_atomic_unit_test; observer race coverage) | ✅ PASS | 98P/0F/74S in 58.59s @ fe9692ad — exact baseline match (2026-09-24: 98P/0F/74S/60.86s); all 13 pack files incl. observer_race1/correlation/late_msg ran; dual-layer timeout (300 outer / 280 inner, neither hit); POSTGRES-scrubbed (`env -u`, live-DB ambient signature stripped again); log `<scratch>` |
 | Core: sync-DB-off-event-loop | ✅ PASS | Covered by the same pack run (thread-identity tests green) |
 | Core: dev.sh `--timeout-graceful-shutdown 10` | ✅ PASS | dev.sh:102 (§2) |
 | Release Gate (full non-integration suite; E2E real-LLM) | — NOT RUN | Out of scope: fix-branch verification, not a release; excluded by commissioned plan |
@@ -107,7 +107,7 @@ ensure.md Improvement Notices: none — no requirement method contradicted pack/
 ## 6. Collection (full repo, feature HEAD) — **zero NEW collection errors**
 
 - Naive `pytest --collect-only` aborts: `test/packs/wc_wake_off_bytecompat_probe_test.py:79` `sys.exit(1)` at import (pre-existing; file from `fe64ea06`, ancestor of base; unchanged in commission range). Behind it, a SECOND pre-existing abort: `tests/packs/g7_unique_index_smoke_test.py:121` `sys.exit(0)` at import (tracked, byte-identical at base).
-- Completed walk (both above ignored): **23,174 collected (715 deselected), 2 collection errors — both pre-existing environment artifacts, identical at base**: (1) `test/packs/vscode_e2e_browser_test.py` ModuleNotFoundError playwright; (2) `tests/e2e/test_context_injection_hybrid.py` import-time live HTTP probe to localhost:8079 (no daemon; correctly not started per safety rules).
+- Completed walk (both above ignored): **23,174 collected (715 deselected), 2 collection errors — both pre-existing environment artifacts, identical at base**: (1) `test/packs/vscode_e2e_browser_test.py` ModuleNotFoundError playwright; (2) `tests/e2e/test_context_injection_hybrid.py` import-time live HTTP probe to `<host>`:`<port>` (no daemon; correctly not started per safety rules).
 - Known pre-existing sqlite-boot migration finding remains out of scope per commission.
 
 ## 7. Non-blocking findings (for the record / follow-up routing)

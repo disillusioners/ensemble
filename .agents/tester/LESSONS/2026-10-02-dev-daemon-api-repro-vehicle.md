@@ -9,9 +9,9 @@ Reusable mechanics for any future gate that must verify dispatch-lane behavior (
 `<meta>{"load_skill": ...}</meta>` tags are parsed ONLY on the internal_agent message lane (`daemon/services/instance_messaging.py:2802`; parser `daemon/services/skill_meta_parser.py:31-86`). POST /api/instances/{id}/messages does NOT parse meta tags (they pass through verbatim to the LLM). To exercise the real skill-injection + capability pre-flight path (e.g. F1-class defects): create an agent instance ON the target daemon via `POST /api/instances {"agent_id":"tester"}` and instruct it to use its genuine `send_message(..., load_skill=...)` tool. Driver (tester 91205f38) → child (worker) worked cleanly; dispatch→final-report ≈70s.
 
 ## 3. Dev-lane daemon boot recipe (this host)
-- Dev DB = LOCAL PG `127.0.0.1:5432/ensemble_dev` (NOT the remote 10.44.0.2 that live/demo use). Local role `ensemble` password may drift from the live `.env` value → symptom: daemon exits 78 (`_EXIT_BOOT_DB_AUTH_REFUSED`); fix = local-only `ALTER ROLE` re-alignment (dev-lane, disclose in fences).
+- Dev DB = LOCAL PG `<host>:<pg-port>/ensemble_dev` (NOT the remote 10.44.0.2 that live/demo use). Local role `ensemble` password may drift from the live `.env` value → symptom: daemon exits 78 (`_EXIT_BOOT_DB_AUTH_REFUSED`); fix = local-only `ALTER ROLE` re-alignment (dev-lane, disclose in fences).
 - Boot from the worktree with worktree `.venv`: `set -a; . ~/agents-ensemble/.env; set +a; export ENSEMBLE_SELF_ENV=dev POSTGRES_HOST=127.0.0.1 POSTGRES_DB=ensemble_dev DAEMON_PORT=8079 PORT=8079 ENSEMBLE_DATA_DIR=<worktree>/data_dev PERSISTENCE_DB_PATH=<worktree>/data_dev/instances.db; unset ENSEMBLE_UPGRADE_*; cd <worktree>; nohup ./.venv/bin/python -m daemon`. NEVER run dev.sh inside a worktree (prod-default traps). Sourcing live .env at runtime (never embedding values) also gives the dev daemon working LLM keys.
-- Recipe artifact kept at /tmp/dev-daemon-8079-recipe.sh (sanitized). Verify identity after boot: /proc/<pid>/environ (FILTERED by var name — see #6), cwd, livez version.
+- Recipe artifact kept at `<scratch>` (sanitized). Verify identity after boot: /proc/<pid>/environ (FILTERED by var name — see #6), cwd, livez version.
 
 ## 4. API shapes worth remembering
 - `GET /api/mcp-servers` (dash, not underscore). `GET /api/skills` lists project-scoped only (empty on fresh dev) — use `GET /api/skill-bank` or `GET /api/skills/{id}/view`, or query the DB for `requirement_json` (bash-requiring skills on 2026-10-02: opendesign-verify {mcp:[opendesign],tools:[bash]}, install-opendesign {tools:[bash,instance]}).
@@ -20,7 +20,7 @@ Reusable mechanics for any future gate that must verify dispatch-lane behavior (
 
 ## 5. Worktree venv traps (A/B classification)
 - PYTHONPATH pinning a foreign venv at a different cwd can silently resolve `daemon` to the MAIN checkout (editable hook wins over PYTHONPATH in some layouts). Fallback that always works: fresh `uv venv .venv && uv sync` inside the throwaway worktree. Always verify `import daemon; print(daemon.__file__)` from the actual run cwd before trusting an A/B leg.
-- Base-SHA A/B via `git worktree add --detach /tmp/wt-base-<sha> <sha>` + `worktree remove --force` after — cheap and leaves the lane untouched (verify branch/HEAD/clean afterwards).
+- Base-SHA A/B via `git worktree add --detach <scratch><sha> <sha>` + `worktree remove --force` after — cheap and leaves the lane untouched (verify branch/HEAD/clean afterwards).
 
 ## 6. OpSec lessons
 - NEVER dump `/proc/<pid>/environ` unfiltered — one worker leaked real key values into its transcript (no file persistence; PB-F1 exposure class). Always `tr '\0' '\n' | grep -E '^(NAME1|NAME2)='`.

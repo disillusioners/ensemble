@@ -1,7 +1,7 @@
 # Test Report: ck-redesign-2026q4 — checkpoint-cleanup wizard e2e + AC-15 runtime verification
 
 Date: 2026-10-02T01:26Z
-Worktree: `/home/nea/ensemble-worktrees/ck-ui-test` (branch `feature/checkpoint-cleanup-ui-redesign`)
+Worktree: `<abs-path>` (branch `feature/checkpoint-cleanup-ui-redesign`)
 Base `f469dccf` → test commit **`b56e290a`** (9 files, +646/−10, test-only + axe devDep; NOT pushed — giter's lane)
 Worker instances: `2edd1e13` (infra/discovery, no skill) · `88172066` (e2e pack, `e2e-test`) · `6081a92a` (unit regression, `test-pack-execution`) · `08e35aa4` (evidence verify, no skill)
 Spec contract: `.agents/designer/specs/maintenance-checkpoint-cleanup-redesign.md` @ `386da2c3` (pin `4c6fe34a`), §10 + AC-15 clause.
@@ -50,7 +50,7 @@ Preserved anchors: `ck-last-skipped-summary` (Step-1 landing, legacy test 6 ~L35
 Flow: open page → Status Strip visible → Continue (Step 1) → dry-run (Step 2) → review summary → Continue (Step 3) → execute → poll → Step 4 "Run completed" + "Bytes freed" + `ck-back-to-start-btn` visible.
 
 ## Isolation & Leak Safety
-- Worktree venv isolation proven: `daemon.__file__` → `/home/nea/ensemble-worktrees/ck-ui-test/daemon/__init__.py`.
+- Worktree venv isolation proven: `daemon.__file__` → `<abs-path>`.
 - Isolated stack 4299 (FE) / 8099 (daemon) / 15432 (disposable PG); `ENSEMBLE_SELF_ENV=dev` on all backend processes; ports 4199/8079 untouched; 8088 never approached.
 - Post-run leak checks clean: no `pg_e2e_maint_*` dirs, no daemon pid files, no orphan uvicorn; ports freed.
 - Jest worker HEAD discipline: f469dccf before/after (unchanged); e2e commit is the only tree change.

@@ -26,7 +26,7 @@ Base and head legs overlapping on one 16-CPU host produced ~90 partition-flake d
 
 ## 4. Post-daemon-restart "stuck RUNNING" workers: monitor before terminating; NEVER pause
 
-After a daemon restart, dispatched workers parked on lost tool-result pairings showed status RUNNING with zero turns for hours — yet **self-recovered via checkpoint resume and delivered complete evidence** (both lanes did). Watch `/tmp` artifact mtimes and child pytest processes before declaring death.
+After a daemon restart, dispatched workers parked on lost tool-result pairings showed status RUNNING with zero turns for hours — yet **self-recovered via checkpoint resume and delivered complete evidence** (both lanes did). Watch `<scratch>` artifact mtimes and child pytest processes before declaring death.
 
 **`pause_instance` on such instances correlated with daemon crashes 2-for-2** (anomaly `ed3f806a`, major) — each attempt took the self-system down and returned `[Tool execution interrupted (daemon restart/crash)]`. Recovery route that worked: leave them alone, or route a fresh salvage worker at the disk artifacts.
 

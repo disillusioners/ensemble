@@ -1,5 +1,5 @@
 === fixture blob metadata (HEAD blob) ===
-1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd  /tmp/R3_G6b_fixture_blob.json
+1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd  <scratch>
 size=36774
 row_count= 5 content_chars_total= 22691
 export_time = "2026-11-30T02:59:58.067219+00:00"

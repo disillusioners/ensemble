@@ -11,12 +11,12 @@
 # using the UNIT serializer format (test_live_views_public_lane.py:2149).
 #
 # FENCING (critical-note convention): all mutable state lives under ONE
-# mktemp root /tmp/lv-parity-s1.*; DELETION IS ESCAPE-GUARDED. No
+# mktemp root <scratch>*; DELETION IS ESCAPE-GUARDED. No
 # HOME-derived / live-shaped install paths are ever resolved. Cleanup kills
 # ONLY the process group this script started, and only after verifying the
 # bound port is 8085 held by that group. Port 8088 is NEVER touched.
 #
-# DB: dev PG ensemble_dev @ 127.0.0.1:5432 (from the fenced .env; boot is
+# DB: dev PG ensemble_dev @ <host>:<pg-port> (from the fenced .env; boot is
 # ABORTED unless POSTGRES_DB == ensemble_dev — never ensemble_prod).
 # KEY: fresh drill-only SYSTEM_ENCRYPTION_KEY minted per run.
 # ============================================================================
@@ -33,8 +33,8 @@ if [ ! -f "$WT/.env" ] || [ ! -d "$WT/daemon" ] || [ ! -x "$WT/.venv/bin/python"
 fi
 
 # ── 0. fence ────────────────────────────────────────────────────────────────
-DRILL_TMP="$(mktemp -d /tmp/lv-parity-s1.XXXXXX)"
-case "$DRILL_TMP" in /tmp/lv-parity-s1.*) ;; *) echo "FENCE FAIL: $DRILL_TMP"; exit 99;; esac
+DRILL_TMP="$(mktemp -d <scratch>)"
+case "$DRILL_TMP" in <scratch>*) ;; *) echo "FENCE FAIL: $DRILL_TMP"; exit 99;; esac
 VIEWS_ROOT="$DRILL_TMP/views"
 mkdir -p "$VIEWS_ROOT"
 # Mandated fixture: hello.md, exactly `# parity hello` + newline (15 bytes)
@@ -49,7 +49,7 @@ trap 'rc=$?
     sleep 2
     kill -KILL -- -"$BOOT_PID" 2>/dev/null
   fi
-  case "$DRILL_TMP" in /tmp/lv-parity-s1.*) rm -rf "$DRILL_TMP";; esac
+  case "$DRILL_TMP" in <scratch>*) rm -rf "$DRILL_TMP";; esac
   exit $rc' EXIT
 
 # ── 1. fenced env ───────────────────────────────────────────────────────────
@@ -92,7 +92,7 @@ BOOT_PID=$!
 echo "== booting daemon pgid=$BOOT_PID (log: $BOOT_LOG)"
 UP=0
 for i in $(seq 1 90); do
-  if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:8085/views/livez"; then UP=1; break; fi
+  if curl -s -o /dev/null --max-time 2 "http://<host>:<port>/views/livez"; then UP=1; break; fi
   if ! kill -0 "$BOOT_PID" 2>/dev/null; then echo "== BOOT DIED after ${i}s"; break; fi
   sleep 1
 done
@@ -112,7 +112,7 @@ if [ -n "$LISTENER_PID" ] && [ "$LISTENER_PID" != "$BOOT_PID" ]; then
   fi
 fi
 
-BASE="http://127.0.0.1:8085"
+BASE="http://<host>:<port>"
 
 # ── 4. real-wire captures ───────────────────────────────────────────────────
 capture() { # capture <label-slug> <url> [HEAD]

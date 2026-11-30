@@ -1,7 +1,7 @@
 # Decision Module P1 (SHADOW-ONLY) — Functional Gate Report
 
 - **Date**: 2026-11-09
-- **Worktree**: `/home/nea/ensemble-src-wt-decision-module-p1`
+- **Worktree**: `<worktree>`
 - **Branch / HEAD verified**: `feature/decision-module-p1` @ `6c2985a1cd7d09f211187726421237bd2ca07575` (= `6c2985a1c`)
 - **Base**: `818411107` (proven ancestor via `git merge-base --is-ancestor`)
 - **Gate tier**: Tier 2 (the diff touches `daemon/manager.py`, a core seam on ensure.md's mechanical path-prefix list) → whole-tree dual-side base-proven leg mandatory, in addition to the leader's enumerated scoped leg
@@ -52,7 +52,7 @@ All six load-bearing invariants of the lane were independently proven by executi
 | **D-5** | 🟠 important | `tests/unit/decision/test_council_blockers.py:405-428` + `tests/unit/decision/conftest.py:16` | The ledger pin's discriminating power depends on the db-offload pool having ≥2 workers; with `max_workers=1` the mutant is **0/10 red** ⇒ the pin is silently vacuous under a pool change. It relies on a conftest constant that **does not name that intent** | Ledger RCA mutant-signature matrix | Set the pool **inside the test** + assert ≥2 distinct offload threads reached the RMW; add a barrier-forced overlap leg (timing-free) |
 | **D-6** | 🟡 low | `daemon/services/decision/shadow.py:77-89`, `types.py:524-533` | `sanitize_token("")` returns `sha256:e3b0c442…` (hash of empty), so every success/suppression row renders `failure_class=sha256:e3b0c44298fc1c14` instead of an empty field — "no failure class" is indistinguishable from a token for a grep. The same predicate admits C0 controls / RTL marks in a validated id | G4 finding 2; G7 minor | Observability only |
 | **D-7** | 🟡 low | `daemon/services/decision/overlay.py:658, 688, 697, 704` vs `port.py:63` | `OverlayConsultResult.cost_usd` reports the **client-reported** cost (measured `0.0` where the ledger billed `0.0005`) while the port documents it as "the billed cost of the attempt (0 when no call was made)" | G5 addendum | Contract mismatch; harmless in P1, misleading for P4 |
-| **D-8** | 🟡 low (coverage gap) | `daemon/services/decision/overlay.py:859` | No **shipped store-level** pin for the 200-missing-usage never-zero; transitively protected by the timeout pin, but the direct durable-store assertion existed only in a /tmp probe | G5 addendum | Promote the probe into the pack |
+| **D-8** | 🟡 low (coverage gap) | `daemon/services/decision/overlay.py:859` | No **shipped store-level** pin for the 200-missing-usage never-zero; transitively protected by the timeout pin, but the direct durable-store assertion existed only in a `<scratch>` probe | G5 addendum | Promote the probe into the pack |
 | **D-9** | 🟡 low | `daemon/services/decision/client.py:747-751` + `overlay.py:859` | A usage block with tokens but no price and no operator rate accrues **$0.00 USD**; the token ceiling is then the only binding protection | G5 addendum, measured `delta_usd=0.0, delta_tokens=500` | Not a §11 violation (usage present; degradation visible) — disclose |
 | **D-10** | 🟡 low | `daemon/services/decision/overlay.py:861` | The floor's comment says "carried NO usage at all" while the predicate is `tokens <= 0` (a present-but-unrecognised block also bills) | RECON addendum | Doc-vs-code; safe direction (over-bills) |
 | **D-11** | 🟡 minor | — | **No registered pack** for `tests/unit/decision/` in `.agents/tester/PACKS.md`; no wrapper in `test/packs/` | RECON + G6a | Register a pack (tester-side, post-merge) |

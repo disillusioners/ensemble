@@ -70,7 +70,7 @@ Commits: `6aafc820` (flag removal) + `3d929c8c` (C1/W2 fixes)
 | pg_concurrency_test (full) | 83 | 50 | 33 | 0 |
 | **Total** | **234** | **140** | **94** | **0** |
 
-All 94 skips are Phase 5 CM-removal artifacts (CorrelationManager removed, CM-regression tests obsolete). Connection: PostgreSQL `ensemble_test` available on localhost:5432.
+All 94 skips are Phase 5 CM-removal artifacts (CorrelationManager removed, CM-regression tests obsolete). Connection: PostgreSQL `ensemble_test` available on `<host>`:`<pg-port>`.
 
 ### 5. E2E Workflow Tests (e2e-tests session)
 

@@ -2,7 +2,7 @@
 
 **Branch:** `feat/supervision-detection`
 **HEAD:** `3761332350b6bbd27ff102e60338eb4ddd36fc36`
-**Worktree:** `/home/nea/ensemble-src`
+**Worktree:** `<abs-path>`
 **Mode:** READ-ONLY (no fixes, no commits)
 **Lane:** DEV (port 8079)
 **Run timestamp:** 2026-09-29T14:54:26Z → 14:57:44Z
@@ -100,11 +100,11 @@ POSTGRES_HOST=10.44.0.2
 POSTGRES_PASSWORD=ASiWyJpUMLxm1QaOG1d22iAilph5z
 POSTGRES_PORT=5432
 POSTGRES_USER=ensemble
-SSL_CERT_DIR=/tmp/_MEID24Tp4/certifi
-SSL_CERT_FILE=/tmp/_MEID24Tp4/certifi/cacert.pem
+SSL_CERT_DIR=<scratch>
+SSL_CERT_FILE=<scratch>
 ```
 
-**Scrub wrapper:** `/tmp/supervision-detection-gate/scrub_and_boot.sh`
+**Scrub wrapper:** `<scratch>`
 unsets `ENSEMBLE_UPGRADE_LIVE`, `ENSEMBLE_ROLLBACK_SAFE`, `SSL_CERT_FILE`,
 `SSL_CERT_DIR`, and every `POSTGRES_*` variable inherited by the boot's
 environment, then `exec`s `dev.sh` (the exec replaces the wrapper so signals
@@ -113,7 +113,7 @@ propagate and the scrubbed env is the boot's env). Verified clean before exec:
 
 **Boot invocation:**
 ```
-setsid bash -c '...scrub...; cd /home/nea/ensemble-src; exec bash ./dev.sh'
+setsid bash -c '...scrub...; cd <abs-path>; exec bash ./dev.sh'
 ```
 
 Resulting boot pgid: `178876` (own session, own process group).
@@ -139,7 +139,7 @@ edits. NO `.env` edits (READ-ONLY). After carve-out:
 returned. The local PG state now matches `.env`. **Restore note:** the
 pre-carve-out password is not recoverable via SQL; system admin must reset
 the `ensemble` PG user password if the prior state is desired. Full record
-at `/tmp/supervision-detection-gate/carve-out.log`.
+at `<scratch>`.
 
 ### Health + engine marker — **PASS**
 
@@ -166,14 +166,14 @@ at `/tmp/supervision-detection-gate/carve-out.log`.
 per blueprint note. The reliable engine marker is the boot-log line, which
 appears three times.)
 
-**Engine marker (3 corroborating lines, all `localhost:5432/ensemble_dev`):**
+**Engine marker (3 corroborating lines, all `<host>:<pg-port>/ensemble_dev`):**
 ```
-14:54:38 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: localhost:5432/ensemble_dev
-14:54:39 - daemon.persistence       - INFO - Creating PostgreSQL checkpointer for localhost:5432/ensemble_dev
-14:54:41 - daemon.manager           - INFO - SessionManager initialized with PostgreSQL checkpointer (localhost:5432/ensemble_dev)
+14:54:38 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev
+14:54:39 - daemon.persistence       - INFO - Creating PostgreSQL checkpointer for <host>:<pg-port>/ensemble_dev
+14:54:41 - daemon.manager           - INFO - SessionManager initialized with PostgreSQL checkpointer (<host>:<pg-port>/ensemble_dev)
 ```
 
-Engine marker **PASS** ✅ (matches task requirement: `localhost:5432/ensemble_dev`).
+Engine marker **PASS** ✅ (matches task requirement: `<host>:<pg-port>/ensemble_dev`).
 
 ### supervision_boot advisory — **PASS** (with finding)
 
@@ -413,13 +413,13 @@ None of these anomalies are introduced by `feat/supervision-detection`.
 
 ## Artifact references
 
-- Boot log: `/tmp/supervision-detection-gate/boot.log` (187 lines)
-- livez JSON: `/tmp/supervision-detection-gate/health.json`
-- /api/health JSON: `/tmp/supervision-detection-gate/health-api.json`
-- Boot scrub wrapper: `/tmp/supervision-detection-gate/scrub_and_boot.sh`
-- PGID record: `/tmp/supervision-detection-gate/pgid` (178876)
-- Carve-out log: `/tmp/supervision-detection-gate/carve-out.log`
-- Pre-scrub ambient snapshot: `/tmp/supervision-detection-gate/ambient_pre_scrub.env`
+- Boot log: `<scratch>` (187 lines)
+- livez JSON: `<scratch>`
+- /api/health JSON: `<scratch>`
+- Boot scrub wrapper: `<scratch>`
+- PGID record: `<scratch>` (178876)
+- Carve-out log: `<scratch>`
+- Pre-scrub ambient snapshot: `<scratch>`
 
 ---
 

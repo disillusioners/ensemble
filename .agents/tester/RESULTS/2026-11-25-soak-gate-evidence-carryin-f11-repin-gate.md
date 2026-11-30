@@ -9,7 +9,7 @@
 | **Date** | 2026-11-25 |
 | **Branch / base** | `feature/soak-gate-evidence-carryin` @ `dd007f16d03a1bfa5d399940e438f09a72cdb775` |
 | **Landed** | merge `40301a5e3fae29931d0fd4063666036c01594e39` on `origin/latest` — parents `f418bdd6e2f466ed4b2c7544b6bfd928f92b7798` (first) + `991c41e8c7136092de614f52842b0e5474815fae` (second) |
-| **Verdicts** | tester `0e7ea97e-504c-4848-a39d-2b6e5a61781d` — **PASS** (independent gate) · reviewer `9e18a802-c81f-4fa9-9d42-e0b5cc882f08` — **APPROVE-WITH-CHANGES** (Part 1) / **APPROVE** (Part 2) |
+| **Verdicts** | tester `<uuid>` — **PASS** (independent gate) · reviewer `<uuid>` — **APPROVE-WITH-CHANGES** (Part 1) / **APPROVE** (Part 2) |
 | **Record provenance** | Filed post hoc from instance transcripts (§5). Every git-derivable value below was RE-DERIVED from `origin` on 2026-11-25 at the merge tip `40301a5e3` (`git fetch origin`, no `--tags`, no `--prune`). Runtime outputs (pytest legs, mutation legs, pack legs) are quoted as the tester and reviewer reported them; they were NOT re-executed for this record. |
 
 ## Lane shape (re-derived from git)
@@ -57,9 +57,9 @@ The two soak-gate-mcp-warmup citations reference the canonical checkout's absolu
 
 **The verdict doc.** `.agents/tester/RESULTS/2026-10-28-soak-gate-mcp-warmup-functional-gate.md`: base held the PARTIAL 149-line copy (sha256 `1f432168001384caf20ebe508965865a308ba6ab27ef516b53effc30702a34e0`; "Commission: PARTIAL — Gate 3 base-side digest incomplete"); landed the COMPLETE 166-line copy (sha256 `7500b620d56bbc3859049efd9e51c230d60301672f9563481e1e80499b146634`; "Commission: COMPLETE — Gates 1, 2, 3, 4 all delivered", base digests present). The verdict's **F-11 row exists only in the 166-line version** (0 `F-11` mentions in the 149-line copy; 1 in the COMPLETE copy, line 156): *"Secrets static pin counts the OLD seam (`EXPECTED_SPAWN_SITES` connection_manager×2) — resolution alive behind `resolve_spawn_env`; re-pin to the new seam, NEVER re-add direct calls (double-resolve)"*.
 
-**Source discipline.** Bytes copied verbatim from the byte-verified evidence tree `/home/nea/agents-ensemble/data/evidence/branch-preserve-2026-11-25/` (`MANIFEST-sha256.txt` rows 56–57: `d-feature-soak-gate-mcp-warmup/.agents/shared/analysis-20261026-v0278-soak-failure.md` → `405f4c71…`; `d-feature-soak-gate-mcp-warmup/.agents/tester/RESULTS/2026-10-28-soak-gate-mcp-warmup-functional-gate.md` → `7500b620…`) and cross-checked against the branch tip: manifest == disk == branch == landed (re-verified: the two evidence-tree disk files hash to exactly those values, 203 and 166 lines).
+**Source discipline.** Bytes copied verbatim from the byte-verified evidence tree `<abs-path>` (`MANIFEST-sha256.txt` rows 56–57: `d-feature-soak-gate-mcp-warmup/.agents/shared/analysis-20261026-v0278-soak-failure.md` → `405f4c71…`; `d-feature-soak-gate-mcp-warmup/.agents/tester/RESULTS/2026-10-28-soak-gate-mcp-warmup-functional-gate.md` → `7500b620…`) and cross-checked against the branch tip: manifest == disk == branch == landed (re-verified: the two evidence-tree disk files hash to exactly those values, 203 and 166 lines).
 
-**The trap.** A THIRD copy exists in the canonical checkout — `/home/nea/ensemble-src/.agents/shared/analysis-20261026-v0278-soak-failure.md`, untracked (`??`), 138 lines, sha256 `d109adf2208b6c2ee1be3adfcdb77c333a911fe873fc55890834526c834bf627` — the pre-appendix version, deliberately NOT used.
+**The trap.** A THIRD copy exists in the canonical checkout — `<abs-path>/.agents/shared/analysis-20261026-v0278-soak-failure.md`, untracked (`??`), 138 lines, sha256 `d109adf2208b6c2ee1be3adfcdb77c333a911fe873fc55890834526c834bf627` — the pre-appendix version, deliberately NOT used.
 
 ## 2. The F-11 static re-pin (RED-at-base / GREEN-at-head)
 
@@ -147,7 +147,7 @@ At the merge tip all five agree at **0.31.58**, and that equals max(V_base 0.31.
 
 ## 5. Provenance and residuals
 
-**Produced by:** tester instance `0e7ea97e-504c-4848-a39d-2b6e5a61781d` (independent gate, verdict PASS) and reviewer instance `9e18a802-c81f-4fa9-9d42-e0b5cc882f08` (Part 1 shape adjudication APPROVE-WITH-CHANGES, Part 2 re-gate APPROVE). Both verdicts were recovered from instance transcripts because both instances hit the known revive-wedge (a revived child that already delivered a report cannot terminalize or deliver a second) and their reports were never delivered.
+**Produced by:** tester instance `<uuid>` (independent gate, verdict PASS) and reviewer instance `<uuid>` (Part 1 shape adjudication APPROVE-WITH-CHANGES, Part 2 re-gate APPROVE). Both verdicts were recovered from instance transcripts because both instances hit the known revive-wedge (a revived child that already delivered a report cannot terminalize or deliver a second) and their reports were never delivered.
 
 **The reviewer's catch.** A REAL defect in the leader's original directive: the first mandated counter shape would have been GREEN on the double-resolve regression (measured inverted), because re-adding a direct call ADDS an `ast.Call` node without touching the `ast.Name` dispatch nodes. The composite fixes it (M1 above).
 

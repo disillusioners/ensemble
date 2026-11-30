@@ -4,7 +4,7 @@
 2026-06-21
 
 ## Context
-User requested 3 critical E2E test cases simulating the most frequent user workflows against the live daemon (dev.sh at http://localhost:8079).
+User requested 3 critical E2E test cases simulating the most frequent user workflows against the live daemon (dev.sh at http://`<host>`:`<port>`).
 
 ## What Was Created
 - **File**: `tests/e2e/test_e2e_workflows.py` (742 lines, 3 tests)

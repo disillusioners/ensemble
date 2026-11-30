@@ -1,5 +1,5 @@
 # db-pool gate ladder — interpreter certification
-/home/nea/ensemble-src-wt-tdbp-gate/daemon/__init__.py 9.0.2
+<worktree>/daemon/__init__.py 9.0.2
 ── G0 ──────────────────────────────────────────────
 G0: PASS (BASELINE.md present; both literals resolved — idle-in-txn DISABLED per D-47; the state_change−xact_start metric withdrawn, xact_age_s recorded per D-48)
 ── G1.1 ──────────────────────────────────────────────
@@ -24,8 +24,8 @@ COLLECTED-OK count=40 expected=40
 G1.4: PASS (count=40 asserted from expected-collected.md rows 7,8,9,16,18)
 ── G2.1 ──────────────────────────────────────────────
 COLLECTED-OK count=36 expected=36
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-bd84812b-8997-45e5-8a7c-d39d5c596434/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-bd84812b-8997-45e5-8a7c-d39d5c596434/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
   warnings.warn(
 G2.1: PASS (count=36 asserted from expected-collected.md rows 1,2,5)
 ── G2.2 ──────────────────────────────────────────────
@@ -40,8 +40,8 @@ COLLECTED-OK count=6 expected=6
 G2.3: PASS (count=6 asserted from expected-collected.md rows 4)
 ── G2.4 ──────────────────────────────────────────────
 COLLECTED-OK count=23 expected=23
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-6762afac-5d3e-4a44-9cff-2e0c260054d0/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-6762afac-5d3e-4a44-9cff-2e0c260054d0/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
   warnings.warn(
 G2.4: PASS (count=23 asserted from expected-collected.md rows 1)
 ── G2.5 [postgres] ──────────────────────────────────────────────

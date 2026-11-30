@@ -1,7 +1,7 @@
 # Test Report: Never-Dispatched Husk Recovery Functional Gate
 
 **Date:** 2026-11-29
-**Worktree:** `/home/nea/ensemble-src-wt-husk-recovery`
+**Worktree:** `<worktree>`
 **Branch:** `fix/never-dispatched-husk-recovery`
 **Commit:** `db2db6a5f01de1a683c23a03448f9cb83f2b019f`
 **Base:** `5cc5912f706fda7cc2793973aaf8521aceec19d1`

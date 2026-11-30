@@ -1,10 +1,10 @@
 # G14 — STAGED VERIFICATION of `releases/v0.28.7` (S1–S4) — lane `plane-pm-issue-tools`
 
-**Executed:** 2026-11-02 23:44Z → 2026-11-02 23:57Z · **Tree under test:** `04b44ab79f1359f28ac49ddf1263144b80339afd` (tag `v0.28.7` target) · staging worktree `/home/nea/ensemble-src-wt-stage-v0287` (read-only; porcelain 0 lines PRE **and** POST) · branch `tester/v0287-staged-verification` (PUSHED, **not** merged — leader sweeps).
+**Executed:** 2026-11-02 23:44Z → 2026-11-02 23:57Z · **Tree under test:** `04b44ab79f1359f28ac49ddf1263144b80339afd` (tag `v0.28.7` target) · staging worktree `<worktree>` (read-only; porcelain 0 lines PRE **and** POST) · branch `tester/v0287-staged-verification` (PUSHED, **not** merged — leader sweeps).
 
 **Binding recipe (read FIRST, executed as written):** `.agents/tester/RESULTS/2026-11-02-plane-pm-phase6-smoke-rehearsal.md` §8 (S1 + S2 ready-to-execute checklists) and §9 (re-run recipe) + the re-runnable harness in `.agents/tester/EVIDENCE/plane-pm-smoke-2026-11-02/` (`setup_leg.sh`, `boot_leg.sh`, `assert_leg.sh`, `teardown_leg.sh`, `fence.sh`) — all five scripts present in the staged tree and read before execution.
 
-**Object:** `/home/nea/agents-ensemble/releases/v0.28.7` · expected binary sha256 **`6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49`** · tag `v0.28.7` PUSHED (annotated) · L1 tip-identity re-confirmed (`HEAD == origin/latest == tag target == 04b44ab79`).
+**Object:** `<abs-path>` · expected binary sha256 **`6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49`** · tag `v0.28.7` PUSHED (annotated) · L1 tip-identity re-confirmed (`HEAD == origin/latest == tag target == 04b44ab79`).
 
 **Raw artifacts:** `.agents/tester/EVIDENCE/v0287-staged-2026-11-02/` (15 files — boot log, per-leg assertion/row/teardown outputs, env-name census, redacted env + redacted REST view, the PRE/MID/POST fence captures, the setup log, the S3 matrix, and both migration censuses). No real bearer and no scratch role password appear in any committed file (scan in §5).
 
@@ -30,7 +30,7 @@
 | # | Waypoint | sha256 |
 |---|---|---|
 | 1 | `releases/v0.28.7/ensemble-prod` (release dir, on disk) | `6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49` |
-| 2 | `ensemble-src-wt-stage-v0287/dist/ensemble-prod` (staging worktree) | `6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49` |
+| 2 | `<worktree>/dist/ensemble-prod` (staging worktree) | `6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49` |
 | 3 | `manifest.json.binary_sha256` | `6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49` |
 | 4 | sidecar `dist/ensemble-prod.build-provenance.json` → `artifact_sha256` | `6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49` |
 
@@ -96,10 +96,10 @@ source tree at 04b44ab79                         : 119 .sql files, 0 duplicate p
 ### S1.6 — Prompt-artifact baseline (house tool, `--check`, read-only, from the staging worktree)
 
 ```
-python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree /home/nea/ensemble-src-wt-stage-v0287
+python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree <worktree>
   -> PROMPT-BASELINE: OK — 161 versioned artifact(s) match .prompt-artifacts.sha256   (rc=0)
 
-python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree /home/nea/agents-ensemble/releases/v0.28.7
+python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree <abs-path>
   -> PROMPT-BASELINE: OK — 161 versioned artifact(s) match .prompt-artifacts.sha256   (rc=0)
 ```
 
@@ -139,12 +139,12 @@ diff PRE POST             ->  byte-identical
 ### Setup (adapted `setup_leg.sh`)
 
 ```
-scratch root   : /tmp/v0287-smoke.s2.scratch.ufPDkR      (mktemp)
-FAKE_HOME      : /tmp/v0287-smoke.s2.home.iqVEaC         (mktemp)
-escape guard   : neither path under /home/nea/agents-ensemble* or /home/nea/ensemble-src*  -> PASS
+scratch root   : <scratch>      (mktemp)
+FAKE_HOME      : <scratch>         (mktemp)
+escape guard   : neither path under <abs-path>* or <abs-path>*  -> PASS
 port           : 8951  (verified free via `ss -ltn`; 9797/7979/8079/8088 never used)
 scratch PG     : role v0287_smoke_s2_1793663324_32445 / db ens_v0287_s2_1793663324_2972
-                 LOCAL 127.0.0.1:5432 only; `ensemble_prod` does NOT exist on the local
+                 LOCAL <host>:<pg-port> only; `ensemble_prod` does NOT exist on the local
                  cluster (count=0, asserted in setup) -> prod could not be addressed
 binary copy    : releases/v0.28.7/ensemble-prod -> $SCRATCH/ensemble-prod
                  (sha256 re-verified in-scratch = 6f652d6b… ; + config.yaml + agents/ copied)
@@ -153,12 +153,12 @@ public Plane URL vs LIVE install .env (sha-compare only, never echoed) : MATCH
 
 ### Boot (adapted `boot_leg.sh`) — `env -i` allowlist, 24 names
 
-`ENSEMBLE_SELF_ENV=sandbox` **pinned explicitly** · `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` **pinned explicitly** (never `env -u`) · `MCP_DISABLE_BUILT_IN_CONTEXT7=true` · `HOST=127.0.0.1` · `PORT=DAEMON_PORT=8951` · `POSTGRES_*` → the scratch role/DB on 127.0.0.1:5432 · `PLANE_MCP_URL` = the real public URL · `PLANE_MCP_API_KEY` = the **DUMMY** `plane_api_staged_smoke_dummy_s2` (asserted by a pre-boot `grep -qx`) · `PLANE_MCP_WORKSPACE_SLUG=e2e`.
+`ENSEMBLE_SELF_ENV=sandbox` **pinned explicitly** · `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` **pinned explicitly** (never `env -u`) · `MCP_DISABLE_BUILT_IN_CONTEXT7=true` · `HOST=127.0.0.1` · `PORT=DAEMON_PORT=8951` · `POSTGRES_*` → the scratch role/DB on `<host>`:`<pg-port>` · `PLANE_MCP_URL` = the real public URL · `PLANE_MCP_API_KEY` = the **DUMMY** `plane_api_staged_smoke_dummy_s2` (asserted by a pre-boot `grep -qx`) · `PLANE_MCP_WORKSPACE_SLUG=e2e`.
 
 ### Assertions (committed `assert_leg.sh`)
 
 ```
-port 8951 bound : LISTEN 127.0.0.1:8951  users:(("ensemble-prod",pid=2404386,fd=25))
+port 8951 bound : LISTEN <host>:<port>  users:(("ensemble-prod",pid=2404386,fd=25))
 livez           : http=200  {"status":"alive","uptime_seconds":22.13,"version":"0.28.7"}
 readyz          : http=200  status=ready  components={database:True, queue_freshness:True,
                                                      services:True, checkpoint_saver:True}  reasons=[]
@@ -210,24 +210,24 @@ The 8 ERROR classes are byte-identical across all three: `2× webfetch warmup_po
 
 ```
 23:49:05 - daemon.mcp.init_guard - WARNING - MCP state-transition journal write failed (server=webfetch state=degraded):
-           journal absent at /tmp/v0287-smoke.s2.home.iqVEaC/agents-ensemble/releases/state.json
+           journal absent at <scratch>
 23:49:12 - daemon.services.upgrade_journal_sweep - INFO - UpgradeJournalSweepService started: ... install_dir=<none — dev/unresolved>
 23:49:12 - daemon.api - INFO - UpgradeJournalSweepService started: ... install_dir=<none — dev/unresolved>
 ```
 
-The promote journal resolved **inside the FAKE_HOME**; the live path `/home/nea/agents-ensemble` is referenced **0 times** in the whole boot log.
+The promote journal resolved **inside the FAKE_HOME**; the live path `<abs-path>` is referenced **0 times** in the whole boot log.
 
 ### Teardown (SIGTERM-only)
 
 Ownership inspected **before** any signal (cmdline + cwd + exe + cgroup + environ + every bound port):
 
 ```
-pid 2404386  cmdline=/tmp/v0287-smoke.s2.scratch.ufPDkR/ensemble-prod
-             cwd=/tmp/v0287-smoke.s2.scratch.ufPDkR
+pid 2404386  cmdline=<scratch>
+             cwd=<scratch>
              environ: HOME=<FAKE_HOME>  ENSEMBLE_SELF_ENV=sandbox  ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
                       POSTGRES_HOST=127.0.0.1 POSTGRES_DB=ens_v0287_s2_…  PORT=DAEMON_PORT=8951
                       MCP_DISABLE_BUILT_IN_CONTEXT7=true  PLANE_MCP_WORKSPACE_SLUG=e2e
-             bound ports: ONLY 127.0.0.1:8951        (live :9797 owner = pid 2400252 — a DIFFERENT pid)
+             bound ports: ONLY <host>:<port>        (live :9797 owner = pid 2400252 — a DIFFERENT pid)
 ```
 
 `SIGTERM → child gone after 1 s; bootloader parent exited on its own after 1 s; NO SIGKILL`.
@@ -240,7 +240,7 @@ Graceful: `Graceful shutdown complete` · `Application shutdown complete.` · `F
 | anything bound to port 8951 | **0** (port FREE) |
 | scratch DB remaining / scratch role remaining | **0 / 0** (both dropped) |
 | scratch root + FAKE_HOME removed | yes (0 dirs left) |
-| surviving context7/npm processes | **attributed to the LIVE/DEMO daemons by cwd+cgroup** (`/home/nea/agents-ensemble` + `ensemble-main.service`; `/home/nea/agents-ensemble-demo` + `ensemble-demo.service`) — **not** ours (our smoke spawned no stdio child; context7 was disabled) |
+| surviving context7/npm processes | **attributed to the LIVE/DEMO daemons by cwd+cgroup** (`<abs-path>` + `ensemble-main.service`; `<abs-path>` + `ensemble-demo.service`) — **not** ours (our smoke spawned no stdio child; context7 was disabled) |
 
 ### LIVE FENCE — PRE == MID == POST
 
@@ -342,7 +342,7 @@ current -> releases/v0.28.7
 | waypoint | sha256 |
 |---|---|
 | `releases/v0.28.7/ensemble-prod` (on disk) | `6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49` |
-| `ensemble-src-wt-stage-v0287/dist/ensemble-prod` | `6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49` |
+| `<worktree>/dist/ensemble-prod` | `6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49` |
 | `manifest.json.binary_sha256` | `6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49` |
 | sidecar `artifact_sha256` | `6f652d6bb29239709787bf2f1bcb5a00f26bfbb17d644bc4169d2f873261ef49` |
 | **the FIRST-build artifact (`496b655…`) anywhere in the release dir or the staging `dist/`** | **0 files** — the raced artifact is **not** what shipped ✅ |
@@ -367,7 +367,7 @@ The committed `assert_leg.sh` reads the boot log as `leg-<L>.boot.log`, but this
 
 **N5 — the ERROR census is 8 lines, not the skill's 7-line baseline.** Proven **inherited harness shape**, not an artifact regression: the class distribution is byte-identical to the lane's own committed rehearsal logs (L1 = 8, L4 = 8) — 3× webfetch-`uvx`-absent + 4× plane dummy-bearer handshake + 1× connect. (The skill's 7-line baseline assumes the `.env` is sourced inside a systemd unit; this lane's recipe deliberately does **not** source any `.env` — the rehearsal's rationale, which trades 3 extra webfetch ERROR lines for a credential-free environment.)
 
-**N6 — the URL cross-check targeted the LIVE install `.env`.** The staging worktree has **no** armed `.env` (only `.env.example` / `.env.prod.example`), so the recipe's read-only sha-compare cross-check was pointed at `/home/nea/agents-ensemble/.env` (read-only, hash-compare only, the value never echoed) instead of the rehearsal's armed lane worktree. Result: **MATCH**. No `.env` was sourced into any smoke env and no `.env` was written.
+**N6 — the URL cross-check targeted the LIVE install `.env`.** The staging worktree has **no** armed `.env` (only `.env.example` / `.env.prod.example`), so the recipe's read-only sha-compare cross-check was pointed at `<abs-path>` (read-only, hash-compare only, the value never echoed) instead of the rehearsal's armed lane worktree. Result: **MATCH**. No `.env` was sourced into any smoke env and no `.env` was written.
 
 **N7 — the retention census is 3 dirs, not the 5 the brief expected.** See §4.3 — the keep-3 retention already ran during the 23:40Z promote. Nothing evicted by this lane.
 
@@ -407,4 +407,4 @@ STAGED-VERIFIED: PASS-WITH-NOTES
 
 **Unchanged / pre-existing (not this lane's scope, recorded for the reviewer):** the live daemon's context7 MCP children and the demo daemon's children were alive during the teardown census — attributed by cwd + cgroup to `ensemble-main.service` / `ensemble-demo.service`, **not** to this smoke. The 4 stale `rollback.lock.d.stale.*` dirs in `releases/` are machinery-owned.
 
-**Evidence:** `.agents/tester/EVIDENCE/v0287-staged-2026-11-02/` (15 files) · **Branch:** `tester/v0287-staged-verification` (PUSHED, **NOT** merged — leader sweeps) · **Staging worktree** `/home/nea/ensemble-src-wt-stage-v0287` left **untouched** (porcelain 0 lines PRE and POST).
+**Evidence:** `.agents/tester/EVIDENCE/v0287-staged-2026-11-02/` (15 files) · **Branch:** `tester/v0287-staged-verification` (PUSHED, **NOT** merged — leader sweeps) · **Staging worktree** `<worktree>` left **untouched** (porcelain 0 lines PRE and POST).

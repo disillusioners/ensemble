@@ -42,14 +42,14 @@ Not warranted: single-agent definition change, no production code, no architectu
 ## Unit Test Results
 
 ### wanderer_agent_unit_test (tests/unit/test_wanderer_agent.py)
-- Worker Instance: ab588f70-7110-44b1-943c-631ec2bf733b
+- Worker Instance: `<uuid>`
 - Result: ✅ PASS (37/37 tests)
 - Runtime: 0.80s (post-fix)
 - Skill: test-pack-execution (match score 1.00)
 - Quick fix applied and verified: test assertions aligned with new wanderer meta.json
 
 ### spawn_team_members_unit_test (tests/test_spawn_team_members.py)
-- Worker Instance: 2d4da6d2-c6d9-45be-a7df-f998a77db95d
+- Worker Instance: `<uuid>`
 - Result: ✅ PASS (39/39 tests)
 - Runtime: 2.18s
 - Skill: test-pack-execution

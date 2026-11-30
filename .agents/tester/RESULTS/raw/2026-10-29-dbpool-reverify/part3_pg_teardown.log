@@ -17,7 +17,7 @@ server stopped
 --- port free check ---
 PORT 5449 FREE (no listener)
 --- rm PGDATA + sock dir ---
-55M	/tmp/tdbp-r11/pgdata
-4.0K	/tmp/tdbp-r11/sock
+55M	<scratch>
+4.0K	<scratch>
 PGDATA REMOVED
 SOCKDIR REMOVED

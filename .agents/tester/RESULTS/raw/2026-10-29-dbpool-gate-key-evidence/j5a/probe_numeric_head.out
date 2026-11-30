@@ -1,5 +1,5 @@
 {
-  "daemon_file": "/home/nea/ensemble-src-wt-tdbp-j5a/daemon/__init__.py",
+  "daemon_file": "<worktree>/daemon/__init__.py",
   "capacity_const": 15,
   "checkedout_holders": 15,
   "thread_terminated_within_bound": true,

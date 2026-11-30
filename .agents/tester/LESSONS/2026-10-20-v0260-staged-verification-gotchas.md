@@ -1,7 +1,7 @@
 # LESSONS — v0.26.0 staged verification (2026-10-20) — reusable gotchas
 
-Six gotchas banked by the 6-lane independent gate of `/home/nea/agents-ensemble/releases/v0.26.0`
-(staged tree `14a7f3762`, detached worktree `/home/nea/ensemble-src-wt-ari-tools`).
+Six gotchas banked by the 6-lane independent gate of `<abs-path>`
+(staged tree `14a7f3762`, detached worktree `<worktree>`).
 Full evidence: `RESULTS/2026-10-20-v0260-staged-verification.md`.
 
 ---

@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-06, completed 20:56 UTC
 - **Commission**: slice ④ re-verify after council fixes (report-only, no modifications, no boots)
-- **Worktree**: `/home/nea/ensemble-src-wt-plugin-subsystem-04`, branch `feature/plugin-subsystem-04`, HEAD `094eae129fa4a8ec14142979718d32473df0c6b4` (parent `fc3ee0da8` — direct)
+- **Worktree**: `<worktree>`, branch `feature/plugin-subsystem-04`, HEAD `094eae129fa4a8ec14142979718d32473df0c6b4` (parent `fc3ee0da8` — direct)
 - **Workers**: `slice04rv-suite-run` (a15519ac, test-pack-execution, fresh) · `slice02-registry-cirunner` (c6386792, reused w/ slice-④ API context) · `slice04rv-docstring-lineage` (dceca718, fresh)
 - **Overall verdict**: 🟢 **GREEN — 6/6 checks PASS** (one task-expectation calibration note, non-blocking)
 - Code changes by tester: NONE
@@ -47,4 +47,4 @@
 4. Cosmetic: :119 docstring function-name nit (future commit opportunity, not blocking).
 
 ## Boundary compliance
-No boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `/home/nea/opt/open-design` untouched · no key changes · zero modifications/commits · scratch /tmp/slice04rv/ · `-p no:cacheprovider` + PYTHONDONTWRITEBYTECODE=1.
+No boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `<abs-path>` untouched · no key changes · zero modifications/commits · scratch `<scratch>` · `-p no:cacheprovider` + PYTHONDONTWRITEBYTECODE=1.

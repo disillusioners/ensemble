@@ -95,7 +95,7 @@ Phase 4 API tests (61 total) cover the full workflow paths:
 
 ## PostgreSQL Dual-DB Validation ✅
 
-- **DB available:** PostgreSQL 14.22 at localhost:5432, `ensemble_test` DB
+- **DB available:** PostgreSQL 14.22 at `<host>`:`<pg-port>`, `ensemble_test` DB
 - **Results:** 152 passed, 1 pre-existing failure (cross-system guard regression from `338a72b0`, unrelated to blueprint), 33 skipped
 - **Blueprint failures on PG:** **0** — blueprint subsystem works correctly on both SQLite and PostgreSQL
 - **Infra note:** Required `GRANT ALL ON SCHEMA public TO ensemble` to fix schema permission gap (infra setup, not code)

@@ -1,6 +1,6 @@
 # Test Report: Task Context Injection Ordering Fix
 Date: 2026-08-03T19:02:16Z
-Instance IDs: 39427912-cf05-4745-b8c5-42e5b6f745fd, ef813c86-b3b4-469c-92b5-4ad35d420e38
+Instance IDs: `<uuid>`, `<uuid>`
 
 ## Change Under Test
 - **Files:** `daemon/services/instance_messaging.py` (~line 3158), `tests/services/test_instance_messaging_task_context.py`
@@ -24,7 +24,7 @@ Instance IDs: 39427912-cf05-4745-b8c5-42e5b6f745fd, ef813c86-b3b4-469c-92b5-4ad3
 ### Unit Test Results
 
 #### Pack 1: task_context_injection_service_test (direct test of changed file)
-- Worker Instance: 39427912-cf05-4745-b8c5-42e5b6f745fd
+- Worker Instance: `<uuid>`
 - Pack: `tests/services/test_instance_messaging_task_context.py`
 - **RESULT: PASS** — 11/11 in 0.71s (wall-clock 1.7s)
 - **Ordering verification confirmed:**
@@ -34,7 +34,7 @@ Instance IDs: 39427912-cf05-4745-b8c5-42e5b6f745fd, ef813c86-b3b4-469c-92b5-4ad3
   - Production uses `persistent_context_msgs.append(_task_ctx_msg)`, not `insert(0, ...)`
 
 #### Pack 2: instance_messaging_regression_test (broader injection regression)
-- Worker Instance: ef813c86-b3b4-469c-92b5-4ad35d420e38
+- Worker Instance: `<uuid>`
 - Pack: `test/packs/instance_messaging_regression_test.sh`
 - **RESULT: PASS** — 28/28 in 0.93s
 - **Regression paths verified clean:**

@@ -3,7 +3,7 @@ F                                                                        [100%]
 _ TestRootTerminalSuppression.test_terminal_root_suppresses_revival_holds_deferred _
 
 self = <tests.unit.services.test_wc_orphan_and_suppression_pins.TestRootTerminalSuppression object at 0x738cf875f390>
-engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-684/test_terminal_root_suppresses_0/wc-pins.db)
+engine = Engine(sqlite:///<scratch>)
 caplog = <_pytest.logging.LogCaptureFixture object at 0x738cf87ffe00>
 
     def test_terminal_root_suppresses_revival_holds_deferred(
@@ -35,7 +35,7 @@ WARNING  daemon.services.report_delivery_recovery:report_delivery_recovery.py:16
 WARNING  daemon.services.report_delivery_recovery:report_delivery_recovery.py:1562 sweep orphan_disposition: parent=aaaaaaaa... is TERMINAL and revival failed — DEFERRED row injection_id=b34d89de... left for explicit disposition (child=c-1..., msg=child-ms..., reason=RESUME_ROUTER)
 =============================== warnings summary ===============================
 tests/unit/services/test_wc_orphan_and_suppression_pins.py::TestRootTerminalSuppression::test_terminal_root_suppresses_revival_holds_deferred
-  /home/nea/ensemble-src-wt-obligation/daemon/services/report_delivery_recovery.py:1952: DeprecationWarning: There is no current event loop
+  <worktree>/daemon/services/report_delivery_recovery.py:1952: DeprecationWarning: There is no current event loop
     return asyncio.get_event_loop()
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

@@ -1,4 +1,4 @@
-ari-plane-tracking G4 minimality + hygiene summary — assembled from /tmp/ari-plane-gate logs + evidence-worker verification (2026-11-06).
+ari-plane-tracking G4 minimality + hygiene summary — assembled from <scratch> logs + evidence-worker verification (2026-11-06).
 
 --- git show --stat --oneline 5ab2009c0 (verbatim) ---
 5ab2009c0 feat(ari): bake Plane long-term tracking policy into prompts

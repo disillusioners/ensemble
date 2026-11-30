@@ -40,7 +40,7 @@ Count derivations: watchdog `--collect-only` = 45 (growth 38→45 = 7 new tests:
 - `[StreamWatchdog]`: :521 shutdown-OSError fallback, :529 socket-unresolvable fallback, :535 force-unblock catch-all (D1), :545 post-error close-debug, :583 loop-started, :593 sweep-tick guard, :594 loop-stopped.
 - Tests pin the tokens legitimately (caplog filters/docstrings); `daemon/config.py` carries none. **Zero bleed either direction.**
 
-### 2.2 D1 — claim-then-abandon probe (`/tmp/d1_claim_then_abandon_probe.py`, in-process, production symbols only)
+### 2.2 D1 — claim-then-abandon probe (`<scratch>`, in-process, production symbols only)
 - **Leg 1 (abandon, close succeeds):** claim wins at :489 (BEFORE socket resolution :502 — ordering read from source), `_find_network_sock` raises → sweep returns 0; **registry empty** (`_entries` popped + `force_closed=True` — no leak); `response.close` called exactly once; ERROR record `[StreamWatchdog] force-unblock failed` carries the ORIGINAL `probe-claim-then-abandon` in exc_info; WARNING `[LLM-WATCHDOG-STALL]` attempt record precedes it (`records=[attempt@0→failed@1]`).
 - **Leg 2 (close also raises):** no exception escapes; registry still empty; BOTH failures logged distinctly (original ERROR + DEBUG `[StreamWatchdog] post-error response.close() also failed` w/ close-exception text) — neither masks the other.
 - **Leg 3 (lost race, negative control):** pre-claimed entry → `_force_unblock` returns False at :489-490 **before any socket/close touch** (`close.call_count == 0`).
@@ -88,4 +88,4 @@ Probe ran against PROD proxies (leader-adjudicated accepted). Config comment's "
 
 ## 7. Dispatch & evidence ledger
 
-R2W1 forensics `753dff50` · R2W2 watchdog pack `3006910a` · R2W3 items_ab `ea973338` · R2W4 gzip `ca1f693a` · R2W5 D1 probe `c2c8d5f9` · R2W6 D2 revert `85ee8060` (preflight stop on tester's own PACKS.md edit → dispatcher-approved Option A; index-lock retry per §(h)). All runs `uv run python -m pytest` from worktree root with `timeout 300` wrappers; probes in `/tmp`; zero unintended worktree mutations (byte-identical restore proven).
+R2W1 forensics `753dff50` · R2W2 watchdog pack `3006910a` · R2W3 items_ab `ea973338` · R2W4 gzip `ca1f693a` · R2W5 D1 probe `c2c8d5f9` · R2W6 D2 revert `85ee8060` (preflight stop on tester's own PACKS.md edit → dispatcher-approved Option A; index-lock retry per §(h)). All runs `uv run python -m pytest` from worktree root with `timeout 300` wrappers; probes in `<scratch>`; zero unintended worktree mutations (byte-identical restore proven).

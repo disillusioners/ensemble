@@ -1,6 +1,6 @@
 # Queued Message Feedback — Snapshot Race Fix Re-test
 **Date:** 2026-07-26
-**Worker Instance:** fdb485f6-bffe-40c5-86ee-5e28b28e540b (queued-feedback-race-fix-retest)
+**Worker Instance:** `<uuid>` (queued-feedback-race-fix-retest)
 **Skill:** `e2e-test`
 **Branch:** `feature/queue-dispatch-option-b` (uncommitted race fix — synchronous slot accounting)
 **Trigger:** User request — re-test after the `queued` field snapshot-race fix
@@ -50,7 +50,7 @@ This is the critical test that FAILED before the fix (returned `queued: true` du
 
 **API response:**
 ```json
-{"message_id":"e27bf832-46ac-494e-9bfe-2b2c068970b4","job_id":"fd6e0ccd-fb74-4941-92de-27ef4718d001","queued":false,"auto_resumed":false,"resume_info":null}
+{"message_id":"<uuid>","job_id":"<uuid>","queued":false,"auto_resumed":false,"resume_info":null}
 ```
 
 **Result:** ✅ **PASS** — `queued: false` (slot was available). **This was `true` before the fix — the fix is confirmed.**

@@ -1,6 +1,6 @@
 # Test Report: frontend favicon set — `feature/frontend-icon` @ f02a1340
 Date: 2026-09-19T06:02Z
-Instance IDs: worker 3395e660-4adb-4f55-a1d5-3b9e8dfbc299 (icon-verify)
+Instance IDs: worker `<uuid>` (icon-verify)
 Requested by: user (independent re-verification; developer claims not trusted)
 
 ## Summary
@@ -13,7 +13,7 @@ Requested by: user (independent re-verification; developer claims not trusted)
 - Quarantined: 0
 
 ## Scope Decision
-Scoped verification, single feature branch, asset-only change (8 files: 5 binaries + svg + index.html + helper script). No pack fan-out — one worker, one throwaway worktree (`/tmp/agents-ens-icon-verify`), node_modules symlinked from main checkout. Foreign main checkout (`feature/chat-lane-followups`, active session) untouched; worktree cleaned up; port 10091 freed; 8088 never touched. Runtime ~5 min.
+Scoped verification, single feature branch, asset-only change (8 files: 5 binaries + svg + index.html + helper script). No pack fan-out — one worker, one throwaway worktree (`<scratch>`), node_modules symlinked from main checkout. Foreign main checkout (`feature/chat-lane-followups`, active session) untouched; worktree cleaned up; port 10091 freed; 8088 never touched. Runtime ~5 min.
 
 ## Results
 

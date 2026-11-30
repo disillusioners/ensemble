@@ -1,7 +1,7 @@
 # G1 CLOSURE GATE — views-session-bypass (2026-11-09)
 
 **Branch:** `feature/views-session-bypass` @ `87c350578` (base `f49006b92`, 4 lane commits)
-**Worktree:** `/home/nea/ensemble-src-wt-views-session-bypass`
+**Worktree:** `<worktree>`
 **Run:** 2026-11-08 22:26–22:39Z
 
 ## G1 VERDICT: **PASS**
@@ -28,7 +28,7 @@ form and submitted by clicking the real submit button (no fetch/XHR shortcut).
 
 ## Wire chain — authoritative run 2 (CDP, read-only; Chromium 148 headless)
 
-TLS edge `127.0.0.1:8443` (self-signed) → daemon `127.0.0.1:8081`
+TLS edge `<host>:<port>` (self-signed) → daemon `<host>:<port>`
 View: `/views/public/g1root2/gate.md`
 
 ### hop 0 — GET interstitial
@@ -86,7 +86,7 @@ executed verbatim from the git object against a stub request:
 
 ```
 REJECT(403)  <- natural Origin: null (untrusted TLS top-level form POST)
-ALLOW        <- Origin: https://127.0.0.1:8443 (trusted cert)
+ALLOW        <- Origin: https://<host>:<port> (trusted cert)
 ALLOW        <- Origin absent
 ```
 
@@ -179,7 +179,7 @@ verdict is valid for `87c350578` + these non-functional edits.
     └── collect_and_teardown.sh
 ```
 
-Screenshots also at `/tmp/board_before.png` and `/tmp/board_after.png`.
+Screenshots also at `<scratch>` and `<scratch>`.
 
 ## Safety ledger
 
@@ -190,7 +190,7 @@ Screenshots also at `/tmp/board_before.png` and `/tmp/board_after.png`.
   boot — never `env -u`.
 - Ports 8081/8443 only; **8088 never touched**. Every kill port-verified
   (`ss -ltnp` + `pid=` match) before signalling.
-- Fence roots `mktemp -d /tmp/g1lv.XXXXXX`, escape-guarded on removal.
+- Fence roots `mktemp -d <scratch>`, escape-guarded on removal.
 - One drill Fernet key per boot; fresh view paths per run (`g1root1`, `g1root2`)
   ⇒ no rotation-required collision with persisted rows.
 - Token bucket respected: 1 browser submission + 4 paced curl probes per run;

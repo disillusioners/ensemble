@@ -1,7 +1,7 @@
 # MCPS Gateway v0.2 Conformance Round — Authoritative Test Gate
 
 - **Date:** 2026-10-27
-- **Branch / worktree:** `feature/mcps-gateway-conformance-round` @ `05b94c459` (base `51544da77`, 13 commits) in `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-conformance-round-v02`
+- **Branch / worktree:** `feature/mcps-gateway-conformance-round` @ `05b94c459` (base `51544da77`, 13 commits) in `<abs-path>`
 - **SPEC authority (read-only):** `mcps_client-wt-session-termination` @ `7e748d2` (spec-changelog.md §11.0 Fork rulings A/B/C)
 - **Tester instance:** tester (this lane); workers credited per pack
 - **Production blast radius:** ONE file — `daemon/services/mcps_gateway/service.py` (+375/−42). No routers/repositories/FE/scripts changes; `scripts/conformance/` untouched.

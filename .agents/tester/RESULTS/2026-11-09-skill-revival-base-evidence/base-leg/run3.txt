@@ -9,9 +9,9 @@
 __________ TestCheckABTestResolution.test_ab_resolution_threshold_met __________
 tests/services/test_skill_evolution_service.py:1925: in test_ab_resolution_threshold_met
     assert test.winner_skill_id == new.id
-E   AssertionError: assert None == '3df10236-a77b-4dd0-a68c-8297b7622fd1'
-E    +  where None = SkillABTest(ab_test_group='g-threshold', skill_id_old='c89ccd89-d049-438e-a43f-b53e99f37d0e', extension_count=0, creat...ew='3df10236-a77b-4dd0-a68c-8297b7622fd1', id='e3d3bead-ee8d-434d-bce4-f74667ee257f', comparisons=10, resolved_at=None).winner_skill_id
-E    +  and   '3df10236-a77b-4dd0-a68c-8297b7622fd1' = Skill(description='desc for new', ab_test_group=None, created_at='2026-11-09T08:16:51.523311+00:00', content='content ...ions=0, id='3df10236-a77b-4dd0-a68c-8297b7622fd1', generation=0, total_fallbacks=0, name='new', consecutive_failures=0).id
+E   AssertionError: assert None == '<uuid>'
+E    +  where None = SkillABTest(ab_test_group='g-threshold', skill_id_old='<uuid>', extension_count=0, creat...ew='<uuid>', id='<uuid>', comparisons=10, resolved_at=None).winner_skill_id
+E    +  and   '<uuid>' = Skill(description='desc for new', ab_test_group=None, created_at='2026-11-09T08:16:51.523311+00:00', content='content ...ions=0, id='<uuid>', generation=0, total_fallbacks=0, name='new', consecutive_failures=0).id
 _____________ test_skill_services_initialized_when_config_present ______________
 .venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1967: in _exec_single_context
     self.dialect.do_execute(
@@ -167,7 +167,7 @@ ERROR    daemon.migrations.runner:runner.py:723 Migration 20260714_000001 failed
 (Background on this error at: https://sqlalche.me/e/20/e3q8)
 =============================== warnings summary ===============================
 .venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
-  /home/nea/ensemble-src-wt-skill-revival-base1/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
     from pydantic.v1.fields import FieldInfo as FieldInfoV1
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

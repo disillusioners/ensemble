@@ -6,40 +6,40 @@
 ........................................                                 [100%]
 =============================== warnings summary ===============================
 tests/test_sources_persistence.py::test_cleanup_processed_messages_ttl
-  /home/nea/ensemble-src-wt-tdbp-gate/tests/test_sources_persistence.py:484: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+  <worktree>/tests/test_sources_persistence.py:484: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
     conn.execute(
 
 tests/test_sources_persistence.py::test_cleanup_processed_messages_ttl
-  /home/nea/ensemble-src-wt-tdbp-gate/tests/test_sources_persistence.py:493: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+  <worktree>/tests/test_sources_persistence.py:493: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
     conn.execute(
 
 tests/test_sources_persistence.py::test_cleanup_processed_messages_ttl
-  /home/nea/ensemble-src-wt-tdbp-gate/daemon/sources/persistence.py:304: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+  <worktree>/daemon/sources/persistence.py:304: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
     cursor = conn.execute(
 
 tests/test_sources_persistence.py::test_cleanup_inactive_mappings
 tests/test_sources_persistence.py::test_cleanup_inactive_mappings
-  /home/nea/ensemble-src-wt-tdbp-gate/tests/test_sources_persistence.py:531: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+  <worktree>/tests/test_sources_persistence.py:531: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
     conn.execute(
 
 tests/test_sources_persistence.py::test_cleanup_inactive_mappings
 tests/test_sources_persistence.py::test_cleanup_inactive_mappings
-  /home/nea/ensemble-src-wt-tdbp-gate/tests/test_sources_persistence.py:540: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+  <worktree>/tests/test_sources_persistence.py:540: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
     conn.execute(
 
 tests/test_sources_persistence.py::test_cleanup_inactive_mappings
 tests/test_sources_persistence.py::test_cleanup_inactive_mappings
 tests/test_sources_persistence.py::test_cleanup_inactive_mappings_with_null_last_message
 tests/test_sources_persistence.py::test_cleanup_inactive_mappings_with_null_last_message
-  /home/nea/ensemble-src-wt-tdbp-gate/daemon/sources/persistence.py:324: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+  <worktree>/daemon/sources/persistence.py:324: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
     cursor = conn.execute(
 
 tests/test_sources_persistence.py::test_cleanup_inactive_mappings_with_null_last_message
-  /home/nea/ensemble-src-wt-tdbp-gate/tests/test_sources_persistence.py:572: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+  <worktree>/tests/test_sources_persistence.py:572: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
     conn.execute(
 
 tests/test_sources_persistence.py::test_cleanup_inactive_mappings_with_null_last_message
-  /home/nea/ensemble-src-wt-tdbp-gate/tests/test_sources_persistence.py:581: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+  <worktree>/tests/test_sources_persistence.py:581: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
     conn.execute(
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
@@ -75,81 +75,81 @@ FAILED tests/test_spawn_team_members.py::TestSendMessageTeamMembersGate::test_se
 FAILED tests/test_spawn_team_members.py::TestSendMessageTeamMembersGate::test_send_message_target_without_agent_id_fails_closed
 FAILED tests/test_spawn_team_members.py::TestSendMessageTeamMembersGate::test_send_message_denied_message_does_not_pollute_queue
 30 failed, 362 passed, 8 skipped, 13 warnings in 16.56s
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-c06bd302-ad8e-4aaf-a3c6-23b6da1af42d/test_the_pinned_sequence_end_t0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-c06bd302-ad8e-4aaf-a3c6-23b6da1af42d/test_the_pinned_sequence_end_t0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-c06bd302-ad8e-4aaf-a3c6-23b6da1af42d/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-c06bd302-ad8e-4aaf-a3c6-23b6da1af42d/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-c3db154c-9453-496b-b7aa-b80c20970037/test_an_enabled_boot_leaves_a_0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-c3db154c-9453-496b-b7aa-b80c20970037/test_an_enabled_boot_leaves_a_0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-c3db154c-9453-496b-b7aa-b80c20970037/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-c3db154c-9453-496b-b7aa-b80c20970037/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-7ecf3d5c-0b8b-4c29-b3ef-e315fc027adb/test_the_pinned_sequence_end_t0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-7ecf3d5c-0b8b-4c29-b3ef-e315fc027adb/test_the_pinned_sequence_end_t0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-7ecf3d5c-0b8b-4c29-b3ef-e315fc027adb/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-7ecf3d5c-0b8b-4c29-b3ef-e315fc027adb/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-bf7d683e-43c1-4f7c-93b0-9d568d634c84/test_the_pinned_sequence_end_t0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-bf7d683e-43c1-4f7c-93b0-9d568d634c84/test_the_pinned_sequence_end_t0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-bf7d683e-43c1-4f7c-93b0-9d568d634c84/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-bf7d683e-43c1-4f7c-93b0-9d568d634c84/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-62ca9be6-099c-4421-8a59-90d0fc449029/test_the_pinned_sequence_end_t0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-62ca9be6-099c-4421-8a59-90d0fc449029/test_the_pinned_sequence_end_t0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-62ca9be6-099c-4421-8a59-90d0fc449029/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-62ca9be6-099c-4421-8a59-90d0fc449029/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-4e5cb88a-cf78-4477-8700-791ce038f607/test_an_enabled_boot_leaves_a_0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-4e5cb88a-cf78-4477-8700-791ce038f607/test_an_enabled_boot_leaves_a_0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:96: PytestWarning: (rm_rf) error removing /tmp/pytest-of-nea/garbage-4e5cb88a-cf78-4477-8700-791ce038f607/test_an_enabled_boot_leaves_a_0/data
-<class 'OSError'>: [Errno 39] Directory not empty: '/tmp/pytest-of-nea/garbage-4e5cb88a-cf78-4477-8700-791ce038f607/test_an_enabled_boot_leaves_a_0/data'
+<canonical-venv>:96: PytestWarning: (rm_rf) error removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data
+<class 'OSError'>: [Errno 39] Directory not empty: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:96: PytestWarning: (rm_rf) error removing /tmp/pytest-of-nea/garbage-4e5cb88a-cf78-4477-8700-791ce038f607/test_an_enabled_boot_leaves_a_0
-<class 'OSError'>: [Errno 39] Directory not empty: '/tmp/pytest-of-nea/garbage-4e5cb88a-cf78-4477-8700-791ce038f607/test_an_enabled_boot_leaves_a_0'
+<canonical-venv>:96: PytestWarning: (rm_rf) error removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0
+<class 'OSError'>: [Errno 39] Directory not empty: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:96: PytestWarning: (rm_rf) error removing /tmp/pytest-of-nea/garbage-4e5cb88a-cf78-4477-8700-791ce038f607
-<class 'OSError'>: [Errno 39] Directory not empty: '/tmp/pytest-of-nea/garbage-4e5cb88a-cf78-4477-8700-791ce038f607'
+<canonical-venv>:96: PytestWarning: (rm_rf) error removing <scratch><uuid>
+<class 'OSError'>: [Errno 39] Directory not empty: '<scratch><uuid>'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-e00c722c-0bae-4091-8028-50e15c5f9a17/test_the_pinned_sequence_end_t0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-e00c722c-0bae-4091-8028-50e15c5f9a17/test_the_pinned_sequence_end_t0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-e00c722c-0bae-4091-8028-50e15c5f9a17/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-e00c722c-0bae-4091-8028-50e15c5f9a17/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-340ccf86-990f-4d14-b806-98575a8430ab/test_an_enabled_boot_leaves_a_0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-340ccf86-990f-4d14-b806-98575a8430ab/test_an_enabled_boot_leaves_a_0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-340ccf86-990f-4d14-b806-98575a8430ab/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-340ccf86-990f-4d14-b806-98575a8430ab/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-f2ff355d-bb85-4657-a9f1-ef2d04f2d400/test_the_pinned_sequence_end_t0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-f2ff355d-bb85-4657-a9f1-ef2d04f2d400/test_the_pinned_sequence_end_t0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-f2ff355d-bb85-4657-a9f1-ef2d04f2d400/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-f2ff355d-bb85-4657-a9f1-ef2d04f2d400/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-8e43941e-4a00-4a8b-aca4-4079896f3043/test_the_pinned_sequence_end_t0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-8e43941e-4a00-4a8b-aca4-4079896f3043/test_the_pinned_sequence_end_t0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-8e43941e-4a00-4a8b-aca4-4079896f3043/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-8e43941e-4a00-4a8b-aca4-4079896f3043/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-95b9752d-e96b-41f5-9f21-1d3284b80a5c/test_the_pinned_sequence_end_t0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-95b9752d-e96b-41f5-9f21-1d3284b80a5c/test_the_pinned_sequence_end_t0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-95b9752d-e96b-41f5-9f21-1d3284b80a5c/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-95b9752d-e96b-41f5-9f21-1d3284b80a5c/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-8d4c380d-776a-4620-bbb7-bf630255e1df/test_the_pinned_sequence_end_t0/data:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-8d4c380d-776a-4620-bbb7-bf630255e1df/test_the_pinned_sequence_end_t0/data'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
   warnings.warn(
-/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_pytest/pathlib.py:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing /tmp/pytest-of-nea/garbage-8d4c380d-776a-4620-bbb7-bf630255e1df/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
-<class 'PermissionError'>: [Errno 1] Operation not permitted: '/tmp/pytest-of-nea/garbage-8d4c380d-776a-4620-bbb7-bf630255e1df/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
   warnings.warn(

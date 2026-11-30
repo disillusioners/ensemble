@@ -16,7 +16,7 @@
 
 set -uo pipefail
 
-WT=/home/nea/ensemble-src-wt-views-session-bypass
+WT=<worktree>
 ASSET_DIR="$WT/.agents/tester/RESULTS/assets/2026-11-09-views-session-bypass/g1"
 APP_PORT=8081
 EDGE_PORT=8443
@@ -27,10 +27,10 @@ PUB_PATH="/views/public/${VIEW_ROOT_NAME}/${VIEW_REL}"
 die() { echo "ABORT: $*" >&2; exit 90; }
 
 fence_init() {
-  [ -f /tmp/g1fence.ready ] && { echo "== fence already initialized"; return 0; }
+  [ -f <scratch> ] && { echo "== fence already initialized"; return 0; }
   local F
-  F="$(mktemp -d /tmp/g1lv.XXXXXX)"
-  case "$F" in /tmp/g1lv.*) ;; *) die "fence path $F";; esac
+  F="$(mktemp -d <scratch>)"
+  case "$F" in <scratch>*) ;; *) die "fence path $F";; esac
   mkdir -p "$F/roots/$VIEW_ROOT_NAME" "$F/data" "$F/logs"
   cat > "$F/roots/$VIEW_ROOT_NAME/$VIEW_REL" <<'EOF'
 # G1 Gate View
@@ -52,17 +52,17 @@ VIEW_ROOT_NAME=$VIEW_ROOT_NAME
 VIEW_REL=$VIEW_REL
 PUB_PATH=$PUB_PATH
 EOF
-  echo "$F" > /tmp/g1fence.ready
+  echo "$F" > <scratch>
   echo "== fence initialized: $F"
 }
 
 fence_load() {
-  [ -f /tmp/g1fence.ready ] || die "no fence — run fence_init"
-  local F; F="$(cat /tmp/g1fence.ready)"
-  case "$F" in /tmp/g1lv.*) ;; *) die "fence guard: $F";; esac
+  [ -f <scratch> ] || die "no fence — run fence_init"
+  local F; F="$(cat <scratch>)"
+  case "$F" in <scratch>*) ;; *) die "fence guard: $F";; esac
   # shellcheck disable=SC1090
   source "$F/state.env"
-  case "$FENCE" in /tmp/g1lv.*) ;; *) die "fence guard: $FENCE";; esac
+  case "$FENCE" in <scratch>*) ;; *) die "fence guard: $FENCE";; esac
   export FENCE FERNET_KEY VIEWS_ROOT DATA_DIR APP_PORT EDGE_PORT \
          VIEW_ROOT_NAME VIEW_REL PUB_PATH
 }

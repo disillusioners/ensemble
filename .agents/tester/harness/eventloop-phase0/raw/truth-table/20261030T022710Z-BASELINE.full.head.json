@@ -17,7 +17,7 @@
   "reference_path": ".agents/tester/harness/eventloop-phase0/raw/BASELINE.full.base.json",
   "reference_mode": "base",
   "reference_repo_head": "3e976696beca055116ad2be03022ff8e76a96c22",
-  "workdir": "/home/nea/ensemble-src-wt-eventloop-sync-db-hotpaths/.agents/tester/harness/eventloop-phase0/raw/run-1793324498",
+  "workdir": "<worktree>/.agents/tester/harness/eventloop-phase0/raw/run-1793324498",
   "loopinfo": {
     "loop_thread_ident": 229159,
     "default_executor": {
@@ -31,8 +31,8 @@
     "POSTGRES_PORT": "5432",
     "POSTGRES_DB": "evloop_scratch_test_1793324498229159",
     "POSTGRES_USER": "evloop_p0_1793324498229159",
-    "HOME": "/home/nea/ensemble-src-wt-eventloop-sync-db-hotpaths/.agents/tester/harness/eventloop-phase0/raw/run-1793324498/fake-home",
-    "ENSEMBLE_DATA_DIR": "/home/nea/ensemble-src-wt-eventloop-sync-db-hotpaths/.agents/tester/harness/eventloop-phase0/raw/run-1793324498/data",
+    "HOME": "<worktree>/.agents/tester/harness/eventloop-phase0/raw/run-1793324498/fake-home",
+    "ENSEMBLE_DATA_DIR": "<worktree>/.agents/tester/harness/eventloop-phase0/raw/run-1793324498/data",
     "ENSEMBLE_SELF_ENV": "demo",
     "ENSEMBLE_AUTH_ENABLED": "false",
     "MCP_DISABLE_BUILT_IN_CONTEXT7": "true",
@@ -47,7 +47,7 @@
     "ENSEMBLE_WEDGE_CAPTURE_COOLDOWN_S": "10",
     "ENSEMBLE_WEDGE_CAPTURE_MAX_CAPTURES": "8"
   },
-  "capture_root": "/home/nea/ensemble-src-wt-eventloop-sync-db-hotpaths/.agents/tester/harness/eventloop-phase0/raw/run-1793324498/data/wedge-captures",
+  "capture_root": "<worktree>/.agents/tester/harness/eventloop-phase0/raw/run-1793324498/data/wedge-captures",
   "seed": {
     "scale": "full",
     "instances": 3372,
@@ -8863,7 +8863,7 @@
       ],
       "dumps": 30,
       "errors": [],
-      "dump_path": "/home/nea/ensemble-src-wt-eventloop-sync-db-hotpaths/.agents/tester/harness/eventloop-phase0/raw/run-1793324498/raw/faulthandler_jobs_page.txt"
+      "dump_path": "<worktree>/.agents/tester/harness/eventloop-phase0/raw/run-1793324498/raw/faulthandler_jobs_page.txt"
     }
   },
   "executor_busy_summary": {

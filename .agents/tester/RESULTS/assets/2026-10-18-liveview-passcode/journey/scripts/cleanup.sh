@@ -10,7 +10,7 @@ EV="$(cd "$HERE/.." && pwd)"
 
 [ -f "$EV/.drill-tmp" ] || { echo "no .drill-tmp — nothing to clean"; exit 0; }
 DRILL_TMP="$(cat "$EV/.drill-tmp")"
-case "$DRILL_TMP" in /tmp/lvjourney.*) ;; *) echo "FENCE FAIL: $DRILL_TMP — refusing"; exit 99;; esac
+case "$DRILL_TMP" in <scratch>*) ;; *) echo "FENCE FAIL: $DRILL_TMP — refusing"; exit 99;; esac
 
 stop_by_pid_and_port() { # <pidfile> <port> <label>
   local pidfile="$1" port="$2" label="$3"
@@ -47,6 +47,6 @@ for p in 8081 8443; do
 done
 
 # Escape-guarded fence removal.
-case "$DRILL_TMP" in /tmp/lvjourney.*) rm -rf "$DRILL_TMP";; esac
+case "$DRILL_TMP" in <scratch>*) rm -rf "$DRILL_TMP";; esac
 rm -f "$EV/.drill-tmp"
 echo "== fence removed; cleanup complete"

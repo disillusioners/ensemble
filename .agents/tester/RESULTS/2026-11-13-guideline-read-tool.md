@@ -1,7 +1,7 @@
 # RESULTS: guideline-read-tool — DEVELOPER-LANE evidence (2026-11-13)
 
 > **STATUS: DEVELOPER-LANE EVIDENCE — NOT the independent tester gate.** Every run below was
-> executed by the developer lane itself (worktree `/home/nea/ensemble-src-wt-guideline-read-tool`,
+> executed by the developer lane itself (worktree `<worktree>`,
 > branch `feature/guideline-read-tool`, venv `.venv` uv/CPython) as its final functional sweep
 > (phase4-plan T5), then CORRECTED by the 2026-11-13 fix round (below) after an independent
 > code-review REJECT identified stale vocabulary/census pins + record-honesty defects.
@@ -30,7 +30,7 @@
 | SEALED_SHA_BASELINES tripwire (the binding 0-stale gate) | `.venv/bin/pytest "tests/test_chart_image_delivery_e2e.py::TestPhaseDDoesNotModifySealedArtifacts" -q` | **1 passed** (re-run after the R1 manifest re-stamp — still green) |
 | Prompt-artifact baseline mechanics (drift core + generator CLI + sha256sum -c compat) | `.venv/bin/pytest tests/test_prompt_artifact_baseline.py -q` | **19 passed** (re-run after the re-stamp — still green) |
 | Committed-baseline verification (regen must be the only delta) | `python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree <wt>` | **OK — 201 versioned artifacts match** (re-run after the re-stamp) |
-| Release-journal shell suite (P2.1) | `bash tests/test_release_journal.sh` (timeout 1750s, stdin redirected) | **rc 1 — 363 passed, 16 failed, 24m26s** — full log archived at `/tmp/guideline-read-tool-journal-20261113T2229Z.log` (158 lines; W2 disposition below) |
+| Release-journal shell suite (P2.1) | `bash tests/test_release_journal.sh` (timeout 1750s, stdin redirected) | **rc 1 — 363 passed, 16 failed, 24m26s** — full log archived at `<scratch>` (158 lines; W2 disposition below) |
 | Stage-smoke legs (matrix D1–D7) `bash tests/test_guidelines_payload.sh` | — | **NOT-RUN (not re-run in the fix round)** — the fix round touches no payload-seam surface (`git diff`: only `tests/`, `agents/*.md`, the manifest, this record; `daemon/` + `scripts/` untouched). Last known: lane-era row below (rc 0 — 49 passed, 0 failed). |
 | Registered pack wrapper `bash test/packs/guidelines_read_tool_unit_test.sh` | — | **NOT-RUN as a wrapper (not re-run in the fix round)** — leg 1's suite (registration) WAS re-run green (39 passed, above); leg 2's suite (payload) NOT-RUN per the row above. |
 
@@ -38,7 +38,7 @@ Failures in THIS round: exactly 1 — the pre-existing family-adjudication broad
 
 ## W2 — release-journal disposition (honest)
 
-- **The run:** completed IN BUDGET this time (24m26s elapsed; the lane-era re-run had timed out at ~590s inside the stale-txn section). The previously-timed-out `== adopt_stale_txn decision table ==` section PASSED in full this run (0 failures inside it). Log: `/tmp/guideline-read-tool-journal-20261113T2229Z.log`.
+- **The run:** completed IN BUDGET this time (24m26s elapsed; the lane-era re-run had timed out at ~590s inside the stale-txn section). The previously-timed-out `== adopt_stale_txn decision table ==` section PASSED in full this run (0 failures inside it). Log: `<scratch>`.
 - **The numbers:** 363 passed / 16 failed (rc 1). The "363/16" shape the lane claimed is CONFIRMED as the suite's own outcome at this tree.
 - **Baseline-identity:** PARTIALLY re-proven — NOT a byte-identical match against a stored 16-name artifact (no such stored artifact exists; the lane-era claim's provenance was an unarchived run). What IS proven: (a) the 3 ledger-math reds — `cap boundary: count=3 in-window reads 3`, `count=2 in-window reads 2`, `count_rollback after stale window resets then counts → 1` — are name-identical members of BOTH prior recorded baselines (`2026-09-30 supervision-war-r3` 14-name family; `2026-10-24 unit-secret-exposure` 5-name byte-identical list); (b) the other 13 — `12c sweep halt event cites quarantine (M4)` (the M4 red, section-renumbered from the 09-30 baseline's `8k`), `12g` LAUNCHD F1, and the 11 `12h-A/B/C/D/E` MUTATION-mode legs (12h-E carries 3) — are the suite's OWN in-code annotated deferred fence (`== adopt-unit MUTATION-mode lock/marker integration (NAMED FENCE) ==`; "Tracked under the deferred fence; do not mark PASS") — by-design unpinned without fake-systemd scaffolding, untouched by this lane's surface. Net: no failure in the 16 names touches this lane's surface; a stricter byte-identical re-proof is NOT claimed.
 
@@ -90,7 +90,7 @@ Fix-round commit touches ONLY: the 5 stale-pin sites (3 test files), the registr
 # INDEPENDENT GATE — tester-lane evidence (2026-11-13, appended; do not merge with developer-lane sections above)
 
 > **Executor:** tester (commissioned independent gate executor — sonic agents not spawnable from this lane; gate set unchanged).
-> **Tree:** worktree `/home/nea/ensemble-src-wt-guideline-read-tool`, branch `feature/guideline-read-tool` @ `a9ff512d590c02fa4e640a25763c6ae2a24801db`, base `5316e0cd3` (origin/latest). Developer-lane evidence above was NOT trusted; every leg below was re-driven at HEAD by 12 dispatched workers (IDs per section). Wave-start 23:26Z; all runs in the fenced dev env (POSTGRES_DB=ensemble_dev verified, worktree `.venv`, uv cpython-3.14).
+> **Tree:** worktree `<worktree>`, branch `feature/guideline-read-tool` @ `a9ff512d590c02fa4e640a25763c6ae2a24801db`, base `5316e0cd3` (origin/latest). Developer-lane evidence above was NOT trusted; every leg below was re-driven at HEAD by 12 dispatched workers (IDs per section). Wave-start 23:26Z; all runs in the fenced dev env (POSTGRES_DB=ensemble_dev verified, worktree `.venv`, uv cpython-3.14).
 > **Verdict headline: gates B, C, D, E + all supporting re-runs PASS; gate A PARTIAL — 3/4 commissioned counter-mutations PROVEN, M2 (extend-site removal) NOT-PROVEN (leg-e pin defect, escalated); NET-NEW REDS: 0; two 🟠 findings for the leader (§F1, §F2).**
 
 ## Gate verdict table
@@ -131,7 +131,7 @@ The mutation verifiably landed (call site commented) yet the pack stayed 39/39 g
 - **B5**: sonic-leader allow holds `midflight` AND `guidelines` as separate tokens; `PRIVILEGED_TOOL_CATEGORIES` = exactly 22 members (members-only extraction; comment-polluted raw grep overcounts 25), no `midflight`; midflight holders {aegis, coder, designer, devops, leader, sonic-leader, tester} — guidelines only on the granted quartet members. Grant = allow token, never midflight.
 - **B4**: both tool bodies open with the frozenset gate (`guidelines.py` list :356-358, read :405-407; refusals pre-`try`; constant :117-119 == the required quartet); all fs access post-gate (factory-time path *construction* in `_resolve_guidelines_dir` disclosed — not per-call IO).
 
-## Gate C evidence (independent harness, /tmp scratch, dual-layer timeout)
+## Gate C evidence (independent harness, `<scratch>` scratch, dual-layer timeout)
 
 C1 5 entries (3 canonical slug==stem/status `draft` cut at U+00B7/non-empty purpose + README/TEMPLATE auxiliary) validated against a raw-file oracle; C2 canonical field shapes verified; C3 six malformed fixtures (incl. `|`-in-status preserved whole, never a separator) — never raised, fallbacks applied, no invented fields; C4 absent dir → identical typed refusal `reason=guidelines-payload-unavailable` from BOTH tools, never an empty list; C5 byte-verbatim 5/5 (sha256: README `18751c6ade7e…`, TEMPLATE `310cf321ceb4…`, passcode `81cc72458aef…`, memoir `bdae2ad5845e…`, notify `64d72b14bff2…` — matching Gate D's manifest digests); C6 unknown slug → refusal naming all 5 valid slugs; C7 AST census: 0 mutation calls, 0 risky imports, exactly 2 `@tool` defs, read-only surface.
 
@@ -143,7 +143,7 @@ C1 5 entries (3 canonical slug==stem/status `draft` cut at U+00B7/non-empty purp
 
 ## Gate D evidence
 
-- Base pack 49/49 rc 0 (137s); transcript `/tmp/guidelines_payload_pack_out_3516661`; hermetic (FAKE_HOME/mktemp only; no live-path contact pre- or post-run).
+- Base pack 49/49 rc 0 (137s); transcript `<scratch>`; hermetic (FAKE_HOME/mktemp only; no live-path contact pre- or post-run).
 - Independent recompute of `guidelines_tree_sha256` by transcription AND by executing the real `lib.sh` `_tree_hash` read-only: both `a1293776dbcd75e0e68a076f56816d53c849d3c3dec2c270029ced83c18da435`; the pack's own D2 leg independently recomputes over the STAGED copy and asserts equality (`test :285-313`). Per-file manifest digests (two-space, tree-relative) identical line-for-line to independent `sha256sum` of all 5 files.
 - D5 corruption-refusal and D6 precondition-78 legs cited from source (stage.sh :811-813 / :330-333); **D6 counter-mutation executed**: guard removed → exactly one leg red (`D6: missing docs/guidelines refused (exit 78)` expected 78 / actual 1; 48P/1F vs baseline 49/0) → revert sha256-identical (`cfb462c5…bb53`), diff empty. D5 was exercised inside the 49-leg base run (pack leg) per its poller design.
 

@@ -4,7 +4,7 @@
 **Branch:** `latest` (includes `feature/context-injection-restructure`)
 **Feature commit:** `d6fb6461` — feat: hybrid context injection — project context persistent, skills ephemeral
 **Test commit:** `2c9c283a` — test(e2e): fix pack cd path, stale project_id, slow-turn prompt
-**Daemon:** v0.9.8 on localhost:8079 (PostgreSQL)
+**Daemon:** v0.9.8 on `<host>`:`<port>` (PostgreSQL)
 
 ## Summary
 

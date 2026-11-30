@@ -7,7 +7,7 @@ Independent verification of a 2-commit agent-config change in a git worktree (no
 
 1. **Fast runnable suite for skill-config verification:** `tests/unit/test_skill_seeding.py` — 29 tests, 1.27s, in-memory SQLite + tmp-dir manifests, no boot/DB/network. It exercises the seeding scan contract (`agents/*/skill-set.yaml` + `skills-template/`). Use it (plus static trace) whenever an agent's skill-set/meta changes; no boot needed.
 
-2. **Worktree pytest import guard that works:** worktree has no `.venv`; main `/home/nea/ensemble-src/.venv` editable `.pth` pins `import daemon` to the MAIN checkout. `env PYTHONPATH=<worktree> ENSEMBLE_SELF_ENV=dev /home/nea/ensemble-src/.venv/bin/python -m pytest …` — PYTHONPATH reliably precedes the `.pth` (verified twice via `daemon.__file__` printing the worktree path). No `uv sync` fallback needed.
+2. **Worktree pytest import guard that works:** worktree has no `.venv`; main `<canonical-venv>` editable `.pth` pins `import daemon` to the MAIN checkout. `env PYTHONPATH=<worktree> ENSEMBLE_SELF_ENV=dev <canonical-venv> -m pytest …` — PYTHONPATH reliably precedes the `.pth` (verified twice via `daemon.__file__` printing the worktree path). No `uv sync` fallback needed.
 
 3. **Reference-fact refinements (supersedes loose line refs):**
    - `registry.py` = flat `daemon/registry.py` (NOT under repositories/). Fail-closed default: `:298-301` `Field(default=False)`; mapping sites `:623` and `:688` `meta.get("skill_injection", False)`.

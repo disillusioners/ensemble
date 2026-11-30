@@ -2,7 +2,7 @@
 
 Date: 2026-10-10 (round 2)
 Commission: round-2 verification on the re-review-APPROVED branch (leader checklist: R1 isolation, H1 harness, degrade-flip outage drill, B2 re-run + K1-shape, full re-run, optional hardening).
-Worktree: `/home/nea/ensemble-src-wt-checkpoint-conn-resilience`, branch `feature/checkpoint-conn-resilience`.
+Worktree: `<worktree>`, branch `feature/checkpoint-conn-resilience`.
 Certified HEAD: settled `7ec80b6c3` (dev round-2: 0122db579/0f376f63d/cea8a4c73/97862499e/6a335a5c9 + docs) **+ tester round-2 lane commits `5f8c20b3f` (R1) and `fb72bae84` (H1)** → effective gate HEAD **`fb72bae84`**. All round-2 runs recorded HEAD `fb72bae84` before AND after (zero drift).
 Product delta from tester lane: **EMPTY** (`git diff --stat 7ec80b6c3..fb72bae84` = 3 test files only).
 
@@ -26,7 +26,7 @@ Live daemon from worktree (PID 2900212, port 8381, throwaway PG16 :15433, boot �
 - Operator note (non-gating): recovery asymmetry — checkpoint_saver lags database by ~43s (AsyncConnectionPool reconnect backoff between probe ticks). Suggested future polish: shorter backoff or a re-validated-within-Ns timestamp so operators can distinguish recovering vs real outage.
 
 ### 4. B2 re-run at fixed HEAD + K1-shape: ✅ REAL-RECOVERY-PROVEN (3/3) + K1-SHAPE-PASS
-Script `/tmp/cp-r2-b2/recovery_probe_b2.py` (retained for audit; 6 run logs), throwaway PG16 :15434, real `create_postgres_checkpointer`:
+Script `<scratch>` (retained for audit; 6 run logs), throwaway PG16 :15434, real `create_postgres_checkpointer`:
 - Kill 3/3 own saver conns server-side → post-kill `aget_tuple` **918/1045/1099 ms**, post-kill `aput` ~7 ms, verify-head + readiness probe PASS — **zero restarts, 3/3 settled runs** (runs 1–3 exposed a test-script lexicographic-id bug — ASCII digits < letters made `'9'*32` lex-smaller than `'f'*32; fixed to `'z'*32;` test-design only, NOT a product defect).
 - Pool stats: `connections_lost: 2` detected + replaced, pool self-replenished (identical shape all runs).
 - **K1-shape (a)**: `proxy.get_next_version('…0001', None)` → bumped str version (`'…0002.<rand>'`) on all 3 runs — the K1 forwarder (`daemon/checkpoint_adapter.py:337-338`) live on the RECOVERED proxy, not `NotImplementedError`.

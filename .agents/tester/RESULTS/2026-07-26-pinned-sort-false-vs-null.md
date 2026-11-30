@@ -3,7 +3,7 @@
 **Date:** 2026-07-26
 **Branch:** `fix/pinned-sort-false-vs-null` @ `9f9d3ec4`
 **Test commit:** `72c8825c`
-**Worker instance:** `5a1f10a1-888f-457b-834c-76aa2847a45a` (name: pinned-sort-false-null-test)
+**Worker instance:** `<uuid>` (name: pinned-sort-false-null-test)
 **Pack:** `instance_list_pinned_sort_unit_test` → `tests/repositories/test_instance_list_pinned_sort.py`
 
 ## Summary

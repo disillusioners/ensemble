@@ -1,6 +1,6 @@
 # TESTER GATE — wake-path-carrier-fix (board wi-8f60e6f1)
 
-**Date:** 2026-11-19 (UTC) · **Worktree:** `/home/nea/ensemble-src-wt-wake-path-carrier-fix` · **Branch:** `feature/wake-path-carrier-fix` @ `00e6fd9362745d87c4eac92fb4baf3c1e8beaa01` · **Base:** `eca98397d`
+**Date:** 2026-11-19 (UTC) · **Worktree:** `<worktree>` · **Branch:** `feature/wake-path-carrier-fix` @ `00e6fd9362745d87c4eac92fb4baf3c1e8beaa01` · **Base:** `eca98397d`
 **Verdict: PASS** — full required matrix executed; zero net-new reds; zero hard-exclusion hits; PG list executed on real PostgreSQL (NOT BLOCKED-ON-PG); zero edits / zero commits / zero live contact.
 
 **Workers:** gate-preflight-infra `5dc7dd50` · gate-main-pack `e180ff68` · gate-core-a `1c3c0b34` · gate-core-b `aa6cb383` · gate-core-c `51c185d3` · gate-fences `aebe9357` · gate-pg `2dc03d7b`
@@ -66,7 +66,7 @@
 `docs/guidelines/guideline-wedge-notice-kill-switch.md` exists (5678 B) and **trips NO registry/seal/guideline test** (`test_guidelines_registration.py` green).
 
 ### 2.4 MANDATORY PostgreSQL execution list — **EXECUTED (PG-REACHABLE)**
-**Reachability proof:** `pg_isready 127.0.0.1:5432 → accepting connections` (rc 0); psycopg3 connect → `current_database() = ensemble_dev`, PG 16.15, user `ensemble_dev_app`. The implementer's "no PG on this box" claim is **disproven**.
+**Reachability proof:** `pg_isready <host>:<pg-port> → accepting connections` (rc 0); psycopg3 connect → `current_database() = ensemble_dev`, PG 16.15, user `ensemble_dev_app`. The implementer's "no PG on this box" claim is **disproven**.
 
 **Execution-target correction (safety-grade, commission defect D2):** `tests/postgres/conftest.py:141-147` **hard-forbids** `ensemble_dev`/`ensemble_prod` (session `pg_engine` runs `drop_all` at setup AND teardown — would have dropped ensemble_dev's 111 tables twice). Suites + probes ran on the conftest-sanctioned throwaway **`ensemble_test`**; `ensemble_dev` verified untouched (111 tables before/after, 0 probe rows). Least-privilege role `ensemble_dev_app` for all reported numbers (first pass as default role `ensemble` was re-run and discarded — disclosed).
 

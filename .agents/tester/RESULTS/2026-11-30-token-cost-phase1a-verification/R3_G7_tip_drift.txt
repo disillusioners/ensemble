@@ -1,4 +1,4 @@
-=== /home/nea/ensemble-src-wt-tc-p1a log (last 8) ===
+=== <worktree> log (last 8) ===
 8f471b45f docs(token-cost): Phase 1a plan amendment — 5th round (T6 receipts)
 83b9a7b4b test(token-cost): cover B1/B2 fixes, rules 3/4/5/8, and public-API scoping pins
 d4d03c618 test(token-cost): re-capture Phase 1a receipts with AC11 module sha256 and manifest pin

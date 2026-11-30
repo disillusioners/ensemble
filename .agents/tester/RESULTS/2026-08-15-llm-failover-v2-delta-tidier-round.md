@@ -31,7 +31,7 @@ Baseline 6/6 pin invocations pass; each mutation below made the intended pin(s) 
 | B3 pre-F1 backup-strip at repair site re-introduced | `test_child_reports_repair_does_not_strip_backup_before_facade` |
 | B4 embedding comparator reverted to raw `!=` | both `test_equivalent_urls_do_not_disable_failover` params |
 - No `inspect.getsource` text-count pins remain (4 narrow import-line checks only).
-- Method: git worktree mutations at `/tmp/adv_wt`, never main checkout; restored and verified 6/6 after each revert.
+- Method: git worktree mutations at `<scratch>`, never main checkout; restored and verified 6/6 after each revert.
 
 ## Item 3 — Battery: ✅ 269/269 exact + 36 bonus
 | Pack | Expected | Actual | Result |

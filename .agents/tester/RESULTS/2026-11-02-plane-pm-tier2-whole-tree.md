@@ -17,7 +17,7 @@ The predecessor wedged mid-bash ~20:49Z and its work was PRESERVED; this gate RE
 - BASE leg COMPLETE: all 11 shards tallied in `base.progress.tsv` (000–009 n=3000 + shard010 n=2450), closure exact, failed set extracted (`base.failed.txt`, 450 ids).
 - HEAD leg shards 000–004 complete (15,000 nodes, tallies in `head.progress.tsv`), failed ids partial (344).
 - shard005 id file written; pytest ran to ~79% then **DIED SILENTLY ~20:49Z** (partial `shard005.out`, 2,716 bytes, no RC line, no summary, no FAILED lines; no processes left; no auto-split artifacts; no hangs entry). Driver + pytest were killed together — an environmental death (wedged agent bash call), NOT the async-hang class (shard005 re-ran clean in 91s this run; see below).
-- Worktrees `/home/nea/ensemble-src-wt-ppm-tier2-base` (@ 941cb6321) and `…-head` (@ 31869158e) registered; both reused after verification (correct SHAs; base porcelain clean; head porcelain = only the known `install-audit.jsonl` side effect; per-leg `cd <wt> && .venv/bin/python -c "import daemon"` resolves INSIDE each tree — PASS both).
+- Worktrees `<worktree>` (@ 941cb6321) and `…-head` (@ 31869158e) registered; both reused after verification (correct SHAs; base porcelain clean; head porcelain = only the known `install-audit.jsonl` side effect; per-leg `cd <wt> && .venv/bin/python -c "import daemon"` resolves INSIDE each tree — PASS both).
 
 **This run re-derived + reconciled BEFORE resuming (all PASS):**
 - Fresh HEAD `--collect-only -q` re-run: **32,728 collected (1,145 deselected)**; sorted node list **byte-identical** to preserved `head.nodes.txt`.

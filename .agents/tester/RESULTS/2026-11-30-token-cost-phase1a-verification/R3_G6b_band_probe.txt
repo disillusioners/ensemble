@@ -1,5 +1,5 @@
 token_encoder: using the conservative byte-basis estimator (no cl100k_base encoder published yet).
-import guard resolved = /home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py
+import guard resolved = <worktree>/daemon/services/context_messages.py
 fixture sha = 1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd rows = 5
 corpus manifest sha = ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377 entries = 28
 receivers = 51 tool_less = 47 tool_bearing = 3 ambiguous = 1

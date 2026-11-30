@@ -52,7 +52,7 @@ def main() -> int:
         os.environ[args.switch] = args.value
 
     # Binding assertion: the tree under test must own the module, not the
-    # stale editable install in /home/nea/ensemble-src.
+    # stale editable install in the canonical checkout.
     cm_path = _assert_tree("daemon.services.context_messages", args.tree)
     target_path = _assert_tree(modname, args.tree)
     wrapper = getattr(importlib.import_module(modname), funcname)

@@ -1,11 +1,11 @@
 # v0.28.11 STAGED VERIFICATION — FE T1 metrics dashboard lane (wi-32a99618)
 
 Date: 2026-11-04 · Tester staged-verification gate · Executors: `fe-t1-v3-artifact` (e2619b48) +
-`fe-t1-v3-smoke` (08f426a0), unique /tmp prefixes, zero cross-contact.
-Artifact: /home/nea/agents-ensemble/releases/v0.28.11 (staged_at 2026-11-04T13:36:04Z) · merge
+`fe-t1-v3-smoke` (08f426a0), unique `<scratch>` prefixes, zero cross-contact.
+Artifact: `<abs-path>` (staged_at 2026-11-04T13:36:04Z) · merge
 `86233bb52` · bump `f5ee0432a` · tag `bfb6bc995` (annotated, PUSHED, annotation carries the
 rollback adjudication + no-promote disclosure + promote command) · stage worktree
-`/home/nea-ensemble-src-wt-stage-v02811` (KEPT, detached @ f5ee0432a, BOTH provenance sidecars).
+`<abs-path><worktree>` (KEPT, detached @ f5ee0432a, BOTH provenance sidecars).
 NO promote performed — this gate readies the artifact for the user's ceremony. Nothing in the
 artifact was modified (verified: `find releases/v0.28.11 -newermt '2026-11-04 13:45:00Z'` empty).
 
@@ -15,7 +15,7 @@ artifact was modified (verified: `find releases/v0.28.11 -newermt '2026-11-04 13
 
 | check | result |
 |---|---|
-| Binary 4-way | release dir == stage-worktree dist (`/home/ensemble-src-wt-stage-v02811/dist/ensemble-prod`, 81,592,656 B) == manifest `.binary_sha256` == binary sidecar `.artifact_sha256` — all **`03c74e5df3060163252c977fba90c4669e8b8a5e2ec4814027c02a768cfd414b`** |
+| Binary 4-way | release dir == stage-worktree dist (`/home/<worktree>/dist/ensemble-prod`, 81,592,656 B) == manifest `.binary_sha256` == binary sidecar `.artifact_sha256` — all **`03c74e5df3060163252c977fba90c4669e8b8a5e2ec4814027c02a768cfd414b`** |
 | Sidecars | binary + FE both `git_head=f5ee0432a82c30dd78758ce37b955ebf63f4ce05`, `git_dirty=false`; FE sidecar artifact sha `8c34ed4f…3acb9` |
 | Tag | `v0.28.11` → annotated `bfb6bc995…` → peeled commit `f5ee0432a…` ✅; `git ls-remote` confirms PUSHED (tag + peeled both on origin) |
 | Manifest | **5363/5363 per-file entries re-hashed, 0 mismatch, 0 missing, 0 undeclared files on disk**; counts **agents 338 / frontend 95 / plugins 4930**; `known_schema_gen 20261031_120002_create_project_skill_usage_records.sql`; `contains_contract_phase true`; `rollback_safe true`; config sha `0f0875bd…` + launcher sha `c4f640e1…` re-hashed from the release dir, matching |
@@ -55,10 +55,10 @@ content-hash rebuild after the route-graph change; initial payload 4.23 MB in bo
 
 - **Live fence state**: `{"current":"v0.28.10","previous":"v0.28.9","in_flight":null,"pending_op":null}`;
   `quarantined:["v0.28.5"]` (pre-existing, NOT the target); cooldown lapsed. Live pointer:
-  `/home/nea/agents-ensemble/current -> releases/v0.28.10`.
+  `<abs-path> -> releases/v0.28.10`.
 - **Promote command (verbatim, NOT executed)**:
   `ENSEMBLE_UPGRADE_LIVE=1 VERSION=v0.28.11 bash scripts/upgrade/promote.sh live --f2-verified-closed`
-- **Scripts-pin ancestry — PASS**: live `.env:107 ENSEMBLE_UPGRADE_SCRIPTS_DIR=/home/nea/ensemble-src-wt-scripts-pin/scripts/upgrade`;
+- **Scripts-pin ancestry — PASS**: live `.env:107 ENSEMBLE_UPGRADE_SCRIPTS_DIR=<worktree>/scripts/upgrade`;
   pin HEAD `84df6b55c8…` (porcelain 0); `git merge-base --is-ancestor 2147c0298 84df6b55c` →
   **rc=0** ⇒ the arm-time provenance guard will PASS. Manifest
   `pipeline_scripts_floor_commit=2147c0298a09…` and the pinned tree's `lib.sh:95` stamp agree
@@ -71,7 +71,7 @@ content-hash rebuild after the route-graph change; initial payload 4.23 MB in bo
 
 ## S2 — Isolated boot smoke — PASS (8/8 assertions; binary COPY, scratch root, throwaway PG)
 
-Setup: binary copied to `/tmp/fe-t1-v3-smoke/root/` (sha re-verified == 03c74e5d…; the
+Setup: binary copied to `<scratch>` (sha re-verified == 03c74e5d…; the
 release-dir binary was NEVER run in place); payload trees (agents/frontend/plugins) copied beside
 it; scratch `config.yaml` byte-identical to the artifact's (`0f0875bd…`); throwaway DB
 `ensemble_smoke_v02811` created via the house test superuser (`ensemble_dev_app` lacks CREATEDB —
@@ -87,14 +87,14 @@ asserted), `HOST=127.0.0.1`, **`ENSEMBLE_SELF_ENV=sandbox` PINNED**, **`ENSEMBLE
 | metrics door | **503 `{"detail":{"error":"AUTH_NOT_CONFIGURED","message":"Auth not configured (fail-closed)"}}`** (snapshot/series identical) — the fail-closed door LIVE in the artifact |
 | resources door | **200** open posture, `daemon.rss_mb=322.02` non-zero |
 | DSN + sqlite | engine + checkpointer lines name `ensemble_smoke_v02811`; `No PostgreSQL ENV vars detected, defaulting to sqlite` → count **0**; `Loaded ensemble config: database=postgres` |
-| port owner | `127.0.0.1:18711` held by `ensemble-prod` pid 3749325 (descendant of the launched bootloader PID — PyInstaller onefile shape) |
+| port owner | `<host>:<port>` held by `ensemble-prod` pid 3749325 (descendant of the launched bootloader PID — PyInstaller onefile shape) |
 | FE surface (bonus) | `GET /` 200 (SPA index 9257 B, `main-VUJOGCCR.js`), `GET /metrics` 200 (the lane's page route in-payload) |
 
 Teardown: SIGTERM (no SIGKILL) → graceful chain (`MCP warm-up pool drained` → `Database engine
 disposed` → `Graceful shutdown complete`) → port refused/free → scratch DB DROPPED (catalog count
 0; no pre-existing DB touched; `pg_stat_activity` 0 sessions on prod-class DBs — local PG has no
 `ensemble_prod` at all, live prod is remote) → orphans cascaded (unrelated context7 trees of other
-lanes untouched) → `/tmp/fe-t1-v3-smoke` swept, zero residue → artifact mtime-window empty, stage
+lanes untouched) → `<scratch>` swept, zero residue → artifact mtime-window empty, stage
 worktree porcelain 0.
 
 **LIVE FENCE (the only live touches):**

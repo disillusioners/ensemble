@@ -8,7 +8,7 @@ import os
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else "/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/data-gate-main/scripts/gate42.png"
+OUT = sys.argv[1] if len(sys.argv) > 1 else "<abs-path>"
 
 W, H = 480, 200
 img = Image.new("RGB", (W, H), (32, 138, 145))  # teal

@@ -86,13 +86,13 @@ must serve every contaminated leg; re-running `uv sync` per leg is what burns th
    were **missing from the seed**. Both errors bias the test set in opposite
    directions — files pulled in that assert on untouched symbols, and files missed
    that assert on new ones.
-9. **A pin under `/tmp` breaks PATH-SENSITIVE tests — that is a method artifact, not a
+9. **A pin under `<scratch>` breaks PATH-SENSITIVE tests — that is a method artifact, not a
    branch red.** Measured 2026-11-17: 10 nodes in `test_plugin_registry` (1),
    `test_filesystem_walk_guardrails` (4) and `test_guidelines_registration` (5) failed
-   ONLY at the `/tmp` pin and were GREEN at the repo-shaped base worktree — they
+   ONLY at the `<scratch>` pin and were GREEN at the repo-shaped base worktree — they
    resolve a repo-root `plugins/` dir, the real data dir, and shipped guideline files.
    When a pin is the measurement target, re-measure path-sensitive tests at a
-   repo-shaped path or exclude them explicitly; never report a `/tmp`-location red as
+   repo-shaped path or exclude them explicitly; never report a `<scratch>`-location red as
    a branch regression.
 10. **A pinned tree makes sharded runs non-reproducible** (cross-file `sys.modules`
    langgraph eviction, 12+ evictor files in the derived set) — so the **per-file
@@ -115,7 +115,7 @@ And the import-provenance assertion (4× — before the pin proof, after it, aft
 
 - Gate report: `.agents/tester/RESULTS/2026-11-17-prompt-reload-compact-note-gate.md`
   (§1 contamination, §1.1 leg-validity table, §5.2.1 cwd trap, §0.1 coverage boundary)
-- Base evidence: `/tmp/compact-note-base-evidence-20261116T225534Z/`
-- Contamination snapshot: `/tmp/compact-gate-contamination/CONTAMINATION_SNAPSHOT.txt`
+- Base evidence: `<scratch>`
+- Contamination snapshot: `<scratch>`
 - Skill minted by the pin worker: `pinned-clone-for-contaminated-gate-reruns`
-  (id `475e5ceb-b911-4031-a17d-ac0823242a29`)
+  (id `<uuid>`)

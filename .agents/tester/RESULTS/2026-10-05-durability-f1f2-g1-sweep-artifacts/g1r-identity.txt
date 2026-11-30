@@ -1,5 +1,5 @@
 # G1-r sweep — defensible equivalent at fix HEAD f53a0638 (+1 evidence commit e5e60d31 on top, .agents/ only)
-# Worktree: /home/nea/ensemble-src-wt-durability
+# Worktree: <worktree>
 # Branch: feature/durability-f1-f2
 # Constraint: evidence-only — no fixes, no retries, no code changes
 # Classification baseline: g1-{A,B,C,E}-identity.txt (4 prior-gate files at fb0f4655)
@@ -369,7 +369,7 @@ tests/test_council_tools.py::TestGovernorCouncilToolsWiring::test_governor_has_c
 tests/test_council_tools.py::TestSpawnCouncilor::test_invalid_councilor_agent_id_raises_value_error :: <previously failing> :: [FIXED]
 tests/test_council_tools.py::TestSpawnCouncilor::test_invalid_model_raises_value_error_no_fallback :: <previously failing> :: [FIXED]
 tests/test_council_tools.py::TestSpawnCouncilor::test_model_canonicalization_normalizes_casing :: <previously failing> :: [FIXED]
-tests/test_council_tools.py::TestSpawnCouncilor::test_non_team_member_agent_raises_value_error/home/nea/ensemble :: <previously failing> :: [FIXED]
+tests/test_council_tools.py::TestSpawnCouncilor::test_non_team_member_agent_raises_value_error<abs-path> :: <previously failing> :: [FIXED]
 tests/test_council_tools.py::TestSpawnCouncilor::test_valid_agent_and_model_succeeds :: <previously failing> :: [FIXED]
 tests/test_report_lane_phase2.py::TestErrorPropagation::test_error_flag_uses_fallback_when_message_missing :: <previously failing> :: [FIXED]
 tests/test_terminal_orphan_matrix.py::test_jobitem_task_status_matrix[pending :: <previously failing> :: [FIXED]
@@ -415,7 +415,7 @@ tests/unit/test_resume_router_report_dup.py::TestLostReportRecoveredExactlyOnce:
 # Annotation: 0 of the [NEW?] tests (count=0) are in files touched by these fix commits.
 
 # === Preflight evidence ===
-# Worktree: /home/nea/ensemble-src-wt-durability
+# Worktree: <worktree>
 # HEAD: e5e60d31d14bb5b63b3cb4f26b421fd09c74d2d5 ("test: durability F-1/F-2 G4-r re-gate evidence")
 # Pin: f53a0638 ("docs+test(durability-f1-f2): review close-out ...")
 # HEAD ancestor of f53a0638: NO  /  f53a0638 ancestor of HEAD: YES

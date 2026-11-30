@@ -2,9 +2,9 @@ FF                                                                       [100%]
 =================================== FAILURES ===================================
 ________ test_b08f40fe_idle_orphan_tree_denies_instead_of_branch5_allow ________
 
-real_graph_module = <module 'daemon.graph' from '/home/nea/ensemble-src-wt-obligation/daemon/graph.py'>
+real_graph_module = <module 'daemon.graph' from '<worktree>/daemon/graph.py'>
 memory_saver = <langgraph.checkpoint.memory.InMemorySaver object at 0x7c043cf97b60>
-file_sqlite_engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-749/test_b08f40fe_idle_orphan_tree0/attestation_e2e.sqlite)
+file_sqlite_engine = Engine(sqlite:///<scratch>)
 attestation_repository = (<daemon.repositories.instance.repository.SQLModelInstanceRepository object at 0x7c043ccc6120>, Instance(agent_name='L...nstance_metadata={}, last_activity_at=None, updated_at='2026-11-01T18:33:11.049266+00:00', attestation_denied_count=0))
 attestation_manager_factory = <function attestation_manager_factory.<locals>.factory at 0x7c043c9cbec0>
 caplog = <_pytest.logging.LogCaptureFixture object at 0x7c043c8516a0>
@@ -89,9 +89,9 @@ INFO     daemon.graph:graph.py:6537 [AttestationGate] fused-judge not-complete i
 INFO     daemon.services.attestation_resolver_activation:attestation_resolver_activation.py:1880 event=leader_completion_resolver_eval instance_id=attestation-leader-e2e gate_location=graph_end_candidate leader_prompt_version= mode=enforce fired=True band=marker terms_fired=b_fires bypass_reason=none attestation_required=True attested=False user_answer_pending=False pending_children=0 queued_or_expected_wakeups=0 live_descendants=4 busy_descendants=0 marker_hit=False length_trigger=True final_word_count=2 a_advisory_present=False a_notes=0 a_kwargs_seen=False would_be_outcome=would_hint old_decision_value=allowed_legitimate_pending_wakeup agreement=False fail_open=False bundle_sha256=21bf83d7610b6254073c3f7a200f233b8f6fcbea7a025c7bc01c1c540da61471 bundle_size_chars=645 bundle_a_chars=108 bundle_b_chars=237 bundle_c_chars=184 bundle_u_chars=82 user_message_included=True judge_invoked=True judge_verdict=not_complete resolver_outcome=allow_hint
 _____ test_lca_b08f40fe_phase1_incident_phrase_denies_no_silent_completion _____
 
-real_graph_module = <module 'daemon.graph' from '/home/nea/ensemble-src-wt-obligation/daemon/graph.py'>
+real_graph_module = <module 'daemon.graph' from '<worktree>/daemon/graph.py'>
 memory_saver = <langgraph.checkpoint.memory.InMemorySaver object at 0x7c043ce7fed0>
-file_sqlite_engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-749/test_lca_b08f40fe_phase1_incid0/attestation_e2e.sqlite)
+file_sqlite_engine = Engine(sqlite:///<scratch>)
 attestation_repository = (<daemon.repositories.instance.repository.SQLModelInstanceRepository object at 0x7c0436e98410>, Instance(agent_name='L...nstance_metadata={}, last_activity_at=None, updated_at='2026-11-01T18:33:22.912975+00:00', attestation_denied_count=0))
 attestation_manager_factory = <function attestation_manager_factory.<locals>.factory at 0x7c0436ece980>
 caplog = <_pytest.logging.LogCaptureFixture object at 0x7c0436e987d0>

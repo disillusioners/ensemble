@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-01
 - **Commission:** Phase-5 Tier-2 whole-tree commission gates (mechanical escalation: `daemon/manager.py` in the diff — declared, expected)
-- **Worktree:** `/home/nea/ensemble-src-wt-project-skill-loader` (`feature/project-skill-loader`)
+- **Worktree:** `<worktree>` (`feature/project-skill-loader`)
 - **HEAD (gated):** `67966efa8d1be1dc697f6f492110a8eb2a19b2d3` · **BASE (full lane span):** `b56444244`
 - **Lane span:** 27 commits, 66 files, +17,745/−128; **daemon Tier-2 surface = 19 files**
 - **Recipes:** `blast-radius-leg` **v1.0.3** + `whole-tree-base-proven-diff` **v1.0.0** + `failed-digest-equality-gate` v1.0.1 (all loaded deterministically; v1.0.3 folds verified present before running)
@@ -12,7 +12,7 @@
 
 ## 0. HEADLINE RESULTS
 
-1. 🔴 **Live-DB census falsifier FIRED: SUPERSET ⇒ STOP for staging (A18.4).** Canon name `regression-ab-partition-run` is held by THREE ids on the live `skills` table: known `fd1e01dc-37d5-4a0b-a05e-1933d18a006d` + **foreign `978ae5cc-413b-4c03-a17c-d50e4fe58f56` and `08a4332f-c059-4886-92d2-9d4aea191ff8`**. Staging must not proceed on fusion/shadowing until these two rows are adjudicated.
+1. 🔴 **Live-DB census falsifier FIRED: SUPERSET ⇒ STOP for staging (A18.4).** Canon name `regression-ab-partition-run` is held by THREE ids on the live `skills` table: known `<uuid>` + **foreign `<uuid>` and `<uuid>`**. Staging must not proceed on fusion/shadowing until these two rows are adjudicated.
 2. 🔴 **Whole-tree found a GENUINE 2-node net-new defect** — `daemon/manager.py:2314` boot-time `AttributeError` (None-guard missing on the A10 extra-roots hygiene loop, commit `f664e1234`). Fix proven by the gate lane (+2/−2), landed via authorized quick-fix (§7) — **branch is net-new-clean only at/after the fix commit**.
 3. ✅ Everything else green: PG dual-side net-new ∅, mutation matrix 14/14 + 6 hand-verifications, E2E chain 6/6 with fresh-disk proof, A5 live drain 8/8, W-4 fence clean, sentinel set 16/16.
 4. ⏱ **Tier-2 case study: TOTAL ≈137 min vs the 90-min advisory (1.52×)**; legs themselves **62.0 min** (4.0–4.1× faster than the measured-rate projection) vs G2's 9h32m serial hand-roll.
@@ -92,7 +92,7 @@ One session, 5 SELECTs, `transaction_read_only=on` proven in-session, `--single-
 
 - Q1 (3 in-scope ids): **exactly 3 rows, canon names** ✓
 - Q2 (08e67030): name = `ab-base-leg-provisioning-artifacts` ⇒ counts in-family per the name/count rule ✓
-- Q3 (canon-name sweep): **6 rows — the known 4 PLUS two foreign ids both named `regression-ab-partition-run`**: `978ae5cc-413b-4c03-a17c-d50e4fe58f56`, `08a4332f-c059-4886-92d2-9d4aea191ff8` 🔴
+- Q3 (canon-name sweep): **6 rows — the known 4 PLUS two foreign ids both named `regression-ab-partition-run`**: `<uuid>`, `<uuid>` 🔴
 - Q4: total skills = 507 (context).
 
 **Gate input: STOP — fusion ON / shadowing gated re-adjudication required before staging (A18.4).** The live DB was NOT mutated.

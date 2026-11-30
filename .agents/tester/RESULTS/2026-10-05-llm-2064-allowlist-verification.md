@@ -1,8 +1,8 @@
 # Verification Report — fix/llm-2064-transient-allowlist
 
 **Date:** 2026-10-05
-**Verifier:** tester (dispatched) → worker `2cdcfa8f-3705-488b-a77b-a234503e191f`
-**Branch / worktree:** `fix/llm-2064-transient-allowlist` @ `/home/nea/ensemble-src-wt-2064-allowlist`
+**Verifier:** tester (dispatched) → worker `<uuid>`
+**Branch / worktree:** `fix/llm-2064-transient-allowlist` @ `<worktree>`
 **HEAD at start:** `0b1b380dd43a43eaa982c176854e9c9d210be5c6`
 **HEAD at end:** `0b1b380dd43a43eaa982c176854e9c9d210be5c6` (no commits, no pushes, no branch changes)
 **Final state:** `git status --porcelain` empty · `git diff HEAD --stat` empty · `config.yaml:185` byte-equal to committed state
@@ -27,7 +27,7 @@ HEAD: 0b1b380dd43a43eaa982c176854e9c9d210be5c6  ✓ matches expected
 branch: fix/llm-2064-transient-allowlist
 git status --porcelain: (empty — clean)
 .venv/bin/python: cpython-3.14 (avoids the 3.13 module-level forward-ref rot)
-daemon.__file__: /home/nea/ensemble-src-wt-2064-allowlist/daemon/__init__.py
+daemon.__file__: <worktree>/daemon/__init__.py
                   ✓ resolves inside worktree (not the main-checkout .venv trap)
 ```
 
@@ -118,7 +118,7 @@ Exit code: 0. **Matches developer claim of "125 passed / 0 failed".** Zero colle
 
 ### `grep -rn -l -e 'transient_apierror_allowlist' -e 'configure_transient_channel_patterns' tests/`
 ```
-/home/nea/ensemble-src-wt-2064-allowlist/tests/unit/test_llm_error_classifier.py
+<worktree>/tests/unit/test_llm_error_classifier.py
 ```
 **Exactly one file** — 13 line-matches, all inside the same module. No spread of consumers across the test tree.
 
@@ -154,7 +154,7 @@ With `config.yaml:185` allowlist `['all models rate limited', 'context deadline 
 
 ## Constraints Honored
 
-- ✓ Worktree only (`/home/nea/ensemble-src-wt-2064-allowlist`).
+- ✓ Worktree only (`<worktree>`).
 - ✓ Per-worktree venv (`.venv/bin/python`) — never the main checkout's venv; import path verified inside worktree.
 - ✓ READ-ONLY on prod daemon (port 9797) — no API calls, no restart, no reload, no process contact.
 - ✓ No commits, no pushes, no branch switches, no `--force` anything.

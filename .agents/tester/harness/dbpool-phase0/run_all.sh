@@ -7,7 +7,7 @@
 #   DBPOOL_SCRATCH_DB      default ensemble_dbpool_scratch_phase0
 #   DBPOOL_SCRATCH_USER    default dbpool_phase0
 #   DBPOOL_SCRATCH_PASSWORD default phase0_scratch_pw
-#   DBPOOL_REPO            default /home/nea/ensemble-src-wt-dbpool-phase0
+#   DBPOOL_REPO            default <worktree>
 #
 # FENCE: this runner NEVER reads POSTGRES_* from the ambient environment
 # and NEVER touches ensemble_prod, the live daemon, or any live install
@@ -19,7 +19,7 @@
 set -uo pipefail
 
 HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PY="${DBPOOL_PYTHON:-/home/nea/ensemble-src/.venv/bin/python}"
+PY="${DBPOOL_PYTHON:-<canonical-venv>}"
 OUT_DIR="${DBPOOL_OUT_DIR:-$HARNESS_DIR/raw}"
 mkdir -p "$OUT_DIR"
 

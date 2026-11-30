@@ -24,9 +24,9 @@ Full suite NOT run — not warranted. Change is tool-layer + prompts (3 daemon/t
 | P3 | `test/packs/mission_pins_final_test.sh` (280s inner) | N8(2) + N1(5) + watch_job_mission_terminal(14) + N3(4) + M3(10) | **PASS** 35/35 — integration-marked files executed normally (no addopts deselection) | 1.18s |
 | P8 | `test/packs/concurrency_atomic_unit_test.sh` (280s inner) — ensure.md Core | deadlock/cascade/observer/atomic/thread-identity (13 files) | **PASS** 98P / 0F / 74S — exact historical parity; no-sync-DB-on-loop green with branch's tool-layer DB writes present | 8.34s |
 | PM | ad-hoc `mission_watch_adjacent_pins` (`timeout 300 uv run python -m pytest`, 6 files) | ari_agent(25) + jober_watch_integration(42) + watch_job_integration(12) + registry(102) + tool_filter(55) + loader(70) | **PASS-with-quarantine** 293P / 1F / 12S — 1F + 12S both PRE-EXISTING-IDENTICAL at base (see Base-compare) | 16.55s |
-| P4 | ad-hoc `/tmp/mw-replay/replay.py` (dual-layer 280s/300s) | Incident replay, 4 scenarios | **PASS** 4/4 | 0.31s |
-| P5 | ad-hoc `/tmp/mw-edge/edge_battery.py` (dual-layer 280s/300s) | Edge battery, 11 scenarios | **PASS** 11/11 | 1.36s |
-| P7 | `/tmp/mw-static/surface.py` + greps | Surface ×3 agents, prompt contract ×9 files, ensure statics, wiring | **PASS** all | <1 min |
+| P4 | ad-hoc `<scratch>` (dual-layer 280s/300s) | Incident replay, 4 scenarios | **PASS** 4/4 | 0.31s |
+| P5 | ad-hoc `<scratch>` (dual-layer 280s/300s) | Edge battery, 11 scenarios | **PASS** 11/11 | 1.36s |
+| P7 | `<scratch>` + greps | Surface ×3 agents, prompt contract ×9 files, ensure statics, wiring | **PASS** all | <1 min |
 | P9 | detached worktree `@307db932` A/B legs ×3 | failure + skip adjudication | **PRE-EXISTING-IDENTICAL** ×2 | ~5s |
 
 **Totals:** 3,244 passed / 1 failed (pre-existing) / 92 skipped (pre-existing classes) / 5 deselected (quarantine) + 15 functional scenarios + static verification.
@@ -111,13 +111,13 @@ No ensure.md contradictions found — all validations ran as packs with dual-lay
 
 ## Artifacts
 
-- Replay harness + evidence: `RESULTS/2026-09-19-mission-watch-toolset-replay-script.py` + `-replay-evidence.json` (preserved from `/tmp/mw-replay/`)
-- Edge battery harness: embedded below; also at `/tmp/mw-edge/edge_battery.py` (ephemeral)
+- Replay harness + evidence: `RESULTS/2026-09-19-mission-watch-toolset-replay-script.py` + `-replay-evidence.json` (preserved from `<scratch>`)
+- Edge battery harness: embedded below; also at `<scratch>` (ephemeral)
 
 ### Edge battery harness (preserved verbatim)
 
 ```python
-# /tmp/mw-edge/edge_battery.py — ad-hoc pack, fixture cribbed from
+# <scratch> — ad-hoc pack, fixture cribbed from
 # tests/unit/tools/test_mission_watch_tools.py. Dual-layer: 280s watchdog
 # + outer `timeout 300`. VERIFY-ONLY (repo imported, never mutated).
 # Full source preserved in git-history of this RESULTS file at write time;

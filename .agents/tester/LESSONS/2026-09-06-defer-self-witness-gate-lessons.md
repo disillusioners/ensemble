@@ -40,7 +40,7 @@ Destructive-surface verification in a real browser on this repo:
   string is ABSENT (paused-note vs stalled-note zero cross-leak proof).
 - Destructive discipline: verify RENDER then Cancel; refusal arms are non-destructive by design;
   never EXECUTE system cleanup; prefix all seeded entities (`webauto-`) and delete only those.
-- Screenshots to /tmp/webauto-shots/ for the report.
+- Screenshots to `<scratch>` for the report.
 
 ## 6. Attribution arithmetic — baseline ledgers age fast on `latest`
 P9 flagged 13 "NEW" failures with a provenance anomaly: their code sites pre-date the 2026-09-03
@@ -58,7 +58,7 @@ in that docstring. Not a behavioral regression; do not block merge on it — lan
 
 ## 8. N3 meta-test portability defect (found during attribution, pre-existing)
 `tests/test_migration_api_comprehensive.py::test_manager_tests_pass` hardcodes
-`cwd="/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble"` — inside a worktree the
+`cwd="<abs-path>"` — inside a worktree the
 inner pytest runs against the MAIN repo, so the test can never A/B across worktrees. Fix direction:
 derive cwd from `__file__`. (Filed here; not branch-caused — empty branch diff on both files.)
 

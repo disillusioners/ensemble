@@ -87,7 +87,7 @@ reduction applied. Every leg ran dual-side where D2 applies.
 2. **`data/ensemble.json` silently defeats the worktree `.env` fence** — the gitignored file pinned
    `"database":"sqlite"` and OUTRANKS `POSTGRES_DB=ensemble_dev`; one unsourced boot auto-writes it
    and poisons every later boot. Repointed to `ensemble_dev` during the FE e2e leg (backup
-   `/tmp/ensemble.json.orig.2078076`); **lane owner should decide keep-vs-restore.** KB-recorded.
+   `<scratch>`); **lane owner should decide keep-vs-restore.** KB-recorded.
 3. Source-mode dev boots abort on ambient `RAG_IS_REQUIRED=1`; the exposition listener silently
    degrades when the live daemon owns `:9798`; livez threw one transient timeout then 200 (uptime
    continuous — watch item, not a breach).

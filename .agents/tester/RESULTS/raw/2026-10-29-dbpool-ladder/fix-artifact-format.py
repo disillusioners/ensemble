@@ -8,7 +8,7 @@ import re
 import pathlib
 import sys
 
-P = pathlib.Path("/home/nea/ensemble-src-wt-tdbp-gate/.agents/shared/planning/db-pool-idle-txn/expected-collected.md")
+P = pathlib.Path("<worktree>/.agents/shared/planning/db-pool-idle-txn/expected-collected.md")
 src = P.read_text()
 orig_lines = src.split("\n")
 out = []

@@ -2,7 +2,7 @@
 
 Date: 2026-10-10 · Commission: execute the 12-test v1 e2e spec pack at FULL daemon depth against shipped v2 @ `c7b467444` (merged --no-ff to origin/latest, pushed). This closes **Pending item #1** of RESULTS/2026-10-10-snapshots-v2-reverification.md (the only unrun depth).
 
-Worker instance: `c60c890f-ab5d-4243-b3bb-fb2654847f33` (e2e-test skill, feedback 7/10 recorded). Evidence retained at `/tmp/ens-snapv2-e2e-evidence/` (report.json, html/, run-stdout.log, daemon-myrun.log, boot.log, canary.json, daemon-pg-lane.log, test-results/ 5 failure dirs).
+Worker instance: `<uuid>` (e2e-test skill, feedback 7/10 recorded). Evidence retained at `<scratch>` (report.json, html/, run-stdout.log, daemon-myrun.log, boot.log, canary.json, daemon-pg-lane.log, test-results/ 5 failure dirs).
 
 ### Scope Decision
 Single pack only: `snapshots_playwright_e2e` (registered, PACKS.md; spec `frontend/e2e/snapshots.spec.ts`, 12 tests; config `frontend/playwright.snapshots.config.ts`). No jest suites, no other playwright specs, no backend packs — this commission was the pending v1 daemon-lane depth, nothing else.
@@ -15,12 +15,12 @@ Single pack only: `snapshots_playwright_e2e` (registered, PACKS.md; spec `fronte
 - Quarantined: 0 (failures are deterministic contract divergences, not flaky — quarantine class does not apply)
 
 ### Lane record (full daemon depth — REAL daemon + REAL PG + REAL API, no stubs)
-- Worktree: `/tmp/ens-snapv2-e2e-wt`, detached HEAD = `c7b467444c6a63745499f97026abbcba85c8f3c8` ("feat(snapshots): Snapshots page v2 redesign per frozen Design A spec"); harness commits 5d411a395 (spec+config) and f19b4f705 (11a/11b rewrite) verified ancestors. Worktree removed post-run.
-- Daemon: banner `Starting Ensemble v0.18.5` (worktree `daemon/__init__.py`; merge is post-v0.18.5 on latest, no bump yet), 127.0.0.1:18279, pid 2925641/2925652, graceful shutdown.
-- PG: native PG16 (`/usr/lib/postgresql/16/bin`), port 15532, cluster `/tmp/pg_e2e_snap_2925596` (initdb -A trust), DB `ensemble_e2e_snap_2925596` — booted by the pack's own `frontend/scripts/boot-e2e-snapshots-daemon.sh`. Canary `/readyz`: `{"status":"ready","components":{database,queue_freshness,services,checkpoint_saver all true}}`.
+- Worktree: `<scratch>`, detached HEAD = `c7b467444c6a63745499f97026abbcba85c8f3c8` ("feat(snapshots): Snapshots page v2 redesign per frozen Design A spec"); harness commits 5d411a395 (spec+config) and f19b4f705 (11a/11b rewrite) verified ancestors. Worktree removed post-run.
+- Daemon: banner `Starting Ensemble v0.18.5` (worktree `daemon/__init__.py`; merge is post-v0.18.5 on latest, no bump yet), `<host>`:`<port>`, pid 2925641/2925652, graceful shutdown.
+- PG: native PG16 (`/usr/lib/postgresql/16/bin`), port 15532, cluster `<scratch>` (initdb -A trust), DB `ensemble_e2e_snap_2925596` — booted by the pack's own `frontend/scripts/boot-e2e-snapshots-daemon.sh`. Canary `/readyz`: `{"status":"ready","components":{database,queue_freshness,services,checkpoint_saver all true}}`.
 - Frontend: `ng serve` dev-server :14199 (per config; no prod build), proxying /api+/ws → 18279. `npm ci` 897 pkgs; chromium-1223 cached (playwright 1.60.0).
 - Env fence: `env -u POSTGRES_* -u DATABASE_URL`, `ENSEMBLE_SELF_ENV=dev`, `OPENAI_API_KEY=e2e-placeholder` (lifespan-only; zero LLM evidence in logs — never invoked). Seed: spec's own beforeAll psql INSERTs → 15532 only; effective (DOM "4 snapshots", "4 captures").
-- Isolation: main checkout only `fetch origin` (no checkout/reset/stash/pull); protected ports 5432/5433/8088/9797/7979/8079 never bound; teardown 3-layer (boot-script traps + globalTeardown + verification) left ZERO listeners on 15532/18279/14199; `/tmp/pg_e2e_snap_*` + `data_e2e_snapshots/` removed. Leftovers: `/tmp/e2e_snapshots_logs/` (pack-canonical shared dir, predates run) + `/tmp/ens-snapv2-e2e-evidence/` (retained evidence).
+- Isolation: main checkout only `fetch origin` (no checkout/reset/stash/pull); protected ports 5432/5433/8088/9797/7979/8079 never bound; teardown 3-layer (boot-script traps + globalTeardown + verification) left ZERO listeners on 15532/18279/14199; `<scratch>*` + `data_e2e_snapshots/` removed. Leftovers: `<scratch>` (pack-canonical shared dir, predates run) + `<scratch>` (retained evidence).
 
 ### Per-test results (12/12 executed)
 | # | Test | Result | Evidence |

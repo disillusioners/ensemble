@@ -6,7 +6,7 @@ Problem: proving a new test file is RED at the parent commit without disturbing 
 
 Recipe (verified working, d1377f596 vs 333b2c225):
 ```bash
-TMP=$(mktemp -d /tmp/<slug>-parent.XXXXXX)
+TMP=$(mktemp -d <scratch><slug>-parent.XXXXXX)
 git -C <worktree> archive <parent-sha> | tar -x -C $TMP     # no checkout touched
 cp <worktree>/tests/<new_test_file>.py $TMP/tests/           # HEAD tests, parent code
 cp <worktree>/.env $TMP/.env                                  # cwd-relative env loaders behave the same

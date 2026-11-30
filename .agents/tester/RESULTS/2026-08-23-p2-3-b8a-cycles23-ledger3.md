@@ -8,7 +8,7 @@
   - `CYCLE 3 PASS: ari-driven same-version re-promote of v0.10.8-p2.3-b7cyc1 — job 98e4749b → "UPGRADE ARMED — run_id=r-20260823-223728-6c04" (armed_by_instance=2daca0e2 = ari's instance) → daemonized promote pid 71135 → SINGLE-TERM stop (launcher[64680] 22:37:39Z, zero kill-9) → flip → boot-sweep leaves fresh txn alone (3s ≤ 600s) → livez/readyz green → 300s soak green → journal commit 22:42:47Z (arm→commit ≈319s ≪ 600s); ari received STRUCTURED TERMINAL state (outcome=committed) via fresh post-restart turn (job cb44e8e4); §4.1 c1–c7 all PASS — consecutive clean 3 — LEDGER COMPLETE`
   - `LEDGER MATRIX: ELIGIBLE-pending-F2 (f2-closed) / BLOCKED (f2-open) — §9 proven on completed ledger — 3 consecutive CLEAN @ v0.10.8-p2.3-b7cyc1 (txns 22:06:58Z, 22:33:21Z, 22:42:47Z); cycle 1 b65 SUPERSEDED (staleness reset at the version change)`
 
-**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `/tmp/b8a-ev/` (lsof output resolved from the live install's own `.env`, port value never written to a captured file; grep-gated pre-commit). Demo port 7979 is not restricted.
+**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `<scratch>` (lsof output resolved from the live install's own `.env`, port value never written to a captured file; grep-gated pre-commit). Demo port 7979 is not restricted.
 
 ---
 
@@ -16,8 +16,8 @@
 
 | Item | Observed | Match vs B7 handoff (F-B7-4) |
 |---|---|---|
-| Live baseline (READ-ONLY) | listener pid **31150** / ppid **31130**, lstart `Sat Aug 22 10:04:07 2026`, `./ensemble-prod` — resolved from the live install's own `.env` port; redacted before capture (`/tmp/b8a-ev/live-lsof-redacted.txt`, `live-pid-start.txt`) | ✓ all-day baseline, byte-identical |
-| `status.sh demo` triple | `target=demo dir=/Users/nguyenminhkha/agents-ensemble-demo port=7979 db=ensemble_demo` | ✓ |
+| Live baseline (READ-ONLY) | listener pid **31150** / ppid **31130**, lstart `Sat Aug 22 10:04:07 2026`, `./ensemble-prod` — resolved from the live install's own `.env` port; redacted before capture (`<scratch>`, `live-pid-start.txt`) | ✓ all-day baseline, byte-identical |
+| `status.sh demo` triple | `target=demo dir=<abs-path> port=7979 db=ensemble_demo` | ✓ |
 | Demo probes | `/livez` 200 `{"status":"alive",…,"version":"0.10.5"}` uptime 1364s ⇒ born ≈22:01:56Z (continuous since the cycle-#1 promote boot); `/readyz` 200 `reasons:[]` | ✓ green |
 | Demo family (re-derived + lstart) | **99843** (launcher) → **99887** (bootloader) → **99890** (daemon, listener :7979), lstart `Mon Aug 24 05:01:53 2026` local (+0700) = 22:01:53Z | ✓ dispatch expectation "family 99843→99890" confirmed exactly |
 | Journal | `current=v0.10.8-p2.3-b7cyc1, previous=v0.10.7-p2.3-b65, in_flight=null`, `24h:0`, cooldown null, quarantined `[]`, history **9 events** (md5 `8ebbb6ae81f65750bf1348ea85721a5e`) — tail: commit 22:06:58Z, sweep 22:10:13Z, refusal ×2 22:10:1xZ, refusal ×2 22:11:55Z | ✓ the B7 post-drill state verbatim |
@@ -33,12 +33,12 @@
 Mechanism (user-ruled, mirror cycle #1 exactly): disclosed `.env` append of the ops knob + one manual restart to load it (the runbook §4/P7.2 manual procedure), the var live during the armed call, `.env` restored bit-exact after the cycle's evidence is captured. Value used (the b7cyc1 release's scripts path, cycle-#1 precedent):
 
 ```text
-ENSEMBLE_UPGRADE_SCRIPTS_DIR=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble/scripts/upgrade
+ENSEMBLE_UPGRADE_SCRIPTS_DIR=<abs-path>
 ```
 
 | Step | Cycle #2 (22:25:39–22:26:19Z) | Cycle #3 (22:35:59–22:36:12Z) |
 |---|---|---|
-| Backup | `cp .env /tmp/b8a-ev/env-backup-c2` (byte-identical to B7's `/tmp/b7-ev/env-drill-backup` — verified `diff` empty) | `cp .env /tmp/b8a-ev/env-backup-c3` |
+| Backup | `cp .env <scratch>` (byte-identical to B7's `<scratch>` — verified `diff` empty) | `cp .env <scratch>` |
 | FL-4 pre-check | trailing `\n` present — append safe (no newline added) | same |
 | Provision | append exactly ONE line (value above); `diff` = `82a83` single-line delta | same; `diff` = `82a83` |
 | `.env` md5 path | `1ba30c01…` → **`ed965628dd8dd7b211b3c6db3c4fe815`** (provisioned) | `1ba30c01…` → **`ed965628dd8dd7b211b3c6db3c4fe815`** (identical provisioned hash — reproducible) |
@@ -64,7 +64,7 @@ ENSEMBLE_UPGRADE_SCRIPTS_DIR=/Users/nguyenminhkha/All/Code/opensource-projects/a
 
 ## 4. Cycle #2 — ari-driven same-version re-promote (§6 step 2 shape; CYCLE #2 of the ledger run)
 
-### 4.1 The ari turn (job `d2802d0a-842c-459c-b95b-c02ed7a37ea3`, `idempotency_key=b8a-cyc2-u-1`, JAFP public path)
+### 4.1 The ari turn (job `<uuid>`, `idempotency_key=b8a-cyc2-u-1`, JAFP public path)
 
 Queued 22:27:12Z → processing (instance `fd8be3c2`, agent_dir = the b7cyc1 release's ari) → **completed 22:28:07Z** `{"success": true}`. Two tool calls (verbatim from the instance transcript):
 
@@ -86,9 +86,9 @@ trigger: post-turn-callback armed
 busy-check=BUSY (live tasks exist — restart proceeds; in-flight work resumes from checkpoints, D-FA5.2)
 ```
 
-**c1 provenance (in-journal):** pending_op captured from disk at 22:28:14Z — `run_id=r-20260823-222757-9aea`, `armed_at=2026-08-23T22:27:57Z`, **`armed_by_instance=fd8be3c2-2acd-4fef-8641-f50b7258cc3d` (ari's instance — the job's instance_id)**, `trigger=post-turn-callback`, owner_pid 49198 (executor).
+**c1 provenance (in-journal):** pending_op captured from disk at 22:28:14Z — `run_id=r-20260823-222757-9aea`, `armed_at=2026-08-23T22:27:57Z`, **`armed_by_instance=<uuid>` (ari's instance — the job's instance_id)**, `trigger=post-turn-callback`, owner_pid 49198 (executor).
 
-### 4.2 Execution timeline (UTC; promote transcript verbatim in `release_info`'s upgrade.log tail, `/tmp/b8a-ev/c2-job2-ari-output.txt`)
+### 4.2 Execution timeline (UTC; promote transcript verbatim in `release_info`'s upgrade.log tail, `<scratch>`)
 
 | Phase | Timestamp | Evidence | Result |
 |---|---|---|---|
@@ -137,7 +137,7 @@ daemon :7979 /readyz status=ready
 
 ## 5. Cycle #3 — identical shape (CYCLE #3 of the ledger run — LEDGER COMPLETE)
 
-### 5.1 The ari turn (job `98e4749b-c9da-4462-9177-004dc3cc0440`, `idempotency_key=b8a-cyc3-u-1`)
+### 5.1 The ari turn (job `<uuid>`, `idempotency_key=b8a-cyc3-u-1`)
 
 Queued 22:36:35Z → processing (instance `2daca0e2`) → **completed 22:37:37Z** `{"success": true}`. Same two-call pair (dry_run=true → dry_run=false, target `v0.10.8-p2.3-b7cyc1`). Call-1 plan now reads `current=v0.10.8-p2.3-b7cyc1 previous=v0.10.8-p2.3-b7cyc1` (the cycle-#2 re-anchor). ARMED banner (verbatim):
 
@@ -151,7 +151,7 @@ trigger: post-turn-callback armed
 busy-check=BUSY (live tasks exist — restart proceeds; in-flight work resumes from checkpoints, D-FA5.2)
 ```
 
-**c1 provenance:** pending_op `armed_by_instance=2daca0e2-1807-4e8e-b449-c6d55f9c9cd4` (ari's instance), `armed_at=2026-08-23T22:37:28Z`, owner_pid 71135, `trigger=post-turn-callback`.
+**c1 provenance:** pending_op `armed_by_instance=<uuid>` (ari's instance), `armed_at=2026-08-23T22:37:28Z`, owner_pid 71135, `trigger=post-turn-callback`.
 
 ### 5.2 Execution timeline (UTC)
 
@@ -228,7 +228,7 @@ No signal was ever sent to a live pid; the live install was read only via `lsof`
 
 ```text
 $ python3 scripts/upgrade/ledger_check.py --journal ~/agents-ensemble-demo/releases/state.json --f2-state closed
-ledger-check: journal=/Users/nguyenminhkha/agents-ensemble-demo/releases/state.json
+ledger-check: journal=<abs-path>
 f2-state: closed
 cycles: 4
 cycle 1: version=v0.10.7-p2.3-b65 txn=2026-08-23T21:39:13Z verdict=SUPERSEDED
@@ -247,7 +247,7 @@ note: coverage: journal-checkable clauses of test-strategy.md 4.1 only; clauses 
 
 ```text
 $ python3 scripts/upgrade/ledger_check.py --journal ~/agents-ensemble-demo/releases/state.json --f2-state open
-ledger-check: journal=/Users/nguyenminhkha/agents-ensemble-demo/releases/state.json
+ledger-check: journal=<abs-path>
 f2-state: open
 cycles: 4
 cycle 1: version=v0.10.7-p2.3-b65 txn=2026-08-23T21:39:13Z verdict=SUPERSEDED
@@ -287,7 +287,7 @@ Note (honest semantics): after cycle #1, `previous` re-anchored from b65 to b7cy
 ## 10. Constraint compliance
 
 - **Zero live contact:** every actor surface was the demo daemon (install-dir anchor `~/agents-ensemble-demo`, §0.5/§0.6; live-path patterns anchored; lsof port value never written to a captured file); §7 byte-identical at all 5 checkpoints; no signal ever sent to a live pid.
-- **Port-literal rule:** zero live-port literals in this file and all `/tmp/b8a-ev/` evidence (grep-gated pre-commit); demo 7979 written freely.
+- **Port-literal rule:** zero live-port literals in this file and all `<scratch>` evidence (grep-gated pre-commit); demo 7979 written freely.
 - **Demo `.env`:** FL-23 provisioning appended + restored BIT-EXACT **per cycle** (§2 md5 paths; `cmp` proofs); post-cycle-3 restoration verified file-side (md5 `1ba30c01…`) AND process-side (final restart → `ps -E` count=0).
 - **Repo writes:** this RESULTS file ONLY (+ two transient detached-checkouts of the already-tagged commit `cc3a7d5a` for the stage tag-guard, each restored immediately — working tree returned to `3a9c9c10`, porcelain unchanged: pre-existing ` M .agents/approver/active.md` only, NEVER staged); no new tag/version minted (STALENESS RULE); `dist/ensemble-prod` gitignored (reused, not rebuilt).
 - **Overrides (D-FA4.5):** per cycle `ENSEMBLE_BINARY_VERSION=0.10.5` ×1 + `ENSEMBLE_ROLLBACK_SAFE=1` ×1 at stage time — recorded §3.

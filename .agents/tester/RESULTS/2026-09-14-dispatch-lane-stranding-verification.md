@@ -2,7 +2,7 @@
 
 Date: 2026-09-14
 Branch: `feature/fix-question-resume-stuck` @ `62e72b78` (base `d521bf17`, v0.12.10)
-Worktree: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-question-resume-stuck`
+Worktree: `<abs-path>`
 Worker instances: W1 `dfeddb53` (infra) · W2 `7e79b630` (analysis) · W3 `bf96852b` (scenario) · W4 `640803cb` (seam pack) · W5a `8eb3fc6c` · W5b `c05b8782` · W5c `0b1cfdbb` · W5d `677ccdee` (broad census) · W6 `c99a58d6` (constitution) · W7 `520e2509` (A/B) · W8 `d0e1685f` (concurrency)
 Mode: verification-only — zero commits, zero source modifications, worktree left clean at `62e72b78` (confirmed post-run).
 

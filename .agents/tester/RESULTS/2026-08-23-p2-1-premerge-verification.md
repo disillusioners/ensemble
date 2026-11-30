@@ -8,9 +8,9 @@
 
 | Pack | Expected | Actual | Result | Runtime | Evidence |
 |---|---|---|---|---|---|
-| `tests/test_launcher.sh` | 190/190 | **190 passed, 0 failed** ("ALL PASS") | ✅ PASS | 4s | `/tmp/p21-verify-launcher.log` |
-| `tests/test_release_journal.sh` | 243/243 | **243 passed, 0 failed** | ✅ PASS | 55s | `/tmp/p21-verify-journal.log` |
-| `test/drills/p21_upgrade_pipeline_drill.sh` | 96/96 | **96 passed, 0 failed** (`═══ DRILLS COMPLETE: 96 passed, 0 failed ═══`) | ✅ PASS | 901s | `/tmp/p21-drills/verify-full/transcript.txt` + `/tmp/p21-drills/verify-full.log` |
+| `tests/test_launcher.sh` | 190/190 | **190 passed, 0 failed** ("ALL PASS") | ✅ PASS | 4s | `<scratch>` |
+| `tests/test_release_journal.sh` | 243/243 | **243 passed, 0 failed** | ✅ PASS | 55s | `<scratch>` |
+| `test/drills/p21_upgrade_pipeline_drill.sh` | 96/96 | **96 passed, 0 failed** (`═══ DRILLS COMPLETE: 96 passed, 0 failed ═══`) | ✅ PASS | 901s | `<scratch>` + `<scratch>` |
 
 All three verified at `HEAD == e058df2d…` on the feature branch, preconditions (branch/porcelain) checked before AND after each run. Zero failures anywhere. Post-run hygiene on every run: `git status` unchanged (only the pre-existing ` M .agents/approver/active.md`), tag-set invariant (63→63, drill transient tags self-erased), no process leaks, fixture/drill ports freed.
 
@@ -59,7 +59,7 @@ Run12 (96/96) ran 04:33:20Z→~04:48Z on HEAD `9be59635` + the uncommitted W1–
 - **F2 🟠** Register the drill suite in PACKS.md with an explicit documented cap (~1200s wrapper, per MOCK_TESTS-style long-timeout convention) or split by phases (0,A,B,C,D,E,F,G,H — only Phase F ~290s nears 300s alone). Today it has NO pack row and NO internal timer; every future invocation must hand-roll dual-layer guards.
 - **F3 🟢** Demo operational note: stuck `promote.sh` pid 69870 (+child 69871) on `~/agents-ensemble-demo`, ~6.5h old at inspection — traced to the documented 22:33:46Z harness-kill incident in the demo evidence; demo-side, known-benign; owner decision to clear.
 - **F4 🟢** Optional: one real-binary demo promote cycle at the final tip post-merge (operational confidence; not a gate).
-- **F5 🟢** Informational: 4 stale `launcher-*` TMPDIR dirs (Aug 16–20) predate this verification; `/tmp/journal-timing.log` likewise pre-existing. Not from these runs.
+- **F5 🟢** Informational: 4 stale `launcher-*` TMPDIR dirs (Aug 16–20) predate this verification; `<scratch>` likewise pre-existing. Not from these runs.
 
 ## 8. Instance ledger
 

@@ -99,7 +99,7 @@
 | Result styled correctly | ✅ PASS | `.error` class (red styling) |
 | Auto-clear on config change | ✅ PASS | Result removed when JSON changed |
 
-Screenshots saved to `/tmp/step1-9*.png`
+Screenshots saved to `<scratch>*.png`
 
 ---
 

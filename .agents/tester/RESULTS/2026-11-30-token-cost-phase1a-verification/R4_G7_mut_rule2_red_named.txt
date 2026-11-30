@@ -1,0 +1,13 @@
+..F.                                                                     [100%]
+=================================== FAILURES ===================================
+_____________________ test_rule2_zero_paragraphs_clear_tau _____________________
+tests/unit/test_blueprint_scope.py:1235: in test_rule2_zero_paragraphs_clear_tau
+    assert outcome.rule == bs.RULE_ZERO_PARAGRAPHS_CLEAR_TAU and outcome.text is None
+E   AssertionError: assert ('rule6_zero_contribution' == 'rule2_zero_p...phs_clear_tau'
+E     
+E     - rule2_zero_paragraphs_clear_tau
+E     + rule6_zero_contribution)
+=========================== short test summary info ============================
+FAILED tests/unit/test_blueprint_scope.py::test_rule2_zero_paragraphs_clear_tau
+1 failed, 3 passed, 42 deselected in 0.68s
+exit=1

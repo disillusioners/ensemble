@@ -1,20 +1,20 @@
 {
   "tip": "83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a",
   "head_actual": "ad5c6342665ed962eb8dacef45807920eb482c03",
-  "context_messages_file": "/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py",
+  "context_messages_file": "<worktree>/daemon/services/context_messages.py",
   "cache_check": {
     "cl100k_base": {
-      "path": "/tmp/data-gym-cache/9b5ad71b2ce5302211f9c61530b329a4922fc6a4",
+      "path": "<scratch>",
       "exists": true,
       "bytes": 1681126
     },
     "o200k_base": {
-      "path": "/tmp/data-gym-cache/fb374d419588a4632f3f557e76b4b70aebbca790",
+      "path": "<scratch>",
       "exists": true,
       "bytes": 3613922
     }
   },
-  "tiktoken_cache_dir_used": "/tmp/data-gym-cache",
+  "tiktoken_cache_dir_used": "<scratch>",
   "network_fetch": false,
   "divisor": 1,
   "per_case": [

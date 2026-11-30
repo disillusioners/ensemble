@@ -11,7 +11,7 @@
 (c) mission mint — reproduce the IntegrityError and identify the ACTUAL
     trigger.
 
-Run:  /home/nea/ensemble-src/.venv/bin/python t5_fix_sites.py
+Run:  <canonical-venv> t5_fix_sites.py
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Any
 
-sys.path.insert(0, "/home/nea/ensemble-src-wt-dbpool-phase0")
+sys.path.insert(0, "<worktree>")
 
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
@@ -255,7 +255,7 @@ def seed_instance(engine, instance_id: str) -> None:
                 instance_id=instance_id,
                 project_id="p1",
                 agent_id="worker",
-                agent_dir="/tmp/phase0",
+                agent_dir="<scratch>",
             )
         )
         s.commit()

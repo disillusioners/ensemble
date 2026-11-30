@@ -2,7 +2,7 @@
 
 **Date:** 2026-07-21T08:33:55Z
 **Trigger:** User-requested self-check — verify `load_skill` worker dispatch works end-to-end
-**Worker Instance:** ff212dde-952b-478f-9b7f-6078d7d9eb7a (selfcheck-loop-detector)
+**Worker Instance:** `<uuid>` (selfcheck-loop-detector)
 
 ---
 

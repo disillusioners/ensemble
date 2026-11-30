@@ -9,5 +9,5 @@
   "body": "ab-base-leg-provisioning-artifacts.md",
   "assets": [],
   "loads": [],
-  "supersedes": { "store": "dynamic-skill", "skill_id": "08e67030-1c11-498b-a451-04da3e552982" }
+  "supersedes": { "store": "dynamic-skill", "skill_id": "<uuid>" }
 }

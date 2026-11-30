@@ -1,5 +1,5 @@
---- /tmp/wi1fbee2ec-receipts/M3-d1-inturn-isolation/original.attestation_gate.py	2026-11-01 16:12:24.972207155 +0000
-+++ /home/nea/ensemble-src-wt-obligation/daemon/services/attestation_gate.py	2026-11-01 16:12:25.040208639 +0000
+--- <scratch>	2026-11-01 16:12:24.972207155 +0000
++++ <worktree>/daemon/services/attestation_gate.py	2026-11-01 16:12:25.040208639 +0000
 @@ -1652,10 +1652,8 @@
                  manager, "count_outstanding_report_obligations", None
              )

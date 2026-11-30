@@ -3,7 +3,7 @@ F                                                                        [100%]
 _________________ TestWcOrphanDetector.test_direct_shape_fires _________________
 
 self = <tests.unit.services.test_wc_orphan_and_suppression_pins.TestWcOrphanDetector object at 0x7b10f9d3b4d0>
-engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-682/test_direct_shape_fires0/wc-pins.db)
+engine = Engine(sqlite:///<scratch>)
 caplog = <_pytest.logging.LogCaptureFixture object at 0x7b10f9ddfe00>
 
     def test_direct_shape_fires(self, engine, caplog):

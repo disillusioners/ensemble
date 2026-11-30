@@ -15,7 +15,7 @@ TEST phase for `feature/install-dir-protection` (9 workers). Dispatch named HEAD
 
 ## Lesson 2 — venv traps on this host (recurred 3× this phase)
 1. **Editable-install shadowing**: `python -c "import daemon"` from a foreign cwd resolves `daemon/` via the sys.path cwd entry — ALWAYS `cd` into the target worktree before the import proof, else the proof lies (W8 caught this on the base-prove leg).
-2. **uv not on default PATH**: use `/home/nea/.local/bin/uv` (W4/W8 both hit it).
+2. **uv not on default PATH**: use `<abs-path>` (W4/W8 both hit it).
 3. Temp base-prove worktrees need their own `uv sync` — the feature worktree's `.venv` editable-installs to the FEATURE tree, silently wrong for base legs.
 
 ## Lesson 3 — "reasoned pre-existing" vs base-proven

@@ -47,7 +47,7 @@ Artifacts dir: `.agents/tester/RESULTS/assets/2026-09-26-settings-scroll/`
 
 ### 1b. Formal close of the pre-existing claim (commission requirement)
 
-Re-ran ONLY the two suites at parent `dd14d975^` = `e67e5cd85f052896cb80bf22ba03d575f339e025` in an isolated worktree `/tmp/ens-settings-baseline` (node_modules symlinked; worktree removed via EXIT trap; `git worktree list` clean after — main checkout untouched).
+Re-ran ONLY the two suites at parent `dd14d975^` = `e67e5cd85f052896cb80bf22ba03d575f339e025` in an isolated worktree `<scratch>` (node_modules symlinked; worktree removed via EXIT trap; `git worktree list` clean after — main checkout untouched).
 
 - Result: **same 4 failures** (jobs-grouping ×3 timeAgo, jobs-filter-state ×1 enum-drift, diff `@@ -1,8 +1,9 @@`), 57P/4F/61 total in the two suites.
 - **Statement: the 4 failures pre-date the fix — claim formally CLOSED.** Characterisation note for the record: 1 of the 4 is the literal JOB_STATUS_VALUES enum drift; the other 3 are timeAgo date-formatting assertions in jobs-grouping — both families live in exactly the two commission-named suites.
@@ -64,7 +64,7 @@ Re-ran ONLY the two suites at parent `dd14d975^` = `e67e5cd85f052896cb80bf22ba03
 ## 3. Visual / browser verification (the core gate) — PASS
 
 Environment (bring-up worker `cb480235`, all evidence in its report + `dev_daemon.log`/`fe_dev_server.log`):
-- Dev daemon: `./dev.sh` on 8079, v0.15.1, standalone `#!/bin/bash` scrub wrapper, **`POSTGRES_SURVIVORS=0` echo-verified before exec**; daemon's own log shows `localhost:5432/ensemble_dev` (dev DB — NOT live `ensemble_prod`). Live 9797 / demo 7979 / self 8088 untouched (port survey recorded).
+- Dev daemon: `./dev.sh` on 8079, v0.15.1, standalone `#!/bin/bash` scrub wrapper, **`POSTGRES_SURVIVORS=0` echo-verified before exec**; daemon's own log shows `<host>:<pg-port>/ensemble_dev` (dev DB — NOT live `ensemble_prod`). Live 9797 / demo 7979 / self 8088 untouched (port survey recorded).
 - FE dev server: `ng serve --port 4199 --host 127.0.0.1`, bundle complete 19.4s.
 - Proxy proof: `GET /api/projects` via 4199 → 200 JSON (`__system_default__` project present).
 

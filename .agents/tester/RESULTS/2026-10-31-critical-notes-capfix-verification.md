@@ -1,7 +1,7 @@
 # Critical-Notes Cap-Fix + Remove-By-ID Resolver — Verification Gate (2026-10-31)
 
 **Branch:** `feature/critical-notes-cap-fix` @ **`c8252f916`** (chain `78f1aaead` → `5aa92c915` → `c8252f916`; fix round +962/−149 over 13 files)
-**Base:** `78f1aaead` (latest). **Worktree:** `agents-ensemble-wt-critical-notes-cap-fix` (own `.venv` 3.13.3; fenced `.env` → PG localhost:5432, user `ensemble`, DB `ensemble_dev`).
+**Base:** `78f1aaead` (latest). **Worktree:** `agents-ensemble-wt-critical-notes-cap-fix` (own `.venv` 3.13.3; fenced `.env` → PG `<host>`:`<pg-port>`, user `ensemble`, DB `ensemble_dev`).
 **Workers:** 10 lanes (e8022d76† replaced ×2 upstream-rate-limit, d01b077f† report lost — unique deliverable re-run by 60737b68, 57cb15fe, eb125596, 44e41fc1, c7357d18, 309b2786, 09c3ee84, df02823e ×2, 0b5cc7c2 ×2, e094e92a, 30d31a48, e71ab5de, 4b0f7bfe, 60737b68). † = Fan-In escape-valve replacements, max 1 each.
 **Verdict: SHIP.**
 
@@ -30,7 +30,7 @@ Single-feature lane, no core seam touched (diff: `daemon/repositories/project/{c
 
 ## 3. A/B Defect Proof (brief item 1) — worker 30d31a48
 
-Identical harness both legs (sha256 `0a18b9cc…574c`, printed in-log), import-proof per leg (`daemon.__file__` under each tree root; base leg = detached worktree `/tmp/cncap-base-78f1aaead`, removed + pruned after; porcelain byte-identical pre/post). SQLite in-memory, tree's own SQLModel metadata, legacy-row seeding via raw session.add (bypasses HEAD's `__init__` normalization; `stored_bytes_ok` self-check on every seed).
+Identical harness both legs (sha256 `0a18b9cc…574c`, printed in-log), import-proof per leg (`daemon.__file__` under each tree root; base leg = detached worktree `<scratch>`, removed + pruned after; porcelain byte-identical pre/post). SQLite in-memory, tree's own SQLModel metadata, legacy-row seeding via raw session.add (bypasses HEAD's `__init__` normalization; `stored_bytes_ok` self-check on every seed).
 
 | Variant (stored bytes) | BASE 78f1aaead | HEAD c8252f916 |
 |---|---|---|
@@ -45,7 +45,7 @@ Resolver returns STORED bytes — PK never rewritten. Evidence: `EVIDENCE/2026-1
 
 ## 4. Mutation Gate (brief item 2 / amendment item 3) — worker e71ab5de
 
-Scratch-clone canon recipe (cp -a → /tmp, git detached, `git-common-dir` verified INSIDE scratch, `.pth` + both pytest shebangs rewritten, `__pycache__` purged 55 dirs, import-proof every leg via realpath). Baseline 126 GREEN; final post-restore 126 GREEN. Every leg: exit exactly 1 + 'failed' summary, `git diff --stat` = ONE site, restore sha == pre-sha.
+Scratch-clone canon recipe (cp -a → `<scratch>`, git detached, `git-common-dir` verified INSIDE scratch, `.pth` + both pytest shebangs rewritten, `__pycache__` purged 55 dirs, import-proof every leg via realpath). Baseline 126 GREEN; final post-restore 126 GREEN. Every leg: exit exactly 1 + 'failed' summary, `git diff --stat` = ONE site, restore sha == pre-sha.
 
 | Leg | Mutation | RED nodes (verbatim) | Verdict |
 |---|---|---|---|
@@ -96,7 +96,7 @@ Green pins: `test_cap_boundary_at_exact_cap_rejected` (200th add rejected), `tes
 
 - This report: `RESULTS/2026-10-31-critical-notes-capfix-verification.md`
 - Evidence: `EVIDENCE/2026-10-31-cn-capfix-delta-map.md` · `…-ab-defect-proof.md` · `…-mutation-gate.md` · `…-pg-parity.md` · `cn-capfix-gate-ledger.md`
-- /tmp logs (this lane): `cncap_repo_newfile.log`, `cncap_repo_dir.log`, `cncap_tools_family.log`, `cncap_schema_api.log`, `cncap_render.log`, `cncap_phase2_family.log`, `cncap_adj_project.log`, `cncap_adj_project_top.log`, `cncap_ab_head.log`, `cncap_ab_base.log`, `cncap_pg_parity.log`
+- `<scratch>` logs (this lane): `cncap_repo_newfile.log`, `cncap_repo_dir.log`, `cncap_tools_family.log`, `cncap_schema_api.log`, `cncap_render.log`, `cncap_phase2_family.log`, `cncap_adj_project.log`, `cncap_adj_project_top.log`, `cncap_ab_head.log`, `cncap_ab_base.log`, `cncap_pg_parity.log`
 - PACKS.md: gate banner + re-baselined rows (int4_repositories 242P; cn_tools 49; cn_schema 23; cn_api 14; cn_injection DEFECTIVE). Uncommitted for giter, as instructed.
 
 ## 12. Overall

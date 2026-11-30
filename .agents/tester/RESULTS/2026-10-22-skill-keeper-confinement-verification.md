@@ -1,8 +1,8 @@
 # Independent Verification — skill-keeper confinement fix (`fix/skill-keeper-confinement`)
 
 - **Date**: 2026-10-22 (22:24Z → 23:2xZ)
-- **Target**: `/home/nea/ensemble-src-wt-skill-keeper-fix` · branch `fix/skill-keeper-confinement` · HEAD `95b16b265604b1a4f0cbfaee20bc291191c2f107` · base `66d8750448f52a1e40ac82c7e58cbc425c566122` (= `origin/latest`) · 17 commits · 19 files · +2411/−113 · tree clean · nothing pushed
-- **Method**: 1 recon lane + 9 checklist lanes + 1 severity-scoping lane + 1 independent fence audit + 6 scoped packs (one per worker, `timeout 300`, per-variable env scrub). Real `ensemble_dev` @ 127.0.0.1:5432 (PG 16.15) wherever a DB was touched; no daemon ever started (`:8079` empty throughout); prod `:9797` untouched.
+- **Target**: `<worktree>` · branch `fix/skill-keeper-confinement` · HEAD `95b16b265604b1a4f0cbfaee20bc291191c2f107` · base `66d8750448f52a1e40ac82c7e58cbc425c566122` (= `origin/latest`) · 17 commits · 19 files · +2411/−113 · tree clean · nothing pushed
+- **Method**: 1 recon lane + 9 checklist lanes + 1 severity-scoping lane + 1 independent fence audit + 6 scoped packs (one per worker, `timeout 300`, per-variable env scrub). Real `ensemble_dev` @ `<host>`:`<pg-port>` (PG 16.15) wherever a DB was touched; no daemon ever started (`:8079` empty throughout); prod `:9797` untouched.
 - **VERDICT: 🔴 FAIL — one blocking defect (HIGH, execution-gate termination), independent of everything else.** 17 of 22 checklist items PASS, 4 PASS-with-caveat/deviation, 1 FAIL (items 7(i)+20, single root cause). Zero branch-caused failures in any scoped pack. **Not stage-ready; fixes go back to the developer.**
 
 ---
@@ -48,7 +48,7 @@
 | 9 | Forced-resolve guard via real router | **PASS** | `comparisons=2` → **HTTP 400** `{"detail":{"error":"Forced A/B resolve refused … comparisons=2 < ab_sample_size=10 …"}}` (not 500/403); DB-level zero side effects (all counts identical, `winner`/`resolved_at` NULL, both skill rows untouched); boundary 9→400, 10→**200** with `forced_winner` + `resolved_at` persisted; residue 0; counts back to baseline. Router mounted from the real module (TestClient, no port bind); DB identity printed from the same engine before/after |
 | 10 | Bound set via real factory | **PASS** | **31 tools** pinned (sorted list in §4); 0 forbidden names; `access_memory` present; chain identity `bound == universe ∩ resolve_tool_filter(...)` → True; registry-derived proven (synthetic tool injection changed the resolved set); 0 phantoms for skill-keeper |
 | 11 | Deny bites | **PASS** | scratch meta re-adding `bash`+`service` → **identical set** (symmetric difference `[]`); `resolve(allow, deny=[])` *contains* them ⇒ deny is the cause |
-| 12 | `read_file` absolute-path residual | **PASS (residual recorded)** | succeeds on `/tmp` file and `/etc/hostname`; **every absolute path reachable**, no allowlist/scope, symlinks followed; relative paths ARE fenced; `~` not an escape vector. Accepted documented residual (M-5) |
+| 12 | `read_file` absolute-path residual | **PASS (residual recorded)** | succeeds on `<scratch>` file and `/etc/hostname`; **every absolute path reachable**, no allowlist/scope, symlinks followed; relative paths ARE fenced; `~` not an escape vector. Accepted documented residual (M-5) |
 | 13 | Real keeper toolset | **PASS** | all 5 tools absent from bound surface *and* model-facing schema; real `ToolNode` dispatch of forged calls → `Error: <name> is not a valid tool` (status=error); `access_memory` read returns real content |
 | 14 | soul.md machine-check | **PASS** | 83 tokens classified; 32 tool/category tokens resolved via the production path → **0 mismatches**; `access_memory`/`explore`/`experience` bound via category expansion of `self`/`knowledge`; `todo` is a category via innate expansion; `shared_meta_kv` bound-but-unnamed (informational). `skill_analysis`/`skill_evolution` proven to be job_type literals |
 | 15 | `TestCheckABTestResolution` ≥20 clean | **PASS-WITH-NOTE** (bar NOT met) | 20 consecutive class runs → **16 clean / 4 failing** (longest streak 7); +26 solo → 11 failures / 46 runs. All 11 = ONE intra-test race (3× `asyncio.to_thread` over one StaticPool connection, `skill_evolution_service.py:1447-1450`); **guard exonerated on 4 independent grounds**: guard message 0 hits in 49 outputs; the class never passes `winner_id=`; branch delta on the service = 2 docstrings + the guard at `:1364` (outside the gather); `repository.py` 0 diff lines; class body byte-identical base↔HEAD. Dead-port LLM fence reproduced the same failure ⇒ not env-shaped. QUARANTINE rows 45/56/90 are **wrong** that it "passes solo" — `threshold_met` failed 6/13 solo |
@@ -109,7 +109,7 @@ Every mutant restored (`git checkout --`) → 171 green, tree byte-identical to 
 
 ## 6. Fence audit — prod contact PROVEN-NONE
 
-Independent census (sockets/fds/artefacts/source): all **14** established `10.44.0.2:5432` connections are owned by two **pre-existing systemd daemons** (`ensemble-main` pid 2199261 → `ensemble_prod`, started 17.4 h before the window; pid 1147 → `ensemble_demo` 87.3 h — the demo daemon, *not* a second prod client despite the binary name); **zero** processes with a worktree cwd; **zero** DSNs/driver logs targeting prod in any lane artefact (the sole driver-shaped hit is an assertion *of absence*); 42/42 observed server identities `('127.0.0.1/32', 5432)`; every lane DB script fences on `127.0.0.1` + `ensemble_dev` fail-closed. Limits disclosed: no server-side PG logs, no `conntrack` (flows closed >60 s invisible), TIME-WAIT unattributable, one L1 detail (`import psycopg2` death) unverified-but-uncontradicted.
+Independent census (sockets/fds/artefacts/source): all **14** established `<host>:<pg-port>` connections are owned by two **pre-existing systemd daemons** (`ensemble-main` pid 2199261 → `ensemble_prod`, started 17.4 h before the window; pid 1147 → `ensemble_demo` 87.3 h — the demo daemon, *not* a second prod client despite the binary name); **zero** processes with a worktree cwd; **zero** DSNs/driver logs targeting prod in any lane artefact (the sole driver-shaped hit is an assertion *of absence*); 42/42 observed server identities `('127.0.0.1/32', 5432)`; every lane DB script fences on `127.0.0.1` + `ensemble_dev` fail-closed. Limits disclosed: no server-side PG logs, no `conntrack` (flows closed >60 s invisible), TIME-WAIT unattributable, one L1 detail (`import psycopg2` death) unverified-but-uncontradicted.
 
 **Standing hazard recorded:** the ambient shell env on this host is **prod-shaped** (`POSTGRES_DB=ensemble_prod`, `POSTGRES_HOST=10.44.0.2`, `ENSEMBLE_SELF_ENV=live`, `ENSEMBLE_UPGRADE_LIVE=1`). Every lane was alerted mid-flight and re-proved its DB identity; the per-variable scrub (`env -u POSTGRES_DB -u … -u ENSEMBLE_SELF_ENV -u ENSEMBLE_UPGRADE_LIVE`) is mandatory on this host — `env -u POSTGRES_*` is a silent NO-OP.
 
@@ -137,9 +137,9 @@ Independent census (sockets/fds/artefacts/source): all **14** established `10.44
 9. Fail-open residual: manager without the lane-probe attribute admits + starts (unreachable via the shipped manager; harden or document).
 
 **Process disclosures (this commission's own hygiene)**
-- 🔴 **Three ambient keys were printed into worker transcripts by probe scripts**: `LIGHTRAG_API_KEY` (L5), `EMBEDDING_API_KEY` + `BLUEPRINT_EMBEDDING_API_KEY` (L9). Same class as the 2026-10-03 PB-F1 incident. Recommendation: treat as exposed / rotate if live; add env-dump redaction to probe templates (values never reached /tmp artefacts — the blast radius is the conversation transcripts).
+- 🔴 **Three ambient keys were printed into worker transcripts by probe scripts**: `LIGHTRAG_API_KEY` (L5), `EMBEDDING_API_KEY` + `BLUEPRINT_EMBEDDING_API_KEY` (L9). Same class as the 2026-10-03 PB-F1 incident. Recommendation: treat as exposed / rotate if live; add env-dump redaction to probe templates (values never reached `<scratch>` artefacts — the blast radius is the conversation transcripts).
 - Eight worker instances died on `minimax-m3.1-flash-free` deprecation mid-run; all recovered via revive/replacement except two pack attempts (one re-dispatched successfully). No evidence any died mid-mutation: every mutation lane ended byte-identical to HEAD.
-- Scratch hygiene: L9's and L8's own trees removed with proof; `/tmp/sk-mut-85cb8d6c` (L8's first tree, abandoned after the fence alert) remains registered — **owner: L8/giter to reap**.
+- Scratch hygiene: L9's and L8's own trees removed with proof; `<scratch>` (L8's first tree, abandoned after the fence alert) remains registered — **owner: L8/giter to reap**.
 - Zero rows/schema/table drift in `ensemble_dev` at the end of every DB-touching lane (before/after counts recorded); primary worktree `git status --porcelain` empty at every lane close; HEAD never moved from `95b16b265`.
 
 ---
@@ -150,7 +150,7 @@ Full-suite run was **not** warranted: the change set (9 daemon files + skill-kee
 
 ---
 
-*Report: `.agents/tester/RESULTS/2026-10-22-skill-keeper-confinement-verification.md` · Evidence dirs: `/tmp/l1probe`, `/tmp/lane-l2`, `/tmp/l3`, `/tmp/l4`, `/tmp/l5_probe`, `/tmp/l6*`, `/tmp/l7`, `/tmp/l9*`, `/tmp/sk-mut-l8-2ae2b592` (removed; outputs retained under `/tmp`), `/tmp/pkconc2.out`. Docs-only commit: `7f80b7987e72633be6e558b797c2ecd90d40b0b0`.*
+*Report: `.agents/tester/RESULTS/2026-10-22-skill-keeper-confinement-verification.md` · Evidence dirs: `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>*`, `<scratch>`, `<scratch>*`, `<scratch>` (removed; outputs retained under `<scratch>`), `<scratch>`. Docs-only commit: `7f80b7987e72633be6e558b797c2ecd90d40b0b0`.*
 
 ---
 
@@ -158,7 +158,7 @@ Full-suite run was **not** warranted: the change set (9 daemon files + skill-kee
 
 - **Date**: 2026-10-23 (00:0x–00:4xZ) · **Target**: same worktree, branch `fix/skill-keeper-confinement`, HEAD `7f3218f40b12ccc7a4d2a621d128a30439e9ff67` (prior verified HEAD `95b16b265`; docs commit `7f80b7987` rides in the range).
 - **Delta**: `95b16b265..7f3218f40` = 6 commits, 9 files, +938/−95. The F1 fix landed **entirely in `daemon/services/job_processor.py`** (+208/−41) via the pre-existing `atomic_transition`; `job_queue_service.py` and `skill_job_dispatcher.py` untouched; `soul.md`/`meta.json`/`.prompt-artifacts.sha256`/`test/packs/` untouched ⇒ seal invariant by file identity (re-checked at commit time, below).
-- **Method**: 8 lanes (delta map, blocker re-verify, pins+F2/F3, switch semantics, regression spot-check, job-queue changed-surface selection, 3 packs). Same fences: per-variable scrub, `current_database()='ensemble_dev'` asserted, no daemon, prod contact NONE (every DB call 127.0.0.1:5432; live daemon MainPID 2199019 epoch 05:25:49Z untouched).
+- **Method**: 8 lanes (delta map, blocker re-verify, pins+F2/F3, switch semantics, regression spot-check, job-queue changed-surface selection, 3 packs). Same fences: per-variable scrub, `current_database()='ensemble_dev'` asserted, no daemon, prod contact NONE (every DB call `<host>`:`<pg-port>`; live daemon MainPID 2199019 epoch 05:25:49Z untouched).
 
 ## R.1 — The blocker (items 7 & 20) is FIXED and the probe has teeth
 

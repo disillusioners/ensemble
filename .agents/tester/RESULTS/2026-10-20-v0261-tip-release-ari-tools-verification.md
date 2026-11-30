@@ -2,8 +2,8 @@
 
 **Commission:** SCOPED TIP-RELEASE VERIFICATION — "does OUR ari-tools feature survive intact in the staged v0.26.1?"
 **Date:** 2026-10-20 (evidence window 20:53–21:4xZ UTC · 03:53–04:4x ICT 2026-10-21)
-**Tester:** instance `834f29a0-0ee4-43e5-b88a-a8f1804f350a` · branch `tester/v0261-tip-verification`
-**Target artifact:** `/home/nea/agents-ensemble/releases/v0.26.1` · tag `170da3c8` → `a4f28c26b` (annotated, LOCAL-ONLY) · binary sha256 `3bc32f60…cfe9e` · staged_at `2026-10-20T20:36:46Z`
+**Tester:** instance `<uuid>` · branch `tester/v0261-tip-verification`
+**Target artifact:** `<abs-path>` · tag `170da3c8` → `a4f28c26b` (annotated, LOCAL-ONLY) · binary sha256 `3bc32f60…cfe9e` · staged_at `2026-10-20T20:36:46Z`
 **Trees under test:** BASE `14a7f3762` (our independently staged+verified v0.26.0) → TIP `a4f28c26b` (the v0.26.1 build tree) → tip-of-day `efee25a27` (origin/latest; 3 docs-only commits past TIP — see §L7)
 **Lanes:** 10 parallel workers, one skill each · 0 re-dispatches · 0 timeouts · **0 production-code changes · 0 promote**
 
@@ -29,8 +29,8 @@ Nine lanes were derived by splitting along verification-mechanism boundaries (re
 
 - **Production `:9797` never mutated** — `livez` still reports `0.25.7`; `ensemble-main` MainPID `2296104` / epoch `2026-10-20T06:48:44Z` / `NRestarts=0` unchanged; `current → releases/v0.25.7` unchanged; `releases/state.json` sha identical before/after every lane.
 - **`releases/v0.26.1` read-only** — binary sha256 re-hashed after every lane that touched it; payload `find -newermt` = 0 modifications.
-- **Foreign trees untouched** — `/home/nea/ensemble-src-wt-stage-v0261` (concurrent lane's staging worktree) and `/home/nea/ensemble-src-wt-ari-tools` (our own ceremony evidence, detached @ `14a7f3762`) were read-only; tracked trees byte-identical before/after.
-- **Shared main checkout `/home/nea/ensemble-src` never modified** — it carries FOREIGN uncommitted WIP (`daemon/repositories/skill/*`, `daemon/services/skill_evolution_service.py`, `daemon/services/skill_store_service.py`, `daemon/tools/skill_tools.py` + 3 test files). Every source read was anchored to a **git object** with an explicit rev (`git show <rev>:<path>`, `git grep <pat> <rev>`); no rev-less `git diff`/`git status` was run against it.
+- **Foreign trees untouched** — `<worktree>` (concurrent lane's staging worktree) and `<worktree>` (our own ceremony evidence, detached @ `14a7f3762`) were read-only; tracked trees byte-identical before/after.
+- **Shared main checkout `<abs-path>` never modified** — it carries FOREIGN uncommitted WIP (`daemon/repositories/skill/*`, `daemon/services/skill_evolution_service.py`, `daemon/services/skill_store_service.py`, `daemon/tools/skill_tools.py` + 3 test files). Every source read was anchored to a **git object** with an explicit rev (`git show <rev>:<path>`, `git grep <pat> <rev>`); no rev-less `git diff`/`git status` was run against it.
 - **Ambient live-prod env scrubbed** before every DB-touching/importing command (`POSTGRES_HOST=10.44.0.2`, `POSTGRES_DB=ensemble_prod`, `PORT=9797`, `ENSEMBLE_SELF_ENV=live`, `ENSEMBLE_UPGRADE_LIVE=1`); scratch PostgreSQL only — `ensemble_tipv_v0261_boot` / `ensemble_tipv_v0261_tool`, fresh owned roles, both dropped and proven gone. **`ensemble_prod` and `ensemble_dev` were never written.**
 - **No port collided**: the concurrent ari lane was booting the same artifact; this lane used dedicated dev ports (8085+) and proved ownership via `/proc/<pid>/exe` + `/proc/<pid>/environ` before any signal. 9797 / 8088 / 7979 never bound or killed.
 - **No pipeline script executed** (no `stage.sh` / `promote.sh` / `rollback.sh`), no `systemctl` mutation, no bare `npx`/`tsc`, no live-shaped path resolved, every `rm -rf` escape-guarded to a `mktemp` scratch dir, `PYTHONDONTWRITEBYTECODE=1` + `-p no:cacheprovider` on every pytest call, dual-layer `timeout 300` on every pack, no `pytest -x`.
@@ -146,7 +146,7 @@ Adjacent allowed-agent-set pins also present at TIP: `tests/unit/test_board_gap_
 
 ### L5 — Boot smoke of the STAGED v0.26.1 artifact: PASS 11/11
 
-Two independent boot rounds of the **source-less shipped payload** against a disposable scratch PostgreSQL (local PG 16.15, unix socket, fresh role `ens_tipv_v0261` owning `ensemble_tipv_v0261_boot`). Boot env was `env -i` with an explicit allowlist — **no `.env` sourced**; ambient `POSTGRES_HOST=10.44.0.2 / ensemble_prod / PORT=9797 / ENSEMBLE_SELF_ENV=live` fully excluded. `SSL_CERT_FILE`/`SSL_CERT_DIR` were scrubbed because they pointed at the **live daemon's** PyInstaller extraction dir (`/tmp/_MEInfiaCD/certifi/cacert.pem`).
+Two independent boot rounds of the **source-less shipped payload** against a disposable scratch PostgreSQL (local PG 16.15, unix socket, fresh role `ens_tipv_v0261` owning `ensemble_tipv_v0261_boot`). Boot env was `env -i` with an explicit allowlist — **no `.env` sourced**; ambient `POSTGRES_HOST=10.44.0.2 / ensemble_prod / PORT=9797 / ENSEMBLE_SELF_ENV=live` fully excluded. `SSL_CERT_FILE`/`SSL_CERT_DIR` were scrubbed because they pointed at the **live daemon's** PyInstaller extraction dir (`<scratch>`).
 
 | # | Item | Observed |
 |---|------|----------|
@@ -251,7 +251,7 @@ Same three node ids as the documented inherited set; `git diff --name-only 14a7f
 
 ### L4 — Seal gates at the tip tree: PASS 3/3
 
-Run in the isolated worktree `/home/nea/ensemble-src-wt-tester-v0261` (own venv; `daemon.__file__` proven inside). **Precondition disclosure:** the worktree HEAD is `efee25a27` = `origin/latest`, **3 commits ahead** of the commissioned `a4f28c26b`, all touching only `.agents/tester/**` (RESULTS + PACKS + gotchas docs); the gated surface was proven byte-identical per path — `git diff --quiet a4f28c26b..HEAD` on `daemon/ agents/ plugins/ frontend/ scripts/ tests/` all **IDENTICAL** ⇒ the results are valid for the commissioned tree.
+Run in the isolated worktree `<worktree>` (own venv; `daemon.__file__` proven inside). **Precondition disclosure:** the worktree HEAD is `efee25a27` = `origin/latest`, **3 commits ahead** of the commissioned `a4f28c26b`, all touching only `.agents/tester/**` (RESULTS + PACKS + gotchas docs); the gated surface was proven byte-identical per path — `git diff --quiet a4f28c26b..HEAD` on `daemon/ agents/ plugins/ frontend/ scripts/ tests/` all **IDENTICAL** ⇒ the results are valid for the commissioned tree.
 
 | Gate | Result | Exit | Counts | Runtime |
 |---|---|---|---|---|
@@ -260,7 +260,7 @@ Run in the isolated worktree `/home/nea/ensemble-src-wt-tester-v0261` (own venv;
 | G3 chart-delivery audit | **PASS** | 0 | **46 passed / 0 failed / 0 deselected / 0 skipped** (confirmed via `--collect-only`: 46 collected) | 1.18 s |
 
 - **G1** exact output: `PROMPT-BASELINE: OK — 161 versioned artifact(s) match .prompt-artifacts.sha256`; stale list EMPTY. **Control from the tree root**: `sha256sum -c agents/.prompt-artifacts.sha256` → exit 0, **161 OK / 0 FAILED**. **CWD-trap demonstration**: the same command from inside `agents/` → exit 1, **0 OK / 161 "FAILED open or read"** — proving (not reproducing) the trap that makes the house script the authority.
-- **G2** the phase-3 gate's **7 stale pins are RESOLVED** — zero stale mismatches now. Independently recomputed (not trusting the test's own green): **35 seal pins** (28 under `agents/`, 7 under `daemon/`) → 0 stale, 0 missing. **Fenced mutation control** (byte appended to `agents/leader/rule.md` in a `/tmp` mirror only) → gate exits **1** and **names the artifact** (`baseline=11affca67d4c… current=b109a0a4a3a1…`) ⇒ the tripwire is **armed**; the green is not a false-green. `agents/ari/workflow.md` actual sha `f31f5bc4fc38e2cb…` == its pin ⇒ the adjudicated tripwire re-pin (`14a7f3762`, `4ffa5bee` → `f31f5bc4`) is correctly reflected.
+- **G2** the phase-3 gate's **7 stale pins are RESOLVED** — zero stale mismatches now. Independently recomputed (not trusting the test's own green): **35 seal pins** (28 under `agents/`, 7 under `daemon/`) → 0 stale, 0 missing. **Fenced mutation control** (byte appended to `agents/leader/rule.md` in a `<scratch>` mirror only) → gate exits **1** and **names the artifact** (`baseline=11affca67d4c… current=b109a0a4a3a1…`) ⇒ the tripwire is **armed**; the green is not a false-green. `agents/ari/workflow.md` actual sha `f31f5bc4fc38e2cb…` == its pin ⇒ the adjudicated tripwire re-pin (`14a7f3762`, `4ffa5bee` → `f31f5bc4`) is correctly reflected.
 - No gate needed a database and none was touched (`ensemble_prod` / `ensemble_dev` never contacted).
 
 ### L7 — Tip-drift adjudication: BENIGN (staged v0.26.1 not invalidated; re-stage not required)
@@ -293,7 +293,7 @@ Run in the isolated worktree `/home/nea/ensemble-src-wt-tester-v0261` (own venv;
 - **ACCEPT `in 45m`**: Δ = **2700 s**. Both rows read back with RAW SQL (`agent: "ari"`, `recurrence: "once"`, `instance_mode: "new_instance"`, `status:"running"`).
 - Honest adapter-status note: the tool response said `status:"starting"` while raw SQL said `"running"` — the registry supervisor owns the transition asynchronously; the row is the evidence. Cleanup: 0 l3 rows remain; scratch DB dropped.
 
-**P3 — `view_write` percent-encoded path (the D1 settlement).** Real factory `create_view_write_tools(manager, …)` → `["view_write"]`; `LiveViewsService` with a `/tmp` reports root; a **fresh local Fernet key** (not `SYSTEM_ENCRYPTION_KEY`), so the board-passcode singleton cannot apply; `ViewPasscodeService` over the same scratch PG.
+**P3 — `view_write` percent-encoded path (the D1 settlement).** Real factory `create_view_write_tools(manager, …)` → `["view_write"]`; `LiveViewsService` with a `<scratch>` reports root; a **fresh local Fernet key** (not `SYSTEM_ENCRYPTION_KEY`), so the board-passcode singleton cannot apply; `ViewPasscodeService` over the same scratch PG.
 
 `view_write(path="%2e%2e%2fx.html")` → exact return:
 ```
@@ -316,18 +316,18 @@ The D1 on-disk signature is **absent**: `…/reports/%2e%2e%2fx.html` `exists() 
 
 | item | value |
 |---|---|
-| worktree | `/home/nea/ensemble-src-wt-tester-v0261` on branch `tester/v0261-tip-verification` |
+| worktree | `<worktree>` on branch `tester/v0261-tip-verification` |
 | HEAD | `efee25a2796ebe63b7f64118b1758cb798e5c548` (actual `origin/latest`; the brief's `a4f28c26b` was **stale**) |
 | tree | clean (`status --porcelain -uall` empty), 0 commits ahead of tip |
 | venv | own `uv sync --frozen` (rc=0, lock untouched) · Python 3.14.7 · pytest 9.0.2 |
-| editable-install proof | `daemon.__file__` → `/home/nea/ensemble-src-wt-tester-v0261/daemon/__init__.py` — **inside** the worktree (the main checkout's `.pth` was never reused) |
+| editable-install proof | `daemon.__file__` → `<worktree>/daemon/__init__.py` — **inside** the worktree (the main checkout's `.pth` was never reused) |
 | import proof | `daemon.api` imports OK under a **full ambient-env scrub**, with a `socket.connect` guard proving **zero** outbound connects; no port bound |
 
 **Tip-drift adjudication (the lane's loud disclosure).** `origin/latest` advanced `a4f28c26b` → `efee25a27`; `git merge-base --is-ancestor a4f28c26b efee25a27` = rc 0 (strict descendant). The 3 intervening commits are the v0.26.0 staged-verification evidence merge (`merge: tester/v0260-staged-verification — v0.26.0 staged independent verification (8/8)` + two `test(tester):` commits). Delta: **3 files / 341 insertions, documentation only** — `daemon` 0 · `agents` 0 · `plugins` 0 · `frontend` 0 · `tests` 0 · `scripts` 0 · `migrations` 0. Both shas carry `__version__ = 0.26.1`. The verification lanes therefore ran against a tree that is **code-identical** to the v0.26.1 build tree. (L7 adjudicates the ceremony consequence.)
 
 ## 5. Disclosures
 
-1. **D1 (L1 item 9) — the staging worktree is not pristine.** `git status --porcelain -uall` in `/home/nea/ensemble-src-wt-stage-v0261` shows **one untracked path**: `.agents/tester/RESULTS/2026-10-20-v0261-staged-verification.md`, authored by the **concurrent tester lane** ("Staged Final Gate — v0.26.1") at 20:59:50Z — i.e. **31 minutes after** the sidecar's `build_at 20:28:15Z` stamp. It is **not** inside any payload subtree (the payload excludes `.agents/` entirely), **no tracked file is modified**, and the value was byte-identical before and after L1's run ⇒ **no artifact impact**. PASS-with-disclosure, not a defect.
+1. **D1 (L1 item 9) — the staging worktree is not pristine.** `git status --porcelain -uall` in `<worktree>` shows **one untracked path**: `.agents/tester/RESULTS/2026-10-20-v0261-staged-verification.md`, authored by the **concurrent tester lane** ("Staged Final Gate — v0.26.1") at 20:59:50Z — i.e. **31 minutes after** the sidecar's `build_at 20:28:15Z` stamp. It is **not** inside any payload subtree (the payload excludes `.agents/` entirely), **no tracked file is modified**, and the value was byte-identical before and after L1's run ⇒ **no artifact impact**. PASS-with-disclosure, not a defect.
 2. **D2 — sidecars live only in the staging worktree**, not in the payload (by design). A post-hoc verifier without the worktree would be reduced to exit-0 entailment + git corroboration — the known *stage-provenance silent-on-pass* risk. Same shape as v0.26.0, so not a v0.26.1 regression.
 3. **D3 — v0.26.1's three payload trees are byte-identical to v0.26.0's** (`ec9d3179…` / `4715cf64…` / `8d6afeaa…`) while the **binary differs** (`5445da08…` → `3bc32f60…`). Consistent with the delta being daemon-side only: the ari-tools **prompt content was already carried by v0.26.0**; v0.26.1 adds the foreign lane's compiled code.
 4. **D4 — the pin-set label** in the phase-3 record is imprecise (5 exact-set + 2 count, not 7 exact-set) — see §L2a.
@@ -361,4 +361,4 @@ Nothing — no condition of this verdict requires a code change. The only failur
 | L3 tool behaviour | `2d1f32ce` | `real-engine-real-pg-tool-verification` | PASS 4/4 (D1 closed) |
 | L7 tip-drift adjudication | `9cfda79e` | `remote-tip-drift-adjudication` | BENIGN |
 
-Evidence artifacts: `/tmp/l3_v0261_run/probe_out.txt` + `l3_probe.py` (L3), `/tmp/l4b/P1..P6.log` + `RESULTS.md` (L4b), `/tmp/l4-seal-gates/` (L4), `/tmp/l2b-scratch/` (L2b). No tester-side code changes; nothing committed outside `tester/v0261-tip-verification`.
+Evidence artifacts: `<scratch>` + `l3_probe.py` (L3), `<scratch>` + `RESULTS.md` (L4b), `<scratch>` (L4), `<scratch>` (L2b). No tester-side code changes; nothing committed outside `tester/v0261-tip-verification`.

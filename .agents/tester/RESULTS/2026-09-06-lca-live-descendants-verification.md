@@ -2,7 +2,7 @@
 
 Date: 2026-09-06 · Tester lane · Verdict: ✅ **PASS** (all 6 jobs green; 0 repo code changes, 0 commits — verification-only per mission order)
 
-Commit under test: `8b083522` (`fix(lca): gate counts live descendants — kills waiting_children false-deny (809e2a59 class)`) on `feature/leader-completion-attestation`, base `e697b953` confirmed ancestor. Isolated worktree `/Users/nguyenminhkha/All/Code/opensource-projects/ens-lca-desc` (clean; main worktree on `fix/defer-self-witness-and-cleanup` @ `2f79417b` untouched). Single-commit diff = 1 new test file (827 lines); production change = `daemon/manager.py` (`count_live_descendants` facade) + `daemon/services/attestation_gate.py` (4-input deny AND, 16-field log schema).
+Commit under test: `8b083522` (`fix(lca): gate counts live descendants — kills waiting_children false-deny (809e2a59 class)`) on `feature/leader-completion-attestation`, base `e697b953` confirmed ancestor. Isolated worktree `<abs-path>` (clean; main worktree on `fix/defer-self-witness-and-cleanup` @ `2f79417b` untouched). Single-commit diff = 1 new test file (827 lines); production change = `daemon/manager.py` (`count_live_descendants` facade) + `daemon/services/attestation_gate.py` (4-input deny AND, 16-field log schema).
 
 Workers: recon `dd3d3da1` · matrix `9539f0d3` (test-pack-execution) · e2e `d405c2d7` (integration-test) · neighborhood `73fcd511` (test-pack-execution) · pg `2c566441` (test-pack-execution) · smoke `dad50f79` (infra). 6 workers, 0 drift incidents (rev-parse gates pre/post on every invocation).
 
@@ -42,7 +42,7 @@ Adjudications: (1) no distinct live-descendants allow reason exists — `allowed
 
 ## Job 4 — PG execution detail
 
-- **Canary-proven shadow**: `/tmp/lca-pg-8b083522/test_live_descendants_pg.py` imports the 23 test nodes verbatim and shadows `file_sqlite_engine` at module level (module scope beats conftest); canary asserted `engine.dialect.name == 'postgresql'`. 24/24 PASS incl. canary. Disposable DB `ensemble_blob_prune_53d239fb8af2` created + FORCE-dropped; zero `ensemble_blob_prune_%` leftovers.
+- **Canary-proven shadow**: `<scratch>` imports the 23 test nodes verbatim and shadows `file_sqlite_engine` at module level (module scope beats conftest); canary asserted `engine.dialect.name == 'postgresql'`. 24/24 PASS incl. canary. Disposable DB `ensemble_blob_prune_53d239fb8af2` created + FORCE-dropped; zero `ensemble_blob_prune_%` leftovers.
 - **Revive harness**: 2/2 EXECUTED (not skipped) on real PG 14.22 — the `6ab16261` boolean-default hotfix surface remains intact behind the new commit.
 - **dependency_bus PG**: 6/6 (`-m postgres --override-ini="addopts="`; default addopts hides them — collect gate honored).
 - Env finding: pre-existing local gap — `ensemble_test.public` schema lacked CREATE for role `ensemble` (`InvalidSchemaName`); one-time operator `GRANT CREATE ON SCHEMA public TO ensemble` applied; NOT a code defect.
@@ -65,7 +65,7 @@ Scoped verification per mission (6 jobs on the fix commit), NOT the 15.6k full s
 ## Artifacts & hygiene
 
 - Pack wrappers (untracked, disposable worktree, NOT committed): `$WT/test/packs/lca_matrix_8b083522_test.sh`, `lca_dontouch_neighborhood_test.sh`, `lca_pg_execution_test.sh`.
-- Scratch: `/tmp/lca-e2e-8b083522/`, `/tmp/lca-pg-8b083522/`, `/tmp/lca_matrix_8b083522.log`, `/tmp/lca_dontouch_pack.log`, `/tmp/lca-smoke-boot.log`.
+- Scratch: `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>`.
 - `git status` in $WT: only untracked pack wrappers + dev.sh runtime byproducts (`data_dev/`); zero tracked-file changes; zero commits.
 
 ## Overall Status — ✅ READY

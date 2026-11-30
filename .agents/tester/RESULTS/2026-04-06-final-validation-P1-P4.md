@@ -121,7 +121,7 @@ b54f3d1 fix: wrap sync DB calls in to_thread, remove dead code, use get_running_
 Starting Ensemble Daemon (Development Mode)...
 Loading environment from .env...
 Starting server with auto-reload...
-API Documentation: http://localhost:8079/docs
+API Documentation: http://<host>:<port>/docs
 INFO:     Uvicorn running on http://0.0.0.0:8079
 03:52:59 - daemon.manager - INFO - Context compaction enabled
 03:52:59 - daemon.migrations.runner - INFO - No pending migrations
@@ -160,7 +160,7 @@ INFO:     Application shutdown complete.
 #### Regression 1: Job Queue Tests (59 failures)
 - **Commit:** `5dcc584` — "wrap sync DB operations in async context"
 - **Cause:** `asyncio.to_thread()` + `sqlite:///:memory:` = separate DB per thread
-- **Fix:** Update `tests/job_queue/conftest.py` to use `StaticPool` with `check_same_thread=False`, or use a file-based SQLite DB in `/tmp`
+- **Fix:** Update `tests/job_queue/conftest.py` to use `StaticPool` with `check_same_thread=False`, or use a file-based SQLite DB in `<scratch>`
 - **Severity:** **HIGH** — 59 tests broken, all job queue functionality untested
 
 #### Regression 2: Scheduler API Tests (2 failures)

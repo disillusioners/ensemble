@@ -1,7 +1,7 @@
 # Live-View Passcode Drill Gotchas (2026-10-18 closure commission)
 
 Commission: liveview-passcode-1 full verification + e2e closure @ 1121f2604 (worktree
-`/home/nea/ensemble-src-wt-liveview-passcode`). All lessons battle-tested by 3 independent
+`<worktree>`). All lessons battle-tested by 3 independent
 real-daemon drill workers (journey :8081 / brute :8083 / parity :8085).
 
 ## 1. Fenced daemon boots MUST pin `PORT` (not `DAEMON_PORT`)
@@ -45,7 +45,7 @@ real-daemon drill workers (journey :8081 / brute :8083 / parity :8085).
   standalone before diagnosing.
 
 ## 7. Chrome/puppeteer on this host (zero-download recipe)
-- Node: `/home/nea/.nvm/versions/node/v24.21.0/bin/node`; puppeteer BUNDLED inside
+- Node: `<abs-path>`; puppeteer BUNDLED inside
   `~/.nvm/versions/node/v24.21.0/lib/node_modules/@mermaid-js/mermaid-cli/node_modules/puppeteer`
   (require by ABSOLUTE path — global npm root has only `@puppeteer/browsers`, the downloader);
   Chrome: `~/.cache/puppeteer/chrome/linux-154.0.8037.92/chrome-linux64/chrome`; mktemp

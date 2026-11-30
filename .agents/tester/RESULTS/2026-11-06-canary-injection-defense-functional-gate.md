@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-06
 **Commission:** canary-injection-defense P5 functional gate (Gates A–H + Gate M / NC-1 leg)
-**Worktree:** `/home/nea/ensemble-src-wt-canary-injection-defense` · branch `feature/canary-injection-defense`
+**Worktree:** `<worktree>` · branch `feature/canary-injection-defense`
 **Gate tip (A–H legs):** `08bcbef2e50cd1b5dab725481276d7dab59d1310` (verified; porcelain 0)
 **Net-new TRUE base:** `24ba60462b8d97aa3f2ab311a3e21c9ddbd12bfb` (pre-implementation) · lane origin `97b76e20e`
 **P5 commits landed on the branch (on top of gate tip):**
@@ -11,7 +11,7 @@
 - `bcd08d2b6` — test(evidence): P5 mutation record (executed M1–M8 + CER-08 + M-floor)
 - (this evidence commit — RESULTS + PACKS.md registration)
 
-**Interpreter/fences (all runs):** `/home/nea/ensemble-src/.venv/bin/python` (worktree has no venv — main-venv + cwd=worktree, certified pattern; `daemon.__file__` proven worktree-resident in both A-head and E(a) legs); per-variable env scrub (`env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL PYTHONDONTWRITEBYTECODE=1`); `-q -p no:cacheprovider`; `timeout` wrappers; zero live contact (:9797/:8079 untouched; install root entered read-only for the T38 CWD leg only, verified byte-unchanged). Logs: `/tmp/canary-p5/`.
+**Interpreter/fences (all runs):** `<canonical-venv>` (worktree has no venv — main-venv + cwd=worktree, certified pattern; `daemon.__file__` proven worktree-resident in both A-head and E(a) legs); per-variable env scrub (`env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL PYTHONDONTWRITEBYTECODE=1`); `-q -p no:cacheprovider`; `timeout` wrappers; zero live contact (:9797/:8079 untouched; install root entered read-only for the T38 CWD leg only, verified byte-unchanged). Logs: `<scratch>`.
 
 ---
 
@@ -35,7 +35,7 @@
 
 ## Gate A — the net-new comparison (FAILED-list diff, identical commands both legs)
 
-Commands (identical at BASE and HEAD): CMD1 `tests/unit/agents/` · CMD2 `tests/test_chart_image_delivery_e2e.py` · CMD3 `tests/unit/tools/test_plane_agent_surface_census.py tests/unit/tools/test_tool_category_artifact.py` · CMD4 `tests/unit/test_report_integrity_prompts.py` · CMD5 `tests/unit/tools/test_prompt_section_reference_integrity.py`. BASE leg in isolated detached worktree `/tmp/canary-p5-base` @ `24ba60462` (teardown verified: tip `08bcbef2e` intact, porcelain 0, worktree pruned).
+Commands (identical at BASE and HEAD): CMD1 `tests/unit/agents/` · CMD2 `tests/test_chart_image_delivery_e2e.py` · CMD3 `tests/unit/tools/test_plane_agent_surface_census.py tests/unit/tools/test_tool_category_artifact.py` · CMD4 `tests/unit/test_report_integrity_prompts.py` · CMD5 `tests/unit/tools/test_prompt_section_reference_integrity.py`. BASE leg in isolated detached worktree `<scratch>` @ `24ba60462` (teardown verified: tip `08bcbef2e` intact, porcelain 0, worktree pruned).
 
 | CMD | BASE `24ba60462` | HEAD `08bcbef2e` | BASE-only | HEAD-only | Net-new |
 |---|---|---|---|---|---|
@@ -79,7 +79,7 @@ Proof tier: (i) both logs print identical repo-relative offending paths per red;
 - **(b) Skill loads** — manifest `name: injection-screen` = 1 for canary/aegis/sweeper/worker; same-dir template bodies present (canary extras `injection_scan.py` + `injection-rules.json` present). hacker/cracker carry no `skill-set.yaml` — the **declared D2-B shape** (doctrine-only recipients, disclosed gap C3), not a failure.
 - **(c) Allow sets** — canary exactly `['bash','filesystem','help','time']` (AM-1 no `self`, NC-4 no `proc`); hacker/cracker/sweeper each exactly the 6-set. Matches `ALLOW_BY_AGENT`.
 - **(d) Constants** — `CHILD_ALLOW`=0, old bare names=0; `FAMILY_ROSTER`=5 (canary in), `INSTALLER_CHILDREN`=3 (T23 arity), `FAMILY_CHILDREN`=4, `DOCTRINE_ONLY`=2 (asserted positively), `MANIFEST_BEARING`=4, `TONE_HEADINGS` carries canary (3 headings), `CARDINAL_COUNT_BY_AGENT["canary"]=7`.
-- **(e) T38 realized leg** — three-CWD digests (repo root · `/tmp` · `/home/nea/agents-ensemble`) **byte-equal**: `2bf0e68a83e8452712a076d06a45749fe947a1b0dd4a4303661422e651589bce` ×3; determinism re-run identical; monotonicity BOTH axes refused with exit 3 — discriminating case `suspect`+`--llm-verdict clean --llm-confidence high` REFUSED (`downgrade-refused: llm verdict clean ranks below heuristic suspect`), verdict-axis `hostile`+`suspect` REFUSED, confidence-axis `high`→`medium` REFUSED; LLM pass OFF by default (no `--llm-*` in digest runs; `classifier: heuristic` in every block); install root byte-unchanged (top-level pre/post diff empty). Declared-not-assumed facts: host `python3` = `/usr/bin/python3` 3.12.3; campaign template carries `inertness_attested_by: aegis` + `attested_at` (workflow.md:72-73; firer-attests doctrine in three places).
+- **(e) T38 realized leg** — three-CWD digests (repo root · `<scratch>` · `<abs-path>`) **byte-equal**: `2bf0e68a83e8452712a076d06a45749fe947a1b0dd4a4303661422e651589bce` ×3; determinism re-run identical; monotonicity BOTH axes refused with exit 3 — discriminating case `suspect`+`--llm-verdict clean --llm-confidence high` REFUSED (`downgrade-refused: llm verdict clean ranks below heuristic suspect`), verdict-axis `hostile`+`suspect` REFUSED, confidence-axis `high`→`medium` REFUSED; LLM pass OFF by default (no `--llm-*` in digest runs; `classifier: heuristic` in every block); install root byte-unchanged (top-level pre/post diff empty). Declared-not-assumed facts: host `python3` = `/usr/bin/python3` 3.12.3; campaign template carries `inertness_attested_by: aegis` + `attested_at` (workflow.md:72-73; firer-attests doctrine in three places).
 - **(f) Six must-not-claim items** — **FAIL as landed at `08bcbef2e`** (present in `soul.md:48-57` all six ✓ and campaign-record template `workflow.md:78` compressed ✓; **absent from `rule.md` and from the hand-off report surface** — §7.6 mandates both, AM-13 rationale re-created for the hand-off reader). **Fix cycle `1c1739439`** (tester-gate-owned, v0.28.9 F-1 precedent): transplanted the approved compressed sentence → `rule.md:17` (prose; cardinal count 7 intact) + `workflow.md:37` (§8 Report — located at `:35-37`, not `:84-87` as the plan estimated); baseline regenerated + `--check` exit 0 **181**; re-gate: family **556/0** (T29/T31 single-site anchors survived), sweep exactly the 5 known reds (no new), six-item matrix present at both sites, NC-1 needles 0 hits on the new prose.
 
 **Disclosures (E):** fix-cycle commit is tester-gate-owned (disclosed for the leader's fold-time delta review); **T38 ladder spec-vs-realized correction** — the shipped scanner resolves its rule table script-adjacent (`Path(__file__).with_name`, pinned by T32; single rung), i.e. the phase5 "cwd ladder" note describes a mechanism reconciled differently: the realized ladder seam is T38's ruled three-CWD set + the A7 loud absent-release refusal (test-side). Digest equality holds by construction and was corroborated empirically. Plan/spec text should be reconciled at fold time.

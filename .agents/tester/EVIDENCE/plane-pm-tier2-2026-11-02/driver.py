@@ -22,14 +22,14 @@ if os.path.exists(PROG):
                 done.add(parts[0])
 
 def run_one(shard_ids, shard_name):
-    shard_file = f"/tmp/ppm-tier2/{shard_name}.txt"
+    shard_file = f"<scratch>{shard_name}.txt"
     with open(shard_file, 'w') as f:
         for n in shard_ids:
             f.write(n + '\n')
-    out_file = f"/tmp/ppm-tier2/{shard_name}.out"
+    out_file = f"<scratch>{shard_name}.out"
     t0 = time.time()
     proc = subprocess.run(
-        ['/tmp/ppm-tier2/run_shard.sh', WT, shard_file, out_file],
+        ['<scratch>', WT, shard_file, out_file],
         capture_output=True, text=True, timeout=TIMEOUT+120)
     dur = time.time() - t0
     with open(out_file) as f:

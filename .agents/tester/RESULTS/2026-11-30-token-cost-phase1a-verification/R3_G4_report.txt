@@ -40,7 +40,7 @@ ACTUALLY RUN ON: ad5c6342665ed962eb8dacef45807920eb482c03 (docs-only descendant 
 
 ## 5. DELTA CHECK (round-1 G4_matrix.json vs round-3 per-role table)
   Source of round-1 table: git show d8b82f8aa:.agents/tester/RESULTS/.../G4_matrix.json
-  (fetched to /tmp/r1_G4_matrix.json; column digests verified against round-1 report).
+  (fetched to <scratch>; column digests verified against round-1 report).
   Comparisons: 51 roles x 6 (4 HEAD cells + 2 BASE cells) = 306 (role,cell) pairs.
   CHANGED entries: 0.
   RESULT: The round-3 estimator change (divisor 1, _CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN
@@ -54,7 +54,7 @@ ACTUALLY RUN ON: ad5c6342665ed962eb8dacef45807920eb482c03 (docs-only descendant 
   Committed blob (via git show HEAD:<path> | sha256sum):
     phase1a_progressive_off_tokens.json = 544853ffe800456bcbf2f96adbf033ec4c21d0f4447f8287fb6130a54d068621
   Independent re-run: python tests/benchmarks/measure_tokens.py --current \
-    --blueprint-legs-progressive 0 --output /tmp/r3_ac15/r3_prog_off_snapshot.json
+    --blueprint-legs-progressive 0 --output <scratch>
     rc=0, import guard PASS, synthetic pin PASS, receivers 51.
   Re-run sha256 = 544853ffe800456bcbf2f96adbf033ec4c21d0f4447f8287fb6130a54d068621
   BYTE-IDENTICAL: committed artefact == re-run. PASS.
@@ -92,15 +92,15 @@ ACTUALLY RUN ON: ad5c6342665ed962eb8dacef45807920eb482c03 (docs-only descendant 
       verbatim block). No other §4.5 rule fired for task-01 in this matrix.
 
 ## 9. Provenance, teardown, logs
-  HEAD tree  : /home/nea/ensemble-src-wt-tc-p1a
+  HEAD tree  : <worktree>
     HEAD sha  : ad5c6342665ed962eb8dacef45807920eb482c03 (docs-only descendant of
                 user-named 83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a; receipts identical)
-    resolved  : /home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py
+    resolved  : <worktree>/daemon/services/context_messages.py
     import guard: PASS (under tree); scoper present; encoder published at import
       (source=loader, via context_messages.py:275 -> loader.estimate_tokens).
-  BASE tree  : /tmp/tc-p1a-r3-matrix (scratch, REMOVED)
+  BASE tree  : <scratch> (scratch, REMOVED)
     HEAD sha  : 10f4a0261ae36d4c45f89af8c7006846d11a0e49
-    resolved  : /tmp/tc-p1a-r3-matrix/daemon/services/context_messages.py (PASS)
+    resolved  : <scratch> (PASS)
     scoper    : absent (pre-1a tree).
   Teardown proof: git worktree remove rc=0; grep count = 0; dir gone;
     WT HEAD unchanged (ad5c6342...); git status unchanged (pre-existing planner dirt
@@ -120,7 +120,7 @@ ACTUALLY RUN ON: ad5c6342665ed962eb8dacef45807920eb482c03 (docs-only descendant 
     round-1 evidence preserved: G4_matrix.json, G4_report.txt, probes/G4_*.py (shas
     in round-1 report), R3_G4_matrix.py is the only new probe.
   Round-1 baseline table used for the delta check:
-    /tmp/r1_G4_matrix.json (fetched from git show d8b82f8aa:...; column digests
+    <scratch> (fetched from git show d8b82f8aa:...; column digests
     verified against round-1 report values before comparison).
 
 ## WARNINGS (none blocking)
@@ -142,4 +142,4 @@ ACTUALLY RUN ON: ad5c6342665ed962eb8dacef45807920eb482c03 (docs-only descendant 
     if the corpus or fixture changes.
 REPORT
 path">
-/home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_report.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_report.txt

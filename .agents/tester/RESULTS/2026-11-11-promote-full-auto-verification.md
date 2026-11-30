@@ -11,14 +11,14 @@
 > **§H4 below is retained as the historical finding text** (the gate that caught the missing line). Its status is now **CLOSED at `e70a23b4f`** — the follow-up asked for (the operative line + the leak-gate arm + the ledger correction) all landed, and the ledger records the error rather than laundering it.
 
 **Verdict (gate body, retained as history): SHIP at `fe362aedd` — with one named follow-up (H4's operative line did not land; see §H4).**
-Commissioned re-verify after two branch moves past the round-2 tip `ba452fafb`. Method identical to rounds 1–2: every leg in a **detached `git clone --shared` tree pinned by sha** (freeze proven per tree), `env -i`-scrubbed runner (`/tmp/pfa/run.sh`), Python 3.13.3 via `uv sync --frozen --python 3.13.3`, no PORT ever set by the harness, live dir read-only.
+Commissioned re-verify after two branch moves past the round-2 tip `ba452fafb`. Method identical to rounds 1–2: every leg in a **detached `git clone --shared` tree pinned by sha** (freeze proven per tree), `env -i`-scrubbed runner (`<scratch>`), Python 3.13.3 via `uv sync --frozen --python 3.13.3`, no PORT ever set by the harness, live dir read-only.
 
 - **Tip:** `fe362aedda0518a9d3acc6c35f9cfd9dc18cd6ae` (branch HEAD, porcelain 0)
 - **Base:** `edbf3c92f622b87f0c7758d10a724d00c68d8219` · 57 commits · 37 files
 - **Prior tip (round 2, verdict SHIP):** `ba452fafb` — 11 commits in `ba452fafb..fe362aedd`
 - **Stamp trio @ tip:** `087f782afbf1957dd0bf6acea5198314093d2a89` (lib.sh REV = upgrade_tools FLOOR = M22 plant literal; commit type `commit`; **ancestor of tip rc=0**; 14/14 executor-family coverage, 0 MISSING; re-pin + coupling refresh in ONE commit — `fe362aedd` itself, 3 files × 1 line)
 - **Tree identity:** proven on a discriminating file, not `daemon/__init__.py` (identical across shas): `daemon/tools/upgrade_journal.py` `cab5e387…`/4745 L = `git show fe362aedd:` exactly, in all 4 trees
-- **Concurrent lane disclosed:** a sibling gate (tidier round 3) ran `test_release_journal.sh` + mutation matrix on this host during the round (`/tmp/rj-r3b.log`, `/tmp/matrix-r3.log` — its own 374P/4F with the same quarantined 4). Mutation-matrix TSVs are host-global (`/tmp/preflight-mutation-matrix*.tsv`); my per-leg TSVs were copied out immediately after each invocation so rows are isolated. No freeze-integrity event: all legs ran in `/tmp` clones, never the shared worktree.
+- **Concurrent lane disclosed:** a sibling gate (tidier round 3) ran `test_release_journal.sh` + mutation matrix on this host during the round (`<scratch>`, `<scratch>` — its own 374P/4F with the same quarantined 4). Mutation-matrix TSVs are host-global (`<scratch>*.tsv`); my per-leg TSVs were copied out immediately after each invocation so rows are isolated. No freeze-integrity event: all legs ran in `<scratch>` clones, never the shared worktree.
 
 ## Per-suite table
 
@@ -78,14 +78,14 @@ Full rc trace of the new body (`lib.sh:5287–5328`): rc 0 → success; **rc 124
 
 ## Live confirm (read-only)
 
-`/livez` `{"status":"alive","version":"0.29.16"}` HTTP 200 · `/readyz` `status=ready`, 4/4 components true · `current → releases/v0.29.16` · `scripts/stop-ensemble.sh` present `-rwxr-xr-x` 43 468 B (**never executed**) · pid 48372 on 127.0.0.1:9797, uptime monotone across the probe window (no restart) · 42 GiB free.
+`/livez` `{"status":"alive","version":"0.29.16"}` HTTP 200 · `/readyz` `status=ready`, 4/4 components true · `current → releases/v0.29.16` · `scripts/stop-ensemble.sh` present `-rwxr-xr-x` 43 468 B (**never executed**) · pid 48372 on `<host>`:`<port>`, uptime monotone across the probe window (no restart) · 42 GiB free.
 
 ## Carried findings (rounds 1–2, status at fe362aedd)
 
 | id | finding | status |
 |---|---|---|
 | F1/F2 | launcher pack's undeclared ambient-PORT dependency; ledger greens recorded under incompatible envs | **LEDGERED** (PACKS.md `@@-4642` ambient-PORT caveat + scrubbed re-record 385P/36F BASE≡TIP); canonical closure = H4's unset (pending, §H4) |
-| F3 | 4 registered suites unrunnable on Darwin (`upgrade_test_lib.sh` F1 fence stage-2/stage-3 mutually exclusive on `/private/tmp`) | **OPEN** — `upgrade_test_lib.sh` bytes unchanged in range; ledgered in the round-3 follow-ups block |
+| F3 | 4 registered suites unrunnable on Darwin (`upgrade_test_lib.sh` F1 fence stage-2/stage-3 mutually exclusive on `/private<scratch>`) | **OPEN** — `upgrade_test_lib.sh` bytes unchanged in range; ledgered in the round-3 follow-ups block |
 | F5 | `test_supervision_python.py` not pytest-collectable (rc=5, 0 nodes) — phantom-green trap | **OPEN** (reproduced this round: native 97 / pytest rc=5) |
 | F6 | `comp3-owner-dead` bounded-re-check DEFER branch unpinned | **LEDGERED** (round-3 follow-ups block) |
 | F7 | 12c is 1-of-4 load-bearing; 8c TZ fixture | **OPEN** — the two un-quarantine fixes are one-liners (`:1267` tzinfo; 12c needle) |
@@ -103,4 +103,4 @@ Historical verdict statement as issued for `fe362aedd`:
 - All re-verified fix claims hold **except H4**, whose operative line is missing (comment-only diff). H4 is a **no-op vs base** (no regression, test-wrapper only, product untouched) and the lethal half of its hazard is closed by H5. It does not block merge — but it is a **required immediate follow-up**, and the PACKS.md row claiming it landed must be corrected: add `unset PORT` + the leak-gate `PORT)` arm (one line each), or fold before merge.
 - Amendment honesty verified end-to-end this round (fixture moves strengthen or hold; ledger history preserved, never rewritten).
 
-Evidence: `/tmp/pfa2/` (rj-tip.log, bounded-{base,tip}.{log,ids*}, launcher-tip.log + digest, matrix-{M22,M32}.tsv, A1/A2/B/C/D1/D2/E logs, h5 artifacts) and round-1/2 artifacts `/tmp/pfa/`. All legs in detached sha-pinned clones; main worktree and live dir untouched except this file.
+Evidence: `<scratch>` (rj-tip.log, bounded-{base,tip}.{log,ids*}, launcher-tip.log + digest, matrix-{M22,M32}.tsv, A1/A2/B/C/D1/D2/E logs, h5 artifacts) and round-1/2 artifacts `<scratch>`. All legs in detached sha-pinned clones; main worktree and live dir untouched except this file.

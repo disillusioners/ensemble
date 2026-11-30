@@ -1,6 +1,6 @@
 # E2E Release Gate + FIFO Concurrency Fix Validation (commit 67eb16b1)
 **Date:** 2026-07-26
-**Worker Instance:** 12becd77-f073-4a41-af02-9f075d0c003b (e2e-fifo-concurrency-fix)
+**Worker Instance:** `<uuid>` (e2e-fifo-concurrency-fix)
 **Skill:** `test-pack-execution`
 **Branch:** `feature/queue-dispatch-option-b` @ `67eb16b1` (fix already merged to `latest`)
 **Trigger:** User request — validate the FIFO concurrency bypass fix + re-run Release Gate e2e tests
@@ -30,7 +30,7 @@
 # Part A: E2E Release Gate Regression (commit 67eb16b1)
 
 ## Prerequisites Verified
-- ✅ Daemon running on `localhost:8079` (worker started it via `./dev.sh`, HTTP 200 at `/docs`)
+- ✅ Daemon running on `<host>:<port>` (worker started it via `./dev.sh`, HTTP 200 at `/docs`)
 - ✅ SSL certs cleaned (`unset SSL_CERT_FILE SSL_CERT_DIR` before every test)
 - ✅ Queue cleanup before each test — clean (0 pending jobs) every time
 - ✅ Tests run **one by one** via `-k` filter (per ensure.md mandate)

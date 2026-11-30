@@ -75,7 +75,7 @@ Sessions: progressive-test, regression-test, ensure-validation
 
 ### ensure.md Validation
 - ✅ dev.sh runs for 30 seconds without crashing
-- Server starts cleanly on http://127.0.0.1:8079
+- Server starts cleanly on http://`<host>`:`<port>`
 - All services initialized (WorkerPool, RetryScheduler, JobProcessor, etc.)
 - Graceful shutdown on timeout
 

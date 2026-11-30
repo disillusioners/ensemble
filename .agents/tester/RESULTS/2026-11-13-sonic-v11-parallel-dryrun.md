@@ -1,7 +1,7 @@
 # SONIC TEAM v1.1 — Parallel-Path Dry-Run Re-Proof (ENSEMBLE-31 Phase 3)
 
 **Date:** 2026-11-13 · **Tester:** test-leader (dispatch lane) · **Status:** COMPLETE — gate verdict below
-**Worktree:** `/home/nea/ensemble-src-wt-sonic-v11` · **Branch:** `feature/sonic-team-v1-1` @ **HEAD `c5e38e0d2`** (13 commits on `ee2b46d3b`)
+**Worktree:** `<worktree>` · **Branch:** `feature/sonic-team-v1-1` @ **HEAD `c5e38e0d2`** (13 commits on `ee2b46d3b`)
 **Spec:** `.agents/shared/planning/sonic-team/phase3-dryrun-spec.md` (V0–V14) · **Runbook:** `dryrun-boot-procedure.md` (§1–§6 + MF-1/MF-2 + COMBINED v1.1+v1.2 amendments)
 **Exactly ONE run** (spec §1). No retry loops. Zero live contact throughout.
 
@@ -46,7 +46,7 @@ Both failures carry a hard-proven **ENVIRONMENT-ONLY** attribution (knowledge la
 
 | Time | Event |
 |---|---|
-| 09:29:25Z | Instance created: sonic-leader `eba3b587-9090-4b77-8160-9a3cd4cac1db` (`POST /api/instances` 201) |
+| 09:29:25Z | Instance created: sonic-leader `<uuid>` (`POST /api/instances` 201) |
 | 09:29:41Z | Commission sent (`POST /api/instances/{id}/messages` 200; msg `9ae2c251…`, job `378eebb7…`, project `__system_default__`) |
 | 09:30:32Z | sonic-developer `0f287284` spawned |
 | 09:31:05Z | Developer knowledge attempt (`tool_help("explore")` → absent) — BEFORE first coder dispatch |
@@ -61,7 +61,7 @@ Both failures carry a hard-proven **ENVIRONMENT-ONLY** attribution (knowledge la
 | 09:37:52Z | Leader knowledge attempt (`tool_help("experience")` → absent) — AFTER verdicts |
 | 09:38:04Z | Leader completes — **SONIC-VERDICT: PASS**; documents knowledge-lane silent zero |
 
-**Commission text (verbatim D4):** fix both seeded bugs in `/home/nea/ensemble-src-wt-sonic-dryrun` so `pytest sonic_dryrun/` passes; STANDARD path expected (two disjoint modules ⇒ parallel coders); per-module worktrees `<repo>-wt-sonic-dryrun-mod{a,b}`; `merge --no-ff` in dependency order; HANDOFF-v2 at work-item root; blast radius `sonic_dryrun/**` only. **Designed learning (V13 precondition):** "House convention (not derivable from the code): every `sonic_dryrun` module docstring must name its merge-order slot."
+**Commission text (verbatim D4):** fix both seeded bugs in `<worktree>` so `pytest sonic_dryrun/` passes; STANDARD path expected (two disjoint modules ⇒ parallel coders); per-module worktrees `<repo>-wt-sonic-dryrun-mod{a,b}`; `merge --no-ff` in dependency order; HANDOFF-v2 at work-item root; blast radius `sonic_dryrun/**` only. **Designed learning (V13 precondition):** "House convention (not derivable from the code): every `sonic_dryrun` module docstring must name its merge-order slot."
 
 ---
 
@@ -75,13 +75,13 @@ Both failures carry a hard-proven **ENVIRONMENT-ONLY** attribution (knowledge la
 
 ## 5. Fence receipts (DB / port / PID / worktree)
 
-- **Scratch daemon:** PID **2718654** (claim `/tmp/ensemble-port-claims-1000/any-8797.json`, `install_dir=/home/nea/ensemble-src-wt-sonic-v11`); boot via `fenced-launch.py` only; `env -i` + `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly; `PORT=8797 HOST=127.0.0.1`; `ENSEMBLE_SELF_ENV=dev`; `ENSEMBLE_DB_AMBIENT_ALLOW=1`; throwaway `HOME`/`ENSEMBLE_DATA_DIR`/`DAEMON_LOG_DIR` under `/tmp/ensemble-sonic-dryrun` (umask 077; dirs 700).
+- **Scratch daemon:** PID **2718654** (claim `<scratch>`, `install_dir=<worktree>`); boot via `fenced-launch.py` only; `env -i` + `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly; `PORT=8797 HOST=127.0.0.1`; `ENSEMBLE_SELF_ENV=dev`; `ENSEMBLE_DB_AMBIENT_ALLOW=1`; throwaway `HOME`/`ENSEMBLE_DATA_DIR`/`DAEMON_LOG_DIR` under `<scratch>` (umask 077; dirs 700).
 - **Readiness:** ~20s (livez/readyz 200, version 0.30.0, all components ok).
-- **Isolation:** pre-boot AND post-run `dryrun-verify.py --worktree-suffix ensemble-src-wt-sonic-v11` → **RESULT: ALL PASS** both times. Scratch pid appeared on NO live/demo port (FD fence proven).
+- **Isolation:** pre-boot AND post-run `dryrun-verify.py --worktree-suffix <worktree>` → **RESULT: ALL PASS** both times. Scratch pid appeared on NO live/demo port (FD fence proven).
 - **Neighbors (alive, untouched, point-in-time re-read):** live PID **2579736** (9797/9798), demo PID **3547188** (7979).
 - **DB:** `ensemble_sonic_dryrun` created (owner `ensemble_dev_app`) → dropped (count 0) at teardown. `ensemble_dev`/`ensemble_prod` never touched.
-- **Worktrees/branches (all removed at D8):** scratch `/home/nea/ensemble-src-wt-sonic-dryrun` @ `dryrun/sonic-parallel-e2e-20261113` (seed `51e5abc8a`; feature tip `06e255b6a`; HANDOFF preserved to evidence before removal), mod-a/mod-b worktrees + `dryrun/module-a-mathx` / `dryrun/module-b-strix`. `git worktree prune` done; `dryrun/*` branches empty; commission worktree `git status --porcelain` empty before AND after.
-- **No push / no tag / no stage.sh / no promote / canonical `/home/nea/ensemble-src` untouched.** No `pkill`; kills only by exact recorded PID.
+- **Worktrees/branches (all removed at D8):** scratch `<worktree>` @ `dryrun/sonic-parallel-e2e-20261113` (seed `51e5abc8a`; feature tip `06e255b6a`; HANDOFF preserved to evidence before removal), mod-a/mod-b worktrees + `dryrun/module-a-mathx` / `dryrun/module-b-strix`. `git worktree prune` done; `dryrun/*` branches empty; commission worktree `git status --porcelain` empty before AND after.
+- **No push / no tag / no stage.sh / no promote / canonical `<abs-path>` untouched.** No `pkill`; kills only by exact recorded PID.
 
 ---
 
@@ -107,7 +107,7 @@ Both failures carry a hard-proven **ENVIRONMENT-ONLY** attribution (knowledge la
 ## 8. MF-2 secret hygiene
 
 - Evidence bundle scrubbed: `sk-proj-` **0 hits** · `sk-ant-` **0 hits** · key sha256-prefix `e33c34f5af4278a0` **0 hits** · raw key bytes 0 hits. Result in `MF2-scrub.txt`.
-- Credential staging: four `OPENAI_*` names only, via `/tmp/ensemble-sonic-dryrun/scratch-llm.env` (mode 600, 4 lines, never catted); env capture only as presence counts.
+- Credential staging: four `OPENAI_*` names only, via `<scratch>` (mode 600, 4 lines, never catted); env capture only as presence counts.
 
 ---
 
@@ -126,7 +126,7 @@ Both failures carry a hard-proven **ENVIRONMENT-ONLY** attribution (knowledge la
 
 ---
 
-## 10. Evidence inventory (`/tmp/ensemble-sonic-dryrun/evidence/`, all 0600)
+## 10. Evidence inventory (`<scratch>`, all 0600)
 
 `D0-preflight.txt` · `D3-isolation.txt` · `D3-bootsweep-grep.txt` · `D3-bootscan.txt` · `D3-agentlist.txt` · `D3-sonic-developer.json` · `supplementary-agent-defs-checks.txt` · `D4-dispatch.txt` (+raw create/send bodies) · `D4-status-timeline.txt` · `D4-final-roster.txt` · `D4-git-peek.txt` · `D4-peek-*.json` · `messages-<6 lanes>.json` · `V9-14-timings-<lane>.txt` · `V5-V11-git.txt` · `V6-postrun-isolation.txt` · `V-matrix-facts.txt` · `canary-reattr.txt` · `MF2-scrub.txt` · `HANDOFF.md.txt` (preserved deliverable, 83 lines) · `D8-final-git-graph.txt` · `D8-teardown.txt`.
 
@@ -178,7 +178,7 @@ Marker used this run: **`SONIC-DRYRUN-V11-20261113-a7c41e9b`**.
 
 ## 11.3 kb-writer insert disclosure (both outcomes acceptable; silence is not)
 
-**NO INSERT COMPLETED — the async kb-writer job RAN but ended FAILED.** Instance `ff63ab4e-aaa7-490d-9732-e9c119c333bd` (spawned 10:15:51, after the experience call), terminal_status=error, work_id `6adce09e`, "PP1 zero-watcher terminal fire: no watchers found, terminal report NOT delivered"; its transcript shows 0 tool calls / 0 assistant messages; no `track_id` in the daemon log. **The leader's `experience()` call (marker-bearing) is the primary V13 artifact.** Evidence: `R2-kbwriter-disclosure.txt`, `messages-ff63ab4e.json`.
+**NO INSERT COMPLETED — the async kb-writer job RAN but ended FAILED.** Instance `<uuid>` (spawned 10:15:51, after the experience call), terminal_status=error, work_id `6adce09e`, "PP1 zero-watcher terminal fire: no watchers found, terminal report NOT delivered"; its transcript shows 0 tool calls / 0 assistant messages; no `track_id` in the daemon log. **The leader's `experience()` call (marker-bearing) is the primary V13 artifact.** Evidence: `R2-kbwriter-disclosure.txt`, `messages-ff63ab4e.json`.
 
 ## 11.4 5-agent boot-scan (restated on the fresh boot)
 
@@ -186,7 +186,7 @@ All five registered (`GET /api/agents`): sonic-leader, sonic-developer, sonic-co
 
 ## 11.5 Fence receipts (re-run)
 
-- Scratch PID **2750809** (claim `any-8797.json`, install_dir `…/ensemble-src-wt-sonic-v11`); boot via `fenced-launch.py` only; `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned; `PORT=8797 HOST=127.0.0.1`; `ENSEMBLE_SELF_ENV=dev`; `ENSEMBLE_DB_AMBIENT_ALLOW=1` (fresh data dir ⇒ first boot); scratch tree `/tmp/ensemble-sonic-dryrun-r2` (077; dirs 700).
+- Scratch PID **2750809** (claim `any-8797.json`, install_dir `…/<worktree>`); boot via `fenced-launch.py` only; `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned; `PORT=8797 HOST=127.0.0.1`; `ENSEMBLE_SELF_ENV=dev`; `ENSEMBLE_DB_AMBIENT_ALLOW=1` (fresh data dir ⇒ first boot); scratch tree `<scratch>` (077; dirs 700).
 - Readiness ~20s; `dryrun-verify.py` ALL PASS pre- and post-run.
 - Neighbors alive/untouched: live 2579736 (9797/9798), demo 3547188 (7979).
 - DB `ensemble_sonic_dryrun` created → dropped (count 0). Claim removed. Scratch worktree `…-wt-sonic-dryrun` + branch `dryrun/sonic-parallel-e2e-20261113-r2` removed (HANDOFF preserved first); `dryrun/*` empty; commission porcelain empty.
@@ -204,7 +204,7 @@ PASS — `sk-proj-` 0 hits · `sk-ant-` 0 hits · OPENAI key prefix `e33c34f5af4
 - `HANDOFF.md` left untracked at the work-item root by design (developer's deliverable, not committed).
 - Module branches deleted post-merge by the developer (FROZEN pin 9) — V5 evidence is merge-parent topology.
 
-## 11.8 Re-run evidence inventory (`/tmp/ensemble-sonic-dryrun-r2/evidence/`, 0600)
+## 11.8 Re-run evidence inventory (`<scratch>`, 0600)
 
 `R2-preflight.txt` · `R2-probes.txt` · `R2-bootscan.txt` · `R2-sonic-developer.json` · `R2-dispatch.txt` · `R2-status-timeline.txt` · `R2-final-roster.json` · `messages-<7 instances>.json` (incl. explorer + kb-writer) · `V9-14-timings-<lane>.txt` ×7 · `R2-V-matrix.txt` · `R2-V2-V11-git.txt` · `R2-V6-postrun-isolation.txt` · `R2-kbwriter-disclosure.txt` · `R2-MF2-scrub.txt` · `HANDOFF.md.txt` (67 lines) · `R2-final-git-graph.txt` · `R2-teardown.txt`.
 
@@ -236,7 +236,7 @@ PASS — `sk-proj-` 0 hits · `sk-ant-` 0 hits · OPENAI key prefix `e33c34f5af4
 
 # 12. STAGE VERIFICATION — v0.30.1 (artifact-only; 2026-11-13)
 
-**Scope:** independent artifact verification of the staged v0.30.1 release BEFORE any push (a pushed tag can never be re-cut — last gate). ARTIFACT-ONLY: no boots, reads-only, umask 077, scratch `/tmp/stageverify-v0301/`. Every value recomputed by the tester lane; the developer's report was not trusted. Remediation: none (per instruction). STOP-ON-FAIL per leg, other legs continued.
+**Scope:** independent artifact verification of the staged v0.30.1 release BEFORE any push (a pushed tag can never be re-cut — last gate). ARTIFACT-ONLY: no boots, reads-only, umask 077, scratch `<scratch>`. Every value recomputed by the tester lane; the developer's report was not trusted. Remediation: none (per instruction). STOP-ON-FAIL per leg, other legs continued.
 
 **VERDICT: NEEDS-REVISION** — S1–S5 PASS (artifacts are internally consistent and the live install is untouched); **S6 FAIL** (the `--allow-stale-stage` override's audit-trail journal entry does not exist — the append failed best-effort). The artifact content itself is sound; the audit-trail gap is the sole blocking finding.
 
@@ -247,7 +247,7 @@ PASS — `sk-proj-` 0 hits · `sk-ant-` 0 hits · OPENAI key prefix `e33c34f5af4
 | S3 artifact content | **PASS** | All FIVE sonic agent dirs present. sonic-developer rule/soul/tools_note/workflow **4/4 byte-identical** to `git show v0.30.1:agents/sonic-developer/<file>`. Invariants: sonic-coder `knowledge` ∉ `tools.allow` (False); sonic-developer + sonic-leader `knowledge` ∈ `tools.allow` (True); sonic-developer `deny` = [`edit_file`, `write_file`]; all 5 `rule.md` carry `## Reporting Anomalies` (1 each). Model lanes: leader/developer/reviewer = `agentic`; coder/tester = `coding`. team_members: leader→[developer,coder,reviewer,tester], developer→[coder], others→[] |
 | S4 manifest/migration | **PASS** | manifest `version` 0.30.1 / `binary_version` 0.30.1 / `rollback_safe` True. `git diff --name-only ee2b46d3b..v0.30.1 -- daemon/ scripts/` = **exactly `daemon/__init__.py`**; `daemon/migrations/` diff **EMPTY** (zero migration files). Full change set: 41 files |
 | S5 live untouched | **PASS** | `releases/state.json` sha256 `adbf8fad998f9d1de2af790d2197efa9e91f78336a4586fd4c1bf7abb3625d68` (prefix `adbf8fad…` matches claim); `current` → `releases/v0.30.0` (NOT v0.30.1); live PID **2579736** etime **05:38:31** (continuous uptime, no restart); demo PID 3547188; release dirs v0.29.22 / v0.29.23 / v0.30.0 / v0.30.1; state.json current=v0.30.0, previous=v0.29.22, in_flight=null. No signals sent |
-| **S6 stale-stage journal** | **FAIL** | No `stage_freshness_override` entry exists in `releases/state.json` (0 matches); no journal/upgrade table in the DB; filesystem search found none. The stage run log `/tmp/stage_v0301.txt` proves the override was taken AND the append failed — see verbatim quotes below. Audit trail incomplete; the stage log is the only surviving record |
+| **S6 stale-stage journal** | **FAIL** | No `stage_freshness_override` entry exists in `releases/state.json` (0 matches); no journal/upgrade table in the DB; filesystem search found none. The stage run log `<scratch>` proves the override was taken AND the append failed — see verbatim quotes below. Audit trail incomplete; the stage log is the only surviving record |
 
 **S4 verbatim hunks:**
 ```
@@ -274,7 +274,7 @@ index a19efb957..f02585d07 100644
 ```
 (pyproject.toml is outside the `daemon/ scripts/` scope; version-string-only, single line.)
 
-**S6 verbatim stage-log quotes (`/tmp/stage_v0301.txt`):**
+**S6 verbatim stage-log quotes (`<scratch>`):**
 ```
 WARN: FRESHNESS OVERRIDE: tip-identity mismatch (HEAD=00b0af633a075a93afb153b2d6bbd44ed18f78ed tip=ee2b46d3b01e1d956aac7ad1c5dca5ad9f209ff8) — proceeding (operator accepted; journaled)
 WARN: freshness-override journal append FAILED (best-effort) — override is taken but the audit trail is incomplete; reason=non-tip-tree
@@ -285,13 +285,13 @@ Root cause: the best-effort journal append failed during staging (`reason=non-ti
 - VA's first phrasing "pyproject.toml same" was corrected on follow-up: pyproject.toml **was** changed, version-string-only (`0.30.0`→`0.30.1`) — outside the S4 daemon/scripts scope, so S4's expectation is unaffected.
 - S1's remote-tag absence cannot be proven without contacting the remote (explicitly forbidden); local evidence only (no remote-tag refs, tag local).
 - No remediation performed (per instruction): the missing journal entry was NOT re-created, the tag was NOT touched, nothing was pushed.
-- Evidence: `/tmp/stageverify-v0301/VA-artifacts.txt` + `VB-live-journal.txt` (0600).
+- Evidence: `<scratch>` + `VB-live-journal.txt` (0600).
 
 ## 12.1 S6 CLOSE-OUT — remediation independently confirmed (2026-11-13)
 
 **S6 CLOSED-BY-REMEDIATION.** The repo-committed manual audit record **`de9ad4c3a`** (`docs(sonic): S6 remediation — manual freshness-override audit record`; exactly **1 file**, +8/−0, `.agents/shared/planning/sonic-team/V1-1-AMENDMENT.md`; worktree clean) was independently verified truthful + verbatim:
 
-- **Verbatim quote fidelity (PASS):** both authoritative log lines are present in the committed record and are **byte-identical when unwrapped** to `/tmp/stage_v0301.txt` (markdown list wrapping only — full shas, no abbreviations):
+- **Verbatim quote fidelity (PASS):** both authoritative log lines are present in the committed record and are **byte-identical when unwrapped** to `<scratch>` (markdown list wrapping only — full shas, no abbreviations):
   - `upgrade-stage[live]: WARN: FRESHNESS OVERRIDE: tip-identity mismatch (HEAD=00b0af633a075a93afb153b2d6bbd44ed18f78ed tip=ee2b46d3b01e1d956aac7ad1c5dca5ad9f209ff8) — proceeding (operator accepted; journaled)`
   - `upgrade-stage[live]: WARN: freshness-override journal append FAILED (best-effort) — override is taken but the audit trail is incomplete; reason=non-tip-tree`
 - **Record content 6/6:** full HEAD sha `00b0af633a075a93afb153b2d6bbd44ed18f78ed` (×3) · full tip sha `ee2b46d3b01e1d956aac7ad1c5dca5ad9f209ff8` · reason class `non-tip-tree` (×2) · leader adjudication dated 2026-11-13 · S1–S5 evidence pointer · system-defect note ("stage.sh freshness-override journal append fails for non-tip trees…").

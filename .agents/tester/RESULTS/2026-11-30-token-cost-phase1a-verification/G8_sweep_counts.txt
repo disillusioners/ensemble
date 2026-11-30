@@ -1,5 +1,5 @@
 G8 — absolute-host-path / identifier sweep
-WT=/home/nea/ensemble-src-wt-tc-p1a  HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970  BASE=10f4a0261ae36d4c45f89af8c7006846d11a0e49
+WT=<worktree>  HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970  BASE=10f4a0261ae36d4c45f89af8c7006846d11a0e49
 
 C6 literals extracted from tests/benchmarks/fixtures/blueprints/real-matched-set.json:
    <blueprint-id-1>
@@ -37,31 +37,31 @@ excerpt) is split into two evidence files (the raw hit volume is 60,414 across 2
 
 --- S1 hits in the files THIS LANE touched (diff vs base) — the gate-bearing subset ---
   [C1] 6 hit(s) inside lane-touched files
-     .agents/shared/planning/token-cost-optimization/approach-comparison.md:5: **Worktree:** `/home/nea/ensemble-src-wt-token-cost-optimization`  
-     .agents/shared/planning/token-cost-optimization/architecture-recommendation.md:6: **Worktree:** `/home/nea/ensemble-src-wt-token-cost-optimization`  
-     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:6: - **Worktree:** `/home/nea/ensemble-src-wt-tc-p1a` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+     .agents/shared/planning/token-cost-optimization/approach-comparison.md:5: **Worktree:** `<worktree>`  
+     .agents/shared/planning/token-cost-optimization/architecture-recommendation.md:6: **Worktree:** `<worktree>`  
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:6: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
      .agents/shared/planning/token-cost-optimization/phase1a-plan.md:180: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
-     .agents/shared/planning/token-cost-optimization/plan-overview.md:9: Worktree: /home/nea/ensemble-src-wt-token-cost-optimization
-     tests/benchmarks/measure_tokens.py:170: #: PATH-COMPONENT aware: ``/home/nea/ensemble-src-wt-tc-p1a`` is NOT under
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:9: Worktree: <worktree>
+     tests/benchmarks/measure_tokens.py:170: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
 
   [C2] 9 hit(s) inside lane-touched files
-     .agents/shared/planning/token-cost-optimization/approach-comparison.md:5: **Worktree:** `/home/nea/ensemble-src-wt-token-cost-optimization`  
-     .agents/shared/planning/token-cost-optimization/architecture-recommendation.md:6: **Worktree:** `/home/nea/ensemble-src-wt-token-cost-optimization`  
-     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:6: - **Worktree:** `/home/nea/ensemble-src-wt-tc-p1a` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+     .agents/shared/planning/token-cost-optimization/approach-comparison.md:5: **Worktree:** `<worktree>`  
+     .agents/shared/planning/token-cost-optimization/architecture-recommendation.md:6: **Worktree:** `<worktree>`  
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:6: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
      .agents/shared/planning/token-cost-optimization/phase1a-plan.md:163: - **AC11** — Every 1a snapshot figure carries **both** encodings (`cl100k_base` and `o200k_base`) with its basis line, p
      .agents/shared/planning/token-cost-optimization/phase1a-plan.md:180: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
-     .agents/shared/planning/token-cost-optimization/plan-overview.md:9: Worktree: /home/nea/ensemble-src-wt-token-cost-optimization
-     tests/benchmarks/measure_tokens.py:170: #: PATH-COMPONENT aware: ``/home/nea/ensemble-src-wt-tc-p1a`` is NOT under
-     tests/benchmarks/measure_tokens.py:171: #: ``/home/nea/ensemble-src``.
-     tests/benchmarks/measure_tokens.py:172: STALE_TREE_PREFIXES: tuple[str, ...] = ("/home/nea/ensemble-src",)
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:9: Worktree: <worktree>
+     tests/benchmarks/measure_tokens.py:170: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+     tests/benchmarks/measure_tokens.py:171: #: ``<abs-path>``.
+     tests/benchmarks/measure_tokens.py:172: STALE_TREE_PREFIXES: tuple[str, ...] = ("<abs-path>",)
 
   [C3] 1 hit(s) inside lane-touched files
      .agents/shared/planning/token-cost-optimization/phase1a-plan.md:176: **Mandatory pre-commit scrub (M3) — VALUE-SHAPED patterns only; prose words like "token"/"secret" are NEVER a match crit
 
   [C4] 3 hit(s) inside lane-touched files
-     daemon/services/maintenance.py:378: MAINTENANCE_SYSTEM_PROJECT_ID = "71931ae0-0f25-5fbf-853b-2a78cc978d7e"
-     tests/benchmarks/measure_tokens.py:372: _DUP_SKILL_ID = "11111111-1111-4111-8111-111111111111"
-     tests/benchmarks/measure_tokens.py:373: _OTHER_SKILL_ID = "22222222-2222-4222-8222-222222222222"
+     daemon/services/maintenance.py:378: MAINTENANCE_SYSTEM_PROJECT_ID = "<uuid>"
+     tests/benchmarks/measure_tokens.py:372: _DUP_SKILL_ID = "<uuid>"
+     tests/benchmarks/measure_tokens.py:373: _OTHER_SKILL_ID = "<uuid>"
 
   [C5] 52 hit(s) inside lane-touched files
      .agents/shared/planning/token-cost-optimization/approach-comparison.md:88: - **Approach D: Progressive Disclosure + Stable ID + Invalidation Superseding (Recommended)** — Emit compact index (titl
@@ -137,17 +137,17 @@ C6            5
 
 --- S2 detail (file + added line excerpt) ---
 [C1] 3 hit(s)
-   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `/home/nea/ensemble-src-wt-tc-p1a` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
    .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
-   tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``/home/nea/ensemble-src-wt-tc-p1a`` is NOT under
+   tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
 
 [C2] 6 hit(s)
-   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `/home/nea/ensemble-src-wt-tc-p1a` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
    .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **AC11** — Every 1a snapshot figure carries **both** encodings (`cl100k_base` and `o200k_base`) with its basis line, p
    .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
-   tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``/home/nea/ensemble-src-wt-tc-p1a`` is NOT under
-   tests/benchmarks/measure_tokens.py :: #: ``/home/nea/ensemble-src``.
-   tests/benchmarks/measure_tokens.py :: STALE_TREE_PREFIXES: tuple[str, ...] = ("/home/nea/ensemble-src",)
+   tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+   tests/benchmarks/measure_tokens.py :: #: ``<abs-path>``.
+   tests/benchmarks/measure_tokens.py :: STALE_TREE_PREFIXES: tuple[str, ...] = ("<abs-path>",)
 
 [C3] 1 hit(s)
    .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **Mandatory pre-commit scrub (M3) — VALUE-SHAPED patterns only; prose words like "token"/"secret" are NEVER a match crit

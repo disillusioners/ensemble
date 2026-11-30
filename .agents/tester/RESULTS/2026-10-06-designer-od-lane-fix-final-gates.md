@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-06
 **Commission:** final code-side barrier before v0.17.x staging + merge; both review streams APPROVED
-**Worktree:** `/home/nea/ensemble-src-wt-odlane-fix` · branch `feature/designer-od-lane-fix` · base `latest@c55f2b0a`
+**Worktree:** `<worktree>` · branch `feature/designer-od-lane-fix` · base `latest@c55f2b0a`
 **Stack under test:** `666c6483` → `037adb83` → `e5af15ca` → `b1e32252` (+ tester-added test-only seam commit `0859ee53`, see G2b)
 **Workers:** odlane-g1-ab (d335d555, 6 dispatches), odlane-g4-static (6ddca63e), odlane-g3-live (07f36fd8, 3 dispatches), odlane-g5-fences (d9f2de1f)
 **Defect gated:** spawn-lane MCP-preload asymmetry — agent-tool `spawn_instance` lane + 5 sibling bare sites skipped MCP preload → designer children bound ZERO MCP tools on live (RCA 2026-10-05, 4/4 dispatches since Oct 1). Fix = at-lane preload (pre-gen UUID → `await ensure_mcp_preloaded` → `instance_id` into sync spawn) + `is_preloaded()` + warn-once miss guard.
@@ -38,31 +38,31 @@
 
 Probe (`tests/unit/probe_designer_od_lane_binding.py`, stdlib script mode): **FAIL (defect present)** — T1 cites 6 bare sync `manager.spawn_instance()` sites with NO preload: `instance.py:2697` (tool lane), `:3009` (spawn_councilor), `:3188`/`:3383` (convene_council ×2), `mappings.py:108` (L3), `thread_manager.py:210` (L6) — exactly the 4 files the fix touches.
 
-**HEAD-state:** 10/10 passed (3.26s) + probe **PASS (all lanes preload)**, T1–T4 green. Logs: `/tmp/odlane-g1-{base,head}-{pytest,probe}.log`.
+**HEAD-state:** 10/10 passed (3.26s) + probe **PASS (all lanes preload)**, T1–T4 green. Logs: `<scratch>{base,head}-{pytest,probe}.log`.
 
 **FakeManager fidelity: FAITHFUL** — (i) async `ensure_mcp_preloaded` double mirrors real `manager.py:7837`→`:7899-7906` (await in try/except, never raises); ordering + UUID propagation discriminated structurally (fake auto-UUID at `:144-145` ⇒ `preload_calls[0][0] == new_id` only passes via pre-gen → await → sync-spawn-with-id, matching real `instance.py:2778-2792`); CR-3 identity forwarding pinned (`:212` ↔ `manager.py:7900-7904`). (ii) failure paths: missing-service early-return (`:156-157` ↔ `manager.py:7878-7880`, pinned by survives-missing-mcp-service), legit-empty miss-vs-empty gate (`instance.py:363-368`). (iii) warn-once family exercises REAL production symbols (`_load_mcp_tools`, `_warn_once_mcp_preload_miss` `instance.py:329-349`: mark-before-warn, allow-gated, never-raises) — not fake-mediated.
 *Nuances (non-blocking):* no test injects a raising fake (contract shape mirrored only); fake lacks repo-row identity fallback (irrelevant on tool lane); `test_loaded_line_fires_at_construction` passes at base by design (seeds cache manually `:220`) — lane-level population is discriminated by the tool-lane tests.
 
 ## G2 — No-regression matrix: PASS (a+b+c)
 
-**(a) previously-red-12:** `timeout 300 .venv/bin/python -m pytest tests/test_council_tools.py tests/unit/tools/test_version_tag_tool_resolution.py -q --tb=short` → **47 passed / 0 failed** (28+19, collect-only cross-check sums exact). @0859ee53. Log `/tmp/g2a-pack.log`.
+**(a) previously-red-12:** `timeout 300 .venv/bin/python -m pytest tests/test_council_tools.py tests/unit/tools/test_version_tag_tool_resolution.py -q --tb=short` → **47 passed / 0 failed** (28+19, collect-only cross-check sums exact). @0859ee53. Log `<scratch>`.
 
-**(b) wider-surface delta:** 142 files (8 named + grep/filename discovery, deduped, e2e/packs/conftest excluded; list recorded once at `/tmp/g2b-files.txt`), 3,958 tests, 11 deterministic chunks, single base-visit flip cycle.
+**(b) wider-surface delta:** 142 files (8 named + grep/filename discovery, deduped, e2e/packs/conftest excluded; list recorded once at `<scratch>`), 3,958 tests, 11 deterministic chunks, single base-visit flip cycle.
 - Raw delta first pass: **10 net-new at HEAD + 4 base-only** (144→150 ids, intersection 140).
 - **10 net-new root-caused = stale test double, NOT production regression:** `WalkerManager` in `tests/test_governor_recursion_acceptance_walk.py` (file untouched by the stack) lacked `ensure_mcp_preloaded`; the fix's deliberate council-lane awaits (`instance.py:3287` ×6, `:3100` ×2 — probe T1's own defect sites) hit the AttributeError. Deterministic (isolated re-run 10F/18.8s).
 - **Test-architecture quick fix applied (tester authority, test-code-only):** +4/−1 lines, `mgr.ensure_mcp_preloaded = AsyncMock(return_value=None)` mirroring e5af15ca's pattern; file re-run 10F+6P → **16P/0F** (no reds traded); commit **`0859ee53`** `test: add ensure_mcp_preloaded seam to WalkerManager double (council-lane preload)` (local, not pushed).
 - **Final literal diff:** net-new at HEAD = **∅**; base-only = exactly the **4 by-design fix-stack seam pins** (council_tools happy-path ×3 in 2 classes + version_tag v2_governor ×1) — these are the G1 discrimination mechanism in stack-EDITED test files (tests held at HEAD while daemon/ flips); adjudicated G1-class, never attributable to the fix.
 - Collection-error delta ∅ (0 modules both states). Pre-existing family identity: spawn_limit 9=9, spawn_team_members 18=18, load_skill 7=7 (subset diffs empty); other 140 shared reds identical (governor_integration, progressive_dispatch, test_api, builtin_mcp_servers fixture-ERROR×17, …).
-- Runtimes: base ≈8.0 min / head ≈7.9 min across chunks, max chunk 141s ≪ 300s cap, zero timeouts. Lists/logs: `/tmp/g2b-*`.
+- Runtimes: base ≈8.0 min / head ≈7.9 min across chunks, max chunk 141s ≪ 300s cap, zero timeouts. Lists/logs: `<scratch>*`.
 
-**(c) related modules:** `timeout 300 .venv/bin/python -m pytest tests/unit/test_mcp_service.py tests/unit/test_mcp_lazy_init.py tests/unit/test_mcp_tool_filter.py tests/unit/test_mcp_cold_load_race.py tests/job_queue/test_job_processor.py tests/test_sources_mapper.py -q --tb=short` → **187 passed / 1 skipped / 0 failed** (3.24s). Log `/tmp/g2c-pack.log`.
+**(c) related modules:** `timeout 300 .venv/bin/python -m pytest tests/unit/test_mcp_service.py tests/unit/test_mcp_lazy_init.py tests/unit/test_mcp_tool_filter.py tests/unit/test_mcp_cold_load_race.py tests/job_queue/test_job_processor.py tests/test_sources_mapper.py -q --tb=short` → **187 passed / 1 skipped / 0 failed** (3.24s). Log `<scratch>`.
 
 ## G3 — LIVE-shaped F1 binding verification: PASS
 
-**G3.1 BOOTED ✅** — port **8090** (proved free pre-bind; 8088 never bound/touched), PID **1277011**, `/livez` → 200 `{"status":"alive","version":"0.17.1"}` = worktree build. Fence verified by grep-counts ONLY (no values printed): `POSTGRES_DB=ensemble_dev` ×1, `ensemble_prod` ×0, `ENSEMBLE_SELF_ENV=dev` ×1, nonempty key ×1. Boot deviation documented: dev.sh hardcodes `PORT=8079` (avoid-listed) → uvicorn booted directly replicating dev.sh's exact env chain (fenced .env via `set -a`, SELF_ENV=dev, data_dev dirs, `--timeout-graceful-shutdown 10`), minus `--reload` for single-PID ownership. OD lane warm at boot: opendesign pool 1/1 healthy, all 10 od_* tools adapted; context7 healthy. Zero provider errors. Log `/tmp/odlane-g3-daemon.log`.
+**G3.1 BOOTED ✅** — port **8090** (proved free pre-bind; 8088 never bound/touched), PID **1277011**, `/livez` → 200 `{"status":"alive","version":"0.17.1"}` = worktree build. Fence verified by grep-counts ONLY (no values printed): `POSTGRES_DB=ensemble_dev` ×1, `ensemble_prod` ×0, `ENSEMBLE_SELF_ENV=dev` ×1, nonempty key ×1. Boot deviation documented: dev.sh hardcodes `PORT=8079` (avoid-listed) → uvicorn booted directly replicating dev.sh's exact env chain (fenced .env via `set -a`, SELF_ENV=dev, data_dev dirs, `--timeout-graceful-shutdown 10`), minus `--reload` for single-PID ownership. OD lane warm at boot: opendesign pool 1/1 healthy, all 10 od_* tools adapted; context7 healthy. Zero provider errors. Log `<scratch>`.
 Observations (pre-existing, non-gate): plane MCP connect failures ×4; `plane_http_client.py:516` logging-arity TypeError (4 args/3 placeholders) on PlaneSyncWatchdog 409 redrive — cosmetic log corruption, worth a later fix ticket.
 
-**G3.2 agent-lane spawn + MCP binding: ✅ PASS** — Instances: leader `032c621d-6978-4ecc-8aa6-b032ad8bf8d4` (agent leader v1.2.0); designer child `06f4c417-be88-464a-a051-ebd102abc9e7` (parent = leader, spawn log L1133 records `name=odlane-g3-designer-child`).
+**G3.2 agent-lane spawn + MCP binding: ✅ PASS** — Instances: leader `<uuid>` (agent leader v1.2.0); designer child `<uuid>` (parent = leader, spawn log L1133 records `name=odlane-g3-designer-child`).
 - **(i) Log ordering PASS** — daemon log lines (all 08:57:38–40Z):
   - L1126 — `Lazy-loaded 12 MCP tool schemas from 3 server(s) for instance 06f4c417`
   - L1128 — `Loaded 12 MCP tools for instance 06f4c417: [mcp_opendesign_od_list_projects, od_get_project, od_create_project, od_update_project, od_delete_project, …]`
@@ -80,9 +80,9 @@ Observations (pre-existing, non-gate): plane MCP connect failures ×4; `plane_ht
   Real pooled-session MCP execution, **315ms**. Child turn 09:04:54Z → 09:05:31Z ≈ 37s.
 - **Step-0-fires-first (G4 BONUS)**: the child's **first and only** tool call of the turn was `mcp_opendesign_od_list_projects` (`call_1e48a233…`, 09:05:03, `{}` args — matches `Step 0 — Run ONE od_list_projects call at the start of the mockup lane` at workflow.md:72). Whole-session tool-census = exactly 2 (leader spawn + child probe). **Zero `od_generate_design`** — no guard breach.
 - **(iv) Warn-once unit evidence PASS 5/5** — at HEAD `0859ee53`, `timeout 300 .venv/bin/python -m pytest tests/unit/test_spawn_lane_mcp_preload.py -q -k "warn" --tb=short` → **5 passed / 5 deselected** in 0.90s: `test_warn_once_on_cache_miss_when_allow_has_mcp`, `test_no_warn_on_legit_empty_cache`, `test_no_warn_when_allow_lacks_mcp`, `test_no_warn_without_mcp_service`, `test_warned_set_is_marked_even_when_silent`. Exactly-once, silent legit-empty, never-raises — all green.
-- **Teardown CLEAN** — `DELETE /api/instances/06f4c417…` and `DELETE /api/instances/032c621d…` both → `{"terminated":true}`; post-terminate status both `completed`. Ownership check BEFORE kill: `ps -p 1277011` cmdline = our uvicorn-on-8090 (exact boot command); `ss -ltnp` shows 8090 owner pid=1277011 (our process). SIGTERM via proc handle (exit_code −15); port freed (`ss -ltn` no 8090 listener); process gone; `pgrep -af ensemble-src-wt-odlane-fix` only matched the pgrep shell itself — zero real strays. 8088/8079/7456/5432 untouched throughout.
+- **Teardown CLEAN** — `DELETE /api/instances/06f4c417…` and `DELETE /api/instances/032c621d…` both → `{"terminated":true}`; post-terminate status both `completed`. Ownership check BEFORE kill: `ps -p 1277011` cmdline = our uvicorn-on-8090 (exact boot command); `ss -ltnp` shows 8090 owner pid=1277011 (our process). SIGTERM via proc handle (exit_code −15); port freed (`ss -ltn` no 8090 listener); process gone; `pgrep -af <worktree>` only matched the pgrep shell itself — zero real strays. 8088/8079/7456/5432 untouched throughout.
 
-**Gate record** — Instances created: leader `032c621d…`, designer child `06f4c417…` (both terminated/completed). Daemon PID 1277011, port 8090, lifetime ≈ 17.5 min. Daemon log retained `/tmp/odlane-g3-daemon.log` (4128 lines); worktree data dir `data_dev/` informational. Provider errors across all three messages: **zero**.
+**Gate record** — Instances created: leader `032c621d…`, designer child `06f4c417…` (both terminated/completed). Daemon PID 1277011, port 8090, lifetime ≈ 17.5 min. Daemon log retained `<scratch>` (4128 lines); worktree data dir `data_dev/` informational. Provider errors across all three messages: **zero**.
 
 ## G4 — Prompt/spec gates (Stream 2): PASS 6/6
 

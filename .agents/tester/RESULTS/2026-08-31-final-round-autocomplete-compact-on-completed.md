@@ -18,21 +18,21 @@ Worktree at end: `feature/compact-on-completed` @ `e7a8ba99390665d6cca8758494f5d
 HEAD gate: `16eacfbb6070466a65856104f3e99a7e94c1bce5` verified before AND after every run (no drift).
 
 ### A1. Full FE suite — PASS (exact)
-- Command: `cd frontend && CI=1 timeout 240 npm test -- --no-cache` (GNU timeout 9.10 at /opt/homebrew/bin/timeout)
+- Command: `cd frontend && CI=1 timeout 240 npm test -- --no-cache` (GNU timeout 9.10 at `<abs-path>`)
 - Result: **64 suites / 2342 tests, 0 failed** — `Test Suites: 64 passed, 64 total / Tests: 2342 passed, 2342 total / Time: 9.401 s`
 - Delta vs parent b379e576 baseline (62/2273): +2 suites / +69 tests — exactly the autocomplete scope (`message-input.component.autocomplete.spec.ts`, `slash-command-palette.util.spec.ts`).
-- Evidence: `/tmp/tester-evidence/branch-a-fe/jest-full.log`
+- Evidence: `<scratch>`
 
 ### A2. Playwright — PASS (exact)
 - Command: `cd frontend && CI=1 timeout 280 npx playwright test slash-command-compact --reporter=line`
 - Result: **16 passed (2.0m / 123 s)** — was 15 at parent; +1 = AC1.
 - AC1 inclusion proven: run slot [2/16] = `e2e/slash-command-compact.spec.ts:260:7 › AC1: autocomplete — "/" opens palette; ArrowDown+Enter completes to /compact and submits`. Full 16-title list captured in report; webServer auto-start clean (no Errno 48).
-- Evidence: `/tmp/tester-evidence/branch-a-fe/playwright.log`
+- Evidence: `<scratch>`
 
 ### A3. Live dropdown smoke — PASS 5/5 (after adjudication; stack at 16eacfbb, real LLM)
 | Check | Verdict | Evidence |
 |---|---|---|
-| SMK-1 '/' opens palette listing /compact **with description** | PASS | `/tmp/tester-evidence/branch-a-smoke/smk-1.png` — verbatim "Compact this instance's message history", aria-expanded/activedescendant correct, 0 POSTs |
+| SMK-1 '/' opens palette listing /compact **with description** | PASS | `<scratch>` — verbatim "Compact this instance's message history", aria-expanded/activedescendant correct, 0 POSTs |
 | SMK-2 '/co' filters | PASS | `smk-2.png` — 1 option, 0 POSTs |
 | SMK-3 ArrowDown+Enter sends /compact, card appears | PASS* | `smk-3-network.json` (exactly 1 POST `{"content":"/compact"}`) + `round2/rv1-card.png` — card "waiting → success" on RUNNING instance, command accepted, terminal success (noop/below_floor, 332 tok, 1.3s) |
 | SMK-4 '//x' → NO dropdown, NO POST | PASS | `smk-4.png` — palette DOM count 0 |
@@ -64,14 +64,14 @@ Production surface: 3 daemon files +126/−44 (`command_dispatcher.py`, `compact
 Total: **477 passed / 0 failed / 0 timeout.** Note: the request said "~507 total"; the sum of its own listed per-suite counts is 40+76+64+7+3+92+195 = **477** — every per-suite number matched exactly; ~507 was an approximation in the request, not a gap.
 
 Frozenset pin verified: `TestAuditBaseline::test_terminal_instance_statuses_constant_exists` at `tests/unit/tools/test_instance_tools.py:199-201` — `assert TERMINAL_INSTANCE_STATUSES == frozenset({"completed","terminated","error","failed"})` (+ module-local alias gone + identity assertion). Targeted `-v` re-run green.
-Evidence: `/tmp/tester-evidence/branch-b/suites/`
+Evidence: `<scratch>`
 
 ### B4. Canary REAL-pin audit — both REAL PINS; canonical UNTOUCHED
 New canaries (revive-brick suite, `TestExecutorCompactOnCompletedRealGraph`, lines 1131–1693):
 1. `test_completed_instance_compacts_and_revive_send_runs_agent` — plain compile (production config)
 2. `test_completed_compact_interrupt_before_no_as_node_immunity` — `interrupt_before=["agent"]` (brick-exposing config)
 
-Audit matrix (evidence `/tmp/tester-evidence/branch-b/canary/analysis-notes.md`):
+Audit matrix (evidence `<scratch>`):
 - Real LangGraph: YES both — `_RealLangGraph()` restores real langgraph modules, real `AsyncSqliteSaver` on file-backed `tmp_path/canary_completed.db`, real `ainvoke/aget_state/aupdate_state/astream`, real agent node.
 - Variant A pinned: YES — `aupdate_state_call_count == 2` and `"as_node" not in call kwargs` asserted (matches production `compact_executor.py:1565-1577`).
 - Revive completes: YES — post-compact `astream` runs the agent (`runs == ["ran"]`) = anti-brick.
@@ -83,7 +83,7 @@ Canonical check: `git diff b379e576..HEAD -- daemon/constants.py` = **EMPTY**. `
 
 ### B5. ensure.md Core — PASS (scoped; Release Gate NOT triggered: scoped feature branch, not release/architecture)
 - C1 changed packs green (B1–B3 evidence) · C2+C3 `timeout 300 bash test/packs/concurrency_atomic_unit_test.sh` → **98P/0F/74S in 8.43s** (baseline-exact) · C4 dev.sh:102 `--timeout-graceful-shutdown 10` present · Important awaits **8/8** awaited. No contradictions; no Improvement Notices.
-- Evidence: `/tmp/tester-evidence/branch-b/ensure/`
+- Evidence: `<scratch>`
 
 ### B6–B8. LIVE verification (stack at e7a8ba99, real LLM, BE on 8079) — 3/3 PASS
 - **LIVE-1 /compact ACCEPTED on COMPLETED**: instance 305e29f7 → real turn → `completed` (poll 27) → history BEFORE 4 rows → POST `/compact` → ack **`state="accepted"`**, command_id minted → terminal **`phase="success"`** (67 ms; `compacted_type="noop"`, `noop_reason="below_floor"`, est. 781 tok — VALID per known floor, prior finding #8 deferred by leader) → history AFTER identical (DELTA=0) → status **still `completed`**.
@@ -91,7 +91,7 @@ Canonical check: `git diff b379e576..HEAD -- daemon/constants.py` = **EMPTY**. `
 - **LIVE-3 TERMINATED still rejects**: instance a113f607 (idle→DELETE→`terminated`) → POST `/compact` → verbatim `{"state":"rejected","reason":"terminal_instance","command_id":null,"detail":"Send a message to start a new turn, then /compact.",...}`, `commands/active` exists:false before AND after (no card minted), status unchanged.
 - **error/failed live**: SKIPPED per task budget (no cheap reliable live driver) — covered by unit pins: dispatcher suite pins terminal-reject ×4 statuses (76/76 green); same single membership check vs `COMPACT_REJECT_STATUSES` (`command_dispatcher.py:123-125`).
 - Cleanup: 4 instances DELETE'd (4×200), BE PID tree killed, port 8079 free, 8088 untouched, HEAD re-verified.
-- Evidence: `/tmp/tester-evidence/branch-b/live/` (56 files; `L0-REPORT.md` index)
+- Evidence: `<scratch>` (56 files; `L0-REPORT.md` index)
 
 ### Report-only anomalies (no action required)
 - 🟢 A-1: DELETE on a `completed` instance returns `{"terminated":true}` but leaves status column `completed` (enumerate-first terminal-skip branch, `instance_lifecycle.py:1880-1904`) — documented; test shape adjusted (idle→DELETE) to land a true terminated row.

@@ -12,7 +12,7 @@
 ## Summary
 
 - **Unit Tests:** ✅ PASS — 86/86 existing tests + 2 new gap-filling tests (88 total)
-- **E2E Tests:** ⏭️ SKIP — Daemon not running (localhost:8079 connection refused)
+- **E2E Tests:** ⏭️ SKIP — Daemon not running (`<host>`:`<port>` connection refused)
 - **ensure.md:** ✅ PASS — 5/5 in-scope requirements validated
 - **Quick Fixes Applied:** 0 (no production code issues found)
 - **New Tests Added:** 2 (committed at `85097179`)

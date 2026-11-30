@@ -1,14 +1,14 @@
 # 2026-10-08 — Hatch round-2 gate: worktree venv mechanics, mutation-verify pattern, stale-test finding
 
-Context: official test gate for escape-hatch hardening round 2 (worktree `/home/nea/ensemble-src-wt-compaction-escape-hatches`, HEAD `687cc4096`, base `74b36b478`). Full evidence: `RESULTS/2026-10-08-hatch-round2-official-gate.md`.
+Context: official test gate for escape-hatch hardening round 2 (worktree `<worktree>`, HEAD `687cc4096`, base `74b36b478`). Full evidence: `RESULTS/2026-10-08-hatch-round2-official-gate.md`.
 
 ## Environment gotchas (worktree gates)
 
-1. `uv` is NOT on PATH on this host — always `/home/nea/.local/bin/uv`. A bare `uv sync` fails with "not found" and burns a worker step.
+1. `uv` is NOT on PATH on this host — always `<abs-path>`. A bare `uv sync` fails with "not found" and burns a worker step.
 2. Worktree uv venv resolved to **CPython 3.14.7** — the historical py3.13 string-union collection rot does NOT apply; collection errors in such venvs are findings, not rot. Never assume the rot; check `.venv/bin/python --version`.
 3. Editable-install trap verified clean via `daemon.__file__` inside the worktree — keep this as the mandatory pre-run gate for every worker.
 4. `dash` (`/bin/sh`) is the exec env — `PIPESTATUS` is unavailable; use `cmd > log; RC=$?` for rc capture in loops.
-5. `uv sync` in a temp base worktree is near-instant (shared uv cache ~1s) — base-commit adjudication via `git worktree add --detach /tmp/<name> <sha>` is cheap and strong evidence; always `git worktree remove` + verify (list + ls).
+5. `uv sync` in a temp base worktree is near-instant (shared uv cache ~1s) — base-commit adjudication via `git worktree add --detach <scratch><name> <sha>` is cheap and strong evidence; always `git worktree remove` + verify (list + ls).
 
 ## Mutation-verify pattern (worked well)
 

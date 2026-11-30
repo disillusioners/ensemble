@@ -1,4 +1,4 @@
-[j5e] daemon resolves to /home/nea/ensemble-src-wt-tdbp-j5c-base/daemon/__init__.py
+[j5e] daemon resolves to <worktree>/daemon/__init__.py
 [j5e] side=base scratch_db=dbpool_j5e_base_72a923b6 N=0.2min fetch_delay=2.0s f3_dwell=1.0s
 {
   "side": "base",
@@ -140,4 +140,4 @@
   ],
   "teardown": "scratch db dropped; engines disposed"
 }
-[j5e] wrote /tmp/tdbp-j5c/raw/smoke_base2.json
+[j5e] wrote <scratch>

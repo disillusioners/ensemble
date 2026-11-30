@@ -1,0 +1,23 @@
+=== C1: git show 10f4a0261:tests/unit/test_blueprint_scope.py (must FAIL) ===
+fatal: path 'tests/unit/test_blueprint_scope.py' exists on disk, but not in '10f4a0261'
+exit=128
+=== C1b: base tree listing ===
+0
+0 (absent at base)
+=== C2: path-dependency grep (suite + _blueprint_scope.py + context_messages.py) ===
+-- test_blueprint_scope.py <abs-path> --
+0
+-- test_blueprint_scope.py ensemble-src-wt --
+0
+-- _blueprint_scope.py <abs-path> --
+0
+-- _blueprint_scope.py ensemble-src-wt --
+0
+-- context_messages.py <abs-path> --
+0
+-- context_messages.py ensemble-src-wt --
+0
+=== C2b: broad path-literal sweep ===
+(end sweep)
+=== C2c: STALE_TREE_PREFIXES behavior in the clone (derived, host-free) ===
+STALE_TREE_PREFIXES = () in the plain clone (verified via import: empty tuple); .git is a directory, so _derive_stale_tree_prefixes returns () before any host path is considered.

@@ -2,7 +2,7 @@
 
 **Verdict: COMPLETE — all 8 acceptance criteria PASS**
 
-- Worktree: `/home/nea/ensemble-src-wt-guard-pipe-shapes`
+- Worktree: `<worktree>`
 - Branch: `fix/systemctl-guard-pipe-shapes`
 - Base: `c36c3e07c2f00947cd1257a7d1fc01190c56c376` (== `origin/latest` at dispatch, unmoved)
 - Tip (code): `43cb795cf5ecb543b157210baec06dd61d70556c`
@@ -36,8 +36,8 @@ harness ships nowhere near the live install.
 ## 2. THE PINS ADDED (+41 nodes: 134 → 175 in the file; 173 → 214 in the pack)
 
 - `_PIPE_LAUNDER_SHAPES` (+7): subshell `(echo 'systemctl restart ensemble-main') | bash`; brace group
-  `{ echo 'systemctl restart ensemble-main'; } | bash`; `| cat |`; `| tee /tmp/x.log |`; `| grep ensemble-main |`;
-  `| cat | tee /tmp/x.log |`; and a NON-shell executor (`| cat | at now`). The family is GENERAL:
+  `{ echo 'systemctl restart ensemble-main'; } | bash`; `| cat |`; `| tee <scratch> |`; `| grep ensemble-main |`;
+  `| cat | tee <scratch> |`; and a NON-shell executor (`| cat | at now`). The family is GENERAL:
   the whole-text rule does not enumerate shapes.
 - `_RUNNER_SHAPES` (+19): the `--on-calendar` / `--on-boot` / `--on-startup` / `--on-unit-active` /
   `--on-unit-inactive` / `--timer-property` VALUE forms; their `--=` forms; the two no-value timer
@@ -62,7 +62,7 @@ dropped (the PROSE over-block and the DIRECT-context property-name over-block) s
 ## 3. THE MUTATION LEGS
 
 Harness: `.agents/tester/mutation/systemctl_guard_m6_mutation.py`, run in a DETACHED throwaway
-worktree (`/tmp/wt-mut-43cb` at the tip). It refuses to run unless the target file is clean in
+worktree (`<scratch>` at the tip). It refuses to run unless the target file is clean in
 git, restores the original bytes in a `finally` block, and verifies the sha256 afterwards.
 
 | leg | plant | reds | sha256 before | sha256 after | restore | tree |

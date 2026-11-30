@@ -14,7 +14,7 @@
 #        for default)> [paths...]
 #
 # T-L9 (D-29 rationale, mirroring the ladder header): the interpreter
-# path below is the certified /home/nea/ensemble-src/.venv/bin/python
+# path below is the certified <canonical-venv>
 # and the hard-coded cd target is the WORKTREE — the cd is LOAD-BEARING
 # (from any other cwd the certified interpreter resolves daemon to the
 # SHARED CHECKOUT); never run this fence from another checkout.
@@ -31,14 +31,14 @@ if [ "$#" -lt 2 ]; then
   exit 1
 fi
 # T-M3: the temp HOME is trap-removed (previously every invocation
-# leaked one /tmp/tmp.* dir).
+# leaked one <scratch>* dir).
 _TMP_HOME=$(mktemp -d)
 trap '_rc=$?; rm -rf "$_TMP_HOME"; exit $_rc' EXIT
 # $1 = declared expected count (from expected-collected.md), $2 = marker (or "" for default), $3.. = paths
 EXPECTED="$1"; MARKER="$2"; shift 2
 case "$EXPECTED" in ''|*[!0-9]*)
   echo "FATAL: EXPECTED is not an integer (TBD cell?) for: $*" >&2; exit 1;; esac
-WORKTREE=/home/nea/ensemble-src-wt-tdbp-mut2
+WORKTREE=<worktree>
 # T-L1: a MISSING expected-collected.md is the artifact-level defect —
 # stat before anything else so the FATAL names it (this fence receives
 # the count as an argument, but the artifact is the count's authority).
@@ -58,7 +58,7 @@ _TMP_OUT=$(mktemp)
 set +e
 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \
   HOME="$_TMP_HOME" \
-  /home/nea/ensemble-src/.venv/bin/python -m pytest "$@" "${ARGS[@]}" --collect-only -q >"$_TMP_OUT" 2>&1
+  <canonical-venv> -m pytest "$@" "${ARGS[@]}" --collect-only -q >"$_TMP_OUT" 2>&1
 _PYTEST_RC=$?
 set -e
 if [ "$_PYTEST_RC" -ne 0 ]; then

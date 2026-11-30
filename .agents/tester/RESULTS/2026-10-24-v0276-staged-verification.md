@@ -1,6 +1,6 @@
 # v0.27.6 STAGED-VERIFICATION — unit-secret-exposure lane (2026-10-24)
 
-**Staged release:** `/home/nea/agents-ensemble/releases/v0.27.6` · binary sha256 `18f2d025f319ca61458f077c367e310e23cf9a9baaa210eb3b17e0515f987b08` (**3-way verified**: disk re-hash == manifest `binary_sha256` == sidecar `artifact_sha256`) · tag `v0.27.6` local object `9c81c0910` → **peels to `e547b71ec`** · bump `e547b71ec` == `origin/latest` (fresh fetch) == stage-worktree HEAD (`/home/nea/ensemble-src-wt-stage-v0276`, detached) · merge `85421056b` (parents `0c394f8a7` + `49e912454`, `--no-ff`) · evidence rider `49e912454` (`.agents/tester/**` only, 2 files).
+**Staged release:** `<abs-path>` · binary sha256 `18f2d025f319ca61458f077c367e310e23cf9a9baaa210eb3b17e0515f987b08` (**3-way verified**: disk re-hash == manifest `binary_sha256` == sidecar `artifact_sha256`) · tag `v0.27.6` local object `9c81c0910` → **peels to `e547b71ec`** · bump `e547b71ec` == `origin/latest` (fresh fetch) == stage-worktree HEAD (`<worktree>`, detached) · merge `85421056b` (parents `0c394f8a7` + `49e912454`, `--no-ff`) · evidence rider `49e912454` (`.agents/tester/**` only, 2 files).
 **Upstream gate:** functional gate PASS-WITH-NOTES · GO (this lane's own evidence: `RESULTS/2026-10-24-unit-secret-exposure-verification.md`, riding as rider `49e912454`).
 
 ## VERDICT: ✅ **PASS-WITH-NOTES — STAGED-VERIFIED, CEREMONY-READY** (NO promote performed; the user's 3-factor nonce ceremony owns the flip)
@@ -43,7 +43,7 @@ Route: `systemd-run --user` transient `ens-v0276-smoke-c7c7d2`, **zero `--setenv
 - **cgroup isolation proven:** daemon tree `0::/user.slice/…/ens-v0276-smoke-c7c7d2.service` vs live `/proc/3522801/cgroup` = `/system.slice/ensemble-main.service`.
 - **Live state.json watch (cn cc3d107b caveat): NO CHANGE** — sha `abac3978…45d15` byte-identical before/mid/after (baseline current=v0.27.4, previous=v0.27.1 confirmed); **no supervision_boot/pending_actions rows written; nothing to disclose; nothing touched** (the path-derived install root resolved to the scratch fixture).
 - **Live-untouched fence (all four re-verified post-teardown):** livez `:9797` → 0.27.4 uptime-continuous; MainPID **3522801** unchanged; `current → releases/v0.27.4` unchanged; state.json sha unchanged.
-- **Cleanup verified:** transient stopped + reset-failed; port 13188 freed; throwaway DB+role dropped (0/0 counts); fixture removed under double escape guard; zero scratch processes (the one `pgrep` hit was the teardown shell itself — false positive, re-checked); no `/tmp/v0276-smoke.*` residue.
+- **Cleanup verified:** transient stopped + reset-failed; port 13188 freed; throwaway DB+role dropped (0/0 counts); fixture removed under double escape guard; zero scratch processes (the one `pgrep` hit was the teardown shell itself — false positive, re-checked); no `<scratch>*` residue.
 - No real-LLM nodes (boot + health polls only). Benign deviations disclosed: PG admin lane via unix socket (peer auth; postgres superuser TCP-gated); one setup-script SIGPIPE retry (resumed, all guards re-run).
 
 ## §4 Tag & ref state (final)
@@ -64,9 +64,9 @@ Route: `systemd-run --user` transient `ens-v0276-smoke-c7c7d2`, **zero `--setenv
 
 | Worker | Instance | Skill | Scope | Result |
 |---|---|---|---|---|
-| v0276-artifact-integrity | `bb7a650a-e727-4775-a626-931ccb3e1793` | none (infra) | A1–A10 | PASS (A10 correction for adjudication) |
-| v0276-staged-bootsmoke | `9a2f7761-c43a-4a99-bfac-1296d902d470` | e2e-test | boot smoke + fences | PASS 4/4 |
-| tester (this instance) | `5176b053-3b9a-4265-90a3-9227761748d4` | — | dispatch, adjudication, RESULTS | this doc |
+| v0276-artifact-integrity | `<uuid>` | none (infra) | A1–A10 | PASS (A10 correction for adjudication) |
+| v0276-staged-bootsmoke | `<uuid>` | e2e-test | boot smoke + fences | PASS 4/4 |
+| tester (this instance) | `<uuid>` | — | dispatch, adjudication, RESULTS | this doc |
 
 **Evidence committed on branch `tester/v0276-staged-verification` (from `e547b71ec` == origin/latest), pushed — NOT merged to latest (leader sweep owns it).**
 

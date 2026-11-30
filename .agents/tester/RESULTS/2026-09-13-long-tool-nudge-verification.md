@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-13
 **Target:** `feature/long-tool-call-nudge` @ `eb1c4a94` (base `0acd3afa`, 11 commits)
-**Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-ltn`
+**Worktree:** `<abs-path>`
 **Gate class:** Release gate (final pre-merge verification) — full-suite census warranted per ensure.md release-gate class.
 **Tester instance:** this agent (Test Leader); execution delegated to 4 workers + 1 follow-up (IDs in §Workers).
 **Tree pins:** every worker recorded timestamped `rev-parse` + `status --porcelain` at START and END; all pins clean, HEAD `eb1c4a94944fde225142978592f36ecd10807ed3`, zero tracked-file drift across the whole gate (16:14:32Z → 16:33:11Z observed window).
@@ -40,7 +40,7 @@ All runs: `uv run python -m pytest` from worktree root only (bare `pytest` is a 
 
 ## Item 1 — Full-Suite Census Regression (dual-leg A/B)
 
-**Method:** identical invocation at branch (`eb1c4a94`, feature worktree) and at base (`0acd3afa`, detached `/tmp` worktree `baseleg`, `uv sync` + same command), then set-diff of failing nodeids. This is stronger than doc-diffing: the baseline is measured, not remembered.
+**Method:** identical invocation at branch (`eb1c4a94`, feature worktree) and at base (`0acd3afa`, detached `<scratch>` worktree `baseleg`, `uv sync` + same command), then set-diff of failing nodeids. This is stronger than doc-diffing: the baseline is measured, not remembered.
 
 ```
 timeout 3600 uv run python -m pytest tests/unit -q -rEf --tb=no
@@ -63,7 +63,7 @@ NEW     = 0     (branch-only failing names — gate criterion)   → GATE-CLEAN
 HEALED  = 1     (base-only failing name — informational)
 ```
 
-**NEW names (verbatim):** — *(empty list; `/tmp/ltn-census.7Tvg/new.names` is 0 bytes)*
+**NEW names (verbatim):** — *(empty list; `<scratch>` is 0 bytes)*
 
 **HEALED name (verbatim):**
 ```
@@ -144,7 +144,7 @@ Ran -v (0.11s). Assertion audit against the incident shape (coder `bd4b36ef`: 5 
 | 3b Terminal parent × {COMPLETED, TERMINATED, ERROR, FAILED}: skip + WARN + NO revive | ✅ PASS (REAL via ad-hoc) | `test_u5t_terminal_parent_skipped` (parametrized ×4, MOCK): `enqueue_message.assert_not_awaited()` each; WARN content asserted. Ad-hoc real-seam ×3 runs/status: `fired=0 rows=0` AND status stayed terminal (no RUNNING flip). Status gate `:1114` vs `TERMINAL_INSTANCE_STATUSES` (`daemon/constants.py:129`). |
 | 3c Parentless: log-once-per-episode (not per-tick) | ✅ PASS (REAL via ad-hoc) | `TestParentNotFoundLogOncePerEpisode::test_warn_emitted_once_across_ticks` (`:698`): 1 WARN across two ticks; `:726` re-arms after `close_episode`. Ad-hoc real-seam ×3: exactly 1 WARNING, 0 MQ rows; line `[LongToolNudge] parent ... not found — nudge skipped`. Mechanism: `_missing_parent_warned` set keyed `(parent_id, child_id)` (`:953`), cleared in `close_episode` (`:1227`). |
 
-Ad-hoc script: `/tmp/ltn-integ.HAHA/ltn_integration_seam.py` — real `LongToolNudgeScanner` → real `InstanceMessagingService.enqueue_message` over real in-memory SQLite; SIGALRM 120s self-timeout; no network ports; 3/3 identical runs.
+Ad-hoc script: `<scratch>` — real `LongToolNudgeScanner` → real `InstanceMessagingService.enqueue_message` over real in-memory SQLite; SIGALRM 120s self-timeout; no network ports; 3/3 identical runs.
 
 **Item 3 verdict: ✅ PASS — every sub-case has at least one REAL-seam leg; MOCK-only residuals documented (F-5).**
 
@@ -181,7 +181,7 @@ Verdict: ✅ **PASS** — 20/20 threshold-family tests (0.14s). Chain links with
 
 ## Item 6 — Lifespan Smoke (in-process boot, real `daemon.api.lifespan`)
 
-Method: `async with dapi.lifespan(app)` (the `test_v4_path2_daemon_api_lifespan_wiring` pattern), halted after the long-tool-nudge block via sentinel-raise in `JobQueueService.reconcile_terminal_watches` (shutdown path of the nudge block at `daemon/api.py:1349-1365` IS exercised — `__aexit__` runs after startup raises). DB: disposable PG14 on port 15432 (`ensemble_test`), boot discriminator `Creating PostgreSQL engine: 127.0.0.1:15432/ensemble_test`; prod `POSTGRES_*` NOT inherited (explicitly overridden per invocation).
+Method: `async with dapi.lifespan(app)` (the `test_v4_path2_daemon_api_lifespan_wiring` pattern), halted after the long-tool-nudge block via sentinel-raise in `JobQueueService.reconcile_terminal_watches` (shutdown path of the nudge block at `daemon/api.py:1349-1365` IS exercised — `__aexit__` runs after startup raises). DB: disposable PG14 on port 15432 (`ensemble_test`), boot discriminator `Creating PostgreSQL engine: <host>:<port>/ensemble_test`; prod `POSTGRES_*` NOT inherited (explicitly overridden per invocation).
 
 | Scenario | Verdict | Evidence |
 |---|---|---|
@@ -240,12 +240,12 @@ Full-suite census run — warranted: final merge gate (release-gate class), lead
 
 ## Artifacts
 
-- Census legs: `/tmp/ltn-census.7Tvg/{branch.out,base.out,branch.names,base.names,new.names,healed.names,*.summary,*-test-files.list}`
-- Real-seam integration script: `/tmp/ltn-integ.HAHA/ltn_integration_seam.py`
-- Lifespan smoke: disposable PG14 (port 15432) — stopped and removed; scratch `/tmp/ltn-life.Q7Xx/` removed.
+- Census legs: `<scratch>{branch.out,base.out,branch.names,base.names,new.names,healed.names,*.summary,*-test-files.list}`
+- Real-seam integration script: `<scratch>`
+- Lifespan smoke: disposable PG14 (port 15432) — stopped and removed; scratch `<scratch>` removed.
 - Family/config pack runs: worker transcripts in instance `5e0b3ceb`.
 
-*(Scratch paths are ephemeral /tmp artifacts; the durable record is this file.)*
+*(Scratch paths are ephemeral `<scratch>` artifacts; the durable record is this file.)*
 
 ---
 

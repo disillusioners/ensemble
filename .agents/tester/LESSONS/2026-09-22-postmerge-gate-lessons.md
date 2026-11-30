@@ -4,7 +4,7 @@
 The Intent5 emission-surface test (`tests/e2e/test_result_summary_emission.py:393`) carries an F1 env guard that REFUSES when the *test process* resolves a prod-like `POSTGRES_DB`. A worker booted `dev_with_mock.sh` with the full 7-var scrub but ran pytest WITHOUT the scrub → the test process inherited ambient `POSTGRES_DB=ensemble_prod` → guard refused (correctly, before any query). Correct shape: the `env -u …` prefix must wrap every invocation that can read DB coordinates — daemon boots AND pytest processes. The guard firing is the system working; treat `REFUSED (F1 env guard)` as a scrub-placement bug in the harness invocation, never bypass it.
 
 ## 2. A/B worktree legs resolve attribution when baseline family labels drift
-Post-merge jq-full showed 14F vs a documented 11F baseline. Two failure groups looked "new" under the old family labels. What settled both in ~3 min each: detached `/tmp` worktrees at BOTH parents (`b024bb09` base + `56248e9c` feature tip), per-worktree `uv sync`, import-verify from INSIDE the worktree (cd first — sys.path[0] CWD trap resolves main-repo daemon otherwise), run only the suspect nodes.
+Post-merge jq-full showed 14F vs a documented 11F baseline. Two failure groups looked "new" under the old family labels. What settled both in ~3 min each: detached `<scratch>` worktrees at BOTH parents (`b024bb09` base + `56248e9c` feature tip), per-worktree `uv sync`, import-verify from INSIDE the worktree (cd first — sys.path[0] CWD trap resolves main-repo daemon otherwise), run only the suspect nodes.
 - Fails at base + passes at feature tip → **pre-existing on latest** (the 3 event-driven MagicMock-JSON failures: b024bb09's restored content arm; the branch gate never saw them because its base was v0.13.9).
 - Fails at BOTH parents → **pre-existing, lineage-independent** (in_progress_guard pair, enqueue_shared title-bridge).
 - Passes solo everywhere → **load artifact** (multi_worker_notification; 1F/9P, 6/6 solo).
@@ -19,4 +19,4 @@ The v0.13.10 gate validated the 30/30 acceptance pack but never ran the full `te
 - The 5-var ambient `POSTGRES_*` set was confirmed live in worker shells on this box (three independent workers observed it). The 7-var scrub stays mandatory on every invocation.
 - Census drift (`terminal_write_census`) now flags `manager.py:5047 _on_stale_task_permanent_failure` as an unlisted terminal-write site — merge-added code inside an already-red test; census refresh stays open test-debt.
 
-Artifacts: RESULTS/2026-09-22-post-merge-acceptance-gates-ca4ab125.md (full evidence); logs at /tmp/adjacent_run.log, /tmp/job_queue_full_regression_postmerge_ca4ab125.log, /tmp/g3_boot_probe.log, /tmp/g2b_dev_with_mock.log (scratch, not permanent).
+Artifacts: RESULTS/2026-09-22-post-merge-acceptance-gates-ca4ab125.md (full evidence); logs at `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>` (scratch, not permanent).

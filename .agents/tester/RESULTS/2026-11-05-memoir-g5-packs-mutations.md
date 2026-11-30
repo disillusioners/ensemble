@@ -1,12 +1,12 @@
 # G5 — Lane Pack Set Re-Run + Mutation Matrix Sample + Ceremony Confirmations
 ## Memoir Store v1 Phase C · 2026-11-06 · gate worker 4 of 5
 
-- **Tree:** `/home/nea/ensemble-src-wt-memoir-store`, branch `feature/ari-memoir-store`
+- **Tree:** `<worktree>`, branch `feature/ari-memoir-store`
 - **HEAD at arrival:** `9e32950d7` (== expected G3 last commit; porcelain 0 — no delta)
 - **HEAD at close:** `d5630ec78` (one G5 commit: the mutation-matrix driver's digest refresh; see Commits)
 - **Venv:** worktree `.venv` (Python 3.14.7, pytest 9.0.2) — every pytest invocation ran through the wrapper or the worktree interpreter; `daemon.__file__` proven worktree-resolved before the FC9 leg (import-shadow trap avoided)
-- **Scratch PG:** dedicated G5 cluster, PostgreSQL 16.15, TCP `127.0.0.1:17609` (ss-verified free at pick), trust auth, unix sockets confined to the scratch dir, scratch DB `memoir_g5_scratch`; DROP + pg_ctl stop + port-freed at teardown
-- **Fences:** inline `POSTGRES_DB/USER/HOST/PORT` + `ENSEMBLE_SELF_ENV=dev` on every DB-touching command; per-variable env scrubbing only (`env -u POSTGRES_*` never used); pre-flight `SELECT current_database()` target assertions in every PG pack + the FC9 fence; zero writes to `/home/nea/agents-ensemble/**` or `/home/nea/ensemble-src/**`; live fence read-only checks held everywhere (state.json sha `9057ffe8…` PRE==POST; `current -> releases/v0.28.13`; :9797 untouched, nothing killed)
+- **Scratch PG:** dedicated G5 cluster, PostgreSQL 16.15, TCP `<host>:<port>` (ss-verified free at pick), trust auth, unix sockets confined to the scratch dir, scratch DB `memoir_g5_scratch`; DROP + pg_ctl stop + port-freed at teardown
+- **Fences:** inline `POSTGRES_DB/USER/HOST/PORT` + `ENSEMBLE_SELF_ENV=dev` on every DB-touching command; per-variable env scrubbing only (`env -u POSTGRES_*` never used); pre-flight `SELECT current_database()` target assertions in every PG pack + the FC9 fence; zero writes to `<abs-path>**` or `<abs-path>/**`; live fence read-only checks held everywhere (state.json sha `9057ffe8…` PRE==POST; `current -> releases/v0.28.13`; :9797 untouched, nothing killed)
 - **Wall-clock:** ~02:38Z → ~03:27Z (~49 min)
 
 **VERDICT: PASS.** Leg A all 20 packs green at expected counts (zero drift); Leg B 9/9 legs RED-proven with sha-proved byte-identical restores (no stale-pin finding — both re-pointed registration pins went RED under their documented plants); Legs C/D/E all confirm; FC9 numbers exactly reproduce the recorded result with both bounds PASS.
@@ -37,7 +37,7 @@ All packs run via their `test/packs/*.sh` wrappers (never the PACKS.md inline py
 | 16 | memoir_inner_soul_redirect_test | script harness: baseline green + 3 mutation legs proven (37 s) | harness | ✅ PASS |
 | 17 | memoir_mutation_matrix_test | driver: 7 RED/GREEN legs, every restore byte-identical, porcelain clean | driver | ✅ PASS |
 | 18 | memoir_pg_corpus_test (PG) | 13 passed | 13 | ✅ PASS |
-| 19 | memoir_w8_boot_abort_test | 19 PASS legs (A1-A5/B/C/C2), live fence PRE==MID==POST | gate legs | ✅ PASS (bins found at `/tmp/g1-w8/bins` — no git-log-empty citation needed) |
+| 19 | memoir_w8_boot_abort_test | 19 PASS legs (A1-A5/B/C/C2), live fence PRE==MID==POST | gate legs | ✅ PASS (bins found at `<scratch>` — no git-log-empty citation needed) |
 | 20 | memoir_boot_smoke_test | 36/36 PASS legs — RE-RUN at this tree, not cited (`MEMOIR_G3_BIN=dist/ensemble-prod`, `MEMOIR_G3_EXPECTED_SHA=8a8c227e90166bd0874a75da95b430e012925fd40a471d6ee34b3705d3b93f79` — binary intact, sha matched P0) | 36 | ✅ PASS |
 
 **Drift:** NONE. Every count matches the known-current counts list (the embedding_worker 40 includes G-gate's N-1 belt pin `test_the_python_belt_skips_terminal_rows_the_sql_did_not_exclude` — present and green).
@@ -48,7 +48,7 @@ All packs run via their `test/packs/*.sh` wrappers (never the PACKS.md inline py
 
 ## LEG B — mutation matrix sample: 9/9 legs RED-proven
 
-Method per leg: green-state baseline → PLANT (exact documented shape; always planted from `git show HEAD:<file>` bytes) → guard RED at the EXACT documented red node → RESTORE from `git show HEAD:<file>` → sha256(file) == sha256(git show HEAD:<file>) PROVED → guard GREEN. This gate worker was the only process mutating the tree (serial). Logs: `/tmp/memoir-g5-logs/legb/`.
+Method per leg: green-state baseline → PLANT (exact documented shape; always planted from `git show HEAD:<file>` bytes) → guard RED at the EXACT documented red node → RESTORE from `git show HEAD:<file>` → sha256(file) == sha256(git show HEAD:<file>) PROVED → guard GREEN. This gate worker was the only process mutating the tree (serial). Logs: `<scratch>`.
 
 | # | Leg | Guard | Plant (planted-sha16 → restored-head-sha16) | RED node | RED counts | Restore proof | GREEN |
 |---|-----|-------|---------------------------------------------|----------|------------|---------------|-------|
@@ -81,7 +81,7 @@ Method per leg: green-state baseline → PLANT (exact documented shape; always p
 
 ## LEG D — FC9 prompt-budget re-measurement (CONFIRMED, both bounds PASS)
 
-Re-run with the adapted fence (`/tmp/memoir-g5-fc9/fc9_measure.sh` + harness copied from `/tmp/memoir-fc9/`), the recorded hardcoded `PY=/home/nea/ensemble-src/.venv` pointer REPLACED with the worktree venv, **import-shadow proof executed first**: `daemon.__file__ = /home/nea/ensemble-src-wt-memoir-store/daemon/__init__.py` (PASS) before any output was trusted. Scratch DB `memoir_g5_fc9_1550150` on the G5 cluster with the `current_database()` target assertion; BEFORE leg swapped the two ari files via `git show d9b36ad8a^:` bytes and restored from HEAD bytes sha-proved; live fence read-only PRE==POST.
+Re-run with the adapted fence (`<scratch>` + harness copied from `<scratch>`), the recorded hardcoded `PY=<canonical-venv>` pointer REPLACED with the worktree venv, **import-shadow proof executed first**: `daemon.__file__ = <worktree>/daemon/__init__.py` (PASS) before any output was trusted. Scratch DB `memoir_g5_fc9_1550150` on the G5 cluster with the `current_database()` target assertion; BEFORE leg swapped the two ari files via `git show d9b36ad8a^:` bytes and restored from HEAD bytes sha-proved; live fence read-only PRE==POST.
 
 House formula D4.14 (tiktoken cl100k_base, `estimate_tokens(system) + Σ estimate_tokens(json.dumps(convert_to_openai_tool(t), sort_keys=True, separators=(",",":")))`):
 

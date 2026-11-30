@@ -2,9 +2,9 @@
 
 **Date:** 2026-10-11 · **Commission:** designer-pipeline dev-env E2E (RESULTS/2026-10-11-designer-pipeline-dev-e2e.md)
 
-## 1. `ensemble_dev_app` CANNOT create databases on the shared dev PG (127.0.0.1:5432)
+## 1. `ensemble_dev_app` CANNOT create databases on the shared dev PG (`<host>`:`<pg-port>`)
 
-`rolcreatedb=f, rolsuper=f` — `createdb` and `CREATE DATABASE` both denied. Do NOT hunt for superuser or ALTER the shared role. **Standing fallback: disposable local PG cluster** — `initdb -D $SBX/pgdata -A trust -U ensemble_dev_app && pg_ctl -D $SBX/pgdata -o "-p <port> -k /tmp" -l pg.log start && createdb … ensemble_sandbox`. Precedents: 2026-09-09 W1 lane (15432), snapshots-v2 (15532), this lane (15442). Bonus isolation: the sandbox DB physically cannot collide with any shared state. Daemon boots fine on a fresh empty DB (column-ensure migration path, 56 tables, ~60s to readyz).
+`rolcreatedb=f, rolsuper=f` — `createdb` and `CREATE DATABASE` both denied. Do NOT hunt for superuser or ALTER the shared role. **Standing fallback: disposable local PG cluster** — `initdb -D $SBX/pgdata -A trust -U ensemble_dev_app && pg_ctl -D $SBX/pgdata -o "-p <port> -k <scratch>" -l pg.log start && createdb … ensemble_sandbox`. Precedents: 2026-09-09 W1 lane (15432), snapshots-v2 (15532), this lane (15442). Bonus isolation: the sandbox DB physically cannot collide with any shared state. Daemon boots fine on a fresh empty DB (column-ensure migration path, 56 tables, ~60s to readyz).
 
 ## 2. Reproducible env-poison fence for bare-script sandbox boots
 

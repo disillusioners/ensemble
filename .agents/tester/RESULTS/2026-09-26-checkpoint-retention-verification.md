@@ -42,7 +42,7 @@ Disposable PG14 (`initdb -A trust -U ensemble`, port 15432/15433 mktemp PGDATA, 
 | Leg | Tree | Result |
 |---|---|---|
 | Main (change applied) | working tree | `2 failed, 7 passed` — FAILs: `TestRealSaverWritePruneResume::test_real_saver_write_retention_prune_blob_prune_resume` (:317) + `TestRealSaverDryRunReport::test_real_saver_dry_run_report_line_shape` (:948), both `assert summary_lines` → `assert []` |
-| **Base A/B proof** | detached worktree `/tmp/ens-base-retention-0f9bda12` @ `0f9bda12`, disposable PG :15433, identical invocation | **identical `2 failed, 7 passed`** → **PRE-EXISTING** |
+| **Base A/B proof** | detached worktree `<scratch>` @ `0f9bda12`, disposable PG :15433, identical invocation | **identical `2 failed, 7 passed`** → **PRE-EXISTING** |
 
 **Root cause (base-identical, test-side)**: the two tests' `caplog` targets `logger="daemon.checkpoint_perf"` (:304/:938) but the per-sweep dry-run summary is emitted on the `daemon.services.checkpoint_prune` logger (`checkpoint_prune.py:63` logger, `:267-279` emission) — sibling logger, not parent → `summary_lines` empty by construction. Passing sibling at :563 uses the correct logger. **Retention-independence proven**: both failing tests call the adapter directly with hardcoded N=3/N=1 and never touch `CheckpointCleanupJob`/`_prune_per_thread_checkpoints`/config — zero causal reach from this diff. Both tests **QUARANTINED** (QUARANTINE.md 2026-09-26 row, base-attributed). Effective gate result for this change: **7/7 relevant PASS**. Fix (out of scope, test-debt): 2-char test edit of the two caplog logger names.
 

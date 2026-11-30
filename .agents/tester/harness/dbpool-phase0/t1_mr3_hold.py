@@ -34,7 +34,7 @@ LOAD REGIMES
   L4  pool OVER-subscribed (>15 slots) -> checkout wait
   L5  loop peg + modeled slow content fetch
 
-Run:  /home/nea/ensemble-src/.venv/bin/python t1_mr3_hold.py
+Run:  <canonical-venv> t1_mr3_hold.py
 """
 
 from __future__ import annotations

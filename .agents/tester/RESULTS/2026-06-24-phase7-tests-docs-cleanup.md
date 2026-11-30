@@ -322,13 +322,13 @@ The 4 critical acceptance criteria (C1, PG, E2E, grep) all pass cleanly. The 1 d
 
 ## Test Logs
 
-- `/tmp/phase7_postgres_test.log` — PostgreSQL pack (4.40s)
-- `/tmp/phase7_e2e_test1.log` — parent→child happy path (43.21s)
-- `/tmp/phase7_e2e_test2.log` — pause/resume (27.13s)
-- `/tmp/phase7_e2e_test3.log` — terminate/revive (40.22s)
-- `/tmp/phase7_e2e_test4.log` — wave+defer (59.18s)
-- `/tmp/phase7_unit_test.log` — full unit suite (496.99s)
-- `/tmp/phase7_unit_failures.txt` — extracted 57 failure names
+- `<scratch>` — PostgreSQL pack (4.40s)
+- `<scratch>` — parent→child happy path (43.21s)
+- `<scratch>` — pause/resume (27.13s)
+- `<scratch>` — terminate/revive (40.22s)
+- `<scratch>` — wave+defer (59.18s)
+- `<scratch>` — full unit suite (496.99s)
+- `<scratch>` — extracted 57 failure names
 
 ## Session IDs
 

@@ -1,6 +1,6 @@
 ========================================================================================================
 G8 — absolute-host-path / identifier sweep — FINAL VERDICT
-WT       = /home/nea/ensemble-src-wt-tc-p1a
+WT       = <worktree>
 HEAD     = d1b7b0f8e98c8999888b4e2b4341ef86becc6970
 base     = 10f4a0261ae36d4c45f89af8c7006846d11a0e49  (== origin/latest: 10f4a0261ae36d4c45f89af8c7006846d11a0e49)
 branch   = feature/token-cost-p1a-blueprint-scope
@@ -78,16 +78,16 @@ S3 HITS (path:line + excerpt):
 
 S2 HITS (file :: added line excerpt) — every hit, all classes:
   [C1] 3
-     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `/home/nea/ensemble-src-wt-tc-p1a` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
      .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
-     tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``/home/nea/ensemble-src-wt-tc-p1a`` is NOT under
+     tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
   [C2] 6
-     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `/home/nea/ensemble-src-wt-tc-p1a` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
      .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **AC11** — Every 1a snapshot figure carries **both** encodings (`cl100k_base` and `o200k_base`) with its basis line, p
      .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
-     tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``/home/nea/ensemble-src-wt-tc-p1a`` is NOT under
-     tests/benchmarks/measure_tokens.py :: #: ``/home/nea/ensemble-src``.
-     tests/benchmarks/measure_tokens.py :: STALE_TREE_PREFIXES: tuple[str, ...] = ("/home/nea/ensemble-src",)
+     tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+     tests/benchmarks/measure_tokens.py :: #: ``<abs-path>``.
+     tests/benchmarks/measure_tokens.py :: STALE_TREE_PREFIXES: tuple[str, ...] = ("<abs-path>",)
   [C3] 1
      .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **Mandatory pre-commit scrub (M3) — VALUE-SHAPED patterns only; prose words like "token"/"secret" are NEVER a match crit
   [C4] 0
@@ -145,7 +145,7 @@ CLASSIFICATION OF EVERY HIT
 C1/C2 in .agents/shared/planning/**.md  -> PLAN PROSE (legitimate: names the worktree path)
 C1/C2 in tests/benchmarks/measure_tokens.py -> HARNESS CODE (STALE_TREE_PREFIXES path-awareness
       constants + comment; needed to detect a stale tree — legitimate, not fixture content)
-C3 localhost:8079                      -> PLAN PROSE (M3 scrub-pattern spec listing the very
+C3 <host>:<port>                      -> PLAN PROSE (M3 scrub-pattern spec listing the very
       patterns to scrub)
 C5 in daemon/**                         -> CODE (legitimate blueprint_get references)
 C5 in tests/**                          -> CODE (legitimate test references)
@@ -164,10 +164,10 @@ C4 hits inside lane-touched files (S1, tip tree) = 3 — ALL PRE-EXISTING AT BAS
    The project UUID 83da04de-... appears NOWHERE in the diff and NOWHERE in the evidence set.
 
 C3 hits in daemon/ at the tip = 6, all PRE-EXISTING documentation/redaction examples, none in
-   a lane-touched file: daemon/_redact.py:30,35 (10.1.2.3:5432 / postgres.internal:5432),
-   daemon/constants.py:461 (127.0.0.1:5444), daemon/services/port_ownership.py:25 (127.0.0.1:9797),
-   daemon/services/vscode_server_manager.py:164 (127.0.0.1:41293), daemon/tools/system.py:31
-   (postgresql://...@host:5432/db redaction doc).
+   a lane-touched file: daemon/_redact.py:30,35 (10.1.2.3:<pg-port> / postgres.internal:<pg-port>),
+   daemon/constants.py:461 (<host>:<port>), daemon/services/port_ownership.py:25 (<host>:<port>),
+   daemon/services/vscode_server_manager.py:164 (<host>:<port>), daemon/tools/system.py:31
+   (postgresql://...@host:<pg-port>/db redaction doc).
 
 --------------------------------------------------------------------------------------------------------
 VERDICT
@@ -182,7 +182,7 @@ PASS — 0 C1/C2/C3/C4/C5 hits in the entire evidence set (36 files: 2 fixture J
 Exempt-by-rule items inside the evidence set (NOT UUIDs/paths, per the task's own exemption):
    sha256-64 digests in _provenance / receipt headers (e.g. source_sha256 3185fcf5..., 28 corpus
    digests in task_texts/manifest.json, 214 per phase1a receipt).
-   '/tmp/data-gym-cache' in scope-trim-calibration.json:50 — tiktoken's generic default cache dir
+   '<scratch>' in scope-trim-calibration.json:50 — tiktoken's generic default cache dir
    (no username, not host-specific, not a worktree path).
    'daemon/plugin_subsystem/opendesign/**' + 'plugins/opendesign/**' file_refs — repo-relative
    internal vocabulary, retained deliberately as the measurement signal.
@@ -300,7 +300,7 @@ ADDITIONAL DELIVERABLES
       NOTE: daemon/services/context_messages.py IS in the diff (the injection seam) but is NOT one
       of the 6 listed Tier-2 core seams; it is the documented Phase-1a edit target.
 
-(c) committed blob shas -> /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_committed_blob_shas.txt
+(c) committed blob shas -> <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_committed_blob_shas.txt
       (every file under tests/benchmarks/fixtures/** and .agents/shared/planning/token-cost-optimization/*.json)
 
 DISCREPANCY NOTES (reported, not resolved here):
@@ -314,9 +314,9 @@ DISCREPANCY NOTES (reported, not resolved here):
      phase1a baseline/current receipts (all 5 planning JSON files swept).
 
 EVIDENCE FILES:
-   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_verdict.txt
-   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_sweep_counts.txt
-   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_s1_file_aggregates.txt
-   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_s1_code_fixture_hits.txt
-   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_committed_blob_shas.txt
-   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_supplementary_scrub_checks.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_verdict.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_sweep_counts.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_s1_file_aggregates.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_s1_code_fixture_hits.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_committed_blob_shas.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_supplementary_scrub_checks.txt

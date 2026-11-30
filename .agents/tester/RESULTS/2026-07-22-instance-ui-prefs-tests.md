@@ -65,7 +65,7 @@ Scoping: only the **Core** requirements relevant to this change set were validat
   - `Instance.to_dict()` (`daemon/repositories/instance/models.py:78-95`) returns **14 keys**: `instance_id`, `project_id`, `agent_id`, `agent_dir`, `agent_name`, `parent_id`, `status`, `title`, `metadata`, `version`, `last_activity_at`, `created_at`, `updated_at`, `paused_at`. **None are UI prefs.** Hardcoded dict literal — no dynamic attribute scan, so DB column additions cannot leak.
   - `list_instances` tool (`daemon/tools/instance.py:1041`) delegates to `manager.list_instances()` → `instance_lifecycle.list_instances()` which builds output via `inst.to_dict()`. No UI prefs on this path.
   - UI prefs merge happens **ONLY** at the FastAPI router layer (`daemon/routers/instances.py`). Whole-repo grep: `pinned|color_tag|pinned_at` hits only in the router and the dedicated `instance_ui_prefs/` repository.
-  - Dynamic check (throwaway /tmp script, `.venv/bin/python`, cleaned up): confirmed the 14 keys; PASS.
+  - Dynamic check (throwaway `<scratch>` script, `.venv/bin/python`, cleaned up): confirmed the 14 keys; PASS.
 - No source files modified.
 
 ## Frontend Test Results

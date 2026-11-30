@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 # Ensure worktree is importable
-WT = Path("/home/nea/ensemble-src-wt-tc-p1a")
+WT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(WT))
 
 import tests.benchmarks.measure_tokens as mt  # noqa: E402

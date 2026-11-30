@@ -2,7 +2,7 @@
 
 **Commission:** final staged-artifact gate before the user's 3-factor nonce ceremony — the v0.26.0/61/62/63 pattern + the v0.25.4 final-gate pattern, on top of this tester's same-day independent functional gate (`RESULTS/2026-10-21-running-zombie-functional-gate.md`, PASS-WITH-PREEXISTING @ `9b2068369`, PG 23/23).
 **Date:** 2026-10-21 (UTC, ~19:45–20:40)
-**Staged artifact:** `/home/nea/agents-ensemble/releases/v0.26.4` (staged 2026-10-21T18:36:35Z by giter from the KEPT worktree `/home/nea/ensemble-src-wt-stage-v0264`)
+**Staged artifact:** `<abs-path>` (staged 2026-10-21T18:36:35Z by giter from the KEPT worktree `<worktree>`)
 **Build tree:** `6df7d899422488be442a805bac7ed35a9a51e61f` (== `origin/latest`; branch `fix/running-zombie-sweep` merged @ `cc576bd42` → merge `9b1777b8` → docs `fc75528e3` → bump `6df7d8994`)
 **Binary sha256 (3-way):** `3db52510535877e51dc43a4aab556edeb8808db0265cd7c90b6fa7fe33899ba2` (disk == manifest == sidecar, independently recomputed)
 **Mode:** read-only + sanctioned scratch only. 6 lanes (one skill each where applicable) + 1 digest-gap lane. **0 promotes, 0 flips, 0 restarts, 0 production-code changes, 0 pushes to `latest`.**

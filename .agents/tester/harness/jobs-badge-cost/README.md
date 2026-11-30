@@ -27,7 +27,7 @@ ORPHAN instance_ids, some Task timing rows, >=50 JobWatcher rows
 ## Entrypoint
 
 ```
-export PATH="$PATH:/home/nea/.local/bin"
+export PATH="$PATH:<abs-path>"
 cd <repo>
 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u ENSEMBLE_SELF_ENV \\
   .venv/bin/python .agents/tester/harness/jobs-badge-cost/main.py --mode base --out .agents/tester/harness/jobs-badge-cost/raw

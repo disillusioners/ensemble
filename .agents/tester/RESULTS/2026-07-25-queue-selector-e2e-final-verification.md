@@ -1,7 +1,7 @@
 # Test Report: Queue Selector UI — FINAL Browser E2E Verification
 Date: 2026-07-25T08:46:56Z
 Run/Reference ID: 1784968639656
-Project: E2E-QueueSelector-1784966240935 (ID 9c022ae3-5bb8-43a4-9132-4c4a4d3ae971)
+Project: E2E-QueueSelector-1784966240935 (ID `<uuid>`)
 Verification Type: Browser E2E (real Chromium via Playwright)
 Worker: `15d5bc12` (e2e-queue-selector-verify, skill `e2e-test`)
 
@@ -20,8 +20,8 @@ Worker: `15d5bc12` (e2e-queue-selector-verify, skill `e2e-test`)
 ## Service Availability
 | Service | Reachable | Verification |
 |---------|-----------|-------------|
-| Frontend (`http://localhost:4199`) | ✅ Y | `GET /` → HTTP 200, Angular index (624 bytes), Vite dev server live |
-| Backend (`http://localhost:8079`) | ✅ Y | `GET /api/health` → 200 `{"status":"healthy","version":"0.9.8"}}`; `GET /api/projects/{id}/queues` → 200 with 5 queues |
+| Frontend (`http://<host>:<port>`) | ✅ Y | `GET /` → HTTP 200, Angular index (624 bytes), Vite dev server live |
+| Backend (`http://<host>:<port>`) | ✅ Y | `GET /api/health` → 200 `{"status":"healthy","version":"0.9.8"}}`; `GET /api/projects/{id}/queues` → 200 with 5 queues |
 
 > Correct queues endpoint is `/api/projects/{project_id}/queues` (NOT `/api/queues`, which 404s).
 
@@ -36,7 +36,7 @@ Worker: `15d5bc12` (e2e-queue-selector-verify, skill `e2e-test`)
 - Screenshot: `e2e-shots/queue-selector/final-A-rendered.png`
 
 ### Scenario B — Default selection (fd876cfb regression check): ✅ PASS
-- `select.value` = `b4dceb7f-b543-468d-87a6-e5d0182f0101`
+- `select.value` = `<uuid>`
 - `selectedIndex` = 4
 - Angular `selectedQueueId()` signal = `b4dceb7f-...` (correct)
 - **Actual default name = `system_parallel_queue`** ✅ (correct — NOT system_background_queue)
@@ -45,7 +45,7 @@ Worker: `15d5bc12` (e2e-queue-selector-verify, skill `e2e-test`)
 > **Resolved finding:** The regression spec's KNOWN-FAIL note for Test 1 is STALE. The fix is actually a two-part fix: `fd876cfb` fixed the HTML binding (`[selected]` per option); `2567af9e` "fix(message-input): default to system_parallel_queue by name, not id" fixed the latent logic bug (line 126 now compares `q.queue_name === 'system_parallel_queue'` instead of UUID-vs-name). Fix is complete.
 
 ### Scenario C — Selection persistence across reload (CRITICAL): ✅ PASS
-- Selected system_fifo_queue → `select.value` = `06089124-3499-4fdf-aeca-e4dc3d62c815`
+- Selected system_fifo_queue → `select.value` = `<uuid>`
 - `localStorage["ensemble-queue-select-9c022ae3-..."]` = `06089124-...` (UUID saved ✅)
 - **After reload:** `select.value` = `06089124-...`, selected option text = `system_fifo_queue` ✅ (persisted)
 - Screenshots: `final-C1-after-select-fifo.png`, `final-C2-after-reload.png`
@@ -85,7 +85,7 @@ All at project-root `/e2e-shots/queue-selector/` (NOTE: spec's `__dirname` resol
 
 ## Notable Findings / Follow-ups (non-blocking)
 
-1. **⚠️ The existing regression spec (`frontend/e2e/queue-selector-regression.spec.ts`) is STALE and reports FALSE failures.** Tests 1 & 2 fail with `waitForSelector` timeout, but NOT because of a queue-selection bug. They fail because the spec hardcodes `INSTANCE_ID = eb79d594-648f-400e-8df8-30893de1ef80` (the target instance), which is now in `waiting_children` status (not idle). The queue selector is conditionally rendered only when `@if (isIdle() && queues().length > 0)` (`message-input.html:124`), so on a running instance the selector is permanently hidden → timeout. Additionally, the spec's KNOWN-FAIL note on Test 1 is obsolete (bug was fixed by `2567af9e`).
+1. **⚠️ The existing regression spec (`frontend/e2e/queue-selector-regression.spec.ts`) is STALE and reports FALSE failures.** Tests 1 & 2 fail with `waitForSelector` timeout, but NOT because of a queue-selection bug. They fail because the spec hardcodes `INSTANCE_ID = <uuid>` (the target instance), which is now in `waiting_children` status (not idle). The queue selector is conditionally rendered only when `@if (isIdle() && queues().length > 0)` (`message-input.html:124`), so on a running instance the selector is permanently hidden → timeout. Additionally, the spec's KNOWN-FAIL note on Test 1 is obsolete (bug was fixed by `2567af9e`).
    - **Recommended follow-up (not done — out of verification scope):** update the spec to spawn a fresh IDLE instance for Tests 1 & 2 (as Test 3 already does), and remove the stale KNOWN-FAIL marker.
    - Recorded via `experience()` for future sessions.
 

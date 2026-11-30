@@ -2,7 +2,7 @@
 
 **Gate type:** independent verification (dev/review claims NOT trusted — re-derived)
 **Branch head verified:** `55a76bb5df1c518c8ea9b99f7ba758e1fca4e7e2` (17 commits over base `8a30f75b0fe650c5798c375eaf65e5cbad812a7a`, "Merge branch 'fix/jobs-status-combo-filter' into latest")
-**Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-wc-wake-resilience` (clean tree at verification start)
+**Worktree:** `<abs-path>` (clean tree at verification start)
 **Verification commits added on-branch (test-only, clearly labeled):**
 - `f04611aa` — `test: verification gap-fill (wcw): B4 backstop behavioral tests + control-flow ruling` (1 file, +721)
 - `a880b033` — `test: verification gap-fill (wc): A5×B3 interaction, B3 fail-closed, W-D resume, episode hygiene` (5 files, +2380)
@@ -45,7 +45,7 @@
 |---|---|---|
 | (a) Quarantined TestAccessMemoryArchive | 5 | Identity confirmed vs QUARANTINE.md rows 41–45 char-for-char; failure class = documented `access_memory` 'Access denied'; deselected in C1 script (arithmetic-proven); direct run `5 failed in 0.17s` all same class |
 | (b) Accepted flake TestGenerationCounterBump | 1 node | 3× isolated serial: 2P/1F; failing run signature = exact documented `sqlite3.InterfaceError` StaticPool race; other 7 nodes stable-pass 3/3; in-context full-file run: 8/8 pass |
-| (c) PROVEN pre-existing at base 8a30f75b | all remaining F/E | Detached base worktree `/tmp/wcw-base-8a30f75b` (pack scripts byte-identical base↔branch); every non-quarantine suspect re-run at base — see per-chunk table; **zero unresolved** |
+| (c) PROVEN pre-existing at base 8a30f75b | all remaining F/E | Detached base worktree `<scratch>` (pack scripts byte-identical base↔branch); every non-quarantine suspect re-run at base — see per-chunk table; **zero unresolved** |
 | **Branch-caused NEW failures** | **13 test nodes** | **11** = REPO_ROOT NameError (test-code; FIXED at victim `a7d7b760`, C1 restored `2569P/5S/0F`); **2** = task_reconciliation `work_id` logger TypeError (**production-code defect**, UNFIXED — verification-only) |
 | Dev-expected shape sanity | — | Dev claimed ~18.8k passed / ~236 failed / ~23 errors. Ex-C12 actual: 17,815 passed / 200 failed (post-fix) / 25 errors; with C12 (~1,020 default-filtered nodes incl. known families) totals converge on dev's shape. **[FINAL TOTALS PENDING C12]** |
 
@@ -127,7 +127,7 @@
 
 **🟠 HOLD — one blocker remains (B4). All test gates PASS.**
 
-- **Full-suite base-relative gate: PASS.** Exactly ONE branch-caused failure class — D1 (REPO_ROOT ×11, test-code), fixed at victim `a7d7b760` (C1 partition restored `2569 passed, 5 skipped, 0 failed`). Every other failure among the final **18,841 passed / 216 failed + 29 errors / ~257 skipped** is proven pre-existing / quarantined / context-flake / env-class via detached-base comparison (`/tmp/wcw-base-8a30f75b`, byte-identical pack scripts) + isolation/discrimination runs.
+- **Full-suite base-relative gate: PASS.** Exactly ONE branch-caused failure class — D1 (REPO_ROOT ×11, test-code), fixed at victim `a7d7b760` (C1 partition restored `2569 passed, 5 skipped, 0 failed`). Every other failure among the final **18,841 passed / 216 failed + 29 errors / ~257 skipped** is proven pre-existing / quarantined / context-flake / env-class via detached-base comparison (`<scratch>`, byte-identical pack scripts) + isolation/discrimination runs.
 - **D2 reclassified PRE-EXISTING** (`114d1cc5`, ancestor of base; byte-identical code at base :3033; base-pass/HEAD-fail was a harness logging-config delta — stdlib no-op without handler). NOT a merge blocker for this branch. Strongly recommended 2-line `extra=` fix (MEDIUM-HIGH prod observability: WARNING spam on every orphan reconciliation; sole invalid logging call in `daemon/`; branch's 49 new logger calls all valid).
 - **PG gate: PASS** — 258P/5F/33S/2xf on disposable private clusters, zero branch-caused (all 5 base-proven or mixing-artifacts).
 - **FE: COMPATIBLE** (static-only justified; product gap noted: `wake_failed` never surfaced in UI).

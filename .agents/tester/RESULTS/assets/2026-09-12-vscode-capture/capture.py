@@ -19,13 +19,13 @@ from urllib.parse import urlparse, parse_qsl
 
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
-EVIDENCE = Path("/tmp/vscode-capture-2026-09-12")
+EVIDENCE = Path("<scratch>")
 EVIDENCE.mkdir(parents=True, exist_ok=True)
 NET_JSON = EVIDENCE / "network.json"
 SCREENSHOT = EVIDENCE / "failing-request.png"
 
-FOLDER = "/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble"
-BASE = f"http://localhost:8079/vscode/?folder={FOLDER}"
+FOLDER = "<abs-path>"
+BASE = f"http://<host>:<port>/vscode/?folder={FOLDER}"
 IMG_PATH = os.environ["IMG_PATH"]
 IMG_BASENAME = Path(IMG_PATH).name
 PATH_PARTS = Path(IMG_PATH).relative_to(FOLDER).parts

@@ -1,7 +1,7 @@
 # RESULTS — Defer-Gate PG Hotfix Full Gate (2026-09-04)
 
 **Branch:** `hotfix/defer-gate-pg-ambiguous-param` — evidence @ `693a4ffc`; final HEAD `348a6edc` (gate-owned test-infra commit, test-file only). Base `2f80d45b`.
-**Worktrees:** `/private/tmp/hotfix-defer-gate-pg` (HEAD), `/private/tmp/hotfix-defer-gate-base` (base, detached). Main worktree occupied — read-only, untouched.
+**Worktrees:** `/private<scratch>` (HEAD), `/private<scratch>` (base, detached). Main worktree occupied — read-only, untouched.
 **Change under test (4 files):** `daemon/repositories/job_queue/_idle_predicate_sql.py` (un-collapse + 2-body split), `daemon/repositories/job_queue/repository.py` (fail-CLOSED in `has_active_non_deferred_work` / `has_active_non_background_work`), `docs/job-queue.md`, `tests/job_queue/test_defer_gate_post_settle_window.py` (3 new tests: 2 default-suite pins + 1 PG pin).
 **Incident fixed:** prod PG `AmbiguousParameter` on a collapsed-scope param; old `except Exception → return False` (fail-OPEN) admitted a defer job wrongly.
 
@@ -26,7 +26,7 @@ Zero caused regressions. Incident-shape pins red/green proven both halves. PG le
 - **Pre-flight:** listed `hotfix%` schemas; issued `DROP SCHEMA IF EXISTS hotfix_test_amb_param CASCADE`; **absence proven** before the run (independent of the dev's dropped schema).
 - **Run** (`-m postgres -rs`): **`test_pg_project_scoped_incident_shape_pin` PASSED** (`1 passed`) — pin self-provisions `hotfix_test_amb_param`, asserts `has_active_non_deferred_work("proj-pg-incident") == True` (no `AmbiguousParameter`), system-wide call + scoped-filter invariant; **post-run absence proven** (self-cleanup held).
 - **Sibling** `test_idle_predicate_pg_sqlite_parity` SKIPPED **loudly** (URL + remedy printed): `docker-compose.test.yml` public-schema stack not provisioned — the identical documented condition accepted at the 2026-09-03 FINAL-PASS gate; its SQLite parity runs in the default suite. **Not a silent skip; not the incident pin.**
-- PG reachable throughout: `localhost:5432/ensemble_test` (user `ensemble`).
+- PG reachable throughout: `<host>:<pg-port>/ensemble_test` (user `ensemble`).
 
 ## 3. Hotfix-specific
 - **Static guard runs in-suite:** `test_no_bare_param_is_null_comparison_in_busy_bodies` — default collection, no markers. **Mutation-killed:** collapsed shape re-injected into `JOB_DEFER_BUSY_BODY_PROJECT` → guard FAILED with `[('JOB_DEFER_BUSY_BODY_PROJECT', ':project_id IS NULL')]` → cleanly reverted (porcelain clean, full file re-run green).

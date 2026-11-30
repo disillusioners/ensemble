@@ -1,7 +1,7 @@
 # Brute-force lockout + durability + rate-limit E2E — commission items 3+4
 
-Date: 2026-10-18 · Worktree: /home/nea/ensemble-src-wt-liveview-passcode @ 1121f2604
-Fence: /tmp/liveview-brute-fence (mktemp, escape-guarded, torn down) · DB: ensemble_dev (asserted pre-boot + per-service-call)
+Date: 2026-10-18 · Worktree: `<worktree>` @ 1121f2604
+Fence: `<scratch>` (mktemp, escape-guarded, torn down) · DB: ensemble_dev (asserted pre-boot + per-service-call)
 Port: 8083 (verified free pre-boot; released post-drill; 8088 never touched) · Fernet key: ONE drill key reused across ALL 3 boots
 Boots: A (pid 209146, default limits) → B1 (pid 211023, overrides 100/600) → B6 (pid 213652, overrides 100/600)
 Views: bruteroot1/target.md (main scenario), bruteroot1/target5.md (A5 per-IP keying only)
@@ -73,6 +73,6 @@ Every stage ran under `timeout 300` (dual layer: command wrapper + internal boun
 ## Safety ledger
 - Worktree only; zero implementation-code modifications; pre-existing dirty file
   .agents/shared/planning/designer-agent/install-audit.jsonl untouched (git status unchanged).
-- All deletions escape-guarded to /tmp/liveview-brute-fence (case-pattern guard).
+- All deletions escape-guarded to `<scratch>` (case-pattern guard).
 - Kills: only pids 209146/211023/213652, each verified bound to :8083 pre-TERM.
   Port 8088 never probed-for-kill. No stray processes remain.

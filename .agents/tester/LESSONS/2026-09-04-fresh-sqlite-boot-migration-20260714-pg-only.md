@@ -12,11 +12,11 @@ Pre-existing: yes — not caused by the branch under test. NOT fixed (read-only 
 
 ## Boot traps hit while routing around it (generalizable)
 1. **`dev.sh` hardcodes `export PORT=8079`** — a passed `PORT=…` env is overridden. For an alternate-port smoke, bypass dev.sh and invoke uvicorn directly (`uvicorn daemon.api:app --host 127.0.0.1 --port <N>`).
-2. **Inherited `POSTGRES_*` env auto-detection** — a shell carrying prod `POSTGRES_*` vars silently points a "SQLite" smoke boot at prod PG. Neutralize by placing `{"database":"postgres"}`… actually: point an explicit data dir + config so detection is pinned; worker used `/tmp/smoke-data/ensemble.json` to block env-driven detection. Zero shared state with prod.
+2. **Inherited `POSTGRES_*` env auto-detection** — a shell carrying prod `POSTGRES_*` vars silently points a "SQLite" smoke boot at prod PG. Neutralize by placing `{"database":"postgres"}`… actually: point an explicit data dir + config so detection is pinned; worker used `<scratch>` to block env-driven detection. Zero shared state with prod.
 3. **macOS `$!` is the wrapper PID, not the listener** — collect the real listener via `lsof -i :<PORT>` (command line + cwd check) before killing; verify port release after.
 
 ## Safe workaround used
-Disposable homebrew `postgresql@14` cluster in `/tmp` (port 55432, trust auth, db `ensemble_smoke`), uvicorn direct boot on 127.0.0.1:8090, exact-PID kill + port-release verification. Full recipe captured in skill `62958be5` ("Isolated Live-Smoke Boot for agents-ensemble", created by worker f65a6aed).
+Disposable homebrew `postgresql@14` cluster in `<scratch>` (port 55432, trust auth, db `ensemble_smoke`), uvicorn direct boot on `<host>`:`<port>`, exact-PID kill + port-release verification. Full recipe captured in skill `62958be5` ("Isolated Live-Smoke Boot for agents-ensemble", created by worker f65a6aed).
 
 ## Follow-up suggestion (for developer/tidier, not tester-owned)
 Fix the migration for SQLite (guard the PG-only statement or provide a SQLite branch) and correct its header claim; alternatively mark the migration PG-only and fail with a clear message on SQLite. Also consider making `dev.sh` respect a pre-set `PORT`.

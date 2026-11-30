@@ -117,7 +117,7 @@ Final-gate mission explicitly covering the full original-symptom matrix + whole-
 
 ## 4. Artifacts & Hygiene
 
-- Harnesses + evidence: `/tmp/tzverify-{e2e,frame,mixed,edge}/`, `/tmp/tzverify-sweeppg/`, `/tmp/sweep-m1to6/`, `/tmp/p1-output/`, `/tmp/p5-output/` (ephemeral, outside WT).
+- Harnesses + evidence: `<scratch>{e2e,frame,mixed,edge}/`, `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>` (ephemeral, outside WT).
 - Ports 15432–15436 + 16001 (mock LLM, never needed): all freed; PGDATA dirs removed; worktree porcelain clean at every pack boundary; HEAD `6e5a7cb8` never drifted.
 - **No production code, no existing tests modified. Nothing in `tests/` added by this gate.** Documentation-only commit: RESULTS (this file) + PACKS.md banner + QUARANTINE.md row + LESSONS note.
 

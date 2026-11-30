@@ -1,7 +1,7 @@
 # G3 SESSION BYPASS — 2026-11-08T22:35:46Z — sid minted via AuthSessionRepository.insert_session (issue_session field-mirror)
 
 #### G3a public GET /views/public/<viewA> with valid ensemble_sid → expect 200 view HTML, NO interstitial
-$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=hmtKePcP4xltbmhyggYq60U6wtGhfjk5bSwgdr_rtms http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md
+$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=hmtKePcP4xltbmhyggYq60U6wtGhfjk5bSwgdr_rtms http://<host>:<port>/views/public/g2g8matrix/matrix-a.md
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:35:45 GMT
@@ -24,7 +24,7 @@ $ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.
      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 920px; margin: 2em auto; padding: 0 1em; line-height: 1.5; color: #222; 
 
 #### G3a-control public GET with NO session → expect 200 interstitial (passcode form)
-$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md
+$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 http://<host>:<port>/views/public/g2g8matrix/matrix-a.md
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:35:45 GMT
@@ -48,7 +48,7 @@ $ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.
    .wrap { max-width
 
 #### G3b direct (non-public) lane GET with valid session → observe
-$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=hmtKePcP4xltbmhyggYq60U6wtGhfjk5bSwgdr_rtms http://127.0.0.1:8082/views/g2g8matrix/matrix-a.md
+$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=hmtKePcP4xltbmhyggYq60U6wtGhfjk5bSwgdr_rtms http://<host>:<port>/views/g2g8matrix/matrix-a.md
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:35:45 GMT
@@ -71,7 +71,7 @@ $ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.
      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 920px; margin: 2em auto; padding: 0 1em; line-height: 1.5; color: #222; 
 
 #### G3b-control direct lane GET with NO session → observe (middleware lane)
-$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 http://127.0.0.1:8082/views/g2g8matrix/matrix-a.md
+$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 http://<host>:<port>/views/g2g8matrix/matrix-a.md
 -- status: 302
    HTTP/1.1 302 Found
    date: Sun, 08 Nov 2026 22:35:45 GMT
@@ -84,7 +84,7 @@ $ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.
 
 
 #### G3c-prep POST unminted #1 (burn token; expect 404)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
 -- status: 404
    HTTP/1.1 404 Not Found
    date: Sun, 08 Nov 2026 22:35:45 GMT
@@ -108,7 +108,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H 
    .wrap { max-width
 
 #### G3c-prep POST unminted #2
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
 -- status: 404
    HTTP/1.1 404 Not Found
    date: Sun, 08 Nov 2026 22:35:46 GMT
@@ -132,7 +132,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H 
    .wrap { max-width
 
 #### G3c-prep POST unminted #3
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
 -- status: 404
    HTTP/1.1 404 Not Found
    date: Sun, 08 Nov 2026 22:35:46 GMT
@@ -156,7 +156,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H 
    .wrap { max-width
 
 #### G3c-prep POST unminted #4
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
 -- status: 404
    HTTP/1.1 404 Not Found
    date: Sun, 08 Nov 2026 22:35:46 GMT
@@ -180,7 +180,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H 
    .wrap { max-width
 
 #### G3c-prep POST unminted #5
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
 -- status: 404
    HTTP/1.1 404 Not Found
    date: Sun, 08 Nov 2026 22:35:46 GMT
@@ -204,7 +204,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H 
    .wrap { max-width
 
 #### G3c-prep POST unminted #6 (bucket now empty → expect 429)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/never-minted.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
 -- status: 429
    HTTP/1.1 429 Too Many Requests
    date: Sun, 08 Nov 2026 22:35:46 GMT
@@ -228,7 +228,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md -H 
    .wrap { max-wi
 
 #### G3c-1 POST viewA WITH session, bucket EXHAUSTED → 303 here proves session bypass precedes rate limiter
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Cookie: ensemble_sid=hmtKePcP4xltbmhyggYq60U6wtGhfjk5bSwgdr_rtms --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Cookie: ensemble_sid=hmtKePcP4xltbmhyggYq60U6wtGhfjk5bSwgdr_rtms --data code=feqdgj
 -- status: 303
    HTTP/1.1 303 See Other
    date: Sun, 08 Nov 2026 22:35:46 GMT
@@ -243,7 +243,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
 
 
 #### G3c-2 POST viewA NO session, correct code, bucket STILL exhausted → expect 429 (proves G3c-1 was bypass)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
 -- status: 429
    HTTP/1.1 429 Too Many Requests
    date: Sun, 08 Nov 2026 22:35:46 GMT
@@ -267,7 +267,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
    .wrap { max-wi
 
 #### G3d plain GET with session — Set-Cookie audit (expect NO set-cookie: GET mints nothing)
-$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=hmtKePcP4xltbmhyggYq60U6wtGhfjk5bSwgdr_rtms http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md?probe=g3d-nocookie
+$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=hmtKePcP4xltbmhyggYq60U6wtGhfjk5bSwgdr_rtms http://<host>:<port>/views/public/g2g8matrix/matrix-a.md?probe=g3d-nocookie
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:35:46 GMT

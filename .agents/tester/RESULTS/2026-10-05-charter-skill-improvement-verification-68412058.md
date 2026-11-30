@@ -3,7 +3,7 @@
 **Date:** 2026-10-05 (UTC)
 **Verifier:** Tester (independent verification round 4)
 **Feature / branch:** `feature/charter-skill-improvement` @ `68412058c1892a12c346e6fe74cc0ff40318477c`, base `dcca056a`
-**Worktree:** `/home/nea/ensemble-src-wt-render-opt`
+**Worktree:** `<worktree>`
 **Workers (5):** `cid4-discover` `cid4-parity` `cid4-rule-table` `cid4-backlog` `cid4-mutations`
 
 ---

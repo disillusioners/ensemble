@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import tempfile
 import subprocess
 import sys
 from pathlib import Path
@@ -36,7 +37,7 @@ def run_cell(tree: str, probe: str, fixture: str, corpus: str, cell: str, ambien
         env.pop(key, None)
     env.update(ambient)
     env["PYTHONPATH"] = tree
-    out = f"/tmp/g4_crosscheck_{cell}.json"
+    out = str(Path(tempfile.gettempdir()) / f"g4_crosscheck_{cell}.json")
     cmd = [
         sys.executable,
         probe,

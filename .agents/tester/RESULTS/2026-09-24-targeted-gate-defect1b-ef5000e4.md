@@ -41,7 +41,7 @@ Method: same rails — real dev daemon (ensemble_dev), real Ari (0d0ef1f9), real
 2. `read_file` ~96-line hard cap regardless of `limit` kwarg — caller-misleading; needs truncation marker or hard error.
 
 ## Safety ledger
-Ambient-LIVE POSTGRES leak captured + scrubbed every lane; engine ensemble_dev verified; 9797/7979/8088 untouched; .env backup/restore discipline (restored at teardown, sha256 11db2814…); no fixes, no production edits; parked refs untouched; evidence logs in /tmp (daemon log, ari replies, artifacts).
+Ambient-LIVE POSTGRES leak captured + scrubbed every lane; engine ensemble_dev verified; 9797/7979/8088 untouched; .env backup/restore discipline (restored at teardown, sha256 11db2814…); no fixes, no production edits; parked refs untouched; evidence logs in `<scratch>` (daemon log, ari replies, artifacts).
 
 ## Teardown
-Dev daemon graceful on single TERM to uvicorn 1050422 (identity-gated: port+cwd+fd checks; full tree exited ≤5s; "Graceful shutdown complete"); 8079 freed. LIVE 9797 (819745) + demo 7979 (800677) alive, lstarts unchanged. `.env` restored byte-identical (sha256 11db2814…; pre-restore real-LLM copy preserved at /tmp/e2ef-env-pre-restore.env). Git: zero tracked modifications; branch fix/watch-notify-delivery-gaps @ ef5000e4 intact. Evidence preserved in /tmp (daemon log 145KB, Ari replies, M1 artifact, probe files).
+Dev daemon graceful on single TERM to uvicorn 1050422 (identity-gated: port+cwd+fd checks; full tree exited ≤5s; "Graceful shutdown complete"); 8079 freed. LIVE 9797 (819745) + demo 7979 (800677) alive, lstarts unchanged. `.env` restored byte-identical (sha256 11db2814…; pre-restore real-LLM copy preserved at `<scratch>`). Git: zero tracked modifications; branch fix/watch-notify-delivery-gaps @ ef5000e4 intact. Evidence preserved in `<scratch>` (daemon log 145KB, Ari replies, M1 artifact, probe files).

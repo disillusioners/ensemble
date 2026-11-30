@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-21
 **Target:** `fix/running-zombie-sweep` @ `9b206836917d579df0f4ae69b8ff2853082269ee` (17 commits over base `33e1ef513f3504b4c5edf11b085087cf977029c3`)
-**Worktree:** `/home/nea/ensemble-src-wt-rz-fix` (fence: `POSTGRES_DB=ensemble_dev`, `DAEMON_PORT=8079`, `ENSEMBLE_SELF_ENV=dev`)
+**Worktree:** `<worktree>` (fence: `POSTGRES_DB=ensemble_dev`, `DAEMON_PORT=8079`, `ENSEMBLE_SELF_ENV=dev`)
 **Commission:** independent functional gate — the last gate before the merge/stage HOLD. Nothing from the dev lane or the two governor councils was re-used as evidence; every number below was produced by this gate's own workers.
 
 ## Verdict
@@ -34,15 +34,15 @@ The commission named the full A–H matrix explicitly (release-gate class), so *
 
 | Lane | Instance | Scope | Skill |
 |---|---|---|---|
-| recon | `85a20e2b-4cba-4816-9800-1770dfd0d58d` | worktree/env/pack inventory (read-only, gating) | none |
-| A+B | `a23028fd-5415-4fea-80dd-076a3a2439d1` | E2E both shapes + 9 negatives + real-chain probe | none (DIY) |
-| C+D | `2255a723-c609-4dc9-a201-c33e72e441cd` | F1 negatives + guard posture + 3 unpinned probes | none (DIY) |
-| E | `d6ac7953-3498-40ef-b747-bb67d5387c36` | mutation re-proof M0–M5 (scratch worktree) | `mutation-grade-pin-review` (found via explicit search; not auto-injected) |
-| F | `22ee9775-8c25-4448-90c3-6649595e95dc` | PG-dialect confirmation (real PG 16.15) | `pg-dialect-behavioral-parity-pass`, `pg-scratch-db-independent-verification`, `sqlalchemy-predicate-claim-verification` |
-| G | `9d72b4f6-6923-4ca5-82f1-66da08dda7bb` | regression digest + RZ/f2 + census | `db599e01`, `a41b7258`, `20f916b3` (house skills, consulted mid-run) |
-| H | `373bb125-d365-448d-a700-e172ca0402b7` | honesty spot-checks | none (DIY) |
+| recon | `<uuid>` | worktree/env/pack inventory (read-only, gating) | none |
+| A+B | `<uuid>` | E2E both shapes + 9 negatives + real-chain probe | none (DIY) |
+| C+D | `<uuid>` | F1 negatives + guard posture + 3 unpinned probes | none (DIY) |
+| E | `<uuid>` | mutation re-proof M0–M5 (scratch worktree) | `mutation-grade-pin-review` (found via explicit search; not auto-injected) |
+| F | `<uuid>` | PG-dialect confirmation (real PG 16.15) | `pg-dialect-behavioral-parity-pass`, `pg-scratch-db-independent-verification`, `sqlalchemy-predicate-claim-verification` |
+| G | `<uuid>` | regression digest + RZ/f2 + census | `db599e01`, `a41b7258`, `20f916b3` (house skills, consulted mid-run) |
+| H | `<uuid>` | honesty spot-checks | none (DIY) |
 
-Scratch artifacts (not committed): `/tmp/rz-probe/` (A+B), `/tmp/rz-lane-cd-probe/` (C+D), `/tmp/rzgate/` (G), `/tmp/rzgate-T86j7I/` (F). Lane E's scratch worktree was created and removed (teardown proven: `worktree list` count back to 37, path absent).
+Scratch artifacts (not committed): `<scratch>` (A+B), `<scratch>` (C+D), `<scratch>` (G), `<scratch>` (F). Lane E's scratch worktree was created and removed (teardown proven: `worktree list` count back to 37, path absent).
 
 ---
 
@@ -56,7 +56,7 @@ Baseline: `timeout 300 env -u POSTGRES_* -u DATABASE_URL .venv/bin/pytest tests/
 |---|---|---|
 | A1 Oct-19 all-terminal shape | `TestRunningZombieCycle2TreeLeg::test_incident_shape_heals_through_the_real_guard` (:1519-1534) | `assert outcome["healed"] is True` (:1529); instance row `status == InstanceStatus.COMPLETED.value` (:1531-1533) |
 | A2 Oct-21 depth-3 idle member | `TestRunningZombiePredicate::test_stale_depth_three_member_heals` (:820-845) | `healed is True` (:841); `status == COMPLETED` (:842-844); guard log `member-alive probe … live_work=False no live task row ⇒ stale-eligible` — the heal came via **staleness expiry**, not the all-terminal short-circuit (exactly the commissioned claim) |
-| A1-real-chain | probe `/tmp/rz-probe/probe_a1_realchain.py` (4 variants) | real `_process_child_completion_and_notify_parent` invoked 1× per variant; `running → completed`, v1→2; loud line `mission_strand_healer\|running-zombie: … transitioned=completed reason=finalize_gap`; lifecycle publish awaited once |
+| A1-real-chain | probe `<scratch>` (4 variants) | real `_process_child_completion_and_notify_parent` invoked 1× per variant; `running → completed`, v1→2; loud line `mission_strand_healer\|running-zombie: … transitioned=completed reason=finalize_gap`; lifecycle publish awaited once |
 
 **Disclosure corrected (stronger than briefed).** The brief's premise — "the pack replaces `_process_child_completion_and_notify_parent` with a spy drive" — is inaccurate: that patch sits in a **negative** node (whose point is `assert drive.await_count == 0`). The A1 **positive** does not replace the chain; `_patch_drive_seams()` (:537-576) mocks only 3 upstream transcript seams (`get_instance_messages`, `get_last_assistant_timestamp`, `MainLoopBridge.run_async_no_wait`). The gate's Tier-B probe removed even those: `daemon.persistence.get_instance_messages` ran unpatched against a real checkpointer (`saver_aget_calls=1`). **The guard, the healer decision logic and the production completion chain are all real in A1.**
 
@@ -72,7 +72,7 @@ Baseline: `timeout 300 env -u POSTGRES_* -u DATABASE_URL .venv/bin/pytest tests/
 |---|---|---|
 | B1 running-with-live-child | `test_member_with_live_task_row_is_not_healed[pending\|running\|processing]` (:1859-1896) | `skip_class == "member-live-task"`; `drive.await_count == 0`; status stays `running` |
 | B2 pending-question-in-tree | `test_pending_question_is_skipped` / `test_durable_question_shadow_is_skipped` / `test_awaiting_answer_handle_blocks_the_heal` / `test_awaiting_answer_handle_probe_is_exact` | `skip_class == "pending-question"`; handle node asserts no-heal + status unchanged (no skip_class by design — the `non-terminal-task` leg fires first) |
-| B3 long legit turn (root's latest task live) | **no exact node** → probe `/tmp/rz-probe/probe_b_coverage.py` | **PARTIAL**: probe proves root NOT swept + status unchanged for `processing`/`pending`/`running` (3h old) — skip class `latest-task-not-completed`, i.e. the *leg* differs from the pack's node (which seeds a COMPLETED task as the latest, so `non-terminal-task` fires). **Behavior safe; attribution-only coverage gap** |
+| B3 long legit turn (root's latest task live) | **no exact node** → probe `<scratch>` | **PARTIAL**: probe proves root NOT swept + status unchanged for `processing`/`pending`/`running` (3h old) — skip class `latest-task-not-completed`, i.e. the *leg* differs from the pack's node (which seeds a COMPLETED task as the latest, so `non-terminal-task` fires). **Behavior safe; attribution-only coverage gap** |
 | B4 young zombie (<2h) | `test_young_zombie_is_skipped` | `skip_class == "young"`; status unchanged |
 | B5 kill-switch no-op | `test_kill_switch_is_a_complete_noop` (:1039) | `scanned == 0`, `healed == 0`, status unchanged; log-once asserted in the sibling node `test_kill_switch_warns_once_per_instance` (:1163-1189, `len(kill_switch_warnings) == 1`) — count is **level-filtered** (first tick WARN, repeat ticks DEBUG) |
 | B6 non-root | `test_non_root_running_is_skipped` | `skip_class == "not-root"` |
@@ -108,7 +108,7 @@ One scoped run: `… -k "MemberAliveCompanionLeg"` → **19 passed, 52 deselecte
 
 ## E — mutation re-proof
 
-**Verdict: PASS — 6/6 mutations MEANINGFUL, 0 ineffective pins.** Scratch worktree `/home/nea/ensemble-src-wt-rzgate-mut` (detached @ `9b2068369`, own `.venv`), removed at teardown; final revert → **71 passed**, `git diff --exit-code` clean.
+**Verdict: PASS — 6/6 mutations MEANINGFUL, 0 ineffective pins.** Scratch worktree `<worktree>` (detached @ `9b2068369`, own `.venv`), removed at teardown; final revert → **71 passed**, `git diff --exit-code` clean.
 
 | Mut | Change | Reds | Verdict | Reconciliation vs dev/brief claim |
 |---|---|---|---|---|
@@ -224,8 +224,8 @@ Proof runs: orphan-release + held-watch pins **3 passed** (2.56s); stored-watch 
 ### 📌 Observations outside this gate's scope (no action taken)
 
 - The live daemon is **v0.26.3** (`current → releases/v0.26.3`, symlink mtime 2026-10-21 10:38Z, MainPID 528942, NRestarts 0, epoch predates every lane's first command) while the project metadata still records live = v0.26.2 / v0.26.3 "not promoted". **Project KV appears stale** — flagged for the dispatcher; promote is user-nonce-gated and was not touched.
-- The main checkout `/home/nea/ensemble-src` was dirty (29→47 paths) during the window; the growth belongs to a concurrent lane (nest-ops), not this gate.
-- Lane G's evidence tree (`/tmp/rzgate/`) is outside the repo by design (its no-write mandate forbade a committed RESULTS doc); this document cites the numbers and digests.
+- The main checkout `<abs-path>` was dirty (29→47 paths) during the window; the growth belongs to a concurrent lane (nest-ops), not this gate.
+- Lane G's evidence tree (`<scratch>`) is outside the repo by design (its no-write mandate forbade a committed RESULTS doc); this document cites the numbers and digests.
 
 ## Disclosed limits
 
@@ -238,7 +238,7 @@ Proof runs: orphan-release + held-watch pins **3 passed** (2.56s); stored-watch 
 
 ## Fences held (all lanes)
 
-`ensemble_prod` — never written (Lane F: only a scratch DB `ensemble_rzgate_pg`, asserted `!= ensemble_prod` before every connect, dropped + catalog-proven gone; Lane F's one sanctioned read was `SELECT current_database()` on `ensemble_dev`). `:9797` / `ensemble-main` / `/home/nea/agents-ensemble` / `current` / `releases/` — untouched (read-only observations only). No process killed (8088 self-system intact). No daemon booted; no port bound. Shared worktree porcelain empty before and after every lane. All runs `timeout 300`-wrapped with `env -u POSTGRES_* -u DATABASE_URL` (**see F5 — this idiom is a no-op**), no `-x`, no HOME-shaped paths, no secret values printed. Scratch trees/worktrees created and removed with teardown proven (`wt-rzgate-mut`, `wt-rzgate-base` — both absent from `worktree list` at the end). No merge, no push, no touch of `latest`.
+`ensemble_prod` — never written (Lane F: only a scratch DB `ensemble_rzgate_pg`, asserted `!= ensemble_prod` before every connect, dropped + catalog-proven gone; Lane F's one sanctioned read was `SELECT current_database()` on `ensemble_dev`). `:9797` / `ensemble-main` / `<abs-path>` / `current` / `releases/` — untouched (read-only observations only). No process killed (8088 self-system intact). No daemon booted; no port bound. Shared worktree porcelain empty before and after every lane. All runs `timeout 300`-wrapped with `env -u POSTGRES_* -u DATABASE_URL` (**see F5 — this idiom is a no-op**), no `-x`, no HOME-shaped paths, no secret values printed. Scratch trees/worktrees created and removed with teardown proven (`wt-rzgate-mut`, `wt-rzgate-base` — both absent from `worktree list` at the end). No merge, no push, no touch of `latest`.
 
 ## Recommendation
 
@@ -247,4 +247,4 @@ Proof runs: orphan-release + held-watch pins **3 passed** (2.56s); stored-watch 
 Before/with the merge, the leader should route: **F1** (one-line flush + pin — honesty), **F2** (row-9 hold pin), **F4** (4 missing pins), **F5** (house-wide env-scrub idiom — affects every lane in this house, not just this branch), and optionally **N1/N2** (doc re-point + mutation-table attribution). **F3** is a comment improvement. None of these require re-running the matrix; F1/F2/F4 are additive test/observability work, F5 is a fence correction.
 
 ---
-*Gate executed by the tester (independent verification lane). 6 lanes + 1 gating recon, 0 re-dispatches, 0 timeouts, 0 production-code edits, 0 promotes, 0 writes outside `/tmp` scratch + this document.*
+*Gate executed by the tester (independent verification lane). 6 lanes + 1 gating recon, 0 re-dispatches, 0 timeouts, 0 production-code edits, 0 promotes, 0 writes outside `<scratch>` scratch + this document.*

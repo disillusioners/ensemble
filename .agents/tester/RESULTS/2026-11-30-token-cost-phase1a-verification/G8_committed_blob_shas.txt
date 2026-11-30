@@ -1,5 +1,5 @@
 G8 — committed blob shas at HEAD
-WT=/home/nea/ensemble-src-wt-tc-p1a
+WT=<worktree>
 HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970
 base=10f4a0261ae36d4c45f89af8c7006846d11a0e49
 object format: sha1

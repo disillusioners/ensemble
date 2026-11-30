@@ -95,7 +95,7 @@ FC9 (baseline vs current):
   developer  growth=  -4384 pct=-0.222 pass=True
   reviewer   growth=  -4384 pct=-0.199 pass=True
   tester     growth=  -4384 pct=-0.181 pass=True
-snapshot written to /tmp/R3_G6b_current_det_1.json
+snapshot written to <scratch>
 FC9: PASS
 === Phase 1a deltas (baseline -> current), REAL 5-set, scope_on leg ===
   aegis              o200k   6903 ->   2224  delta= -4679

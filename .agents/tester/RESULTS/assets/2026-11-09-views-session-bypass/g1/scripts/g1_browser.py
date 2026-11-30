@@ -20,11 +20,11 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-FENCE = open("/tmp/g1fence.ready").read().strip()
-assert FENCE.startswith("/tmp/g1lv."), FENCE
+FENCE = open("<scratch>").read().strip()
+assert FENCE.startswith("<scratch>"), FENCE
 
-EV = sys.argv[1] if len(sys.argv) > 1 else "/tmp"
-BASE = "https://127.0.0.1:8443"
+EV = sys.argv[1] if len(sys.argv) > 1 else "<scratch>"
+BASE = "https://<host>:<port>"
 VIEW_PATH = "/views/public/g1root1/gate.md"
 URL = BASE + VIEW_PATH
 CODE = open(os.path.join(FENCE, "passcode")).read().strip()
@@ -84,7 +84,7 @@ def main() -> int:
         # this lib version is absent; the full browser binary works headless).
         exe = os.environ.get(
             "G1_CHROME",
-            "/home/nea/.cache/ms-playwright/chromium-1223/chrome-linux64/chrome",
+            "<abs-path>",
         )
         browser = p.chromium.launch(
             headless=True,
@@ -125,7 +125,7 @@ def main() -> int:
             ),
             "cookie_names": sorted(c["name"] for c in ctx.cookies()),
         }
-        page.screenshot(path="/tmp/board_before.png", full_page=True)
+        page.screenshot(path="<scratch>", full_page=True)
         page.screenshot(path=os.path.join(EV, "board_before.png"), full_page=True)
 
         # ── step 6: REAL form navigation (type + click submit) ──────────────
@@ -154,7 +154,7 @@ def main() -> int:
             ),
             "cookie_names": sorted(c["name"] for c in ctx.cookies()),
         }
-        page.screenshot(path="/tmp/board_after.png", full_page=True)
+        page.screenshot(path="<scratch>", full_page=True)
         page.screenshot(path=os.path.join(EV, "board_after.png"), full_page=True)
 
         records["cookies_after"] = [

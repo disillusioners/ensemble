@@ -1,7 +1,7 @@
-=== renderer output: /tmp/tc-p1a-base-run ===
-{"chars": 369, "cl100k_tokens": 83, "context_messages": "/tmp/tc-p1a-base-run/daemon/services/context_messages.py", "head": "Matched Project Blueprints: compact index \u2014 call blueprint_get(<id>) for full co", "render_sha256": "566fa7e37496b4a83b88b6234a7beed78d03616b70d69ed9c8ff1605e7cec898", "tree": "/tmp/tc-p1a-base-run"}
-=== renderer output: /home/nea/ensemble-src-wt-tc-p1a ===
-{"chars": 369, "cl100k_tokens": 83, "context_messages": "/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py", "head": "Matched Project Blueprints: compact index \u2014 call blueprint_get(<id>) for full co", "render_sha256": "566fa7e37496b4a83b88b6234a7beed78d03616b70d69ed9c8ff1605e7cec898", "tree": "/home/nea/ensemble-src-wt-tc-p1a"}
+=== renderer output: <scratch> ===
+{"chars": 369, "cl100k_tokens": 83, "context_messages": "<scratch>", "head": "Matched Project Blueprints: compact index \u2014 call blueprint_get(<id>) for full co", "render_sha256": "566fa7e37496b4a83b88b6234a7beed78d03616b70d69ed9c8ff1605e7cec898", "tree": "<scratch>"}
+=== renderer output: <worktree> ===
+{"chars": 369, "cl100k_tokens": 83, "context_messages": "<worktree>/daemon/services/context_messages.py", "head": "Matched Project Blueprints: compact index \u2014 call blueprint_get(<id>) for full co", "render_sha256": "566fa7e37496b4a83b88b6234a7beed78d03616b70d69ed9c8ff1605e7cec898", "tree": "<worktree>"}
 === compact renderer SOURCE segment sha (BASE blob vs HEAD blob) ===
 BASE chars= 1086 sha256= edc6ba0d0d423bcb9d261d7a096aa29a68cc1856a18ac85e953dce0bc8d099cc
 HEAD chars= 1086 sha256= edc6ba0d0d423bcb9d261d7a096aa29a68cc1856a18ac85e953dce0bc8d099cc

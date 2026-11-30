@@ -3,7 +3,7 @@
 **Date:** 2026-09-09
 **Branch:** `feature/maintenancer-agent` @ `012de252` (LOCAL, not pushed; W3-P5 tip; lineage a6b0ac0f → spec 2cb8e672 → W1 … 28efe5c4 → W2 2f17e823 → 012de252)
 **Base (whole branch):** `a6b0ac0f` (`latest`, v0.12.4)
-**Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-maintenancer-a` (drift-pinned branch+HEAD before EVERY invocation on every worker; `daemon.__file__` verified worktree-local on every pack; `git status --porcelain` clean at every worker's exit)
+**Worktree:** `<abs-path>` (drift-pinned branch+HEAD before EVERY invocation on every worker; `daemon.__file__` verified worktree-local on every pack; `git status --porcelain` clean at every worker's exit)
 **Prior gates inherited:** W1 PASS @ `28efe5c4` + appendix (RESULTS/2026-09-09-w1-maintenancer-full-regression.md), W2 PASS @ `2f17e823` (RESULTS/2026-09-09-w2-maintenancer-gate-regression.md) — base-attribution table and pre-existing families carried forward unchanged; re-check trigger (new failure in family files) NEVER fired.
 **Workers:** 13 — statics `4e6e5c94` (st-w3diff) / `fe753721` (st-census) / `c2de014e` (st-docs); packs `fb0692ad` (p-agent) / `c74e3d54` (p-kb-pins) / `357fa56a` (p-ensdb-sqlite) / `d79f17ca` (p-ensdb-pg) / `d84cd2be` (p-integration) / `cd21bfcf` (p-affected) / `b9b078aa` (p-registration) / `a1d4c665` (p-integrity) / `1d7ba6e4` (p-e2e) / `841a3212` (p-leader). All verify-only: zero source/test edits, zero commits, zero pushes anywhere.
 
@@ -90,7 +90,7 @@ Count reconciliations: p-kb-pins expected 74 (W2 baseline) → actual 80 (+6 = W
 
 ## Environment Notes
 
-- PG path B (docker daemon down): disposable PG 14.22 via homebrew binaries, `/tmp/w3-pgdata`, port 15432; POSTGRES_* prod env scrubbed before every command; teardown verified. psycopg2-binary already venv-present from W1 (no installs this gate).
+- PG path B (docker daemon down): disposable PG 14.22 via homebrew binaries, `<scratch>`, port 15432; POSTGRES_* prod env scrubbed before every command; teardown verified. psycopg2-binary already venv-present from W1 (no installs this gate).
 - No source/test edits, no commits, no pushes anywhere (all 13 workers verify-only; worktree clean at every exit).
 - Dispatcher path typo caught by worker existence-check (report_integrity_prompts lives at `tests/unit/`, not `tests/unit/tools/`) — worker self-corrected before invocation; lesson recorded.
 

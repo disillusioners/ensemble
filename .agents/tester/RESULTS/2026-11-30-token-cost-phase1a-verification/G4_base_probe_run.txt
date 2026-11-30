@@ -1,1 +1,1 @@
-wrote /tmp/g4_base_probe.json cells=['C1_prog_unset_scope_unset', 'C2_prog_unset_scope_0', 'C3_prog_0_scope_unset', 'C4_prog_0_scope_0'] receivers=51
+wrote <scratch> cells=['C1_prog_unset_scope_unset', 'C2_prog_unset_scope_0', 'C3_prog_0_scope_unset', 'C4_prog_0_scope_0'] receivers=51

@@ -1,12 +1,12 @@
 # Test Report: P2.1 Linux Atomic-Flip Drill (sandbox rung)
 
 Date: 2026-09-21T15:0x UTC (session)
-Instance IDs: f8e682ba-95a3-47a0-876e-42cb08ddb0fb (sanity tally, `test-pack-execution`) · 84adeb01-dfb3-4566-ac97-10b060a9a378 (drill, `e2e-test`)
+Instance IDs: `<uuid>` (sanity tally, `test-pack-execution`) · `<uuid>` (drill, `e2e-test`)
 Branch under test: `fix/portable-atomic-flip-linux` @ `a89c56cb` (base latest @ 246b7325) + gate-owned drill-fixture commit `becf782f` (1 line)
 
 ## Summary
 - Sanity unit tally: **36/36 PASS** (`tests/test_atomic_flip.sh`, 1s)
-- E2E drill (sandbox `/home/nea/agents-ensemble-dev`, port 8388): **DRILL-CLEAN for the fix under test**
+- E2E drill (sandbox `<abs-path>`, port 8388): **DRILL-CLEAN for the fix under test**
 - New pre-existing GNU-host defects found (production pipeline source, NOT caused by fix, NO-FIX authorization honored): 2 (1 blocker-class for orphan-recovery paths)
 - Quick fixes applied: 1 (drill script fixture, commit `becf782f`)
 - Quarantined: 0 (T9 drill row FAIL = environmental `make(1)` missing on host — drill-script row, not a pack test)
@@ -22,9 +22,9 @@ Full suite not warranted. Change set = `scripts/upgrade/lib.sh` atomic flip + la
 ## Gate 2 — E2E drill (worker 84adeb01)
 
 ### Invocations (all env-scrubbed: `-u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_PASSWORD -u POSTGRES_PORT -u POSTGRES_USER -u PORT`; ambient leak CONFIRMED present on this host: `PORT=9797 POSTGRES_DB=ensemble_prod POSTGRES_HOST=10.44.0.2` — scrub is load-bearing)
-1. Scripted drill: `HOME=$(mktemp -d) timeout 1500 bash test/drills/p21_upgrade_pipeline_drill.sh /tmp/p21-drills/gnu1` (runbook §1.4 isolated-HOME; §0.4 ps-anchored live-pid checkpoint)
-2. Manual DR-4(d)/T7 sweep fallback: `timeout 1500 bash /tmp/p21-drills/gnu1-mansweep/run.sh` (per-step: stage 240s / promote 300s)
-3. Baseline stage v0.13.8: `ENSEMBLE_ROLLBACK_SAFE=1 VERSION=v0.13.8 TARGET=sandbox INSTALL_DIR=/home/nea/agents-ensemble-dev PORT=8388 timeout 900 bash scripts/upgrade/stage.sh sandbox` (stale `dist/` removed first; FL-29 detach-to-tag restored immediately)
+1. Scripted drill: `HOME=$(mktemp -d) timeout 1500 bash test/drills/p21_upgrade_pipeline_drill.sh <scratch>` (runbook §1.4 isolated-HOME; §0.4 ps-anchored live-pid checkpoint)
+2. Manual DR-4(d)/T7 sweep fallback: `timeout 1500 bash <scratch>` (per-step: stage 240s / promote 300s)
+3. Baseline stage v0.13.8: `ENSEMBLE_ROLLBACK_SAFE=1 VERSION=v0.13.8 TARGET=sandbox INSTALL_DIR=<abs-path> PORT=8388 timeout 900 bash scripts/upgrade/stage.sh sandbox` (stale `dist/` removed first; FL-29 detach-to-tag restored immediately)
 4. Baseline promote v0.13.8: `ENSEMBLE_PROMOTE_SOAK_S=30 … promote.sh sandbox`
 5. **THE FLIP** — promote v0.13.9: `ENSEMBLE_PROMOTE_SOAK_S=30 VERSION=v0.13.9 … promote.sh sandbox`
 6. Rollback: `TARGET=sandbox INSTALL_DIR=… PORT=8388 timeout 600 bash scripts/upgrade/rollback.sh sandbox`
@@ -34,8 +34,8 @@ Full suite not warranted. Change set = `scripts/upgrade/lib.sh` atomic flip + la
 - **b. FLIP**: `upgrade-promote[sandbox]: current -> releases/v0.13.9 (atomic flip)` — NO `mv: invalid option -- 'h'` in ANY of ~25 flips; post-flip `readlink current` → `releases/v0.13.9`; exit 0, `COMMITTED: current=v0.13.9 previous=v0.13.8`
 - **c. Health (v0.13.9)**: `livez OK: {"status":"alive","uptime_seconds":1.33…,"version":"0.13.9"}` · `readyz OK: {"status":"ready","components":{"database":true,"queue_freshness":true,"services":true},"detail":{"reasons":[],…}}` · `version verify OK: 0.13.9` · soak 30s green
 - **d. Rollback**: `target: journal previous = v0.13.8` → `current -> releases/v0.13.8 (atomic flip)` → re-gate `livez OK "version":"0.13.8"`, `readyz OK "reasons":[]` → `rollback complete: current=v0.13.8 serving 0.13.8; window count 1/3`, exit 0; post-rollback `readlink current` → `releases/v0.13.8`
-- **e. Journal**: post-flip `{current:"v0.13.9", previous:"v0.13.8", in_flight:null}` + history `promote v0.13.9 committed (gate+soak green; previous=v0.13.8)`; final `{current:"v0.13.8", previous:"v0.13.9", in_flight:null, rollback_window_count:{24h:1}, cooldown_until:null, quarantined:[]}` + history `manual rollback → v0.13.8 (re-gate green; window count 1/3)`. Full transcripts: `/tmp/p21-drills/gnu1/`, `/tmp/p21-drills/gnu1-mansweep/`
-- **Isolation**: live-pid checkpoint (§0.4) byte-identical start vs end (30646/30668/30696, `*:9797`); demo never touched; pid files `/tmp/p21-drills/gnu1/live-pid-{start,end}.txt`
+- **e. Journal**: post-flip `{current:"v0.13.9", previous:"v0.13.8", in_flight:null}` + history `promote v0.13.9 committed (gate+soak green; previous=v0.13.8)`; final `{current:"v0.13.8", previous:"v0.13.9", in_flight:null, rollback_window_count:{24h:1}, cooldown_until:null, quarantined:[]}` + history `manual rollback → v0.13.8 (re-gate green; window count 1/3)`. Full transcripts: `<scratch>`, `<scratch>`
+- **Isolation**: live-pid checkpoint (§0.4) byte-identical start vs end (30646/30668/30696, `*:9797`); demo never touched; pid files `<scratch>{start,end}.txt`
 
 ### Per-phase results
 | Phase | Result |
@@ -67,7 +67,7 @@ Scripted drill itself: `timeout 1500` tripped mid-Phase-F (exit 124) — budget 
 ## Sandbox end-state changes (leader must know)
 - `current → releases/v0.13.8` (LKG post-rollback), daemon healthy on 8388
 - releases/: v0.13.8 + v0.13.9; journal anchored (current=v0.13.8, previous=v0.13.9, window 1/3)
-- Throwaway local PG on 127.0.0.1:54329 (DB `ensemble_sandbox`, data `/tmp/p21-sbx-pg`) STILL RUNNING to keep sandbox bootable (sandbox .env had no PG config; `.env.pre-drill-backup` retained). Stop: `pg_ctl -D /tmp/p21-sbx-pg/pgdata stop`
+- Throwaway local PG on `<host>`:`<port>` (DB `ensemble_sandbox`, data `<scratch>`) STILL RUNNING to keep sandbox bootable (sandbox .env had no PG config; `.env.pre-drill-backup` retained). Stop: `pg_ctl -D <scratch> stop`
 - `config.yaml` copied into INSTALL_DIR (was missing; promote halt-no-previous root cause)
 
 ## Overall Status

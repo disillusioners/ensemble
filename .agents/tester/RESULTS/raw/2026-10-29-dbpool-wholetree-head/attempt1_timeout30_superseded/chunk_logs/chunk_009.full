@@ -13,53 +13,53 @@ tests/message_queue_redesign/test_task_retry_models.py: 19 warnings
 tests/message_queue_redesign/test_task_retry_repository.py: 209 warnings
 tests/message_queue_redesign/test_timeout_retry_e2e.py: 110 warnings
 tests/message_queue_redesign/test_usage_limit_deferral.py: 119 warnings
-  /home/nea/ensemble-src/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:952: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+  <canonical-venv>:952: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
     cursor.execute(statement, parameters)
 
 tests/message_queue_redesign/test_usage_limit_worker_seam.py::TestInWindowDeferral::test_persisted_anchor_used_not_reStamped
-  /home/nea/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/unittest/mock.py:2253: RuntimeWarning: coroutine 'cancel_bus_watchers_for_task_async' was never awaited
+  <abs-path>:2253: RuntimeWarning: coroutine 'cancel_bus_watchers_for_task_async' was never awaited
     def __init__(self, name, parent):
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/message_queue_redesign/test_usage_limit_worker_seam.py::TestTerminalComposition::test_race_lost_silent_and_anchor_kept
-  /home/nea/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/unittest/mock.py:2253: RuntimeWarning: coroutine 'notify_work_watchers' was never awaited
+  <abs-path>:2253: RuntimeWarning: coroutine 'notify_work_watchers' was never awaited
     def __init__(self, name, parent):
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/message_queue_redesign/test_usage_limit_worker_seam.py::TestHandlerRobustness::test_handler_body_failure_never_raises
-  /home/nea/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/traceback.py:521: RuntimeWarning: coroutine 'cancel_bus_watchers_for_task_async' was never awaited
+  <abs-path>:521: RuntimeWarning: coroutine 'cancel_bus_watchers_for_task_async' was never awaited
     def format_frame_summary(self, frame_summary, **kwargs):
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/message_queue_redesign/test_waiting_for_atomic.py::TestWaitingForIncrementAtomic::test_increment_increases_by_one
-  /home/nea/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/typing.py:2394: RuntimeWarning: coroutine 'cancel_bus_watchers_for_task_async' was never awaited
+  <abs-path>:2394: RuntimeWarning: coroutine 'cancel_bus_watchers_for_task_async' was never awaited
     def cast(typ, val):
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/message_queue_redesign/test_worker_timeout.py::TestTimeoutMonitorLifecycle::test_monitor_stopped_on_success
-  /home/nea/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/inspect.py:2517: RuntimeWarning: coroutine 'MockTaskProcessor.run_task.<locals>._run' was never awaited
+  <abs-path>:2517: RuntimeWarning: coroutine 'MockTaskProcessor.run_task.<locals>._run' was never awaited
     _get_signature_of = functools.partial(_signature_from_callable,
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/message_queue_redesign/test_worker_timeout.py::TestWorkerRetryWorkflow::test_timeout_cancellation_triggers_retry
-  /home/nea/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/pkgutil.py:499: RuntimeWarning: coroutine 'MockTaskProcessor.run_task.<locals>._run' was never awaited
+  <abs-path>:499: RuntimeWarning: coroutine 'MockTaskProcessor.run_task.<locals>._run' was never awaited
     m = _NAME_PATTERN.match(name)
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/message_queue_redesign/test_worker_timeout.py::TestOriginalSourcePreservation::test_process_message_processor_dispatches_with_original_source
-  /home/nea/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/unittest/mock.py:458: RuntimeWarning: coroutine 'MockTaskProcessor.run_task.<locals>._run' was never awaited
+  <abs-path>:458: RuntimeWarning: coroutine 'MockTaskProcessor.run_task.<locals>._run' was never awaited
     new = type(cls.__name__, bases, {'__doc__': cls.__doc__})
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
 
 tests/migration/test_auth_tables_g2_2.py::TestPgCreateAllIndexParity::test_pg_tables_and_indexes_materialize
-  /home/nea/ensemble-src/.venv/lib/python3.13/site-packages/psycopg/_wrappers.py:122: RuntimeWarning: coroutine 'MockTaskProcessor.run_task.<locals>._run' was never awaited
+  <canonical-venv>:122: RuntimeWarning: coroutine 'MockTaskProcessor.run_task.<locals>._run' was never awaited
     class Oid(int):
   Enable tracemalloc to get traceback where the object was allocated.
   See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.

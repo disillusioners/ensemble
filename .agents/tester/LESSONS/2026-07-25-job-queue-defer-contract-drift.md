@@ -22,7 +22,7 @@ but left **two sister tests** in `tests/job_queue/test_seam_invariants.py` stale
 
 ## Verification (NOT an authz regression)
 - `git blame` pinpointed `45c068f9` as the predicate-narrowing commit.
-- Worker created a temporary worktree at `/tmp/authz-parent` checked out at the **parent**
+- Worker created a temporary worktree at `<scratch>` checked out at the **parent**
   commit `393cfef5` (before the authz commit) and ran the same tests → **both failed
   identically**. Confirms pre-existing, not introduced by the authz refactor.
 - Worktree cleaned up via `git worktree remove`.

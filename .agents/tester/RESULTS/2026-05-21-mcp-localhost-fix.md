@@ -29,8 +29,8 @@
 
 | # | Behavior | Result |
 |---|----------|--------|
-| 1 | `localhost:4123` accepted (default `allow_local=true`) | ✅ PASS |
-| 2 | `127.0.0.1:4123` accepted (default) | ✅ PASS |
+| 1 | `<host>:<port>` accepted (default `allow_local=true`) | ✅ PASS |
+| 2 | `<host>:<port>` accepted (default) | ✅ PASS |
 | 3 | `10.0.0.1:4123` accepted (default) | ✅ PASS |
 | 4 | `192.168.1.1:4123` accepted (default) | ✅ PASS |
 | 5 | `169.254.169.254` BLOCKED (cloud metadata) | ✅ PASS |
@@ -48,7 +48,7 @@
 ### Browser Automation Test
 - dev.sh started successfully on port 8079, ran stable 30s+
 - Navigated to Settings → MCP Servers → Add Server dialog
-- Entered config with `http://localhost:4123/v1/mcp/zai-web-read`
+- Entered config with `http://<host>:<port>/v1/mcp/zai-web-read`
 - **Backend logs confirmed**: Connection was attempted to localhost → 401 Unauthorized (NOT blocked by SSRF)
 - This proves the fix works: localhost URLs now pass SSRF validation
 

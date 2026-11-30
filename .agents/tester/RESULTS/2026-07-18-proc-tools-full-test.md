@@ -41,7 +41,7 @@ Sessions: proc-unit-test, tools-regression-test, proc-integration-test, proc-edg
 
 ### Pack 3: proc_integration_smoke_test — ✅ PASS (6/6 steps)
 - **Session**: proc-integration-test
-- **Script**: `/tmp/proc_integration_smoke.py` (throwaway, real BackgroundProcessManager singleton, no mocking)
+- **Script**: `<scratch>` (throwaway, real BackgroundProcessManager singleton, no mocking)
 - **Result**: 6/6 steps passed in ~12s wall-clock
 
 | # | Scenario | Outcome | Evidence |
@@ -55,7 +55,7 @@ Sessions: proc-unit-test, tools-regression-test, proc-integration-test, proc-edg
 
 ### Pack 4: proc_edge_cases_test — ✅ PASS (5/5 cases)
 - **Session**: proc-edge2
-- **Script**: `/tmp/proc_edge_cases.py` (throwaway)
+- **Script**: `<scratch>` (throwaway)
 - **Result**: 5/5 edge cases passed in ~8s wall-clock
 - **proc_run timeout arg name**: `timeout` (internal `start_process` uses `timeout_seconds`)
 

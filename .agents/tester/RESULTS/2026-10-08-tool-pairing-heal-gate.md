@@ -1,7 +1,7 @@
 # Test Report: TOOL-PAIRING FULL-HISTORY HEAL — Official Tester Gates
 
 Date: 2026-10-08 (18:16Z gate open → 19:2xZ certified close)
-Branch: `fix/tool-pairing-full-history-heal` @ `86c1bc041` (commissioned tip) + 2 test-lane commits (`11aec6d0` packs/docs registration, `a597fe6a` G3 mock) → tested HEAD `a597fe6ae`. Base: `9be991d56` (v0.18.3 tip). Worktree: `/home/nea/ensemble-src-wt-pairing-heal` (Python 3.14.7, daemon-import fence verified; 3.13 rot not applicable).
+Branch: `fix/tool-pairing-full-history-heal` @ `86c1bc041` (commissioned tip) + 2 test-lane commits (`11aec6d0` packs/docs registration, `a597fe6a` G3 mock) → tested HEAD `a597fe6ae`. Base: `9be991d56` (v0.18.3 tip). Worktree: `<worktree>` (Python 3.14.7, daemon-import fence verified; 3.13 rot not applicable).
 Incident class: 03d7657f — 2013-bricking via mid-list unanswered tool_call (dup tool_call_id from 10-02 regen/failover) under strict-provider routing.
 Worker instances: 92131d86 (discovery), ab6f400d (pack-creator), b1b8a0af (G3 mock author), 55011756/cb101f71 (tph44 ✝), fbf20aa2 (d1_seam), 020a5aeb (graph_retry), 48b7f088/c4486423 (injection), 6dd1ea6e (compaction), 5dbbae18 (llm_error_classifier), 51d5092c (instance_tools), 03c449af (dev_sh_static), 49787f30 (jq_full), 0b1d9463 (A/B base leg), 47414032 (boot smoke), ae32db7f (concurrency_atomic), 6d529781 (G3 re-chart). ✝ = rate-limit deaths.
 
@@ -54,7 +54,7 @@ Full gate per commission (big/critical: daemon/graph.py +538 lines, new 829-line
 
 ## jq_full RED — A/B base attribution (the only RED)
 
-Base leg: scratch worktree `/tmp/tph-ab-base` @ `9be991d56` detached (venv fence verified, 3.14.7), byte-identical pack invocation (md5-matched script copy).
+Base leg: scratch worktree `<scratch>` @ `9be991d56` detached (venv fence verified, 3.14.7), byte-identical pack invocation (md5-matched script copy).
 **Verdict: 16/16 PRE-EXISTING, 0 branch-caused, 0 base-only reds. Identical counts both sides (16F/1992P/38S; 72.2s vs 74.5s).**
 Red set (all base-identical): terminal_write_census ×2 (unlisted site `daemon/manager.py:6010` + 14 stale `hooked_at` refs), watcher-repo `settled`-state fixtures ×3, tool-count 22→24 + `job_resume`-after-`job_answer` ordering ×2, `task_processor.py:1079` JSON-serialization MagicMock ×3, `fake_sync` 5-vs-6 arity ×2, py3.14 event-loop + hardcoded-macOS-path + PG boolean/int parity ×3.
 Attribution context: this branch's diff does NOT touch manager.py / task_processor.py / job_queue_service.py / child_reports.py / job_recovery_service.py — the red surface is the v0.18.3 merge wave on `latest` (compaction R1+R2, live-views, upgrade-resilience cures) landing without jq_full fixture updates; last recorded jq_full run (2026-10-07 @ dc17a9142) predates it. **→ `latest` test debt, non-blocking for this branch, reported upward.**
@@ -67,7 +67,7 @@ Attribution context: this branch's diff does NOT touch manager.py / task_process
 
 ## Quick fixes applied
 
-- 47414032 (boot smoke): `test/packs/pairing_heal_boot_smoke_mock_test.sh` +3/−2 — PG16 unix-socket lock in `/var/run/postgresql/` (permission denied) → scratch-dir socket via `initdb -c unix_socket_directories` + `pg_ctl -o -k` (PG16 rejects `--unix-socket-directories` on initdb). Pack-infra only, zero production code.
+- 47414032 (boot smoke): `test/packs/pairing_heal_boot_smoke_mock_test.sh` +3/−2 — PG16 unix-socket lock in `<abs-path>` (permission denied) → scratch-dir socket via `initdb -c unix_socket_directories` + `pg_ctl -o -k` (PG16 rejects `--unix-socket-directories` on initdb). Pack-infra only, zero production code.
 
 ## ensure.md Validation Results
 

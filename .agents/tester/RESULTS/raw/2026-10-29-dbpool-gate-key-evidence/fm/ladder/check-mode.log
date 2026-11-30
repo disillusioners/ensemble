@@ -1,5 +1,5 @@
 # db-pool gate ladder — interpreter certification
-/home/nea/ensemble-src-wt-tdbp-gate/daemon/__init__.py 9.0.2
+<worktree>/daemon/__init__.py 9.0.2
 ── G0 ──────────────────────────────────────────────
 G0: PASS (BASELINE.md present; both literals resolved — idle-in-txn DISABLED per D-47; the state_change−xact_start metric withdrawn, xact_age_s recorded per D-48)
 ── G1.1 ──────────────────────────────────────────────

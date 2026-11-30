@@ -7,10 +7,10 @@ remove_rc=0
 --- dir exists? (expect NO) ---
 NO
 --- FAKE_HOME cleanup ---
-REMOVED /tmp/g5-fh-base-SYeHxW
-REMOVED /tmp/g5-fh-head-4NYV3W
-REMOVED /tmp/g5-fh-pytest1-zKJB57
-REMOVED /tmp/g5-fh-pytest2-Z3tTgF
+REMOVED <scratch>
+REMOVED <scratch>
+REMOVED <scratch>
+REMOVED <scratch>
 --- WT status porcelain (expected dirt) ---
  M .agents/tidier/notes.md
 ?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/

@@ -2918,7 +2918,7 @@
       "switch_readers_env_at_call_time": true
     }
   },
-  "context_messages_file": "/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py",
+  "context_messages_file": "<worktree>/daemon/services/context_messages.py",
   "encoder_status": {
     "available": true,
     "source": "loader",
@@ -2941,7 +2941,7 @@
       "Frontend Architecture",
       "Self-Upgrade Pipeline (Shell Substrate)"
     ],
-    "path": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/blueprints/real-matched-set.json",
+    "path": "<worktree>/tests/benchmarks/fixtures/blueprints/real-matched-set.json",
     "row_count": 5,
     "scores": [
       1.0,
@@ -3086,14 +3086,14 @@
     "chars_match_manifest": true,
     "expected_chars": 664,
     "expected_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
-    "file": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/task_texts/task-01.txt",
-    "manifest": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/task_texts/manifest.json",
+    "file": "<worktree>/tests/benchmarks/fixtures/task_texts/task-01.txt",
+    "manifest": "<worktree>/tests/benchmarks/fixtures/task_texts/manifest.json",
     "manifest_sha256": "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377",
     "sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
     "sha256_matches_manifest": true,
     "source": "corpus[0] (task-01)",
     "whitespace_tokens": 86
   },
-  "tree": "/home/nea/ensemble-src-wt-tc-p1a",
+  "tree": "<worktree>",
   "tree_head": "ad5c6342665ed962eb8dacef45807920eb482c03"
 }

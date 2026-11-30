@@ -2,7 +2,7 @@
 
 - **Date:** 2026-10-31
 - **Commission:** Phase-2 Tier-1 blast-radius gate, delta run (skill-search fusion)
-- **Worktree:** `/home/nea/ensemble-src-wt-project-skill-loader` (`feature/project-skill-loader`)
+- **Worktree:** `<worktree>` (`feature/project-skill-loader`)
 - **HEAD:** `0c4464ebe388da038750b70c17b4b8e4ba85dd4b` · **TRUE BASE:** `b56444244` · **Phase-2 delta base:** `1aacdb5c5` (Phase-1 gate evidence)
 - **Delta:** 3 commits, 11 files, **+2089 / −16**; shipped-tree change = `daemon/services/skill_search_service.py` **+468/−7 (confirmed exactly)** + 4 new test files; **ZERO migrations** (confirmed empty)
 - **Recipe:** `blast-radius-leg` **v1.0.1** + `failed-digest-equality-gate` **v1.0.1** — both loaded deterministically; v1.0.1 text VERIFIED to contain all three Phase-1 folds before running
@@ -53,7 +53,7 @@ The v1.0.1 recipe's own language was used this run (not an improvised equivalent
 
 ## 3. Slicing proof (executed == declared)
 
-Executed by the replacement legs lane against two detached worktrees (`/home/nea/ensemble-src-wt-p2-base` @ `b56444244`, `…-head` @ `0c4464ebe`), per-tree `.venv` (Python 3.14.7), `daemon.__file__` asserted inside each tree.
+Executed by the replacement legs lane against two detached worktrees (`<worktree>` @ `b56444244`, `…-head` @ `0c4464ebe`), per-tree `.venv` (Python 3.14.7), `daemon.__file__` asserted inside each tree.
 
 - **BASE D2 = 273 collected** (rc=0): sqlite_guards 10 · legacy_ledger_shadow 2 · dup_prefix_guard 6 · skill_repository 103 · skill_embedding_service 50 · skill_store_service 30 · **skill_search_service 43** · ensure_deferred_schema_pin 7 · idle_gate_parity 1 · stored_watches_parity 6 · board_index_parity 15.
 - **HEAD D2 = 273** — per-file counts **identical to BASE on all 11 files, diff-verified** (not eyeballed).
@@ -113,8 +113,8 @@ Digest form: sorted node ids with the `FAILED `/`ERROR ` prefixes stripped, capt
 
 | | sha256 | meaning |
 |---|---|---|
-| BASE `/tmp/p2r-base.nodeids.txt` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | empty input (sha256 of empty) |
-| HEAD `/tmp/p2r-head.nodeids.txt` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | empty input |
+| BASE `<scratch>` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | empty input (sha256 of empty) |
+| HEAD `<scratch>` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | empty input |
 
 `cmp` rc=**0** (byte-identical) · `comm -23` (base-only → FIXED) = **EMPTY** · `comm -13` (head-only → **NET-NEW**) = **EMPTY**. No ERROR ids exist to explain.
 

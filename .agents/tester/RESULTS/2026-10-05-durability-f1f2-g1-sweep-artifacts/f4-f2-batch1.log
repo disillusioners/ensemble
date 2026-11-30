@@ -1,15 +1,15 @@
 === F-2 RE-GATE (pin b1d222e6) — BATCH 1 (PG/integration, -m postgres) ===
 START_TIME=2026-10-05T07:09:37+00:00
-WORKDIR=/home/nea/ensemble-src-wt-durability
+WORKDIR=<worktree>
 HEAD=b1d222e636f562b21425ed1051831d7370dea89f
 PIN=b1d222e6
 ACTIVE_CONN_AT_START=0
 ---
 ============================= test session starts ==============================
-platform linux -- Python 3.13.15, pytest-9.0.2, pluggy-1.6.0 -- /home/nea/ensemble-src-wt-auto-continue/.venv/bin/python3
+platform linux -- Python 3.13.15, pytest-9.0.2, pluggy-1.6.0 -- <worktree>/.venv/bin/python3
 cachedir: .pytest_cache
 hypothesis profile 'default'
-rootdir: /home/nea/ensemble-src-wt-durability
+rootdir: <worktree>
 configfile: pyproject.toml
 plugins: anyio-4.12.1, hypothesis-6.165.10, asyncio-1.3.0, mock-3.15.1, xdist-3.8.0, langsmith-0.7.7, timeout-2.4.0
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function

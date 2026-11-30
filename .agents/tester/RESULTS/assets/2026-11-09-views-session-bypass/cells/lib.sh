@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # DEGRADATION CELLS lib — G2.7 fix 6398a29a3, cells (ii)(iii)(iv) (2026-11-09).
 # PORT 8083 ONLY (another worker owns 8082; 8088 NEVER).
-# FENCE: one mktemp root /tmp/lvcells.*; escape-guarded; FAKE_HOME inside
+# FENCE: one mktemp root <scratch>*; escape-guarded; FAKE_HOME inside
 # the fence (never resolves live-shaped/HOME-derived paths — 2026-10-12
 # incident class). DB: dev PG ensemble_dev (asserted). ONE drill Fernet
 # key per fence (state.env), reused across the three cell boots.
@@ -9,11 +9,11 @@
 # every daemon-executing shell (this shell IS a daemon child).
 set -uo pipefail
 
-export WT="/home/nea/ensemble-src-wt-views-session-bypass"
+export WT="<worktree>"
 PYBIN="$WT/.venv/bin/python"
 export PYBIN
 EV="$WT/.agents/tester/RESULTS/assets/2026-11-09-views-session-bypass/cells"
-MIRROR="/tmp/cells-evidence"
+MIRROR="<scratch>"
 export EV MIRROR
 mkdir -p "$EV" "$MIRROR"
 
@@ -22,11 +22,11 @@ FENCE_FILE="$EV/.fence-path"
 if [ -f "$FENCE_FILE" ]; then
   FENCE="$(cat "$FENCE_FILE")"
 else
-  FENCE="$(mktemp -d /tmp/lvcells.XXXXXX)"
-  case "$FENCE" in /tmp/lvcells.*) ;; *) echo "FENCE FAIL: $FENCE"; exit 99;; esac
+  FENCE="$(mktemp -d <scratch>)"
+  case "$FENCE" in <scratch>*) ;; *) echo "FENCE FAIL: $FENCE"; exit 99;; esac
   echo "$FENCE" > "$FENCE_FILE"
 fi
-case "$FENCE" in /tmp/lvcells.*) ;; *) echo "FENCE GUARD FAIL: $FENCE"; exit 99;; esac
+case "$FENCE" in <scratch>*) ;; *) echo "FENCE GUARD FAIL: $FENCE"; exit 99;; esac
 export FENCE
 
 # ── FAKE_HOME + escape guard (mktemp-scoped HOME for every boot shell) ──

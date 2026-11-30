@@ -8,6 +8,6 @@ referrer-policy: no-referrer
 content-type: text/html; charset=utf-8
 content-length: 1826
 access-control-allow-credentials: true
-access-control-allow-origin: http://127.0.0.1:8085
+access-control-allow-origin: http://<host>:<port>
 vary: Origin
 

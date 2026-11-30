@@ -1,2 +1,2 @@
-/tmp/tc-p1a-clone/daemon/services/context_messages.py
+<scratch>
 provenance rc=0

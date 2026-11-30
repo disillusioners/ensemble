@@ -1,0 +1,134 @@
+GATE G4 RE-RUN (R4) — 2x2 kill-switch matrix byte-identity
+ensemble / Token Cost Optimization Phase 1a
+NEW CODE TIP: 05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e (branch feature/token-cost-p1a-blueprint-scope)
+BASE: 10f4a0261ae36d4c45f89af8c7006846d11a0e49 (scratch worktree <scratch>, REMOVED)
+====================================================================================================
+
+## 1. HEAD column digests (R4 tip) — sha256 over the SORTED list of the 51 per-role shas
+  C1 PROG unset x SCOPE unset : c11d11a2155d54b0003f57e1b4fd11b9f82f344326060d76d8bcc1eaceb74fd9   UNCHANGED vs R3 (and vs R1)
+  C2 PROG unset x SCOPE 0     : b1069c8465a1fd1e5b66791c6da9b5e233a41011063d5ff611229881ad59b54c   UNCHANGED vs R3 (and vs R1)
+  C3 PROG 0     x SCOPE unset : 50788a083c8c4cdae9624f63837ffe1edbe16c2de39139384c630be1a94adf88   UNCHANGED vs R3 (and vs R1)
+  C4 PROG 0     x SCOPE 0     : 50788a083c8c4cdae9624f63837ffe1edbe16c2de39139384c630be1a94adf88   UNCHANGED vs R3 (and vs R1)
+  BASE progressive-UNSET       : b1069c8465a1fd1e5b66791c6da9b5e233a41011063d5ff611229881ad59b54c   UNCHANGED vs R3  (== HEAD C2)
+  BASE progressive-0           : 50788a083c8c4cdae9624f63837ffe1edbe16c2de39139384c630be1a94adf88   UNCHANGED vs R3  (== HEAD C3 & C4)
+  => NO column moved. The round-4 changes (None-row handling, seam counter, receipts writer)
+     did not alter any rendered byte for any of the 51 receivers in any of the 4 cells.
+
+## 2. Per-cell single-render shas — reproduced independently (all 3 MATCH)
+  Scoped (role: leader; corpus task-text: corpus[0] = task-01.txt, sha 8fa0f916..., 664 ch;
+         fixture: committed REAL 5-set, sha 1bb0b335..., 5 rows)
+      9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b   MATCH "scoped 9ab83b80e7993b4c..."
+  Compact (role: explorer — tool-bearing gate; same fixture + same task text)
+      efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54   MATCH "compact efb15f7223546f1d..."
+  Full verbatim (role: watcher — §4.5 rule 7 fail-open; same fixture + same task text)
+      7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02   MATCH "full 7e4eb8171c8a908a..."
+  Scoped render still 9,092 ch, header "Matched Project Blueprints (scoped — 10 of 48 sections retained):".
+  Compact render 1,571 ch; full-verbatim block 27,494 ch.
+
+## 3. AC3 re-verified (scope-OFF cells == BASE, 51/51)  -> PASS
+  HEAD C2 (PROG unset, SCOPE 0) vs BASE progressive-UNSET : 0/51 differ
+  HEAD C4 (PROG 0,     SCOPE 0) vs BASE progressive-0     : 0/51 differ
+  GR4 holds.
+
+## 4. AC15 re-verified (PROG 0 x SCOPE ON == BASE prog-0, 51/51)  -> PASS
+  HEAD C3 (PROG 0, SCOPE unset) vs BASE progressive-0 : 0/51 differ
+
+## 5. THE DELTA CHECK (vs BOTH prior tables) — 0 changes
+  Baseline A (round-1): git show d8b82f8aa:.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_matrix.json
+      -> <scratch> ; its column digests were verified against the round-1 report before use.
+  Baseline B (round-3): .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_head_probe.json
+      (working-tree copy sha256 986b7c8540169c71b26f3337a6a4a46df1e2e013821ee0b460afc4c97b45bc6a;
+       VERIFIED byte-identical to the committed blob at 3c3c776dc)
+  Comparisons: 51 roles x 6 (4 HEAD cells + 2 BASE cells) = 306 (role,cell) pairs, against each baseline.
+  CHANGED entries vs round-1 : 0 / 306
+  CHANGED entries vs round-3 : 0 / 306
+  => NO role moved in ANY cell. The round-4 None-row fix (rows dropped before the scoped render)
+     did NOT move a well-formed render, exactly as required: the committed REAL fixture's 5 rows
+     are all well-formed, so the drop-list is empty for this input. No §4.5 decision flipped.
+
+## 6. AC15 artefact re-verification  -> PASS
+  Committed blob (git show HEAD:<path> | sha256sum): 96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145
+  Committed blob byte size                            : 138,680 B
+  Re-run: python tests/benchmarks/measure_tokens.py --current --blueprint-legs-progressive 0 \
+            --output <scratch>      (rc=0)
+    harness log: import guard PASS (module sha256 040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb, is_worktree=True)
+                 synthetic full-verbatim pin PASS (sha 6879cd19..., 25,161 ch, cl100k 4,464)
+                 real-set fixture verified (sha 1bb0b335..., 5 rows, 22,691 content ch)
+                 receivers: 51 (tool_bearing=3 tool_less=47 capability_ambiguous=1)
+  Re-run sha256 : 96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145   (138,680 B)
+  BYTE-IDENTICAL to the committed artefact.
+  (Note: the receipt shrank by 6 B vs R3 — 544853ff..., 138,686 B — consistent with the round-4
+   host-literal redaction in the snapshot writer; the RENDERED BYTES are unchanged.)
+
+## 7. Committed-receipt sha re-check (committed blobs at 05330d86) — expected vs actual
+  path                                                         expected                       actual (git show 05330d86)                     size    verdict
+  phase1a_baseline_tokens.json      6fee5a7eb40e83a2e64124bca1d1b36d9e3dc67aa55d4acae81da8585220a0   6fee5a7eb40e83a2e64124bca1d1b36d9e3dc67aa55d4acae81da8585220a0   138,779  PASS
+  phase1a_current_tokens.json       c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab   c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab   139,992  PASS
+  phase1a_progressive_off_tokens.json 96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145 96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145 138,680  PASS
+  scope-trim-calibration.json       cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659   cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659   21,093   PASS
+  task_texts/manifest.json          (no expectation given in the brief)  ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377   12,494   UNCHANGED vs R3
+  real-matched-set.json (fixture)   (no expectation given in the brief)  1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd   36,774   UNCHANGED vs R3
+  phase0_baseline_tokens.json       faa029a1... (must be unchanged)      faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748    1,525   PASS
+  phase0_current_tokens.json        54ca0c07... (must be unchanged)      54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec    1,556   PASS
+
+## 8. Population census (R4 tip) + per-cell split + the 4 identical roles
+  Receivers: 51 (UNCHANGED). meta.json files on disk 57; '_'-prefixed skipped 4
+  (_baby_template, _inner_soul, _mother, _prompt_system); opt-outs 2 (blueprinter, kb-writer);
+  roles without meta.json 0.
+  Capability split: tool-bearing 3 (explorer, tester, wanderer) + tool-less 47 + capability-ambiguous 1 (watcher).
+  Per-cell split (HEAD):
+    C1 (PROG unset, SCOPE unset): compact=3 (1,571 ch)  scoped=47 (9,092 ch)  full=1 (27,494 ch)
+    C2 (PROG unset, SCOPE 0):     compact=3 (1,571 ch)  full=48 (27,494 ch)
+    C3 (PROG 0,     SCOPE unset): full=51 (27,494 ch)
+    C4 (PROG 0,     SCOPE 0):     full=51 (27,494 ch)
+  The 4 roles byte-identical in the scoped cell (C1 vs BASE) and WHY (§4.5):
+    explorer / tester / wanderer — NO §4.5 rule fires. The branch topology (progressive and
+      has_tool -> compact index) short-circuits them to the unchanged compact renderer, so the
+      scoped path is never reached for them (AC14).
+    watcher — §4.5 rule 7 (capability ambiguous: tools.allow is empty [] => the runtime grants
+      every tool => the gate's answer is untrustworthy => the scoped path refuses to trim =>
+      today's full verbatim block).
+  No other §4.5 rule fired for task-01 in this matrix (rule counters: only rule7 = 1).
+
+## 9. Provenance per tree, teardown proof, evidence
+  HEAD tree : <worktree>
+    HEAD sha : 05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e  (worktree was already AT the new tip;
+               no checkout performed by this lane)
+    resolved : <worktree>/daemon/services/context_messages.py
+    import guard: PASS (resolved module is under the tree under test); scoper present;
+    encoder published at import (source=loader, via context_messages.py:275 -> loader.estimate_tokens)
+    fixture sha256 verified in-probe: 1bb0b335... ; corpus manifest sha256 verified in-probe: ff950bf0...
+  BASE tree : <scratch>  (fresh scratch worktree, REMOVED)
+    HEAD sha : 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+    resolved : <scratch> (import guard PASS)
+    scoper   : absent (pre-1a tree) — the scope lever does not exist at BASE
+  Teardown proof (R4_G4_teardown.txt): git worktree remove rc=0; worktree-list grep count = 0;
+    dir gone; WT HEAD unchanged (05330d86...); git status shows only the pre-existing planner
+    dirt (.agents/tidier/notes.md) + the untracked EVID dir; FAKE_HOME removed.
+  Independent cross-validation: my R4 probe C1 (scope_on) sha256 matches the committed
+    phase1a_current_tokens.json blueprint_real_set_per_role[*].scope_on.sha256 for 51/51 roles.
+  Evidence (R4_ prefix; round-1 G4_* and round-3 R3_* files UNTOUCHED):
+    R4_G4_head_probe.json / R4_G4_base_probe.json   (raw 4 cells x 51 roles: sha256/chars/kind/rule)
+    R4_G4_head_probe_run.txt / R4_G4_base_probe_run.txt
+    R4_G4_harness_ac15.txt                            (harness re-run log)
+    R4_G4_ac15_rerun_snapshot.json                    (byte-identical to the committed artefact)
+    R4_G4_teardown.txt
+    R4_G4_report.txt                                  (this file)
+    probes/R4_G4_matrix.py  sha256 7c490610e7655f700c2df4e4605da98c41dca9965d3526521ca77127ba79e275
+      (byte-identical copy of probes/R3_G4_matrix.py — the fixture/manifest pins are unchanged at
+       this tip, so the round-3 probe applies as-is; no probe logic was altered for R4)
+
+## WARNINGS (none blocking)
+  - Check (a) reading A ("all 4 HEAD cells mutually identical") remains FAIL by design, as in
+    rounds 1 and 3: the tool-bearing column is compact (1,571 ch) at PROG=UNSET and full-verbatim
+    (27,494 ch) at PROG=0, because ENSEMBLE_BLUEPRINT_PROGRESSIVE=0 is the documented master
+    restore of the full block for every role (plan §4.7). Reading B (per-progressive-state vs BASE)
+    PASSES for all three tool-bearing roles. Unchanged across rounds.
+  - The scoped render is role-invariant for task-01 (all 47 share one sha) because the matched set
+    is query-gated, not agent-gated (plan §8(i)/AC13 (ii)); this gate does not exercise per-role
+    divergence. Unchanged across rounds.
+  - Only `watcher` failed open for task-01; the other seven §4.5 rules remain untested by this
+    matrix (out of G4's scope). Unchanged across rounds.
+  - The R4 None-row fix is provably a NO-OP for this input (0/306 comparisons moved): the committed
+    REAL fixture carries no None rows. A fixture with a None row would exercise that path and is
+    outside this gate's input.

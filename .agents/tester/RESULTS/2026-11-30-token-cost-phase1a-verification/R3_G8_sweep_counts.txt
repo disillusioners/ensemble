@@ -100,26 +100,26 @@ files NOT byte-identical to base: NONE
 C1-C4 hits contributed by the 11 reverted files (at gate tip, all base-attributed):
    C1 = 0
    C2 = 5
-      daemon/plugin_subsystem/opendesign/compose_brief.py:11: ``/home/nea/services/opendesign/node_modules/open-design-mcp/dist/src/tools/compose-brief.js``
-      daemon/plugin_subsystem/opendesign/lint.py:11: ``/home/nea/opt/open-design/apps/daemon/src/lint-artifact.ts`` plus
-      daemon/plugin_subsystem/sync_runner.py:988:         # ``/home/nea/opt/open-design`` as the working upstream for
-      daemon/services/live_views/assets/mermaid/PROVENANCE.md:13:     /home/nea/.nvm/versions/node/v24.21.0/lib/node_modules/@mermaid-js/mermaid-cli/node_modules/mermaid/dist/mermaid.min
-      daemon/tools/upgrade_tools.py:372: #                 HOME/<name> (e.g. /home/nea/agents-ensemble);
+      daemon/plugin_subsystem/opendesign/compose_brief.py:11: ``<abs-path>``
+      daemon/plugin_subsystem/opendesign/lint.py:11: ``<abs-path>`` plus
+      daemon/plugin_subsystem/sync_runner.py:988:         # ``<abs-path>`` as the working upstream for
+      daemon/services/live_views/assets/mermaid/PROVENANCE.md:13:     <abs-path>@mermaid-js/mermaid-cli/node_modules/mermaid/dist/mermaid.min
+      daemon/tools/upgrade_tools.py:372: #                 HOME/<name> (e.g. <abs-path>);
    C3 = 7
-      daemon/auth/cookie.py:258:        ``Origin: http://localhost:4199``; it cannot make its peer
-      daemon/migrations/README.md:33: curl http://localhost:8079/api/migrations/status
-      daemon/migrations/README.md:339: curl http://localhost:8079/api/migrations/status
-      daemon/migrations/README.md:376: curl -X POST http://localhost:8079/api/migrations/rollback/20240101_000001
-      daemon/routers/live_views.py:1721:     * ``localhost:9797`` / ``127.0.0.1:9797`` → single colon ⇒ the
-      daemon/routers/maintenance_origin_guard.py:39:        the daemon sees ``Origin: http://localhost:4199``.
-      daemon/routers/vscode_proxy.py:670:     determines the encoded host (e.g. ``localhost:8079`` →
+      daemon/auth/cookie.py:258:        ``Origin: http://<host>:<port>``; it cannot make its peer
+      daemon/migrations/README.md:33: curl http://<host>:<port>/api/migrations/status
+      daemon/migrations/README.md:339: curl http://<host>:<port>/api/migrations/status
+      daemon/migrations/README.md:376: curl -X POST http://<host>:<port>/api/migrations/rollback/20240101_000001
+      daemon/routers/live_views.py:1721:     * ``<host>:<port>`` / ``<host>:<port>`` → single colon ⇒ the
+      daemon/routers/maintenance_origin_guard.py:39:        the daemon sees ``Origin: http://<host>:<port>``.
+      daemon/routers/vscode_proxy.py:670:     determines the encoded host (e.g. ``<host>:<port>`` →
    C4 = 1
-      daemon/services/maintenance.py:378: MAINTENANCE_SYSTEM_PROJECT_ID = "71931ae0-0f25-5fbf-853b-2a78cc978d7e"
+      daemon/services/maintenance.py:378: MAINTENANCE_SYSTEM_PROJECT_ID = "<uuid>"
 
 BASE-SIDE PROOF — one example per class, quoted from the BASE tree (10f4a0261):
-   [C2] 10f4a0261ae36d4c45f89af8c7006846d11a0e49:daemon/plugin_subsystem/opendesign/compose_brief.py:11:``/home/nea/services/opendesign/node_modules/open-design-mcp/dist/src/tools/compose-
-   [C3] 10f4a0261ae36d4c45f89af8c7006846d11a0e49:daemon/auth/cookie.py:258:       ``Origin: http://localhost:4199``; it cannot make its peer
-   [C4] 10f4a0261ae36d4c45f89af8c7006846d11a0e49:daemon/services/maintenance.py:378:MAINTENANCE_SYSTEM_PROJECT_ID = "71931ae0-0f25-5fbf-853b-2a78cc978d7e"
+   [C2] 10f4a0261ae36d4c45f89af8c7006846d11a0e49:daemon/plugin_subsystem/opendesign/compose_brief.py:11:``<abs-path>
+   [C3] 10f4a0261ae36d4c45f89af8c7006846d11a0e49:daemon/auth/cookie.py:258:       ``Origin: http://<host>:<port>``; it cannot make its peer
+   [C4] 10f4a0261ae36d4c45f89af8c7006846d11a0e49:daemon/services/maintenance.py:378:MAINTENANCE_SYSTEM_PROJECT_ID = "<uuid>"
    [C1] 0 hits in the reverted set (all 11 are daemon/ files; C1 lives in .agents/ docs).
         tree-wide base example: 10f4a0261ae36d4c45f89af8c7006846d11a0e49:.agents/approver/active.md:3:Plan: liveness-instrument-truth (.agents/shared/planning/liveness-instrument-truth/: plan-overview.md 1305 + p
 
@@ -375,10 +375,10 @@ the gate tip. Their added lines legitimately quote host paths/UUIDs (they ARE sw
 They are TESTER RECEIPTS under .agents/tester/RESULTS/, not lane production artifacts and not part
 of the S3 evidence set. They explain the bulk of S2 C1/C2/C4 volume at this tip.
 
-EVIDENCE FILES (all under /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification):
-   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_verdict.txt
-   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_sweep_counts.txt
-   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_committed_blob_shas.txt
+EVIDENCE FILES (all under <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification):
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_verdict.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_sweep_counts.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_committed_blob_shas.txt
 
 ADDENDUM — S2 added-line attribution at the gate tip (why the S2 counts are large)
 ----------------------------------------------------------------------------------

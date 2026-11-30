@@ -1,5 +1,5 @@
 === PILOT GATE A — PSQL EVIDENCE DUMP ===
-captured_utc=2026-11-22T12:53:37Z  db=pilot_gate_a_4011612  scratch=/tmp/pilot_gate_A_4011612  daemon_pid=4012302
+captured_utc=2026-11-22T12:53:37Z  db=pilot_gate_a_4011612  scratch=<scratch>  daemon_pid=4012302
 T0=1795351761.484710708 T_LIVE=1795351788.217177525 T_READY=1795351788.250455228 LIVEDELTA=26.732 DELTA=26.766 VERDICT=PASS
 ---- (a) engine_jobs (expect 12, incl orphan-watcher) ----
             id             |        service_tag        |                kill_switch_key                | interval_seconds | dead | enabled 

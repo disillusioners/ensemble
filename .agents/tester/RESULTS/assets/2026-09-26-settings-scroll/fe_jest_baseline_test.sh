@@ -26,11 +26,11 @@ set -o pipefail
 
 # -------- config --------
 PARENT_SHA="dd14d975^"
-WT_PATH="/tmp/ens-settings-baseline"
-LOG_DIR="/home/nea/ensemble-src/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll"
+WT_PATH="<scratch>"
+LOG_DIR="<abs-path>/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll"
 LOG_FILE="${LOG_DIR}/fe_jest_baseline.log"
 WATCHDOG_S=240
-REPO="/home/nea/ensemble-src"
+REPO="<abs-path>"
 NM_SRC="${REPO}/frontend/node_modules"
 WT_NM="${WT_PATH}/frontend/node_modules"
 

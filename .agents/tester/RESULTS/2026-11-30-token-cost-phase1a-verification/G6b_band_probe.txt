@@ -1,4 +1,4 @@
-resolved_context_messages = /home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py
+resolved_context_messages = <worktree>/daemon/services/context_messages.py
 fixture sha = 1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd rows = 5
 corpus manifest sha = 53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60 entries = 28
 receivers = 51 tool_less = 47 tool_bearing = 3 ambiguous = 1

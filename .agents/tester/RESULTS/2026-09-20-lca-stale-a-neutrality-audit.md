@@ -1,6 +1,6 @@
 # LCA stale-A fix — Neutrality audit (delta `94fc6da1..e0d15e93`)
 
-**Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-lca-stale-a`
+**Worktree:** `<abs-path>`
 **Branch:** `feature/lca-stale-a-fix` (verified)
 **HEAD sha:** `e0d15e93174ecbc3e727cc92e56a3d84624db2da` (verified)
 **Base sha:** `94fc6da1` (declared base of the dual-autopsy B1 fix)

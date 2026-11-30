@@ -3,7 +3,7 @@
 > **RE-GATE ADDENDUM (2026-10-06, later): the gate is GREEN.** dev-FE landed `6b3b1dc2` (NG8002 fix); four tester-lane spec commits followed (`75316ee5` seed schema-compat → `871d7fea` scoped selectors → `81f239c6` rider → `afcf0cbc` toHaveURL auto-retry), each 1-file test-lane. Final: **A ✅ B ✅ C ✅ D ✅ 12/12** at tip `afcf0cbc` — see §10.
 
 - **Commission:** P6 verification + 4-GREEN merge gate, `feature/snapshot-uiux`
-- **Worktree:** `/home/nea/ensemble-src-wt-snapshot-uiux` (base `ac399874`)
+- **Worktree:** `<worktree>` (base `ac399874`)
 - **Tips:** gate ran at `2ee644b7` (c8) → `b87e20a8` (boot-PATH hardening, BE-identical) → `11a203f9` (router-pin admission, test-only)
 - **Date:** 2026-10-06 (00:5x–03:0x UTC)
 - **Tester instance:** this dispatcher; 33 worker instances (see roster §9)

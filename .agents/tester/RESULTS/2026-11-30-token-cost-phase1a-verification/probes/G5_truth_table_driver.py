@@ -22,7 +22,9 @@ import sys
 import time
 from pathlib import Path
 
-PY = "/home/nea/ensemble-src/.venv/bin/python"
+REPO_ROOT = Path(__file__).resolve().parents[5]
+CANONICAL_PYTHON = Path(os.environ.get("ENSEMBLE_CANONICAL_PYTHON", str(REPO_ROOT.parent / "ensemble-src" / ".venv" / "bin" / "python")))
+PY = str(CANONICAL_PYTHON if CANONICAL_PYTHON.exists() else Path(sys.executable))
 ENV = "/usr/bin/env"
 WORKER = Path(__file__).with_name("G5_truth_table.py")
 

@@ -5,7 +5,7 @@
 ## Pattern
 Runtime smoke packs that boot `./dev.sh` on :8079 can hit the port already owned by ANOTHER lane's
 dev daemon. This host has multiple concurrent commission lanes; observed occupier:
-`/home/nea/dev-daemon-8079-v0.16.11/payload/ensemble-prod` (pid 3170090, started 08:35:26 2026-10-03,
+`<abs-path>` (pid 3170090, started 08:35:26 2026-10-03,
 cwd = the payload dir, NOT the repo) — an od-smoke lane's post-promote dev-DB smoke.
 
 ## Fence protocol (held correctly 2026-10-03)

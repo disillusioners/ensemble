@@ -22,7 +22,7 @@
 
 ### Phase 1 — Initial Start
 - ✅ Daemon started, healthy after warmup
-- ✅ Instance created: `4f832637-3497-47dc-9a70-caa3deed77c0`
+- ✅ Instance created: `<uuid>`
 - ✅ MCP tools in API: `mcp_context7_resolve-library-id`, `mcp_context7_query-docs`, `mcp_webfetch_fetch`
 - ✅ LLM response mentions MCP tools (context7, webfetch)
 
@@ -32,7 +32,7 @@
 - ✅ Daemon restarted and healthy again
 
 ### Phase 3 — Restore Verification (THE KEY TEST)
-- ✅ Same instance_id used: `4f832637-3497-47dc-9a70-caa3deed77c0`
+- ✅ Same instance_id used: `<uuid>`
 - ✅ MCP tools STILL present via API: same 3 tools
 - ✅ LLM response STILL mentions MCP tools after restart
 - ✅ Cleanup completed

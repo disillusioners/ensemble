@@ -3,7 +3,7 @@
 **Date:** 2026-07-13
 **Branch:** `feature/test-maintenance`
 **Commit:** `db9584f7` (fix: resolve 40 remaining test failures from tester audit)
-**Working dir:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble`
+**Working dir:** `<abs-path>`
 **Test Leader:** Tester (ensemble multi-agent system)
 
 ---

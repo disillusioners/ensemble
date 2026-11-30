@@ -1,10 +1,10 @@
 # LESSONS — v0.26.2 ruling-e2e commission (2026-10-21)
 
-## 1. "Silent worker ≠ dead work" — harvest /tmp before re-dispatching
-Both GT-b workers went watchdog-silent (1h36m, 1h22m) while their DETACHED background bash drivers kept working to completion. The instance's `last_activity_at` measures LLM turns, not the work. The 29k-node HEAD census was 100% complete on disk when the second worker looked dead. **Playbook: on hang-notice, inventory the lane's /tmp artifacts (progress.tsv, driver logs) BEFORE terminating or re-dispatching — the report may already exist as files.**
+## 1. "Silent worker ≠ dead work" — harvest `<scratch>` before re-dispatching
+Both GT-b workers went watchdog-silent (1h36m, 1h22m) while their DETACHED background bash drivers kept working to completion. The instance's `last_activity_at` measures LLM turns, not the work. The 29k-node HEAD census was 100% complete on disk when the second worker looked dead. **Playbook: on hang-notice, inventory the lane's `<scratch>` artifacts (progress.tsv, driver logs) BEFORE terminating or re-dispatching — the report may already exist as files.**
 
 ## 2. `terminate_instance` does not reap setsid'd descendants
-The terminated GT-b worker's driver chain (`run_tree.sh` → `resolve_unknown.sh` → `run_base.sh`) survived termination and kept launching phases for hours. Benign here (write-confined to /tmp), but any lane that setsid/nohups long runners leaves orphans that: (a) consume CPU, (b) can CONTAMINATE later test runs in the same worktree (see #4), (c) may surprise a future lane. Disclose-orphan-drivers in reports; check `pgrep -af <worktree-tag>` at lane start AND end.
+The terminated GT-b worker's driver chain (`run_tree.sh` → `resolve_unknown.sh` → `run_base.sh`) survived termination and kept launching phases for hours. Benign here (write-confined to `<scratch>`), but any lane that setsid/nohups long runners leaves orphans that: (a) consume CPU, (b) can CONTAMINATE later test runs in the same worktree (see #4), (c) may surprise a future lane. Disclose-orphan-drivers in reports; check `pgrep -af <worktree-tag>` at lane start AND end.
 
 ## 3. "Whole-tree" framing trap — derive corpora from the diff, not from inherited figures
 `tests/` collects **~28,931 nodes** (tests/unit alone 17,858). The dev-gate figure "1114P/2F" is a bounded selection, NOT the whole tree. A dispatched expectation figure that doesn't match a derivable corpus is a framing error on the dispatcher (mine). GT-a's method — corpus = `git diff --name-only BASE..HEAD -- tests/` — is the correct derivation and it falsified nothing.

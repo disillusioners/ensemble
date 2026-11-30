@@ -2,11 +2,11 @@
 /* B1-B5 headless-browser spot-check — live-view passcode customer journey.
  * Puppeteer via ABSOLUTE path (bundled in mermaid-cli's node_modules — proven
  * present on this host); chrome at the puppeteer-cache path; mktemp user-data-dir
- * handed in as argv[3]. All traffic rides the local TLS edge (https://127.0.0.1:8443).
+ * handed in as argv[3]. All traffic rides the local TLS edge (https://<host>:<port>).
  */
 const fs = require("fs");
 const path = require("path");
-const puppeteer = require("/home/nea/.nvm/versions/node/v24.21.0/lib/node_modules/@mermaid-js/mermaid-cli/node_modules/puppeteer");
+const puppeteer = require("<abs-path>@mermaid-js/mermaid-cli/node_modules/puppeteer");
 
 const EV = process.argv[2];
 const USER_DATA = process.argv[3];
@@ -18,7 +18,7 @@ const CODE_DIAG = fs.readFileSync(path.join(DRILL, "passcode-diagram"), "utf8").
 // (that bypass makes Chrome send `Origin: null`, which the daemon's
 // same-host check correctly fail-closes on — a harness artifact, not a bug).
 const SPKI_PIN = fs.readFileSync(path.join(DRILL, "spki-pin"), "utf8").trim();
-const BASE = "https://127.0.0.1:8443";
+const BASE = "https://<host>:<port>";
 const OUT = (n) => path.join(EV, n);
 
 let pass = 0, fail = 0;
@@ -29,7 +29,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   const browser = await puppeteer.launch({
     headless: true,
-    executablePath: "/home/nea/.cache/puppeteer/chrome/linux-154.0.8037.92/chrome-linux64/chrome",
+    executablePath: "<abs-path>",
     args: [
       "--no-sandbox", "--disable-dev-shm-usage",
       `--ignore-certificate-errors-spki-list=${SPKI_PIN}`,

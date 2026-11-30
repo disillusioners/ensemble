@@ -2,9 +2,9 @@
 
 **Date**: 2026-11-05
 **Tester lane**: Tester (4c809759) — 6 worker lanes dispatched, 0 re-dispatches
-**Artifact under test**: staged release `v0.28.12` at `/home/nea/agents-ensemble/releases/v0.28.12`
-**Staging worktree** (detached @ `01feee49b12c2315ced95359a522f2bcc62a54cd` — holds BOTH provenance sidecars, the only sidecar location): `/home/nea/ensemble-src-wt-stage-aegis`
-**Evidence branch**: `tester/v02812-staged-verification` (worktree `/home/nea/ensemble-src-wt-v02812-sv`) — NOT merged into `latest`; leader sweeps.
+**Artifact under test**: staged release `v0.28.12` at `<abs-path>`
+**Staging worktree** (detached @ `01feee49b12c2315ced95359a522f2bcc62a54cd` — holds BOTH provenance sidecars, the only sidecar location): `<worktree>`
+**Evidence branch**: `tester/v02812-staged-verification` (worktree `<worktree>`) — NOT merged into `latest`; leader sweeps.
 
 ## 1. Scope decision
 
@@ -100,16 +100,16 @@ Staged whole-payload grep for `aegis` (excluding the binary and manifest) hits *
 
 | Leg | Verdict | Evidence |
 |---|---|---|
-| L1a live pointer | ✅ PASS | `readlink /home/nea/agents-ensemble/current` → `releases/v0.28.11` (NOT v0.28.12). |
+| L1a live pointer | ✅ PASS | `readlink <abs-path>` → `releases/v0.28.11` (NOT v0.28.12). |
 | L1b journal | ✅ PASS | `current=v0.28.11 previous=v0.28.10 in_flight=null pending_op=null quarantined=["v0.28.5"]`; 306 history entries; **0** mention `v0.28.12`; whole-file grep → **0 occurrences**. History tail = mechanical `mcp_server_state` rows, no promote. |
 | L1c releases dir | ✅ PASS | `v0.28.9 v0.28.10 v0.28.11 v0.28.12` — v0.28.12 present as a STAGED dir alongside live. |
 | L1d journal immutability | ✅ PASS | `state.json` sha256 **identical across 3 samples** (pre/mid/post lane): `2dfcfa0debace0ad617da76d805b072b1207925fb90c9066a4ac553b2a2f9cfa`. |
-| L2a pin identity | ✅ PASS | HEAD `84df6b55c8cdb2cbe515a63c75cd10de5343640f`; real linked worktree (`gitdir: /home/nea/ensemble-src/.git/worktrees/ensemble-src-wt-scripts-pin`); porcelain EMPTY. |
+| L2a pin identity | ✅ PASS | HEAD `84df6b55c8cdb2cbe515a63c75cd10de5343640f`; real linked worktree (`gitdir: <abs-path>/.git/worktrees/<worktree>`); porcelain EMPTY. |
 | L2b floor ancestry | ✅ PASS | `merge-base --is-ancestor 2147c0298… 84df6b55c…` → **rc=0**; distance `rev-list --count 2147c0298..84df6b55c` = **3**. |
 | L2c **staged tree's own floor** (load-bearing) | ✅ PASS | Read AT THE TAG via `git show 01feee49b:<path>`: `daemon/tools/upgrade_tools.py:3923` → `PIPELINE_SCRIPTS_FLOOR_COMMIT = "2147c0298a09a5d7c5a0caeea04cdc51ed1ebcaa"`; `scripts/upgrade/lib.sh:95` → `PIPELINE_SCRIPTS_REV=2147c0298a09a5d7c5a0caeea04cdc51ed1ebcaa`. Both == the pin's floor ⇒ the arm-time guard passes as-is. |
 | L2c-bis pin's own stamp | ✅ PASS | Pin `lib.sh:95` = `2147c0298…`; pin `upgrade_tools.py:3923` = `2147c0298…`; `lib.sh` present (391,800 B). |
 | L2d promote.sh source | ✅ PASS | The pin contains `scripts/upgrade/promote.sh` at HEAD; the release payload ships **NO `scripts/`** → the promote script necessarily comes from the pinned checkout. |
-| L2e live daemon's actual pin | ✅ PASS | Read from the live `ensemble-prod` **child** PID `3762252`: `ENSEMBLE_UPGRADE_SCRIPTS_DIR=/home/nea/ensemble-src-wt-scripts-pin/scripts/upgrade`, `ENSEMBLE_SELF_ENV=live`, **`ENSEMBLE_ALLOW_STALE_SCRIPTS` absent** (no downgrade path in force). |
+| L2e live daemon's actual pin | ✅ PASS | Read from the live `ensemble-prod` **child** PID `3762252`: `ENSEMBLE_UPGRADE_SCRIPTS_DIR=<worktree>/scripts/upgrade`, `ENSEMBLE_SELF_ENV=live`, **`ENSEMBLE_ALLOW_STALE_SCRIPTS` absent** (no downgrade path in force). |
 | L3a staging tree clean | ✅ PASS | HEAD `01feee49b…`; porcelain EMPTY. |
 | L3b fresh remote read | ✅ PASS | `git ls-remote origin refs/heads/latest` → `01feee49b…` (remote tip == staged tree). No fetch into the repo. |
 | L3c drift distance | ✅ PASS | **0** — staged tree IS the tip ⇒ L1 tip-identity satisfied by construction; a re-stage would be REFUSED by the L1 guard (exit 78) BY DESIGN. |
@@ -150,11 +150,11 @@ The provenance sidecar's `git_dirty` is computed from `git status --porcelain`, 
 
 ### F6 — import-shadow hazard is REAL, not theoretical
 
-Running a pack against a disposable worktree resolves `import daemon` to the **MAIN** checkout: the shell CWD (`sys.path[0]=''`) wins over the editable `.pth`. A probe showed **all three** worktree venvs (lane 3.14.7, stage 3.14.7, main 3.13.15) importing `daemon` from `/home/nea/ensemble-src`. Unforced, the staged-tree pack would have silently tested the wrong tree and reported green for a tree that was never executed. Forced via `PYTHONPATH=<worktree>` + cwd, and proven by printing `daemon.__file__`.
+Running a pack against a disposable worktree resolves `import daemon` to the **MAIN** checkout: the shell CWD (`sys.path[0]=''`) wins over the editable `.pth`. A probe showed **all three** worktree venvs (lane 3.14.7, stage 3.14.7, main 3.13.15) importing `daemon` from `<abs-path>`. Unforced, the staged-tree pack would have silently tested the wrong tree and reported green for a tree that was never executed. Forced via `PYTHONPATH=<worktree>` + cwd, and proven by printing `daemon.__file__`.
 
 ### F7 — CREDENTIAL INCIDENT: the scratch harness captured the ambient env and wrote the LIVE `OPENAI_API_KEY` to disk (contained; never reached the repo)
 
-**What happened.** The S2 boot-smoke harness wrote the **live `OPENAI_API_KEY`** (sha256 prefix `e33c34f5af4278a0` — byte-identical to `/home/nea/agents-ensemble/.env`) into four scratch files — `harness/pg.env`, `harness/boot.dryrun.sh`, `harness/boot.materialised.sh` and `daemon.log` — at **mode 644, world-readable**, for roughly 25 minutes before the prune.
+**What happened.** The S2 boot-smoke harness wrote the **live `OPENAI_API_KEY`** (sha256 prefix `e33c34f5af4278a0` — byte-identical to `<abs-path>`) into four scratch files — `harness/pg.env`, `harness/boot.dryrun.sh`, `harness/boot.materialised.sh` and `daemon.log` — at **mode 644, world-readable**, for roughly 25 minutes before the prune.
 
 **Root cause.** An agent shell on this host inherits the live install's `.env` exports (`POSTGRES_DB=ensemble_prod`, `POSTGRES_HOST=10.44.0.2`, `PORT=9797`, `ENSEMBLE_SELF_ENV=live`, `ENSEMBLE_UPGRADE_LIVE=1`, the live `OPENAI_API_KEY`, `SSL_CERT_*` from the live `_MEIPASS`). Any harness step that **captures the ambient env** — an `env` dump, `export -p`, a verbose launcher log, a `PG*`-prefixed capture — persists every live credential at default permissions. This is a class, not a one-off: every staged-release boot smoke runs in a shell with the live env ambient.
 
@@ -173,7 +173,7 @@ Running a pack against a disposable worktree resolves `import daemon` to the **M
 
 **The committed RESULTS quotes only the role/db IDENTIFIERS** (`ens_smoke_v02812_ae7bc386`, `ensemble_smoke_v02812_ae7bc386`), never the password and never a `user:password@` DSN — so the evidence carries the fence semantics without the credential. (An earlier brief in this run asserted the opposite; the scan corrected the premise, not the artifact.)
 
-**Dead-credential proof done properly.** The failed connect alone proves nothing — PostgreSQL emits `password authentication failed` for a **non-existent** role too. The proof is the **catalog count on the same cluster that held it**: `pg_roles` = **0**, `pg_database` = **0** on `127.0.0.1:5432` (the scratch DSN's own target), cross-checked on the remote `10.44.0.2:5432` cluster → also 0/0.
+**Dead-credential proof done properly.** The failed connect alone proves nothing — PostgreSQL emits `password authentication failed` for a **non-existent** role too. The proof is the **catalog count on the same cluster that held it**: `pg_roles` = **0**, `pg_database` = **0** on `<host>:<pg-port>` (the scratch DSN's own target), cross-checked on the remote `<host>:<pg-port>` cluster → also 0/0.
 
 **Mode hardening applied afterwards** (chmod only, 0 bytes changed): scratch dir + `harness/` → **700**; all regular files → **600**; the two owner-executable scripts → **700** (exec preserved). 19/19 files present with **identical sizes and identical per-file sha256** before and after.
 
@@ -186,7 +186,7 @@ Running a pack against a disposable worktree resolves `import daemon` to the **M
 - `systemctl --user` is **inert on this host** — `systemctl --user show ensemble-main.service -p MainPID` returns EMPTY ("Failed to connect to bus: No medium found"); the unit is SYSTEM-level. Using `--user` makes the MainPID/NRestarts/ActiveEnterTimestamp fence legs **VACUOUS** (empty compares equal to empty). Use plain `systemctl` and assert the MainPID is non-empty and numeric.
 - The systemd MainPID is the **launcher shell** (`/proc/<MainPID>/cmdline` = `/bin/bash <install>/launcher.sh`); its exec-time environ carries **no** `ENSEMBLE_*` vars (the launcher exports `.env` after exec) — environ reads must target the `ensemble-prod` **child** pid.
 - `pgrep -f 'ensemble.*ensemble-prod|ensemble-prod'` **self-matches the capturing shell** → its PID delta is fiction; use `pgrep -P <MainPID>` or read `/proc/*/cmdline`.
-- The live `current` pointer is at the **install-dir level** (`/home/nea/agents-ensemble/current`), NOT `releases/current` — the latter does not exist, and reading a missing path returns the path itself, making that fence leg vacuous.
+- The live `current` pointer is at the **install-dir level** (`<abs-path>`), NOT `releases/current` — the latter does not exist, and reading a missing path returns the path itself, making that fence leg vacuous.
 - `env -u POSTGRES_*` is a **silent NO-OP** (bash does not glob env names). Ambient poison found in this run: `POSTGRES_DB=ensemble_prod`, `POSTGRES_HOST=10.44.0.2`, `PORT=9797`, `ENSEMBLE_SELF_ENV=live`. Scrub per-variable, then set explicitly.
 
 ---
@@ -207,7 +207,7 @@ Running a pack against a disposable worktree resolves `import daemon` to the **M
 
 **Fences**: ambient env was **poisoned** (`POSTGRES_DB=ensemble_prod`, `POSTGRES_HOST=10.44.0.2`, `PORT=9797`, `ENSEMBLE_SELF_ENV=live`) — scrubbed **per-variable**; effective env under the run command: `POSTGRES_DB=ensemble_dev`, all `POSTGRES_HOST/PORT/USER/PASSWORD/DATABASE_URL/PG*` and `PORT` **unset** ⇒ no remote PG reachable; `POSTGRES_DB != ensemble_prod` asserted programmatically. `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly. `PYTHONDONTWRITEBYTECODE=1` + `-p no:cacheprovider`. Zero live contact: `/proc` census shows **0** processes with exe under `releases/v0.28.12`; only the pre-existing live (v0.28.11) and demo (v0.16.3) daemons; `state.json` mtime `06:42:11Z` (pre-window).
 
-**Interpreter**: `/home/nea/ensemble-src-wt-aegis-security-family/.venv/bin/python` — Python **3.14.7** (the build interpreter; a certified 3.13 cannot read the 3.14 frozen artifact).
+**Interpreter**: `<worktree>/.venv/bin/python` — Python **3.14.7** (the build interpreter; a certified 3.13 cannot read the 3.14 frozen artifact).
 
 **Disclosure — pre-brief deviation, remediated**: before the full brief arrived, the pack was run 3× inside the staging worktree. Outcome read-only (porcelain stayed EMPTY), but one probe (`python -c "import daemon"` without `PYTHONDONTWRITEBYTECODE`) created 3 `.pyc` + 2 `__pycache__` dirs at 07:26:38Z there; the lane removed exactly those (proving each dir held only its files) and left a concurrent lane's 07:33:25 3.13 `.pyc` untouched. **The hygiene lane (§9) later found the full residue set and restored it.**
 
@@ -235,7 +235,7 @@ Running a pack against a disposable worktree resolves `import daemon` to the **M
 
 ## 10. S2 — ISOLATED BOOT SMOKE FROM THE STAGED BINARY (PASS)
 
-**Scratch install root**: `/home/nea/ens-smoke-v02812-20261105T075850Z` — the binary was **COPIED** (never run in place) to `<scratch>/releases/v0.28.12/ensemble-prod`, with the payload trees, `config.yaml`, a `current -> releases/v0.28.12` symlink and a sandbox-marker `.env` beside it, so the frozen binary's path derivation resolved **the scratch root**, not the live install. Binary copy sha `54e0d39d…` == the manifest 4-way value.
+**Scratch install root**: `<abs-path>` — the binary was **COPIED** (never run in place) to `<scratch>/releases/v0.28.12/ensemble-prod`, with the payload trees, `config.yaml`, a `current -> releases/v0.28.12` symlink and a sandbox-marker `.env` beside it, so the frozen binary's path derivation resolved **the scratch root**, not the live install. Binary copy sha `54e0d39d…` == the manifest 4-way value.
 
 **Launch posture (stronger than the brief's minimum):** `sudo -n systemd-run --unit=ens-smoke-v02812-498a33 --uid=nea --gid=nea …` — a genuine transient **system** unit, giving a **separate cgroup** (`/system.slice/ens-smoke-v02812-498a33.service`, provably NOT `ensemble-main.service`). The transient unit inherits **no** client env (verified by probe), so the wrapper set everything explicitly, unset ~40 ambient vars **one-by-one** (never `env -u POSTGRES_*`), asserted **12 fences pre-exec** (fail-closed `exit 78`), printed the fence block into the log, and only then `exec`'d the binary. The boot sweep therefore had **two independent** reasons not to touch live processes: the pinned kill-switch AND structural cgroup exclusion.
 
@@ -272,14 +272,14 @@ Running a pack against a disposable worktree resolves `import daemon` to the **M
 
 ### Live-poison proof (the load-bearing isolation evidence)
 
-The ambient poison (`POSTGRES_DB=ensemble_prod`, `POSTGRES_HOST=10.44.0.2`, `PORT=9797`, `ENSEMBLE_SELF_ENV=live`, `ENSEMBLE_UPGRADE_LIVE=1`, `ENSEMBLE_UPGRADE_SCRIPTS_DIR=…`, `RAG_IS_REQUIRED=true`, live `_MEIPASS` `SSL_CERT_*`) is **absent** from the daemon environ. `grep ensemble_prod` across both scratch logs = **0 hits**; every engine/checkpointer line names `127.0.0.1:5432/ensemble_smoke_v02812_ae7bc386`; sqlite-fallback count = **0**; and — decisively for the path-derivation trap — the boot log records `UpgradeJournalSweepService started … install_dir=/home/nea/ens-smoke-v02812-20261105T075850Z`: **the journal bound to the scratch root, not the live install.**
+The ambient poison (`POSTGRES_DB=ensemble_prod`, `POSTGRES_HOST=10.44.0.2`, `PORT=9797`, `ENSEMBLE_SELF_ENV=live`, `ENSEMBLE_UPGRADE_LIVE=1`, `ENSEMBLE_UPGRADE_SCRIPTS_DIR=…`, `RAG_IS_REQUIRED=true`, live `_MEIPASS` `SSL_CERT_*`) is **absent** from the daemon environ. `grep ensemble_prod` across both scratch logs = **0 hits**; every engine/checkpointer line names `<host>:<pg-port>/ensemble_smoke_v02812_ae7bc386`; sqlite-fallback count = **0**; and — decisively for the path-derivation trap — the boot log records `UpgradeJournalSweepService started … install_dir=<abs-path>`: **the journal bound to the scratch root, not the live install.**
 
 `/proc/460592/environ` (port-owner child, found via `ss -ltnpH` + parent walk — **no** `pgrep -f` self-match): `POSTGRES_DB=ensemble_smoke_v02812_ae7bc386` · `ENSEMBLE_SELF_ENV=sandbox` · `PORT=DAEMON_PORT=19312` · **`ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`** · `ENSEMBLE_CONFIG=<SCRATCH>/releases/v0.28.12/config.yaml` · `ENSEMBLE_DATA_DIR=<SCRATCH>/data` · `HOME=<SCRATCH>/fake-home`.
 
 ### Expected-vs-actual (all ✓ except three harness-expected, disclosed)
 
 - Banner count 2 (`api.py:4145` + `__main__.py:460`) ✓ · ERROR/CRITICAL 0 ✓ · parse-failure census 0/0/0 ✓ · `Skipping migrations for non-SQLite database` 1 (expected on PG) ✓ · agent count **43** (45 meta-bearing dirs − 2 underscore-prefixed) ✓ · team_members **17** ✓ · SecretCipher/LiveViews warnings 0 (a **fresh scratch-only Fernet key** was supplied — no coupling to live key material) ✓ · webfetch/uvx ERRORs 0 ✓.
-- **Harness-expected, not defects**: (a) 6 `journal absent at …ens-smoke…/releases/state.json` WARNINGs — that is the **fence working** (the sweep resolved the scratch install_dir and correctly found no journal there; zero live-journal reads/writes); (b) `[MetricsListener] DISABLED — bind failed on 127.0.0.1:9798` — the **live** daemon owns :9798 (host-wide singleton exposition listener); scratch degraded gracefully to DISABLED with boot unaffected; (c) 2 `plane`-related WARNINGs — a **deliberate harness choice** not to provision real Plane credentials into a scratch daemon (avoids outbound calls against the real workspace); Plane REST sync is not load-bearing for this smoke.
+- **Harness-expected, not defects**: (a) 6 `journal absent at …ens-smoke…/releases/state.json` WARNINGs — that is the **fence working** (the sweep resolved the scratch install_dir and correctly found no journal there; zero live-journal reads/writes); (b) `[MetricsListener] DISABLED — bind failed on <host>:<port>` — the **live** daemon owns :9798 (host-wide singleton exposition listener); scratch degraded gracefully to DISABLED with boot unaffected; (c) 2 `plane`-related WARNINGs — a **deliberate harness choice** not to provision real Plane credentials into a scratch daemon (avoids outbound calls against the real workspace); Plane REST sync is not load-bearing for this smoke.
 - `maintenancer git_commit deny entry` WARNING ×1 — base-proven pre-existing, benign.
 
 ### S2 residuals (none blocking)
@@ -287,7 +287,7 @@ The ambient poison (`POSTGRES_DB=ensemble_prod`, `POSTGRES_HOST=10.44.0.2`, `POR
 1. **First boot attempt failed fast and cleanly** (`exit 1` at the fence assert): the wrapper's `unset PORT` clobbered its own carrier variable. The **fail-closed assert caught it before any daemon started** — no log written, no port bound, no DB contact. Harness carriers renamed (`SMOKE_PORT`/`SMOKE_DB`/`SMOKE_ROLE`) so the scrub list can never clobber them again.
 2. **Cgroup isolation exceeded the brief's minimum** (see Launch posture above) — strictly stronger than the shared-cgroup+kill-switch posture of the v0.28.11 precedent.
 3. **live `data/logs/ensemble.log.2/.3` mtimes fell inside the smoke window** — verified to be the **live** daemon's own rotation cadence (~2.5-min rotations, chain .5@08:11:44 → .1@08:20:02, all before the 08:16:09 launch). The scratch daemon wrote its own log **inside** `$SCRATCH`. Zero live-install writes by this lane.
-4. **Scratch retained (279 MB) as evidence** at `/home/nea/ens-smoke-v02812-20261105T075850Z` — the daemon.log (79 KB, with the fence block at :1-67), the three `fence_*.txt` snapshots, `census.py` and the boot harness are the only copies. Outside `/tmp`, so no tmp-sweeper will eat it. **Pruned to evidence-only after this RESULTS file was written** (binary + payload copies removed; see the evidence-commit lane).
+4. **Scratch retained (279 MB) as evidence** at `<abs-path>` — the daemon.log (79 KB, with the fence block at :1-67), the three `fence_*.txt` snapshots, `census.py` and the boot harness are the only copies. Outside `<scratch>`, so no tmp-sweeper will eat it. **Pruned to evidence-only after this RESULTS file was written** (binary + payload copies removed; see the evidence-commit lane).
 
 **Timing**: launch → banner 7s · launch → readyz-200 28s (budgets 150s/60s) · serve window 118s · SIGTERM → exit ~1.0s · lane wall ≈ **19m46s**.
 
@@ -331,4 +331,4 @@ The ambient poison (`POSTGRES_DB=ensemble_prod`, `POSTGRES_HOST=10.44.0.2`, `POR
 | 6 | evidence-branch prep | `42b3a0ab` | — | ✅ branch+worktree ready |
 | 7 | WT hygiene restore | `a3d4b679` | ~4m | ✅ PASS-WITH-NOTES |
 
-**0 re-dispatches.** Zero live contact beyond read-only GET probes to `http://127.0.0.1:9797/livez` (+`/readyz`). Port 8088 never touched. The live install, the live release dir and the ceremony-retained staging worktree were never written to by any lane except the deliberate, disclosed, and fully-reverted bytecode residue described in §9.
+**0 re-dispatches.** Zero live contact beyond read-only GET probes to `http://<host>:<port>/livez` (+`/readyz`). Port 8088 never touched. The live install, the live release dir and the ceremony-retained staging worktree were never written to by any lane except the deliberate, disclosed, and fully-reverted bytecode residue described in §9.

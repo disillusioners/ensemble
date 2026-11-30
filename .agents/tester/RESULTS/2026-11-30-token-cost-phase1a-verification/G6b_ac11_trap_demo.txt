@@ -1,1 +1,1 @@
-/home/nea/ensemble-src/daemon/services/context_messages.py
+<abs-path>/daemon/services/context_messages.py

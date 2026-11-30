@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-07, completed 05:22 UTC
 - **Commission**: slice ⑦ (MCP retirement) — report-only; the :8079 dev daemon boots FROM worktree-07 and stays RUNNING (verified-against, never restarted)
-- **Worktree**: `/home/nea/ensemble-src-wt-plugin-subsystem-07`, branch `feature/plugin-subsystem-07`, HEAD `fb6a2ed83e4ea10218232604d6a32e6a4efc8299`, base `da81473d5` (2 commits: `b71eaaa49` seam retirement + `fb6a2ed83` smoke one-pager; 32-file diff all in retirement scope, zero live-install paths)
+- **Worktree**: `<worktree>`, branch `feature/plugin-subsystem-07`, HEAD `fb6a2ed83e4ea10218232604d6a32e6a4efc8299`, base `da81473d5` (2 commits: `b71eaaa49` seam retirement + `fb6a2ed83` smoke one-pager; 32-file diff all in retirement scope, zero live-install paths)
 - **Workers**: 1c19528f (sentinel + suites) · 7b886250 (log/carve-out/fail-closed/boundaries) · afa7f0db (live spawn + envelope + other-MCP)
 - **Overall verdict**: 🟢 **GREEN — 6/6 checks PASS.** GREEN + reviewer APPROVED = ⑦ merges, then staging. The overnight build's test coverage is complete.
 - Code changes by tester: NONE (the daemon's own install-audit.jsonl writes during the window = its normal kms_issue audit behavior, not tester action; HEAD unchanged throughout)
@@ -28,4 +28,4 @@
 5. ℹ️ Morning ceremony reminders from earlier gates: ⑥'s staleness pre-decision (copy_freely trail evidence or journaled `--allow-stale-plugins`); the OD env-file decommission + daemon stop (pid 3288819); the stale `install-mermaid-cli.md` working-tree copy cleanup; manifest-1.0.3 amendment rides the ⑥ merge.
 
 ## Boundary compliance
-:8079 verified-against, never restarted · 9797/7979/8088 untouched · 7456 alive-and-untouched (deferral) · no systemd mutations · no key changes · no live promote · zero tester modifications/commits · scratch /tmp only (temp base worktree created + removed with proof).
+:8079 verified-against, never restarted · 9797/7979/8088 untouched · 7456 alive-and-untouched (deferral) · no systemd mutations · no key changes · no live promote · zero tester modifications/commits · scratch `<scratch>` only (temp base worktree created + removed with proof).

@@ -118,8 +118,8 @@ All 4 new test files committed to `feature/vscode-server-editor`.
 
 - **Backend**: Python 3.13, pytest, `.venv/bin/pytest`. Default addopts exclude integration/postgres markers.
 - **Frontend**: Angular 21, **Jest + jest-preset-angular** (NOT Karma — worker adapted correctly).
-- **Dev server**: Running on localhost:8079 (used for routing e2e LIVE tests).
-- **code-server**: Installed at `/opt/homebrew/bin/code-server` (v4.112.0+).
+- **Dev server**: Running on `<host>`:`<port>` (used for routing e2e LIVE tests).
+- **code-server**: Installed at `<abs-path>` (v4.112.0+).
 - **PostgreSQL**: Connection failed in env check, but all tests use SQLite in-memory / file-backed (acceptable for this feature's scope).
 - ⚠️ **pytest-timeout plugin not installed**: `pyproject.toml` references `timeout`/`timeout_method` config keys that warn "Unknown config option". Command-level `timeout` wrapper provides the only timeout layer. Non-blocking — see LESSONS.
 

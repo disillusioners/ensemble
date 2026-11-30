@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # rp BOOT — fenced auth-ON daemon on 8082, dev DB, sweep pinned,
 # FAKE_HOME. Boot shape: ENSEMBLE_AUTH_ALLOWED_ORIGINS=https://operator.example
-# ONLY (deliberately NOT the drill host → 127.0.0.1:8082 is NOT
+# ONLY (deliberately NOT the drill host → <host>:<port> is NOT
 # audience-vouched; any grant must come from the loopback carve or a
 # defect). NO declared external base → legs (b)/(c)/(e) INERT.
 set -uo pipefail

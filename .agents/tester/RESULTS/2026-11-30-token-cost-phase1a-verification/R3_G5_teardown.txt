@@ -10,10 +10,10 @@ prune_rc=0
 HEAD_DIR_NO
 BASE_DIR_NO
 --- FAKE_HOME cleanup ---
-REMOVED /tmp/g5-r3-fh-base-qdseXT
-REMOVED /tmp/g5-r3-fh-head-1grstS
-REMOVED /tmp/g5-r3-fh-py1-eca7Kb
-REMOVED /tmp/g5-r3-fh-py2-18Ywss
+REMOVED <scratch>
+REMOVED <scratch>
+REMOVED <scratch>
+REMOVED <scratch>
 --- WT porcelain (tracked dirt only; R3 files are new/untracked) ---
  M .agents/tidier/notes.md
 ?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G1_base_collect.txt

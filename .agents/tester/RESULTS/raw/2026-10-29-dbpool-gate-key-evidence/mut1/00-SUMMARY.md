@@ -1,10 +1,10 @@
 # J4 part 1 — MUTATION RE-PROOF legs (dbpool-idle-txn FUNCTIONAL GATE)
 
 Worker: J4 mutation re-proof (part 1 of 2)
-Tree: `/home/nea/ensemble-src-wt-tdbp-mut1` (detached @ `c89e3470c64756f6df989a2868ac9d68b484980e`)
-Scratch PG: 127.0.0.1:5446, db/role `dbpool_mut1` — torn down at end.
-Interpreter: `/home/nea/ensemble-src/.venv/bin/python` (cd = worktree, load-bearing).
-Fence: `env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT HOME=/tmp/tdbp-mut1/fakehome`
+Tree: `<worktree>` (detached @ `c89e3470c64756f6df989a2868ac9d68b484980e`)
+Scratch PG: `<host>`:`<port>`, db/role `dbpool_mut1` — torn down at end.
+Interpreter: `<canonical-venv>` (cd = worktree, load-bearing).
+Fence: `env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT HOME=<scratch>`
 
 ## Digest table (sha256)
 

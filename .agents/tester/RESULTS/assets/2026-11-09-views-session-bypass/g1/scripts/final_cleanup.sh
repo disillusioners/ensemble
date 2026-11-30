@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # final cleanup: delete rider session rows (dev DB) + drop the fence
 set -uo pipefail
-WT=/home/nea/ensemble-src-wt-views-session-bypass
+WT=<worktree>
 cd "$WT"
 unset POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD POSTGRES_HOST POSTGRES_PORT \
       PGHOST PGPORT PGUSER PGPASSWORD SSL_CERT_FILE SSL_CERT_DIR 2>/dev/null
@@ -15,13 +15,13 @@ echo "== remaining rider rows: $(psql -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U
 echo "== passcode rows left by this gate (left in place, dev DB):"
 psql -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
   "select root_name||'/'||rel_path||' gen='||generation||' failed='||failed_attempts||' locked='||locked from live_view_passcodes where root_name like 'g1root%'"
-FENCE="$(cat /tmp/g1fence.ready 2>/dev/null || true)"
+FENCE="$(cat <scratch> 2>/dev/null || true)"
 case "$FENCE" in
-  /tmp/g1lv.*) rm -rf "$FENCE"; echo "== fence removed: $FENCE";;
+  <scratch>*) rm -rf "$FENCE"; echo "== fence removed: $FENCE";;
   "") echo "== no fence to remove";;
   *) echo "== REFUSED fence removal (guard): $FENCE";;
 esac
-rm -f /tmp/g1fence.ready
+rm -f <scratch>
 echo "== ports:"
 for p in 8081 8443 8088; do
   if ss -ltn "sport = :$p" | grep -q LISTEN; then echo "  :$p LISTEN"; else echo "  :$p free"; fi

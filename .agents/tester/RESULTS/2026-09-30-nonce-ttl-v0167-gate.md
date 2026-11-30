@@ -33,7 +33,7 @@ Leader-provided targeted gate set honored exactly — no expansion, no reduction
 | P5 nonce micro | wrapper + `tests/unit/tools/ -k nonce` | ✅ 26c/26P (3130 deselected) | 2.9s |
 | P6 stale-string sweep | static greps (daemon/ agents/ docs/runbooks/) | 🚩→✅ 1 stale → fixed `814c0ed3` → CLEAN | <1min |
 | P7 ceremony pack | `timeout 120 bash test/packs/upgrade_tool_interlock_unit_test.sh` (inner 110s) | ✅ 278P | 13.7s |
-| P8 A/B base leg | detached worktree `/tmp/ens-nonce-base` @ `7c24fee4`, cd-isolated, same halves | ✅ 1587c/7F/5S + 1566c/2F/0S — verbatim match | 211.3s + 18.1s |
+| P8 A/B base leg | detached worktree `<scratch>` @ `7c24fee4`, cd-isolated, same halves | ✅ 1587c/7F/5S + 1566c/2F/0S — verbatim match | 211.3s + 18.1s |
 | Fix/mutation | quick-fix commit + worktree mutation @ `4622c669` | ✅ `814c0ed3`; width-lock PROVEN (§4) | ~3min |
 
 All packs dual-layer timeout (outer `timeout 300`/`120` + per-test pytest-timeout / script-internal 110s). Env hygiene on every run: `unset ENSEMBLE_UPGRADE_LIVE ENSEMBLE_UPGRADE_SCRIPTS_DIR` + `export ENSEMBLE_SELF_ENV=dev` + wrapper POSTGRES/PG scrub (ambient `ENSEMBLE_SELF_ENV=live` on this host — LESSONS 2026-09-30 countermeasure applied; zero journal writes, zero live-port touches).

@@ -18,11 +18,11 @@
 ## Test Scenario Executed
 
 1. ✅ **Start daemon** — dev.sh on port 8079, health check OK
-2. ✅ **Spawn leader instance** — `11742add-41d0-4cc3-9674-91e5e52e2c84`
+2. ✅ **Spawn leader instance** — `<uuid>`
 3. ✅ **Send spawn request** — "Hello! Please spawn a coder instance..."
 4. ✅ **Stop while processing** — Graph cancelled, instance went idle
 5. ✅ **Send "continue"** — Graph resumed from checkpoint
-6. ✅ **Leader spawns coder** — `946cf7e8-60ab-408f-aab5-bfb0608f5c09` (agent=coder, name=simple-task-coder)
+6. ✅ **Leader spawns coder** — `<uuid>` (agent=coder, name=simple-task-coder)
 7. ✅ **Second stop/resume cycle** — Works correctly
 8. ✅ **Third stop/resume cycle** — Works correctly
 9. ✅ **Daemon cleanup** — All processes terminated
@@ -34,8 +34,8 @@
 02:28:58 - daemon.services.task_processor - INFO - Processing message task 2: message=8c7dfa64..., instance=11742add...
 02:28:58 - daemon.graph - INFO - [LLM] Invoking LLM (STANDARD) with 3 messages (model=glm-5, ...)
 02:29:09 - daemon.graph - INFO - [LLM] Response: I'll spawn a coder instance for you right away!..., tools: ['spawn_instance']
-02:29:10 - daemon.services.instance_lifecycle - INFO - Spawning instance 946cf7e8-60ab-408f-aab5-bfb0608f5c09 (agent=coder, parent=11742add-41d0-4cc3-9674-91e5e52e2c84, name=simple-task-coder)
-02:29:10 - daemon.services.instance_lifecycle - INFO - Instance 946cf7e8-60ab-408f-aab5-bfb0608f5c09 created in DB with status=idle, parent_id=11742add-41d0-4cc3-9674-91e5e52e2c84
+02:29:10 - daemon.services.instance_lifecycle - INFO - Spawning instance <uuid> (agent=coder, parent=<uuid>, name=simple-task-coder)
+02:29:10 - daemon.services.instance_lifecycle - INFO - Instance <uuid> created in DB with status=idle, parent_id=<uuid>
 ```
 
 ### Stop Works Correctly

@@ -9,7 +9,7 @@ cascade terminated the tree).
 ## What was salvageable: NOTHING (and how we knew in 2 minutes)
 - `.agents/tester/RESULTS/` — no gate file for the branch (nothing dated 2026-08-29).
 - `.agents/tester/PACKS.md.new` — 0 bytes: a dead in-progress artifact, deleted content of value.
-- `/tmp` predecessor artifacts DID exist (probe scripts, A/B logs, DBs) — but per
+- `<scratch>` predecessor artifacts DID exist (probe scripts, A/B logs, DBs) — but per
   the inheritance mandate ("treat prior worker outputs as UNVERIFIED unless the
   evidence is on disk and reproducible") they were used ONLY as harness-pattern
   references; every assertion was re-derived by fresh probes with fresh fixtures.

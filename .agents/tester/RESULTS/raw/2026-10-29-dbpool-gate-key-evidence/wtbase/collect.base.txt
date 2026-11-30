@@ -10924,7 +10924,7 @@ tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_pat
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[-False]
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[   -False]
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[/etc/passwd-True]
-tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[/tmp/foo-True]
+tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[<scratch>]
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[./foo-False]
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[../foo-False]
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_windows_drive_letter_backslashes_mocked
@@ -14761,7 +14761,7 @@ tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_acc
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[[::1]]
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[[2001:db8::1]]
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[example.com:8080]
-tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[127.0.0.1:8079]
+tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[<host>:<port>]
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[[::1]:8080]
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
@@ -15102,9 +15102,9 @@ tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestBootSwee
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestBootSweep::test_boot_sweep_retry_succeeds_after_transient_failures
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestBootSweep::test_boot_sweep_retry_exhausted_never_raises
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[None-True]
-tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://localhost:8079-True]
-tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://localhost:4199-True]
-tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://127.0.0.1:9999-True]
+tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://<host>:<port>-True]
+tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://<host>:<port>-True]
+tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://<host>:<port>-True]
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[https://[::1]:8443-True]
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://ops-box.lan-False]
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[null-False]
@@ -27180,7 +27180,7 @@ tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesNonIde
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesNonIdempotentDML::test_non_idempotent_dml_refused[UPDATE foo SET updated_at = clock_timestamp() WHERE id = 1]
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[repair.sql]
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[fix_data.sql]
-tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[/tmp/migration.sql]
+tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[<scratch>]
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[./apply.sql]
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[subdir/run.sql]
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesEmptySql::test_empty_sql_refused
@@ -30976,11 +30976,11 @@ tests/vfy/test_watchloss_edge_probes.py::TestE6GcLogAndContinue::test_scan_raise
 
 =============================== warnings summary ===============================
 tests/unit/tools/test_instance_tools.py:308
-  /home/nea/ensemble-src-wt-tdbp-base-wt/tests/unit/tools/test_instance_tools.py:308: SyntaxWarning: invalid escape sequence '\s'
+  <worktree>/tests/unit/tools/test_instance_tools.py:308: SyntaxWarning: invalid escape sequence '\s'
     """``grep -n "INJECTION_ELIGIBLE_STATUSES\s*=\s*{" daemon/`` returns
 
 tests/unit/tools/test_privileged_category_system_log.py:38
-  /home/nea/ensemble-src-wt-tdbp-base-wt/tests/unit/tools/test_privileged_category_system_log.py:38: SyntaxWarning: invalid escape sequence '\`'
+  <worktree>/tests/unit/tools/test_privileged_category_system_log.py:38: SyntaxWarning: invalid escape sequence '\`'
     include "(with reference to maintenancer's KB-03 \`log-forensics\`
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

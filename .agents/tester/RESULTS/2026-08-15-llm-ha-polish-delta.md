@@ -50,7 +50,7 @@ Scope: focused delta pass per leader's tight list — pure refactor polish (form
 - [x] LESSONS/ — not warranted (no failures, no fixes; observations recorded here)
 
 ## Code Changes Summary
-None — verification-only session. All 11 workers read-only or ad-hoc-/tmp (smoke script deleted). Repo tree untouched by this testing session.
+None — verification-only session. All 11 workers read-only or ad-hoc-`<scratch>` (smoke script deleted). Repo tree untouched by this testing session.
 
 ## Overall Status
 - Unit Tests: ✅ PASS (305 battery + 253 regression spot-checks, exact counts)

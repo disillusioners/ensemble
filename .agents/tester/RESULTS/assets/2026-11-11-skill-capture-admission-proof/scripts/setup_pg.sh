@@ -1,8 +1,8 @@
 #!/bin/bash
 # setup_pg.sh (v2) — disposable NATIVE PG cluster, TCP-only, port 18912
 set -euo pipefail
-EV=/tmp/ens-e2e-evidence/v2
-TMPROOT=$(cat "$EV/tmp_root.txt")
+EV=<scratch>
+TMPROOT=$(cat "$EV<scratch>_root.txt")
 PGBIN=/usr/lib/postgresql/16/bin
 PGPORT=$(cat "$EV/pg_port.txt")
 PGDATA="$TMPROOT/pgdata"

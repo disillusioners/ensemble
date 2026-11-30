@@ -10,4 +10,4 @@ cd "$wt" || exit 99
 exec env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL -u PORT \
   ENSEMBLE_SELF_ENV=dev PORT=8079 \
   PYTHONDONTWRITEBYTECODE=1 \
-  /home/nea/ensemble-src/.venv/bin/python -m pytest "$@" -q --tb=no -rfE -p no:randomly --timeout=120 -p no:cacheprovider
+  <canonical-venv> -m pytest "$@" -q --tb=no -rfE -p no:randomly --timeout=120 -p no:cacheprovider

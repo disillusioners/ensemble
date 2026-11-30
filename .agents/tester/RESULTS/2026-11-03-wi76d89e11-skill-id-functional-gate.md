@@ -3,7 +3,7 @@
 - **Date**: 2026-11-03
 - **Lane**: skill-list-full-uuid — branch `fix/skill-list-full-uuid` @ `d99e74243` (gate anchor; origin == local at gate start), base `c4161335b`. The lane carries **11 commits** (not the 8 stated in the brief): 2 planning + 1 phase-0 evidence + 3 implementation + 3 tidier + 1 council-fold + 1 council round-2 fold.
 - **Verdict: GO-WITH-DISCLOSURES** — the dispatcher's core criterion (original-symptom closure) is PROVEN; the pin is sound on every discriminability axis; net-new reds are ∅ on the complete four-module corpus; every disclosure below is a pack/row/documentation item owned by the lane, none is a production-code defect.
-- **Workers**: W1 `f43b1b47` (L1+L7, integration-test) · W2 `1dec6e9d` (L2, test-pack-execution) · W3 `41ff02f4` (L6+L6b, test-pack-execution) · W4 `f437b4bc` (L8+L9a, no skill) · W5 `7f18719f` (L3+L4+L5+L6b cross-check, test-pack-execution). Wave-1 legs ran parallel and read-only; wave-2 mutations ran in a dedicated worktree (`/home/nea/ensemble-src-wt-skill-id-mut`), never in the lane tree.
+- **Workers**: W1 `f43b1b47` (L1+L7, integration-test) · W2 `1dec6e9d` (L2, test-pack-execution) · W3 `41ff02f4` (L6+L6b, test-pack-execution) · W4 `f437b4bc` (L8+L9a, no skill) · W5 `7f18719f` (L3+L4+L5+L6b cross-check, test-pack-execution). Wave-1 legs ran parallel and read-only; wave-2 mutations ran in a dedicated worktree (`<worktree>`), never in the lane tree.
 
 ## Per-leg table
 
@@ -47,15 +47,15 @@ Two plant-pack runs hit the SHARED lane worktree during wave 1 (W1's pack run; W
 
 ## Fences & hygiene (all held)
 
-Per-variable env scrub on every invocation (the `env -u POSTGRES_*` glob form never used); scratch DBs only (SQLite via `create_all`, never the migration runner; zero live-DB contact — the one first-pass PG contact hit only the conftest's designated scratch `ensemble_test`, superseded by authoritative runs); mktemp/FAKE_HOME fences; base/mutation worktrees under `/home/nea` never `/tmp` (temp-dir guard family); the shared checkout used ONLY as an interpreter and as a guard-predicate string target — never read, grepped, diffed or imported (W5's one foreign-cwd accident was read-only, discarded, and fenced); GET-only `/livez` (version `0.28.9`, uptime monotone); no restarts; no `.env` edits; state.json untouched; prompt baseline 161/161 via the house generator; no commits by any worker.
+Per-variable env scrub on every invocation (the `env -u POSTGRES_*` glob form never used); scratch DBs only (SQLite via `create_all`, never the migration runner; zero live-DB contact — the one first-pass PG contact hit only the conftest's designated scratch `ensemble_test`, superseded by authoritative runs); mktemp/FAKE_HOME fences; base/mutation worktrees under `<abs-path>` never `<scratch>` (temp-dir guard family); the shared checkout used ONLY as an interpreter and as a guard-predicate string target — never read, grepped, diffed or imported (W5's one foreign-cwd accident was read-only, discarded, and fenced); GET-only `/livez` (version `0.28.9`, uptime monotone); no restarts; no `.env` edits; state.json untouched; prompt baseline 161/161 via the house generator; no commits by any worker.
 
 ## Artifacts
 
-- W1: `/tmp/wi76d89e11-tester-gate/` (`run4.log` authoritative, `run3.log` reproduction, `gate_results.json`, `harness.py`, `pack.log`)
-- W2: `/home/nea/rt-verify-skill-id-20261103T203932Z` (8 logs incl. the contended-vs-pristine pair, base-adapted pin + `base-adapt.diff`)
-- W3: `/home/nea/gate-artifacts/wi76d89e11-l6` (142 files; `FINAL/SUMMARY.md`, per-side FAILED lists — empty by measurement, parser negative control, plant-probe)
-- W4: `/tmp/l8-l9a-tester-3283169` (daemon diffs, AST extractor, independent blast-radius re-derivation, prompt-baseline + livez outputs)
-- W5: `/home/nea/rt-verify-skill-id-wave2/{artifacts,bin}` (l3-legs.tsv + 20 red/green logs + pristine-shas.json, l4 logs, l5 predicate probe + trap logs + deviation diffs, l6b both sides)
+- W1: `<scratch>` (`run4.log` authoritative, `run3.log` reproduction, `gate_results.json`, `harness.py`, `pack.log`)
+- W2: `<abs-path>` (8 logs incl. the contended-vs-pristine pair, base-adapted pin + `base-adapt.diff`)
+- W3: `<abs-path>` (142 files; `FINAL/SUMMARY.md`, per-side FAILED lists — empty by measurement, parser negative control, plant-probe)
+- W4: `<scratch>` (daemon diffs, AST extractor, independent blast-radius re-derivation, prompt-baseline + livez outputs)
+- W5: `<abs-path>{artifacts,bin}` (l3-legs.tsv + 20 red/green logs + pristine-shas.json, l4 logs, l5 predicate probe + trap logs + deviation diffs, l6b both sides)
 - Byproduct: worker-created skill `red-at-base-gate-for-lane-added-imports` (id `d4bfa3a9`, W2) — recorded; the evolution lane is disabled so no dispatch occurred.
 
 ## Gaps
@@ -67,7 +67,7 @@ None — all 9 legs delivered with measured evidence. The open items above are o
 
 ## Addendum — narrow re-verify of the FIXED pack (2026-11-03, gate owner)
 
-Context: the replacement tidier landed 3 commits on top of this evidence commit `1521a6e04` — `3ca6e633c` (pack fixes F1+F2+F3-header), `004f0a105` (docs + pin-docstring F3+F7+F8), `3effe28fb` (notes). Branch @ `3effe28fb` (4 ahead of origin; stage pushes — lane owner's). **ZERO daemon code touched — PROVEN**: `git diff --name-only 1521a6e04..3effe28fb` = 6 files (3 planning docs, tidier notes, the pack, the pin), none under `daemon/`. Worker: `f50bd56f`. Method: two `git archive HEAD` scratch trees under `/tmp` (`run` + `pristine` reference as the blob authority — an archive tree has no git); the lane worktree was never executed in.
+Context: the replacement tidier landed 3 commits on top of this evidence commit `1521a6e04` — `3ca6e633c` (pack fixes F1+F2+F3-header), `004f0a105` (docs + pin-docstring F3+F7+F8), `3effe28fb` (notes). Branch @ `3effe28fb` (4 ahead of origin; stage pushes — lane owner's). **ZERO daemon code touched — PROVEN**: `git diff --name-only 1521a6e04..3effe28fb` = 6 files (3 planning docs, tidier notes, the pack, the pin), none under `daemon/`. Worker: `f50bd56f`. Method: two `git archive HEAD` scratch trees under `<scratch>` (`run` + `pristine` reference as the blob authority — an archive tree has no git); the lane worktree was never executed in.
 
 ### R1 — fixed pack, ONE run (scratch `run` tree)
 - **exit 0 · wall 202s** (pack's own timer: `[timer] total wall: 202s / budget 300s`).
@@ -93,4 +93,4 @@ Ceremony residuals = exactly **(i)** skill_fix echo `:1260` bare 8-hex token, **
 Fixed pack measured **202s = 67% of the 300s cap** (~98s headroom) with the internal budget as the first layer — recorded in the PACKS.md row annotation.
 
 ### Verdict: **GO (confirmed)**
-Artifacts: `/tmp/wi76d89e11-reverify-artifacts-20261103/` (12 files, 0 empty). Fences: lane worktree untouched (porcelain 0 at HEAD `3effe28fb`); shared checkout never executed in (one self-caught stray file by the worker's diagnostic harness — `daemon/f.py`, 16 B, removed immediately; porcelain restored to its pre-session 84 pre-existing lines; post-cleanup mtime scan count=0); scratch trees removed with proof; zero live contact; no commits by the worker. Worker byproduct: skill `narrow-re-verify-leg` (`93d0453c`) — recorded, not dispatched (evolution lane disabled).
+Artifacts: `<scratch>` (12 files, 0 empty). Fences: lane worktree untouched (porcelain 0 at HEAD `3effe28fb`); shared checkout never executed in (one self-caught stray file by the worker's diagnostic harness — `daemon/f.py`, 16 B, removed immediately; porcelain restored to its pre-session 84 pre-existing lines; post-cleanup mtime scan count=0); scratch trees removed with proof; zero live contact; no commits by the worker. Worker byproduct: skill `narrow-re-verify-leg` (`93d0453c`) — recorded, not dispatched (evolution lane disabled).

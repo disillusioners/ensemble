@@ -1,9 +1,9 @@
 # Functional Verification Gate — fix/job-scoped-answer-resolution @ 829feb94d (2026-10-19)
 
 **Commission:** job-scoped answer resolution targeted the mission ROOT instead of the asking CHILD → spurious 410 QUESTION_PACK_LOST with a false "daemon restart" claim (original incident: pack 007fcacc-… lived on CHILD f7c909b0; watcher called job_answer(work_id=<mission>) → 410 naming ROOT 432988b8).
-**Branch / worktree:** `fix/job-scoped-answer-resolution` @ `829feb94d0bb6254d6ccbbf271b5f1e74632f4a4`, worktree `/home/nea/ensemble-src-wt-job-answer-asker-fix`. Base (merge-base): `630cebbbade10d82490b6130319c2fd133251b` (v0.25.4 bump; direct parent chain = 8 commits).
+**Branch / worktree:** `fix/job-scoped-answer-resolution` @ `829feb94d0bb6254d6ccbbf271b5f1e74632f4a4`, worktree `<worktree>`. Base (merge-base): `630cebbbade10d82490b6130319c2fd133251b` (v0.25.4 bump; direct parent chain = 8 commits).
 **Change set (8 files, +3319/−42):** NEW `daemon/services/answer_resolver.py` (+1043) wired into `daemon/routers/jobs_management.py` (+113/−10) + `daemon/tools/job_queue.py` (+133/−20); targeted lookups `daemon/repositories/instance/repository.py` `find_by_metadata_value` (+95) + `daemon/repositories/task/repository.py` `find_instances_with_answer_handle` (+73); `daemon/routers/answer_helper.py` (+80/−12, see Note 3); NEW suite `tests/job_queue/test_job_answer_target_resolution.py` (+1775); `CHANGELOG.md` (+7, convention 5th file).
-**Runner:** worktree `.venv` Python 3.14.7 / pytest 9.0.2 / xdist 3.8.0 / pytest-timeout 2.4.0; `uv` absent from PATH. Base legs = scratch worktree `/home/nea/ensemble-src-wt-jaaf-base` (detached @ base) + borrowed venv binary with `PYTHONPATH=<base>` (editable-`.pth` static-path mechanics: PYTHONPATH wins deterministically; guard trio proves base tree in effect). Every pytest/script run: 12-var ambient scrub (`POSTGRES_*`, `DATABASE_URL`, `ENSEMBLE_*`, `SSL_*` — ambient verifiably points at **live prod** 10.44.0.2/ensemble_prod), dual-layer timeout (outer `timeout 300` + `PYTEST_TIMEOUT=280`/`--override-ini="timeout=280"`), no `-x`. DB-touching packs (P8/P9) scrub-then-source the fenced worktree `.env` with `POSTGRES_DB=ensemble_dev` assertion. Ports: 9797 (live prod daemon) untouched throughout; 8079/8088 never bound (P9 used in-process ASGI).
+**Runner:** worktree `.venv` Python 3.14.7 / pytest 9.0.2 / xdist 3.8.0 / pytest-timeout 2.4.0; `uv` absent from PATH. Base legs = scratch worktree `<worktree>` (detached @ base) + borrowed venv binary with `PYTHONPATH=<base>` (editable-`.pth` static-path mechanics: PYTHONPATH wins deterministically; guard trio proves base tree in effect). Every pytest/script run: 12-var ambient scrub (`POSTGRES_*`, `DATABASE_URL`, `ENSEMBLE_*`, `SSL_*` — ambient verifiably points at **live prod** 10.44.0.2/ensemble_prod), dual-layer timeout (outer `timeout 300` + `PYTEST_TIMEOUT=280`/`--override-ini="timeout=280"`), no `-x`. DB-touching packs (P8/P9) scrub-then-source the fenced worktree `.env` with `POSTGRES_DB=ensemble_dev` assertion. Ports: 9797 (live prod daemon) untouched throughout; 8079/8088 never bound (P9 used in-process ASGI).
 
 ## VERDICT: 🟡 PASS-WITH-NOTES (all commission items green; 4 disclosed notes, none weakening the evidence)
 
@@ -19,17 +19,17 @@ Pack `jaaf_p1_suite_base` — new suite file overlaid on pristine base (test fil
 - **ROOT-naming proven two ways:** (1) structural — suite seeds the pack on the CHILD and asserts `get_question_pack(root) is None`, so any 410 naming "instance X has no pack" necessarily names the ROOT (all 16 QUESTION_PACK_LOST nodes); (2) direct id mismatch — `assert 'inst-4f6134a…' == 'inst-5721c41…'` (actual=ROOT, expected=CHILD; tree contains only {root, child}).
 - **Reviewer's 11F/30P reconciliation: CONFIRMED EXACTLY IN SCOPE** — the reviewer's 11 = precisely `TestJobAnswerLandsOnChildAsker` (3) + `TestJobRouteLandsOnChildAsker` (2) + `TestPackIdDisambiguatesMultipleAskers` (3) + `TestGenuinelyMissingPackIsAccurate410` (3); all 11 FAILED at base. Whole-suite 38F/3P delta (+27) is suite-coupling collateral (resolver/envelope-dependent classes ii & iii) — cannot pass at a full-base checkout by construction.
 - **The 3 base PASSES are the unchanged-surface guards:** `test_instance_scoped_answer_still_works`, `test_instance_scoped_unknown_instance_still_404`, `test_tool_lane_reports_answer_target_terminal` — all also PASS at HEAD (see mapping e).
-- Evidence: `/tmp/jaaf-p1/` (junit.xml, output.txt, junit_rerun.xml, output_rerun.txt, overlay_stash.py).
+- Evidence: `<scratch>` (junit.xml, output.txt, junit_rerun.xml, output_rerun.txt, overlay_stash.py).
 
 ## 2. HEAD results (commission item 2) — ✅ ALL GREEN, A/B DIFFS SELF-VERIFIED
 
 | Pack | Leg | Items | Result | Time | Evidence |
 |---|---|---|---|---|---|
-| `jaaf_p4_suite_head` | new suite @ HEAD | 41 | **41/41 PASS**, exit 0 | 12.4s | `/tmp/jaaf-p4/` (junit + nodes.txt: all 41 node ids) |
-| `jaaf_p6_dir_head` | full `tests/job_queue/` @ HEAD | 2150 | **2097P / 15F / 0E / 38S**, exit 1 | 95.5s | `/tmp/jaaf-p6/` (failures_failed_only.txt = 15) |
-| `jaaf_p2_dir_base` | full `tests/job_queue/` @ base (pristine) | 2109 | 2053P / 18F / 0E / 38S, exit 1 | 81.0s | `/tmp/jaaf-p2/` (18 raw / 15 corrected) |
-| `jaaf_p5_sweep_head` | 18-file answer/question sweep @ HEAD | 220 | 219P / 1F / 0E / 0S | 18.8s | `/tmp/jaaf-p5/` |
-| `jaaf_p3_sweep_base` | same sweep @ base | 220 | 219P / 1F / 0E / 0S | 17.4s | `/tmp/jaaf-p3/` |
+| `jaaf_p4_suite_head` | new suite @ HEAD | 41 | **41/41 PASS**, exit 0 | 12.4s | `<scratch>` (junit + nodes.txt: all 41 node ids) |
+| `jaaf_p6_dir_head` | full `tests/job_queue/` @ HEAD | 2150 | **2097P / 15F / 0E / 38S**, exit 1 | 95.5s | `<scratch>` (failures_failed_only.txt = 15) |
+| `jaaf_p2_dir_base` | full `tests/job_queue/` @ base (pristine) | 2109 | 2053P / 18F / 0E / 38S, exit 1 | 81.0s | `<scratch>` (18 raw / 15 corrected) |
+| `jaaf_p5_sweep_head` | 18-file answer/question sweep @ HEAD | 220 | 219P / 1F / 0E / 0S | 18.8s | `<scratch>` |
+| `jaaf_p3_sweep_base` | same sweep @ base | 220 | 219P / 1F / 0E / 0S | 17.4s | `<scratch>` |
 
 - **Full-dir failure-set diff (self-verified, not trusted from dev):** raw diff = **3 nodes**, all `test_f1_killswitch_tz_matrix.py::TestRecoveryServiceBothStateParity::*` — **LOCATION-attributed, not code**: the test child-spawns relative `.venv/bin/pytest` (absent in the venv-less scratch worktree); `git log base..HEAD -- <file>` EMPTY; symlink-bridge probe at base → **3/3 PASS**; already ledgered (QUARANTINE.md 2026-10-04 row). **Branch-attributable diff = EMPTY (md5 `b6a407d078de6cd95e8ecec776c95945` both legs, 15↔15).**
 - **Sweep diff: EMPTY** (md5 `a51a73474738b37917a33997ac967a37` both legs; the lone F = the quarantined order-pin; all 18 per-file tallies identical).
@@ -44,7 +44,7 @@ Pack `jaaf_p8_pg_branch` — `find_by_metadata_value` + `find_instances_with_ans
 - **5/5 geometries × 2 methods × 2 engines MATCH:** child-holder {C1}; root-holder {R2}; two-holders {C3a,C3b}; zero-holders ∅; 501-instance subtree → exactly {#317} (chunk boundary 500+1 exercised; executed-statement counts reconcile; timings 2.5–12.1ms — PK-anchored, no pathological scan).
 - Dialect arms confirmed by compiled SQL + event-hook capture: PG `metadata ->> %(key)s` vs SQLite `json_extract(metadata, ?)`; handle query identical shape across engines.
 - Isolation: throwaway schema `jaaf_pgbranch_d430353a` (CREATE DATABASE denied 42501 → schema fallback per instruction); escape-guarded `DROP … CASCADE`; pg_namespace count 0 after; public delta +0.
-- Evidence: `/tmp/jaaf-p8/pg_branch_check.py` (re-runnable, aborts unless `POSTGRES_DB=ensemble_dev`), full log in worker report.
+- Evidence: `<scratch>` (re-runnable, aborts unless `POSTGRES_DB=ensemble_dev`), full log in worker report.
 
 ## 4. Live route smoke (commission item 4) — ✅ PASS
 
@@ -55,7 +55,7 @@ Pack `jaaf_p9_route_smoke` — in-process real app (`create_app()` + TestClient 
 - **S3 ambiguity:** no pack id + two askers → **400** `INVALID_REQUEST` with `candidate_ids:[childA, childB]` and message instructing `question_pack_id`.
 - **S4 tool lane:** REAL factory `create_job_tools_if_available(manager, …)` → 24 tools; `job_answer` invoked with pack id → success envelope `answer_target.instance_id=childA, route=subtree_pack_id, resume_info.resumed=true` — same shared resolver as the route.
 - Cleanup: 5 instances / 5 tasks / 3 packs deleted by exact-id predicates (plus recovered first-run orphans via unique run-tag), residue count **0** across instances/task/event/message_queue/checkpoints/checkpoint_blobs/checkpoint_writes.
-- Evidence: `/tmp/jaaf-p9/` (smoke.py, run-smoke.sh, evidence.md, run2-full.log — full verbatim HTTP bodies).
+- Evidence: `<scratch>` (smoke.py, run-smoke.sh, evidence.md, run2-full.log — full verbatim HTTP bodies).
 
 ## 5. QUARANTINE.md intake (commission item 5) — ✅ DONE
 
@@ -93,7 +93,7 @@ ensure.md:7 grep-verified (read directly): *"Pre-existing failures must be quara
 
 No test/script resolved live-shaped paths (FAKE_HOME + escape guards; in-process ASGI bound nothing); every "N passed" claim above names its files (18-file sweep list in PACKS.md; 13 concurrency files in worker report; full-dir = 114 modules, junit-verified); base scratch worktree removed at gate close; 9797/8088 untouched; worktree `.env` fence verified (`ENSEMBLE_SELF_ENV=dev`, `POSTGRES_DB=ensemble_dev`, `DAEMON_PORT=8079`).
 
-**Evidence tree:** `/tmp/jaaf-p1/` … `/tmp/jaaf-p9/` (junit, outputs, failure sets, scripts, verbatim transcripts). Curated copies: `.agents/tester/EVIDENCE/2026-10-19-job-scoped-answer-gate/`.
+**Evidence tree:** `<scratch>` … `<scratch>` (junit, outputs, failure sets, scripts, verbatim transcripts). Curated copies: `.agents/tester/EVIDENCE/2026-10-19-job-scoped-answer-gate/`.
 
 ## Gaps
 

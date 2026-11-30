@@ -9,7 +9,7 @@
       "t": 0.007,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+      "url": "http://<host>:<port>/vscode/?folder=<abs-path>",
       "method": "GET",
       "resourceType": "document",
       "headers": {
@@ -24,12 +24,12 @@
       "t": 0.184,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.css",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.css",
       "method": "GET",
       "resourceType": "stylesheet",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -39,13 +39,13 @@
       "t": 0.184,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/nls.messages.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/nls.messages.js",
       "method": "GET",
       "resourceType": "script",
       "headers": {
-        "origin": "http://localhost:8079",
+        "origin": "http://<host>:<port>",
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -55,13 +55,13 @@
       "t": 0.184,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.js",
       "method": "GET",
       "resourceType": "script",
       "headers": {
-        "origin": "http://localhost:8079",
+        "origin": "http://<host>:<port>",
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -71,7 +71,7 @@
       "t": 0.188,
       "kind": "response",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+      "url": "http://<host>:<port>/vscode/?folder=<abs-path>",
       "status": 200,
       "headers": {
         "content-encoding": "br",
@@ -90,7 +90,7 @@
       "t": 0.287,
       "kind": "response",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.css",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.css",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -110,7 +110,7 @@
       "t": 0.308,
       "kind": "response",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/nls.messages.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/nls.messages.js",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -132,7 +132,7 @@
       "t": 2.436,
       "kind": "response",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.js",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -148,18 +148,18 @@
         "server": "uvicorn",
         "x-frame-options": "SAMEORIGIN"
       },
-      "bodySnippet": "\"use strict\";/*!--------------------------------------------------------\n * Copyright (C) Microsoft Corporation. All rights reserved.\n *--------------------------------------------------------*/var i6e=function(s,e){return i6e=Object.setPrototypeOf||{__proto__:[]}instanceof Array&&function(t,i){t.__proto__=i}||function(t,i){for(var n in i)Object.prototype.hasOwnProperty.call(i,n)&&(t[n]=i[n])},i6e(s,e)};export function __extends(s,e){if(typeof e!=\"function\"&&e!==null)throw new TypeError(\"Class e"
+      "bodySnippet": "\"use strict\";/*!--------------------------------------------------------\n * Copyright (C) Microsoft Corporation. All rights reserved.\n *--------------------------------------------------------*<abs-path> i6e=function(s,e){return i6e=Object.setPrototypeOf||{__proto__:[]}instanceof Array&&function(t,i){t.__proto__=i}||function(t,i){for(var n in i)Object.prototype.hasOwnProperty.call(i,n)&&(t[n]=i[n])},i6e(s,e)};export function __extends(s,e){if(typeof e!=\"function\"&&e!==null)throw new TypeError(\"Class e"
     },
     {
       "t": 2.439,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/node_modules/vsda/rust/web/vsda_bg.wasm",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/node_modules/vsda/rust/web/vsda_bg.wasm",
       "method": "GET",
       "resourceType": "fetch",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -169,12 +169,12 @@
       "t": 2.439,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/node_modules/vsda/rust/web/vsda.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/node_modules/vsda/rust/web/vsda.js",
       "method": "GET",
       "resourceType": "script",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -198,7 +198,7 @@
       "t": 2.442,
       "kind": "requestfailed",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/node_modules/vsda/rust/web/vsda.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/node_modules/vsda/rust/web/vsda.js",
       "method": "GET",
       "resourceType": "script",
       "failureText": "net::ERR_ABORTED"
@@ -207,13 +207,13 @@
       "t": 2.448,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/services/keybinding/browser/keyboardLayouts/layout.contribution.darwin.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/services/keybinding/browser/keyboardLayouts/layout.contribution.darwin.js",
       "method": "GET",
       "resourceType": "script",
       "headers": {
-        "origin": "http://localhost:8079",
+        "origin": "http://<host>:<port>",
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.js",
+        "referer": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.js",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -223,12 +223,12 @@
       "t": 2.448,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/letterpress-light.svg",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/letterpress-light.svg",
       "method": "GET",
       "resourceType": "image",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.css",
+        "referer": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.css",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -238,12 +238,12 @@
       "t": 2.449,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/update/check",
+      "url": "http://<host>:<port>/vscode/update/check",
       "method": "GET",
       "resourceType": "fetch",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "accept": "application/json",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
@@ -261,11 +261,11 @@
       "t": 2.449,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html?&vscodeWebWorkerExtHostId=84f977aa-5df5-45de-8725-8a113f531c7f",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html?&vscodeWebWorkerExtHostId=<uuid>",
       "method": "GET",
       "resourceType": "document",
       "headers": {
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "upgrade-insecure-requests": "1",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
@@ -277,13 +277,13 @@
       "t": 2.455,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/codicon.ttf",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/codicon.ttf",
       "method": "GET",
       "resourceType": "font",
       "headers": {
-        "origin": "http://localhost:8079",
+        "origin": "http://<host>:<port>",
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.css",
+        "referer": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.css",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -293,7 +293,7 @@
       "t": 2.457,
       "kind": "request",
       "phase": "NAVIGATE",
-      "url": "blob:http://localhost:8079/a64eacfb-35c1-4cd6-b18f-c521f6bf5117",
+      "url": "blob:http://<host>:<port>/<uuid>",
       "method": "GET",
       "resourceType": "script",
       "headers": {
@@ -316,12 +316,12 @@
       "t": 1.007,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/editor/common/services/editorWebWorkerMain.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/editor/common/services/editorWebWorkerMain.js",
       "method": "GET",
       "resourceType": "script",
       "headers": {
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
-        "origin": "http://localhost:8079",
+        "origin": "http://<host>:<port>",
         "referer": ""
       }
     },
@@ -329,7 +329,7 @@
       "t": 1.007,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "blob:http://localhost:8079/522497c3-636f-476b-9a3c-b5256251876f",
+      "url": "blob:http://<host>:<port>/<uuid>",
       "method": "GET",
       "resourceType": "script",
       "headers": {
@@ -340,12 +340,12 @@
       "t": 1.009,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/api/worker/extensionHostWorkerMain.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/api/worker/extensionHostWorkerMain.js",
       "method": "GET",
       "resourceType": "script",
       "headers": {
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
-        "origin": "http://localhost:8079",
+        "origin": "http://<host>:<port>",
         "referer": ""
       }
     },
@@ -360,12 +360,12 @@
       "t": 1.016,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/_static/src/browser/media/templates.png",
+      "url": "http://<host>:<port>/vscode/_static/src/browser/media/templates.png",
       "method": "GET",
       "resourceType": "image",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -375,11 +375,11 @@
       "t": 1.017,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=a31a11cb-1c9c-40e1-b3c1-10ab3d917e8f&parentId=1&origin=a31a11cb-1c9c-40e1-b3c1-10ab3d917e8f&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
       "method": "GET",
       "resourceType": "document",
       "headers": {
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "upgrade-insecure-requests": "1",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
@@ -391,7 +391,7 @@
       "t": 1.018,
       "kind": "requestfailed",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=a31a11cb-1c9c-40e1-b3c1-10ab3d917e8f&parentId=1&origin=a31a11cb-1c9c-40e1-b3c1-10ab3d917e8f&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
       "method": "GET",
       "resourceType": "document",
       "failureText": "net::ERR_ABORTED"
@@ -407,11 +407,11 @@
       "t": 1.019,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=9db3549e-931a-483d-9ad9-ec9f64362ffa&parentId=1&origin=9db3549e-931a-483d-9ad9-ec9f64362ffa&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
       "method": "GET",
       "resourceType": "document",
       "headers": {
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "upgrade-insecure-requests": "1",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
@@ -430,11 +430,11 @@
       "t": 1.099,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/fake.html?id=9db3549e-931a-483d-9ad9-ec9f64362ffa",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/fake.html?id=<uuid>",
       "method": "GET",
       "resourceType": "document",
       "headers": {
-        "referer": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=9db3549e-931a-483d-9ad9-ec9f64362ffa&parentId=1&origin=9db3549e-931a-483d-9ad9-ec9f64362ffa&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+        "referer": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
         "upgrade-insecure-requests": "1",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
@@ -446,12 +446,12 @@
       "t": 1.1,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/dark.png",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/dark.png",
       "method": "GET",
       "resourceType": "image",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=9db3549e-931a-483d-9ad9-ec9f64362ffa&parentId=1&origin=9db3549e-931a-483d-9ad9-ec9f64362ffa&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+        "referer": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -461,12 +461,12 @@
       "t": 1.1,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/light.png",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/light.png",
       "method": "GET",
       "resourceType": "image",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=9db3549e-931a-483d-9ad9-ec9f64362ffa&parentId=1&origin=9db3549e-931a-483d-9ad9-ec9f64362ffa&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+        "referer": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -476,12 +476,12 @@
       "t": 1.1,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/dark-hc.png",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/dark-hc.png",
       "method": "GET",
       "resourceType": "image",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=9db3549e-931a-483d-9ad9-ec9f64362ffa&parentId=1&origin=9db3549e-931a-483d-9ad9-ec9f64362ffa&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+        "referer": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -491,12 +491,12 @@
       "t": 1.1,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/light-hc.png",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/light-hc.png",
       "method": "GET",
       "resourceType": "image",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=9db3549e-931a-483d-9ad9-ec9f64362ffa&parentId=1&origin=9db3549e-931a-483d-9ad9-ec9f64362ffa&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+        "referer": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -506,12 +506,12 @@
       "t": 1.116,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_modern.json&tkn=",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_modern.json&tkn=",
       "method": "GET",
       "resourceType": "fetch",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -521,12 +521,12 @@
       "t": 1.117,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-seti%2Ficons%2Fvs-seti-icon-theme.json&tkn=",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-seti%2Ficons%2Fvs-seti-icon-theme.json&tkn=",
       "method": "GET",
       "resourceType": "fetch",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -536,12 +536,12 @@
       "t": 1.12,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_plus.json&tkn=",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_plus.json&tkn=",
       "method": "GET",
       "resourceType": "fetch",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -551,12 +551,12 @@
       "t": 1.121,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/code-icon.svg",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/code-icon.svg",
       "method": "GET",
       "resourceType": "image",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.css",
+        "referer": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/code/browser/workbench/workbench.css",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -566,13 +566,13 @@
       "t": 1.121,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-seti%2Ficons%2Fseti.woff&tkn=",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-seti%2Ficons%2Fseti.woff&tkn=",
       "method": "GET",
       "resourceType": "font",
       "headers": {
-        "origin": "http://localhost:8079",
+        "origin": "http://<host>:<port>",
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -582,7 +582,7 @@
       "t": 1.122,
       "kind": "response",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/node_modules/vsda/rust/web/vsda_bg.wasm",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/node_modules/vsda/rust/web/vsda_bg.wasm",
       "status": 404,
       "headers": {
         "transfer-encoding": "chunked",
@@ -601,7 +601,7 @@
       "t": 1.122,
       "kind": "response",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/node_modules/vsda/rust/web/vsda.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/node_modules/vsda/rust/web/vsda.js",
       "status": 404,
       "headers": {
         "transfer-encoding": "chunked",
@@ -620,7 +620,7 @@
       "t": 1.122,
       "kind": "response",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/letterpress-light.svg",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/letterpress-light.svg",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -640,7 +640,7 @@
       "t": 1.123,
       "kind": "response",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/services/keybinding/browser/keyboardLayouts/layout.contribution.darwin.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/services/keybinding/browser/keyboardLayouts/layout.contribution.darwin.js",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -656,13 +656,13 @@
         "server": "uvicorn",
         "x-frame-options": "SAMEORIGIN"
       },
-      "bodySnippet": "\"use strict\";/*!--------------------------------------------------------\n * Copyright (C) Microsoft Corporation. All rights reserved.\n *--------------------------------------------------------*/var K=function(e,u){return K=Object.setPrototypeOf||{__proto__:[]}instanceof Array&&function(t,a){t.__proto__=a}||function(t,a){for(var i in a)Object.prototype.hasOwnProperty.call(a,i)&&(t[i]=a[i])},K(e,u)};export function __extends(e,u){if(typeof u!=\"function\"&&u!==null)throw new TypeError(\"Class extends"
+      "bodySnippet": "\"use strict\";/*!--------------------------------------------------------\n * Copyright (C) Microsoft Corporation. All rights reserved.\n *--------------------------------------------------------*<abs-path> K=function(e,u){return K=Object.setPrototypeOf||{__proto__:[]}instanceof Array&&function(t,a){t.__proto__=a}||function(t,a){for(var i in a)Object.prototype.hasOwnProperty.call(a,i)&&(t[i]=a[i])},K(e,u)};export function __extends(e,u){if(typeof u!=\"function\"&&u!==null)throw new TypeError(\"Class extends"
     },
     {
       "t": 1.123,
       "kind": "response",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/update/check",
+      "url": "http://<host>:<port>/vscode/update/check",
       "status": 200,
       "headers": {
         "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://*.vscode-resource.vscode-cdn.net; style-src 'self' 'unsafe-inline' https://*.vscode-resource.vscode-cdn.net; img-src 'self' data: blob: https://*.vscode-resource.vscode-cdn.net; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:;",
@@ -681,7 +681,7 @@
       "t": 1.123,
       "kind": "response",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html?&vscodeWebWorkerExtHostId=84f977aa-5df5-45de-8725-8a113f531c7f",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html?&vscodeWebWorkerExtHostId=<uuid>",
       "status": 200,
       "headers": {
         "cache-control": "public, max-age=31536000",
@@ -701,12 +701,12 @@
       "t": 1.133,
       "kind": "request",
       "phase": "SETTLE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_vs.json&tkn=",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_vs.json&tkn=",
       "method": "GET",
       "resourceType": "fetch",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -721,7 +721,7 @@
       "t": 0.004,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/codicon.ttf",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/codicon.ttf",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -743,7 +743,7 @@
       "t": 0.016,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "blob:http://localhost:8079/a64eacfb-35c1-4cd6-b18f-c521f6bf5117",
+      "url": "blob:http://<host>:<port>/<uuid>",
       "status": 200,
       "headers": {
         "content-type": "application/javascript",
@@ -755,7 +755,7 @@
       "t": 0.024,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "blob:http://localhost:8079/522497c3-636f-476b-9a3c-b5256251876f",
+      "url": "blob:http://<host>:<port>/<uuid>",
       "status": 200,
       "headers": {
         "content-type": "application/javascript",
@@ -767,7 +767,7 @@
       "t": 0.027,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/editor/common/services/editorWebWorkerMain.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/editor/common/services/editorWebWorkerMain.js",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -783,13 +783,13 @@
         "server": "uvicorn",
         "x-frame-options": "SAMEORIGIN"
       },
-      "bodySnippet": "\"use strict\";/*!--------------------------------------------------------\n * Copyright (C) Microsoft Corporation. All rights reserved.\n *--------------------------------------------------------*/var yn=function(e,t){return yn=Object.setPrototypeOf||{__proto__:[]}instanceof Array&&function(n,r){n.__proto__=r}||function(n,r){for(var s in r)Object.prototype.hasOwnProperty.call(r,s)&&(n[s]=r[s])},yn(e,t)};export function __extends(e,t){if(typeof t!=\"function\"&&t!==null)throw new TypeError(\"Class exte"
+      "bodySnippet": "\"use strict\";/*!--------------------------------------------------------\n * Copyright (C) Microsoft Corporation. All rights reserved.\n *--------------------------------------------------------*<abs-path> yn=function(e,t){return yn=Object.setPrototypeOf||{__proto__:[]}instanceof Array&&function(n,r){n.__proto__=r}||function(n,r){for(var s in r)Object.prototype.hasOwnProperty.call(r,s)&&(n[s]=r[s])},yn(e,t)};export function __extends(e,t){if(typeof t!=\"function\"&&t!==null)throw new TypeError(\"Class exte"
     },
     {
       "t": 0.028,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/_static/src/browser/media/templates.png",
+      "url": "http://<host>:<port>/vscode/_static/src/browser/media/templates.png",
       "status": 200,
       "headers": {
         "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://*.vscode-resource.vscode-cdn.net; style-src 'self' 'unsafe-inline' https://*.vscode-resource.vscode-cdn.net; img-src 'self' data: blob: https://*.vscode-resource.vscode-cdn.net; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:;",
@@ -810,7 +810,7 @@
       "t": 0.028,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=9db3549e-931a-483d-9ad9-ec9f64362ffa&parentId=1&origin=9db3549e-931a-483d-9ad9-ec9f64362ffa&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
       "status": 200,
       "headers": {
         "cache-control": "public, max-age=31536000\nno-store",
@@ -829,7 +829,7 @@
       "t": 0.046,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/api/worker/extensionHostWorkerMain.js",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/api/worker/extensionHostWorkerMain.js",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -845,13 +845,13 @@
         "server": "uvicorn",
         "x-frame-options": "SAMEORIGIN"
       },
-      "bodySnippet": "\"use strict\";/*!--------------------------------------------------------\n * Copyright (C) Microsoft Corporation. All rights reserved.\n *--------------------------------------------------------*/var Pm=function(e,t){return Pm=Object.setPrototypeOf||{__proto__:[]}instanceof Array&&function(i,s){i.__proto__=s}||function(i,s){for(var r in s)Object.prototype.hasOwnProperty.call(s,r)&&(i[r]=s[r])},Pm(e,t)};export function __extends(e,t){if(typeof t!=\"function\"&&t!==null)throw new TypeError(\"Class exte"
+      "bodySnippet": "\"use strict\";/*!--------------------------------------------------------\n * Copyright (C) Microsoft Corporation. All rights reserved.\n *--------------------------------------------------------*<abs-path> Pm=function(e,t){return Pm=Object.setPrototypeOf||{__proto__:[]}instanceof Array&&function(i,s){i.__proto__=s}||function(i,s){for(var r in s)Object.prototype.hasOwnProperty.call(s,r)&&(i[r]=s[r])},Pm(e,t)};export function __extends(e,t){if(typeof t!=\"function\"&&t!==null)throw new TypeError(\"Class exte"
     },
     {
       "t": 0.046,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/fake.html?id=9db3549e-931a-483d-9ad9-ec9f64362ffa",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/fake.html?id=<uuid>",
       "status": 200,
       "headers": {
         "cache-control": "public, max-age=31536000",
@@ -871,7 +871,7 @@
       "t": 0.047,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/dark.png",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/dark.png",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -889,7 +889,7 @@
       "t": 0.047,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/light.png",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/light.png",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -907,7 +907,7 @@
       "t": 0.047,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/dark-hc.png",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/dark-hc.png",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -925,7 +925,7 @@
       "t": 0.047,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/light-hc.png",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/welcomeGettingStarted/common/media/light-hc.png",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -943,7 +943,7 @@
       "t": 0.047,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_modern.json&tkn=",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_modern.json&tkn=",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -964,7 +964,7 @@
       "t": 0.047,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-seti%2Ficons%2Fvs-seti-icon-theme.json&tkn=",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-seti%2Ficons%2Fvs-seti-icon-theme.json&tkn=",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -985,7 +985,7 @@
       "t": 0.048,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/code-icon.svg",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/media/code-icon.svg",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -1005,7 +1005,7 @@
       "t": 0.048,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-seti%2Ficons%2Fseti.woff&tkn=",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-seti%2Ficons%2Fseti.woff&tkn=",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -1027,7 +1027,7 @@
       "t": 0.048,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_plus.json&tkn=",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_plus.json&tkn=",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -1048,7 +1048,7 @@
       "t": 0.048,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_vs.json&tkn=",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/vscode-remote-resource?path=%2Fopt%2Fhomebrew%2FCellar%2Fcode-server%2F4.112.0_1%2Flibexec%2Flib%2Fvscode%2Fextensions%2Ftheme-defaults%2Fthemes%2Flight_vs.json&tkn=",
       "status": 200,
       "headers": {
         "transfer-encoding": "chunked",
@@ -1069,7 +1069,7 @@
       "t": 0.069,
       "kind": "request",
       "phase": "EXPAND_PATH",
-      "url": "blob:http://localhost:8079/b8be94b2-2c73-451b-890d-d99515960017",
+      "url": "blob:http://<host>:<port>/<uuid>",
       "method": "GET",
       "resourceType": "script",
       "headers": {
@@ -1080,7 +1080,7 @@
       "t": 0.084,
       "kind": "response",
       "phase": "EXPAND_PATH",
-      "url": "blob:http://localhost:8079/b8be94b2-2c73-451b-890d-d99515960017",
+      "url": "blob:http://<host>:<port>/<uuid>",
       "status": 200,
       "headers": {
         "content-type": "application/javascript",
@@ -1121,11 +1121,11 @@
       "t": 1.014,
       "kind": "request",
       "phase": "OBSERVE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=b22dbacd-7d51-4ddf-8b43-821169fedb7d&parentId=1&origin=b4d8a58b-4c6a-4350-b46f-caf53c0f5786&swVersion=4&extensionId=vscode.media-preview&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=vscode.media-preview&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
       "method": "GET",
       "resourceType": "document",
       "headers": {
-        "referer": "http://localhost:8079/vscode/?folder=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble",
+        "referer": "http://<host>:<port>/vscode/?folder=<abs-path>",
         "upgrade-insecure-requests": "1",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
@@ -1144,11 +1144,11 @@
       "t": 1.018,
       "kind": "request",
       "phase": "OBSERVE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/fake.html?id=b22dbacd-7d51-4ddf-8b43-821169fedb7d",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/fake.html?id=<uuid>",
       "method": "GET",
       "resourceType": "document",
       "headers": {
-        "referer": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=b22dbacd-7d51-4ddf-8b43-821169fedb7d&parentId=1&origin=b4d8a58b-4c6a-4350-b46f-caf53c0f5786&swVersion=4&extensionId=vscode.media-preview&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+        "referer": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=vscode.media-preview&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
         "upgrade-insecure-requests": "1",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
@@ -1160,12 +1160,12 @@
       "t": 1.019,
       "kind": "request",
       "phase": "OBSERVE",
-      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/opt/homebrew/Cellar/code-server/4.112.0_1/libexec/lib/vscode/extensions/media-preview/media/imagePreview.css",
+      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net<abs-path>",
       "method": "GET",
       "resourceType": "stylesheet",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/",
+        "referer": "http://<host>:<port>/",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -1175,12 +1175,12 @@
       "t": 1.019,
       "kind": "request",
       "phase": "OBSERVE",
-      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/opt/homebrew/Cellar/code-server/4.112.0_1/libexec/lib/vscode/extensions/media-preview/media/imagePreview.js",
+      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net<abs-path>",
       "method": "GET",
       "resourceType": "script",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/",
+        "referer": "http://<host>:<port>/",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -1190,12 +1190,12 @@
       "t": 1.021,
       "kind": "request",
       "phase": "OBSERVE",
-      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble/.inspiration-projects/DeepCode/assets/Deepcode.png?version%3D1789191892547",
+      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net<abs-path>?version%3D1789191892547",
       "method": "GET",
       "resourceType": "image",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "http://localhost:8079/",
+        "referer": "http://<host>:<port>/",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -1205,12 +1205,12 @@
       "t": 1.021,
       "kind": "request",
       "phase": "OBSERVE",
-      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/opt/homebrew/Cellar/code-server/4.112.0_1/libexec/lib/vscode/extensions/media-preview/media/loading.svg",
+      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net<abs-path>",
       "method": "GET",
       "resourceType": "image",
       "headers": {
         "sec-ch-ua-platform": "\"macOS\"",
-        "referer": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/opt/homebrew/Cellar/code-server/4.112.0_1/libexec/lib/vscode/extensions/media-preview/media/imagePreview.css",
+        "referer": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net<abs-path>",
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.7922.34 Safari/537.36",
         "sec-ch-ua": "\"Not=A?Brand\";v=\"99\", \"HeadlessChrome\";v=\"151\", \"Chromium\";v=\"151\"",
         "sec-ch-ua-mobile": "?0"
@@ -1220,7 +1220,7 @@
       "t": 1.043,
       "kind": "response",
       "phase": "OBSERVE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=b22dbacd-7d51-4ddf-8b43-821169fedb7d&parentId=1&origin=b4d8a58b-4c6a-4350-b46f-caf53c0f5786&swVersion=4&extensionId=vscode.media-preview&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=vscode.media-preview&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
       "status": 200,
       "headers": {
         "cache-control": "public, max-age=31536000\nno-store",
@@ -1239,7 +1239,7 @@
       "t": 1.043,
       "kind": "response",
       "phase": "OBSERVE",
-      "url": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/fake.html?id=b22dbacd-7d51-4ddf-8b43-821169fedb7d",
+      "url": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/fake.html?id=<uuid>",
       "status": 200,
       "headers": {
         "cache-control": "public, max-age=31536000",
@@ -1259,7 +1259,7 @@
       "t": 1.043,
       "kind": "response",
       "phase": "OBSERVE",
-      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/opt/homebrew/Cellar/code-server/4.112.0_1/libexec/lib/vscode/extensions/media-preview/media/imagePreview.css",
+      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net<abs-path>",
       "status": 200,
       "headers": {
         "access-control-allow-origin": "*",
@@ -1276,7 +1276,7 @@
       "t": 1.043,
       "kind": "response",
       "phase": "OBSERVE",
-      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/opt/homebrew/Cellar/code-server/4.112.0_1/libexec/lib/vscode/extensions/media-preview/media/imagePreview.js",
+      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net<abs-path>",
       "status": 200,
       "headers": {
         "access-control-allow-origin": "*",
@@ -1293,7 +1293,7 @@
       "t": 1.043,
       "kind": "response",
       "phase": "OBSERVE",
-      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/opt/homebrew/Cellar/code-server/4.112.0_1/libexec/lib/vscode/extensions/media-preview/media/loading.svg",
+      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net<abs-path>",
       "status": 200,
       "headers": {
         "access-control-allow-origin": "*",
@@ -1310,7 +1310,7 @@
       "t": 1.087,
       "kind": "response",
       "phase": "OBSERVE",
-      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble/.inspiration-projects/DeepCode/assets/Deepcode.png?version%3D1789191892547",
+      "url": "https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net<abs-path>?version%3D1789191892547",
       "status": 200,
       "headers": {
         "access-control-allow-origin": "*",
@@ -1321,7 +1321,7 @@
         "last-modified": "Tue, 03 Mar 2026 07:36:49 GMT",
         "cross-origin-resource-policy": "cross-origin"
       },
-      "bodySnippet": "\ufffdPNG\r\n\u001a\n\u0000\u0000\u0000\rIHDR\u0000\u0000\u0005\ufffd\u0000\u0000\u00030\b\u0002\u0000\u0000\u0000~\ufffd\ufffd\u000e\u0000\u0000\u0000+tEXtCreation Time\u0000Fri, 18 Jul 2025 05:53:17 GMT/\u06ba9\u0000\u0000\u0000\u000etEXtAuthor\u0000aka_xia\ufffdp\f\ufffd\u0000\u0000\u0000\ufffdtEXtDescription\u0000A llama scientist (PhD) swipes and taps in the air with its hoof, instantly generating code repositories on a holographic screen. style: futuristic, sense of technology. --ar 16:9 --v 7 Job ID: 6c9132c2-9cac-40f2-9472-efa91704ef0fZp\ufffd\ufffd\u0000\u0000\u0002\u0015tEXtXML:com.adobe.xmp\u0000<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"XMP Core 4"
+      "bodySnippet": "\ufffdPNG\r\n\u001a\n\u0000\u0000\u0000\rIHDR\u0000\u0000\u0005\ufffd\u0000\u0000\u00030\b\u0002\u0000\u0000\u0000~\ufffd\ufffd\u000e\u0000\u0000\u0000+tEXtCreation Time\u0000Fri, 18 Jul 2025 05:53:17 GMT/\u06ba9\u0000\u0000\u0000\u000etEXtAuthor\u0000aka_xia\ufffdp\f\ufffd\u0000\u0000\u0000\ufffdtEXtDescription\u0000A llama scientist (PhD) swipes and taps in the air with its hoof, instantly generating code repositories on a holographic screen. style: futuristic, sense of technology. --ar 16:9 --v 7 Job ID: <uuid>Zp\ufffd\ufffd\u0000\u0000\u0002\u0015tEXtXML:com.adobe.xmp\u0000<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"XMP Core 4"
     },
     {
       "t": 61.068,
@@ -1354,14 +1354,14 @@
       "iframeInfo": [
         {
           "idx": 0,
-          "src": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html?&vscodeWebWorkerExtHostId=84f977aa-5df5-45de-8725-8a113f531c7f",
+          "src": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html?&vscodeWebWorkerExtHostId=<uuid>",
           "accessible": true,
           "imgCount": 0,
           "imgs": []
         },
         {
           "idx": 1,
-          "src": "http://localhost:8079/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=b22dbacd-7d51-4ddf-8b43-821169fedb7d&parentId=1&origin=b4d8a58b-4c6a-4350-b46f-caf53c0f5786&swVersion=4&extensionId=vscode.media-preview&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
+          "src": "http://<host>:<port>/vscode/stable-13ca0e47310505f4ab1ac59e891e9a3c5e5eec04/static/out/vs/workbench/contrib/webview/browser/pre/index.html?id=<uuid>&parentId=1&origin=<uuid>&swVersion=4&extensionId=vscode.media-preview&platform=browser&vscode-resource-base-authority=vscode-resource.vscode-cdn.net&parentOrigin=http%3A%2F%2Flocalhost%3A8079&remoteAuthority=localhost%3A8079",
           "accessible": true,
           "imgCount": 0,
           "imgs": []

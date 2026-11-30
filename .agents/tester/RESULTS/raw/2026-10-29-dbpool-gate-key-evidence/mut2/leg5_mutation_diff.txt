@@ -1,4 +1,4 @@
---- /tmp/tdbp-mut2/leg5_churn_pristine.py	2026-10-29 09:19:42.379219201 +0000
+--- <scratch>	2026-10-29 09:19:42.379219201 +0000
 +++ tests/integration/test_dbpool_churn_census.py	2026-10-29 09:19:42.468219016 +0000
 @@ -251,6 +251,10 @@
      def test_churn_returns_occupancy_to_baseline(self, scratch_db):

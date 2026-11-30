@@ -1,13 +1,13 @@
 # G2.7 FIX RE-PROBE — VERDICT SUMMARY (2026-11-09)
 
-Target: agents-ensemble worktree `/home/nea/ensemble-src-wt-views-session-bypass`
+Target: agents-ensemble worktree `<worktree>`
 Branch `feature/views-session-bypass` @ tip **6398a29a3** (verified BEFORE any probe; clean tree).
 Fix under test: `6398a29a3` — "fix(views): host anchor requires operator vouching (G2.7 rebinding self-match)".
 Independent verification (this runner was NOT a replay of council/giter probes; 5 own extras CX1–CX5 added beyond the commissioned matrix).
 
 ## Boot shape
-- Fenced auth-ON daemon, PORT **8082** only; FAKE_HOME + escape-guard fence `/tmp/lvreprobe.*`; ONE drill Fernet key; sweep `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned; ambient live-door vars (`ENSEMBLE_AUTH_ISSUER/DISCOVERY_URL/EXTERNAL_REDIRECT_BASE`) scrubbed per-variable with post-scrub assert; ambient POSTGRES_* scrubbed per-variable; dev-DB assert `ensemble_dev` passed; port-verify-before-boot (8082 was free; stale g2g8 daemon pid 389019 already gone).
-- `ENSEMBLE_AUTH_ALLOWED_ORIGINS=https://operator.example` ONLY — deliberately NOT the drill host ⇒ `127.0.0.1:8082` NOT audience-vouched. NO declared external base ⇒ proxy-front legs (b)/(c) + declared-anchor leg (e) INERT.
+- Fenced auth-ON daemon, PORT **8082** only; FAKE_HOME + escape-guard fence `<scratch>*`; ONE drill Fernet key; sweep `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned; ambient live-door vars (`ENSEMBLE_AUTH_ISSUER/DISCOVERY_URL/EXTERNAL_REDIRECT_BASE`) scrubbed per-variable with post-scrub assert; ambient POSTGRES_* scrubbed per-variable; dev-DB assert `ensemble_dev` passed; port-verify-before-boot (8082 was free; stale g2g8 daemon pid 389019 already gone).
+- `ENSEMBLE_AUTH_ALLOWED_ORIGINS=https://operator.example` ONLY — deliberately NOT the drill host ⇒ `<host>:<port>` NOT audience-vouched. NO declared external base ⇒ proxy-front legs (b)/(c) + declared-anchor leg (e) INERT.
 - Audience leg (d) live: anchor `(operator.example, portless)`. Loopback carve live: peer 127.0.0.1 + exact names {localhost, 127.0.0.1, ::1}.
 - Drill view: root `g27fix`, `reprobe.md`, passcode minted gen 1, locked=no. Correct code on EVERY probe (any observed strike delta would be an anomaly signal; none occurred).
 
@@ -48,7 +48,7 @@ Independent verification (this runner was NOT a replay of council/giter probes; 
 | CX2 | ::ffff:127.0.0.1 self-match | 403 (peer-normalization must not leak into name) | 403 | ✅ own extra |
 | CX3 | 127.0.0.1 host + evil origin (carve asymmetry) | 403 | 403 | ✅ own extra |
 | CX4 | evil host + Referer: https://evil.example/x, no Origin | 403 (Referer judged by vouched anchors) | 403 | ✅ own extra |
-| CX5 | 127.0.0.1:8443 self-match (carve + port) | record (carve) | 303, sc=1 | ✅ loopback dev on any port = carve by-design |
+| CX5 | `<host>`:`<port>` self-match (carve + port) | record (carve) | 303, sc=1 | ✅ loopback dev on any port = carve by-design |
 | D1 | Origin: https://operator.example (audience leg) | 303 + grant | 303, sc=1 | ✅ regression guard |
 | D2 | no Origin / no SFS plain flow | 303 + grant | 303, sc=1 | ✅ |
 | D3 | Origin: https://operator.example:443 (port-elision on vouched anchor) | 303 + grant | 303, sc=1 | ✅ |
@@ -72,8 +72,8 @@ Independent verification (this runner was NOT a replay of council/giter probes; 
 - **Carve vouch is case-insensitive** (CX1 grants via LOCALHOST): consistent with the auth-lane mirror and the C4a host-case posture — semantically fine, recorded.
 
 ## Artifacts
-- `A-exploit-dies.txt` (3), `B-cell-i-g1shape.txt` (3), `C1-C6-hunt.txt` (13), `C7-CX-hunt.txt` (15), `D-regression-guard.txt` (3), `E2E-grant-works.txt` (2), `ROWPEEK-LEDGER.txt` (22 checkpoints), `BOOT-CONFIG.txt`, `MINT.txt` — this dir + `/tmp/lvreprobe-evidence/` mirror.
-- Fence: `/tmp/lvreprobe.*` (FAKE_HOME inside; ONE drill key; boot-pid recorded).
+- `A-exploit-dies.txt` (3), `B-cell-i-g1shape.txt` (3), `C1-C6-hunt.txt` (13), `C7-CX-hunt.txt` (15), `D-regression-guard.txt` (3), `E2E-grant-works.txt` (2), `ROWPEEK-LEDGER.txt` (22 checkpoints), `BOOT-CONFIG.txt`, `MINT.txt` — this dir + `<scratch>` mirror.
+- Fence: `<scratch>*` (FAKE_HOME inside; ONE drill key; boot-pid recorded).
 
 ## Cleanup
 Daemon pid (recorded in fence boot-pid) killed after PORT-IDENTITY verification (listening socket 8082 + cmdline/worktree match) at run end; 8082 freed. 8083/8088 never touched.

@@ -1,7 +1,7 @@
 # Plugin Subsystem Slice ① — RE-VERIFY of fix commit c2a56399 (offline pin discrimination)
 
 - **Date**: 2026-10-06, completed 18:35 UTC
-- **Commission**: slice ① re-verify after fix commit `c2a56399` (parent `c5fe025e`), same worktree `/home/nea/ensemble-src-wt-plugin-subsystem-01`, branch `feature/plugin-subsystem-01`. Report-only; zero modifications/commits.
+- **Commission**: slice ① re-verify after fix commit `c2a56399` (parent `c5fe025e`), same worktree `<worktree>`, branch `feature/plugin-subsystem-01`. Report-only; zero modifications/commits.
 - **Workers** (reused, revived): `slice01-suite-run` (1c19528f, test-pack-execution) · `slice01-git-state` (7b886250) · `slice01-negcheck-greps` (afa7f0db)
 - **Overall verdict**: 🟢 **GREEN** — prior yellow flag 1.1c **CLOSED**; all 6 re-verify checks pass (RV3 with one new low-severity flagged gap, decision point for leader)
 - Prior pass: RESULTS/2026-10-06-plugin-slice01-independent-test-pass.md (baseline 114P/0F @ c5fe025e)
@@ -18,7 +18,7 @@
 ## RV2 — 1.1c re-check (branch-pin refusal): PASS — finding CLOSED
 
 - Coverage: `TestPluginBlockRefusals::test_non_tag_pin_reserved_literal_refused` parametrized over `["HEAD","main","master","develop","latest"]` — 5 case IDs, each asserts `non_tag_pin`
-- Ad-hoc firing (validate_manifest() from /tmp): `main`/`HEAD`/`latest`/`master`/`develop` → ALL **REFUSED [non_tag_pin]**, message: "reserved git literal … refused offline in v1; full branch-vs-tag discrimination lands at slice ③"
+- Ad-hoc firing (validate_manifest() from `<scratch>`): `main`/`HEAD`/`latest`/`master`/`develop` → ALL **REFUSED [non_tag_pin]**, message: "reserved git literal … refused offline in v1; full branch-vs-tag discrimination lands at slice ③"
 - **Over-refusal guard: NONE** — `v0.16.1` ACCEPTED ✓, `v1` ACCEPTED ✓
 - Intentional residual (documented in source + test docstrings): a real upstream tag literally named `main` etc. is refused until slice ③ — conservative-by-design, do not "fix" backwards
 
@@ -58,4 +58,4 @@
 
 ## Boundary compliance
 
-No boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD touches · port 8088 untouched · no key/credential changes · zero tracked-file modifications · zero commits · scratch confined to /tmp/slice01-negcheck/ · `-p no:cacheprovider` used (shared-worktree cache preserved).
+No boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD touches · port 8088 untouched · no key/credential changes · zero tracked-file modifications · zero commits · scratch confined to `<scratch>` · `-p no:cacheprovider` used (shared-worktree cache preserved).

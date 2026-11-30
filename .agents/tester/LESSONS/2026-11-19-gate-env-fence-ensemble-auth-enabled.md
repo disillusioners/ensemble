@@ -1,6 +1,6 @@
 # Lesson: Gate env fence must scrub ALL ambient ENSEMBLE_AUTH_* (esp. ENABLED) — 2026-11-19
 
-**Context:** wake-path-carrier-fix tester gate (wi-8f60e6f1), worktree `/home/nea/ensemble-src-wt-wake-path-carrier-fix`.
+**Context:** wake-path-carrier-fix tester gate (wi-8f60e6f1), worktree `<worktree>`.
 
 **Root cause:** The agent-shell ambient on this host carries SEVEN `ENSEMBLE_AUTH_*` vars, including `ENSEMBLE_AUTH_ENABLED=true`, while `config.yaml:130` ships `auth.enabled: false`. The prior canonical scrub (POK `auth-lane-scrub-ensemble-auth-env`) removed only `ENSEMBLE_AUTH_ISSUER` + `ENSEMBLE_AUTH_DISCOVERY_URL` — leaving auth ENABLED with its required issuer REMOVED, so any suite constructing `Config()` raised `AuthConfig: auth.enabled=true but missing: ['issuer']` BEFORE any test logic ran.
 

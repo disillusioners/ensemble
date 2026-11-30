@@ -1,7 +1,7 @@
 # Fix B — FULL Regression Gate — `feature/job-task-fix-b` @ `db070275`
 
 Date: 2026-09-02 (UTC) · Base: `4ea6fa37` (latest) · Range: `4ea6fa37..db070275` (8 commits)
-Dispatched: 19 worker instances (1 wave-0 env/discovery, 6 acceptance, 8 full-suite partitions, 1 base-worktree [2 phases], 1 mock-audit, 1 fix-b-verification, 1 ensure.md). Repo READ-ONLY throughout — zero commits by gate; base scratch worktree created + removed cleanly (`git worktree list` = main only). Evidence: `/tmp/fixb-gate/` (p1–p8.log, acc-*.log, base-*.log, solo/, fixb-*.log, ensure-concurrency.log).
+Dispatched: 19 worker instances (1 wave-0 env/discovery, 6 acceptance, 8 full-suite partitions, 1 base-worktree [2 phases], 1 mock-audit, 1 fix-b-verification, 1 ensure.md). Repo READ-ONLY throughout — zero commits by gate; base scratch worktree created + removed cleanly (`git worktree list` = main only). Evidence: `<scratch>` (p1–p8.log, acc-*.log, base-*.log, solo/, fixb-*.log, ensure-concurrency.log).
 Note: several worker self-report titles carried mismatched instance names (system labeling); adjudication is by instance-id + content, which matched every dispatch 1:1.
 
 ## FINAL VERDICT: ✅ **PASS (merge-ready)** — 0 branch-caused regressions; 6/6 acceptance sets EXACT; full-suite census 241 pre-existing / 0 caused / 18 context-flakes, all base-evidenced.
@@ -88,7 +88,7 @@ Copied-test worktree runs at base: `test_message_job_done_at_t0_while_instance_w
 `LEGACY_MIRROR_ZOMBIE_CUTOVER_ISO = "2026-09-02T00:00:00+00:00"` (repository.py:81, pinned str). Candidate predicate `.where(JobItem.created_at < cutover_iso)` (:2261) — strict `<`, lexicographic compare on ISO **str** column (`models.py:212`). Row created **exactly AT cutover is RETAINED** (strict `<` excludes equality). Margin tests solo-confirmed deterministic (0.86s / 0.71s). 🟢 Minor: no `_AT_CUTOVER ==` equality case seeded (semantics unambiguous from operator).
 
 ### 4e. PG-side — analytical disclosure (live-PG attempt cleanly blocked)
-Live PG up on localhost:5432 (socket+TCP, auth OK), but `tests/postgres/test_orphan_reaper_pg.py` fixture fails at DDL: `psycopg.errors.InvalidSchemaName` in `ensemble_test` (schema/db not provisioned for connecting role; conftest creates tables, not the database). Stopped per read-only mandate — environment-side provisioning required. **New repo methods with ZERO PG tests:** `reap_legacy_mirror_zombies`, `reconcile_terminal_message_mirrors` (guarded UPDATE + lex-compare cutover are SQLite-proven only). Reviewer precedent (analytical + §8.1 note) already accepted; this attempt was due diligence.
+Live PG up on `<host>`:`<pg-port>` (socket+TCP, auth OK), but `tests/postgres/test_orphan_reaper_pg.py` fixture fails at DDL: `psycopg.errors.InvalidSchemaName` in `ensemble_test` (schema/db not provisioned for connecting role; conftest creates tables, not the database). Stopped per read-only mandate — environment-side provisioning required. **New repo methods with ZERO PG tests:** `reap_legacy_mirror_zombies`, `reconcile_terminal_message_mirrors` (guarded UPDATE + lex-compare cutover are SQLite-proven only). Reviewer precedent (analytical + §8.1 note) already accepted; this attempt was due diligence.
 
 ## 5. Mock-quality audit (TrueAuto rule) — ✅ PASS
 

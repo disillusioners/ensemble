@@ -1,8 +1,8 @@
 # Snapshots v2 Redesign — DAEMON-LANE E2E FINAL GATE @ b5cafd3f7 — VERDICT: ❌ GREEN NOT MET — 11/12; race fix VERIFIED; zero regressions; leg #3 reds at a NEW deeper site = (d) click-locator text-anchor (test-side; never-executed-before territory)
 
-Date: 2026-10-10 · Final confirmation run after `b5cafd3f7` ("test(e2e): race-immune response arming…", parent `64b351b8b`, sole file `frontend/e2e/snapshots.spec.ts`, +39/−9) on `test/snapshots-v2-spec-rebase`, executed in the reused developer worktree `/tmp/ens-wt-snapv2-rebase` (HEAD `b5cafd3f7b0daeb262f4a3dafd697ece6b665423` verified, clean pre/post).
+Date: 2026-10-10 · Final confirmation run after `b5cafd3f7` ("test(e2e): race-immune response arming…", parent `64b351b8b`, sole file `frontend/e2e/snapshots.spec.ts`, +39/−9) on `test/snapshots-v2-spec-rebase`, executed in the reused developer worktree `<scratch>` (HEAD `b5cafd3f7b0daeb262f4a3dafd697ece6b665423` verified, clean pre/post).
 
-Worker instance: `c60c890f-ab5d-4243-b3bb-fb2654847f33` (e2e-test, feedback 8/10). Evidence: `/tmp/ens-snapv2-e2e-evidence-final/` (report.json, html/, run-stdout.log, daemon-myrun.log, leg3-trace-final.zip + leg3-trace/). Runs #1/#2 evidence dirs verified intact.
+Worker instance: `<uuid>` (e2e-test, feedback 8/10). Evidence: `<scratch>` (report.json, html/, run-stdout.log, daemon-myrun.log, leg3-trace-final.zip + leg3-trace/). Runs #1/#2 evidence dirs verified intact.
 
 ### Summary
 - 12 executed | 11 PASS | 1 FAIL | flaky=0 — `1 failed, 11 passed (1.7m)`, 100.5s, single invocation within `timeout 300`
@@ -18,7 +18,7 @@ Worker instance: `c60c890f-ab5d-4243-b3bb-fb2654847f33` (e2e-test, feedback 8/10
 - **Fix direction (developer, one line)**: unanchored `/active/`, or scope the locator to `SPAN.status-chip-inline` / the checkbox role.
 
 ### Lane record
-Daemon banner v0.18.5 @ 127.0.0.1:18279; native PG16 :15532 (`/tmp/pg_e2e_snap_2935965` main, `…2936686` diagnostic); ng serve :14199; canary ready; env fenced; ports pre-checked; teardown verified (0 listeners 15532/18279/14199; protected ports untouched; `/tmp/pg_e2e_snap_*` removed; worktree intact + clean, HEAD unchanged, no commits/pushes; main checkout untouched).
+Daemon banner v0.18.5 @ `<host>`:`<port>`; native PG16 :15532 (`<scratch>` main, `…2936686` diagnostic); ng serve :14199; canary ready; env fenced; ports pre-checked; teardown verified (0 listeners 15532/18279/14199; protected ports untouched; `<scratch>*` removed; worktree intact + clean, HEAD unchanged, no commits/pushes; main checkout untouched).
 
 ### Harness actions (labeled)
 Focused leg-3 `--grep "step 3" --trace on` diagnostic (CLI knobs only); gitignored transient outputs cleaned. Census-method note: daemon access log strips query strings — param evidence is trace/browser-side.

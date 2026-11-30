@@ -1,9 +1,9 @@
-IMPORT|daemon.tools._schema_registry|slim_docstrings_enabled|OK|tree_ok=True|file=/home/nea/ensemble-src-wt-tc-p1a/daemon/tools/_schema_registry.py
-IMPORT|daemon.tools._tail_truncate|bash_compact_enabled|OK|tree_ok=True|file=/home/nea/ensemble-src-wt-tc-p1a/daemon/tools/_tail_truncate.py
-IMPORT|daemon.tools.proc_tools|proc_logs_bound_enabled|OK|tree_ok=True|file=/home/nea/ensemble-src-wt-tc-p1a/daemon/tools/proc_tools.py
-IMPORT|daemon.services.context_messages|blueprint_progressive_enabled|OK|tree_ok=True|file=/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py
-IMPORT|daemon.services.context_messages|metadata_absolute_cap_enabled|OK|tree_ok=True|file=/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py
-IMPORT|daemon.services.skill_identity_dedupe|turn1_skill_dedup_enabled|OK|tree_ok=True|file=/home/nea/ensemble-src-wt-tc-p1a/daemon/services/skill_identity_dedupe.py
-IMPORT|daemon.services.context_messages|blueprint_scope_trim_enabled|OK|tree_ok=True|file=/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py
-CONTEXT_MESSAGES_FILE|/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py
+IMPORT|daemon.tools._schema_registry|slim_docstrings_enabled|OK|tree_ok=True|file=<worktree>/daemon/tools/_schema_registry.py
+IMPORT|daemon.tools._tail_truncate|bash_compact_enabled|OK|tree_ok=True|file=<worktree>/daemon/tools/_tail_truncate.py
+IMPORT|daemon.tools.proc_tools|proc_logs_bound_enabled|OK|tree_ok=True|file=<worktree>/daemon/tools/proc_tools.py
+IMPORT|daemon.services.context_messages|blueprint_progressive_enabled|OK|tree_ok=True|file=<worktree>/daemon/services/context_messages.py
+IMPORT|daemon.services.context_messages|metadata_absolute_cap_enabled|OK|tree_ok=True|file=<worktree>/daemon/services/context_messages.py
+IMPORT|daemon.services.skill_identity_dedupe|turn1_skill_dedup_enabled|OK|tree_ok=True|file=<worktree>/daemon/services/skill_identity_dedupe.py
+IMPORT|daemon.services.context_messages|blueprint_scope_trim_enabled|OK|tree_ok=True|file=<worktree>/daemon/services/context_messages.py
+CONTEXT_MESSAGES_FILE|<worktree>/daemon/services/context_messages.py
 VERDICT|ALL_OK|fail=0

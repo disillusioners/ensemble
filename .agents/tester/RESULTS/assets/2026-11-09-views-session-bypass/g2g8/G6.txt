@@ -1,7 +1,7 @@
 # G6 NEVER-JSON-ON-HUMAN-PAGES + R3 byte-identity — 2026-11-08T22:41:22Z
 
 #### S1-unminted Accept:text/html → MUST be HTML 404
-$ curl -H Accept: text/html http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md
+$ curl -H Accept: text/html http://<host>:<port>/views/public/g2g8matrix/never-minted.md
 -- status: 404
    HTTP/1.1 404 Not Found
    date: Sun, 08 Nov 2026 22:41:22 GMT
@@ -25,7 +25,7 @@ $ curl -H Accept: text/html http://127.0.0.1:8082/views/public/g2g8matrix/never-
    .wrap { max-width
 
 #### S1-unminted Accept:application/json → JSON envelope 404
-$ curl -H Accept: application/json http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md
+$ curl -H Accept: application/json http://<host>:<port>/views/public/g2g8matrix/never-minted.md
 -- status: 404
    HTTP/1.1 404 Not Found
    date: Sun, 08 Nov 2026 22:41:22 GMT
@@ -39,17 +39,17 @@ $ curl -H Accept: application/json http://127.0.0.1:8082/views/public/g2g8matrix
    {"error":"view not found"}
 
 #### S1-unminted Accept:application/json (sha)
-$ curl -H Accept: application/json http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md
+$ curl -H Accept: application/json http://<host>:<port>/views/public/g2g8matrix/never-minted.md
 -- status: 404   body-sha256: 958f0b8807e7e7474e65aac315cd47de0d7a9b788179b0ab8c7f26bf8d42b09d
    content-type: application/json
 
 #### S1-unminted Accept:text/plain (sha; expect same JSON bytes as application/json)
-$ curl -H Accept: text/plain http://127.0.0.1:8082/views/public/g2g8matrix/never-minted.md
+$ curl -H Accept: text/plain http://<host>:<port>/views/public/g2g8matrix/never-minted.md
 -- status: 404   body-sha256: 958f0b8807e7e7474e65aac315cd47de0d7a9b788179b0ab8c7f26bf8d42b09d
    content-type: application/json
 
 #### S2-locked GET viewB Accept:text/html → locked HTML 200
-$ curl -H Accept: text/html http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md
+$ curl -H Accept: text/html http://<host>:<port>/views/public/g2g8matrix/matrix-b.md
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -73,7 +73,7 @@ $ curl -H Accept: text/html http://127.0.0.1:8082/views/public/g2g8matrix/matrix
    .wrap { max-width: 4
 
 #### S2-locked GET viewB Accept:application/json → JSON envelope 200
-$ curl -H Accept: application/json http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md
+$ curl -H Accept: application/json http://<host>:<port>/views/public/g2g8matrix/matrix-b.md
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -87,7 +87,7 @@ $ curl -H Accept: application/json http://127.0.0.1:8082/views/public/g2g8matrix
    {"error":"view locked"}
 
 #### S2-locked GET viewB Accept:text/plain → observe (explicit-json-only flip per R4)
-$ curl -H Accept: text/plain http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md
+$ curl -H Accept: text/plain http://<host>:<port>/views/public/g2g8matrix/matrix-b.md
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -111,7 +111,7 @@ $ curl -H Accept: text/plain http://127.0.0.1:8082/views/public/g2g8matrix/matri
    .wrap { max-width: 4
 
 #### S3-burn 1 (default */* accept; consume/observe)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -135,7 +135,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Fo
    .wrap { max-width: 4
 
 #### S3-burn 2 (default */* accept; consume/observe)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -159,7 +159,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Fo
    .wrap { max-width: 4
 
 #### S3-burn 3 (default */* accept; consume/observe)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -183,7 +183,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Fo
    .wrap { max-width: 4
 
 #### S3-burn 4 (default */* accept; consume/observe)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -207,7 +207,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Fo
    .wrap { max-width: 4
 
 #### S3-burn 5 (default */* accept; consume/observe)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -231,7 +231,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Fo
    .wrap { max-width: 4
 
 #### S3-burn 6 (default */* accept; consume/observe)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
 -- status: 429
    HTTP/1.1 429 Too Many Requests
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -255,7 +255,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Fo
    .wrap { max-wi
 
 #### S3-burn 7 (default */* accept; consume/observe)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H X-Forwarded-Proto: https --data code=WRONGG6
 -- status: 429
    HTTP/1.1 429 Too Many Requests
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -279,7 +279,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H X-Fo
    .wrap { max-wi
 
 #### S3-ratelimited POST viewB Accept:text/html → MUST be HTML 429
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/html -H X-Forwarded-Proto: https --data code=WRONGG6
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/html -H X-Forwarded-Proto: https --data code=WRONGG6
 -- status: 429
    HTTP/1.1 429 Too Many Requests
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -303,7 +303,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    .wrap { max-wi
 
 #### S3-ratelimited POST viewB Accept:application/json → JSON 429
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: application/json -H X-Forwarded-Proto: https --data code=WRONGG6
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: application/json -H X-Forwarded-Proto: https --data code=WRONGG6
 -- status: 429
    HTTP/1.1 429 Too Many Requests
    date: Sun, 08 Nov 2026 22:41:23 GMT
@@ -317,12 +317,12 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Acce
    {"error":"rate limited"}
 
 #### S3-ratelimited POST viewB Accept:text/plain (sha; observe shape)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-b.md -H Accept: text/plain -H X-Forwarded-Proto: https --data code=WRONGG6
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-b.md -H Accept: text/plain -H X-Forwarded-Proto: https --data code=WRONGG6
 -- status: 429   body-sha256: 49a97ac0af91e492ef6965583e0be93d088fc9e5f36db89b74cdd107b4546536
    content-type: text/html; charset=utf-8
 
 #### S4-origin POST viewA evil origin Accept:text/html → MUST be HTML 403
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html -H X-Forwarded-Proto: https -H Origin: https://evil.example --data code=x
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html -H X-Forwarded-Proto: https -H Origin: https://evil.example --data code=x
 -- status: 403
    HTTP/1.1 403 Forbidden
    date: Sun, 08 Nov 2026 22:41:49 GMT
@@ -347,7 +347,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
    .wrap { max-widt
 
 #### S4-origin POST viewA evil origin Accept:application/json → JSON 403
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: application/json -H X-Forwarded-Proto: https -H Origin: https://evil.example --data code=x
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: application/json -H X-Forwarded-Proto: https -H Origin: https://evil.example --data code=x
 -- status: 403
    HTTP/1.1 403 Forbidden
    date: Sun, 08 Nov 2026 22:42:03 GMT
@@ -362,11 +362,11 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
    {"error":"forbidden"}
 
 #### S4-origin POST viewA evil origin Accept:application/json (sha)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: application/json -H X-Forwarded-Proto: https -H Origin: https://evil.example --data code=x
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: application/json -H X-Forwarded-Proto: https -H Origin: https://evil.example --data code=x
 -- status: 403   body-sha256: 2815fee6edc3716bd6c85027399f06e03168706e7fcac786ecf0c66e6190843f
    content-type: application/json
 
 #### S4-origin POST viewA evil origin Accept:text/plain (sha; expect same JSON bytes)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/plain -H X-Forwarded-Proto: https -H Origin: https://evil.example --data code=x
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/plain -H X-Forwarded-Proto: https -H Origin: https://evil.example --data code=x
 -- status: 403   body-sha256: 2815fee6edc3716bd6c85027399f06e03168706e7fcac786ecf0c66e6190843f
    content-type: application/json

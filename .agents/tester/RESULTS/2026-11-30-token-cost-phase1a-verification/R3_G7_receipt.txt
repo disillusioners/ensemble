@@ -1,10 +1,10 @@
 === R3 G7 consolidated receipt ===
 date: 2026-11-30T09:41:53Z
-WT: /home/nea/ensemble-src-wt-tc-p1a
+WT: <worktree>
 WT HEAD now: ad5c6342665ed962eb8dacef45807920eb482c03
 WT HEAD at clone time: 8f471b45fe15cb0d80fc227d882e09532958a3cf (docs-only commit after the dispatched tip)
 dispatched tip: 83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a (VERIFIED in clone; ancestor of WT HEAD; diff = 2 markdown files only)
-clone path: /tmp/tc-p1a-r3-clone (removed at teardown: YES)
+clone path: <scratch> (removed at teardown: YES)
 
 --- R1 collect (rc=0) ---
 43 tests collected in 0.57s
@@ -13,7 +13,7 @@ node count: 43  (full list: R3_G7_nodeids.txt)
 43 passed in 2.70s
 exit=0 runtime=9s
 --- R3 provenance ---
-/tmp/tc-p1a-r3-clone/daemon/services/context_messages.py
+<scratch>
 provenance rc=0
 --- R4 mutation cycle rule 2 (scorer side) ---
 file: daemon/services/_blueprint_scope.py  hunk: line 647 'if flat and max(scores) < threshold:' -> 'if False:'
@@ -45,41 +45,41 @@ exit=128
 0
 0 (absent at base)
 === C2: path-dependency grep (suite + _blueprint_scope.py) ===
--- suite /home/nea --
+-- suite <abs-path> --
 0
 -- suite ensemble-src-wt --
 0
--- _blueprint_scope.py /home/nea --
+-- _blueprint_scope.py <abs-path> --
 0
 -- _blueprint_scope.py ensemble-src-wt --
 0
--- context_messages.py /home/nea --
+-- context_messages.py <abs-path> --
 0
 -- context_messages.py ensemble-src-wt --
 0
 === C2b: broad path-literal sweep across the 3 gate files ===
-/tmp/tc-p1a-r3-clone/tests/unit/test_blueprint_scope.py:356:    sibling = REPO_ROOT.parent / "ensemble-src"
+<scratch>:356:    sibling = REPO_ROOT.parent / "ensemble-src"
 (end sweep)
 --- R7 teardown ---
 clone removed: YES
 WT tracked diff (must be empty):
 WT porcelain AFTER: see R3_G7_porcelain_after.txt
 --- evidence files (mine) ---
--rw-r--r-- 1 nea nea  665 Nov 30 09:38 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_clone_assertions.txt
--rw-r--r-- 1 nea nea  117 Nov 30 09:39 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_clone_run.txt
--rw-r--r-- 1 nea nea 3729 Nov 30 09:39 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_collect.txt
--rw-r--r-- 1 nea nea  117 Nov 30 09:40 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_green.txt
--rw-r--r-- 1 nea nea  785 Nov 30 09:39 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_red.txt
--rw-r--r-- 1 nea nea  788 Nov 30 09:40 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_red_named.txt
--rw-r--r-- 1 nea nea  289 Nov 30 09:40 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_shas.txt
--rw-r--r-- 1 nea nea  118 Nov 30 09:41 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_green.txt
--rw-r--r-- 1 nea nea 4376 Nov 30 09:40 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_red.txt
--rw-r--r-- 1 nea nea 3563 Nov 30 09:41 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_red_named.txt
--rw-r--r-- 1 nea nea  289 Nov 30 09:41 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_shas.txt
--rw-r--r-- 1 nea nea 3685 Nov 30 09:39 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_nodeids.txt
--rw-r--r-- 1 nea nea 2351 Nov 30 09:41 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_porcelain_after.txt
--rw-r--r-- 1 nea nea  163 Nov 30 09:38 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_porcelain_before.txt
--rw-r--r-- 1 nea nea   73 Nov 30 09:39 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_provenance.txt
--rw-r--r-- 1 nea nea 2899 Nov 30 09:41 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_receipt.txt
--rw-r--r-- 1 nea nea  701 Nov 30 09:41 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_stepC_base_and_paths.txt
--rw-r--r-- 1 nea nea 1612 Nov 30 09:38 /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_tip_drift.txt
+-rw-r--r-- 1 nea nea  665 Nov 30 09:38 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_clone_assertions.txt
+-rw-r--r-- 1 nea nea  117 Nov 30 09:39 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_clone_run.txt
+-rw-r--r-- 1 nea nea 3729 Nov 30 09:39 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_collect.txt
+-rw-r--r-- 1 nea nea  117 Nov 30 09:40 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_green.txt
+-rw-r--r-- 1 nea nea  785 Nov 30 09:39 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_red.txt
+-rw-r--r-- 1 nea nea  788 Nov 30 09:40 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_red_named.txt
+-rw-r--r-- 1 nea nea  289 Nov 30 09:40 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_shas.txt
+-rw-r--r-- 1 nea nea  118 Nov 30 09:41 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_green.txt
+-rw-r--r-- 1 nea nea 4376 Nov 30 09:40 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_red.txt
+-rw-r--r-- 1 nea nea 3563 Nov 30 09:41 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_red_named.txt
+-rw-r--r-- 1 nea nea  289 Nov 30 09:41 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_shas.txt
+-rw-r--r-- 1 nea nea 3685 Nov 30 09:39 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_nodeids.txt
+-rw-r--r-- 1 nea nea 2351 Nov 30 09:41 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_porcelain_after.txt
+-rw-r--r-- 1 nea nea  163 Nov 30 09:38 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_porcelain_before.txt
+-rw-r--r-- 1 nea nea   73 Nov 30 09:39 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_provenance.txt
+-rw-r--r-- 1 nea nea 2899 Nov 30 09:41 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_receipt.txt
+-rw-r--r-- 1 nea nea  701 Nov 30 09:41 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_stepC_base_and_paths.txt
+-rw-r--r-- 1 nea nea 1612 Nov 30 09:38 <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_tip_drift.txt

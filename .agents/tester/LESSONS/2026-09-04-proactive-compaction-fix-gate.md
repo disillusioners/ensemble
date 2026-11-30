@@ -19,7 +19,7 @@ Lesson: a single latency overshoot measured while ~17 pytest partitions run conc
 ## 3. §4 audit follow-ups (test-quality, non-blocking) — candidates for the branch's own follow-up commit
 
 - `tests/unit/services/test_proactive_compaction_fix_p2.py:390` — `assert args[1] is ... or True` is vacuous (always green). Delete the `or True`.
-- `test_proactive_compaction_fix_p1.py:768-807` — hard-coded `/Users/nguyenminhkha/...` REPO_ROOT fallback; portable idiom exists (`Path(__file__).resolve().parents[2]`, cf. test_message_metadata_hook_placement.py:64).
+- `test_proactive_compaction_fix_p1.py:768-807` — hard-coded `<abs-path>` REPO_ROOT fallback; portable idiom exists (`Path(__file__).resolve().parents[2]`, cf. test_message_metadata_hook_placement.py:64).
 - Coverage gap: production `_is_terminal_checkpoint` treats `next=None` as quiescent (gate proceeds) but no new test pins that edge (only `state=None` and tuple shapes are pinned).
 
 ## 4. Cross-lineage ledger comparison is safe on counts-identity, noisy on collected totals

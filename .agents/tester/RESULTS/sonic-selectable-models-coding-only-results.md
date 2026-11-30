@@ -5,11 +5,11 @@ commission set is PROVEN pre-existing at base `044a6d20a` by an independent base
 (byte-identical failure signature). One registry gap was CLOSED from the tester lane (pack script +
 ONE `PACKS.md` row), and that row is **NOT yet landed** — the leader must land it.
 
-**Tree identity.** Worktree `/home/nea/ensemble-src-wt-selmodels`, branch
+**Tree identity.** Worktree `<worktree>`, branch
 `feature/selectable-models-coding-only`, HEAD `7243143d0` (== `origin/latest` at lane open
 `044a6d20a`). Working tree was CLEAN at intake (`git status --porcelain` empty) before this
 lane's two registered artifacts were written (§7). Imports asserted from the worktree tree
-(`daemon.__file__ == /home/nea/ensemble-src-wt-selmodels/daemon/__init__.py`), worktree
+(`daemon.__file__ == <worktree>/daemon/__init__.py`), worktree
 `.venv` (CPython 3.14.7) only, `ENSEMBLE_SELF_ENV=dev`, `.env` fenced to `POSTGRES_DB=ensemble_dev`.
 No bare `pytest` was run on this tree (the known `tests/integration/test_message_queue_e2e.py`
 collection abort was avoided by naming explicit files only).
@@ -40,7 +40,7 @@ resolver returns the explicit value VERBATIM) — correct per the ruling's scope
 **Env provenance (two independent paths, both agree).** `daemon/config.py` does NOT parse `.env`
 itself (no `load_dotenv`; the `.env` → `os.environ` bridge is `launcher.sh::load_env_file` /
 the binary's `run_app.py`). The verification was therefore run with the values EXPORTED
-explicitly from the worktree's fenced `.env` (`/tmp/sonic-selmodels/env.sh`), and then RE-RUN as
+explicitly from the worktree's fenced `.env` (`<scratch>`), and then RE-RUN as
 the handoff's command LITERALLY (`python -c "from daemon.config import load_config; …"` with no
 exports) — both legs print the identical triple above. Note the ambient tool shell on this host
 ALREADY carries `OPENAI_SELECTABLE_MODELS=agentic,coding,vision` / `OPENAI_MODEL_TITLE=title` /
@@ -52,9 +52,9 @@ live-shaped, and the registered pack script (§11) exports the same fence on eve
 
 | file | OPENAI_SELECTABLE_MODELS | OPENAI_MODEL_TITLE | OPENAI_MODEL_KEYWORDS |
 |---|---|---|---|
-| `/home/nea/ensemble-src/.env` (:20/:17/:19) | `agentic,coding,vision` | `title` | `quick` |
-| `/home/nea/ensemble-src/.env.prod` (:109/:16/:21) | `agentic,coding,vision` | `title` | `quick` |
-| `/home/nea/agents-ensemble/.env` (LIVE, :109/:16/:21) | `agentic,coding,vision` | `title` | `quick` |
+| `<abs-path>/.env` (:20/:17/:19) | `agentic,coding,vision` | `title` | `quick` |
+| `<abs-path>/.env.prod` (:109/:16/:21) | `agentic,coding,vision` | `title` | `quick` |
+| `<abs-path>` (LIVE, :109/:16/:21) | `agentic,coding,vision` | `title` | `quick` |
 | worktree `.env` (:20/:17/:19) | `agentic,coding,vision` | `title` | `quick` |
 
 All three host files carry mode 600; the handoff's "before" column is confirmed as changed.
@@ -95,7 +95,7 @@ Exception: `daemon.tools.compare_tools.VisionModelNotAllowedError: compare_image
 so it was adjudicated as a NEW red until proven otherwise.
 
 **Proof of pre-existence (base-extraction run, provenance asserted):**
-- `git archive 044a6d20a | tar -x` into `/tmp/sonic-selmodels/base-extract`; the runner script was
+- `git archive 044a6d20a | tar -x` into `<scratch>`; the runner script was
   executed INSIDE the extraction with `python -m pytest` so `sys.path[0]` = the base tree, and the
   runner **asserted** `daemon.__file__` and `daemon.config.__file__` both start with the extraction
   path (PROVENANCE-OK; a miss would void the leg).
@@ -133,7 +133,7 @@ handoff's claim ("unmarked run is 5F/6P with a FAILED set byte-identical to the 
   (`agents/` edit list) — the two legs the standing `sonic_agent_defs_unit_test` registry row
   already documents as PRE-EXISTING base-red legs.
 - **A/B proof:** the same `--static` invocation at BASE `044a6d20a` (scratch local git repo under
-  `/tmp`, zero mutation of the real repo) produces **BYTE-IDENTICAL output** (diff empty) — same
+  `<scratch>`, zero mutation of the real repo) produces **BYTE-IDENTICAL output** (diff empty) — same
   two reds, same 20 PASS legs. ⇒ Pre-existing; the fixture change broke nothing.
 - Re-run AFTER this lane's `PACKS.md` edit → still byte-identical to base (the registry edit did
   not perturb the pack's verdict).
@@ -172,7 +172,7 @@ KEEP class (dated test evidence), no new class, no shipped-surface survivor.
 
 The release was already staged; the SHIPPED ARTIFACT was verified directly, not just the source tree.
 
-- `/home/nea/agents-ensemble/releases/v0.31.44/config.yaml:98` →
+- `<abs-path>:98` →
   `allowed_models: ${OPENAI_SELECTABLE_MODELS:-agentic,coding,vision,img-gen,decision}` ✅ (no `coding2`).
 - `coding2` census over the staged payload's `config.yaml` + `agents/` + `launcher.sh` → **0 hits**.
 - Staged `frontend/dist` → **0 `coding2` hits**; the only `'coding'` literals (3) are the SKILL
@@ -191,7 +191,7 @@ The release was already staged; the SHIPPED ARTIFACT was verified directly, not 
 
 | registry copy | rows for the guard |
 |---|---|
-| MAIN `/home/nea/ensemble-src/.agents/tester/PACKS.md` (detached @ `bf4bfde6e`, BEHIND `origin/latest`) | **0** |
+| MAIN `<abs-path>/.agents/tester/PACKS.md` (detached @ `bf4bfde6e`, BEHIND `origin/latest`) | **0** |
 | branch worktree copy | **0** |
 | `origin/latest` copy | **0** |
 
@@ -220,14 +220,14 @@ GREEN at both legs (explicit env resolves verbatim at base too — proving L2 me
 not the default). ⇒ The pack detects the exact defect this commission fixed.
 
 **LANDING GAP — ACTION REQUIRED BY THE LEADER.** Both artifacts are **UNCOMMITTED working-tree
-changes in `/home/nea/ensemble-src-wt-selmodels`** (`M .agents/tester/PACKS.md`,
+changes in `<worktree>`** (`M .agents/tester/PACKS.md`,
 `?? test/packs/sonic_selectable_models_guard.sh`). I did NOT commit (my role forbids commits
 outside my lane, and the dispatch posture is verify-only). Consequences to note:
 - The branch tip `7243143d0` is already merged into `origin/latest` (the `v0.31.45` stage sha
   `51dc98bb` is a DESCENDANT of `7243143d0`), and that tree contains **zero** rows for the guard
   ⇒ the registration gap persists on `latest` until these two files are landed.
 - The worktree is now dirty. The staged v0.31.44 artifact came from the SEPARATE stage worktree
-  `/home/nea/ensemble-src-wt-stage-v3144` (verified clean), so the staged release is unaffected.
+  `<worktree>` (verified clean), so the staged release is unaffected.
   But a RE-STAGE run FROM THIS worktree would trip the `git_dirty:false` provenance gate
   (`_git_dirty_porcelain` counts any porcelain output incl. untracked `??`) — land or stash the two
   files first, or re-stage from a clean worktree.

@@ -1,5 +1,5 @@
 {
-  "id_b": "0621b9f8-cab8-4945-80d6-23e4c7fcd85b",
+  "id_b": "<uuid>",
   "enqueue_http_status": 200,
   "final_status": "completed",
   "transitions": [
@@ -18,10 +18,10 @@
       "label": "1. create instance ID_B (experiencer)",
       "http_status": 201,
       "body": {
-        "instance_id": "0621b9f8-cab8-4945-80d6-23e4c7fcd85b",
+        "instance_id": "<uuid>",
         "agent_id": "experiencer",
-        "project_id": "71931ae0-0f25-5fbf-853b-2a78cc978d7e",
-        "agent_dir": "/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/agents/experiencer",
+        "project_id": "<uuid>",
+        "agent_dir": "<abs-path>",
         "status": "idle",
         "title": null,
         "initiative_message": null,
@@ -52,7 +52,7 @@
         "uploads": [
           {
             "image_id": "97a8d81ee32442f4ac0b3380e1b3bf00",
-            "ref_url": "/api/tmp_images/97a8d81ee32442f4ac0b3380e1b3bf00",
+            "ref_url": "/api<scratch>_images/97a8d81ee32442f4ac0b3380e1b3bf00",
             "content_type": "image/png",
             "size_bytes": 4906,
             "uploaded_at": "2026-09-19T23:09:54.601904Z"
@@ -64,7 +64,7 @@
       "label": "3. POST image_refs message to IDLE instance (expect 200/202)",
       "http_status": 200,
       "body": {
-        "message_id": "fec0a20b-4bb1-441a-a54e-14b24fe7f663",
+        "message_id": "<uuid>",
         "role": "assistant",
         "content": "",
         "thinking": null,
@@ -72,12 +72,12 @@
         "tool_calls": null,
         "images": null,
         "created_at": "2026-09-19T23:10:01.680169Z",
-        "job_id": "56c891cf-f52f-4060-a465-8137c7028501",
+        "job_id": "<uuid>",
         "queued": false,
         "auto_resumed": false,
         "resume_info": null
       },
-      "ref": "/api/tmp_images/97a8d81ee32442f4ac0b3380e1b3bf00"
+      "ref": "/api<scratch>_images/97a8d81ee32442f4ac0b3380e1b3bf00"
     },
     {
       "label": "5. GET /messages",

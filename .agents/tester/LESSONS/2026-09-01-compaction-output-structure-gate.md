@@ -2,7 +2,7 @@
 
 Gate: feature/compaction-output-structure @ 7d215e32 → SHIP, 0 blockers, 3 should-fix.
 Full report: RESULTS/2026-09-01-compaction-output-structure-7d215e32.md
-Adjudication detail: /tmp/tester-evidence/compaction-output-structure/adjudication/Q1-Q3-verdicts.md
+Adjudication detail: `<scratch>`
 
 ## Root-caused follow-ups (should-fix — small-surface, none land wrong data)
 
@@ -61,7 +61,7 @@ Adjudication detail: /tmp/tester-evidence/compaction-output-structure/adjudicati
   instead.
 - **GET /messages (wire) filters tool messages** that the checkpoint keeps — wire
   and checkpoint views differ by exactly the tool-message set.
-- **LLM HA failover** (localhost:4123 → llm.daoduc.org) adds 1-3s per swap; live
+- **LLM HA failover** (`<host>`:`<port>` → llm.daoduc.org) adds 1-3s per swap; live
   e2e polling budgets must absorb it.
 - FE fold-card verification without agent-browser skill works via system Chrome +
   `frontend/node_modules/playwright` with NODE_PATH set.

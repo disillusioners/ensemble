@@ -1,0 +1,166 @@
+============================================================================================================
+GATE G8 ROUND 4 — absolute-host-path / identifier sweep
+============================================================================================================
+GATE TIP  = 05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e
+LIVE HEAD = adccbbe135f7eb734adb402b4b26881399c8726b  (drift check below)
+BASE      = 10f4a0261ae36d4c45f89af8c7006846d11a0e49  (== origin/latest)
+PREV TIP  = 83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a  (round-3 tip)
+SCOPE     = COMMITTED content only
+
+C6 literals extracted from tests/benchmarks/fixtures/blueprints/real-matched-set.json at gate tip:
+   <blueprint-id-1>
+   <blueprint-id-2>
+   <blueprint-id-3>
+   <blueprint-id-4>
+   <blueprint-id-5>
+row_count=5  scrubbed=True  scrub_pattern_set=tc-p1a-fixture-scrub-v1
+'<blueprint-id-' occurrences in fixture = 5
+
+------------------------------------------------------------------------------------------------------------
+PER-CLASS x PER-SCOPE COUNT TABLE
+------------------------------------------------------------------------------------------------------------
+class | S1 tip tree (total | by top-level dir)                 | S2 added lines (total | by dir)                        | S3 evidence set
+C1    |   7551 | daemon=0 tests=42 .agents=7477 scripts=6 agents=2 other=24 |    413 | daemon=0 tests=0 .agents=413 scripts=0 agents=0 other=0 | 0
+C2    |  18948 | daemon=5 tests=143 .agents=18637 scripts=39 agents=2 other=122 |    700 | daemon=0 tests=0 .agents=700 scripts=0 agents=0 other=0 | 0
+C3    |   7335 | daemon=13 tests=324 .agents=6573 scripts=12 agents=13 other=400 |    780 | daemon=0 tests=0 .agents=780 scripts=0 agents=0 other=0 | 0
+C4    |  29001 | daemon=33 tests=450 .agents=28327 scripts=0 agents=0 other=191 |    682 | daemon=0 tests=0 .agents=682 scripts=0 agents=0 other=0 | 0
+C5    |    498 | daemon=32 tests=35 .agents=426 scripts=0 agents=5 other=0 |    387 | daemon=10 tests=9 .agents=368 scripts=0 agents=0 other=0 | 0
+C6    |     75 | daemon=0 tests=5 .agents=70 scripts=0 agents=0 other=0 |     75 | daemon=0 tests=5 .agents=70 scripts=0 agents=0 other=0 | 5 [real-matched-set.json:5]
+
+S3 evidence set = 36 committed files:
+   .agents/shared/planning/token-cost-optimization/phase0_baseline_tokens.json    0
+   .agents/shared/planning/token-cost-optimization/phase0_current_tokens.json     0
+   .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json   0
+   .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json    0
+   .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json 0
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json                     {'C6': 5}
+   tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json               0
+   tests/benchmarks/fixtures/task_texts/manifest.json                             0
+   tests/benchmarks/fixtures/task_texts/task-01.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-02.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-03.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-04.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-05.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-06.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-07.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-08.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-09.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-10.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-11.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-12.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-13.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-14.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-15.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-16.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-17.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-18.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-19.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-20.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-21.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-22.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-23.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-24.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-25.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-26.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-27.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-28.txt                               0
+
+S3 HITS — EVERY hit, path:line + <=120-char excerpt:
+   [C1] 0 hit(s)
+   [C2] 0 hit(s)
+   [C3] 0 hit(s)
+   [C4] 0 hit(s)
+   [C5] 0 hit(s)
+   [C6] 5 hit(s)
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:116:       "id": "<blueprint-id-1>",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:175:       "id": "<blueprint-id-2>",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:256:       "id": "<blueprint-id-3>",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:282:       "id": "<blueprint-id-4>",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:335:       "id": "<blueprint-id-5>",
+
+------------------------------------------------------------------------------------------------------------
+INDEPENDENT REDACTION VERDICT — 3 receipts + calibration at gate tip
+------------------------------------------------------------------------------------------------------------
+file                                                                             C1   C2   C3   C4  abs
+.agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json      0    0    0    0    0
+.agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json       0    0    0    0    0
+.agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json    0    0    0    0    0
+tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json                  0    0    0    0    0
+Expected: 0 for all classes in all 4 files.
+
+------------------------------------------------------------------------------------------------------------
+PART C — R4 DELTA (83b9a7b4b..05330d86f)
+------------------------------------------------------------------------------------------------------------
+round-4 commits:
+   05330d86f test(token-cost): re-capture Phase 1a receipts against the final tree
+   9f66ea18a fix(token-cost): derive the stale-tree prefix and correct the calibration estimator record
+   f616e3943 test(token-cost): pin the None-row scoped render and the file-refs filter
+   b606d52e3 fix(token-cost): guard the slim path and redact host literals from snapshots
+   0acc88aa0 fix(token-cost): filter non-string file_refs elements
+   4b4a9552f fix(token-cost): drop None rows before scoped render and dedupe the file-refs helper
+   3c3c776dc test: Phase-1a round-3 re-run receipts (T6 gate re-verification on 83b9a7b4b)
+   d20dfebd8 docs(token-cost): Phase 1a plan amendment — final re-pin
+   ad5c63426 docs(token-cost): Phase 1a plan amendment — stale-pin markers
+   8f471b45f docs(token-cost): Phase 1a plan amendment — 5th round (T6 receipts)
+total commits vs base at gate tip = 49
+
+grouped changed-file set (gate tip vs base):
+   daemon/     9 files  +1476 / -59
+   tests/     33 files  +4025 / -22
+   .agents/  221 files  +61650 / -18
+   other       0 files  +0 / -0
+
+daemon/ files changed in R4 (gate tip vs round-3 tip):
+   daemon/services/_blueprint_scope.py
+   daemon/services/context_messages.py
+   context_messages.py or _blueprint_scope.py present? YES
+
+CORE-SEAM CHECK (6 paths):
+   daemon/graph.py                               0 changed — OK
+   daemon/manager.py                             0 changed — OK
+   daemon/api.py                                 0 changed — OK
+   daemon/services/instance_messaging.py         0 changed — OK
+   daemon/services/task_processor.py             0 changed — OK
+   daemon/services/job_queue_service.py          0 changed — OK
+
+TIP DRIFT: git rev-parse HEAD = adccbbe135f7eb734adb402b4b26881399c8726b ; commissioned tip = 05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e
+   DRIFT DETECTED
+   files changed between commissioned tip and HEAD (4):
+      .agents/shared/planning/token-cost-optimization/approach-comparison.md
+      .agents/shared/planning/token-cost-optimization/architecture-recommendation.md
+      .agents/shared/planning/token-cost-optimization/phase1a-plan.md
+      .agents/shared/planning/token-cost-optimization/plan-overview.md
+   all .md prose -> verdict carries forward
+
+ensure.md CONCURRENCY PACK DELTA CHECK:
+   pack script: test/packs/concurrency_atomic_unit_test.sh (13 files)
+   pack test files changed in R4 (83b9a7b4b..05330d86f): 0
+      tests/test_deadlock_fix.py                    unchanged
+      tests/test_cascade_race3.py                   unchanged
+      tests/test_cascade_concurrency.py             unchanged
+      tests/test_cascade_unified.py                 unchanged
+      tests/test_observer_race1.py                  unchanged
+      tests/test_observer_correlation.py            unchanged
+      tests/test_observer_late_msg.py               unchanged
+      tests/test_instance_metadata_atomic.py        unchanged
+      tests/test_project_repository_atomic.py       unchanged
+      tests/test_gate_threading_serialization.py    unchanged
+      tests/test_finalize_job_h15.py                unchanged
+      tests/test_cascade_integration.py             unchanged
+      tests/test_report_lane_phase2.py              unchanged
+   exercised daemon modules changed in R4: 0
+   VERDICT: NONE of the 13 pack test files or any exercised daemon module changed in R4.
+   The concurrency pack outcome (173 collected / 94 P / 5 F / 74 S, all 5 reds = QUARANTINE
+   row 154) could NOT have moved. Diff receipt above is the evidence.
+
+EVIDENCE FILES:
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R4_G8_sweep_counts.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R4_G8_verdict.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R4_G8_committed_blob_shas.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R4_G8_mylane_inventory.txt
+
+VERDICT
+------------------------------------------------------------------------------------------------------------
+PASS — 0 C1/C2/C3/C4/C5 hits in the entire 36-file evidence set at gate tip 05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e.
+       C6 = 5 hits, all the scrubbed placeholder definitions <blueprint-id-1..5>.
+

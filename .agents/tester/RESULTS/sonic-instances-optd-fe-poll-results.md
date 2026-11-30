@@ -2,14 +2,14 @@
 
 **Verdict: TEST: PASS-WITH-NOTES**
 
-Task worktree: `/home/nea/ensemble-src-wt-optd-fe-poll` (branch `sonic/instances-optd-fe-poll`, tip `9e4137bb3`, HEAD above merge `72168a074`; release cut `ef89c8a97` (tag v0.31.13) is its ancestor-equivalent code). Diff range verified: `fd61c0ba2..ef89c8a97` (11 files: daemon 1, FE 1, tests 3+golden, release 5). Env fence verified: POSTGRES_DB=ensemble_dev, DAEMON_PORT=8079, ENSEMBLE_SELF_ENV=dev. All runs dev/scratch only; NO live daemon/DB contact.
+Task worktree: `<worktree>` (branch `sonic/instances-optd-fe-poll`, tip `9e4137bb3`, HEAD above merge `72168a074`; release cut `ef89c8a97` (tag v0.31.13) is its ancestor-equivalent code). Diff range verified: `fd61c0ba2..ef89c8a97` (11 files: daemon 1, FE 1, tests 3+golden, release 5). Env fence verified: POSTGRES_DB=ensemble_dev, DAEMON_PORT=8079, ENSEMBLE_SELF_ENV=dev. All runs dev/scratch only; NO live daemon/DB contact.
 
 ## 1. Gate packs (merged tree)
 
 - `pytest tests/api/test_instances_list_response_bytes.py tests/api/test_instances_list_mcp_tool_names.py tests/api/test_instances_list_offload_prefs.py -p no:randomly -q` → **12/12 PASS** (8.18 s, worktree; 6.16 s on scratch merged tree; order/load: 9 isolated + 3 order-varied + 3 load runs, all 12/12).
 - `bash test/packs/instances_list_mcp_tool_names_wire_shape_unit_test.sh <tree>` → **5/5 PASS** (12.81 s, independent TestClient transport).
 - FE: `cd frontend && ./node_modules/.bin/tsc --noEmit -p tsconfig.app.json` → **exit 0** (scratch FE tree, `npm ci` from `ef89c8a97` frontend; the worktree's own node_modules was stale (2026-10-03, missing chart.js) — an environment artifact, resolved by a real `npm ci`).
-- FE: `./node_modules/.bin/jest src/app/pages/home/home.component.spec.ts` → **36/36 PASS** (5.10 s).
+- FE: `./node_modules/.bin/jest src/app/pages<abs-path>` → **36/36 PASS** (5.10 s).
 - NEW pack (added by this wave): `bash test/packs/fe_home_poll_interval_unit_test.sh <tree>` → **4/4 PASS** (merged); **2/4 FAIL** on the base tree `fd61c0ba2` (literal `10000`) → detection power proven.
 
 ## 2. Byte-identity (golden vs `git archive fd61c0ba2` baseline)
@@ -35,7 +35,7 @@ Capture script run INSIDE both trees (sys.path[0] ⇒ `daemon.__file__` asserted
 
 ## 5. Staged artifact (READ-ONLY; file reads only, no promote, no live process)
 
-Release dir `/home/nea/agents-ensemble/releases/v0.31.13`:
+Release dir `<abs-path>`:
 - binary at release ROOT (`ensemble-prod`, no `dist/` subdir) ✓
 - sha256(release-dir binary) = `e3e79fd4252683f45ec228be07adb13d8eeafc925e625d41139f73b83b04f4f2`
 - manifest.binary_sha256 = `e3e79fd4252683f45ec228be07adb13d8eeafc925e625d41139f73b83b04f4f2` → **MATCH**

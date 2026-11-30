@@ -2,4 +2,4 @@ C1_prog_unset_scope_unset: ambient={'ENSEMBLE_BLUEPRINT_PROGRESSIVE': '0', 'ENSE
 C2_prog_unset_scope_0: ambient={'ENSEMBLE_BLUEPRINT_PROGRESSIVE': '0'} reproducible=True mismatched=[]
 C3_prog_0_scope_unset: ambient={'ENSEMBLE_BLUEPRINT_SCOPE_TRIM': '0'} reproducible=True mismatched=[]
 C4_prog_0_scope_0: ambient={} reproducible=True mismatched=[]
-wrote /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_env_crosscheck_base.json verdict=PASS
+wrote <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_env_crosscheck_base.json verdict=PASS

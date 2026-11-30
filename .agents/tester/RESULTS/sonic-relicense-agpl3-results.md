@@ -2,7 +2,7 @@
 
 - Lane: fast-path TEXT-ONLY verification wave, branch `relicense-agpl3` @ `25bceb790779936e570bb5888463a66e8c65fa1b`
 - Base: `5f967f18d6794301749d097b67739d779cba15cd` (= `origin/latest` at read time — PACKS.md read is current)
-- Worktree: `/home/nea/ensemble-src-wt-relicense` (pristine before this file; this RESULTS file is the ONLY untracked addition)
+- Worktree: `<worktree>` (pristine before this file; this RESULTS file is the ONLY untracked addition)
 - Verdict: **TEST: PASS** — all 6 scoped checks green; no red attributed to the change.
 
 ## 1. Byte-fidelity gate (LICENSE)

@@ -3,7 +3,7 @@
 **Commission:** repair the Phase-0 measurement harness so it can assert the
 FIXED state at HEAD while still asserting the BROKEN state at BASE.
 **Branch / worktree:** `fix/eventloop-sync-db-hotpaths` @
-`/home/nea/ensemble-src-wt-eventloop-sync-db-hotpaths`.
+`<worktree>`.
 **Harness:** `.agents/tester/harness/eventloop-phase0/` (tester-owned per
 D-12; the developer never edits it).
 **Tree under test today:** `42764588c` — **ABOVE** the lane base

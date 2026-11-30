@@ -1,7 +1,7 @@
 # Group-Chat P2 — Independent Tester Gate (FULL/REGRESSION + behavior)
 
 - **Lane**: `feature/group-chat-p2` @ **`12f41b0f0`** (31 commits, 16 files, +4007/−47) · base **`e3787d4b8`** (P1 merge)
-- **Worktree**: `/home/nea/ensemble-src-wt-group-chat-p2` (fenced `.env`, `POSTGRES_DB=ensemble_dev`, `DAEMON_PORT=8079`, Python 3.14.7 / pytest 9.0.2)
+- **Worktree**: `<worktree>` (fenced `.env`, `POSTGRES_DB=ensemble_dev`, `DAEMON_PORT=8079`, Python 3.14.7 / pytest 9.0.2)
 - **Gate tier**: **TIER-2 mechanically** — `daemon/manager.py` touched (ensure.md §Gate Tiers core-seam list); other five seam prefixes untouched (verified from `git diff --name-status`). Re-scoped to the leader's floor `tests/unit/` per the P1 precedent.
 - **VERDICT: PASS-WITH-NOTES** — no net-new regression, all behavior sections green. Notes = 6 claim/ledger/coverage disclosures (§ Notes). Full basis below.
 - **Workers**: gc-p2-changeset `3b295259` · gc-p2-naming `b178806b` · gc-p2-admission `27fa57bb` · gc-p2-spawntx `52581b4d` · gc-p2-serial-core `15fa8960` · gc-p2-reg-head `15c69b8c` · gc-p2-reg-base `77cee218` · gc-p2-digest `9286d98b` · gc-p2-fencegap `a8f13f99` (9 dispatches, 0 re-dispatches, 0 worker failures)
@@ -67,7 +67,7 @@ Arithmetic exact: 212+17=229; 212+244=456.
 ### 2.7 Pre-existing-red ledger (HEAD 229)
 
 - **161 attributed** to QUARANTINE rows (unit-routers block ×54, whole-tree unregistered population ×40, builtin_mcp ×17, job_queue_proxy_phase1 ×7, claim_lane ×6, hide_kb ×6, paused-M2 ×5, context7 ×4, sync-runner ×3, inner_soul_compaction ×3, plus exact/family singles).
-- **68 unledgered** → `/tmp/gc_p2_gate/digest/head_unledgered.txt` — **56 both-side** (stable unregistered families: governor_recursion_guard 10, bash_spawn_reaper 4, child_report_next_turn 3, anomaly_report 5, compaction_escape 3, nest_report 2, live_views 2, dbpool 2, + 25 singles) and **12 head-only** (all adjudicated: 11 shard-composition flakes + the 1 stale metrics pin). Zero net-new; this is **ledger documentation debt**, same class as P1's 228.
+- **68 unledgered** → `<scratch>` — **56 both-side** (stable unregistered families: governor_recursion_guard 10, bash_spawn_reaper 4, child_report_next_turn 3, anomaly_report 5, compaction_escape 3, nest_report 2, live_views 2, dbpool 2, + 25 singles) and **12 head-only** (all adjudicated: 11 shard-composition flakes + the 1 stale metrics pin). Zero net-new; this is **ledger documentation debt**, same class as P1's 228.
 
 ## 3. Behavior validation of the P2 surface — ALL PASS
 

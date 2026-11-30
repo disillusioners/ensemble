@@ -4,7 +4,7 @@
 - **Provenance (honest note):** this is a **REGENERATED equivalent** of the Dispatch-B
   sandbox drill (2026-08-23), re-run during the independent-reviewer fix pass because
   the original session transcript was not committed to the tree. Same real seam, same
-  assertions, fresh tmp sandbox (`/tmp/p22-m5-drill`), this machine, this date. No live,
+  assertions, fresh tmp sandbox (`<scratch>`), this machine, this date. No live,
   demo, or prod path touched — fixture parent + fixture child only.
 - **What is exercised:** the REAL `daemon.tools.upgrade_journal.spawn_executor`
   (`subprocess.Popen(..., start_new_session=True)` ≡ double-fork + setsid on macOS /
@@ -21,7 +21,7 @@ date: 2026-08-23T10:35:09Z
 
 --- step 1: launch fixture daemon (real spawn_executor, start_new_session) ---
 parent pid (file): 81353   child pid: 81378
-81353 81349 81346      0 /opt/homebrew/Cellar/python@3.14/.../MacOS/Python parent_fixture.py /tmp/p22-m5-drill/install
+81353 81349 81346      0 <abs-path>@3.14/.../MacOS/Python parent_fixture.py <scratch>
 81378 81353 81378      0 /bin/bash -c for i in $(seq 1 60); do printf "beat %s\n" "$i" >> .../child-heartbeat; sleep 0.5; done; ...
 parent pgid=81346  child pgid=81378
 SESSION-CHECK: child is its OWN process-group leader (detached) — OK

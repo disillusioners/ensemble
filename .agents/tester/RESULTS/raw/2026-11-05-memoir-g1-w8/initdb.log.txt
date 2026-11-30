@@ -6,7 +6,7 @@ The default text search configuration will be set to "english".
 
 Data page checksums are disabled.
 
-creating directory /tmp/memoir-w8.wd9PVU/pg ... ok
+creating directory <scratch> ... ok
 creating subdirectories ... ok
 selecting dynamic shared memory implementation ... posix
 selecting default max_connections ... 100
@@ -19,5 +19,5 @@ syncing data to disk ... ok
 
 Success. You can now start the database server using:
 
-    /usr/lib/postgresql/16/bin/pg_ctl -D /tmp/memoir-w8.wd9PVU/pg -l logfile start
+    /usr/lib/postgresql/16/bin/pg_ctl -D <scratch> -l logfile start
 

@@ -32,7 +32,7 @@ FE shows it only as a "pending injection" card, never a message bubble.
 
 - Multi-superstep turns deliver MID-TURN with refs intact: drain-site kwargs stamp
   (`graph.py:6647-6673`) + union serializer verified live (EXP-3, instance 4bd474c3 — wire
-  `images: ['/api/tmp_images/<32hex>']`, main-agent STANDARD-only routing).
+  `images: ['/api<scratch>_images/<32hex>']`, main-agent STANDARD-only routing).
 - Idle→send (durable 200 lane) is fully correct incl. reload rendering (leg b).
 - Legacy data-URI path: main agent vision-routed as designed (leg c) — Discord regression clean.
 

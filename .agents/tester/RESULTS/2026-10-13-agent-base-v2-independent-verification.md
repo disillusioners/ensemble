@@ -32,7 +32,7 @@ True unique FAILED∪ERROR universe at HEAD's wall evidence = **374** (= 353 pre
 2. 🟢 6 tracked `.log` files under `evidence/phaseC/` override the global `*.log` ignore (tracked status wins) — deliberate evidence capture; fine to keep, just be aware the ignore rule does not apply to them.
 3. 🟢 Allowlist annotation off-by-one: `r10-allowlist.md` row for `tests/unit/test_wanderer_agent.py` says 13 hits; actual (both committed and fresh runs) = 14.
 4. 🟢 `summary.md` ~5-id attribution nit (above).
-5. 🟢 `tests/integration/test_empty_guard_checkpoint_roundtrip.py:89` hardcodes macOS `PG_BIN_DIR=/opt/homebrew/opt/postgresql@14/bin` → FileNotFoundError on Linux hosts; pre-existing, orthogonal to the scrubber fix. Candidate follow-up: host-dispatch for PG_BIN_DIR (OUT of mission scope).
+5. 🟢 `tests/integration/test_empty_guard_checkpoint_roundtrip.py:89` hardcodes macOS `PG_BIN_DIR=<abs-path>@14/bin` → FileNotFoundError on Linux hosts; pre-existing, orthogonal to the scrubber fix. Candidate follow-up: host-dispatch for PG_BIN_DIR (OUT of mission scope).
 6. 🟢 The verification recipe in the binding constraints had two dead-letter artifacts, corrected by workers with no impact: the cross-check sed carried a dead `^` anchor (manifest lines are sha-prefixed); `tests/unit/test_tool_filter.py` path is actually `tests/test_tool_filter.py` (content-matched on R1 line numbers).
 
 ### Contradictions between constraint text and tree state (both favor the tree)

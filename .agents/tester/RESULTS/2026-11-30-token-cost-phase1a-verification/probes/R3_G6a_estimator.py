@@ -8,17 +8,18 @@ the harness.
 import hashlib
 import json
 import os
+import tempfile
 import sys
 from pathlib import Path
 
-WT = Path("/home/nea/ensemble-src-wt-tc-p1a")
+WT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(WT))
 
 EVID = WT / ".agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification"
 EVID.mkdir(parents=True, exist_ok=True)
 
 # --- OFFLINE FENCE: verify cached BPE files BEFORE any tiktoken import ---
-CACHE = "/tmp/data-gym-cache"
+CACHE = str(Path(tempfile.gettempdir()) / "data-gym-cache")
 BPE = {
     "cl100k_base": ("https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken",
                     "9b5ad71b2ce5302211f9c61530b329a4922fc6a4"),

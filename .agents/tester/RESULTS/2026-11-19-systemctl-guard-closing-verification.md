@@ -4,13 +4,13 @@
 **Lane tip under test:** `4d2c54487614bcb9c9c56132c136d89a1fb055ca` (branch `fix/systemctl-guard-pipe-shapes`)
 **Base:** `c36c3e07c2f00947cd1257a7d1fc01190c56c376` (== `origin/latest`, confirmed unmoved)
 **Scratch worktrees (mine, created and removed for this gate):**
-`/home/nea/ensemble-src-wt-guard-verify` @ `4d2c54487` (HEAD leg) and
-`/home/nea/ensemble-src-wt-guard-base` @ `c36c3e07c` (BASE leg) — both with the
+`<worktree>` @ `4d2c54487` (HEAD leg) and
+`<worktree>` @ `c36c3e07c` (BASE leg) — both with the
 lane fence copied in (`.env` mode 600, `POSTGRES_DB=ensemble_dev`,
-`POSTGRES_USER=ensemble_dev_app`, `127.0.0.1:5432`, `DAEMON_PORT=8079`,
+`POSTGRES_USER=ensemble_dev_app`, `<host>:<pg-port>`, `DAEMON_PORT=8079`,
 `PORT=8079`, `ENSEMBLE_SELF_ENV=dev`; `grep -c ensemble_prod .env` = **0**).
 Own `uv sync` venv per worktree; `daemon.__file__` proved to resolve INSIDE each
-scratch worktree (`/home/nea/ensemble-src-wt-guard-verify/daemon/__init__.py`).
+scratch worktree (`<worktree>/daemon/__init__.py`).
 **The lane worktree was READ-ONLY throughout** (no edits to `daemon/`, no edits to
 `tests/`, no commits, no branch changes). This RESULTS file is the only artefact
 written into it, and it is **NOT committed** (the leader owns the commit).
@@ -79,7 +79,7 @@ mutation harness, `daemon/tools/_systemctl_guard.py`,
 
 ### L2 — BEHAVIOURAL probe (my own harness, NOT the lane's pins) — **PASS (0 failures)**
 
-Own probe (`/tmp/guard_verify/probe.py`, live-pattern literals reconstructed at
+Own probe (`<scratch>`, live-pattern literals reconstructed at
 runtime) calling the guard's public entry points directly:
 
 | probe set | shapes | entry points probed | failures |
@@ -111,7 +111,7 @@ Explicitly probed and confirmed to return `None` (ALLOWED) on
 |---|---|---|
 | prose over-block | `cat > notes.md <<'EOF'\nrun systemctl restart <unit> to recover\nEOF` | **None** ✅ |
 | prose over-block | `grep -n 'systemctl restart <unit>' docs/ops.md` | **None** ✅ |
-| prose over-block | `printf '%s\n' 'systemctl stop <unit>' > /tmp/reminder.txt` | **None** ✅ |
+| prose over-block | `printf '%s\n' 'systemctl stop <unit>' > <scratch>` | **None** ✅ |
 | prose over-block | `echo 'do not systemctl stop <unit>'` | **None** ✅ |
 | prose over-block | `echo 'systemctl restart <unit>' \| grep -n restart` | **None** ✅ |
 | property-name (DIRECT) | `systemctl show <unit> -p Restart` | **None** ✅ |
@@ -157,7 +157,7 @@ Harness contract verified empirically:
   manually; tree clean afterwards.
 
 **My own independent single-defence legs** (my own anchors, my own harness,
-`/tmp/guard_verify/my_mutation.py`):
+`<scratch>`):
 
 | leg | plant | reds | verdict |
 |---|---|---|---|
@@ -182,10 +182,10 @@ terminal read-only early return, is caught by **nothing**.
 
 ### L5 — THE DIFFERENTIAL INVARIANT — **1 REAL REGRESSION (F-01)** + 2 benign divergences
 
-Differential harness built in `/tmp/guard_verify/`: the OLD text guard copied
+Differential harness built in `<scratch>`: the OLD text guard copied
 **verbatim** from `git show 2618eb212:daemon/tools/bash.py` (lines 1984-2056 —
 `_pkill_overlay_is_kill_like` + `_pkill_overlay_violation`) into
-`/tmp/guard_verify/old_guard.py`, run against the NEW guard
+`<scratch>`, run against the NEW guard
 (`daemon/tools/_systemctl_guard.py`) over a **179-shape corpus**:
 
 | corpus slice | shapes |
@@ -282,7 +282,7 @@ disclosure therefore under-states the residual by exactly the exploitable part.
 ### L7 — EVIDENCE + PACK REGISTRATION — **PASS** (1 stale sha in PACKS.md → **F-03**)
 
 * **wave-2 doc byte-identical**: `cmp` against
-  `/home/nea/ensemble-src-wt-wia5ec5b3e-int3/.agents/tester/RESULTS/sonic-wi-a5ec5b3e-wave2-results.md`
+  `<worktree>/.agents/tester/RESULTS/sonic-wi-a5ec5b3e-wave2-results.md`
   → **IDENTICAL**; sha256 `7079921207b5f0ee4facbd1714c3d4b355b2483b875d75c754606f08de0276f8`
   on both sides. ✅
 * **wave-3 doc** (`2026-11-19-systemctl-guard-pipe-shapes-wave3-results.md`) exists;
@@ -417,13 +417,13 @@ should accompany it.
 
 | artefact | path |
 |---|---|
-| behavioural probe (L2/L3) | `/tmp/guard_verify/probe.py` (+ `probe_rows.json`) |
-| old-guard verbatim copy (L5 baseline) | `/tmp/guard_verify/old_guard.py` |
-| differential harness (L5) | `/tmp/guard_verify/differential.py` (+ `differential.json`) |
-| my own single-defence mutation harness (L4) | `/tmp/guard_verify/my_mutation.py` |
-| residual enumeration (L6) | `/tmp/guard_verify/l6_residual.py` (+ `l6_rows.json`) |
-| pack legs L1/L8 | `/tmp/guard_verify/{head,base}.log`, `l8_{head,base}.log`, `l8_{head,base}.fails` |
-| lane M6 harness output | `/tmp/guard_verify/m6_all.log` |
+| behavioural probe (L2/L3) | `<scratch>` (+ `probe_rows.json`) |
+| old-guard verbatim copy (L5 baseline) | `<scratch>` |
+| differential harness (L5) | `<scratch>` (+ `differential.json`) |
+| my own single-defence mutation harness (L4) | `<scratch>` |
+| residual enumeration (L6) | `<scratch>` (+ `l6_rows.json`) |
+| pack legs L1/L8 | `<scratch>{head,base}.log`, `l8_{head,base}.log`, `l8_{head,base}.fails` |
+| lane M6 harness output | `<scratch>` |
 
 **Test verdict: FAIL — one CRITICAL (F-01, exploitable, undisclosed) + 2 IMPORTANT/MINOR.
 The lane's declared scope (K1, K2, F9–F18, the dropped classes, the pack, the

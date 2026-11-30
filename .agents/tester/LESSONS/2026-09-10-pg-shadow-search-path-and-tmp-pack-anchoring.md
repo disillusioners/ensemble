@@ -1,4 +1,4 @@
-# PG Shadow-Module search_path + /tmp-Staged Pack PROJECT_DIR (2026-09-10 gate)
+# PG Shadow-Module search_path + `<scratch>`-Staged Pack PROJECT_DIR (2026-09-10 gate)
 
 Two verifier-infra bug classes from the RESUME_ROUTER dup-fix PG gate (branch `feature/fix-resume-router-report-dup` @ `004b4a26`). Neither touched source; both cost a re-dispatch cycle and one of them SILENTLY MASKS PG runs.
 
@@ -18,9 +18,9 @@ eng = create_engine(f"{base_url}?options={opts}", poolclass=NullPool)
 
 **Canary discipline:** a 1-real-node smoke proves import+schema+seed, NOT isolation. For shadow modules, smoke at least 2 tests that reuse the same seed keys, or run the full file once before declaring the harness ready.
 
-## 2. `/tmp`-staged pack scripts must anchor PROJECT_DIR explicitly
+## 2. `<scratch>`-staged pack scripts must anchor PROJECT_DIR explicitly
 
-**Shape:** pack scripts copied the in-repo convention `PROJECT_DIR="$(cd "$SCRIPT_DIR/../../../../" && pwd)"` — correct only for scripts living 4 levels deep INSIDE the repo. Staged at `/tmp/resdup-gate/packs/`, the traversal clamps at `/` → `cd /` → drift-pin `git rev-parse` dies (exit 128) under `set -e` BEFORE the script's own ABORT branch (declared exit 5) fires.
+**Shape:** pack scripts copied the in-repo convention `PROJECT_DIR="$(cd "$SCRIPT_DIR/../../../../" && pwd)"` — correct only for scripts living 4 levels deep INSIDE the repo. Staged at `<scratch>`, the traversal clamps at `/` → `cd /` → drift-pin `git rev-parse` dies (exit 128) under `set -e` BEFORE the script's own ABORT branch (declared exit 5) fires.
 
 **Fix (durable recipe):** `PROJECT_DIR="${PROJECT_DIR:-/abs/path/to/repo}"` — env-overridable hardcoded default; drift-pin semantics preserved.
 

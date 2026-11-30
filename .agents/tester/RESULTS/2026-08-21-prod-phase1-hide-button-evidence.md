@@ -1,8 +1,8 @@
 # PROD Phase 1 Evidence: hide-button symptom at instance-detail URL (READ-ONLY)
 
-Date: 2026-08-21T12:17Z | Target: http://localhost:9797/projects/83da04de-a410-4fb5-9e92-251a99d28a52/instances/cba392f7-49c8-403c-852d-f7c260ae4606
+Date: 2026-08-21T12:17Z | Target: http://`<host>`:`<port>`/projects/`<uuid>`/instances/`<uuid>`
 Worker: 41792d37 (pack-4 e2e worker, strict read-only protocol, zero clicks/writes confirmed)
-Artifacts: frontend/test-results/prod-phase1-01-fresh-load.png, prod-phase1-02-after-reload.png, /tmp/prod-phase1-raw.json (810 lines)
+Artifacts: frontend/test-results/prod-phase1-01-fresh-load.png, prod-phase1-02-after-reload.png, `<scratch>` (810 lines)
 
 ## Symptom reproduction — CONFIRMED verbatim on PROD v0.10.5
 Both fresh load AND reload (symptom moment), identical state:
@@ -41,6 +41,6 @@ Both fresh load AND reload (symptom moment), identical state:
 
 ## Leftovers (for Phase 2 / cleanup decision)
 - Untracked observation scripts: frontend/scripts/prod-phase1-observe.cjs, -probe-msg.cjs, -probe-ws.cjs (not committed; candidates for deletion or reuse in Phase 2 dev repro).
-- /tmp/prod-phase1-raw.json (ephemeral).
+- `<scratch>` (ephemeral).
 
 Phase 2 (dev repro + fix verification) awaits the git audit outcome — not started per brief.

@@ -10,7 +10,7 @@ Workers: base-leg `82905e64`, feature-leg `556f714c`, boot/harness `32afa3a6`, f
 
 ## 1. A/B vs base — FULL tests/job_queue/ (identical invocation both legs, POSTGRES-scrubbed, `timeout 1500` documented full-dir deviation)
 
-- **Base leg** (worktree /tmp/u1gate-base-6011721d, PYTHONPATH-pinned, import-root verified): 1941 collected → **20F / 1880P / 0E / 38S / 3desel**, 274.86s. 11 red families.
+- **Base leg** (worktree `<scratch>`, PYTHONPATH-pinned, import-root verified): 1941 collected → **20F / 1880P / 0E / 38S / 3desel**, 274.86s. 11 red families.
 - **Feature leg** (main checkout @ 2b969422, HEAD/branch proven, import-root verified): 1958 collected → **15F / 1902P / 0E / 38S / 3desel**, 310.42s. (+17 = new pin file.)
 
 ### Adjudication table
@@ -25,10 +25,10 @@ Workers: base-leg `82905e64`, feature-leg `556f714c`, boot/harness `32afa3a6`, f
 
 ## 2. dev.sh boot gate — PASS
 
-- HEAD 2b969422 on fix/u1-watch-reconcile; POSTGRES_*/SSL_CERT_* scrubbed (env -u, zero survivors); port 8079 pre-checked free; engine marker `Creating PostgreSQL engine: localhost:5432/ensemble_dev` ✓.
+- HEAD 2b969422 on fix/u1-watch-reconcile; POSTGRES_*/SSL_CERT_* scrubbed (env -u, zero survivors); port 8079 pre-checked free; engine marker `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev` ✓.
 - **New service markers:** `WatchReconcileSweepService started: interval=300s (default 300s)` (watch_reconcile_sweep.py:180, wired at api.py:951-965) — immediate first tick verified inside the 1.23s-uptime window of the first health response (`_run()` calls `sweep_once()` before any sleep, :333-335); clean shutdown logged `WatchReconcileSweepService stopped` (:205, stop wired at api.py:2026+). Config knob `watch_reconcile_sweep_interval_seconds` default 300 floor 1 fail-fast (config.py:1730). First tick silent on fresh dev DB (0 held rows; sweep logs on exceptions only) — correct.
 - Static: dev.sh:102 `--timeout-graceful-shutdown 10` ✓ (ensure.md Core).
-- Harness: /tmp marker-mock files SURVIVED (2026-09-26 session's copies); tool round-trip re-validated at this HEAD (`TOOLCALL bash → U1-HARNESS-OK` in transcript + MOCK-ACK dedup path); `.env` restored to baseline sha256 `11db2814…9490` MATCH.
+- Harness: `<scratch>` marker-mock files SURVIVED (2026-09-26 session's copies); tool round-trip re-validated at this HEAD (`TOOLCALL bash → U1-HARNESS-OK` in transcript + MOCK-ACK dedup path); `.env` restored to baseline sha256 `11db2814…9490` MATCH.
 - **Operational finding (env-rot, non-blocking):** repo `.env` carries stale `POSTGRES_PASSWORD=testpw` while local dev PG's password is `ensemble` → first boot attempt died at PG-auth (engine marker still proved dev targeting). Worker mitigated within the flip/restore carve-out (byte-exact backup, patched for runtime, restored; final sha MATCH). Recommend a dev-env refresh follow-up (canonical per docker-compose.test.yml says `ensemble_dev`; local uses `ensemble`).
 
 ## 3. Flake matrix + base-parity disposal + collection — ALL CLEAN
@@ -72,7 +72,7 @@ Exactly-once preserved across a post-delivery restart (recount still 1; row cons
 |---|---|---|---|
 | U1-F1 | 🟠 must-fix follow-up | **Hook (a) is a live no-op for the mission-terminated case**: `_fire_watcher_notify_for_terminal` calls `reconcile_held_watches_for_instance(instance_id=TERMINATED_instance)` — keyed on the mission root, while the held row's `instance_id` is the WATCHER → filter matches nothing → no fire (no hook log line; sweep carried at 27s). **The unit pin masks it** by calling the helper directly with the watcher id (`test_p4_terminated_arm_fires_via_helper_hook`). Same family: P5's terminal went via the `no parent,no children` branch — bypasses `_finalize_job` → hook (b) also not the carrier; sweep backstop everywhere. Fix direction: watcher-scoped (or global) reconcile key + re-anchor the pin to the live seam. NOT starvation-regressing (contract min(hook,300s) held on every live path). | P4(a) timeline + log absence; P5 carrier; pin source |
 | U1-F2 | 🟡 | **Sweep-delivered bodies have no enrichment fallback**: when the receipt's `result_summary=None` (e.g., receipt finalized during an LLM outage window), the sweep body is status-only (P5). Contract-consistent (omit Result when source has none) but the `_enrich_terminal_record` fallback exists only on the tool-reply path — consider sweep-time enrichment. | P5 body + J1 row (`result_summary=None, completed_at=None, admission_state=done`) |
-| U1-F3 | 🟢 | Stale `.env` `POSTGRES_PASSWORD=testpw` vs local dev PG (`ensemble`) — first boot dies at PG-auth; boot gate worker + E2E workers each had to patch within the flip/restore carve-out. Dev-env refresh follow-up. | §2; /tmp backups |
+| U1-F3 | 🟢 | Stale `.env` `POSTGRES_PASSWORD=testpw` vs local dev PG (`ensemble`) — first boot dies at PG-auth; boot gate worker + E2E workers each had to patch within the flip/restore carve-out. Dev-env refresh follow-up. | §2; `<scratch>` backups |
 | U1-F4 | 🟢 | Tester artifact loss (pre-gate): my 2026-09-25 E2E RESULTS + 2026-09-26 sub-reports + gap-analysis file were removed by a later session; gap analysis re-materialized. Recommend identifying the remover — tester artifacts are gate provenance. | §5 note; RESULTS listing |
 | U1-F5 | 🟢 | Harness: marker-mock crashes under LLM-retry storms (no recovery); multi-tool markers replay on re-invoke; ghost-child race (pre-existing, guard-correct). | E2E anomaly logs |
 

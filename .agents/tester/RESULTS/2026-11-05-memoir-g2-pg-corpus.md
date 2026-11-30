@@ -1,8 +1,8 @@
 # G2 — Authoritative Real-PG Corpus — Memoir Store v1 Phase C
 
 **Gate worker:** 2 of 5 · **Date:** 2026-11-06 (session started 2026-11-06T01:05Z)
-**Tree:** `/home/nea/ensemble-src-wt-memoir-store` @ `feature/ari-memoir-store`, HEAD `2a9a6f1b92cc16b20db5464dc81154138d45112d` (G1's evidence commit — verified at arrival, `git status --porcelain` clean)
-**Interpreter:** worktree `.venv/bin/python` (3.14.7, pytest 9.0.2); `import daemon` → `/home/nea/ensemble-src-wt-memoir-store/daemon/__init__.py` (re-proven once)
+**Tree:** `<worktree>` @ `feature/ari-memoir-store`, HEAD `2a9a6f1b92cc16b20db5464dc81154138d45112d` (G1's evidence commit — verified at arrival, `git status --porcelain` clean)
+**Interpreter:** worktree `.venv/bin/python` (3.14.7, pytest 9.0.2); `import daemon` → `<worktree>/daemon/__init__.py` (re-proven once)
 **Binding spec:** `phase7-plan.md` **D7.6** + `decisions.md` DR-1 / DR-3 + `architecture-recommendation.md` (RRF/recency/keepsake/access-stats/two-axis/zone sections)
 
 ## Verdict
@@ -13,12 +13,12 @@
 
 | Fence | Evidence |
 |---|---|
-| Scratch PG | `/usr/lib/postgresql/16/bin/initdb -A trust -U postgres` in `/tmp/memoir-g2-cluster/data`; `SHOW server_version_num` = **160015** (major-version parity with live 16.15 asserted) |
+| Scratch PG | `/usr/lib/postgresql/16/bin/initdb -A trust -U postgres` in `<scratch>`; `SHOW server_version_num` = **160015** (major-version parity with live 16.15 asserted) |
 | Port | **15433** — free-port hunt in 10000–19999 via `ss`, never 9797/8079/8088 |
 | TCP-only | server started with `unix_socket_directories=''`; all connections over TCP 127.0.0.1 |
 | Target assertion | `SELECT current_database()` == `memoir_g2_scratch` asserted before any write; EVERY pack asserts its own throwaway DB the same way (`memoir_schema_pg`: `ensemble_memoir_pg_1395364`; `memoir_retrieval_pg`: `ensemble_memoir_retrieval_pg_1395556`; corpus: `ensemble_memoir_pg_corpus_*`; mutation runs: dedicated `ensemble_memoir_mut*` DBs, all dropped at teardown) |
 | Env discipline | inline explicit `POSTGRES_DB/USER/HOST/PORT` + `ENSEMBLE_SELF_ENV=dev` on every DB-touching command; the per-variable `env -u …` scrub inside the packs (never the glob form) |
-| Live fence | ZERO writes to `/home/nea/agents-ensemble/**` / `/home/nea/ensemble-src/**`; no daemon boots; no InstanceManager construction; no stage/promote scripts |
+| Live fence | ZERO writes to `<abs-path>**` / `<abs-path>/**`; no daemon boots; no InstanceManager construction; no stage/promote scripts |
 | Serial | no xdist anywhere (`PYTEST_XDIST_WORKER` absent; packs run one at a time) |
 
 ## Coverage map — D7.6 item → proof

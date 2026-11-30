@@ -9,7 +9,7 @@ import json
 import statistics
 from pathlib import Path
 
-WT = Path("/home/nea/ensemble-src-wt-tc-p1a").resolve()
+WT = Path(__file__).resolve().parents[5]
 HARNESS = WT / "tests" / "benchmarks" / "measure_tokens.py"
 spec = importlib.util.spec_from_file_location("r3_measure_tokens", HARNESS)
 mt = importlib.util.module_from_spec(spec)

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # GATE E — phase-6 staged-smoke REHEARSAL — per-leg scratch setup.
 # Creates: scratch root, FAKE_HOME, throwaway PG role + scratch DB (LOCAL
-# 127.0.0.1:5432 only), a free non-live port, and the per-leg env file.
+# <host>:<pg-port> only), a free non-live port, and the per-leg env file.
 #
-# NEVER touches /home/nea/agents-ensemble (live), :9797, :7979, :8079, :8088,
+# NEVER touches <abs-path> (live), :9797, :7979, :8079, :8088,
 # ensemble_prod, or any .env file. The armed worktree .env is NOT read here
 # except for a READ-ONLY cross-check of the public Plane URL (hash compare,
 # never echoed).
 set -euo pipefail
 
-RUN=/tmp/plane-pm-smoke-2026-11-02
-WT=/home/nea/ensemble-src-wt-plane-pm
+RUN=<scratch>
+WT=<worktree>
 LEG="$1"          # l1 | l2 | l3 | l4
 SELF_ENV="$2"     # dev | live
 SLUG_MODE="$3"    # e2e | nea | unset
@@ -20,18 +20,18 @@ case "$SELF_ENV" in dev|live) : ;; *) echo "FATAL: bad self env" >&2; exit 93 ;;
 case "$SLUG_MODE" in e2e|nea|unset) : ;; *) echo "FATAL: bad slug mode" >&2; exit 93 ;; esac
 
 # ── F1 scratch root + FAKE_HOME ────────────────────────────────────────────
-SCRATCH=$(mktemp -d "/tmp/plane-pm-smoke.${LEG}.scratch.XXXXXX")
-FAKE_HOME=$(mktemp -d "/tmp/plane-pm-smoke.${LEG}.home.XXXXXX")
+SCRATCH=$(mktemp -d "<scratch>${LEG}.scratch.XXXXXX")
+FAKE_HOME=$(mktemp -d "<scratch>${LEG}.home.XXXXXX")
 
 # ── F6 escape guard: neither path may sit under a real install shape ───────
 for p in "$SCRATCH" "$FAKE_HOME" "$FAKE_HOME/agents-ensemble"; do
     case "$p" in
-        /home/nea/agents-ensemble*|/home/nea/ensemble-src*)
+        <abs-path>*|<abs-path>*)
             echo "FATAL: escape guard tripped: $p" >&2; exit 94 ;;
     esac
 done
 [ "$SCRATCH" != "$FAKE_HOME" ] || { echo "FATAL: scratch==fake_home" >&2; exit 94; }
-mkdir -p "$SCRATCH/data" "$SCRATCH/tmp" "$FAKE_HOME/agents-ensemble/releases"
+mkdir -p "$SCRATCH/data" "$SCRATCH<scratch>" "$FAKE_HOME/agents-ensemble/releases"
 
 # ── F7 scratch PG — LOCAL cluster only, throwaway role ────────────────────
 ROLE="plane_pm_smoke_${LEG}_$(date +%s)_$RANDOM"
