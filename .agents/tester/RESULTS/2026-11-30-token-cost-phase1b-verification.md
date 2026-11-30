@@ -186,3 +186,27 @@ Every before/after count matches the developer's table exactly (all count deltas
 - `.agents/tester/PACKS.md` — new Phase-1b block (newest-first): the 1b suite (44) + the harness tests (20) + the harness bench + the Tier-1 leg + the lever probes + the M4 probe + the sweep.
 - `.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification.md` — this report.
 - `.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/` — the evidence (scrubbed to the lane's strict-zero convention before commit).
+
+---
+
+## 15. ADJUDICATION (read-only follow-up, 2026-11-30) — does the corpus builder ENFORCE "writes only under the fixture dir"?
+
+**Dispute:** tidier = UNENFORCED (citing `:149-151`, no `normpath` / reject-absolute / reject-`..` before `open(out, "wb")`); reviewer = ENFORCED (citing `:32`, `:149-153`, `:169`).
+
+**The code (`tests/benchmarks/build_output_corpus.py`, verbatim):**
+- `:13-14` — the claim: *"Never writes outside tests/benchmarks/fixtures/output_compactor/."*
+- `:30-32` — the output ROOT is a fixed constant derived from `__file__`: `HERE = os.path.dirname(os.path.abspath(__file__))` · `ROOT = os.path.dirname(os.path.dirname(HERE))` · `CORPUS = os.path.join(ROOT, "tests", "benchmarks", "fixtures", "output_compactor")`.
+- `:133` / `:149` — per-file target: `manifest = json.load(open(MANIFEST, …))` … `out = os.path.join(CORPUS, entry["file"])` — the name comes from the **committed manifest** (internal), not from argv/env.
+- `:149-154` — the write site: `before = open(out, "rb").read() if os.path.exists(out) else None` … `with open(out, "wb") as fh: fh.write(data)`. The only `raise` in the loop (`:145-146`) is a **scrub-residual** guard, not a path guard.
+- `:169-170` — the manifest write: `with open(MANIFEST, "w", …)`.
+- **CLI/argv: NONE** — no `argparse`, no `sys.argv`, no `--out-dir`, no env read (`sys` is used only at `:179` for `sys.exit(main())`). **No dry-run / check mode**; README step 3 runs it in place.
+- **Explicit guard before the write: NONE** (lines 132–175 inspected — no `normpath`, `resolve()`, `.relative_to(CORPUS)`, `is_absolute()`, `..` check, or reject).
+
+**Consequence (data flow to `open(out, "wb")`):**
+- an **absolute** `entry["file"]` (e.g. `/etc/x`) → `os.path.join(CORPUS, "/etc/x")` discards the prefix → **WRITTEN outside the fixture dir**;
+- a **`..`-escaping** name → `CORPUS/../../x`, unnormalized, resolved by the OS outside `CORPUS` → **WRITTEN**.
+- Both are **WRITTEN, not REJECTED**. The "only under the fixture dir" property holds **by construction** (fixed root + names from the internal committed manifest), not by any checked invariant.
+
+**Test coverage:** `grep -rn build_output_corpus tests/` → only prose refs, the benchmark's import (`measure_output_tokens.py:81`, `main()` guarded — import writes nothing), and pure-function calls in `test_output_compactor_harness.py` (`CLASSES`/`rescan`/`UUID`). **0 tests execute the builder's `main()`; 0 tests exercise an escaping output path or assert rejection.**
+
+**Verdict: DOCSTRING-ONLY (`tests/benchmarks/build_output_corpus.py:13-14`) — follow-up.** The reviewer's citations show path *construction*, not *enforcement*; the tidier's reading is correct. *Follow-up (developer's lane, ≈4 lines):* before `:153`, reject `os.path.isabsolute(out)` and require `os.path.normpath(out).startswith(CORPUS + os.sep)` (or `Path(out).resolve().relative_to(Path(CORPUS).resolve())` → raise on escape), plus one test that feeds an absolute and a `..` name and asserts rejection. Severity 🟢 — the manifest is internal, so the exposure is a repo-internal misuse, not an external input path; but the docstring's "Never writes outside" is currently a promise, not a guard.
