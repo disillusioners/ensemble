@@ -32,6 +32,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+# Phase 1a (tidier B2): policy-as-data helper in the neutral daemon leaf.
+from .._env_flag import env_flag_enabled
+
 __all__ = [
     "HEAD_CHARS",
     "TAIL_CHARS",
@@ -67,12 +70,6 @@ _BASH_COMPACT_ENV = "ENSEMBLE_BASH_COMPACT"
 
 def bash_compact_enabled() -> bool:
     """Return whether the cosmetic ANSI strip + line cap are active (default ON)."""
-    # Phase 1a T3 — the shared helper owns the polarity rule. The import is
-    # LAZY on purpose: a module-level ``daemon.services`` import would drag
-    # the services package __init__ (and its daemon.tools imports) into this
-    # module's import graph.
-    from daemon.services._env_flag import env_flag_enabled  # noqa: PLC0415
-
     return env_flag_enabled(_BASH_COMPACT_ENV)
 
 

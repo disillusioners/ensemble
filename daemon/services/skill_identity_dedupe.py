@@ -48,7 +48,7 @@ from typing import Any, Sequence
 
 # Phase 1a T3 — the shared env-flag helper (leaf module: ``os`` only). It owns
 # the kill-switch polarity rule for every Phase 0 switch.
-from ._env_flag import env_flag_enabled
+from .._env_flag import env_flag_enabled
 
 logger = logging.getLogger(__name__)
 

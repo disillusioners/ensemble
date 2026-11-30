@@ -78,6 +78,9 @@ from datetime import datetime, timezone
 from secrets import token_hex
 from typing import Any, List, Optional, Union
 
+# Phase 1a (tidier B2): policy-as-data helper in the neutral daemon leaf.
+from .._env_flag import env_flag_enabled
+
 
 from ._schema_registry import tool
 from ._tail_truncate import tail_truncate
@@ -192,12 +195,6 @@ _PROC_LOGS_BOUND_ENV = "ENSEMBLE_PROC_LOGS_BOUND"
 
 def proc_logs_bound_enabled() -> bool:
     """Return whether the QW6 bounded line cap is active (default: True)."""
-    # Phase 1a T3 — the shared helper owns the polarity rule. The import is
-    # LAZY on purpose: a module-level ``daemon.services`` import would drag
-    # the services package __init__ (and its daemon.tools imports) into this
-    # module's import graph.
-    from daemon.services._env_flag import env_flag_enabled  # noqa: PLC0415
-
     return env_flag_enabled(_PROC_LOGS_BOUND_ENV)
 
 

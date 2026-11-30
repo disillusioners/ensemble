@@ -65,7 +65,7 @@ from .skill_metrics_service import REPLACED_SKILLS_METADATA_KEY
 # Phase 1a T3 — the shared env-flag helper (leaf module: ``os`` only) and the
 # blueprint scoper (leaf module: stdlib only). Both are imported here so the
 # Phase 0 kill switches and the Phase 1a scope switch share ONE polarity rule.
-from ._env_flag import env_flag_enabled
+from .._env_flag import env_flag_enabled
 from ._blueprint_scope import build_scoped_blueprint_block
 
 # Phase-2 selector lazy import keeps the module-level surface

@@ -521,7 +521,7 @@ def test_ac8_rule_is_load_bearing_in_memory_mutation(monkeypatch):
 
 
 def test_ac9_env_flag_truth_table_and_wrappers():
-    from daemon.services._env_flag import DISABLE_VALUES, env_flag_enabled
+    from daemon._env_flag import DISABLE_VALUES, env_flag_enabled
     from daemon.services.context_messages import (
         blueprint_progressive_enabled,
         blueprint_scope_trim_enabled,

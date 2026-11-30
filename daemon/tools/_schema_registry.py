@@ -80,6 +80,9 @@ from typing import Any, Callable, Sequence
 from langchain_core.tools import StructuredTool
 from langchain_core.tools import tool as _langchain_tool
 
+# Phase 1a (tidier B2): policy-as-data helper in the neutral daemon leaf.
+from .._env_flag import env_flag_enabled
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -109,12 +112,6 @@ def slim_docstrings_enabled() -> bool:
     (``_full_doc_``) as the serialized tool description at schema assembly
     time. This is the QW1 kill switch — a clean revert with no source surgery.
     """
-    # Phase 1a T3 — the shared helper owns the polarity rule. The import is
-    # LAZY on purpose: a module-level ``daemon.services`` import would drag
-    # the services package __init__ (and its daemon.tools imports) into this
-    # module's import graph.
-    from daemon.services._env_flag import env_flag_enabled  # noqa: PLC0415
-
     return env_flag_enabled(_SLIM_DOCSTRINGS_ENV)
 
 
