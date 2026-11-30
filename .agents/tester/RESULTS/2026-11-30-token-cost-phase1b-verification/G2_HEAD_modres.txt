@@ -1,0 +1,4 @@
+== [HEAD] module-resolution assert (CWD=<worktree>) ==
+<worktree>/daemon/services/context_messages.py
+<worktree>/daemon/tools/bash.py
+<worktree>/daemon/tools/proc_tools.py

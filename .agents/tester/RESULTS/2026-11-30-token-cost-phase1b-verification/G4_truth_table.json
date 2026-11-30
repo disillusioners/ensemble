@@ -1,0 +1,157 @@
+{
+  "cells": [
+    {
+      "cell": "UNSET",
+      "expected_enabled": true,
+      "raw": null,
+      "resolved_enabled": true,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "1",
+      "expected_enabled": true,
+      "raw": "1",
+      "resolved_enabled": true,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "0",
+      "expected_enabled": false,
+      "raw": "0",
+      "resolved_enabled": false,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "false",
+      "expected_enabled": false,
+      "raw": "false",
+      "resolved_enabled": false,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "FALSE",
+      "expected_enabled": false,
+      "raw": "FALSE",
+      "resolved_enabled": false,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "False",
+      "expected_enabled": false,
+      "raw": "False",
+      "resolved_enabled": false,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "no",
+      "expected_enabled": false,
+      "raw": "no",
+      "resolved_enabled": false,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "NO",
+      "expected_enabled": false,
+      "raw": "NO",
+      "resolved_enabled": false,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "off",
+      "expected_enabled": false,
+      "raw": "off",
+      "resolved_enabled": false,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "OFF",
+      "expected_enabled": false,
+      "raw": "OFF",
+      "resolved_enabled": false,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "' 0 ' (spaces)",
+      "expected_enabled": false,
+      "raw": " 0 ",
+      "resolved_enabled": false,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "'0 ' (trailing)",
+      "expected_enabled": false,
+      "raw": "0 ",
+      "resolved_enabled": false,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "' 0' (leading)",
+      "expected_enabled": false,
+      "raw": " 0",
+      "resolved_enabled": false,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "'' (empty)",
+      "expected_enabled": true,
+      "raw": "",
+      "resolved_enabled": true,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "yes",
+      "expected_enabled": true,
+      "raw": "yes",
+      "resolved_enabled": true,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "on",
+      "expected_enabled": true,
+      "raw": "on",
+      "resolved_enabled": true,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "true",
+      "expected_enabled": true,
+      "raw": "true",
+      "resolved_enabled": true,
+      "verdict": "PASS"
+    },
+    {
+      "cell": "2",
+      "expected_enabled": true,
+      "raw": "2",
+      "resolved_enabled": true,
+      "verdict": "PASS"
+    }
+  ],
+  "probe": "G4_truth_table",
+  "static_delegation_check": {
+    "env_flag_enabled_call_site": {
+      "line": 194,
+      "text": "return env_flag_enabled(GLOBAL_SWITCH)"
+    },
+    "env_flag_enabled_import_site": {
+      "line": 103,
+      "text": "from .._env_flag import env_flag_enabled"
+    },
+    "family_switch_read_site": {
+      "line": 204,
+      "text": "raw = os.environ.get(FAMILY_SWITCH)"
+    },
+    "note": "the ONLY os.environ.get site is the DEDICATED LIST PARSER reading ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES (a list-valued switch cannot go through the boolean helper); the GLOBAL boolean has NO own env-flag copy and delegates to daemon/_env_flag.env_flag_enabled with the DEFAULT policy.",
+    "os_environ_get_sites": [
+      {
+        "line": 204,
+        "text": "raw = os.environ.get(FAMILY_SWITCH)"
+      }
+    ],
+    "own_disable_values_const": [],
+    "verdict": "PASS"
+  },
+  "tree": "<worktree>",
+  "tree_head": "d09bcac86f18762b4687bbfeb4920491daf7e59b",
+  "verdict": "PASS"
+}

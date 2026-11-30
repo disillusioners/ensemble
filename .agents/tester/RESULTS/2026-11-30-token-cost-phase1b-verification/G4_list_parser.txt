@@ -1,0 +1,30 @@
+LEG A — parse truth table (disabled_families())
+  UNSET                                -> {}                                       warns=0  PASS
+  empty string                         -> {}                                       warns=0  PASS
+  whitespace-only                      -> {}                                       warns=0  PASS
+  pytest_collect                       -> ['pytest_collect']                       warns=0  PASS
+  pytest_collect,git_diff              -> ['git_diff', 'pytest_collect']           warns=0  PASS
+  ' pytest , git_diff ' (whitespace)   -> ['git_diff', 'pytest']                   warns=0  PASS
+  PYTEST_COLLECT (case)                -> ['pytest_collect']                       warns=0  PASS
+  pytest,pytest (duplicates)           -> ['pytest']                               warns=0  PASS
+  bogus (unknown)                      -> {}                                       warns=1  PASS
+      WARN: output-compactor: ignoring unknown family name(s) in ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES: bogus (known: git_diff, grep, ls, ls_find, pytest, pytest_col
+  pytest_collect,bogus                 -> ['pytest_collect']                       warns=1  PASS
+      WARN: output-compactor: ignoring unknown family name(s) in ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES: bogus (known: git_diff, grep, ls, ls_find, pytest, pytest_col
+
+LEG B — semantics (one representative corpus file per family)
+  rep git_diff         -> git_diff/027_G5_site_diffs.txt.txt                             [compacts when enabled (marker + strictly shorter)]
+  rep grep             -> grep/039_flipgate_b3_42_daemon.txt.txt                         [NO compacting representative exists on this corpus (every fi]
+  rep ls               -> ls/062_dest_listing.txt.txt                                    [NO compacting representative exists on this corpus (every fi]
+  rep ls_find          -> ls_find/050_failed.rehead.txt.txt                              [NO compacting representative exists on this corpus (every fi]
+  rep pytest           -> pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-ga   [compacts when enabled (marker + strictly shorter)]
+  rep pytest_collect   -> pytest_collect/020_flip_tier2_head.grepfull.c.txt              [compacts when enabled (marker + strictly shorter)]
+  FAMILIES=git_diff         -> PASS
+  FAMILIES=grep             -> PASS
+  FAMILIES=ls               -> PASS
+  FAMILIES=ls_find          -> PASS
+  FAMILIES=pytest           -> PASS
+  FAMILIES=pytest_collect   -> PASS
+
+wrote <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_list_parser.json  parse=PASS semantics=PASS
+probe sha256: 043e342a03c6d18b7ec6b05f0f930a83082e3485854dd3ef7ba98022ac08bd74

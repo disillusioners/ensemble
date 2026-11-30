@@ -1,0 +1,42 @@
+receivers=51
+
+CELL C1_prog_unset_scope_unset:
+  column_digest_newline=e248b6478d5b46fb6343de11d7dcb94bd2f9b18f18ec8fd516ba60a455d29b9e
+  column_digest_concat=c11d11a2155d54b0003f57e1b4fd11b9f82f344326060d76d8bcc1eaceb74fd9
+  distinct kinds: Counter({'scoped': 47, 'compact_index': 3, 'full_verbatim': 1})
+  leader sha=9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b kind=scoped
+  explorer sha=efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54 kind=compact_index
+  watcher sha=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02 kind=full_verbatim
+
+CELL C2_prog_unset_scope_0:
+  column_digest_newline=f0a3f6af433d6d3d09b22d9918dde5403766fe530ef8637900b485bd50414986
+  column_digest_concat=b1069c8465a1fd1e5b66791c6da9b5e233a41011063d5ff611229881ad59b54c
+  distinct kinds: Counter({'full_verbatim': 48, 'compact_index': 3})
+  leader sha=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02 kind=full_verbatim
+  explorer sha=efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54 kind=compact_index
+  watcher sha=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02 kind=full_verbatim
+
+CELL C3_prog_0_scope_unset:
+  column_digest_newline=3218084bc8ca713319a0304ab416dbce3b614822c288c0fbd5fefe1f3802aef9
+  column_digest_concat=50788a083c8c4cdae9624f63837ffe1edbe16c2de39139384c630be1a94adf88
+  distinct kinds: Counter({'full_verbatim': 51})
+  leader sha=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02 kind=full_verbatim
+  explorer sha=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02 kind=full_verbatim
+  watcher sha=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02 kind=full_verbatim
+
+CELL C4_prog_0_scope_0:
+  column_digest_newline=3218084bc8ca713319a0304ab416dbce3b614822c288c0fbd5fefe1f3802aef9
+  column_digest_concat=50788a083c8c4cdae9624f63837ffe1edbe16c2de39139384c630be1a94adf88
+  distinct kinds: Counter({'full_verbatim': 51})
+  leader sha=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02 kind=full_verbatim
+  explorer sha=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02 kind=full_verbatim
+  watcher sha=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02 kind=full_verbatim
+
+PINNED (1a): scoped=9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b
+PINNED (1a): compact=efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54
+PINNED (1a): full=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c02
+
+MATCH (C1 cell):
+  scoped(leader): 9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b MATCH
+  compact(explorer): efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54 MATCH
+  full(watcher): 7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02 DIFF

@@ -1,0 +1,7 @@
+Tool config validation: Agent 'maintenancer': deny entry 'git_commit' is neither a known category nor a known tool
+[Memoir] ENSEMBLE_MEMOIR_ENABLED is unset — memoir surface ENABLED by default; set `ENSEMBLE_MEMOIR_ENABLED=false` to disable
+daemon=<scratch>
+FINGERPRINT send_message switch=1 1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38
+FINGERPRINT spawn_instance switch=1 b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72
+FINGERPRINT send_message switch=0 1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38
+FINGERPRINT spawn_instance switch=0 b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72

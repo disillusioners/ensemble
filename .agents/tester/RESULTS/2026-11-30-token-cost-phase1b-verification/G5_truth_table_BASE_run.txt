@@ -1,0 +1,1 @@
+RUN tree=<scratch> cells=108 ok=108 err=0 total_s=533.93 out=<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_truth_table_BASE.tsv

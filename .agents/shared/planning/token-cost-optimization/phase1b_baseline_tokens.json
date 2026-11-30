@@ -1,0 +1,513 @@
+{
+  "M1_per_family_savings": {
+    "basis": "cl100k_base + o200k_base",
+    "corpus_total": {
+      "after_tokens": null,
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 427149,
+          "o200k_base": 431942
+        }
+      },
+      "files": 62,
+      "savings": null
+    },
+    "estimator": "tiktoken 0.12.0",
+    "note": "BEFORE side only \u2014 the compactor is absent (B4 not landed)",
+    "per_family": {
+      "git_diff": {
+        "after_tokens": null,
+        "band_claim": "~3% (REFUTED as a headline \u2014 the `del` payload IS the diff)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 55535,
+            "o200k_base": 55243
+          }
+        },
+        "files": 12,
+        "savings": null,
+        "worst_case": {
+          "after_tokens": null,
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 14878,
+              "o200k_base": 14521
+            }
+          },
+          "file": "git_diff/027_G5_site_diffs.txt.txt",
+          "id": "027"
+        }
+      },
+      "grep": {
+        "after_tokens": null,
+        "band_claim": "~4% without a per-file cap (cap default OFF in 1b)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 166512,
+            "o200k_base": 168667
+          }
+        },
+        "files": 11,
+        "savings": null,
+        "worst_case": {
+          "after_tokens": null,
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 94765,
+              "o200k_base": 96218
+            }
+          },
+          "file": "grep/039_flipgate_b3_42_daemon.txt.txt",
+          "id": "039"
+        }
+      },
+      "ls": {
+        "after_tokens": null,
+        "band_claim": "NO MEASURED BASIS (inventory report, not ls output)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 1638,
+            "o200k_base": 1531
+          }
+        },
+        "files": 1,
+        "savings": null,
+        "worst_case": {
+          "after_tokens": null,
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 1638,
+              "o200k_base": 1531
+            }
+          },
+          "file": "ls/062_dest_listing.txt.txt",
+          "id": "062"
+        }
+      },
+      "ls_find": {
+        "after_tokens": null,
+        "band_claim": "NO MEASURED BASIS (inventory report, not find output)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 12879,
+            "o200k_base": 13107
+          }
+        },
+        "files": 12,
+        "savings": null,
+        "worst_case": {
+          "after_tokens": null,
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 8504,
+              "o200k_base": 8679
+            }
+          },
+          "file": "ls_find/050_failed.rehead.txt.txt",
+          "id": "050"
+        }
+      },
+      "pytest": {
+        "after_tokens": null,
+        "band_claim": "~60-85% (PARTLY SUPPORTED \u2014 measured anatomy)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 98604,
+            "o200k_base": 99343
+          }
+        },
+        "files": 17,
+        "savings": null,
+        "worst_case": {
+          "after_tokens": null,
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 20044,
+              "o200k_base": 20169
+            }
+          },
+          "file": "pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-gate.md.txt",
+          "id": "001"
+        }
+      },
+      "pytest_collect": {
+        "after_tokens": null,
+        "band_claim": "~100% of the node-list payload (NO failure signal to lose)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 91981,
+            "o200k_base": 94051
+          }
+        },
+        "files": 9,
+        "savings": null,
+        "worst_case": {
+          "after_tokens": null,
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 16611,
+              "o200k_base": 16991
+            }
+          },
+          "file": "pytest_collect/018_g1-ab-base-identity.txt.txt",
+          "id": "018"
+        }
+      }
+    }
+  },
+  "M2_worst_case": {
+    "git_diff": {
+      "after_tokens": null,
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 14878,
+          "o200k_base": 14521
+        }
+      },
+      "file": "git_diff/027_G5_site_diffs.txt.txt",
+      "id": "027"
+    },
+    "grep": {
+      "after_tokens": null,
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 94765,
+          "o200k_base": 96218
+        }
+      },
+      "file": "grep/039_flipgate_b3_42_daemon.txt.txt",
+      "id": "039"
+    },
+    "ls": {
+      "after_tokens": null,
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 1638,
+          "o200k_base": 1531
+        }
+      },
+      "file": "ls/062_dest_listing.txt.txt",
+      "id": "062"
+    },
+    "ls_find": {
+      "after_tokens": null,
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 8504,
+          "o200k_base": 8679
+        }
+      },
+      "file": "ls_find/050_failed.rehead.txt.txt",
+      "id": "050"
+    },
+    "pytest": {
+      "after_tokens": null,
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 20044,
+          "o200k_base": 20169
+        }
+      },
+      "file": "pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-gate.md.txt",
+      "id": "001"
+    },
+    "pytest_collect": {
+      "after_tokens": null,
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 16611,
+          "o200k_base": 16991
+        }
+      },
+      "file": "pytest_collect/018_g1-ab-base-identity.txt.txt",
+      "id": "018"
+    }
+  },
+  "band": {
+    "corpus_relative_caveat": "CORPUS-RELATIVE (plan \u00a71.5): a test-runner corpus (62 git-resident files), NOT a fleet-relative measurement. Per-family only; the old 65-85% headline is PARTLY SUPPORTED (pytest) / REFUTED (git).",
+    "headline": "NO fleet-level headline \u2014 per-family, corpus-relative only",
+    "per_family": {
+      "git_diff": "~3% (REFUTED as a headline \u2014 the `del` payload IS the diff)",
+      "grep": "~4% without a per-file cap (cap default OFF in 1b)",
+      "ls": "NO MEASURED BASIS (inventory report, not ls output)",
+      "ls_find": "NO MEASURED BASIS (inventory report, not find output)",
+      "pytest": "~60-85% (PARTLY SUPPORTED \u2014 measured anatomy)",
+      "pytest_collect": "~100% of the node-list payload (NO failure signal to lose)"
+    }
+  },
+  "compactor": {
+    "entrypoint": null,
+    "error": null,
+    "mode": "baseline",
+    "note": "before-side only \u2014 the compactor is not imported in baseline mode",
+    "present": false
+  },
+  "corpus": {
+    "basis": "cl100k_base + o200k_base",
+    "entries": 62,
+    "entry_mismatches": [],
+    "estimator": "tiktoken 0.12.0",
+    "git_residency": {
+      "entries_checked": 62,
+      "failures": [],
+      "git_tracked_field_mismatches": [],
+      "install_root_src": [],
+      "manifest_git_resident_only": true,
+      "probe_unknown": [],
+      "tracked": 62,
+      "untracked": []
+    },
+    "manifest": "tests/benchmarks/fixtures/output_compactor/manifest.json",
+    "manifest_sha256": "17f273bab7932c59d2970b45347bcd96091ec078fa14093d225fd58c8835d646",
+    "manifest_version": 1,
+    "note": "",
+    "path": "tests/benchmarks/fixtures/output_compactor",
+    "per_family_entry_counts": {
+      "git_diff": 12,
+      "grep": 11,
+      "ls": 1,
+      "ls_find": 12,
+      "pytest": 17,
+      "pytest_collect": 9
+    },
+    "plan_table_deviation": {
+      "leader_repin_requested": true,
+      "plan_section_6_1": {
+        "bytes": 2064596,
+        "files": 55,
+        "per_family": {
+          "git_diff": {
+            "bytes": 599899,
+            "files": 4,
+            "tokens_cl100k_base": 151343,
+            "tokens_o200k_base": 152299
+          },
+          "grep": {
+            "bytes": 599823,
+            "files": 12,
+            "tokens_cl100k_base": 203256,
+            "tokens_o200k_base": 211898
+          },
+          "ls": {
+            "bytes": 3592,
+            "files": 1,
+            "tokens_cl100k_base": 1638,
+            "tokens_o200k_base": 1531
+          },
+          "ls_find": {
+            "bytes": 61407,
+            "files": 12,
+            "tokens_cl100k_base": 12879,
+            "tokens_o200k_base": 13107
+          },
+          "pytest": {
+            "bytes": 399961,
+            "files": 17,
+            "tokens_cl100k_base": 98604,
+            "tokens_o200k_base": 99343
+          },
+          "pytest_collect": {
+            "bytes": 399914,
+            "files": 9,
+            "tokens_cl100k_base": 91981,
+            "tokens_o200k_base": 94051
+          }
+        },
+        "tokens_o200k_base": 572229
+      },
+      "reason": "the \u00a76.1 table was computed over ALL corpus sources including the install-root data/evidence set (5 of its 55 files, 43.8% of its bytes), which the same section forbids committing; this corpus excludes them, so the byte/token totals differ \u2014 the leader must re-pin AC1"
+    },
+    "present": true,
+    "scrub_hits": {
+      "credential_url": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "host_port": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "ipv4": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "orphan_host_port": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "secret_assignment": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "uuid": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "word_form_port": {
+        "hit_count": 0,
+        "locations": []
+      }
+    },
+    "selection_mismatches": [],
+    "selection_source": "git-resident .agents/** trees only (plan \u00a76.1 prose + AC1 'every file is git-resident' + the commission brief 'install-root data/evidence is for RANKING ONLY and must NEVER be committed')"
+  },
+  "corpus_relative": true,
+  "corpus_relative_caveat": "CORPUS-RELATIVE (plan \u00a71.5): a test-runner corpus (62 git-resident files), NOT a fleet-relative measurement. Per-family only; the old 65-85% headline is PARTLY SUPPORTED (pytest) / REFUTED (git).",
+  "estimator": {
+    "bases": [
+      "cl100k_base",
+      "o200k_base"
+    ],
+    "library": "tiktoken",
+    "runtime_version": "0.12.0",
+    "version": "0.12.0"
+  },
+  "mode": "baseline",
+  "plan_ambiguities": [
+    "\u00a73.1 does not state whether M in `compacted: N lines -> M` counts the marker line itself, nor which line-count convention (splitlines vs newline+1) the B4 compactor uses; M6 accepts both readings/conventions and records the match.",
+    "\u00a76.1 pins only o200k_base selection figures; cl100k_base selection figures are checked for internal consistency (per-family sum == total), not against a pinned table.",
+    "The B4 compactor's public entrypoint name/signature is not named in the authoritative plan; the adapter accepts compact()/compact_output()/compact_command_output() with family/command kwargs and documents the preferred contract in this file."
+  ],
+  "plan_table_deviation": {
+    "leader_repin_requested": true,
+    "plan_section_6_1": {
+      "bytes": 2064596,
+      "files": 55,
+      "per_family": {
+        "git_diff": {
+          "bytes": 599899,
+          "files": 4,
+          "tokens_cl100k_base": 151343,
+          "tokens_o200k_base": 152299
+        },
+        "grep": {
+          "bytes": 599823,
+          "files": 12,
+          "tokens_cl100k_base": 203256,
+          "tokens_o200k_base": 211898
+        },
+        "ls": {
+          "bytes": 3592,
+          "files": 1,
+          "tokens_cl100k_base": 1638,
+          "tokens_o200k_base": 1531
+        },
+        "ls_find": {
+          "bytes": 61407,
+          "files": 12,
+          "tokens_cl100k_base": 12879,
+          "tokens_o200k_base": 13107
+        },
+        "pytest": {
+          "bytes": 399961,
+          "files": 17,
+          "tokens_cl100k_base": 98604,
+          "tokens_o200k_base": 99343
+        },
+        "pytest_collect": {
+          "bytes": 399914,
+          "files": 9,
+          "tokens_cl100k_base": 91981,
+          "tokens_o200k_base": 94051
+        }
+      },
+      "tokens_o200k_base": 572229
+    },
+    "reason": "the \u00a76.1 table was computed over ALL corpus sources including the install-root data/evidence set (5 of its 55 files, 43.8% of its bytes), which the same section forbids committing; this corpus excludes them, so the byte/token totals differ \u2014 the leader must re-pin AC1"
+  },
+  "schema": "phase1b_output_compactor_tokens_v1",
+  "selection_assertion_target": {
+    "basis": "leader-adjudicated git-resident-only rebuild (NOT the \u00a76.1 table)",
+    "expected": {
+      "bytes": 1667093,
+      "files": 62,
+      "per_family": {
+        "git_diff": {
+          "bytes": 202224,
+          "files": 12,
+          "tokens_o200k_base": 55280
+        },
+        "grep": {
+          "bytes": 599995,
+          "files": 11,
+          "tokens_o200k_base": 169869
+        },
+        "ls": {
+          "bytes": 3592,
+          "files": 1,
+          "tokens_o200k_base": 1531
+        },
+        "ls_find": {
+          "bytes": 61407,
+          "files": 12,
+          "tokens_o200k_base": 13107
+        },
+        "pytest": {
+          "bytes": 399961,
+          "files": 17,
+          "tokens_o200k_base": 99343
+        },
+        "pytest_collect": {
+          "bytes": 399914,
+          "files": 9,
+          "tokens_o200k_base": 94051
+        }
+      },
+      "tokens_cl100k_base": 428297,
+      "tokens_o200k_base": 433181
+    }
+  },
+  "tree_resolution": {
+    "expected_prefix": ".",
+    "modules": {
+      "daemon.tools._tail_truncate": {
+        "resolved": "daemon/tools/_tail_truncate.py",
+        "sha256": "89eda48f5bc258a478420f72def5eea0a17825e43b0d96d59cfd82089380a7f9",
+        "status": "ok"
+      }
+    },
+    "passed": true,
+    "stale_prefix_count": 1,
+    "stale_prefixes": [
+      "<stale-tree>"
+    ]
+  }
+}

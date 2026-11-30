@@ -1,0 +1,1526 @@
+{
+  "M1_per_family_savings": {
+    "basis": "cl100k_base + o200k_base",
+    "corpus_total": {
+      "after_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 367072,
+          "o200k_base": 370702
+        }
+      },
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 427149,
+          "o200k_base": 431942
+        }
+      },
+      "files": 62,
+      "savings": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "pct_saved": {
+          "cl100k_base": 14.0646,
+          "o200k_base": 14.1778
+        }
+      }
+    },
+    "estimator": "tiktoken 0.12.0",
+    "note": "BEFORE/AFTER under the default switch state (global ON, no family disabled)",
+    "per_family": {
+      "git_diff": {
+        "after_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 53365,
+            "o200k_base": 53056
+          }
+        },
+        "band_claim": "~3% (REFUTED as a headline \u2014 the `del` payload IS the diff)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 55535,
+            "o200k_base": 55243
+          }
+        },
+        "files": 12,
+        "savings": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "pct_saved": {
+            "cl100k_base": 3.9074,
+            "o200k_base": 3.9589
+          }
+        },
+        "worst_case": {
+          "after_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 14313,
+              "o200k_base": 13951
+            }
+          },
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 14878,
+              "o200k_base": 14521
+            }
+          },
+          "file": "git_diff/027_G5_site_diffs.txt.txt",
+          "id": "027"
+        }
+      },
+      "grep": {
+        "after_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 166512,
+            "o200k_base": 168667
+          }
+        },
+        "band_claim": "~4% without a per-file cap (cap default OFF in 1b)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 166512,
+            "o200k_base": 168667
+          }
+        },
+        "files": 11,
+        "savings": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "pct_saved": {
+            "cl100k_base": 0.0,
+            "o200k_base": 0.0
+          }
+        },
+        "worst_case": {
+          "after_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 94765,
+              "o200k_base": 96218
+            }
+          },
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 94765,
+              "o200k_base": 96218
+            }
+          },
+          "file": "grep/039_flipgate_b3_42_daemon.txt.txt",
+          "id": "039"
+        }
+      },
+      "ls": {
+        "after_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 1638,
+            "o200k_base": 1531
+          }
+        },
+        "band_claim": "NO MEASURED BASIS (inventory report, not ls output)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 1638,
+            "o200k_base": 1531
+          }
+        },
+        "files": 1,
+        "savings": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "pct_saved": {
+            "cl100k_base": 0.0,
+            "o200k_base": 0.0
+          }
+        },
+        "worst_case": {
+          "after_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 1638,
+              "o200k_base": 1531
+            }
+          },
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 1638,
+              "o200k_base": 1531
+            }
+          },
+          "file": "ls/062_dest_listing.txt.txt",
+          "id": "062"
+        }
+      },
+      "ls_find": {
+        "after_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 12879,
+            "o200k_base": 13107
+          }
+        },
+        "band_claim": "NO MEASURED BASIS (inventory report, not find output)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 12879,
+            "o200k_base": 13107
+          }
+        },
+        "files": 12,
+        "savings": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "pct_saved": {
+            "cl100k_base": 0.0,
+            "o200k_base": 0.0
+          }
+        },
+        "worst_case": {
+          "after_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 8504,
+              "o200k_base": 8679
+            }
+          },
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 8504,
+              "o200k_base": 8679
+            }
+          },
+          "file": "ls_find/050_failed.rehead.txt.txt",
+          "id": "050"
+        }
+      },
+      "pytest": {
+        "after_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 95283,
+            "o200k_base": 96034
+          }
+        },
+        "band_claim": "~60-85% (PARTLY SUPPORTED \u2014 measured anatomy)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 98604,
+            "o200k_base": 99343
+          }
+        },
+        "files": 17,
+        "savings": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "pct_saved": {
+            "cl100k_base": 3.368,
+            "o200k_base": 3.3309
+          }
+        },
+        "worst_case": {
+          "after_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 19970,
+              "o200k_base": 20114
+            }
+          },
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 20044,
+              "o200k_base": 20169
+            }
+          },
+          "file": "pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-gate.md.txt",
+          "id": "001"
+        }
+      },
+      "pytest_collect": {
+        "after_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 37395,
+            "o200k_base": 38307
+          }
+        },
+        "band_claim": "~100% of the node-list payload (NO failure signal to lose)",
+        "before_tokens": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "tokens": {
+            "cl100k_base": 91981,
+            "o200k_base": 94051
+          }
+        },
+        "files": 9,
+        "savings": {
+          "basis": "cl100k_base + o200k_base",
+          "estimator": "tiktoken 0.12.0",
+          "pct_saved": {
+            "cl100k_base": 59.3449,
+            "o200k_base": 59.27
+          }
+        },
+        "worst_case": {
+          "after_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 16611,
+              "o200k_base": 16991
+            }
+          },
+          "before_tokens": {
+            "basis": "cl100k_base + o200k_base",
+            "estimator": "tiktoken 0.12.0",
+            "tokens": {
+              "cl100k_base": 16611,
+              "o200k_base": 16991
+            }
+          },
+          "file": "pytest_collect/018_g1-ab-base-identity.txt.txt",
+          "id": "018"
+        }
+      }
+    }
+  },
+  "M2_worst_case": {
+    "git_diff": {
+      "after_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 14313,
+          "o200k_base": 13951
+        }
+      },
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 14878,
+          "o200k_base": 14521
+        }
+      },
+      "file": "git_diff/027_G5_site_diffs.txt.txt",
+      "id": "027"
+    },
+    "grep": {
+      "after_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 94765,
+          "o200k_base": 96218
+        }
+      },
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 94765,
+          "o200k_base": 96218
+        }
+      },
+      "file": "grep/039_flipgate_b3_42_daemon.txt.txt",
+      "id": "039"
+    },
+    "ls": {
+      "after_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 1638,
+          "o200k_base": 1531
+        }
+      },
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 1638,
+          "o200k_base": 1531
+        }
+      },
+      "file": "ls/062_dest_listing.txt.txt",
+      "id": "062"
+    },
+    "ls_find": {
+      "after_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 8504,
+          "o200k_base": 8679
+        }
+      },
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 8504,
+          "o200k_base": 8679
+        }
+      },
+      "file": "ls_find/050_failed.rehead.txt.txt",
+      "id": "050"
+    },
+    "pytest": {
+      "after_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 19970,
+          "o200k_base": 20114
+        }
+      },
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 20044,
+          "o200k_base": 20169
+        }
+      },
+      "file": "pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-gate.md.txt",
+      "id": "001"
+    },
+    "pytest_collect": {
+      "after_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 16611,
+          "o200k_base": 16991
+        }
+      },
+      "before_tokens": {
+        "basis": "cl100k_base + o200k_base",
+        "estimator": "tiktoken 0.12.0",
+        "tokens": {
+          "cl100k_base": 16611,
+          "o200k_base": 16991
+        }
+      },
+      "file": "pytest_collect/018_g1-ab-base-identity.txt.txt",
+      "id": "018"
+    }
+  },
+  "M3_behavioral_deltas": {
+    "basis": "cl100k_base + o200k_base",
+    "estimator": "tiktoken 0.12.0",
+    "files": 62,
+    "full_delta_path": null,
+    "full_delta_written": false,
+    "note": "full per-file removed/kept lines go to --delta-output (not the receipt)",
+    "per_file": [
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-gate.md.txt",
+        "id": "001",
+        "input_lines": 701,
+        "output_lines": 696,
+        "removed_kinds": {
+          "other": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/002_g1r-pg-lane.log.txt",
+        "id": "002",
+        "input_lines": 626,
+        "output_lines": 622,
+        "removed_kinds": {
+          "other": 5
+        },
+        "removed_lines": 5
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/003_failing-traceback.txt.txt",
+        "id": "003",
+        "input_lines": 1190,
+        "output_lines": 1190,
+        "removed_kinds": {
+          "other": 1
+        },
+        "removed_lines": 1
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/004_chunk_003.full.txt",
+        "id": "004",
+        "input_lines": 317,
+        "output_lines": 312,
+        "removed_kinds": {
+          "other": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/005_chunk_039.full.txt",
+        "id": "005",
+        "input_lines": 264,
+        "output_lines": 259,
+        "removed_kinds": {
+          "other": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/006_chunk_019.full.txt",
+        "id": "006",
+        "input_lines": 199,
+        "output_lines": 194,
+        "removed_kinds": {
+          "other": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/007_chunk_008.full.txt",
+        "id": "007",
+        "input_lines": 249,
+        "output_lines": 244,
+        "removed_kinds": {
+          "other": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/008_verbatim-G2.5-postgres.log.txt",
+        "id": "008",
+        "input_lines": 327,
+        "output_lines": 327,
+        "removed_kinds": {
+          "other": 1
+        },
+        "removed_lines": 1
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/009_chunk_057.full.txt",
+        "id": "009",
+        "input_lines": 165,
+        "output_lines": 160,
+        "removed_kinds": {
+          "other": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/010_b08f40fe-pair.log.txt",
+        "id": "010",
+        "input_lines": 189,
+        "output_lines": 176,
+        "removed_kinds": {
+          "other": 14
+        },
+        "removed_lines": 14
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/011_g1-ab-base-attestation.log.txt",
+        "id": "011",
+        "input_lines": 142,
+        "output_lines": 115,
+        "removed_kinds": {
+          "other": 28
+        },
+        "removed_lines": 28
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/012_chunk_005.full.txt",
+        "id": "012",
+        "input_lines": 152,
+        "output_lines": 147,
+        "removed_kinds": {
+          "other": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/013_chunk_040.full.txt",
+        "id": "013",
+        "input_lines": 202,
+        "output_lines": 197,
+        "removed_kinds": {
+          "other": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/014_chunk_025.full.txt",
+        "id": "014",
+        "input_lines": 155,
+        "output_lines": 150,
+        "removed_kinds": {
+          "other": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/015_chunk_006.full.txt",
+        "id": "015",
+        "input_lines": 148,
+        "output_lines": 143,
+        "removed_kinds": {
+          "other": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/016_chunk_015.full.txt",
+        "id": "016",
+        "input_lines": 155,
+        "output_lines": 151,
+        "removed_kinds": {
+          "other": 5
+        },
+        "removed_lines": 5
+      },
+      {
+        "added_lines": 1,
+        "family": "pytest",
+        "file": "pytest/017_chunk_046.full.txt",
+        "id": "017",
+        "input_lines": 90,
+        "output_lines": 85,
+        "removed_kinds": {
+          "other": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 0,
+        "family": "pytest_collect",
+        "file": "pytest_collect/018_g1-ab-base-identity.txt.txt",
+        "id": "018",
+        "input_lines": 292,
+        "output_lines": 292,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "pytest_collect",
+        "file": "pytest_collect/019_g1r-identity.txt.txt",
+        "id": "019",
+        "input_lines": 430,
+        "output_lines": 430,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 7,
+        "family": "pytest_collect",
+        "file": "pytest_collect/020_flip_tier2_head.grepfull.c.txt",
+        "id": "020",
+        "input_lines": 585,
+        "output_lines": 21,
+        "removed_kinds": {
+          "collect_nodeid": 571
+        },
+        "removed_lines": 571
+      },
+      {
+        "added_lines": 4,
+        "family": "pytest_collect",
+        "file": "pytest_collect/021_flip_tier2_base.grepfull.c.txt",
+        "id": "021",
+        "input_lines": 571,
+        "output_lines": 14,
+        "removed_kinds": {
+          "collect_nodeid": 561
+        },
+        "removed_lines": 561
+      },
+      {
+        "added_lines": 7,
+        "family": "pytest_collect",
+        "file": "pytest_collect/022_flip_tier2_head.bareid.c.txt",
+        "id": "022",
+        "input_lines": 574,
+        "output_lines": 10,
+        "removed_kinds": {
+          "collect_nodeid": 571
+        },
+        "removed_lines": 571
+      },
+      {
+        "added_lines": 4,
+        "family": "pytest_collect",
+        "file": "pytest_collect/023_flip_tier2_base.bareid.c.txt",
+        "id": "023",
+        "input_lines": 561,
+        "output_lines": 4,
+        "removed_kinds": {
+          "collect_nodeid": 561
+        },
+        "removed_lines": 561
+      },
+      {
+        "added_lines": 0,
+        "family": "pytest_collect",
+        "file": "pytest_collect/024_ladder_classification.tsv.txt",
+        "id": "024",
+        "input_lines": 54,
+        "output_lines": 54,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 4,
+        "family": "pytest_collect",
+        "file": "pytest_collect/025_base_only_gone.ids.txt",
+        "id": "025",
+        "input_lines": 22,
+        "output_lines": 4,
+        "removed_kinds": {
+          "collect_nodeid": 22
+        },
+        "removed_lines": 22
+      },
+      {
+        "added_lines": 4,
+        "family": "pytest_collect",
+        "file": "pytest_collect/026_R3_G6b_ac11_selected_nodes.txt.txt",
+        "id": "026",
+        "input_lines": 5,
+        "output_lines": 6,
+        "removed_kinds": {
+          "collect_nodeid": 3
+        },
+        "removed_lines": 3
+      },
+      {
+        "added_lines": 1,
+        "family": "git_diff",
+        "file": "git_diff/027_G5_site_diffs.txt.txt",
+        "id": "027",
+        "input_lines": 1302,
+        "output_lines": 1217,
+        "removed_kinds": {
+          "context_or_payload": 54,
+          "other": 32
+        },
+        "removed_lines": 86
+      },
+      {
+        "added_lines": 1,
+        "family": "git_diff",
+        "file": "git_diff/028_2026-11-13-sonic-v11-parallel-dryrun.md.txt",
+        "id": "028",
+        "input_lines": 302,
+        "output_lines": 302,
+        "removed_kinds": {
+          "other": 1
+        },
+        "removed_lines": 1
+      },
+      {
+        "added_lines": 0,
+        "family": "git_diff",
+        "file": "git_diff/029_G8b_production_diffset.txt.txt",
+        "id": "029",
+        "input_lines": 520,
+        "output_lines": 520,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 1,
+        "family": "git_diff",
+        "file": "git_diff/030_R3_G5_site_diffs.txt.txt",
+        "id": "030",
+        "input_lines": 625,
+        "output_lines": 532,
+        "removed_kinds": {
+          "context_or_payload": 59,
+          "other": 35
+        },
+        "removed_lines": 94
+      },
+      {
+        "added_lines": 0,
+        "family": "git_diff",
+        "file": "git_diff/031_install-audit.side-effect.diff.txt",
+        "id": "031",
+        "input_lines": 39,
+        "output_lines": 39,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 1,
+        "family": "git_diff",
+        "file": "git_diff/032_G6b_ac14_context_messages_diff.txt.txt",
+        "id": "032",
+        "input_lines": 258,
+        "output_lines": 223,
+        "removed_kinds": {
+          "context_or_payload": 27,
+          "other": 9
+        },
+        "removed_lines": 36
+      },
+      {
+        "added_lines": 0,
+        "family": "git_diff",
+        "file": "git_diff/033_install-audit.side-effect.diff.txt",
+        "id": "033",
+        "input_lines": 36,
+        "output_lines": 36,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 1,
+        "family": "git_diff",
+        "file": "git_diff/034_R3_G6a_full_builder_diff.txt.txt",
+        "id": "034",
+        "input_lines": 255,
+        "output_lines": 194,
+        "removed_kinds": {
+          "context_or_payload": 50,
+          "other": 12
+        },
+        "removed_lines": 62
+      },
+      {
+        "added_lines": 0,
+        "family": "git_diff",
+        "file": "git_diff/035_regression-tests.diff.txt",
+        "id": "035",
+        "input_lines": 157,
+        "output_lines": 157,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 1,
+        "family": "git_diff",
+        "file": "git_diff/036_defect1-instance_messaging.persist-in-wrong-branch.diff.txt",
+        "id": "036",
+        "input_lines": 59,
+        "output_lines": 57,
+        "removed_kinds": {
+          "context_or_payload": 3
+        },
+        "removed_lines": 3
+      },
+      {
+        "added_lines": 1,
+        "family": "git_diff",
+        "file": "git_diff/037_defect2-task_processor.enqueue-race.diff.txt",
+        "id": "037",
+        "input_lines": 26,
+        "output_lines": 24,
+        "removed_kinds": {
+          "context_or_payload": 3
+        },
+        "removed_lines": 3
+      },
+      {
+        "added_lines": 1,
+        "family": "git_diff",
+        "file": "git_diff/038_03-planted-diff.txt.txt",
+        "id": "038",
+        "input_lines": 22,
+        "output_lines": 17,
+        "removed_kinds": {
+          "context_or_payload": 6
+        },
+        "removed_lines": 6
+      },
+      {
+        "added_lines": 0,
+        "family": "grep",
+        "file": "grep/039_flipgate_b3_42_daemon.txt.txt",
+        "id": "039",
+        "input_lines": 5373,
+        "output_lines": 5373,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "grep",
+        "file": "grep/040_induction.log.txt.txt",
+        "id": "040",
+        "input_lines": 94,
+        "output_lines": 94,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "grep",
+        "file": "grep/041_G8_s1_code_fixture_hits.txt.txt",
+        "id": "041",
+        "input_lines": 1897,
+        "output_lines": 1897,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "grep",
+        "file": "grep/042_driver.status.txt",
+        "id": "042",
+        "input_lines": 80,
+        "output_lines": 80,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "grep",
+        "file": "grep/043_driver.status.txt",
+        "id": "043",
+        "input_lines": 80,
+        "output_lines": 80,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "grep",
+        "file": "grep/044_chunks.tsv.txt",
+        "id": "044",
+        "input_lines": 78,
+        "output_lines": 78,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "grep",
+        "file": "grep/045_boot_log_excerpt.txt.txt",
+        "id": "045",
+        "input_lines": 20,
+        "output_lines": 20,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "grep",
+        "file": "grep/046_LOG.txt",
+        "id": "046",
+        "input_lines": 3,
+        "output_lines": 3,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "grep",
+        "file": "grep/047_pilot_gate_D_plant_meta.txt.txt",
+        "id": "047",
+        "input_lines": 1,
+        "output_lines": 1,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "grep",
+        "file": "grep/048_started_at.txt.txt",
+        "id": "048",
+        "input_lines": 1,
+        "output_lines": 1,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "grep",
+        "file": "grep/049_finished_at.txt.txt",
+        "id": "049",
+        "input_lines": 1,
+        "output_lines": 1,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/050_failed.rehead.txt.txt",
+        "id": "050",
+        "input_lines": 346,
+        "output_lines": 346,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/051_wi1f-g9-head-fails-full.txt.txt",
+        "id": "051",
+        "input_lines": 27,
+        "output_lines": 27,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/052_wi1f-g9-head-fails.txt.txt",
+        "id": "052",
+        "input_lines": 27,
+        "output_lines": 27,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/053_wi1f-g9-base-fails-full.txt.txt",
+        "id": "053",
+        "input_lines": 19,
+        "output_lines": 19,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/054_wi1f-g9-base-fails.txt.txt",
+        "id": "054",
+        "input_lines": 19,
+        "output_lines": 19,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/055_wi1f-g9-both-ids.txt.txt",
+        "id": "055",
+        "input_lines": 18,
+        "output_lines": 18,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/056_gate_027.failed.txt",
+        "id": "056",
+        "input_lines": 14,
+        "output_lines": 14,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/057_rerun_027.failed.txt",
+        "id": "057",
+        "input_lines": 14,
+        "output_lines": 14,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/058_rerun_008.failed.txt",
+        "id": "058",
+        "input_lines": 14,
+        "output_lines": 14,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/059_gate_008.failed.txt",
+        "id": "059",
+        "input_lines": 14,
+        "output_lines": 14,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/060_wi1f-g10-head-delivery.ids.txt",
+        "id": "060",
+        "input_lines": 2,
+        "output_lines": 2,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls_find",
+        "file": "ls_find/061_wi1f-g10-base-delivery.ids.txt",
+        "id": "061",
+        "input_lines": 2,
+        "output_lines": 2,
+        "removed_kinds": {},
+        "removed_lines": 0
+      },
+      {
+        "added_lines": 0,
+        "family": "ls",
+        "file": "ls/062_dest_listing.txt.txt",
+        "id": "062",
+        "input_lines": 56,
+        "output_lines": 56,
+        "removed_kinds": {},
+        "removed_lines": 0
+      }
+    ]
+  },
+  "M4_M5_M6_switch_states": {
+    "basis": "cl100k_base + o200k_base",
+    "estimator": "tiktoken 0.12.0",
+    "marker_extraction": {
+      "note": "counts of \u00a72 markers PRESENT in the input (machine-extracted)",
+      "per_family": {
+        "git_diff": {
+          "git:diff_header": 23,
+          "git:file_header": 44,
+          "git:hunk_header": 61,
+          "git:index": 23,
+          "git:mode_rename": 2
+        },
+        "grep": {
+          "grep:match_line": 2509,
+          "grep:permission": 3
+        },
+        "ls": {
+          "ls:total": 1
+        },
+        "ls_find": {},
+        "pytest": {
+          "pytest:assertion": 10,
+          "pytest:counts": 35,
+          "pytest:exception_line": 1,
+          "pytest:failed_nodeid": 125,
+          "pytest:failure_name": 12,
+          "pytest:failures_header": 4,
+          "pytest:location": 47,
+          "pytest:summary_banner": 17,
+          "pytest:traceback_header": 2,
+          "pytest:warning_entry": 126,
+          "pytest:warnings_banner": 14
+        },
+        "pytest_collect": {
+          "collect:final_count": 1
+        }
+      },
+      "total_markers": 3060
+    },
+    "note": "M4 assertions repeated under global ON/OFF + each per-family disable",
+    "passed": true,
+    "states": {
+      "disable_git_diff": {
+        "disabled_families": [
+          "git_diff"
+        ],
+        "files": 62,
+        "files_compacted": 23,
+        "global_switch": "1",
+        "m4_violations": [],
+        "m6_violations": [],
+        "passed": true
+      },
+      "disable_grep": {
+        "disabled_families": [
+          "grep"
+        ],
+        "files": 62,
+        "files_compacted": 31,
+        "global_switch": "1",
+        "m4_violations": [],
+        "m6_violations": [],
+        "passed": true
+      },
+      "disable_ls": {
+        "disabled_families": [
+          "ls"
+        ],
+        "files": 62,
+        "files_compacted": 31,
+        "global_switch": "1",
+        "m4_violations": [],
+        "m6_violations": [],
+        "passed": true
+      },
+      "disable_ls_find": {
+        "disabled_families": [
+          "ls_find"
+        ],
+        "files": 62,
+        "files_compacted": 31,
+        "global_switch": "1",
+        "m4_violations": [],
+        "m6_violations": [],
+        "passed": true
+      },
+      "disable_pytest": {
+        "disabled_families": [
+          "pytest"
+        ],
+        "files": 62,
+        "files_compacted": 14,
+        "global_switch": "1",
+        "m4_violations": [],
+        "m6_violations": [],
+        "passed": true
+      },
+      "disable_pytest_collect": {
+        "disabled_families": [
+          "pytest_collect"
+        ],
+        "files": 62,
+        "files_compacted": 25,
+        "global_switch": "1",
+        "m4_violations": [],
+        "m6_violations": [],
+        "passed": true
+      },
+      "global_off": {
+        "disabled_families": [],
+        "files": 62,
+        "files_compacted": 0,
+        "global_switch": "0",
+        "m4_violations": [],
+        "m6_violations": [],
+        "passed": true
+      },
+      "global_on": {
+        "disabled_families": [],
+        "files": 62,
+        "files_compacted": 31,
+        "global_switch": "1",
+        "m4_violations": [],
+        "m6_violations": [],
+        "passed": true
+      }
+    },
+    "violations": []
+  },
+  "band": {
+    "corpus_relative_caveat": "CORPUS-RELATIVE (plan \u00a71.5): a test-runner corpus (62 git-resident files), NOT a fleet-relative measurement. Per-family only; the old 65-85% headline is PARTLY SUPPORTED (pytest) / REFUTED (git).",
+    "headline": "NO fleet-level headline \u2014 per-family, corpus-relative only",
+    "per_family": {
+      "git_diff": "~3% (REFUTED as a headline \u2014 the `del` payload IS the diff)",
+      "grep": "~4% without a per-file cap (cap default OFF in 1b)",
+      "ls": "NO MEASURED BASIS (inventory report, not ls output)",
+      "ls_find": "NO MEASURED BASIS (inventory report, not find output)",
+      "pytest": "~60-85% (PARTLY SUPPORTED \u2014 measured anatomy)",
+      "pytest_collect": "~100% of the node-list payload (NO failure signal to lose)"
+    }
+  },
+  "compactor": {
+    "entrypoint": "daemon.tools._output_compactor.compact",
+    "error": null,
+    "mode": "current",
+    "note": "compactor active via daemon.tools._output_compactor.compact",
+    "present": true
+  },
+  "corpus": {
+    "basis": "cl100k_base + o200k_base",
+    "entries": 62,
+    "entry_mismatches": [],
+    "estimator": "tiktoken 0.12.0",
+    "git_residency": {
+      "entries_checked": 62,
+      "failures": [],
+      "git_tracked_field_mismatches": [],
+      "install_root_src": [],
+      "manifest_git_resident_only": true,
+      "probe_unknown": [],
+      "tracked": 62,
+      "untracked": []
+    },
+    "manifest": "tests/benchmarks/fixtures/output_compactor/manifest.json",
+    "manifest_sha256": "17f273bab7932c59d2970b45347bcd96091ec078fa14093d225fd58c8835d646",
+    "manifest_version": 1,
+    "note": "",
+    "path": "tests/benchmarks/fixtures/output_compactor",
+    "per_family_entry_counts": {
+      "git_diff": 12,
+      "grep": 11,
+      "ls": 1,
+      "ls_find": 12,
+      "pytest": 17,
+      "pytest_collect": 9
+    },
+    "plan_table_deviation": {
+      "leader_repin_requested": true,
+      "plan_section_6_1": {
+        "bytes": 2064596,
+        "files": 55,
+        "per_family": {
+          "git_diff": {
+            "bytes": 599899,
+            "files": 4,
+            "tokens_cl100k_base": 151343,
+            "tokens_o200k_base": 152299
+          },
+          "grep": {
+            "bytes": 599823,
+            "files": 12,
+            "tokens_cl100k_base": 203256,
+            "tokens_o200k_base": 211898
+          },
+          "ls": {
+            "bytes": 3592,
+            "files": 1,
+            "tokens_cl100k_base": 1638,
+            "tokens_o200k_base": 1531
+          },
+          "ls_find": {
+            "bytes": 61407,
+            "files": 12,
+            "tokens_cl100k_base": 12879,
+            "tokens_o200k_base": 13107
+          },
+          "pytest": {
+            "bytes": 399961,
+            "files": 17,
+            "tokens_cl100k_base": 98604,
+            "tokens_o200k_base": 99343
+          },
+          "pytest_collect": {
+            "bytes": 399914,
+            "files": 9,
+            "tokens_cl100k_base": 91981,
+            "tokens_o200k_base": 94051
+          }
+        },
+        "tokens_o200k_base": 572229
+      },
+      "reason": "the \u00a76.1 table was computed over ALL corpus sources including the install-root data/evidence set (5 of its 55 files, 43.8% of its bytes), which the same section forbids committing; this corpus excludes them, so the byte/token totals differ \u2014 the leader must re-pin AC1"
+    },
+    "present": true,
+    "scrub_hits": {
+      "credential_url": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "host_port": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "ipv4": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "orphan_host_port": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "secret_assignment": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "uuid": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "word_form_port": {
+        "hit_count": 0,
+        "locations": []
+      }
+    },
+    "selection_mismatches": [],
+    "selection_source": "git-resident .agents/** trees only (plan \u00a76.1 prose + AC1 'every file is git-resident' + the commission brief 'install-root data/evidence is for RANKING ONLY and must NEVER be committed')"
+  },
+  "corpus_relative": true,
+  "corpus_relative_caveat": "CORPUS-RELATIVE (plan \u00a71.5): a test-runner corpus (62 git-resident files), NOT a fleet-relative measurement. Per-family only; the old 65-85% headline is PARTLY SUPPORTED (pytest) / REFUTED (git).",
+  "estimator": {
+    "bases": [
+      "cl100k_base",
+      "o200k_base"
+    ],
+    "library": "tiktoken",
+    "runtime_version": "0.12.0",
+    "version": "0.12.0"
+  },
+  "mode": "current",
+  "plan_ambiguities": [
+    "\u00a73.1 does not state whether M in `compacted: N lines -> M` counts the marker line itself, nor which line-count convention (splitlines vs newline+1) the B4 compactor uses; M6 accepts both readings/conventions and records the match.",
+    "\u00a76.1 pins only o200k_base selection figures; cl100k_base selection figures are checked for internal consistency (per-family sum == total), not against a pinned table.",
+    "The B4 compactor's public entrypoint name/signature is not named in the authoritative plan; the adapter accepts compact()/compact_output()/compact_command_output() with family/command kwargs and documents the preferred contract in this file."
+  ],
+  "plan_table_deviation": {
+    "leader_repin_requested": true,
+    "plan_section_6_1": {
+      "bytes": 2064596,
+      "files": 55,
+      "per_family": {
+        "git_diff": {
+          "bytes": 599899,
+          "files": 4,
+          "tokens_cl100k_base": 151343,
+          "tokens_o200k_base": 152299
+        },
+        "grep": {
+          "bytes": 599823,
+          "files": 12,
+          "tokens_cl100k_base": 203256,
+          "tokens_o200k_base": 211898
+        },
+        "ls": {
+          "bytes": 3592,
+          "files": 1,
+          "tokens_cl100k_base": 1638,
+          "tokens_o200k_base": 1531
+        },
+        "ls_find": {
+          "bytes": 61407,
+          "files": 12,
+          "tokens_cl100k_base": 12879,
+          "tokens_o200k_base": 13107
+        },
+        "pytest": {
+          "bytes": 399961,
+          "files": 17,
+          "tokens_cl100k_base": 98604,
+          "tokens_o200k_base": 99343
+        },
+        "pytest_collect": {
+          "bytes": 399914,
+          "files": 9,
+          "tokens_cl100k_base": 91981,
+          "tokens_o200k_base": 94051
+        }
+      },
+      "tokens_o200k_base": 572229
+    },
+    "reason": "the \u00a76.1 table was computed over ALL corpus sources including the install-root data/evidence set (5 of its 55 files, 43.8% of its bytes), which the same section forbids committing; this corpus excludes them, so the byte/token totals differ \u2014 the leader must re-pin AC1"
+  },
+  "schema": "phase1b_output_compactor_tokens_v1",
+  "selection_assertion_target": {
+    "basis": "leader-adjudicated git-resident-only rebuild (NOT the \u00a76.1 table)",
+    "expected": {
+      "bytes": 1667093,
+      "files": 62,
+      "per_family": {
+        "git_diff": {
+          "bytes": 202224,
+          "files": 12,
+          "tokens_o200k_base": 55280
+        },
+        "grep": {
+          "bytes": 599995,
+          "files": 11,
+          "tokens_o200k_base": 169869
+        },
+        "ls": {
+          "bytes": 3592,
+          "files": 1,
+          "tokens_o200k_base": 1531
+        },
+        "ls_find": {
+          "bytes": 61407,
+          "files": 12,
+          "tokens_o200k_base": 13107
+        },
+        "pytest": {
+          "bytes": 399961,
+          "files": 17,
+          "tokens_o200k_base": 99343
+        },
+        "pytest_collect": {
+          "bytes": 399914,
+          "files": 9,
+          "tokens_o200k_base": 94051
+        }
+      },
+      "tokens_cl100k_base": 428297,
+      "tokens_o200k_base": 433181
+    }
+  },
+  "tree_resolution": {
+    "expected_prefix": ".",
+    "modules": {
+      "daemon.tools._output_compactor": {
+        "resolved": "daemon/tools/_output_compactor.py",
+        "sha256": "88ad93f948aadd0c37c863b416ad7740b557114ba489e0f83766d31462d362f9",
+        "status": "ok"
+      },
+      "daemon.tools._tail_truncate": {
+        "resolved": "daemon/tools/_tail_truncate.py",
+        "sha256": "89eda48f5bc258a478420f72def5eea0a17825e43b0d96d59cfd82089380a7f9",
+        "status": "ok"
+      }
+    },
+    "passed": true,
+    "stale_prefix_count": 1,
+    "stale_prefixes": [
+      "<stale-tree>"
+    ]
+  }
+}

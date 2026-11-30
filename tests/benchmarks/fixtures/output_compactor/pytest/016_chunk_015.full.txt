@@ -1,0 +1,155 @@
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+....................................FF..                                 [100%]<canonical-venv>:33: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+  gc.collect()
+RuntimeWarning: Enable tracemalloc to get the object allocation traceback
+<canonical-venv>:33: RuntimeWarning: coroutine 'InstanceMessagingService._maybe_store_initiative_message' was never awaited
+  gc.collect()
+RuntimeWarning: Enable tracemalloc to get the object allocation traceback
+
+=============================== warnings summary ===============================
+tests/test_deadlock_fix.py::TestProcessChildCompletionDbSyncOffloaded::test_process_child_completion_db_sync_runs_off_loop_thread
+tests/test_deadlock_fix.py::TestProcessChildCompletionDbSyncOffloaded::test_process_child_completion_db_sync_is_scheduled_via_to_thread
+  <canonical-venv>:75: SAWarning: The engine provided as bind produced a connection that is already in a transaction. This is usually caused by a core event, such as 'engine_connect', that has left a transaction open. The effective join transaction mode used by this session is 'create_savepoint'. To silence this warning, do not leave transactions open
+    results = super().execute(
+
+tests/test_dependency_bus.py: 12 warnings
+  <canonical-venv>:952: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+tests/test_dispatcher_path_equivalence.py::TestUnifiedEnqueueDispatcher::test_4_creates_task_row_and_notifies_pool
+tests/test_dispatcher_path_equivalence.py::TestUnifiedEnqueueDispatcher::test_9_priority_stored_on_message_queue[1]
+  <canonical-venv>:975: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    def _dialect_info(self, dialect: Dialect) -> _TypeMemoDict:
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_dispatcher_path_equivalence.py::TestUnifiedEnqueueDispatcher::test_4_creates_task_row_and_notifies_pool
+tests/test_dispatcher_path_equivalence.py::TestUnifiedEnqueueDispatcher::test_9_priority_stored_on_message_queue[1]
+  <canonical-venv>:975: RuntimeWarning: coroutine 'InstanceMessagingService._maybe_store_initiative_message' was never awaited
+    def _dialect_info(self, dialect: Dialect) -> _TypeMemoDict:
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_enqueue_shared.py::TestEventRow::test_event_message_id_matches_message_queue_message_id
+  <canonical-venv>:812: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    def _instance_processor(
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_enqueue_shared.py::TestEventRow::test_event_message_id_matches_message_queue_message_id
+  <canonical-venv>:812: RuntimeWarning: coroutine 'InstanceMessagingService._maybe_store_initiative_message' was never awaited
+    def _instance_processor(
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_enqueue_shared.py::TestStatusTransition::test_status_transitions_to_running[failed]
+  <abs-path>:2253: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    def __init__(self, name, parent):
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_enqueue_shared.py::TestStatusTransition::test_status_transitions_to_running[failed]
+  <abs-path>:2253: RuntimeWarning: coroutine 'InstanceMessagingService._maybe_store_initiative_message' was never awaited
+    def __init__(self, name, parent):
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_enqueue_shared.py::TestTitleGeneration::test_does_not_trigger_title_on_waiting_children_to_running
+  <canonical-venv>:2782: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    return separator.join(
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_enqueue_shared.py::TestTitleGeneration::test_does_not_trigger_title_on_waiting_children_to_running
+  <canonical-venv>:2782: RuntimeWarning: coroutine 'InstanceMessagingService._maybe_store_initiative_message' was never awaited
+    return separator.join(
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_enqueue_shared.py::TestStatusTransition::test_missing_instance_warns_but_creates_message
+FAILED tests/test_enqueue_shared.py::TestTitleGeneration::test_triggers_title_on_idle_to_running
+2 failed, 398 passed, 24 warnings in 30.26s
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
+  warnings.warn(
+<canonical-venv>:96: PytestWarning: (rm_rf) error removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data
+<class 'OSError'>: [Errno 39] Directory not empty: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
+  warnings.warn(
+<canonical-venv>:96: PytestWarning: (rm_rf) error removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0
+<class 'OSError'>: [Errno 39] Directory not empty: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0'
+  warnings.warn(
+<canonical-venv>:96: PytestWarning: (rm_rf) error removing <scratch><uuid>
+<class 'OSError'>: [Errno 39] Directory not empty: '<scratch><uuid>'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(

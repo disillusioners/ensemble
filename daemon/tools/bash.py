@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Sequence
 
 from pydantic import BaseModel
 
+from ._output_compactor import compact_output
 from ._schema_registry import tool
 from ._tail_truncate import compact_bash_output
 from ._tool_registry import register_tool_category
@@ -143,6 +144,26 @@ if TYPE_CHECKING:
     from daemon.repositories.bash_spawn import BashSpawnRepository
 
 logger = logging.getLogger(__name__)
+
+
+def _apply_output_compaction(content: str, command=None) -> str:
+    """Run the domain compactor, degrading to no compaction on failure.
+
+    The compactor is invoked through the module-global ``compact_output`` name
+    so a monkeypatch of ``daemon.tools.bash.compact_output`` takes effect. A
+    rule bug must never cost us the captured output (B2): on any exception we
+    log and return the input unchanged.
+    """
+    try:
+        return compact_output(
+            content,
+            command=command if isinstance(command, str)
+            else " ".join(command) if command is not None
+            else None,
+        )
+    except Exception as exc:  # noqa: BLE001 - degrade to no compaction, never to no output
+        logger.warning("output compactor failed (%s); returning uncompacted output", type(exc).__name__)
+        return content
 
 # bash-tool orphan reaper minor-5: the durable spawn stamp must NOT
 # queue on the loop's DEFAULT executor. During a PG outage a spawn
@@ -1822,6 +1843,11 @@ async def bash(
         # keeps head 15k + tail 12k chars with an explicit omission marker;
         # ``ENSEMBLE_BASH_COMPACT=0`` disables ONLY the cosmetic ANSI strip and
         # line cap, never the head+tail correctness fix.
+        #
+        # ── Phase 1b: the DOMAIN compactor runs BEFORE the tail net (R4). ──
+        # ORDER (binding) — see daemon/tools/_output_compactor.py, THE ORDER:
+        # domain compaction BEFORE the tail net. Degrades to no compaction.
+        content = _apply_output_compaction(content, command)
         content = compact_bash_output(content)
         # ── The additive RAM surfaces (arch §15 B25) — they ride AFTER
         # the truncation so they are never swallowed, and they are

@@ -1,0 +1,4 @@
+daemon.tools.bash (importlib) __file__ = <worktree>/daemon/tools/bash.py
+daemon.tools.proc_tools.__file__ = <worktree>/daemon/tools/proc_tools.py
+daemon.tools._output_compactor.__file__ = <worktree>/daemon/tools/_output_compactor.py
+daemon.services.context_messages.__file__ = <worktree>/daemon/services/context_messages.py

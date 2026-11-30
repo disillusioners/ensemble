@@ -1,0 +1,30 @@
+CAVEAT: CORPUS-RELATIVE (plan §1.5) — 62 git-resident test-runner files, NOT a fleet-level claim
+estimator: {"bases": ["cl100k_base", "o200k_base"], "library": "tiktoken", "runtime_version": "0.12.0", "version": "0.12.0"}
+
+=== INDEPENDENT PER-FAMILY TABLE — CORPUS-RELATIVE (plan §1.5) — 62 git-resident test-runner files, NOT a fleet-level claim ===
+family            o200k bef  o200k aft   %saved cl100k bef cl100k aft   %saved |  dev o200k      delta   %delta
+grep                 168667     168667   0.0000     166512     166512   0.0000 | 168667->168667          0   0.0000
+pytest                99343      96034   3.3309      98604      95283   3.3680 | 99343->96034          0   0.0009
+pytest_collect        94051      38307  59.2700      91981      37395  59.3449 | 94051->38307          0   0.0000
+git_diff              55243      53056   3.9589      55535      53365   3.9074 | 55243->53056          0  -0.0011
+ls_find               13107      13107   0.0000      12879      12879   0.0000 | 13107->13107          0   0.0000
+ls                     1531       1531   0.0000       1638       1638   0.0000 | 1531->1531          0   0.0000
+TOTAL                431942     370702  14.1778     427149     367072  14.0646 | 431942->370702
+TOTAL delta vs developer: o200k before/after = 0 0 | cl100k pct delta = -0.0054
+sum of per-family before/after == corpus_total: True True
+
+=== M2 WORST CASE per family (largest committed file) — CORPUS-RELATIVE (plan §1.5) — 62 git-resident test-runner files, NOT a fleet-level claim ===
+  grep             grep/039_flipgate_b3_42_daemon.txt.txt               o200k   96218->  96218 (+0)  cl100k   94765->  94765 (+0)
+  pytest           pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-gate.md.txt o200k   20169->  20114 (-55)  cl100k   20044->  19970 (-74)
+  pytest_collect   pytest_collect/018_g1-ab-base-identity.txt.txt       o200k   16991->  16991 (+0)  cl100k   16611->  16611 (+0)
+  git_diff         git_diff/027_G5_site_diffs.txt.txt                   o200k   14521->  13951 (-570)  cl100k   14878->  14313 (-565)
+  ls_find          ls_find/050_failed.rehead.txt.txt                    o200k    8679->   8679 (+0)  cl100k    8504->   8504 (+0)
+  ls               ls/062_dest_listing.txt.txt                          o200k    1531->   1531 (+0)  cl100k    1638->   1638 (+0)
+  worst cases that GREW = NONE
+
+=== COMPACTED / NO-OP SPLIT — CORPUS-RELATIVE (plan §1.5) — 62 git-resident test-runner files, NOT a fleet-level claim ===
+  per_file rows = 62 | changed (compacted) = 31 | byte-identical no-ops = 31
+  harness global_on files_compacted = 31 / 62
+  per-family changed counts: {"git_diff": 8, "grep": 0, "ls": 0, "ls_find": 0, "pytest": 17, "pytest_collect": 6}
+  all changed rows kept_lines_verbatim = True
+  M4/M5/M6 passed = True violations = 0 states = 8

@@ -1,0 +1,5 @@
+daemon.services.context_messages -> <worktree>/daemon/services/context_messages.py tree_ok=True
+daemon.services._blueprint_scope -> <worktree>/daemon/services/_blueprint_scope.py tree_ok=True
+daemon.tools.bash -> <worktree>/daemon/tools/bash.py tree_ok=True
+daemon.tools.proc_tools -> <worktree>/daemon/tools/proc_tools.py tree_ok=True
+TREE_ASSERT_OK

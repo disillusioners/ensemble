@@ -1,0 +1,13 @@
+BASE schemas: {'leader': 20789, 'developer': 15977, 'reviewer': 18264, 'tester': 20415}
+HEAD schemas: {'leader': 20789, 'developer': 15977, 'reviewer': 18264, 'tester': 20415}
+HEAD within-tree baseline: {'leader': 25173, 'developer': 20361, 'reviewer': 22648, 'tester': 24799}
+
+=== G3 FC9 TABLE — BASE vs HEAD + within-tree (HEAD) ===
+role            BASE    HEAD   growth       pct   allowed  PASS |  WT-base   WT-cur   growth       pct  PASS
+leader         20789   20789        0  0.0000%     10000  True |    25173    20789    -4384 -17.4155%  True
+developer      15977   15977        0  0.0000%     10000  True |    20361    15977    -4384 -21.5314%  True
+reviewer       18264   18264        0  0.0000%     10000  True |    22648    18264    -4384 -19.3571%  True
+tester         20415   20415        0  0.0000%     10000  True |    24799    20415    -4384 -17.6781%  True
+roles reported by harness: ['developer', 'leader', 'reviewer', 'tester']
+ALL PASS = True
+leader growth = 0 tok (expected 0)

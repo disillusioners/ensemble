@@ -1,0 +1,79 @@
+R4 (Phase 1b) scrub manifest — .agents/tester/**
+Generated: 2026-11-30
+
+Per-file (files scrubbed this run; untracked new 1b evidence + tracked):
+path | placeholders (≈replacements) | treatment
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/ENS_provenance.txt | 4 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G10_baseline_independence_runs.txt | 3 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G10_baseline_neutralized.txt | 2 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G10_baseline_tip.txt | 2 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G10_current_fresh_1.txt | 3 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G10_current_fresh_2.txt | 3 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G10_harness_baseline.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G10_harness_current.txt | 2 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G10_harness_runs.txt | 3 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G10_provenance.txt | 4 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G10_receipts_determinism.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G11_current_deltas_run.txt | 4 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G1_base_collect.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G1_base_run.txt | 3 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G1_head_collect.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G1_head_run.txt | 3 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G2_BASE_fp.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G2_BASE_modres.txt | 4 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G2_HEAD_fp.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G2_HEAD_modres.txt | 4 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G2_crossleg.txt | 5 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G2_filesha.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G3_HEAD_runs.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_list_parser.json | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_list_parser.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_off_identity_base.json | 3 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_off_identity_base.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_off_identity_head.json | 6 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_off_identity_head.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_off_identity_verdict.json | 2 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_off_identity_verdict.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_report.txt | 11 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_teardown.txt | 2 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_truth_table.json | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G4_truth_table.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_G4_matrix_1b.json | 5 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_G4_matrix_1b_run.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_import_check.txt | 8 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_provenance.txt | 26 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_teardown.txt | 4 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_tree_assert.txt | 4 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_truth_table_BASE_run.txt | 2 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G5_truth_table_HEAD_run.txt | 2 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G6_m4.json | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_clone_assertions.txt | 2 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_harness_current.txt | 3 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_harness_help.txt | 3 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_mut_order_shas.txt | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_provenance.txt | 4 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_receipt.txt | 29 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G7_stepC_base_and_paths.txt | 5 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G8_sweep.txt | 9 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G8_verdict.txt | 13 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G5_fake_home_base.path | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G5_fake_home_head.path | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G5_fake_home_pytest1.path | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G5_fake_home_pytest2.path | 1 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/scrub_manifest.txt | 8 | placeholder
+.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/verdict.txt | 9 | placeholder
+
+Tracked files modified this run: 0 with class hits (PACKS.md modified but already 0/0/0).
+
+PROBE SCRIPTS DERIVED:
+  .agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G10_baseline_independence.py
+  .agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G11_family_table.py
+  .agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G3_fc9_table.py
+  .agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/probes/G6_m4.py
+  count: 4
+
+TOTALS (final state): all five classes = 0 across .agents/tester/**
+Files scrubbed: 59
+
+REDACTION CONVENTION:
+Absolute host paths / ports / UUIDs redacted to placeholders; class and location preserved. Probe scripts (.py under probes/) derive paths from their own location instead. Placeholders: <worktree>, <canonical-venv>, <abs-path>, <host>, <port>, :<pg-port>, <uuid>, <scratch>.

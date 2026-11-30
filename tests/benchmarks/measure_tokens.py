@@ -61,8 +61,19 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+# Shared helpers live in _harness_common. Insert THIS file's directory first:
+# a unit test may load this harness by path via importlib.
+_HARNESS_DIR = Path(__file__).resolve().parent
+if str(_HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(_HARNESS_DIR))
+from _harness_common import (  # noqa: E402
+    StalePrefixDerivationError,
+    derive_stale_tree_prefixes,
+    resolve_tree_root,
+)
+
 # Resolve the repo root from THIS file so the harness works regardless of CWD.
-_REPO_ROOT = Path(__file__).resolve().parents[2]
+_REPO_ROOT = resolve_tree_root(__file__, levels=2)
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
@@ -174,53 +185,14 @@ CORPUS_MANIFEST_PATH = CORPUS_DIR / "manifest.json"
 AGENTS_DIR = _REPO_ROOT / "agents"
 RECEIVER_OPT_OUT: tuple[str, ...] = ("blueprinter", "kb-writer")
 
-def _derive_stale_tree_prefixes() -> tuple[str, ...]:
-    """Derive the STALE checkout(s) from THIS tree's own git metadata.
-
-    In a git WORKTREE the ``.git`` entry is a FILE whose content is a single
-    ``gitdir:`` pointer into the main checkout's worktree administrative area.
-    The MAIN checkout is then three levels up from that gitdir (the admin area
-    lives two levels below the main checkout's own git directory, which is one
-    level below the main checkout itself).
-
-    In a PLAIN CLONE the ``.git`` entry is a DIRECTORY and there is no sibling
-    checkout to be stale — an empty tuple is returned so the guard never flags
-    the repository as its own stale sibling.
-
-    No absolute host path is hardcoded: the value is derived, so the harness
-    file itself carries no host literal.
-    """
-    marker = _REPO_ROOT / ".git"
-    if not marker.is_file():
-        return ()
-    try:
-        content = marker.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ()
-    if not content.startswith("gitdir:"):
-        return ()
-    target = content.split(":", 1)[1].strip()
-    if not target:
-        return ()
-    gitdir = Path(target)
-    if not gitdir.is_absolute():
-        gitdir = (marker.parent / gitdir).resolve()
-    try:
-        main_checkout = gitdir.parents[2]
-    except IndexError:
-        return ()
-    resolved = str(main_checkout)
-    if not resolved or resolved == str(_REPO_ROOT):
-        return ()
-    return (resolved,)
-
-
-#: Known STALE trees — the main checkout the venv's editable install points at.
-#: The import guard REFUSES to measure them (AC11). The comparison is
-#: PATH-COMPONENT aware, so a sibling worktree is never "under" the main
-#: checkout. DERIVED from the git metadata, never hardcoded (no host literal
-#: lives in this file).
-STALE_TREE_PREFIXES: tuple[str, ...] = _derive_stale_tree_prefixes()
+# M3 — fail closed: a derivation error is RECORDED and refused in main(); it
+# never becomes an empty tuple that silently disables the import fence.
+_STALE_DERIVATION_ERROR: str | None = None
+try:
+    STALE_TREE_PREFIXES: tuple[str, ...] = derive_stale_tree_prefixes(_REPO_ROOT)
+except StalePrefixDerivationError as exc:
+    STALE_TREE_PREFIXES = ()
+    _STALE_DERIVATION_ERROR = str(exc)
 
 #: Plan §4.5 rule 1 — the task-text floor ("< 6 tokens or < 40 chars").
 #: M7: FLOOR_TOKENS/FLOOR_CHARS are imported from the scoper above (with a
@@ -1523,6 +1495,11 @@ def main(argv: list[str] | None = None) -> int:
         help="progressive-disclosure state for the 1a blueprint legs (default 1 = production default)",
     )
     args = parser.parse_args(argv)
+
+    # M3 — a failed stale-prefix derivation must REFUSE, never run unfenced.
+    if _STALE_DERIVATION_ERROR:
+        print(f"STALE-PREFIX DERIVATION FAILED: {_STALE_DERIVATION_ERROR}", file=sys.stderr)
+        return 8
 
     # ---- AC11 import guard: fail LOUDLY before ANY branch ------------------
     # HOISTED above the --slim-existing branch: the slim path rewrites a

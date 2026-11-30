@@ -1,0 +1,136 @@
+GATE G4 (Phase 1b — pure-Python output compactor) — THE NEW LEVER IN BOTH STATES
+ensemble / Token Cost Optimization / worktree <worktree>
+====================================================================================================
+
+## PROVENANCE
+  HEAD tree : <worktree>  (branch feature/token-cost-p1b-output-compactor)
+    HEAD sha : d09bcac86f18762b4687bbfeb4920491daf7e59b   (the stated TIP — worktree was already there)
+    import guard (asserted in every probe, fails loud): the resolved modules sit under the tree:
+      daemon.tools._output_compactor -> <worktree>/daemon/tools/_output_compactor.py
+      daemon.tools.bash              -> <worktree>/daemon/tools/bash.py
+      daemon.tools.proc_tools        -> <worktree>/daemon/tools/proc_tools.py
+      daemon.services.context_messages -> <worktree>/daemon/services/context_messages.py
+      daemon.tools._tail_truncate    -> <worktree>/daemon/tools/_tail_truncate.py
+  BASE tree : <scratch>  (scratch worktree @ bc54655419d9d99c62a3bf8e538e3694207c2c71, REMOVED)
+    bc5465541 = the Phase-1a merge (PRE-1b): daemon/tools/_output_compactor.py DOES NOT EXIST there;
+    the pre-1b seams are bash.py:1825 (content = compact_bash_output(content)) and
+    proc_tools.py:2772 (body = tail_truncate(body, max_lines=None)) — verified on the BASE tree.
+  Corpus    : tests/benchmarks/fixtures/output_compactor/ — 62 entries in manifest.json
+    (git_diff 12, grep 11, ls 1, ls_find 12, pytest 17, pytest_collect 9), every file's sha256
+    verified against the manifest entry inside every probe run.
+  KNOWN_FAMILIES (from the module): git_diff, grep, ls, ls_find, pytest, pytest_collect.
+  FENCE     : per-variable env scrub, ENSEMBLE_SELF_ENV=dev, ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0,
+    PYTHONDONTWRITEBYTECODE=1, HOME=FAKE_HOME (mktemp -d, removed), PYTHONPATH=<tree>, timeout 300,
+    no daemon, no DB, no port contact. FAKE_HOME + scratch worktree both removed (proof below).
+
+## ITEM 1 — TRUTH TABLE for the GLOBAL switch  -> PASS (18/18 cells) + delegation PASS
+  Method: ONE ISOLATED SUBPROCESS PER CELL; each cell imports the module, asserts the tree
+  resolution, sets/unsets ENSEMBLE_OUTPUT_COMPACTOR, and prints the resolved boolean.
+  UNSET -> enabled        | 1 -> enabled          | 0 -> DISABLED       | false -> DISABLED
+  FALSE -> DISABLED       | False -> DISABLED     | no -> DISABLED      | NO -> DISABLED
+  off  -> DISABLED        | OFF -> DISABLED       | " 0 " -> DISABLED   | "0 " -> DISABLED
+  " 0"  -> DISABLED       | "" (empty) -> enabled | yes -> enabled      | on -> enabled
+  true -> enabled         | 2 -> enabled
+  => default ON; ONLY {0,false,no,off} (case/whitespace-insensitive) disables; unknown/empty => ON.
+  STATIC DELEGATION CHECK (item 1b) -> PASS:
+    * env_flag_enabled call site : daemon/tools/_output_compactor.py:194
+        "    return env_flag_enabled(GLOBAL_SWITCH)"
+      (inside `def global_enabled()`, module :192-194; import at :103 "from .._env_flag import env_flag_enabled")
+    * os.environ.get sites in the module: EXACTLY ONE — :204 "raw = os.environ.get(FAMILY_SWITCH)"
+      (the DEDICATED LIST PARSER, not the boolean)
+    * own _DISABLE_VALUES-style constant: NONE (grep across the module: no match)
+    * => the GLOBAL boolean does NOT define its own env-flag copy; it delegates to the shared
+      daemon/_env_flag.py -> env_flag_enabled with the DEFAULT policy (no 20th copy).
+
+## ITEM 2 — LIST PARSER `ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES`  -> PASS (parse 10/10, semantics 6/6)
+  LEG A — parse truth table (resolved disabled-family set; warn records captured via a logging handler):
+    UNSET                          -> {}                    warns=0  PASS
+    empty string                   -> {}                    warns=0  PASS
+    whitespace-only ("   ")        -> {}                    warns=0  PASS
+    pytest_collect                 -> {pytest_collect}      warns=0  PASS
+    pytest_collect,git_diff        -> {git_diff, pytest_collect}  warns=0  PASS
+    " pytest , git_diff "          -> {git_diff, pytest}    warns=0  PASS  (whitespace stripped)
+    PYTEST_COLLECT                 -> {pytest_collect}      warns=0  PASS  (case-insensitive)
+    pytest,pytest                  -> {pytest}              warns=0  PASS  (duplicates collapse)
+    bogus                          -> {}                    warns=1  PASS  (unknown ignored, ONE warn)
+    pytest_collect,bogus           -> {pytest_collect}      warns=1  PASS  (known kept, unknown ignored)
+    WARN text captured: "output-compactor: ignoring unknown family name(s) in
+    ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES: bogus (known: git_diff, grep, ls, ls_find, pytest, pytest_collect)"
+  LEG B — SEMANTICS (one representative corpus file per family; disable one family at a time):
+    reps (compacting where the corpus has one):
+      git_diff       -> git_diff/027_G5_site_diffs.txt.txt        [compacts when enabled]
+      grep           -> grep/039_flipgate_b3_42_daemon.txt.txt    [NO compacting rep on this corpus]
+      ls             -> ls/062_dest_listing.txt.txt               [NO compacting rep on this corpus]
+      ls_find        -> ls_find/050_failed.rehead.txt.txt         [NO compacting rep on this corpus]
+      pytest         -> pytest/001_2026-11-28-scheduled-fire-supervisor-postmerge-gate.md.txt [compacts]
+      pytest_collect -> pytest_collect/020_flip_tier2_head.grepfull.c.txt                     [compacts]
+    FAMILIES=git_diff -> PASS   FAMILIES=grep -> PASS   FAMILIES=ls -> PASS
+    FAMILIES=ls_find  -> PASS   FAMILIES=pytest -> PASS FAMILIES=pytest_collect -> PASS
+    For every disabled family: that family's rep is UNCOMPACTED (byte-identical to input, no
+    marker) while pytest / pytest_collect / git_diff reps STILL COMPACT (marker + strictly shorter).
+    CAVEAT (measured, prominent): grep / ls / ls_find have NO compacting representative on the
+    committed corpus — all 24 of their files are strict never_worse no-ops (output == input, no
+    marker, even fully enabled; the plan's own count: 31 of 62 entries are no-ops). For those
+    three families the disable is therefore byte-identical in BOTH states by construction; the
+    "other families still compact" assertion is carried by pytest / pytest_collect / git_diff.
+    Nothing disables more than intended: no cell disabled a family it did not name.
+
+## ITEM 3 — OFF BYTE-IDENTITY  -> PASS (186/186 comparisons, 0 mismatches)
+  Method: ENSEMBLE_OUTPUT_COMPACTOR=0 for the whole HEAD run (asserted: global_enabled() is False
+  after the env set; the switch is read AT CALL TIME — the module was imported with the var absent,
+  so a baked-at-import switch would have compacted). The 62 corpus files through THREE shapes:
+    (a) bash seam       HEAD: bash._apply_output_compaction(text, None)  + compact_bash_output(text)
+                              [bash.py:1849-1851]
+                        BASE: compact_bash_output(text)                  [bash.py:1825]
+    (b) proc_logs seam  HEAD: proc_tools._apply_output_compaction(text) + tail_truncate(text, max_lines=None)
+                              [proc_tools.py:2798-2799]
+                        BASE: tail_truncate(text, max_lines=None)        [proc_tools.py:2772]
+    (c) direct call     HEAD: _output_compactor.compact(text)
+                        BASE: the RAW TEXT ITSELF (the module does not exist pre-1b — a direct call's
+                              pre-1b behaviour IS the identity)
+  Comparisons: 62 files x 3 shapes = 186. MISMATCHES: 0. Every OFF-path output is byte-identical
+  to the pre-1b behaviour => OFF is today's behaviour, exactly as required.
+  (The corpus fixture dir is passed to the BASE leg explicitly: the corpus is DATA added by 1b and
+   does not exist at BASE; the tree supplies only the CODE under test.)
+
+## ITEM 4 — OFF => NO marker + raw presence  -> PASS
+  * "compacted:" marker absent on the OFF path: 0 of 62x3 = 186 shape outputs carry a marker. PASS.
+    (Phase 0's own truncation markers "[... N chars truncated ...]" are a different string and are
+     NOT the 1b marker; the 1b marker format is "compacted: N lines -> M".)
+  * raw presence:
+      shape (c) direct call: 62/62 outputs EQUAL THE INPUT byte-for-byte => every input line
+        present, every time. PASS.
+      shapes (a)/(b): the OFF-path result then passes through Phase 0's UNCONDITIONAL head+tail
+        net (head 15k + tail 12k chars), which positionally dropped lines for 32 of the 62 files
+        (the large ones). That is TODAY'S pre-1b behaviour and is byte-identical on BOTH trees —
+        the 186/186 byte-identity is precisely the proof that the SAME lines were dropped on both
+        sides. No 1b marker, no 1b-driven drop.
+
+## ITEM 5 — EVIDENCE, PROBE SHAS, TEARDOWN
+  Evidence dir: <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification
+    G4_truth_table.json / G4_truth_table.txt            (item 1: 18 cells + static delegation check)
+    G4_list_parser.json / G4_list_parser.txt            (item 2: 10 parse cases + 6 semantics rows)
+    G4_off_identity_head.json / G4_off_identity_base.json (item 3 raw per-file per-shape shas)
+    G4_off_identity_verdict.json / G4_off_identity_verdict.txt (items 3+4: 186 comparisons + census)
+    G4_teardown.txt                                      (scratch-worktree removal proof)
+    G4_report.txt                                        (this file)
+  Probe sha256s:
+    probes/G4_truth_table.py   86baf8bba73f42fb3ac291bc06070608f0493f5aaf5343d1681c39622c8d97bb
+    probes/G4_list_parser.py   043e342a03c6d18b7ec6b05f0f930a83082e3485854dd3ef7ba98022ac08bd74
+    probes/G4_off_identity.py  c3529779c7ecf694dda97c456d9002fa21296cea301d4eb898b161b4f166bcb2
+    probes/G4_compare.py       78c37e3a13c3e979948198c3ca6cb45bdfc6988ab97bd2049f028dc8a4d140b6
+  Commands (representative): the fence prefix + PYTHONPATH=<tree> +
+    <canonical-venv> <probe> --tree <tree> --out <json> [--corpus-dir <dir>]
+    each under `timeout 300`, output redirected to G4_*.txt (rc recorded per run: all 0).
+  TEARDOWN PROOF (G4_teardown.txt): git worktree remove <scratch> rc=0;
+    worktree-list grep count for tc-p1b-g4-base = 0; directory gone; WT HEAD unchanged
+    (d09bcac86f18762b4687bbfeb4920491daf7e59b); git status = only the pre-existing planner dirt
+    (.agents/tidier/notes.md) + the untracked EVID dir; FAKE_HOME removed. No tracked file in $WT
+    was edited; nothing was committed; no other lane's evidence (G5_*) was touched.
+
+## VERDICT SUMMARY
+  item 1 truth table          PASS (18/18) + delegation PASS
+  item 2 list parser          PASS (parse 10/10, semantics 6/6; caveat on grep/ls/ls_find no-op corpus)
+  item 3 OFF byte-identity    PASS (186/186, 0 mismatches)
+  item 4 marker + presence    PASS (0 markers; 62/62 direct-call identity; 32 tail-net files identical)
+  GATE G4 (1b)                PASS

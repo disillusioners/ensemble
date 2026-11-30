@@ -1,0 +1,42 @@
+=== HEAD leg: 1a harness --current at <worktree> ===
+rc=0 runtime=18s
+Tool config validation: Agent 'maintenancer': deny entry 'git_commit' is neither a known category nor a known tool
+[Memoir] ENSEMBLE_MEMOIR_ENABLED is unset — memoir surface ENABLED by default; set `ENSEMBLE_MEMOIR_ENABLED=false` to disable
+=== QW0a CURRENT ===
+schema tokens per role:
+  leader       20789
+  developer    15977
+  reviewer     18264
+  tester       20415
+target tool schema tokens:
+  spawn_instance      1365
+  send_message         363
+docstring tokens:
+  spawn_instance       109
+  send_message         104
+context blocks:
+  blueprint        tokens=    79 chars=    370
+  metadata         tokens=  2250 chars=  13805
+  skills_turn1     tokens=   242 chars=   1147
+fc9 (vs itself): PASS
+=== Phase 1a CURRENT ===
+import guard: PASS  module=daemon/services/context_messages.py  sha256=040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb  is_worktree=True
+synthetic full-verbatim pin: PASS  sha256=6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353 chars=25161  cl100k_base=4464  o200k_base=4463
+=== HEAD within-tree --baseline ===
+rc=0 runtime=24s
+Tool config validation: Agent 'maintenancer': deny entry 'git_commit' is neither a known category nor a known tool
+[Memoir] ENSEMBLE_MEMOIR_ENABLED is unset — memoir surface ENABLED by default; set `ENSEMBLE_MEMOIR_ENABLED=false` to disable
+=== QW0a BASELINE ===
+schema tokens per role:
+  leader       25173
+  developer    20361
+  reviewer     22648
+  tester       24799
+target tool schema tokens:
+  spawn_instance      3097
+  send_message        3015
+docstring tokens:
+  spawn_instance      1674
+  send_message        2508
+context blocks:
+  blueprint        tokens=  4464 chars=  25161

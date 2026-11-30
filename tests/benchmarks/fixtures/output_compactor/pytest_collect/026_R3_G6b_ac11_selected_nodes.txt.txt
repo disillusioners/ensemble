@@ -1,0 +1,5 @@
+tests/unit/test_blueprint_scope.py::test_ac11_import_guard_resolves_inside_the_derived_tree
+tests/unit/test_blueprint_scope.py::test_fixture_integrity_pins
+tests/unit/test_blueprint_scope.py::test_b2_env_flag_helper_is_a_neutral_leaf_and_the_sites_import_it_eagerly
+
+3/43 tests collected (40 deselected) in 0.35s

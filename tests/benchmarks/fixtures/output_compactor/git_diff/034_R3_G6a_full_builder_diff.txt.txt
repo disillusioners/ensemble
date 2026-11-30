@@ -1,0 +1,255 @@
+diff --git a/daemon/services/context_messages.py b/daemon/services/context_messages.py
+index 4db13d43d..d9f2ae626 100644
+--- a/daemon/services/context_messages.py
++++ b/daemon/services/context_messages.py
+@@ -43,8 +43,9 @@ from __future__ import annotations
+ import asyncio
+ import json
+ import logging
+-import uuid
+ import os
++import threading
++import uuid
+ from typing import Any, NamedTuple
+ 
+ from langchain_core.messages import HumanMessage
+@@ -69,6 +70,7 @@ from .._env_flag import env_flag_enabled
+ from ._blueprint_scope import (
+     BLUEPRINT_SCOPE_ENV,
+     build_scoped_blueprint_block,
++    RULE_SCOPE_SWITCH_OFF,
+     RULE_SCOPER_EXCEPTION,
+ )
+ 
+@@ -2310,7 +2312,6 @@ async def _run_skill_search(
+         return (None, [])
+ 
+ 
+-
+ def _agent_has_blueprint_get(agent_meta: Any) -> bool:
+     """QW3 — does the recipient agent expose a ``blueprint_get`` tool?
+ 
+@@ -2333,19 +2334,42 @@ def _agent_has_blueprint_get(agent_meta: Any) -> bool:
+     return "blueprint" in lowered or "blueprint_get" in lowered
+ 
+ 
+-
+ # ── Phase 1a M4 — per-rule fail-open counters (observable) ─────────────────
+ #: Module-level per-rule fail-open counters. Incremented whenever a fail-open
+ #: rule fires in the scoped path. Exposed via :func:`blueprint_scope_rule_counts`
+ #: for measurement (the harness / a future patrol reads them).
+ BLUEPRINT_SCOPE_RULE_COUNTS: dict[str, int] = {}
+ 
++#: Guards every counter mutation and every snapshot read — the counters are
++#: written from the request path and read by measurement, so the read-modify
++#: write MUST be atomic.
++_BLUEPRINT_SCOPE_RULE_LOCK = threading.Lock()
++
++
++def _count_scope_rule(rule: str) -> None:
++    """Increment a per-rule fail-open counter (atomic)."""
++    with _BLUEPRINT_SCOPE_RULE_LOCK:
++        BLUEPRINT_SCOPE_RULE_COUNTS[rule] = BLUEPRINT_SCOPE_RULE_COUNTS.get(rule, 0) + 1
++
+ 
+ def blueprint_scope_rule_counts() -> dict[str, int]:
+-    """Return a snapshot of the per-rule fail-open counters (M4)."""
+-    return dict(BLUEPRINT_SCOPE_RULE_COUNTS)
++    """Return a snapshot of the per-rule fail-open counters (M4, atomic)."""
++    with _BLUEPRINT_SCOPE_RULE_LOCK:
++        return dict(BLUEPRINT_SCOPE_RULE_COUNTS)
+ 
+ 
++def _blueprint_file_refs(bp: Any) -> list[str]:
++    """The row's ``file_refs`` as a list of strings — TOTAL.
++
++    A missing, ``None`` or wrong-typed ``file_refs`` yields ``[]``. A
++    wrong-typed value (e.g. an int) is NEVER iterated — that would raise
++    inside the renderer and escape the fail-open guard.
++    """
++    refs = getattr(bp, "file_refs", None)
++    if not isinstance(refs, (list, tuple)):
++        return []
++    return [str(ref) for ref in refs]
++
+ 
+ def _build_blueprint_full_block(matched: list[Any]) -> str:
+     """Render the FULL verbatim blueprint block (today's block, unchanged).
+@@ -2353,19 +2377,21 @@ def _build_blueprint_full_block(matched: list[Any]) -> str:
+     This is the fail-open target of every confidence rule (plan §4.5) and the
+     pre-1a rendering — the bytes are unchanged by Phase 1a (AC14).
+ 
+-    None-safe (M1): a malformed matched row (``score=None``, missing
+-    ``content``/``file_refs``/``name``/``kind``) degrades to the empty value
+-    instead of raising, so the full block — and therefore the context block —
+-    is never dropped by a single bad row. ``score`` becomes ``"0.00"`` on
+-    ``None`` or a non-numeric type; ``content`` becomes ``""``; ``file_refs``
+-    becomes ``[]``.
++    TOTAL (review blocking 1): a malformed matched row degrades instead of
++    raising — a ``None`` row is skipped, a wrong-typed ``score`` becomes
++    ``"0.00"``, a wrong-typed ``content``/``name``/``kind`` becomes ``""``, and
++    a wrong-typed ``file_refs`` becomes ``[]`` (never iterated). A bad row
++    costs content; it never costs the whole context block.
+     """
+     rows = matched if isinstance(matched, (list, tuple)) else []
+     lines = ["Matched Project Blueprints:"]
+     for bp in rows:
+-        kind = str(getattr(bp, "kind", "") or "")
+-        source_tag = "core" if kind == "core" else "matched"
+-        name = str(getattr(bp, "name", "") or "")
++        if bp is None:
++            continue
++        kind = getattr(bp, "kind", None)
++        source_tag = "core" if isinstance(kind, str) and kind == "core" else "matched"
++        name = getattr(bp, "name", None)
++        name = name if isinstance(name, str) else ""
+         score_raw = getattr(bp, "score", 0.0)
+         try:
+             score_text = f"{float(score_raw):.2f}"
+@@ -2374,12 +2400,16 @@ def _build_blueprint_full_block(matched: list[Any]) -> str:
+         lines.append(f"✓ {name} (score: {score_text}, source: {source_tag})")
+     lines.append("")  # blank line
+     for bp in rows:
+-        name = str(getattr(bp, "name", "") or "")
++        if bp is None:
++            continue
++        name = getattr(bp, "name", None)
++        name = name if isinstance(name, str) else ""
+         lines.append(f"--- {name} ---")
+-        lines.append(str(getattr(bp, "content", "") or ""))
+-        file_refs = getattr(bp, "file_refs", None)
+-        if file_refs:
+-            lines.append(f"For more detail read: {', '.join(str(r) for r in file_refs)}")
++        content = getattr(bp, "content", None)
++        lines.append(content if isinstance(content, str) else "")
++        refs = _blueprint_file_refs(bp)
++        if refs:
++            lines.append(f"For more detail read: {', '.join(refs)}")
+         lines.append("")
+     return "\n".join(lines)
+ 
+@@ -2416,12 +2446,12 @@ def _build_blueprint_compact_index(matched: list[Any]) -> str:
+     return "\n".join(lines)
+ 
+ 
+-# SIZE RATIONALE (tidier LOW): this module is ~3,140 lines (> 3,000) because
+-# _build_blueprint_block_text and its three extracted helpers (full block /
+-# compact index / scoped render) live here alongside the context orchestrator.
+-# The growth is tolerated for 1a; the follow-up split (extracting the
+-# blueprint renderers into daemon/services/_blueprint_render.py) is tracked
+-# as a Phase 1b task. Do not re-inline the renderers here.
++# SIZE RATIONALE (tidier LOW): this module is 3,257 lines (> 3,000) because
++# _build_blueprint_block_text and its extracted helpers (full block / compact
++# index / scoped render) live here alongside the context orchestrator. The
++# growth is tolerated for 1a; the follow-up split (extracting the blueprint
++# renderers into daemon/services/_blueprint_render.py) is tracked as a Phase
++# 1b task. Do not re-inline the renderers here.
+ def _build_blueprint_block_text(
+     matched: list[Any], agent_meta: Any = None, user_query: str = ""
+ ) -> str:
+@@ -2454,15 +2484,36 @@ def _build_blueprint_block_text(
+     if progressive and has_tool:
+         return _build_blueprint_compact_index(matched)
+ 
+-    if not (progressive and blueprint_scope_trim_enabled() and not has_tool):
++    scope_switch = blueprint_scope_trim_enabled()
++    if not (progressive and scope_switch and not has_tool):
++        # Rule 5 — the scope kill switch is OFF for a tool-less role: the full
++        # block is the (rule 5) fail-open outcome. Counted + logged so ALL
++        # eight rules are observable.
++        if progressive and not has_tool and not scope_switch:
++            _count_scope_rule(RULE_SCOPE_SWITCH_OFF)
++            logger.debug(
++                "[ContextMessages] Blueprint scope-trim skipped: rule=%s",
++                RULE_SCOPE_SWITCH_OFF,
++            )
+         return _build_blueprint_full_block(matched)
+ 
+-    # Scoped path: the full block is the fail-open FALLBACK and is built INSIDE
+-    # the guard (M1) so a malformed row degrades gracefully instead of dropping
+-    # the whole context block. None-safe accessors in _build_blueprint_full_block
+-    # mean it will not raise on a bad row; the guard covers the unexpected.
++    # Scoped path. The full block is the fail-open FALLBACK and is built ONCE,
++    # BEFORE the scoper call, so the rule-4 handler below can return it
++    # WITHOUT re-entering the renderer (re-entering a renderer that raised
++    # would let the exception escape).
+     try:
+         full_block = _build_blueprint_full_block(matched)
++    except Exception as exc:  # noqa: BLE001 — the renderer itself failed
++        # The full block is UNAVAILABLE: re-raise so the seam logs ERROR and
++        # omits the blueprint block cleanly instead of crashing the turn.
++        logger.error(
++            "[ContextMessages] Blueprint full-block render failed (%s); "
++            "omitting the blueprint block",
++            type(exc).__name__,
++        )
++        raise
++
++    try:
+         outcome = build_scoped_blueprint_block(
+             matched,
+             user_query,
+@@ -2470,22 +2521,22 @@ def _build_blueprint_block_text(
+             full_block_chars=len(full_block),
+         )
+     except Exception as exc:  # noqa: BLE001 — rule 4: fail open, never partial
+-        BLUEPRINT_SCOPE_RULE_COUNTS[RULE_SCOPER_EXCEPTION] = (
+-            BLUEPRINT_SCOPE_RULE_COUNTS.get(RULE_SCOPER_EXCEPTION, 0) + 1
+-        )
++        # Rule 4 — the SCOPER raised. ``full_block`` is ALREADY built, so
++        # returning it does NOT re-enter the renderer.
++        _count_scope_rule(RULE_SCOPER_EXCEPTION)
+         # Log the exception TYPE only — never the text (it can carry
+         # agent-readable content).
+         logger.warning(
+             "[ContextMessages] Blueprint scope-trim failed (%s), using the full block",
+             type(exc).__name__,
+         )
+-        return _build_blueprint_full_block(matched)
++        return full_block
+     if outcome.text is not None:
+         return outcome.text
+     # M4 — a fail-open RULE fired (not an exception): count + DEBUG (routine).
+     rule = outcome.rule
+     if rule is not None:
+-        BLUEPRINT_SCOPE_RULE_COUNTS[rule] = BLUEPRINT_SCOPE_RULE_COUNTS.get(rule, 0) + 1
++        _count_scope_rule(rule)
+         logger.debug("[ContextMessages] Blueprint scope-trim fail-open: rule=%s", rule)
+     return full_block
+ 
+@@ -3014,16 +3065,26 @@ async def assemble_context_messages(
+                 matched = []
+ 
+             if matched:
+-                blueprint_text = _build_blueprint_block_text(
+-                    matched, agent_meta=agent_meta, user_query=user_query
+-                )
+-                persistent_msgs.append(
+-                    _make_context_message(
+-                        CONTEXT_KIND_BLUEPRINT,
+-                        "Project Blueprint",
+-                        blueprint_text,
++                # The blueprint block is a CONTEXT block, not the turn: a
++                # render failure must OMIT the block, never crash the turn.
++                try:
++                    blueprint_text = _build_blueprint_block_text(
++                        matched, agent_meta=agent_meta, user_query=user_query
++                    )
++                except Exception as exc:  # noqa: BLE001 — omit, never crash
++                    logger.error(
++                        "[ContextMessages] Blueprint block render failed (%s); "
++                        "omitting the blueprint block",
++                        type(exc).__name__,
++                    )
++                else:
++                    persistent_msgs.append(
++                        _make_context_message(
++                            CONTEXT_KIND_BLUEPRINT,
++                            "Project Blueprint",
++                            blueprint_text,
++                        )
+                     )
+-                )
+ 
+         # ── 3.7. Snapshot digest (warm-start) — PERSISTENT (once-per-instance) ──
+         # Agent Snapshot v1 (PR4 read seam): on TURN 1, if the spawn

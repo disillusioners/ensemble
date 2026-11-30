@@ -1,0 +1,121 @@
+== node ids: collect outputs (timing-stripped) HEAD vs BASE ==
+COLLECT OUTPUT HEAD==BASE: IDENTICAL (11 node lines)
+== sorted node ids explicit-cmp ==
+SORTED NODE IDS: IDENTICAL (11 ids)
+== run summaries (passed/failed/deselected/skipped) ==
+G2_HEAD_run1: 11 passed in 5.34s
+G2_HEAD_run2: 11 passed in 5.54s
+G2_BASE_run1: 11 passed in 5.96s
+G2_BASE_run2: 11 passed in 6.04s
+== deselected/skipped/xfailed scan (expect all zeros => non-vacuous, default addopts active) ==
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G2_HEAD_run1.txt:0
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G2_HEAD_run2.txt:0
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G2_BASE_run1.txt:0
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/G2_BASE_run2.txt:0
+== cross-leg run output equality (sanitized run1 HEAD vs BASE) ==
+RUN OUTPUT HEAD==BASE: IDENTICAL (post timing-strip)
+== fingerprints cross-leg ==
+FINGERPRINTS HEAD==BASE (both switch states): IDENTICAL
+FINGERPRINT send_message switch=0 1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38
+FINGERPRINT send_message switch=1 1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38
+FINGERPRINT spawn_instance switch=0 b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72
+FINGERPRINT spawn_instance switch=1 b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72
+== teardown ==
+worktree remove rc=0
+worktree-list grep count (expect 0): 0
+SCRATCH DIR: GONE
+FAKE_HOME removed
+FAKE_HOME: GONE
+== final <worktree> porcelain (expect exactly: M .agents/tidier/notes.md + ?? evidence dir) ==
+ M .agents/tidier/notes.md
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1b-verification/
+== evidence dir ==
+total 928
+drwxr-xr-x  3 nea nea   4096 Nov 30 15:06 .
+drwxr-xr-x 16 nea nea  81920 Nov 30 14:48 ..
+-rw-r--r--  1 nea nea   3712 Nov 30 14:57 G10_baseline_independence_compare.txt
+-rw-r--r--  1 nea nea    689 Nov 30 14:55 G10_baseline_independence_runs.txt
+-rw-r--r--  1 nea nea   3282 Nov 30 14:56 G10_baseline_neutralized.txt
+-rw-r--r--  1 nea nea    113 Nov 30 14:55 G10_baseline_nocomp.txt
+-rw-r--r--  1 nea nea   3288 Nov 30 14:55 G10_baseline_tip.txt
+-rw-r--r--  1 nea nea   4249 Nov 30 14:58 G10_current_fresh_1.txt
+-rw-r--r--  1 nea nea   4249 Nov 30 14:58 G10_current_fresh_2.txt
+-rw-r--r--  1 nea nea   3321 Nov 30 14:54 G10_harness_baseline.txt
+-rw-r--r--  1 nea nea   4285 Nov 30 14:54 G10_harness_current.txt
+-rw-r--r--  1 nea nea   7768 Nov 30 14:54 G10_harness_runs.txt
+-rw-r--r--  1 nea nea    521 Nov 30 14:54 G10_provenance.txt
+-rw-r--r--  1 nea nea    897 Nov 30 14:58 G10_receipts_determinism.txt
+-rw-r--r--  1 nea nea   4308 Nov 30 14:59 G11_current_deltas_run.txt
+-rw-r--r--  1 nea nea   2841 Nov 30 15:00 G11_family_table.txt
+-rw-r--r--  1 nea nea  58235 Nov 30 14:54 G1_base_collect.txt
+-rw-r--r--  1 nea nea    540 Nov 30 14:58 G1_base_nodeids.txt
+-rw-r--r--  1 nea nea  10151 Nov 30 14:57 G1_base_run.txt
+-rw-r--r--  1 nea nea  58251 Nov 30 14:54 G1_head_collect.txt
+-rw-r--r--  1 nea nea   3240 Nov 30 14:54 G1_head_d1_collect.txt
+-rw-r--r--  1 nea nea     99 Nov 30 14:55 G1_head_d1_run.txt
+-rw-r--r--  1 nea nea    540 Nov 30 14:58 G1_head_nodeids.txt
+-rw-r--r--  1 nea nea  10167 Nov 30 14:58 G1_head_run.txt
+-rw-r--r--  1 nea nea   1311 Nov 30 15:05 G2_BASE_collect.txt
+-rw-r--r--  1 nea nea     29 Nov 30 15:05 G2_BASE_determinism.txt
+-rw-r--r--  1 nea nea    691 Nov 30 15:05 G2_BASE_fp.txt
+-rw-r--r--  1 nea nea    216 Nov 30 15:04 G2_BASE_modres.txt
+-rw-r--r--  1 nea nea     99 Nov 30 15:05 G2_BASE_run1.txt
+-rw-r--r--  1 nea nea     99 Nov 30 15:05 G2_BASE_run2.txt
+-rw-r--r--  1 nea nea   1311 Nov 30 15:04 G2_HEAD_collect.txt
+-rw-r--r--  1 nea nea     29 Nov 30 15:04 G2_HEAD_determinism.txt
+-rw-r--r--  1 nea nea    702 Nov 30 15:04 G2_HEAD_fp.txt
+-rw-r--r--  1 nea nea    260 Nov 30 15:04 G2_HEAD_modres.txt
+-rw-r--r--  1 nea nea     99 Nov 30 15:04 G2_HEAD_run1.txt
+-rw-r--r--  1 nea nea     99 Nov 30 15:04 G2_HEAD_run2.txt
+-rw-r--r--  1 nea nea   1906 Nov 30 15:06 G2_crossleg.txt
+-rw-r--r--  1 nea nea      0 Nov 30 15:00 G2_diffstat.txt
+-rw-r--r--  1 nea nea    276 Nov 30 15:00 G2_filesha.txt
+-rw-r--r--  1 nea nea  11202 Nov 30 15:00 G3_BASE_current.txt
+-rw-r--r--  1 nea nea   1002 Nov 30 15:02 G3_FC9_table.txt
+-rw-r--r--  1 nea nea   7314 Nov 30 15:01 G3_HEAD_baseline.txt
+-rw-r--r--  1 nea nea  11202 Nov 30 15:01 G3_HEAD_current.txt
+-rw-r--r--  1 nea nea   1771 Nov 30 15:01 G3_HEAD_runs.txt
+-rw-r--r--  1 nea nea   3105 Nov 30 15:00 G3_worktree_add.txt
+-rw-r--r--  1 nea nea  13031 Nov 30 14:54 G4_list_parser.json
+-rw-r--r--  1 nea nea   2738 Nov 30 14:54 G4_list_parser.txt
+-rw-r--r--  1 nea nea  31960 Nov 30 14:55 G4_off_identity_base.json
+-rw-r--r--  1 nea nea    248 Nov 30 14:55 G4_off_identity_base.txt
+-rw-r--r--  1 nea nea  51110 Nov 30 14:55 G4_off_identity_head.json
+-rw-r--r--  1 nea nea    248 Nov 30 14:55 G4_off_identity_head.txt
+-rw-r--r--  1 nea nea  62785 Nov 30 14:56 G4_off_identity_verdict.json
+-rw-r--r--  1 nea nea    461 Nov 30 14:56 G4_off_identity_verdict.txt
+-rw-r--r--  1 nea nea  11090 Nov 30 14:57 G4_report.txt
+-rw-r--r--  1 nea nea    409 Nov 30 14:56 G4_teardown.txt
+-rw-r--r--  1 nea nea   3653 Nov 30 14:53 G4_truth_table.json
+-rw-r--r--  1 nea nea   1761 Nov 30 14:53 G4_truth_table.txt
+-rw-r--r--  1 nea nea 111518 Nov 30 14:51 G5_G4_matrix_1b.json
+-rw-r--r--  1 nea nea   2793 Nov 30 14:52 G5_G4_matrix_1b_extract.txt
+-rw-r--r--  1 nea nea    246 Nov 30 14:51 G5_G4_matrix_1b_run.txt
+-rw-r--r--  1 nea nea    421 Nov 30 14:52 G5_sha_check.txt
+-rw-r--r--  1 nea nea    319 Nov 30 14:53 G5_sha_check2.txt
+-rw-r--r--  1 nea nea    439 Nov 30 14:48 G5_tree_assert.txt
+-rw-r--r--  1 nea nea   2765 Nov 30 15:06 G5_truth_table_HEAD.tsv
+-rw-r--r--  1 nea nea      0 Nov 30 15:02 G5_truth_table_HEAD_run.txt
+-rw-r--r--  1 nea nea  58049 Nov 30 15:06 G6_m4.json
+-rw-r--r--  1 nea nea   1744 Nov 30 15:06 G6_m4.txt
+-rw-r--r--  1 nea nea   1744 Nov 30 15:06 G6_m4_run.txt
+-rw-r--r--  1 nea nea    497 Nov 30 14:54 G7_clone_assertions.txt
+-rw-r--r--  1 nea nea   3255 Nov 30 14:54 G7_collect_suite.txt
+-rw-r--r--  1 nea nea   2298 Nov 30 14:57 G7_harness_collect.txt
+-rw-r--r--  1 nea nea   4255 Nov 30 14:58 G7_harness_current.txt
+-rw-r--r--  1 nea nea   3049 Nov 30 14:56 G7_harness_help.txt
+-rw-r--r--  1 nea nea   2254 Nov 30 14:57 G7_harness_nodeids.txt
+-rw-r--r--  1 nea nea    118 Nov 30 14:57 G7_harness_run.txt
+-rw-r--r--  1 nea nea    118 Nov 30 15:00 G7_mut_order_green.txt
+-rw-r--r--  1 nea nea    986 Nov 30 15:00 G7_mut_order_red.txt
+-rw-r--r--  1 nea nea    588 Nov 30 14:59 G7_mut_order_shas.txt
+-rw-r--r--  1 nea nea     97 Nov 30 15:01 G7_porcelain_after.txt
+-rw-r--r--  1 nea nea    206 Nov 30 14:56 G7_provenance.txt
+-rw-r--r--  1 nea nea   4951 Nov 30 15:01 G7_receipt.txt
+-rw-r--r--  1 nea nea    806 Nov 30 15:01 G7_stepC_base_and_paths.txt
+-rw-r--r--  1 nea nea   3211 Nov 30 14:54 G7_suite_nodeids.txt
+-rw-r--r--  1 nea nea    118 Nov 30 14:54 G7_suite_run.txt
+-rw-r--r--  1 nea nea   3923 Nov 30 14:59 G8_sweep.txt
+-rw-r--r--  1 nea nea   6127 Nov 30 15:01 G8_verdict.txt
+drwxr-xr-x  2 nea nea   4096 Nov 30 15:02 probes
+-rw-r--r--  1 nea nea   6035 Nov 30 15:02 verdict.txt
