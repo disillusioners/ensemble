@@ -93,16 +93,62 @@ CURRENT_PATH = PLAN_DIR / "phase0_current_tokens.json"
 # Phase 1a — blueprint scope-trimming constants (plan §8, AC10/AC11/AC16/AC17)
 # ---------------------------------------------------------------------------
 
-#: The 7th kill switch (plan §9) — forced alongside the six Phase 0 switches.
-SCOPE_SWITCH = "ENSEMBLE_BLUEPRINT_SCOPE_TRIM"
+#: M7 — the canonical constants are OWNED by the scoper; the harness imports
+#: them instead of re-declaring. A DEFENSIVE fallback keeps this harness
+#: runnable against the PRE-1a tree (no scoper module) for baseline re-capture;
+#: whenever the scoper IS importable the fallback is asserted equal to it.
+_FALLBACK_FLOOR_TOKENS: int = 6
+_FALLBACK_FLOOR_CHARS: int = 40
+_FALLBACK_SCOPE_ENV: str = "ENSEMBLE_BLUEPRINT_SCOPE_TRIM"
+
+try:
+    from daemon.services._blueprint_scope import (  # noqa: E402
+        BLUEPRINT_SCOPE_ENV as SCOPE_SWITCH,
+        FLOOR_CHARS as RULE1_FLOOR_CHARS,
+        FLOOR_TOKENS as RULE1_FLOOR_TOKENS,
+    )
+
+    _SCOPE_CONSTANTS_SOURCE = "daemon.services._blueprint_scope"
+    _SCOPE_CONSTANTS_SELFCHECK: bool | None = (
+        RULE1_FLOOR_TOKENS == _FALLBACK_FLOOR_TOKENS
+        and RULE1_FLOOR_CHARS == _FALLBACK_FLOOR_CHARS
+        and SCOPE_SWITCH == _FALLBACK_SCOPE_ENV
+    )
+    if not _SCOPE_CONSTANTS_SELFCHECK:
+        raise RuntimeError(
+            "M7 self-check FAILED: scoper constants diverged from the harness fallback "
+            f"(FLOOR_TOKENS={RULE1_FLOOR_TOKENS}, FLOOR_CHARS={RULE1_FLOOR_CHARS}, "
+            f"BLUEPRINT_SCOPE_ENV={SCOPE_SWITCH!r})"
+        )
+except ImportError:
+    # PRE-1a tree: the scoper does not exist. Use the frozen literals; the
+    # self-check is SKIPPED (reported as None), not silently assumed.
+    SCOPE_SWITCH = _FALLBACK_SCOPE_ENV
+    RULE1_FLOOR_TOKENS = _FALLBACK_FLOOR_TOKENS
+    RULE1_FLOOR_CHARS = _FALLBACK_FLOOR_CHARS
+    _SCOPE_CONSTANTS_SOURCE = "harness fallback (pre-1a tree — scoper not importable)"
+    _SCOPE_CONSTANTS_SELFCHECK = None
 
 #: The COMMITTED REAL 5-blueprint fixture (plan §8b). Its sha256 is pinned and
 #: VERIFIED on every run — a mismatch is a hard gate failure (AC17).
 REAL_SET_FIXTURE_PATH = (
     _REPO_ROOT / "tests" / "benchmarks" / "fixtures" / "blueprints" / "real-matched-set.json"
 )
-REAL_SET_FIXTURE_SHA256 = "e54732452574cd5fd93a327781f4651380f54904f1150ef3e589a12c655d68ff"
+#: Re-pinned to the SCRUBBED fixture (2026-11-30). The pre-scrub value was
+#: e5473245…; the scrub is CLOSED, so this pin is final.
+REAL_SET_FIXTURE_SHA256 = "1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd"
 REAL_SET_FIXTURE_ROWS = 5
+
+#: The COMMITTED task-text corpus manifest (plan §8c). Pinned so the corpus
+#: identity — not just its per-entry digests — is part of every receipt.
+CORPUS_MANIFEST_SHA256 = "53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60"
+
+#: The COMMITTED τ-calibration artifact (AC13 (i)). Its sha256 rides every
+#: receipt so a calibration drift is visible without re-deriving τ.
+CALIBRATION_SHA256 = "791b164d0143b01381d03fb531dc9409714168a581c0b115a4dcc938209a7282"
+CALIBRATION_PATH = (
+    _REPO_ROOT / "tests" / "benchmarks" / "fixtures" / "blueprints" / "scope-trim-calibration.json"
+)
 
 #: The synthetic single-blueprint fixture is BYTE-PINNED (AC10) — the harness
 #: re-derives the full-verbatim render and asserts its digest every run.
@@ -126,8 +172,8 @@ RECEIVER_OPT_OUT: tuple[str, ...] = ("blueprinter", "kb-writer")
 STALE_TREE_PREFIXES: tuple[str, ...] = ("/home/nea/ensemble-src",)
 
 #: Plan §4.5 rule 1 — the task-text floor ("< 6 tokens or < 40 chars").
-RULE1_FLOOR_TOKENS = 6
-RULE1_FLOOR_CHARS = 40
+#: M7: FLOOR_TOKENS/FLOOR_CHARS are imported from the scoper above (with a
+#: defensive pre-1a fallback); no re-declaration here.
 
 #: AC13 band — the ceiling and the denominator, o200k_base, on the REAL fixture.
 BAND_CEILING_O200K = 3452
@@ -594,7 +640,14 @@ def load_corpus() -> tuple[list[dict[str, Any]], dict[str, Any]]:
             "char_mismatches": [],
             "missing_files": [],
         }
-    manifest = json.loads(CORPUS_MANIFEST_PATH.read_text(encoding="utf-8"))
+    manifest_bytes = CORPUS_MANIFEST_PATH.read_bytes()
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    if manifest_sha != CORPUS_MANIFEST_SHA256:
+        raise FixtureIntegrityError(
+            f"corpus manifest sha256 mismatch: expected {CORPUS_MANIFEST_SHA256}, "
+            f"got {manifest_sha} ({CORPUS_MANIFEST_PATH})"
+        )
+    manifest = json.loads(manifest_bytes)
     entries = manifest.get("entries") or []
     loaded: list[dict[str, Any]] = []
     digest_mismatches: list[dict[str, Any]] = []
@@ -636,6 +689,7 @@ def load_corpus() -> tuple[list[dict[str, Any]], dict[str, Any]]:
         "present": True,
         "path": str(CORPUS_DIR),
         "manifest": str(CORPUS_MANIFEST_PATH),
+        "manifest_sha256": manifest_sha,
         "manifest_version": manifest.get("version"),
         "entries": len(loaded),
         "ids_in_manifest_order": [item["id"] for item in loaded],
@@ -647,7 +701,7 @@ def load_corpus() -> tuple[list[dict[str, Any]], dict[str, Any]]:
 
 
 def render_blueprint_block(
-    matched: list, agent_meta: Any, user_query: str | None = None
+    matched: list[Any], agent_meta: Any, user_query: str | None = None
 ) -> tuple[str, bool]:
     """Render the blueprint block; returns ``(text, scoped_kwarg_accepted)``.
 
@@ -704,7 +758,7 @@ def measure_synthetic_pin() -> dict[str, Any]:
 
 
 def measure_blueprint_per_role(
-    matched: list,
+    matched: list[Any],
     receivers: dict[str, dict[str, Any]],
     scope_query: str,
     progressive: str = "1",
@@ -759,7 +813,7 @@ def _stats(values: list[int]) -> dict[str, Any]:
 
 
 def measure_blueprint_fallback_rate(
-    matched: list,
+    matched: list[Any],
     receivers: dict[str, dict[str, Any]],
     corpus_entries: list[dict[str, Any]],
     corpus_meta: dict[str, Any],
@@ -952,17 +1006,39 @@ def fc9_check(baseline_tokens: int, current_tokens: int) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _default_scope_query() -> tuple[str, str]:
+    """M9/R2 — the DEFINED, REPRODUCIBLE default scope-seam task text.
+
+    CHOICE: the manifest's FIRST entry (``task-01``). It is deterministic under
+    committed manifest order, carries a pinned sha256/chars, and is independent
+    of ambient state — so every receipt states exactly which text it measured.
+    Overrides (``--scope-query`` / ``--scope-query-file``) still win.
+    """
+    entries, _ = load_corpus()
+    if entries:
+        return entries[0]["text"], f"corpus[0] ({entries[0].get('id')})"
+    return "", "empty (no corpus) — rule 1 floor ⇒ full block"
+
+
 def measure_all(
     *,
-    scope_query: str = "",
-    scope_query_source: str = "none",
+    scope_query: str | None = None,
+    scope_query_source: str | None = None,
     blueprint_legs_progressive: str = "1",
     corpus_limit: int = 0,
     context_messages_file: str = "",
     import_guard_prefix: str = "",
     stale_prefixes: tuple[str, ...] = (),
     mode: str = "current",
+    payload_cache_cleared: bool = False,
 ) -> dict[str, Any]:
+    if scope_query is None:
+        resolved_query, resolved_source = _default_scope_query()
+        scope_query = resolved_query
+        if scope_query_source is None:
+            scope_query_source = resolved_source
+    if scope_query_source is None:
+        scope_query_source = "explicit --scope-query"
     schema = measure_schema_per_role()
     snapshot: dict[str, Any] = {
         "basis": {
@@ -1031,6 +1107,13 @@ def measure_all(
         "scope_query_source": scope_query_source,
         "scope_query_sha256": sha256_text(scope_query),
         "scope_query_chars": len(scope_query),
+        "payload_cache_cleared": payload_cache_cleared,
+        "scope_constants_source": _SCOPE_CONSTANTS_SOURCE,
+        "scope_constants_imported": ["BLUEPRINT_SCOPE_ENV", "FLOOR_TOKENS", "FLOOR_CHARS"],
+        "scope_constants_selfcheck": _SCOPE_CONSTANTS_SELFCHECK,
+        "fixture_sha256": REAL_SET_FIXTURE_SHA256,
+        "corpus_manifest_sha256": CORPUS_MANIFEST_SHA256,
+        "calibration_sha256": CALIBRATION_SHA256,
         "forced_switches": {
             key: os.environ.get(key) for key in _PHASE0_SWITCHES + (SCOPE_SWITCH,)
         },
@@ -1269,37 +1352,29 @@ def main(argv: list[str] | None = None) -> int:
 
     # WARNING 3/4 (reviewer): guarantee a clean measurement regardless of
     # ambient env. Baseline runs with ALL switches forced OFF (legacy
-    # behaviour); current runs with ALL switches forced ON. The payload cache is
-    # cleared so a stale cached payload cannot skew the result.
-    try:
-        from daemon.tools._schema_registry import clear_payload_cache
-    except Exception:  # pragma: no cover - defensive
-        clear_payload_cache = None
-    if clear_payload_cache is not None:
-        clear_payload_cache()
+    # behaviour); current runs with ALL switches forced ON.
+    # LOW: the harness is a MEASUREMENT tool — it does NOT mutate production
+    # module state. Each run is a fresh process (cold cache), so there is no
+    # stale payload to clear; the old code swallowed an ImportError and called
+    # clear_payload_cache() silently. Record the fact explicitly instead.
+    _PAYLOAD_CACHE_CLEARED: bool = False
 
     forced = "0" if args.baseline else "1"
     for key in _PHASE0_SWITCHES:
         os.environ[key] = forced
     # The 7th switch (plan §9) joins the forced tuple.
     os.environ[SCOPE_SWITCH] = forced
-    if clear_payload_cache is not None:
-        clear_payload_cache()
 
     # ---- the scope-seam task text -------------------------------------------
-    corpus_entries, corpus_meta = load_corpus()
+    # Overrides win; the default is the single DEFINED corpus[0] query (M9/R2).
     if args.scope_query is not None:
         scope_query = args.scope_query
         scope_query_source = "--scope-query"
     elif args.scope_query_file:
         scope_query = Path(args.scope_query_file).expanduser().read_text(encoding="utf-8")
         scope_query_source = f"--scope-query-file {args.scope_query_file}"
-    elif corpus_entries:
-        scope_query = corpus_entries[0]["text"]
-        scope_query_source = f"corpus[0] ({corpus_entries[0].get('id')})"
     else:
-        scope_query = ""
-        scope_query_source = "empty (no corpus) — rule 1 floor ⇒ full block"
+        scope_query, scope_query_source = _default_scope_query()
 
     try:
         snapshot = measure_all(
@@ -1311,6 +1386,7 @@ def main(argv: list[str] | None = None) -> int:
             import_guard_prefix=str(expected_prefix),
             stale_prefixes=stale_prefixes,
             mode=mode,
+            payload_cache_cleared=_PAYLOAD_CACHE_CLEARED,
         )
     except FixtureIntegrityError as exc:
         print(f"FIXTURE INTEGRITY FAILED: {exc}", file=sys.stderr)
