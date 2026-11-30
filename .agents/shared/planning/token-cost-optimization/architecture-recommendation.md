@@ -719,6 +719,8 @@ To guarantee the **Single-Ownership invariant (REJECT-grade)**, every codebase f
   Wave 0.5 (Phase 1a: Blueprint scope-trim for tool-less roles)
   ├── daemon/services/context_messages.py (sequential edit: Phase 1a scope-trim branch wiring — owner Phase 1a; sequential over Phase 0 QW3/QW5)
   ├── daemon/_env_flag.py (new — owner Phase 1a)
+  ├── daemon/_token_encoder.py (new — owner Phase 1a; neutral leaf, owns the only in-process cl100k_base encoder)
+  ├── daemon/loader.py:1249-1251 (publish_encoder at boot — owner Phase 1a; sequential over loader)
   ├── daemon/services/_blueprint_scope.py (new — owner Phase 1a)
   ├── daemon/tools/_schema_registry.py (one-line env-flag swap only — owner Phase 1a; sequential over Phase 0 QW1)
   ├── daemon/tools/_tail_truncate.py (one-line env-flag swap only — owner Phase 1a; sequential over Phase 0 QW2)
