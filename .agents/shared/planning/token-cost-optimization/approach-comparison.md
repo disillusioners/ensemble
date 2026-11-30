@@ -98,8 +98,6 @@ How should project blueprints (~25,000 chars / ~6,240 tokens) be surfaced into a
 
 **Row D (P3) — RATIFIED + IMPLEMENTED (Phase 0):** the "≤450 tokens index" / "<900 tokens per agent" cells are **superseded by measurement — 512 tok o200k_base / 519 tok cl100k_base** for the compact index (real 5-set); the tool-presence precondition (pointer only for roles whose `tools.allow` grants `blueprint`) and the tool-less-role path are governed by **phase1a-plan.md** (the authoritative copy).
 
-**Row A — RATIFIED + IMPLEMENTED (Phase 0):** the monolithic cost is the measured **6,905 tok o200k_base / 6,864 tok cl100k_base** full block across **53 of 55 receivers** (persistent — re-paid every turn), replacing the ~6.2k / 55-of-57 estimate. **Row D (P3) — RATIFIED + IMPLEMENTED (Phase 0):** the compact index is emitted **only for roles whose `tools.allow` grants the `blueprint` category** (tool-presence precondition — `context_messages.py:2299-2318`, branch `:2333`); roles without it are governed by Phase 1a (phase1a-plan.md).
-
 ---
 
 ## 5. Decision 4: Historical ToolMessage Compaction
