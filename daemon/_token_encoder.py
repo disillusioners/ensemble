@@ -23,10 +23,13 @@ The encoder is **published**, not resolved, on the hot path:
   sample. A token covers at least one byte, so ``tokens <= byte_length(text)``
   is the provable upper bound; multiplying byte-length by 1 (i.e. returning
   the byte length) would be the tightest provable bound but is far too
-  conservative for the rule-8 shortcut. We therefore use a byte-basis estimate
-  of ``ceil(byte_length / 3)`` — the same 3-chars-per-token ratio as the
-  previous chars/3 fallback, now measured in BYTES so multibyte (CJK) text
-  is counted correctly (the previous chars/3 UNDER-counted CJK because it
+  conservative for the rule-8 shortcut. We therefore use a byte-basis
+  estimate of ``ceil(byte_length / _CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN)``
+  — that module constant is the SINGLE source of truth for the ratio (it is
+  ``2`` bytes per token today) and it is named here, rather than restated as
+  a literal, so this text cannot drift out of sync with the implementation.
+  The estimate is measured in BYTES so multibyte (CJK) text is counted
+  correctly (the previous chars/3 fallback UNDER-counted CJK because it
   counted characters, not bytes). A ONE-TIME WARNING is emitted the first
   time the estimator is used.
 """
@@ -57,10 +60,6 @@ _CONSERVATIVE_WARNED: bool = False
 #: The module-level lock guarding publication.
 _LOCK = threading.Lock()
 
-#: The conservative estimator's byte ratio. A token is at least one byte, so
-#: the byte length is a provable upper bound; dividing by 3 keeps the
-#: estimate in the same ballpark as the previous chars/3 fallback while
-#: being CJK-safe (byte length, not character length).
 #: Byte ratio for :func:`estimate_tokens_conservative`. A token covers at
 #: least one byte, so the byte length is a provable upper bound; dividing
 #: by 2 (not 3) keeps the estimate conservative (over-counting) for both
@@ -162,13 +161,16 @@ def warm_encoder(timeout_s: float = 5.0) -> bool:
 def estimate_tokens_conservative(text: str) -> int:
     """CJK-safe conservative token estimate. Never touches tiktoken.
 
-    Returns ``ceil(byte_length / 3)`` — the same 3-chars-per-token ratio as
-    the previous chars/3 fallback, now measured in BYTES so multibyte (CJK)
-    text is counted correctly (the previous chars/3 UNDER-counted CJK because
-    it counted characters, not bytes). A token covers at least one byte, so
-    ``estimate <= byte_length`` is a provable upper bound; dividing by 3
-    keeps the estimate in the same ballpark as the previous fallback while
-    being CJK-safe. The estimator OVER-counts relative to cl100k_base, so
+    Returns ``ceil(byte_length / _CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN)``
+    — that module constant is the SINGLE source of truth for the byte ratio
+    (it is ``2`` bytes per token today) and it is named here rather than
+    restated as a literal, so this text cannot drift out of sync with the
+    implementation. The estimate is measured in BYTES so multibyte (CJK)
+    text is counted correctly (the previous chars/3 fallback UNDER-counted
+    CJK because it counted characters, not bytes). A token covers at least
+    one byte, so ``estimate <= byte_length`` is a provable upper bound; the
+    ratio keeps the estimate conservative (over-counting) for both ASCII
+    code and CJK. The estimator OVER-counts relative to cl100k_base, so
     ``estimate_tokens_conservative(text) >= tiktoken_cl100k_count(text)``.
 
     Emits a ONE-TIME WARNING the first time it is used.
