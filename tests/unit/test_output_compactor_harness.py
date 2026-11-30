@@ -230,7 +230,33 @@ class TestReceiptHasNoHostPaths:
 # ---------------------------------------------------------------------------
 
 
-class TestFastHelpers:
+class TestScrubSourceOfTruth:
+    """The harness's AC1 scrub check and the builder's rescan must agree."""
+
+    def test_agreement_on_committed_corpus(self) -> None:
+        entries, _facts = h.load_corpus()
+        harness_counts = h._scrub_check(entries)
+        builder_counts = {cls: 0 for cls in h.build_output_corpus.CLASSES}
+        builder_counts["uuid"] = 0
+        for entry in entries:
+            for cls, n in h.build_output_corpus.rescan(entry["text"]).items():
+                builder_counts[cls] += int(n)
+            builder_counts["uuid"] += len(h.build_output_corpus.UUID.findall(entry["text"]))
+        for cls in h.build_output_corpus.CLASSES:
+            assert harness_counts[cls]["hit_count"] == builder_counts[cls], cls
+            assert harness_counts[cls]["hit_count"] == 0, cls
+        assert harness_counts["uuid"]["hit_count"] == builder_counts["uuid"]
+
+    def test_negative_control_source_ref_is_not_a_port(self) -> None:
+        assert h.build_output_corpus.rescan("waiting.pyx:241: in x")["host_port"] == 0
+
+    def test_negative_control_real_port_is_a_hit(self) -> None:
+        assert h.build_output_corpus.rescan("localhost:8079")["host_port"] == 1
+
+    def test_scrub_check_delegates_to_builder(self) -> None:
+        loaded = [{"file": "x.txt", "text": "localhost:8079 and waiting.pyx:241: in x\n"}]
+        hits = h._scrub_check(loaded)
+        assert hits["host_port"]["hit_count"] == 1
     def test_estimator_stamp_is_the_single_source(self) -> None:
         stamp = hc.estimator_stamp()
         assert stamp["estimator"] == "tiktoken 0.12.0"

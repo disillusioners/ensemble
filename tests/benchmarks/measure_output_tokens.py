@@ -78,6 +78,8 @@ _REPO_ROOT = resolve_tree_root(__file__, levels=2)
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+import build_output_corpus  # noqa: E402  (single source of truth for §6.3 scrub classes)
+
 import tiktoken  # noqa: E402  (import after sys.path setup)
 
 _ENCODINGS = {b: tiktoken.get_encoding(b) for b in BASES}
@@ -151,93 +153,16 @@ CAVEAT = (
     "is PARTLY SUPPORTED (pytest) / REFUTED (git)."
 )
 CAVEAT_TAG = "[CORPUS-RELATIVE §1.5]"
-
-# §6.3 scrub classes — re-scanned by the harness, never trusted from prose.
-# Patterns are deliberately precise to avoid false positives on sha256 lines,
-# long node ids and file:line references. No matched text is ever printed.
-SCRUB_PATTERNS: dict[str, re.Pattern[str]] = {
-    "ipv4": re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])"),
-    "credential_url": re.compile(
-        r"\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s/@:]+:[^\s/@]+@[^\s]+"
-    ),
-    "secret_assignment": re.compile(
-        r"(?i)\b(?:api[_-]?key|secret|password|passwd|token|credential|private[_-]?key)\b"
-        r"\s*[:=]\s*(?!\s)(?:['\"]?)[A-Za-z0-9_\-+/]{6,}"
-    ),
-}
-# Correction 3 — the 1a-style port classifier. A dotted token whose final
-# component is a KNOWN SOURCE-FILE EXTENSION is a file:line anchor, NOT a host.
-_SOURCE_EXTS: frozenset[str] = frozenset(
-    {
-        ".py", ".md", ".json", ".txt", ".sh", ".sql", ".ts", ".js", ".yml",
-        ".yaml", ".cfg", ".ini", ".toml", ".log", ".diff", ".tsv", ".out",
-        ".jsonl", ".csv", ".rst", ".html", ".css", ".xml", ".lock",
-    }
-)
-_IPV4_LITERAL_RE = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
-# P1 — number follows a host token (localhost / IPv4 / non-source dotted token).
-_HOSTISH_PORT_RE = re.compile(
-    r"\b(?P<host>localhost|(?:\d{1,3}\.){3}\d{1,3}|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)"
-    r":(?P<port>\d{2,5})\b",
-    re.IGNORECASE,
-)
-# P2 — the word `port` immediately precedes the number (incl. `PORT=`, `port **N**`).
-_P2_WORD_PORT_RE = re.compile(r"\bport\b\s*[:=]?\s*\*{0,2}\d{2,5}\b", re.IGNORECASE)
-# P3 — a parenthesised bare number, scoped to a port context (after `:` or a
-# port keyword). A bare `(13)` node count or `range(100)` is NOT a port.
-_P3_PAREN_PORT_RE = re.compile(
-    r"(?::\s*|\b(?:port|listen|bind|host)\b[^\n]{0,30})\(\d{2,5}\)", re.IGNORECASE
-)
-# Orphan-host — the host was already replaced by a placeholder.
-_ORPHAN_HOST_RE = re.compile(
-    r"<[a-z0-9_-]*(?:host|ipv4|port|pg-host)[a-z0-9_-]*>\s*:?\s*\d{2,5}\b",
-    re.IGNORECASE,
-)
+# ---------------------------------------------------------------------------
+# §6.3 scrub classes — ONE SOURCE OF TRUTH: build_output_corpus (the corpus
+# builder). The harness RETIRED its own copies (SCRUB_PATTERNS, _SOURCE_EXTS,
+# _host_port_scan/_hits, _P2_WORD_PORT_RE, _ORPHAN_HOST_RE, _UUID_RE,
+# SCRUB_SCANNERS) in this fix round — they had drifted from the builder (the
+# ``.pyx:241`` / ``token: str) -> bool:`` over-redaction mismatch). The builder's
+# ``rescan()`` is the only scanner; the audit-only UUID regex comes from there too.
+# ---------------------------------------------------------------------------
 
 
-def _host_port_scan(text: str) -> tuple[int, int]:
-    """Return ``(port_hits, filtered_source_line_anchors)``.
-
-    P1 classifies each ``host:NNNN`` match: a dotted token ending in a known
-    source extension is a file:line anchor and is FILTERED (counted separately,
-    never asserted as a port). P2/P3/orphan add their own hits.
-    """
-    hits = 0
-    filtered = 0
-    for match in _HOSTISH_PORT_RE.finditer(text):
-        host = match.group("host")
-        if host.lower() == "localhost" or _IPV4_LITERAL_RE.fullmatch(host):
-            hits += 1
-            continue
-        final_ext = "." + host.rsplit(".", 1)[-1].lower()
-        if final_ext in _SOURCE_EXTS:
-            filtered += 1  # file:line source anchor — NOT a port
-        else:
-            hits += 1
-    hits += len(_P2_WORD_PORT_RE.findall(text))
-    hits += len(_P3_PAREN_PORT_RE.findall(text))
-    hits += len(_ORPHAN_HOST_RE.findall(text))
-    return hits, filtered
-
-
-def _host_port_hits(text: str) -> int:
-    return _host_port_scan(text)[0]
-
-
-# Correction 2 — the Emperor's expanded scrub classes. UUID is scanned too.
-_UUID_RE = re.compile(
-    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
-    re.IGNORECASE,
-)
-SCRUB_SCANNERS: dict[str, Any] = {
-    "ipv4": lambda t: len(SCRUB_PATTERNS["ipv4"].findall(t)),
-    "credential_url": lambda t: len(SCRUB_PATTERNS["credential_url"].findall(t)),
-    "secret_assignment": lambda t: len(SCRUB_PATTERNS["secret_assignment"].findall(t)),
-    # host_port is the FULL P1/P2/P3/orphan classifier above; P2 and orphan are
-    # folded in here (they are port classes, not separate raw-regex classes).
-    "host_port": _host_port_hits,
-    "uuid": lambda t: len(_UUID_RE.findall(t)),
-}
 
 MARKER_RE = re.compile(r"^compacted:\s*(\d+)\s+lines\s*->\s*(\d+)\s*$", re.MULTILINE)
 EXIT_CODE_RE = re.compile(r"\bEXIT CODE:\s*-?\d+\b")
@@ -458,7 +383,8 @@ def _empty_corpus_facts() -> dict[str, Any]:
         "note": "corpus fixture not present yet — BEFORE-side numbers are EMPTY (no fabrication)",
         "selection_mismatches": [],
         "entry_mismatches": [],
-        "scrub_hits": {},
+        "scrub_hits": {cls: {"hit_count": 0, "locations": []} for cls in build_output_corpus.CLASSES}
+        | {"uuid": {"hit_count": 0, "locations": []}},
         "git_residency": {
             "entries_checked": 0,
             "tracked": 0,
@@ -591,26 +517,35 @@ def _load_entry_text(
 
 
 def _scrub_check(loaded: list[dict[str, Any]]) -> dict[str, Any]:
-    """§6.3 + corrections 2/3 — rescan the STORED bytes with the CLASSIFIER.
+    """§6.3 — rescan the STORED bytes via the builder's SINGLE source of truth.
 
+    Delegates to ``build_output_corpus.rescan`` per line; the 6 builder class
+    names are the only scrub classes. UUID is an audit-only class (the builder
+    has a matching ``UUID`` regex) and is reported but is not a scrub class.
     Counts only; never prints matched text (a hit could itself be a secret).
     """
-    scrub_hits: dict[str, dict[str, Any]] = {}
-    filtered_anchors = 0
-    for cls, scanner in SCRUB_SCANNERS.items():
-        hits: list[dict[str, Any]] = []
-        for item in loaded:
-            for lineno, line in enumerate(item["text"].splitlines(), 1):
-                n = scanner(line)
-                if cls == "host_port":
-                    filtered_anchors += _host_port_scan(line)[1]
+    scrub_hits: dict[str, dict[str, Any]] = {
+        cls: {"hit_count": 0, "locations": []} for cls in build_output_corpus.CLASSES
+    }
+    scrub_hits["uuid"] = {"hit_count": 0, "locations": []}
+    for item in loaded:
+        for lineno, line in enumerate(item["text"].splitlines(), 1):
+            counts = build_output_corpus.rescan(line)
+            for cls in build_output_corpus.CLASSES:
+                n = int(counts.get(cls, 0))
                 if n:
-                    hits.append({"file": item["file"], "line": lineno, "count": n})
-        scrub_hits[cls] = {"hit_count": sum(h["count"] for h in hits), "locations": hits[:20]}
-    scrub_hits["host_port"]["filtered_source_line_anchors"] = filtered_anchors
-    scrub_hits["host_port"]["classifier"] = (
-        "P1(host+ext-aware)/P2(word port)/P3(port-context paren)/orphan-host"
-    )
+                    scrub_hits[cls]["hit_count"] += n
+                    if len(scrub_hits[cls]["locations"]) < 20:
+                        scrub_hits[cls]["locations"].append(
+                            {"file": item["file"], "line": lineno, "count": n}
+                        )
+            u = len(build_output_corpus.UUID.findall(line))
+            if u:
+                scrub_hits["uuid"]["hit_count"] += u
+                if len(scrub_hits["uuid"]["locations"]) < 20:
+                    scrub_hits["uuid"]["locations"].append(
+                        {"file": item["file"], "line": lineno, "count": u}
+                    )
     return scrub_hits
 
 
@@ -1225,9 +1160,12 @@ def build_snapshot(mode: str, args: argparse.Namespace) -> dict[str, Any]:
     adapter = CompactorAdapter() if mode == "current" else CompactorAdapter.__new__(CompactorAdapter)
     if mode == "baseline":
         adapter.present = False
-        adapter.note = "baseline mode — the compactor is deliberately not invoked"
+        adapter.note = "before-side only — the compactor is not imported in baseline mode"
         adapter.entrypoint = None
         adapter.error = None
+        adapter.mode = "baseline"
+    else:
+        adapter.mode = "current"
 
     m1 = measure_m1_m2(entries, adapter)
     snapshot: dict[str, Any] = {
@@ -1249,6 +1187,7 @@ def build_snapshot(mode: str, args: argparse.Namespace) -> dict[str, Any]:
         "tree_resolution": stamp,
         "compactor": {
             "present": adapter.present,
+            "mode": getattr(adapter, "mode", "current" if mode == "current" else "baseline"),
             "entrypoint": adapter.entrypoint,
             "note": adapter.note,
             "error": adapter.error,
@@ -1311,12 +1250,7 @@ def print_summary(snapshot: dict[str, Any], label: str) -> None:
         f"entry_mismatches={len(corpus.get('entry_mismatches', []))} {CAVEAT_TAG}"
     )
     for cls, info in corpus.get("scrub_hits", {}).items():
-        extra = (
-            f" (filtered source-line anchors={info['filtered_source_line_anchors']})"
-            if "filtered_source_line_anchors" in info
-            else ""
-        )
-        print(f"scrub {cls}: {info['hit_count']} hits{extra} {CAVEAT_TAG}")
+        print(f"scrub {cls}: {info['hit_count']} hits {CAVEAT_TAG}")
     residency = corpus.get("git_residency", {})
     print(
         f"git-residency: checked={residency.get('entries_checked', 0)} "
