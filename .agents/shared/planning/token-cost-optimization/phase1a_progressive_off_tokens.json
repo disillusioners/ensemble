@@ -7,9 +7,10 @@
   },
   "basis_1a": {
     "blueprint_legs_progressive": "0",
-    "calibration_sha256": "791b164d0143b01381d03fb531dc9409714168a581c0b115a4dcc938209a7282",
-    "context_messages_file": "<worktree>/daemon/services/context_messages.py",
-    "corpus_manifest_sha256": "53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60",
+    "calibration_sha256": "93bbb235b796e020361c9cb377774cf68ff2c8ed755a34276de0edde006c3451",
+    "context_messages_module_path": "daemon/services/context_messages.py",
+    "context_messages_sha256": "ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a",
+    "corpus_manifest_sha256": "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377",
     "encodings": [
       "cl100k_base",
       "o200k_base"
@@ -24,16 +25,11 @@
       "ENSEMBLE_SKILL_DEDUP_TURN1": "1",
       "ENSEMBLE_SLIM_TOOL_DOCSTRINGS": "1"
     },
-    "import_guard_expected_prefix": "<worktree>",
     "import_guard_passed": true,
-    "import_guard_stale_prefixes": [
-      "<stale-tree>"
-    ],
     "mode": "current",
     "payload_cache_cleared": false,
     "primary_encoding": "cl100k_base",
     "python": "3.13.15",
-    "repo_root": "<worktree>",
     "scope_constants_imported": [
       "BLUEPRINT_SCOPE_ENV",
       "FLOOR_TOKENS",
@@ -46,7 +42,8 @@
     "scope_query_source": "corpus[0] (task-01)",
     "scope_switch": "ENSEMBLE_BLUEPRINT_SCOPE_TRIM",
     "serialization": "json.dumps(sort_keys=True, separators=(',', ':'))",
-    "tiktoken_version": "0.12.0"
+    "tiktoken_version": "0.12.0",
+    "tree_under_test_is_worktree": true
   },
   "blueprint_fallback_rate": {
     "aggregate": {
@@ -85,7 +82,7 @@
       "digest_mismatches": [],
       "entries": 28,
       "manifest": "<worktree>/tests/benchmarks/fixtures/task_texts/manifest.json",
-      "manifest_sha256": "53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60",
+      "manifest_sha256": "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377",
       "manifest_version": 1,
       "missing_files": [],
       "note": "",
