@@ -32,10 +32,12 @@
 #                       with the read budget deliberately widened
 #                       in-process the harness MUST report a violation.
 #   L5 RETIRED GUARDS — the shipped admission prose names the LIVE cap
-#                       ("at 1024 active") and bakes NONE of the
-#                       retired values (64 / 256 / 512); no "<active_cap>"
-#                       placeholder survives; no retired literal is baked
-#                       into the shipped cap constant site.
+#                       ("at <active_cap> active", the module
+#                       constant's live value — 2048 today) and
+#                       bakes NONE of the retired values
+#                       (64 / 256 / 512 / 1024); no "<active_cap>"
+#                       placeholder survives; no retired literal is
+#                       baked into the shipped cap constant site.
 #   L6 COMMITTED PINS — the repository's own committed pins for this
 #                       contract (tests/unit/services/test_pok_injection_unit.py
 #                       ::TestCapIndependenceReadBudget) are green.
