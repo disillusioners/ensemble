@@ -1,6 +1,6 @@
 # RESULTS — bash-tool orphan reaper functional verification
 
-Worktree: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-bash-tool-orphan-reaper`
+Worktree: `<abs-path>`
 Branch: `feature/bash-tool-orphan-reaper` @ `349e526a6` (fix `2b3a7cd99` on `b585503a5`, base `cbafcc8d9`)
 Date: 2026-10-31
 Gate: functional verification (implementation already passed adversarial review)
@@ -29,7 +29,7 @@ Union: 497 nodes = **494 passed / 2 failed / 1 skipped**. (Developer claim "494 
 
 Audited (verbatim assertions captured in dispatch evidence): C1 tid zero-env-read pins (spy on the real module leaf seam `verify_member_env`), C2 absolute-veto inversion (negative outcome + zero-signal fence), M3 stamp-tolerance knob clamp (direct parse-path), D9 fail-closed None/unparseable start ⇒ refused, OFF zero-read (spy repo call lists + `not_called`), stamp byte-contract (real `asyncio.create_subprocess_shell` env + real `ps eww` read-back in boot pack), TERM→grace→KILL ladder order (census instrument + real-process legs).
 
-Mutation legs (scratch clone, import-proof `/private/tmp/reaper-mut-audit/daemon/__init__.py`; killed = exit EXACTLY 1 + FAILED summary):
+Mutation legs (scratch clone, import-proof `/private<scratch>`; killed = exit EXACTLY 1 + FAILED summary):
 
 | Leg | Mutation | Baseline | Mutated | Reverted |
 |---|---|---|---|---|
@@ -41,7 +41,7 @@ Coverage note (🟢, not blocking): the D9 **start-tolerance** knob (`start_tole
 
 ## Live-behavior leg (real process, actual bash tool path)
 
-Harness `/tmp/reaper-live/harness.py` (self-timeout 240s; outer 300s). **LEG1 15/15 PASS, LEG2 11/11 PASS.**
+Harness `<scratch>` (self-timeout 240s; outer 300s). **LEG1 15/15 PASS, LEG2 11/11 PASS.**
 
 - LEG1 (master ON, default): tool wall 0.03s exit 0; burner pid 43015 alive, pgid 43014; `ps eww` child env carries `ENSEMBLE_BASH_TRACKING_ID=21b58ef7d0624029a880a9a1125a1104` == row.tracking_id; exactly one OPEN row (pid=43014, pgid=43014, boot_id=514c6cd714f54f3c92598c3723f8a12f, daemon_pid=42999, reaped_at IS NULL); RAM bucket empty post-tool ⇒ durable tier does the kill (Path A); `cleanup_instance` → burner dead in 0.00s, row reaped `reaped_at=2026-10-31T19:38:38.516653+00:00`, `reaped_by='terminal-tier@42999'`.
 - LEG2 (`ENSEMBLE_BASH_ORPHAN_REAPER=0`): switch parses OFF; tool still succeeds; child env carries NO stamp; scratch.db has ZERO rows; `cleanup_instance` no-op (burner alive); repo spy reads=[] writes=[].
@@ -52,7 +52,7 @@ Harness `/tmp/reaper-live/harness.py` (self-timeout 240s; outer 300s). **LEG1 15
 | Red | Classification | Evidence |
 |---|---|---|
 | TestScenarioFNohupGrandchild::test_nohup_grandchild_killed_by_killpg | **PRE-EXISTING** (pre-adjudicated A/B/A at base `cbafcc8d9`) | brief; reproduced identically (PA/177P) in P3 |
-| tests/tools/test_bash_registry.py:176 TestCleanupAll::test_cleanup_all_isolates_per_instance_failures | **BRANCH-CAUSED** | base clone @ cbafcc8d9: `15 passed`, node PASS; HEAD clone: `1 failed` `assert 0 == 2`; test file byte-identical both legs (sha256 `8c5f9198…`); bash.py base `2227d26c…` vs HEAD `27cfb080…`; `reaped_by` grep absent at base, present HEAD (:500/:519/:550/:568/:597); import-proof both legs (`/private/tmp/reaper-base-leg/daemon/__init__.py`, `/private/tmp/reaper-head-leg/daemon/__init__.py`) |
+| tests/tools/test_bash_registry.py:176 TestCleanupAll::test_cleanup_all_isolates_per_instance_failures | **BRANCH-CAUSED** | base clone @ cbafcc8d9: `15 passed`, node PASS; HEAD clone: `1 failed` `assert 0 == 2`; test file byte-identical both legs (sha256 `8c5f9198…`); bash.py base `2227d26c…` vs HEAD `27cfb080…`; `reaped_by` grep absent at base, present HEAD (:500/:519/:550/:568/:597); import-proof both legs (`/private<scratch>`, `/private<scratch>`) |
 
 Fix (owner = developer, separate from this gate): add `reaped_by: str = "terminal-tier"` (or `**kwargs`) to the test's local stub `cleanup_instance`; re-run P2 → expected 46/46. Do NOT fix on this gate.
 
@@ -60,7 +60,7 @@ Fix (owner = developer, separate from this gate): add `reaped_by: str = "termina
 
 - Pack scripts: `test/packs/bash_spawn_reaper_feature_test.sh`, `bash_tool_family_unit_test.sh`, `reaper_touched_families_integration_test.sh`, `reaper_nmatrix_support_unit_test.sh`, `bash_spawn_repository_pg_test.sh` (all chmod +x, `bash -n` clean, dual-layer timeout, RESULT trap).
 - PACKS.md: rows registered in the commission block above.
-- Live harness: `/tmp/reaper-live/harness.py` (ephemeral, /tmp).
+- Live harness: `<scratch>` (ephemeral, `<scratch>`).
 - Reviewed tree: source+test files byte-identical to HEAD (gate made no edits); only additions = 5 pack scripts + this RESULTS doc (+ PACKS.md rows). Left uncommitted intentionally — giter owns the branch (mission Phase B merge pending); porcelain delta documented here.
 
 ---
@@ -95,7 +95,7 @@ Round-2 invocation totals: **497 passed / 1 failed (pre-existing nohup) / 1 skip
 - Enumeration site: unexpected raise ⇒ candidate dropped (`continue`), log token `outcome=refused:env-verify-error — never kill-unverified`.
 - Row-level pin `test_env_verify_raise_refused_fail_safe` includes the **zero-signal fence** (`assert all(sig == 0 …)`); mutation (refuse→kill-permitted polarity) ⇒ **EXIT 1**, `UNEXPECTED KILLPG: os.killpg(777080, 15)`, reverted GREEN.
 - Enumeration pin `test_env_verify_raise_skips_candidate_fail_safe` asserts `out == []` + log text (no kill path exists to fence — appropriately scoped); mutation (skip→include) ⇒ **EXIT 1**, `assert [(5031, 'aaaa…')] == []`, reverted GREEN.
-- Scratch clone import-proof: `/private/tmp/reaper-e-mut/daemon/__init__.py`; full-file GREEN control after reverts: `135 passed in 1.34s`; reviewed `daemon/`+`tests/` porcelain empty.
+- Scratch clone import-proof: `/private<scratch>`; full-file GREEN control after reverts: `135 passed in 1.34s`; reviewed `daemon/`+`tests/` porcelain empty.
 
 ### Verdict — confirmation round
 

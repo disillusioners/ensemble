@@ -1,9 +1,9 @@
 # Group-Chat P6 — Independent Tester Gate, FOCUSED RE-GATE #2 @ `7e0cd2db0`
 
-- **Lane**: `feature/group-chat-p6` @ **`7e0cd2db0`** (approver-blocker remediation commits over the `5d13a1c6c` lineage). Worktree `/home/nea/ensemble-src-wt-group-chat-p6`; tree clean before/after every leg; **validate-only — no fixes, no code edits, no commits by the gate** (tester docs committed separately, `--only` idiom).
+- **Lane**: `feature/group-chat-p6` @ **`7e0cd2db0`** (approver-blocker remediation commits over the `5d13a1c6c` lineage). Worktree `<worktree>`; tree clean before/after every leg; **validate-only — no fixes, no code edits, no commits by the gate** (tester docs committed separately, `--only` idiom).
 - **Lineage**: gate FAIL net-new 6 @ `e6d984272` → re-gate #1 PASS-WITH-NOTES @ `5d13a1c6c` (9 notes incl. N-1 doc drift) → **this re-gate #2 @ `7e0cd2db0`** after the approver's gate (1 code blocker + 4 ledger-text blockers, all remediated by the lane).
 - **VERDICT: ✅ PASS — P6 TESTING AXIS CLOSED.** All 13 legs green, **0 findings** (record notes only, none blocking). The approver's GC fail-safe blocker — which was my N-1 doc-drift finding promoted to code — is fixed in code, measured end-to-end, and mutation-proven.
-- **Workers**: 13 dispatches, **0 re-dispatches, 0 failures, 0 terminations**. Evidence: `/tmp/gc_p6_gate/rg2_*`, `/tmp/scratchpad/`, `/tmp/probe/`, `/tmp/gc_p6_reagate_check3/`, `/tmp/scratch-ledger-gate/`, `/tmp/gc_p6_room_mutation*`.
+- **Workers**: 13 dispatches, **0 re-dispatches, 0 failures, 0 terminations**. Evidence: `<scratch>*`, `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>*`.
 
 ## §1 GC FAIL-SAFE (the approver's code blocker) — ✅ PASS (a–d)
 
@@ -33,7 +33,7 @@ Exactly ONE consume site (`daemon/tools/room.py:755` `post_cap.charge`); the dup
 
 ## §5 MUTATION PACK — ✅ PASS 9/9 + SELFTEST-ON-COPY PROOF
 
-9/9 legs (GC-M01..M09, incl. the 3 new: size-ceiling, joined-room-name module, shared-primitive module), each RED via its named marker and restored byte-identically; manifest over 5 files attests byte-identity; independent `--verify` CLEAN; `--selftest` non-vacuous (detects a planted byte in the COPY; PRE-PLANT sha recorded mid-run proves the manifest precedes the plant). **Corruption-risk proof:** SIGTERM landed inside the planted window → `daemon/tools/room.py` sha `f502308a…87b07b` **UNCHANGED**; the planted byte visibly resides in the `/tmp` COPY (`room.py.probe`); copy mechanism at `group_chat_room_mutation_matrix_test.py:526-530` (production only READ); tree porcelain empty, import OK.
+9/9 legs (GC-M01..M09, incl. the 3 new: size-ceiling, joined-room-name module, shared-primitive module), each RED via its named marker and restored byte-identically; manifest over 5 files attests byte-identity; independent `--verify` CLEAN; `--selftest` non-vacuous (detects a planted byte in the COPY; PRE-PLANT sha recorded mid-run proves the manifest precedes the plant). **Corruption-risk proof:** SIGTERM landed inside the planted window → `daemon/tools/room.py` sha `f502308a…87b07b` **UNCHANGED**; the planted byte visibly resides in the `<scratch>` COPY (`room.py.probe`); copy mechanism at `group_chat_room_mutation_matrix_test.py:526-530` (production only READ); tree porcelain empty, import OK.
 
 ## §6 LEDGER GATE — ✅ PASS 5/5 (mutation-proven)
 

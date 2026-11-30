@@ -1,11 +1,11 @@
 # Tester Code Gate — HEAD Leg: scheduled-fire supervisor receipt-truth fix
 
 Date: 2026-11-28 (UTC)
-Worktree: `/home/nea/ensemble-src-wt-sched-supervisor`
+Worktree: `<worktree>`
 Branch: `fix/scheduled-fire-supervisor-receipt`
 HEAD: `de0a07b1970ad7936c318bf112ff9c9cf2768601`
 Mode: READ-ONLY code gate (no file modified, no commit, no push, no stage, no promote, no live/dev DB writes; hermetic SQLite only)
-Tester instance: `32b33c28-9bcc-44d3-a91c-1b5a307ef327`
+Tester instance: `<uuid>`
 
 ## Verdict
 
@@ -15,7 +15,7 @@ Tester instance: `32b33c28-9bcc-44d3-a91c-1b5a307ef327`
 
 Rule #1 (NO ENV-DUMP COMMANDS) acknowledged and enforced across every dispatched worker: no `env`, `printenv`, `set`, `export -p`, `declare -x`, or `env | grep` was run by any agent; non-secret knobs read only via `printf '%s\n' "${VAR:-}"`-style access; `.env` checked only by `stat` + `grep -q` (no values printed). Rule #2 (no `#` inside backslash continuation) and Rule #3 (`cd` first, `.venv/bin/python`, `ENSEMBLE_SELF_ENV=dev`, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned, per-variable `env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT`) enforced on every command.
 
-## 1. Provenance (worker `02d5aad9-c0cc-4afd-b045-b9805d36773d`)
+## 1. Provenance (worker `<uuid>`)
 
 ```
 $ git rev-parse HEAD
@@ -32,8 +32,8 @@ $ git status --porcelain
 ```
 $ .venv/bin/python -c "import sys, daemon, daemon.graph; print(sys.version); print(daemon.__file__); print(daemon.graph.__file__)"
 3.14.7 (main, Aug 14 2026, 15:35:28) [Clang 22.1.3 ]
-/home/nea/ensemble-src-wt-sched-supervisor/daemon/__init__.py
-/home/nea/ensemble-src-wt-sched-supervisor/daemon/graph.py
+<worktree>/daemon/__init__.py
+<worktree>/daemon/graph.py
 ```
 PROVENANCE-SAFE: both `daemon` paths resolve inside the gated worktree.
 
@@ -62,7 +62,7 @@ SUMMARY: 48 passed, 7 warnings in 54.42s
 RESULT: PASS
 PACK_EXIT=0
 ```
-(warnings elided in this copy — 7 pre-existing deprecations: langchain_core Pydantic V1 on 3.14, SQLAlchemy sqlite datetime adapter; full capture `/tmp/por_b3_gate_verbatim.txt`.)
+(warnings elided in this copy — 7 pre-existing deprecations: langchain_core Pydantic V1 on 3.14, SQLAlchemy sqlite datetime adapter; full capture `<scratch>`.)
 
 ### `test/packs/por_b4_stale_running_sweep_unit_test.sh` (workers `43023acd…` first run 80/80 in 17.97s; verbatim re-run `c01d9a45…`)
 ```
@@ -79,7 +79,7 @@ SUMMARY: 80 passed, 1 warning in 16.48s
 RESULT: PASS
 PACK_EXIT=0
 ```
-(`/tmp/por_b4_gate_verbatim.txt`, sha256 `2dd1eb6223a1e9d7099f3f1278a1f75c632eb9f601838668416896a1b4a8ef75`.)
+(`<scratch>`, sha256 `2dd1eb6223a1e9d7099f3f1278a1f75c632eb9f601838668416896a1b4a8ef75`.)
 
 ## 3. Per-file test table (direct runs: `timeout 300 … -q -p no:randomly -p no:xdist --tb=short -rfs --color=no`)
 
@@ -106,7 +106,7 @@ Node IDs (all PASSED) in `tests/unit/services/test_supervisor_riders_b4_pins.py:
 
 Also green under `-v -rA`: `test_scheduled_fire_supervisor_pins.py::TestReceiptTruthLane` 12/12.
 
-Clause (e) non-vacuity (runtime-only perturbation, no repo mutation; `/tmp/gate_clause_e_nonvacuity.py`):
+Clause (e) non-vacuity (runtime-only perturbation, no repo mutation; `<scratch>`):
 - A as-written → GREEN (`skipped_delivery_in_flight=1`, `terminal_dead_lineage=0`, `terminal_cap=0`, `terminalized=[]`).
 - B JobItem evidence blinded → RED (`skipped_delivery_in_flight` 1→0, re-drive callback fires).
 - C `FakeInstanceRepo({'inst-1':'terminated'})` → RED (`terminal_dead_lineage` 0→1, row → `failed-to-dispatch`).
@@ -118,10 +118,10 @@ Scope boundary: this proves the pin bites at HEAD; it is NOT a base-sha RED proo
 - Migration `daemon/migrations/versions/20261127_000001_add_schedule_execution_redrive_columns.sql`: UP = `ALTER TABLE schedule_executions ADD COLUMN redrive_attempts INTEGER NOT NULL DEFAULT 0;` + `ALTER TABLE schedule_executions ADD COLUMN supervisor_terminalized_at VARCHAR;` — **zero `DROP TABLE`/`DROP COLUMN` tokens** (NO_DROP_TOKENS).
   - (a) Pre-migration SQLite (13 cols) → `run_pending_migrations()` → `['20261127_000001']` applied → 15 cols; second run → `[]` (idempotent); existing row data preserved (`redrive_attempts` backfilled 0, `supervisor_terminalized_at` NULL); raw re-apply of UP raises `duplicate column name` (runner is what makes it idempotent).
   - (b) Fresh `SQLModel.metadata.create_all()` → 15 cols already present; runner → `['20261127_000001']` without raising; second run → `[]`.
-  - Temp SQLite files in `/tmp` only; Postgres vars scrubbed; no live/dev DB touched.
+  - Temp SQLite files in `<scratch>` only; Postgres vars scrubbed; no live/dev DB touched.
 - `dev.sh` static guard (ensure.md Core): `--timeout-graceful-shutdown 10` present at `dev.sh:159`.
 
-## 5. `test_source_gc_repository.py` — the 4 reds (worker `40e388e9…`, re-derived read-only; `/tmp/source_gc_gate_diag.txt`)
+## 5. `test_source_gc_repository.py` — the 4 reds (worker `40e388e9…`, re-derived read-only; `<scratch>`)
 
 ```
 ......................................FFF..F                             [100%]
@@ -169,4 +169,4 @@ Frontend red: the passing span variant (`:1478-1482`) diffs `84124b57..HEAD -- f
 
 ## 8. Worker instances
 
-`02d5aad9-c0cc-4afd-b045-b9805d36773d` (provenance/static/migration) · `5379f186-35b8-4b92-85cb-df9477e657ce` (por_b3 run 1) · `43023acd-8704-4d53-be5d-5808e73e39f4` (por_b4 run 1) · `3c02d145-349c-494a-9408-ec0e2d316129` (lane pins) · `55ecab0f-45e6-4310-9ac5-c2016c41ee0b` (sched/gc pins run 1) · `6f6a829f-fb5f-4c28-8be1-d93e0f348dd3` (deferred delivery) · `cb950e02-51e4-4bc4-a63d-85e72e4331a0` (deferred probe) · `9b7c08b2-4ad3-42d8-aa9e-b4ae9d6e9247` (por_b3 verbatim) · `c01d9a45-a8b1-4ca3-8568-1c93f1524e7f` (por_b4 verbatim) · `40e388e9-0b8a-464c-b3eb-081c474e5b82` (gc diagnostic).
+`<uuid>` (provenance/static/migration) · `<uuid>` (por_b3 run 1) · `<uuid>` (por_b4 run 1) · `<uuid>` (lane pins) · `<uuid>` (sched/gc pins run 1) · `<uuid>` (deferred delivery) · `<uuid>` (deferred probe) · `<uuid>` (por_b3 verbatim) · `<uuid>` (por_b4 verbatim) · `<uuid>` (gc diagnostic).

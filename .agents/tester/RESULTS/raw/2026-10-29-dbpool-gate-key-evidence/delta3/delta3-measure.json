@@ -6,7 +6,7 @@
     "db": "dbpool_d3m",
     "user": "dbpool_d3m"
   },
-  "manager_engine_url": "postgresql+psycopg://dbpool_d3m:***@127.0.0.1:5444/dbpool_d3m?application_name=ensemble-manager&connect_timeout=10",
+  "manager_engine_url": "postgresql+psycopg://dbpool_d3m:***@<host>:<port>/dbpool_d3m?application_name=ensemble-manager&connect_timeout=10",
   "constants_at_measure_time": {
     "DBPOOL_IDLE_IN_TXN_RESIDENCE_BUDGET_S": 0.05,
     "MANAGER_ENGINE_LEGITIMATE_HOLD_BUDGET_S": -1.0

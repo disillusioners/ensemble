@@ -15,7 +15,7 @@ echo "# GROUP D — REGRESSION GUARD — $(date -u +%FT%TZ) — view=$PUB_R (cor
 V="$BASE_URL$PUB_R"
 BACC="Accept: $BROWSER_ACCEPT"
 
-probe "$GF" "D1 audience leg: Origin: https://operator.example (Host default 127.0.0.1:8082) → EXPECT 303 + grant" \
+probe "$GF" "D1 audience leg: Origin: https://operator.example (Host default <host>:<port>) → EXPECT 303 + grant" \
   -X POST "$V" -H "$BACC" -H "X-Forwarded-Proto: https" \
   -H "Origin: https://operator.example" --data "code=$CODE"
 sleep 14

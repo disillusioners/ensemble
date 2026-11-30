@@ -43,7 +43,7 @@ Scope: ALL pytest-collectable tests under `tests/` EXCEPT `tests/e2e` (live daem
 | P8 | tests/integration (addopts-override) | 416 | 349 | 36 | 16 | 1 | 45.8s |
 | **TOTAL** | | **16,058** | **15,512** | **225** | **39** | **251** | ~10.5 min summed |
 
-(+26 postgres-marked deselected within P7/P8; +5 xfailed P7.) Partition logs: `/tmp/full-p1.log` … `/tmp/full-p8.log`.
+(+26 postgres-marked deselected within P7/P8; +5 xfailed P7.) Partition logs: `<scratch>` … `<scratch>`.
 
 ## 4. Per-failure attribution (the main event) — every one of 264 F+E classified
 

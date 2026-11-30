@@ -1242,6 +1242,21 @@ def estimate_tokens(text: str) -> int:
 
     encoder = tiktoken.get_encoding("cl100k_base")
 
+    # Phase 1a (tidier B3, leader-corrected): share the already-resolved
+    # encoder with the blueprint scoper's hot path. loader keeps its own
+    # exact per-call resolution; it just publishes the object. No new fetch.
+    try:
+        from ._token_encoder import publish_encoder
+
+        publish_encoder(encoder, source="loader")
+    except Exception as exc:  # noqa: BLE001 — publication must never break counting
+        # Log the exception TYPE only — never the text (it can carry
+        # agent-readable content).
+        logger.warning(
+            "loader: publishing the shared token encoder failed (%s)",
+            type(exc).__name__,
+        )
+
     if not _token_count_exact_requested():
         threshold = _token_count_env_int(_THRESHOLD_ENV, _TOKEN_CHUNK_THRESHOLD_DEFAULT)
         if len(text) > threshold:

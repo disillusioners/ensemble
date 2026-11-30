@@ -23,7 +23,7 @@ No shell pack script exists under `test/packs/`, so the exact PACKS.md-mapped te
 Command:
 
 ```bash
-cd /Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble && \
+cd <abs-path> && \
   timeout 300 .venv/bin/pytest \
     tests/test_cascade_concurrency.py \
     tests/test_cascade_race3.py \

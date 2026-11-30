@@ -11,10 +11,10 @@
 
 ## Step 0 — Predecessor residue triage
 
-- **(a) HEAD worktree:** `/home/nea/ensemble-src-wt-memoir-store` @ `6a99391eb` ✓ (expected). Porcelain: **1 modified file** — `.agents/shared/planning/designer-agent/install-audit.jsonl` (+32 lines, mtime 05:17Z). **Adjudicated as foreign live-runtime residue, NOT predecessor work** (mtime postdates predecessor's 04:27Z wedge; content = `kms_issue` events from the live designer-agent runtime; this file is the thrice-rescued foreign WIP file per project history). Rescue copy: `/tmp/designer-install-audit-rescue-g4-20261106.jsonl` (sha256 `1df147a5c23eedfbf1ef3d3f07d47df5590f064ea8665abe1e58d3bc1fc21fd2`).
-- **(b) Base worktree:** `/home/nea/ensemble-src-wt-memoir-g4base` @ `1f6898ae2` ✓ (clean detached checkout, already provisioned by the predecessor at 04:30 with `.venv` and a scratch PG). Reused (no re-provisioning). Porcelain: same foreign install-audit.jsonl modification (rescued; see above).
-- **(c) Orphaned processes:** one scratch PG `postgres -D /tmp/memoir-g4-gate/pg/data` on port 11666 (data dir under `/tmp`, port in 10000–19999, owner `nea`, started 05:51 by predecessor's background chain). **Verified safe → stopped gracefully** (`pg_ctl -m fast`); port freed; system PG (pid 1073, `/var/lib/postgresql/16/main`) and ensemble-prod (9797) untouched. No stray pytest processes.
-- **(d) Stale /tmp/memoir-g4-*:** `/tmp/memoir-g4-gate` (8.3 MB, predecessor's partial run) **reclaimed** and used as the evidence root for this gate. `/tmp/memoir-g4-gate/pg/data` removed at teardown.
+- **(a) HEAD worktree:** `<worktree>` @ `6a99391eb` ✓ (expected). Porcelain: **1 modified file** — `.agents/shared/planning/designer-agent/install-audit.jsonl` (+32 lines, mtime 05:17Z). **Adjudicated as foreign live-runtime residue, NOT predecessor work** (mtime postdates predecessor's 04:27Z wedge; content = `kms_issue` events from the live designer-agent runtime; this file is the thrice-rescued foreign WIP file per project history). Rescue copy: `<scratch>` (sha256 `1df147a5c23eedfbf1ef3d3f07d47df5590f064ea8665abe1e58d3bc1fc21fd2`).
+- **(b) Base worktree:** `<worktree>` @ `1f6898ae2` ✓ (clean detached checkout, already provisioned by the predecessor at 04:30 with `.venv` and a scratch PG). Reused (no re-provisioning). Porcelain: same foreign install-audit.jsonl modification (rescued; see above).
+- **(c) Orphaned processes:** one scratch PG `postgres -D <scratch>` on port 11666 (data dir under `<scratch>`, port in 10000–19999, owner `nea`, started 05:51 by predecessor's background chain). **Verified safe → stopped gracefully** (`pg_ctl -m fast`); port freed; system PG (pid 1073, `<abs-path>`) and ensemble-prod (9797) untouched. No stray pytest processes.
+- **(d) Stale `<scratch>`*:** `<scratch>` (8.3 MB, predecessor's partial run) **reclaimed** and used as the evidence root for this gate. `<scratch>` removed at teardown.
 
 **Predecessor artifact status (reclaimed):** the predecessor did NOT "zero corpus work" — it completed both collect legs, both 11-shard sweep legs (04:47→05:48), the PG partition both sides (06:04→06:15), the diff extraction (06:16→06:19), and 45 rows of a 3× matrix (06:19→06:24, mid-node when killed). All artifact sets were independently re-derived by this worker from the raw shard logs (see below) and matched byte-for-byte.
 
@@ -30,10 +30,10 @@
 
 ## Fence verification (house canon, 4-case matrix + import proof + venv gate)
 
-- `run_shard.sh --selftest` → **5/5 PASS** (cases A–D + LLM fence vars E), log `/tmp/memoir-g4-gate/logs/selftest_g4_rerun.log`.
-- Import proof head: `.venv/bin/python -c "import daemon; print(daemon.__file__)"` → `/home/nea/ensemble-src-wt-memoir-store/daemon/__init__.py` ✓
-- Import proof base: → `/home/nea/ensemble-src-wt-memoir-g4base/daemon/__init__.py` ✓
-- Venv gate from neutral cwd (`/tmp`): resolves into the TIP worktree ✓
+- `run_shard.sh --selftest` → **5/5 PASS** (cases A–D + LLM fence vars E), log `<scratch>`.
+- Import proof head: `.venv/bin/python -c "import daemon; print(daemon.__file__)"` → `<worktree>/daemon/__init__.py` ✓
+- Import proof base: → `<worktree>/daemon/__init__.py` ✓
+- Venv gate from neutral cwd (`<scratch>`): resolves into the TIP worktree ✓
 - Shard-mode fence (L1 scrub per-variable + L2 in-child fence + LLM dead-port fence) baked into `run_shard.sh` (written once, invoked by both legs) ✓
 
 ## Corpus definition (verbatim commands)
@@ -68,7 +68,7 @@ env POSTGRES_DB=memoir_g4_scratch POSTGRES_USER=ensemble POSTGRES_HOST=127.0.0.1
   timeout 2400 .venv/bin/python -m pytest $PYFILES --override-ini="addopts=" -m postgres \
     --timeout=120 -q --tb=line -rEf -p no:cacheprovider
 ```
-- Scratch PG: 16.15 self-provisioned, `/tmp/memoir-g4-gate/pg/data`, port 11666 (reclaimed, now stopped). Inline POSTGRES_* fence applied in-child; `ensemble_prod` never resolvable; no InstanceManager; no writes to live.
+- Scratch PG: 16.15 self-provisioned, `<scratch>`, port 11666 (reclaimed, now stopped). Inline POSTGRES_* fence applied in-child; `ensemble_prod` never resolvable; no InstanceManager; no writes to live.
 
 **Pre-exclusions (with compensating pins):**
 - `tests/performance/test_message_api_cost.py` (>300s solo) → `regression_performance` pack
@@ -169,7 +169,7 @@ Both are production/lane-side misses, not test-side quick-fixes (one is a contra
 ## Fence confirmations
 
 - `ensemble_prod` / `10.44.0.2` / `live` never present in any child env (L1 scrub + L2 fence); PG runs used `memoir_g4_scratch` only (fail-closed guard verified — a test attempting `PG_TEST_DB='ensemble_prod'` was refused with RuntimeError on both legs, identical).
-- No writes to `/home/nea/agents-ensemble/**` (live v0.28.13) or `/home/nea/ensemble-src/**`.
+- No writes to `<abs-path>**` (live v0.28.13) or `<abs-path>/**`.
 - No stage/promote/rollback/nonce actions; no kills on 9797/8079/8088; system PG untouched.
 - Scratch PG stopped + data dir removed at teardown.
 
@@ -180,9 +180,9 @@ Both are production/lane-side misses, not test-side quick-fixes (one is a contra
 ## Final tree state
 
 - HEAD worktree: `feature/ari-memoir-store` @ `6a99391eb` (unchanged; foreign install-audit.jsonl restored via `git checkout --`).
-- Base worktree: `/home/nea/ensemble-src-wt-memoir-g4base` **removed** (`git worktree remove --force` + `git worktree prune`); verified absent from `git worktree list`.
-- `/tmp/memoir-g4-gate` retained until this doc is committed; removed at teardown.
-- Evidence preserved at `/tmp/designer-install-audit-rescue-g4-20261106.jsonl`.
+- Base worktree: `<worktree>` **removed** (`git worktree remove --force` + `git worktree prune`); verified absent from `git worktree list`.
+- `<scratch>` retained until this doc is committed; removed at teardown.
+- Evidence preserved at `<scratch>`.
 
 ## PACKS.md registration
 
@@ -202,7 +202,7 @@ echo "RESULTS doc written"; wc -l .agents/tester/RESULTS/2026-11-05-memoir-g4-ti
    - Test renamed `test_stable_id_supported_kinds_are_exactly_four` -> `..._exactly_five`; docstrings "four" -> "five".
    - Production already documents the fifth kind (`daemon/services/context_messages.py`, CONTEXT_KIND_MEMOIR / `memoir:{agent_id}`) — pin moved to match production intent. Test-side only. Lockstep family check: only this file asserts the contract (grep confirmed no other file references STABLE_ID_SUPPORTED_KINDS/exactly_four); no lockstep edits needed.
 2. **TOOL-CATEGORIES ARTIFACT** — regenerated via the house generator (NEVER hand-edited):
-   - Command: `ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=/tmp/tool-categories.json uv run python -m pytest tests/unit/tools/test_tool_category_artifact.py -q` then `cp /tmp/tool-categories.json .agents/shared/metrics/tool-categories.json`.
+   - Command: `ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=<scratch> uv run python -m pytest tests/unit/tools/test_tool_category_artifact.py -q` then `cp <scratch> .agents/shared/metrics/tool-categories.json`.
    - Result: count 57 -> 58, `memoir` present True. Drift check now 9 passed (was 2 failed). VOCABULARY_VERSION stays 3 (production constant `daemon/checkpoint_metrics.py:218`; not sealed — sealed-set check: no SEALED_SHA_BASELINES references VOCABULARY_VERSION or checkpoint_metrics -> nothing to re-pin; bump 3->4 is a lane-side ceremony under freeze rule P-1, routed followup).
 
 ## Narrow re-verification evidence
@@ -241,7 +241,7 @@ echo "RESULTS doc written"; wc -l .agents/tester/RESULTS/2026-11-05-memoir-g4-ti
 
 ### (e) Artifact generator line + seal check
 
-- Generator: `ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=/tmp/tool-categories.json uv run python -m pytest tests/unit/tools/test_tool_category_artifact.py -q` -> `/tmp/tool-categories.json` (count 58, version 3, memoir present).
+- Generator: `ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=<scratch> uv run python -m pytest tests/unit/tools/test_tool_category_artifact.py -q` -> `<scratch>` (count 58, version 3, memoir present).
 - Seal check: no SEALED_SHA_BASELINES references VOCABULARY_VERSION or checkpoint_metrics -> nothing to re-pin. VOCABULARY_VERSION bump 3->4 is a lane-side ceremony (freeze rule P-1), routed followup.
 
 ## Final verdict

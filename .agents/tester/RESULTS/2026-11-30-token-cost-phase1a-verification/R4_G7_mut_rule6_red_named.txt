@@ -1,0 +1,58 @@
+FFF                                                                      [100%]
+=================================== FAILURES ===================================
+____________________ test_ac8_zero_contribution_full_block _____________________
+tests/unit/test_blueprint_scope.py:588: in test_ac8_zero_contribution_full_block
+    render = _assert_ac8_render_is_full()
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/unit/test_blueprint_scope.py:329: in _assert_ac8_render_is_full
+    assert render == expected, (
+E   AssertionError: AC8 zero-contribution render diverged from full verbatim block: sha(render)=fa4aec91740ad6cd63811609e076204ec896ea10a42de1c88989fc9a14436495 sha(full)=3a3a9c0894765b7875e5eb9747b3e317060fdca743d1f106e745302ba786b547
+E   assert 'Matched Proj...tions omitted' == 'Matched Proj...\n   \n\n  \n'
+E     
+E     + Matched Project Blueprints (scoped — 2 of 2 sections retained):
+E     - Matched Project Blueprints:
+E     - ✓ Core Architecture (score: 1.00, source: core)
+E     - ✓ Empty Area (score: 0.90, source: matched)
+E     - 
+E       --- Core Architecture ---...
+E     
+E     ...Full output truncated (9 lines hidden), use '-vv' to show
+_______________ test_ac8_rule_is_load_bearing_in_memory_mutation _______________
+tests/unit/test_blueprint_scope.py:615: in test_ac8_rule_is_load_bearing_in_memory_mutation
+    assert _sha(_assert_ac8_render_is_full()) == _sha(_assert_ac8_render_is_full())
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/unit/test_blueprint_scope.py:329: in _assert_ac8_render_is_full
+    assert render == expected, (
+E   AssertionError: AC8 zero-contribution render diverged from full verbatim block: sha(render)=fa4aec91740ad6cd63811609e076204ec896ea10a42de1c88989fc9a14436495 sha(full)=3a3a9c0894765b7875e5eb9747b3e317060fdca743d1f106e745302ba786b547
+E   assert 'Matched Proj...tions omitted' == 'Matched Proj...\n   \n\n  \n'
+E     
+E     + Matched Project Blueprints (scoped — 2 of 2 sections retained):
+E     - Matched Project Blueprints:
+E     - ✓ Core Architecture (score: 1.00, source: core)
+E     - ✓ Empty Area (score: 0.90, source: matched)
+E     - 
+E       --- Core Architecture ---...
+E     
+E     ...Full output truncated (9 lines hidden), use '-vv' to show
+_________________________ test_rule6_zero_contribution _________________________
+tests/unit/test_blueprint_scope.py:1275: in test_rule6_zero_contribution
+    _assert_ac8_render_is_full()
+tests/unit/test_blueprint_scope.py:329: in _assert_ac8_render_is_full
+    assert render == expected, (
+E   AssertionError: AC8 zero-contribution render diverged from full verbatim block: sha(render)=fa4aec91740ad6cd63811609e076204ec896ea10a42de1c88989fc9a14436495 sha(full)=3a3a9c0894765b7875e5eb9747b3e317060fdca743d1f106e745302ba786b547
+E   assert 'Matched Proj...tions omitted' == 'Matched Proj...\n   \n\n  \n'
+E     
+E     + Matched Project Blueprints (scoped — 2 of 2 sections retained):
+E     - Matched Project Blueprints:
+E     - ✓ Core Architecture (score: 1.00, source: core)
+E     - ✓ Empty Area (score: 0.90, source: matched)
+E     - 
+E       --- Core Architecture ---...
+E     
+E     ...Full output truncated (9 lines hidden), use '-vv' to show
+=========================== short test summary info ============================
+FAILED tests/unit/test_blueprint_scope.py::test_ac8_zero_contribution_full_block
+FAILED tests/unit/test_blueprint_scope.py::test_ac8_rule_is_load_bearing_in_memory_mutation
+FAILED tests/unit/test_blueprint_scope.py::test_rule6_zero_contribution - Ass...
+3 failed, 43 deselected in 0.72s
+exit=1

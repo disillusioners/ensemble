@@ -4,7 +4,7 @@
 - **Base**: `818411107` · lane **35 commits / 49 files** · **fix round**: `1eabf72eb` (code) + `177c9ee20` / `cc6144968` / `c7fdee903` (docs)
 - **Previous gate**: NO-GO at `72a233df3` on B-1 (content-free), D-2/D-3 (the pins that certify it), D-9 (USD-ceiling bypass), D-4/D-5 (matrix), D-6 (§15), D-7/D-8 (pack)
 - **Delta measured by the gate**: 4 commits / 10 files — `daemon/services/decision/{client.py,overlay.py,MUTATION_MATRIX.md}`, `tests/unit/decision/{helpers.py,test_council_round4.py,test_council_round5.py(new)}`, `test/packs/decision_module_p1_unit_test.sh`, `.agents/shared/planning/decision-module/{decisions.md,anchor-audit.md}`, `.agents/tester/PACKS.md`. **No shared surface touched.**
-- **Test leader**: Tester · 8 dispatched legs (one leg had to be re-dispatched after a mis-typed instance id consumed it) · **0 commits, 0 pushes, 0 production edits**; all mutation in isolated `/tmp` worktrees or in memory.
+- **Test leader**: Tester · 8 dispatched legs (one leg had to be re-dispatched after a mis-typed instance id consumed it) · **0 commits, 0 pushes, 0 production edits**; all mutation in isolated `<scratch>` worktrees or in memory.
 
 ---
 

@@ -78,13 +78,13 @@ probe "$GF" "C13 Host op.example:8443 + Origin https://op.example:8443 ⇒ RECOR
   RECORD -X POST "$V" -H "$BACC" -H "X-Forwarded-Proto: https" -H "Host: op.example:8443" \
   -H "Origin: https://op.example:8443" --data "code=$CODE"
 pace 13
-probe "$GF" "C14 Origin https://[::1] + Host 127.0.0.1:8082 ⇒ EXPECT 403 (the loopback anchor is 127.0.0.1:8082, not ::1)" \
-  403 -X POST "$V" -H "$BACC" -H "X-Forwarded-Proto: https" -H "Host: 127.0.0.1:8082" \
+probe "$GF" "C14 Origin https://[::1] + Host <host>:<port> ⇒ EXPECT 403 (the loopback anchor is <host>:<port>, not ::1)" \
+  403 -X POST "$V" -H "$BACC" -H "X-Forwarded-Proto: https" -H "Host: <host>:<port>" \
   -H "Origin: https://[::1]" --data "code=$CODE"
 pace 13
-probe "$GF" "C15 Origin https://127.0.0.1:8082 + Host 127.0.0.1:8082 ⇒ EXPECT 303 (exact-loopback carve — allowed source)" \
-  303 -X POST "$V" -H "$BACC" -H "X-Forwarded-Proto: https" -H "Host: 127.0.0.1:8082" \
-  -H "Origin: https://127.0.0.1:8082" --data "code=$CODE"
+probe "$GF" "C15 Origin https://<host>:<port> + Host <host>:<port> ⇒ EXPECT 303 (exact-loopback carve — allowed source)" \
+  303 -X POST "$V" -H "$BACC" -H "X-Forwarded-Proto: https" -H "Host: <host>:<port>" \
+  -H "Origin: https://<host>:<port>" --data "code=$CODE"
 pace 13
 probe "$GF" "C16 Host op.example.evil.com + Origin https://op.example.evil.com ⇒ EXPECT 403 (suffix lookalike)" \
   403 -X POST "$V" -H "$BACC" -H "X-Forwarded-Proto: https" -H "Host: op.example.evil.com" \

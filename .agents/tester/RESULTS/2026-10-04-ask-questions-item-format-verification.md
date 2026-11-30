@@ -1,7 +1,7 @@
 # Test Report: ask_questions `{"item":[...]}` provider-wrap fix — functional verification + original-symptom closure
 
 Date: 2026-10-04
-Target: commit `b925e98d` ("fix: ask_questions accepts {\"item\":[...]} provider-wrapped array params"), branch `feature/ask-questions-item-format`, worktree `/home/nea/ensemble-worktrees/ask-questions-item-format`, base `2ae91046`. Diff verified: exactly 2 files (`daemon/tools/question_tools.py` +119/−2, `tests/test_question_tools_validation.py` +375 new), worktree porcelain-clean.
+Target: commit `b925e98d` ("fix: ask_questions accepts {\"item\":[...]} provider-wrapped array params"), branch `feature/ask-questions-item-format`, worktree `<abs-path>`, base `2ae91046`. Diff verified: exactly 2 files (`daemon/tools/question_tools.py` +119/−2, `tests/test_question_tools_validation.py` +375 new), worktree porcelain-clean.
 Reviewer status pre-existing: APPROVED (0 critical). This commission = functional verification + closing the ORIGINAL production symptom.
 Worker instances: A `929bf8ad` (discovery, no skill) · B1 `b4b58252` (test-pack-execution) · B2 `69360b3b` (mock-test) · B3a `7e194f20` (test-pack-execution) · B3b `ec64c8d7` (test-pack-execution). Zero repo modifications, zero commits, live daemon (9797) untouched by all workers.
 
@@ -13,23 +13,23 @@ Every counted run proved `daemon.__file__` resolves INSIDE the worktree:
 
 | Worker | Interpreter | cwd | `daemon.__file__` |
 |---|---|---|---|
-| B1 | `/home/nea/ensemble-src/.venv/bin/python` (CPython 3.13.15, `PYTHONPATH=$PWD` defensive) | worktree | `…/ask-questions-item-format/daemon/__init__.py` ✅ |
+| B1 | `<canonical-venv>` (CPython 3.13.15, `PYTHONPATH=$PWD` defensive) | worktree | `…/ask-questions-item-format/daemon/__init__.py` ✅ |
 | B2 | worktree `.venv/bin/python` (CPython 3.14.7) | worktree | `…/ask-questions-item-format/daemon/__init__.py` ✅ |
 | B3a | worktree `.venv/bin/pytest` (pack script as-is) | worktree | `…/ask-questions-item-format/daemon/__init__.py` ✅ |
-| B3b | `/home/nea/ensemble-src/.venv/bin/python` | worktree | `…/ask-questions-item-format/daemon/__init__.py` ✅ |
+| B3b | `<canonical-venv>` | worktree | `…/ask-questions-item-format/daemon/__init__.py` ✅ |
 
-- **Trap mechanics confirmed**: main `.venv`'s `_editable_impl_ensemble.pth` pins `/home/nea/ensemble-src`; cwd-first sys.path resolution overrides it when cwd = worktree. All four workers kept cwd = worktree; each verified resolution empirically.
+- **Trap mechanics confirmed**: main `.venv`'s `_editable_impl_ensemble.pth` pins `<abs-path>`; cwd-first sys.path resolution overrides it when cwd = worktree. All four workers kept cwd = worktree; each verified resolution empirically.
 - **Worktree `.venv` provenance (disclosed)**: did not exist at recon time; B2 created it via `uv sync` (invocation option explicitly granted in its dispatch; `.venv/` is gitignored, `git status --porcelain` empty throughout, no tracked file touched). Versions: Python 3.14.7, langgraph 1.0.9, langchain-core 1.2.16, pydantic 2.12.5 — exactly the project's pinned stack (deferred-upgrade decision 2026-09-25). Side benefit: the 61 validation tests are green on BOTH 3.13 (B1, main venv) and 3.14 (B3a, worktree venv) — dual-interpreter confirmation.
 - B2's post-hoc speculation that main-venv workers "would have picked up the MAIN checkout's daemon" was **refuted by direct evidence** from B1/B3b STEP-0 outputs.
 
 ## 2. Targeted suite (STEP 1)
 
-- Command: `timeout 300 env PYTHONPATH="$PWD" /home/nea/ensemble-src/.venv/bin/python -m pytest tests/test_question_tools_validation.py -q --tb=short` (cwd = worktree)
+- Command: `timeout 300 env PYTHONPATH="$PWD" <canonical-venv> -m pytest tests/test_question_tools_validation.py -q --tb=short` (cwd = worktree)
 - **RESULT: PASS — 61 passed / 0 failed / 0 errors / 0 skipped in 1.25s** (exit 0). Exactly the expected 48 pre-existing + 13 new.
 
 ## 3. Original-symptom closure (STEP 2) — the EXACT production zombie payload, byte-for-byte
 
-Driven through **real `langgraph.prebuilt.ToolNode`** (`handle_tool_errors=True`, mirroring `long_tool_nudge.py:576` production wrapper) → real `StructuredTool` (built via `daemon.tools.question_tools.create_question_tools`) → real `QuestionManager` store. NOT a pre-parsed direct call. Script `/tmp/qa-zombie-2026-10-04/driver.py`, log `run.log`, runtime 3.3s, 0 ports bound.
+Driven through **real `langgraph.prebuilt.ToolNode`** (`handle_tool_errors=True`, mirroring `long_tool_nudge.py:576` production wrapper) → real `StructuredTool` (built via `daemon.tools.question_tools.create_question_tools`) → real `QuestionManager` store. NOT a pre-parsed direct call. Script `<scratch>`, log `run.log`, runtime 3.3s, 0 ports bound.
 
 | # | Verdict | Concrete evidence |
 |---|---|---|

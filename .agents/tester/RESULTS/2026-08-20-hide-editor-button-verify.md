@@ -59,7 +59,7 @@ Full requested scope accepted as-given (4 test-plan items); backend packs and Re
 3. S3 note: to prove hotkey toggling in future, pin a non-`all` project tab first (gate at app.ts:627).
 
 ## Failures (verbatim)
-1. R6 hygiene (full-pack run): `expect(consoleErrors).toEqual([])` — received 4× `[error] Framing 'https://plane.ensem.dev/' violates the following Content Security Policy directive: "frame-ancestors 'self' https://*.ensem.dev https://*.mtri.app http://localhost:8079 http://localhost:9797".` — ENV (dev :4199 not in allowlist).
+1. R6 hygiene (full-pack run): `expect(consoleErrors).toEqual([])` — received 4× `[error] Framing 'https://plane.ensem.dev/' violates the following Content Security Policy directive: "frame-ancestors 'self' https://*.ensem.dev https://*.mtri.app http://<host>:<port> http://<host>:<port>".` — ENV (dev :4199 not in allowlist).
 2. R4 functional (spec:323): `Expected: "flex" / Received: "none"` — TEST BUG (immediate-read race, deterministic; see diagnostics).
 3. N1 (:411) + Reload-while-hidden (:496) hygiene: same CSP class as #1 — ENV.
 

@@ -1,0 +1,53 @@
+{
+  "tip": "83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a",
+  "head_actual": "ad5c6342665ed962eb8dacef45807920eb482c03",
+  "context_messages_file": "<worktree>/daemon/services/context_messages.py",
+  "cases": [
+    {
+      "case": "renderer_raises",
+      "patched_target": "_build_blueprint_block_text",
+      "exception_class": "ChosenRenderFault",
+      "exception_escaped_to_caller": null,
+      "persistent_count": 0,
+      "ephemeral_count": 0,
+      "blueprint_markers_in_output": [],
+      "error_log_records": [
+        {
+          "level": "ERROR",
+          "logger": "daemon.services.context_messages",
+          "message": "[ContextMessages] Blueprint block render failed (ChosenRenderFault); omitting the blueprint block"
+        }
+      ],
+      "type_name_in_error_log": true,
+      "secret_in_logs": false,
+      "secret_in_output": false,
+      "verdict": "PASS"
+    },
+    {
+      "case": "full_block_builder_raises",
+      "patched_target": "_build_blueprint_full_block",
+      "exception_class": "ChosenFullFault",
+      "exception_escaped_to_caller": null,
+      "persistent_count": 0,
+      "ephemeral_count": 0,
+      "blueprint_markers_in_output": [],
+      "error_log_records": [
+        {
+          "level": "ERROR",
+          "logger": "daemon.services.context_messages",
+          "message": "[ContextMessages] Blueprint full-block render failed (ChosenFullFault); omitting the blueprint block"
+        },
+        {
+          "level": "ERROR",
+          "logger": "daemon.services.context_messages",
+          "message": "[ContextMessages] Blueprint block render failed (ChosenFullFault); omitting the blueprint block"
+        }
+      ],
+      "type_name_in_error_log": true,
+      "secret_in_logs": false,
+      "secret_in_output": false,
+      "verdict": "PASS"
+    }
+  ],
+  "all_pass": true
+}

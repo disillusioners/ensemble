@@ -9,5 +9,5 @@
   "body": "whole-tree-base-proven-diff.md",
   "assets": [],
   "loads": ["failed-digest-equality-gate"],
-  "supersedes": { "store": "dynamic-skill", "skill_id": "9e79ccad-1e2c-456b-8762-82d7f5eeec0f" }
+  "supersedes": { "store": "dynamic-skill", "skill_id": "<uuid>" }
 }

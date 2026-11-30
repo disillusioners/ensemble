@@ -36,8 +36,8 @@ Non-vacuity was proven by leg C (same rev healthy when rows fit on page 1), whic
 
 ## Evidence
 
-- `/tmp/wi-b97ec302-repro/evidence/`: `00-ambient-env.txt` (live poison captured), `01-checkouts.txt` (r0291@5672f055c, r0290@v0.29.0→7426e0d8a verified), `02-import-shadow-proof.txt`, `03-legs-summary.txt`, per-leg `legA/legB/legC3/legD-boot.log / -sources.json / -discord.json / -greps.txt`.
-- Harness: `/tmp/wi-b97ec302-repro/harness/` (seed.py + boot scripts). **/tmp is not durable** — the full recipe is preserved in `LESSONS/2026-11-07-scratch-boot-repro-harness-recipe.md`; the fix lane should adopt it as the repo-side regression pin.
+- `<scratch>`: `00-ambient-env.txt` (live poison captured), `01-checkouts.txt` (r0291@5672f055c, r0290@v0.29.0→7426e0d8a verified), `02-import-shadow-proof.txt`, `03-legs-summary.txt`, per-leg `legA/legB/legC3/legD-boot.log / -sources.json / -discord.json / -greps.txt`.
+- Harness: `<scratch>` (seed.py + boot scripts). **`<scratch>` is not durable** — the full recipe is preserved in `LESSONS/2026-11-07-scratch-boot-repro-harness-recipe.md`; the fix lane should adopt it as the repo-side regression pin.
 
 Key log excerpts (legA, r0291):
 ```
@@ -59,4 +59,4 @@ legC3 counter-evidence (same rev, on-page rows): `Creating adapter for: my-disco
 
 ## Teardown (confirmed)
 
-6 throwaway DBs dropped (post-drop exists-check `[]`); all recorded PIDs gone; 18079/18080 free; fence intact: `ensemble-main` MainPID=3422961 / NRestarts=0 unchanged, shared checkout porcelain 89 / HEAD `013895287` unchanged, zero writes outside `/tmp/wi-b97ec302-repro/`.
+6 throwaway DBs dropped (post-drop exists-check `[]`); all recorded PIDs gone; 18079/18080 free; fence intact: `ensemble-main` MainPID=3422961 / NRestarts=0 unchanged, shared checkout porcelain 89 / HEAD `013895287` unchanged, zero writes outside `<scratch>`.

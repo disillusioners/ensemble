@@ -43,9 +43,12 @@ resolution sites (:mod:`daemon.services.instance_messaging` and
 from __future__ import annotations
 
 import logging
-import os
 import re
 from typing import Any, Sequence
+
+# Phase 1a T3 — the shared env-flag helper (leaf module: ``os`` only). It owns
+# the kill-switch polarity rule for every Phase 0 switch.
+from .._env_flag import env_flag_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -339,7 +342,6 @@ async def inject_skills_deduped(
 # ─────────────────────────────────────────────────────────────
 
 _TURN1_DEDUP_ENV = "ENSEMBLE_SKILL_DEDUP_TURN1"
-_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
 
 _SKILL_HEADER_RE = re.compile(r"^📋 \*\*Skill: (?P<name>.*?)\*\* \(id: (?P<id>[^,)]+)")
 
@@ -361,9 +363,9 @@ _SECTION_BOUNDARY_PREFIXES = (
 
 def turn1_skill_dedup_enabled() -> bool:
     """Return whether turn-1 skill dedup is active (default: True)."""
-    return (
-        os.environ.get(_TURN1_DEDUP_ENV, "1").strip().lower() not in _DISABLE_VALUES
-    )
+    # Phase 1a T3 — the shared helper owns the polarity rule (same package,
+    # so the module-level import is cycle-free).
+    return env_flag_enabled(_TURN1_DEDUP_ENV)
 
 
 def strip_duplicate_skill_sections(

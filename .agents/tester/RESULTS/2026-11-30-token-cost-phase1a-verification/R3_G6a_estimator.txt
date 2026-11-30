@@ -1,0 +1,15 @@
+R3 G6a estimator proof
+cache_check={'cl100k_base': {'path': '<scratch>', 'exists': True, 'bytes': 1681126}, 'o200k_base': {'path': '<scratch>', 'exists': True, 'bytes': 3613922}}
+network_fetch=False divisor=1
+per-case (label | est | true_cl | true_o2 | ratio_cl | ratio_o2 | ge_cl | ge_o2):
+  ascii-prose | 26 | 6 | 6 | 4.333 | 4.333 | True | True
+  ascii-code (mixed ASCII+punct) | 24 | 10 | 10 | 2.4 | 2.4 | True | True
+  cjk | 63 | 21 | 15 | 3.0 | 4.2 | True | True
+  emoji-8x4B | 33 | 23 | 17 | 1.435 | 1.941 | True | True
+  flags-4x4B | 32 | 24 | 16 | 1.333 | 2.0 | True | True
+  emoji-zwj | 32 | 23 | 14 | 1.391 | 2.286 | True | True
+  mixed-cjk-emoji | 35 | 16 | 9 | 2.188 | 3.889 | True | True
+  empty | 0 | 0 | 0 | None | None | True | True
+skips=0 case_pass=True
+fixture paragraphs: n=48 under_cl=0 under_o2=0 total_est=22784 total_true_cl=5755 total_true_o2=5784 ratio_cl=3.959 ratio_o2=3.939
+all_pass=True

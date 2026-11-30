@@ -29,12 +29,12 @@ INFO:     Waiting for application startup.
 23:49:03 - daemon.config - INFO - [CriticalNotes:reserved] tail_cap=6 section_char_cap=12000 floor_count=2 query_max_chars=2000 mint_cap_per_read=10 fusion_bm25_weight=0.4 fusion_vector_weight=0.6 fusion_threshold=0.3 llm_select=False (all CONSUMED Phase-2; defaults only — no ENSEMBLE_* env flag, D4)
 23:49:03 - daemon.config - INFO - [ResponseValidation] empty_response_guard=True (env ENSEMBLE_EMPTY_RESPONSE_GUARD), empty_guard_compaction_skip=False (env ENSEMBLE_EMPTY_GUARD_COMPACTION_SKIP)
 23:49:03 - daemon.config - INFO - [SymptomRepair] symptom_repair_ladder=True (env ENSEMBLE_SYMPTOM_REPAIR_LADDER), repair_loop_durable=True (env ENSEMBLE_REPAIR_LOOP_DURABLE)
-23:49:03 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: 127.0.0.1:5432/ens_v0287_s2_1793663324_2972
+23:49:03 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: <host>:<pg-port>/ens_v0287_s2_1793663324_2972
 23:49:03 - daemon.repositories.factory - INFO - MANAGER_ENGINE_IDLE_IN_TXN_TIMEOUT_MS DISABLED — no trustworthy Phase-0 measurement
 23:49:03 - daemon.repositories.factory - INFO - Manager engine pool sizing: pool_size=15 (limits.manager_pool_size; default tier 15, floor = default)
 23:49:03 - daemon.services.settings_service - INFO - [Settings] app_settings table absent (first boot or pre-migration) — no db overrides; lower tiers active
 23:49:03 - daemon.services.settings_service - INFO - [Settings] applied 0 db override(s)
-23:49:03 - daemon - INFO - [TmpImages] ready: dir=/tmp/v0287-smoke.s2.scratch.ufPDkR/data/tmp_images count=0 max_bytes=1073741824
+23:49:03 - daemon - INFO - [TmpImages] ready: dir=<scratch> count=0 max_bytes=1073741824
 23:49:03 - daemon - INFO - [Config] reasoning_echo_disabled_models=[] (models matching these patterns will NOT echo reasoning_content; all others echo)
 23:49:03 - daemon - INFO - [Config] default_streaming=True (clean_llm_config injects streaming=True when callers don't pass an explicit flag; OPENAI_STREAMING env var controls it)
 23:49:03 - daemon - INFO - [Config] default_request_gzip=False (clean_llm_config attaches gzip httpx clients when True; OPENAI_REQUEST_GZIP env var controls it)
@@ -43,7 +43,7 @@ INFO:     Waiting for application startup.
 23:49:03 - daemon.sources.credentials - WARNING - No SYSTEM_ENCRYPTION_KEY provided, credentials will be stored unencrypted
 23:49:03 - daemon.manager - INFO - Context compaction enabled: threshold=0.8, recent_window=10, min_window=3
 23:49:03 - daemon.manager - INFO - [InstanceCache] effective: ttl_hours=6 max_entries=64 (ttl source=default; restart-required)
-23:49:03 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: 127.0.0.1:5432/ens_v0287_s2_1793663324_2972
+23:49:03 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: <host>:<pg-port>/ens_v0287_s2_1793663324_2972
 23:49:03 - daemon.repositories.factory - INFO - MANAGER_ENGINE_IDLE_IN_TXN_TIMEOUT_MS DISABLED — no trustworthy Phase-0 measurement
 23:49:03 - daemon.repositories.factory - INFO - Manager engine pool sizing: pool_size=15 (limits.manager_pool_size; default tier 15, floor = default)
 23:49:05 - daemon.migrations.runner - INFO - Skipping migrations for non-SQLite database (schema evolution handled by EnsembleManager._ensure_postgres_columns)
@@ -70,11 +70,11 @@ INFO:     Waiting for application startup.
 23:49:05 - daemon.manager - INFO - G7: created partial unique index ux_blueprint_one_core (one core per project, active rows)
 23:49:05 - daemon.manager - INFO - [/compact] registered /compact command (availability predicate unpopulated — O-B6)
 23:49:05 - daemon.manager - INFO - Bootstrapping 3 built-in MCP servers...
-23:49:05 - daemon.repositories.mcp_server.repository - INFO - Created MCP server: id=7cc9c6f9-cdfe-41f3-bf09-e4b95fab7bcb, name=webfetch
+23:49:05 - daemon.repositories.mcp_server.repository - INFO - Created MCP server: id=<uuid>, name=webfetch
 23:49:05 - daemon.manager - INFO - Created built-in MCP server: webfetch
 23:49:05 - daemon.manager - INFO - Built-in MCP server 'context7' disabled (MCP_DISABLE_BUILT_IN_CONTEXT7), skipping creation
 23:49:05 - daemon.mcp.builtin_servers.plane - INFO - Plane workspace resolution: env=sandbox source=explicit-marker slug=e2e
-23:49:05 - daemon.repositories.mcp_server.repository - INFO - Created MCP server: id=9da85e35-adce-4624-9df1-cf0c03acbdff, name=plane
+23:49:05 - daemon.repositories.mcp_server.repository - INFO - Created MCP server: id=<uuid>, name=plane
 23:49:05 - daemon.manager - INFO - Created built-in MCP server: plane
 23:49:05 - daemon.registry - WARNING - Tool config validation: Agent 'maintenancer': deny entry 'git_commit' is neither a known category nor a known tool
 23:49:05 - daemon.manager - INFO - Built-in MCP server bootstrap complete
@@ -100,10 +100,10 @@ command
   Field required [type=missing, input_value={'transport': 'streamable...ug': 'e2e'}, 'args': []}, input_type=dict]
     For further information visit https://errors.pydantic.dev/2.12/v/missing. Falling back to definition defaults.
 23:49:05 - daemon.manager - INFO - MCP warm-up pool initialized: 1 server(s) registered, warmup running in background
-23:49:05 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for localhost:5432/ensemble
+23:49:05 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for <host>:<pg-port>/ensemble
 23:49:05 - daemon.persistence - INFO - Checkpoint pool sizing applied: max_size=10 timeout_s=5.0 (explicit kwargs; boot caller resolves limits.checkpoint_pool_max_size / limits.checkpoint_pool_timeout_s from the YAML Config; default tier 10/5.0)
 23:49:05 - daemon.mcp.init_guard - WARNING - MCP server 'webfetch' degraded (class=init_failed, attempts=1/3)
-23:49:05 - daemon.mcp.init_guard - WARNING - MCP state-transition journal write failed (server=webfetch state=degraded): journal absent at /tmp/v0287-smoke.s2.home.iqVEaC/agents-ensemble/releases/state.json
+23:49:05 - daemon.mcp.init_guard - WARNING - MCP state-transition journal write failed (server=webfetch state=degraded): journal absent at <scratch>
 23:49:06 - daemon.mcp.warmup_pool - ERROR - Failed to create pooled connection for 'webfetch': FileNotFoundError: [Errno 2] No such file or directory
 Traceback (most recent call last):
   File "daemon/mcp/warmup_pool.py", line 612, in _create_pooled_connection
@@ -125,88 +125,88 @@ FileNotFoundError: [Errno 2] No such file or directory
 23:49:06 - daemon.manager - INFO - MCP warm-up pool ready: {'webfetch': {'available': 0, 'pool_size': 1, 'healthy': False}}
 23:49:06 - daemon.mcp.warmup_pool - INFO - Started MCP health check loop (interval=60s)
 23:49:06 - daemon.persistence - INFO - PostgreSQL checkpointer adapter ready (saver=AsyncPostgresSaver(pool=AsyncConnectionPool), adapter_pool=asyncpg.Pool)
-23:49:06 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=33d7e8f0-b97b-4702-b4a8-9e912cf38896, name=low_completion_rate, project_id=None
+23:49:06 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=low_completion_rate, project_id=None
 23:49:06 - daemon.mcp.connection_manager - ERROR - Failed to create session for 'plane': Connection closed
 23:49:06 - daemon.mcp.connection_manager - ERROR - Failed to connect MCP server: Connection closed
 23:49:06 - daemon.services.mcp_service - WARNING - Schema discovery: no session for MCP server 'plane' on attempt 1 — retrying once
-23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=fd00b5e2-b8ec-4790-a46f-c3275f997b5d, name=high_fallback_rate, project_id=None
-23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=312f4d68-1dc5-4e97-a4e3-21a6bffbc198, name=consecutive_failures, project_id=None
-23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=8d75746e-2463-482d-b0ba-a8f86554a73a, name=periodic_scan, project_id=None
-23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=1d7f3e3f-50fb-40ca-9892-722433eef475, name=task_count_scan, project_id=None
-23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=8d70a8a9-600d-4873-9924-7aacf27eeb6b, name=low_usefulness, project_id=None
-23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=b451c281-cc89-458f-b590-abdd9549ec6f, name=drift_event_observed, project_id=None
+23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=high_fallback_rate, project_id=None
+23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=consecutive_failures, project_id=None
+23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=periodic_scan, project_id=None
+23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=task_count_scan, project_id=None
+23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=low_usefulness, project_id=None
+23:49:07 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=drift_event_observed, project_id=None
 23:49:07 - daemon.services.skill_trigger_seed - INFO - Seeded default skill triggers: project_id=None, inserted=7
 23:49:07 - daemon.manager - INFO - Skill trigger seed (Phase 4): 7 new default triggers inserted
 23:49:07 - daemon.services.maintenance_boot_sweep - INFO - maintenance boot sweep: 0 interrupted run(s) in section=checkpoint-cleanup
 23:49:07 - daemon.services.maintenance - INFO - Maintenance service started
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=4db2dfa0-66ec-4299-860d-5f83c36c0998, name=approval-strategy, project_id=None, agent_id=approver, auto_load=True
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=a63516c9-8094-44f0-903e-a456ffd0a12c, name=plan-approval, project_id=None, agent_id=approver, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=2957858a-31dc-4da8-bed1-dcf157af8f7e, name=decision-approval, project_id=None, agent_id=approver, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=f00136f8-02a0-4a42-880e-8edac7716386, name=architecture-strategy, project_id=None, agent_id=architect, auto_load=True
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=e3465fe4-f035-48b4-bd88-fa90fa9377d9, name=structural-design, project_id=None, agent_id=architect, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=0c517519-1cc1-4de7-a0a8-e4871cf23b0c, name=data-flow-design, project_id=None, agent_id=architect, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=bcb427dc-1db7-4153-99b1-5d8660d8a791, name=resilience-design, project_id=None, agent_id=architect, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=4f997322-1f23-4348-978c-4a39e7271821, name=scalability-design, project_id=None, agent_id=architect, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=1ce1de05-e9e7-4b9a-99e2-1253cfd658f1, name=security-design, project_id=None, agent_id=architect, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=2f28e39d-7735-436d-8736-edec16a1bdb8, name=trade-off-analysis, project_id=None, agent_id=architect, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=bb2d6aac-26f9-402f-8ea7-7d5e1f688e95, name=system-decomposition, project_id=None, agent_id=architect, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=6e4ec062-bd4d-4df3-8d16-8cf92eb6ac66, name=explore-for-rebuild, project_id=None, agent_id=blueprinter, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=90f35f01-82cf-432d-a89b-7bd71b47d1c6, name=explore-for-incremental, project_id=None, agent_id=blueprinter, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=09c66f94-69cb-4362-a8a7-c71b0c48040c, name=explore-for-single, project_id=None, agent_id=blueprinter, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=d26d5421-6ad7-47d0-88da-9897c75d1cf5, name=build-blueprint, project_id=None, agent_id=blueprinter, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=f4ec4ac1-563e-4ec1-bb96-c7b16feb625f, name=decide-changes, project_id=None, agent_id=blueprinter, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=c1734a91-a536-4050-8313-e2a3bd0fd5ee, name=explore-doc-drift, project_id=None, agent_id=blueprinter, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=90b274ff-375e-4540-bd3e-c89783078033, name=maintain-docs, project_id=None, agent_id=blueprinter, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=6dca2de1-deb0-432c-8e90-b6aff00e3e5c, name=work-partition, project_id=None, agent_id=coder, auto_load=True
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=152e4a9e-668f-466d-b39c-b2146a750658, name=code-implementation, project_id=None, agent_id=coder, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=a0fcacf4-9bc9-484e-a9b0-6374cea19b2d, name=code-fix, project_id=None, agent_id=coder, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=a940150f-e9c7-491b-b28f-8676edd78a48, name=code-refactor, project_id=None, agent_id=coder, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=1485fbdb-cd47-48a3-af57-dc0590c8411b, name=git-commit, project_id=None, agent_id=coder, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=a710ed8e-caa5-471d-b7ba-c7303d8ba746, name=design-strategy, project_id=None, agent_id=designer, auto_load=True
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=e4ac649a-1d24-4b86-917e-02b54c490110, name=dev-strategy, project_id=None, agent_id=developer, auto_load=True
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=fed537a0-e61d-42dc-9c90-57ba405d11aa, name=kb-curator, project_id=None, agent_id=maintenancer, auto_load=True
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=89f34fd6-2c88-427f-a821-ba69c2ff15be, name=log-forensics, project_id=None, agent_id=maintenancer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=b276dab1-0035-4e54-8c2f-71c167c72295, name=job-mission-repair, project_id=None, agent_id=maintenancer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=9438b3c5-4c01-40b9-bedb-13242c29e655, name=ens-db-repair, project_id=None, agent_id=maintenancer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=b5ce822e-366f-41b6-9bfd-dfb0e0698210, name=restart-upgrade-ops, project_id=None, agent_id=maintenancer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=8c6f2879-66d2-4706-a548-07b23dd315db, name=bug-advisory, project_id=None, agent_id=maintenancer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=8b89ffca-ef23-4096-9c76-32b399d1d9bf, name=health-check, project_id=None, agent_id=maintenancer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=716f7856-1b34-4b5a-a2c7-07d90e663725, name=planning-strategy, project_id=None, agent_id=planner, auto_load=True
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=46edd299-aa0b-4b82-9a3c-dbd1ec839eda, name=plan-creation, project_id=None, agent_id=planner, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=89601769-e9fb-4bc7-9ee8-94779877f716, name=roadmap-strategy, project_id=None, agent_id=planner, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=c5325bc3-fe59-4447-bb30-5d8a075bc933, name=requirements-analysis, project_id=None, agent_id=planner, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=c9ac65b9-247b-44b6-a80f-3f3b7aa50d8d, name=technical-analysis, project_id=None, agent_id=planner, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=94c1a263-d227-46e0-b373-982da3324d13, name=review-strategy, project_id=None, agent_id=reviewer, auto_load=True
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=2741a4e4-43a8-42d8-8d81-2c80b3803fb7, name=code-review, project_id=None, agent_id=reviewer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=acdaa526-d506-43ef-9715-a4aa6880d9b5, name=plan-review, project_id=None, agent_id=reviewer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=b56d9939-c000-40eb-bad3-b447dc5d285d, name=architecture-review, project_id=None, agent_id=reviewer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=cc8c7c54-c7d0-4699-a064-14baf833570d, name=security-review, project_id=None, agent_id=reviewer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=457a6ac9-c549-4290-8fe8-51bac46e7148, name=pr-review, project_id=None, agent_id=reviewer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=d0cda4f0-2cbf-4c63-99a3-40fd19a459d1, name=business-logic-review, project_id=None, agent_id=reviewer, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=dd3d06ec-c65d-4f1e-af32-5e7b2f9bbaf7, name=opendesign.generate-pipeline, project_id=None, agent_id=sketcher, auto_load=True
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=5dabceba-a363-4037-82d2-82e8512b8659, name=opendesign.list_systems, project_id=None, agent_id=sketcher, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=84ac5b67-00f8-4920-9785-3edc2d519c84, name=test-strategy, project_id=None, agent_id=tester, auto_load=True
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=3a15b761-46b5-4e68-84eb-6c966cc47e4f, name=test-pack-execution, project_id=None, agent_id=tester, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=17680c22-cade-4152-93ff-d169b64b2df5, name=mock-test, project_id=None, agent_id=tester, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=0703bccf-998d-409e-8ff0-d7ab8a61f974, name=unit-test, project_id=None, agent_id=tester, auto_load=False
-23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=a4dde502-e4f3-41c5-9ce7-938af991f9a5, name=integration-test, project_id=None, agent_id=tester, auto_load=False
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=7c273f28-1ea7-4e85-9bf0-bad43f5c4828, name=e2e-test, project_id=None, agent_id=tester, auto_load=False
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=713bbb7d-aaa8-4e1e-a2e4-1de21fde640e, name=ensure-validation, project_id=None, agent_id=tester, auto_load=False
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=abd969fa-245f-44f8-bc6e-a8a5919e1a55, name=flaky-test-management, project_id=None, agent_id=tester, auto_load=False
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=7b7faf47-1a09-461d-b5bd-8ad616f20a34, name=quick-fix, project_id=None, agent_id=tester, auto_load=False
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=9ce83e00-e4b1-4ea6-8638-28bfc4311b5a, name=tidier-strategy, project_id=None, agent_id=tidier, auto_load=True
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=815af510-58ef-4cfb-b1c6-dbe601f3aeed, name=tidier-readable-code, project_id=None, agent_id=tidier, auto_load=False
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=ff62db23-af7e-4c59-93c9-c86400801150, name=tidier-static-hygiene, project_id=None, agent_id=tidier, auto_load=False
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=458dac33-19d3-4712-92c2-8f4ccc082ae9, name=tidier-robustness, project_id=None, agent_id=tidier, auto_load=False
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=93df6ae1-5e12-48f3-9cc9-89e8d3b9b25e, name=investigation-strategy, project_id=None, agent_id=wanderer, auto_load=True
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=e1aa499c-6beb-4d0e-b125-d79b9b382eb0, name=codebase-mapping, project_id=None, agent_id=wanderer, auto_load=False
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=739f8a42-15a0-46f7-99a7-8bd659e47a2f, name=root-cause-analysis, project_id=None, agent_id=wanderer, auto_load=False
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=20957207-a000-461e-aa06-23c172339060, name=library-research, project_id=None, agent_id=wanderer, auto_load=False
-23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=9d9d791e-1b75-4896-8a2a-28eb7fdb4bed, name=code-investigation, project_id=None, agent_id=wanderer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=approval-strategy, project_id=None, agent_id=approver, auto_load=True
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=plan-approval, project_id=None, agent_id=approver, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=decision-approval, project_id=None, agent_id=approver, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=architecture-strategy, project_id=None, agent_id=architect, auto_load=True
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=structural-design, project_id=None, agent_id=architect, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=data-flow-design, project_id=None, agent_id=architect, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=resilience-design, project_id=None, agent_id=architect, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=scalability-design, project_id=None, agent_id=architect, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=security-design, project_id=None, agent_id=architect, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=trade-off-analysis, project_id=None, agent_id=architect, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=system-decomposition, project_id=None, agent_id=architect, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=explore-for-rebuild, project_id=None, agent_id=blueprinter, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=explore-for-incremental, project_id=None, agent_id=blueprinter, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=explore-for-single, project_id=None, agent_id=blueprinter, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=build-blueprint, project_id=None, agent_id=blueprinter, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=decide-changes, project_id=None, agent_id=blueprinter, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=explore-doc-drift, project_id=None, agent_id=blueprinter, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=maintain-docs, project_id=None, agent_id=blueprinter, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=work-partition, project_id=None, agent_id=coder, auto_load=True
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=code-implementation, project_id=None, agent_id=coder, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=code-fix, project_id=None, agent_id=coder, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=code-refactor, project_id=None, agent_id=coder, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=git-commit, project_id=None, agent_id=coder, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=design-strategy, project_id=None, agent_id=designer, auto_load=True
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=dev-strategy, project_id=None, agent_id=developer, auto_load=True
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=kb-curator, project_id=None, agent_id=maintenancer, auto_load=True
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=log-forensics, project_id=None, agent_id=maintenancer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=job-mission-repair, project_id=None, agent_id=maintenancer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=ens-db-repair, project_id=None, agent_id=maintenancer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=restart-upgrade-ops, project_id=None, agent_id=maintenancer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=bug-advisory, project_id=None, agent_id=maintenancer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=health-check, project_id=None, agent_id=maintenancer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=planning-strategy, project_id=None, agent_id=planner, auto_load=True
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=plan-creation, project_id=None, agent_id=planner, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=roadmap-strategy, project_id=None, agent_id=planner, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=requirements-analysis, project_id=None, agent_id=planner, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=technical-analysis, project_id=None, agent_id=planner, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=review-strategy, project_id=None, agent_id=reviewer, auto_load=True
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=code-review, project_id=None, agent_id=reviewer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=plan-review, project_id=None, agent_id=reviewer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=architecture-review, project_id=None, agent_id=reviewer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=security-review, project_id=None, agent_id=reviewer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=pr-review, project_id=None, agent_id=reviewer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=business-logic-review, project_id=None, agent_id=reviewer, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=opendesign.generate-pipeline, project_id=None, agent_id=sketcher, auto_load=True
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=opendesign.list_systems, project_id=None, agent_id=sketcher, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=test-strategy, project_id=None, agent_id=tester, auto_load=True
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=test-pack-execution, project_id=None, agent_id=tester, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=mock-test, project_id=None, agent_id=tester, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=unit-test, project_id=None, agent_id=tester, auto_load=False
+23:49:07 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=integration-test, project_id=None, agent_id=tester, auto_load=False
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=e2e-test, project_id=None, agent_id=tester, auto_load=False
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=ensure-validation, project_id=None, agent_id=tester, auto_load=False
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=flaky-test-management, project_id=None, agent_id=tester, auto_load=False
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=quick-fix, project_id=None, agent_id=tester, auto_load=False
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=tidier-strategy, project_id=None, agent_id=tidier, auto_load=True
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=tidier-readable-code, project_id=None, agent_id=tidier, auto_load=False
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=tidier-static-hygiene, project_id=None, agent_id=tidier, auto_load=False
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=tidier-robustness, project_id=None, agent_id=tidier, auto_load=False
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=investigation-strategy, project_id=None, agent_id=wanderer, auto_load=True
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=codebase-mapping, project_id=None, agent_id=wanderer, auto_load=False
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=root-cause-analysis, project_id=None, agent_id=wanderer, auto_load=False
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=library-research, project_id=None, agent_id=wanderer, auto_load=False
+23:49:08 - daemon.repositories.skill.skill_bank_repository - INFO - Created skill bank item: id=<uuid>, name=code-investigation, project_id=None, agent_id=wanderer, auto_load=False
 23:49:08 - daemon.services.skill_seed_service - INFO - No skills to seed for agent 'worker' (empty or unparseable skill-set file: skill-set.yaml)
 23:49:08 - daemon.services.skill_seed_service - INFO - Skill seeding complete: 64 new, 0 updated, 20 unchanged, 0 errors
 23:49:08 - daemon.manager - INFO - Skill bank seeding (Phase 3): {'new': 64, 'updated': 0, 'unchanged': 20, 'errors': 0}
-23:49:08 - daemon.manager - INFO - SessionManager initialized with PostgreSQL checkpointer (localhost:5432/ensemble)
+23:49:08 - daemon.manager - INFO - SessionManager initialized with PostgreSQL checkpointer (<host>:<pg-port>/ensemble)
 23:49:08 - daemon.services.boot_epoch - INFO - Boot epoch captured (DB clock): 2026-11-02T23:49:08.264434
 23:49:08 - daemon.services.message_queue_boot_recovery - INFO - [HardReboot] MQ boot pass: reset=0
 23:49:08 - daemon.config - INFO - [CriticalNotes:state] tiered=true projects_with_pins=0/0 total_pinned=0 (gating active when projects_with_pins>=1 per §4.2 #8; projects without pins fall back to render-all)
@@ -282,7 +282,7 @@ FileNotFoundError: [Errno 2] No such file or directory
 23:49:12 - daemon.api - INFO - [StreamWatchdog] started: threshold=45s
 23:49:12 - daemon.services.resource_monitor.facade - INFO - resource-monitor started: sample_s=30 flush_s=60 retention=(2880, 336, 180)
 23:49:12 - daemon.api - INFO - [ResourceMonitor] started
-23:49:12 - daemon.services.metrics_listener - WARNING - [MetricsListener] DISABLED — bind failed on 127.0.0.1:9798 (OSError: [Errno 98] Address already in use)
+23:49:12 - daemon.services.metrics_listener - WARNING - [MetricsListener] DISABLED — bind failed on <host>:<port> (OSError: [Errno 98] Address already in use)
 23:49:12 - daemon.services.metrics_census - INFO - [MetricsCensus] started: interval=15s application_name=ensemble-metrics-census
 23:49:12 - daemon.services.metrics_query.wiring.sources - INFO - [Metrics] runtime source bundle resolved: present=census,mcp_snapshot,readiness_composite,resource_monitor,sweeps absent=db_connect,dsn,install_dir,manager,mcps_gateway_service,wedge_watchdog
 23:49:12 - daemon.manager - INFO - DeadLetterService connected to InstanceManager
@@ -294,7 +294,7 @@ FileNotFoundError: [Errno 2] No such file or directory
 23:49:12 - daemon.services.dependency_bus - INFO - bus start: warmed=0 pending watchers, recovered=0 fired-but-unsent watchers, swept=0 orphan pending watcher(s)
 23:49:12 - daemon.services.dependency_bus - INFO - DependencyBus registered
 23:49:12 - daemon.api - INFO - DependencyBus started (recovered=0 FIRED-but-unsent watchers)
-23:49:12 - daemon.api - INFO - System default project bootstrapped: 71931ae0-0f25-5fbf-853b-2a78cc978d7e
+23:49:12 - daemon.api - INFO - System default project bootstrapped: <uuid>
 23:49:12 - daemon.services.job_processor - INFO - JobProcessor started
 23:49:12 - daemon.api - INFO - JobProcessor started
 23:49:12 - daemon.services.job_processor - INFO - JobProcessor: JobFeedbackObserver wired (MESSAGE jobs route through observer — sole dispatch path post-Phase-D)
@@ -315,7 +315,7 @@ FileNotFoundError: [Errno 2] No such file or directory
 23:49:12 - daemon.services.auto_continue_boot_pass - INFO - [BOOT_CONTINUE] orphan-sweep summary: candidates=0 scheduled=0 skipped_no_checkpoint=0 skipped_resume_refused=0 skipped_kill_switch=0 skipped_no_boot_epoch=0 errors=0 duration_s=0.019 boot_epoch=2026-11-02T23:49:08.264434 mode=on
 23:49:12 - daemon.api - INFO - Stale-pause boot sweep: {'candidates': 0, 'resumed': 0, 'skipped_protected': 0, 'errors': 0, 'instances': []}
 23:49:12 - daemon.services.upgrade_journal_sweep - INFO - UpgradeJournalSweepService started: interval=90s (default 90s), reaper_timeout=660s (default 660s), install_dir=<none — dev/unresolved>
-23:49:12 - daemon.wedge_capture.watchdog - INFO - Wedge-capture watchdog started: dir=/tmp/v0287-smoke.s2.scratch.ufPDkR/data/wedge-captures interval=1.0s cpu>=95.0%/30.0s lag>=5.00s/15.0s concentration>=85.0%/30.0s cooldown=300.0s deadline=20.0s
+23:49:12 - daemon.wedge_capture.watchdog - INFO - Wedge-capture watchdog started: dir=<scratch> interval=1.0s cpu>=95.0%/30.0s lag>=5.00s/15.0s concentration>=85.0%/30.0s cooldown=300.0s deadline=20.0s
 23:49:12 - daemon.api - INFO - UpgradeJournalSweepService started: interval=90s (default 90s), reaper_timeout=660s (default 660s), install_dir=<none — dev/unresolved>
 23:49:12 - daemon.api - INFO - [ServiceTool] reconcile_boot_sweep alive=0 reaped=0 errors=0
 23:49:12 - daemon.api - INFO - ServiceReconciliationService started: interval=90s
@@ -323,7 +323,7 @@ FileNotFoundError: [Errno 2] No such file or directory
 23:49:12 - daemon.api - INFO - Skills router wired: store=True search=True metrics=True evolution=True triggers=True dispatcher=True usage_repo=True
 23:49:12 - mcp.server.streamable_http_manager - INFO - StreamableHTTP session manager started
 INFO:     Application startup complete.
-INFO:     Uvicorn running on http://127.0.0.1:8951 (Press CTRL+C to quit)
+INFO:     Uvicorn running on http://<host>:<port> (Press CTRL+C to quit)
 23:49:22 - daemon.services.metrics_query.wiring.sources - INFO - [Metrics] runtime source bundle resolved: present=census,dsn,manager,mcp_snapshot,mcps_gateway_service,readiness_composite,resource_monitor,sweeps,wedge_watchdog absent=db_connect,install_dir
 23:49:42 - daemon.services.job_recovery_service - INFO - reconcile_drift_states: complete — reconciled=0, details=0
 23:49:42 - daemon.services.job_recovery_service - INFO - reconcile_drift_states: complete — reconciled=0, details=0

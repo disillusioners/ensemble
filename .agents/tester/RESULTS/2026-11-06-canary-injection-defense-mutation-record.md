@@ -3,11 +3,11 @@
 
 **Date:** 2026-11-06
 **Verifier:** tester P5 executor (this gate)
-**Branch / tree executed:** `feature/canary-injection-defense` @ `1c1739439` (parent `08bcbef2e`; worktree `/home/nea/ensemble-src-wt-canary-injection-defense`; porcelain **0** before the first plant, re-verified between every leg)
+**Branch / tree executed:** `feature/canary-injection-defense` @ `1c1739439` (parent `08bcbef2e`; worktree `<worktree>`; porcelain **0** before the first plant, re-verified between every leg)
 **Scoped command (every leg):**
-`env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL PYTHONDONTWRITEBYTECODE=1 /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/agents/test_aegis_security_family.py -q -p no:cacheprovider` (cwd = the worktree; logs `/tmp/canary-p5/m*.log`; `timeout 900` each)
+`env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL PYTHONDONTWRITEBYTECODE=1 <canonical-venv> -m pytest tests/unit/agents/test_aegis_security_family.py -q -p no:cacheprovider` (cwd = the worktree; logs `<scratch>*.log`; `timeout 900` each)
 **Baseline:** **556 passed** (43.17s) before the first plant.
-**Predictions written BEFORE planting:** every leg's red set was predicted and recorded before its plant (`/tmp/canary-p5/predictions.md`); observed sets were compared against predictions **exactly**; the one mismatch (M4) is recorded below, never papered over.
+**Predictions written BEFORE planting:** every leg's red set was predicted and recorded before its plant (`<scratch>`); observed sets were compared against predictions **exactly**; the one mismatch (M4) is recorded below, never papered over.
 **Restore discipline:** every plant restored with `git checkout -- <path>` immediately after its observed run; porcelain **0** verified after each restore; **no pushes; zero live contact (:9797/:8079)**; no plant was committed.
 
 **Verdict: MET — 8/8 legs executed; 7/8 predictions exact-matched; 1 honest mismatch (M4, over-prediction, root-caused).** Final green **556 passed** at tip `1c1739439` proves full restoration.
@@ -47,7 +47,7 @@
 
 ## 3. Impl-lane mutation history — what git recovers (CER-08 provenance)
 
-`git log 24ba60462..08bcbef2e --format='%h %s%n%b'` (360 lines, archived at `/tmp/canary-p5/impl-commits.txt`) recovers **four executed-mutation blocks with planted/restored SHAs**:
+`git log 24ba60462..08bcbef2e --format='%h %s%n%b'` (360 lines, archived at `<scratch>`) recovers **four executed-mutation blocks with planted/restored SHAs**:
 
 - **G1.7 (commit `51812488b`, fence-contract legs):** *"delimiter break (t32 golden+structure), dropped header field (all parse-dependent legs), enum literal change (t32 benign + t34 negatives), corpus expectation swap (exactly t34[neg-changelog]), unescaped BEGIN-prefix escape-branch removal (t33 forged-end + idempotence + t34 adv-forged-end + t32 roundtrip). The two remaining named mutations land with their legs: doctrine anchors (P2, T31) and mirror drift (P4, mirror pin)."*
 - **P2 (commit `873438af2`):** *"anchor deletion reds EXACTLY its cell (t31[untrusted-data ingestion-sweeper]); cardinal bump reds exactly T16[aegis] + cardinal-split[aegis] (the freeze is pinned, T31 unaffected); block move reds exactly the t31 shape leg [aegis] (last-section assertion); worker marker deletion reds the matrix cell + the worker-subsection leg."*
@@ -76,7 +76,7 @@ Planted-diff sha256 (captured BEFORE restore; `git diff -- <path>` piped to sha2
 
 Disclosure: the M3/M6 corpus diffs are `git diff` digests of a JSON re-serialization (the planter re-emits the mutated case via `json.dumps(ensure_ascii=False)`), so the raw diff shows the case's em-dash re-encoding alongside the semantic change; the semantic delta is the field swap described per leg, and the observed red sets confirm the semantic reading.
 
-Scoped-run log tails (full logs `/tmp/canary-p5/m{1..8}-run.log`, `m-baseline.log`, `m-final-green.log`):
+Scoped-run log tails (full logs `<scratch>{1..8}-run.log`, `m-baseline.log`, `m-final-green.log`):
 
 ```
 baseline      556 passed in 43.17s

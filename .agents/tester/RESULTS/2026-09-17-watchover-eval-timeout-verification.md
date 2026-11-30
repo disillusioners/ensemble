@@ -68,8 +68,8 @@ All runs: repo root, `uv run python -m pytest` only (bare `pytest` = broken Home
 
 Focused pin re-runs (exact commands in worker report): claim-(a) core 5 passed · resolver 9 passed · ctor+factory 5 passed · floor+coercion 6 passed · LD-2 pins 3 passed · seed/regen/meta-cache 10 passed · full new file 35 passed.
 
-**Scratch verification** (`/tmp/watchover_closure_check/closure.py`, 383 lines, imports real `daemon.graph`, patches `ThinkingChatOpenAI` + `asyncio.wait_for` with `wraps=` — zero network, zero repo writes; deleted after run):
-`cd <repo> && PYTHONPATH=$PWD timeout 300 uv run python /tmp/watchover_closure_check/closure.py` →
+**Scratch verification** (`<scratch>`, 383 lines, imports real `daemon.graph`, patches `ThinkingChatOpenAI` + `asyncio.wait_for` with `wraps=` — zero network, zero repo writes; deleted after run):
+`cd <repo> && PYTHONPATH=$PWD timeout 300 uv run python <scratch>` →
 ```
 [GAP-1 default] observed wait_for timeouts: [90, 90]        → PASS (regen call site uses default 90s)
 [GAP-2 above-floor] observed wait_for timeouts: [45, 45]    → PASS (regen honors 45s override)
@@ -91,7 +91,7 @@ ALL SCENARIOS PASSED
 - Baseline: `2 passed, 33 deselected in 0.16s`.
 - Mutation (python atomic read→replace→write; single-occurrence verified): guard stripped to bare `return int(watcher_config.get(key, default))`.
 - Red run: **both nodes FAILED** with the exact original exception shapes at the mutated line — `ValueError: invalid literal for int() with base 10: 'fast'` and `TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'` (`graph.py:9329`).
-- Restore: `git checkout -- daemon/graph.py`; `git diff` empty; `diff` vs `/tmp` backup empty; md5 identical (`354afa44…`); sanity re-run green (`2 passed in 0.14s`); final `git status --porcelain` = same 11 preflight entries, **no `daemon/graph.py` row**.
+- Restore: `git checkout -- daemon/graph.py`; `git diff` empty; `diff` vs `<scratch>` backup empty; md5 identical (`354afa44…`); sanity re-run green (`2 passed in 0.14s`); final `git status --porcelain` = same 11 preflight entries, **no `daemon/graph.py` row**.
 
 ## 5. Static checks — flags & locked semantics (mandate #4)
 
@@ -120,7 +120,7 @@ ALL SCENARIOS PASSED
 
 - 10 workers, all reported with verbatim evidence; zero re-dispatches; zero junk reports. One pack (attestation, 579 collected) pre-split into 3 partitions per the >400 split flag — all finished ≤1.95s.
 - Dual-layer timeout on every invocation (`timeout 300` outer; project per-test timeout inner; concurrency script internal timer). No invocation approached any cap (max 13.83s).
-- Verification-only: **no production code modified, no commits, no quick fixes** (per mandate). M1 mutation was single-file, restored, md5-proven. Scratch lived in `/tmp` only and was deleted.
+- Verification-only: **no production code modified, no commits, no quick fixes** (per mandate). M1 mutation was single-file, restored, md5-proven. Scratch lived in `<scratch>` only and was deleted.
 - Worktree dirt (11 entries: foreign `.agents/*` + untracked `test/packs/fe_*`) untouched throughout; zero overlap with fix footprint; final `git status --porcelain` identical to preflight in all three workers that touched nothing (closure, M1 post-restore, static).
 - Quarantine: **no new entries; no known-anchor fired.** Foreign worktree artifacts declared out of scope per mandate.
 

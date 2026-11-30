@@ -1,11 +1,11 @@
 # FM3 — F4-A surface final merged-tree verification (2026-10-29)
 
-Worktree: /home/nea/ensemble-src-wt-tdbp-fmf4a (detached @ 6947cc2b862e24481e0ce14ac82b5f0744aca3a5 —
+Worktree: `<worktree>` (detached @ 6947cc2b862e24481e0ce14ac82b5f0744aca3a5 —
 "test(dbpool): expected-collected reconciliation to the merged tree (row1 10→23 per FOLD-MAP NOTE-6 ...)")
 Scratch worktree; ZERO commits; final porcelain = ONLY this untracked raw dir.
 Fence on EVERY command: env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST
 -u POSTGRES_PORT -u DAEMON_PORT HOME="$(mktemp -d)" ENSEMBLE_SELF_ENV=dev
-/home/nea/ensemble-src/.venv/bin/python -m pytest ...
+`<canonical-venv>` -m pytest ...
 
 ## Digest table — daemon/services/readiness.py
 
@@ -29,7 +29,7 @@ Fence on EVERY command: env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD
 - P3 the 11 (CLASSIFICATION.md rows 1-11) ×1: 11 passed in 5.68s
 - P4 owning tests (6 ids) ×1: 6 passed; F4-f PG legs (bonus): 2 passed over the house
   scratch ensemble_test (conftest hard-allowlist fence)
-- P4 independent driver: 15/15 checks PASS, rc=0 — /tmp/tdbp-fm3/fm4a_driver.py (copy here)
+- P4 independent driver: 15/15 checks PASS, rc=0 — `<scratch>` (copy here)
 
 ## Files
 

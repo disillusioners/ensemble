@@ -29,7 +29,7 @@ When parent_id is None AND waiting_for == 0 AND no pending messages:
 
 | Check | Result |
 |-------|--------|
-| Instance ID | `d99bd4d1-b702-4e23-9e79-ecf1d334dd0a` |
+| Instance ID | `<uuid>` |
 | Initial Status | `idle` |
 | Final Status | ✅ `completed` |
 | DB Status | ✅ `completed` |

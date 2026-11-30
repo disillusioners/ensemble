@@ -75,11 +75,11 @@ The test count grew by 181 tests between Phase 6 and Phase 7 because:
 ## Test Pack Lessons
 
 ### Lesson 1: ALWAYS verify the actual run command
-The unit regression session used `pytest tests/ -m "not integration and not postgres"` which works for filter, but the session SSE timed out after the test completed (8 min 17s) so the report was lost. Mitigation: ALWAYS check `/tmp/*.log` after SSE timeout to recover the actual test output. The result file is the source of truth, not the opencode response.
+The unit regression session used `pytest tests/ -m "not integration and not postgres"` which works for filter, but the session SSE timed out after the test completed (8 min 17s) so the report was lost. Mitigation: ALWAYS check `<scratch>*.log` after SSE timeout to recover the actual test output. The result file is the source of truth, not the opencode response.
 
 ### Lesson 2: env tests can cause mass false regressions
 The RAG config tests went from 1 → 16 failures because the LightRAG server is now returning 500 errors. The baseline of "1 RAG failure" was a transient state. Future RAG test sessions should:
-- Check `curl http://localhost:8020/health` before running RAG tests
+- Check `curl http://<host>:<port>/health` before running RAG tests
 - If RAG server is down, document as env issue, not regression
 - RAG config tests are inherently network-dependent; consider mocking the HTTP client
 

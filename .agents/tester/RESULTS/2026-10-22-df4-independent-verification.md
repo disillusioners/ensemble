@@ -1,7 +1,7 @@
 # DF-4 INDEPENDENT VERIFICATION — provenance-gate closure (commission verdict record)
 
 Date: 2026-10-22 (verification window 08:30–09:45Z)
-Worktree: `/home/nea/ensemble-src-wt-df4` @ HEAD `9959f9f4b39d59fd80e1e21e67a8265a11dda775`, branch `fix/df4-provenance-gate`, base `60d7daaf4338b8856c923bc2d7b4ba3a68f75308` (6 commits: c8c8df51c P1 / ea719d372 P2 / e5a273537 P3 / 9da51b2e1 P4 / 9959f9f4b tidier + P4 docs)
+Worktree: `<worktree>` @ HEAD `9959f9f4b39d59fd80e1e21e67a8265a11dda775`, branch `fix/df4-provenance-gate`, base `60d7daaf4338b8856c923bc2d7b4ba3a68f75308` (6 commits: c8c8df51c P1 / ea719d372 P2 / e5a273537 P3 / 9da51b2e1 P4 / 9959f9f4b tidier + P4 docs)
 Workers: W-A `ea895de0` (item 1) · W-B `b6a9e0cb` (items 2/4/5) · W-C `b42fddc8` (item 6) · W-D `39671e13` (item 3)
 
 ## VERDICT: **PASS-WITH-NOTES**
@@ -75,6 +75,6 @@ Pre-existing reds identical both sides: **122** (13+16+93). S3 HEAD = BASE **+3 
 
 ## Housekeeping
 
-- Worktrees `/tmp/df4v-{base,head,reds-base,reds-head}` removed; scratch DBs `df4v_scratch`, `df4v_ari_scratch` dropped + proven gone; DF-4 worktree tracked tree byte-identical to HEAD at hand-off (start==end porcelain; pre-existing foreign-lane dirt only: tracked-M `install-audit.jsonl` [self-growing telemetry, not ours], untracked planning dir). Port 8088 / live daemons untouched throughout. Nothing committed by the tester lane.
-- Evidence bundles retained: `/tmp/df4v-reds-evidence` (W-C, 84 run outputs), `/tmp/df4v-STEP-{A,B,C}*.log` (W-A), W-B/W-D evidence embedded in their reports (this file + EVIDENCE/).
+- Worktrees `<scratch>{base,head,reds-base,reds-head}` removed; scratch DBs `df4v_scratch`, `df4v_ari_scratch` dropped + proven gone; DF-4 worktree tracked tree byte-identical to HEAD at hand-off (start==end porcelain; pre-existing foreign-lane dirt only: tracked-M `install-audit.jsonl` [self-growing telemetry, not ours], untracked planning dir). Port 8088 / live daemons untouched throughout. Nothing committed by the tester lane.
+- Evidence bundles retained: `<scratch>` (W-C, 84 run outputs), `<scratch>{A,B,C}*.log` (W-A), W-B/W-D evidence embedded in their reports (this file + EVIDENCE/).
 - Docs updated by tester: this file; PACKS.md DF-4 commission section (pack registration); LESSONS ×2.

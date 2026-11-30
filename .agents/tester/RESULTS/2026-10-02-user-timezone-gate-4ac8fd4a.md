@@ -1,6 +1,6 @@
 # Independent Test Gate — user-timezone-setting @ 4ac8fd4a
 
-- **Branch / worktree:** `feature/user-timezone-setting` @ `4ac8fd4a` (base `e73ae6ff`), `/home/nea/ensemble-worktrees/user-timezone-setting`
+- **Branch / worktree:** `feature/user-timezone-setting` @ `4ac8fd4a` (base `e73ae6ff`), `<abs-path>`
 - **Date:** 2026-10-02 (gate window 11:11–11:55 UTC)
 - **Tester instance:** tester (this gate); 12 worker instances dispatched (all single-pack scope)
 - **VERDICT: 🟢 GREEN — ready to merge.** All 5 commissioned gates PASS by independent execution; mock fidelity verified; e2e smoke attempted, feasible, and PASS; zero new regressions. Follow-ups listed in §7 (all non-blocking).
@@ -24,7 +24,7 @@ Full commissioned gate set executed (5 gates + pre-existing-red confirmation + e
 | Pre-existing reds | `test_stop_instance_subtree.py` + `test_work_router.py` | one invocation | ✅ exactly the 4 known reds, signatures match, 27/31 others green, 0 new (§5.1) |
 | ensure.md Core #2/#3/#4 | `test/packs/concurrency_atomic_unit_test.sh` + grep | `timeout 300 bash test/packs/concurrency_atomic_unit_test.sh` (+ dev.sh grep) | ✅ **98P/0F/74S baseline-exact**; grep PASS (`dev.sh:102`) |
 
-All runs: dual-layer timeout (outer `timeout 300` + suite-internal bound), worktree venv import-verified (`daemon.__file__` resolves inside the worktree — editable-install trap checked every worker), dev PG `localhost:5432` (conftest `PG_TEST_*` defaults; password verified by probe).
+All runs: dual-layer timeout (outer `timeout 300` + suite-internal bound), worktree venv import-verified (`daemon.__file__` resolves inside the worktree — editable-install trap checked every worker), dev PG `<host>:<pg-port>` (conftest `PG_TEST_*` defaults; password verified by probe).
 
 ## §1 G1 — scenario coverage (all 6 commissioned scenarios)
 
@@ -64,7 +64,7 @@ Exactly 4 failures, signatures match, 27/31 others green, 5.64 s:
 
 `tests/integration/test_message_metadata_deletion_paths_prune.py`:
 - `TestOrphanSweepPruneHappyPath::test_orphan_sweep_drops_side_table_rows` (:497) and `TestOrphanSweepPruneNeverRaise::test_prune_failure_does_not_abort_orphan_sweep` — `adelete_thread(...) await not found`; log: `maintenance.py:972 Orphaned threads cleanup failed: not enough values to unpack (expected 3, got 2)`.
-- Evidence chain: 3/3 deterministic at HEAD in isolation → **byte-identical 2F/3P at base `e73ae6ff`** (temp worktree `/tmp/tz-base-e73ae6ff`, fresh `uv sync` venv, import-verified; removed after) → `git log e73ae6ff..HEAD` (6 commits, all tz/settings/frontend) has **zero** diffs on `maintenance.py`.
+- Evidence chain: 3/3 deterministic at HEAD in isolation → **byte-identical 2F/3P at base `e73ae6ff`** (temp worktree `<scratch>`, fresh `uv sync` venv, import-verified; removed after) → `git log e73ae6ff..HEAD` (6 commits, all tz/settings/frontend) has **zero** diffs on `maintenance.py`.
 - Root cause: test-stub rot — stubs `instance_repo.list = MagicMock(return_value=([], 0))` (2-tuple, born 2026-09-04 `714f58ff`) vs 3-tuple contract `(instances, total, truncated)` since `02918951` (2026-09-09); ValueError swallowed by the sweep's broad except → zero deletes. Aggravator: `daemon/repositories/instance/repository.py:783` type-hint still says 2-tuple while `:1131` returns 3-tuple.
 - Action: QUARANTINE row added (deterministic, base-attributed). Fix (stubs → `([], 0, False)`; optional annotation repair) = small test-side commission — NOT this gate's scope.
 

@@ -88,4 +88,4 @@ The KB note "infra_history_get consistently fails with AttributeError" appears t
 
 ## Reproduction Script
 
-Script saved at `/tmp/repro_infra_history_bug.py` (257 lines) by opencode session. Covers all 4 scenarios listed above.
+Script saved at `<scratch>` (257 lines) by opencode session. Covers all 4 scenarios listed above.

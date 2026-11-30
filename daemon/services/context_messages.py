@@ -43,16 +43,29 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import uuid
 import os
+import threading
+import uuid
 from typing import Any, NamedTuple
 
 from langchain_core.messages import HumanMessage
 
 from daemon import constants as _constants
-from daemon.constants import BLUEPRINT_ACTIVE_METADATA_KEY, SYSTEM_DEFAULT_PROJECT_NAME
 from daemon.config import _resolve_kv_ambient_system_default_enabled
+from daemon.constants import BLUEPRINT_ACTIVE_METADATA_KEY, SYSTEM_DEFAULT_PROJECT_NAME
 from daemon.loader import estimate_tokens
+
+# Phase 1a T3 — neutral leaves: the shared env-flag helper and the blueprint
+# scoper. Both are imported here so the Phase 0 kill switches and the Phase 1a
+# scope switch share ONE polarity rule, and so the file-refs helper exists once.
+from .._env_flag import env_flag_enabled
+from ._blueprint_scope import (
+    BLUEPRINT_SCOPE_ENV,
+    RULE_SCOPE_SWITCH_OFF,
+    RULE_SCOPER_EXCEPTION,
+    build_scoped_blueprint_block,
+    safe_file_refs,
+)
 from .pok_injection import (  # noqa: F401 — __all__ re-export; the block lives in pok_context
     POK_INJECTION_FLAG,
 )
@@ -137,31 +150,37 @@ CONTEXT_KIND_SHARED_META_KV = "shared_meta_kv"
 #: verbatim blueprint dump (kill switch). The compact index emits a title, a
 #: ~200-char summary and a ``blueprint_get`` pointer per matched blueprint.
 _BLUEPRINT_PROGRESSIVE_ENV = "ENSEMBLE_BLUEPRINT_PROGRESSIVE"
-_BLUEPRINT_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
 _BLUEPRINT_SUMMARY_CHARS = 200
 
 
 def blueprint_progressive_enabled() -> bool:
     """Return whether compact blueprint injection is active (default: True)."""
-    return (
-        os.environ.get(_BLUEPRINT_PROGRESSIVE_ENV, "1").strip().lower()
-        not in _BLUEPRINT_DISABLE_VALUES
-    )
+    return env_flag_enabled(_BLUEPRINT_PROGRESSIVE_ENV)
+
+
+# ── Phase 1a — blueprint scope-trim (the 7th switch) ────────────────────────
+#: Default ON. ``ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0`` restores today's full
+#: verbatim block for every role. This is a SEPARATE lever from
+#: ``ENSEMBLE_BLUEPRINT_PROGRESSIVE`` (which stays the master restore of the
+#: full block): the scope switch only gates the SCOPED path for roles
+#: WITHOUT ``blueprint_get``.
+# (the canonical name lives in daemon/services/_blueprint_scope.py as BLUEPRINT_SCOPE_ENV)
+
+
+def blueprint_scope_trim_enabled() -> bool:
+    """Return whether the scoped blueprint render is active (default: True)."""
+    return env_flag_enabled(BLUEPRINT_SCOPE_ENV)
 
 
 # ── Phase 0 QW5 — metadata absolute-cap supersession ─────────────────────────
 #: Default ON. ``ENSEMBLE_METADATA_ABSOLUTE_CAP=0`` re-opens the legacy
 #: ``dropped == len(variable_keys)`` recovery hatch (POK §4.8 AC6/AC15).
 _METADATA_CAP_ENV = "ENSEMBLE_METADATA_ABSOLUTE_CAP"
-_METADATA_CAP_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
 
 
 def metadata_absolute_cap_enabled() -> bool:
     """Return whether the absolute 16,384-char metadata cap is active."""
-    return (
-        os.environ.get(_METADATA_CAP_ENV, "1").strip().lower()
-        not in _METADATA_CAP_DISABLE_VALUES
-    )
+    return env_flag_enabled(_METADATA_CAP_ENV)
 # Hallucination-recovery ladder phase 1 (A-4/T-11): the durable loop
 # repair doc ("what was attempted" summary emitted by
 # ``daemon/services/symptom_repair_engine.py``). Stamping the doc with
@@ -2295,7 +2314,6 @@ async def _run_skill_search(
         return (None, [])
 
 
-
 def _agent_has_blueprint_get(agent_meta: Any) -> bool:
     """QW3 — does the recipient agent expose a ``blueprint_get`` tool?
 
@@ -2318,32 +2336,78 @@ def _agent_has_blueprint_get(agent_meta: Any) -> bool:
     return "blueprint" in lowered or "blueprint_get" in lowered
 
 
-def _build_blueprint_block_text(matched: list, agent_meta: Any = None) -> str:
-    """Format matched blueprints into injection message text.
+# ── Phase 1a M4 — per-rule fail-open counters (observable) ─────────────────
+#: Module-level per-rule fail-open counters. Incremented whenever a fail-open
+#: rule fires in the scoped path. Exposed via :func:`blueprint_scope_rule_counts`
+#: for measurement (the harness / a future patrol reads them).
+BLUEPRINT_SCOPE_RULE_COUNTS: dict[str, int] = {}
 
-    QW3 (Phase 0): by default emit a COMPACT INDEX — title, ~200-char summary
-    and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
-    agent pulls full content on demand via ``blueprint_get(id)``. Setting
-    ``ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`` restores the legacy verbatim block.
+#: Guards every counter mutation and every snapshot read — the counters are
+#: written from the request path and read by measurement, so the read-modify
+#: write MUST be atomic.
+_BLUEPRINT_SCOPE_RULE_LOCK = threading.Lock()
+
+
+def _count_scope_rule(rule: str) -> None:
+    """Increment a per-rule fail-open counter (atomic)."""
+    with _BLUEPRINT_SCOPE_RULE_LOCK:
+        BLUEPRINT_SCOPE_RULE_COUNTS[rule] = BLUEPRINT_SCOPE_RULE_COUNTS.get(rule, 0) + 1
+
+
+def blueprint_scope_rule_counts() -> dict[str, int]:
+    """Return a snapshot of the per-rule fail-open counters (M4, atomic)."""
+    with _BLUEPRINT_SCOPE_RULE_LOCK:
+        return dict(BLUEPRINT_SCOPE_RULE_COUNTS)
+
+
+def _build_blueprint_full_block(matched: list[Any]) -> str:
+    """Render the FULL verbatim blueprint block (today's block, unchanged).
+
+    This is the fail-open target of every confidence rule (plan §4.5) and the
+    pre-1a rendering — the bytes are unchanged by Phase 1a (AC14).
+
+    TOTAL (review blocking 1): a malformed matched row degrades instead of
+    raising — a ``None`` row is skipped, a wrong-typed ``score`` becomes
+    ``"0.00"``, a wrong-typed ``content``/``name``/``kind`` becomes ``""``, and
+    a wrong-typed ``file_refs`` becomes ``[]`` (never iterated). A bad row
+    costs content; it never costs the whole context block.
     """
-    # QW3: compact only when the switch is on AND the recipient can
-    # actually call blueprint_get; otherwise render the full verbatim block
-    # so agents without the tool are never deprived of content nor told to
-    # call a tool they do not possess.
-    if not (blueprint_progressive_enabled() and _agent_has_blueprint_get(agent_meta)):
-        lines = ["Matched Project Blueprints:"]
-        for bp in matched:
-            source_tag = "core" if bp.kind == "core" else "matched"
-            lines.append(f"✓ {bp.name} (score: {bp.score:.2f}, source: {source_tag})")
-        lines.append("")  # blank line
-        for bp in matched:
-            lines.append(f"--- {bp.name} ---")
-            lines.append(bp.content)
-            if bp.file_refs:
-                lines.append(f"For more detail read: {', '.join(bp.file_refs)}")
-            lines.append("")
-        return "\n".join(lines)
+    rows = matched if isinstance(matched, (list, tuple)) else []
+    lines = ["Matched Project Blueprints:"]
+    for bp in rows:
+        if bp is None:
+            continue
+        kind = getattr(bp, "kind", None)
+        source_tag = "core" if isinstance(kind, str) and kind == "core" else "matched"
+        name = getattr(bp, "name", None)
+        name = name if isinstance(name, str) else ""
+        score_raw = getattr(bp, "score", 0.0)
+        try:
+            score_text = f"{float(score_raw):.2f}"
+        except (TypeError, ValueError):
+            score_text = "0.00"
+        lines.append(f"✓ {name} (score: {score_text}, source: {source_tag})")
+    lines.append("")  # blank line
+    for bp in rows:
+        if bp is None:
+            continue
+        name = getattr(bp, "name", None)
+        name = name if isinstance(name, str) else ""
+        lines.append(f"--- {name} ---")
+        content = getattr(bp, "content", None)
+        lines.append(content if isinstance(content, str) else "")
+        refs = safe_file_refs(bp)
+        if refs:
+            lines.append(f"For more detail read: {', '.join(refs)}")
+        lines.append("")
+    return "\n".join(lines)
 
+
+def _build_blueprint_compact_index(matched: list[Any]) -> str:
+    """Render the COMPACT INDEX (Phase 0 QW3 — the tool-bearing path).
+
+    The bytes are unchanged by Phase 1a (AC14).
+    """
     lines = [
         "Matched Project Blueprints: compact index — call "
         "blueprint_get(<id>) for full content:"
@@ -2369,6 +2433,96 @@ def _build_blueprint_block_text(matched: list, agent_meta: Any = None) -> str:
             summary = summary[:_BLUEPRINT_SUMMARY_CHARS] + "…"
         lines.append(f"  Summary: {summary}")
     return "\n".join(lines)
+
+
+# SIZE RATIONALE (tidier LOW): this module is 3,257 lines (> 3,000) because
+# _build_blueprint_block_text and its extracted helpers (full block / compact
+# index / scoped render) live here alongside the context orchestrator. The
+# growth is tolerated for 1a; the follow-up split (extracting the blueprint
+# renderers into daemon/services/_blueprint_render.py) is tracked as a Phase
+# 1b task. Do not re-inline the renderers here.
+def _build_blueprint_block_text(
+    matched: list[Any], agent_meta: Any = None, user_query: str = ""
+) -> str:
+    """Format matched blueprints into injection message text.
+
+    QW3 (Phase 0): by default emit a COMPACT INDEX — title, ~200-char summary
+    and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
+    agent pulls full content on demand via ``blueprint_get(id)``. Setting
+    ``ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`` restores the legacy verbatim block.
+
+    Phase 1a: a role WITHOUT ``blueprint_get`` cannot pull anything on
+    demand, so it keeps the full block today. The scoped branch renders only
+    the paragraphs relevant to the task text (``user_query``) plus an index of
+    what was dropped. ``ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0`` restores today's
+    block; ``ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`` remains the master restore
+    of the full block for every role.
+
+    Branch topology (plan §4.7)::
+
+        if   progressive and has_tool                          -> compact
+        elif progressive and scope and not has_tool            -> scoped
+        else                                                   -> full verbatim
+    """
+    # QW3: compact only when the switch is on AND the recipient can
+    # actually call blueprint_get; otherwise render the full verbatim block
+    # so agents without the tool are never deprived of content nor told to
+    # call a tool they do not possess.
+    progressive = blueprint_progressive_enabled()
+    has_tool = _agent_has_blueprint_get(agent_meta)
+    if progressive and has_tool:
+        return _build_blueprint_compact_index(matched)
+
+    scope_switch = blueprint_scope_trim_enabled()
+    if not (progressive and scope_switch and not has_tool):
+        # Rule 5 — the scope kill switch is OFF for a tool-less role: the full
+        # block is the (rule 5) fail-open outcome. Counted + logged so ALL
+        # eight rules are observable.
+        if progressive and not has_tool and not scope_switch:
+            _count_scope_rule(RULE_SCOPE_SWITCH_OFF)
+            logger.debug(
+                "[ContextMessages] Blueprint scope-trim skipped: rule=%s",
+                RULE_SCOPE_SWITCH_OFF,
+            )
+        return _build_blueprint_full_block(matched)
+
+    # Scoped path. The full block is the fail-open FALLBACK and is built ONCE,
+    # BEFORE the scoper call, so the rule-4 handler below can return it
+    # WITHOUT re-entering the renderer (re-entering a renderer that raised
+    # would let the exception escape).
+    try:
+        full_block = _build_blueprint_full_block(matched)
+    except Exception as exc:  # noqa: BLE001 — the renderer itself failed
+        # The full block is UNAVAILABLE: re-raise so the SEAM logs the single
+        # ERROR and counts the failure. Never re-enter the renderer here.
+        raise
+
+    try:
+        outcome = build_scoped_blueprint_block(
+            matched,
+            user_query,
+            agent_meta=agent_meta,
+            full_block_chars=len(full_block),
+        )
+    except Exception as exc:  # noqa: BLE001 — rule 4: fail open, never partial
+        # Rule 4 — the SCOPER raised. ``full_block`` is ALREADY built, so
+        # returning it does NOT re-enter the renderer.
+        _count_scope_rule(RULE_SCOPER_EXCEPTION)
+        # Log the exception TYPE only — never the text (it can carry
+        # agent-readable content).
+        logger.warning(
+            "[ContextMessages] Blueprint scope-trim failed (%s), using the full block",
+            type(exc).__name__,
+        )
+        return full_block
+    if outcome.text is not None:
+        return outcome.text
+    # M4 — a fail-open RULE fired (not an exception): count + DEBUG (routine).
+    rule = outcome.rule
+    if rule is not None:
+        _count_scope_rule(rule)
+        logger.debug("[ContextMessages] Blueprint scope-trim fail-open: rule=%s", rule)
+    return full_block
 
 
 async def assemble_context_messages(
@@ -2895,14 +3049,28 @@ async def assemble_context_messages(
                 matched = []
 
             if matched:
-                blueprint_text = _build_blueprint_block_text(matched, agent_meta=agent_meta)
-                persistent_msgs.append(
-                    _make_context_message(
-                        CONTEXT_KIND_BLUEPRINT,
-                        "Project Blueprint",
-                        blueprint_text,
+                # The blueprint block is a CONTEXT block, not the turn: a
+                # render failure must OMIT the block, never crash the turn.
+                try:
+                    blueprint_text = _build_blueprint_block_text(
+                        matched, agent_meta=agent_meta, user_query=user_query
                     )
-                )
+                    persistent_msgs.append(
+                        _make_context_message(
+                            CONTEXT_KIND_BLUEPRINT,
+                            "Project Blueprint",
+                            blueprint_text,
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001 — omit, never crash
+                    # The ONE error log and the ONE failure counter for this
+                    # path live here (the inner renderer only re-raises).
+                    _count_scope_rule("full_block_render_failed")
+                    logger.error(
+                        "[ContextMessages] Blueprint block render failed (%s); "
+                        "omitting the blueprint block",
+                        type(exc).__name__,
+                    )
 
         # ── 3.7. Snapshot digest (warm-start) — PERSISTENT (once-per-instance) ──
         # Agent Snapshot v1 (PR4 read seam): on TURN 1, if the spawn
@@ -3065,6 +3233,10 @@ __all__ = [
     # Phase 0 quick-win switches
     "blueprint_progressive_enabled",
     "metadata_absolute_cap_enabled",
+    # Phase 1a switch
+    "blueprint_scope_trim_enabled",
+    # Phase 1a M4 — per-rule fail-open counters
+    "blueprint_scope_rule_counts",
     # Async orchestrator
     "assemble_context_messages",
 ]

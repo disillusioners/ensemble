@@ -1,0 +1,13 @@
+tests/unit/test_tool_selection_golden.py::test_golden_prompt_tool_is_exposed[spawn a new developer agent to implement the feature-spawn_instance-roles0]
+tests/unit/test_tool_selection_golden.py::test_golden_prompt_tool_is_exposed[create a tester child with a self-contained task-spawn_instance-roles1]
+tests/unit/test_tool_selection_golden.py::test_golden_prompt_tool_is_exposed[send a message to the running instance and give it more context-send_message-roles2]
+tests/unit/test_tool_selection_golden.py::test_golden_prompt_tool_is_exposed[wake up the completed child with a follow-up question-send_message-roles3]
+tests/unit/test_tool_selection_golden.py::test_parameter_schema_is_frozen[send_message]
+tests/unit/test_tool_selection_golden.py::test_parameter_schema_is_frozen[spawn_instance]
+tests/unit/test_tool_selection_golden.py::test_slim_description_retains_selection_keywords[send_message]
+tests/unit/test_tool_selection_golden.py::test_slim_description_retains_selection_keywords[spawn_instance]
+tests/unit/test_tool_selection_golden.py::test_kill_switch_swaps_description_only[send_message]
+tests/unit/test_tool_selection_golden.py::test_kill_switch_swaps_description_only[spawn_instance]
+tests/unit/test_tool_selection_golden.py::test_all_roles_expose_both_target_tools
+
+11 tests collected in 1.00s

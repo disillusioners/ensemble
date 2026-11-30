@@ -21,16 +21,16 @@
 
 | Item | Value |
 |---|---|
-| `timeout` | GNU coreutils 9.10 (`/opt/homebrew/bin/timeout`) — present, no BSD-portability gap |
+| `timeout` | GNU coreutils 9.10 (`<abs-path>`) — present, no BSD-portability gap |
 | python | 3.13.3 (`.venv`), pytest 9.0.2, pytest-xdist 3.8.0 |
-| PG | `127.0.0.1:5432` OPEN; db `ensemble_dev_test_only` reachable as user `ensemble` |
+| PG | `<host>:<pg-port>` OPEN; db `ensemble_dev_test_only` reachable as user `ensemble` |
 | `uv run` | resolves offline in 0.1 s (no re-sync) |
 
 ## 3. Invocation (single pack, dual-layer timeout)
 
 ```
-cd /Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble && \
-FILES="$(cat /tmp/b3_files.txt)" && \
+cd <abs-path> && \
+FILES="$(cat <scratch>)" && \
 timeout 300 env -u DATABASE_URL POSTGRES_HOST=127.0.0.1 \
   POSTGRES_DB=ensemble_dev_test_only ENSEMBLE_SELF_ENV=dev DAEMON_PORT=8079 \
   uv run python -m pytest $FILES -n 5 -q --tb=short
@@ -39,7 +39,7 @@ timeout 300 env -u DATABASE_URL POSTGRES_HOST=127.0.0.1 \
 - Outer guard: GNU `timeout 300` (command level). Inner guard: pytest's own per-test timeout
   (pyproject `timeout` plugin) + xdist worker isolation.
 - No `-x` — all failures reported. No other pack or test executed.
-- Ports 8088 / 9797 untouched. `/Users/nguyenminhkha/All/Code/agents-ensemble` untouched.
+- Ports 8088 / 9797 untouched. `<abs-path>` untouched.
   Nothing killed. No `git add -A`.
 
 ## 4. Collected-vs-census reconciliation

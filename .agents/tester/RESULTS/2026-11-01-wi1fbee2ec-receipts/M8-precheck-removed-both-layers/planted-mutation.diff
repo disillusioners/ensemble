@@ -1,5 +1,5 @@
---- /tmp/wi1fbee2ec-receipts/M8-precheck-removed-both-layers/original.report_delivery_recovery.py	2026-11-01 16:13:27.684533158 +0000
-+++ /home/nea/ensemble-src-wt-obligation/daemon/services/report_delivery_recovery.py	2026-11-01 16:13:27.735534203 +0000
+--- <scratch>	2026-11-01 16:13:27.684533158 +0000
++++ <worktree>/daemon/services/report_delivery_recovery.py	2026-11-01 16:13:27.735534203 +0000
 @@ -1554,30 +1554,6 @@
  
          # Step 2 (ORPHAN lane only): try revival first.

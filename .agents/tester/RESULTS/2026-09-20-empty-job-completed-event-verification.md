@@ -48,9 +48,9 @@ Cross-check vs dev baseline (903p/20f): totals not directly comparable — pre-e
 
 Verified on the daemon diff (`997c670d..HEAD`): zero new sleep/poll/retry/periodic/Timer primitives. All keyword matches are comments stating the event-driven design. New awaits are single-shot DB/checkpointer reads (`get_last_assistant_message`, `_root_completion_gate`, `_extract_result_summary`) executed once per terminal path. Observer's `_extract_result_summary` is deadlock-guarded (try/except → None → terminal transition still proceeds). Re-evaluation of the held-parent predicate rides the existing message-completed signal (unchanged callers, zero-diff).
 
-## Task 5 — Focused integration check (throwaway, /tmp only)
+## Task 5 — Focused integration check (throwaway, `<scratch>` only)
 
-Real `JobFeedbackObserver._process_event` → `JobRepository.atomic_transition` → `JobQueueService.notify_watchers` path, in-memory SQLite, real repos, only InstanceManager mocked. **12/12 PASS**: completed job → `result_summary` persisted + notification literal `Result: INTEGRATION FINAL BODY` (no `Result: N/A`, JSON `result` field populated); failed job → `error_message` persisted + notification literal `Error: integration boom` + `Result: partial work`; progress lane zero-diff confirmed. Script: /tmp/ta-integration-check.py (discarded; not a registered pack).
+Real `JobFeedbackObserver._process_event` → `JobRepository.atomic_transition` → `JobQueueService.notify_watchers` path, in-memory SQLite, real repos, only InstanceManager mocked. **12/12 PASS**: completed job → `result_summary` persisted + notification literal `Result: INTEGRATION FINAL BODY` (no `Result: N/A`, JSON `result` field populated); failed job → `error_message` persisted + notification literal `Error: integration boom` + `Result: partial work`; progress lane zero-diff confirmed. Script: `<scratch>` (discarded; not a registered pack).
 
 ## Gaps (documented, none blocking)
 
@@ -126,7 +126,7 @@ Dev's "28/28" reconciles as 14 round-1-touched + 14 round-2 in the new file; the
 ## R2.5 — Double-decrement + ROOT-only guard (behavioral, closes mock-theater gap #1)
 
 Structural: partition by `parent_id is None` (manager.py:1039) — ROOT branch (child_reports.py:803) never calls `_update_parent_on_child_complete` (the only decrementer, :386-387); non-ROOT skips the gate hook entirely (only `_send_error_report` → single decrement at error_reporting.py:185).
-Behavioral (/tmp/ta2-ddguard.py, real `daemon/manager.py` source executed via sys.modules rot-workaround, `daemon.manager.__file__` verified): **18/18 PASS** —
+Behavioral (`<scratch>`, real `daemon/manager.py` source executed via sys.modules rot-workaround, `daemon.manager.__file__` verified): **18/18 PASS** —
 - ROOT: error-report once + gate dispatched exactly once with `("root-1", "msg-1")`; `waiting_for` untouched by the hook
 - NON-ROOT: error-report once, **gate dispatch count 0** — guard held
 - MISSING instance: no exception, error-report once, no gate dispatch
@@ -182,7 +182,7 @@ Out of scope per ledger (not chased): SSE hard-coded 'completed' (child_reports.
 | 5. Scope B: e2e assertion flip | ✅ | `test_wedge_resolver_end_to_end_for_dead_letter_root`: `assert call.kwargs["status"] == "failed"` (was "completed") — matches FIXED behavior (FAILED terminal → "failed" via Item 1 branch; error=None consistent with fixture row lacking error_message; error-body case covered by the new branch test). Old assertion literally encoded the bug. No remaining "completed"-from-FAILED-fixture assertion |
 | Constraint: zero new polling | ✅ | grep of ALL added lines (daemon/ + tests/): ZERO token matches for sleep/poll/retry/while/periodic/Timer/create_task/gather/wait_for/monotonic/time.time |
 
-## R3.4 — Behavioral closure of the new surface (/tmp/ta3-failed-token.py, real observer + real repos, 18/18 PASS, 1.66s)
+## R3.4 — Behavioral closure of the new surface (`<scratch>`, real observer + real repos, 18/18 PASS, 1.66s)
 
 - **Failed-token happy path**: row FAILED; error_message "dead-letter boom"; result_summary best-effort "partial dead-letter work"; notification literal `Error: dead-letter boom`; `lock_repo.release_by_instance(instance_id)` called; no exception.
 - **Idempotent second hit**: no crash; row unchanged (status/error_message/completed_at); release count 1→1 (guard skips BEFORE lock release — no double release).

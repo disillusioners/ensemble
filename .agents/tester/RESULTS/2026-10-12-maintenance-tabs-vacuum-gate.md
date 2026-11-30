@@ -1,7 +1,7 @@
 # Test Gate — maintenance-tabs-ui wire-up + checkpoint cleanup VACUUM FULL option
 
 **Commission**: maintenance page mat-tab-group shell + interactive VACUUM FULL escalation after destructive prune (Parts 1-3).
-**Lane**: tester (authoritative verification of record). Worktree `/home/nea/ensemble-src-wt-maint-tabs-vacuum`, branch `feature/maintenance-tabs-vacuum`, HEAD under test `fe5efcd58a38b9c5a01c12976d1aa391e0d06b12` (19 commits from base c8a3fbf6a). Post-gate HEAD `c35d54a46a54be61e8d3c461d3e5c51edb9a8041` (sole addition: w2 baseline PNG refresh, this lane).
+**Lane**: tester (authoritative verification of record). Worktree `<worktree>`, branch `feature/maintenance-tabs-vacuum`, HEAD under test `fe5efcd58a38b9c5a01c12976d1aa391e0d06b12` (19 commits from base c8a3fbf6a). Post-gate HEAD `c35d54a46a54be61e8d3c461d3e5c51edb9a8041` (sole addition: w2 baseline PNG refresh, this lane).
 **Workers**: b225a07f (be6file) · 976d394b (fejest) · 3f1e2c17 (mockaudit) · 2a44a2be (e2e, ×2 turns) · be4388ed (beneighbor) · 3117cc70 (probes). 6 workers, 0 re-dispatches, 0 quick fixes (test-only lane; sole commit = sanctioned baseline refresh).
 **VERDICT: PASS-WITH-FLAGS** — every commissioned check green; flags are adjudications + test-debt, none blocking. See §Flags.
 
@@ -31,7 +31,7 @@ Original-symptom closure (F): tabs render per approved design (w7) ✓ · wizard
 - **C3 API with vacuum_full=true**: exactly 3 FULL statements in §D-7.5 order (`VACUUM FULL checkpoints` log-win:810 → `checkpoint_writes` :812 → `checkpoint_blobs` :832), **strictly post-prune** (last prune DELETE win:757 < first FULL win:810, dedicated NullPool engine session between); summary `vacuum_full{escalated:true, vacuumed_tables:[3], refusal:null}`.
 - **C4 dry-run with flag**: route ignores body flag; `run_checkpoint_prunes(destructive=False, vacuum_full=True)` → `vacuum_full is None`, recorder never tripped; counts identical 6|7|9 → 6|7|9; **0 FULL and 0 DELETE** in 20,187-line window — structural ignore proven.
 
-Evidence: `/tmp/ens-maintvac/probes/` (22 files incl. REPORT-c1-c4-adversarial-guard-probes.md), `/tmp/ens-maintvac/logs/pg-probe.log`.
+Evidence: `<scratch>` (22 files incl. REPORT-c1-c4-adversarial-guard-probes.md), `<scratch>`.
 
 ## w2 baseline decision (chrome-ripple, adjudicated)
 
@@ -62,4 +62,4 @@ Core validated scoped to change set: changed packs PASS (A1/D/E), concurrency_at
 
 ## Evidence index
 
-`/tmp/ens-maintvac/`: be6file.log · beneighbor.log · concurrency.log · fejest.log · fetsc.log · e2e-focused.log(+.clean) · e2e-w65-disambig.log · e2e-w2-refresh.log · e2e-w2-verify.log · analyze_w2_diff.py · probes/ (22 files) · logs/pg-probe.log. Pre-refresh diff PNGs preserved under frontend/test-results (gitignored). All ports verified freed (15432/8099/4299/15433/8101); 8088/8079 never touched; worktree clean except pre-existing scratch + planning artifacts.
+`<scratch>`: be6file.log · beneighbor.log · concurrency.log · fejest.log · fetsc.log · e2e-focused.log(+.clean) · e2e-w65-disambig.log · e2e-w2-refresh.log · e2e-w2-verify.log · analyze_w2_diff.py · probes/ (22 files) · logs/pg-probe.log. Pre-refresh diff PNGs preserved under frontend/test-results (gitignored). All ports verified freed (15432/8099/4299/15433/8101); 8088/8079 never touched; worktree clean except pre-existing scratch + planning artifacts.

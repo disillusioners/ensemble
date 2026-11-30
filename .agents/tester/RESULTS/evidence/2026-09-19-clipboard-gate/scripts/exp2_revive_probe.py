@@ -2,9 +2,9 @@
 """EXP-2: is stranded ID_A content recoverable on a later turn (D2 wake-turn drain)?"""
 import json, time, urllib.error, urllib.request
 from pathlib import Path
-DAEMON = "http://127.0.0.1:8090"
-OUT = Path("/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/data-gate-main/scripts/exp2")
-ID_A = "7b011705-4ca0-4f3e-a84a-33d2c6a07e21"
+DAEMON = "http://<host>:<port>"
+OUT = Path("<abs-path>")
+ID_A = "<uuid>"
 TR = []
 def call(method, url, payload=None, timeout=120):
     data = json.dumps(payload).encode() if payload is not None else None

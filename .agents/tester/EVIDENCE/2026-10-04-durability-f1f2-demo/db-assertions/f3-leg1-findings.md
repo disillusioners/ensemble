@@ -21,8 +21,8 @@
 - message_queue row: ready → failed (retry task said "skipped": true)
 
 ## Same-message_id contract: VERIFIED
-- retry_task 1735 message_id = 091a1888-5506-4c98-8006-1bb4f5660516
-- wake_row message_id = 091a1888-5506-4c98-8006-1bb4f5660516
+- retry_task 1735 message_id = `<uuid>`
+- wake_row message_id = `<uuid>`
 - ✓ SAME
 
 ## retry_count: 1 (bounded by max_retries=3)

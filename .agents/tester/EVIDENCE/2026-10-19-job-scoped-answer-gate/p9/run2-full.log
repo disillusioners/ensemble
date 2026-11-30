@@ -1,6 +1,6 @@
-[fence] FAKE_HOME=/tmp/jaaf-p9-home.mVFgi5
-[fence] env asserts OK: POSTGRES_DB=ensemble_dev DAEMON_PORT=8079 ENSEMBLE_SELF_ENV=dev (host=127.0.0.1:5432)
-/home/nea/ensemble-src-wt-job-answer-asker-fix/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+[fence] FAKE_HOME=<scratch>
+[fence] env asserts OK: POSTGRES_DB=ensemble_dev DAEMON_PORT=8079 ENSEMBLE_SELF_ENV=dev (host=<host>:<pg-port>)
+<worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
   from pydantic.v1.fields import FieldInfo as FieldInfoV1
 [    3.9s] booting real app via create_app() + TestClient lifespan ...
 23:49:21 - daemon.config - INFO - [ServiceTool] service_tool_enabled=True (env ENSEMBLE_SERVICE_TOOL_ENABLED), max_concurrent=10, reconcile_interval=90s
@@ -38,9 +38,9 @@
 23:49:24 - daemon.config - INFO - [CriticalNotes:reserved] tail_cap=6 section_char_cap=12000 floor_count=2 query_max_chars=2000 mint_cap_per_read=10 fusion_bm25_weight=0.4 fusion_vector_weight=0.6 fusion_threshold=0.3 llm_select=False (all CONSUMED Phase-2; defaults only — no ENSEMBLE_* env flag, D4)
 23:49:24 - daemon.config - INFO - [ResponseValidation] empty_response_guard=True (env ENSEMBLE_EMPTY_RESPONSE_GUARD), empty_guard_compaction_skip=False (env ENSEMBLE_EMPTY_GUARD_COMPACTION_SKIP)
 23:49:24 - daemon.config - INFO - [SymptomRepair] symptom_repair_ladder=True (env ENSEMBLE_SYMPTOM_REPAIR_LADDER), repair_loop_durable=True (env ENSEMBLE_REPAIR_LOOP_DURABLE)
-23:49:24 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: 127.0.0.1:5432/ensemble_dev
+23:49:24 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev
 23:49:24 - daemon.services.settings_service - INFO - [Settings] applied 0 db override(s)
-23:49:24 - daemon - INFO - [TmpImages] ready: dir=data/tmp_images count=0 max_bytes=1073741824
+23:49:24 - daemon - INFO - [TmpImages] ready: dir=data<scratch>_images count=0 max_bytes=1073741824
 23:49:24 - daemon - INFO - [Config] reasoning_echo_disabled_models=[] (models matching these patterns will NOT echo reasoning_content; all others echo)
 23:49:24 - daemon - INFO - [Config] default_streaming=True (clean_llm_config injects streaming=True when callers don't pass an explicit flag; OPENAI_STREAMING env var controls it)
 23:49:24 - daemon - INFO - [Config] default_request_gzip=False (clean_llm_config attaches gzip httpx clients when True; OPENAI_REQUEST_GZIP env var controls it)
@@ -50,7 +50,7 @@
 23:49:26 - daemon.rag.config - INFO - RAG auto-test passed: LightRAG is reachable
 23:49:26 - daemon.manager - INFO - Context compaction enabled: threshold=0.8, recent_window=10, min_window=3
 23:49:26 - daemon.manager - INFO - [InstanceCache] effective: ttl_hours=6 max_entries=64 (ttl source=default; restart-required)
-23:49:26 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: 127.0.0.1:5432/ensemble_dev
+23:49:26 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev
 23:49:26 - daemon.migrations.runner - INFO - Skipping migrations for non-SQLite database (schema evolution handled by EnsembleManager._ensure_postgres_columns)
 23:49:26 - daemon.manager - INFO - _ensure_postgres_columns: drift_events index ensure complete (ix_drift_events_plugin, ix_drift_events_plugin_divergence, ix_drift_events_observed_at — CREATE INDEX IF NOT EXISTS is idempotent)
 23:49:26 - daemon.manager - INFO - _ensure_postgres_columns: resource_monitor boolean repair complete (applied=[], already_ok=['resource_instance_sample.estimated=boolean', 'resource_limit_policy.enabled=boolean', 'resource_limit_policy.user_gated=boolean'], unrecognised=[], missing=[])
@@ -98,7 +98,7 @@ command
   Field required [type=missing, input_value={'transport': 'streamable...ug': 'nea'}, 'args': []}, input_type=dict]
     For further information visit https://errors.pydantic.dev/2.12/v/missing. Falling back to definition defaults.
 23:49:28 - daemon.manager - INFO - MCP warm-up pool initialized: 2 server(s) registered, warmup running in background
-23:49:28 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for localhost:5432/ensemble
+23:49:28 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for <host>:<pg-port>/ensemble
 23:49:28 - daemon.persistence - INFO - PostgreSQL checkpointer adapter ready (saver=AsyncPostgresSaver(pool=AsyncConnectionPool), adapter_pool=asyncpg.Pool)
 23:49:28 - daemon.manager - INFO - Skill trigger seed (Phase 4): 0 new default triggers inserted
 23:49:28 - daemon.services.maintenance_boot_sweep - INFO - maintenance boot sweep: 0 interrupted run(s) in section=checkpoint-cleanup
@@ -106,7 +106,7 @@ command
 23:49:30 - daemon.registry - WARNING - Tool config validation: Agent 'maintenancer': deny entry 'git_commit' is neither a known category nor a known tool
 23:49:31 - daemon.services.skill_seed_service - INFO - No skills to seed for agent 'worker' (empty or unparseable skill-set file: skill-set.yaml)
 23:49:31 - daemon.services.skill_seed_service - INFO - Skill seeding complete: 0 new, 0 updated, 84 unchanged, 0 errors
-23:49:31 - daemon.manager - INFO - SessionManager initialized with PostgreSQL checkpointer (localhost:5432/ensemble)
+23:49:31 - daemon.manager - INFO - SessionManager initialized with PostgreSQL checkpointer (<host>:<pg-port>/ensemble)
 23:49:31 - daemon.config - INFO - [CriticalNotes:state] tiered=true projects_with_pins=0/49 total_pinned=0 (gating active when projects_with_pins>=1 per §4.2 #8; projects without pins fall back to render-all)
 23:49:31 - daemon.services.main_loop_bridge - INFO - MainLoopBridge: event loop set to <_UnixSelectorEventLoop running=True closed=False debug=False>
 23:49:31 - daemon.services.stale_task_recovery - INFO - Running startup crash recovery (no grace period)...
@@ -176,7 +176,7 @@ command
 23:49:35 - daemon.services.dependency_bus - INFO - bus start: warmed=0 pending watchers, recovered=0 fired-but-unsent watchers, swept=0 orphan pending watcher(s)
 23:49:35 - daemon.services.dependency_bus - INFO - DependencyBus registered
 23:49:35 - daemon.api - INFO - DependencyBus started (recovered=0 FIRED-but-unsent watchers)
-23:49:35 - daemon.api - INFO - System default project bootstrapped: 71931ae0-0f25-5fbf-853b-2a78cc978d7e
+23:49:35 - daemon.api - INFO - System default project bootstrapped: <uuid>
 23:49:35 - daemon.services.job_processor - INFO - JobProcessor started
 23:49:35 - daemon.api - INFO - JobProcessor started
 23:49:35 - daemon.services.job_processor - INFO - JobProcessor: JobFeedbackObserver wired (MESSAGE jobs route through observer — sole dispatch path post-Phase-D)
@@ -202,21 +202,21 @@ command
 [   20.5s] manager wired; is_write_paused=False; daemon.__version__=0.25.4
 [   20.5s] REAL route path resolved: POST /api/jobs/{work_id}/answer
 [   20.5s] seeding mission M1 (root R1, child C1 with pending pack P1, work W1 on R1)
-[   20.6s] M1 ids: R1=inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2 C1=inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3 W1=fa6faf38-e50c-4e73-a71a-11b1448dafab C1-handle=1e2f2477-f099-4cb4-8665-f945339b0b4c P1=d3ad769e-09ec-4b96-864d-a6ee7eb7da2f
+[   20.6s] M1 ids: R1=inst-<uuid> C1=inst-<uuid> W1=<uuid> C1-handle=<uuid> P1=<uuid>
 [   20.6s] BEFORE states (M1):
-[   20.6s]   DB[M1-before-C1] instances.status = 'paused'  (instance_id=inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3)
-[   20.6s]   DB[M1-before-C1] task[handle] work_id=1e2f2477-f099-4cb4-8665-f945339b0b4c status='paused' suspension_reason='awaiting_answer' resume_target_turn_id='1e2f2477-f099-4cb4-8665-f945339b0b4c'
-[   20.6s]   DB[M1-before-C1] task[work] work_id=fa6faf38-e50c-4e73-a71a-11b1448dafab status='running' suspension_reason=None resume_target_turn_id=None
-[   20.6s]   DB[M1-before-R1] instances.status = 'paused'  (instance_id=inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2)
-[   20.6s]   DB[M1-before-R1] task[work] work_id=fa6faf38-e50c-4e73-a71a-11b1448dafab status='running' suspension_reason=None resume_target_turn_id=None
+[   20.6s]   DB[M1-before-C1] instances.status = 'paused'  (instance_id=inst-<uuid>)
+[   20.6s]   DB[M1-before-C1] task[handle] work_id=<uuid> status='paused' suspension_reason='awaiting_answer' resume_target_turn_id='<uuid>'
+[   20.6s]   DB[M1-before-C1] task[work] work_id=<uuid> status='running' suspension_reason=None resume_target_turn_id=None
+[   20.6s]   DB[M1-before-R1] instances.status = 'paused'  (instance_id=inst-<uuid>)
+[   20.6s]   DB[M1-before-R1] task[work] work_id=<uuid> status='running' suspension_reason=None resume_target_turn_id=None
 [   20.6s] seeding mission M2 (root R2, children CA/CB with distinct pending packs PA/PB, work W2 on R2)
-[   20.7s] M2 ids: R2=inst-128b2ef9-22ad-4b58-928f-039d2add2a19 CA=inst-12ce625c-5494-473c-9ee9-c34c6308d677 CB=inst-a05c7cb7-aabe-4eb9-af43-8be4347c48ad W2=c9edd00a-e84f-4cdc-a54a-3267c8054425 PA=fdc9a7fc-600d-4511-9436-7d9e08bb25d9 PB=a8936ec1-a94f-4d68-848e-5219a9e404b9
+[   20.7s] M2 ids: R2=inst-<uuid> CA=inst-<uuid> CB=inst-<uuid> W2=<uuid> PA=<uuid> PB=<uuid>
 [   20.7s] ═══ S1: POST job-scoped answer WITH pack id ═══
-[   20.7s] S1 request: POST /api/jobs/fa6faf38-e50c-4e73-a71a-11b1448dafab/answer body={'answers': {'q1': 'Approach A (p9-smoke answer)'}, 'question_pack_id': 'd3ad769e-09ec-4b96-864d-a6ee7eb7da2f'}
+[   20.7s] S1 request: POST /api/jobs/<uuid>/answer body={'answers': {'q1': 'Approach A (p9-smoke answer)'}, 'question_pack_id': '<uuid>'}
 23:49:38 - daemon.manager - INFO - [RESUME] instance=inst-73f resume_processing_job called, message="Here are the user's answers to your questions:\n\n**Q1:** P1: Approach A or B?\n**A1:** Approach A (p9-smoke answer)\n", silent=False
-23:49:38 - daemon.manager - INFO - [RESUME] instance=inst-73f route_outcome=answer_gate_existing_turn suspension_reason=awaiting_answer handle_work_id=1e2f2477-f099-4cb4-8665-f945339b0b4c target_work_id=1e2f2477-f099-4cb4-8665-f945339b0b4c
-23:49:38 - daemon.manager - INFO - [RESUME] instance=inst-73f scheduling background processing against target_work_id=1e2f2477-f099-4cb4-8665-f945339b0b4c
-23:49:38 - daemon.services.instance_lifecycle - INFO - resume_cascade_db_sync: resumed 1 task(s) PAUSED → PENDING [work_ids=['1e2f2477-f099-4cb4-8665-f945339b0b4c']]
+23:49:38 - daemon.manager - INFO - [RESUME] instance=inst-73f route_outcome=answer_gate_existing_turn suspension_reason=awaiting_answer handle_work_id=<uuid> target_work_id=<uuid>
+23:49:38 - daemon.manager - INFO - [RESUME] instance=inst-73f scheduling background processing against target_work_id=<uuid>
+23:49:38 - daemon.services.instance_lifecycle - INFO - resume_cascade_db_sync: resumed 1 task(s) PAUSED → PENDING [work_ids=['<uuid>']]
 23:49:38 - daemon.services.instance_lifecycle - INFO - Resumed instance inst-8e4...
 23:49:38 - daemon.services.instance_lifecycle - INFO - Resumed instance inst-73f...
 23:49:38 - daemon.services.instance_lifecycle - INFO - Watcher re-arm on resume is ENABLED (env ENSEMBLE_WATCHER_REARM_ON_RESUME)
@@ -224,35 +224,35 @@ command
 [computer-use-mcp] Server running (MCP 2026-07-28 + legacy 2025)
 [computer-use-mcp] libXtst.so.6: cannot open shared object file: No such file or directory
 23:49:38 - daemon.mcp.warmup_pool - WARNING - Initialize attempt 1/3 failed for 'computer-use': McpError: Internal server error. Retrying in 2s...
-23:49:38 - daemon.manager - INFO - [RESUME] instance=inst-8e4 route_outcome=report_or_external_resume suspension_reason=None handle_work_id=fa6faf38-e50c-4e73-a71a-11b1448dafab target_work_id=fa6faf38-e50c-4e73-a71a-11b1448dafab
+23:49:38 - daemon.manager - INFO - [RESUME] instance=inst-8e4 route_outcome=report_or_external_resume suspension_reason=None handle_work_id=<uuid> target_work_id=<uuid>
 23:49:38 - daemon.services.main_loop_bridge - ERROR - MainLoopBridge: error running coroutine: Task 1836 has no message_id
 23:49:38 - daemon.services.worker_pool - ERROR - Worker worker-2 failed task 1836: Task 1836 has no message_id
 Traceback (most recent call last):
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/worker_pool.py", line 549, in _process_with_timeout
+  File "<worktree>/daemon/services/worker_pool.py", line 549, in _process_with_timeout
     self._task_processor.run_task(task, cancellation_token=token)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/task_processor.py", line 1849, in run_task
+  File "<worktree>/daemon/services/task_processor.py", line 1849, in run_task
     return MainLoopBridge.run_async(_run(), timeout=timeout)
            ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/main_loop_bridge.py", line 86, in run_async
+  File "<worktree>/daemon/services/main_loop_bridge.py", line 86, in run_async
     return future.result(timeout=timeout)
            ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/concurrent/futures/_base.py", line 454, in result
+  File "<abs-path>", line 454, in result
     return self.__get_result()
            ~~~~~~~~~~~~~~~~~^^
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/concurrent/futures/_base.py", line 396, in __get_result
+  File "<abs-path>", line 396, in __get_result
     raise self._exception
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/task_processor.py", line 1844, in _run
+  File "<worktree>/daemon/services/task_processor.py", line 1844, in _run
     return await processor.process(task, cancellation_token=cancellation_token)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/task_processor.py", line 377, in process
+  File "<worktree>/daemon/services/task_processor.py", line 377, in process
     raise ValueError(f"Task {task.id} has no message_id")
 ValueError: Task 1836 has no message_id
-23:49:38 - daemon.manager - INFO - [RESUME] instance=inst-8e4 scheduling background processing against target_work_id=fa6faf38-e50c-4e73-a71a-11b1448dafab
-23:49:38 - daemon.api - INFO - [1mtestclient:50000[0m [96mPOST[0m /api/jobs/fa6faf38-e50c-4e73-a71a-11b1448dafab/answer [92m200[0m
+23:49:38 - daemon.manager - INFO - [RESUME] instance=inst-8e4 scheduling background processing against target_work_id=<uuid>
+23:49:38 - daemon.api - INFO - [1mtestclient:50000[0m [96mPOST[0m /api/jobs/<uuid>/answer [92m200[0m
 [   21.2s] S1 response: HTTP 200
-[   21.2s] S1 body verbatim: {"work_id":"fa6faf38-e50c-4e73-a71a-11b1448dafab","answer_target":{"instance_id":"inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3","work_instance_id":"inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2","mission_root_id":"inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2","route":"subtree_pack_id","reachable_count":2,"scan_uncapped":false},"status":"answered","instance_id":"inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3","question_pack":{"instance_id":"inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3","pack_id":"d3ad769e-09ec-4b96-864d-a6ee7eb7da2f","status":"answered","created_at":"2026-10-19T23:49:37.718279+00:00","questions":[{"id":"q1","text":"P1: Approach A or B?","options":[],"allow_custom":true,"required":true,"answer":null,"option_descriptions":{}}],"answers":{"q1":"Approach A (p9-smoke answer)"}},"resume_route":"answer_gate_existing_turn","resume_info":{"resumed":true,"resumed_ids":["inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2","inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3"],"skipped_ids":[],"target_id":"inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3","resume_results":{"inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3":{"instance_id":"inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3","job_id":"1e2f2477-f099-4cb4-8665-f945339b0b4c","message_id":"6b843917-15a6-4863-a788-5a56cf900750","status":"resuming"},"inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2":{"instance_id":"inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2","job_id":"fa6faf38-e50c-4e73-a71a-11b1448dafab","message_id":"a10b3a28-114f-478f-accc-0f96794a297e","status":"resuming"}}}}
-[   21.2s] S1 parsed: status='answered' instance_id='inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3' answer_target={'instance_id': 'inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3', 'work_instance_id': 'inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2', 'mission_root_id': 'inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2', 'route': 'subtree_pack_id', 'reachable_count': 2, 'scan_uncapped': False} work_id='fa6faf38-e50c-4e73-a71a-11b1448dafab'
+[   21.2s] S1 body verbatim: {"work_id":"<uuid>","answer_target":{"instance_id":"inst-<uuid>","work_instance_id":"inst-<uuid>","mission_root_id":"inst-<uuid>","route":"subtree_pack_id","reachable_count":2,"scan_uncapped":false},"status":"answered","instance_id":"inst-<uuid>","question_pack":{"instance_id":"inst-<uuid>","pack_id":"<uuid>","status":"answered","created_at":"2026-10-19T23:49:37.718279+00:00","questions":[{"id":"q1","text":"P1: Approach A or B?","options":[],"allow_custom":true,"required":true,"answer":null,"option_descriptions":{}}],"answers":{"q1":"Approach A (p9-smoke answer)"}},"resume_route":"answer_gate_existing_turn","resume_info":{"resumed":true,"resumed_ids":["inst-<uuid>","inst-<uuid>"],"skipped_ids":[],"target_id":"inst-<uuid>","resume_results":{"inst-<uuid>":{"instance_id":"inst-<uuid>","job_id":"<uuid>","message_id":"<uuid>","status":"resuming"},"inst-<uuid>":{"instance_id":"inst-<uuid>","job_id":"<uuid>","message_id":"<uuid>","status":"resuming"}}}}
+[   21.2s] S1 parsed: status='answered' instance_id='inst-<uuid>' answer_target={'instance_id': 'inst-<uuid>', 'work_instance_id': 'inst-<uuid>', 'mission_root_id': 'inst-<uuid>', 'route': 'subtree_pack_id', 'reachable_count': 2, 'scan_uncapped': False} work_id='<uuid>'
 [computer-use-mcp] libXtst.so.6: cannot open shared object file: No such file or directory
 23:49:40 - daemon.mcp.warmup_pool - WARNING - Initialize attempt 2/3 failed for 'computer-use': McpError: Internal server error. Retrying in 4s...
 [computer-use-mcp] Server running (MCP 2026-07-28 + legacy 2025)
@@ -262,68 +262,68 @@ ValueError: Task 1836 has no message_id
 23:49:40 - daemon.services.mcp_service - WARNING - Schema discovery: no session for MCP server 'computer-use' on attempt 1 — retrying once
 23:49:40 - daemon.mcp.warmup_pool - WARNING - Initialize attempt 1/3 failed for 'context7': TimeoutError: . Retrying in 2s...
 [   24.2s] AFTER states (M1):
-[   24.2s]   DB[M1-after-C1] instances.status = 'running'  (instance_id=inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3)
-[   24.2s]   DB[M1-after-C1] task[handle] work_id=1e2f2477-f099-4cb4-8665-f945339b0b4c status='failed' suspension_reason=None resume_target_turn_id=None
-[   24.2s]   DB[M1-after-C1] task[work] work_id=fa6faf38-e50c-4e73-a71a-11b1448dafab status='running' suspension_reason=None resume_target_turn_id=None
-[   24.2s]   DB[M1-after-R1] instances.status = 'running'  (instance_id=inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2)
-[   24.2s]   DB[M1-after-R1] task[work] work_id=fa6faf38-e50c-4e73-a71a-11b1448dafab status='running' suspension_reason=None resume_target_turn_id=None
+[   24.2s]   DB[M1-after-C1] instances.status = 'running'  (instance_id=inst-<uuid>)
+[   24.2s]   DB[M1-after-C1] task[handle] work_id=<uuid> status='failed' suspension_reason=None resume_target_turn_id=None
+[   24.2s]   DB[M1-after-C1] task[work] work_id=<uuid> status='running' suspension_reason=None resume_target_turn_id=None
+[   24.2s]   DB[M1-after-R1] instances.status = 'running'  (instance_id=inst-<uuid>)
+[   24.2s]   DB[M1-after-R1] task[work] work_id=<uuid> status='running' suspension_reason=None resume_target_turn_id=None
 [   24.2s] S1 DB transition child C1: 'paused' -> 'running'
 [   24.2s] S1 DB transition root  R1: 'paused' -> 'running' (noted, not gated)
-[   24.2s] S1 DB transition C1 handle task 1e2f2477-f099-4cb4-8665-f945339b0b4c: 'failed' (suspension_reason=None)
-[   24.2s] S1 DB transition work  task fa6faf38-e50c-4e73-a71a-11b1448dafab: 'running' -> 'running'
-[   24.2s] S1 RAM pack on C1 after: id=d3ad769e-09ec-4b96-864d-a6ee7eb7da2f status=answered
+[   24.2s] S1 DB transition C1 handle task <uuid>: 'failed' (suspension_reason=None)
+[   24.2s] S1 DB transition work  task <uuid>: 'running' -> 'running'
+[   24.2s] S1 RAM pack on C1 after: id=<uuid> status=answered
 [   24.2s] S1 durable shadow on C1 after consumption: None (expect None)
 [   24.2s] ═══ S2: POST the SAME answer again (idempotency) ═══
-23:49:41 - daemon.services.question_manager - INFO - QuestionManager.set_answers: CAS lost for instance inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3 — pack already answered; returning transitioned=False (already_delivered no-op)
-23:49:41 - daemon.api - INFO - [1mtestclient:50000[0m [96mPOST[0m /api/jobs/fa6faf38-e50c-4e73-a71a-11b1448dafab/answer [92m200[0m
+23:49:41 - daemon.services.question_manager - INFO - QuestionManager.set_answers: CAS lost for instance inst-<uuid> — pack already answered; returning transitioned=False (already_delivered no-op)
+23:49:41 - daemon.api - INFO - [1mtestclient:50000[0m [96mPOST[0m /api/jobs/<uuid>/answer [92m200[0m
 [   24.3s] S2 response: HTTP 200
-[   24.3s] S2 body verbatim: {"work_id":"fa6faf38-e50c-4e73-a71a-11b1448dafab","answer_target":{"instance_id":"inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3","work_instance_id":"inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2","mission_root_id":"inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2","route":"subtree_pack_id","reachable_count":2,"scan_uncapped":false},"status":"already_delivered","instance_id":"inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3","question_pack":{"instance_id":"inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3","pack_id":"d3ad769e-09ec-4b96-864d-a6ee7eb7da2f","status":"answered","created_at":"2026-10-19T23:49:37.718279+00:00","questions":[{"id":"q1","text":"P1: Approach A or B?","options":[],"allow_custom":true,"required":true,"answer":null,"option_descriptions":{}}],"answers":{"q1":"Approach A (p9-smoke answer)"}},"resume_route":"already_delivered"}
-[   24.3s] S2 parsed: status='already_delivered' instance_id='inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3' resume_route='already_delivered'
+[   24.3s] S2 body verbatim: {"work_id":"<uuid>","answer_target":{"instance_id":"inst-<uuid>","work_instance_id":"inst-<uuid>","mission_root_id":"inst-<uuid>","route":"subtree_pack_id","reachable_count":2,"scan_uncapped":false},"status":"already_delivered","instance_id":"inst-<uuid>","question_pack":{"instance_id":"inst-<uuid>","pack_id":"<uuid>","status":"answered","created_at":"2026-10-19T23:49:37.718279+00:00","questions":[{"id":"q1","text":"P1: Approach A or B?","options":[],"allow_custom":true,"required":true,"answer":null,"option_descriptions":{}}],"answers":{"q1":"Approach A (p9-smoke answer)"}},"resume_route":"already_delivered"}
+[   24.3s] S2 parsed: status='already_delivered' instance_id='inst-<uuid>' resume_route='already_delivered'
 [   24.3s] ═══ S3: POST WITHOUT pack id into a two-packer mission (ambiguity) ═══
-[   24.3s] S3 request: POST /api/jobs/c9edd00a-e84f-4cdc-a54a-3267c8054425/answer body={'answers': {'q1': 'no pack id supplied (p9-smoke)'}}
+[   24.3s] S3 request: POST /api/jobs/<uuid>/answer body={'answers': {'q1': 'no pack id supplied (p9-smoke)'}}
 23:49:41 - daemon.services.answer_resolver - WARNING - answer_resolver: 2 instances of mission inst-128 can be the asker (inst-12c, inst-a05) — refusing to guess
-23:49:41 - daemon.api - INFO - [1mtestclient:50000[0m [96mPOST[0m /api/jobs/c9edd00a-e84f-4cdc-a54a-3267c8054425/answer [93m400[0m
+23:49:41 - daemon.api - INFO - [1mtestclient:50000[0m [96mPOST[0m /api/jobs/<uuid>/answer [93m400[0m
 [   24.4s] S3 response: HTTP 400
-[   24.4s] S3 body verbatim: {"detail":{"code":"INVALID_REQUEST","message":"Ambiguous answer target: 2 instances in this mission hold a pending question (inst-12ce625c-5494-473c-9ee9-c34c6308d677, inst-a05c7cb7-aabe-4eb9-af43-8be4347c48ad) — supply question_pack_id to select the right one.","details":{"resolved_instance_id":"inst-128b2ef9-22ad-4b58-928f-039d2add2a19","work_instance_id":"inst-128b2ef9-22ad-4b58-928f-039d2add2a19","mission_root_id":"inst-128b2ef9-22ad-4b58-928f-039d2add2a19","question_pack_id":null,"subtree_scanned":true,"subtree_truncated":false,"reachable_count":3,"scan_uncapped":false,"resolution_route":null,"candidate_ids":["inst-12ce625c-5494-473c-9ee9-c34c6308d677","inst-a05c7cb7-aabe-4eb9-af43-8be4347c48ad"],"work_instance_status":null}}}
-[   24.4s] S3 parsed: code='INVALID_REQUEST' candidate_ids=['inst-12ce625c-5494-473c-9ee9-c34c6308d677', 'inst-a05c7cb7-aabe-4eb9-af43-8be4347c48ad'] (both children named)
+[   24.4s] S3 body verbatim: {"detail":{"code":"INVALID_REQUEST","message":"Ambiguous answer target: 2 instances in this mission hold a pending question (inst-<uuid>, inst-<uuid>) — supply question_pack_id to select the right one.","details":{"resolved_instance_id":"inst-<uuid>","work_instance_id":"inst-<uuid>","mission_root_id":"inst-<uuid>","question_pack_id":null,"subtree_scanned":true,"subtree_truncated":false,"reachable_count":3,"scan_uncapped":false,"resolution_route":null,"candidate_ids":["inst-<uuid>","inst-<uuid>"],"work_instance_status":null}}}
+[   24.4s] S3 parsed: code='INVALID_REQUEST' candidate_ids=['inst-<uuid>', 'inst-<uuid>'] (both children named)
 [   24.4s] ═══ S4: job_answer tool via the REAL production factory ═══
 [   24.5s] S4 factory produced 24 tools; selected by name: job_answer
 23:49:41 - daemon.manager - INFO - [RESUME] instance=inst-12c resume_processing_job called, message="Here are the user's answers to your questions:\n\n**Q1:** PA: Choose X or Y?\n**A1:** Choose X (p9-smoke tool answer)\n", silent=False
-23:49:41 - daemon.manager - INFO - [RESUME] instance=inst-12c route_outcome=answer_gate_existing_turn suspension_reason=awaiting_answer handle_work_id=d2901123-13a8-4e87-921c-967f4c339f34 target_work_id=d2901123-13a8-4e87-921c-967f4c339f34
-23:49:41 - daemon.manager - INFO - [RESUME] instance=inst-12c scheduling background processing against target_work_id=d2901123-13a8-4e87-921c-967f4c339f34
-23:49:41 - daemon.services.instance_lifecycle - INFO - resume_cascade_db_sync: resumed 2 task(s) PAUSED → PENDING [work_ids=['d2901123-13a8-4e87-921c-967f4c339f34', '69194d33-207f-4875-a100-bcaf0e9ae730']]
+23:49:41 - daemon.manager - INFO - [RESUME] instance=inst-12c route_outcome=answer_gate_existing_turn suspension_reason=awaiting_answer handle_work_id=<uuid> target_work_id=<uuid>
+23:49:41 - daemon.manager - INFO - [RESUME] instance=inst-12c scheduling background processing against target_work_id=<uuid>
+23:49:41 - daemon.services.instance_lifecycle - INFO - resume_cascade_db_sync: resumed 2 task(s) PAUSED → PENDING [work_ids=['<uuid>', '<uuid>']]
 23:49:41 - daemon.services.instance_lifecycle - INFO - Resumed instance inst-128...
 23:49:41 - daemon.services.instance_lifecycle - INFO - Resumed instance inst-12c...
 23:49:41 - daemon.services.instance_lifecycle - INFO - Resumed instance inst-a05...
 23:49:41 - daemon.manager - INFO - [RESUME] instance=inst-128 resume_processing_job called, message='resume', silent=True
-23:49:42 - daemon.manager - INFO - [RESUME] instance=inst-128 route_outcome=report_or_external_resume suspension_reason=None handle_work_id=c9edd00a-e84f-4cdc-a54a-3267c8054425 target_work_id=c9edd00a-e84f-4cdc-a54a-3267c8054425
-23:49:42 - daemon.manager - INFO - [RESUME] instance=inst-128 scheduling background processing against target_work_id=c9edd00a-e84f-4cdc-a54a-3267c8054425
+23:49:42 - daemon.manager - INFO - [RESUME] instance=inst-128 route_outcome=report_or_external_resume suspension_reason=None handle_work_id=<uuid> target_work_id=<uuid>
+23:49:42 - daemon.manager - INFO - [RESUME] instance=inst-128 scheduling background processing against target_work_id=<uuid>
 23:49:42 - daemon.manager - INFO - [RESUME] instance=inst-a05 resume_processing_job called, message='resume', silent=True
 23:49:42 - daemon.services.main_loop_bridge - ERROR - MainLoopBridge: error running coroutine: Task 1838 has no message_id
 23:49:42 - daemon.services.worker_pool - ERROR - Worker worker-0 failed task 1838: Task 1838 has no message_id
 Traceback (most recent call last):
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/worker_pool.py", line 549, in _process_with_timeout
+  File "<worktree>/daemon/services/worker_pool.py", line 549, in _process_with_timeout
     self._task_processor.run_task(task, cancellation_token=token)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/task_processor.py", line 1849, in run_task
+  File "<worktree>/daemon/services/task_processor.py", line 1849, in run_task
     return MainLoopBridge.run_async(_run(), timeout=timeout)
            ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/main_loop_bridge.py", line 86, in run_async
+  File "<worktree>/daemon/services/main_loop_bridge.py", line 86, in run_async
     return future.result(timeout=timeout)
            ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/concurrent/futures/_base.py", line 454, in result
+  File "<abs-path>", line 454, in result
     return self.__get_result()
            ~~~~~~~~~~~~~~~~~^^
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/concurrent/futures/_base.py", line 396, in __get_result
+  File "<abs-path>", line 396, in __get_result
     raise self._exception
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/task_processor.py", line 1844, in _run
+  File "<worktree>/daemon/services/task_processor.py", line 1844, in _run
     return await processor.process(task, cancellation_token=cancellation_token)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/task_processor.py", line 377, in process
+  File "<worktree>/daemon/services/task_processor.py", line 377, in process
     raise ValueError(f"Task {task.id} has no message_id")
 ValueError: Task 1838 has no message_id
 23:49:42 - daemon.manager - INFO - [RESUME] instance=inst-a05 route_outcome=internal_child_noop silent=True — skipping message enqueue
-[   24.9s] S4 tool output verbatim: {'work_id': 'c9edd00a-e84f-4cdc-a54a-3267c8054425', 'answer_target': {'instance_id': 'inst-12ce625c-5494-473c-9ee9-c34c6308d677', 'work_instance_id': 'inst-128b2ef9-22ad-4b58-928f-039d2add2a19', 'mission_root_id': 'inst-128b2ef9-22ad-4b58-928f-039d2add2a19', 'route': 'subtree_pack_id', 'reachable_count': 3, 'scan_uncapped': False}, 'status': 'answered', 'instance_id': 'inst-12ce625c-5494-473c-9ee9-c34c6308d677', 'question_pack': {'instance_id': 'inst-12ce625c-5494-473c-9ee9-c34c6308d677', 'pack_id': 'fdc9a7fc-600d-4511-9436-7d9e08bb25d9', 'status': 'answered', 'created_at': '2026-10-19T23:49:37.805824+00:00', 'questions': [{'id': 'q1', 'text': 'PA: Choose X or Y?', 'options': [], 'allow_custom': True, 'required': True, 'answer': None, 'option_descriptions': {}}], 'answers': {'q1': 'Choose X (p9-smoke tool answer)'}}, 'resume_route': 'answer_gate_existing_turn', 'resume_info': {'resumed': True, 'resumed_ids': ['inst-128b2ef9-22ad-4b58-928f-039d2add2a19', 'inst-12ce625c-5494-473c-9ee9-c34c6308d677', 'inst-a05c7cb7-aabe-4eb9-af43-8be4347c48ad'], 'skipped_ids': [], 'target_id': 'inst-12ce625c-5494-473c-9ee9-c34c6308d677', 'resume_results': {'inst-12ce625c-5494-473c-9ee9-c34c6308d677': {'instance_id': 'inst-12ce625c-5494-473c-9ee9-c34c6308d677', 'job_id': 'd2901123-13a8-4e87-921c-967f4c339f34', 'message_id': '4e387c9b-703b-43d6-91f6-f67c6c286659', 'status': 'resuming'}, 'inst-128b2ef9-22ad-4b58-928f-039d2add2a19': {'instance_id': 'inst-128b2ef9-22ad-4b58-928f-039d2add2a19', 'job_id': 'c9edd00a-e84f-4cdc-a54a-3267c8054425', 'message_id': '51e6d1fe-531e-4dc2-b461-a8e9f2cc1cdc', 'status': 'resuming'}, 'inst-a05c7cb7-aabe-4eb9-af43-8be4347c48ad': {'instance_id': 'inst-a05c7cb7-aabe-4eb9-af43-8be4347c48ad', 'job_id': None, 'message_id': None, 'status': 'silent_resume'}}}}
+[   24.9s] S4 tool output verbatim: {'work_id': '<uuid>', 'answer_target': {'instance_id': 'inst-<uuid>', 'work_instance_id': 'inst-<uuid>', 'mission_root_id': 'inst-<uuid>', 'route': 'subtree_pack_id', 'reachable_count': 3, 'scan_uncapped': False}, 'status': 'answered', 'instance_id': 'inst-<uuid>', 'question_pack': {'instance_id': 'inst-<uuid>', 'pack_id': '<uuid>', 'status': 'answered', 'created_at': '2026-10-19T23:49:37.805824+00:00', 'questions': [{'id': 'q1', 'text': 'PA: Choose X or Y?', 'options': [], 'allow_custom': True, 'required': True, 'answer': None, 'option_descriptions': {}}], 'answers': {'q1': 'Choose X (p9-smoke tool answer)'}}, 'resume_route': 'answer_gate_existing_turn', 'resume_info': {'resumed': True, 'resumed_ids': ['inst-<uuid>', 'inst-<uuid>', 'inst-<uuid>'], 'skipped_ids': [], 'target_id': 'inst-<uuid>', 'resume_results': {'inst-<uuid>': {'instance_id': 'inst-<uuid>', 'job_id': '<uuid>', 'message_id': '<uuid>', 'status': 'resuming'}, 'inst-<uuid>': {'instance_id': 'inst-<uuid>', 'job_id': '<uuid>', 'message_id': '<uuid>', 'status': 'resuming'}, 'inst-<uuid>': {'instance_id': 'inst-<uuid>', 'job_id': None, 'message_id': None, 'status': 'silent_resume'}}}}
 [   24.9s] S4 DB after: CA status='running' CB status='running' R2 status='running'
 [   24.9s] S4 RAM pack on CA after: status=answered
 [   24.9s] ═══ all four scenarios behaved as specified ═══
@@ -339,24 +339,24 @@ ValueError: Task 1838 has no message_id
 23:49:42 - daemon.services.main_loop_bridge - ERROR - MainLoopBridge: error running coroutine: Task 1839 has no message_id
 23:49:42 - daemon.services.worker_pool - ERROR - Worker worker-4 failed task 1839: Task 1839 has no message_id
 Traceback (most recent call last):
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/worker_pool.py", line 549, in _process_with_timeout
+  File "<worktree>/daemon/services/worker_pool.py", line 549, in _process_with_timeout
     self._task_processor.run_task(task, cancellation_token=token)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/task_processor.py", line 1849, in run_task
+  File "<worktree>/daemon/services/task_processor.py", line 1849, in run_task
     return MainLoopBridge.run_async(_run(), timeout=timeout)
            ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/main_loop_bridge.py", line 86, in run_async
+  File "<worktree>/daemon/services/main_loop_bridge.py", line 86, in run_async
     return future.result(timeout=timeout)
            ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/concurrent/futures/_base.py", line 454, in result
+  File "<abs-path>", line 454, in result
     return self.__get_result()
            ~~~~~~~~~~~~~~~~~^^
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/concurrent/futures/_base.py", line 396, in __get_result
+  File "<abs-path>", line 396, in __get_result
     raise self._exception
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/task_processor.py", line 1844, in _run
+  File "<worktree>/daemon/services/task_processor.py", line 1844, in _run
     return await processor.process(task, cancellation_token=cancellation_token)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/nea/ensemble-src-wt-job-answer-asker-fix/daemon/services/task_processor.py", line 377, in process
+  File "<worktree>/daemon/services/task_processor.py", line 377, in process
     raise ValueError(f"Task {task.id} has no message_id")
 ValueError: Task 1839 has no message_id
 [   25.0s] cleanup: DELETE FROM task WHERE work_id = ANY(5 recorded ids) -> 5 rows
@@ -370,9 +370,9 @@ ValueError: Task 1839 has no message_id
 [   25.0s]   SELECT count(*) FROM checkpoint_blobs WHERE thread_id = ANY(ids) -> 0
 [   25.0s]   SELECT count(*) FROM checkpoint_writes WHERE thread_id = ANY(ids) -> 0
 [   25.0s]   residue job_watcher: table absent — n/a
-[   25.0s] row ids created (instances): ['inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2', 'inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3', 'inst-128b2ef9-22ad-4b58-928f-039d2add2a19', 'inst-12ce625c-5494-473c-9ee9-c34c6308d677', 'inst-a05c7cb7-aabe-4eb9-af43-8be4347c48ad']
-[   25.0s] row ids created (task work_ids): ['fa6faf38-e50c-4e73-a71a-11b1448dafab', '1e2f2477-f099-4cb4-8665-f945339b0b4c', 'c9edd00a-e84f-4cdc-a54a-3267c8054425', 'd2901123-13a8-4e87-921c-967f4c339f34', '69194d33-207f-4875-a100-bcaf0e9ae730']
-[   25.0s] row ids created (pack ids): ['d3ad769e-09ec-4b96-864d-a6ee7eb7da2f', 'fdc9a7fc-600d-4511-9436-7d9e08bb25d9', 'a8936ec1-a94f-4d68-848e-5219a9e404b9']
+[   25.0s] row ids created (instances): ['inst-<uuid>', 'inst-<uuid>', 'inst-<uuid>', 'inst-<uuid>', 'inst-<uuid>']
+[   25.0s] row ids created (task work_ids): ['<uuid>', '<uuid>', '<uuid>', '<uuid>', '<uuid>']
+[   25.0s] row ids created (pack ids): ['<uuid>', '<uuid>', '<uuid>']
 [   25.0s] cleanup residue-zero: True
 23:49:42 - mcp.server.streamable_http_manager - INFO - StreamableHTTP session manager shutting down
 23:49:42 - daemon.services.job_feedback_observer - INFO - JobFeedbackObserver stopped after processing 3 events
@@ -417,13 +417,13 @@ Context7 Documentation MCP Server v4.4.4 running on stdio
 23:49:46 - daemon.services.mcp_service - WARNING - Schema discovery returned no tools for MCP server 'plane' — result NOT cached; next lookup will retry discovery
 Context7 Documentation MCP Server v4.4.4 running on stdio
 23:49:48 - daemon.services.mcp_service - INFO - Lazy-loaded 2 MCP tool schemas from 3 server(s) for instance inst-73f
-23:49:48 - daemon.manager - ERROR - [RESUME] instance=inst-73f background processing failed: KeyError: 'Instance not found: inst-73f8eeff-0566-4a9b-b9af-85a60c32a7c3'
+23:49:48 - daemon.manager - ERROR - [RESUME] instance=inst-73f background processing failed: KeyError: 'Instance not found: inst-<uuid>'
 23:49:48 - daemon.services.mcp_service - INFO - Lazy-loaded 2 MCP tool schemas from 3 server(s) for instance inst-8e4
-23:49:48 - daemon.manager - ERROR - [RESUME] instance=inst-8e4 background processing failed: KeyError: 'Instance not found: inst-8e4ba2f6-8d5e-4fe5-8d54-659c6c595de2'
+23:49:48 - daemon.manager - ERROR - [RESUME] instance=inst-8e4 background processing failed: KeyError: 'Instance not found: inst-<uuid>'
 23:49:48 - daemon.services.mcp_service - INFO - Lazy-loaded 2 MCP tool schemas from 3 server(s) for instance inst-12c
-23:49:48 - daemon.manager - ERROR - [RESUME] instance=inst-12c background processing failed: KeyError: 'Instance not found: inst-12ce625c-5494-473c-9ee9-c34c6308d677'
+23:49:48 - daemon.manager - ERROR - [RESUME] instance=inst-12c background processing failed: KeyError: 'Instance not found: inst-<uuid>'
 23:49:48 - daemon.services.mcp_service - INFO - Lazy-loaded 2 MCP tool schemas from 3 server(s) for instance inst-128
-23:49:48 - daemon.manager - ERROR - [RESUME] instance=inst-128 background processing failed: KeyError: 'Instance not found: inst-128b2ef9-22ad-4b58-928f-039d2add2a19'
+23:49:48 - daemon.manager - ERROR - [RESUME] instance=inst-128 background processing failed: KeyError: 'Instance not found: inst-<uuid>'
 23:49:48 - daemon.services.worker_pool - INFO - Stopping WorkerPool (2 workers)...
 23:49:48 - daemon.services.worker_pool - WARNING - Worker chat-worker-0 did not stop within 0s
 23:49:48 - daemon.services.worker_pool - WARNING - Worker chat-worker-1 did not stop within 0s

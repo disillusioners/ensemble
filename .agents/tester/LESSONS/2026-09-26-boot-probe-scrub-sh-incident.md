@@ -2,7 +2,7 @@
 
 ## What happened
 Gate-2 worker (snap-g2-lane) ran the mandated POSTGRES_* env scrub as an inline
-`source /tmp/scrub_env.sh` line inside the bash tool. The bash tool executes
+`source <scratch>` line inside the bash tool. The bash tool executes
 multi-line commands under `/bin/sh` (dash), which has no `source` builtin →
 `/bin/sh: 5: source: not found` was appended silently → **the scrub never ran**.
 `./dev.sh` then inherited ambient `POSTGRES_HOST=10.44.0.2 POSTGRES_DB=ensemble_prod`,
@@ -23,7 +23,7 @@ re-connects live even with scrubbed env.
 
 ## Corrective pattern (now mandatory for ANY boot/DB-adjacent run)
 1. Put the scrub in a standalone file with `#!/bin/bash` shebang; invoke via
-   `bash /tmp/scrub_and_boot.sh` (never `source`, never inline).
+   `bash <scratch>` (never `source`, never inline).
 2. The wrapper must ECHO the surviving risky vars and ASSERT empty BEFORE launching:
    ```bash
    #!/bin/bash

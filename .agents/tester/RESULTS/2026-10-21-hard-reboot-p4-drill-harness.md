@@ -1,7 +1,7 @@
 # Test Report — hard-reboot recovery P4 drill HARNESS PREP (hrr-20261021)
 
 **Date:** 2026-10-21
-**Worktree:** `/home/nea/ensemble-src-wt-hard-reboot-recovery`, branch `feature/hard-reboot-recovery`
+**Worktree:** `<worktree>`, branch `feature/hard-reboot-recovery`
 **Mandate:** build + prove the P4 drill harness executes on this host; report the plumbing facts the
 FINAL acceptance run needs. **This report does NOT issue final acceptance verdicts.**
 **Binding spec:** `.agents/shared/planning/hard-reboot-recovery/p4-drill-harness-spec.md` (tester-authored)
@@ -47,7 +47,7 @@ not run). Running the drill again as the acceptance gate is a separate commissio
 Exact command sequence:
 
 ```bash
-cd /home/nea/ensemble-src-wt-hard-reboot-recovery
+cd <worktree>
 
 # Setup smoke only (creates+drops a throwaway PG role/DB, scratch CWD, FAKE_HOME, port):
 HRR_PHASE="P0,P1,P2" timeout 300 bash test/packs/hard_reboot_drill_e2e_test.sh
@@ -83,14 +83,14 @@ Isolation was **asserted, not assumed**: `post_restart.json.daemon_cgroup` =
 | `systemd-run` system-level transient | **WORKS, no sudo** | `systemd-run --unit=<n> --wait --collect …` → `/system.slice/<n>.service` |
 | `systemctl stop <system-unit>` | **needs `sudo -n`** | without it: "Interactive authentication required." — `sudo -n` is passwordless here |
 | `journalctl -u <unit>` | **WORKS, no sudo** | |
-| local PostgreSQL 16 | **OK** | `16/main` on 127.0.0.1:5432 (16.15); `sudo -n -u postgres psql` passwordless |
+| local PostgreSQL 16 | **OK** | `16/main` on `<host>`:`<pg-port>` (16.15); `sudo -n -u postgres psql` passwordless |
 | throwaway role + DB | **OK (created + DROPped, proven gone)** | TCP 127.0.0.1 = scram-sha-256 → the role password is required |
 | shared `ensemble` role CREATEDB | **NO** (`rolcreatedb=f`) | worked around: `CREATE DATABASE … OWNER <throwaway>` — migration/schema creation PROVEN |
 | `ensemble_sandbox` DB | **DOES NOT EXIST locally** | the house note is confirmed; the drill uses a purpose-named DB instead |
 | port 10000–10100 | **101/101 free** | drill takes 2 (daemon + future mock); 8079/9797/7979/8088 rejected |
 | `ensemble-dev` daemon on :8079 | free | not used |
 | `shellcheck` | **NOT INSTALLED** | `bash -n` is the only available static gate — a real gap in lint evidence |
-| **Second live daemon discovered** | `ensemble-demo.service` on **:7979** (`/home/nea/agents-ensemble-demo`) | added to the never-touched set |
+| **Second live daemon discovered** | `ensemble-demo.service` on **:7979** (`<abs-path>`) | added to the never-touched set |
 
 **Blockers that remained: none.** Every capability the drill needs exists on this host.
 
@@ -129,7 +129,7 @@ captured` is 2 in FULL vs 1 in ANCHORED. The anchoring is behavioural, not cosme
 - DependencyBus: `DependencyBus started (recovered=0 FIRED-but-unsent watchers)`
 - Schedule survival: `source_configs` row present after the reboot (same row, enabled)
 - Health: `/livez` 200, `/readyz` 200 (`status=ready`, all components true)
-- Scratch-PG binding: `Creating PostgreSQL engine: 127.0.0.1:5432/<scratch>`
+- Scratch-PG binding: `Creating PostgreSQL engine: <host>:<pg-port>/<scratch>`
 - Busy-guard **predicate** state from real SQL counts + an explicit branch label
 
 ### CANNOT observe — REPORT ITEMS, never silent passes
@@ -180,7 +180,7 @@ captured` is 2 in FULL vs 1 in ANCHORED. The anchoring is behavioural, not cosme
 
 - **Harness:** `test/packs/hard_reboot_drill_e2e_test.sh` (house pack dir, `<scope>_<type>_test`)
 - **Registered in:** `.agents/tester/PACKS.md` (commission section at the top)
-- **Evidence bundle:** `/tmp/hrr-drill-<ts>/` — `preflight.json`, `pg_setup.log`, `boot.log`,
+- **Evidence bundle:** `<scratch><ts>/` — `preflight.json`, `pg_setup.log`, `boot.log`,
   `journal-<unit>.log`, `seed.json`, `pre_crash.json`, `post_restart.json`, `timings.json`,
   `cleanup.json`, `tree_state.json` (+ `livez.json`, `readyz*.json`, `*_create.json`)
 - **Phase selector:** `HRR_PHASE="P0,P1,P2"` for partial runs; unset = all of P0–P8
@@ -199,8 +199,8 @@ re-verified outside the pack:
 | `ensemble-main` NRestarts | 0 | unchanged |
 | `ensemble-main` ActiveEnterTimestamp | Wed 2026-10-21 10:38:47 UTC | unchanged |
 | `ensemble-demo.service` MainPID | 898 | unchanged |
-| live install `current` | `/home/nea/agents-ensemble/releases/v0.26.3` | unchanged |
-| demo install `current` | `/home/nea/agents-ensemble-demo/releases/v0.16.3` | unchanged |
+| live install `current` | `<abs-path>` | unchanged |
+| demo install `current` | `<abs-path>` | unchanged |
 | ports 9797 / 7979 | same live `ensemble-prod` pids (529346 / 1147) | unchanged |
 | remote PG `10.44.0.2` / `ensemble_prod` | never connected | — |
 | port 8088 | never signalled | — |

@@ -1,9 +1,9 @@
 === dbpool-idle-txn whole-tree HEAD leg — aggregate summary (ATTEMPT 2, authoritative) ===
 head_commit            : c89e3470c64756f6df989a2868ac9d68b484980e (tester/dbpool-functional-gate; chain 4cc63574a -> 47ff2f5ff -> 8cc538a71 -> e30ab1890 -> c89e3470c)
-worktree               : /home/nea/ensemble-src-wt-tdbp-gate
-interpreter            : /home/nea/ensemble-src/.venv/bin/python (pytest 9.0.2, py 3.13)
+worktree               : <worktree>
+interpreter            : <canonical-venv> (pytest 9.0.2, py 3.13)
 method (verbatim)      : timeout 1500 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT ENSEMBLE_SELF_ENV=dev HOME=$(mktemp -d) $PY -m pytest <ids...> -q --tb=no -rfE --timeout=120
-method-match           : byte-identical to BASE leg /tmp/tdbp-wtbase/driver.sh (read verbatim pre-run)
+method-match           : byte-identical to BASE leg <scratch> (read verbatim pre-run)
 census command         : pytest tests/ --collect-only -q --ignore=tests/packs/g7_unique_index_smoke_test.py --ignore=tests/e2e/test_context_injection_hybrid.py (same fence)
 head_collected         : 31084  (of 32158; 1074 deselected by default addopts)
 identity check         : PASS — 30975 base + 109 = 31084 exact (103 new default-pack tests across 17 new tests/unit/tools/test_dbpool_*.py files + 6 row-1 amendment ids in 4 M files; +27 deselected = new integration(17 defs)+postgres(8 defs) packs, non-default by design; 109+27=136=32158-32022)
@@ -20,7 +20,7 @@ accounted (p+f+e+s+xf+xp): 31084   (delta vs ids_executed: 0 — every collected
   warnings  : 4327 (4320 plural-tally + 7 singular "1 warning" lines)
   deselected: 1074 (default addopts)
 
---- execution totals (ATTEMPT 1 — SUPERSEDED: ini timeout=30 cap, no ENSEMBLE_SELF_ENV; kept at /tmp/tdbp-wthead/, labeled ATTEMPT1_TIMEOUT30_SUPERSEDED) ---
+--- execution totals (ATTEMPT 1 — SUPERSEDED: ini timeout=30 cap, no ENSEMBLE_SELF_ENV; kept at <scratch>, labeled ATTEMPT1_TIMEOUT30_SUPERSEDED) ---
   passed 30354 / failed 327 / errors 27 / skipped 296 / xfailed 6 / xpassed 0 / warnings 4385; unique FAILED+ERROR 354; sha256(failed.head) a0950d3838a278f86f6133a3c9110ed9824438d573bfb79727bb98fba812c2d2
   reason superseded: dispatch correction 2026-10-29 — per-test cap 30s (pyproject ini, thread method) vs base leg --timeout=120; no chunk died at 30s in attempt 1 (78/78 valid summaries) but the cap is a method mismatch and a hidden-chunk hazard; attempt 2 is the evidence of record.
 
@@ -31,7 +31,7 @@ accounted (p+f+e+s+xf+xp): 31084   (delta vs ids_executed: 0 — every collected
   areas               : tests/unit 107, tests/integration 37, tests/job_queue 18, tests/tools 13, tests/services 12, tests/manager 9, tests/e2e 6, tests/repositories 3, tests/message_queue_redesign 3, tests/static 2, tests/performance 2, tests/api 2, root-level files 10
   dbpool lane packs   : 0 failures (all new tests_dbpool_* packs green — ladder-proven)
 
---- comm vs BASE (/tmp/tdbp-wtbase/failed.base.txt, sha b06a5f80...) ---
+--- comm vs BASE (<scratch>, sha b06a5f80...) ---
   shared (red BOTH)   : 342
   HEAD-only red       : 15 (listed in comm_vs_base.txt)
   BASE-only red       : 4  (listed in comm_vs_base.txt)

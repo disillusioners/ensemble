@@ -4,11 +4,11 @@
 **Gate:** Independent functional verification (verification-only — NO source fixes)
 **Unit under test:** `fix/restart-arm-livelock` @ `4be66e44c9b2089e709bbba01d1b39a6c3e15f3e` (lane commits `f392b18f1` fix → `d02fe3a1a` pins → `4be66e44c` doc-only fold; fold not re-adjudicated per brief)
 **Base for reproduction/diffs:** `cbafcc8d9edf7d9be5b7216463903c109784cded`
-**Interpreter:** certified pattern — worktree has no `.venv`; `cd <worktree> && /home/nea/ensemble-src/.venv/bin/python -m pytest …`
+**Interpreter:** certified pattern — worktree has no `.venv`; `cd <worktree> && <canonical-venv> -m pytest …`
 **Lane state at gate start (verified):**
 
 ```
-$ git -C /home/nea/ensemble-src-wt-restart-livelock rev-parse HEAD
+$ git -C <worktree> rev-parse HEAD
 4be66e44c9b2089e709bbba01d1b39a6c3e15f3e
 $ git status --porcelain
 (empty)
@@ -25,16 +25,16 @@ f392b18f1 fix: restart-arm livelock — own-txn retryable skip + executor-exit c
 
 ```
 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
-  ENSEMBLE_SELF_ENV=dev timeout <N> /home/nea/ensemble-src/.venv/bin/python -m pytest …
+  ENSEMBLE_SELF_ENV=dev timeout <N> <canonical-venv> -m pytest …
 ```
 
-(Per-variable scrub — the `env -u POSTGRES_*` glob idiom is a silent no-op and was NOT used. No port contact, no server boots, no writes under `/home/nea/agents-ensemble`.)
+(Per-variable scrub — the `env -u POSTGRES_*` glob idiom is a silent no-op and was NOT used. No port contact, no server boots, no writes under `<abs-path>`.)
 
 ---
 
 ## G1 — ORIGINAL SYMPTOM, both directions — PASS
 
-**Method:** throwaway detached BASE worktree (`git worktree add --detach /tmp/rl-gate-<pid>/base-wt cbafcc8d9`), pins file copied in as UNTRACKED (porcelain showed exactly `?? tests/unit/services/test_restart_arm_livelock_pins.py`), run there with the venv interpreter; HEAD run in the lane worktree (pins tracked there). `_FakeTime` shim keeps everything bounded — the 30-iteration wait burn is OBSERVED as counted no-op sleeps, never suffered as wall clock. Import surface pre-verified at base (all 18 names the pins file needs resolve at `cbafcc8d9` — enumerated via `git show cbafcc8d9:<file> | grep -c`, all ≥ 1), so the file COLLECTS at base and yields per-pin verdicts.
+**Method:** throwaway detached BASE worktree (`git worktree add --detach <scratch><pid>/base-wt cbafcc8d9`), pins file copied in as UNTRACKED (porcelain showed exactly `?? tests/unit/services/test_restart_arm_livelock_pins.py`), run there with the venv interpreter; HEAD run in the lane worktree (pins tracked there). `_FakeTime` shim keeps everything bounded — the 30-iteration wait burn is OBSERVED as counted no-op sleeps, never suffered as wall clock. Import surface pre-verified at base (all 18 names the pins file needs resolve at `cbafcc8d9` — enumerated via `git show cbafcc8d9:<file> | grep -c`, all ≥ 1), so the file COLLECTS at base and yields per-pin verdicts.
 
 **AT BASE (livelock reproduced — 5 failed, 3 passed in 1.78 s):**
 
@@ -69,7 +69,7 @@ i.e. at base: the incident seed (in_flight `{kind=restart, flipped=false, owner_
 **AT HEAD (cure — 8 passed in 0.93 s):**
 
 ```
-$ cd /home/nea/ensemble-src-wt-restart-livelock && env -u … ENSEMBLE_SELF_ENV=dev timeout 300 …pytest tests/unit/services/test_restart_arm_livelock_pins.py -q --tb=short -rfE --timeout=120
+$ cd <worktree> && env -u … ENSEMBLE_SELF_ENV=dev timeout 300 …pytest tests/unit/services/test_restart_arm_livelock_pins.py -q --tb=short -rfE --timeout=120
 ........                                                                 [100%]
 8 passed in 0.93s
 ```
@@ -108,7 +108,7 @@ M3: 1 failed, 7 passed in 1.02s   (expected EXACTLY pin 6)
 **End-state check (post all restorations):**
 
 ```
-$ cd /tmp/rl-gate-<pid>/mut-wt && git rev-parse HEAD && git status --porcelain
+$ cd <scratch><pid>/mut-wt && git rev-parse HEAD && git status --porcelain
 4be66e44c9b2089e709bbba01d1b39a6c3e15f3e
 (porcelain EMPTY)
 ```
@@ -145,7 +145,7 @@ Command form (both sides; only `<worktree>` differs):
 
 ```
 cd <worktree> && env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST \
-  -u POSTGRES_PORT ENSEMBLE_SELF_ENV=dev timeout 1500 /home/nea/ensemble-src/.venv/bin/python \
+  -u POSTGRES_PORT ENSEMBLE_SELF_ENV=dev timeout 1500 <canonical-venv> \
   -m pytest <13 paths> -q --tb=no -rfE --timeout=120 2>&1 | tee <LOG> >/dev/null
 ```
 
@@ -160,7 +160,7 @@ FAILED tests/unit/services/test_auto_continue_boot_pass.py::TestLifespanEnvelope
 HEAD_FAILED:
 FAILED tests/unit/services/test_auto_continue_boot_pass.py::TestLifespanEnvelope::test_api_py_wraps_pass_in_try_except
 
-$ diff /tmp/g3-base-failed.txt /tmp/g3-head-failed.txt
+$ diff <scratch> <scratch>
 (identical FAILED lists — net_new = EMPTY)
 ```
 
@@ -175,7 +175,7 @@ The single failure is the briefed known pre-existing `test_api_py_wraps_pass_in_
 **Migration delta (0 lines):**
 
 ```
-$ git -C /home/nea/ensemble-src-wt-restart-livelock diff cbafcc8d9..4be66e44c -- daemon/migrations/versions/ | wc -l
+$ git -C <worktree> diff cbafcc8d9..4be66e44c -- daemon/migrations/versions/ | wc -l
 0
 $ git diff --stat cbafcc8d9..4be66e44c -- daemon/migrations/versions/
 (empty — zero migration changes)
@@ -184,18 +184,18 @@ $ git diff --stat cbafcc8d9..4be66e44c -- daemon/migrations/versions/
 **Zero live contact (belt-and-braces sha pair — READ-ONLY access, the ONLY touch of the live install):**
 
 ```
-BEFORE 2026-10-31T09:30:59Z: bc324f021ad5cdb531ce742d7f2a319e5f0fa428467a0a9ef0aaa0387e2db155  /home/nea/agents-ensemble/releases/state.json
-AFTER  2026-10-31T09:31:58Z: bc324f021ad5cdb531ce742d7f2a319e5f0fa428467a0a9ef0aaa0387e2db155  /home/nea/agents-ensemble/releases/state.json
+BEFORE 2026-10-31T09:30:59Z: bc324f021ad5cdb531ce742d7f2a319e5f0fa428467a0a9ef0aaa0387e2db155  <abs-path>
+AFTER  2026-10-31T09:31:58Z: bc324f021ad5cdb531ce742d7f2a319e5f0fa428467a0a9ef0aaa0387e2db155  <abs-path>
 ```
 
-Identical. Session command surface audited: git (rev-parse/status/diff/log/show/worktree), sha256sum (single READ of live state.json), pytest (writes only under tmp_path via the pack's own fixtures), cp/mkdir/rm strictly on throwaway paths under `/tmp`, nl/sed/grep source reads. NO network probes; ports 9797/7979/8088 never contacted; no server boots; no promote/stage/nonce; no pushes to latest.
+Identical. Session command surface audited: git (rev-parse/status/diff/log/show/worktree), sha256sum (single READ of live state.json), pytest (writes only under tmp_path via the pack's own fixtures), cp/mkdir/rm strictly on throwaway paths under `<scratch>`, nl/sed/grep source reads. NO network probes; ports 9797/7979/8088 never contacted; no server boots; no promote/stage/nonce; no pushes to latest.
 
 **Env scrub evidence:** per-variable scrub form (pasted at top) used on every python/pytest invocation across all gates — 8 runner-script legs + direct invocations. The `env -u POSTGRES_*` glob idiom never used.
 
-**Teardown:** both throwaway worktrees removed via `git worktree remove --force` (confirmed absent from `git worktree list`); `/tmp` scratch dir + gate runner scripts deleted; lane worktree restored:
+**Teardown:** both throwaway worktrees removed via `git worktree remove --force` (confirmed absent from `git worktree list`); `<scratch>` scratch dir + gate runner scripts deleted; lane worktree restored:
 
 ```
-$ git -C /home/nea/ensemble-src-wt-restart-livelock rev-parse HEAD
+$ git -C <worktree> rev-parse HEAD
 4be66e44c9b2089e709bbba01d1b39a6c3e15f3e
 $ git branch --show-current
 fix/restart-arm-livelock
@@ -226,4 +226,4 @@ $ git status --porcelain
 - G3 net-new = ∅ (identical FAILED lists; sole failure base-proven pre-existing).
 - G4 fences: migration delta 0 lines; live state.json sha identical; per-variable env scrub throughout; teardown clean, lane @ 4be66e44c porcelain empty.
 
-*Gate runner: independent functional-gate lane (wi-6641579b). Evidence logs retained at `/tmp/g1-*.log`, `/tmp/g2-*.log`, `/tmp/g3-*.log` for the session; this document is the durable record.*
+*Gate runner: independent functional-gate lane (wi-6641579b). Evidence logs retained at `<scratch>*.log`, `<scratch>*.log`, `<scratch>*.log` for the session; this document is the durable record.*

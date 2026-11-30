@@ -3,7 +3,7 @@
 **Date:** 2026-10-04 (UTC)
 **Verifier:** Tester (independent verification round)
 **Feature / branch:** `feature/chart-image-delivery` @ `840483907e076912cb2e6178a078d87964d1432e`
-**Worktree:** `/home/nea/ensemble-src-wt-chart-img`
+**Worktree:** `<worktree>`
 **Plan refs:** `.agents/shared/planning/chart-image-delivery/{phaseD-plan.md,release-report.md}`
 **Worker instances (16):** `cid-discover` `cid-harness-review` `cid-static-sanity` `cid-e2e-int` `cid-e2e-std` `cid-chart-suites` `cid-charter-suite` `cid-dispatcher-suite` `cid-discord-suite` `cid-tg-slack-suites` `cid-outbound-suite` `cid-audit-pytest` `cid-audit-script` `cid-mockdrift` `cid-marker-edge` `cid-break-check`
 
@@ -54,7 +54,7 @@ The Slack gap is the user story's "Slack/Telegram same mechanism with native API
 ### T3 — Pin audit — PASS
 - Runs 1 + 2 (full class): **24/24 (9/9 preservation + 15/15 feature)**, exit 0, ~0.5 s each. Outputs `diff`-clean, sha256-verified identical (`2d0cc5464e193949e627f0640237a944fd75d5d4db16374b02a9ac78d476d24a`). Idempotency: PASS.
 - Run 3 (`--class preservation`): **9/9**, exit 0.
-- Pre + post git proof: `git status --porcelain` EMPTY, `git stash list | wc -l` = 17 (unchanged). The audit stages a copy under `/tmp` by design — worktree untouched.
+- Pre + post git proof: `git status --porcelain` EMPTY, `git stash list | wc -l` = 17 (unchanged). The audit stages a copy under `<scratch>` by design — worktree untouched.
 
 ### T4 — Break-check — PASS (audit-binding proven on pin #8)
 - Break #1 (Discord empty-content guard at `adapter.py:1615`, single line commented): audit stayed green — the bash audit does not pin this line. Reverted.
@@ -78,7 +78,7 @@ The Slack gap is the user story's "Slack/Telegram same mechanism with native API
   Real `WebClient.files_upload_v2` signature: `(*, filename, file, content, title, alt_txt, highlight_type, snippet_type, file_uploads, channel=None, channels=None, initial_comment, thread_ts, request_file_info=True, **kwargs)`. There is **no** `channel_id` named parameter; `channel_id` falls into `**kwargs`. Inside `slack_sdk/web/client.py:4112-4119`, `files_upload_v2` calls `self.files_completeUploadExternal(files=..., channel_id=channel, channels=channels, initial_comment=..., thread_ts=..., **kwargs)` — the explicit `channel_id=channel` (which is `None` when the caller used `channel_id=`) and the caller's `channel_id=` from `**kwargs` collide at the call frame → `TypeError: ... got multiple values for keyword argument 'channel_id'`.
   - **Two independent repros confirm** (REPRO-CONFIRMED):
     1. **mockdrift** worker: minimal Python repro with installed library — TypeError before network.
-    2. **break-check** worker: `/tmp/cid_slack_repro.py` network-free (mocks `files_getUploadURLExternal` + `_upload_file` + `_fake_complete`, client `base_url='http://127.0.0.1:1'` defense-in-depth). Verbatim output:
+    2. **break-check** worker: `<scratch>` network-free (mocks `files_getUploadURLExternal` + `_upload_file` + `_fake_complete`, client `base_url='http://127.0.0.1:1'` defense-in-depth). Verbatim output:
         ```
         CASE 1: client.files_upload_v2(channel_id='C1', ...)
           CONFIRMED: TypeError: __main__._fake_complete() got multiple values for keyword argument 'channel_id'
@@ -97,7 +97,7 @@ The Slack gap is the user story's "Slack/Telegram same mechanism with native API
   - **Fix (one line + one test assertion):** `daemon/sources/adapters/slack/adapter.py:622`: `channel_id=channel_id` → `channel=channel_id`. `tests/test_slack_adapter.py:2039`: `"channel_id" in upload_call["kwargs"]` → `"channel" in upload_call["kwargs"]`. Add an integration test that exercises the real `AsyncWebClient.files_upload_v2` with the network layer stubbed — catches this drift class at CI before next regression.
 
 ### T6 — Marker-contract closure — MARKER-CONTRACT-CLOSED
-- All 6 edge-case families on fresh ad-hoc probes (script in `/tmp/cid_marker_edge.py`, repo untouched):
+- All 6 edge-case families on fresh ad-hoc probes (script in `<scratch>`, repo untouched):
   | Case | Shape | locked_re | sweeper | extracted_ids | residue | Verdict |
   |---|---|---|---|---|---|---|
   | 0 (control) | valid 32-hex | match | — | `['9c129d...']` | no | PASS |
@@ -108,7 +108,7 @@ The Slack gap is the user story's "Slack/Telegram same mechanism with native API
   | 4b | valid id + tab both sides | no | yes | `[]` | no | PASS |
   | 5 | near-miss (UPPER id) inside ``` fence | no | yes | `[]` | no | PASS (fence/`BEFORE/AFTER` preserved) |
   | 6 | fake id `'f'*32` vs empty store, real `dispatch_completed` | — | — | extracted → `open_full` raises `TmpImageNotFound` → WARN captured `"chart-image resolve failed image_id=ffff...: tmp image not found: ffff..."` → `images=[]`, no marker residue, no base64, sent_count=1, text intact | — | PASS (no raise escapes) |
-- Code paths confirmed: `_MARKER_RE` `daemon/sources/dispatcher.py:29-32` (LOCKED `^<!-- ens-img:chart-render:([a-f0-9]{32}) -->$`, 32 lowercase hex only); `_NEAR_MISS_RE` `:50-53`; two-pass `extract_chart_images` `:74-117` (locked first, sweeper never touches `image_ids`); image resolve at `_resolve_chart_images:120-191` with WARN+drop handler at `:185-190` (no exception escapes); TmpImageStore raise at `daemon/services/tmp_image_store.py:492`.
+- Code paths confirmed: `_MARKER_RE` `daemon/sources/dispatcher.py:29-32` (LOCKED `^<!-- ens-img:chart-render:([a-f0-9]{32}) -->$`, 32 lowercase hex only); `_NEAR_MISS_RE` `:50-53`; two-pass `extract_chart_images` `:74-117` (locked first, sweeper never touches `image_ids`); image resolve at `_resolve_chart_images:120-191` with WARN+drop handler at `:185-190` (no exception escapes); TmpImageStore raise at `daemon/services<scratch>_image_store.py:492`.
 - **Two documented non-leak semantics** (carry forward, not bugs): (i) **fence-blindness** — a byte-perfect valid marker on its own line inside a code fence IS extracted (line-based contract; fine per spec, charter prompts should never wrap markers in fences); (ii) **padded-valid-id loss** — whitespace-padded valid markers are stripped with the id lost (locked regex byte-stability at `:28`, `:40-49`; emission side must use the exact unpadded form on its own line).
 - Existing coverage cross-referenced: `test_malformed_marker_with_invented_id_not_extracted` (`:1368`), `test_multiline_marker_not_extracted` (`:1375`), `test_near_miss_stripped_not_extracted` (`:1409`), `test_near_miss_re_matches_indented` (`:1466`), `test_near_miss_re_textually_overlaps_locked_form_but_safe_via_two_pass` (`:1470`), `test_image_resolution_per_id_isolation` (`:1525`), `TestDegradedPath.test_image_get_raises_marker_stripped_text_delivered` (e2e `:705`). Fresh pins this verification covered: case 3 (uppercase), 5/5b (fence), 4b (tab-padded), case 6 (real-`dispatch_completed` empty-store path).
 

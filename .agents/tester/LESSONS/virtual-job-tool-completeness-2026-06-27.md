@@ -30,7 +30,7 @@ Tests covering the kill switch on tools:
 All pass in isolation. Recommend moving SQLite+threading atomic tests to PostgreSQL-only marker.
 
 ## Smoke Test Gotcha
-`lsof -i :8079` can show stale PIDs (process exited but socket lingered). Always verify with `ps -p <PID>` AND a live `curl http://localhost:8079/health` before assuming the daemon is up. The frontend dev server (:4199) proxies `/api` → :8079, so UI checks surface "Failed to load work" when backend is down — this is correct graceful behavior, not a bug.
+`lsof -i :8079` can show stale PIDs (process exited but socket lingered). Always verify with `ps -p <PID>` AND a live `curl http://<host>:<port>/health` before assuming the daemon is up. The frontend dev server (:4199) proxies `/api` → :8079, so UI checks surface "Failed to load work" when backend is down — this is correct graceful behavior, not a bug.
 
 ## Test Counts (commit f2514738)
 - WorkResolver unit: 67 tests

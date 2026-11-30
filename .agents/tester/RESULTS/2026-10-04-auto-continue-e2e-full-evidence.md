@@ -1,7 +1,7 @@
 # Provenance — archived tester evidence
-- Original (volatile): /tmp/ac-e2e/evidence.md — written 2026-10-04 09:06–10:45 UTC during the auto-continue merge-gate demo E2E
+- Original (volatile): `<scratch>` — written 2026-10-04 09:06–10:45 UTC during the auto-continue merge-gate demo E2E
 - Referenced by: .agents/tester/RESULTS/2026-10-04-auto-continue-merge-gate.md
-- Archived into the repo to survive /tmp volatility (post-merge archival step recommended by that gate file; previously not executed)
+- Archived into the repo to survive `<scratch>` volatility (post-merge archival step recommended by that gate file; previously not executed)
 - Feature: auto-continue-running-after-restart — merged to latest as 86ea8d69
 - Body below this header is a verbatim copy; nothing reformatted.
 
@@ -9,7 +9,7 @@
 
 - Stage: A (deploy + boot verify + before-state)
 - Started (UTC): 2026-10-04T09:29:40Z
-- Worktree: /home/nea/ensemble-src-wt-auto-continue
+- Worktree: `<worktree>`
 - Staging root: ~/ac-e2e-demo
 - Operator: stage-A worker instance
 
@@ -17,7 +17,7 @@
 
 ### 1.1 Port listeners
 ```
-LISTEN 0      2048       127.0.0.1:7979       0.0.0.0:*    users:(("ensemble-prod",pid=2185455,fd=16))
+LISTEN 0      2048       <host>:<port>       0.0.0.0:*    users:(("ensemble-prod",pid=2185455,fd=16))
 LISTEN 0      2048         0.0.0.0:9797       0.0.0.0:*    users:(("ensemble-prod",pid=3321986,fd=16))
 ```
 - Demo daemon (7979): pid 2185455, parent 2185449 (ensemble-prod), supervised by launcher pid 2185436 (parent=init)
@@ -37,7 +37,7 @@ LISTEN 0      2048         0.0.0.0:9797       0.0.0.0:*    users:(("ensemble-pro
 - _handle_signal forwards SIGTERM to child (pid 2185449); bounded reap (CHILD_STOP_WAIT_S=70s; SIGKILL last resort)
 - No systemd --user unit for demo (only opendesign-daemon.service). No OS-supervised restart.
 - Launcher parent = init (PID 1) → SIGTERM to launcher is safe, no auto-restart after exit.
-- Restore mechanism for stage D: `bash /home/nea/agents-ensemble-demo/launcher.sh` (respawns in background; user/systemd will not bring it back automatically).
+- Restore mechanism for stage D: `bash <abs-path>` (respawns in background; user/systemd will not bring it back automatically).
 
 
 ### 1.4 Demo daemon stopped
@@ -48,18 +48,18 @@ LISTEN 0      2048         0.0.0.0:9797       0.0.0.0:*    users:(("ensemble-pro
 - launcher-state file unchanged (state was from earlier epoch; SIGTERM-clean-exit skips state rewrite per launcher design)
 - **demo_daemon_was_running: TRUE**
 - **demo_stop_mechanism: SIGTERM-to-launcher (parent supervisor; launcher forwards SIGTERM to daemon child)**
-- **Restore hint for stage D: `bash /home/nea/agents-ensemble-demo/launcher.sh` as a backgrounded nohup'd process; PID will be assigned to it; the daemon will be respawned under it.**
+- **Restore hint for stage D: `bash <abs-path>` as a backgrounded nohup'd process; PID will be assigned to it; the daemon will be respawned under it.**
 
 
 ## Section 2 — Deploy
 
 ### 2.1 Staging layout
-- worktree: /home/nea/ensemble-src-wt-auto-continue
+- worktree: `<worktree>`
 - deploy method: `git archive HEAD | tar -x -C ~/ac-e2e-demo/rel-A`
 - *deployed_commit*: **148dd3c73952ce69deb319cf2cb43f951b117b23** (`148dd3c7 chore(auto-continue): cosmetic import cleanup + D11 wording`)
 - impl commit ancestor: 35ab0aa9 (an ancestor of HEAD — confirmed via merge-base --is-ancestor)
 - venv: `uv sync` (uv 0.12.5) → ~/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu
-- daemon import: `/home/nea/ac-e2e-demo/rel-A/daemon/__init__.py` ✓
+- daemon import: `<abs-path>` ✓
 
 ### 2.2 Staging .env overrides (relative to demo .env)
 | key | demo value | staging value |
@@ -67,10 +67,10 @@ LISTEN 0      2048         0.0.0.0:9797       0.0.0.0:*    users:(("ensemble-pro
 | PORT | 7979 | 17980 |
 | HOST | 127.0.0.1 | 127.0.0.1 (unchanged) |
 | ENSEMBLE_SELF_ENV | demo | demo (unchanged) |
-| DAEMON_LOG_DIR | (unset → ./data/logs) | /home/nea/ac-e2e-demo/logs |
-| ENSEMBLE_DATA_DIR | (unset) | /home/nea/ac-e2e-demo/data |
-| DATA_DIR | (unset) | /home/nea/ac-e2e-demo/data (fallback) |
-| ENSEMBLE_INSTALL_DIR | (unset) | /home/nea/ac-e2e-demo/rel-A |
+| DAEMON_LOG_DIR | (unset → ./data/logs) | `<abs-path>` |
+| ENSEMBLE_DATA_DIR | (unset) | `<abs-path>` |
+| DATA_DIR | (unset) | `<abs-path>` (fallback) |
+| ENSEMBLE_INSTALL_DIR | (unset) | `<abs-path>` |
 | ENSEMBLE_AUTO_CONTINUE_RUNNING_ON_RESTART | (unset → ON) | ✓ ON (default) |
 | POSTGRES_HOST/DB | 10.44.0.2/ensemble_demo | (unchanged — staging shares demo PG) |
 
@@ -81,16 +81,16 @@ LISTEN 0      2048         0.0.0.0:9797       0.0.0.0:*    users:(("ensemble-pro
 1. Boot attempt (09:34:58Z) executed with INHERITED env from the agent process (PORT=9797, ENSEMBLE_SELF_ENV=live, POSTGRES_DB=ensemble_prod, HOST=0.0.0.0).
 2. Cause: my staging-launch bash used `/bin/sh` (dash) instead of bash; `source ~/ac-e2e-demo/rel-A/.env` failed (dash has no `source` builtin) but `set -a` had no effect either. The launch proceeded with INHERITED live-ensemble env vars.
 3. Orphan daemon connected to ensemble_prod PG (live DB) and ran the full lifespan:
-   - DB engine: `Creating PostgreSQL engine: 10.44.0.2:5432/ensemble_prod`
+   - DB engine: `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_prod`
    - `Cleared 602 backlog message(s) (discard_on_startup=backlog-clear)`
    - `Cleared 602 backlog task(s) (discard_on_startup=backlog-clear)`
    - 5 stranded JobItem warnings emitted (ACTIVE JobItem but Task row deleted):
      ```
-     3fb7df66-b589-41df-98d7-638d436fcdc2
-     410a1cfc-4ba4-4edc-9d56-6e5dc2f2aead
-     9610bc59-b7a7-4dca-86b5-2dcde4cb8f35
+     <uuid>
+     <uuid>
+     <uuid>
      b639aaf8-5dda-1919-b4b3-... (COMPLETED anchoring ACTIVE — data integrity smell)
-     e092f540-568f-4919-8fa0-3afe54c757b6
+     <uuid>
      ```
 4. AutoContinue boot pass ran on LIVE DB: 4 RUNNING tasks stamped with auto_continued_at=2026-10-04 09:35:05.674141:
    ```
@@ -110,11 +110,11 @@ LISTEN 0      2048         0.0.0.0:9797       0.0.0.0:*    users:(("ensemble-pro
 - 602 message_queue rows (queued/dead-letter backlog; preserved_in_flight)
 - 602 task rows (queued/dead-letter backlog; preserved_in_flight)
 - Of those 602 task rows, 5 had ACTIVE JobItems on alive instances — now stranded:
-  - 3fb7df66-b589-41df-98d7-638d436fcdc2
-  - 410a1cfc-4ba4-4edc-9d56-6e5dc2f2aead
-  - 9610bc59-b7a7-4dca-86b5-2dcde4cb8f35
+  - `<uuid>`
+  - `<uuid>`
+  - `<uuid>`
   - b639aaf8-5dda-1919-b4b3-... (COMPLETED Task anchoring ACTIVE JobItem; integrity smell)
-  - e092f540-568f-4919-8fa0-3afe54c757b6
+  - `<uuid>`
 
 #### B. Mutated rows (recoverable by reverting)
 4 RUNNING tasks now have `auto_continued_at=2026-10-04 09:35:05.674141`:
@@ -159,7 +159,7 @@ C. **Manual cleanup**: UPDATE task SET auto_continued_at=NULL WHERE id IN (6786,
 **RESULT: BLOCKED — INCIDENT-1 (env-poison: staging daemon touched LIVE DB)**
 
 ### 4.1 What was completed
-- ✓ Setup: /tmp/ac-e2e/ and ~/ac-e2e-demo/{logs,rel-A,data} created
+- ✓ Setup: `<scratch>` and ~/ac-e2e-demo/{logs,rel-A,data} created
 - ✓ Recon: demo daemon (port 7979) found running, IDLE; live daemon (port 9797) found running; staging port (17980) free
 - ✓ Demo daemon stopped gracefully (SIGTERM to launcher pid 2185436; all 3 PIDs dead; port 7979 FREE)
 - ✓ Demo .env captured (redacted first2/last2)
@@ -175,7 +175,7 @@ C. **Manual cleanup**: UPDATE task SET auto_continued_at=NULL WHERE id IN (6786,
 - ✗ state.json (cannot populate without staging running)
 
 ### 4.3 Restore hints for stage D
-- Demo daemon restore: `systemctl --user start ensemble-demo.service` (systemd-managed; we verified it's still configured) OR `bash /home/nea/agents-ensemble-demo/launcher.sh` (manual — but systemd may restart it on next session boot)
+- Demo daemon restore: `systemctl --user start ensemble-demo.service` (systemd-managed; we verified it's still configured) OR `bash <abs-path>` (manual — but systemd may restart it on next session boot)
 - Stage D MUST also clean up orphan's [BOOT_CONTINUE] artifacts:
   - Optional: UPDATE task SET auto_continued_at=NULL WHERE id IN (6786,6788,6789,6790)
   - Pattern-f1 (live daemon's JobItem<->Task reconciliation) handles the 5 stranded JobItems
@@ -188,7 +188,7 @@ C. **Manual cleanup**: UPDATE task SET auto_continued_at=NULL WHERE id IN (6786,
 
 ## Section 3.5 — Step 2 (dispatcher-authorized single live grep)
 
-QUEUE_DISCARD_ON_STARTUP value from live install env (/home/nea/agents-ensemble/.env):
+QUEUE_DISCARD_ON_STARTUP value from live install env (`<abs-path>`):
 
 ```
 QUEUE_DISCARD_ON_STARTUP=true
@@ -215,8 +215,8 @@ QUEUE_DISCARD_ON_STARTUP=true
 - **09:42:00Z** — Step 3: hardened bash boot wrapper executed. Env guard PASSED:
   ```
   ENV GUARD OK: PORT=17980 SELF=demo DB=ensemble_demo
-  ENV GUARD OK2 PGHOST=10.44.0.2:5432/ensemble_demo USER=ensemble PW=**REDACTED**
-  LOG_DIR=/home/nea/ac-e2e-demo/logs DATA_DIR=/home/nea/ac-e2e-demo/data INSTALL_DIR=/home/nea/ac-e2e-demo/rel-A
+  ENV GUARD OK2 PGHOST=<host>:<pg-port>/ensemble_demo USER=ensemble PW=**REDACTED**
+  LOG_DIR=<abs-path> DATA_DIR=<abs-path> INSTALL_DIR=<abs-path>
   ```
 - **09:42:14Z** — Staging daemon bound 17980 successfully. Boot pass ran with **candidates=0/scheduled=0** on DEMO DB (matches pre-state: 2 completed instances, 14 terminal jobs, 0 RUNNING tasks).
 - **09:42:14Z** — /api/health=200, status=healthy, version=0.16.12, current_database=postgres. Stage A READY.
@@ -229,11 +229,11 @@ QUEUE_DISCARD_ON_STARTUP=true
 ### 6.3 Damage inventory (LIVE DB: ensemble_prod)
 - **602 message_queue rows DELETED** by orphan's `discard_on_startup=backlog-clear` (preserve_in_flight=True; no in-flight message touched). Policy-equivalent to live's own restart (live env also has QUEUE_DISCARD_ON_STARTUP=true — verified via step-2 grep).
 - **602 task rows DELETED** by orphan's `TaskRepository.clear_all(preserve_in_flight=True)`. Same policy-equivalence. Of those, **5 JobItems stranded** (Task deleted; JobItem ACTIVE on alive instance):
-  - 3fb7df66-b589-41df-98d7-638d436fcdc2
-  - 410a1cfc-4ba4-4edc-9d56-6e5dc2f2aead
-  - 9610bc59-b7a7-4dca-86b5-2dcde4cb8f35
-  - b639aaf8-5dda-494d-afda-9553b289a4b0 (data integrity smell — COMPLETED Task anchoring ACTIVE JobItem; preserved by FP1)
-  - e092f540-568f-4919-8fa0-3afe54c757b6
+  - `<uuid>`
+  - `<uuid>`
+  - `<uuid>`
+  - `<uuid>` (data integrity smell — COMPLETED Task anchoring ACTIVE JobItem; preserved by FP1)
+  - `<uuid>`
 - **4 RUNNING tasks stamped with `auto_continued_at=2026-10-04 09:35:05.674141`**:
   - 6786 (instance 4a82b70d, work_id 50037593)
   - 6788 (instance a388eac6, work_id 73f11f3a-1)
@@ -247,7 +247,7 @@ QUEUE_DISCARD_ON_STARTUP=true
 - The only VALID staging-boot evidence is from `~/ac-e2e-demo/logs/boot1-retry.log` after the hardened retry:
   - `ENV GUARD OK: PORT=17980 SELF=demo DB=ensemble_demo`
   - `INFO: Application startup complete.`
-  - `INFO: Uvicorn running on http://127.0.0.1:17980`
+  - `INFO: Uvicorn running on http://<host>:<port>`
   - `AutoContinue boot pass: ContinueResult(candidates=0, scheduled=0, skipped_no_checkpoint=0, skipped_resume_refused=0, skipped_kill_switch=0, skipped_no_boot_epoch=0, skipped_multi_task_instance=0, errors=0, duration_seconds=0.012553745880723)`
   - (No `[BOOT_CONTINUE]` lines because candidates=0; correctly reflects DEMO DB state.)
 
@@ -260,10 +260,10 @@ QUEUE_DISCARD_ON_STARTUP=true
 
 ### 6.6 Live-daemon health proof (post-incident, post-retry)
 ```
-$ curl -s http://127.0.0.1:9797/livez
+$ curl -s http://<host>:<port>/livez
 {"status":"alive","uptime_seconds":63673.61,"version":"0.16.12"}
 
-$ curl -s http://127.0.0.1:9797/api/health
+$ curl -s http://<host>:<port>/api/health
 {"status":"healthy","uptime_seconds":63673.64,"version":"0.16.12","current_database":"postgres","postgres_env_available":true,"migration_available":false}
 
 $ systemctl --user status ensemble-demo
@@ -283,7 +283,7 @@ LISTEN 0  2048  0.0.0.0:9797  users:(("ensemble-prod",pid=3321986,fd=16))
 - **env_guard_ok_line:** `ENV GUARD OK: PORT=17980 SELF=demo DB=ensemble_demo`
 - **staging_boot_pass_line:** `AutoContinue boot pass: ContinueResult(candidates=0, scheduled=0, skipped_no_checkpoint=0, skipped_resume_refused=0, skipped_kill_switch=0, skipped_no_boot_epoch=0, skipped_multi_task_instance=0, errors=0, duration_seconds=0.012553745880723)`
 - **readiness_proof:** /api/health=200 → `{"status":"healthy","version":"0.16.12"}`
-- **state_json:** /tmp/ac-e2e/state.json (3013 bytes)
+- **state_json:** `<scratch>` (3013 bytes)
 - **demo_daemon_disposition:** was_running=true; stopped_via=SIGTERM-to-launcher; restore=`systemctl --user start ensemble-demo.service`
 - **before_state:** 2 instances (completed, agent=ari), 14 jobs (6 completed/1 failed/7 settled, no active), 0 RUNNING tasks in DEMO DB
 - **incident_section_confirmation:** Section 6 above (timeline, root cause, damage inventory, live-health, queue-discard-policy evidence)
@@ -296,12 +296,12 @@ LISTEN 0  2048  0.0.0.0:9797  users:(("ensemble-prod",pid=3321986,fd=16))
 |------|--------|-------|---------|
 | 1 | e8775826 | cd23f95b | child completed in ~131s before restart window — missed (LLM finished faster than expected) |
 | 2 | 1c028e66 | 004264e4 | child completed at ~52s before kill — missed |
-| 3 | d25af872-0a33-4731-85e0-b6e360e6b81e | 1eb885fd-8a80-4548-90e0-fadaf6da0760 | RESTART-1 succeeded (race: caught at +1s after start); RESTART-2 found candidates=0 (boot3 discard_on_startup deleted the child's stale task row before boot pass could re-arm) |
+| 3 | `<uuid>` | `<uuid>` | RESTART-1 succeeded (race: caught at +1s after start); RESTART-2 found candidates=0 (boot3 discard_on_startup deleted the child's stale task row before boot pass could re-arm) |
 
 ### 8.2 Stage B (iteration 3) — Restart #1 ✓
-- Parent: `d25af872-0a33-4731-85e0-b6e360e6b81e` (leader)
-- Child: `1eb885fd-8a80-4548-90e0-fadaf6da0760` (developer — leader's allowed team excludes 'worker')
-- Child task: id=24, work_id=`59acd0d2-ade8-4646-b3f8-73a3b60e713d`, status=running (process_message)
+- Parent: `<uuid>` (leader)
+- Child: `<uuid>` (developer — leader's allowed team excludes 'worker')
+- Child task: id=24, work_id=`<uuid>`, status=running (process_message)
 - Race timing: child started at 09:59:54; restart-1 SIGTERM at ~10:00:05 (~11s in)
 - N_pre (child messages pre-restart-1): **4**
 - N_post_resume msg_count: **4** (from `[RESUME] instance=1eb885fd has_checkpoint=True, msg_count=4`)
@@ -313,7 +313,7 @@ LISTEN 0  2048  0.0.0.0:9797  users:(("ensemble-prod",pid=3321986,fd=16))
 - t_boot1_start ≈ 10:00:05Z
 - t_boot1_ready ≈ 10:00:17Z
 - old_pid=3443543 → new_pid=3444830
-- boot_log: `/home/nea/ac-e2e-demo/logs/boot2.log`
+- boot_log: `<abs-path>`
 
 **Restart-1 boot_pass + [BOOT_CONTINUE] (verbatim):**
 ```
@@ -328,14 +328,14 @@ LISTEN 0  2048  0.0.0.0:9797  users:(("ensemble-prod",pid=3321986,fd=16))
 **Restart-1 [RESUME] lines for child (verbatim):**
 ```
 10:00:17 - daemon.manager - INFO - [RESUME] instance=1eb885fd has_checkpoint=True, msg_count=4
-10:00:17 - daemon.manager - INFO - [RESUME] instance=1eb885fd route_outcome=boot_continue suspension_reason=None handle_work_id=59acd0d2-ade8-4646-b3f8-73a3b60e713d target_work_id=59acd0d2-ade8-4646-b3f8-73a3b60e713d
+10:00:17 - daemon.manager - INFO - [RESUME] instance=1eb885fd route_outcome=boot_continue suspension_reason=None handle_work_id=<uuid> target_work_id=<uuid>
 ```
 
 ### 8.3 Stage B — Restart #2 ✗ (boot3 discarded the stale task row)
 - Waited 40s into re-executed sleep, then SIGTERM pid 3444830 at ~10:01:35
 - t_stop2 ≈ 10:01:35Z, t_boot2_ready ≈ 10:01:45Z
 - old_pid=3444830 → new_pid=3445131
-- boot_log: `/home/nea/ac-e2e-demo/logs/boot3.log`
+- boot_log: `<abs-path>`
 
 **Restart-2 boot_pass + [BOOT_CONTINUE] (verbatim):**
 ```
@@ -349,10 +349,10 @@ LISTEN 0  2048  0.0.0.0:9797  users:(("ensemble-prod",pid=3321986,fd=16))
 
 **Root cause of restart-2 0-candidates:**
 ```
-10:01:42 - daemon.repositories.task.repository - WARNING - JOURNAL: TaskRepository.clear_all preserve_in_flight=True about to DELETE 1 task row(s) (env-poison family audit). doomed_work_ids=['59acd0d2-ade8-4646-b3f8-73a3b60e713d']
+10:01:42 - daemon.repositories.task.repository - WARNING - JOURNAL: TaskRepository.clear_all preserve_in_flight=True about to DELETE 1 task row(s) (env-poison family audit). doomed_work_ids=['<uuid>']
 ```
 
-The child's task row (work_id `59acd0d2-ade8-4646-b3f8-73a3b60e713d`) was deleted by boot3's `discard_on_startup=backlog-clear` despite `preserve_in_flight=True`. The child's last_heartbeat_at was ~10s+ stale (worker pool died with boot2). The auto_continued_at CAS marker had been stamped on the row by boot2 (epoch=10:00:16.948970) but the row itself was deleted before boot3's boot pass could re-arm.
+The child's task row (work_id `<uuid>`) was deleted by boot3's `discard_on_startup=backlog-clear` despite `preserve_in_flight=True`. The child's last_heartbeat_at was ~10s+ stale (worker pool died with boot2). The auto_continued_at CAS marker had been stamped on the row by boot2 (epoch=10:00:16.948970) but the row itself was deleted before boot3's boot pass could re-arm.
 
 StaleTaskRecovery ran but did NOT pick up the deleted task: `Startup recovery complete: 0 tasks recovered` (threshold=10min, the heartbeat gap was only ~10s, but discard deleted it first).
 
@@ -382,10 +382,10 @@ StaleTaskRecovery ran but did NOT pick up the deleted task: `Startup recovery co
 ```json
 {
   "children": [
-    "1eb885fd-8a80-4548-90e0-fadaf6da0760"
+    "<uuid>"
   ],
   "created_at": "2026-10-04T09:59:37.108504Z",
-  "instance_id": "d25af872-0a33-4731-85e0-b6e360e6b81e",
+  "instance_id": "<uuid>",
   "status": "waiting_children",
   "title": "Subagent Spawn and Completion Test"
 }
@@ -397,8 +397,8 @@ StaleTaskRecovery ran but did NOT pick up the deleted task: `Startup recovery co
 ```json
 {
   "created_at": "2026-10-04T09:59:45.672845Z",
-  "instance_id": "1eb885fd-8a80-4548-90e0-fadaf6da0760",
-  "parent_id": "d25af872-0a33-4731-85e0-b6e360e6b81e",
+  "instance_id": "<uuid>",
+  "parent_id": "<uuid>",
   "status": "running",
   "title": "Sleep Then Reply Hello"
 }
@@ -420,8 +420,8 @@ StaleTaskRecovery ran but did NOT pick up the deleted task: `Startup recovery co
   "note": "fired_at is during boot3's lifespan (10:01:42 onward) \u2014 DependencyBus emitted the bus-fired event after boot3 swept orphan watchers, then later cancelled (likely because source task no longer exists).",
   "source_task_id": "24",
   "state": "CANCELLED",
-  "target_instance_id": "d25af872-0a33-4731-85e0-b6e360e6b81e",
-  "watch_id": "5611d61c-be8f-4fde-b009-0bf14bc53010"
+  "target_instance_id": "<uuid>",
+  "watch_id": "<uuid>"
 }
 ```
 - state: `CANCELLED`
@@ -435,31 +435,31 @@ StaleTaskRecovery ran but did NOT pick up the deleted task: `Startup recovery co
 ### 9.2 Mission 2 — scenario-4 core probe
 
 **First attempt (parent4 / child4)** — WEDGE:
-- parent_id: `712f1305-cabc-43e8-842e-1c506f5ec802`
-- child_id: `44c513ae-0920-4e2d-bdc0-a7a95dd1a06c`
-- task_id: 27, work_id: `ed5ea9f0-240d-4f4a-bc40-edd9ef898e19`
+- parent_id: `<uuid>`
+- child_id: `<uuid>`
+- task_id: 27, work_id: `<uuid>`
 - t_sleep_start (task row started_at): `2026-10-04 10:09:24.990191`
 - t_stop4: `2026-10-04T10:10:47Z`
 - elapsed_at_stop_s: **49.2s (within 45s ±5s window)** (within 45s ±5s window per spec)
 - N_pre4 (child API messages): **5**
 - child_status_at_stop: `completed (task row status='completed' 3s before SIGTERM)` ← **child completed ~3s before SIGTERM**
-- boot_log: `/home/nea/ac-e2e-demo/logs/boot4.log`
+- boot_log: `<abs-path>`
 - boot_pass_line: `10:11:04 - daemon.api - INFO - AutoContinue boot pass: ContinueResult(candidates=0, scheduled=0, ...)`
 - boot_continue_count: **0** (WEDGE: candidates=0)
 - doomed_work_ids in boot4 include child4's: ['d994a3e6-...', 'b1809d92-...', "ed5ea9f0-... (child4's)"]
 - **Result: WEDGE — discard_on_startup correctly identified child task as 'completed' (not 'running') and deleted it; LLM-driven child finished too fast for the 45s window.**
 
 **Retry (parent5 / child5)** — CORE SCENARIO HOLDS:
-- parent_id: `e50161c5-1652-4aa7-8ceb-9ee90c931a48`
-- child_id: `5ef2a000-eec9-4881-a7f9-41677f89cb07`
-- task_id: 30, work_id: `119e23d5-7aab-4889-93d3-38b09c94b1ce`
+- parent_id: `<uuid>`
+- child_id: `<uuid>`
+- task_id: 30, work_id: `<uuid>`
 - t_sleep_start (task row started_at): `2026-10-04 10:12:22.786046`
 - t_stop5: `2026-10-04T10:13:12Z`
 - t_boot5_start: `2026-10-04T10:13:19Z`
 - t_boot5_ready: `2026-10-04T10:13:29Z`
 - elapsed_at_stop_s: **49.2s (within 45s ±5s window)** (within 45s ±5s window per spec)
 - N_pre5 (child API messages): **5**
-- boot_log: `/home/nea/ac-e2e-demo/logs/boot5.log`
+- boot_log: `<abs-path>`
 
 **boot5 — AutoContinue boot pass + [BOOT_CONTINUE] (verbatim):**
 ```
@@ -471,14 +471,14 @@ StaleTaskRecovery ran but did NOT pick up the deleted task: `Startup recovery co
 - [BOOT_CONTINUE] for parent5: **0** ✓ (WC skip — parent in waiting_children, excluded by selection subquery)
 - resume-refused count: **0**
 - already_resuming count: **0**
-- boot5 `doomed_work_ids`: ["3422a403-b48e-4c90-9a71-693352d56c6e (NOT child5's; was a separate queued task)"] (NOT child5's; was a separate queued task; child5's task correctly preserved because status='running')
+- boot5 `doomed_work_ids`: ["`<uuid>` (NOT child5's; was a separate queued task)"] (NOT child5's; was a separate queued task; child5's task correctly preserved because status='running')
 
 **boot5 [RESUME] lines for child5 (verbatim):**
 ```
 10:13:29 - daemon.manager - INFO - [RESUME] instance=5ef2a000 has_checkpoint=True, msg_count=6
-10:13:29 - daemon.manager - INFO - [RESUME] instance=5ef2a000 route_outcome=boot_continue suspension_reason=None handle_work_id=119e23d5-7aab-4889-93d3-38b09c94b1ce target_work_id=119e23d5-7aab-4889-93d3-38b09c94b1ce
+10:13:29 - daemon.manager - INFO - [RESUME] instance=5ef2a000 route_outcome=boot_continue suspension_reason=None handle_work_id=<uuid> target_work_id=<uuid>
 10:13:29 - daemon.manager - INFO - [RESUME] instance=5ef2a000 cleaned 0 stale PROCESSING/RETRYING messages, preserved 0 PENDING messages, skipped 1 phantom-completion guards (active worker)
-10:13:29 - daemon.manager - INFO - [RESUME] instance=5ef2a000 scheduling background processing against target_work_id=119e23d5-7aab-4889-93d3-38b09c94b1ce
+10:13:29 - daemon.manager - INFO - [RESUME] instance=5ef2a000 scheduling background processing against target_work_id=<uuid>
 10:13:33 - daemon.services.instance_messaging - INFO - [RESUME] instance=5ef2a000 has_checkpoint=True, msg_count=6
 ```
 
@@ -539,7 +539,7 @@ StaleTaskRecovery ran but did NOT pick up the deleted task: `Startup recovery co
 
 ### 10.2 Mission 2 — audits
 
-**5.4b no-committed-refire audit (`/tmp/ac-e2e/audit_refires.py`):**
+**5.4b no-committed-refire audit (`<scratch>`):**
 - pulled child5's LangGraph checkpoint `messages` channel via PostgreSQL `checkpoint_blobs` table (ormsgpack decoded, 20 entries: 5 human, 9 ai, 6 tool)
 - AI messages with tool_calls: **6** (each with a matching ToolMessage following — `matched_count=6`)
 - Unmatched AI tool_calls (tolerated at-least-once interrupted-node): **0**
@@ -556,7 +556,7 @@ StaleTaskRecovery ran but did NOT pick up the deleted task: `Startup recovery co
 
 **5.9 429 measurement (best-effort):**
 - journalctl `--user -u "*proxy*"` → `Failed to add filter for units: No data available` (no user-systemd proxy unit)
-- searched `/var/log/llm-supervisor-proxy*`, `~/logs/llm-supervisor-proxy*`, `/home/nea/services/llm-supervisor-proxy/`, find `/ -name "llm-supervisor-proxy*.log"` — only `assets/2026-09-12-vscode-capture/proxy-4137/` (unrelated, from earlier capture)
+- searched `<abs-path>*`, `~/logs/llm-supervisor-proxy*`, `<abs-path>`, find `/ -name "llm-supervisor-proxy*.log"` — only `assets/2026-09-12-vscode-capture/proxy-4137/` (unrelated, from earlier capture)
 - **429-count: NOT MEASURABLE (no proxy log access)**
 
 **5.11 loop-breaker observation:**
@@ -586,7 +586,7 @@ StaleTaskRecovery ran but did NOT pick up the deleted task: `Startup recovery co
 - **observed at boot3**: child3 task `59acd0d2-...` was deleted because **status had been transitioned to `failed`** at `10:01:35` (DependencyBus None during resume finalize error); boot3's discard at `10:01:42` saw `status='failed'` and DELETED. The `auto_continued_at` stamp from boot2 had already been applied at `10:00:16.948970`.
 - **observed at boot5**: child5 task `119e23d5-...` was PRESERVED because status was still `running` at `10:13:29` (last_heartbeat_at = `10:13:04.157052`, ~25s old, but status='running' is the key invariant).
 - **observed at boot2**: child3 task was preserved on the very NEXT boot (boot2's discard at `10:00:14` happened 1s after boot1-retry died; child3 status was still 'running').
-- **demo env**: `QUEUE_DISCARD_ON_STARTUP=true` (from `/tmp/ac-e2e/demo-env-redacted.txt` — same policy as live)
+- **demo env**: `QUEUE_DISCARD_ON_STARTUP=true` (from `<scratch>` — same policy as live)
 - **no heartbeat staleness threshold constant exists in the source** — the user's pre-E2E note ("If the threshold is ≥60s, boot5 at ~60s stale survived and boot3 at ~84s died") does not apply; the actual gate is **status-based**, not heartbeat-based. Reconciliation: at boot3 the task was deleted because **status='failed'**, NOT because heartbeat was stale. At boot5 the task was preserved because **status='running'**, regardless of heartbeat age.
 
 ### 10.4 Mission 4 — cleanup/restore
@@ -617,14 +617,14 @@ StaleTaskRecovery ran but did NOT pick up the deleted task: `Startup recovery co
 - live daemon (9797, pid 3321986) UNAFFECTED — uptime ~18h38min
 
 **10.4.4 Remove base worktree:**
-- `git -C /home/nea/ensemble-src-wt-auto-continue worktree remove --force /home/nea/ensemble-src-wt-ac-base` → exit_code=0
-- `/home/nea/ensemble-src-wt-ac-base` removed ✓
-- impl worktree `/home/nea/ensemble-src-wt-auto-continue` UNTOUCHED
+- `git -C <worktree> worktree remove --force <worktree>` → exit_code=0
+- `<worktree>` removed ✓
+- impl worktree `<worktree>` UNTOUCHED
 
 **10.4.5 Remove ~/ac-pg-smoke:**
 - `rm -rf ~/ac-pg-smoke` → exit_code=0
 - directory removed (was holding `.dbpw` password file + `boot.sh` script)
-- `/tmp/ac-e2e/*` and `/tmp/ac-gate/*` KEPT (evidence intact)
+- `<scratch>*` and `<scratch>*` KEPT (evidence intact)
 
 ### 10.5 Stage D verdict
 

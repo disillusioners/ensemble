@@ -3,7 +3,7 @@
 - **Date**: 2026-10-09
 - **Pack**: `test/packs/tool_pairing_original_symptom_v2_mock_test.sh` (dual-layer 240 s / `timeout 300`)
 - **Test file**: `tests/integration/test_tool_pairing_original_symptom_v2.py` (NEW, 643 lines)
-- **Worktree**: `/home/nea/ensemble-src-wt-pairing-heal-2` (branch `fix/tool-pairing-invalid-tool-calls`, HEAD `375aed46a`, `.venv` 3.14.7)
+- **Worktree**: `<worktree>` (branch `fix/tool-pairing-invalid-tool-calls`, HEAD `375aed46a`, `.venv` 3.14.7)
 - **Commission gate**: round-2 item 2 — THE round-2 closure criterion (task 10816, incident 03d7657f round 2)
 - **Spec**: `.agents/tester/MOCK_TESTS.md` § "tool-pairing original-symptom closure V2 — invalid_tool_calls shape (round-2 criterion, task 10816)"
 
@@ -19,7 +19,7 @@
 | (a) | union gateway rejects raw `invalid_tool_calls`-only poison; v1-view negative control ACCEPTS (blind spot); round-1-strip simulation rejected again; UNREACHABLE via real W1 | `_reject_directly` raised canonical `(2013)` BadRequestError on raw poison (id in body); `_V1StrictGatewayLLM.invoke(raw)` returned OK with zero rejections (proves the union is the load-bearing delta); strip of the uuid TM re-exposed the unanswered id → `(2013)` again; node run: 1 invoke, `_unanswered_invalid_ids(payload) == []` for every captured payload |
 | (b) | W1 synth for the invalid call carries the INVALID flavor | payload's synth TM: `tool_call_id == X_B`, `id == partner-synth-{X_B}`, `content == PARTNER_SYNTH_INVALID_TEXT` and `!= PARTNER_SYNTH_TEXT`; `has_pairing_violations(payload) is False`; 1 invoke; node OK |
 | (c) | W2 heal-once + retry, identity survival | exactly 2 invokes, 1 rejection; RAW raised BadRequestError asserted `(2013)`-shaped (unioned signature) via `CapturingGateway.raised_raw`; synth TM present in BOTH payloads — same id string `partner-synth-{X_C}`, same Python object (`synth1 is synth2`), adjacent block in retry (`payload2[ai_idx+1] is synth2`); uuid-id TM (`1c2a9d4f-…`) retained by identity in both payloads; retry accepted; node OK |
-| (d) | verbatim live tuple: probe CLEAN, zero removal | `call_8ed9e1771dca42348dfa7ca0` + TM id `1c2a9d4f-3b71-4f0e-9a23-deadbeef0001` mid-list in 602 msgs: `has_pairing_violations is False`; 1 invoke, no rejections; `any(m is live_tm for m in payload)` and `any(m is live_ai for m in payload)` — identity preserved; adjacency intact (`payload[ai_idx+1] is live_tm`) |
+| (d) | verbatim live tuple: probe CLEAN, zero removal | `call_8ed9e1771dca42348dfa7ca0` + TM id `<uuid>` mid-list in 602 msgs: `has_pairing_violations is False`; 1 invoke, no rejections; `any(m is live_tm for m in payload)` and `any(m is live_ai for m in payload)` — identity preserved; adjacency intact (`payload[ai_idx+1] is live_tm`) |
 
 ## Gateway delta (the ONLY harness change)
 

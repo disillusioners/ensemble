@@ -24,12 +24,12 @@ PROBE SOURCE (reproducible):
 Review #5 method: build the harness's engine, then attempt a write.
 """
 import sys, datetime
-sys.path.insert(0, "/home/nea/ensemble-src-wt-engine-pilot-ow")
+sys.path.insert(0, "<worktree>")
 from sqlalchemy import create_engine, event, text
 from scripts.soak.engine_pilot_orphan_soak import _ro_engine, _assert_read_only_role
 
 env = {}
-for line in open("/home/nea/ensemble-src-wt-engine-pilot-ow/.env"):
+for line in open("<worktree>/.env"):
     line = line.strip()
     if line and not line.startswith("#") and "=" in line:
         k, v = line.split("=", 1); env[k] = v
@@ -102,7 +102,7 @@ class _FakeEngine:
 try:
     _assert_read_only_role(
         _FakeEngine(),
-        "postgresql+psycopg://u:p@127.0.0.1:5432/ensemble_prod",
+        "postgresql+psycopg://u:p@<host>:<pg-port>/ensemble_prod",
     )
     print("  -> ACCEPTED (WRONG: a write-capable prod role was accepted)")
 except RuntimeError as exc:

@@ -4,7 +4,7 @@
 
 Executed by the tester **in-process** (no child instances: the `coding`-alias child lane died
 on upstream rate limits 6×, including a single-lane probe; the leader authorised direct
-execution). Serial stages, checkpointed at `/tmp/gate-ckpt/progress.txt`.
+execution). Serial stages, checkpointed at `<scratch>`.
 
 ## Pins (state these in any citation)
 
@@ -14,8 +14,8 @@ execution). Serial stages, checkpointed at `/tmp/gate-ckpt/progress.txt`.
 | HEAD (code payload) | `f636756aa724f4280d7c9aa5aa99268975ace0b4` |
 | Branch tip | `fix/eventloop-sync-db-hotpaths` @ `f636756aa` (36 commits over BASE) |
 | Harness | `.agents/tester/harness/eventloop-phase0`, `main.py` sha256 `11057a76ad1b0af5dfb689bc249e23cd06ec0cc0d4a35dd3b10282d6a02d6a8f` — **identical in both trees**, repaired `gate_g5` marker present, `selftest 62/62` |
-| BASE worktree | `/home/nea/ensemble-src-wt-gate-base` (detached @ BASE) |
-| HEAD worktree | `/home/nea/ensemble-src-wt-gate-head` (detached @ payload) |
+| BASE worktree | `<worktree>` (detached @ BASE) |
+| HEAD worktree | `<worktree>` (detached @ payload) |
 | BASE reference artifact | `raw/BASELINE.full.base.json` sha256 `2440959ba240249369ccd233c0d053a5ad812db26bf45cf2b17933c0d4c80d31` |
 
 ## Gate table
@@ -106,7 +106,7 @@ needs either a re-run to see if it reproduces or an explicit leader waiver.
 5. **D-B observation-window narrowing** — the race disclosure is a comment, not an engineering fix (probability ≈ 0).
 6. **async-native deferral unfunded** — the lane is bridge-based (C), not async-native.
 7. Two instrument doc-warnings folded earlier (`469ca7d68`); six tidier advisories: `054ba46b6` landed a tidier pass, **not re-verified here**.
-8. Pre-existing, unrelated: wedge-capture census `c.n_live_tup` (R-10) and `resume-history read failed` warnings appear in both trees; `asyncio.iscoroutinefunction` deprecation noise; `PermissionError` on root-owned `/tmp/pytest-of-nea/garbage-*` teardown.
+8. Pre-existing, unrelated: wedge-capture census `c.n_live_tup` (R-10) and `resume-history read failed` warnings appear in both trees; `asyncio.iscoroutinefunction` deprecation noise; `PermissionError` on root-owned `<scratch>*` teardown.
 
 ## Not run — stated, not hidden
 
@@ -136,7 +136,7 @@ bytes and are required for a clean pass later.
 
 | item | value |
 |---|---|
-| `releases/current` → | `/home/nea/agents-ensemble/releases/current` (symlink) |
+| `releases/current` → | `<abs-path>` (symlink) |
 | `state.json` | `current=v0.27.12`, `previous=v0.27.11`, `in_flight=None`, `pending_op=None`, `quarantined=[]` |
 | release dirs on disk | `v0.27.4, v0.27.7, v0.27.8, v0.27.11, v0.27.12, v0.27.13` |
 | `v0.27.13` | **exists, manifest version `v0.27.13`, NOT promoted** (current is still 0.27.12) |
@@ -153,7 +153,7 @@ promote) is therefore unreleased.** G11 PASS.
 | tests (tester) | `5f22bfb08` (fence add), `10b3c982d` (fence restore), `6efebfb6` (three packs) |
 | `.agents/tester/**` | harness `d42ba2976`,`42764588c`,`c3d87af26`,`3e976696b`,`dd6d1ed12`,`469ca7d68` · docs `7ac87d8a5`,`0d8693820`,`71eef27e1`,`46a385f8e`,`acfa5fa1b`,`ba8e276bf`,`40727f70c` |
 | `.agents/shared/**` | `69c69b3a9` (W1 planning set), `d42ba2976`, `42764588c` |
-| `frontend/**` · `plugins/**` · root files | **ZERO commits** (no frontend/plugin/root change in this lane) |
+| `frontend/**` · `plugins/**` · root files | **ZERO commits** (no frontend/plugin`<abs-path>` change in this lane) |
 
 ## D-70 — additive-only, per-hunk region map (9 files / 176 deleted lines)
 
@@ -218,7 +218,7 @@ and a plausible story.
    with `DAEMON_PORT` set but `PORT` unset; `config.yaml` defaults `daemon.port` to
    `${PORT:-8088}`, so the child bound **:8088** (the ensemble self-system port) with a
    scratch DB. Detected via `ss -ltnp`, identity confirmed from `/proc/<pid>/environ`
-   (`POSTGRES_DB=evloop_gate_*`, data dir under `/tmp/gate-p47-*`), **SIGTERM'd only that
+   (`POSTGRES_DB=evloop_gate_*`, data dir under `<scratch>*`), **SIGTERM'd only that
    pid**, :8088 freed, live `:9797` verified `200` before and after. Root cause is mine
    (wrong env var name); the harness itself passes the port to uvicorn explicitly.
    **Mitigation now in the script: `PORT` set explicitly and a hard assert that the chosen
@@ -231,7 +231,7 @@ and a plausible story.
 
 # Amendment 2 — SEEDED 5.11 boot smoke + SEEDED P4 4.7 saturation (2026-10-30)
 
-Runner: `/tmp/gate_seeded.py` — boots the real daemon (`python -m daemon`) on a scratch PG,
+Runner: `<scratch>` — boots the real daemon (`python -m daemon`) on a scratch PG,
 seeds **330 `instances` rows** (30 roots × 10 children, direct insert, FIXTURE_EPOCH
 timestamps) so BFS reads carry real dwell, then drives a **16-thread saturation burst**.
 Port asserted ∉ {9797, 8088, 8079, 7979}; `HOST=127.0.0.1`; FAKE home + temp data dir;
@@ -283,7 +283,7 @@ Measured at the **payload `f636756aa`** (HEAD worktree) and **BASE `b1183a637`**
 `9e26242aa` (docs-only, on top of the payload). BASE unchanged: `b1183a637649f94c23b94dfc745df44381dc54ab`,
 reference `BASELINE.full.base.json` sha256 `2440959b…`. Harness sha unchanged
 `11057a76…` (identical in both trees, repaired `gate_g5` marker present).
-New worktree: `/home/nea/ensemble-src-wt-gate-head2` (detached at the payload).
+New worktree: `<worktree>` (detached at the payload).
 
 ## 1. G5 — RESOLVED. Nine-entry byte identity, both runs
 
@@ -495,7 +495,7 @@ never as a pass**:
 10. **`jobs_active_badge` executor-class residual** — 7 rts, non-regression only, no absolute bound.
 11. Instrument doc-warnings folded at `469ca7d68`; tidier pass `054ba46b6` present.
 12. Pre-existing noise on both trees: wedge-capture census `c.n_live_tup` (R-10),
-    `asyncio.iscoroutinefunction` deprecation, root-owned `/tmp/pytest-of-nea` teardown `PermissionError`s.
+    `asyncio.iscoroutinefunction` deprecation, root-owned `<scratch>` teardown `PermissionError`s.
 
 ## FINAL VERDICT
 

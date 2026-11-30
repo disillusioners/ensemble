@@ -1,4 +1,4 @@
-[j5e] daemon resolves to /home/nea/ensemble-src-wt-tdbp-j5c/daemon/__init__.py
+[j5e] daemon resolves to <worktree>/daemon/__init__.py
 [j5e] side=head scratch_db=dbpool_j5e_head_312d793a N=0.2min fetch_delay=2.0s f3_dwell=1.0s
 {
   "side": "head",
@@ -91,4 +91,4 @@
   ],
   "teardown": "scratch db dropped; engines disposed"
 }
-[j5e] wrote /tmp/tdbp-j5c/raw/smoke_head2.json
+[j5e] wrote <scratch>

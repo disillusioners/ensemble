@@ -1,8 +1,8 @@
 # 2026-11-11 — skill-capture ADMISSION proof (scope D): TWO NAMED DAEMON DEFECTS — lane verdict STOP (fix required, out of test-infra scope)
 
-Worktree: `/home/nea/ensemble-src-wt-skill-capture-wiring` @ `4fea841e7` (feature/skill-capture-prod-wiring, tree clean before and after this lane).
+Worktree: `<worktree>` @ `4fea841e7` (feature/skill-capture-prod-wiring, tree clean before and after this lane).
 Staged artifact: v0.29.17 frozen binary, sha256 `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8` — the temp copy and the live release dir carry the SAME sha (byte-identical copy, verified pre-boot).
-Isolated env: `/tmp/ens-e2e-CGZYkzmr` (fresh mktemp root), own PG 16 cluster on 127.0.0.1:18912 (db `ens_e2e_v02917`), own port 18790, mock LLM on 18791, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned, `ENSEMBLE_SELF_ENV=sandbox`, per-variable ambient scrub, FAKE_HOME escape guard PASS.
+Isolated env: `<scratch>` (fresh mktemp root), own PG 16 cluster on `<host>`:`<port>` (db `ens_e2e_v02917`), own port 18790, mock LLM on 18791, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned, `ENSEMBLE_SELF_ENV=sandbox`, per-variable ambient scrub, FAKE_HOME escape guard PASS.
 
 ---
 
@@ -34,7 +34,7 @@ The `_dedup_merge_skill_ids` persist (the ONLY writer of `last_injected_skill_id
 **Chain:** no `last_injected_skill_ids` → `SkillMetricsService._read_injected` → `[]` → `record_task_completion` early-return (`daemon/services/skill_metrics_service.py:466–471`, "if not injected_ids: return 0") → `_check_capture_eligibility` never invoked → no twin call, no `enqueue_capture`, no `skill_capture` job, no sink record, `admissions=0`, `admission_refusals={}` — **silently, with zero log lines.**
 
 **Empirical proof on the STAGED BINARY (this lane's boot, 14:28–14:41):**
-- job `7f55f8c1-8322-4d94-8ccf-0019b1812513` (`job_type=message`) → `admission_state=done`, `terminal_reason=completed`; instance `eafef7ab-b724-4caa-b9a0-dec0a7315be1` → `completed`; Observer finalize lines at 14:38:59 (log lines 458/460).
+- job `<uuid>` (`job_type=message`) → `admission_state=done`, `terminal_reason=completed`; instance `<uuid>` → `completed`; Observer finalize lines at 14:38:59 (log lines 458/460).
 - `skill_usage_records` count = **0**; instances.metadata contains NO `last_injected_skill_ids` key (queried post-run; the early-return skips the metadata clear, so absence is the pre-hook state, not a clear).
 - grep of the daemon log: `skill row not found` = 0, `SkillMetricsService` = 0, `_get_task_details` = 0 (the seam never reached its first statement).
 - capture-lane JSON verbatim (14:41:04Z):
@@ -52,7 +52,7 @@ if parsed >= task_created_at:
 
 **Mechanism:** the `Task` row is created ~0.7 ms AFTER the triggering message row is enqueued, so the strict comparison drops the task's OWN message. `task_message` extracts to `""`, and the twin gate `SkillEvolutionService.check_and_capture` (`daemon/services/skill_evolution_service.py:1688` — "Blank task message → nothing to distill") returns `None` silently.
 
-**Arithmetic from this lane's run (job `2980effe-356a-4f42-a167-bc00d58482fe`, instance `f94c1c4b-cdc7-44e9-9dc4-5c6447edb51b`):**
+**Arithmetic from this lane's run (job `<uuid>`, instance `<uuid>`):**
 
 | row | timestamp (UTC) |
 |---|---|
@@ -87,7 +87,7 @@ tests/services/test_instance_messaging_skill_injection.py 3189e778d8bdc6f9… ==
 tests/services/test_process_message_metrics.py            4d3f32ac015712a8… == HEAD
 ```
 
-The temporary changes (diagnostic + the proposed fixes + mutation-proven regression tests) are preserved as disclosure artifacts at `/tmp/ens-e2e-evidence/v2/disclosure/`:
+The temporary changes (diagnostic + the proposed fixes + mutation-proven regression tests) are preserved as disclosure artifacts at `<scratch>`:
 - `defect1-instance_messaging.persist-in-wrong-branch.diff` (59 lines) — the proposed fix: hoist the `_dedup_merge_skill_ids` persist out of the `else` arm so it runs whenever `injected_skill_ids` is non-empty (matching the routine's own docstring step 4).
 - `defect2-task_processor.enqueue-race.diff` (26 lines) — the proposed fix: always include the message whose `message_id == task.message_id` in the filtered set (`parsed >= task_created_at OR message_id match`), preserving the junk-skill guard for prior tasks' rows.
 - `regression-tests.diff` (157 lines) — two mutation-proven tests:
@@ -102,8 +102,8 @@ The temporary changes (diagnostic + the proposed fixes + mutation-proven regress
 
 ### 2.1 Fence (all green)
 - Pre-flight port check (boot aborts if 18790 is already bound) — the prior session's 08:43/08:45 double-boot shape is NOT reproduced; exactly ONE daemon tree served each boot.
-- Temp-root path derivation: frozen binary at `<tmproot>/releases/v0.29.17/ensemble-prod` derives `install_dir == tmproot` (≠ LIVE, ≠ DEMO, not under /home/nea) — `fence_proof.txt`.
-- FAKE_HOME escape guard: `/tmp/ens-e2e-CGZYkzmr/fakehome` — problems: NONE.
+- Temp-root path derivation: frozen binary at `<tmproot>/releases/v0.29.17/ensemble-prod` derives `install_dir == tmproot` (≠ LIVE, ≠ DEMO, not under `<abs-path>`) — `fence_proof.txt`.
+- FAKE_HOME escape guard: `<scratch>` — problems: NONE.
 - sha256 of the booted binary: `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8` (== live release dir == the handoff's 4-way pin).
 - Boot log wiring canaries (verbatim, boot at 14:28:22):
   - `14:28:49 - daemon.manager - INFO - SkillJobDispatcher wired to manager (evolution_lane_resolved=True [env-resolved-or-default], evolution_lane_config_default=False, fix_cooldown_seconds=1800, fix_burst_cap=3, …)`
@@ -130,15 +130,15 @@ A `python -m daemon` boot of the fixed worktree (same isolated PG/data dir/port,
 
 ## 4. Prior-run anomaly (follow-up, not load-bearing for this verdict)
 
-`fdd0f92c-ef1c-4592-9ab0-675026aaad01` — the id recorded in the PRIOR run's `instances.instance_metadata.last_injected_skill_ids` — exists in NO table: `skills` (2 rows: `0f9640d2…` e2e-capture-test-skill, `baee9e7c…` injection-screen clone), `skill_bank` (69 rows), `skill_usage_records`, `skill_lineage`, `skill_embeddings`, `skill_triggers`, `project_skill_files` — all scanned (row_to_json + per-table count sweep); the PG heap (`base/16384/16410`) and WAL (`pg_wal/000000010000000000000001`, 7 hits, all instances-metadata context) contain it ONLY inside instance metadata. A uuid minted in memory and persisted to instance metadata with no backing row. Recommend a follow-up defect lane if a post-fix run reproduces a phantom (it would then be observable with the DEFECT-1 fix in place, since the seam will actually read real ids).
+`<uuid>` — the id recorded in the PRIOR run's `instances.instance_metadata.last_injected_skill_ids` — exists in NO table: `skills` (2 rows: `0f9640d2…` e2e-capture-test-skill, `baee9e7c…` injection-screen clone), `skill_bank` (69 rows), `skill_usage_records`, `skill_lineage`, `skill_embeddings`, `skill_triggers`, `project_skill_files` — all scanned (row_to_json + per-table count sweep); the PG heap (`base/16384/16410`) and WAL (`pg_wal/000000010000000000000001`, 7 hits, all instances-metadata context) contain it ONLY inside instance metadata. A uuid minted in memory and persisted to instance metadata with no backing row. Recommend a follow-up defect lane if a post-fix run reproduces a phantom (it would then be observable with the DEFECT-1 fix in place, since the seam will actually read real ids).
 
 ---
 
 ## 5. Ground truth (final DB state, staged-binary run)
 
 ```
-job_queue_items: 7f55f8c1-8322-4d94-8ccf-0019b1812513 | message | done | completed   (created 14:33:43Z)
-instances:       eafef7ab-b724-4caa-b9a0-dec0a7315be1 | completed | metadata has NO last_injected_skill_ids
+job_queue_items: <uuid> | message | done | completed   (created 14:33:43Z)
+instances:       <uuid> | completed | metadata has NO last_injected_skill_ids
 skills:          5d4855d5(global)+bc03f117(global)+620d4d26(project)+2868bf4f(project) — 4 rows
 skill_usage_records: EMPTY        skill_capture jobs: NONE        sink dir: NOT CREATED
 capture-lane:    {"counters":{"admission_refusals":{},"execution_refusals":{},"admissions":0,"deviations":0,"fix_admissions":0}, …}
@@ -150,12 +150,12 @@ Prior-run DB (read-only restart, then STOPPED again): 2 message jobs done/comple
 
 ## 6. Live baselines — live install untouched
 
-- live-before: prior session's `/tmp/ens-e2e-evidence/live-before/snapshot.txt`.
-- live-after (this lane, 15:03Z): `/tmp/ens-e2e-evidence/live-after-v2/snapshot.txt` — `current → releases/v0.29.15`; `livez {"status":"alive","uptime_seconds":11328.4,…,"version":"0.29.15"}`; `state.json` sha `302d2511c5654e00d3fa27fd3f5c9cb629c3515c6ce4dd3dd82a59f227ff0eca`; systemd `MainPID=3612228 NRestarts=1 ActiveState=active` (NRestarts=1 is the morning bind-race restart, pre-existing).
+- live-before: prior session's `<scratch>`.
+- live-after (this lane, 15:03Z): `<scratch>` — `current → releases/v0.29.15`; `livez {"status":"alive","uptime_seconds":11328.4,…,"version":"0.29.15"}`; `state.json` sha `302d2511c5654e00d3fa27fd3f5c9cb629c3515c6ce4dd3dd82a59f227ff0eca`; systemd `MainPID=3612228 NRestarts=1 ActiveState=active` (NRestarts=1 is the morning bind-race restart, pre-existing).
 
 ## 7. Hygiene
 
-- Ambient env scrubbed per-variable before every boot/capture (`env -u POSTGRES_*` never used). No live credential ever captured to evidence (F7 rule); the bearer token lived only in `/tmp/ens-e2e-evidence/v2/.token_secret` (mode 600) and appears in NO evidence file.
+- Ambient env scrubbed per-variable before every boot/capture (`env -u POSTGRES_*` never used). No live credential ever captured to evidence (F7 rule); the bearer token lived only in `<scratch>` (mode 600) and appears in NO evidence file.
 - Teardown: isolated ports 18790/18791/18912 all free; no stray processes; isolated PG STOPPED; prior-run PG STOPPED (was restarted read-only for forensics, then stopped).
 - The diagnostics source-boot process tree was killed before the RESULTS commit; no `.venv` daemon is running.
 
@@ -167,22 +167,22 @@ Prior-run DB (read-only restart, then STOPPED again): 2 message jobs done/comple
 
 | # | Source | Value | Location |
 |---|---|---|---|
-| (i) | `sha256sum /home/nea/agents-ensemble/releases/v0.29.17/ensemble-prod` | `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8` | live release dir (read-only) |
-| (ii) | `sha256sum /home/nea/ensemble-src-wt-stage-v02917/dist/ensemble-prod` | `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8` | stage-worktree dist (read-only) |
-| (iii) | `manifest.json` field `.binary_sha256` | `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8` | `/home/nea/agents-ensemble/releases/v0.29.17/manifest.json` |
-| (iv) | `ensemble-prod.build-provenance.json` field `.artifact_sha256` | `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8` | `/home/nea/ensemble-src-wt-stage-v02917/dist/ensemble-prod.build-provenance.json` (the release dir ships WITHOUT a `dist/` subdir — the provenance sidecar lives in the stage worktree's dist, recorded here verbatim) |
+| (i) | `sha256sum <abs-path>` | `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8` | live release dir (read-only) |
+| (ii) | `sha256sum <worktree>/dist/ensemble-prod` | `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8` | stage-worktree dist (read-only) |
+| (iii) | `manifest.json` field `.binary_sha256` | `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8` | `<abs-path>` |
+| (iv) | `ensemble-prod.build-provenance.json` field `.artifact_sha256` | `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8` | `<worktree>/dist/ensemble-prod.build-provenance.json` (the release dir ships WITHOUT a `dist/` subdir — the provenance sidecar lives in the stage worktree's dist, recorded here verbatim) |
 
-All four equal the dispatcher-pinned `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8`. The temp copy booted in this lane (`/tmp/ens-e2e-CGZYkzmr/releases/v0.29.17/ensemble-prod`) is byte-identical to (i) by `sha256sum`. Full output: `assets/…/evidence/sha_4way.txt`.
+All four equal the dispatcher-pinned `b5b54b01d9424410c35a83cde9593d0c0b97dd234ae7dfa95e2cd6b6b68243d8`. The temp copy booted in this lane (`<scratch>`) is byte-identical to (i) by `sha256sum`. Full output: `assets/…/evidence/sha_4way.txt`.
 
 ---
 
 ## 9. Live capture-lane counter baselines (commission §2) — READ-ONLY
 
 ### 9.1 Live capture-lane door
-- `GET http://127.0.0.1:9797/api/metrics/capture-lane` with the isolated-lane bearer token (the only token this lane held, at `/tmp/ens-e2e-evidence/v2/.token_secret`, mode 600 — it is NOT in the live auth DB):
+- `GET http://<host>:<port>/api/metrics/capture-lane` with the isolated-lane bearer token (the only token this lane held, at `<scratch>`, mode 600 — it is NOT in the live auth DB):
   - **HTTP 401** `{"error":"AUTH_REQUIRED","message":"Authentication required"}`.
   - Unauthenticated reference read: HTTP 302 (redirect to login).
-  - **Gap (named):** this lane holds NO valid live bearer token; the door is closed to it. The live counter body was NOT captured. The most recent available live reading is the prior session's, recorded in `/tmp/ens-e2e-evidence/live-before/snapshot.txt` (17:55Z, 2026-11-11): `{"counters":{"admission_refusals":{},"execution_refusals":{},"admissions":0,"deviations":0,"fix_admissions":0},…,"exposition_neutral":true}`. Auth was NOT changed (out of scope per the commission). Reading the live door requires a valid live bearer token (operator / project-manager lane).
+  - **Gap (named):** this lane holds NO valid live bearer token; the door is closed to it. The live counter body was NOT captured. The most recent available live reading is the prior session's, recorded in `<scratch>` (17:55Z, 2026-11-11): `{"counters":{"admission_refusals":{},"execution_refusals":{},"admissions":0,"deviations":0,"fix_admissions":0},…,"exposition_neutral":true}`. Auth was NOT changed (out of scope per the commission). Reading the live door requires a valid live bearer token (operator / project-manager lane).
 - Live sink rows (read-only, `wc -l` + grep, never rm/mv):
   - `skill-capture-20261110.jsonl`: **11 lines**, `outcome=admitted` **0**, `capture_lane_off` **11**.
   - `skill-capture-20261111.jsonl`: **2 lines**, `outcome=admitted` **0**, `capture_lane_off` **0**.
@@ -190,7 +190,7 @@ All four equal the dispatcher-pinned `b5b54b01d9424410c35a83cde9593d0c0b97dd234a
 - **A4 gauge** (`scripts/audit/skill_counter_reconcile.py --measure`, dry-run, read-only, against the live DB): `drift=503`, `mismatched_skills=50`, `diverging_keys=34` (baseline 32), `skills_total=668`, `taken_at=2026-11-11 15:13:05`. Baseline for the C7 gate = 34 (record this as the window-start value, not the runbook's 32).
 
 ### 9.2 Fresh live fence snapshot (after the reads)
-- `/tmp/ens-e2e-evidence/live-after-v3/snapshot.txt` taken 15:03Z. Drift vs `live-after-v2` (14:05Z): `current → releases/v0.29.15` unchanged, `livez 0.29.15` alive, uptime 11328→11905 s (≈577 s elapsed — continuous, expected), `MainPID=3612228`, `NRestarts=1` (unchanged). No drift. Live install untouched by this lane.
+- `<scratch>` taken 15:03Z. Drift vs `live-after-v2` (14:05Z): `current → releases/v0.29.15` unchanged, `livez 0.29.15` alive, uptime 11328→11905 s (≈577 s elapsed — continuous, expected), `MainPID=3612228`, `NRestarts=1` (unchanged). No drift. Live install untouched by this lane.
 
 ---
 

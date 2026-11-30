@@ -121,33 +121,33 @@ E    +  where 0 = len([])
 ------------------------------ Captured log call -------------------------------
 ERROR    daemon.services.job_feedback_observer:job_feedback_observer.py:2578 Failed to finalize job job-row6... status=completed: test_row6_n8_hot_path_real_settle_emits_settled_text.<locals>._fake_sync() takes 5 positional arguments but 6 were given
 Traceback (most recent call last):
-  File "/home/nea/ensemble-src-wt-d1f2-base/daemon/services/job_feedback_observer.py", line 1828, in _finalize_job
+  File "<worktree>/daemon/services/job_feedback_observer.py", line 1828, in _finalize_job
     db_result = await asyncio.to_thread(
                 ^^^^^^^^^^^^^^^^^^^^^^^^
     ...<7 lines>...
     )
     ^
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/asyncio/threads.py", line 26, in to_thread
+  File "<abs-path>", line 26, in to_thread
     return await loop.run_in_executor(None, func_call)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/concurrent/futures/thread.py", line 86, in run
+  File "<abs-path>", line 86, in run
     result = ctx.run(self.task)
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/concurrent/futures/thread.py", line 73, in run
+  File "<abs-path>", line 73, in run
     return fn(*args, **kwargs)
 TypeError: test_row6_n8_hot_path_real_settle_emits_settled_text.<locals>._fake_sync() takes 5 positional arguments but 6 were given
 =============================== warnings summary ===============================
 .venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
-  /home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
     from pydantic.v1.fields import FieldInfo as FieldInfoV1
 
 tests/integration/test_spawn_intelligence_tier.py: 49 warnings
 tests/integration/test_spawn_default_unchanged.py: 7 warnings
-  /home/nea/ensemble-src-wt-d1f2-base/daemon/tools/instance.py:1739: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
+  <worktree>/daemon/tools/instance.py:1739: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
     is_async = asyncio.iscoroutinefunction(original_func)
 
 tests/integration/test_spawn_intelligence_tier.py: 56 warnings
 tests/integration/test_spawn_default_unchanged.py: 8 warnings
-  /home/nea/ensemble-src-wt-d1f2-base/daemon/tools/instance.py:1678: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
+  <worktree>/daemon/tools/instance.py:1678: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
     if asyncio.iscoroutinefunction(wrapped_func):
 
 tests/integration/test_spawn_intelligence_tier.py::TestSpawnIntelligenceTierSuccess::test_tier_high_resolves_to_agentic_with_visibility_line
@@ -158,7 +158,7 @@ tests/integration/test_spawn_intelligence_tier.py::TestBothParamsPrecedence::tes
 tests/integration/test_spawn_intelligence_tier.py::TestBothParamsPrecedence::test_model_tier_wins_with_operator_overridden_default
 tests/integration/test_spawn_intelligence_tier.py::TestBothParamsInvalidLegacyModel::test_both_params_with_invalid_legacy_model_suppresses_notice
 tests/integration/test_spawn_default_unchanged.py::TestResolverNotCalledOnDefaultPath::test_resolver_not_invoked_when_model_tier_absent
-  /home/nea/ensemble-src-wt-d1f2-base/daemon/tools/instance.py:1812: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
+  <worktree>/daemon/tools/instance.py:1812: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
     is_async = asyncio.iscoroutinefunction(original_func)
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

@@ -77,7 +77,7 @@ See LESSONS/2026-08-02-auto-resume-guard-deadlock.md for full root cause analysi
 ## Daemon Log Analysis
 
 ### Errors/Tracebacks: ZERO
-Both log files (`/tmp/daemon-e2e-test.log`, `/tmp/daemon-autoresume-test.log`) — 0 ERROR, 0 CRITICAL, 0 Traceback.
+Both log files (`<scratch>`, `<scratch>`) — 0 ERROR, 0 CRITICAL, 0 Traceback.
 
 ### Warnings: All bounded/expected
 - 5 WARNINGs in LOG 1 (2 startup orphan recovery, 2 auto-resume route_outcome, 1 idle watchdog)

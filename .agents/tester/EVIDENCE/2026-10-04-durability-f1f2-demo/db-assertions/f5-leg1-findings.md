@@ -79,7 +79,7 @@ Child completed. Final report:
 
 **TEST RESULT: PASS**
 
-- Child: `3cca8bf4-9218-4f2b-89be-7745fbd4391c` (worker, `test-sleep-helloF5`) — exactly one spawned
+- Child: `<uuid>` (worker, `test-sleep-helloF5`) — exactly one spawned
 - Task: sleep ~40s via bash → reply `helloF5`
 - Evidence (from child's message log): bash tool call (sleep) followed by final reply: `helloF5` — exact expected token
 - No further actions taken, per test instructions.

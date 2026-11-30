@@ -37,23 +37,23 @@ dev's C-4 closure was code-path-only; this run pays the executed-boot debt):
   `POSTGRES_HOST=10.44.0.2`, `PORT=9797`, `ENSEMBLE_SELF_ENV=live`, `RAG_IS_REQUIRED=true`).
 - **Falsification (a)** `env | grep POSTGRES` post-scrub → **0 hits**.
 - Boot order: scrub → `set -a; . ./.env; set +a` → P2 assert `POSTGRES_DB=ensemble_dev` →
-  `PORT=8079` re-exported UNCONDITIONALLY after source → 5 auth vars → `ENSEMBLE_DATA_DIR=/tmp/fe-t1-dev-data`
+  `PORT=8079` re-exported UNCONDITIONALLY after source → 5 auth vars → `ENSEMBLE_DATA_DIR=<scratch>`
   (P4 exact pre-seed, jq P3 pin true) → `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned →
-  `exec /home/nea/ensemble-src/.venv/bin/python -m daemon` (pinned interpreter, `__main__` path).
+  `exec <canonical-venv> -m daemon` (pinned interpreter, `__main__` path).
 - Boot result: banner `06:31:06 Starting Ensemble v0.28.9`; `/livez` 200 on **8079** (`ss` → pid 3524703);
   readyz 200 all-components-true, `leak_signal.detected=false`.
 - **Falsification (b)** `grep -c "No PostgreSQL ENV vars detected, defaulting to sqlite"` → **0**.
 - **Falsification (c)** `$ENSEMBLE_DATA_DIR/ensemble.json` → `database=postgres`,
   `.postgres.db=ensemble_dev`; P3 jq re-run true.
 - **P8b** startup-log read-back verbatim: `Loaded ensemble config: database=postgres` +
-  `Creating PostgreSQL engine: 127.0.0.1:5432/ensemble_dev`.
+  `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev`.
 
 ## 2. Scoped mint + live fence (route 2) — PASS
 
-- Mint (scrubbed shell, scratch data dir): `/home/nea/ensemble-src/.venv/bin/python -m daemon.auth.cli
+- Mint (scrubbed shell, scratch data dir): `<canonical-venv> -m daemon.auth.cli
   issue-token --label fe-t1-operator --scopes "metrics:read"` → rc 0; token 44 B (first8 `3cWpCN4v`)
-  to `/tmp/fe-t1-token.out` 0600, never in a repo file. Resolved-DSN line byte-identical to the dev's
-  (`ensemble_dev_app:***@127.0.0.1:5432/ensemble_dev`).
+  to `<scratch>` 0600, never in a repo file. Resolved-DSN line byte-identical to the dev's
+  (`ensemble_dev_app:***@<host>:<pg-port>/ensemble_dev`).
 - Both-inputs proof: 0 POSTGRES hits AND scratch-JSON pin true, asserted pre-mint.
 - Dev read-back: exactly 1 row `fe-t1-operator | metrics:read | active`.
 - **Live fence (W-1 sourced-credential shape — creds from install `.env` in a subshell, never inlined):**
@@ -72,7 +72,7 @@ dev's C-4 closure was code-path-only; this run pays the executed-boot debt):
 
 Executed with the committed drivers unmodified (`capture-9.7a.js` auth-ON, `capture-9.7b.js` auth-OFF;
 `timeout 420`; Playwright from `frontend/node_modules`; bearer via `extraHTTPHeaders`; token re-minted
-to `/tmp/fe-t1-token.out` which the dev's sweep had deleted).
+to `<scratch>` which the dev's sweep had deleted).
 
 **(i) 7 tabs WITH DATA** — warm run **16/16 PASS** (`ITEMS: 16/16 PASS`, exit 0):
 PX-1 tab1 resource `live_strip=1 timeline=1 anomalies_panel=1 anomaly_rows≈2 disclosure_text=true`;
@@ -123,10 +123,10 @@ before pixel runs** (the dev's run was 21-min warm — the trap was latent).
 Registered invocation (PACKS.md:214 amended form; dual-side: one invocation per side):
 
 ```bash
-EXPECTED_BRANCH=feature/fe-metrics-dashboard BASE_REF=c4161335b… METRICS_FE_LOG_DIR=/tmp/fe-t1-gate/head \
+EXPECTED_BRANCH=feature/fe-metrics-dashboard BASE_REF=c4161335b… METRICS_FE_LOG_DIR=<scratch> \
   timeout 900 bash test/packs/metrics_fe_dual_side_test.sh          # HEAD leg
 EXPECTED_BRANCH=… BASE_REF=… ALLOW_DETACHED=1 \
-  METRICS_FE_PROJECT_DIR=/home/nea/ensemble-src-wt-fe-gate-base METRICS_FE_LOG_DIR=/tmp/fe-t1-gate/base \
+  METRICS_FE_PROJECT_DIR=<worktree> METRICS_FE_LOG_DIR=<scratch> \
   timeout 900 bash test/packs/metrics_fe_dual_side_test.sh          # BASE leg
 ```
 
@@ -147,7 +147,7 @@ EXPECTED_BRANCH=… BASE_REF=… ALLOW_DETACHED=1 \
 
 ## 6. Whole-FE census (route 6) — PASS, net-new deterministic reds = 0
 
-Identical invocation both sides (`jest --ci --silent --runInBand --cacheDirectory=/tmp/fe-t1-gate/jest-cache
+Identical invocation both sides (`jest --ci --silent --runInBand --cacheDirectory=<scratch>
 --json`, jest.config.js proven identical):
 
 | side | suites | tests | exit |
@@ -168,7 +168,7 @@ date-dependent base debt, zero lane attribution.
 
 ## 7. The guard (route 7) — ALL PASS
 
-Isolated build (`--output-path /tmp/fe-t1-gate-dist`, default dist untouched, rc 0/30 s, porcelain 0):
+Isolated build (`--output-path <scratch>`, default dist untouched, rc 0/30 s, porcelain 0):
 
 | guard | measured | threshold (artifact-quoted) | verdict |
 |---|---|---|---|
@@ -185,7 +185,7 @@ Route-field drift vs phase-9 records: +870 B across route chunk/fetch-set (120,1
 165,185→166,055; 682,399→683,269) — inside margins; the commission's 166,055 figure matches this
 fresh HEAD measurement. Pre-retirement `/resources` chunk correctly null.
 
-**Vendor-invariant mutation (once, /tmp copies only):** dist-level static-edge plant → measure
+**Vendor-invariant mutation (once, `<scratch>` copies only):** dist-level static-edge plant → measure
 stderr verbatim `VENDOR-INVARIANT RED — vendor chunk(s) [chunk-OLWODC2S.js] carry 1 static-import
 edge(s)` → **exit 4**; restore → `vendor_invariant_ok: true` → **exit 0**. **Caveat (load-bearing
 note N5):** SOURCE-level static `import 'chart.js'` triggers esbuild facade re-splitting
@@ -198,7 +198,7 @@ Defense-in-depth held; artifact amendment recommended (owner: lane).
 Live out-of-bounds held: only the sanctioned SELECTs (8/8 rc=0 numeric), /livez reads, readlink +
 state.json sha (byte-identical pre/mid/post), uptime monotone (no restart). ensemble_dev never
 dropped; only the minted row deleted. Both pixel censuses: non-GET 0, `:9797` 0. Worktrees porcelain
-clean at every checkpoint. `/home/nea/ensemble-src` never modified.
+clean at every checkpoint. `<abs-path>` never modified.
 
 ## Findings register (classified)
 
@@ -218,9 +218,9 @@ clean at every checkpoint. `/home/nea/ensemble-src` never modified.
 | N11 | note | Boot banner logged twice (`__main__` + api import); RAG/plane/:9798/OAuth-discovery warnings expected under scrub+placeholder posture; readyz all-true | pre-existing |
 | N12 | note | Driver PX-13 locator union matches the table header row before data rows (`drilldown=false` in its verdict) — real row click opens; driver-side nit | pixels driver |
 
-## Pixel capture inventory (this gate's run — /tmp, swept post-harvest)
+## Pixel capture inventory (this gate's run — `<scratch>`, swept post-harvest)
 
-`/tmp/fe-t1-pixels/` 27 files / 2,663,829 B: px01–px07 (7 tabs), px08-{1600,900}x1000 +
+`<scratch>` 27 files / 2,663,829 B: px01–px07 (7 tabs), px08-{1600,900}x1000 +
 l2l4-tab1-still-lit-{1600,900} (auth-OFF), px09 + redirect-charts{,-B} (both redirect legs),
 px10-mixed-units, px11a{,-on}/px11b, px12a/b, px13, px14, l1b-signin-panel, c1-pointer-drilldown
 (row-click control), capture-9.7a/9.7b evidence JSONs. The dev's committed 25-file set remains the
@@ -228,9 +228,9 @@ durable in-repo evidence (`.agents/shared/planning/metrics-unification/fe-t1-bui
 
 ## Reproduction anchors
 
-Boot/mint/teardown scripts: `/tmp/fe-t1-gate/boot-auth-{on,off}.sh` (swept; shapes quoted §1–§2).
-Pack: §5 commands. Census: §6 command. Guard: §7 + `/tmp/fe-t1-gate/{guard-build.log,measure.json}`.
-Base worktree `/home/ensemble-src-wt-fe-gate-base` removed post-gate (`git worktree remove`).
+Boot/mint/teardown scripts: `<scratch>{on,off}.sh` (swept; shapes quoted §1–§2).
+Pack: §5 commands. Census: §6 command. Guard: §7 + `<scratch>{guard-build.log,measure.json}`.
+Base worktree `/home/<worktree>` removed post-gate (`git worktree remove`).
 
 ## Overall
 
@@ -283,15 +283,15 @@ FENCE1 postgres_hits_after_scrub=0
 FENCE1b ambient PORT=<unset> ENSEMBLE_SELF_ENV=<unset> RAG_IS_REQUIRED=<unset>
 FENCE2 sourced POSTGRES_DB=ensemble_dev POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432
 FENCE3 ensemble_json_pin=true
-BOOT-EXEC port=8079 datadir=/tmp/fe-t1-rere-dev-data sweep=0
+BOOT-EXEC port=8079 datadir=<scratch> sweep=0
 ```
 Boot-time daemon captures (08:57–08:58Z): banner `Starting Ensemble v0.28.9` (×2) ·
-`Creating PostgreSQL engine: 127.0.0.1:5432/ensemble_dev` · `No PostgreSQL ENV vars detected,
+`Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev` · `No PostgreSQL ENV vars detected,
 defaulting to sqlite` → **count 0** · `maintenance boot sweep: 0 interrupted run(s)`.
 Live re-capture (09:10Z, no restart): `/livez` uptime 746.15 v0.28.9 · `/readyz` all components true,
 reasons [] · `ss` → :8079 owned by pid 3574404 · jq ensemble.json pin true · `/proc/3574404/environ`
 → `POSTGRES_DB=ensemble_dev`, `PORT=8079`, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`,
-`ENSEMBLE_DATA_DIR=/tmp/fe-t1-rere-dev-data`, no `OPENAI_API_KEY`/`PLANE_MCP_API_KEY`/`RAG_IS_REQUIRED`.
+`ENSEMBLE_DATA_DIR=<scratch>`, no `OPENAI_API_KEY`/`PLANE_MCP_API_KEY`/`RAG_IS_REQUIRED`.
 **Prod fence:** zero contact with :9797 / ensemble_prod / the live daemon (no mint — auth-OFF
 posture; no SELECTs). **GET-only census: 0 non-GET**; the only anomalies were the house fail-closed
 `503 AUTH_NOT_CONFIGURED` on `/api/metrics/*` and one CSP-blocked external iframe (nothing sent).
@@ -333,7 +333,7 @@ dataset — pre-fold (elements[0]-only) this click would have yielded a plain pa
 drilldown; post-fold it opens on the FIRST click. Strongest single evidence for the widening.
 
 **Teardown:** SIGTERM (port-verified pid 3574404) → exited 1 s → `/livez` refused → :8079 empty → no
-inducer orphans; swept its own `/tmp/fe-t1-rere4/` + `/tmp/fe-t1-rere-dev-data/`; live :9797 untouched
+inducer orphans; swept its own `<scratch>` + `<scratch>`; live :9797 untouched
 (pid 3547471). Worktree porcelain 0, HEAD `cf4e4fd14`.
 
 ## Guard at tip — PASS (worker `2719d705`)
@@ -356,7 +356,7 @@ measure tool's exit status PROPAGATES (the old `catch { measureTotal = null }` �
 | vendor invariant | 0 / false / tool rc 0 | — | CLEAN |
 | guard exit | GREEN (both new legs present) | — | **0** |
 
-**Mutation re-proof (independent):** /tmp copy of the dist + tooling (5-level depth; a REAL
+**Mutation re-proof (independent):** `<scratch>` copy of the dist + tooling (5-level depth; a REAL
 `frontend/src` copy — symlinks are not traversed by the B3 walk, else the guard reports VACUOUS):
 append a static import of the route's dynamic target to an initial chunk ⇒ measure tool **rc 4**
 (`TOOL: VENDOR-INVARIANT RED — vendor chunk(s) [chunk-TXUCW6LI.js] carry 1 static-import edge(s)`)
@@ -421,13 +421,13 @@ Base worktree re-created (`git worktree add --detach … c4161335b`, `npm ci` rc
 
 ## Tester-process disclosure (mine, not the lane's)
 
-**Orchestration error:** I gave two parallel workers the same `/tmp/fe-t1-rere` prefix; the pack
+**Orchestration error:** I gave two parallel workers the same `<scratch>` prefix; the pack
 worker's sweep (~09:02Z) deleted the route-4 worker's `boot.sh`, `daemon.log` and `induce.sh`
 (collateral), and the suites worker's census artifacts (it re-ran them). Consequences handled without
 falsification: the route-4 daemon was **not** restarted (warm-up + detected anomalies preserved), its
 boot-fence evidence was recovered from the boot script's own stdout capture plus a live re-capture
 (banner/engine-line/sqlite-line were captured at 08:57–08:58Z before the deletion), and inducer burst
-1 never ran (recorded). Lesson: **unique /tmp prefixes per parallel worker** — added to
+1 never ran (recorded). Lesson: **unique `<scratch>` prefixes per parallel worker** — added to
 `LESSONS/2026-11-04-fe-t1-gate-protocol-lessons.md`.
 
 ## Ceremony readiness
@@ -446,7 +446,7 @@ reproduce the original symptom shape under a different arrival order.
 
 Fold under test: `8c344a6da` (R1 `chart.options` refresh on rebuild + R2 clicked-sample local
 tolerance + pack D1 expansion + specs) · `1af481a78` (live before/after evidence), on top of
-`7c36835c0` (this gate's re-verification #1 evidence). Six workers, each with a UNIQUE /tmp prefix
+`7c36835c0` (this gate's re-verification #1 evidence). Six workers, each with a UNIQUE `<scratch>` prefix
 and its own worktree/port where it touched the FE (the prior round's shared-prefix lesson applied;
 the pack ran in its own tip worktree because the lane worktree's `frontend/dist` was being served
 live by the R1 leg). Every developer claim was treated as INPUT; all legs re-run independently.
@@ -481,7 +481,7 @@ marker list inside it) was never refreshed. Mechanism: the marker list lives at
   `c.data=d.data,`): marker lists frozen at 0 and arcs 0 for the whole session — the defect
   reproduced in the real product.
 - Dev's jest pin `chart-panel.anomaly-order.spec.ts` → 3/3 PASS. Boot fences: scrub hits 0,
-  sqlite-line 0, engine DSN `127.0.0.1:5432/ensemble_dev`, jq pin true, sweep pin 0, PORT=8079
+  sqlite-line 0, engine DSN `<host>:<pg-port>/ensemble_dev`, jq pin true, sweep pin 0, PORT=8079
   re-exported post-source. API census 0 non-GET. Live :9797 uptime continuous, zero prod contact.
 
 ## R2 — PASS (worker `df96922a`)
@@ -490,7 +490,7 @@ Fix read: `clickToleranceMs(series, element.index)` — the tolerance is now the
 LOCAL neighbourhood (`max(dist to prev, dist to next)`; "the sample that borders a hole OWNS the
 hole"; on a uniform grid this equals the old mean). The pinned `houseNearestAnomaly` is unchanged.
 
-- **(a) Hole pin mutation-proven:** at tip 26/26 (the pin = exactly 1 node); in a /tmp pre-fix copy
+- **(a) Hole pin mutation-proven:** at tip 26/26 (the pin = exactly 1 node); in a `<scratch>` pre-fix copy
   (diff = ONLY the R2 revert, verified before running; node_modules symlinked): the pin RED verbatim
   (`Expected: "anom-000003" / Received: undefined` at `:369`) while the other 25 legs stayed green.
 - **(b) OWN hole case:** fenced daemon on **:8081** (own worktree/dist; five boot fences green both
@@ -519,7 +519,7 @@ measure-propagation rc 0 · guard **exit 0 GREEN** with the new `measurement_too
 **R8 closed:** both mutation legs (route-chunk + initial-set static edges) produce RED naming the
 leak site **with the tool's own `TOOL: VENDOR-INVARIANT RED — …` stderr tail** in the guard output;
 restores return exit 0. Thresholds unchanged by the fold (read from the artifact; `bundle-guard.js`
-diff = stderr plumbing only). Build isolated (`--output-path /tmp/fe-t1-v2-guard-dist`); worktree
+diff = stderr plumbing only). Build isolated (`--output-path <scratch>`); worktree
 dist digests byte-identical pre/post.
 
 ## Pack — PASS, expected posture (worker `6393dbd5`, own tip+base worktrees)
@@ -561,7 +561,7 @@ dist digests byte-identical pre/post.
 | field | value |
 |---|---|
 | version / http | **0.28.10** / 200 · `{"status":"alive","uptime_seconds":14701.6,…}` |
-| pid / cwd / exe | 3547471 · `/home/nea/agents-ensemble` · `releases/v0.28.10/ensemble-prod` |
+| pid / cwd / exe | 3547471 · `<abs-path>` · `releases/v0.28.10/ensemble-prod` |
 | epoch | **2026-11-04T07:34:23Z** (uptime RESET — the first gate's 55,055 s baseline is not comparable) |
 | symlink / state.json sha | `releases/v0.28.10` / **`d0ddfb363db46ad2209f7a894f7e1945fc3140e34ffd4ccb89a0afbe9c71f6be`** |
 | live binary sha256 | `50d8610c1233f05cb896bb7ed6ac8970b059c946e64702171c29dbc713ab5342` |

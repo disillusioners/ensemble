@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-19
 - **Verdict**: 🟢 **PASS-WITH-NOTES — every commissioned check green; notes are expectation-deltas and harness fidelity limits, none blocking**
-- **Worktree**: `/home/nea/ensemble-src-wt-boot-orphan-sweep` (branch `feature/boot-orphan-sweep`)
+- **Worktree**: `<worktree>` (branch `feature/boot-orphan-sweep`)
 - **HEAD**: `12f298ba238b78bdec9af177cae98d1176d6ee63` | **Parent base**: `333b2c225` (3 commits, 4 files, migration delta EMPTY, rollback-safe additive-only)
 - **Workers**: 4 dispatches, 3 instances (`4465e0a6` corpus+adjacent · `78198b0c` restart-sim · `e1b4be54` concurrency). 0 re-dispatches, 0 timeouts, no `TESTER_CANT_OPTIMIZE_TEST_PACK`.
 - **Headline**: touched-area corpus **110/110 PASS** (claimed 32/23/14/26=95 **CONFIRMED exactly**) + orphan/restart-adjacent **67/67 PASS** + concurrency pack **99P/0F/74S baseline-exact** + restart-sim **9/9 scenario checks PASS** on real PG `ensemble_dev`.
@@ -11,7 +11,7 @@
 
 ## Gate 1 — touched-area corpus (worker `4465e0a6`, skill test-pack-execution) — ✅ PASS
 
-One `timeout 300 pytest <file> -q --tb=short -p no:cacheprovider` per file, worktree cwd, fence `127.0.0.1:5432/ensemble_dev` asserted (ambient `10.44.0.2/ensemble_prod` poison present and overridden).
+One `timeout 300 pytest <file> -q --tb=short -p no:cacheprovider` per file, worktree cwd, fence `<host>:<pg-port>/ensemble_dev` asserted (ambient `10.44.0.2/ensemble_prod` poison present and overridden).
 
 | file | P | F | E | S | runtime |
 |---|---|---|---|---|---|
@@ -30,7 +30,7 @@ Commission §1 "job-recovery-adjacent if cheap"; the sanctioned discovery patter
 
 ## Gate 2 — REAL restart-simulation (worker `78198b0c`, skill integration-test) — ✅ PASS 9/9
 
-Harness: 2 throwaway packs in `/tmp/orphan-sim.<rand>/` (removed after), outer `timeout 280` + inner `signal.alarm(240)`; wall 27.7s + 35.4s. Seam driven exactly as documented: `set_boot_epoch(<fresh naive-UTC now>)` → `await sweep_orphaned_live_turns(manager, <same epoch>)`. All rows namespaced `orphansim-`; pre-flight `0` rows; post-run fresh-process scan over every public table with instance_id/thread_id: **LEFTOVER ROWS: NONE**; `instances` status histogram pre=post (`idle 21 / completed 12 / terminated 1`); `job_queue_items` 1142 unchanged; scratch dir removed; no stray processes.
+Harness: 2 throwaway packs in `<scratch><rand>/` (removed after), outer `timeout 280` + inner `signal.alarm(240)`; wall 27.7s + 35.4s. Seam driven exactly as documented: `set_boot_epoch(<fresh naive-UTC now>)` → `await sweep_orphaned_live_turns(manager, <same epoch>)`. All rows namespaced `orphansim-`; pre-flight `0` rows; post-run fresh-process scan over every public table with instance_id/thread_id: **LEFTOVER ROWS: NONE**; `instances` status histogram pre=post (`idle 21 / completed 12 / terminated 1`); `job_queue_items` 1142 unchanged; scratch dir removed; no stray processes.
 
 | Scenario | Verdict | Evidence |
 |---|---|---|
@@ -74,4 +74,4 @@ Resume-route evidence: `[RESUME] route_outcome=boot_continue_orphan_sweep` for (
 
 ## Cleanup confirmations
 
-Worktree `git status --porcelain`: **empty** (workers 1/2/3 all verified; artifact attribution mtime-windowed against the concurrent lanes). Dev DB: zero `orphansim-%` rows post-run (fresh-process whole-table scan), status histograms unchanged. Scratch dirs removed. Live install `/home/nea/agents-ensemble`, `ensemble_prod`, daemon `:9797` (PID 131667), port `:8088`: untouched throughout.
+Worktree `git status --porcelain`: **empty** (workers 1/2/3 all verified; artifact attribution mtime-windowed against the concurrent lanes). Dev DB: zero `orphansim-%` rows post-run (fresh-process whole-table scan), status histograms unchanged. Scratch dirs removed. Live install `<abs-path>`, `ensemble_prod`, daemon `:9797` (PID 131667), port `:8088`: untouched throughout.

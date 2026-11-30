@@ -1,6 +1,6 @@
 # G1 Full-Dir Sweep — Chunk Plan (amended, dispatch-ready)
 
-Commission: durability F-1+F-2 merge gate · branch `feature/durability-f1-f2` @ `fb0f4655` (base `18827dbd`) · worktree `/home/nea/ensemble-src-wt-durability`
+Commission: durability F-1+F-2 merge gate · branch `feature/durability-f1-f2` @ `fb0f4655` (base `18827dbd`) · worktree `<worktree>`
 Source: g1-inventory worker (740e898c) read-only report 2026-10-05, amended by Test Leader (Worker E lane + reconciliation + ordering).
 Status: STAGED — dispatch only after G4 (demo E2E) completes (quiet machine for straddle windows; prior E2E saw ~60s tool-timeout kills under load).
 
@@ -9,12 +9,12 @@ Status: STAGED — dispatch only after G4 (demo E2E) completes (quiet machine fo
 - Default-collected (addopts `-m 'not integration and not postgres and not slow'`): **19,652** per-dir sum. Commission's "~7000+" is stale — report deviation in G5.
 - tests/postgres: 329 (`-m postgres`, serial only — conftest auto-skips under xdist).
 - Live-OpenCode `integration`-marked: 442 — EXCLUDED per prior-gate precedent (no OpenCode provisioned). Optional D2 lane NOT run.
-- `tests/e2e/test_context_injection_hybrid.py` — EXCLUDED (import-time HTTP call to localhost:8079 = collection error without live daemon).
+- `tests/e2e/test_context_injection_hybrid.py` — EXCLUDED (import-time HTTP call to `<host>`:`<port>` = collection error without live daemon).
 - **Open item:** ~149 top-level `tests/test_*.py` files (~3,500 tests) may NOT be inside the 19,652 dir-sum (inventory's note 6 vs E.2 reconciliation is ambiguous). Worker E enumerates + runs them explicitly; final reconciliation resolves the true total.
 
 ## Invocation conventions (binding for all lanes)
 
-- Common: `cd /home/nea/ensemble-src-wt-durability`, `timeout 1500s .venv/bin/pytest <targets> -p no:cacheprovider --tb=short -q` (default addopts kept — integration/postgres/slow deselected by design), log to /tmp/ac-gate/g1-<ID>.log, exit 124=TIMEOUT.
+- Common: `cd <worktree>`, `timeout 1500s .venv/bin/pytest <targets> -p no:cacheprovider --tb=short -q` (default addopts kept — integration/postgres/slow deselected by design), log to `<scratch>`<ID>.log, exit 124=TIMEOUT.
 - Import gate + HEAD check (fb0f4655) in every worker preflight.
 - PG lane (D1) ONLY: `PG_TEST_HOST=localhost PG_TEST_PORT=5432 PG_TEST_DB=ensemble_test PG_TEST_USER=ensemble PG_TEST_PASSWORD=ensemble_dev` + `--override-ini="addopts=" -m postgres`, NO xdist.
 - Per-test inner timeout: pyproject `timeout=30/thread` (untouched).

@@ -8,7 +8,7 @@ Four reusable test-infra lessons from the `fix/job-scoped-answer-resolution` fun
 
 **Impact here:** 515 fixture instances + 10 tasks written to `public` of ensemble_dev on the first P8 run. Reversed surgically (fingerprint + created-at window + explicit id list; counts reconciled 549→34, 10→0).
 
-**Fix pattern (now in `/tmp/jaaf-p8/pg_branch_check.py`, adopt for any schema-isolated fixture):**
+**Fix pattern (now in `<scratch>`, adopt for any schema-isolated fixture):**
 1. connect-event listener executes `SET search_path TO <schema>` on the raw DBAPI connection, AND
 2. `create_all(checkfirst=False, ...)` inside the throwaway schema (no cross-schema existence checks), AND
 3. **pre-seed zero-count guard**: before ANY fixture write, assert the target tables are empty (or absent) in the schema you think you're writing to — abort on failure. This guard is what makes the class impossible to repeat silently; it proved itself by aborting an intermediate run with zero writes.

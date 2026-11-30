@@ -1,7 +1,7 @@
 # FINAL GATE VERDICT — revive-wedge terminalization (release gate closeout)
 
 Date: 2026-11-26
-Lane: branch `fix/revive-wedge-terminalization`, worktree `/home/nea/ensemble-src-wt-revive-wedge`
+Lane: branch `fix/revive-wedge-terminalization`, worktree `<worktree>`
 Tip under test: `1ace8e202` (C6 `6ccd0e59b` + C7 `1ace8e202`); base `35ec50e3c`
 Evidence dir: `.agents/tester/RESULTS/2026-11-26-revive-wedge-gate/`
 
@@ -32,7 +32,7 @@ expected pin NEW-6a goes RED.
 - `daemon/services/child_reports.py` sha256 `5d137dd16f1e6a7e174a762bc11fa7de9c11a76423b3542511d1adf02f6e18d4` — MATCHES the pinned value.
 - `daemon/tools/system_log_tools.py` sha256 `fe5d569c059d920fc4953a5ab582de399e83fb5735fb977ccf2604caa83a2181` — MATCHES the pinned value.
 - `git status --porcelain --untracked-files=no` — EMPTY (lane tree clean; harness edits live in the untracked evidence dir).
-- Scratch worktrees removed (`git worktree remove --force` x4 + `prune`); no scratch tree left under `/tmp/revive-wedge-*` or `/tmp/rw-*`.
+- Scratch worktrees removed (`git worktree remove --force` x4 + `prune`); no scratch tree left under `<scratch>*` or `<scratch>*`.
 - `file:memdb*` rows untouched.
 - No commit to the lane branch; no production-source edit outside the scratch trees; no sub-agents; no instance lifecycle action; no revive.
 

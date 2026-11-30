@@ -7,7 +7,7 @@ Change under test: new `GET /api/settings/timezones` (sorted `zoneinfo.available
 ## VERDICT: 🟢 PASS — merge-ready
 
 **Symptom (user could not find `Asia/Ho_Chi_Minh` in the Settings timezone dropdown): DEAD.**
-Runtime evidence (dev daemon :8079, `ENSEMBLE_SELF_ENV=dev`, engine `localhost:5432/ensemble_dev`):
+Runtime evidence (dev daemon :8079, `ENSEMBLE_SELF_ENV=dev`, engine `<host>:<pg-port>/ensemble_dev`):
 ```
 STATUS: 200  content-type: application/json  {"timezones": [...]}  size 8844
 COUNT: 498
@@ -60,11 +60,11 @@ Coder's "~138 neighbors" = 42-item-1-file(37)+30+66 = 133 unit-neighbor tests + 
 
 ## Item 4 — Runtime symptom-dead smoke — ✅ PASS
 
-- Safety: `ENSEMBLE_SELF_ENV=dev` exported pre-boot (worker shell default was `live` — process-level export isolated it; standing rule confirmed load-bearing); DB-target guard held (`Creating PostgreSQL engine: localhost:5432/ensemble_dev`); 9797 (live) + 7979 (demo) verified healthy post-task; 8079 freed; all shutdown kills PID+cwd-asserted, never by port.
+- Safety: `ENSEMBLE_SELF_ENV=dev` exported pre-boot (worker shell default was `live` — process-level export isolated it; standing rule confirmed load-bearing); DB-target guard held (`Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev`); 9797 (live) + 7979 (demo) verified healthy post-task; 8079 freed; all shutdown kills PID+cwd-asserted, never by port.
 - ensure.md Core #4 static check: `--timeout-graceful-shutdown 10` present at `dev.sh:102` ✅.
 - Boot 11s → livez 200; assertions <1s; total wall <25s; outer `timeout 300` + internal 240s deadline + cleanup trap.
 - **Playwright e2e: SKIPPED** (commissioned fallback invoked): `playwright` binary present but `.local-browsers` missing — installing browsers = disproportionate setup. FE unit specs (107, incl. picker DOM behavior: API-first feeding, HCM selectable) + the API-level runtime check are the merge-gate evidence.
-- Evidence artifacts: `/tmp/tzsmoke-response.json`, `/tmp/tzsmoke-dev.log`, `/tmp/tzsmoke-driver.log`.
+- Evidence artifacts: `<scratch>`, `<scratch>`, `<scratch>`.
 
 ## Item 5 — Fix-caused failures: NONE
 

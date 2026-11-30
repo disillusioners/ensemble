@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-06, completed 19:25 UTC
 - **Commission**: Overnight build — slice ② independent verification (report-only, no modifications, no boots)
-- **Worktree**: `/home/nea/ensemble-src-wt-plugin-subsystem-02`, branch `feature/plugin-subsystem-02`, HEAD `46171654838904d9550ca715699725b79ed9e88f`, base `8be590c0` (6 commits)
+- **Worktree**: `<worktree>`, branch `feature/plugin-subsystem-02`, HEAD `46171654838904d9550ca715699725b79ed9e88f`, base `8be590c0` (6 commits)
 - **Workers**: `slice01-suite-run` (1c19528f, test-pack-execution, reused) · `slice01-git-state` (7b886250, reused) · `slice02-registry-cirunner` (c6386792, fresh) · `slice01-negcheck-greps` (afa7f0db, reused)
 - **Overall verdict**: 🟢 **GREEN** — 7/7 checks PASS (S2-2 after documented CWD adaptation); 1 non-blocking ergonomic defect flagged (HASHES placement); slice-① LOW gap (`..`) confirmed CLOSED in this branch
 - Code changes by tester: NONE
@@ -81,4 +81,4 @@ OTHER = planning `.md` docs + `.pytest_cache` nodeids only. **The 4881-file vend
 
 ## Boundary compliance
 
-No boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `/home/nea/opt/open-design` untouched (read-only reference honored) · no key changes · zero modifications/commits · scratch in /tmp only · `-p no:cacheprovider`.
+No boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `<abs-path>` untouched (read-only reference honored) · no key changes · zero modifications/commits · scratch in `<scratch>` only · `-p no:cacheprovider`.

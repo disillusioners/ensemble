@@ -2,7 +2,7 @@
 
 - **Date**: 2026-11-29 (UTC)
 - **Lane**: `feature/token-cost-opt-phase0`
-- **Worktree**: `/home/nea/ensemble-src-wt-token-cost-opt-phase0`
+- **Worktree**: `<worktree>`
 - **HEAD at verification start**: `3163f81d7cb6ebe8657c8a5241f92dfa8aa9c001` (= merge-base with origin/latest; **all Phase-0 work is UNCOMMITTED working-tree state**)
 - **Tier**: **Tier 1** (scoped dual-side FAILED-digest leg) — no Tier-2 core seam touched, no architecture change
 - **Plan refs**: `.agents/shared/planning/token-cost-optimization/plan-overview.md` §4.0; `architecture-recommendation.md`
@@ -79,7 +79,7 @@ Both modes exercised for **6/6** levers (enabled = `1` and/or UNSET; disabled = 
 | QW5 | `ENSEMBLE_METADATA_ABSOLUTE_CAP` | true; len ≤ 16,384; `_omitted_metadata_keys` present; priority keys survive | false; len > cap; shed allowlisted keys present again (hatch reopened) |
 | QW6 | `ENSEMBLE_PROC_LOGS_BOUND` | true; `proc_logs_line_cap() == 500` | false; `proc_logs_line_cap() == 5000` |
 
-### 2.2 Direct behavioural probe matrix (18 isolated subprocesses, rc=0 each; `/tmp/phase0-verify/killswitch_probe.py`, sha256 `52a15593…92bdf`)
+### 2.2 Direct behavioural probe matrix (18 isolated subprocesses, rc=0 each; `<scratch>`, sha256 `52a15593…92bdf`)
 
 | Lever | enabled (`=1`) | default (UNSET) | disabled (`=0`) | default == enabled | disabled == legacy |
 |---|---|---|---|---|---|
@@ -144,9 +144,9 @@ Both modes exercised for **6/6** levers (enabled = `1` and/or UNSET; disabled = 
 | P5 | `test/packs/instance_tools_unit_test.sh` (registered; fallback†) | 209 | ✅ **PASS quarantine-aware** — 207 passed / 2 failed | 8.39 s | 2 reds = QUARANTINE row (planner `meta.json` allow drift, now `:4555`/`:5441`); **0 net-new**; 7 QW1 `_full_doc_` pins green |
 | P8 | `test/packs/concurrency_atomic_unit_test.sh` (registered; fallback†) | 173 | ✅ **PASS quarantine-adjudicated** — 94 P / 5 F / 74 S | 116.8 s | 5 reds = QUARANTINE row 154 (`test_instance_metadata_atomic.py` `DetachedInstanceError`, base-proven `f49006b92`); **0 net-new** |
 
-† The three registered pack scripts hardcode `.venv/bin/pytest` (no env override). This worktree has **no `.venv`**, so the scripts exit 127; each run used the sanctioned fallback: extract the script's exact pytest invocation and run it verbatim with the **provenance-verified** canonical binary `/home/nea/ensemble-src/.venv/bin/pytest` from the worktree CWD, keeping both timeout layers and the per-variable env scrubs. Intended and executed commands are recorded in the worker logs. No symlink/file was created in the worktree.
+† The three registered pack scripts hardcode `.venv/bin/pytest` (no env override). This worktree has **no `.venv`**, so the scripts exit 127; each run used the sanctioned fallback: extract the script's exact pytest invocation and run it verbatim with the **provenance-verified** canonical binary `<canonical-venv>` from the worktree CWD, keeping both timeout layers and the per-variable env scrubs. Intended and executed commands are recorded in the worker logs. No symlink/file was created in the worktree.
 
-**Provenance** (every pack): `PROVENANCE /home/nea/ensemble-src-wt-token-cost-opt-phase0/daemon/__init__.py` — pytest rootdir insertion wins over the canonical venv `.pth` pin. (Scripts/harnesses are different — see §7.3.)
+**Provenance** (every pack): `PROVENANCE <worktree>/daemon/__init__.py` — pytest rootdir insertion wins over the canonical venv `.pth` pin. (Scripts/harnesses are different — see §7.3.)
 
 ---
 
@@ -160,7 +160,7 @@ Both modes exercised for **6/6** levers (enabled = `1` and/or UNSET; disabled = 
 
 | Leg | Tree | Collected | Result | Wall |
 |---|---|---|---|---|
-| BASE | clean detached `/tmp/phase0-base-3163f81d7` @ `3163f81d7` (porcelain 0) | **540** | 5 failed / 534 passed / 1 skipped (`21.37 s` in-pytest) | 30 s |
+| BASE | clean detached `<scratch>` @ `3163f81d7` (porcelain 0) | **540** | 5 failed / 534 passed / 1 skipped (`21.37 s` in-pytest) | 30 s |
 | HEAD pre-fix | phase0 worktree (uncommitted) | **540** | 8 failed / 531 passed / 1 skipped (`18.68 s`) | 25 s |
 | HEAD post-fix | phase0 worktree | **540** | 5 failed / 534 passed / 1 skipped (`57.01 s` serial) | 58 s |
 

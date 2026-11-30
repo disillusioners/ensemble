@@ -31,7 +31,7 @@ owns the promote). Follow-up-ledger items (H1/H3, ML-1, DF-5, REST-ingress class
 
 ## 1. Method summary
 
-- **Four unique-SHA endpoint runs** (`base`/`p1`/`m`/`head` in throwaway `/tmp/ladder-*`
+- **Four unique-SHA endpoint runs** (`base`/`p1`/`m`/`head` in throwaway `<scratch>*`
   worktrees, `uv sync --frozen`, Python **3.14.7 byte-matched** on all four) instead of 8
   overlapping runs; legs derived by pairwise `comm` on sorted FAILED/ERROR sets — identical
   SHA + identical command ⇒ identical set, mathematically equal to per-leg runs.
@@ -85,16 +85,16 @@ FAILED tests/test_job_queue_tools.py::TestResolverRoutedTools::test_watch_jobs_t
     `TestSubtreeStatusRegistration::test_leader_planner_tester_opt_in_via_production_seam`)
     — pre-existing, both sides of every leg.
   - `self_heal_prefix_worktree_test.sh`: **INCONCLUSIVE on this host** — hard-codes a macOS
-    `MAIN_REPO=/Users/...` and dies at `cd` (line 43) before creating anything; its leg-A
+    `MAIN_REPO=<abs-path>` and dies at `cd` (line 43) before creating anything; its leg-A
     merged-lane evidence is therefore NOT reproduced by this gate (foreign-lane debt;
     environment limitation, not a lane defect).
-- Ladder worktrees removed; logs kept (`/tmp/nestops-ladder/`, 45 files).
+- Ladder worktrees removed; logs kept (`<scratch>`, 45 files).
 
 ## 3. Gate 1 — independent mutation matrix (29 legs)
 
 Every leg: **plant → PREDICTED red set → measured RED (exact match, or superset/shortfall
 explained) → `git checkout --` restore → porcelain EMPTY → re-run GREEN**. Full TSV:
-`/tmp/nestops-mutation/matrix.tsv`; per-leg `.plant.diff` + `.red/.green.log` + sha256s.
+`<scratch>`; per-leg `.plant.diff` + `.red/.green.log` + sha256s.
 
 | cycle | defect | plant (file) | planted sha256 | pred=meas | green sha256 |
 |---|---|---|---|---|---|
@@ -155,8 +155,8 @@ registration/frozen-discovery) in 288.90 s. Worktree porcelain EMPTY, HEAD uncha
 
 **Fixture (BOTH sides, real PG16 local, throwaway role+DB):** tier-1 husks via the FULL REAL
 spawn order — verbatim `manager.spawn_instance_with_mcp(instance_id=<UUID>, agent_id='maintenancer')`
-for `5ba21b2d-43b7-4378-be53-cca781f9c124` (12d backdate) and
-`7ccd53c3-2448-4f1f-9bb2-969ee9d1f37f` (16d backdate), TEXT-ISO production format; tier-2 = 1,001
+for `<uuid>` (12d backdate) and
+`<uuid>` (16d backdate), TEXT-ISO production format; tier-2 = 1,001
 production-ORM filler rows (exact `_spawn_instance_db_sync` kwargs, one session, microsecond-spaced
 ISO). Result both sides: 1,003 rows; husks at **DESC offsets 1001/1002** (outside the first
 1,000-row window — asserted via OFFSET query both sides); `job_queue_items`=0 AND `message_queue`=0
@@ -219,9 +219,9 @@ fence's ambient-inequality leg is inert (ambient absent); the pin's own docstrin
 
 ## 7. Gate 8 — branch boot smoke
 
-Throwaway worktree `/tmp/nestops-boot` @ `2da0a3e92` (lane worktree untouched; its `.env` points
+Throwaway worktree `<scratch>` @ `2da0a3e92` (lane worktree untouched; its `.env` points
 at the shared dev DB — not used), scratch role/DB `ens_boot_ee68cfab`/`ens_boot_test_ee68cfab`,
-direct uvicorn on **127.0.0.1:18079** (never `dev.sh` in a worktree — its fence guard refuses by
+direct uvicorn on **`<host>`:`<port>`** (never `dev.sh` in a worktree — its fence guard refuses by
 design), HOME fenced to a mktemp fake-home (resolved EMPTY — no HOME-derived path touched),
 `ENSEMBLE_SELF_ENV=dev`, per-server MCP disable switches (no bare `MCP_DISABLE_BUILT_IN` exists).
 
@@ -238,7 +238,7 @@ design), HOME fenced to a mktemp fake-home (resolved EMPTY — no HOME-derived p
   cross-check), graceful shutdown, port freed, role+DB dropped (catalog 0/0), worktree removed
   (only the worker's 12 untracked scratch files ever present; fake-home EMPTY).
 - **Live fence:** one read-only probe — livez 200 `v0.27.4` uptime-continuous, MainPID 1208616,
-  NRestarts 0, epoch 06:48:12Z (predates the gate); 0 files modified under `/home/nea/agents-ensemble`.
+  NRestarts 0, epoch 06:48:12Z (predates the gate); 0 files modified under `<abs-path>`.
 - Benign anomalies catalogued: plane-MCP warmup errors (minimal-env artifact), pre-existing
   `git_commit` deny-entry warning (absent from the branch diff), KB bootstrap pass-through,
   boot-time `clear_all preserve_in_flight=True` sweeps (0 rows, scratch DB). Latent hazard
@@ -249,7 +249,7 @@ design), HOME fenced to a mktemp fake-home (resolved EMPTY — no HOME-derived p
 ## 8. Gate 3 — fence compliance (all lanes)
 
 Per-variable `POSTGRES_*` scrub on EVERY invocation across all 7 lanes (glob form never used —
-it is a silent no-op); PG contact exclusively 127.0.0.1:5432 via self-provisioned throwaway
+it is a silent no-op); PG contact exclusively `<host>`:`<pg-port>` via self-provisioned throwaway
 roles/DBs (`ens_shakedown_<hex>`/`ens_boot_<hex>`), each dropped with proof; `ensemble_prod`
 never contacted (absent on the local cluster by that name; REMOTE prod ambient neutralized —
 §7); `:9797` and `:8088` never contacted by any lane (one read-only livez probe excepted, §7);
@@ -283,18 +283,18 @@ and reaped after ppid/port verification at gate close (commit-lane action).
 | hundreds of `ensemble_promptver_test_*`/`ensemble_blob_prune_*` DBs on local PG | housekeeping backlog | cleanup lane |
 | HEAD-side fixture helper requires `SYSTEM_DEFAULT_PROJECT_ID` publish (driver-side) | harness note | KB-recorded |
 
-## 10. Evidence index (raw logs, /tmp — ephemeral)
+## 10. Evidence index (raw logs, `<scratch>` — ephemeral)
 
 | Lane | Worker instance | Path |
 |---|---|---|
-| recon | `fd39626e-37a3-4ee1-95bd-bb193d36fa55` | (report only; 12/12 checks) |
-| ladder | `84d014c7-e024-4fbf-9f16-8dd363eac6a7` | `/tmp/nestops-ladder/` (45 files) |
-| mutation | `41b356b0-226a-4463-aaf0-bec5b6b7a54d` | `/tmp/nestops-mutation/` (matrix.tsv + 29×3 artifacts) |
-| before-base | `d139739f-bcc1-46a6-b044-3357d628f7d9` | `/tmp/nestops-before/` (F00…F11 logs + 6 drivers) |
-| e2e-head | `15b4ee75-8245-48e1-a6a7-295d1284b3dc` | `/tmp/nestops-after/` (A00…A04 + pin corpus logs) |
-| t48 | `4d63a36d-f8b4-4649-95f4-a5ca94affc27` | `/tmp/nestops-t48/` (3× JSON + logs) |
-| pack | `36c038e5-c571-4879-fad0-99ccd4438f4a` | `/tmp/nestops-pack/run.log` |
-| boot | `2bcbae3e-7ffa-4838-bef8-2c299e3896af` | `/tmp/nestops-boot-gate8-evidence/` (sha256-recorded bundle) |
+| recon | `<uuid>` | (report only; 12/12 checks) |
+| ladder | `<uuid>` | `<scratch>` (45 files) |
+| mutation | `<uuid>` | `<scratch>` (matrix.tsv + 29×3 artifacts) |
+| before-base | `<uuid>` | `<scratch>` (F00…F11 logs + 6 drivers) |
+| e2e-head | `<uuid>` | `<scratch>` (A00…A04 + pin corpus logs) |
+| t48 | `<uuid>` | `<scratch>` (3× JSON + logs) |
+| pack | `<uuid>` | `<scratch>` |
+| boot | `<uuid>` | `<scratch>` (sha256-recorded bundle) |
 
 ## 11. Conclusion
 

@@ -1,7 +1,7 @@
 # LESSONS — unify-spawn-tools acceptance gate (2026-10-05)
 
-Gate: worktree `/home/nea/ensemble-src-wt-unify-spawn-tools` @ `b822c7ec` vs base `ac399874`.
-Full evidence: `RESULTS/2026-10-05-unify-spawn-tools-acceptance.md`; artifacts `/tmp/unify_recon/`.
+Gate: worktree `<worktree>` @ `b822c7ec` vs base `ac399874`.
+Full evidence: `RESULTS/2026-10-05-unify-spawn-tools-acceptance.md`; artifacts `<scratch>`.
 
 ## 1. Per-test timeout levers are silently no-op on asyncio stream hangs
 `pytest-timeout` with `--timeout=60` — BOTH signal and thread methods — never fired on tests wedged in
@@ -39,5 +39,5 @@ ALWAYS pass explicit file lists (the chunk-runner pattern).
 - vision `allowed_models` env/config family: **30+ reds** (governor 16+10, send_message 22 fixture-variant, documented 6, +singles).
 - mirror-seam admission/status reconciliation: **15+ reds** (turn_reconciler 3, complete_cancel 4, pause/resume 4, proxy_phase1 7-QUARANTINE-docstrings).
 - PG-dialect migration `20260714_000001` on SQLite fixtures: **27 reds** (progressive_dispatch 18 + phase4/skill services 9).
-- Hardcoded macOS paths (`/Users/nguyenminhkha/...`, `/opt/homebrew/...`): **~8 reds** — unrunnable on Linux by construction.
+- Hardcoded macOS paths (`<abs-path>`, `<abs-path>`): **~8 reds** — unrunnable on Linux by construction.
 - PP1 zero-claimed terminal fire at `work_notifier.py:886`: real defect, EXISTS AT BASE (defect-detection red, not branch-caused) — commission-worthy independently.

@@ -1,7 +1,7 @@
 # Sonic tester results — cpu-throughput-arc2 (verification spot-checks)
 
 Task: cpu-throughput-arc2 (ANALYSIS-ONLY multi-core CPU investigation)
-Branch: cpu-arc2-integration @ e19ffd751 (worktree /home/nea/ensemble-src-wt-cpu-arc2)
+Branch: cpu-arc2-integration @ e19ffd751 (worktree `<worktree>`)
 Diff range: 0b5624dc9..e19ffd751
 Date: 2026-11-21 (UTC)
 
@@ -39,10 +39,10 @@ Reproduces M1's named hot threads (ram-guard-tick ~18%, MainThread ~16%) and sub
 ## 3. Hard-gate evidence (freeze_support)
 
 Evidence artifacts present and match doc:
-- /tmp/m2-spike.cc55h4/out_spike_mp_nofs_spawn.txt: REENTRY-LOOP-DETECTED (boot loop, rc 124).
-- /tmp/m2-spike.cc55h4/out_spike_mp_fs_spawn.txt: SPIKE-OK ctx=spawn pool=0.289s ppe=0.305s pickle64KBx50=0.245s results=16.
+- `<scratch>`: REENTRY-LOOP-DETECTED (boot loop, rc 124).
+- `<scratch>`: SPIKE-OK ctx=spawn pool=0.289s ppe=0.305s pickle64KBx50=0.245s results=16.
 - fs fork: pool=0.047s; nofs fork: pool=0.074s.
-- inspect_frozen_binary.py vs /home/nea/agents-ensemble/current/ensemble-prod (read-only, never executed):
+- inspect_frozen_binary.py vs `<abs-path>` (read-only, never executed):
   carchive 967 entries; libpython3.14.so.1.0 (no 't'); PYZ 4771 modules; pyc magic 2b0e0d0a == venv; multiprocessing 23 modules; orjson 1; tiktoken 5.
 - M2 doc documents dual-spike table (2798 re-entries / 45s / 0 work / rc 124 vs 1 entry / 16 tasks / 0.289s). Evidence consistent.
 
@@ -53,7 +53,7 @@ Spot-checks: GZipMiddleware in daemon/ = absent (rc=1) ✓; freeze_support in ru
 
 ## 5. Pack registration
 
-Cross-checked .agents/tester/PACKS.md in both main repo (/home/nea/ensemble-src) and worktree. No registered pack covers cpu-arc2 / evidence-verification (grep for "cpu-throughput"/"cpu-arc2"/"evidence-verification" = 0 hits). No new pack created: verification was read-only spot-checks + fenced re-runs of committed benches; no test logic added. Worktree registry is larger (5348 vs 4909 lines) — worktree copy is ahead of main, not lagging; no drift requiring action.
+Cross-checked .agents/tester/PACKS.md in both main repo (`<abs-path>`) and worktree. No registered pack covers cpu-arc2 / evidence-verification (grep for "cpu-throughput"/"cpu-arc2"/"evidence-verification" = 0 hits). No new pack created: verification was read-only spot-checks + fenced re-runs of committed benches; no test logic added. Worktree registry is larger (5348 vs 4909 lines) — worktree copy is ahead of main, not lagging; no drift requiring action.
 
 ## Quarantine
 

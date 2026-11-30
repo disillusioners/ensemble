@@ -35,7 +35,7 @@ Worker Instance IDs: 740bd6f7, e90fffe6, 486bbbc7, cfbff5e7
 ### Pack 3: PG parity tests + config smoke test
 - **Worker:** 486bbbc7 (pg-parity-config)
 - **RESULT: ✅ PASS**
-  - PG parity: 3/3 PASS in ~0.7s (PG available at /tmp:5432)
+  - PG parity: 3/3 PASS in ~0.7s (PG available at `<scratch>`:`<pg-port>`)
     - `test_pg_unhappy_path_repair_sends_repaired_report` — PASS
     - `test_pg_unhappy_path_combine_fallback` — PASS
     - `test_pg_happy_path_returns_last_message` — PASS

@@ -5,7 +5,7 @@
 
 ## Problem
 
-When spawning opencode sessions for the agents-ensemble project, some sessions cannot access the project directory via the absolute path `/Users/nguyenminkha/All/Code/opensource-projects/agents-ensemble`. The `ls`, `cat`, and `cd` commands return "No such file or directory" even though `find` can locate files at that path.
+When spawning opencode sessions for the agents-ensemble project, some sessions cannot access the project directory via the absolute path `<abs-path>`. The `ls`, `cat`, and `cd` commands return "No such file or directory" even though `find` can locate files at that path.
 
 This appears to be a macOS firmlink / sandbox issue where the `/System/Volumes/Data/` prefix is needed for some access patterns but not others.
 

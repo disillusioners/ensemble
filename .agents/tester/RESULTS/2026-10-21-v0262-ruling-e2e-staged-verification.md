@@ -2,7 +2,7 @@
 
 **Commission:** ruling-e2e — independent verification of the user-ruling remediation (merged `--no-ff` @ `33e1ef513`, now `origin/latest`^) and the re-staged v0.26.2
 **Date:** 2026-10-21 (UTC, ~04:49–09:3x)
-**Staged artifact:** `/home/nea/agents-ensemble/releases/v0.26.2` (staged_at 2026-10-21T04:24:35Z)
+**Staged artifact:** `<abs-path>` (staged_at 2026-10-21T04:24:35Z)
 **Build tree:** `33e1ef513f3504b4c5edf11b085087cf977029c3` (tag `v0.26.2` = annotated `b7b949a4a3d85dbc…` → `33e1ef513`, LOCAL-ONLY)
 **Binary sha256 (3-way):** `4e5ab92998e3e600153427f781857725826526ec20724f1a3f93d3106b7dcc87` (disk == manifest == sidecar, recomputed)
 **Mode:** read-only + sanctioned scratch only (per-lane fresh scratch PG role+DB; isolated boot smoke under its own systemd transient unit). 9 workers + 1 harvest + 1 base spot-check, 0 promotes, 0 production-code changes. NO promote performed — the user 3-factor nonce ceremony owns it.
@@ -22,7 +22,7 @@
 | GB | Isolated boot smoke | ✅ PASS 8/8 | `b9fa5eb2` skill `staged-binary-boot-smoke` |
 | GS | Seal gates | ✅ PASS 3/3 | `3af9dda3` skill `test-pack-execution` |
 | GT-a | Scoped post-ruling corpus + integration pin | ✅ PASS (410/412; 2 base-proven; net-new ∅) | `fb3c904b` skill `test-pack-execution` |
-| GT-b | Whole-tree + base-diff | ⚠️ **PARTIAL-CLOSED** — unfiltered HEAD census harvested (28,933 nodes); ruling-adjacent red base-proven pre-existing; 7 timeout-ids = load contamination (base + head-clean double-proof); full 297-red base-diff NOT run (orphaned driver completing in /tmp) | `70e6fb44`+`a0dd66c4` (wedged, terminated) + harvest `cc470e3f` + spot-check `26420388` + re-check `1e3d29d2` |
+| GT-b | Whole-tree + base-diff | ⚠️ **PARTIAL-CLOSED** — unfiltered HEAD census harvested (28,933 nodes); ruling-adjacent red base-proven pre-existing; 7 timeout-ids = load contamination (base + head-clean double-proof); full 297-red base-diff NOT run (orphaned driver completing in `<scratch>`) | `70e6fb44`+`a0dd66c4` (wedged, terminated) + harvest `cc470e3f` + spot-check `26420388` + re-check `1e3d29d2` |
 | W0 | Worktree bootstrap | ✅ 7/7 | `fb62ca35` |
 
 **Promote-readiness:** staged v0.26.2 verified promote-ready on all independently-verified surfaces. `current → releases/v0.25.7` untouched; live daemon MainPID 2296104 continuous since 2026-10-20 06:48:44Z throughout.
@@ -80,7 +80,7 @@ Derived corpus = exactly the 12 test files changed in `463583800..33e1ef513` —
   - Ruling-adjacent red `test_scheduling_service.py::TestUserTimezoneRung::test_user_setting_rung_covers_once_anchor_site` → **FAIL AT BASE TOO** (`assert None == '2026-10-04T23:00:00+00:00'`, 1.42s) — **pre-existing at 463583800, NOT ruling-attributable** (user-timezone feature lane, not instance_mode).
   - The 7 timeout-class ids → **ALL PASS at BASE (1-3s each; perf cell 277.8s)** AND on isolated HEAD re-run (idle worktree): **the HEAD-side rc=124s were environmental load contamination, NOT regressions** — 6 of 7 complete in 1-3s of test time (physically incapable of hanging); the perf cell's ~281s baseline vs the 300s cap (~19s headroom) makes it a **timeout false-positive generator under load**. Harness implication recorded: scale perf-matrix cell timeouts ≥600s or gate on load quiescence.
   - Legacy-form id (`test_instance_tools.py:308`) rejected by pytest (`file or directory not found`, RC=4) — the 2 legacy-form ids stay disclosed-unsharded.
-- **What it does NOT prove (disclosed gap):** the full 297-red mass was NOT base-diffed (a 29k-node base re-run is a multi-hour exercise with no pack discipline). No net-new claim is made for the unfiltered corpus. The ruling-surface net-new proof stands on GT-a's base-diff + V1/V2/V3 behavioral evidence, not on this census. NOTE: an orphaned `run_base.sh` driver (launched by the terminated GT-b worker's detached shell chain — `terminate_instance` does not reap setsid'd descendants) is currently completing the full BASE leg into `/tmp/gtb2/base/`, write-confined to /tmp, base worktree clean; if left to finish it makes the full 297-red base-diff harvestable the same way. Disclosed, not awaited.
+- **What it does NOT prove (disclosed gap):** the full 297-red mass was NOT base-diffed (a 29k-node base re-run is a multi-hour exercise with no pack discipline). No net-new claim is made for the unfiltered corpus. The ruling-surface net-new proof stands on GT-a's base-diff + V1/V2/V3 behavioral evidence, not on this census. NOTE: an orphaned `run_base.sh` driver (launched by the terminated GT-b worker's detached shell chain — `terminate_instance` does not reap setsid'd descendants) is currently completing the full BASE leg into `<scratch>`, write-confined to `<scratch>`, base worktree clean; if left to finish it makes the full 297-red base-diff harvestable the same way. Disclosed, not awaited.
 - 6 dead shards died to the documented collection/probe traps and were recursively split to completion (all children ran); rc=4 ×2 and rc=124 ×1 recorded in progress.tsv; the ERROR-recovery rerun (`-rEf`) recovered the 25 ERROR ids stably.
 
 ## Live census artifacts
@@ -89,10 +89,10 @@ Tester (RO role `ensemble_prod_ro`): `instance_mappings` schema + 23 rows + 0 `i
 
 ## Incidents & operational notes (this commission)
 
-1. **GT-b worker wedges ×2** — `70e6fb44` (terminated; later shown by KMS-audit timestamps to have run until 05:50Z then gone silent) and `a0dd66c4` (terminated; its background scripts KEPT WORKING to completion while the instance itself went silent ≥1h22m — the driver finished, an ERROR-recovery pass ran, a resolve phase started). Pattern: long background bash + silent instance = watchdog hang-class, work not necessarily lost — **harvest `/tmp` artifacts before re-dispatching**. Both terminations were correct (dead-air instances); the salvage was the harvest.
+1. **GT-b worker wedges ×2** — `70e6fb44` (terminated; later shown by KMS-audit timestamps to have run until 05:50Z then gone silent) and `a0dd66c4` (terminated; its background scripts KEPT WORKING to completion while the instance itself went silent ≥1h22m — the driver finished, an ERROR-recovery pass ran, a resolve phase started). Pattern: long background bash + silent instance = watchdog hang-class, work not necessarily lost — **harvest `<scratch>` artifacts before re-dispatching**. Both terminations were correct (dead-air instances); the salvage was the harvest.
 2. **Collection traps hit**: `tests/packs/*` module-level `sys.exit` (INTERNALERROR) and `tests/e2e/test_context_injection_hybrid.py` import-time GET :8079 (collection imports run even for marker-deselected tests). `--ignore=` both when collecting the broad tree.
 3. **Task-framing error (mine)**: "whole-tree 1114P/2F" — 1114 was the dev's bounded selection. Future dispatches: derive the corpus from the diff (GT-a's method), not from an inherited expectation figure.
-4. **Worktree side-effect**: the GT-b lane appended to `.agents/shared/planning/designer-agent/install-audit.jsonl` in wt-tv62e (restored via `git checkout --`; pre-lane copy preserved at `/tmp/gtb2/install-audit.pre-restore.jsonl`).
+4. **Worktree side-effect**: the GT-b lane appended to `.agents/shared/planning/designer-agent/install-audit.jsonl` in wt-tv62e (restored via `git checkout --`; pre-lane copy preserved at `<scratch>`).
 5. Watchdog + escape-valve followed: 1 re-dispatch max per node; GT-b closed via harvest + targeted spot-check instead of a third attempt.
 
 ## Worker roster

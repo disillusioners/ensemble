@@ -3,9 +3,9 @@
 - **Date:** 2026-09-18
 - **Lane:** LCA user-intent merge gate — neutrality audit
 - **HEAD audited:** `47b56df8` (`feature/lca-judge-user-intent`, worktree `agents-ensemble-wt-lca-user-intent`)
-- **Base:** `a6442bff` (prod v0.13.3) — throwaway worktree `/tmp/ens-wt-lcau-base-a6442bff` (detached, removed post-audit)
-- **Auditor:** Worker (tester lane) — read-only on the feature worktree; base proofs in /tmp only
-- **Method:** real-module capture (`uv run --frozen python /tmp/lcau_capture.py <wt> …` in EACH worktree) — imports the real `assemble_fused_bundle` + `FUSED_JUDGE_SYSTEM_PROMPT`, stubs the single LLM seam `attestation_report_judge._invoke_judge_llm` (module-global attribute assignment; the judge resolves it at call time), and records the exact `(system_prompt, user_payload)` `judge_fused_bundle_async` would send. Identical script + identical fixed corpus in both worktrees; `PYTHONDONTWRITEBYTECODE=1` on the feature worktree.
+- **Base:** `a6442bff` (prod v0.13.3) — throwaway worktree `<scratch>` (detached, removed post-audit)
+- **Auditor:** Worker (tester lane) — read-only on the feature worktree; base proofs in `<scratch>` only
+- **Method:** real-module capture (`uv run --frozen python <scratch> <wt> …` in EACH worktree) — imports the real `assemble_fused_bundle` + `FUSED_JUDGE_SYSTEM_PROMPT`, stubs the single LLM seam `attestation_report_judge._invoke_judge_llm` (module-global attribute assignment; the judge resolves it at call time), and records the exact `(system_prompt, user_payload)` `judge_fused_bundle_async` would send. Identical script + identical fixed corpus in both worktrees; `PYTHONDONTWRITEBYTECODE=1` on the feature worktree.
 
 ## VERDICT: ✅ NEUTRAL
 
@@ -36,7 +36,7 @@ Component hashes:
 | system_prompt | `e371c9690bd174515c36fbf40e989c485894cddb43558c272d7642b9ac239e1e` (1093 ch) | `c65f25dc6ca9230c0a325378406e52880ad2dfa85a4f1014dc28babeb9025338` (1603 ch) — expected U-class delta, see §2 |
 | full payload (system+NUL+sep+user) | shape1 `0bf91cc3…`, shape2 `8be76918…`, shape3 `5e6d7387…`, shape4 `aff1baf2…` | shape1 `0a66ef60…`, shape2 `cab2588c…`, shape3 `0315274a…`, shape4 `0818bd5e…` — differ ONLY via system prompt |
 
-Behavior witnesses (both worktrees): judge `invoked=True`, verdict per stub, **exactly 1 LLM attempt per shape** (no spurious retry) — invocation-count behavior unchanged. Bundle passed VERBATIM as entire user payload (asserted in-script). Raw payloads: `/tmp/lcau_capture/{base,head}/*.txt` (+ `.json` records) — scratch, removed at cleanup; hashes above are the durable record.
+Behavior witnesses (both worktrees): judge `invoked=True`, verdict per stub, **exactly 1 LLM attempt per shape** (no spurious retry) — invocation-count behavior unchanged. Bundle passed VERBATIM as entire user payload (asserted in-script). Raw payloads: `<scratch>{base,head}/*.txt` (+ `.json` records) — scratch, removed at cleanup; hashes above are the durable record.
 
 ## 2. Prompt delta — FUSED_JUDGE_SYSTEM_PROMPT (base 1093 → HEAD 1603 chars, +510)
 
@@ -124,7 +124,7 @@ FAILED tests/migration/test_attestation_migration.py::TestNoBooleanIntegerDefaul
 
 ## 6. Cleanup performed
 
-`git worktree remove --force /tmp/ens-wt-lcau-base-a6442bff` + `/tmp/lcau_capture*` scratch removed after audit. Feature worktree untouched except this lane artifact (`.agents/tester/RESULTS/`, untracked until lane commit); `PYTHONDONTWRITEBYTECODE=1` prevented pycache writes there.
+`git worktree remove --force <scratch>` + `<scratch>*` scratch removed after audit. Feature worktree untouched except this lane artifact (`.agents/tester/RESULTS/`, untracked until lane commit); `PYTHONDONTWRITEBYTECODE=1` prevented pycache writes there.
 
 ## 7. Audit limitations (disclosed)
 

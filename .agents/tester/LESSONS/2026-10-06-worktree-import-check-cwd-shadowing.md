@@ -1,8 +1,8 @@
 # Worktree import-check CWD-shadowing ≠ editable-install trap (plugin slices, 2026-10-06)
 
-**Context**: Slice-① independent test pass, worktree `/home/nea/ensemble-src-wt-plugin-subsystem-01`.
+**Context**: Slice-① independent test pass, worktree `<worktree>`.
 
-**Symptom**: `python -c "import daemon; print(daemon.__file__)"` appears to resolve `daemon` to the MAIN checkout (`/home/nea/ensemble-src/daemon/...`) — reads exactly like the known editable-install trap (`.pth` pinned to original checkout).
+**Symptom**: `python -c "import daemon; print(daemon.__file__)"` appears to resolve `daemon` to the MAIN checkout (`<abs-path>/daemon/...`) — reads exactly like the known editable-install trap (`.pth` pinned to original checkout).
 
 **Root cause**: NOT the trap. The worktree `.venv`'s `_editable_impl_ensemble.pth` correctly targets the worktree. The false reading happens when the check runs from a CWD that itself contains a `daemon/` package dir (e.g. main repo root): `sys.path[0] = ''` (CWD) shadows the venv's editable path.
 

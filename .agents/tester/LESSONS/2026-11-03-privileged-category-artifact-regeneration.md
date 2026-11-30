@@ -27,7 +27,7 @@ gate's G2 leg) is what exposed it.
 
 1. Any change that adds/renames a tool category or alters the registry-derived surface must,
    SAME-COMMIT: regenerate the artifact into a scratch path
-   (`ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=/tmp/tool-categories.json`), copy it over
+   (`ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=<scratch>`), copy it over
    `.agents/shared/metrics/tool-categories.json`, and bump `VOCABULARY_VERSION` when the pack's
    error message demands it (it does — the message names the bump).
 2. Register `test_tool_category_artifact.py` as a **standing D1 leg** for privileged-category

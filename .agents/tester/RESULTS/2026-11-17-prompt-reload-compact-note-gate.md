@@ -1,9 +1,9 @@
 # Compact-Note Gate — `prompt_reload(compact, compact_note)`
 
 **Lane:** `feature/prompt-reload-compact-note`
-**Worktree under test:** `/home/nea/ensemble-src-wt-prompt-reload-compact`
+**Worktree under test:** `<worktree>`
 **Branch tip validated against:** `e387d2297f404072b29a598b25a2e0f7d95e1f1c` (never pushed; no commit made by this gate)
-**Base for dual-side legs:** `858a85e31489c7db9e9275955e63c021cfc5a2c4` @ `/home/nea/ensemble-src-wt-prompt-reload-compact-base`
+**Base for dual-side legs:** `858a85e31489c7db9e9275955e63c021cfc5a2c4` @ `<worktree>`
 **Gate date:** 2026-11-17 UTC
 **Gate type:** feature-lane Tier-1 blast-radius gate + scoped regression + live-turn smoke (NOT a release gate)
 **Fence:** `POSTGRES_DB=ensemble_dev`, `ENSEMBLE_SELF_ENV=dev`, `DAEMON_PORT=8079`, `PORT=8079`, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`, whole `ENSEMBLE_AUTH_*` family (7 names) unset — per-variable only (`env -u POSTGRES_*` is a silent no-op in bash). Ports 8088 (ensemble self-system) and 9797 (live ensemble-prod) never touched.
@@ -86,7 +86,7 @@ tests/unit/tools/test_prompt_reload_compact_note.py
 tests/unit/tools/test_prompt_reload_refusals.py
 ```
 
-mtimes: 09:33:38, 09:33:56, 09:40:55 (the two production files), 09:41:28, later 09:43–09:49. Snapshot: `/tmp/compact-gate-contamination/CONTAMINATION_SNAPSHOT.txt`.
+mtimes: 09:33:38, 09:33:56, 09:40:55 (the two production files), 09:41:28, later 09:43–09:49. Snapshot: `<scratch>`.
 
 Consequences:
 - Any run that imported `daemon` after **09:40:55** measured a tree that is NOT `e387d2297`.
@@ -237,7 +237,7 @@ Default-path side effects, measured: arm consumed **NO**; arm state written **NO
 
 *Caveat (original):* the HEAD capture straddled the writer's edits (3 → 11 modified files during the capture).
 
-**RE-CONFIRMED AT THE PINNED TREE — PASS.** The HEAD leg was re-captured against the immutable pinned clone (`/tmp/compact-gate-pin-4zUAXY/pin-e387d2297`, own venv, porcelain empty before/during/after):
+**RE-CONFIRMED AT THE PINNED TREE — PASS.** The HEAD leg was re-captured against the immutable pinned clone (`<scratch>`, own venv, porcelain empty before/during/after):
 
 | artifact | bytes | sha256 |
 |---|---|---|
@@ -254,7 +254,7 @@ Two harness findings from the re-run, both disclosed by the worker:
 
 ### 5.2.1 The pin is NOT cwd-independent — a trap for every pinned lane
 
-The pin's editable install is a **path-based `.pth`** (`_editable_impl_ensemble.pth` → the pin path), **not** a MetaPathFinder. `sys.path[0]` (cwd / script dir) therefore **outranks** it. Measured: probing `"$PIN/.venv/bin/python" -c "import daemon; …"` with cwd = `/home/nea/ensemble-src` resolved `daemon` to `/home/nea/ensemble-src/daemon/__init__.py` — a **forbidden** tree. The byte-identity harness is immune (explicit `sys.path.insert(0, TREE)` + `cd "$TREE"` + assertion, and its false-pass guard fired for real when a wrong forbidden-list was supplied).
+The pin's editable install is a **path-based `.pth`** (`_editable_impl_ensemble.pth` → the pin path), **not** a MetaPathFinder. `sys.path[0]` (cwd / script dir) therefore **outranks** it. Measured: probing `"$PIN/.venv/bin/python" -c "import daemon; …"` with cwd = `<abs-path>` resolved `daemon` to `<abs-path>/daemon/__init__.py` — a **forbidden** tree. The byte-identity harness is immune (explicit `sys.path.insert(0, TREE)` + `cd "$TREE"` + assertion, and its false-pass guard fired for real when a wrong forbidden-list was supplied).
 
 **Rule for every pinned lane:** ASSERT `daemon.__file__` **and** each subpackage's `__file__` (`daemon.graph`, `daemon.services.prompt_refresh`, `daemon.compaction`) resolve under the pin, BEFORE the run and AGAIN after — never trust the pin. The same ordering applies to the `git archive` + `PYTHONPATH` technique: `sys.path` order is [0] cwd/script-dir, THEN PYTHONPATH, then site-packages, so **cwd still outranks PYTHONPATH**.
 
@@ -320,17 +320,17 @@ This verdict is **structural and static** — it does not depend on the contamin
 
 | item | value |
 |---|---|
-| PIN tree | `/tmp/compact-gate-pin-YCGTYj/tree` (377 MB, **git-archive content only** — no clone, no `uv sync`, no `.venv`) |
+| PIN tree | `<scratch>` (377 MB, **git-archive content only** — no clone, no `uv sync`, no `.venv`) |
 | sha validated | `e387d2297f404072b29a598b25a2e0f7d95e1f1c` |
 | `sha256` `daemon/graph.py` | `84393209028b2553a7aac16aa3718f0e878c21b5368994d3d4d551dd508a14e7` — **MATCHES** the committed blob `a8a3211fa7d5c4952009238dca2b1ecdf8ab5f6b`; **DIFFERS** from the dirty worktree (`516c06db…`) |
 | `sha256` `daemon/services/prompt_refresh.py` | `16d1e8c60d0c74d168aa350249dfddf43958b9b60103247f558a976cea823ec7` — MATCHES `fbad2d2b…`; DIFFERS from dirty (`008834f9…`) |
-| boot | **uvicorn DIRECTLY** on `daemon.api:app`, **no `--reload`**, `127.0.0.1:8079`; version `0.30.13` (`GET /livez`), `readyz` 200 |
-| DB | `ensemble_dev` @ `127.0.0.1:5432` (asserted; `ensemble_prod` absent) |
+| boot | **uvicorn DIRECTLY** on `daemon.api:app`, **no `--reload`**, `<host>:<port>`; version `0.30.13` (`GET /livez`), `readyz` 200 |
+| DB | `ensemble_dev` @ `<host>:<pg-port>` (asserted; `ensemble_prod` absent) |
 
 **Provenance — three independent proofs:**
 1. **3 import probes** (before boot / daemon up / after run) — `daemon`, `daemon.graph`, `daemon.services.prompt_refresh`, `daemon.compaction` all resolve under the PIN and none into a forbidden tree.
-2. **3-way cwd trap control** (same venv, same `PYTHONPATH`, only cwd varies): cwd=`$PIN` → ✅ correct; cwd=source worktree → ❌ forbidden tree; cwd=main checkout → ❌ forbidden tree. Confirms `sys.path[0]` (cwd) outranks `PYTHONPATH`, and that the editable install is a path-based `.pth`, not a MetaPathFinder. The boot used `cd "$PIN"` — `/proc/429450/cwd -> /tmp/compact-gate-pin-YCGTYj/tree`.
-3. **The RUNNING DAEMON's own resolved path**: `GET /api/agents` → every `agent_dir` root = `/tmp/compact-gate-pin-YCGTYj/tree` (ari = `.../tree/agents/ari`); **zero** under the worktree. `agent_dir` derives from the daemon package `__file__`, so this proves the live process's import root.
+2. **3-way cwd trap control** (same venv, same `PYTHONPATH`, only cwd varies): cwd=`$PIN` → ✅ correct; cwd=source worktree → ❌ forbidden tree; cwd=main checkout → ❌ forbidden tree. Confirms `sys.path[0]` (cwd) outranks `PYTHONPATH`, and that the editable install is a path-based `.pth`, not a MetaPathFinder. The boot used `cd "$PIN"` — `/proc/429450/cwd -> <scratch>`.
+3. **The RUNNING DAEMON's own resolved path**: `GET /api/agents` → every `agent_dir` root = `<scratch>` (ari = `.../tree/agents/ari`); **zero** under the worktree. `agent_dir` derives from the daemon package `__file__`, so this proves the live process's import root.
 
 **No measurement in this leg ran in the dirty source worktree; nothing here is INVALID.**
 
@@ -456,7 +456,7 @@ messages actually REMOVED from the claimed span: 0
 | live install | ✅ never touched, live daemon never booted |
 | source-tree footprint | the worktree went 11 → 14 tracked-modified files during the run — **all three attributable to the concurrent developer lane** (mtimes 10:33:32 / 10:34:26 / 10:34:44, a mode-change-only edit). The leg's only writes there were **13 gitignored `__pycache__/*.pyc`** bytecode byproducts of the trap-control import probes; **no tracked file was touched by it**. Flagged honestly. |
 
-Evidence: 15 `.txt` files under `/tmp/compact-gate-pin-YCGTYj/evidence/` (`turn-A-counts.txt`, `turn-A-final-channel.txt`, `probe1-spans.txt`, `probe1-spans-CD.txt`, `probe4-claim-vs-reality.txt`, `item1d-receipt-and-body-audit.txt`, `item4-sibling-fate.txt`, …) plus `daemon-stdout.txt` and 4 message-list JSONs.
+Evidence: 15 `.txt` files under `<scratch>` (`turn-A-counts.txt`, `turn-A-final-channel.txt`, `probe1-spans.txt`, `probe1-spans-CD.txt`, `probe4-claim-vs-reality.txt`, `item1d-receipt-and-body-audit.txt`, `item4-sibling-fate.txt`, …) plus `daemon-stdout.txt` and 4 message-list JSONs.
 
 ---
 
@@ -588,7 +588,7 @@ The leader relayed: `tests/unit/services/test_prompt_refresh_primitive.py:146` a
 
 ## 10. QUARANTINE.md maintenance (main checkout)
 
-Three annotations written to `/home/nea/ensemble-src/.agents/tester/QUARANTINE.md` (the canonical checkout's copy — the worktree's copy is at a different commit and has different line numbering):
+Three annotations written to `<abs-path>/.agents/tester/QUARANTINE.md` (the canonical checkout's copy — the worktree's copy is at a different commit and has different line numbering):
 
 1. **Row 121** — the `proactive_compaction` T6 anti-drift **×2** member is **STALE** and was **not inherited**: it did not re-observe at base `858a85e31` (196/196 green ×3, `test_proactive_compaction_fix_p1.py` inside the captured set) and is green at `e387d2297` (196/196, 29.74 s). The row's other families are untouched by that finding.
 2. **Row 152** — **RE-CONFIRMED 2026-11-17 at the PINNED tree** (`e387d2297`, immutable clone, import provenance asserted before *and* after the run): the `concurrency_atomic_unit_test` pack produced **5F / 94P / 74S in TWO runs with identical FAILED sets**; all 5 FAILED nodes are the row's members node-for-node with the identical `sqlalchemy.orm.exc.DetachedInstanceError` signature; **0 non-quarantined failures, 0 ERROR nodes** ⇒ the ensure.md Core C2 requirement is **PASS (quarantine-adjudicated)**. The pack's raw rc is **1** with **no `RESULT:` line** — the pack itself carries the `set -euo pipefail` (`:18`) + unguarded `EXIT_CODE=$?` (`:75`) defect, so `echo "RESULT: FAIL"` (`:84`) is unreachable ⇒ **FAIL as a pack run**, PASS as a requirement. The failing test exercises the Fix-C7 dialect-aware single-statement UPDATE seam in `daemon/repositories/instance/repository.py` (`:2990` set_metadata, `:1862` update_title) — a **session-boundary** defect, not a deadlock/atomicity failure; the *concurrency* class in the same file passed (`TestConcurrentMetadataWrites` ×3). That file is byte-identical base↔tip and the branch touches nothing under `daemon/repositories/`.
@@ -641,7 +641,7 @@ My dispatch to this leg seeded the changed-symbol list by reading **diff hunk he
 | Transitive closure | 1766 | — | enumerated, not measured | enumerated, not measured | — |
 
 **Focused-slice adjudication of the 17 red@PIN-but-green@base candidates:**
-- **10 are ENVIRONMENTAL — artifacts of MY pinning method, not branch reds:** `test_plugin_registry` (1), `test_filesystem_walk_guardrails` (4), `test_guidelines_registration` (5). These are **path-sensitive** — the `plugins` dir at repo root, the real data dir, and shipped guideline files — and the pin lives under `/tmp`. They are **GREEN at the base worktree** (a repo-shaped path), so the delta is purely the pin's location. **This is a measurement artifact my own method introduced, and it is disclosed as such.**
+- **10 are ENVIRONMENTAL — artifacts of MY pinning method, not branch reds:** `test_plugin_registry` (1), `test_filesystem_walk_guardrails` (4), `test_guidelines_registration` (5). These are **path-sensitive** — the `plugins` dir at repo root, the real data dir, and shipped guideline files — and the pin lives under `<scratch>`. They are **GREEN at the base worktree** (a repo-shaped path), so the delta is purely the pin's location. **This is a measurement artifact my own method introduced, and it is disclosed as such.**
 - **7 are inherited** (red at base too): `test_job_queue_tools` (4), `test_skill_fix_burst_guard` (1), `test_instance_tools` (2).
 
 **⇒ NET-NEW IN THE FOCUSED SLICE AFTER ADJUDICATION: 0.**
@@ -672,7 +672,7 @@ My dispatch to this leg seeded the changed-symbol list by reading **diff hunk he
 ### 12.7 Rulings on the three open questions
 
 1. **The 16 inherited reds — OUT OF SCOPE for this gate's verdict, but named.** They are pre-existing at base and unrelated to the compact-note symbols (DB resolution fence, chart seal, watchover topology, slash-command routing, main-entry boot preflight). Pre-existing reds are not branch-caused; most are already QUARANTINE-listed and therefore do not fail a requirement. They are **listed by node id** in §12.4 so the ledger, not the gate, carries them.
-2. **The 10 environmental PIN-location reds — a defect of MY measurement method, not of the branch.** They fail because the pin lives under `/tmp` and those tests are path-sensitive (repo-root `plugins/`, the real data dir, shipped guideline files); they are GREEN at the repo-shaped base worktree. **Disclosed as a method artifact.** For any future pinned leg, path-sensitive tests must be re-measured at a repo-shaped path or explicitly excluded — this is now a named requirement of the pin recipe.
+2. **The 10 environmental PIN-location reds — a defect of MY measurement method, not of the branch.** They fail because the pin lives under `<scratch>` and those tests are path-sensitive (repo-root `plugins/`, the real data dir, shipped guideline files); they are GREEN at the repo-shaped base worktree. **Disclosed as a method artifact.** For any future pinned leg, path-sensitive tests must be re-measured at a repo-shaped path or explicitly excluded — this is now a named requirement of the pin recipe.
 3. **Do NOT re-run at `63b02e3a6` from this leg.** `e387d2297` is this interim leg's base and the deliverable is complete against it. The amended tip is the **final-tree leg's** subject and will be dispatched on the amended tip.
 
 ### 12.8 The tree moved during the leg

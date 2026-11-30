@@ -3,12 +3,12 @@
 ## 1. Temp-worktree base-proof pattern (decisive, cheap)
 
 To classify a red as pre-existing vs branch-caused WITHOUT touching the feature worktree or the main checkout:
-`git -C <feature-wt> worktree add /tmp/<slug>-base <base-sha> --detach` → `uv sync` in it (MANDATORY: the feature worktree's `.venv` is editable-pinned to the feature tree and would silently import feature code) → verify `import daemon; print(daemon.__file__)` resolves inside the temp worktree → run the suspect file with identical invocation/env → `git worktree remove --force` → confirm feature worktree HEAD + porcelain unchanged.
+`git -C <feature-wt> worktree add <scratch><slug>-base <base-sha> --detach` → `uv sync` in it (MANDATORY: the feature worktree's `.venv` is editable-pinned to the feature tree and would silently import feature code) → verify `import daemon; print(daemon.__file__)` resolves inside the temp worktree → run the suspect file with identical invocation/env → `git worktree remove --force` → confirm feature worktree HEAD + porcelain unchanged.
 This settled `deletion_paths_prune` in one round trip (byte-identical 2F/3P at base). Reusable for any "dev said green, gate says red" dispute.
 
 ## 2. Concurrent packs sharing dev PG can fake interference theories — isolation re-run kills them cheaply
 
-Two wave-2 packs ran concurrently against `ensemble_test@localhost:5432`; when 2 reds appeared, the interference hypothesis was plausible. 3× isolated serial re-runs (5.2–5.9 s each) reproduced 3/3 — hypothesis dead, deterministic. Always spend the 3× isolation run BEFORE building the temp-worktree proof.
+Two wave-2 packs ran concurrently against `ensemble_test@<host>:<pg-port>`; when 2 reds appeared, the interference hypothesis was plausible. 3× isolated serial re-runs (5.2–5.9 s each) reproduced 3/3 — hypothesis dead, deterministic. Always spend the 3× isolation run BEFORE building the temp-worktree proof.
 
 ## 3. Test-stub rot: repo contract changes don't update old MagicMock return shapes
 

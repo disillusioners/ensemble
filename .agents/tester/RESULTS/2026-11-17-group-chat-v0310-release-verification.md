@@ -1,7 +1,7 @@
 # Group-chat v0.31.0 — RELEASE-PREP VERIFICATION (pre-cut)
 
 **Date**: 2026-11-17
-**Worktree**: `/home/nea/ensemble-src-wt-group-chat-release` · branch `feature/group-chat-release`
+**Worktree**: `<worktree>` · branch `feature/group-chat-release`
 **Tip under test**: `f5af8739b` (release-lane tip at dispatch) → `b47e9165f` (after the registry fix; the `daemon/` diff between the two is EMPTY, so every proof below holds at both)
 **Scope**: three legs, all PRE-CUT. **No version bump, no release dir, no tag, no push.**
 **Plan under verification**: `.agents/shared/planning/group-chat-release/release-plan.md`
@@ -34,7 +34,7 @@
 The release plan recorded that "PG currently rests on `create_all` + `_ensure_postgres_columns` with NO test" and that "the PG half does not exist as a test today". This leg closes that gap.
 
 ### DB + fence
-- DB: `ensemble_dev_scratch` @ 127.0.0.1:5432, role `ensemble_dev_app`, PostgreSQL 16.15. Driver `postgresql+psycopg` (matches `daemon/repositories/factory.py:387-406`).
+- DB: `ensemble_dev_scratch` @ `<host>`:`<pg-port>`, role `ensemble_dev_app`, PostgreSQL 16.15. Driver `postgresql+psycopg` (matches `daemon/repositories/factory.py:387-406`).
 - Per-variable scrub applied to every command; effective `POSTGRES_DB` asserted `ensemble_dev_scratch` (never `ensemble_prod`, never `ensemble_dev`).
 - Isolation: **private schema** `gc_pg_probe` via `connect_args options="-c search_path=gc_pg_probe"` — `public` deliberately off the path.
 
@@ -142,7 +142,7 @@ The plan's own S4 row asked for exactly this: "`gc_p6_room_family` (24 files —
 
 - Commit: **`b47e9165f`** — `test: register gc_p6_room_family composition at the v0.31.0 release tip (24 files / 421 nodes)`
 - Files: `.agents/tester/PACKS.md` only · **+9 / −0** (append-only, zero deletions) · tree clean after commit
-- Placement guard: the append landed in the **release worktree**; the MAIN checkout (`/home/nea/ensemble-src`) was verified clean of the marker. (Absolute paths used — `edit_file`/`write_file` can resolve relative paths against the MAIN checkout.)
+- Placement guard: the append landed in the **release worktree**; the MAIN checkout (`<abs-path>`) was verified clean of the marker. (Absolute paths used — `edit_file`/`write_file` can resolve relative paths against the MAIN checkout.)
 
 ---
 

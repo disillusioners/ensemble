@@ -20,7 +20,7 @@ When a sweep shows setup ERRORs (TypeErrors at construction, ImportError on inst
 
 ## 3. Base-evidence worktree A/B — the cheap unmapped-failure killer
 
-26 sweep failures could not be mapped to any QUARANTINE family. Worktree A/B (`git worktree add /tmp/x 22d03844`, run the exact test IDs both sides, same `.venv`, cwd=worktree so `tests/__init__.py` package marker puts the worktree root first on sys.path) resolved all 26 in one dispatch: 20 identical-signature pre-existing, 1 flaky (passes isolated 4/4), 5 env-artifacts. Result: 0 new regressions, and a new QUARANTINE family row so future gates classify on sight instead of re-deriving. Note: hypothesis/property tests need 2×/side (base even had an EXTRA failure mode HEAD no longer hits — the branch REDUCED failure surface).
+26 sweep failures could not be mapped to any QUARANTINE family. Worktree A/B (`git worktree add <scratch> 22d03844`, run the exact test IDs both sides, same `.venv`, cwd=worktree so `tests/__init__.py` package marker puts the worktree root first on sys.path) resolved all 26 in one dispatch: 20 identical-signature pre-existing, 1 flaky (passes isolated 4/4), 5 env-artifacts. Result: 0 new regressions, and a new QUARANTINE family row so future gates classify on sight instead of re-deriving. Note: hypothesis/property tests need 2×/side (base even had an EXTRA failure mode HEAD no longer hits — the branch REDUCED failure surface).
 
 ## 4. Recurring pattern: frozen asserts vs call-contract changes (4th recurrence)
 

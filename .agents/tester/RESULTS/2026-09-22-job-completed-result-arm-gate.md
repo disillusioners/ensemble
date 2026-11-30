@@ -9,19 +9,19 @@ The commission (real emission-surface proof of the result_summary/job-completed 
 
 ## Gate 1 — Acceptance pack (solo run, no daemon): PASS w/ caveat → resolved by Gate 2
 - `timeout 300 bash test/packs/job_completion_acceptance_test.sh` → exit 0, **mock-layer 30/30 PASS in 4.68s** (test_job_result_summary_and_gate.py 15/15 + test_round2_council_fixes.py 15/15).
-- **Intent5 SKIPPED** (skip-if-no-daemon guard: `tests/e2e/test_result_summary_emission.py:107-115` probes `http://localhost:8079/health`). Leader expectation "30 + Intent5 all PASS" NOT met by this run alone — resolved in Gate 2 Run 2 (below). Adjudication lesson recorded (LESSONS/2026-09-22-intent5-skip-guard-coverage-hole.md): a pack PASS with a silent skip guard is not full-coverage proof.
+- **Intent5 SKIPPED** (skip-if-no-daemon guard: `tests/e2e/test_result_summary_emission.py:107-115` probes `http://<host>:<port>/health`). Leader expectation "30 + Intent5 all PASS" NOT met by this run alone — resolved in Gate 2 Run 2 (below). Adjudication lesson recorded (LESSONS/2026-09-22-intent5-skip-guard-coverage-hole.md): a pack PASS with a silent skip guard is not full-coverage proof.
 - Counts verified against expectation: 30 mock (v0.13.9 pack was 29) + 1 Intent5 = 31 collected. No retry/race lines manifested; known ~6% pre-existing race (ff3f5057) did NOT hit.
 
 ## Gate 2 — ensure.md dev.sh boot gate + Intent5 re-run (worker c0611088): PASS
 **Boot gate (literal `./dev.sh`, mission Run 1):**
 - Pre-checks: ambient env carried `POSTGRES_DB=ensemble_prod` (+host/user/port/password) — **scrubbed to empty before boot and re-applied before every pack invocation**; port 8079 free; 7979/9797 owned by sentinels.
 - livez 200: `{"status":"alive","uptime_seconds":24.18…,"version":"0.13.9"}` · readyz 200 all-green/draining:false · boot ≈28s (bound 120s).
-- **DB-target proof = DEV**: boot log `Creating PostgreSQL engine: localhost:5432/ensemble_dev`; `/proc/<pid>/environ` zero POSTGRES_*/prod strings. Incident precedent (ambient-CRED live-DB wipe) did not recur.
+- **DB-target proof = DEV**: boot log `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev`; `/proc/<pid>/environ` zero POSTGRES_*/prod strings. Incident precedent (ambient-CRED live-DB wipe) did not recur.
 - Queue hygiene: `GET /api/jobs?status=pending` → `{"jobs":[],"total":0}` (no mutation needed).
 - ensure.md Core static check: `dev.sh:102` carries `--timeout-graceful-shutdown 10` — **PASS**.
 
 **Pack Run 1 (daemon up, `./dev.sh`): mock 30/30 PASS; Intent5 EXECUTED → FAIL = infra death, not defect.**
-- Intent5 failed in 25.87s: `error_message: 'upstream request failed: Post "http://localhost:4001/v1/chat/completions": dial tcp [::1]:4001: connect: connection refused'` — plain dev.sh has no LLM upstream; no job could complete; completed-terminal surface not exercisable. (Incidental positive: the failed-terminal path propagated error_message correctly — ERROR-branch extraction works on the real path.)
+- Intent5 failed in 25.87s: `error_message: 'upstream request failed: Post "http://<host>:<port>/v1/chat/completions": dial tcp [::1]:4001: connect: connection refused'` — plain dev.sh has no LLM upstream; no job could complete; completed-terminal surface not exercisable. (Incidental positive: the failed-terminal path propagated error_message correctly — ERROR-branch extraction works on the real path.)
 - Single allowed re-run invoked on the mission's infra-death clause.
 
 **Pack Run 2 (sanctioned variant `./dev_with_mock.sh`, mock LLM :4124, DB re-verified ensemble_dev, `PYTEST_TIMEOUT=280` per ensure.md Release-Gate prerequisite):**

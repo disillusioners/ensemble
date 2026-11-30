@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-19 · **Parent report:** `2026-10-19-rcc-final-gate.md` (@ a385c102f→dae97a500, evidence commit c9b2156bc)
 **Fix chain re-verified:** `bb9673063` (sanitizer / FINDING #1) → `b3aa7dcad` (9 pin/manifest reds / FINDING #3) → `7be1b40bf` (savepoint / FINDING #2). Linear history confirmed.
-**Re-verification workers:** pg-smoke 8802d918 (revive, driver `/tmp/rcc_gate_driver.py`) · suites addcc5d1 · proofs 4e5e2789 (read-only + 2 sanctioned green runs).
+**Re-verification workers:** pg-smoke 8802d918 (revive, driver `<scratch>`) · suites addcc5d1 · proofs 4e5e2789 (read-only + 2 sanctioned green runs).
 
 ---
 
@@ -13,7 +13,7 @@
 - **All 9 canary needles 0 hits** (LIKE-probe over command+detail): `sk-REDACTEDCANARY123` (the original FINDING #1 needle), `ghp_CANARYGHP123`, `xoxb-CANARYSLACK`, `AKIA_CANARYAWS`, `canary-abc123`, ENS-marker uuid, `__KMS_ENV__` body, `sk-STANDALONECANARY789`, `MIDTOKENCANARY77`.
 - Stored forms forensically correct: flag/env NAMES kept, RHS `<redacted>` (pid 91011 verbatim: `env SECRET_TOKEN=<redacted> curl --api-key=<redacted> --token=<redacted> -H Authorization=<redacted> AWS_KEY=<redacted>`); markers whole-token redacted; string-mode argv0-only intact.
 - Mutation-proof sanity (read-only): the 6 `TestW2DashFlagRedaction` canaries are load-bearing — each breaks the OLD regex set at a specific line (leading `-` outside `^[A-Za-z_]` etc.); the claimed 5F/1P-on-revert is structurally exact; the 1P = `test_benign_lookalike_tokens_survive`, the correct negative control (guards the over-redaction direction). Green run: 12 passed (`-k "canary or redact or W2"`).
-- **Residual (documented, disposition to leader):** blanket dash-assign RHS redaction — benign `--verbose=true` / `--mode=production` / `--output=/tmp/x.json` also store `<redacted>` (safe direction, zero leak; forensic fidelity trade). This matches the fix's STATED contract ("redacts the RHS of any dash-prefixed assignment"); my gate's benign-passthrough control was stricter than the design. Recommendation (gate + worker concur): **accept-as-designed** with doc/pin note — heuristic refinement (secret-shaped-RHS-only) risks re-opening the leak class. Secondary documented residual: space-separated `--flag <value>` shapes unpinned (no assignment form, no pinned prefix).
+- **Residual (documented, disposition to leader):** blanket dash-assign RHS redaction — benign `--verbose=true` / `--mode=production` / `--output=<scratch>` also store `<redacted>` (safe direction, zero leak; forensic fidelity trade). This matches the fix's STATED contract ("redacts the RHS of any dash-prefixed assignment"); my gate's benign-passthrough control was stricter than the design. Recommendation (gate + worker concur): **accept-as-designed** with doc/pin note — heuristic refinement (secret-shaped-RHS-only) risks re-opening the leak class. Secondary documented residual: space-separated `--flag <value>` shapes unpinned (no assignment form, no pinned prefix).
 
 ### FINDING #3 (9 pin/manifest/fixture reds) — 🔁 CLEARED, no new reds
 - Five suites re-run @ 7be1b40bf: **82/82 PASS** — arm_notify 8 (was 1F/7P), router_scope_manifest 7 (2F/5P), webfetch_builtin 37 (**0 errors**; was 2E/35P), router_class_manifest 4 (3F/1P), auth_middleware_dispatch 26 (1F/25P). Cleared distribution matches the fix's red-first predictions exactly.

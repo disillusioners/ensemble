@@ -43,7 +43,7 @@
 | selectedTemplate signal | 1 | Initial null |
 
 ### Key Behaviors Tested
-1. **Template pills**: Clicking "stdio" fills `{transport: "stdio", command: "npx", args: ["-y", "@example/mcp-server"]}`. SSE fills `{transport: "sse", url: "http://localhost:3000/sse"}`. Streamable-http fills `{transport: "streamable-http", url: "http://localhost:3000/mcp"}`
+1. **Template pills**: Clicking "stdio" fills `{transport: "stdio", command: "npx", args: ["-y", "@example/mcp-server"]}`. SSE fills `{transport: "sse", url: "http://<host>:<port>/sse"}`. Streamable-http fills `{transport: "streamable-http", url: "http://<host>:<port>/mcp"}`
 2. **Template deselection**: Clicking same pill sets `selectedTemplate` to null (keeps content)
 3. **formatJson**: Pretty-prints valid JSON, ignores invalid
 4. **Tab key**: Inserts 2 spaces at cursor, prevents default focus change

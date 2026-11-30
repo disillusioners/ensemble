@@ -1,0 +1,1 @@
+**D4 — guard rails.** Low scoping confidence ⇒ today's full block (fail-open; never under-inject). The 3 compact-index roles stay byte-identical. Own kill switch, default ON; switch OFF ⇒ byte-identical to today. Omitted index = titles only, NO pointer.

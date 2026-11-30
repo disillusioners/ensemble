@@ -27,10 +27,10 @@ Full suite NOT run — not warranted. Change set (cdc9e8633) = 1 new builtin mod
 
 | Pack | Files | Result | Runtime | Evidence |
 |---|---|---|---|---|
-| cu_new_suite_unit_test | tests/unit/test_computer_use_mcp.py | ✅ PASS 45/45 (45 collected from 39 funcs/10 classes — matches dev claim 45/45) | 0.73s | /tmp/cu-mcp-verify/n1_new_suite.log |
-| cu_pins_unit_test | tests/unit/tools/test_upgrade_registration.py + test_attestation_registration.py | ✅ PASS 45/45; privileged-set pin now exactly 6 entries incl. `cu` (`test_privileged_categories_is_exactly_six_entries`, attestation pin :177) | 6.16s | /tmp/cu-mcp-verify/n2_pins_unit.log |
-| cu_pins_integration_test | tests/integration/test_maintenancer_spawn_resolves_tools.py + tests/integration/test_service_tool_flag_off_byte_identical.py (`--override-ini="addopts="`; NOTE: the byte-identical file lives under tests/integration/, not tests/unit/) | ✅ PASS 22/22 (13+9); `test_privileged_categories_contains_six_entries` + `test_privileged_category_set_is_pinned` both green | 1.54s | /tmp/cu-mcp-verify/n3_pins_integration.log |
-| cu_plane_reference_unit_test | tests/unit/test_plane_mcp.py | ✅ PASS 68/68 (baseline 60 → +8 growth, all green); zero `_tool_category`/stamp references in suite — plane_ un-stamped zero-regression confirmed | 1.03s | /tmp/cu-mcp-verify/n4_plane_reference.log |
+| cu_new_suite_unit_test | tests/unit/test_computer_use_mcp.py | ✅ PASS 45/45 (45 collected from 39 funcs/10 classes — matches dev claim 45/45) | 0.73s | `<scratch>` |
+| cu_pins_unit_test | tests/unit/tools/test_upgrade_registration.py + test_attestation_registration.py | ✅ PASS 45/45; privileged-set pin now exactly 6 entries incl. `cu` (`test_privileged_categories_is_exactly_six_entries`, attestation pin :177) | 6.16s | `<scratch>` |
+| cu_pins_integration_test | tests/integration/test_maintenancer_spawn_resolves_tools.py + tests/integration/test_service_tool_flag_off_byte_identical.py (`--override-ini="addopts="`; NOTE: the byte-identical file lives under tests/integration/, not tests/unit/) | ✅ PASS 22/22 (13+9); `test_privileged_categories_contains_six_entries` + `test_privileged_category_set_is_pinned` both green | 1.54s | `<scratch>` |
+| cu_plane_reference_unit_test | tests/unit/test_plane_mcp.py | ✅ PASS 68/68 (baseline 60 → +8 growth, all green); zero `_tool_category`/stamp references in suite — plane_ un-stamped zero-regression confirmed | 1.03s | `<scratch>` |
 
 Coverage cross-check (leader item f): the new suite pins (i) cu_ prefix mapping (`TestComputerUsePrefixOverride`, `TestPrivilegeStamp` ×8), (ii) kill-switch (`TestComputerUseMcpKillSwitch` ×10 + bootstrap-skip + D7 matrix ×11), (iii) agent gating (`TestEmptyAllowAgentLeak`: empty-allow excluded, explicit-cu granted, mcp-only NOT granted). ari/leader-specific allow resolution is covered at the registry/meta level via the pin suites + meta.json diffs; no agent-name-specific test exists in the new suite (gating primitive is what's pinned — acceptable).
 
@@ -38,7 +38,7 @@ Coverage cross-check (leader item f): the new suite pins (i) cu_ prefix mapping 
 
 Developer claim: "21+4 ERRORS in test_builtin_mcp_servers.py + test_context7_builtin.py, pre-existing at base (fixture `mock_config` lacking `service_tool` attr)".
 
-A/B method: identical invocation (`uv run python -m pytest <pair> --tb=short -q`, timeout 120) on branch worktree (e4f0832d0) and detached base worktree at 772ca92b9 (import-proven: `IMPORT_FROM=/private/tmp/ensemble-base-cu-772ca92b9/daemon/manager.py`; .env parity; worktree removed after).
+A/B method: identical invocation (`uv run python -m pytest <pair> --tb=short -q`, timeout 120) on branch worktree (e4f0832d0) and detached base worktree at 772ca92b9 (import-proven: `IMPORT_FROM=/private<scratch>`; .env parity; worktree removed after).
 
 | Leg | Passed | Errors | Failed | Error signature |
 |---|---|---|---|---|
@@ -48,7 +48,7 @@ A/B method: identical invocation (`uv run python -m pytest <pair> --tb=short -q`
 - Per-node set difference: **∅** — the verbatim 21 node ids are identical across legs (TestBootstrap ×5, TestBootstrapDisableEnable ×6, TestBootstrapSkipsUnavailable ×2, TestOrphanedBuiltinCleanup ×4, TestContext7Bootstrap ×4). All setup-phase ERRORs; no test bodies execute; zero FAILED nodes on either leg.
 - **Verdict: pre-existing at base. Branch-caused regressions = 0. QUARANTINE family already ledgered (rows 2026-09-04/10-02/10-12); this gate's adjudication row appended.**
 - Claim-shape note: "21+4" is accurate only under the "21 total, of which 4 in context7" reading. Per-file, builtin is **17**, not 21. Fix remains the documented test-debt: wire `services.service_tool` into the `mock_config` fixtures (tests/unit/test_builtin_mcp_servers.py:368, tests/unit/test_context7_builtin.py:340).
-- Evidence: /tmp/cu-mcp-verify/n5_branch_pair.log (236 lines), /tmp/cu-mcp-verify/n6_base_pair.log (16 KB).
+- Evidence: `<scratch>` (236 lines), `<scratch>` (16 KB).
 
 ## Part 2 — Live benign smoke (SAFETY-CRITICAL; zero input injection)
 
@@ -81,7 +81,7 @@ Harness host identity (process tree needing grants): `Terminal.app (pid 8648) �
 1. System Settings → Privacy & Security → **Screen & System Audio Recording** → enable **Terminal.app** (the app hosting the ensemble daemon chain).
 2. System Settings → Privacy & Security → **Accessibility** → enable **Terminal.app**.
 3. **Restart the harness chain** (TCC changes require process restart): the terminal session hosting the daemon (or the daemon + driver chain) must be relaunched after granting.
-4. Re-run the smoke (driver at /tmp/cu-mcp-smoke/driver_main.py; spec in MOCK_TESTS.md) to verify window-content capture + OCR fidelity.
+4. Re-run the smoke (driver at `<scratch>`; spec in MOCK_TESTS.md) to verify window-content capture + OCR fidelity.
 
 No workarounds attempted (no tccutil, no sudo, no DB tricks) per safety line.
 
@@ -92,7 +92,7 @@ No workarounds attempted (no tccutil, no sudo, no DB tricks) per safety line.
 - c. One-shot log EXACTLY once: `Computer Use MCP server disabled by kill-switch (COMPUTER_USE_MCP_ENABLED is falsy) — builtin skipped at registration` (L69, count=1) ✅
 - d. Zero cu-related npx/zavora spawn lines (hard counters npx=0/zavora=0/subprocess=0; path-strip filter excluded worktree-path false positives) ✅
 - CU_NPX_PATH was set absolute so the skip reason is unambiguously the kill-switch, not npx resolution. Canary ready 7.15s. Teardown clean, both ports free. NO MCP session, NO tool calls.
-- Evidence: /tmp/cu-mcp-smoke/ks-evidence/ (12 files), /tmp/cu-mcp-smoke/main-evidence/ (20 files), drivers + logs under /tmp/cu-mcp-smoke/.
+- Evidence: `<scratch>` (12 files), `<scratch>` (20 files), drivers + logs under `<scratch>`
 
 ## ensure.md Validation (Core, blast-radius scoped)
 
@@ -120,4 +120,4 @@ No workarounds attempted (no tccutil, no sudo, no DB tricks) per safety line.
 
 ## Code Changes Summary
 
-None to production or test code — all packs green or pre-existing-quarantined; smoke harness lives in /tmp only. Doc/ledger updates in .agents/tester/ committed on the feature branch.
+None to production or test code — all packs green or pre-existing-quarantined; smoke harness lives in `<scratch>` only. Doc/ledger updates in .agents/tester/ committed on the feature branch.

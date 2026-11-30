@@ -1,0 +1,1 @@
+Deliver a fully functional Discord source adapter for the ensemble daemon — enabling Discord users to chat with ensemble agents via DMs, server text channels, and threads — using `discord.py` for Gateway/WebSocket and REST connectivity, following the established Telegram and Slack adapter patterns.

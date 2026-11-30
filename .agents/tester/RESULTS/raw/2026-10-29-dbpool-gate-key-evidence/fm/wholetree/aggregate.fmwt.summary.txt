@@ -1,6 +1,6 @@
 === FM4 whole-tree leg — merged tree 6947cc2b8 — aggregate summary ===
-worktree: /home/nea/ensemble-src-wt-tdbp-fmwt
-interpreter: /home/nea/ensemble-src/.venv/bin/python (pytest 9.0.2)
+worktree: <worktree>
+interpreter: <canonical-venv> (pytest 9.0.2)
 census: 31150 collected (of 32259; 1109 deselected) — house --ignore x2 at census
 ids_executed: 31150   accounted(p+f+e+s+xf+xp): 31150   delta: 0
 

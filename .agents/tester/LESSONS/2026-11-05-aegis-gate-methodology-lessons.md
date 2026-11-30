@@ -87,7 +87,7 @@ instead of assuming — and report the stronger property rather than the plan's 
 ## L9 — mutation legs must live in a scratch worktree
 
 Planted-defect legs mutate tracked files. Doing that in the lane worktree risks colliding with a
-concurrent whole-suite leg and contaminating both. Use `git worktree add --detach /tmp/<x> <sha>`
+concurrent whole-suite leg and contaminating both. Use `git worktree add --detach <scratch><x> <sha>`
 + the lane venv interpreter by absolute path with cwd = scratch; restore with
 `git -C <scratch> checkout -- <paths>`; assert `porcelain` empty before and after every leg;
 remove the worktree at the end (note: `git worktree remove` returns rc=128 when the tree holds

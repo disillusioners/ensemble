@@ -52,9 +52,9 @@ AFTER SPAWN 2:
 ```
 
 ### Screenshots
-- Baseline: `~/.agent-browser/tmp/screenshots/screenshot-1779705007505.png`
-- After 1st spawn: `~/.agent-browser/tmp/screenshots/screenshot-1779705046429.png`
-- After 2nd spawn: `~/.agent-browser/tmp/screenshots/screenshot-1779705068528.png`
+- Baseline: `~/.agent-browser<scratch>`
+- After 1st spawn: `~/.agent-browser<scratch>`
+- After 2nd spawn: `~/.agent-browser<scratch>`
 
 ---
 

@@ -1,10 +1,10 @@
 # Test Report: Liveness Instrument Truth Validation Gate
 Date: 2026-11-29T04:45:00Z
-Worktree: `/home/nea/ensemble-src-wt-liveness-truth`
+Worktree: `<worktree>`
 Branch: `fix/liveness-instrument-truth`
 Base SHA: `3b71dd0c3` (origin/latest)
 Head Commit: `f50a4ea5e` + 1-line pin fix in `test_mission_obligation_parity_pins.py:701`
-Worker Instance IDs: `cfacb349-6e81-4be9-9c14-f68369326136` (infra), `1c6b5fb8-ac4a-487e-9474-935e926954ac` (new pins), `0c4fcca0-dfb8-45ab-aa57-a9c8dfa7a339` (scoped regr), `aa5f7887-e748-4cbc-8803-5c5d2244afe3` (legacy jq), `4cc0aa33-2806-4730-b5c5-0a8516e2939c` (symptom closure audit)
+Worker Instance IDs: `<uuid>` (infra), `<uuid>` (new pins), `<uuid>` (scoped regr), `<uuid>` (legacy jq), `<uuid>` (symptom closure audit)
 
 ## Summary
 - **Overall Verdict**: **READY / PASS** (All 168 new pins PASS, all 172 seeded legacy tests PASS, 235/236 scoped regression tests PASS with 1 known upstream frontend drift baseline, 0 net-new failures).
@@ -108,4 +108,4 @@ Status: **RESULT: PASS** (172 passed, 0 failed)
 2. **Static Token Check**: `SESSION_IDLE_BY_DESIGN` token is 100% absent across all `.py` files in the repository.
 3. **Environment Fence**: Per-variable scrub verified: `unset POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD POSTGRES_HOST POSTGRES_PORT; export ENSEMBLE_SELF_ENV=dev`.
 4. **Collection Ignores**: `--ignore=tests/packs/g7_unique_index_smoke_test.py --ignore=tests/e2e/test_context_injection_hybrid.py` confirmed and in place.
-5. **Virtualenv**: Python 3.14.7 / Pytest 9.0.2 resolves `daemon.__file__` to `/home/nea/ensemble-src-wt-liveness-truth/daemon/__init__.py`.
+5. **Virtualenv**: Python 3.14.7 / Pytest 9.0.2 resolves `daemon.__file__` to `<worktree>/daemon/__init__.py`.

@@ -46,7 +46,7 @@ Total: **461/461 green** across all packs. Exit codes 0 everywhere; dual-layer t
 
 ## §5 Pre-existing Reds A/B (mission item 5) — PROVEN PRE-EXISTING, ZERO NEW
 
-7-leg A/B (all `timeout 300`, PYTHONPATH-pinned import root, logs `/tmp/odsp-leg{A,A2,B,B2,C,D1,D2}.log`, worker a335a4c5):
+7-leg A/B (all `timeout 300`, PYTHONPATH-pinned import root, logs `<scratch>{A,A2,B,B2,C,D1,D2}.log`, worker a335a4c5):
 
 | Leg | Commit | Location | Result |
 |---|---|---|---|
@@ -62,15 +62,15 @@ Total: **461/461 green** across all packs. Exit codes 0 everywhere; dual-layer t
 
 ## §6 Boot Smoke (mission item 6) — PASS, guard-compliant
 
-**Boot #1 statement: DSN `postgresql://ensemble:***@localhost:5432/ensemble_dev`, port 8079, `ENSEMBLE_SELF_ENV=dev`** — the only boot performed. Guard details: 3-guard all satisfied (env override verified in daemon `/proc/<pid>/environ` — load-bearing: ambient shell carried `ENSEMBLE_SELF_ENV=live`; `.env`+`data_dev/ensemble.json` cross-checked; `:8079` free pre-boot; LIVE `:9797` pid 2890792 and DEMO `:7979` pid 2185455 untouched throughout).
+**Boot #1 statement: DSN `postgresql://ensemble:***@<host>:<pg-port>/ensemble_dev`, port 8079, `ENSEMBLE_SELF_ENV=dev`** — the only boot performed. Guard details: 3-guard all satisfied (env override verified in daemon `/proc/<pid>/environ` — load-bearing: ambient shell carried `ENSEMBLE_SELF_ENV=live`; `.env`+`data_dev/ensemble.json` cross-checked; `:8079` free pre-boot; LIVE `:9797` pid 2890792 and DEMO `:7979` pid 2185455 untouched throughout).
 - Daemon booted clean ("Skill seeding complete: 0 new, 1 updated, 63 unchanged, 0 errors"); no traceback in boot log.
 - Tool registration: in-process `discover_all_tool_names()` → `True True` for `ens_env_read`/`mcp_set_env`.
-- **mcp_set_env round-trip** (dev DB, real opendesign row `b69046ff-…`): BEFORE `{"OD_DAEMON_URL": "http://127.0.0.1:7456"}` → merged `OD_SMOKE_CHECK=stage1-gate-ok` via `McpServerRepository.update_mcp_server` (the exact write path `daemon/tools/infra.py:1534` delegates to) → read-back verified both keys, OD_DAEMON_URL preserved → cleanup byte-equal to BEFORE. No throwaway row needed; live/demo rows never touched.
+- **mcp_set_env round-trip** (dev DB, real opendesign row `b69046ff-…`): BEFORE `{"OD_DAEMON_URL": "http://<host>:<port>"}` → merged `OD_SMOKE_CHECK=stage1-gate-ok` via `McpServerRepository.update_mcp_server` (the exact write path `daemon/tools/infra.py:1534` delegates to) → read-back verified both keys, OD_DAEMON_URL preserved → cleanup byte-equal to BEFORE. No throwaway row needed; live/demo rows never touched.
 - Clean SIGTERM shutdown (exact :8079-owning PID), port freed, dev code-server EXIT-trap cleaned.
 
 ## §7 Optional OD Live-Lane (mission item 7) — SKIPPED-BLOCKED (by design)
 
-Reason (precise): dev opendesign MCP row carries only `OD_DAEMON_URL`; `BYOK_BASE_URL`/`BYOK_MODEL` not provisioned and `BYOK_API_KEY` not bound via kms_attach — per instruction, credentials were NOT fabricated or copied from live. OD daemon confirmed listening (127.0.0.1:7456, pid 2965860, MCP-stdio only). That lane's full validation lands **post-promote by design**; blocked state is expected, not a defect.
+Reason (precise): dev opendesign MCP row carries only `OD_DAEMON_URL`; `BYOK_BASE_URL`/`BYOK_MODEL` not provisioned and `BYOK_API_KEY` not bound via kms_attach — per instruction, credentials were NOT fabricated or copied from live. OD daemon confirmed listening (`<host>`:`<port>`, pid 2965860, MCP-stdio only). That lane's full validation lands **post-promote by design**; blocked state is expected, not a defect.
 
 ## ensure.md Validation (Core, blast-radius scoped)
 
@@ -83,7 +83,7 @@ Reason (precise): dev opendesign MCP row carries only `OD_DAEMON_URL`; `BYOK_BAS
 
 ## Environment Remediations (transparent, both gitignored dev artifacts, NOT committed)
 
-1. `rm /home/nea/ensemble-src/test_mcp_servers.db` — stale sqlite fixture (§5).
+1. `rm <abs-path>/test_mcp_servers.db` — stale sqlite fixture (§5).
 2. `.env` + `data_dev/ensemble.json` POSTGRES_PASSWORD `testpw` → `ensemble_dev` (actual working credential for `ensemble` role; `testpw` failed auth → boot blocked; gitignored files). Known sharp edge: dev.sh `set -a; source .env` re-exports .env values over wrapper pre-sets — wrapper env overrides other than ENSEMBLE_SELF_ENV must be made IN .env. LESSONS entry written.
 
 ## Follow-ups (non-blocking, routed)

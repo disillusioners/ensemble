@@ -1,0 +1,5 @@
+tests/tools/test_bash_spawn_stamp.py::TestStampContract::test_explicit_off_byte_identical_env_no_row
+tests/tools/test_bash_spawn_stamp.py::TestWriterUnsetOrdering::test_instance_id_none_never_stamps
+tests/tools/test_proc_secret_env.py::TestProcZeroChange::test_no_overlay_byte_identical_to_p1
+tests/unit/tools/test_instance_tools.py::TestRegistration::test_planner_and_tester_resolve_subtree_messages_via_registry
+tests/unit/tools/test_instance_tools.py::TestSubtreeStatusRegistration::test_leader_planner_tester_opt_in_via_production_seam

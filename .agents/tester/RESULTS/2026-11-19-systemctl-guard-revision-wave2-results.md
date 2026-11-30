@@ -2,7 +2,7 @@
 
 **Verdict: COMPLETE — every A-item closed, 20 mutation legs PROVEN, net-new reds vs base = 0.**
 
-- Worktree `/home/nea/ensemble-src-wt-guard-pipe-shapes`, branch `fix/systemctl-guard-pipe-shapes`
+- Worktree `<worktree>`, branch `fix/systemctl-guard-pipe-shapes`
 - Base `c36c3e07c2f00947cd1257a7d1fc01190c56c376` (== `origin/latest`, unmoved)
 - The three gates: Tester **FAIL** (F-01..F-05) · Reviewer **NEEDS-REVISION** (AG-1..AG-6, CO-1..CO-6) ·
   Tidier **CLEANUP-REQUIRED** (T1..T27). All closed below; the commissioned core was verified correct.
@@ -33,7 +33,7 @@ set: every behaviour change of this revision is enumerated.
 | `env -iS '<mutating>'` - `env -iS<mutating>` | AG-1 (bundled short options) |
 | `sudo env -S '...'` - `nohup env -S '...'` - `timeout 5 env -S '...'` - `if env -S '...'; then ...` | AG-1 (env behind wrappers/keywords) |
 | `systemctl -aP cat stop <unit>` | AG-1/CO-1 (a bundle ending in a value flag) |
-| `cat <<EOF \| cat \| bash` - `\| tee /tmp/x \| bash` - `\| cat \| at now` (mutating body) | AG-2 (heredoc bodies through a pipe) |
+| `cat <<EOF \| cat \| bash` - `\| tee <scratch> \| bash` - `\| cat \| at now` (mutating body) | AG-2 (heredoc bodies through a pipe) |
 | `ssh host <<EOF` (mutating body) | N-03 (a bare ssh host executes the body it is fed) |
 | `xargs systemd-run systemctl restart <unit>` - `xargs su -c '...'` - `xargs ./scripts/stop-...sh` - `xargs xargs ...` | AG-3 (the xargs first-word gate) |
 | `echo 'systemctl clean <unit>' \| bash` - `reenable` - `thaw` | AG-6 (verbs that diverged between the two tables) |
@@ -137,8 +137,8 @@ were re-verified.
 `--leg both` is DELETED (USAGE now says `--leg all`); `git_clean()` requires git's own
 return code to be 0 AND empty output; the child pytest runs with `POSTGRES_*`/`PG*` scrubbed
 per-variable; every leg re-runs the pins POST-RESTORE and requires GREEN; `--worktree` must
-be a linked worktree (a `.git` FILE) — the canonical checkout and `/tmp` are both REFUSED
-(verified live); the header notes that M6a–f were the prior lane's `/tmp`-only legs;
+be a linked worktree (a `.git` FILE) — the canonical checkout and `<scratch>` are both REFUSED
+(verified live); the header notes that M6a–f were the prior lane's `<scratch>`-only legs;
 `EXPECTED` enforces the documented red count.
 
 ## 7. DOCUMENTATION TRUTH (C1, C2, C3, C9, C10, R1, R2, R3)

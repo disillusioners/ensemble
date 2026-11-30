@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Start the TLS edge (8443 -> 8081) with request-header tracing on.
 set -uo pipefail
-FENCE="$(cat /tmp/g1fence.ready)"
-case "$FENCE" in /tmp/g1lv.*) ;; *) echo "FENCE FAIL"; exit 99;; esac
+FENCE="$(cat <scratch>)"
+case "$FENCE" in <scratch>*) ;; *) echo "FENCE FAIL"; exit 99;; esac
 # shellcheck disable=SC1090
 source "$FENCE/state.env"
-WT=/home/nea/ensemble-src-wt-views-session-bypass
+WT=<worktree>
 LOGDIR="$FENCE/logs"
 ss -ltn "sport = :8443" | grep -q LISTEN && { echo "port 8443 busy"; exit 98; }
 EDGE_PORT=8443 UP_PORT=8081 EDGE_DEBUG=1 \
@@ -15,7 +15,7 @@ EDGE_PORT=8443 UP_PORT=8081 EDGE_DEBUG=1 \
 PID=$!
 echo "$PID" > "$FENCE/edge.pid"
 for i in $(seq 1 30); do
-  if curl -sk -o /dev/null --max-time 2 "https://127.0.0.1:8443/views/livez"; then
+  if curl -sk -o /dev/null --max-time 2 "https://<host>:<port>/views/livez"; then
     echo "== edge UP pid=$PID (${i}s)"; exit 0
   fi
   kill -0 "$PID" 2>/dev/null || { echo "== EDGE DIED"; tail -20 "$LOGDIR/edge.log"; exit 97; }

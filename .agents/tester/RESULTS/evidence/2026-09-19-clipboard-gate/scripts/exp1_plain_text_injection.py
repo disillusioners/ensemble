@@ -3,8 +3,8 @@
 import json, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
-DAEMON = "http://127.0.0.1:8090"
-OUT = Path("/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/data-gate-main/scripts/exp1")
+DAEMON = "http://<host>:<port>"
+OUT = Path("<abs-path>")
 TR = []
 def emit(label, status, body):
     TR.append({"label": label, "http_status": status, "body": body})

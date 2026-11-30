@@ -5,13 +5,13 @@ Measured 2026-11-09. All reads; no daemon booted; no binary executed.
 
 --- 1. WORKTREE VENVS (CPython version) ---
 ensemble-src                               Python 3.13.15
-ensemble-src-wt-skill-revival-phase1       Python 3.14.7
-ensemble-src-wt-skill-revival-base1        Python 3.14.7
-ensemble-src-wt-stage-v0297                Python 3.14.7
-ensemble-src-wt-stage-v0296                Python 3.14.7
-ensemble-src-wt-pok                        Python 3.14.7
-ensemble-src-wt-memoir-v2                  Python 3.14.7
-ensemble-src-wt-scripts-pin                (no .venv)
+<worktree>       Python 3.14.7
+<worktree>        Python 3.14.7
+<worktree>                Python 3.14.7
+<worktree>                Python 3.14.7
+<worktree>                        Python 3.14.7
+<worktree>                  Python 3.14.7
+<worktree>                (no .venv)
 
 --- 2. LIVE RELEASE BINARIES (grep -a on bytes; NOT executed) ---
 v0.29.7  size=82029384

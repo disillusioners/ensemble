@@ -1,7 +1,7 @@
 # Merge-Gate Verification — Feature #1 "spawn-time intelligence override"
 
 - **Date**: 2026-09-14 (gate executed 2026-09-13 21:16–21:32 UTC; D-1 re-verification 21:49–21:51 UTC)
-- **Worktree**: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-sio`
+- **Worktree**: `<abs-path>`
 - **Branch / commit under test**: `feature/spawn-intelligence-override` @ `ca86f493` (base `a904374e`, 7 commits); gate RESULTS committed as `4b70d019`; D-1 fixed and re-verified at `3e3c2f2e` (parent `4b70d019`)
 - **Method**: verify-against-real-behavior; 5 parallel worker instances (census / tier-behavior / schema-doc / nudge / boot-smoke) + base-attribution follow-up; read-only gate (tree byte-stable at each tested HEAD throughout)
 - **Workers**: 345cdd2f (census+attribution, re-verify items 2+3), 116d2648 (tier 2-4), b22cef1d (schema 5), a641c8ae (nudge 6), 04f1c875 (boot 7 + 7b re-run), 59745f2e (path-scoped commits)
@@ -14,7 +14,7 @@
 | END (final, post base-attribution teardown) | 21:32:19 | ca86f493, clean | ✓ |
 | Re-verify START/END (W1, W5) | 21:49:02 – 21:50:35 | 3e3c2f2e, clean both ends | ✓ |
 
-Tree byte-identical to each tested HEAD across the entire gate. All ad-hoc artifacts lived in /tmp or as deleted untracked test files; every worker's END pin shows empty `git status --porcelain`.
+Tree byte-identical to each tested HEAD across the entire gate. All ad-hoc artifacts lived in `<scratch>` or as deleted untracked test files; every worker's END pin shows empty `git status --porcelain`.
 
 ## Overall verdict
 
@@ -43,7 +43,7 @@ Tree byte-identical to each tested HEAD across the entire gate. All ad-hoc artif
 
 ### Base attribution (decisive closure) — 43 disputed names vs merge-base a904374e
 
-Method: disposable detached worktree `git worktree add --detach /tmp/sio-base-wt a904374e`, own `uv sync`, provenance proof `daemon.__file__ → /private/tmp/sio-base-wt/daemon/__init__.py`, targeted 21-file run at base (38F/583P, 8.22s) vs identical targeted run at feature (38F/583P, 7.02s) — **fail lists byte-identical**. 3×-solo determinism ladder for names green at base.
+Method: disposable detached worktree `git worktree add --detach <scratch> a904374e`, own `uv sync`, provenance proof `daemon.__file__ → /private<scratch>`, targeted 21-file run at base (38F/583P, 8.22s) vs identical targeted run at feature (38F/583P, 7.02s) — **fail lists byte-identical**. 3×-solo determinism ladder for names green at base.
 
 | Disposition | Count | Names |
 |---|---:|---|
@@ -106,7 +106,7 @@ Corroboration: 3a (one record **per `load_config()` call**) + Item 7b (two recor
 
 ## Item 7 — BOOT SMOKE (disposable-PG): 7a ✅ / 7b ✅ (after D-1 fix) / 7c ✅ / teardown ✅
 
-Disposable PG 14.22 @15432, uvicorn direct boot (no dev.sh) @18080-18082, per-boot `Creating PostgreSQL engine: 127.0.0.1:15432/ensemble_gate*` discriminator present in every boot log.
+Disposable PG 14.22 @15432, uvicorn direct boot (no dev.sh) @18080-18082, per-boot `Creating PostgreSQL engine: <host>:<port>/ensemble_gate*` discriminator present in every boot log.
 
 | Scenario | Boot | Health | `[Config] spawn_intelligence_tier_high_model resolves to` count | Verdict |
 |---|---|---|---|---|
@@ -116,7 +116,7 @@ Disposable PG 14.22 @15432, uvicorn direct boot (no dev.sh) @18080-18082, per-bo
 | 7c `SPAWN_INTELLIGENCE_TIER_HIGH_MODEL=""` | ✓ startup complete | 200 (2s) | **0** | ✅ PASS |
 
 - 7c unset-semantics proof (in-process): `_clean_env_value("") → None` → `_resolve_intelligence_tier_high_model` returns default `'agentic'` (config.py:2383-2401, default at :112); `load_config()` installs `'agentic'`.
-- Teardown (every boot round): uvicorn procs SIGTERM'd by verified PID, `pg_ctl stop`, /tmp artifacts removed, ports 15432/18080-18082 verified free; 8088/8079 never touched.
+- Teardown (every boot round): uvicorn procs SIGTERM'd by verified PID, `pg_ctl stop`, `<scratch>` artifacts removed, ports 15432/18080-18082 verified free; 8088/8079 never touched.
 
 ---
 
@@ -154,7 +154,7 @@ Disposable PG 14.22 @15432, uvicorn direct boot (no dev.sh) @18080-18082, per-bo
 ## Scope & artifacts
 
 - Full 7-item plan executed as specified, then scoped D-1 re-verification (3 checks) at 3e3c2f2e — no scope expansion, no full re-test. All verification read-only at each tested HEAD; the only tree mutations are this RESULTS file (path-scoped commits `4b70d019`, then this amendment on top of `3e3c2f2e`).
-- Disposable artifacts (all removed): /tmp/sio-base-wt (detached base worktree, removed from registry), /tmp PG clusters + DATA_DIRs + boot logs, ad-hoc temp test files (deleted, END pins prove clean `git status --porcelain`).
+- Disposable artifacts (all removed): `<scratch>` (detached base worktree, removed from registry), `<scratch>` PG clusters + DATA_DIRs + boot logs, ad-hoc temp test files (deleted, END pins prove clean `git status --porcelain`).
 
 ## Verdict summary
 

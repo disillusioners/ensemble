@@ -14,7 +14,7 @@ All four deliverables complete. 0 unexplained failures. 2 port-caused test regre
 ## Deliverable 1 — Full-suite regression (0-delta vs 249 budget)
 
 ### Method
-Phase0 scope replicated exactly (15,537 tests / 613 files / 613-file universe from `--collect-only` at HEAD), split into 7 contiguous partitions run in parallel, each on its OWN disposable PG (`ensemble_cpv2_test_p1..p7` — eliminates cross-partition DB interference vs the single-process baseline), each dual-layer timeout (280s script-internal + 300s command-level). Same 16 `--deselect` args as phase0. `-o addopts= --tb=no -q -rfE -p no:cacheprovider`. Artifacts: `/tmp/cpv2_sweep/` (manifests, run scripts, out_p*.txt).
+Phase0 scope replicated exactly (15,537 tests / 613 files / 613-file universe from `--collect-only` at HEAD), split into 7 contiguous partitions run in parallel, each on its OWN disposable PG (`ensemble_cpv2_test_p1..p7` — eliminates cross-partition DB interference vs the single-process baseline), each dual-layer timeout (280s script-internal + 300s command-level). Same 16 `--deselect` args as phase0. `-o addopts= --tb=no -q -rfE -p no:cacheprovider`. Artifacts: `<scratch>` (manifests, run scripts, out_p*.txt).
 
 ### Results
 
@@ -75,7 +75,7 @@ Boot: disposable `ensemble_cpv2_test` (drop/recreate) — daemon booted via dire
 | Blob-prune DRY-RUN | PASS | real factory checkpointer, default args: `{'dry_run': True, 'total_deleted': 0, ...}`; checkpoint_blobs 3012 → 3012 unchanged; DESTRUCTIVE never set |
 | FE smoke | PASS | `npm start` port 4199 → HTTP 200 in ~6s, Angular shell served; clean teardown |
 
-Teardown verified (own PID only, ports 8079/4199 freed, zero residual DB connections). Artifacts: `/tmp/cpv2_e2e/`.
+Teardown verified (own PID only, ports 8079/4199 freed, zero residual DB connections). Artifacts: `<scratch>`.
 
 ## Deliverable 4 — Residual #4: send_message-revive test (LANDED)
 

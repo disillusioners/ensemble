@@ -2,8 +2,8 @@
 
 **Date:** 2026-08-24 (17:00–18:20 UTC)
 **Task:** Empirical reproduction of user report "pause/resume and terminated feature — tree not broadcast" — repro + evidence ONLY, no fixes, no code changes.
-**Method:** 6 sequential phases via 6 worker dispatches (0 direct executions); live dev daemon `./dev.sh` @ port 8079 (pid 12539, boot 17:00:53Z, v0.11.0, postgres). All raw evidence in `/tmp/pause-repro-20260824/` (state.json + ~130 evidence files + full daemon log `dev-daemon.log`, baseline 248 lines → ~3,500).
-**Tree topology used throughout:** project `09b6c42d-5865-404f-b7fa-04dbe816bb11`; root leader `f5e223f1` → children tester `c83b46cd` + developer `73950d87` → grandchild workers under tester (5 across rounds: `41b33442`, `c9b1399b`, `763960eb`, `994369e9`, +1 r4). Delegation rounds kept the tree busy with long sleeps (420–480s).
+**Method:** 6 sequential phases via 6 worker dispatches (0 direct executions); live dev daemon `./dev.sh` @ port 8079 (pid 12539, boot 17:00:53Z, v0.11.0, postgres). All raw evidence in `<scratch>` (state.json + ~130 evidence files + full daemon log `dev-daemon.log`, baseline 248 lines → ~3,500).
+**Tree topology used throughout:** project `<uuid>`; root leader `f5e223f1` → children tester `c83b46cd` + developer `73950d87` → grandchild workers under tester (5 across rounds: `41b33442`, `c9b1399b`, `763960eb`, `994369e9`, +1 r4). Delegation rounds kept the tree busy with long sleeps (420–480s).
 
 ## VERDICT: USER REPORT CONFIRMED — 4 critical propagation defects + 3 secondary bugs
 
@@ -106,21 +106,21 @@
 
 - Dev daemon alive: pid 12539 (uvicorn) / 12534 (dev.sh) — port 8079. **GUARD livelock still polling every ~3s** (work row `d14cbde5`).
 - To clean: stop daemon via TERM on pid 12534→12539 (verify port 8079 first; **NEVER touch 8088**), or run the nuclear cleanup endpoint deliberately.
-- Full log: `/tmp/pause-repro-20260824/dev-daemon.log` (line numbers cited above are absolute in this file).
+- Full log: `<scratch>` (line numbers cited above are absolute in this file).
 
 ## Evidence index
 
-`/tmp/pause-repro-20260824/state.json` (master, 67KB, phase1–phase6 blocks) + `evidence/` (~130 files): `phase2-*` (tree build, 29), `phase3-*` (pause, 22), `phase4-*` (resume, 23), `phase5-*` (stop bug, 29), `phase6{a,b,c}-*` (55). Each claim above cites its phase evidence set; verbatim request/response bodies saved for every API call in every scenario.
+`<scratch>` (master, 67KB, phase1–phase6 blocks) + `evidence/` (~130 files): `phase2-*` (tree build, 29), `phase3-*` (pause, 22), `phase4-*` (resume, 23), `phase5-*` (stop bug, 29), `phase6{a,b,c}-*` (55). Each claim above cites its phase evidence set; verbatim request/response bodies saved for every API call in every scenario.
 
 ## Workers
 
 | Phase | Instance | Status |
 |---|---|---|
-| 1 boot | 4e95e423-323d-4ca1-86b8-f3056bd4a9ab | BOOTED |
-| 2 tree | 15eb9982-483f-4e19-9801-738b4d6324fa | TREE_BUILT |
-| 3 pause | 271035a0-9da1-439b-8814-40882410c906 | PAUSE_EXECUTED |
-| 4 resume | 8b9c4223-661b-44d5-b511-79dbf48ef5b9 | RESUME_EXECUTED |
-| 5 stop | f501820b-8743-487c-89c6-57ebf173faca | TERMINATE_FAILED_AS_TARGETED (→B5) |
-| 6 final | c5a41487-e950-4712-b71f-08e11e8abd8c | A:STRANDED B:CASCADE-BUGS C:AUDITED |
+| 1 boot | `<uuid>` | BOOTED |
+| 2 tree | `<uuid>` | TREE_BUILT |
+| 3 pause | `<uuid>` | PAUSE_EXECUTED |
+| 4 resume | `<uuid>` | RESUME_EXECUTED |
+| 5 stop | `<uuid>` | TERMINATE_FAILED_AS_TARGETED (→B5) |
+| 6 final | `<uuid>` | A:STRANDED B:CASCADE-BUGS C:AUDITED |
 
 No code changes, no commits, no pytest, no fixes applied (per mandate). Quarantine: N/A (no test suite run). ensure.md: N/A (no changed packs — investigation only).

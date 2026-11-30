@@ -46,7 +46,7 @@ Named items, all green: T4/T4-ext refire (TestT4NumeratorBudgetAntiRefire 5 · T
 | `=0` | yaml true | **OFF (env wins)** | both disabled | PASS |
 | `=1` | yaml false | **ON (env wins)** | armed | PASS |
 
-Mechanism (real `load_config(config_path=…)`): resolver `_resolve_proactive_enabled` config.py:2147-2215 · loader call site config.py:2359 · gates: instance_messaging.py:1221 (proactive) + graph.py:2836 (95% hook, called from agent_node :3875) · **CLE handler graph.py:3900-3994 does NOT consult the flag** (grep-verified zero matches in block) and empirically: CLE-path subset 5/5 PASS with `ENSEMBLE_PROACTIVE_COMPACTION=0` (incl. `test_reactive_compaction_success` on real `create_agent_node`). Tier-2 alias `COMPACTION_PROACTIVE_ENABLED` honored; permissive bool vocab (`0/false/no/off` vs `1/true/yes/on`); invalid values raise clear ValueError at boot; empty-string normalization (config.py:1951, :2194). Artifacts: /tmp/pcfg-killswitch/.
+Mechanism (real `load_config(config_path=…)`): resolver `_resolve_proactive_enabled` config.py:2147-2215 · loader call site config.py:2359 · gates: instance_messaging.py:1221 (proactive) + graph.py:2836 (95% hook, called from agent_node :3875) · **CLE handler graph.py:3900-3994 does NOT consult the flag** (grep-verified zero matches in block) and empirically: CLE-path subset 5/5 PASS with `ENSEMBLE_PROACTIVE_COMPACTION=0` (incl. `test_reactive_compaction_success` on real `create_agent_node`). Tier-2 alias `COMPACTION_PROACTIVE_ENABLED` honored; permissive bool vocab (`0/false/no/off` vs `1/true/yes/on`); invalid values raise clear ValueError at boot; empty-string normalization (config.py:1951, :2194). Artifacts: `<scratch>`
 
 ## §4 Mock-Discipline Audit — ✅ CLEAN (0 🔴)
 
@@ -100,4 +100,4 @@ Totals: 15,909 P / 207 F / 34 E / 255 S (+5 xfail); every F/E ledger-attributed.
 3. Quarantine count +2 (1 context-flake family row + 1 WATCH row) — rising flake-family count is a quality signal.
 4. §1 acceptance-test post-trigger mock-surface TypeError — cosmetic, out of chain scope; could be silenced in a follow-up test-infra commit.
 
-Full worker logs: /tmp/pcfg-p{1..12}.log, /tmp/pcfg-killswitch/, /tmp/pcfg-base/ (base worktree).
+Full worker logs: `<scratch>`{1..12}.log, `<scratch>`, `<scratch>` (base worktree).

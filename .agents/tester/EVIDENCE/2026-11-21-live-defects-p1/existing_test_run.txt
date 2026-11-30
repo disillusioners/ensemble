@@ -4,7 +4,7 @@ env: ENSEMBLE_SELF_ENV=dev POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_D
 .....................                                                    [100%]
 =============================== warnings summary ===============================
 .venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
-  /home/nea/ensemble-src-wt-live-defects-p1/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
     from pydantic.v1.fields import FieldInfo as FieldInfoV1
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

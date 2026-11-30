@@ -2,7 +2,7 @@
 
 Runs the FULL `tests/` tree at HEAD and proves **net-new failures = 0** against a BASE commit, with shard-level incremental persistence so a stall never loses work.
 
-> Canonical in-repo version. Supersedes dynamic-skill `9e79ccad-1e2c-456b-8762-82d7f5eeec0f` (DB copy retained for searchability; SUPERSEDED preamble requested via `skill_fix`, pending evolution-lane enablement — not yet applied). Refined 2026-10-31 (commission tiered-gate-doctrine) with the G2 learnings: **fast execution is baked in below — consumers must NOT hand-roll slow runners.** The G2 hand-roll (serial 1300-node shards under 300s caps) cost 9h32m wall, 89 timeout-splits, 36 rc=124 outer kills for a guarantee this recipe produces in ~15–35 min/leg. **Revised v1.0.1 (2026-11-01, Phase-5 feedback — doctrine maintenance):** (a) the ≈9–15 min/leg rate calibration is CORPUS/HOST-DEPENDENT, not a universal constant; (b) projection guard hardened with a ≥1,000-node probe floor + shard-0 re-projection checkpoint after it fired a FALSE 3× breach on the Phase-5 leg (probe rate ~250/min under-projected steady state ~4×; actual 1,021–1,050 nodes/min).
+> Canonical in-repo version. Supersedes dynamic-skill `<uuid>` (DB copy retained for searchability; SUPERSEDED preamble requested via `skill_fix`, pending evolution-lane enablement — not yet applied). Refined 2026-10-31 (commission tiered-gate-doctrine) with the G2 learnings: **fast execution is baked in below — consumers must NOT hand-roll slow runners.** The G2 hand-roll (serial 1300-node shards under 300s caps) cost 9h32m wall, 89 timeout-splits, 36 rc=124 outer kills for a guarantee this recipe produces in ~15–35 min/leg. **Revised v1.0.1 (2026-11-01, Phase-5 feedback — doctrine maintenance):** (a) the ≈9–15 min/leg rate calibration is CORPUS/HOST-DEPENDENT, not a universal constant; (b) projection guard hardened with a ≥1,000-node probe floor + shard-0 re-projection checkpoint after it fired a FALSE 3× breach on the Phase-5 leg (probe rate ~250/min under-projected steady state ~4×; actual 1,021–1,050 nodes/min).
 
 - Tier contract: `.agents/tester/rules/ensure.md` § Gate Tiers (Tier 2 trigger = core-seam path-prefix OR promote-blocking gate; budget ≤ 90 min ADVISORY — breaches are always reported loudly, never silent).
 - Digest comparison: `.agents/tester/skills/failed-digest-equality-gate/`.
@@ -21,11 +21,11 @@ Repo note: a test run appends to the git-tracked `.agents/shared/planning/design
 ```bash
 timeout 180 .venv/bin/python -m pytest --collect-only -q tests/ \
   --ignore=tests/packs \
-  --ignore=tests/e2e/test_context_injection_hybrid.py > /tmp/<run>/nodes.txt
+  --ignore=tests/e2e/test_context_injection_hybrid.py > <scratch><run>/nodes.txt
 ```
 
 - `--ignore=tests/packs` — module-level `sys.exit` guards → INTERNALERROR, aborts collection (the g7 trap).
-- `--ignore=tests/e2e/test_context_injection_hybrid.py` — module-IMPORT-time HTTP GET to `localhost:8079` → collection ERROR (deselection happens AFTER import; the marker filter does NOT save you).
+- `--ignore=tests/e2e/test_context_injection_hybrid.py` — module-IMPORT-time HTTP GET to `<host>:<port>` → collection ERROR (deselection happens AFTER import; the marker filter does NOT save you).
 - Build the node list with `grep '::'`, NOT `grep '^tests/'` — pytest `SyntaxWarning` headers start with `tests/` and are not node ids.
 - Record the collected/deselected counts in the gate report (the slicing proof).
 

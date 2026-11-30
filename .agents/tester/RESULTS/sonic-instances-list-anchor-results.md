@@ -4,7 +4,7 @@
 
 - **Commission:** instances-list-anchor (standard-path verification wave)
 - **Lane:** sonic-tester
-- **Worktree:** `/home/nea/ensemble-src-wt-instances-list-anchor` · branch `feature/instances-list-anchor`
+- **Worktree:** `<worktree>` · branch `feature/instances-list-anchor`
 - **Tip under test:** `7e97be2ff` (= `origin/latest`) · tag `v0.31.51` @ `c1d09bab4` · staged, NOT promoted
 - **Base:** `bcebe7725` (handoff's declared base; verified `bcebe77250ab6ae07212cfafc33b2a8e82608d64`)
 - **HANDOFF-v2:** `.agents/shared/planning/sonic-team/instances-list-anchor/HANDOFF.md`
@@ -79,8 +79,8 @@ ARE inside the gate's scope.
 
 ### Claim 4 — pre-existing reds, base-identity (re-measured, not taken on trust)
 
-The base leg was run in a **read-only `git archive bcebe7725` extract** (`/tmp/sonic-base-leg-ila`);
-`import daemon` was proven to resolve to the BASE tree (`/tmp/sonic-base-leg-ila/daemon/__init__.py`),
+The base leg was run in a **read-only `git archive bcebe7725` extract** (`<scratch>`);
+`import daemon` was proven to resolve to the BASE tree (`<scratch>`),
 not the worktree's editable install.
 
 | Leg | Result | Failing set |
@@ -256,9 +256,9 @@ byte-identical before and after (sha256 `c1b7fdc2bebaf2e3ab93232a3167e09695cdaa8
 | New pack (family semantics, 7 nodes) | `test/packs/sonic_instances_list_anchor_family_unit_test.sh` |
 | Registry rows | `.agents/tester/PACKS.md` — block `sonic-instances-list-anchor-pack-registration-20261124` |
 | This results file | `.agents/tester/RESULTS/sonic-instances-list-anchor-results.md` |
-| Tier-2 sweep evidence | `/tmp/ila-tier2/` (shard logs, `progress.tsv`, `failed_ids.txt`, comparator log `verdict/sweep_digest_verdict.log`, base clone `/tmp/ila-tier2/base-git`) |
-| Base extracts | `/tmp/sonic-base-leg-ila` (gitless, `git archive`), `/tmp/ila-tier2/base-git` (git-aware clone) |
+| Tier-2 sweep evidence | `<scratch>` (shard logs, `progress.tsv`, `failed_ids.txt`, comparator log `verdict/sweep_digest_verdict.log`, base clone `<scratch>`) |
+| Base extracts | `<scratch>` (gitless, `git archive`), `<scratch>` (git-aware clone) |
 
 **Note on scope of writes:** this lane touched `test/packs/`, `.agents/tester/PACKS.md`,
-`.agents/tester/RESULTS/` and `/tmp` only. **No production code, no test code and no daemon code was
+`.agents/tester/RESULTS/` and `<scratch>` only. **No production code, no test code and no daemon code was
 edited** — the tester role never fixes; it reports.

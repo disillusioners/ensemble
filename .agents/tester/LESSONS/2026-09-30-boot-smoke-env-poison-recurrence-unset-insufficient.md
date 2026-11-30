@@ -7,7 +7,7 @@ This is the 3rd event in the family and it FALSIFIES the 2026-09-29 remediation 
 
 Scrubbed-env boot wrapper (standalone `#!/bin/bash`, unset `ENSEMBLE_SELF_ENV ENSEMBLE_UPGRADE_LIVE
 ENSEMBLE_UPGRADE_SCRIPTS_DIR INVOCATION_ID PORT SSL_CERT_* POSTGRES_*`, echo-verify zero survivors)
-STILL resolved `self_env="live"` → `install_dir=/home/nea/agents-ensemble` → appended ONE
+STILL resolved `self_env="live"` → `install_dir=<abs-path>` → appended ONE
 `supervision_boot` advisory entry to the LIVE install's `releases/state.json` at 2026-09-30T00:30:46Z.
 
 ## Root cause — auto-derive reads the FILESYSTEM, not the process env
@@ -31,8 +31,8 @@ export OPENAI_API_KEY=sk-dummy-boot-smoke
 exec bash ./dev.sh
 ```
 
-Hardened template preserved at `/tmp/p3-v166-boot/scrub_and_boot.sh` (copy into the next gate's
-scratch; /tmp is volatile).
+Hardened template preserved at `<scratch>` (copy into the next gate's
+scratch; `<scratch>` is volatile).
 
 ## Damage scope + disposition (3rd event)
 
@@ -46,7 +46,7 @@ scratch; /tmp is volatile).
 1. Scrub (as before) — still mandatory.
 2. **Export `ENSEMBLE_SELF_ENV=dev` explicitly** — unset alone is cosmetic on multi-install hosts.
 3. Post-boot check: `grep -i "install_dir" boot.log` must show `<none — dev/unresolved>` or a
-   /tmp sandbox — if it shows `~/agents-ensemble`, kill YOUR boot only, harden, retry once, disclose.
+   `<scratch>` sandbox — if it shows `~/agents-ensemble`, kill YOUR boot only, harden, retry once, disclose.
 4. Never signal the real 9797/7979 daemons while doing any of this.
 
 ## Companion finding — local PG auth drift recurrence (2nd in 2 days)
@@ -61,4 +61,4 @@ edits, NO .env edits). Owner should find what keeps resetting the local `ensembl
 
 - v0.16.6 gate RESULTS: `RESULTS/2026-09-29-v0166-fix-commission-gate.md` (P3 section)
 - Prior incident: `LESSONS/2026-09-29-agent-shell-env-poison-ENSEMBLE_SELF_ENV.md`
-- Damage evidence: `/tmp/p3-v166-boot/boot-POISONED-attempt.log` (volatile, copied facts above)
+- Damage evidence: `<scratch>` (volatile, copied facts above)

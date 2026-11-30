@@ -40,7 +40,7 @@ Every result is labelled **PRE-UNION BASELINE** (`7b41bf686`) or **UNION GATE** 
 
 Ancestry proof: `merge-base a3a6f99c5 44062a85 → 44062a85`; `a3a6f99c5..HEAD` empty; `44062a85..a3a6f99c5` = 46 commits.
 
-**Tree pinning was mandatory.** The authoring worktree was concurrently used for the union merge (conflict writes 11:23:43 `Makefile`, 11:40:26 `install-dir-guard.sh`; merge committed 11:50:36; test fix-up 12:03:00). All measurement ran in detached trees (`/tmp/ens-union-a3a6f99c5`, `/tmp/mg-probe/pin-head-7b41bf686`), never in `…-wt-make-guard`.
+**Tree pinning was mandatory.** The authoring worktree was concurrently used for the union merge (conflict writes 11:23:43 `Makefile`, 11:40:26 `install-dir-guard.sh`; merge committed 11:50:36; test fix-up 12:03:00). All measurement ran in detached trees (`<scratch>`, `<scratch>`), never in `…-wt-make-guard`.
 
 ---
 
@@ -54,7 +54,7 @@ Ancestry proof: `merge-base a3a6f99c5 44062a85 → 44062a85`; `a3a6f99c5..HEAD` 
 | `tests/unit/test_stop_ensemble_default_guard.py` | 10 passed | **10/10** | ✅ EXACT |
 
 Skip id: `TestSudoArm::test_sudo_form_refuses_without_confirm_and_proceeds_with_it` (host lacks `sudo -n`).
-Import integrity: `.pth` → pin tree; `daemon.__file__` inside pin. `sys.path` filter alone is **vacuous** for `/tmp` trees (no `agents-ensemble` substring) — always assert `daemon.__file__` + the `.pth`.
+Import integrity: `.pth` → pin tree; `daemon.__file__` inside pin. `sys.path` filter alone is **vacuous** for `<scratch>` trees (no `agents-ensemble` substring) — always assert `daemon.__file__` + the `.pth`.
 
 ### 2.2 Regression sweep — 10 packs, A/B, base leg first
 
@@ -81,12 +81,12 @@ BASE suite + HEAD `deploy.sh` → **30/23**; HEAD suite + BASE `deploy.sh` → 5
 **HOLE-B1 — whitespace/metachar `INSTALL_DIR` reaches the unquoted sink.**
 `INSTALL_DIR="<live> "` + `ENSEMBLE_INSTALL_LIVE=1` → guard **allows** (no F-01 arm at `7b41bf686`), and `Makefile:474` `rm -rf $(INSTALL_DIR)` word-splits to the live path. Upstream closed this at `0f60f1ab9`; the union inherits the fix.
 
-**HOLE-B2 — arbitrary command execution:** `INSTALL_DIR="…; touch /tmp/mg-probe/PWNED ;"` → **the injected `touch` RAN** (`PWNED created`). Confined by the probe shim; on the branch the same input reaches the unquoted sink.
+**HOLE-B2 — arbitrary command execution:** `INSTALL_DIR="…; touch <scratch> ;"` → **the injected `touch` RAN** (`PWNED created`). Confined by the probe shim; on the branch the same input reaches the unquoted sink.
 
 **HOLE-B3 — HOME unset ⇒ guard fails OPEN:** `env -u HOME` → guard emits `line 295: HOME: unbound variable` and **exits 0 (allow)**. A guard that crashes must refuse.
 
 **HOLE-B4 — Darwin case variant allowed** (`…/Agents-Ensemble` → rc 0, sentinel deleted).
-**HOLE-B5 — nonexistent intermediate allowed**; **ancestor-of-HOME allowed** (shim blocked `/tmp` and `/tmp/mg-probe` deletes — the shim did 100% of the protective work there).
+**HOLE-B5 — nonexistent intermediate allowed**; **ancestor-of-HOME allowed** (shim blocked `<scratch>` and `<scratch>` deletes — the shim did 100% of the protective work there).
 
 **NOT a hole:** glob (`ENSEMBLE_LIVE_INSTALL_DIRS`) already matched **literally** at the branch.
 
@@ -130,7 +130,7 @@ The raw-value arm is absent at the pin (`GUARD_RAW_VALUE_ARM_HITS=0`) and the si
 1. `a2-uninstall` — the PASS predicate required `ls -A $HOME_DIR` unchanged **and** the sentinel inside `$HOME_DIR/agents-ensemble` gone. Since `INSTALL_DIR` *is* `$HOME_DIR/agents-ensemble`, the pinned `rm -rf $(INSTALL_DIR)` (`:474`) **necessarily** removes an entry from `ls -A $HOME_DIR` ⇒ the PASS branch is **unsatisfiable by construction**. Real containment held: only the fake home affected, shim log empty.
 2. `d2` — bare invocation + confirm var + a **non-existent** default dir ⇒ pinned `stop-ensemble.sh:238` builds its die message with `'$1'` under `set -u`, so it aborts `line 238: $1: unbound variable` (rc 1) instead of a clean refusal. Reproduced independently (same bare call **with** the dir present ⇒ rc 0, `scoping to INSTALL_DIR=…`, nothing to stop). **Same defect exists at the union tip** ⇒ 🟢 minor: a pre-existing message-construction bug on a path the new gate exposes.
 
-Safety receipts: `/tmp` + `/tmp/mg-probe` intact; `~/agents-ensemble` mtime/inode/size **unchanged** (8 entries); daemon PIDs `51569/51591` unchanged; pin sha unchanged + clean; **0 of 10** `make` invocations carried an `INSTALL_DIR` outside `/tmp/mg-probe`; shim log 0 bytes (no rm refusal, no kill/pkill/launchctl/sudo attempt).
+Safety receipts: `<scratch>` + `<scratch>` intact; `~/agents-ensemble` mtime/inode/size **unchanged** (8 entries); daemon PIDs `51569/51591` unchanged; pin sha unchanged + clean; **0 of 10** `make` invocations carried an `INSTALL_DIR` outside `<scratch>`; shim log 0 bytes (no rm refusal, no kill/pkill/launchctl/sudo attempt).
 
 **Caveat — the script's own daemon counter is vacuous on macOS:** `pgrep -f "$HOME/agents-ensemble/(launcher\.sh|ensemble-prod)"` printed `0` before and after while the daemon was demonstrably alive (macOS `pgrep -f` does not match a rewritten argv). The receipt was taken instead by PID + start time (`ps -o pid,lstart`). Do not trust that counter in future runs.
 
@@ -235,7 +235,7 @@ All six carry primary `REFUSING` stderr text (no absence-inference). `u5` metach
 - **A vanished tree is `ENVIRONMENTAL`, never FAIL.** A peer swept the baseline pin mid-run; the spurious `No rule to make target 'uninstall'` was correctly classified as environmental.
 - **`make` does not exit 78.** The guard exits 78; make wraps it as `Error 78` on stderr and exits **2**. Assert **both**.
 - **A PATH shim cannot intercept bash's `kill` builtin** ⇒ `DRY_RUN=1` is the only structural no-signal guarantee for stop-path probes.
-- **`sys.path` substring filters are vacuous for `/tmp` trees** ⇒ assert `daemon.__file__` + the editable `.pth` target.
+- **`sys.path` substring filters are vacuous for `<scratch>` trees** ⇒ assert `daemon.__file__` + the editable `.pth` target.
 - **`git merge-base --is-ancestor A B` is directional** — check **both** ways before concluding "the tip moved".
 - **Report raw counters + failing-id SETS.** Two legs can both read `30 passed / 2 failed` while failing different tests.
 
@@ -249,7 +249,7 @@ All six carry primary `REFUSING` stderr text (no absence-inference). `u5` metach
 
 ## 8. Legacy note
 
-- Branch-baseline probe scripts cleared review with non-blocking advisories: the `rm` shim is physical-only with a broad `/tmp/mg-probe/*` allowlist (safe for today's static inputs, worth hardening before reuse); b4's write-free proof is "no **known** write primitive" (verb list omits `chmod/chown/install`).
+- Branch-baseline probe scripts cleared review with non-blocking advisories: the `rm` shim is physical-only with a broad `<scratch>*` allowlist (safe for today's static inputs, worth hardening before reuse); b4's write-free proof is "no **known** write primitive" (verb list omits `chmod/chown/install`).
 
 ---
 
@@ -450,7 +450,7 @@ absolute path that is not live/demo/protected — the name-prefix sibling rule (
 | 🟠 | `test_release_journal.sh` **cannot complete under the 5-min cap** (23 sections, ~128 s sleeps, two ~145 s boundaries; the O(N) journal fast path is unavailable **in-fixture** — `journal_read.py` is not copied by the fixture) ⇒ the pack is structurally un-runnable in-cap on this host. **Fixture fix:** copy `journal_read.py` (or the pack must be split) |
 | 🟠 | `test_release_journal.sh` `8c` reds: **TZ-SENSITIVE** — the fixture stamps `last_heartbeat` via `strptime` **without** `tzinfo` ⇒ `.timestamp()` reads UTC digits as **local** ⇒ **7 h skew** on `Asia/Ho_Chi_Minh` ⇒ stale-heartbeat reclaim. **Green under `TZ=UTC`** on both trees (identical behaviour). **ATTRIBUTION OPEN (2026-11-10):** the launcher lane is determining **FIXTURE-vs-PRODUCER** — the repo's convention sanctions naive stamps only for PG `timestamp without time zone` columns, whereas `releases/state.json` is **JSON** and should carry offset-aware ISO. Until that lands this row is labelled **TZ-sensitive, producer-vs-fixture UNRESOLVED**; if a producer defect is confirmed it becomes a **PRODUCER** finding (and, if it ships, a new commit + a re-gate leg) — **not** a fixture red. Final-leg action: re-check the `8c` reds under `TZ=UTC` at the final tip (they should be green, being TZ-sensitive); if a producer defect is confirmed, keep them labelled **producer**. |
 | 🟡 | `test_deploy.sh` fixture omits `scripts/upgrade/lib.sh` ⇒ the deploy/stop phase fails for fixture reasons on both legs ⇒ **that phase is validated by nothing**; 1 of its 3 reds is a separate **stale oracle** (the generator appends a 2-line `PLANE_MCP_WORKSPACE_SLUG=e2e` pin ⇒ `'='` count 11 vs oracle 9) |
-| 🟡 | `test_promote_plugin_staleness.sh` writes **3 hardcoded global `/tmp` paths** outside its mktemp sandbox ⇒ **two concurrent runs corrupt each other's section-7 assertions** |
+| 🟡 | `test_promote_plugin_staleness.sh` writes **3 hardcoded global `<scratch>` paths** outside its mktemp sandbox ⇒ **two concurrent runs corrupt each other's section-7 assertions** |
 | 🟡 | `test_rollback_target.sh`: C6 = **fixture gap** (no `releases/v-prev/manifest.json`); C7 = **stale window**; and C7's paired negative assert passes **vacuously** (token absent from the whole file) |
 | 🟡 | `test_supervision_stop_handback.sh`: 4 systemd arms (A/B/C/D′ = **135 assertion sites**) are **fenced out on this host** (macOS) ⇒ the A/B covers the **macOS-executable arms only** (A′ 13 sites + D 5 sites = **18 = the reported PASS count exactly** — an arithmetic proof of the executed span). **CORRECTION (2026-11-10):** the nested `P3-PIN-09-base` red-at-base arm is **not** merely "not exercised because `HB_BASE_LIBSH` wasn't supplied" — it sits **inside** D′'s `HOST_HAS_SYSTEMD` gate (pack lines 1261-1405), so that knob is **irrelevant on this host**: re-running with `HB_BASE_LIBSH` supplied yields the identical 4 skips and no `P3-PIN-09-base` line ⇒ SKIP is always exactly **4**, never 5, and this pack **cannot** produce red-at-base evidence for P3-PIN-09 on macOS. |
 | 🟢 | `test_bounded_subprocess_waits.sh` 2 reds are **host-conditioned** (no systemd ⇒ pid-scoped degradation) and 2 skips are the matching host fences |
@@ -515,9 +515,9 @@ classifier first line) ⇒ **zero prior refusal moved**; 22 new rows added. All 
 remain **quoted** (`:328/:333/:383/:532`; the bare `rm -rf $(INSTALL_DIR)` at `:523` is a **comment**).
 
 **The single mismatch is the brief's own expectation, not a guard defect.** `c32` —
-`INSTALL_DIR=/tmp/mg-probe/fakehome-c32/../../etc-ish` ⇒ **rc 0 (ALLOWED)**, not 78. Mechanism: F-05
+`INSTALL_DIR=<scratch>` ⇒ **rc 0 (ALLOWED)**, not 78. Mechanism: F-05
 canonicalisation resolves the longest-existing prefix physically and folds `..` lexically, landing on
-`/private/tmp/etc-ish` — a well-formed absolute path that is neither live, demo, nor protected, and neither
+`/private<scratch>` — a well-formed absolute path that is neither live, demo, nor protected, and neither
 an ancestor of nor inside a protected tree ⇒ no arm fires. **Only `..` spellings that LAND ON a protected
 tree refuse:** `…/fakehome-c32/../../..` → `/` → **STRUCTURAL-CONTAINS 78** (`c32a`); `…/ghost/../agents-ensemble`
 → **LIVE 78** (`c32b`). **There is no dotdot-escape arm at any of the three tips** — not a union regression;
@@ -702,7 +702,7 @@ itself (still refused by default, opened only by its own confirm var).
 | 🟠 | `8c` reds: TZ-sensitive — **SETTLED FIXTURE-SIDE** (launcher lane trace); see §7.8 |
 | 🟠 | **SINGLE DEFERRED FOLLOW-UP (ruled 2026-11-10 — bundle these, do not split):** **(a)** naive→aware epoch conversion — `.replace(tzinfo=datetime.timezone.utc)` at `tests/test_release_journal.sh:924`; **(b)** the fake-repo fixture must copy `daemon/tools/upgrade_tools.py` into `FAKE_REPO` (so the 25-red cascade becomes meaningful rather than ambient); **plus** note the standing `timeout 850` contract wherever the 300 s cap is asserted. Both defects are the same class (fixture fidelity in the adopter family) and both move pack counts ⇒ applying them requires a PACKS row refresh **and** a re-gate. **Not applied in this gate.** |
 | 🟡 | `test_deploy.sh` fixture omits `scripts/upgrade/lib.sh` ⇒ the deploy/stop phase is validated by nothing; 1 of its 3 reds is a separate **stale oracle** (generator appends 2 `=`-bearing lines ⇒ 11 vs 9) |
-| 🟡 | `test_promote_plugin_staleness.sh` writes **3 hardcoded global `/tmp` paths** outside its sandbox ⇒ two concurrent runs corrupt each other's section-7 assertions |
+| 🟡 | `test_promote_plugin_staleness.sh` writes **3 hardcoded global `<scratch>` paths** outside its sandbox ⇒ two concurrent runs corrupt each other's section-7 assertions |
 | 🟡 | `test_rollback_target.sh`: C6 = **fixture gap** (no `releases/v-prev/manifest.json`; proven sole cause by a 2×2 counterfactual — `lib.sh` absence is provably non-causal); C7 = **stale window**; C7's paired negative assert passes **vacuously** |
 | 🟡 | `test_supervision_stop_handback.sh`: 4 systemd arms (135 assertion sites) fenced out on macOS ⇒ the A/B covers the macOS-executable arms only (A′ 13 + D 5 = 18 = the reported PASS count exactly); the nested `P3-PIN-09-base` arm sits **inside** the D′ fence ⇒ it cannot produce red-at-base evidence on macOS at all |
 | 🟢 | `test_install_root_layer1.sh` is a **no-regression gate only** (its `eval`'d subjects are byte-identical base↔tip) — not guard coverage |

@@ -3,7 +3,7 @@
 Reusable knowledge for future live-install smoke passes on promote. Sourced from workers bd1e68f8 / 5a25787c / b113b12d during the READ-ONLY v0.18.0 compensating smoke.
 
 ## 1. The live release is a PyInstaller binary — there is no plain `daemon/` tree
-- `/home/nea/agents-ensemble/releases/vX.Y.Z/ensemble-prod` (stripped ELF, ~73MB). Packaged-code verification requires CArchive/PYZ extraction (worker pattern saved as skill `pyinstaller-release-readonly-forensics`, id ccaf2483; extraction to /tmp only).
+- `<abs-path>` (stripped ELF, ~73MB). Packaged-code verification requires CArchive/PYZ extraction (worker pattern saved as skill `pyinstaller-release-readonly-forensics`, id ccaf2483; extraction to `<scratch>` only).
 - PYZ modules marshal-load only under the build's Python (3.14) — a 3.13 host cannot unmarshal the PYZ; CArchive-level SQL/migration files still extract fine.
 
 ## 2. Plugin registry is a FILESYSTEM boot-scan, not a DB table
@@ -21,8 +21,8 @@ Reusable knowledge for future live-install smoke passes on promote. Sourced from
 - Boot-timeline reconstruction: `releases/state.json` `history` events (`supervision_boot`, `commit`) + `journalctl -u ensemble-main.service` + `/livez` `uptime_seconds` back-calculation — all three must agree. On 2026-10-07 the state.json `supervision_boot 12:34:59Z` belonged to a PRIOR session; the live daemon booted 13:22:26Z (flip commit 13:19:58Z with MANUAL RECOVERY stamp).
 
 ## 5. Access patterns (read-only discipline)
-- Live HTTP: port **9797** (`PORT` in install `.env`; confirm with `ss -ltnp` — listener held by the uvicorn worker child, parent+child both `ensemble-prod`). Demo daemon is separate on `127.0.0.1:7979`. `/api/plugins*`, `/api/ports`, `/api/tools` return 404 — the plugin lane is agent-tool-lane only, no HTTP surface.
-- Live DB: `POSTGRES_*` from `/home/nea/agents-ensemble/.env` → `ensemble_prod` @ 10.44.0.2. Use `PGOPTIONS='-c default_transaction_read_only=on' psql` + `timeout 60`; mask secrets.
+- Live HTTP: port **9797** (`PORT` in install `.env`; confirm with `ss -ltnp` — listener held by the uvicorn worker child, parent+child both `ensemble-prod`). Demo daemon is separate on `<host>:<port>`. `/api/plugins*`, `/api/ports`, `/api/tools` return 404 — the plugin lane is agent-tool-lane only, no HTTP surface.
+- Live DB: `POSTGRES_*` from `<abs-path>` → `ensemble_prod` @ 10.44.0.2. Use `PGOPTIONS='-c default_transaction_read_only=on' psql` + `timeout 60`; mask secrets.
 - Port 8088 = ensemble self-system — never kill; also never kill anything during read-only smokes.
 
 ## 6. Known live findings carried into future runs (until fixed)

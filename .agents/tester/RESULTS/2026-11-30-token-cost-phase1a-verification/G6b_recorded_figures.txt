@@ -1,0 +1,102 @@
+==== phase1a_current_tokens.json top keys: ['basis', 'basis_1a', 'blueprint_fallback_rate', 'blueprint_per_role', 'blueprint_real_set_fixture', 'blueprint_real_set_per_role', 'blueprint_receivers', 'blueprint_synthetic_pin', 'context_block_tokens', 'docstring_tokens', 'fc9_per_role', 'schema_tokens_per_role', 'target_tool_schema_tokens']
+  basis_1a.context_messages_file = <worktree>/daemon/services/context_messages.py
+  basis_1a.repo_root = <worktree>
+  basis_1a.mode = current progressive= 1
+  aggregate: {"band_ceiling_o200k_base": 3452, "band_denominator_o200k_base": 6905, "band_mean_within_ceiling": true, "corpus_size": 28, "eligible_roles": 47, "fallback_count": 4, "fallback_rate": 0.14285714285714285, "full_block_cl100k_base_tokens": 6862, "full_block_o200k_base_tokens": 6903, "mean_reduction_vs_full_block_pct": 51.985, "roles_identical": true, "rule1_fallback_count": 4, "scoped_tokens_cl100k_base": {"best": 1484, "count": 28, "mean": 3293.107, "median": 2696.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 1501, "count": 28, "mean": 3314.464, "median": 2716.5, "worst": 6903}}
+  corpus entries: 28 manifest_sha: 53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60
+  real_set_fixture: {"path": "<worktree>/tests/benchmarks/fixtures/blueprints/real-matched-set.json", "row_count": 5, "sha256": "1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd", "sha256_verified": true}
+  synthetic_pin: {"actual_chars": 25161, "actual_cl100k_base_tokens": 4464, "actual_o200k_base_tokens": 4463, "actual_sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353", "expected_chars": 25161, "expected_cl100k_base_tokens": 4464, "expected_sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353", "passed": true, "render": "full verbatim (ENSEMBLE_BLUEPRINT_PROGRESSIVE=0, scope switch off)"}
+  eligible roles: 47 ['aegis', 'approver', 'approver[v2]', 'architect', 'ari', 'canary', 'charter', 'coder', 'cracker', 'critic', 'designer', 'developer', 'developer[v2]', 'devops', 'doc-maintainer']
+    leader {"fallback_count": 4, "fallback_rate": 0.14285714285714285, "full_block_o200k_base_tokens": 6903, "scoped_tokens_cl100k_base": {"best": 1484, "count": 28, "mean": 3293.107, "median": 2696.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 1501, "count": 28, "mean": 3314.464, "median": 2716.5, "worst": 6903}}
+    developer {"fallback_count": 4, "fallback_rate": 0.14285714285714285, "full_block_o200k_base_tokens": 6903, "scoped_tokens_cl100k_base": {"best": 1484, "count": 28, "mean": 3293.107, "median": 2696.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 1501, "count": 28, "mean": 3314.464, "median": 2716.5, "worst": 6903}}
+    reviewer {"fallback_count": 4, "fallback_rate": 0.14285714285714285, "full_block_o200k_base_tokens": 6903, "scoped_tokens_cl100k_base": {"best": 1484, "count": 28, "mean": 3293.107, "median": 2696.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 1501, "count": 28, "mean": 3314.464, "median": 2716.5, "worst": 6903}}
+    tester {"fallback_count": null, "fallback_rate": null, "full_block_o200k_base_tokens": null, "scoped_tokens_cl100k_base": null, "scoped_tokens_o200k_base": null}
+==== phase1a_baseline_tokens.json top keys: ['basis', 'basis_1a', 'blueprint_fallback_rate', 'blueprint_per_role', 'blueprint_real_set_fixture', 'blueprint_real_set_per_role', 'blueprint_receivers', 'blueprint_synthetic_pin', 'context_block_tokens', 'docstring_tokens', 'fc9_per_role', 'schema_tokens_per_role', 'target_tool_schema_tokens']
+  basis_1a.context_messages_file = <worktree>/daemon/services/context_messages.py
+  basis_1a.repo_root = <worktree>
+  basis_1a.mode = baseline progressive= 0
+  aggregate: {"band_ceiling_o200k_base": 3452, "band_denominator_o200k_base": 6905, "band_mean_within_ceiling": false, "corpus_size": 28, "eligible_roles": 47, "fallback_count": 28, "fallback_rate": 1.0, "full_block_cl100k_base_tokens": 6862, "full_block_o200k_base_tokens": 6903, "mean_reduction_vs_full_block_pct": 0.0, "roles_identical": true, "rule1_fallback_count": 4, "scoped_tokens_cl100k_base": {"best": 6862, "count": 28, "mean": 6862.0, "median": 6862.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 6903, "count": 28, "mean": 6903.0, "median": 6903.0, "worst": 6903}}
+  corpus entries: 28 manifest_sha: 53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60
+  real_set_fixture: {"path": "<worktree>/tests/benchmarks/fixtures/blueprints/real-matched-set.json", "row_count": 5, "sha256": "1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd", "sha256_verified": true}
+  synthetic_pin: {"actual_chars": 25161, "actual_cl100k_base_tokens": 4464, "actual_o200k_base_tokens": 4463, "actual_sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353", "expected_chars": 25161, "expected_cl100k_base_tokens": 4464, "expected_sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353", "passed": true, "render": "full verbatim (ENSEMBLE_BLUEPRINT_PROGRESSIVE=0, scope switch off)"}
+  eligible roles: 47 ['aegis', 'approver', 'approver[v2]', 'architect', 'ari', 'canary', 'charter', 'coder', 'cracker', 'critic', 'designer', 'developer', 'developer[v2]', 'devops', 'doc-maintainer']
+    leader {"fallback_count": 28, "fallback_rate": 1.0, "full_block_o200k_base_tokens": 6903, "scoped_tokens_cl100k_base": {"best": 6862, "count": 28, "mean": 6862.0, "median": 6862.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 6903, "count": 28, "mean": 6903.0, "median": 6903.0, "worst": 6903}}
+    developer {"fallback_count": 28, "fallback_rate": 1.0, "full_block_o200k_base_tokens": 6903, "scoped_tokens_cl100k_base": {"best": 6862, "count": 28, "mean": 6862.0, "median": 6862.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 6903, "count": 28, "mean": 6903.0, "median": 6903.0, "worst": 6903}}
+    reviewer {"fallback_count": 28, "fallback_rate": 1.0, "full_block_o200k_base_tokens": 6903, "scoped_tokens_cl100k_base": {"best": 6862, "count": 28, "mean": 6862.0, "median": 6862.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 6903, "count": 28, "mean": 6903.0, "median": 6903.0, "worst": 6903}}
+    tester {"fallback_count": null, "fallback_rate": null, "full_block_o200k_base_tokens": null, "scoped_tokens_cl100k_base": null, "scoped_tokens_o200k_base": null}
+==== phase1a_progressive_off_tokens.json top keys: ['basis', 'basis_1a', 'blueprint_fallback_rate', 'blueprint_per_role', 'blueprint_real_set_fixture', 'blueprint_real_set_per_role', 'blueprint_receivers', 'blueprint_synthetic_pin', 'context_block_tokens', 'docstring_tokens', 'fc9_per_role', 'schema_tokens_per_role', 'target_tool_schema_tokens']
+  basis_1a.context_messages_file = <worktree>/daemon/services/context_messages.py
+  basis_1a.repo_root = <worktree>
+  basis_1a.mode = current progressive= 0
+  aggregate: {"band_ceiling_o200k_base": 3452, "band_denominator_o200k_base": 6905, "band_mean_within_ceiling": false, "corpus_size": 28, "eligible_roles": 47, "fallback_count": 28, "fallback_rate": 1.0, "full_block_cl100k_base_tokens": 6862, "full_block_o200k_base_tokens": 6903, "mean_reduction_vs_full_block_pct": 0.0, "roles_identical": true, "rule1_fallback_count": 4, "scoped_tokens_cl100k_base": {"best": 6862, "count": 28, "mean": 6862.0, "median": 6862.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 6903, "count": 28, "mean": 6903.0, "median": 6903.0, "worst": 6903}}
+  corpus entries: 28 manifest_sha: 53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60
+  real_set_fixture: {"path": "<worktree>/tests/benchmarks/fixtures/blueprints/real-matched-set.json", "row_count": 5, "sha256": "1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd", "sha256_verified": true}
+  synthetic_pin: {"actual_chars": 25161, "actual_cl100k_base_tokens": 4464, "actual_o200k_base_tokens": 4463, "actual_sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353", "expected_chars": 25161, "expected_cl100k_base_tokens": 4464, "expected_sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353", "passed": true, "render": "full verbatim (ENSEMBLE_BLUEPRINT_PROGRESSIVE=0, scope switch off)"}
+  eligible roles: 47 ['aegis', 'approver', 'approver[v2]', 'architect', 'ari', 'canary', 'charter', 'coder', 'cracker', 'critic', 'designer', 'developer', 'developer[v2]', 'devops', 'doc-maintainer']
+    leader {"fallback_count": 28, "fallback_rate": 1.0, "full_block_o200k_base_tokens": 6903, "scoped_tokens_cl100k_base": {"best": 6862, "count": 28, "mean": 6862.0, "median": 6862.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 6903, "count": 28, "mean": 6903.0, "median": 6903.0, "worst": 6903}}
+    developer {"fallback_count": 28, "fallback_rate": 1.0, "full_block_o200k_base_tokens": 6903, "scoped_tokens_cl100k_base": {"best": 6862, "count": 28, "mean": 6862.0, "median": 6862.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 6903, "count": 28, "mean": 6903.0, "median": 6903.0, "worst": 6903}}
+    reviewer {"fallback_count": 28, "fallback_rate": 1.0, "full_block_o200k_base_tokens": 6903, "scoped_tokens_cl100k_base": {"best": 6862, "count": 28, "mean": 6862.0, "median": 6862.0, "worst": 6862}, "scoped_tokens_o200k_base": {"best": 6903, "count": 28, "mean": 6903.0, "median": 6903.0, "worst": 6903}}
+    tester {"fallback_count": null, "fallback_rate": null, "full_block_o200k_base_tokens": null, "scoped_tokens_cl100k_base": null, "scoped_tokens_o200k_base": null}
+=== calibration top keys: ['artifact', 'created_at', 'frozen_tau', 'scorer_id', 'scorer_description', 'deviation_from_plan_reference_tau', 'tuning_set', 'tokenizer_encodings', 'production_budget', 'full_block_reference', 'band', 'sweep', 'notes', 'corpus_scrub']
+{
+ "artifact": "blueprint scope-trim calibration (Phase 1a, T3b)",
+ "band": {
+  "ac13_met": true,
+  "ceiling_o200k_base": 3452,
+  "denominator_o200k_base": 6905,
+  "evaluated_on": "the committed REAL task-text corpus (28 texts, manifest order), REAL 5-set fixture",
+  "fallback_rate_pct": 14.286,
+  "individual_pct_at_or_below_ceiling_o200k_base": 67.857,
+  "mean_cl100k_base": 3293.107,
+  "mean_o200k_base": 3314.464,
+  "median_cl100k_base": 2696.0,
+  "median_o200k_base": 2716.5,
+  "reduction_vs_full_block_pct_o200k_base": 51.985,
+  "worst_case_is_full_block_by_construction": true,
+  "worst_cl100k_base": 6862,
+  "worst_o200k_base": 6903
+ },
+ "corpus_scrub": {
+  "note": "The measurement corpus and fixture this artifact describes are SCRUBBED: identifiers, ports and UUIDs are replaced by placeholders (<project-uuid>, <port>, <worktree>, <blueprint-id>); internal project vocabulary is RETAINED DELIBERATELY because it is the measurement signal the blueprint scoper matches against. The corpus is kept IN-TREE (not moved out-of-tree) because an out-of-tree fixture makes the suite non-reproducible on a plain clone - the same defect class the Reviewer blocked on (a committed test hardcoding a worktree prefix, failing wholesale outside this box).",
+  "rationale_for_in_tree": "Reproducibility on a plain clone: an out-of-tree fixture breaks the suite for every clone that lacks the fixture path.",
+  "scrub_date": "2026-11-30",
+  "scrub_pattern_set": "tc-p1a-fixture-scrub-v1",
+  "scrub_pattern_set_classes": [
+   "absolute_worktree_path",
+   "absolute_host_path",
+   "host_port_literal",
+   "bare_port_number",
+   "ipv4_literal",
+   "uuid",
+   "blueprint_row_id",
+   "blueprint_id_in_text"
+  ],
+  "scrubbed": true
+ },
+ "created_at": "2026-11-30T07:37:23+00:00",
+ "deviation_from_plan_reference_tau": {
+  "evidence": "the sweep below is the evidence; 0.70 is the LOWEST swept tau that meets the mean ceiling",
+  "flagged": true,
+  "frozen_tau": 0.7,
+  "plan_reference_tau": 0.4,
+  "why": "tau is a MIN-score threshold: tau 0.40 retains MORE paragraphs (the LESS aggressive cut) and tau 0.70 retains FEWER (the MORE aggressive cut). Our 28-text real corpus requires a HIGHER tau than the plan's 0.40, because a LOWER tau keeps more paragraphs => a bigger render => the band is missed. The rails are intact and the band is met (0.70 is the LOWEST swept value that lands the AC13 mean ceiling). Section 4.3 sanctioned deviation ('tau ENVELOPE, not a hard-coded value')."
+ },
+ "frozen_tau": 0.7,
+ "full_block_reference": {
+  "chars": 27494,
+  "render": "today's full verbatim block (the fail-open target of every rule)",
+  "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+  "tokens_cl100k_base": 6862,
+  "tokens_o200k_base": 6903
+ },
+ "notes": [
+  "The sweep calls the PRODUCTION scoper (daemon/services/_blueprint_scope.py) with a tau override; production always uses the frozen constant.",
+  "A fallback is a corpus text whose scoped render is byte-identical to the full block (i.e. some section 4.5 rule fired).",
+  "The worst case is the full block by construction (the fallback texts).",
+  "The band is a MEAN, not a per-entry guarantee: the individual percentage at or below the ceiling is reported per tau.",
+  "Rule 4 (scoper exception), rule 5 (kill switch off), rule 7 (ambiguous capability) and rule 3 (scoping bought nothing) are role/state-driven, not tau-driven; they never fire on this corpus.",
+  "Rule 8 (oversized retained paragraph) measures on the cl100k_base basis only \u2014 see the production_budget block. No paragraph in the committed fixture exceeds the shortcut threshold, so rule 8 never fires on this corpus and the render is basis-independent."
+ ],
+ "production_budget": {
+  "basis": "cl100k_base",
+  "derivation": "the plan's \u00a74.5 budget is 3,452 \u2212 1,096 = 2,356 on the o200k_base basis; the PRODUCTION scoper measures with cl100k_base ONLY (the encoder the daemon already resolves in-process at boot), so the constant is the 

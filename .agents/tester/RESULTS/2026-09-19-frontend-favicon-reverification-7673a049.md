@@ -34,7 +34,7 @@ Fallback fix goes back to the developer. Worker's options, least→most invasive
 Any chosen fallback needs a follow-up run in this same harness.
 
 ## Environment hygiene
-Main checkout (foreign session) untouched; worktree /tmp/agents-ens-icon-verify2 removed; port 10091 freed; 8088 never touched. Runtime ~4 min.
+Main checkout (foreign session) untouched; worktree `<scratch>` removed; port 10091 freed; 8088 never touched. Runtime ~4 min.
 
 ## Overall Status
 - SVG-FETCH GATE: ❌ FAIL (merge-blocking per caller's definition)

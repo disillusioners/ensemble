@@ -1,0 +1,14 @@
+=== TEARDOWN 2026-11-30T08:26:39Z ===
+--- removing scratch worktree <scratch> (mine; <scratch> belongs to another lane and is untouched) ---
+worktree remove rc=0
+--- proof 1: worktree list entries matching tc-p1a-base-matrix ---
+0
+--- proof 2: directory gone? ---
+DIR GONE: <scratch>
+--- proof 3: the OTHER lane's worktree untouched ---
+(other lane's <scratch> not listed)
+--- proof 4: git status of WT (no tracked file touched) ---
+ M .agents/tidier/notes.md
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/
+--- proof 5: HEAD unchanged ---
+d1b7b0f8e98c8999888b4e2b4341ef86becc6970

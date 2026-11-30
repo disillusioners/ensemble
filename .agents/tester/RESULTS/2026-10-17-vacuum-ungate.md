@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-17
 **Commission:** TEST-ONLY certification of commit `31bedca78` ("fix(maintenance): ungate checkpoint-cleanup step-2 continue on zero-reclaimable dry run")
-**Worktree:** `/home/ensemble-worktrees/vacuum-ungate-20261017` · branch `feature/maintenance-vacuum-ungate` · base `030f87ce1` (= latest)
+**Worktree:** `<abs-path>` · branch `feature/maintenance-vacuum-ungate` · base `030f87ce1` (= latest)
 **Change shape:** 3 files, all in `frontend/src/app/pages/maintenance/checkpoint-cleanup/` (component.ts, component.spec.ts, component.html) +37/−15. `canContinueFromStep2()` return flipped `(dry.would_delete_count ?? 0) > 0` → `true`; guards preserved (`!dry || dryRunning || executing | isRunInFlight → false`). Backend untouched.
 **VERDICT: 🟢 PASS** — all commissioned lanes green; original user scenario validated dynamically at DEPTH-2 in a real browser.
 
@@ -17,7 +17,7 @@ Small/isolated change: 1 commit, FE-only, single wizard component family, no arc
 
 ### 1. FE jest — checkpoint-cleanup family + maintenance module (worker 66945f4e, skill test-pack-execution)
 ```
-cd /home/ensemble-worktrees/vacuum-ungate-20261017/frontend && timeout 120 ./node_modules/.bin/jest --testPathPatterns='checkpoint-cleanup' --no-coverage
+cd <abs-path> && timeout 120 ./node_modules/.bin/jest --testPathPatterns='checkpoint-cleanup' --no-coverage
 → Test Suites: 2 passed, 2 total / Tests: 174 passed, 174 total (6.412s) — component 123 + service 51
 cd ... && timeout 120 ./node_modules/.bin/jest src/app/pages/maintenance --no-coverage
 → Test Suites: 4 passed, 4 total / Tests: 230 passed, 230 total (6.311s)
@@ -45,14 +45,14 @@ Matrix vs commission list:
 .venv/bin/pytest "tests/integration/test_maintenance_checkpoint_cleanup_api.py::TestExecuteIntegration::test_execute_zero_refs_no_mass_delete" --override-ini="addopts=" -m integration -q --tb=short
 → PASSED [100%] / 1 passed, 1 warning in 5.19s (exit 0)
 ```
-On disposable PG16 scratch (mktemp `/tmp/vu-pg-*`, initdb -A trust @127.0.0.1:15435, full lifecycle: start → run → stop → port-freed-verified → dir removed). Fixture contract discovered: reads **`PG_TEST_*`** env (file :136), NOT `POSTGRES_*`; creates per-test `ensemble_blob_prune_<uuid>` DBs and self-asserts `"ensemble_prod" not in dsn`.
+On disposable PG16 scratch (mktemp `<scratch>*`, initdb -A trust @`<host>`:`<port>`, full lifecycle: start → run → stop → port-freed-verified → dir removed). Fixture contract discovered: reads **`PG_TEST_*`** env (file :136), NOT `POSTGRES_*`; creates per-test `ensemble_blob_prune_<uuid>` DBs and self-asserts `"ensemble_prod" not in dsn`.
 **FENCE CATCH (record as standing lesson):** parent shell inherited LIVE `POSTGRES_HOST=10.44.0.2 / POSTGRES_DB=ensemble_prod`; first attempt failed the fence assertion; full `env -u POSTGRES_* -u PG* -u DATABASE_URL*` scrub applied before the real run. Live PG never touched.
 
 ### 5. Web UI check — focused e2e, DEPTH-2 (worker 4273756d, skill e2e-test)
 New spec `frontend/e2e/maintenance-vacuum-ungate-zero.spec.ts` (w8/w9) run via the dedicated harness:
 ```
 cd frontend && timeout 300 env -u SSL_CERT_FILE -u SSL_CERT_DIR ENSEMBLE_SELF_ENV=dev \
-  ENSEMBLE_DB_DSN=postgresql://…127.0.0.1:15432/ensemble_e2e_maint_vacuum_ungate \
+  ENSEMBLE_DB_DSN=postgresql://…<host>:<port>/ensemble_e2e_maint_vacuum_ungate \
   DISPOSABLE_DB=ensemble_e2e_maint_vacuum_ungate OPENAI_API_KEY=e2e-placeholder-key-not-used \
   PATH="/usr/lib/postgresql/16/bin:$HOME/.local/bin:$PATH" \
   npx playwright test --config playwright.maintenance.config.ts --project maintenance -g "vacuum-ungate"

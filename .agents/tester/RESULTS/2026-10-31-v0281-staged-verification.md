@@ -5,11 +5,11 @@
 **Trust boundary**: the functional gate at source level PASSED (evidence commit `e0a7347f6`, swept into the staged tree via merge `a65dfcc24`). Per the task scope, functional claims are NOT re-verified here; this gate is the STAGED ARTIFACT only.
 
 ## Coordinates (read-only respected)
-- Staged release dir: `/home/nea/agents-ensemble/releases/v0.28.1` (READ-ONLY — never written/deleted/killed).
+- Staged release dir: `<abs-path>` (READ-ONLY — never written/deleted/killed).
 - Live: symlink `current → releases/v0.28.0`; live daemon :9797 (livez v0.28.0). Touched only via GET + sha256/readlink.
-- Merge worktree: `/home/nea/ensemble-src-wt-merge-v0281 @ b56444244` (KEPT for ceremony — not moved/committed/cleaned).
-- Feature worktree: `/home/nea/ensemble-src-wt-restart-livelock @ 4be66e44c` (untouched — verified HEAD + clean).
-- Staged artifact is Python 3.14 (`pyvers=314`); Python-3.13 interpreter CANNOT read its CArchive/bytecode. All artifact-level reads used the uv-managed interpreter `/home/nea/.local/share/uv/python/cpython-3.14-linux-x86_64-gnu/bin/python3.14`; dual-reader cross-validation (3.13 vs 3.14) applied where a python read mattered. Main-venv 3.13 used for pure hashing/git/prompt-baseline.
+- Merge worktree: `<worktree> @ b56444244` (KEPT for ceremony — not moved/committed/cleaned).
+- Feature worktree: `<worktree> @ 4be66e44c` (untouched — verified HEAD + clean).
+- Staged artifact is Python 3.14 (`pyvers=314`); Python-3.13 interpreter CANNOT read its CArchive/bytecode. All artifact-level reads used the uv-managed interpreter `<abs-path>`; dual-reader cross-validation (3.13 vs 3.14) applied where a python read mattered. Main-venv 3.13 used for pure hashing/git/prompt-baseline.
 
 ## S1 — Artifact Integrity: PASS
 
@@ -17,7 +17,7 @@
 | Source | sha256 |
 |---|---|
 | staged release dir `releases/v0.28.1/ensemble-prod` | `2ffd56e1184b8658f8afe804795b746c54fdbc61f67a6ed4d0d8133fb9a5183c` |
-| merge-worktree dist `ensemble-src-wt-merge-v0281/dist/ensemble-prod` | `2ffd56e1184b8658f8afe804795b746c54fdbc61f67a6ed4d0d8133fb9a5183c` |
+| merge-worktree dist `<worktree>/dist/ensemble-prod` | `2ffd56e1184b8658f8afe804795b746c54fdbc61f67a6ed4d0d8133fb9a5183c` |
 | manifest.json `binary_sha256` | `2ffd56e1184b8658f8afe804795b746c54fdbc61f67a6ed4d0d8133fb9a5183c` |
 | binary sidecar `dist/ensemble-prod.build-provenance.json` `artifact_sha256` | `2ffd56e1184b8658f8afe804795b746c54fdbc61f67a6ed4d0d8133fb9a5183c` |
 All four byte-identical. (Live v0.28.0 binary sha, contrast only: `0a12e3f84e0189090468d17eae256d7654e19630e22e46c18546754f8970c2f0`.)
@@ -73,8 +73,8 @@ House `scripts/protection/generate_prompt_artifact_baseline.py --check` run from
 ### ⚠ INCIDENT DISCLOSURE — attempt 1 (READ FIRST)
 
 On the first boot attempt (10:18:44Z), the scratch daemon's **boot-time stale-subprocess sweep** SIGTERM'd then SIGKILL'd live processes in `/system.slice/ensemble-main.service`:
-- `202649` — `/bin/bash /home/nea/agents-ensemble/launcher.sh` (live launcher)
-- `203445`, `203447` — `/home/nea/agents-ensemble/current/ensemble-prod` (live daemon)
+- `202649` — `/bin/bash <abs-path>` (live launcher)
+- `203445`, `203447` — `<abs-path>` (live daemon)
 - `203682`, `203724` — code-server children of the live service (vanished before KILL phase)
 - `225887`, `225903`, `225904` — the live daemon's context7-mcp children
 
@@ -87,7 +87,7 @@ On the first boot attempt (10:18:44Z), the scratch daemon's **boot-time stale-su
 **Attempt-2 remediation**: `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` set EXPLICITLY (documented COMPLETE no-op: "no /proc reads, no signals, no log noise beyond one INFO line"; pinned by `test_default_is_on_pinned` / `test_env_override_wins_in_dev_test`). The live install itself runs `=0` for exactly this class of reason. Attempt-2 completed with zero live contact (fence triple byte-identical — see below).
 
 ### Attempt 2 — clean boot (sweep disabled)
-- Scratch layout: binary copied to `/tmp/v0281-verify/smoke2/releases/v0.28.1/ensemble-prod` (path-derived install root = scratch; sha verified `2ffd56e1…`), `config.yaml` copied from the staged release (read-only source), fresh scratch PG DB `ensemble_v0281smoke2` on `localhost:5432`, port `18231`.
+- Scratch layout: binary copied to `<scratch>` (path-derived install root = scratch; sha verified `2ffd56e1…`), `config.yaml` copied from the staged release (read-only source), fresh scratch PG DB `ensemble_v0281smoke2` on `<host>:<pg-port>`, port `18231`.
 - Env scrub: per-variable `-u POSTGRES_DB/USER/PASSWORD/HOST/PORT` + all ambient `ENSEMBLE_*` (incl. `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES`), then explicit scratch values; `ENSEMBLE_SELF_ENV=dev`; `PERSISTENCE_DB_PATH` inside scratch; `ENSEMBLE_UPGRADE_SCRIPTS_DIR` unset.
 - Banner: `10:29:26 - daemon.api - INFO - Starting Ensemble v0.28.1` (twice in boot log).
 - `GET /livez` on :18231 → 200 `{"status":"alive","uptime_seconds":24.0,"version":"0.28.1"}`.

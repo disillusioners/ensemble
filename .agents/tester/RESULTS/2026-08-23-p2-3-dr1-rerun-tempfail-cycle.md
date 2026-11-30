@@ -6,7 +6,7 @@
 - **Prior attempt:** `2026-08-23-p2-3-dr1-tempfail-cycle.md` @ `68b54d96` — FAIL via dead knobs (F-DR1-1/F-DR1-3), crash_count 1→4. This re-run executes the corrected induction against the SAME deployed binary (v0.10.5-p2.1-e2e2 — already reaches the preflight via `main()` delegation; no redeploy needed, per user ruling in dispatch)
 - **Verdict line: `DR-1 PASS: full loop observed end-to-end; carry-over #1 closed`**
 
-**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `/tmp/dr1r2-ev/` (redaction applied at capture time, before tee). Demo port 7979 and the drill's closed probe port 39421 are not restricted.
+**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `<scratch>` (redaction applied at capture time, before tee). Demo port 7979 and the drill's closed probe port 39421 are not restricted.
 
 ---
 
@@ -14,9 +14,9 @@
 
 | Item | Observed (18:54–18:55Z) | Match vs expectation |
 |---|---|---|
-| `status.sh demo` triple + journal | `target=demo dir=/Users/nguyenminhkha/agents-ensemble-demo port=7979 db=ensemble_demo`; journal healthy, `current → releases/v0.10.5-p2.1-e2e2`, no quarantine on current, `version smoke: OK` | ✓ §0.1 |
+| `status.sh demo` triple + journal | `target=demo dir=<abs-path> port=7979 db=ensemble_demo`; journal healthy, `current → releases/v0.10.5-p2.1-e2e2`, no quarantine on current, `version smoke: OK` | ✓ §0.1 |
 | Demo probes | `/livez` 200 `{"status":"alive","uptime_seconds":2331.6,"version":"0.10.5"}`; `/readyz` 200 `reasons:[]` (18:54:41Z) — uptime ⇒ daemon born 18:15:50Z = DR-3's restore boot | ✓ green baseline |
-| **Demo family (re-derived, not trusted)** | wrapper **35085** (`/bin/sh -c`, DR-3's own nohup wrapper) → launcher **35088** (`/bin/bash ./launcher.sh`) → bootloader **35104** → daemon **35105** (listener 127.0.0.1:7979); all lstart `Mon Aug 24 01:15:44/45 2026` local (+0700) = 18:15:44Z; all cwd = demo install | ✓ exactly DR-3's final lineage (~35088 family per dispatch) |
+| **Demo family (re-derived, not trusted)** | wrapper **35085** (`/bin/sh -c`, DR-3's own nohup wrapper) → launcher **35088** (`/bin/bash ./launcher.sh`) → bootloader **35104** → daemon **35105** (listener `<host>`:`<port>`); all lstart `Mon Aug 24 01:15:44/45 2026` local (+0700) = 18:15:44Z; all cwd = demo install | ✓ exactly DR-3's final lineage (~35088 family per dispatch) |
 | **Live pid baseline** | listener pid **31150** / ppid **31130**, lstart `Sat Aug 22 10:04:07 2026`, `./ensemble-prod` — resolved read-only (port from live install's own `.env`; lsof lines sed-redacted to `<live-port>` BEFORE capture) | ✓ all-day baseline (31150/31130) |
 | D1.1 part record | `POSTGRES_HOST=localhost` / **`POSTGRES_PORT=5432` (L35)** / `POSTGRES_DB=ensemble_demo` / `POSTGRES_USER=ensemble` / `POSTGRES_PASSWORD=` (L34–38); md5 `1ba30c018078a60281cba4baeacc03c4` (== DR-1/DR-3 records) | ✓ |
 | `.launcher-state` pre-snapshot | `last_exit=3 crash_count=4 window_start=1787507522 last_backoff=80 notified_75=0 last_uptime=4` — **re-run STARTING baseline: `crash_count=4`** (F-DR1-4 historical residue from the original DR-1's crash-track attempts; the exemption assertion is invariance FROM THIS VALUE, not absolute zero) | ✓ recorded, not asserted |
@@ -32,7 +32,7 @@
 | C2 | Backoff timestamps on the TEMPFAIL schedule (capped 5s→60s), NOT the 10→20→40→80 crash schedule | Observed **5→10→20→40→60** (40×2=80 clamped to cap 60); grep `child exited [0-9]+` minus `exited 75` over the window = **empty** — zero crash-track contamination | **PASS** |
 | C3 | Burst-budget EXEMPT — `.launcher-state` `crash_count` byte-identical to re-run baseline | `crash_count=4` in pre (18:55Z), cycle1 (18:56:07Z), cycle2 (18:57:28Z), and final (18:58:51Z) — **4 at every sample**, across 5 exit-75s; `window_start=1787507522` also unchanged (no burst-window activity); `last_exit` 3→75, `last_backoff` 80→60, `notified_75` 0→1 (informational only, runbook-allowed) | **PASS** |
 | C4 | Zero abort marker | `grep -iE "burst\|abort"` over the drill window: 6 hits, **all** the benign `burst budget untouched, ADR-011` phrase inside exit-75 lines; `grep -icE "abort\|BURST ABORT\|burst-abort"` = **0** | **PASS** |
-| C5 | Post-restore `/livez` 200 + `/readyz` 200 `reasons: []` | `/livez` 200 after **~6s** (18:58:36Z, ≤60s budget); `/readyz` 200 `{"database":true,"queue_freshness":true,"services":true},"reasons":[]` (18:58:41Z); engine line `Creating PostgreSQL engine: localhost:5432/ensemble_demo` (01:58:34 local) | **PASS** |
+| C5 | Post-restore `/livez` 200 + `/readyz` 200 `reasons: []` | `/livez` 200 after **~6s** (18:58:36Z, ≤60s budget); `/readyz` 200 `{"database":true,"queue_freshness":true,"services":true},"reasons":[]` (18:58:41Z); engine line `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_demo` (01:58:34 local) | **PASS** |
 | C6 | `.env` restored bit-exact (md5 before==after), no drill knob left | before `1ba30c018078a60281cba4baeacc03c4` → working (part-edit) `b0c5d208f1304349b28e46cc0f889b26` (single-line diff: L35 `POSTGRES_PORT=5432`→`39421`) → restored `1ba30c018078a60281cba4baeacc03c4`; `diff` vs backup EMPTY; runbook D1.4 `diff env-before.txt <parts>` EMPTY | **PASS** |
 | C7 | Live pid checkpoints byte-identical start/end | pid 31150 / ppid 31130 / lstart `Sat Aug 22 10:04:07 2026` — start (18:54Z) and end (18:59Z) `ps`+`lsof` captures **byte-identical** (§6) | **PASS** |
 
@@ -43,8 +43,8 @@
 ## 3. Exit-75 / backoff timestamp transcript (launcher log drill window, local +0700; launch 18:55:47Z)
 
 ```text
-2026-08-24T01:55:47+0700 launcher[3496]: ensemble launcher starting (INSTALL_DIR=/Users/nguyenminhkha/agents-ensemble-demo)
-2026-08-24T01:55:47+0700 launcher[3496]: starting: /Users/nguyenminhkha/agents-ensemble-demo/current/ensemble-prod
+2026-08-24T01:55:47+0700 launcher[3496]: ensemble launcher starting (INSTALL_DIR=<abs-path>)
+2026-08-24T01:55:47+0700 launcher[3496]: starting: <abs-path>
 PostgreSQL unreachable at boot (timeout/conn refused): (psycopg.OperationalError) connection failed:
   connection to server at "127.0.0.1", port 39421 failed: could not receive data from server: Connection refused
   → exiting 75 EX_TEMPFAIL; launcher will retry with capped backoff (burst budget untouched, ADR-011)
@@ -132,11 +132,11 @@ Resolve method per §0.4: port read from the live install's own `.env`; `lsof` L
 | 18:58:1x | D1.4 | `.env` restored from backup **BEFORE relaunch**: md5 back to `1ba30c01…`, diff vs backup EMPTY, parts diff EMPTY |
 | 18:58:30 | D1.4 | Restore relaunch (wrapper 8394 → launcher 8396 → daemon 8416, lstart 01:58:30 local) |
 | 18:58:36 | D1.4 | `/livez` 200 after ~6s (≤60s budget) |
-| 18:58:41 | D1.4 | `/readyz` 200 `reasons:[]`; engine `localhost:5432/ensemble_demo` (01:58:34) — real DB, no residue knob |
+| 18:58:41 | D1.4 | `/readyz` 200 `reasons:[]`; engine `<host>:<pg-port>/ensemble_demo` (01:58:34) — real DB, no residue knob |
 | 18:58:51 | close | `.launcher-state` final `crash_count=4` unchanged; abort-marker scan 0 true hits; 6 "burst" grep hits all the benign ADR-011 phrase |
 | 18:59 | close | Live end-checkpoint byte-identical (§6); final `.env` md5 `1ba30c01…`; `git status --porcelain` = pre-existing approver line only (+ this file) |
 
-Evidence files: `/tmp/dr1r2-ev/` — status-demo, livez/readyz baseline+restored, env-before / env-drill-backup / env-drill-working / env-md5-before, launcher-state pre/cycle1/cycle2/final, d1.2 + d1.4 stop assertions/transcripts, d1.3 loop lines (early + full), abort-check, log-offset, demo family start, live pid/lsof start+end (redacted), d1.2-launch, d1.4-restore-launch.
+Evidence files: `<scratch>` — status-demo, livez/readyz baseline+restored, env-before / env-drill-backup / env-drill-working / env-md5-before, launcher-state pre/cycle1/cycle2/final, d1.2 + d1.4 stop assertions/transcripts, d1.3 loop lines (early + full), abort-check, log-offset, demo family start, live pid/lsof start+end (redacted), d1.2-launch, d1.4-restore-launch.
 
 ---
 

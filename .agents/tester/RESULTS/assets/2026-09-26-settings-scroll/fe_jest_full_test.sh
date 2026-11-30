@@ -7,8 +7,8 @@
 # Dual-layer timeout: inner 270s watchdog (process-tree kill) + outer `timeout 300`.
 set -u
 
-LOG="/home/nea/ensemble-src/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll/fe_jest_full.log"
-FRONTEND="/home/nea/ensemble-src/frontend"
+LOG="<abs-path>/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll/fe_jest_full.log"
+FRONTEND="<abs-path>/frontend"
 WATCHDOG_SECS=270
 
 echo "=== Test Pack: fe_jest_full_test ==="

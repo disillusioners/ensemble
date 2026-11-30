@@ -2,12 +2,12 @@
 # RIDER (cheap): mint an ensemble_sid session row in the drill dev DB and prove
 # the public GET serves the view DIRECTLY (no interstitial, no view_grant).
 set -uo pipefail
-WT=/home/nea/ensemble-src-wt-views-session-bypass
+WT=<worktree>
 cd "$WT"
 set -a; source .env; set +a
 export PGPASSWORD="$POSTGRES_PASSWORD"
 [ "$POSTGRES_DB" = "ensemble_dev" ] || { echo "ABORT: not dev DB"; exit 98; }
-FENCE=$(cat /tmp/g1fence.ready)
+FENCE=$(cat <scratch>)
 
 SID="g1drillsession$(openssl rand -hex 8)"
 NOW=$(date -u +"%Y-%m-%dT%H:%M:%S")
@@ -22,14 +22,14 @@ echo "== rider session minted (id prefix ${SID:0:14}…) expires $EXP"
 
 echo
 echo "=== E) public GET WITH ensemble_sid, NO view_grant (expect direct view, no interstitial) ==="
-curl -sk -D /tmp/g1-drill/curl/e.headers -o /tmp/g1-drill/curl/e.body \
+curl -sk -D <scratch> -o <scratch> \
   -H "Cookie: ensemble_sid=$SID" -H "Accept: text/html,application/xhtml+xml" \
-  "https://127.0.0.1:8443/views/public/g1root2/gate.md"
-head -1 /tmp/g1-drill/curl/e.headers
-grep -i '^content-type:\|^set-cookie:' /tmp/g1-drill/curl/e.headers || true
+  "https://<host>:<port>/views/public/g1root2/gate.md"
+head -1 <scratch>
+grep -i '^content-type:\|^set-cookie:' <scratch> || true
 echo "--- interstitial present? ---"
-grep -c "Enter passcode" /tmp/g1-drill/curl/e.body || true
+grep -c "Enter passcode" <scratch> || true
 echo "--- content marker present? ---"
-grep -c "G1-CONTENT-MARKER" /tmp/g1-drill/curl/e.body || true
+grep -c "G1-CONTENT-MARKER" <scratch> || true
 echo "--- JSON body? ---"
-head -c 80 /tmp/g1-drill/curl/e.body; echo
+head -c 80 <scratch>; echo

@@ -1,5 +1,5 @@
---- /home/nea/ensemble-src-wt-obligation-base/tests/postgres/test_attestation_live_descendants_pg_lca.py	2026-11-01 17:02:54.865240883 +0000
-+++ /home/nea/ensemble-src-wt-obligation/tests/postgres/test_attestation_live_descendants_pg_lca.py	2026-11-01 15:22:49.099044893 +0000
+--- <worktree>/tests/postgres/test_attestation_live_descendants_pg_lca.py	2026-11-01 17:02:54.865240883 +0000
++++ <worktree>/tests/postgres/test_attestation_live_descendants_pg_lca.py	2026-11-01 15:22:49.099044893 +0000
 @@ -409,13 +409,18 @@
      """The production facade driven through a stub manager on PG."""
  

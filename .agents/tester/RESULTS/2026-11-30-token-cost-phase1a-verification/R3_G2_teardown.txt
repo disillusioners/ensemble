@@ -1,0 +1,5 @@
+BASE worktree path: <scratch>
+git worktree list | grep -c tc-p1a-r3-golden = 0
+dir gone = YES
+FAKE_HOME removed = YES
+HELPER removed = YES

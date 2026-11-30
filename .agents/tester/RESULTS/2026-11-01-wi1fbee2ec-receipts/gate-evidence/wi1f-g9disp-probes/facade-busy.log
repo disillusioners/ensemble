@@ -3,7 +3,7 @@
 __________ TestFacadeBfsCap.test_terminal_message_does_not_count_live __________
 
 self = <tests.integration.test_attestation_live_descendants.TestFacadeBfsCap object at 0x76b5a9b8d450>
-file_sqlite_engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-750/test_terminal_message_does_not0/attestation_e2e.sqlite)
+file_sqlite_engine = Engine(sqlite:///<scratch>)
 
     def test_terminal_message_does_not_count_live(self, file_sqlite_engine):
         """(h) A COMPLETED message row is processed — not work en route.
@@ -27,7 +27,7 @@ tests/integration/test_attestation_live_descendants.py:738: AssertionError
 ________ TestFacadeBfsCap.test_idle_with_settled_job_is_not_live[done] _________
 
 self = <tests.integration.test_attestation_live_descendants.TestFacadeBfsCap object at 0x76b5a9a49e10>
-file_sqlite_engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-750/test_idle_with_settled_job_is_0/attestation_e2e.sqlite)
+file_sqlite_engine = Engine(sqlite:///<scratch>)
 admission = 'done'
 
     @pytest.mark.parametrize("admission", [AdmissionState.DONE.value, AdmissionState.DEAD.value])
@@ -49,7 +49,7 @@ tests/integration/test_attestation_live_descendants.py:770: AssertionError
 ________ TestFacadeBfsCap.test_idle_with_settled_job_is_not_live[dead] _________
 
 self = <tests.integration.test_attestation_live_descendants.TestFacadeBfsCap object at 0x76b5a9a4a190>
-file_sqlite_engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-750/test_idle_with_settled_job_is_1/attestation_e2e.sqlite)
+file_sqlite_engine = Engine(sqlite:///<scratch>)
 admission = 'dead'
 
     @pytest.mark.parametrize("admission", [AdmissionState.DONE.value, AdmissionState.DEAD.value])
@@ -71,7 +71,7 @@ tests/integration/test_attestation_live_descendants.py:770: AssertionError
 _____ TestFacadeBfsCap.test_idle_orphan_without_message_or_job_is_not_live _____
 
 self = <tests.integration.test_attestation_live_descendants.TestFacadeBfsCap object at 0x76b5a9c34120>
-file_sqlite_engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-750/test_idle_orphan_without_messa0/attestation_e2e.sqlite)
+file_sqlite_engine = Engine(sqlite:///<scratch>)
 
     def test_idle_orphan_without_message_or_job_is_not_live(
         self, file_sqlite_engine
@@ -117,7 +117,7 @@ tests/integration/test_attestation_live_descendants.py:804: AssertionError
 _________ TestFacadeBfsCap.test_queued_orphan_without_work_is_not_live _________
 
 self = <tests.integration.test_attestation_live_descendants.TestFacadeBfsCap object at 0x76b5a9be0590>
-file_sqlite_engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-750/test_queued_orphan_without_wor0/attestation_e2e.sqlite)
+file_sqlite_engine = Engine(sqlite:///<scratch>)
 
     def test_queued_orphan_without_work_is_not_live(self, file_sqlite_engine):
         """(h) QUEUED (dormant) orphan with no work en route → NOT live."""
@@ -136,7 +136,7 @@ tests/integration/test_attestation_live_descendants.py:818: AssertionError
 ______ TestFacadeBfsCap.test_mixed_dormant_tree_counts_only_work_bearing _______
 
 self = <tests.integration.test_attestation_live_descendants.TestFacadeBfsCap object at 0x76b5a9be0710>
-file_sqlite_engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-750/test_mixed_dormant_tree_counts0/attestation_e2e.sqlite)
+file_sqlite_engine = Engine(sqlite:///<scratch>)
 
     def test_mixed_dormant_tree_counts_only_work_bearing(
         self, file_sqlite_engine
@@ -165,7 +165,7 @@ tests/integration/test_attestation_live_descendants.py:838: AssertionError
 _______ TestBusyClassification.test_idle_without_work_not_live_not_busy ________
 
 self = <tests.integration.test_attestation_live_descendants.TestBusyClassification object at 0x76b5a9c39370>
-file_sqlite_engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-750/test_idle_without_work_not_liv0/attestation_e2e.sqlite)
+file_sqlite_engine = Engine(sqlite:///<scratch>)
 
     def test_idle_without_work_not_live_not_busy(self, file_sqlite_engine):
         """IDLE orphan (no message, no unsettled job) — live=0,

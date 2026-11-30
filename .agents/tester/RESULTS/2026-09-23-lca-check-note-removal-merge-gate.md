@@ -74,7 +74,7 @@ New `tests/integration/test_lcancheck_family_separation.py` (9 tests): HOLD inje
 
 ## Job 4b — Boot smoke (commit `e9d167ff`)
 
-Daemon @127.0.0.1:15800 on disposable PG@15810 + mock LLM@15820, `DATA_DIR=/tmp`; `/livez`+`/readyz` 200 <5s; attestation boot line verbatim: `mode=enforce … attestation_enabled=true llm_judge_enabled=true` with all env vars unset (matches `DEFAULT_MODE: Literal["enforce"] = "enforce"` @ `daemon/services/attestation_resolver.py:111`); MINT_HITS=0 across all 5 note shapes; SIGTERM → graceful exit 1s; ports freed; full teardown. Freebie static check: dev.sh:102 carries `--timeout-graceful-shutdown 10` (ensure.md Core #4).
+Daemon @`<host>`:`<port>` on disposable PG@15810 + mock LLM@15820, `DATA_DIR=<scratch>`; `/livez`+`/readyz` 200 <5s; attestation boot line verbatim: `mode=enforce … attestation_enabled=true llm_judge_enabled=true` with all env vars unset (matches `DEFAULT_MODE: Literal["enforce"] = "enforce"` @ `daemon/services/attestation_resolver.py:111`); MINT_HITS=0 across all 5 note shapes; SIGTERM → graceful exit 1s; ports freed; full teardown. Freebie static check: dev.sh:102 carries `--timeout-graceful-shutdown 10` (ensure.md Core #4).
 
 ## Job 5 — Neutrality audit (recon `ae43411f`)
 

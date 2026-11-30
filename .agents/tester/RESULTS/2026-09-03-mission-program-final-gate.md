@@ -80,7 +80,7 @@ Probe `tests/integration/test_mission_final_vocab_runtime.py` (commit `e9a66c12`
 | W7 Filter by Settled (receipt) | PASS | **30/30 settled mirrors, 0 completed tasks, 0 other** |
 | W8 Live settle → completed_at | NOT-REACHABLE (non-blocking): seed job un-stamped in 200s; **observation: 98/98 settled mirrors in DB have `completed_at=null`** — 🟡 follow-up question: is mirror completed_at meant to stamp? (task rows do; transport-receipt terminal may be by-design null) | seed job 70fe2234 |
 
-Screenshots: `/tmp/mission-final-webauto/W{1,3,4,5,6,7}_*.png` + REPORT.md. Seed: 3 API writes (project acd8596b, instance d7e6fc27, job 70fe2234); reused 10 settled + 14 completed + 2 cancelled rows.
+Screenshots: `<scratch>{1,3,4,5,6,7}_*.png` + REPORT.md. Seed: 3 API writes (project acd8596b, instance d7e6fc27, job 70fe2234); reused 10 settled + 14 completed + 2 cancelled rows.
 
 ## 5. Purity + Census Final
 - Census **23/6/1** (writers/mints/creators) — drift pack 10/10 + linkage 14/14; module-introspection verified.
@@ -110,7 +110,7 @@ Full suite run — **warranted**: program-final merge gate (M1 projection + M2 A
 - `TESTER_CANT_OPTIMIZE_TEST_PACK`: **not needed** — slowest pack 263s E2E single-test under its 300s wrapper; all partitions ≤67s vs 300s cap.
 
 ## 10. Dispatch Summary
-28 dispatches (24 workers + 4 revives/re-uses), ≤6 concurrent, every dispatch dual-layer-timeout wrapped or worktree/read-only. Worktrees left: `/private/tmp/m1-gate-base` (e676ddea), `/private/tmp/adj-head` (6f12a5cd). Daemon+FE torn down post-gate (ports 8079/4199 freed; 8088 untouched throughout).
+28 dispatches (24 workers + 4 revives/re-uses), ≤6 concurrent, every dispatch dual-layer-timeout wrapped or worktree/read-only. Worktrees left: `/private<scratch>` (e676ddea), `/private<scratch>` (6f12a5cd). Daemon+FE torn down post-gate (ports 8079/4199 freed; 8088 untouched throughout).
 
 ## Overall Status
 - Unit/acceptance: ✅ · Full BE regression: ✅ (0 caused product regressions; 10 stale fixtures → 7 quarantined + 3 fixed) · Vocabulary runtime: ✅ 9/9 · Census/purity: ✅ · ensure.md: ✅ Core 4/4 + Important 1/1; Release Gate 3/4 PASS + 1 quarantined-flake · FE: ✅ (jest/tsc/build + web 6/8, 2 architectural non-blocking)

@@ -6,11 +6,11 @@ Date: 2026-10-05 — question-watch-fanout gate (18 workers, 43 reds attributed,
 
 When a verification gate must classify sweep failures as PRE-EXISTING vs NEW-AT-DELTA, do NOT reason from commit archaeology alone — run the failing set at the pristine base SHA:
 
-1. `git worktree add /tmp/<gate>/base-<sha> <base_sha> --detach` from the feature worktree (shares the repo object store; cheap).
+1. `git worktree add <scratch><gate>/base-<sha> <base_sha> --detach` from the feature worktree (shares the repo object store; cheap).
 2. `uv sync` in the temp worktree (~4-8s warm cache; budget 240s cold). NOTE: `uv` may live at `~/.local/bin/uv` — export PATH first.
 3. Run the EXACT failing tests (single `-k "t1 or t2 or ..."` invocation over the affected files) with `timeout 300`, `-p no:cacheprovider` (avoids .pytest_cache races with parallel workers), `--tb=line -rf` for compact per-test IDs.
 4. Machine-check the failure-set equality: sort both failing-ID lists, `comm -3 base delta` → 0 diff lines = provable parity. Stronger than eyeballing.
-5. `git worktree remove --force` AFTER output is captured. Give each parallel baseline worker its OWN /tmp path (we used -sweep/-b2/-b3) to avoid collisions.
+5. `git worktree remove --force` AFTER output is captured. Give each parallel baseline worker its OWN `<scratch>` path (we used -sweep/-b2/-b3) to avoid collisions.
 
 ## Why it worked
 

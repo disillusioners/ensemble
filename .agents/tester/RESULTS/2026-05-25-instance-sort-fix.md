@@ -70,7 +70,7 @@ it('should prepend local-only instances at the top (newest-first order)', () => 
 
 ### Test Methodology
 1. Started backend (`./dev.sh` on port 8079) and frontend (`npm start` on port 4199)
-2. Used Playwright to navigate to http://localhost:4199
+2. Used Playwright to navigate to http://`<host>`:`<port>`
 3. Created a new instance via API
 4. Verified the new instance appears at position 0 (top) in the instance list sidebar
 
@@ -85,9 +85,9 @@ it('should prepend local-only instances at the top (newest-first order)', () => 
 ```
 
 **Screenshots:**
-- `/tmp/instance-sort-test-01-direct-nav.png` — Direct navigation to new instance
-- `/tmp/instance-sort-test-02-instance-list.png` — Instance list showing new instance at top
-- `/tmp/instance-sort-test-03-final.png` — Final state confirmation
+- `<scratch>` — Direct navigation to new instance
+- `<scratch>` — Instance list showing new instance at top
+- `<scratch>` — Final state confirmation
 
 ### Verdict: ✅ PASS — New instance appears at TOP of list
 

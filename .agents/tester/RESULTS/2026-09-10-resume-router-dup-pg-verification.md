@@ -44,7 +44,7 @@ No ensure.md contradictions found this gate. No `pytest -x`; quarantine-deselect
 
 ## 2. PostgreSQL Execution — the Critical Gap (CLOSED)
 
-**The reviewers' blocker, resolved.** Their role lacked `CREATE` on schema `public` of a shared DB. This gate created **fresh disposable databases owned by role `ensemble`** on the local PG 14.22 cluster (localhost:5432, Path A):
+**The reviewers' blocker, resolved.** Their role lacked `CREATE` on schema `public` of a shared DB. This gate created **fresh disposable databases owned by role `ensemble`** on the local PG 14.22 cluster (`<host>`:`<pg-port>`, Path A):
 
 - `ensemble_test_resdup_rr_004b4a26` / `ensemble_test_resdup_ri_004b4a26` — `CREATE DATABASE ... OWNER ensemble`; CREATE-on-public probe passed on both (verbatim probe evidence in infra worker report)
 - `ensemble_prod` (LIVE on the same cluster) never contacted: wholesale `POSTGRES_*` scrub in every PG pack, hard URL guards (`abort if any URL contains ensemble_prod`), admin operations via `ensemble_test` admin DB only
@@ -96,7 +96,7 @@ Full 16-node enumeration with per-class results archived in worker W1's report (
 
 ## 5. Anomalies & Disclosures
 
-1. **Verifier-scratch authoring defect (not source):** all 6 `/tmp/resdup-gate/packs/*.sh` computed `PROJECT_DIR` via 4×`..` traversal from `/tmp/resdup-gate/packs` → resolves to `/` → drift-pin `git rev-parse` abort (exit 128) before pytest. First dispatches of W1–W6 all ABORTed on it. Recovery: SQLite packs re-delivered ad-hoc (direct invocation, drift pin + dual-layer timeout inline — same delivery shape as W7/W8 which never used the defective scripts); PG scripts patched in scratch (canonical `PROJECT_DIR="${PROJECT_DIR:-<repo>}"` recipe). One re-dispatch per worker (fan-in valve respected), all passed. No worker failed twice.
+1. **Verifier-scratch authoring defect (not source):** all 6 `<scratch>*.sh` computed `PROJECT_DIR` via 4×`..` traversal from `<scratch>` → resolves to `/` → drift-pin `git rev-parse` abort (exit 128) before pytest. First dispatches of W1–W6 all ABORTed on it. Recovery: SQLite packs re-delivered ad-hoc (direct invocation, drift pin + dual-layer timeout inline — same delivery shape as W7/W8 which never used the defective scripts); PG scripts patched in scratch (canonical `PROJECT_DIR="${PROJECT_DIR:-<repo>}"` recipe). One re-dispatch per worker (fan-in valve respected), all passed. No worker failed twice.
 2. **Shadow-module search_path bug (found + fixed in scratch):** connection-scoped `SET search_path` didn't apply to pooled connections → tables landed in `public` → per-test schema drops were no-ops → cross-test `UniqueViolation`s (W5: 19F before fix). Fixed via libpq connect-options on the URL. Applied prophylactically to W4's shadow (clean first run). **This bug class silently masks PG runs — see LESSONS.**
 3. **psycopg2-binary venv install:** `.venv` lacked the PG driver; installed via `uv pip install --python .venv/bin/python psycopg2-binary` (2.9.13). `.venv` is uv-managed with no `pip` module.
 4. **Adjacent count growth:** 62 vs baseline 61 = +1 branch-added migration-parity test, accounted.
@@ -109,7 +109,7 @@ Full 16-node enumeration with per-class results archived in worker W1's report (
 
 - Working tree: clean except pre-existing untracked `docs/llm-stream-stall-hardening.md` (untouched, out of scope)
 - Zero repo writes, zero commits, zero production changes — verify-only arc throughout
-- All gate artifacts under `/tmp/resdup-gate/` (6 pack scripts — 3 patched, 3 left as defect record — + 2 shadow modules); both disposable PG DBs dropped
+- All gate artifacts under `<scratch>` (6 pack scripts — 3 patched, 3 left as defect record — + 2 shadow modules); both disposable PG DBs dropped
 
 ## Overall Status
 

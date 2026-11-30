@@ -1,0 +1,300 @@
+G8 — absolute-host-path / identifier sweep
+WT=<worktree>  HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970  BASE=10f4a0261ae36d4c45f89af8c7006846d11a0e49
+
+C6 literals extracted from tests/benchmarks/fixtures/blueprints/real-matched-set.json:
+   <blueprint-id-1>
+   <blueprint-id-2>
+   <blueprint-id-3>
+   <blueprint-id-4>
+   <blueprint-id-5>
+
+====================================================================================================
+S1 — EVERY committed file at tip (git grep -n -E <re> HEAD), totals split by top-level dir
+====================================================================================================
+class     total   split by top-level dir
+C1         7141   .agents=7066, RESULTS=8, agents=2, docs=13, legacy=1, scripts=6, test=2, tests=43
+C2        18249   (root)=1, .agents=17940, RESULTS=8, agents=2, docs=53, frontend=1, plugins=7, scripts=39, test=48, tests=146, tools=4
+C3         6549   (root)=14, .agents=5794, RESULTS=3, agents=13, backup=3, daemon=6, docs=161, frontend=77, legacy=20, plugins=5, scripts=12, spike=9, test=106, test-results=2, tests=324
+C4        28319   (root)=1, .agents=27645, .kilo=2, LESSONS=7, daemon=33, docs=109, frontend=44, legacy=18, plugins=3, test=2, test-results=5, tests=450
+C5          151   .agents=79, agents=5, daemon=32, tests=35
+C6            5   tests=5
+
+--- S1 detail ---
+S1 totals per class are in the table above. The FULL per-hit listing (path:line + <=120-char
+excerpt) is split into two evidence files (the raw hit volume is 60,414 across 2,955 files):
+   G8_s1_file_aggregates.txt  — EVERY file with >=1 hit, per-class counts (complete coverage)
+   G8_s1_code_fixture_hits.txt — per-hit path:line + excerpt for every hit outside the
+                                   pre-existing .agents/ noise (daemon/ tests/ scripts/ agents/
+                                   and fixtures/ — 1,890 hits, full fidelity where it matters)
+
+--- S1 per-class top-level-dir split (the requested daemon/ tests/ .agents/ scripts/ agents/ other) ---
+  [C1] total=7141  daemon/=0  tests/=43  .agents/=7066  scripts/=6  agents/=2  other=24
+  [C2] total=18249  daemon/=0  tests/=146  .agents/=17940  scripts/=39  agents/=2  other=122
+  [C3] total=6549  daemon/=6  tests/=324  .agents/=5794  scripts/=12  agents/=13  other=400
+  [C4] total=28319  daemon/=33  tests/=450  .agents/=27645  scripts/=0  agents/=0  other=191
+  [C5] total=151  daemon/=32  tests/=35  .agents/=79  scripts/=0  agents/=5  other=0
+  [C6] total=5  daemon/=0  tests/=5  .agents/=0  scripts/=0  agents/=0  other=0
+
+--- S1 hits in the files THIS LANE touched (diff vs base) — the gate-bearing subset ---
+  [C1] 6 hit(s) inside lane-touched files
+     .agents/shared/planning/token-cost-optimization/approach-comparison.md:5: **Worktree:** `<worktree>`  
+     .agents/shared/planning/token-cost-optimization/architecture-recommendation.md:6: **Worktree:** `<worktree>`  
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:6: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:180: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:9: Worktree: <worktree>
+     tests/benchmarks/measure_tokens.py:170: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+
+  [C2] 9 hit(s) inside lane-touched files
+     .agents/shared/planning/token-cost-optimization/approach-comparison.md:5: **Worktree:** `<worktree>`  
+     .agents/shared/planning/token-cost-optimization/architecture-recommendation.md:6: **Worktree:** `<worktree>`  
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:6: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:163: - **AC11** — Every 1a snapshot figure carries **both** encodings (`cl100k_base` and `o200k_base`) with its basis line, p
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:180: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:9: Worktree: <worktree>
+     tests/benchmarks/measure_tokens.py:170: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+     tests/benchmarks/measure_tokens.py:171: #: ``<abs-path>``.
+     tests/benchmarks/measure_tokens.py:172: STALE_TREE_PREFIXES: tuple[str, ...] = ("<abs-path>",)
+
+  [C3] 1 hit(s) inside lane-touched files
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:176: **Mandatory pre-commit scrub (M3) — VALUE-SHAPED patterns only; prose words like "token"/"secret" are NEVER a match crit
+
+  [C4] 3 hit(s) inside lane-touched files
+     daemon/services/maintenance.py:378: MAINTENANCE_SYSTEM_PROJECT_ID = "<uuid>"
+     tests/benchmarks/measure_tokens.py:372: _DUP_SKILL_ID = "<uuid>"
+     tests/benchmarks/measure_tokens.py:373: _OTHER_SKILL_ID = "<uuid>"
+
+  [C5] 52 hit(s) inside lane-touched files
+     .agents/shared/planning/token-cost-optimization/approach-comparison.md:88: - **Approach D: Progressive Disclosure + Stable ID + Invalidation Superseding (Recommended)** — Emit compact index (titl
+     .agents/shared/planning/token-cost-optimization/architecture-recommendation.md:365:     Full text: blueprint_get(blueprint_id="{blueprint_id}")
+     .agents/shared/planning/token-cost-optimization/architecture-recommendation.md:369: - **Tool Pointer:** Points to the existing `blueprint_get(blueprint_id="...")` tool for full on-demand retrieval.
+     .agents/shared/planning/token-cost-optimization/architecture-recommendation.md:370: - **Precondition (Phase 1a amendment):** the pointer is emitted ONLY when the recipient's `tools.allow` grants the `blue
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:1: # Phase 1a — Blueprint scope-trimming for roles WITHOUT `blueprint_get`
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:13: **Emperor's design goal.** Roles that do NOT hold `blueprint_get` receive only the blueprint sections relevant to their 
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:17: - **D3 — amend the ratified plan.** Retroactively authorise the existing `_agent_has_blueprint_get` gate; add Phase 1a; 
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:34: | F7 | Gate + decision branch | `_agent_has_blueprint_get` `daemon/services/context_messages.py:2299-2318`; branch `:233
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:82: 7. the role's capability is **ambiguous**: `tools.allow` is empty or absent (⇒ the runtime grants **every** tool, `daemo
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:103: - The index never names a blueprint **id** and never contains the string `blueprint_get` (dead pointer — §11).
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:133: | GR6 | No dead pointer | rendered text for tool-less roles contains **0** occurrences of `blueprint_get` and **0** blue
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:153: - **AC1** — Scoped render for tool-less roles contains **0** occurrences of `blueprint_get`, **0** blueprint ids, **0** 
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:203: 1. **Dead pointer** — never emit `blueprint_get` to a tool-less role; a test greps the rendered text (AC1, GR6).
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:204: 2. **Front-slice** — bodies are kept WHOLE or omitted WHOLE at paragraph granularity; only titles are head-capped (as la
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:216: | S1 | `watcher` has `tools.allow: []` ⇒ the gate says "no `blueprint_get`" while the runtime grants every tool ⇒ it is 
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:217: | S2 | `_agent_has_blueprint_get` ignores `deny` and list-shaped tools (tidier `:2298`) | gate rewrite is out of 1a's ed
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md:248: **Reviewer PASS receipts (A9):** all 8 fail-open rules reachable + rule 8 proven to fire (12,004-tok paragraph ⇒ render 
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:6: Revision: 3 — Phase 1a amendment (2026-11-30): leader decisions D1–D4 — Phase 1a scope-trimming for roles WITHOUT `bluep
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:38: | 3 | Blueprint progressive disclosure (P3): title + 200-char summary + blueprint_get pointer instead of full ~25k-char 
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:61: - **What:** Inject title + 200-char summary + `blueprint_get` pointer instead of the full ~25,000-char block. No DB migr
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:63: - **How:** In `context_messages.py` blueprint injection hook, emit a compact index (title + 200-char summary + pointer) 
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:64: - **Success criterion (mechanical):** `blueprint_get` resolves 100% of golden blueprint-needed prompts; `blueprint_get` 
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:125: ### 4.0a Phase 1a — Blueprint scope-trimming for roles WITHOUT `blueprint_get`
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:127: - **Objective:** Roles that do not hold `blueprint_get` receive only the blueprint paragraphs relevant to their task — s
+     .agents/shared/planning/token-cost-optimization/plan-overview.md:192: | 3 | Blueprint disclosure loses needed context (agent can't find a blueprint) | Medium | Medium | Mechanical gate: `blu
+     daemon/services/_blueprint_scope.py:1: """Phase 1a — blueprint SCOPE-TRIM for roles WITHOUT ``blueprint_get``.
+     daemon/services/_blueprint_scope.py:3: A role that cannot call ``blueprint_get`` receives the whole matched blueprint
+     daemon/services/_blueprint_scope.py:434:     ``blueprint_get`` while the gate says it does not. Such a role is NEVER
+     daemon/services/_blueprint_scope.py:788:       ``blueprint_get`` pointer.
+     daemon/services/context_messages.py:147: #: ~200-char summary and a ``blueprint_get`` pointer per matched blueprint.
+     daemon/services/context_messages.py:162: #: WITHOUT ``blueprint_get``.
+     daemon/services/context_messages.py:2314: def _agent_has_blueprint_get(agent_meta: Any) -> bool:
+     daemon/services/context_messages.py:2315:     """QW3 — does the recipient agent expose a ``blueprint_get`` tool?
+     daemon/services/context_messages.py:2318:     via ``blueprint_get``; emitting that pointer to an agent that lacks the
+     daemon/services/context_messages.py:2333:     return "blueprint" in lowered or "blueprint_get" in lowered
+     daemon/services/context_messages.py:2394:         "blueprint_get(<id>) for full content:"
+     daemon/services/context_messages.py:2431:     and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
+     daemon/services/context_messages.py:2432:     agent pulls full content on demand via ``blueprint_get(id)``. Setting
+     daemon/services/context_messages.py:2435:     Phase 1a: a role WITHOUT ``blueprint_get`` cannot pull anything on
+     daemon/services/context_messages.py:2449:     # actually call blueprint_get; otherwise render the full verbatim block
+     daemon/services/context_messages.py:2453:     has_tool = _agent_has_blueprint_get(agent_meta)
+     tests/benchmarks/measure_tokens.py:456:     # blueprint_get; the harness uses an agent meta carrying the category so the
+     tests/benchmarks/measure_tokens.py:459:         tools=SimpleNamespace(allow=["blueprint", "blueprint_get"])
+     tests/benchmarks/measure_tokens.py:507:     """Classify a role by the ``blueprint_get`` gate (plan §4.5 rule 7).
+     tests/benchmarks/measure_tokens.py:509:     ``tool_bearing``     — the gate says the role CAN call ``blueprint_get``.
+     tests/benchmarks/measure_tokens.py:517:     if "blueprint" in lowered or "blueprint_get" in lowered:
+     tests/unit/test_blueprint_scope.py:137: TOOL_BEARING = _meta(["blueprint", "blueprint_get"])
+     tests/unit/test_blueprint_scope.py:210:         "blueprint_get(<id>) for full content:"
+     tests/unit/test_blueprint_scope.py:260:     if "blueprint" in lowered or "blueprint_get" in lowered:
+     tests/unit/test_blueprint_scope.py:401:     assert render.count("blueprint_get") == 0
+     tests/unit/test_blueprint_scope.py:411:     assert compact.count("blueprint_get") >= 1
+     tests/unit/test_blueprint_scope.py:498:     assert scoped.count("blueprint_get") == 0
+
+  [C6] 5 hit(s) inside lane-touched files
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json:116:       "id": "<blueprint-id-1>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json:175:       "id": "<blueprint-id-2>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json:256:       "id": "<blueprint-id-3>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json:282:       "id": "<blueprint-id-4>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json:335:       "id": "<blueprint-id-5>",
+
+====================================================================================================
+S2 — whole diff vs base, ADDED lines only
+====================================================================================================
+class     total
+C1            3
+C2            6
+C3            1
+C4            0
+C5           40
+C6            5
+
+--- S2 detail (file + added line excerpt) ---
+[C1] 3 hit(s)
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
+   tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+
+[C2] 6 hit(s)
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **AC11** — Every 1a snapshot figure carries **both** encodings (`cl100k_base` and `o200k_base`) with its basis line, p
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
+   tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+   tests/benchmarks/measure_tokens.py :: #: ``<abs-path>``.
+   tests/benchmarks/measure_tokens.py :: STALE_TREE_PREFIXES: tuple[str, ...] = ("<abs-path>",)
+
+[C3] 1 hit(s)
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **Mandatory pre-commit scrub (M3) — VALUE-SHAPED patterns only; prose words like "token"/"secret" are NEVER a match crit
+
+[C4] 0 hit(s)
+
+[C5] 40 hit(s)
+   .agents/shared/planning/token-cost-optimization/architecture-recommendation.md :: - **Precondition (Phase 1a amendment):** the pointer is emitted ONLY when the recipient's `tools.allow` grants the `blue
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: # Phase 1a — Blueprint scope-trimming for roles WITHOUT `blueprint_get`
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **Emperor's design goal.** Roles that do NOT hold `blueprint_get` receive only the blueprint sections relevant to their 
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **D3 — amend the ratified plan.** Retroactively authorise the existing `_agent_has_blueprint_get` gate; add Phase 1a; 
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: | F7 | Gate + decision branch | `_agent_has_blueprint_get` `daemon/services/context_messages.py:2299-2318`; branch `:233
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: 7. the role's capability is **ambiguous**: `tools.allow` is empty or absent (⇒ the runtime grants **every** tool, `daemo
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - The index never names a blueprint **id** and never contains the string `blueprint_get` (dead pointer — §11).
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: | GR6 | No dead pointer | rendered text for tool-less roles contains **0** occurrences of `blueprint_get` and **0** blue
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **AC1** — Scoped render for tool-less roles contains **0** occurrences of `blueprint_get`, **0** blueprint ids, **0** 
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: 1. **Dead pointer** — never emit `blueprint_get` to a tool-less role; a test greps the rendered text (AC1, GR6).
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: 2. **Front-slice** — bodies are kept WHOLE or omitted WHOLE at paragraph granularity; only titles are head-capped (as la
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: | S1 | `watcher` has `tools.allow: []` ⇒ the gate says "no `blueprint_get`" while the runtime grants every tool ⇒ it is 
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: | S2 | `_agent_has_blueprint_get` ignores `deny` and list-shaped tools (tidier `:2298`) | gate rewrite is out of 1a's ed
+   .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **Reviewer PASS receipts (A9):** all 8 fail-open rules reachable + rule 8 proven to fire (12,004-tok paragraph ⇒ render 
+   .agents/shared/planning/token-cost-optimization/plan-overview.md :: Revision: 3 — Phase 1a amendment (2026-11-30): leader decisions D1–D4 — Phase 1a scope-trimming for roles WITHOUT `bluep
+   .agents/shared/planning/token-cost-optimization/plan-overview.md :: | 3 | Blueprint progressive disclosure (P3): title + 200-char summary + blueprint_get pointer instead of full ~25k-char 
+   .agents/shared/planning/token-cost-optimization/plan-overview.md :: - **What:** Inject title + 200-char summary + `blueprint_get` pointer instead of the full ~25,000-char block. No DB migr
+   .agents/shared/planning/token-cost-optimization/plan-overview.md :: - **How:** In `context_messages.py` blueprint injection hook, emit a compact index (title + 200-char summary + pointer) 
+   .agents/shared/planning/token-cost-optimization/plan-overview.md :: - **Success criterion (mechanical):** `blueprint_get` resolves 100% of golden blueprint-needed prompts; `blueprint_get` 
+   .agents/shared/planning/token-cost-optimization/plan-overview.md :: ### 4.0a Phase 1a — Blueprint scope-trimming for roles WITHOUT `blueprint_get`
+   .agents/shared/planning/token-cost-optimization/plan-overview.md :: - **Objective:** Roles that do not hold `blueprint_get` receive only the blueprint paragraphs relevant to their task — s
+   daemon/services/_blueprint_scope.py :: """Phase 1a — blueprint SCOPE-TRIM for roles WITHOUT ``blueprint_get``.
+   daemon/services/_blueprint_scope.py :: A role that cannot call ``blueprint_get`` receives the whole matched blueprint
+   daemon/services/_blueprint_scope.py ::     ``blueprint_get`` while the gate says it does not. Such a role is NEVER
+   daemon/services/_blueprint_scope.py ::       ``blueprint_get`` pointer.
+   daemon/services/context_messages.py :: #: WITHOUT ``blueprint_get``.
+   daemon/services/context_messages.py ::     and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
+   daemon/services/context_messages.py ::     agent pulls full content on demand via ``blueprint_get(id)``. Setting
+   daemon/services/context_messages.py ::     Phase 1a: a role WITHOUT ``blueprint_get`` cannot pull anything on
+   daemon/services/context_messages.py ::     # actually call blueprint_get; otherwise render the full verbatim block
+   daemon/services/context_messages.py ::     has_tool = _agent_has_blueprint_get(agent_meta)
+   tests/benchmarks/measure_tokens.py ::     """Classify a role by the ``blueprint_get`` gate (plan §4.5 rule 7).
+   tests/benchmarks/measure_tokens.py ::     ``tool_bearing``     — the gate says the role CAN call ``blueprint_get``.
+   tests/benchmarks/measure_tokens.py ::     if "blueprint" in lowered or "blueprint_get" in lowered:
+   tests/unit/test_blueprint_scope.py :: TOOL_BEARING = _meta(["blueprint", "blueprint_get"])
+   tests/unit/test_blueprint_scope.py ::         "blueprint_get(<id>) for full content:"
+   tests/unit/test_blueprint_scope.py ::     if "blueprint" in lowered or "blueprint_get" in lowered:
+   tests/unit/test_blueprint_scope.py ::     assert render.count("blueprint_get") == 0
+   tests/unit/test_blueprint_scope.py ::     assert compact.count("blueprint_get") >= 1
+   tests/unit/test_blueprint_scope.py ::     assert scoped.count("blueprint_get") == 0
+
+[C6] 5 hit(s)
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json ::       "id": "<blueprint-id-1>",
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json ::       "id": "<blueprint-id-2>",
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json ::       "id": "<blueprint-id-3>",
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json ::       "id": "<blueprint-id-4>",
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json ::       "id": "<blueprint-id-5>",
+
+====================================================================================================
+S3 — the EVIDENCE SET (committed blobs), per class per file
+====================================================================================================
+files in evidence set (36):
+   .agents/shared/planning/token-cost-optimization/phase0_baseline_tokens.json
+   .agents/shared/planning/token-cost-optimization/phase0_current_tokens.json
+   .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json
+   .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json
+   .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json
+   tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json
+   tests/benchmarks/fixtures/task_texts/manifest.json
+   tests/benchmarks/fixtures/task_texts/task-01.txt
+   tests/benchmarks/fixtures/task_texts/task-02.txt
+   tests/benchmarks/fixtures/task_texts/task-03.txt
+   tests/benchmarks/fixtures/task_texts/task-04.txt
+   tests/benchmarks/fixtures/task_texts/task-05.txt
+   tests/benchmarks/fixtures/task_texts/task-06.txt
+   tests/benchmarks/fixtures/task_texts/task-07.txt
+   tests/benchmarks/fixtures/task_texts/task-08.txt
+   tests/benchmarks/fixtures/task_texts/task-09.txt
+   tests/benchmarks/fixtures/task_texts/task-10.txt
+   tests/benchmarks/fixtures/task_texts/task-11.txt
+   tests/benchmarks/fixtures/task_texts/task-12.txt
+   tests/benchmarks/fixtures/task_texts/task-13.txt
+   tests/benchmarks/fixtures/task_texts/task-14.txt
+   tests/benchmarks/fixtures/task_texts/task-15.txt
+   tests/benchmarks/fixtures/task_texts/task-16.txt
+   tests/benchmarks/fixtures/task_texts/task-17.txt
+   tests/benchmarks/fixtures/task_texts/task-18.txt
+   tests/benchmarks/fixtures/task_texts/task-19.txt
+   tests/benchmarks/fixtures/task_texts/task-20.txt
+   tests/benchmarks/fixtures/task_texts/task-21.txt
+   tests/benchmarks/fixtures/task_texts/task-22.txt
+   tests/benchmarks/fixtures/task_texts/task-23.txt
+   tests/benchmarks/fixtures/task_texts/task-24.txt
+   tests/benchmarks/fixtures/task_texts/task-25.txt
+   tests/benchmarks/fixtures/task_texts/task-26.txt
+   tests/benchmarks/fixtures/task_texts/task-27.txt
+   tests/benchmarks/fixtures/task_texts/task-28.txt
+
+.agents/shared/planning/token-cost-optimization/phase0_baseline_tokens.json 0
+.agents/shared/planning/token-cost-optimization/phase0_current_tokens.json 0
+.agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json 0
+.agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json 0
+.agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json 0
+tests/benchmarks/fixtures/blueprints/real-matched-set.json             {'C6': 5}
+tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json       0
+tests/benchmarks/fixtures/task_texts/manifest.json                     0
+tests/benchmarks/fixtures/task_texts/task-01.txt                       0
+tests/benchmarks/fixtures/task_texts/task-02.txt                       0
+tests/benchmarks/fixtures/task_texts/task-03.txt                       0
+tests/benchmarks/fixtures/task_texts/task-04.txt                       0
+tests/benchmarks/fixtures/task_texts/task-05.txt                       0
+tests/benchmarks/fixtures/task_texts/task-06.txt                       0
+tests/benchmarks/fixtures/task_texts/task-07.txt                       0
+tests/benchmarks/fixtures/task_texts/task-08.txt                       0
+tests/benchmarks/fixtures/task_texts/task-09.txt                       0
+tests/benchmarks/fixtures/task_texts/task-10.txt                       0
+tests/benchmarks/fixtures/task_texts/task-11.txt                       0
+tests/benchmarks/fixtures/task_texts/task-12.txt                       0
+tests/benchmarks/fixtures/task_texts/task-13.txt                       0
+tests/benchmarks/fixtures/task_texts/task-14.txt                       0
+tests/benchmarks/fixtures/task_texts/task-15.txt                       0
+tests/benchmarks/fixtures/task_texts/task-16.txt                       0
+tests/benchmarks/fixtures/task_texts/task-17.txt                       0
+tests/benchmarks/fixtures/task_texts/task-18.txt                       0
+tests/benchmarks/fixtures/task_texts/task-19.txt                       0
+tests/benchmarks/fixtures/task_texts/task-20.txt                       0
+tests/benchmarks/fixtures/task_texts/task-21.txt                       0
+tests/benchmarks/fixtures/task_texts/task-22.txt                       0
+tests/benchmarks/fixtures/task_texts/task-23.txt                       0
+tests/benchmarks/fixtures/task_texts/task-24.txt                       0
+tests/benchmarks/fixtures/task_texts/task-25.txt                       0
+tests/benchmarks/fixtures/task_texts/task-26.txt                       0
+tests/benchmarks/fixtures/task_texts/task-27.txt                       0
+tests/benchmarks/fixtures/task_texts/task-28.txt                       0
+
+--- S3 detail hits ---
+[C1] 0 hit(s)
+
+[C2] 0 hit(s)
+
+[C3] 0 hit(s)
+
+[C4] 0 hit(s)
+
+[C5] 0 hit(s)
+
+[C6] 5 hit(s)
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json:116:       "id": "<blueprint-id-1>",
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json:175:       "id": "<blueprint-id-2>",
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json:256:       "id": "<blueprint-id-3>",
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json:282:       "id": "<blueprint-id-4>",
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json:335:       "id": "<blueprint-id-5>",

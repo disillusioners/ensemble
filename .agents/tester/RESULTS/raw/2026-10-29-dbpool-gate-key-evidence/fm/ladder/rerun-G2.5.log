@@ -1,5 +1,5 @@
 # db-pool gate ladder — interpreter certification
-/home/nea/ensemble-src-wt-tdbp-gate/daemon/__init__.py 9.0.2
+<worktree>/daemon/__init__.py 9.0.2
 ── G2.5 [postgres] ──────────────────────────────────────────────
 COLLECTED-OK count=5 expected=5
 ERROR tests/postgres/test_dbpool_probe_starvation_pg.py::TestF4fStarvationShape::test_probe_takes_no_connection_under_starvation

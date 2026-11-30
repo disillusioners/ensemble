@@ -30,6 +30,6 @@ Fingerprint equality (count + node set + signature) beats re-running suites hopi
 
 ## Secondary lessons from this gate
 
-1. **Premature-tester salvage:** claimed results without on-disk artifacts are unverifiable — `/tmp/stale-repro` was 100% PRE-fix captures (mtimes 10:44–11:26 vs fix commits 12:07+). Timestamp the artifacts against the commit timeline before trusting any "confirmed" claim.
-2. **Unregistered-coverage trap:** the branch's heaviest test file (`tests/test_injection_graph.py`, +329 lines) was in NO registered pack — always diff the branch's test additions against PACKS.md coverage; use a /tmp-resident ad-hoc pack when the mandate forbids repo writes.
+1. **Premature-tester salvage:** claimed results without on-disk artifacts are unverifiable — `<scratch>` was 100% PRE-fix captures (mtimes 10:44–11:26 vs fix commits 12:07+). Timestamp the artifacts against the commit timeline before trusting any "confirmed" claim.
+2. **Unregistered-coverage trap:** the branch's heaviest test file (`tests/test_injection_graph.py`, +329 lines) was in NO registered pack — always diff the branch's test additions against PACKS.md coverage; use a `<scratch>`-resident ad-hoc pack when the mandate forbids repo writes.
 3. **FE pack gates rot:** `frontend_full_unit_test.sh` hard-gates `EXPECTED_BRANCH=feature/mission-class`; `fe_static_typecheck_build_test.sh` honors an env override — prefer the override-able pack and ad-hoc jest.

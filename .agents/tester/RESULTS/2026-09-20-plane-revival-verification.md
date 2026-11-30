@@ -1,7 +1,7 @@
 # Plane Integration Revival — Final Gate Verification
 
 - **Branch**: `feature/plane-integration-revival`; first gate @ `10ab7f18c2ebf4d0c895d185ae4d4a8992e3c9e7` (base `67b51e17`), re-gate @ `ebb34527f9176f965efb2b09bc8934ef07930298`. Pins held by every worker; worktree porcelain-clean throughout; zero repo writes, zero code changes, zero commits by gate workers beyond the RESULTS file itself.
-- **Dates**: 2026-09-20 (first gate + same-day re-gate). **Gate**: tester instance `12533058-68e9-4f86-8f76-80bcdf83ebda`; 11 first-gate workers + 6 re-gate workers.
+- **Dates**: 2026-09-20 (first gate + same-day re-gate). **Gate**: tester instance `<uuid>`; 11 first-gate workers + 6 re-gate workers.
 - **Mission**: pre-merge final gate; 5 success criteria + kill-switch legs; Part A pytest suites, Part B live second-daemon proof (disposable PG14 :15432, daemon :8180, never touching 8079/8088, ensemble_prod read-only).
 
 ## Per-Criterion Verdict Table (FIRST GATE @ 10ab7f18)
@@ -66,7 +66,7 @@
 ### Criteria 5 detail (re-drive mechanism)
 - Boot sweep first tick **T+3s**: `{'considered': 3, 're_drove': 1, 'errors': 2, 'skipped_backoff': 0}`.
 - Project A (no Plane name-match): `error` → attempt 0→1, `plane_last_error` = D3's 400 identifier — error-with-retry proven.
-- Project B (name-matched `LLM Proxy`): **ADOPT → `linked`, `plane_project_id=da18585b-a301-4e5d-b2cd-6dee6215504d`** — exact match to Plane REST id.
+- Project B (name-matched `LLM Proxy`): **ADOPT → `linked`, `plane_project_id=<uuid>`** — exact match to Plane REST id.
 - **Prod backlog (read-only)**: **21 rows** = entire population (1 error + 20 no metadata), 0 linked.
 
 ### Kill-switch verification, FIRST GATE
@@ -85,7 +85,7 @@ Mission-scoped both rounds (leader-defined): targeted suites + timeboxed sweep (
 
 - **Plane-side**: NONE (direct-created test project DELETE 204; adopt metadata-only; final count 3 originals).
 - **Disposable env**: torn down (daemon stopped, PG stopped, :8180/:15432 freed; pgdat + transcripts preserved).
-- **Transcripts (kept)**: `/tmp/plane-revival-verify/b1-criteria1.md`, `b2-criteria2.md`, `b3-criteria3.md`, `b4-criteria4.md` (+ `c4-evidence/`), `b5-criteria5.md`, `b6-killswitch.md`, `daemon-stdout.log`, `data/logs/ensemble.log`.
+- **Transcripts (kept)**: `<scratch>`, `b2-criteria2.md`, `b3-criteria3.md`, `b4-criteria4.md` (+ `c4-evidence/`), `b5-criteria5.md`, `b6-killswitch.md`, `daemon-stdout.log`, `data/logs/ensemble.log`.
 - **Repo**: single gate commit `1872d649` = this RESULTS file.
 
 ## FIRST-GATE Worker Roster
@@ -138,19 +138,19 @@ Mission-scoped both rounds (leader-defined): targeted suites + timeboxed sweep (
 
 ## New Findings This Round (report-only; both pre-existing, non-blocking for merge)
 
-- **D6 🟠 pre-existing spawn-flow defect (NOT branch-caused)**: custom non-UUID `instance_id` → `ensure_mcp_preloaded()` runs with the name that `instance_lifecycle.py:1610` then rejects and regenerates → API response carries the new UUID with `mcp_tool_names=[]`. Workaround: default UUID ids (all re-gate spawns used them). Fix directions in `/tmp/plane-retest/rb1-boot-c4.md` §7 (reject upfront / re-preload post-validation / validate inside spawn before preload).
+- **D6 🟠 pre-existing spawn-flow defect (NOT branch-caused)**: custom non-UUID `instance_id` → `ensure_mcp_preloaded()` runs with the name that `instance_lifecycle.py:1610` then rejects and regenerates → API response carries the new UUID with `mcp_tool_names=[]`. Workaround: default UUID ids (all re-gate spawns used them). Fix directions in `<scratch>` §7 (reject upfront / re-preload post-validation / validate inside spawn before preload).
 - **D7 🟠 `test-connection` endpoint bypasses the MCP kill-switch (pre-existing at 10ab7f18; unchanged by `63fc33b7`; NON-regression)**: with `PLANE_MCP_ENABLED=false`, warmup/priming is correctly gated (context7-only, one INFO skip notice) but `POST /api/mcp-servers/test-connection` for plane opens a FRESH connection from the inline-supplied config, bypassing `_mcp_kill_switch_enabled()` (`daemon/routers/mcp_servers.py:173`) → returns `success=true, 177 tools` while the emergency switch is OFF — actively misleading for an operator verifying switch state. Fix direction: route the endpoint's plane (builtin) path through the same kill-switch check.
-- **Incident disclosure (constraint-adjacent)**: the re-gate's FIRST boot attempt used `start.py`, which loads `.env` and overrides `POSTGRES_*` with shared `ensemble_dev` defaults — a ~3-minute mis-boot ran `create_all` (~51 tables) on shared **ensemble_dev**. No data changed; **ensemble_prod untouched**; corrected recipe (pre-written disposable `data/ensemble.json` + direct `uvicorn daemon.api:app`) used for every subsequent boot and documented in evidence. First-gate `/tmp/plane-revival-verify/` evidence left intact.
+- **Incident disclosure (constraint-adjacent)**: the re-gate's FIRST boot attempt used `start.py`, which loads `.env` and overrides `POSTGRES_*` with shared `ensemble_dev` defaults — a ~3-minute mis-boot ran `create_all` (~51 tables) on shared **ensemble_dev**. No data changed; **ensemble_prod untouched**; corrected recipe (pre-written disposable `data/ensemble.json` + direct `uvicorn daemon.api:app`) used for every subsequent boot and documented in evidence. First-gate `<scratch>` evidence left intact.
 - **Housekeeping**: the first-gate commit `1872d649` carried a duplicated tail-section artifact (worker roster ×2 + one split line) introduced by concurrent same-file edits during report assembly; this revision rebuilds the file cleanly with identical information content — no evidence lost.
 - Minor: daemon `[LLM] Tool call:` log lines truncate arg dicts ~200 chars (names + binding args still visible); Plane sync state lives in `project_metadata_records` rows, not `projects.metadata` JSONB.
 
 ## Re-Gate Artifacts & Certification
 
 - **Plane-side**: NONE — C2 task delete 404-confirmed; C3 test project DELETE 204; R-B4 final REST list = exactly the 4-project baseline (`nea`/NEA, `Ensemble`/ENSEMBLE, `LLM Proxy`/LLMPROXY, `__system_default__`/SYSTEMDEFAUL) with **zero ens-retest/ensretest/ens-* artifacts**.
-- **Disposable env**: torn down — daemon stopped (all boot PIDs), :8180 FREE; PG `pg_ctl stop -m fast` clean, :15432 FREE; `/tmp/plane-retest/` evidence preserved (rb1-rb4 + raw JSON artifacts + logs).
+- **Disposable env**: torn down — daemon stopped (all boot PIDs), :8180 FREE; PG `pg_ctl stop -m fast` clean, :15432 FREE; `<scratch>` evidence preserved (rb1-rb4 + raw JSON artifacts + logs).
 - **Fences**: :8079 and :8088 untouched both rounds (lsof-verified); `ensemble_prod` never written (first gate: 1 read-only SELECT; re-gate: zero access); `ensemble_dev`: one disclosed mis-boot DDL-only incident (above).
 - **Repo certification**: HEAD `ebb34527…` unchanged; only this RESULTS file modified; zero gate-worker commits beyond the RESULTS commits.
-- **Transcripts**: `/tmp/plane-retest/rb1-boot-c4.md` (+ `c4-evidence-round2.json`), `rb2-criteria2.md`, `rb3-criteria3.md` (+8 raw artifacts), `rb4-killswitch.md` (+ leg1/flipback mcp-servers JSON, testconn JSONs, daemon-stdout logs ×2).
+- **Transcripts**: `<scratch>` (+ `c4-evidence-round2.json`), `rb2-criteria2.md`, `rb3-criteria3.md` (+8 raw artifacts), `rb4-killswitch.md` (+ leg1/flipback mcp-servers JSON, testconn JSONs, daemon-stdout logs ×2).
 
 ## Re-Gate Worker Roster
 

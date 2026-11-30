@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-10 (gate window 22:07–22:20 UTC)
 - **Verdict: SHIP** — all executable gates PASS; Gate 3 N/A by rule (covering evidence = reviewer tree-level string verification); zero NO-GO flags.
-- **Artifact:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-build-v02912/dist/ensemble-prod` · sha256 `00f647e9382f6187d00c71760e01d0e9f129f54044db7849763310f897544faf` · 56,278,512 B · Mach-O arm64
+- **Artifact:** `<abs-path>` · sha256 `00f647e9382f6187d00c71760e01d0e9f129f54044db7849763310f897544faf` · 56,278,512 B · Mach-O arm64
 - **Tag lineage (caller-stated, independently corroborated):** `v0.29.16` (object `f0a619f53`) → `ef8eda0eb4890291b9ee44b43d1730c916d48a00`, parent `85bd6a37b` == origin/latest; build worktree HEAD == `ef8eda0e…`, `describe --tags --exact-match` == `v0.29.16`, porcelain clean.
 - **Workers:** `9b9a9757` (Gate 1, static) · `5cf6758e` (Gates 2–4, boot+cleanup). Both no-skill infrastructure dispatches.
 - **Boundary compliance:** MAIN checkout + build worktree READ-ONLY (pre-existing foreign `M .agents/tidier/notes.md` untouched); live install (9797), self-system (8088), dev daemon (8079), FE (4199) never touched; no pattern-kill; no make/deploy/stop/upgrade scripts; no push/tag/stage. This RESULTS file is intentionally **NOT committed** — brief's HARD boundary "MAIN checkout untouched · verdict only"; leader folds it into the release finalize path-limited if desired.
@@ -22,11 +22,11 @@ Method: PyInstaller `CArchiveReader` (house chain; `strings`/grep never used as 
 | PYZ `daemon` version constant | ✅ | `pyz.extract('daemon')` (`co_filename daemon/__init__.py`) recursive `co_consts` walk → `['0.29.16']` — **exactly one** |
 | Version-bump negative control | ✅ | `0.29.15` count = **0**; whole-PYZ walk (all 4717 modules): the ONLY module containing any `0.29.x` constant is `daemon` → `['0.29.16']` |
 
-Helper artifact: `/tmp/v02916-g1/g1_static.py`. Binary never executed in this gate.
+Helper artifact: `<scratch>`. Binary never executed in this gate.
 
 ## Gate 2 — Isolated boot smoke: PASS
 
-Recipe: scratch root (`/private/tmp/v02916-smoke.pfr7LC`), binary **copied** + re-hashed (identical), `config.yaml` byte-identical (`cmp`) from BUILD worktree, `agents/` symlinked, 15 **named** `env -u` scrubs (per-variable, never glob), pins: `HOME`/`ENSEMBLE_DATA_DIR`/`DAEMON_LOG_DIR` in scratch, `ENSEMBLE_SELF_ENV=sandbox`, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`, `PLANE_SYNC_ENABLED=0`, `PLANE_MCP_ENABLED=0`, `POSTGRES_*=127.0.0.1:5432/ensemble/∅/ensemble_smoke_v02916` (dedicated fresh scratch DB on loopback PG 14.22; trust-auth shape from MAIN .env).
+Recipe: scratch root (`/private<scratch>`), binary **copied** + re-hashed (identical), `config.yaml` byte-identical (`cmp`) from BUILD worktree, `agents/` symlinked, 15 **named** `env -u` scrubs (per-variable, never glob), pins: `HOME`/`ENSEMBLE_DATA_DIR`/`DAEMON_LOG_DIR` in scratch, `ENSEMBLE_SELF_ENV=sandbox`, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`, `PLANE_SYNC_ENABLED=0`, `PLANE_MCP_ENABLED=0`, `POSTGRES_*=<host>:<pg-port>/ensemble/∅/ensemble_smoke_v02916` (dedicated fresh scratch DB on loopback PG 14.22; trust-auth shape from MAIN .env).
 
 - **Port:** 8264, proven free pre-boot, bound `127.0.0.1` only. Port mechanism: config interpolation `config.yaml:112-113` (`server.port: ${PORT:-8088}`); binary accepts **no CLI flags** (`--help` boots the daemon; probe SIGTERMed cleanly at 15 s cap, zero orphans).
 - **Boot duration: 4.4 s** server-start→first-200 (log-timestamp-exact: `05:14:31` banner → `22:14:35.387Z` livez), ~11.2 s spawn→200 (poll arithmetic ±1 s). Healthy class — **no minutes-class boot wedge** (the v0.29.9 gate-FAIL shape is absent).
@@ -45,7 +45,7 @@ Recipe: scratch root (`/private/tmp/v02916-smoke.pfr7LC`), binary **copied** + r
 - SIGTERM root-down: all dead in 2 s, zero SIGKILL escalation; post-`ps` → header only (rc=1); `pgrep -fl ensemble-prod` → none.
 - Port proof: `lsof -nP -iTCP:8264 -sTCP:LISTEN` → **empty** ✅
 - Scratch PG DB `ensemble_smoke_v02916` → `DROP DATABASE` confirmed (`still_exists: False`) ✅
-- Evidence preserved: `/private/tmp/v02916-smoke.pfr7LC` (logs, livez/readyz bodies, openapi.json, config copy).
+- Evidence preserved: `/private<scratch>` (logs, livez/readyz bodies, openapi.json, config copy).
 
 ---
 

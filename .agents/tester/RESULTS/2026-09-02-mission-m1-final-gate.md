@@ -1,7 +1,7 @@
 # Mission M1 — FINAL gate — `feature/mission-class` @ `0e74ca1e`
 
 Date: 2026-09-02 (UTC) · Base: `e676ddea` (latest, program-complete) · Range: `e676ddea..0e74ca1e` (12 M1 commits: 7 M1 + 5 fix-round) + 2 gate-owned test-infra commits landed during the gate (`12ed8f86` pytest-mock dev dep; `b488fabc` FE pack EXPECTED_BRANCH re-point) → final HEAD `b488fabc`.
-Dispatched: 22 workers (1 wave-0 discovery, 4 acceptance + 1 quick-fix rerun, 1 FE acceptance/mutation, 3 M1-runtime, 8 partitions, 1 FE-full + 1 pack quick-fix, 2 base-attribution cohorts, 1 N+1 base micro-check, 1 ensure.md). Repo READ-ONLY except the 2 committed test-infra fixes; base scratch worktree `/tmp/m1-gate-base` @ `e676ddea` isolation-proven (daemon.__file__ resolves under worktree). Evidence: `/tmp/m1-gate/` (p1–p8.log, base-p*.log, acc-*.log, offpath/onpath/purity scripts+logs, fe-mutation/, evidence-p8/).
+Dispatched: 22 workers (1 wave-0 discovery, 4 acceptance + 1 quick-fix rerun, 1 FE acceptance/mutation, 3 M1-runtime, 8 partitions, 1 FE-full + 1 pack quick-fix, 2 base-attribution cohorts, 1 N+1 base micro-check, 1 ensure.md). Repo READ-ONLY except the 2 committed test-infra fixes; base scratch worktree `<scratch>` @ `e676ddea` isolation-proven (daemon.__file__ resolves under worktree). Evidence: `<scratch>` (p1–p8.log, base-p*.log, acc-*.log, offpath/onpath/purity scripts+logs, fe-mutation/, evidence-p8/).
 
 ## FINAL VERDICT: ⚠️ **CONDITIONAL PASS — SHIP with flag OFF; one ON-path defect must be fixed before the flag flips**
 
@@ -89,7 +89,7 @@ Release Gate (e2e) NOT run — read-model+FE additive change, territory split pe
 3. 🟢 Route-level `3 + N_queued` pre-existing N+1 (`_get_queue_position` per QUEUED row, jobs_crud) — efficiency follow-up, base-identical, not M1.
 4. 🟢 QUARANTINE row added for `test_list_filter_by_type` (context-flake); monitor — a second manifestation would justify family entry.
 5. 🟢 `test_debug_llm_invocation_count` class shift (flake→deterministic) happened between `ab518e0b` and `e676ddea` — outside M1; ledger note.
-6. 🟢 purity_verify.py is argv-less and imports M1-only modules — base reruns need the stubbed copy at `/tmp/m1-gate/purity_verify_base.py` (pattern recorded to KB).
+6. 🟢 purity_verify.py is argv-less and imports M1-only modules — base reruns need the stubbed copy at `<scratch>` (pattern recorded to KB).
 
 ## 7. Documentation updated
 
@@ -103,9 +103,9 @@ PACKS.md (gate entry) · QUARANTINE.md (new context-flake row + re-verification 
 
 # AMENDMENT (2026-09-02, same day) — S4 fix verified @ `7852aeab` → verdict upgraded
 
-Fix under test: `7852aeab` — dead-link pre-fetch at the binding seam (`work_resolver.py:1729-1737`, mirroring `resolve()`'s single-row shape; resolver semantics untouched; kill-switch gate stays first) + new `tests/integration/test_work_resolver_dead_letter_binding.py` (593 lines: LIST/DETAIL/SSE pins + control, ported from this gate's `/tmp/m1-gate/onpath_verify.py` template). Lineage: `0e74ca1e → 12ed8f86 → b488fabc → 7852aeab`.
+Fix under test: `7852aeab` — dead-link pre-fetch at the binding seam (`work_resolver.py:1729-1737`, mirroring `resolve()`'s single-row shape; resolver semantics untouched; kill-switch gate stays first) + new `tests/integration/test_work_resolver_dead_letter_binding.py` (593 lines: LIST/DETAIL/SSE pins + control, ported from this gate's `<scratch>` template). Lineage: `0e74ca1e → 12ed8f86 → b488fabc → 7852aeab`.
 
-## Amendment verification (5/5 PASS — 2 workers, /tmp/m1-flip/)
+## Amendment verification (5/5 PASS — 2 workers, `<scratch>`)
 
 | # | Check | Result | Evidence |
 |---|---|---|---|
@@ -126,4 +126,4 @@ The gate's sole blocker (§3 S4 divergence) is fixed, correctly scoped (ON-path 
 3. 🟢 MOCK-COUNTED `test_list_work_no_n_plus_one_for_mission_liveness` counter → migrate to engine listener (gate §3 finding).
 4. 🟢 Flip discipline: flag is env-only + restart-read; flip via the pause-first-then-quiesce convention on a soaked instance; revert = env unset + restart.
 
-Evidence: `/tmp/m1-flip/` (pins_override/default.log, onpath.log, offpath-head.log, prefix-pytest.log).
+Evidence: `<scratch>` (pins_override/default.log, onpath.log, offpath-head.log, prefix-pytest.log).

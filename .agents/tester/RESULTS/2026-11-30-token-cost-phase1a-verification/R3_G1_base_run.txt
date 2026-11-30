@@ -1,0 +1,66 @@
+........................................................................ [ 13%]
+........................................................................ [ 26%]
+........................F.............................F................. [ 40%]
+........................................................................ [ 53%]
+.............................s.......................................... [ 66%]
+....................................................F..F................ [ 80%]
+..............................................F......................... [ 93%]
+....................................                                     [100%]
+=================================== FAILURES ===================================
+_ TestRegistration.test_planner_and_tester_resolve_subtree_messages_via_registry _
+tests/unit/tools/test_instance_tools.py:4555: in test_planner_and_tester_resolve_subtree_messages_via_registry
+    assert "subtree_messages" in allow, (
+E   AssertionError: agents/planner/meta.json tools.allow must contain 'subtree_messages' (resolved via get_version/get_resolved); got: ['instance', 'bash', 'proc', 'filesystem', 'time', 'self', 'help', 'image', 'knowledge', 'mcp', 'context', 'shared_meta_kv', 'service', 'pok', 'nest-report', 'project_future']
+E   assert 'subtree_messages' in ['instance', 'bash', 'proc', 'filesystem', 'time', 'self', ...]
+_ TestSubtreeStatusRegistration.test_leader_planner_tester_opt_in_via_production_seam _
+tests/unit/tools/test_instance_tools.py:5441: in test_leader_planner_tester_opt_in_via_production_seam
+    assert "subtree_status" in allow, (
+E   AssertionError: agents/planner/meta.json tools.allow must contain 'subtree_status' (resolved via get_version/get_resolved); got: ['instance', 'bash', 'proc', 'filesystem', 'time', 'self', 'help', 'image', 'knowledge', 'mcp', 'context', 'shared_meta_kv', 'service', 'pok', 'nest-report', 'project_future']
+E   assert 'subtree_status' in ['instance', 'bash', 'proc', 'filesystem', 'time', 'self', ...]
+________ TestStampContract.test_explicit_off_byte_identical_env_no_row _________
+tests/tools/test_bash_spawn_stamp.py:209: in test_explicit_off_byte_identical_env_no_row
+    assert no_stamp, (
+E   AssertionError: kill-switch path must not inject ENSEMBLE_BASH_TRACKING_ID into child env keys: ['BLUEPRINT_EMBEDDING_API_KEY', 'BLUEPRINT_EMBEDDING_BASE_URL', 'BLUEPRINT_EMBEDDING_DIMENSIONS', 'BLUEPRINT_EMBEDDING_MODEL', 'CONTEXT7_API_URL', 'CONTEXT7_BASE_URL', 'EMBEDDING_API_KEY', 'EMBEDDING_BASE_URL', 'EMBEDDING_DIMENSIONS', 'EMBEDDING_MODEL', 'ENSEMBLE_AUTH_ALLOWED_ORIGINS', 'ENSEMBLE_AUTH_CLIENT_ID', 'ENSEMBLE_AUTH_CLIENT_SECRET', 'ENSEMBLE_AUTH_DISCOVERY_URL', 'ENSEMBLE_AUTH_ENABLED', 'ENSEMBLE_AUTH_EXTERNAL_REDIRECT_BASE', 'ENSEMBLE_AUTH_ISSUER', 'ENSEMBLE_AUTO_CONTINUE_RUNNING_ON_RESTART', 'ENSEMBLE_BASH_ORPHAN_REAPER', 'ENSEMBLE_BASH_TRACKING_ID', 'ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES', 'ENSEMBLE_JOB_SYSTEM_JOB_RETRY_SCHEDULER_ENABLED', 'ENSEMBLE_LAUNCHER_STATE_FILE', 'ENSEMBLE_LOG_FILE_LEVEL', 'ENSEMBLE_MISSION_RECORDS', 'ENSEMBLE_PORT_CLAIMS_DIR', 'ENSEMBLE_PROMPT_ASSENT_DESIGNATED_CHANNELS', 'ENSEMBLE_PROMPT_ASSENT_ENABLED', 'ENSEMBLE_SELF_ENV', 'ENSEMBLE_SKILL_CAPTURE_ENABLED', 'ENSEMBLE_SKILL_EVOLUTION_ENABLED', 'ENSEMBLE_UPGRADE_SCRIPTS_DIR', 'HEURISTIC_MATCH_SHARED_MD_FILES_DEBUG', 'HOME', 'INSTALL_DIR', 'INVOCATION_ID', 'JOURNAL_STREAM', 'LANG', 'LD_LIBRARY_PATH', 'LIGHTRAG_API_KEY', 'LIGHTRAG_HOST', 'LIMITS_CHECKPOINT_POOL_MAX_SIZE', 'LIMITS_CHECKPOINT_POOL_TIMEOUT_S', 'LOGNAME', 'MAINTENANCE_TRUSTED_ORIGINS', 'MALLOC_ARENA_MAX', 'MCP_DISABLE_BUILT_IN_WEBFETCH', 'MEMORY_PRESSURE_WATCH', 'MEMORY_PRESSURE_WRITE', 'OLDPWD', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_BASE_URL_BACKUP', 'OPENAI_MODEL', 'OPENAI_MODEL_KEYWORDS', 'OPENAI_MODEL_TITLE', 'OPENAI_MODEL_VISION', 'OPENAI_SELECTABLE_MODELS', 'PATH', 'PLANE_MCP_URL', 'PWD', 'PYTEST_CURRENT_TEST', 'PYTEST_VERSION', 'PYTHONDONTWRITEBYTECODE', 'PYTHONPATH', 'QUEUE_DISCARD_ON_STARTUP', 'RAG_IS_REQUIRED', 'SHELL', 'SHLVL', 'SKILL_EVOLUTION_EMBEDDING_API_KEY', 'SKILL_EVOLUTION_EMBEDDING_BASE_URL', 'SKILL_EVOLUTION_EMBEDDING_DIMENSIONS', 'SKILL_EVOLUTION_EMBEDDING_MODEL', 'SSL_CERT_DIR', 'SSL_CERT_FILE', 'SYSTEMD_EXEC_PID', 'SYSTEM_ENCRYPTION_KEY', 'USER', '_', '_PYI_APPLICATION_HOME_DIR', '_PYI_ARCHIVE_FILE', '_PYI_LINUX_PROCESS_NAME', '_PYI_PARENT_PROCESS_LEVEL']
+E   assert False
+__________ TestWriterUnsetOrdering.test_instance_id_none_never_stamps __________
+tests/tools/test_bash_spawn_stamp.py:278: in test_instance_id_none_never_stamps
+    assert no_stamp, (
+E   AssertionError: instance_id=None path must not inject ENSEMBLE_BASH_TRACKING_ID into child env keys: ['BLUEPRINT_EMBEDDING_API_KEY', 'BLUEPRINT_EMBEDDING_BASE_URL', 'BLUEPRINT_EMBEDDING_DIMENSIONS', 'BLUEPRINT_EMBEDDING_MODEL', 'CONTEXT7_API_URL', 'CONTEXT7_BASE_URL', 'EMBEDDING_API_KEY', 'EMBEDDING_BASE_URL', 'EMBEDDING_DIMENSIONS', 'EMBEDDING_MODEL', 'ENSEMBLE_AUTH_ALLOWED_ORIGINS', 'ENSEMBLE_AUTH_CLIENT_ID', 'ENSEMBLE_AUTH_CLIENT_SECRET', 'ENSEMBLE_AUTH_DISCOVERY_URL', 'ENSEMBLE_AUTH_ENABLED', 'ENSEMBLE_AUTH_EXTERNAL_REDIRECT_BASE', 'ENSEMBLE_AUTH_ISSUER', 'ENSEMBLE_AUTO_CONTINUE_RUNNING_ON_RESTART', 'ENSEMBLE_BASH_TRACKING_ID', 'ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES', 'ENSEMBLE_JOB_SYSTEM_JOB_RETRY_SCHEDULER_ENABLED', 'ENSEMBLE_LAUNCHER_STATE_FILE', 'ENSEMBLE_LOG_FILE_LEVEL', 'ENSEMBLE_MISSION_RECORDS', 'ENSEMBLE_PORT_CLAIMS_DIR', 'ENSEMBLE_PROMPT_ASSENT_DESIGNATED_CHANNELS', 'ENSEMBLE_PROMPT_ASSENT_ENABLED', 'ENSEMBLE_SELF_ENV', 'ENSEMBLE_SKILL_CAPTURE_ENABLED', 'ENSEMBLE_SKILL_EVOLUTION_ENABLED', 'ENSEMBLE_UPGRADE_SCRIPTS_DIR', 'HEURISTIC_MATCH_SHARED_MD_FILES_DEBUG', 'HOME', 'INSTALL_DIR', 'INVOCATION_ID', 'JOURNAL_STREAM', 'LANG', 'LD_LIBRARY_PATH', 'LIGHTRAG_API_KEY', 'LIGHTRAG_HOST', 'LIMITS_CHECKPOINT_POOL_MAX_SIZE', 'LIMITS_CHECKPOINT_POOL_TIMEOUT_S', 'LOGNAME', 'MAINTENANCE_TRUSTED_ORIGINS', 'MALLOC_ARENA_MAX', 'MCP_DISABLE_BUILT_IN_WEBFETCH', 'MEMORY_PRESSURE_WATCH', 'MEMORY_PRESSURE_WRITE', 'OLDPWD', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_BASE_URL_BACKUP', 'OPENAI_MODEL', 'OPENAI_MODEL_KEYWORDS', 'OPENAI_MODEL_TITLE', 'OPENAI_MODEL_VISION', 'OPENAI_SELECTABLE_MODELS', 'PATH', 'PLANE_MCP_URL', 'PWD', 'PYTEST_CURRENT_TEST', 'PYTEST_VERSION', 'PYTHONDONTWRITEBYTECODE', 'PYTHONPATH', 'QUEUE_DISCARD_ON_STARTUP', 'RAG_IS_REQUIRED', 'SHELL', 'SHLVL', 'SKILL_EVOLUTION_EMBEDDING_API_KEY', 'SKILL_EVOLUTION_EMBEDDING_BASE_URL', 'SKILL_EVOLUTION_EMBEDDING_DIMENSIONS', 'SKILL_EVOLUTION_EMBEDDING_MODEL', 'SSL_CERT_DIR', 'SSL_CERT_FILE', 'SYSTEMD_EXEC_PID', 'SYSTEM_ENCRYPTION_KEY', 'USER', '_', '_PYI_APPLICATION_HOME_DIR', '_PYI_ARCHIVE_FILE', '_PYI_LINUX_PROCESS_NAME', '_PYI_PARENT_PROCESS_LEVEL']
+E   assert False
+------------------------------ Captured log call -------------------------------
+WARNING  daemon.tools.bash:bash.py:1646 bash: instance_id is None; skipping process registration
+___________ TestProcZeroChange.test_no_overlay_byte_identical_to_p1 ____________
+tests/tools/test_proc_secret_env.py:233: in test_no_overlay_byte_identical_to_p1
+    assert env == expected
+E   AssertionError: assert {'BLUEPRINT_E...3-small', ...} == {'BLUEPRINT_E...3-small', ...}
+E     
+E     Omitting 82 identical items, use -vv to show
+E     Right contains 1 more item:
+E     {'ENSEMBLE_BASH_TRACKING_ID': '1f65cf9243f0492c908db8b3f1a5e02b'}
+E     Use -v to get more diff
+=============================== warnings summary ===============================
+tests/unit/tools/test_instance_tools.py:309
+  <scratch>:309: SyntaxWarning: invalid escape sequence '\s'
+    """``grep -n "INJECTION_ELIGIBLE_STATUSES\s*=\s*{" daemon/`` returns
+
+tests/unit/tools/test_instance_tools.py: 35 warnings
+  <canonical-venv>:136: SAWarning: The engine provided as bind produced a connection that is already in a transaction. This is usually caused by a core event, such as 'engine_connect', that has left a transaction open. The effective join transaction mode used by this session is 'create_savepoint'. To silence this warning, do not leave transactions open
+    return super().execute(
+
+tests/unit/test_context_messages.py::TestAssembleAutoLoadSkills::test_auto_load_table_injected_on_first_turn_independent_of_skill_injection
+tests/unit/test_context_messages.py::TestAssembleAutoLoadSkills::test_auto_load_clone_return_is_agent_scoped_no_project_wide_query
+tests/unit/test_context_messages.py::TestAssembleAutoLoadSkills::test_auto_load_skipped_when_project_already_injected
+tests/unit/test_context_messages.py::TestAssembleAutoLoadSkills::test_auto_load_respects_explicitly_replaced_ids
+tests/unit/test_context_messages.py::TestAssembleAutoLoadSkills::test_auto_load_no_skill_repo_returns_no_block
+tests/unit/test_context_messages.py::TestAssembleAutoLoadSkills::test_auto_load_filtered_rebuild_when_replaced
+  <canonical-venv>:75: SAWarning: The engine provided as bind produced a connection that is already in a transaction. This is usually caused by a core event, such as 'engine_connect', that has left a transaction open. The effective join transaction mode used by this session is 'create_savepoint'. To silence this warning, do not leave transactions open
+    results = super().execute(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/unit/tools/test_instance_tools.py::TestRegistration::test_planner_and_tester_resolve_subtree_messages_via_registry
+FAILED tests/unit/tools/test_instance_tools.py::TestSubtreeStatusRegistration::test_leader_planner_tester_opt_in_via_production_seam
+FAILED tests/tools/test_bash_spawn_stamp.py::TestStampContract::test_explicit_off_byte_identical_env_no_row
+FAILED tests/tools/test_bash_spawn_stamp.py::TestWriterUnsetOrdering::test_instance_id_none_never_stamps
+FAILED tests/tools/test_proc_secret_env.py::TestProcZeroChange::test_no_overlay_byte_identical_to_p1
+5 failed, 534 passed, 1 skipped, 42 warnings in 63.61s (0:01:03)

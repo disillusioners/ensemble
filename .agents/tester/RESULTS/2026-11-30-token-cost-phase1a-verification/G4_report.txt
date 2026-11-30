@@ -1,0 +1,197 @@
+GATE G4 — 2x2 lever matrix: per-role blueprint render byte-identity
+Phase 1a verification — agents-ensemble / Token Cost Optimization
+='scoped blueprint render for roles WITHOUT blueprint_get'
+====================================================================================================
+
+## 1. PROVENANCE
+  HEAD tree        : <worktree>
+  HEAD sha         : d1b7b0f8e98c8999888b4e2b4341ef86becc6970
+  HEAD cm module   : <worktree>/daemon/services/context_messages.py
+  HEAD import guard: PASS  (resolved module is under the tree under test)
+  HEAD scoper      : present=True  encoder={'available': True, 'source': 'loader', 'warmed_at': 575151.762415281}
+  BASE tree        : <scratch>
+  BASE sha         : 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+  BASE cm module   : <scratch>
+  BASE import guard: PASS
+  BASE scoper      : present=False (pre-1a: the scope lever does not exist)
+  FIXTURE          : <worktree>/tests/benchmarks/fixtures/blueprints/real-matched-set.json
+                     sha256=1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd (pinned+verified=True)
+                     rows=5 bytes=36774 content_chars=22691
+                     names=['Core Architecture', 'Designer Agent & OD Plugin Integration', 'Pause/Resume Report Delivery', 'Frontend Architecture', 'Self-Upgrade Pipeline (Shell Substrate)']
+  TASK TEXT        : corpus[0] (task-01)  file=<worktree>/tests/benchmarks/fixtures/task_texts/task-01.txt
+                     sha256=8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc chars=664 whitespace_tokens=86
+                     manifest_sha256=53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60 sha_matches_manifest=True chars_match_manifest=True
+                     (this is the harness' own default scope-seam text: _default_scope_query() -> corpus[0])
+
+## 2. POPULATION — 51 receivers
+  rule: agents/*/meta.json (bracket-named dirs read literally) minus '_'-prefixed dirs minus opt-outs
+  meta.json files on disk : 55
+  '_'-prefixed dirs skipped: ['_baby_template', '_inner_soul', '_mother', '_prompt_system']  (count=4)
+  opt-outs removed        : ['blueprinter', 'kb-writer']  (count=2)
+  roles without meta.json : []
+  RECEIVERS               : 51
+    tool-bearing (gate says blueprint_get) : 3 -> ['explorer', 'tester', 'wanderer']
+    tool-less (scannable)                   : 47 -> ['aegis', 'approver', 'approver[v2]', 'architect', 'ari', 'canary', 'charter', 'coder', 'cracker', 'critic', 'designer', 'developer', 'developer[v2]', 'devops', 'doc-maintainer', 'doc-writer', 'experiencer', 'gaia', 'giter', 'governor', 'hacker', 'image-comparator', 'image-reader', 'jober', 'kb-importer', 'leader', 'maintenancer', 'planner', 'planner[v2]', 'project-manager', 'reviewer', 'reviewer[v2]', 'sketcher', 'skill-keeper', 'sonic-coder', 'sonic-developer', 'sonic-leader', 'sonic-reviewer', 'sonic-tester', 'sweeper', 'tidier', 'tidier[v2]', 'video-capturer', 'video-editor', 'video-producer', 'video-verifier', 'worker']
+    capability AMBIGUOUS (rule 7)           : 1 -> ['watcher']
+    'gate tool-less + ambiguous'            : 48 (= 47 scannable + watcher; plan §4.5 rule 7 removes watcher from the scannable set)
+
+## 3. THE 2x2 MATRIX (column digest = sha256 over the SORTED list of the 51 per-role sha256)
+
+  cell                           column digest (sha256 of sorted sha list)                            distinct  classes
+  ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+  C1_prog_unset_scope_unset      c11d11a2155d54b0003f57e1b4fd11b9f82f344326060d76d8bcc1eaceb74fd9     3         compact=3 scoped=47 full=1
+  C2_prog_unset_scope_0          b1069c8465a1fd1e5b66791c6da9b5e233a41011063d5ff611229881ad59b54c     2         compact=3 scoped=0 full=48
+  C3_prog_0_scope_unset          50788a083c8c4cdae9624f63837ffe1edbe16c2de39139384c630be1a94adf88     1         compact=0 scoped=0 full=51
+  C4_prog_0_scope_0              50788a083c8c4cdae9624f63837ffe1edbe16c2de39139384c630be1a94adf88     1         compact=0 scoped=0 full=51
+  C1_prog_unset_scope_unset      b1069c8465a1fd1e5b66791c6da9b5e233a41011063d5ff611229881ad59b54c     2         BASE
+  C3_prog_0_scope_unset          50788a083c8c4cdae9624f63837ffe1edbe16c2de39139384c630be1a94adf88     1         BASE
+
+  rendered sizes (chars):
+    C1_prog_unset_scope_unset      {'compact_index': [1571], 'full_verbatim': [27494], 'scoped': [9092]}
+    C2_prog_unset_scope_0          {'compact_index': [1571], 'full_verbatim': [27494], 'scoped': []}
+    C3_prog_0_scope_unset          {'compact_index': [], 'full_verbatim': [27494], 'scoped': []}
+    C4_prog_0_scope_0              {'compact_index': [], 'full_verbatim': [27494], 'scoped': []}
+
+  COLUMN-DIGEST EQUALITIES:
+    HEAD C2 (scope OFF) == BASE progressive-UNSET : True
+    HEAD C3 (prog 0)    == BASE progressive-0    : True
+    HEAD C4 (prog 0)    == BASE progressive-0    : True
+    HEAD C3 == HEAD C4 (scope lever is a no-op at prog 0): True
+    HEAD C1 != BASE prog-UNSET (the ONLY behavioural delta): True
+
+## 4. CHECK (a) — tool-bearing roles (explorer / tester / wanderer)
+  reading B (HEAD vs BASE at the SAME progressive state — the AC2 wording): PASS
+    explorer   HEAD C1=efb15f7223546f1d C2=efb15f7223546f1d C3=7e4eb8171c8a908a C4=7e4eb8171c8a908a
+               BASE prog-unset=efb15f7223546f1d prog-0=7e4eb8171c8a908a
+               C1==BASE_unset:True  C2==BASE_unset:True  C3==BASE_0:True  C4==BASE_0:True
+    tester     HEAD C1=efb15f7223546f1d C2=efb15f7223546f1d C3=7e4eb8171c8a908a C4=7e4eb8171c8a908a
+               BASE prog-unset=efb15f7223546f1d prog-0=7e4eb8171c8a908a
+               C1==BASE_unset:True  C2==BASE_unset:True  C3==BASE_0:True  C4==BASE_0:True
+    wanderer   HEAD C1=efb15f7223546f1d C2=efb15f7223546f1d C3=7e4eb8171c8a908a C4=7e4eb8171c8a908a
+               BASE prog-unset=efb15f7223546f1d prog-0=7e4eb8171c8a908a
+               C1==BASE_unset:True  C2==BASE_unset:True  C3==BASE_0:True  C4==BASE_0:True
+  reading A (all 4 HEAD cells mutually identical — literal task wording): FAIL
+    distinct HEAD cells per tool-bearing role: {'explorer': 2, 'tester': 2, 'wanderer': 2}
+    NOT mutually identical: PROGRESSIVE=0 is the documented MASTER RESTORE of the full verbatim block for EVERY role (plan §4.7 branch topology + matrix rows 2/4), so the tool-bearing column is 'compact index' for PROGRESSIVE=UNSET and 'full verbatim' for PROGRESSIVE=0. This is the plan's designed behaviour, not a defect.
+  scope lever is a no-op for tool-bearing roles: PASS
+    C1==C2 and C3==C4 for every tool-bearing role — the scope lever never changes a tool-bearing role's output (AC14).
+
+## 5. CHECK (b) — SCOPE_TRIM=0 ⇒ today's block, byte-identical (AC3 / GR4)
+  VERDICT: PASS
+    roles differing HEAD C2 vs BASE progressive-UNSET : 0 []
+    roles differing HEAD C4 vs BASE progressive-0     : 0 []
+
+## 6. CHECK (c) — PROGRESSIVE=0 x SCOPE_TRIM=UNSET ⇒ today's block (AC15)
+  VERDICT: PASS
+    roles differing HEAD C3 vs BASE progressive-0: 0 []
+
+## 7. CHECK (d) — the ONLY behavioural delta (PROGRESSIVE=UNSET x SCOPE_TRIM=UNSET)
+  VERDICT: PASS
+    DIFFER from BASE (scoped render): 47
+      aegis              cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      approver           cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      approver[v2]       cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      architect          cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      ari                cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      canary             cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      charter            cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      coder              cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      cracker            cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      critic             cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      designer           cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      developer          cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      developer[v2]      cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      devops             cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      doc-maintainer     cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      doc-writer         cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      experiencer        cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      gaia               cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      giter              cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      governor           cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      hacker             cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      image-comparator   cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      image-reader       cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      jober              cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      kb-importer        cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      leader             cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      maintenancer       cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      planner            cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      planner[v2]        cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      project-manager    cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      reviewer           cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      reviewer[v2]       cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      sketcher           cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      skill-keeper       cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      sonic-coder        cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      sonic-developer    cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      sonic-leader       cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      sonic-reviewer     cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      sonic-tester       cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      sweeper            cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      tidier             cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      tidier[v2]         cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      video-capturer     cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      video-editor       cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      video-producer     cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      video-verifier     cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+      worker             cap=tool_less              chars 9092 (base 27494, 33.07% of base)  sha 9ab83b80e7993b4c
+    BYTE-IDENTICAL to BASE: 4
+      explorer           cap=tool_bearing           sha efb15f7223546f1d == base efb15f7223546f1d  chars 1571
+                         rule fired: None  reason: None
+                         tool-bearing role (tools.allow carries blueprint/blueprint_get) ⇒ branch topology routes it to the COMPACT index (unchanged by 1a, AC14); the scoped branch is unreachable for it — no §4.5 rule fires
+      tester             cap=tool_bearing           sha efb15f7223546f1d == base efb15f7223546f1d  chars 1571
+                         rule fired: None  reason: None
+                         tool-bearing role (tools.allow carries blueprint/blueprint_get) ⇒ branch topology routes it to the COMPACT index (unchanged by 1a, AC14); the scoped branch is unreachable for it — no §4.5 rule fires
+      wanderer           cap=tool_bearing           sha efb15f7223546f1d == base efb15f7223546f1d  chars 1571
+                         rule fired: None  reason: None
+                         tool-bearing role (tools.allow carries blueprint/blueprint_get) ⇒ branch topology routes it to the COMPACT index (unchanged by 1a, AC14); the scoped branch is unreachable for it — no §4.5 rule fires
+      watcher            cap=capability_ambiguous   sha 7e4eb8171c8a908a == base 7e4eb8171c8a908a  chars 27494
+                         rule fired: rule7_ambiguous_capability  reason: role capability is ambiguous (tools.allow empty/absent)
+                         §4.5 rule 7 (capability ambiguous: tools.allow empty/absent ⇒ runtime grants every tool) ⇒ the scoped path refuses to trim ⇒ full verbatim block
+
+## 8. INDEPENDENT AC15 ARTEFACT VERIFICATION
+  committed artefact : <worktree>/.agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json
+    sha256            : 23c356d27ddc7945a123c07f84713cf75e8fdc6b8e710f5ee53a142d890d1f27
+  my re-run snapshot : <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_ac15_rerun_snapshot.json
+    sha256            : 23c356d27ddc7945a123c07f84713cf75e8fdc6b8e710f5ee53a142d890d1f27
+  re-run BYTE-IDENTICAL to the committed artefact: True
+  VERDICT: PASS  (roles compared=51, mismatches=0)
+  comparison basis: per role: harness snapshot blueprint_real_set_per_role[*].scope_off/.scope_on .sha256 + .cl100k_base.chars  vs  the BASE-tree PROGRESSIVE=0 render of the SAME committed REAL fixture rows with the SAME corpus[0] task text (task-01)
+
+## 9. EVIDENCE PATHS
+  EVID dir: <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification
+  G4_matrix.json         : full 51-role x 4-cell HEAD table + 51-role x 2-cell BASE table + all verdicts
+  G4_head_probe.json     : raw HEAD probe output (4 cells x 51 roles: sha256/chars/kind/rule)
+  G4_base_probe.json     : raw BASE probe output
+  G4_ac15_rerun_snapshot.json : my independent harness re-run (--blueprint-legs-progressive 0)
+  G4_ac15_receipt_shas.txt   : BEFORE/AFTER sha256 of the committed phase0_*/phase1a_* receipts + git status
+  G4_harness_ac15.txt    : harness re-run console log (import guard PASS, synthetic pin PASS, receivers 51)
+  G4_env_crosscheck_head.json / _base.json : fresh-process re-render with the OPPOSITE ambient env (call-time env proof)
+  G4_teardown.txt        : scratch-worktree removal proof
+  probes/G4_matrix.py sha256        = 74c1fe14ed5853dad14d1a16a1753b7c31185dcd171fd909755a0cc977245ecb
+  probes/G4_analyze.py sha256       = 12d009db03836214fe248f8c735b22781260b0f1a3de6ad6a3faca7f04647094
+  probes/G4_env_crosscheck.py sha256 = 6a25af3f03b83365d4a890ad17b9ac4b0946346d105c763a4531d8af54270a60
+  probes/G4_report.py sha256        = 89631cc87ee481775e761d8a515a0c26b7e946c0483c30125ad727c11e4c16c4
+
+
+## 10. TEARDOWN PROOF (verbatim from G4_teardown.txt)
+=== TEARDOWN 2026-11-30T08:26:39Z ===
+--- removing scratch worktree <scratch> (mine; <scratch> belongs to another lane and is untouched) ---
+worktree remove rc=0
+--- proof 1: worktree list entries matching tc-p1a-base-matrix ---
+0
+--- proof 2: directory gone? ---
+DIR GONE: <scratch>
+--- proof 3: the OTHER lane's worktree untouched ---
+(other lane's <scratch> not listed)
+--- proof 4: git status of WT (no tracked file touched) ---
+ M .agents/tidier/notes.md
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/
+--- proof 5: HEAD unchanged ---
+d1b7b0f8e98c8999888b4e2b4341ef86becc6970
+
+## 11. CROSS-VALIDATION AGAINST THE DEVELOPER'S COMMITTED ARTEFACT
+  my probe C1 (PROGRESSIVE=UNSET x SCOPE_TRIM=UNSET) scope_on sha256 vs the committed
+  .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json
+  blueprint_real_set_per_role[*].scope_on.sha256 : 51/51 MATCH (0 mismatches)
+  => my probe reproduces the developer's committed per-role renders exactly.

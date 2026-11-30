@@ -17,7 +17,7 @@ sqlite3.OperationalError: no such table: job_queue_items
 
 ## Fix Options
 1. **Use `StaticPool`** in test fixtures with `check_same_thread=False` — shares single connection across threads
-2. **Use file-based SQLite** in `/tmp` — same database accessible from any thread
+2. **Use file-based SQLite** in `<scratch>` — same database accessible from any thread
 3. **Use `creator` parameter** to return same connection — `connect_args={"check_same_thread": False}`
 
 ## Prevention

@@ -16,7 +16,7 @@ Fixture shapes mirror tests/job_queue/test_job_answer_tool.py
 
 Isolation: throwaway PG database `jaaf_pgbranch_<8hex>` on the DEV server
 (falls back to a throwaway schema inside ensemble_dev when CREATEDB is
-denied). Escape-guarded drops only. SQLite arm: file-backed /tmp/jaaf-p8/.
+denied). Escape-guarded drops only. SQLite arm: file-backed <scratch>
 
 Exit codes: 0 = PASS, 1 = FAIL, 124 = TIMEOUT.
 """
@@ -92,7 +92,7 @@ _guard_identifier(TARGET)
 
 BASE_URL = f"postgresql+psycopg://{PG_USER}:{PG_PASS}@{PG_HOST}:{PG_PORT}"
 
-SQLITE_DIR = Path("/tmp/jaaf-p8")
+SQLITE_DIR = Path("<scratch>")
 SQLITE_PATH = SQLITE_DIR / "sqlite_arm.db"
 
 # ---------------------------------------------------------------------------
@@ -164,7 +164,7 @@ def _seed_instance(session, *, instance_id: str, metadata: dict, parent_id: str 
         Instance(
             instance_id=instance_id,
             agent_id="leader",
-            agent_dir="/tmp",
+            agent_dir="<scratch>",
             project_id=None,
             status=InstanceStatus.PAUSED.value,
             version=1,
@@ -629,7 +629,7 @@ def main() -> int:
     lcur.execute("SELECT count(*) FROM public.task")
     pub_t = lcur.fetchone()[0]
     lcur.execute("SELECT count(*) FROM public.instances WHERE agent_id=%s AND agent_dir=%s "
-                 "AND instance_id LIKE %s", ("leader", "/tmp", "inst-%"))
+                 "AND instance_id LIKE %s", ("leader", "<scratch>", "inst-%"))
     leaked = lcur.fetchone()[0]
     lcur.close()
     leak.close()

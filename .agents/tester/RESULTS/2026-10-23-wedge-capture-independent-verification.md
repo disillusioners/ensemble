@@ -2,9 +2,9 @@
 
 - **Date**: 2026-10-23 (03:14–~05:0x UTC)
 - **Commissioned by**: leader (stage-only gate; giter stages AFTER this gate)
-- **Target**: worktree `/home/nea/ensemble-src-wt-wedge-capture`, branch `feature/wedge-capture-watchdog` @ HEAD `968a0c0b21d066102df8fcc3a6b76b825eca8beb` (22 commits over base `639b7129bc9cf663a35901a4e87dbd5fe697a977`, verified ancestor)
+- **Target**: worktree `<worktree>`, branch `feature/wedge-capture-watchdog` @ HEAD `968a0c0b21d066102df8fcc3a6b76b825eca8beb` (22 commits over base `639b7129bc9cf663a35901a4e87dbd5fe697a977`, verified ancestor)
 - **Evidence commit**: docs-only, branch `tester/wedge-capture-verification` (this file + PACKS.md wedge registration only; NOT merged; feature branch untouched)
-- **Fence compliance**: `/home/nea/ensemble-src` never touched; zero live contact (no 9797/7979, no `ensemble_prod`, no stage.sh/promote/systemctl on ensemble-main); per-variable env scrub on every invocation (`env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL -u SSL_CERT_FILE -u SSL_CERT_DIR` — never the `POSTGRES_*` glob); all PG work on throwaway scratch DBs (created + dropped with proof); base legs in `/tmp/wedge-base-verify` (detached clean worktree @ base, own venv, editable-pth verified in-tree).
+- **Fence compliance**: `<abs-path>` never touched; zero live contact (no 9797/7979, no `ensemble_prod`, no stage.sh/promote/systemctl on ensemble-main); per-variable env scrub on every invocation (`env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL -u SSL_CERT_FILE -u SSL_CERT_DIR` — never the `POSTGRES_*` glob); all PG work on throwaway scratch DBs (created + dropped with proof); base legs in `<scratch>` (detached clean worktree @ base, own venv, editable-pth verified in-tree).
 
 ## Verdict summary
 
@@ -70,7 +70,7 @@ Command (corrected): both `ENSEMBLE_WEDGE_SMOKE=1` **and** `ENSEMBLE_WEDGE_SMOKE
 - **F3 (UX, disclosed deviation by the gate)**: `smoke_enabled()` gates on `ENSEMBLE_WEDGE_SMOKE` (:73-74) while `unit_lane_enabled()` gates on `ENSEMBLE_WEDGE_SMOKE_UNIT` (:77-78) — "SMOKE_UNIT implies lane A" is **false**; without `ENSEMBLE_WEDGE_SMOKE=1` all 10 tests skip in 0.28s. The skip-reason text is misleading.
 
 ### Product-side commissioned evidence — obtained via MANUAL boot (correctly-wired `POSTGRES_*` → same scratch DB, port 18099, fake HOME, SIGTERM teardown)
-- **(a) Watchdog boot-alive (api.py ship-blocker class closure)**: `GET /api/wedge-captures/status` → `{"enabled":true,"running":true,"started_at_monotonic":333739.76…,"last_probe_age_s":0.82,"lag_probe_state":"ok","loop_thread_native_id":3436704,"auto_continue_mode":"on"}`; log: `Wedge-capture watchdog started: dir=/tmp/wedge-manual-boot-…/wedge-captures interval=1.0s cpu>=99.0%/30.0s lag>=30.00s/15.0s`. The pack's own assertion body (`assert_watchdog_boot_alive`, :568-580: not-None + running + started_at_monotonic) is correct — only the harness plumbing fails.
+- **(a) Watchdog boot-alive (api.py ship-blocker class closure)**: `GET /api/wedge-captures/status` → `{"enabled":true,"running":true,"started_at_monotonic":333739.76…,"last_probe_age_s":0.82,"lag_probe_state":"ok","loop_thread_native_id":3436704,"auto_continue_mode":"on"}`; log: `Wedge-capture watchdog started: dir=<scratch>…/wedge-captures interval=1.0s cpu>=99.0%/30.0s lag>=30.00s/15.0s`. The pack's own assertion body (`assert_watchdog_boot_alive`, :568-580: not-None + running + started_at_monotonic) is correct — only the harness plumbing fails.
 - **(b) Boot record + effective mode**: `boot-records/20261023T040813707860Z.json` → `"effective_mode":"on"`, `"mode_semantics":"literal-\"0\"-only disable…"`, `passes.autocontinue {auto_continue_mode:"on", auto_continue_raw_env:"1", candidates:0…}`; log `[BOOT_CONTINUE] orphan-sweep summary: … boot_epoch=2026-10-23T04:08:13.707860 mode=on` + `AutoContinue boot pass: ContinueResult(… auto_continue_mode='on', auto_continue_raw_env='1')`.
 - **(c) Manual capture on the booted daemon**: `POST /api/wedge-captures/capture` → **202 Accepted** `{"status":"accepted","capture_id":"20261023T040922Z-ensemble-vm-manual-1ac27930","reason":"manual","enqueued":true,…}` → watchdog: `servicing manual capture request …` → `capture written dir=… reason=manual artifacts=8 duration=0.11s row_written=True`; on disk 8 files (incl. readyz.json + checkpoint_perf_tail.json); scratch DB `wedge_captures` **count=1** (`manual | manual`).
 - **(d) Kill-switch-absence grep on the booted tree**: 22 hits, **ZERO persisted disables** (10 .agents prose, 1 tests docstring, 1 stale log line from a prior lane's 02:54 boot, 3 daemon comment/docstrings; no .env, no unit, no config, no code path sets it). Pack 9's diff-vs-base verdict (offenders==[]) is authoritative.
@@ -79,7 +79,7 @@ Command (corrected): both `ENSEMBLE_WEDGE_SMOKE=1` **and** `ENSEMBLE_WEDGE_SMOKE
 
 ## G4 — Live-PG behavioral re-proof (scratch PG only)
 
-Real worktree modules + REAL `.sql` applied via the runner's own UP-extraction (direct `psql -f` would execute the DOWN section — see finding 3). Scratch: `wedge_proof_1792728198_{sql,mc}` + role, **dropped with proof** (pg_database/pg_roles counts 0; /tmp artifacts removed).
+Real worktree modules + REAL `.sql` applied via the runner's own UP-extraction (direct `psql -f` would execute the DOWN section — see finding 3). Scratch: `wedge_proof_1792728198_{sql,mc}` + role, **dropped with proof** (pg_database/pg_roles counts 0; `<scratch>` artifacts removed).
 
 | Proof | Verdict | Key evidence |
 |---|---|---|

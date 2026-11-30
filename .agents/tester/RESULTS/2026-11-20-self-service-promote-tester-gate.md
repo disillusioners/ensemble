@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Branch under gate** | `fix/self-service-promote` @ `ce9b45525b2a434bcf04859c289d1b6cc2103376` (worktree `/home/nea/ensemble-src-wt-selfservice-promote`) |
+| **Branch under gate** | `fix/self-service-promote` @ `ce9b45525b2a434bcf04859c289d1b6cc2103376` (worktree `<worktree>`) |
 | **Implementation base** | `2a0e69b37a72789ce42f25099faf5cb5d7451f77` (the design-doc commit; spec = `.agents/shared/planning/self-service-promote/architecture-recommendation.md`) |
 | **Gate date** | 2026-11-20 |
 | **Dispatcher** | tester (this instance); 38 worker legs dispatched, 38 reported/adjudicated (2 legs terminated-stalled and re-dispatched once per the escape valve) |
@@ -105,7 +105,7 @@ Corroborated by other legs: M47 green-and-red-proven; census rename→RED→rest
 - HEAD ×2: **399P/36F/1S**, byte-identical name sets. BASE (`2a0e69b37`) ×2: **421P/0F/1S**. `comm -23` (base-only) = 0; `comm -13` (head-only) = **36**.
 - **Ablation (decisive):** base tree with ONLY `launcher.sh` swapped to HEAD ⇒ **385P/36F/1S**, name set byte-identical to HEAD's. The lane's `launcher.sh` alone is sufficient and necessary.
 - **Mechanism:** Wave-3/AC-D5-9 replaced launcher.sh's under-request `*` arm (fire the rollback chain immediately) with a Tier-B bounded absent-ceiling (absent/unready probe defers and counts toward `SWEEP_DEFER_CEILING=3`). All 36 cells pin the OLD immediate-rollback semantics (8a/8e/8f/8g/8j/8l/8o/8p/8q/8r/8u2/8v/8b-c5/14d); each fixture is a FIRST observation against a fresh defer counter ⇒ the sweep journals `sweep_deferred … DEFERRED (request-absent) … Tier-B` instead of rolling back. The lane ADDED 8w/8w-2 (both PASS) but never re-anchored the 36 pre-existing cells (`test_launcher.sh` grew only +57/−6, all additive).
-- The 36 names are listed in full in the launcher leg's evidence log (`/tmp/ssp-names-head-3078820.txt.sorted`).
+- The 36 names are listed in full in the launcher leg's evidence log (`<scratch>`).
 - Quarantine check: the ONLY launcher row is 8b-c2 (ONE node, DOCUMENTARY) — it does NOT cover these 36, and 8b-c2 itself PASSED on all four legs.
 - Registry conflict to reconcile: `PACKS.md:4979` records `385P/36F/1S … ZERO branch-caused` at an unstated tip — that tip cannot be `2a0e69b37` (green there); the row's baseline must be identified and its attribution re-stated.
 - **Owner decision required:** re-anchor the 36 cells to the Tier-B contract, or revisit the launcher.sh change. Either way the pack does not return PASS at HEAD.

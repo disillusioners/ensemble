@@ -2,8 +2,8 @@
 
 **Date:** 2026-10-10 (UTC)
 **Branch:** `feature/designer-critic-orchestration` @ `35d7e9c5d3422254de039426b41d3528946b8ca6` (8 commits atop base `0c040e5f8` = v0.18.5 bump)
-**Worktree:** `/home/nea/ensemble-src-wt-designer-critic-orchestration`
-**Interpreter:** `/home/nea/ensemble-src/.venv/bin/python3` (worktree has no venv; `import daemon` verified resolving to the worktree)
+**Worktree:** `<worktree>`
+**Interpreter:** `<canonical-venv>` (worktree has no venv; `import daemon` verified resolving to the worktree)
 **Role:** Final pre-merge verification gate — full re-execution of the plan's verification surface; no prior-lane outputs trusted.
 **Workers:** wt-dco-nit2 (`ffe65a92`), wt-dco-ri (`16de66cd`), wt-dco-full (`58517235`), wt-dco-gates (`eaf1ef8c`), wt-dco-regit (`6ea12d17`), wt-dco-conv (`6094b170`) — 6 parallel, 1 reuse follow-up, 0 re-dispatches.
 
@@ -97,7 +97,7 @@ Neighbor-dir failure decomposition (8 non-passing):
 - HEAD `35d7e9c5d…` ✓; `git rev-list --count 0c040e5f8..HEAD` = **8** ✓; base present (v0.18.5 bump) ✓.
 - **Unpushed** ✓ (no upstream tracking ref; `git ls-remote origin feature/designer-critic-orchestration` empty).
 - SC-13: **PASS with NOTE** — 4 phase commits identifiable: `a29ae3391` P1 / `7530712b4` P2 / `dd949c4c2` P3 / `ff7e288bd` P4-by-content (carries phase4-ac-battery.txt + phase4-grep-results.txt + both test-file updates); + 3 review-cycle (`6b9eec0e6`, `36ecf5473`, `35d7e9c5d`) + 1 docs (`8867b9fa8`) = 8. NOTE: only 3 carry explicit phase-N labels; P4 landed under a "planning-reconcile" message.
-- SC-14: **PASS** — main-checkout `sha1sum /home/nea/ensemble-src/agents/designer/meta.json` = `06b8bf641911ebd1abb5f734b5ea872e9617eb2b` (exact); change committed on branch (`0c040e5f8..HEAD --stat` shows `3 +--`); working tree vs HEAD for that path empty.
+- SC-14: **PASS** — main-checkout `sha1sum <abs-path>/agents/designer/meta.json` = `06b8bf641911ebd1abb5f734b5ea872e9617eb2b` (exact); change committed on branch (`0c040e5f8..HEAD --stat` shows `3 +--`); working tree vs HEAD for that path empty.
 - SC-16: **PASS** — `_tool_registry.py` diff empty; **zero daemon/ files changed anywhere on the branch**.
 - Changed-file inventory: 58 files = `.agents/` 41 (38 A planning + 1 A approver-tracking + 2 M od-generate-agent-lane) + `agents/` 15 (critic 5 A, designer 7 M, sketcher 3 M) + `tests/` 2 (the commissioned test files). No daemon/, scripts/, frontend/, pyproject.toml, uv.lock.
 

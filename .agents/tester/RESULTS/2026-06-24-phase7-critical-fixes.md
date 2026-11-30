@@ -258,7 +258,7 @@ This is expected per Phase 8 plan.
 
 ## Test Logs
 
-- `/tmp/phase7_test_runs/test_admit_via_worker_pool.log`
-- `/tmp/phase7_test_runs/test_full_unit.log`
-- `/tmp/phase7_test_runs/test_postgres.log`
-- `/tmp/phase7_test_runs/test_e2e.log`
+- `<scratch>`
+- `<scratch>`
+- `<scratch>`
+- `<scratch>`

@@ -37,8 +37,8 @@ Battery (path truth: upgrade suites live under `tests/unit/tools/`, NOT `tests/u
 
 ## 5. dev.sh boot gate — **PASS**
 - HEAD 481d1934 verified; scrub envelope (POSTGRES_* + ENSEMBLE_UPGRADE_LIVE=1 + ENSEMBLE_ROLLBACK_SAFE + SSL_CERT_*) verified EMPTY before boot — the ambient baseline literally carried `ENSEMBLE_UPGRADE_LIVE=1` + `ensemble_prod` vars.
-- Engine marker: `Creating PostgreSQL engine: localhost:5432/ensemble_dev` ✓ (DEV ONLY held).
-- **`UpgradeJournalSweepService started: interval=90s (default 90s), reaper_timeout=660s (default 660s), install_dir=/home/nea/agents-ensemble`** — the changed sweep service boots; `install_dir` resolution in dev demonstrates the detection-env == spawn-env parity fix.
+- Engine marker: `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev` ✓ (DEV ONLY held).
+- **`UpgradeJournalSweepService started: interval=90s (default 90s), reaper_timeout=660s (default 660s), install_dir=<abs-path>`** — the changed sweep service boots; `install_dir` resolution in dev demonstrates the detection-env == spawn-env parity fix.
 - Health: v0.16.1 healthy; port-up 10s; ~49s stable; no sweep anomalies (90s interval no-op on quiet journal).
 - Static: `dev.sh:102` `--timeout-graceful-shutdown 10` ✓. Graceful shutdown: port free in 1s, full cleanup trail, no orphans; live(9797)/demo(7979)/8088 untouched (uptime-verified).
 - Carve-out: stale `.env` `POSTGRES_PASSWORD` (testpw vs local `ensemble`) — patched within the byte-exact backup/restore carve-out, restored (sha `11db2814…9490`, diff empty). THIRD gate hitting this env-rot — follow-up stands.

@@ -3,7 +3,7 @@
 **Date:** 2026-10-04 (UTC)
 **Verifier:** Tester (independent re-verification round 2)
 **Feature / branch:** `feature/chart-image-delivery` @ `e3e64825c4a96b31083f1fbc8511ea6f6fa1ceba` (parent `84048390`)
-**Worktree:** `/home/nea/ensemble-src-wt-chart-img`
+**Worktree:** `<worktree>`
 **Prior round:** `2026-10-04-chart-image-delivery-independent-verification.md` (verdict: NOT USER-STORY-VERIFIED — 1 CRITICAL Slack drift)
 **Workers (12):** `cid2-fixread` `cid2-e2e-int` `cid2-e2e-std` `cid2-chart` `cid2-charter` `cid2-dispatcher` `cid2-discord` `cid2-tgslack` `cid2-outbound` `cid2-auditpy` `cid2-audit` `cid2-break`
 
@@ -34,7 +34,7 @@ The CRITICAL Slack `channel_id=` drift is dead: fixed, drift-catch test proven b
 - **Real client:** `real_slack_sdk` fixture evicts all `slack_sdk*` from `sys.modules` and re-imports — necessary because root `tests/conftest.py:137-139,249-250` mocks `slack_sdk` at collection time (this is WHY the whole suite was structurally blind to the drift). `AsyncWebClient(token=…, session=fake_session)` constructed in-test.
 - **Transport-layer stub ONLY:** `_FakeSlackHttpSession` injected via constructor `session=`; zero `patch()` calls; `files_upload_v2`, `_safe_api_call`, `_do_api_call` all run REAL code. The real 3-step v2 chain (getUploadURLExternal → binary PUT → completeUploadExternal) observed on the fake transport.
 - **Assertions:** `ok is True`; `delivered_image_ids == ["c"*32]`; ≥1 upload URL; exactly 1 binary upload POST; wire `channel_id == "C123456"` at completion.
-- **TEST-THE-TEST (mutation):** solo GREEN (`1 passed`) → reintroduce `channel_id=channel_id` at `:622` (sole diff) → solo **RED**: `1 failed`, captured logs carry the production signature verbatim — `AsyncWebClient.files_completeUploadExternal() got multiple values for keyword argument 'channel_id'`; independent /tmp repro captured the native SDK traceback at `slack_sdk/web/async_client.py:4122` (async twin of the sync `client.py:~4112`). Full file while mutated: exactly the expected **2 failed** (new drift-catch test + flipped-assertion test at `:2144`), 113 passed. Revert → `115 passed in 1.36s`. Restoration proof: status EMPTY, stash 17, HEAD unchanged, diff EMPTY.
+- **TEST-THE-TEST (mutation):** solo GREEN (`1 passed`) → reintroduce `channel_id=channel_id` at `:622` (sole diff) → solo **RED**: `1 failed`, captured logs carry the production signature verbatim — `AsyncWebClient.files_completeUploadExternal() got multiple values for keyword argument 'channel_id'`; independent `<scratch>` repro captured the native SDK traceback at `slack_sdk/web/async_client.py:4122` (async twin of the sync `client.py:~4112`). Full file while mutated: exactly the expected **2 failed** (new drift-catch test + flipped-assertion test at `:2144`), 113 passed. Revert → `115 passed in 1.36s`. Restoration proof: status EMPTY, stash 17, HEAD unchanged, diff EMPTY.
   - *Honest nuance:* the adapter's rate_limiter/`_safe_api_call` swallows the TypeError (retry → text fallback), so pytest's failing frame is the downstream `delivered_image_ids` assertion while the TypeError rides in the captured ERROR logs — the same swallow-shape as the production incident; causally deterministic.
 
 ### R4 — Pin #8 tightened: CONFIRMED (one residual, cosmetic)
@@ -76,7 +76,7 @@ Reconciliation: 564 non-e2e (37+44+78+196+45+**115**+6+43) + 24 e2e-std + 4 e2e-
 
 - `git rev-parse HEAD` = `e3e64825c4a96b31083f1fbc8511ea6f6fa1ceba`
 - `git status --porcelain` = EMPTY · `git stash list | wc -l` = 17 · `git diff` = EMPTY
-- No commits / pushes / merges; no daemon booted; main checkout, `.env`, `~/.config` untouched; port 8088 untouched; scratch confined to /tmp and cleaned.
+- No commits / pushes / merges; no daemon booted; main checkout, `.env`, `~/.config` untouched; port 8088 untouched; scratch confined to `<scratch>` and cleaned.
 
 ## Code changes by this round: NONE (independent verification; the single test-the-test mutation at slack/adapter.py:622 was reverted to byte-identical, proven above)
 

@@ -1,5 +1,5 @@
 {
-  "id_c": "10512653-5c45-4104-ad62-3f01f469ed89",
+  "id_c": "<uuid>",
   "send_http_status": 200,
   "final_status": "completed",
   "transitions": [
@@ -17,10 +17,10 @@
       "label": "1. create instance ID_C (experiencer)",
       "http_status": 201,
       "body": {
-        "instance_id": "10512653-5c45-4104-ad62-3f01f469ed89",
+        "instance_id": "<uuid>",
         "agent_id": "experiencer",
-        "project_id": "71931ae0-0f25-5fbf-853b-2a78cc978d7e",
-        "agent_dir": "/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/agents/experiencer",
+        "project_id": "<uuid>",
+        "agent_dir": "<abs-path>",
         "status": "idle",
         "title": null,
         "initiative_message": null,
@@ -48,7 +48,7 @@
       "label": "2. POST LEGACY data-URI message (expect 200)",
       "http_status": 200,
       "body": {
-        "message_id": "5da09ca3-bc03-4702-b5fc-62bc28a87478",
+        "message_id": "<uuid>",
         "role": "assistant",
         "content": "",
         "thinking": null,
@@ -56,7 +56,7 @@
         "tool_calls": null,
         "images": null,
         "created_at": "2026-09-19T23:11:20.894633Z",
-        "job_id": "bcbc6d21-6b3c-4f60-9859-6c4b5d30089b",
+        "job_id": "<uuid>",
         "queued": false,
         "auto_resumed": false,
         "resume_info": null

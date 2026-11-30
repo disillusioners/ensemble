@@ -20,10 +20,10 @@ Instance IDs: recon `28cfa6ce` · jest `83bcd92d` · static `b4b55b03` · web-ba
 
 | Check | Result | Evidence |
 |---|---|---|
-| Full FE jest (`frontend_full_unit_test.sh`) | ✅ PASS — `Test Suites: 66 passed, 66 total` / `Tests: 2396 passed, 2396 total` / 9.323s, `--no-cache`, bracket `feature/job-queue-fe-liveness @ 4c17f442` before=after | worker `83bcd92d`; log `/tmp/fe_full_unit_run2.log` |
-| `npx tsc --noEmit` | ✅ TSC_EXIT=0 | worker `b4b55b03`; `/tmp/fe_static_pack_run.log` |
+| Full FE jest (`frontend_full_unit_test.sh`) | ✅ PASS — `Test Suites: 66 passed, 66 total` / `Tests: 2396 passed, 2396 total` / 9.323s, `--no-cache`, bracket `feature/job-queue-fe-liveness @ 4c17f442` before=after | worker `83bcd92d`; log `<scratch>` |
+| `npx tsc --noEmit` | ✅ TSC_EXIT=0 | worker `b4b55b03`; `<scratch>` |
 | `npm run build` | ✅ BUILD_EXIT=0 (11.3s) | same |
-| SCSS warnings | ✅ exactly **7 budget warnings**, byte-match to dev baseline (bundle initial 5.83 MB + 6 component SCSS budgets) | `/tmp/fe_static_build.log` |
+| SCSS warnings | ✅ exactly **7 budget warnings**, byte-match to dev baseline (bundle initial 5.83 MB + 6 component SCSS budgets) | `<scratch>` |
 | Zero daemon/ files in range | ✅ asserted (`git diff --name-only 89a082c2..de493472`) | worker `28cfa6ce` |
 
 Count discrepancy resolved: brief's "+75 scoped" was dev's scoped-selection count, already inside the 2396 total (recon: net-new `it()` lines in range = 35; on-branch total across the 5 touched spec files = 292). Independent full-suite run matches dev's baseline exactly (66/2396).

@@ -1,7 +1,7 @@
 # Lessons — v0.27.8 staged boot-smoke procedure (2026-10-26)
 
 ## 1. Executing the staged binary FROM the live releases dir leaks advisory journal rows
-The sandbox child's `UpgradeJournalSweepService` resolves `install_dir` from the executed binary's path. Running `/home/nea/agents-ensemble/releases/vX/ensemble-prod` directly ⇒ install_dir = the live install ⇒ each boot appends an advisory `supervision_boot` row to live `releases/state.json` (benign, `outcome=conforming`, promote-inert — but it breaks the state.json byte-identity fence staged smokes want to hold).
+The sandbox child's `UpgradeJournalSweepService` resolves `install_dir` from the executed binary's path. Running `<abs-path>` directly ⇒ install_dir = the live install ⇒ each boot appends an advisory `supervision_boot` row to live `releases/state.json` (benign, `outcome=conforming`, promote-inert — but it breaks the state.json byte-identity fence staged smokes want to hold).
 **Adopted procedure (this gate's decision):** COPY the binary into the scratch dir and execute the copy — install_dir then resolves into scratch and the live state file stays byte-identical. Pre/post sha256 of `releases/state.json` remains a mandatory fence either way.
 
 ## 2. The staged daemon's port/env contract: `PORT` + `ENSEMBLE_CONFIG`, set BEFORE first launch

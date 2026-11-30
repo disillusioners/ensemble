@@ -1,7 +1,7 @@
 """B9 FINAL MERGE GATE — CONCURRENCY N=4 clipboard-image burst.
 
 4 fresh experiencer instances, 4 distinct PNGs (GATE-N1..N4), one
-coordinated asyncio burst through ONE daemon (127.0.0.1:8090).
+coordinated asyncio burst through ONE daemon (<host>:<port>).
 Proves no semaphore starvation: all convert, all turns complete.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-BASE = "http://127.0.0.1:8090"
+BASE = "http://<host>:<port>"
 HERE = os.path.dirname(os.path.abspath(__file__))
 POLL_BOUND_S = 240.0
 POLL_INTERVAL_S = 3.0
@@ -53,7 +53,7 @@ async def main() -> int:
             with open(os.path.join(HERE, f"gate_n{i}.png"), "rb") as f:
                 b64 = base64.b64encode(f.read()).decode()
             r = await c.post(
-                f"{BASE}/api/tmp_images",
+                f"{BASE}/api<scratch>_images",
                 json={"images": [{"filename": f"gate_n{i}.png", "content_type": "image/png", "data_base64": b64}]},
             )
             if r.status_code != 200:

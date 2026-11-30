@@ -1,7 +1,7 @@
 # ENSEMBLE-31 — Stage Verification v0.29.23 (artifact-only; tester lane addendum to 2026-11-13-sonic-v1-gate.md)
 
-- **Date:** 2026-11-12T23:1xZ · **Executor:** stage-verify worker (reads-only; no boots; umask 077; logs `/tmp/stageverify/`)
-- **Release:** `/home/nea/agents-ensemble/releases/v0.29.23` · tag `v0.29.23` (object `0ade29c3c…`, peeled `3db6ba97e…` == `origin/latest`) · staged_at 2026-11-12T23:03:37Z (manifest)
+- **Date:** 2026-11-12T23:1xZ · **Executor:** stage-verify worker (reads-only; no boots; umask 077; logs `<scratch>`)
+- **Release:** `<abs-path>` · tag `v0.29.23` (object `0ade29c3c…`, peeled `3db6ba97e…` == `origin/latest`) · staged_at 2026-11-12T23:03:37Z (manifest)
 - **VERDICT: ✅ PASS — promote-ready from the tester lane (promote remains the user's ceremony).**
 
 ## Legs

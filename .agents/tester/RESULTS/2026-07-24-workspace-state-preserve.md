@@ -4,8 +4,8 @@
 **Branch:** `feature/workspace-state-preserve`
 **Commit:** `2fd787aa`
 **Workers:**
-- `frontend-unit-tests` (id: b28add21-e807-48d8-bb45-3f1cbdd8e053) — skill: `test-pack-execution`
-- `workspace-e2e` (id: 33557af0-b96e-4f36-aeda-c47c3cb725d8) — skill: `e2e-test`
+- `frontend-unit-tests` (id: `<uuid>`) — skill: `test-pack-execution`
+- `workspace-e2e` (id: `<uuid>`) — skill: `e2e-test`
 
 ---
 

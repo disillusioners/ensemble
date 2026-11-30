@@ -8,7 +8,7 @@
   - `DR-4(c) STOPPED: plan-blocked PRE-EXECUTION — the front-loaded reset leaves journal previous=null, and promote 8b's auto-rollback gates on previous FIRST (halt(no-previous): daemon rests on the failed target, NO rollback/quarantine/counter) — leg dr4b1 as dispatched would strand the demo degraded instead of producing the rollback evidence; per task rule (anomaly → STOP, don't improvise) the legs were NOT run`
   - `DR-4(d) STOPPED: plan-blocked PRE-EXECUTION — after (c) arms the cap (count=3), promote_entry_check refuses entry (reason=cap, exit 78) BEFORE journal_open_txn, so the runbook's literal orphan induction ("run a promote … SIGKILL promote.sh after the flip step") cannot create the stale in_flight; no code-faithful promote-path creation exists under an armed cap`
 
-**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `/tmp/b6b-ev/` (redaction applied at capture time). Demo port 7979 is not restricted.
+**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `<scratch>` (redaction applied at capture time). Demo port 7979 is not restricted.
 
 ---
 
@@ -16,10 +16,10 @@
 
 | Item | Observed (19:47:26–19:47:58Z) | Match vs expectation |
 |---|---|---|
-| Script-version checkpoint (R3.5) | HEAD `c0993119194480c9914f66033041c8dbfe06a0a7`; `lib.sh 77cab857…` · `promote.sh 36a8f2ec…` · `stage.sh 3d02f209…` · `status.sh 2ff4845b…` · `rollback.sh 9d86836e…` · `ledger_check.py a1b636f2…` · `launcher.sh 1e6a35fc…` (repo launcher == dr4a payload sha, B6a §2.5) | ✓ recorded (`/tmp/b6b-ev/script-versions.txt`) |
-| `status.sh demo` triple + journal | `target=demo dir=/Users/nguyenminhkha/agents-ensemble-demo port=7979 db=ensemble_demo`; journal healthy; `current -> releases/v0.10.5-p2.1-e2e2`; lock free; `/livez version=0.10.5`; `version smoke: OK` | ✓ §0.1 |
+| Script-version checkpoint (R3.5) | HEAD `c0993119194480c9914f66033041c8dbfe06a0a7`; `lib.sh 77cab857…` · `promote.sh 36a8f2ec…` · `stage.sh 3d02f209…` · `status.sh 2ff4845b…` · `rollback.sh 9d86836e…` · `ledger_check.py a1b636f2…` · `launcher.sh 1e6a35fc…` (repo launcher == dr4a payload sha, B6a §2.5) | ✓ recorded (`<scratch>`) |
+| `status.sh demo` triple + journal | `target=demo dir=<abs-path> port=7979 db=ensemble_demo`; journal healthy; `current -> releases/v0.10.5-p2.1-e2e2`; lock free; `/livez version=0.10.5`; `version smoke: OK` | ✓ §0.1 |
 | Demo probes | `/livez` 200 `{"status":"alive",…,"version":"0.10.5"}` uptime 852.9s ⇒ born 19:33:25Z = B6a (b)'s rollback restart; `/readyz` 200 `reasons:[]` | ✓ green baseline |
-| **Demo family (re-derived, lstart-verified)** | wrapper **81333** (`bash scripts/upgrade/promote.sh demo`, ppid 1 — F-DR1-5 class residue of B6a (b)'s promote) → launcher **81334** (`/bin/bash ./launcher.sh`) → bootloader **81378** → daemon **81382** (listener 127.0.0.1:7979, cwd = demo install); lstart all `Mon Aug 24 02:33:17 2026` local (+0700) = 19:33:17Z | ✓ B6a §5 handoff family exactly |
+| **Demo family (re-derived, lstart-verified)** | wrapper **81333** (`bash scripts/upgrade/promote.sh demo`, ppid 1 — F-DR1-5 class residue of B6a (b)'s promote) → launcher **81334** (`/bin/bash ./launcher.sh`) → bootloader **81378** → daemon **81382** (listener `<host>`:`<port>`, cwd = demo install); lstart all `Mon Aug 24 02:33:17 2026` local (+0700) = 19:33:17Z | ✓ B6a §5 handoff family exactly |
 | **Live pid baseline (start)** | listener pid **31150** / ppid **31130**, lstart `Sat Aug 22 10:04:07 2026`, `./ensemble-prod` — resolved read-only (port from live install's own `.env`; lsof sed-redacted to `<live-port>` BEFORE capture) | ✓ all-day baseline |
 | Demo `.env` | md5 `1ba30c018078a60281cba4baeacc03c4` (== B6a baseline); knob line count 0; 5 `POSTGRES_*` part lines | ✓ |
 | `.launcher-state` | `last_exit=75 crash_count=4 window_start=1787507522 last_backoff=60 notified_75=1 last_uptime=2` | ✓ byte-identical to B6a's record (no writes this batch — no daemon restarts happened) |
@@ -33,7 +33,7 @@
 | Step | Command / check | Result |
 |---|---|---|
 | 1. Pre-touch asserts | `status.sh demo`: in_flight null, lock free (§5 R3.2 step 1) | ✓ (§1) |
-| 2. **EXACT-PATH assertion** | `$JP = /Users/nguyenminhkha/agents-ensemble-demo/releases/state.json`; case-anchored under `$HOME/agents-ensemble-demo/`; explicit NOT-under-`$HOME/agents-ensemble/` check (§0.6 anchored compare, not name matching) | ✓ PASS before ANY touch |
+| 2. **EXACT-PATH assertion** | `$JP = <abs-path>`; case-anchored under `$HOME/agents-ensemble-demo/`; explicit NOT-under-`$HOME/agents-ensemble/` check (§0.6 anchored compare, not name matching) | ✓ PASS before ANY touch |
 | 3. **Archive-then-fresh** | `mv state.json → state.json.archive-dr4-20260823-1948` (mv, never rm -rf); canonical path verified ABSENT after | ✓ archive md5 `8b2bf6dcdec03f66f6c223d3aa4ead73` == pre-reset snapshot |
 | 4. Script smoke post-archive | `bash scripts/upgrade/promote.sh demo --help` | exit 0 (arg-parse path, no journal op) |
 | 5. Tag rotation (FL-2) | deleted `v0.10.6-p2.3-dr4a` + `v0.10.6-p2.3-dr4b`; created `v0.10.6-p2.3-dr4reset` @ c0993119; `git describe --tags --exact-match HEAD` → `v0.10.6-p2.3-dr4reset` ✓ | ✓ single-tag HEAD |
@@ -49,7 +49,7 @@ Post-reset releases on disk (5 + archive): `e2e-bad2`, `e2e2`, `dr4a`, `dr4b`, `
 2026-08-23T19:49:06Z — uv run python scripts/upgrade/ledger_check.py \
     --journal ~/agents-ensemble-demo/releases/state.json --f2-state open   (exit 0)
 
-ledger-check: journal=/Users/nguyenminhkha/agents-ensemble-demo/releases/state.json
+ledger-check: journal=<abs-path>
 f2-state: open
 cycles: 0
 staleness: none (all cycles at the current version)
@@ -221,7 +221,7 @@ Each leg: promote exit **1** (rolled back, env recovered); re-gate `rollback liv
 
 | Step | Time (UTC) | Evidence |
 |---|---|---|
-| rollback.sh start (`nohup … &`, `$!`=47036 recorded to file) | 20:43:39Z | `/tmp/b6b-ev/cb-rb-pid.txt` |
+| rollback.sh start (`nohup … &`, `$!`=47036 recorded to file) | 20:43:39Z | `<scratch>` |
 | flipped:true observed → **SIGKILL 47036** (the real rollback.sh) | 20:43:46Z | kill confirmed; process DEAD ✓ |
 | **Orphan proof** | 20:43:49Z | `in_flight {kind:rollback, target:dr4c, started_at:20:43:41Z, flipped:true, owner_pid:47036}`; journal `current=dr4d` (bookkeeping never ran), `previous=dr4r1`; symlink → dr4c; lock left held by dead owner (heartbeat file present — stale-break input) |
 | Freshness gate (bonus) | 20:43:45Z | the killed rollback's own launcher boot: `journal sweep: in_flight rollback txn (target=dr4c) is fresh (4s ≤ 600s) — leaving alone` ✓ |
@@ -298,7 +298,7 @@ Each leg: promote exit **1** (rolled back, env recovered); re-gate `rollback liv
 2. **F-B6b-7 (C1 closure validated):** the 2-re-anchor-commit insertion worked exactly as derived — `previous` ping-ponged dr4r1/dr4r2 across all three cap legs, never quarantined, always rollback_safe; no no-previous halt ever fired.
 3. **F-B6b-8 (freshness-gate bonus):** the killed rollback's own launcher boot left the 4s-old txn alone ("fresh ≤ 600s — leaving alone"); the sweep fired only at age 627s with lock-heartbeat 619s — both gates demonstrated in one leg.
 4. **F-B6b-9 (RUNBOOK-FIX POINTER for B8, per ruling):** (i) rollback legs REQUIRE a non-null `previous` — post-reset journals need 2 re-anchor commits first (F-B6b-1); (ii) under an armed cap, the (d) orphan induction is cap-legal ONLY via `rollback.sh` (D-FA4.2 recovery lane) with the kill target captured by pid at spawn (F-B6b-2 + FL-8); (iii) checker verdict tokens: f2-open ⇒ BLOCKED, f2-closed+count<N ⇒ NOT-READY (FL-12).
-5. **F-B6b-10 (B6c input state):** journal `current=dr4r1` serving green (`/readyz` ready []), `previous=dr4r1` (degenerate-equal — harmless, code-commented case), count **5**, **halt standing** (sweep halt 20:54:14Z — the freshest halt carries the record), cooldown until 21:04:11Z, quarantined [dr4b1, dr4b2, dr4b3, dr4c], `in_flight:null`, lock free (+ one labeled stale-break artifact dir). `.env` bit-exact `1ba30c01…`, knob 0 lines. Evidence: `/tmp/b6b-ev/` (40+ files: per-leg stage/promote/watcher transcripts, orphan proof, sweep log excerpt, journal dumps, live checkpoints).
+5. **F-B6b-10 (B6c input state):** journal `current=dr4r1` serving green (`/readyz` ready []), `previous=dr4r1` (degenerate-equal — harmless, code-commented case), count **5**, **halt standing** (sweep halt 20:54:14Z — the freshest halt carries the record), cooldown until 21:04:11Z, quarantined [dr4b1, dr4b2, dr4b3, dr4c], `in_flight:null`, lock free (+ one labeled stale-break artifact dir). `.env` bit-exact `1ba30c01…`, knob 0 lines. Evidence: `<scratch>` (40+ files: per-leg stage/promote/watcher transcripts, orphan proof, sweep log excerpt, journal dumps, live checkpoints).
 
 ## 20. Verdicts (final)
 

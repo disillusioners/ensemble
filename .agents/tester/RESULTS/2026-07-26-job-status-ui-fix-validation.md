@@ -1,6 +1,6 @@
 # Job Status UI Fix Validation (commit 3279e5df)
 **Date:** 2026-07-26
-**Worker Instance:** 35204e51-012a-4941-bcfc-12a0424e9d57 (job-status-ui-fix-validation)
+**Worker Instance:** `<uuid>` (job-status-ui-fix-validation)
 **Skill:** `test-pack-execution`
 **Branch:** `feature/queue-dispatch-option-b` @ `3279e5df` — `fix: queued message job no longer shows "processing" in job detail`
 **Trigger:** User request — validate the job status UI fix + re-run Release Gate e2e tests
@@ -29,7 +29,7 @@
 # Part A: E2E Release Gate Regression (commit 3279e5df)
 
 ## Prerequisites Verified
-- ✅ Daemon running on `localhost:8079` (worker started it via `./dev.sh`, HTTP 200 at `/docs`)
+- ✅ Daemon running on `<host>:<port>` (worker started it via `./dev.sh`, HTTP 200 at `/docs`)
 - ✅ SSL certs cleaned (`unset SSL_CERT_FILE SSL_CERT_DIR` before every test)
 - ✅ Queue cleanup before each test — clean (0 pending jobs) every time
 - ✅ Tests run **one by one** via `-k` filter (per ensure.md mandate)

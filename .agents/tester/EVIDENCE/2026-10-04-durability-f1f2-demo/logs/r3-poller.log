@@ -1,4 +1,4 @@
-2026-10-05T01:16:05.555Z R1_POLLER_START parent=30993812-9b31-4360-ad83-f535f182b8b3 child=e411e7c0-e396-4103-9a37-a1b038997fb9 daemon=491359
+2026-10-05T01:16:05.555Z R1_POLLER_START parent=<uuid> child=<uuid> daemon=491359
 2026-10-05T01:16:05.790Z i=46 t=201ms child_task=completed parent=waiting_children wake_task=pending wake_msg=ready inj_state=TASK_DELIVERED
 2026-10-05T01:16:05.993Z i=98 t=404ms child_task=completed parent=waiting_children wake_task=pending wake_msg=ready inj_state=TASK_DELIVERED
 2026-10-05T01:16:06.196Z i=147 t=607ms child_task=completed parent=waiting_children wake_task=pending wake_msg=ready inj_state=TASK_DELIVERED

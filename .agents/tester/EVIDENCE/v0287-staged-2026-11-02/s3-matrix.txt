@@ -1,5 +1,5 @@
-STAGED  : /home/nea/agents-ensemble/releases/v0.28.7/ensemble-prod
-CONTROL : /home/nea/agents-ensemble/releases/v0.28.4/ensemble-prod
+STAGED  : <abs-path>
+CONTROL : <abs-path>
 plane schema_version  STAGED=['3']  CONTROL=['2']
 
 family                       module                                   k  token                                                STAGED   CONTROL  verdict

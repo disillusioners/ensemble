@@ -1,7 +1,7 @@
 # Fix C — FULL Regression Gate — `feature/job-task-fix-c` @ `ab518e0b`
 
 Date: 2026-09-02 (UTC) · Base: `e20d6e48` (latest, post-Fix-B merge) · Range: `e20d6e48..ab518e0b` (5 commits)
-Dispatched: 19 worker instances (1 wave-0 env/discovery, 3 acceptance, 8 full-suite partitions, 1 base-worktree 2-phase, 2 read-only audits [additivity + mock], 3 runtime verification [d1d2/d3/d5], 1 ensure.md). Repo READ-ONLY throughout — zero commits by gate; base scratch worktree created + removed cleanly (`git worktree list` = main only, isolation proven via `daemon.__file__` under worktree). Evidence: `/tmp/fixc-gate/` (p1–p8.log, acc-*.log, base-p*.log, phase2/, d{1,3,5}-runtime.log + scripts, mock-audit.log, d4-additivity.log, ensure-concurrency.log, wave0.log).
+Dispatched: 19 worker instances (1 wave-0 env/discovery, 3 acceptance, 8 full-suite partitions, 1 base-worktree 2-phase, 2 read-only audits [additivity + mock], 3 runtime verification [d1d2/d3/d5], 1 ensure.md). Repo READ-ONLY throughout — zero commits by gate; base scratch worktree created + removed cleanly (`git worktree list` = main only, isolation proven via `daemon.__file__` under worktree). Evidence: `<scratch>` (p1–p8.log, acc-*.log, base-p*.log, phase2/, d{1,3,5}-runtime.log + scripts, mock-audit.log, d4-additivity.log, ensure-concurrency.log, wave0.log).
 
 ## FINAL VERDICT: ✅ **PASS (merge-ready)** — 0 branch-caused regressions; 3/3 acceptance sets EXACT; full-suite census 242 pre-existing / 0 caused / 19 context-flakes, all base-evidenced with solo budgets.
 

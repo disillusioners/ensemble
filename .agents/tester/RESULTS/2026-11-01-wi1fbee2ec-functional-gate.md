@@ -2,7 +2,7 @@
 
 **Commission:** wi-1fbee2ec · **Gate:** tester functional gate (mandatory, last before staging)
 **Branch:** `fix/report-obligation-visibility` @ `8e76897e3d40635b00fd2fbac2d64013dc555fbb` · **TRUE BASE:** `f7039c3ffc8627166bd9267c6e2c588b71476206`
-**Worktree:** `/home/nea/ensemble-src-wt-obligation` (fence: PORT=8079, POSTGRES_DB=ensemble_dev, ENSEMBLE_SELF_ENV=dev, .env 600 — verified)
+**Worktree:** `<worktree>` (fence: PORT=8079, POSTGRES_DB=ensemble_dev, ENSEMBLE_SELF_ENV=dev, .env 600 — verified)
 **Date:** 2026-11-01 · **Tester dispatch:** 10 workers (recon + 9 gate lanes + 1 disposition follow-up)
 
 ## VERDICT: **PASS-WITH-DISCLOSURES — GO** (conditioned on routing the G9 test-side remediation package; see §G9)
@@ -15,9 +15,9 @@ The original symptom family is CLOSED at HEAD and proven absent at BASE (both di
 
 | Gate | Verdict | Evidence (one-line pointer) |
 |---|---|---|
-| **G1** original-symptom (obligation leg, both directions) | ✅ PASS | BASE: `TERMINAL_AFTER_BOUND` close caught behaviorally (gate_pins @ base: `assert <TERMINAL_AFTER_BOUND> is <ALLOWED_LEGITIMATE_PENDING_WAKEUP>`) + emission repro `(True, None, False)` with obligation outstanding == delivered-counterfactual verdict (blind spot proven). HEAD: hold persists at/past bound, both checkpoints. Logs `/tmp/wi1f-g1g2-*` |
+| **G1** original-symptom (obligation leg, both directions) | ✅ PASS | BASE: `TERMINAL_AFTER_BOUND` close caught behaviorally (gate_pins @ base: `assert <TERMINAL_AFTER_BOUND> is <ALLOWED_LEGITIMATE_PENDING_WAKEUP>`) + emission repro `(True, None, False)` with obligation outstanding == delivered-counterfactual verdict (blind spot proven). HEAD: hold persists at/past bound, both checkpoints. Logs `<scratch>*` |
 | **G2** dogfood window (pin e, both directions) | ✅ PASS | BASE: in-turn walk reads `(busy=0, live=0)` on minted-IDLE → verify-clean `TERMINAL_AFTER_BOUND`. HEAD: `live=1` → hold (`test_minted_dormant_child_holds_at_bound_not_verify_clean` + 3 surfaces green). Delta is in-turn only — BASE emission gate already blocked the shape via tree-liveness (documented asymmetry) |
-| **G3** mutation re-proof (8/8, independent) | ✅ PASS | All 8 legs: behavioral RED with EXACT receipt FAILED-id parity, zero collateral, dual-proof restore, GREEN. **M4 RED confirmed behavioral** (un-wrapped `RuntimeError` propagates at runtime from `_root_completion_gate`; no SyntaxError/collection error). M8 two-anchor hunk parity 2==2. Logs `/tmp/wi1f-g3-M{1..8}.*` |
+| **G3** mutation re-proof (8/8, independent) | ✅ PASS | All 8 legs: behavioral RED with EXACT receipt FAILED-id parity, zero collateral, dual-proof restore, GREEN. **M4 RED confirmed behavioral** (un-wrapped `RuntimeError` propagates at runtime from `_root_completion_gate`; no SyntaxError/collection error). M8 two-anchor hunk parity 2==2. Logs `<scratch>{1..8}.*` |
 | **G4** receipts archive | ✅ PASS | `RESULTS/2026-11-01-wi1fbee2ec-receipts/` (8 leg dirs + adapted harness incl. `run_receipt.sh` — discrepancy RESOLVED by commit, see §run_receipt) + gate evidence logs + README provenance |
 | **G5** pin corpus (3 packs) | ✅ PASS | **60/60** green @ HEAD: emission 22/22 (31.6s) · wc_orphan+suppression 14/14 (18.3s) · gate 24/24 (15 nominal → 24 expanded; 9-case polarity matrix individually verified: 6 hold / 2 close / 1 denied — zero drift). Registered in PACKS.md (newest-first block). Census disclosure: briefed 59, actual 60 |
 | **G6** D1 × UNKNOWN-ROW | ✅ PASS — NO HOLE | Co-present `MISSION_READ_UNKNOWN` + genuine obligation-read error → gate returns `(False, "outstanding_report_obligations=unknown(read_error)", False)`, wedge resolver never consulted; 3/3 scratch-pin green incl. non-vacuity control (quiet obligation → verify-clean through resolver). Coverage gap existed (zero co-present pins) → scratch pin written, run, deleted; source archived in §G6-pin. In-turn adjacent observation routed (§Routed R2) |
@@ -40,13 +40,13 @@ The original symptom family is CLOSED at HEAD and proven absent at BASE (both di
 
 ## Tester adjudications made this gate (within verification mandate)
 
-1. **G3 Option A:** dev receipts minted at `701c6c27e` (16:12Z) pre-tidier (918cdec7e 16:37Z + aa5f2cd6c 16:39Z landed after) — 5 legs' snapshots stale vs HEAD. Ruled: baselines from the HEAD git object (restoring stale snapshots would have made GREEN legs run at receipt-era code). Drift diff proven non-executable (`/tmp/wi1f-g3-drift-evidence.txt`: attestation_gate 41Δ docstrings, manager 7Δ value-identical reformat, rdr 36Δ value-identical anchoring) — and behaviorally proven by 5/5 Option-A legs passing RED→GREEN at HEAD bytes. Receipt snapshots retained as provenance only.
+1. **G3 Option A:** dev receipts minted at `701c6c27e` (16:12Z) pre-tidier (918cdec7e 16:37Z + aa5f2cd6c 16:39Z landed after) — 5 legs' snapshots stale vs HEAD. Ruled: baselines from the HEAD git object (restoring stale snapshots would have made GREEN legs run at receipt-era code). Drift diff proven non-executable (`<scratch>`: attestation_gate 41Δ docstrings, manager 7Δ value-identical reformat, rdr 36Δ value-identical anchoring) — and behaviorally proven by 5/5 Option-A legs passing RED→GREEN at HEAD bytes. Receipt snapshots retained as provenance only.
 2. **G10 kill-switch nuance:** HEAD's all-lanes-disabled sweep map now holds 2 offending lanes (new `wc_orphan_detector` joins pre-existing `mission_reconciliation`) — same defect class, byte-identical failing ids at base ⇒ pre-existing, NOT a blocker; the lane's own kill-switch is pinned green at unit level. Routed (R3).
 3. **G9 disposition:** above — 9/9 class A; remediation routed, leader rules fold-vs-disclosure.
 
 ## run_receipt.sh discrepancy — RESOLVED (option: write + commit)
 
-The re-runner was claimed but absent from the receipts root and all commits (recon: `git log --all` empty both by path and `-S`). It DID exist as a `/tmp`-only artifact (`/tmp/wi1fbee2ec-mut/run_receipt.sh`, hardcoding `WT=/home/nea/ensemble-src-wt-obligation`). **Resolution: the adapted harness (`run_receipt.sh` + `run_mutation.sh` + `m1..m8.py` + `backup.py`, WT repointed to the isolated mutation worktree) is COMMITTED beside the evidence** under `RESULTS/2026-11-01-wi1fbee2ec-receipts/harness/` — the claim is now true and durable against /tmp pruning. Provenance in the archive README.
+The re-runner was claimed but absent from the receipts root and all commits (recon: `git log --all` empty both by path and `-S`). It DID exist as a `<scratch>`-only artifact (`<scratch>`, hardcoding `WT=<worktree>`). **Resolution: the adapted harness (`run_receipt.sh` + `run_mutation.sh` + `m1..m8.py` + `backup.py`, WT repointed to the isolated mutation worktree) is COMMITTED beside the evidence** under `RESULTS/2026-11-01-wi1fbee2ec-receipts/harness/` — the claim is now true and durable against `<scratch>` pruning. Provenance in the archive README.
 
 ## G6 scratch pin (source archived; permanent commit ROUTED)
 
@@ -64,12 +64,12 @@ Coverage gap confirmed (no co-present pin existed). Scratch pin `tests/unit/serv
 
 ## Environment / envelope compliance
 
-Zero live contact: :9797, `ensemble_prod`, `/home/nea/agents-ensemble` untouched by any worker; all DBs file-backed SQLite/pytest tmp or the throwaway local-PG scratch (`wi1fbee2ec_g`/`wi1fbee2ec_test` — DROP proven, 0 rows on verification sweep). Per-variable env scrubs throughout (the `env -u POSTGRES_*` glob trap avoided); G9 additionally pinned `ENSEMBLE_SELF_ENV=dev PORT=8079` over the ambient live shell. Both worktrees porcelain-tracked across all runs (HEAD clean at every checkpoint; BASE dirt = only the 2 declared copied pin files). Scratch worktrees (base, mut) removed at teardown; lane worktree + branch UNTOUCHED except `.agents/tester/**` evidence (this commit). No pushes.
+Zero live contact: :9797, `ensemble_prod`, `<abs-path>` untouched by any worker; all DBs file-backed SQLite/pytest tmp or the throwaway local-PG scratch (`wi1fbee2ec_g`/`wi1fbee2ec_test` — DROP proven, 0 rows on verification sweep). Per-variable env scrubs throughout (the `env -u POSTGRES_*` glob trap avoided); G9 additionally pinned `ENSEMBLE_SELF_ENV=dev PORT=8079` over the ambient live shell. Both worktrees porcelain-tracked across all runs (HEAD clean at every checkpoint; BASE dirt = only the 2 declared copied pin files). Scratch worktrees (base, mut) removed at teardown; lane worktree + branch UNTOUCHED except `.agents/tester/**` evidence (this commit). No pushes.
 
 ## Evidence index
 
 - Receipts + adapted harness + README: `RESULTS/2026-11-01-wi1fbee2ec-receipts/`
-- Gate logs (working copies): `/tmp/wi1f-g{1g2,3,5,6,7,9,9disp,10}-*`, `/tmp/wi1f-g9/rc.tsv`, `/tmp/recon-g9-{base,head}.txt`
-- Key /tmp-only artifacts also copied into the archive: g3 M1-M8 red/green logs + shas + drift evidence; g5 pack logs + matrix verbose; g7 three runs + collect; g1g2 base gatepins + base emission repro (.py + .log) + head targeted; g9 driver + rc.tsv + disposition probes; g10 six legs + diffs (password file EXCLUDED, secret never archived).
+- Gate logs (working copies): `<scratch>{1g2,3,5,6,7,9,9disp,10}-*`, `<scratch>`, `<scratch>{base,head}.txt`
+- Key `<scratch>`-only artifacts also copied into the archive: g3 M1-M8 red/green logs + shas + drift evidence; g5 pack logs + matrix verbose; g7 three runs + collect; g1g2 base gatepins + base emission repro (.py + .log) + head targeted; g9 driver + rc.tsv + disposition probes; g10 six legs + diffs (password file EXCLUDED, secret never archived).
 
 **Overall: FUNCTIONAL GATE PASS-WITH-DISCLOSURES — GO.** Recommend: route R1 (fold-first preferred), then proceed to staging per the lane's own sequencing.

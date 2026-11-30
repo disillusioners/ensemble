@@ -30,8 +30,8 @@ fi
 EVID="$HERE"
 
 # ── 0. fence ────────────────────────────────────────────────────────────────
-DRILL_TMP="$(mktemp -d /tmp/lv-parity-s2.XXXXXX)"
-case "$DRILL_TMP" in /tmp/lv-parity-s2.*) ;; *) echo "FENCE FAIL: $DRILL_TMP"; exit 99;; esac
+DRILL_TMP="$(mktemp -d <scratch>)"
+case "$DRILL_TMP" in <scratch>*) ;; *) echo "FENCE FAIL: $DRILL_TMP"; exit 99;; esac
 VIEWS_ROOT="$DRILL_TMP/views"
 mkdir -p "$VIEWS_ROOT"
 printf '# parity hello\n' > "$VIEWS_ROOT/hello.md"
@@ -41,7 +41,7 @@ trap 'rc=$?
     sleep 2
     kill -KILL -- -"$BOOT_PID" 2>/dev/null
   fi
-  case "$DRILL_TMP" in /tmp/lv-parity-s2.*) rm -rf "$DRILL_TMP";; esac
+  case "$DRILL_TMP" in <scratch>*) rm -rf "$DRILL_TMP";; esac
   exit $rc' EXIT
 
 # ── 1. fenced env (auth-ON State-B) ─────────────────────────────────────────
@@ -62,7 +62,7 @@ export ENSEMBLE_AUTH_ENABLED=true
 export ENSEMBLE_AUTH_CLIENT_ID=drill-client
 export ENSEMBLE_AUTH_CLIENT_SECRET=drill-secret
 export ENSEMBLE_AUTH_ISSUER=https://drill.invalid
-export ENSEMBLE_AUTH_ALLOWED_ORIGINS="http://127.0.0.1:8085"
+export ENSEMBLE_AUTH_ALLOWED_ORIGINS="http://<host>:<port>"
 # anonymous_view_paths deliberately UNSET (ADR D3 — code-seeded prefix tag only)
 unset ENSEMBLE_AUTH_ANONYMOUS_VIEW_PATHS 2>/dev/null || true
 echo "== fenced env: port=8085 views_root=$VIEWS_ROOT auth=ON issuer=$ENSEMBLE_AUTH_ISSUER anonymous_view_paths=<unset>"
@@ -78,7 +78,7 @@ BOOT_PID=$!
 echo "== booting daemon pgid=$BOOT_PID"
 UP=0
 for i in $(seq 1 90); do
-  if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:8085/views/livez"; then UP=1; break; fi
+  if curl -s -o /dev/null --max-time 2 "http://<host>:<port>/views/livez"; then UP=1; break; fi
   if ! kill -0 "$BOOT_PID" 2>/dev/null; then echo "== BOOT DIED after ${i}s"; break; fi
   sleep 1
 done
@@ -94,7 +94,7 @@ if [ -n "$LISTENER_PID" ] && [ "$LISTENER_PID" != "$BOOT_PID" ]; then
   fi
 fi
 
-BASE="http://127.0.0.1:8085"
+BASE="http://<host>:<port>"
 
 capture() { # capture <slug> <curl-args...>
   local slug="$1"; shift
@@ -142,13 +142,13 @@ capture s2b-post-public-hello "$BASE/views/public/parityroot1/hello.md"
 # ── 6. S2c: verify flow ─────────────────────────────────────────────────────
 echo "== S2c-wrong: POST wrong code (same-host Origin)"
 capture s2c-wrong-code -X POST --data-urlencode "code=wrong0" \
-  -H "Origin: http://127.0.0.1:8085" "$BASE/views/public/parityroot1/hello.md"
+  -H "Origin: http://<host>:<port>" "$BASE/views/public/parityroot1/hello.md"
 echo "== S2c-plain: POST correct code over plain HTTP (secure-context page, D6)"
 capture s2c-correct-plain -X POST --data-urlencode "code=$PASSCODE" \
-  -H "Origin: http://127.0.0.1:8085" "$BASE/views/public/parityroot1/hello.md"
+  -H "Origin: http://<host>:<port>" "$BASE/views/public/parityroot1/hello.md"
 echo "== S2c-https: POST correct code + X-Forwarded-Proto: https (expect 303 + Set-Cookie)"
 capture s2c-correct-https -X POST --data-urlencode "code=$PASSCODE" \
-  -H "Origin: http://127.0.0.1:8085" \
+  -H "Origin: http://<host>:<port>" \
   -H "X-Forwarded-Proto: https" "$BASE/views/public/parityroot1/hello.md"
 COOKIE="$(grep -oiE 'set-cookie: view_grant=[^;[:space:]]+' "$EVID/s2-s2c-correct-https.headers" | head -1 | sed 's/^set-cookie: //I')"
 echo "    captured cookie: ${COOKIE:0:32}... (len ${#COOKIE})"

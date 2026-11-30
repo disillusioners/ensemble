@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-10
 - **Project:** agents-ensemble
-- **Worktree (real checkout):** `/home/nea/ensemble-src-wt-memoir-v2`
+- **Worktree (real checkout):** `<worktree>`
 - **Branch:** `feature/memoir-v2-reflecting-mind`
 - **Gate-open HEAD:** `e83b69ebe` · **Gate-authored test-only commits (5):** `0719ed5e6`, `e92abdcd3`, `883ce7535`, `a8760fcc7`, `a38e5e33b`
 - **Base:** `f49006b92` (`merge-base --is-ancestor` OK)
@@ -39,7 +39,7 @@
 | Interpreter | worktree `.venv` → Python **3.14.7**, pytest 9.0.2, psycopg 3.3.4, sqlalchemy 2.0.48 |
 | Ambient `POSTGRES_*` | **LIVE `ensemble_prod` @ 10.44.0.2** — never contacted; scrubbed per-variable on every command |
 | Ambient `ENSEMBLE_AUTH_*` | **7 vars present** — whole-family scrub is mandatory (see §8 harness defect) |
-| Worktree `.env` | `ENSEMBLE_SELF_ENV=dev`, `POSTGRES_DB=ensemble_dev` @127.0.0.1:5432 (gitignored) |
+| Worktree `.env` | `ENSEMBLE_SELF_ENV=dev`, `POSTGRES_DB=ensemble_dev` @`<host>`:`<pg-port>` (gitignored) |
 | Native PG | 16.15 at `/usr/lib/postgresql/16/bin`; system cluster on 5432 |
 | Docker | absent / banned |
 | Headroom | 75 G disk, ~9 GB RAM, 16 cores (OOM risk on naive xdist farms — no xdist used anywhere) |

@@ -1,5 +1,5 @@
 {
-  "id_d": "77e8e108-c80c-4104-afba-35ad093258d2",
+  "id_d": "<uuid>",
   "injection_http": 200,
   "inject_latency_after_running": 0.01,
   "delivered": true,
@@ -9,10 +9,10 @@
       "label": "1. create ID_D",
       "http_status": 201,
       "body": {
-        "instance_id": "77e8e108-c80c-4104-afba-35ad093258d2",
+        "instance_id": "<uuid>",
         "agent_id": "experiencer",
-        "project_id": "71931ae0-0f25-5fbf-853b-2a78cc978d7e",
-        "agent_dir": "/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/agents/experiencer",
+        "project_id": "<uuid>",
+        "agent_dir": "<abs-path>",
         "status": "idle",
         "title": null,
         "initiative_message": null,
@@ -40,7 +40,7 @@
       "label": "2. long-story POST",
       "http_status": 200,
       "body": {
-        "message_id": "d37d2388-d994-4705-9ab8-0374ea0578b3",
+        "message_id": "<uuid>",
         "role": "assistant",
         "content": "",
         "thinking": null,
@@ -48,7 +48,7 @@
         "tool_calls": null,
         "images": null,
         "created_at": "2026-09-19T23:29:01.266574Z",
-        "job_id": "0675c14d-3dd3-40b2-835d-b15f5e92f420",
+        "job_id": "<uuid>",
         "queued": false,
         "auto_resumed": false,
         "resume_info": null
@@ -58,7 +58,7 @@
       "label": "3. PLAIN-TEXT injection (expect 202; latency after RUNNING: 0.01s)",
       "http_status": 200,
       "body": {
-        "message_id": "26d35854-b07a-444d-b4bc-61629853ddd9",
+        "message_id": "<uuid>",
         "role": "assistant",
         "content": "",
         "thinking": null,
@@ -66,7 +66,7 @@
         "tool_calls": null,
         "images": null,
         "created_at": "2026-09-19T23:29:01.285335Z",
-        "job_id": "6fac9ba8-b8c9-46f1-bdbe-445ab0278ff3",
+        "job_id": "<uuid>",
         "queued": false,
         "auto_resumed": false,
         "resume_info": null
@@ -76,7 +76,7 @@
       "label": "5. GET /injection",
       "http_status": 200,
       "body": {
-        "instance_id": "77e8e108-c80c-4104-afba-35ad093258d2",
+        "instance_id": "<uuid>",
         "pending": false,
         "pending_count": 0,
         "content": null,

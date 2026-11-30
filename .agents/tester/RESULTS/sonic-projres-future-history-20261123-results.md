@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Commission | `projres-future-history-20261123` (standard path, sonic lane) |
-| Worktree | `/home/nea/ensemble-src-wt-projres-fh-integ` (integration, kept) |
+| Worktree | `<worktree>` (integration, kept) |
 | Diff range | `1b70a58ca..449163f17` (base..merged) |
 | Merged tip | `449163f17309bdb0beec5c68a4754f4877854979` (== `origin/latest` == `v0.31.38^{}`) |
 | Handoff | `.agents/shared/planning/sonic-team/projres-future-history-20261123/HANDOFF.md` |
@@ -61,9 +61,9 @@ glob form is a silent NO-OP — bash does not glob env names).
 Registered pack command, verbatim:
 
 ```
-cd /home/nea/ensemble-src-wt-projres-fh-integ && env -u POSTGRES_DB -u POSTGRES_USER \
+cd <worktree> && env -u POSTGRES_DB -u POSTGRES_USER \
   -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL ENSEMBLE_SELF_ENV=dev \
-  PYTHONPATH=/home/nea/ensemble-src-wt-projres-fh-integ .venv/bin/python -m pytest \
+  PYTHONPATH=<worktree> .venv/bin/python -m pytest \
   tests/test_project_resolution.py tests/test_project_tools.py \
   tests/unit/test_project_future_tools.py tests/unit/test_project_history_tools.py \
   tests/unit/test_project_future_resolution.py tests/unit/test_project_history_resolution.py \
@@ -218,7 +218,7 @@ Two things this single probe proves at once:
    correctly stayed green). The "id-path unchanged" claim is therefore structurally
    pinned, not merely asserted.
 
-**Restore:** byte-copied back from a `/tmp` backup (NO git write of any kind —
+**Restore:** byte-copied back from a `<scratch>` backup (NO git write of any kind —
 `git checkout`/`stash` were not used).
 `PRE-MUTATION sha256 = POST-RESTORE sha256 = 320b0eb493b808493728f0f63cf0b658d91bb0cb78406f250e42f065c0ea4d64`;
 `git status --short` empty; `git diff --stat` empty; `git diff --quiet -- daemon/tools/project_future.py`
@@ -232,7 +232,7 @@ Two things this single probe proves at once:
   `.agents/tester/PACKS.md` only (2 lines: the refreshed row + the new pack row).
 - New untracked tester artifacts: `test/packs/project_resolution_triad_runtime_proof.sh`,
   `.agents/tester/RESULTS/sonic-projres-future-history-20261123-results.md`.
-- **The main checkout `/home/nea/ensemble-src` was NOT touched** — read-only inspection
+- **The main checkout `<abs-path>` was NOT touched** — read-only inspection
   only. It remains detached at `bf4bfde6e` (BEHIND `origin/latest`), so it does not carry
   either pack row (`grep -c` = 0 for both) — consistent with the standing note that the
   canonical checkout lags and later `PACKS.md` rows are missing there.

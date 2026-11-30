@@ -1,7 +1,7 @@
 # G3 — Memoir Store v1 Phase C: Frozen-Binary Boot Smoke
 
 **Gate worker:** 3 of 5 (G3) · **Commission:** memoir-store-v1 Phase C gate wave
-**Date:** 2026-11-06 (runs 02:03–02:29 UTC) · **Tree:** `/home/nea/ensemble-src-wt-memoir-store` @ `3a0ddf5514ae2012e89077b25399cd41e4b7422d` (branch `feature/ari-memoir-store`, porcelain clean at arrival — verified, never checked out or rebased)
+**Date:** 2026-11-06 (runs 02:03–02:29 UTC) · **Tree:** `<worktree>` @ `3a0ddf5514ae2012e89077b25399cd41e4b7422d` (branch `feature/ari-memoir-store`, porcelain clean at arrival — verified, never checked out or rebased)
 **Pack:** `test/packs/memoir_boot_smoke_test.sh` (outer `timeout 900` — the documented house boot-smoke override class per `memoir_w8_boot_abort`; actual runtime ≈ 100 s)
 **Binding spec:** phase7-plan D7.3 + D7.4 + AC6 + T7.6; phase6-plan knob truth table; phase5-plan D5.x briefing semantics; `docs/runbooks/memoir-embedding.md`; G1 harness `test/packs/memoir_w8_boot_abort_test.sh` (proven scratch-PG16 pattern).
 
@@ -15,7 +15,7 @@ All six legs hold. The tree is left clean for G4; zero live-path writes across e
 |---|---|
 | Source | `dist/ensemble-prod` in the worktree (G1's retained CANONICAL CLEAN build) |
 | sha256 | `8a8c227e90166bd0874a75da95b430e012925fd40a471d6ee34b3705d3b93f79` (pack assertion P0 PASS against `MEMOIR_G3_EXPECTED_SHA`) |
-| Use | **COPIED** to `<scratch>/root{1,2}/bin/ensemble-prod` — never run in place |
+| Use | **COPIED** to `<scratch><abs-path>{1,2}/bin/ensemble-prod` — never run in place |
 | Boot banner | `Starting Ensemble v0.28.11` — the binary embeds the BRANCH's version string (this lane does not bump `__version__`; the bump belongs to the release cut). Recorded, not a defect. |
 | Scratch PG | 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) — D7.3 major-version parity PASS |
 
@@ -62,7 +62,7 @@ PRE: state.json=9057ffe88cee205643addc42313c126a404b1330393d129e916e38aeb7b4b434
 MID: state.json=9057ffe88cee205643addc42313c126a404b1330393d129e916e38aeb7b4b434 current=releases/v0.28.13 :9797/livez=200
 PST: state.json=9057ffe88cee205643addc42313c126a404b1330393d129e916e38aeb7b4b434 current=releases/v0.28.13 :9797/livez=200
 ```
-**Byte-identical PRE==MID==POST; `current->` unchanged; read-only `/livez` 200 monotone; ZERO writes under `/home/nea/agents-ensemble/**`.**
+**Byte-identical PRE==MID==POST; `current->` unchanged; read-only `/livez` 200 monotone; ZERO writes under `<abs-path>**`.**
 
 **Run-3 incident, attributed (disclosed in full):** during run 3 the USER's v0.28.13 promote ceremony (`run_id r-20261106-021230-1106`) was committing concurrently — journal rows `commit "promote v0.28.13 committed (gate+soak green; previous=v0.28.12)"` at **02:23:13Z** and `sweep "pending_op … closed by reconcile"` at **02:23:35Z** (state.json mtime 02:23:35.28Z). Run 3's PRE read caught the file seconds before the ceremony's final sweep write, so PRE≠MID on that run. **This pack's boots wrote nothing** — the structural proof: MID==POST on run 3 (a full boot-two cycle + teardown left the file byte-identical; a scratch-boot writer would have written on BOTH boots), and the delta rows name the promote machinery exclusively. The pack's L4 now attributes any PRE→MID delta (last-history-row + age check) instead of blanket-failing on concurrent live activity; run 4 re-ran with the ceremony settled and the fence held byte-identically. Also disclosed: the live release flipped v0.28.12 → **v0.28.13** mid-gate by that ceremony (visible across the run PRE lines: runs 1–2 read `releases/v0.28.12`, runs 3–4 read `releases/v0.28.13`).
 

@@ -3,15 +3,16 @@
 Date: 2026-11-29
 Author: planner[v2] via plan-creation worker
 Status: plan ready for executive review
-Revision: 2 — reviewer change-request rulings applied (persistent-context arithmetic R1, supersession notes R3/R4, Phase-0 harness tasks R5, citation corrections R11)
+Revision: 3 — Phase 1a amendment (2026-11-30): leader decisions D1–D4 — Phase 1a scope-trimming for roles WITHOUT `blueprint_get`; retroactive authorisation of the `_agent_has_blueprint_get` gate (D3); measured blueprint baselines replacing the ~6,240 ESTIMATE; leader rulings R1–R5 applied 2026-11-30
+Companion plan (Phase 1a): phase1a-plan.md (same directory; SINGLE AUTHORITATIVE COPY for Phase 1a — its tasks, criteria and gates are NOT restated here)
 Companion evidence: investigation.md (same directory; sibling worker)
-Worktree: /home/nea/ensemble-src-wt-token-cost-optimization
+Worktree: <planning-worktree>
 Branch: planning/token-cost-optimization
 Base: 07a6fa8a811355e26524e1aff3e82e86b6ae37a0 (origin/latest)
 
 ## 1. Executive Summary
 
-**Problem.** Ensemble agents carry an inflated, persistent token footprint on every turn: a full uncapped Blueprint block (~25,000 chars / ~6,240 tokens) injected verbatim into every non-opt-out agent in a blueprint-active project (55 of 57 agent dirs in this worktree); a metadata section that lets all 11 allowlisted keys bypass the 16,384-char section cap via the intentional recovery hatch at `context_messages.py:1286` (POK §4.8 AC6/AC15 — superseded by QW5); spawn_instance (3,095 schema tokens, full) and send_message (2,524 schema tokens) alone consuming 5,619 schema tokens (~22–30% of the tool budget; schema basis: full OpenAI schema JSON, `sort_keys+compact`, `cl100k_base`), of which the two docstrings alone measure 16,090–18,423 chars (~4,021–4,606 tokens) — internal dev notes, incident notes, ASCII flowcharts, and examples serialized verbatim; a blunt 150,000-char front-slicing bash cap that discards the tail where test summaries, failure counts, and exit status live; and a 5,000-line proc_logs ceiling (~100k tokens). Plus un-instrumented provider prompt caching, a blocking per-turn token-count loop (recorded benchmarks: 637 ms / 150 msgs, 845 ms / 510 msgs), and uncapped historical ToolMessage output.
+**Problem.** Ensemble agents carry an inflated, persistent token footprint on every turn: a full uncapped Blueprint block (measured on the live real 5-blueprint set: 27,488 chars / 6,905 tok o200k_base / 6,864 tok cl100k_base; the earlier ~25,000 chars / ~6,240 tokens figure was an ESTIMATE) injected verbatim into every non-opt-out agent in a blueprint-active project (51 receivers — 55 `agents/*/meta.json` minus 2 `_`-prefixed template dirs `_baby_template`/`_mother` minus 2 opt-outs `blueprinter`/`kb-writer`); a metadata section that lets all 11 allowlisted keys bypass the 16,384-char section cap via the intentional recovery hatch at `context_messages.py:1286` (POK §4.8 AC6/AC15 — superseded by QW5); spawn_instance (3,095 schema tokens, full) and send_message (2,524 schema tokens) alone consuming 5,619 schema tokens (~22–30% of the tool budget; schema basis: full OpenAI schema JSON, `sort_keys+compact`, `cl100k_base`), of which the two docstrings alone measure 16,090–18,423 chars (~4,021–4,606 tokens) — internal dev notes, incident notes, ASCII flowcharts, and examples serialized verbatim; a blunt 150,000-char front-slicing bash cap that discards the tail where test summaries, failure counts, and exit status live; and a 5,000-line proc_logs ceiling (~100k tokens). Plus un-instrumented provider prompt caching, a blocking per-turn token-count loop (recorded benchmarks: 637 ms / 150 msgs, 845 ms / 510 msgs), and uncapped historical ToolMessage output.
 
 **Strategy.** Three waves, each independently shippable and independently reversible:
 - **Wave 0 (P0, this week): six quick wins** — docstring slimming (docstring-only, `_full_doc_` swap pattern), bash tail-preservation + ANSI strip (via new `daemon/tools/_tail_truncate.py`), blueprint progressive disclosure (P3), turn-1 skill dedup, metadata allowlist-cap supersession (P1), proc_logs bounding. Cumulative ~14,240+ tokens saved per agent (≥3,800 + 5,340 + 2,500 + 2,600; the 5,340 and 2,600 figures are ESTIMATES pending the Phase-0 measurement harness), with near-zero risk.
@@ -19,7 +20,7 @@ Base: 07a6fa8a811355e26524e1aff3e82e86b6ae37a0 (origin/latest)
 - **Wave 2 (P2): Layer-2 dynamic tool dispatcher + provider caching** — Two-Tier Tool Registry (Hybrid Seed + 7-Day Telemetry) dropping schema tokens from ~25k to ~4.5k (~80% aggregate (81.3% on leader, 82.4% on wanderer); 5-role average 80.3%); provider prompt-cache instrumentation with stable prefix ordering and cache_control breakpoints.
 
 **Projected end-state token budget (persistent context per agent; basis: measured rendered-section chars converted with `cl100k_base` — see R2 note in Research Insights).**
-- Today: **19,696 tokens (~19.7k)** = blueprint 6,240 + metadata ceiling 4,096 + turn-1 skills 2,500 + other persistent blocks 6,860.
+- Today: **19,696 tokens (~19.7k)** = blueprint 6,240 + metadata ceiling 4,096 + turn-1 skills 2,500 + other persistent blocks 6,860. (The 6,240 blueprint component is the ESTIMATE; the measured value is 6,905 tok o200k_base / 6,864 tok cl100k_base — the arithmetic is re-based by the Phase 1a harness, see §9 footnote and phase1a-plan.md §8.)
 - Projected (after P3 + dedup + P1): **9,260 tokens (~9.3k)** = 900 + 1,500 + 0 + 6,860.
 - Delta: **~10,436 tokens (~53% reduction)**.
 - Tool schema: ~25k → ~4.5k (~80% aggregate (81.3% on leader, 82.4% on wanderer); 5-role average 80.3% — §9). Plus per-turn output/history savings of 5,000–50,000 tokens on multi-turn sessions. **All changes are pure Python, behind kill switches, with zero host-binary prerequisites (self-install philosophy).**
@@ -34,7 +35,7 @@ Written to be read in one sitting. Execute in the listed order.
 |------|-----------|--------|---------------|------|---------------|
 | 1 | Slim spawn_instance + send_message tool DOCSTRINGS only (internal dev notes/incident notes/ASCII flowcharts/examples out of the serialized description; `_full_doc_` swap pattern) | S | ≥3,800 docstring tokens/turn (of the pair's 5,619 total, ~22–30% of tool budget; remainder is model-facing `Field(description=)` text, preserved intact) | Low | `daemon/tools/instance.py` (docstrings + `_full_doc_` only) |
 | 2 | Fix bash.py front-slicing bug → tail-preserving truncation (head 15k + tail 12k) + ANSI strip + line cap, via new shared helper `daemon/tools/_tail_truncate.py` | S | correctness-critical (LLM blind to test summaries/failures/exit status today) | Low | `daemon/tools/bash.py` (~line 1818) + new `daemon/tools/_tail_truncate.py` |
-| 3 | Blueprint progressive disclosure (P3): title + 200-char summary + blueprint_get pointer instead of full ~25k-char block | M | ~5,340 tokens/instance (ESTIMATE — verified by QW0a harness) | Medium | `daemon/services/context_messages.py` (blueprint injection hook) |
+| 3 | Blueprint progressive disclosure (P3): title + 200-char summary + blueprint_get pointer instead of full ~25k-char block | M | ~5,340 tokens/instance (ESTIMATE — SUPERSEDED by measurement: the real 5-blueprint full block measures 6,905 tok o200k_base / 6,864 tok cl100k_base, and the compact index 512 tok o200k_base / 519 tok cl100k_base; on latest the saving reaches 3 of 51 receivers — the 48 tool-less roles (47 scannable + 1 `watcher`) are Phase 1a, see phase1a-plan.md) | Medium | `daemon/services/context_messages.py` (blueprint injection hook) |
 | 4 | Turn-1 skill double-injection dedup: seed/populate last_injected_skill_ids on turn 1 (dedupe auto-load vs BM25-injected skills block) | M | ~2,500 tokens on turn 1 | Low | skill injection / context assembly |
 | 5 | SUPERSEDE the metadata allowlist escape hatch (P1): replace `or dropped == len(variable_keys)` at context_messages.py:1286 (intentional recovery path per POK §4.8 AC6/AC15) with priority-ordered allowlist shedding + role-gated allowlist under an absolute 16,384-char section cap | M | ~2,600 tokens (ESTIMATE — verified by QW0a harness) | Medium | `daemon/services/context_messages.py:1286` |
 | 6 | Bound proc_logs: reduce _MAX_LOG_LINES from 5,000 to a tail-bounded value with head/tail split + ANSI strip, consuming `daemon/tools/_tail_truncate.py` | S | worst case ~100k tokens → bounded | Low | `daemon/tools/proc_tools.py` (consumes `_tail_truncate.py`) |
@@ -57,10 +58,10 @@ Written to be read in one sitting. Execute in the listed order.
 
 ### Quick Win 3 — Blueprint progressive disclosure (P3)
 
-- **What:** Inject title + 200-char summary + `blueprint_get` pointer instead of the full ~25,000-char block. No DB migration.
-- **Why:** The Blueprint block (~25,000 chars / ~6,240 tokens) is injected verbatim into every non-opt-out agent in a blueprint-active project (55 of 57 agent dirs in this worktree) unconditionally, with no role scoping (threshold 0.30 admits 5 blueprints). Most of that content is never read per-turn.
-- **How:** In `context_messages.py` blueprint injection hook, emit a compact index (title + 200-char summary + pointer) and let the agent pull full content via `blueprint_get` on demand.
-- **Success criterion (mechanical):** `blueprint_get` resolves 100% of golden blueprint-needed prompts; `blueprint_get` hit-rate is recorded as a baseline by QW0a and compared across the change; blueprint-injection tokens per agent ≤900.
+- **What:** Inject title + 200-char summary + `blueprint_get` pointer instead of the full ~25,000-char block. No DB migration. **Precondition — tool presence:** the compact index is emitted ONLY when the recipient's `tools.allow` grants the `blueprint` category (`blueprint_get`) — gate `daemon/services/context_messages.py:2299-2318`, decision branch `:2333`; roles without the tool receive the full verbatim block. **This gate is retroactively AUTHORISED by D3** (it shipped in Phase 0 ahead of the plan text).
+- **Why:** **Pre-QW3:** The Blueprint block is injected verbatim into every non-opt-out agent in a blueprint-active project — **51 of 55 receivers** (55 `agents/*/meta.json` minus 2 `_`-prefixed template dirs `_baby_template`/`_mother` minus 2 opt-outs `blueprinter`/`kb-writer`) — unconditionally, with no role scoping (threshold 0.30 admits 5 blueprints). Measured on the live real 5-blueprint set: **27,488 chars / 6,905 tok o200k_base / 6,864 tok cl100k_base** (the ~25,000 chars / ~6,240 tokens figure was an ESTIMATE). The block is built once per instance but PERSISTENT ⇒ re-paid as input on every turn. Most of that content is never read per-turn.
+- **How:** In `context_messages.py` blueprint injection hook, emit a compact index (title + 200-char summary + pointer) and let the agent pull full content via `blueprint_get` on demand. **Precondition (tool presence):** the pointer is emitted ONLY for roles whose `tools.allow` grants the `blueprint` category; roles without it are governed by phase1a-plan.md §4.1.
+- **Success criterion (mechanical):** `blueprint_get` resolves 100% of golden blueprint-needed prompts; `blueprint_get` hit-rate is recorded as a baseline by QW0a and compared across the change; blueprint-injection tokens per agent ≤900 — **corrected by D3 to the measured compact index: 512 tok o200k_base / 519 tok cl100k_base** (within the 900 ceiling). **This criterion applies to TOOL-BEARING roles only** (3 roles: explorer, tester, wanderer); the 50 tool-less roles are governed by phase1a-plan.md.
 - **Kill switch:** `ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`.
 
 ### Quick Win 4 — Turn-1 skill double-injection dedup
@@ -121,10 +122,16 @@ Effort axis follows the ranked table's Effort column (S → Easy, M → Medium) 
 - **Estimated savings:** ~14,240+ tokens/agent (≥3,800 + 5,340 + 2,500 + 2,600; the 5,340 and 2,600 figures are ESTIMATES pending the QW0a harness), plus output/proc savings (QW2/QW6, not counted in the persistent-context sum).
 - **Kill switches:** `ENSEMBLE_SLIM_TOOL_DOCSTRINGS`, `ENSEMBLE_BASH_COMPACT`, `ENSEMBLE_BLUEPRINT_PROGRESSIVE`, `ENSEMBLE_SKILL_DEDUP_TURN1`, `ENSEMBLE_METADATA_ABSOLUTE_CAP`, `ENSEMBLE_PROC_LOGS_BOUND`.
 
+### 4.0a Phase 1a — Blueprint scope-trimming for roles WITHOUT `blueprint_get`
+
+- **Objective:** Roles that do not hold `blueprint_get` receive only the blueprint paragraphs relevant to their task — scoped from the task text plus path tokens inferred from it — plus a titles-only index of what was omitted (never a pointer they cannot follow). Low scoping confidence falls back to today's full block.
+- **Authoritative copy:** phase1a-plan.md (same directory). Objective and link only here — the tasks, acceptance criteria, measurement protocol and gates are NOT restated.
+
 ### 4.1 Phase 1 — Output Compactor & History Optimization (Medium-Term P1)
 
 - **Objective:** Ship a pure-Python output compactor with domain heuristics, eliminate the per-turn token-count hot path, compact historical ToolMessages, harden blueprint message identity, and extend tail preservation to the compaction paths.
 - **Tasks:**
+  0. Phase 1a — see phase1a-plan.md (authoritative copy; tasks not restated here)
   1. Create `daemon/tools/_output_compactor.py` — domain heuristics for pytest (passing tests collapse to 1 line; failing tests preserve header + file:line + exact assertion), git diff (stat header + hunk context budget, max 2–3 unchanged lines, 100 lines/hunk, 300–500 line total cap, reverse recovery hints), git status (--porcelain -b, preserve detached HEAD / rebase / merge conflict headers), git log (default -10, single-line format, 3-line body limit), ls/find/grep (collapse noise dirs, group grep by file). Tail-preserving truncation (head 15k + tail 12k). <2ms overhead. Intercept both exec and shell paths.
   2. Wire compactor into bash.py and proc_tools.py — SUPERSEDES Phase 0 QW2/QW6's generic tail-preserving truncation with the command-keyed heuristic path. Ownership is sequential, not duplicated: Phase 0 owns the first edit to these files (tail-preserve + ANSI strip), Phase 1 owns the superseding edit (heuristic path); Phase 0's truncation is retained verbatim as the kill-switch / raw fallback. `_tail_truncate.py` is WRAPPED/superseded by `_output_compactor.py` (not deleted).
   3. Message-level token-count memoization in `loader.py:1211-1425` (`estimate_messages_tokens`): memoize per-message token counts keyed by `(message.id, content_hash)`. tiktoken caches the encoder internally via its module-level `ENCODINGS` registry (`registry.py:67-68`) — no encoder caching is needed; the hotspot is re-encoding message content strings every turn. Timing basis: recorded benchmarks 637 ms / 150 msgs and 845 ms / 510 msgs; the 122.9 ms / 75 msgs figure is an UNVERIFIED local probe (Wanderer) — the QW0a harness re-measures before/after.
@@ -133,11 +140,11 @@ Effort axis follows the ranked table's Effort column (S → Easy, M → Medium) 
   6. Blueprint audience tagging + threshold 0.30 → 0.55 (P2): tag blueprints by audience; raise match threshold so only relevant blueprints inject. Additive DB migration: audience column on project_blueprints (`daemon/migrations/versions/20261130_000001_add_blueprint_audience.sql`) and the PG mirror in `daemon/manager.py::_ensure_postgres_columns`.
   7. Golden-output tests per compactor heuristic; pairing-invariant tests for ToolMessage stubs; performance budget tests (compactor <2ms, memo-hit token counting).
   8. **Compaction-path tail preservation (new):** upgrade the pre-existing front-slice paths in `daemon/compaction.py` (`:1755`, `:1798`, `:1810`, `:1958`, `:1976` — Tool/Human messages front-sliced to 2,000 chars) to head+tail under the Tail Preservation invariant; explicit carve-out ONLY where a compaction summary is intended (head+tail is the safer default). Kill switch: `ENSEMBLE_COMPACTION_TAIL_PRESERVE=0`.
-- **Deliverables:** `_output_compactor.py` (wrapping/superseding `_tail_truncate.py`) + wiring + token-count memoization + ToolMessage compaction + blueprint identity/audience changes + compaction.py tail-preserve upgrade + test suite.
-- **Exit criteria:** Heuristic coverage + golden outputs green; CPU budget met (compactor <2ms; memo-hit counting verified against the recorded benchmarks); zero pairing violations; no regression in tool-selection accuracy; compaction.py paths head+tail (or documented carve-out).
+- **Deliverables:** `_output_compactor.py` (wrapping/superseding `_tail_truncate.py`) + wiring + token-count memoization + ToolMessage compaction + blueprint identity/audience changes + compaction.py tail-preserve upgrade + test suite + Phase 1a scope-trim lever and per-role harness extension (see phase1a-plan.md).
+- **Exit criteria:** Heuristic coverage + golden outputs green; CPU budget met (compactor <2ms; memo-hit counting verified against the recorded benchmarks); zero pairing violations; no regression in tool-selection accuracy; compaction.py paths head+tail (or documented carve-out); Phase 1a exit criteria per phase1a-plan.md §7 (**AC1–AC17**).
 - **Dependencies:** Phase 0 (compactor wraps the `_tail_truncate.py` helper from QW2). P4a stable IDs do NOT depend on the hybrid two-slot context model — that messaging dependency is UNUSED and NOT needed for this initiative; blueprint injection is already once-per-instance inside the cached prefix.
 - **Estimated savings:** 65–85% on test/build/git output; 5,000–50,000 tokens/session on historical ToolMessages; P2 (audience tagging + threshold) is folded into P3's blueprint projection — no separate savings line.
-- **Kill switches:** `ENSEMBLE_OUTPUT_COMPACTOR=0`, `ENSEMBLE_TOKEN_COUNT_MEMOIZE=0`, `ENSEMBLE_HISTORICAL_TOOL_COMPACT=0`, `ENSEMBLE_BLUEPRINT_STABLE_ID=0`, `ENSEMBLE_BLUEPRINT_AUDIENCE=0`, `ENSEMBLE_COMPACTION_TAIL_PRESERVE=0`.
+- **Kill switches:** `ENSEMBLE_OUTPUT_COMPACTOR=0`, `ENSEMBLE_TOKEN_COUNT_MEMOIZE=0`, `ENSEMBLE_HISTORICAL_TOOL_COMPACT=0`, `ENSEMBLE_BLUEPRINT_STABLE_ID=0`, `ENSEMBLE_BLUEPRINT_AUDIENCE=0`, `ENSEMBLE_COMPACTION_TAIL_PRESERVE=0`, `ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0` (Phase 1a — see phase1a-plan.md §9).
 
 ### 4.2 Phase 2 — Layer-2 Dynamic Tool Dispatcher & Provider Caching (Strategic P2)
 
@@ -191,6 +198,9 @@ Effort axis follows the ranked table's Effort column (S → Easy, M → Medium) 
 | 9 | rtk native binary / shell wrapper reintroduced (violates self-install) | Low | High | Rejected options documented; invariant #8; any future proposal must be pure Python | All |
 | 10 | Stale blueprint messages accumulate in checkpoints (no supersede) | Medium | Medium | P4a stable IDs (`_stable_id_for`, `daemon/services/context_block.py:92`) + supersede-in-place — supersede only when the underlying blueprint row changes; injection stays once-per-instance in the cached prefix | Phase 1 |
 | 11 | Compaction tail-preserve upgrade misses a path or breaks an intended compaction summary | Low | Medium | Audit all five `daemon/compaction.py` sites (`:1755`, `:1798`, `:1810`, `:1958`, `:1976`); head+tail default with explicit intended-summary carve-out; `ENSEMBLE_COMPACTION_TAIL_PRESERVE` kill switch; golden tests on compaction outputs | Phase 1 |
+| 12 | Blueprint scope-trimming under-injects a tool-less role (a task-relevant paragraph is omitted) | Medium | High | Fail-open — any §4.5 confidence rule renders today's full block (incl. the zero-contribution rule, AC8); whole-paragraph granularity only (never partial truncation); the omitted index carries titles only, NO pointer; own kill switch `ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0`; per-role before/after measurement (phase1a-plan.md §8) | Phase 1a |
+| 13 | **Frozen first-message task drift** — the blueprint block is built ONCE from the turn-1 text; later turns cannot re-scope it | Medium | Medium | Mitigations the rails already give: the §4.5 fallbacks return the full block on low confidence. **What they do NOT cover:** a later turn that is unrelated to the turn-1 text keeps the turn-1 scoped block for the whole instance lifetime — no rail detects it; only the measured corpus catches it | Phase 1a |
+| 14 | **Paraphrase lexical miss** — BM25 overlap misses a relevant paragraph (paraphrase, no shared tokens) | Medium | High | Mitigations the rails already give: the zero-contribution rule (AC8) returns the full block when NOTHING clears `τ`. **What they do NOT cover:** the case where SOME paragraph clears `τ` and the relevant one does not — a partial under-injection no rail catches | Phase 1a |
 
 ## 7. Test Strategy
 
@@ -217,6 +227,7 @@ Effort axis follows the ranked table's Effort column (S → Easy, M → Medium) 
 - Zero pairing violations.
 - Stable blueprint IDs verified (no stale-message accumulation in checkpoint).
 - Compaction paths head+tail (or documented intended-summary carve-out).
+- Phase 1a gate (see phase1a-plan.md §10): Gates green: new lever verified in **both** states; Phase 0 levers re-verified in both states after the swaps; Tier-1 dual-side **NET-NEW = ∅**; golden suite unchanged; FC9 unchanged.
 
 ### Phase 2 gate
 - Two-tier registry observed in shadow mode first (≥7 days telemetry).
@@ -235,7 +246,7 @@ Schema-token basis throughout: full OpenAI schema JSON serialized `sort_keys+com
 | Lever | Before | After | Reduction |
 |-------|--------|-------|-----------|
 | Persistent context per agent | 19,696 tokens = 6,240 (blueprint) + 4,096 (metadata ceiling) + 2,500 (turn-1 skills) + 6,860 (other persistent) | 9,260 tokens = 900 + 1,500 + 0 + 6,860 | ~10,436 tokens (~53%) |
-| Blueprint block | ~6,240 tokens (25,000 chars) | ≤900 tokens (P3) / further (P2) | ~85%+ |
+| Blueprint block | 6,905 tok o200k_base / 6,864 tok cl100k_base (27,488 chars, real 5-set — the ~6,240-token figure was an ESTIMATE) | 512 tok o200k_base / 519 tok cl100k_base (3 tool-bearing roles) / further (P2); 1a: tool-less roles — target band per phase1a-plan.md | ~85%+ (tool-bearing) |
 | Metadata section | uncapped in practice (all 11 allowlisted keys bypass via the hatch) | ≤16,384 chars (absolute, priority-ordered shedding) | ~2,600 tokens (ESTIMATE — QW0a harness) |
 | Turn-1 skill injection | duplicated ~2,500 tokens | deduped | ~2,500 tokens |
 | Tool schema (leader) | 24,093 tokens (105 tools) | ~4,500 tokens (two-tier) | 81.3% |
@@ -248,6 +259,10 @@ Schema-token basis throughout: full OpenAI schema JSON serialized `sort_keys+com
 | Output compactor (test/build/git) | baseline | 65–85% reduction | 65–85% |
 | Historical ToolMessages (multi-turn) | 5,000–50,000 tokens | stubbed (>500 chars) | large |
 | Token-count memoization | 637 ms / 150 msgs; 845 ms / 510 msgs (recorded benchmarks; 122.9 ms / 75 msgs = UNVERIFIED local probe (Wanderer)) | memo hit, no per-turn re-encode | hot path eliminated |
+
+*Footnote (Revision 3):* the 19,696 → 9,260 persistent-context arithmetic (the §1 bullet and the "Persistent context per agent" row above) used the ~6,240 blueprint ESTIMATE; it is re-based by the Phase 1a harness against the measured 6,905 tok o200k_base / 6,864 tok cl100k_base real-set figures (see phase1a-plan.md §8).
+
+*Annotation (R2, leader 2026-11-30):* `phase0_current_tokens.json` books the **3-of-51 BEST CASE** (79 tok cl100k_base, tool-bearing meta), **not a fleet-wide figure**; fleet-wide per-role numbers land in the new `phase1a_*.json` snapshots (phase1a-plan.md §8).
 
 **Cumulative target:** persistent context 19,696 → 9,260 tokens (~53% reduction; arithmetic in §1); tool schema ~25k → ~4.5k (~80% aggregate (81.3% on leader, 82.4% on wanderer); 5-role average 80.3%); plus output/history savings of 5,000–50,000 tokens per multi-turn session.
 

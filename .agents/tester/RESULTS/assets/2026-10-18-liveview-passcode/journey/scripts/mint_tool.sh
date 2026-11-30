@@ -17,7 +17,7 @@ cd "$WT"
 
 [ -f "$EV/.drill-tmp" ] || { echo "no .drill-tmp — boot stage missing"; exit 91; }
 DRILL_TMP="$(cat "$EV/.drill-tmp")"
-case "$DRILL_TMP" in /tmp/lvjourney.*) ;; *) echo "FENCE FAIL: $DRILL_TMP"; exit 99;; esac
+case "$DRILL_TMP" in <scratch>*) ;; *) echo "FENCE FAIL: $DRILL_TMP"; exit 99;; esac
 # shellcheck disable=SC1090
 set -a; source "$DRILL_TMP/state.env"; set +a
 

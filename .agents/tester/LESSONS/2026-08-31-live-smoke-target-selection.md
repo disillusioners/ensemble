@@ -14,5 +14,5 @@ Same class of issue on SMK-5: expected `/compact` (no trailing space) but the pi
 
 ## Operational notes (same session)
 - Worker revive-once guard: a worker revived once that completes again is REFUSED a second revive ("spawn a replacement instead"). Plan multi-task reuse as ONE dispatch per worker lifetime, or spawn fresh per task wave.
-- `ng serve` binds IPv6 `[::1]:4199` — readiness probes against `127.0.0.1:4199` fail; probe `localhost`.
-- GNU `timeout` lives at `/opt/homebrew/bin/timeout` (macOS + coreutils) — pack wrappers work unmodified.
+- `ng serve` binds IPv6 `[::1]:4199` — readiness probes against `<host>:<port>` fail; probe `localhost`.
+- GNU `timeout` lives at `<abs-path>` (macOS + coreutils) — pack wrappers work unmodified.

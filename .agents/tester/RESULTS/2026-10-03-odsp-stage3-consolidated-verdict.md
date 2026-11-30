@@ -1,6 +1,6 @@
 # CONSOLIDATED FINAL VERDICT — ODSP Stage 3 / MCP warmup-pool env fix independent gate
 Date: 2026-10-03 (gate executed 2026-10-02 18:xx–19:24Z; recovered + gap-closed 2026-10-03 after parent job c264aa8a went prematurely terminal at 19:25:54Z — bookkeeping defect family, tester work unaffected)
-Commission: independent test gate for `fix/mcp-warmup-pool-env` @ 97b7e665 (base 24705dc4 = latest), repo /home/nea/ensemble-src
+Commission: independent test gate for `fix/mcp-warmup-pool-env` @ 97b7e665 (base 24705dc4 = latest), repo `<abs-path>`
 Primary evidence: `RESULTS/2026-10-02-mcp-warmup-pool-env-gate-97b7e665.md` (full report, all corrections applied) · `PACKS.md` (gate commission section) · `LESSONS/2026-10-02-mcp-env-gate-baseline-traps.md` · `QUARANTINE.md` (2 new base-attributed rows)
 
 ## Field 1 — Base-FAIL proof outcome: PROVEN (independently, on pure base)
@@ -16,7 +16,7 @@ Primary evidence: `RESULTS/2026-10-02-mcp-warmup-pool-env-gate-97b7e665.md` (ful
 - `update_server_env` atomic replace: real pool method (config reconstructed atomically, sibling keys preserved, defensive copy proven; returns False for unregistered).
 - `_refresh_pool_env` on all three env-write lanes: mcp_set_env (:1657), kms_attach LANE-1 (:1222), LANE-2 (:1153) — real tools → real SQLModel repo on real SQLite → real refresh helper, with the final pool boundary mocked in-suite and **closed by independent real-object probe**: real `_refresh_pool_env` → `manager._mcp_service._warmup_pool` → REAL McpWarmupPool; marker overlaid on definition defaults; sibling server untouched. Graceful-degradation branches (no pool / no method) real-seam.
 - Honest boundary: conftest.py:53-119 mocks the whole `mcp` SDK, so proof reaches the `StdioServerParameters`-kwargs boundary, not a real child-process env (SDK-owned third-party behavior). Acceptable; subprocess-harness hardening optional.
-- Drain-not-kill + malformed-row fallback: PROVEN by independent /tmp probes on real production objects (no connection terminate/close/kill; manager.py:2301-2325 try/except → WARNING → definition-only → boot continues) — suite does NOT pin these (follow-up owed).
+- Drain-not-kill + malformed-row fallback: PROVEN by independent `<scratch>` probes on real production objects (no connection terminate/close/kill; manager.py:2301-2325 try/except → WARNING → definition-only → boot continues) — suite does NOT pin these (follow-up owed).
 
 ## Field 3 — Developer claims independently confirmed
 - Changed set EXACTLY 4 files (+1005/−7); **kms_resolver.py empty diff proven**; single commit on base; zero debug residue.

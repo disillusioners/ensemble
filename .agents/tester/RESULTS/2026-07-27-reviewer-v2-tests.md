@@ -2,7 +2,7 @@
 
 Date: 2026-07-27
 Branch: `feature/reviewer-v2`
-Tester session: a4c300ae-83c7-41f3-a30d-7e63952b2a97
+Tester session: `<uuid>`
 Workers:
 - `skillseed-pack-run` (25d86866) — Component 1
 - `reviewer-v2-validation` (66a4f5f0) — Components 2 & 3

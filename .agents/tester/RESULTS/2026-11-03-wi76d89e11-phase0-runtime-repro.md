@@ -1,10 +1,10 @@
 # wi-76d89e11 — Phase 0 Runtime Repro (skill_list truncated id → skill_view refusal)
 
 - **Date**: 2026-11-03
-- **Lane**: skill-list-full-uuid — worktree `/home/nea/ensemble-src-wt-skill-list-full-uuid`, branch `fix/skill-list-full-uuid` @ base `c4161335b406b884d1de6c8e7bf4b3d1f7fe2abe` (== origin/latest at lane open)
-- **Worker**: `e6ee309c-beb3-4f88-a703-eafeaf62aa56` (wi76d89e11-phase0-repro)
+- **Lane**: skill-list-full-uuid — worktree `<worktree>`, branch `fix/skill-list-full-uuid` @ base `c4161335b406b884d1de6c8e7bf4b3d1f7fe2abe` (== origin/latest at lane open)
+- **Worker**: `<uuid>` (wi76d89e11-phase0-repro)
 - **VERDICT: REPRODUCED-AT-BASE** — DB-sourced skills are listed under an 8-char prefix (`skill_id[:8]`); `skill_view(prefix)` refuses (`no skill with id`); `skill_view(full_uuid)` resolves. Project-file rows are NOT affected in the list→view roundtrip (they emit a consumable `pf:<ns>:<name>` address).
-- **Role of this file**: RED-at-BASE anchor for the lane's later pin. Verbatim evidence preserved here because the scratch artifacts live in `/tmp` (`/tmp/wi-76d89e11-repro-1793726495/`) and may not survive a reboot.
+- **Role of this file**: RED-at-BASE anchor for the lane's later pin. Verbatim evidence preserved here because the scratch artifacts live in `<scratch>` (`<scratch>`) and may not survive a reboot.
 
 ## Worktree integrity
 
@@ -16,16 +16,16 @@
 
 ## (a) Repro recipe (re-runnable)
 
-Scratch dir: `/tmp/wi-76d89e11-repro-1793726495/` (`harness.py`, `final.log` = authoritative run; run1–run4 = debug trail incl. two disclosed harness bugs).
+Scratch dir: `<scratch>` (`harness.py`, `final.log` = authoritative run; run1–run4 = debug trail incl. two disclosed harness bugs).
 
 ```sh
-SCRATCH=/tmp/wi-76d89e11-repro-1793726495; WT=/home/nea/ensemble-src-wt-skill-list-full-uuid
+SCRATCH=<scratch>; WT=<worktree>
 rm -f "$SCRATCH/repro.db"   # one-shot harness: fresh scratch SQLite per run (UNIQUE collision on instances.instance_id if reused)
 cd "$WT" && timeout 300 env \
   -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
   -u PORT -u DATABASE_URL -u ENSEMBLE_SELF_ENV -u PGPASSWORD -u PGHOST -u PGPORT -u PGUSER -u PGDATABASE \
   REPRO_SCRATCH="$SCRATCH" REPRO_WT="$WT" PYTHONPATH="$WT" HOME="$SCRATCH" \
-  /home/nea/ensemble-src/.venv/bin/python "$SCRATCH/harness.py"
+  <canonical-venv> "$SCRATCH/harness.py"
 ```
 
 Harness shape — **NO list/view logic reimplemented**; real production construction only:
@@ -35,7 +35,7 @@ Harness shape — **NO list/view logic reimplemented**; real production construc
 - Real tool factory: `create_skill_tools(manager, current_instance_id)` → 6 tools `['skill_create','skill_feedback','skill_fix','skill_list','skill_search','skill_view']`; manager shim carries ONLY the real service/repo objects on the exact attributes the tool layer reads (`_skill_store_service`, `_project_skill_source`, `_project_skill_file_repository`, `_project_skill_usage_repository`, `_instance_repository`). Invoked via `tool.ainvoke({...})` — the true agent path.
 - DB seed: real creation path `SkillStoreService.create_skill(...)`.
 - File seed: real loader entrypoint `ProjectSkillSourceService.ensure_index(worktree, project_id)` → `skills_indexed=5, namespaces=1, db_upserted=5, invalid_skills=0` (the 5 canon `.agents/tester/skills/*/` dirs at this base).
-- Import guard (verbatim, mandatory): `IMPORT_GUARD: /home/nea/ensemble-src-wt-skill-list-full-uuid/daemon/__init__.py` (shared `.venv` used as interpreter only; `PYTHONPATH=$WT` + cwd beats the static `.pth`).
+- Import guard (verbatim, mandatory): `IMPORT_GUARD: <worktree>/daemon/__init__.py` (shared `.venv` used as interpreter only; `PYTHONPATH=$WT` + cwd beats the static `.pth`).
 
 ## (b) skill_list output — verbatim ids with sources
 
@@ -80,15 +80,15 @@ Machine verdicts in `final.log`: `RESOLVED` ×5 for `pf:` addresses. (An earlier
 
 | failing id (from list) | correct consumable id | where it lives |
 |---|---|---|
-| `'a3f15088'` | `'a3f15088-49a7-47a8-993d-d7074c9005ba'` | DB column **`skills.id`** (UUID4 TEXT PK; `SkillRepository.create` mints `uuid4()`) |
+| `'a3f15088'` | `'<uuid>'` | DB column **`skills.id`** (UUID4 TEXT PK; `SkillRepository.create` mints `uuid4()`) |
 | — (file rows not failing) | `pf:<ns>:<name>` address (already what the list emits) | minted via `mint_address(namespace, name)` from `.agents/<ns>/skills/<name>/skill.json` manifest field `name` + namespace dir — **no uuid exists in the file path** |
 
 Control leg (measurement only): the full uuid DOES resolve —
 
 ```
------ skill_view(skill_id='a3f15088-49a7-47a8-993d-d7074c9005ba') -----
+----- skill_view(skill_id='<uuid>') -----
 # repro-db-skill-e5ee09ce
-- id: a3f15088-49a7-47a8-993d-d7074c9005ba
+- id: <uuid>
 ...
 prefix == full_uuid[:8]: True
 ```
@@ -111,9 +111,9 @@ prefix == full_uuid[:8]: True
 ## Fences & lifecycle (all held)
 
 - Per-variable env scrub of live-shaped vars (POSTGRES_*, PORT, DATABASE_URL, ENSEMBLE_SELF_ENV, PG*) — `env -u POSTGRES_*` never used (silent no-op).
-- `HOME` → scratch (FAKE_HOME-style); no live-shaped path resolution; no daemon boot; no prod contact; GET-only `/livez` on 127.0.0.1:9797.
+- `HOME` → scratch (FAKE_HOME-style); no live-shaped path resolution; no daemon boot; no prod contact; GET-only `/livez` on `<host>`:`<port>`.
 - Scratch DB lifecycle: created via `create_all` per run → `rm -f` → `PROOF: repro.db GONE (drop complete)`.
 
 ## Gaps
 
-None. All 6 mission steps delivered with verbatim evidence; artifacts retained at `/tmp/wi-76d89e11-repro-1793726495/`.
+None. All 6 mission steps delivered with verbatim evidence; artifacts retained at `<scratch>`.

@@ -10,7 +10,7 @@
 |---|---|
 | 2-file ad-hoc pairing (enqueue_wake_e2e + saturation_isolation), run immediately after 12-file chat pack | **F** (delta=1) |
 | Same 2-file pairing, solo ×3 @ HEAD 90385689 | P / P / P (4.2–4.4s) |
-| Same 2-file pairing, solo ×3 @ BASE 306468f8 (detached worktree /tmp, removed after) | P / P / P (4.2–5.2s) |
+| Same 2-file pairing, solo ×3 @ BASE 306468f8 (detached worktree `<scratch>`, removed after) | P / P / P (4.2–5.2s) |
 | Full 12-file chat pack @ HEAD (57 tests) | P (node green in-pack) |
 | Prior gates (chat-lane-followups, chat-source-worker-lane) | P (3/3 and 50/50) |
 

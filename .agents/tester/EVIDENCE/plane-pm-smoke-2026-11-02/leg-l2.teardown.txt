@@ -4,11 +4,11 @@ python -m daemon processes alive now:
 MCP stdio children (context7/npm) alive now:
 2068162 npm exec @upstash/context7-mcp
 2068264 sh -c context7-mcp
-2068265 node /home/nea/.npm/_npx/eea2bd7412d4593b/node_modules/.bin/context7-mcp
+2068265 node <abs-path>
 2245252 npm exec @upstash/context7-mcp
 2245421 sh -c context7-mcp
-2245422 node /home/nea/.npm/_npx/eea2bd7412d4593b/node_modules/.bin/context7-mcp
+2245422 node <abs-path>
 port 8951 FREE
 scratch DB remaining: 0 (0 = dropped); scratch role remaining: 0 (0 = dropped)
-scratch removed: /tmp/plane-pm-smoke.l2.scratch.3FY2mT ; fake home removed: /tmp/plane-pm-smoke.l2.home.wdoFus
+scratch removed: <scratch> ; fake home removed: <scratch>
 === END TEARDOWN l2 ===

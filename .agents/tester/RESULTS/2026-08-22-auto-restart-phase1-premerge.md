@@ -36,7 +36,7 @@
 - Boot via `./dev.sh` ×3 (initial, drill, green): time-to-live 9s / 7s / 6s; 0 ERROR/Traceback lines in all three boots.
 - `/livez` 200 `{"status":"alive",...}` 1.5ms; `/readyz` 200 in 18ms with full component detail (`database/queue_freshness/services` all true), no hang.
 - **P7 drill live-confirmed (green→red→green without restart):** `ENSEMBLE_READINESS_FORCE_DEGRADED=1` → `/readyz` 503 `degraded` with forced-reason payload + `[Readiness] degraded: ... (drill)` log line; restart without var → 200 `reasons: []`. Knob is env-based, read per refresh tick, fail-safe one-way as designed.
-- **DB identity:** `Creating PostgreSQL engine: localhost:5432/ensemble_dev` in all 3 boots (no sqlite, no env-override surprise).
+- **DB identity:** `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev` in all 3 boots (no sqlite, no env-override surprise).
 - **Graceful shutdown:** 2s per stop, full 9-step chain incl. `Graceful shutdown complete` → `--timeout-graceful-shutdown 10` wiring verified live; zero leftover processes; 8088 never touched.
 - Scope note: `dev.sh` boots `daemon.api:app`, so `__main__._boot_db_preflight` exit-75 was proven at unit level (boot_probes parametrized 28P01/28000/28P02→78, OperationalError→75) rather than live; acceptable — see follow-ups.
 

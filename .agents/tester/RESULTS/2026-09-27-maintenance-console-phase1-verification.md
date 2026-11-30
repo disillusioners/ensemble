@@ -51,7 +51,7 @@ My authoritative default-partition count: **204 unique failing nodes (181F+23E) 
 
 ## 2. New-failure delta vs base `666c089d` — THE VERDICT
 
-Method: union of HEAD failing files (71) re-run at base in a detached worktree (`/tmp/ens-base-mc-delta-666c089d`, 4 chunks, all clean exits, ~82s total: 181F+23E+1467P), node-level diff.
+Method: union of HEAD failing files (71) re-run at base in a detached worktree (`<scratch>`, 4 chunks, all clean exits, ~82s total: 181F+23E+1467P), node-level diff.
 
 | Classification | Count | Nodes |
 |---|---:|---|
@@ -105,7 +105,7 @@ Runtime confirmations: unit pack `timeout 300 uv run python -m pytest <4 files> 
 
 All PG teardowns verified (ports freed, worktrees removed, zero leaks).
 
-## 5. Functional probes (mock-based, /tmp scripts, real modules)
+## 5. Functional probes (mock-based, `<scratch>` scripts, real modules)
 
 6/6 PASS: P1 manual `run_checkpoint_prunes` = E-before-D (both destructive and dry-run arms); P2 auto `execute()` = D-before-E AND never calls `run_checkpoint_prunes` (sentinel assertion); P3 `destructive=True`+env-off reaches DELETE (INV-2), `None`+env-off stays dry-run; P4 gate order via 6 multi-violation combos (backend_unsupported → confirm_required → not_found → byte_count_mismatch → run_in_flight → dry_run_stale precedence as specified); P5 byte-echo body carries DB-stored value not request; P6 TTL math (400s stale w/ age>300, 100s fresh, 1000s age≥900).
 
@@ -121,7 +121,7 @@ All PG teardowns verified (ports freed, worktrees removed, zero leaks).
 2. **1 designed skip** in the PG suite (case-64 SQLite-fallback conditional) — by-design loud skip, primary path covered on PG.
 3. **2 quarantined real-saver tests** (QUARANTINE.md 2026-09-26, base-attributed caplog pair) — reconfirmed base-identical today; still awaiting the 2-char test-side fix (out of scope).
 4. `tests/postgres` (322), `tests/e2e`, `test/packs` — outside the default partition by addopts/convention.
-5. Live smoke ran on PG_TEST stack defaults (localhost:5432 test creds) per the script's own design; ensemble_prod never touched.
+5. Live smoke ran on PG_TEST stack defaults (`<host>`:`<pg-port>` test creds) per the script's own design; ensemble_prod never touched.
 
 ## 8. Code changes by this commission (test-only, both committed)
 

@@ -3,7 +3,7 @@
 **Date:** 2026-07-13
 **Branch:** `feature/test-maintenance`
 **Commits:** 7938e825 (latest — fix: add missing --override-ini and -m integration flags to integration_test.sh pack)
-**Working dir:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble`
+**Working dir:** `<abs-path>`
 **Test Leader:** Tester (ensemble multi-agent system)
 
 ---

@@ -1,7 +1,7 @@
 # DELTA RE-GATE — promote hand-back recovery, BUMP COMMIT B = 667625a3a (v0.31.58)
 
 **Date**: 2026-11-25T19:40Z · **Tester gate** (cold-spawn, operating freeze) · **Lane**: promote-machinery / release cut v0.31.58
-**Worktree**: `/home/nea/ensemble-src-wt-maintsys-cut2` (branch `latest`)
+**Worktree**: `<worktree>` (branch `latest`)
 **Gated tree**: **B = `667625a3a710727435375bf104da62ec45cbef16`** ("chore(release): bump version to 0.31.58"), single parent **P = `e68e26d25a7152f187014329f2b7cc23ffe01643`** (the merged tree that passed the predecessor's scoped re-gate).
 This report adds ONE further DOCS-ONLY commit on top of B (this file). No code, no test, no payload path is touched by that commit — the gate evidence for B carries to the tagged tree unchanged.
 
@@ -62,11 +62,11 @@ derived them by a true dual leg (HEAD @ B vs BASE @ P) and lists all 33 in §4.1
 | uv.lock @ B | `name = "ensemble"` block, line 482 `version = "0.31.58"` | ✅ |
 | CHANGELOG.md @ B | first heading line 8 `## [v0.31.58] — 2026-11-25`; second line 14 `## [v0.31.56]` (strictly newer on top) | ✅ |
 | Residue | `git grep -n '0\.31\.56' B -- pyproject.toml daemon/__init__.py tests/test_api.py uv.lock` → rc=1, **zero hits** | ✅ |
-| Runtime proof (a) | under the fence: `daemon.__file__` = `/home/nea/ensemble-src-wt-maintsys-cut2/daemon/__init__.py` (INSIDE WT) and `daemon.__version__` = **`0.31.58`** | ✅ |
+| Runtime proof (a) | under the fence: `daemon.__file__` = `<worktree>/daemon/__init__.py` (INSIDE WT) and `daemon.__version__` = **`0.31.58`** | ✅ |
 | Runtime proof (b) | the version-asserting node is `tests/test_api.py::test_health_check` (the keyword `-k version` selects 0 nodes — collection-keyword mismatch, reported, not a failure); direct node run → **1 passed** in 3.84 s (the API's `/health` version equals `0.31.58`) | ✅ |
 
 Sentinels before/after: `.launcher-state` mtime `2026-11-23 16:44:36.521921185 +0000` size 96; `current` →
-`/home/nea/agents-ensemble/releases/v0.31.52` — identical.
+`<abs-path>` — identical.
 
 ---
 
@@ -179,16 +179,16 @@ pointed into the live install), `PORT`, `DAEMON_PORT`, `OPENAI_API_KEY` — neve
 inherit it) · the `por_*` packs UNRUN · no push / promote / tag / branch delete-rename / force / lock-file removal /
 `rm -rf` outside mktemp · ports 8088 / 8079 / 9797 never bound or killed.
 
-Fence proof printed inside every runner: `HOME=/tmp/…` · `POSTGRES_NAMES=0` · `BOOT_SWEEP=0 SELF_ENV=dev`
+Fence proof printed inside every runner: `HOME=<scratch>…` · `POSTGRES_NAMES=0` · `BOOT_SWEEP=0 SELF_ENV=dev`
 (P02/P14 also printed `OPENAI_API_KEY_set=0`, `PORT_set=0 DAEMON_PORT_set=0`).
 
 ### 5.2 Sentinels — byte-identical before AND after every leg
-- `/home/nea/agents-ensemble/.launcher-state` → `mtime=2026-11-23 16:44:36.521921185 +0000 | size=96`
-- `readlink -f /home/nea/agents-ensemble/current` → `/home/nea/agents-ensemble/releases/v0.31.52`
+- `<abs-path>` → `mtime=2026-11-23 16:44:36.521921185 +0000 | size=96`
+- `readlink -f <abs-path>` → `<abs-path>`
 - WT `HEAD` = `667625a3a710727435375bf104da62ec45cbef16` (B) before and after every leg (independently re-confirmed
   after the last legs by `281d2879` ×3 and `b431cbed`).
 - WT `git status --porcelain --untracked-files=all` EMPTY before and after every leg; no tracked file modified; no
-  new worktree registered. `/home/nea/ensemble-src` and the three fix worktrees were never touched.
+  new worktree registered. `<abs-path>` and the three fix worktrees were never touched.
 - Host ambient (names only, inventory `b4635710`): `ENSEMBLE_LAUNCHER_STATE_FILE` and `ENSEMBLE_UPGRADE_SCRIPTS_DIR`
   are set ambiently (the former under the live install — hence the explicit unset); `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES`
   and `ENSEMBLE_SELF_ENV` are set ambiently (overridden explicitly to 0 / dev); no `POSTGRES_*`/`PG*`/`DATABASE_URL`
@@ -197,7 +197,7 @@ Fence proof printed inside every runner: `HOME=/tmp/…` · `POSTGRES_NAMES=0` �
 ### 5.3 Disclosed deviations (all in the safe direction; all voided where they mattered)
 1. **Two first runs were VOIDED for a broken HOME fence and re-run fence-clean** — `c76f3909` (gate-legs): the runner's
    `export HOME="$FAKE_HOME"` saw an unexported parent variable ⇒ `HOME=` (empty); `43ccfb54` (twins): the first run
-   inherited the ambient `HOME=/home/nea`. Both discarded the first result per the fence contract, fixed the runner
+   inherited the ambient `HOME=<abs-path>`. Both discarded the first result per the fence contract, fixed the runner
    (literal mktemp path) and re-ran; the fence-clean re-runs are the authoritative results above. The twins pack uses a
    scratch dir only (no HOME-derived install path — predecessor audit §10) and left porcelain empty / sentinels
    identical, but the breach is recorded, not hidden. All later briefs carried the explicit "literal path" warning.
@@ -212,8 +212,8 @@ Fence proof printed inside every runner: `HOME=/tmp/…` · `POSTGRES_NAMES=0` �
    independently confirmed = B by two later workers; a read-only re-check was dispatched to that worker (§7 item 3).
 6. **`b021f8d7` (P11)** wrote one additive shared-meta-KV row (`cut.v0.31.58.regate.p11`) mirroring its report — not a
    repo mutation; disclosed.
-7. **`c6612fe3` (bounded)** removed two of its own pack-litter files under `/tmp` (`bswaits-derive.KaWqMu.sh`,
-   `bswaits-derive.out`); 15 pre-existing `/tmp/bswaits-derive.*.sh` from earlier lanes were left untouched.
+7. **`c6612fe3` (bounded)** removed two of its own pack-litter files under `<scratch>` (`bswaits-derive.KaWqMu.sh`,
+   `bswaits-derive.out`); 15 pre-existing `<scratch>*.sh` from earlier lanes were left untouched.
 8. **Skill attribution**: `b431cbed` reported "no skill matched" although dispatched with `load_skill=test-pack-execution`
    (ran DIY under the brief); the other 13 pack workers applied the skill. `c6612fe3` filed `skill_feedback` (8/10) and a
    `skill_fix` (pack-native summary vs `RESULT:` contract).
@@ -246,7 +246,7 @@ was made here (shared surface; PACKS.md is a separate maintenance step).
    ledger + PACKS.md:372 (predecessor residual #5, unchanged).
 5. 🟢 The L8b boundary flake (PACKS.md:1701) did not reproduce in 3 runs — consistent with the predecessor's 3/3; still
    registered as a disclosed flake, so a future single red there must still be re-run before being read as a regression.
-6. 🟢 Pre-existing `/tmp/bswaits-derive.*.sh` litter (15 files) from earlier lanes — not this gate's; flagged for the
+6. 🟢 Pre-existing `<scratch>*.sh` litter (15 files) from earlier lanes — not this gate's; flagged for the
    house sweep.
 7. 🟢 The shell packs' verdict is their own tally line, not a `RESULT:` token (disclosed; a gate that requires a RESULT
    line must read the tally + rc).

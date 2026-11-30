@@ -1,9 +1,9 @@
 === RUN CONTEXT 2026-11-21T13:53:13Z ===
-worktree=/home/nea/ensemble-src-wt-live-defects-p1 head=c8db252e871ba758e705924656fc47827b960858
+worktree=<worktree> head=c8db252e871ba758e705924656fc47827b960858
 ENV FENCE: ENSEMBLE_SELF_ENV=dev POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=ensemble_dev POSTGRES_USER=ensemble_dev_app POSTGRES_PASSWORD=<masked>
-SCRATCH_PROBE=/tmp/edge_probe_d2d3_2012863.py
+SCRATCH_PROBE=<scratch>
 === PROBE OUTPUT ===
-IMPORT_PROOF daemon.__file__=/home/nea/ensemble-src-wt-live-defects-p1/daemon/__init__.py
+IMPORT_PROOF daemon.__file__=<worktree>/daemon/__init__.py
 --- D2_ALL_LOGS (5 records) ---
 [ERROR] daemon.services.orphan_watcher_sweep: OrphanWatcherSweepService: tick 1 failed: BOOM-sweep
 [ERROR] daemon.services.orphan_watcher_sweep: OrphanWatcherSweepService: tick 2 failed: BOOM-sweep
@@ -67,7 +67,7 @@ D3_PHASE3_FINAL_TICKS 26
 .
 =============================== warnings summary ===============================
 .venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
-  /home/nea/ensemble-src-wt-live-defects-p1/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
     from pydantic.v1.fields import FieldInfo as FieldInfoV1
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

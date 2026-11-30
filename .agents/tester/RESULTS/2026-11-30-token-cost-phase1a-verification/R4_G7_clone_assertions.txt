@@ -1,0 +1,17 @@
+=== <worktree> HEAD ===
+05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e
+=== <worktree> porcelain BEFORE (R4) ===
+ M .agents/tidier/notes.md
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R4_G6b_blob_shas.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R4_G7_clone_assertions.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R4_G6b_blobs.py
+=== clone ===
+clone rc=0
+checkout rc=0
+=== HEAD assertion ===
+clone HEAD: 05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e
+expected  : 05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e
+HEAD MATCH: PASS
+git-dir: .git
+worktree-list hits for r4-clone: 0
+branch: feature/token-cost-p1a-blueprint-scope

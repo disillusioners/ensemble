@@ -81,7 +81,7 @@ says what I wrote. "No substitutes" cuts both ways — my paraphrase is not the 
 
 - `-p no:cacheprovider` keeps the porcelain clean; without it `__pycache__` churn muddies
   the before/after check.
-- pytest `/tmp` teardown `PermissionError`s on root-owned `garbage-*` dirs are noise, not
+- pytest `<scratch>` teardown `PermissionError`s on root-owned `garbage-*` dirs are noise, not
   failures (disclose them, do not "fix" them by running as another user).
 - A pack that provisions a PG database must drop the **database**, not just its tables —
   `_cascade_drop_all` alone left `ensemble_p2_8_scratch` behind, and with

@@ -68,7 +68,7 @@
 
 ### Flake adjudication (saturation A2.2) — PRE-EXISTING, not branch-caused
 - Node `test_chat_source_saturation_isolation.py::TestSaturationIsolation::test_chat_message_claimed_by_chat_worker_under_saturation` failed ONCE in the 2-file pairing (A2.2 `workers_woken_by_timeout delta=1` — one 3s poll tick landed in the [enqueue, claim] window under post-12-file-pack CPU load; claim latency itself healthy at 0.042s).
-- Retry budget: solo ×3 @ HEAD **P/P/P**; identical pairing ×3 @ HEAD **P/P/P**; identical pairing ×3 @ BASE `306468f8` (detached /tmp worktree, removed after) **P/P/P**; node green inside the full chat pack; green at both prior gates.
+- Retry budget: solo ×3 @ HEAD **P/P/P**; identical pairing ×3 @ HEAD **P/P/P**; identical pairing ×3 @ BASE `306468f8` (detached `<scratch>` worktree, removed after) **P/P/P**; node green inside the full chat pack; green at both prior gates.
 - Root cause (read-only): NO shared test state (function-scoped fixtures, fresh InstanceManager per test, per-test SQLite) — pure OS-scheduling contention tripping the strict `delta==0` pin.
 - **Classification: pre-existing load-sensitive flake — does NOT meet the leader's BLOCKING bar ("demonstrably caused by this delta").** Quarantine decision: **NOT quarantined (MONITORED)** — the node has never failed inside its registered pack; quarantining would cost the A2.2 notify-path headline pin. Monitoring condition + follow-up candidates (process isolation; bound-relaxation needs owner decision — weakens a pin): LESSONS/2026-09-19-flaky-test-saturation-a2p2-load-context.md.
 
@@ -89,7 +89,7 @@
 - `5b54fde56c47a0d5402b34f6523c1a820ccc10ff` "test: extend live-injection suite — drain contract, multi-message FIFO, durable-row symmetry, provider row-parity, none-status fallback": `tests/integration/test_chat_source_live_injection_e2e.py` +513, `tests/unit/test_chat_source_live_injection.py` +107. Add-only (0 removed lines), no other files, verified by close-out worker.
 
 ## Worker roster
-recon e6cf5bdd · audit+extension f175cb91 · newfiles 63eddf6c · adjacent 9b356727 · chatpack 71878a8d · companion+adjudication f4c254ab · conc/statics 48ba8ccc · close-out verify 5d9db26d. All dual-layer-timeout wrapped or read-only; base A/B used disposable /tmp detached worktree (removed).
+recon e6cf5bdd · audit+extension f175cb91 · newfiles 63eddf6c · adjacent 9b356727 · chatpack 71878a8d · companion+adjudication f4c254ab · conc/statics 48ba8ccc · close-out verify 5d9db26d. All dual-layer-timeout wrapped or read-only; base A/B used disposable `<scratch>` detached worktree (removed).
 
 ## Gaps / follow-ups (non-blocking)
 1. 🟠 Saturation A2.2 flake hardening (isolation or owner-decision on bound) — LESSONS entry above.

@@ -67,7 +67,7 @@ Commit: 3c64d094 (feature/job-queue-ui)
 ### 3. Smoke Test ✅ PASS
 - **Dev server:** Started cleanly on port 4199 (ng serve), killed after test (port freed)
 - **Backend (8079):** NOT running — expected; API proxy calls fail with ECONNREFUSED but page loads fine
-- **HTTP check:** `GET http://localhost:4199/` → 200, `<app-root>` present
+- **HTTP check:** `GET http://<host>:<port>/` → 200, `<app-root>` present
 - **Bundle verification:** Component compiled into main.js:
   - `JobQueueIndicator` — 20 references
   - `job-queue-indicator` — 14 references

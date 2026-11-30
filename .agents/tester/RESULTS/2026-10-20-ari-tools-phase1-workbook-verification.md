@@ -2,7 +2,7 @@
 
 Date: 2026-10-20
 Tester instance: (session ec3a03e8) — Test Leader; 10 worker instances (see §8)
-Worktree: `/home/nea/ensemble-src-wt-ari-tools` · Branch: `feature/ari-tools` · HEAD: `20cd96bcab715957566e46a694f8abed2e2427ba`
+Worktree: `<worktree>` · Branch: `feature/ari-tools` · HEAD: `20cd96bcab715957566e46a694f8abed2e2427ba`
 Cumulative range verified: `a01aed0a6..20cd96bca` (7 commits, ancestry confirmed) — 20 files, +4244/−37
 Binding spec: `.agents/shared/planning/ari-tools/phase1-plan.md` + `decisions.md` (A-ADJUDICATED-3 RD-1/RD-2 honored)
 
@@ -53,7 +53,7 @@ Full suite NOT warranted: single-feature additive change (board subsystem + 2 me
 - **Non-blame proof:** full-dir fresh-SQLite dies at pre-existing `20260714_000001` (verbatim: `ALTER TABLE job_queues DROP CONSTRAINT IF EXISTS … near "EXISTS": syntax error`) with create_all, at `20240101_000001` without (`no such table: projects`) — the board file is NEVER the blocker; with the two known blockers ledger-pre-marked, the board file applies cleanly inside the real 96-migration sequence.
 
 ### 1.6 T11 boot smoke (owed to tester) — ✅ PASS (30s; first-run incident see §6)
-- `./dev.sh` on the dev fence (8079 / `ensemble_dev` / `ENSEMBLE_SELF_ENV=dev`): **livez 200** `{"status":"alive","version":"0.25.4"}`, **readyz 200** (database/queue_freshness/services/checkpoint_saver all true) — time-to-healthy 21s. Banner `Starting Ensemble v0.25.4`; PG engine target `127.0.0.1:5432/ensemble_dev`; zero prod references; migration-runner line correct for PG.
+- `./dev.sh` on the dev fence (8079 / `ensemble_dev` / `ENSEMBLE_SELF_ENV=dev`): **livez 200** `{"status":"alive","version":"0.25.4"}`, **readyz 200** (database/queue_freshness/services/checkpoint_saver all true) — time-to-healthy 21s. Banner `Starting Ensemble v0.25.4`; PG engine target `<host>:<pg-port>/ensemble_dev`; zero prod references; migration-runner line correct for PG.
 - Schema on `ensemble_dev`: exactly the 3 board tables + the 6 `idx_board_*` + 3 structural `*_pkey`, **0** auto-named `ix_board_*`. (E1 nuance: tables pre-existed from an earlier same-lane dev boot, so this boot's create_all was a no-op for them — the wiring is proven by `manager.py` late-import-before-create_all + the 6 model-declared indexes + PG runner no-op line; tables were NOT dropped to force from-scratch, per fence discipline.)
 - Cross-instance e2e through REAL tools on the daemon-created PG tables: 23/23 — namespace visibility, authorship stamps (`created_by_instance` unspoofable), `+07:00` → `02:00:00.000000+00:00` storage normalization, worker typed refusal with zero side effects (counts unchanged), PG pagination truthful.
 - Cleanup: rows deleted (baseline 0/0/0 restored), port 8079 freed, no orphan processes; **9797/8088/7979 never contacted, signalled, or killed** (listed only).
@@ -106,9 +106,9 @@ Full suite NOT warranted: single-feature additive change (board subsystem + 2 me
 | 10 | `tests/test_chart_image_delivery_e2e.py::…test_phase_d_does_not_modify_sealed_artifacts` | ✅ criterion PASS (expected-red; mismatch == 7 == baseline) | 0.8s | 4937c63a |
 | 11 | `tests/unit/tools/` census (3810 nodes; xdist −n 8 + loadfile + serial + base-tree adjudication, 7 runs) | ✅ 3789–3790 passed / **13 stable pre-existing failures** (flag 3) / 7 skipped | 109s primary; 10m54s total pytest | 9c98f3f8 |
 | 12 | `test/packs/concurrency_atomic_unit_test.sh` | ✅ 99/0/74 baseline-exact | 116s | f36e0e51 |
-| 13 | T11 boot smoke (dev.sh boot + PG schema proof + cross-instance e2e, `/tmp/rt-ari-p1/p10/`) | ✅ 23/23 assertions; livez/readyz 200 | 30s | e94b6199 |
+| 13 | T11 boot smoke (dev.sh boot + PG schema proof + cross-instance e2e, `<scratch>`) | ✅ 23/23 assertions; livez/readyz 200 | 30s | e94b6199 |
 
-Board/pin corpus green: **179 nodes** (56+34+20+15+14+18+22). Recon (no suite execution): c1018239. Raw logs: `/tmp/rt-ari-p1/**`.
+Board/pin corpus green: **179 nodes** (56+34+20+15+14+18+22). Recon (no suite execution): c1018239. Raw logs: `<scratch>**`.
 
 ## 6. ⚠️ Incident (NOT a board defect) — dev.sh EXIT-trap live collateral
 

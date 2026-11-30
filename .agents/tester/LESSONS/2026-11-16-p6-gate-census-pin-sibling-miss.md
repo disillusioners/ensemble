@@ -1,7 +1,7 @@
 # P6 gate lesson: census-pin sibling-miss + retired-needle docstrings (2026-11-16)
 
 Two net-new-red mechanisms from the group-chat P6 tester gate (evidence:
-`RESULTS/2026-11-16-group-chat-p6-tester-gate.md` §1, `/tmp/gc_p6_gate/digesteq/`):
+`RESULTS/2026-11-16-group-chat-p6-tester-gate.md` §1, `<scratch>`):
 
 ## 1. Census-pin sibling-miss (net-new #1–4)
 

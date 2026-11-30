@@ -18,7 +18,7 @@
   "reference_path": ".agents/tester/harness/eventloop-phase0/raw/BASELINE.full.base.json",
   "reference_mode": "base",
   "reference_repo_head": "3e976696beca055116ad2be03022ff8e76a96c22",
-  "workdir": "/tmp/evloop-base-wt/.agents/tester/harness/eventloop-phase0/raw/run-1793326267",
+  "workdir": "<scratch>",
   "loopinfo": {
     "loop_thread_ident": 284429,
     "default_executor": {
@@ -32,8 +32,8 @@
     "POSTGRES_PORT": "5432",
     "POSTGRES_DB": "evloop_scratch_test_1793326267284429",
     "POSTGRES_USER": "evloop_p0_1793326267284429",
-    "HOME": "/tmp/evloop-base-wt/.agents/tester/harness/eventloop-phase0/raw/run-1793326267/fake-home",
-    "ENSEMBLE_DATA_DIR": "/tmp/evloop-base-wt/.agents/tester/harness/eventloop-phase0/raw/run-1793326267/data",
+    "HOME": "<scratch>",
+    "ENSEMBLE_DATA_DIR": "<scratch>",
     "ENSEMBLE_SELF_ENV": "demo",
     "ENSEMBLE_AUTH_ENABLED": "false",
     "MCP_DISABLE_BUILT_IN_CONTEXT7": "true",
@@ -48,7 +48,7 @@
     "ENSEMBLE_WEDGE_CAPTURE_COOLDOWN_S": "10",
     "ENSEMBLE_WEDGE_CAPTURE_MAX_CAPTURES": "8"
   },
-  "capture_root": "/tmp/evloop-base-wt/.agents/tester/harness/eventloop-phase0/raw/run-1793326267/data/wedge-captures",
+  "capture_root": "<scratch>",
   "seed": {
     "scale": "full",
     "instances": 3372,
@@ -9122,7 +9122,7 @@
       ],
       "dumps": 29,
       "errors": [],
-      "dump_path": "/tmp/evloop-base-wt/.agents/tester/harness/eventloop-phase0/raw/run-1793326267/raw/faulthandler_jobs_page.txt"
+      "dump_path": "<scratch>"
     }
   },
   "executor_busy_summary": {
@@ -18857,7 +18857,7 @@
         {
           "from": "Thread 0x0000753c66e21740 [python] (most recent call first):",
           "frames": 16,
-          "repo_frame": "File \"/tmp/evloop-base-wt/daemon/repositories/instance/repository.py\", line 433 in list_child_ids_permanent"
+          "repo_frame": "File \"<scratch>\", line 433 in list_child_ids_permanent"
         }
       ]
     },
@@ -18932,7 +18932,7 @@
         {
           "from": "Thread 0x0000753c66e21740 [python] (most recent call first):",
           "frames": 17,
-          "repo_frame": "File \"/tmp/evloop-base-wt/daemon/repositories/instance/repository.py\", line 433 in list_child_ids_permanent"
+          "repo_frame": "File \"<scratch>\", line 433 in list_child_ids_permanent"
         }
       ]
     },

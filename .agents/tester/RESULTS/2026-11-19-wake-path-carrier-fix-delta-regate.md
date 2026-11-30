@@ -1,6 +1,6 @@
 # TESTER DELTA RE-VERIFICATION — wake-path-carrier-fix (board wi-8f60e6f1)
 
-**Date:** 2026-11-19 (UTC) · **Worktree:** `/home/nea/ensemble-src-wt-wake-path-carrier-fix` · **Branch:** `feature/wake-path-carrier-fix` @ **`3367bcc659eb1f0397030530f12bad023fdbd4f1`** (delta = 1 commit over prior-gate tip `00e6fd936`: 15 files, +397/−58, 3 production / 12 test-doc / 0 unclassified)
+**Date:** 2026-11-19 (UTC) · **Worktree:** `<worktree>` · **Branch:** `feature/wake-path-carrier-fix` @ **`3367bcc659eb1f0397030530f12bad023fdbd4f1`** (delta = 1 commit over prior-gate tip `00e6fd936`: 15 files, +397/−58, 3 production / 12 test-doc / 0 unclassified)
 **Verdict: PASS** — all six mandate items green; the reviewer-flagged mutation gap is CLOSED (mandated counter-mutations redden R3); r3 fence byte-identical; PG null-delta at the new tip; F-1 stamps non-vacuous; zero drift. Zero edits / zero commits / zero live contact; prior gate artifacts left untouched.
 
 **Prior gate:** `RESULTS/2026-11-19-wake-path-carrier-fix-tester-gate.md` (verdict PASS @ `00e6fd936`). This file records ONLY the delta re-verification.
@@ -24,7 +24,7 @@ R3 `TestS3BlipPaths` located at `tests/unit/test_reconciler_wedge_fix.py:2946` �
 
 ## 2. Item 2 — MUTATION LEG (reviewer-flagged gap CLOSED)
 
-Scratch-copy only (`/tmp/wpc-mut-3367*`, `git archive 3367bcc65`, `daemon.__file__` asserted per copy). Baseline: 3 R3 nodes GREEN (`3 passed, 42 deselected`); full file `45 passed`.
+Scratch-copy only (`<scratch>*`, `git archive 3367bcc65`, `daemon.__file__` asserted per copy). Baseline: 3 R3 nodes GREEN (`3 passed, 42 deselected`); full file `45 passed`.
 
 | Mutant | Reddened | Full-file signature |
 |---|---|---|

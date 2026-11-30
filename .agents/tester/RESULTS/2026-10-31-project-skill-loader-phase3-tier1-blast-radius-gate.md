@@ -2,7 +2,7 @@
 
 - **Date:** 2026-10-31
 - **Commission:** Phase-3 Tier-1 blast-radius gate, third delta (pf: tool surface + `current_instance_id` ACTIVATION + STEP-0 + A14)
-- **Worktree:** `/home/nea/ensemble-src-wt-project-skill-loader` (`feature/project-skill-loader`)
+- **Worktree:** `<worktree>` (`feature/project-skill-loader`)
 - **HEAD:** `c421b8ee61e3d8131c8034b0db74ec69fd05f34c` · **TRUE BASE:** `b56444244` · **delta base:** `f6b578237` (Phase-2 evidence)
 - **Delta:** 4 commits, **14 files** (4 daemon + 6 tests + 4 tester docs). Daemon subset **+976/−22 exactly as declared** (`skill_injection_service.py` +215/−0 · `skill_tools.py` +719/−22 · `skill_evolution_tools.py` +25/−0 · `routers/skills.py` +17/−0). **ZERO migrations** (empty, confirmed).
 - **Recipe:** `blast-radius-leg` **v1.0.2** + `failed-digest-equality-gate` — both verified to carry the v1.0.2 folds BEFORE running (sibling-env fence §Fences:113-119 with assertable form; `P{n}-Mn` namespace :121-125)
@@ -44,7 +44,7 @@ Mechanical checks executed, not eyeballed:
 
 ## 4. Dual-side legs (BASE then HEAD; one runner script, both legs)
 
-`/tmp/p3_gate_runner.sh` — written ONCE, per-var `unset` scrub + the literal v1.0.2 assert `[ -z "${POSTGRES_DB:-}" ] || [ "$POSTGRES_DB" != "ensemble_prod" ] || exit 1`. **Fence canary-tested both directions: a poisoned no-scrub invocation exits 1 (FENCE-FAIL); the benign path passes; the real ambient poison scrubs clean.** Every invocation printed `ENV-FENCE-OK … POSTGRES_DB observed=<unset>`.
+`<scratch>` — written ONCE, per-var `unset` scrub + the literal v1.0.2 assert `[ -z "${POSTGRES_DB:-}" ] || [ "$POSTGRES_DB" != "ensemble_prod" ] || exit 1`. **Fence canary-tested both directions: a poisoned no-scrub invocation exits 1 (FENCE-FAIL); the benign path passes; the real ambient poison scrubs clean.** Every invocation printed `ENV-FENCE-OK … POSTGRES_DB observed=<unset>`.
 
 | Leg | Files | Tests | Result | rc | pytest wall |
 |---|---|---|---|---|---|

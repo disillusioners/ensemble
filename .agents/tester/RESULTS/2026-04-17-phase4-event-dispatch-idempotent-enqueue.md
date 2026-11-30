@@ -87,7 +87,7 @@
 | Check | Result |
 |-------|--------|
 | Server startup | ✅ Clean startup |
-| Uvicorn on `http://127.0.0.1:8079` | ✅ Running |
+| Uvicorn on `http://<host>:<port>` | ✅ Running |
 | Worker pool (4 workers) | ✅ Started |
 | Job recovery | ✅ 0 tasks recovered |
 | 30-second runtime | ✅ Ran full 30s |

@@ -42,7 +42,7 @@ Developer's green claim VERIFIED. ~29s test execution total. Truth-table coverag
 
 ## 3. Isolated live boot E2E — activation proof (W3 `ca76201e`) — PASS, all 3 phases
 
-Isolated boots from the worktree on `127.0.0.1:8095`, `DATA_DIR=/tmp/envflag-test-<ts>-<phase>` (removed after), `.env` sourced (421 B, contains no WC_ vars → Phase A is a true default boot). All kills by exact recorded PID; port 8088 untouched; porcelain clean throughout.
+Isolated boots from the worktree on `<host>:<port>`, `DATA_DIR=<scratch><ts>-<phase>` (removed after), `.env` sourced (421 B, contains no WC_ vars → Phase A is a true default boot). All kills by exact recorded PID; port 8088 untouched; porcelain clean throughout.
 
 - **A — default boot:** livez **200 @ 10s** (`{"status":"alive","uptime_seconds":3.77,"version":"0.28.0"}`). boot.log:64: `Report-integrity (b) terminal-waiting guard resolved: ENABLED (default — enforcement: one adjudication notice injected to the parent at the completion stamp; never blocks) (env leg only; explicit report_integrity.b_terminal_waiting_guard_enabled: false in config.yaml still vetoes) (env WC_REPORT_INTEGRITY_B_TERMINAL_WAITING_GUARD_ENABLED=<unset>). Restart required to flip.` — ENABLED **with config-veto note** ✓
 - **B — explicit `=0`:** livez **200 @ 8s**. boot.log:64: `...resolved: DISABLED (explicit =0 — log-only mode: the [ReportIntegrityGuard] soak log still fires at completion stamps; no notice is ever injected) (env ...=0). Restart required to flip.` ✓
@@ -67,12 +67,12 @@ Isolated boots from the worktree on `127.0.0.1:8095`, `DATA_DIR=/tmp/envflag-tes
 
 | Worker | Instance | Node | Result |
 |---|---|---|---|
-| W1 suites | `eee033c8-9249-44ec-b551-9b73ae9071b8` | n-suite | PASS 71/71 |
-| W2 enforcement pack | `9ad3c2ce-fea6-4558-8b30-9db6df8b7a1f` | n-pack-enf | PASS 76/76 (+harness-bug find) |
-| W2b probe pack | `99bf7edf-817c-4a79-9dc6-25f7d718a5bf` | n-pack-probe | PASS 5/5 |
-| W3 boot E2E | `ca76201e-6a3a-4f4e-8bd2-8ead64272f69` | n-boot-e2e | PASS 3/3 phases |
-| W4 docs static | `cc534a00-e427-4e40-9841-4fd89321c864` | n-docs | PASS 4/4 |
-| W5 re-baseline | `f2012dd5-884d-402a-8319-7022403724ef` | n-rebaseline | commit `b70da96bf` |
+| W1 suites | `<uuid>` | n-suite | PASS 71/71 |
+| W2 enforcement pack | `<uuid>` | n-pack-enf | PASS 76/76 (+harness-bug find) |
+| W2b probe pack | `<uuid>` | n-pack-probe | PASS 5/5 |
+| W3 boot E2E | `<uuid>` | n-boot-e2e | PASS 3/3 phases |
+| W4 docs static | `<uuid>` | n-docs | PASS 4/4 |
+| W5 re-baseline | `<uuid>` | n-rebaseline | commit `b70da96bf` |
 
 ## Overall
 

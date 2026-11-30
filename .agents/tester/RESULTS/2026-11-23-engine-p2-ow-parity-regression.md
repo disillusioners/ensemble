@@ -1,14 +1,14 @@
 # Engine Phase-2 OrphanWatcher — Parity + Regression Tester Gate (2026-11-23)
 
-Lane: `feature/engine-pilot-orphan-watcher` @ `30266ed20c6132ea7ee3c7f7f393ec14179ea59c` (branch, tree clean, 8 commits over base) · TRUE BASE `7243143d08b623786129c4d03ce019d5a3ca2763` (ancestor-verified rc=0) · worktree `/home/nea/ensemble-src-wt-engine-pilot-ow` (fenced dev).
+Lane: `feature/engine-pilot-orphan-watcher` @ `30266ed20c6132ea7ee3c7f7f393ec14179ea59c` (branch, tree clean, 8 commits over base) · TRUE BASE `7243143d08b623786129c4d03ce019d5a3ca2763` (ancestor-verified rc=0) · worktree `<worktree>` (fenced dev).
 Gate tier: **Tier-2** (mechanical trigger: `daemon/api.py` core-seam touch). Recipes loaded by deterministic path: `regression-ab-partition-run`, `failed-digest-equality-gate` v1.0.3, `ab-base-leg-provisioning-artifacts`.
 Measured change set `7243143d0..HEAD`: **15 files** (3 planning docs, PACKS.md, probe transcript, .gitignore, `daemon/api.py`, `daemon/services/engine/boot.py`, 2 scripts, 1 pack script, 4 test files). Daemon delta = exactly {`daemon/api.py`, `daemon/services/engine/boot.py`} ⇒ no daemon-side widening beyond caller scope.
-Worker instances: preflight `bc70211b` · probe `dd81b8d1` · bootslo `cbf8cacf` · pack-parity `a81b6ac6` · family `1de858b5` · unit59 `c0ad7538` · dormant `9d7d82ad` · diffaudit `c2a31af2` · regression `336026c6` · attribution `eb1b7847`. Zero re-dispatches; all reported with tool evidence. Scratch: `/tmp/engine_p2_gate/` (all logs cited below live there).
+Worker instances: preflight `bc70211b` · probe `dd81b8d1` · bootslo `cbf8cacf` · pack-parity `a81b6ac6` · family `1de858b5` · unit59 `c0ad7538` · dormant `9d7d82ad` · diffaudit `c2a31af2` · regression `336026c6` · attribution `eb1b7847`. Zero re-dispatches; all reported with tool evidence. Scratch: `<scratch>` (all logs cited below live there).
 
 ---
 
 ## T1a — RO-guard probe REPRODUCED (re-run, not just read) — MEASURED
-Command: byte-faithful probe (cmp-verified vs transcript `RESULTS/2026-11-23-engine-pilot-ro-guard-probe.txt` lines 22–109) run from the lane worktree with its `.venv`, per-variable scrub + `ENSEMBLE_SELF_ENV=dev`, `timeout 120`. Log: `/tmp/engine_p2_gate/ro_probe_rerun.txt`.
+Command: byte-faithful probe (cmp-verified vs transcript `RESULTS/2026-11-23-engine-pilot-ro-guard-probe.txt` lines 22–109) run from the lane worktree with its `.venv`, per-variable scrub + `ENSEMBLE_SELF_ENV=dev`, `timeout 120`. Log: `<scratch>`.
 - BEFORE leg (pre-fix connect-event SET): `WRITE ALLOWED  <-- NOT READ-ONLY (guard INERT)` — defect reproduced as evidence.
 - AFTER leg (current `_ro_engine`): `role assertion -> {... 'role_asserted': True}`; `WRITE REFUSED — InternalError: (psycopg.errors.ReadOnlySqlTransaction) cannot execute CREATE TABLE in a read-only transaction`; `SELECT still works -> engine_runs rows = 298`.
 - F2 leg (prod-shaped DSN + write-capable role, FAKE conn — no network): `REFUSED LOUDLY: REFUSING to run: the target database 'ensemble_prod' is PROD-SHAPED but the connected role 'ensemble_prod_writer' is not read-only-shaped ...`
@@ -16,7 +16,7 @@ Command: byte-faithful probe (cmp-verified vs transcript `RESULTS/2026-11-23-eng
 **RESULT: PASS** (1.4 s). Target: `ensemble_dev` @127.0.0.1 — never prod.
 
 ## T1b — Boot-SLO (ONE run) — MEASURED
-Command: `timeout 300 bash scripts/measure/engine_pilot_boot_slo.sh --source /home/nea/ensemble-src-wt-engine-pilot-ow` (script pins `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` + asserts it; `DATA_DIR=./data_dev` worktree-local). Log: `/tmp/engine_p2_gate/boot_slo.txt`.
+Command: `timeout 300 bash scripts/measure/engine_pilot_boot_slo.sh --source <worktree>` (script pins `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` + asserts it; `DATA_DIR=./data_dev` worktree-local). Log: `<scratch>`.
 - **(1) launch→readyz UPPER BOUND: 26.445 s** (`launch_to_readyz_seconds`, harness stopwatch; livez+readyz GREEN at +26445 ms).
 - **(2) daemon-reported boot_epoch→readyz: 9.000 s** — Emperor SLO ≤ 120 s: **WITHIN** (`verdict=PASS`, `slo_basis=daemon-reported`; boot_epoch 2026-11-23T20:14:23.484318Z).
 - Dormant posture on the booted daemon (log line): `engine boot posture: enabled=True shadow=True registrations=12 observer specs (execute_fn withheld); use_engine_flags=all unset (0/12); executable_specs=0`.
@@ -35,9 +35,9 @@ Command: `timeout 300 bash scripts/measure/engine_pilot_boot_slo.sh --source /ho
 
 ## T3 — Tier-2 A/B regression, FAIL-list diff vs TRUE BASE — MEASURED
 Partition (14 explicit files; scratch-marker pre-check 0 hits): the 4 orphan/engine-pilot test files + `tests/unit/services/engine/` 7 files + `tests/api/test_engine_routes.py` + `tests/unit/migrations/test_engine_substrate_migration.py` + `tests/unit/services/test_engine_diff_audit.py` (widening: change-set touch).
-Provisioning: scratch DETACHED base worktree `/home/nea/ensemble-src-wt-ep2gate-base` @ `7243143d0` (checkout-family name; lane worktree untouched). Runner ONCE: `/tmp/engine_p2_gate/run_leg.sh` (sha256 `cc6c9c4db2362598b90c290e305b06bb37d2966311217a1f33e62a99e8afd779`), canonical scrub + in-child `FENCE BREACH` guard + `ENSEMBLE_SELF_ENV=dev` + `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` + `timeout 240`.
+Provisioning: scratch DETACHED base worktree `<worktree>` @ `7243143d0` (checkout-family name; lane worktree untouched). Runner ONCE: `<scratch>` (sha256 `cc6c9c4db2362598b90c290e305b06bb37d2966311217a1f33e62a99e8afd779`), canonical scrub + in-child `FENCE BREACH` guard + `ENSEMBLE_SELF_ENV=dev` + `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` + `timeout 240`.
 - Fence self-test matrix A/B/C/D: **MATRIX_ALL_PASS** (A in-child poison → BREACH, no CHILD-RAN; B positive control OK; C1/C2 scrub → `[<unset>]`; D drop-only-`-u POSTGRES_DB` → BREACH).
-- Import proofs: BASE leg `import daemon` → `/home/nea/ensemble-src-wt-ep2gate-base/daemon/__init__.py`; TIP neutrality (from /tmp) → TIP path.
+- Import proofs: BASE leg `import daemon` → `<worktree>/daemon/__init__.py`; TIP neutrality (from `<scratch>`) → TIP path.
 - Base list: 11 files (3 new family files ABSENT at base — verified via `git cat-file -e`; `test_engine_diff_audit.py` PRESENT at base).
 - Slicing proof: **BASE 151 nodes / 11 files; HEAD 183 nodes / 14 files; delta +32 = 10+15+7 exactly; per-file counts identical on all 11 shared files.**
 - Legs (BASE first, sequential, `-n` not used): BASE rc=1 — `1 failed, 150 passed, 37 warnings in 45.86s`; HEAD rc=0 — `183 passed, 37 warnings in 45.56s`; ERROR lines 0 both legs. Budget used 104 s of the 90-min advisory.
@@ -49,7 +49,7 @@ Provisioning: scratch DETACHED base worktree `/home/nea/ensemble-src-wt-ep2gate-
 | NET-NEW (head−base) | **∅** | ✅ required for PASS |
 | PRE-EXISTING ∩ | ∅ | — |
 | FIXED (base−head) | 1 — `tests/unit/services/test_engine_diff_audit.py::TestEngineDiffAudit::test_daemon_diff_is_confined_to_ownership_map` | 3× isolated adjudication: BASE 3/3 FAIL, HEAD 3/3 PASS, digests byte-identical to leg runs ⇒ stable, NOT flaky, NOT a provisioning artifact. Mechanism: HEAD-anchored containment pin (`git diff 8894f86a..HEAD -- daemon/` ⊆ hardcoded map) reddens at base via the FOREIGN pre-existing path `daemon/tests/test_inject_allowed_models.py` (governor Phase-3 `fc3c8ad1b`); the lane's re-anchor row resolves it. Branch-resolved content difference. |
-- Teardown: base worktree removed (`worktree list | grep -c ep2gate-base` → 0); global prune deliberately skipped (4 foreign prunable /tmp worktrees untouched); main-checkout status sha identical before/after; TIP HEAD unchanged `30266ed20…`, 0 tracked-dirty lines.
+- Teardown: base worktree removed (`worktree list | grep -c ep2gate-base` → 0); global prune deliberately skipped (4 foreign prunable `<scratch>` worktrees untouched); main-checkout status sha identical before/after; TIP HEAD unchanged `30266ed20…`, 0 tracked-dirty lines.
 
 ## T4 — Quarantine + pre-existing-red attribution — MEASURED
 - HEAD failing files = **∅** (`head.nodeids.txt` = 0 lines) ⇒ the "diff base..HEAD must be EMPTY" acceptance rule is **vacuously satisfied** for the partition. (Documentation check on the base-only node: `test_engine_diff_audit.py` IS lane-touched by design — the re-anchor — and is NOT a HEAD failure.)

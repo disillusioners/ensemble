@@ -48,7 +48,7 @@ Five base sets ledgered (E7) + the standing rows (release_journal GNU-debt famil
 **ZERO** across every executed leg. Every red observed is a declared, base-attributed, ledgered set member (release_journal 19; rollback_target C6; executor-family boot_smoke.sh; bounded_waits R happy-path; concurrency QUARANTINE row 153).
 
 ## VII. Ceremony-hold record (2026-11-20, v0.31.17 attempt #1)
-- Attempt #1 (16:29:03Z) terminal-failed DUAL_FIGHT "two masters": **this lane's own fixture** — the re-gate F3 release-journal execution (started 16:28:53Z) held a port-9797 LISTEN fd via its launchd fixture class (`/tmp/upgrade-test.*`; pids 571285/571677), released by the pack's own exit cleanup. **Attribution: the tester lane's dispatch raced the ceremony.**
+- Attempt #1 (16:29:03Z) terminal-failed DUAL_FIGHT "two masters": **this lane's own fixture** — the re-gate F3 release-journal execution (started 16:28:53Z) held a port-9797 LISTEN fd via its launchd fixture class (`<scratch>*`; pids 571285/571677), released by the pack's own exit cleanup. **Attribution: the tester lane's dispatch raced the ceremony.**
 - Hold executed: both in-flight legs completed naturally (no pack killed mid-flight); B2 removed 38 verified-orphaned fixture dirs; F ran sweep → kills → census. **Kill list EMPTY** (the named pids already gone at 16:43:30Z; no class member remained; zero class dirs left).
 - **QUIET declaration:** `RESULT: ZERO-PLANTS — tree clean`; port-9797 census = 6 holders, **ALL inside `ensemble-main.service` lineage** (live daemon 540796 the sole substantive holder + 5 inherited fds incl. one 19-h-old unrelated process correctly NOT killed). **Holders outside the unit lineage: ZERO.**
 

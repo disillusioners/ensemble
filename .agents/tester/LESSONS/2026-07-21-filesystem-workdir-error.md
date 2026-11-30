@@ -7,7 +7,7 @@ Verified the workdir-existence error reporting change in `_resolve_target_path` 
 The fix adds a `base.exists()` check on the workdir before resolving relative paths. When the workdir doesn't exist, it returns a specific error:
 > `ERROR: Working directory does not exist: {workdir} — check the workdir path. Was it typed correctly?`
 
-instead of a misleading `"File does not exist"`. This helps LLM agents spot typos in their workdir paths (the real-world bug: an agent typed `/Users/ngienminhkha/...` instead of `/Users/nguyenminhkha/...`).
+instead of a misleading `"File does not exist"`. This helps LLM agents spot typos in their workdir paths (the real-world bug: an agent typed `<abs-path>` instead of `<abs-path>`).
 
 ## Coverage strengths (keep these patterns)
 1. **Negative-control regression guard** — `test_relative_path_nonexistent_workdir_does_not_fall_through_to_file_error` explicitly asserts the OLD misleading message does NOT appear. This is the key regression test — keep it.

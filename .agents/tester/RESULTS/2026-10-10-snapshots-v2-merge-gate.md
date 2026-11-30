@@ -47,7 +47,7 @@ Executed twice — smoke run + independent official confirmation run — **both 
 | 9 | [AC-A11Y.3a] Tab trap — error drawer (detail 500) | ✅ PASS | visited {drawer-retry, drawer-close} ×6; 0 escapes |
 | 10 | [AC-A11Y.3b] Esc closes popover only; **second Esc closes drawer** | ❌ **FAIL** | see defect D1; `spec.ts:798` `expect(drawerPanel).toBeHidden()` → Expected hidden, Received visible, 23 polls × 10s; drawer retains `mat-drawer-opened` |
 
-Evidence dir: `/tmp/snapv2-gate-evidence/` (`run-output.log`, `results.json`, `artifacts/…/test-failed-1.png`, `error-context.md`).
+Evidence dir: `<scratch>` (`run-output.log`, `results.json`, `artifacts/…/test-failed-1.png`, `error-context.md`).
 
 ## 3. Backdrop ruling — REGRESSION FLAG (D2)
 
@@ -69,7 +69,7 @@ Evidence dir: `/tmp/snapv2-gate-evidence/` (`run-output.log`, `results.json`, `a
 Repro (deterministic, 2/2 runs): open drawer → click `.metrics-pill` (page-level trigger, outside drawer host) → popover opens → Esc #1 → popover closes, focus restores to `.metrics-pill` (`inDrawer=false`), drawer stays open ✓ → Esc #2 → **nothing happens**; drawer keeps `mat-drawer-opened`.
 Root cause: R3-2 component-scoped `@HostListener('keydown.escape')` on the drawer host (`snapshot-detail-drawer.component.ts:228-233`) — Esc pressed while focus sits on a page-level popover trigger never enters the drawer subtree, so the listener cannot fire. The product's own unit spec (k.4) pins this as INTENTIONAL ("Esc outside the drawer subtree does NOT close the drawer; inside does"). The commission AC as written expects close regardless of focus.
 NOT fixed (product frozen). Routing options: (a) widen R3-2 — document-level Esc listener gated on `drawerOpen()` state; (b) re-scope AC-A11Y.3b to "Esc closes the drawer when focus is inside the drawer" and accept as-built (harness already covers the scoped behavior green via AC-A11Y.3a); (c) move the popover triggers inside the focus trap.
-Evidence: `/tmp/snapv2-gate-evidence/artifacts/snapshots-v2-gate--AC-A11Y-00c5c-closes-drawer-metrics-info--chromium/{test-failed-1.png,error-context.md}`.
+Evidence: `<scratch>{test-failed-1.png,error-context.md}`.
 
 **D2 — 🟠 important (test-contract regression, v1 e2e).** See §3 — v1 `snapshots.spec.ts` step 11b backdrop-click-to-close reliance structurally dead against v2 side-mode. Test-debt class; needs v1-spec update or explicit design reversal.
 

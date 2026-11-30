@@ -2,7 +2,7 @@
 
 **Commission:** INDEPENDENT STAGED VERIFICATION, final gate for v0.26.0 (ari-tools: board tables + board view + conventions rider)
 **Date:** 2026-10-20 (evidence window 20:21–20:30Z)
-**Staging:** `/home/nea/agents-ensemble/releases/v0.26.0` · merge `bfeca369d` · bump `0ae3d5d59` · re-pin `14a7f3762` · tag object `6f47b76b2` → `14a7f3762` (annotated, LOCAL-ONLY)
+**Staging:** `<abs-path>` · merge `bfeca369d` · bump `0ae3d5d59` · re-pin `14a7f3762` · tag object `6f47b76b2` → `14a7f3762` (annotated, LOCAL-ONLY)
 **Composition (leader's numbers of record):** ari-tools phases 1–3 + step-4 conventions + seal re-stamp + bump; known_schema_gen `20261020_060000_create_board_tables.sql`; migration delta +1 (105→106)
 **Lanes:** 6 parallel workers, one skill each, 0 re-dispatches, 0 timeouts, 0 production-code changes, 0 promote
 
@@ -32,9 +32,9 @@ Leader brief = 8 verification items against a staged artifact (NO promote). Scop
 | W-C2 suites 2 | `d4f4309b` | `test-pack-execution` | 8b | ~2m30s |
 
 **Fences held by every lane (verified in each lane's audit):**
-- Staging worktree `/home/nea/ensemble-src-wt-ari-tools` (detached @ `14a7f3762`) read-only — **tracked tree byte-identical before and after every lane**; `HEAD` unmoved; tags unmoved.
+- Staging worktree `<worktree>` (detached @ `14a7f3762`) read-only — **tracked tree byte-identical before and after every lane**; `HEAD` unmoved; tags unmoved.
 - Production `:9797` never contacted beyond one read-only `livez` GET; `ensemble-main` MainPID `2296104` / epoch `2026-10-20T06:48:44Z` / `NRestarts=0` unchanged; `current → releases/v0.25.7` unchanged before AND after; `releases/state.json` sha identical; ports 7979/8088 untouched; **no process killed that a lane did not own** (boot lane: ownership 3/3 proven before any signal).
-- Ambient `POSTGRES_*` (`ensemble_prod` @ 10.44.0.2) scrubbed before every DB-touching command; suites re-pinned to the dev fence (`ensemble_dev`, unix-socket peer auth, `PGHOST=/var/run/postgresql`); boot lane used a **disposable scratch DB** — `ensemble_dev` and `ensemble_prod` never written.
+- Ambient `POSTGRES_*` (`ensemble_prod` @ 10.44.0.2) scrubbed before every DB-touching command; suites re-pinned to the dev fence (`ensemble_dev`, unix-socket peer auth, `PGHOST=<abs-path>`); boot lane used a **disposable scratch DB** — `ensemble_dev` and `ensemble_prod` never written.
 - No live-shaped paths resolved; every `rm -rf` escape-guarded to `mktemp` scratch only (2026-10-12 convention).
 - No `git checkout/stash/reset/add/commit/push` in any shared tree by any verification lane; no `systemctl` mutations; no bare `npx`/`tsc`; `PYTHONDONTWRITEBYTECODE=1` on suite runs; `-p no:cacheprovider`; every invocation `timeout`-wrapped; no `pytest -x`.
 - Tree-loss gate read via the **recency window** (`journalctl -t ensemble-treecheck --since "-10 min"` → `-- No entries --` = green), never `-n`.
@@ -174,7 +174,7 @@ The claim under test: *the v0.25.7-era binary's code paths never reference `boar
   1. `releases/` contains **no v0.26.1** ⇒ v0.26.0 remains the only *staged* artifact.
   2. A re-stage from the staging worktree would now be **refused by the L1 tip-identity guard** (`HEAD ≠ origin/latest` ⇒ exit 78 `non-tip-tree`); a re-stage would need a fresh tip worktree + rebuild (the L2 sidecar binds `git_head`, so the binary must be rebuilt — a tests-only commit still changes the binary hash).
   3. Promoting v0.26.0 installs a binary reporting `0.26.0` while the repository's newest tag is `0.26.1`.
-4. **POST-VERIFICATION LANDSCAPE CHANGE (observed 20:43Z — OUTSIDE this gate's scope):** a concurrent lane **staged `v0.26.1` at ~20:36Z** (sibling worktree `/home/nea/ensemble-src-wt-stage-v0261` @ `a4f28c26b`; `releases/v0.26.1` now present; install `.env` rewritten 20:43:14Z). That same lane removed the pipeline's transient `releases/rollback.lock.d` mutex directory — a **transient lock artifact, not a payload change** (no version dir, no `current` symlink, no sidecar touched). At this gate's 20:30Z inventory **no `v0.26.1` release dir existed**. ⇒ **`v0.26.1` is now staged but has NOT passed this gate**; this verdict applies to **v0.26.0 only**. Promoting v0.26.1 would ship an artifact this gate never examined.
+4. **POST-VERIFICATION LANDSCAPE CHANGE (observed 20:43Z — OUTSIDE this gate's scope):** a concurrent lane **staged `v0.26.1` at ~20:36Z** (sibling worktree `<worktree>` @ `a4f28c26b`; `releases/v0.26.1` now present; install `.env` rewritten 20:43:14Z). That same lane removed the pipeline's transient `releases/rollback.lock.d` mutex directory — a **transient lock artifact, not a payload change** (no version dir, no `current` symlink, no sidecar touched). At this gate's 20:30Z inventory **no `v0.26.1` release dir existed**. ⇒ **`v0.26.1` is now staged but has NOT passed this gate**; this verdict applies to **v0.26.0 only**. Promoting v0.26.1 would ship an artifact this gate never examined.
 - **Not a verification failure:** the stage itself passed L1 tip-identity at `19:52:44Z`; the drift happened *after* staging. The provenance chain inside the artifact is complete and self-consistent.
 
 ## M2 — scope-claim: undisclosed foreign-lane file in the payload (integrity intact)

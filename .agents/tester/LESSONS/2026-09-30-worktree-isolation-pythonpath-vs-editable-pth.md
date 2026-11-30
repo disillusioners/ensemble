@@ -9,14 +9,14 @@ older QUARANTINE/RESULTS rows) to test a different commit than the main checkout
 times the import check caught the trap:
 
 ```
-PYTHONPATH=/tmp/<worktree> /home/nea/ensemble-src/.venv/bin/python -c "import daemon; print(daemon.__file__)"
-→ /home/nea/ensemble-src/daemon/__init__.py     ← WRONG TREE (main checkout)
+PYTHONPATH=<scratch><worktree> <canonical-venv> -c "import daemon; print(daemon.__file__)"
+→ <abs-path>/daemon/__init__.py     ← WRONG TREE (main checkout)
 ```
 
 ## Root cause
 
-`/home/nea/ensemble-src/.venv/lib/python3.13/site-packages/_editable_impl_ensemble.pth`
-(uv editable install) injects `/home/nea/ensemble-src` into `sys.path` at site-packages
+`<canonical-venv>`
+(uv editable install) injects `<abs-path>` into `sys.path` at site-packages
 processing time. Python's finder resolves `daemon` to the FIRST match in `sys.path` order —
 and the `.pth`-injected main-repo path wins over the `PYTHONPATH` entry in this configuration.
 `PYTHONPATH` alone therefore does **not** select the worktree's code. (Older base-leg rows that
@@ -28,11 +28,11 @@ never actually load-bearing there.)
 **cd INTO the worktree and use RELATIVE test paths** — cwd (`''`) precedes the `.pth` entry:
 
 ```bash
-git -C /home/nea/ensemble-src worktree add --detach /tmp/<wt> <commit>
-cd /tmp/<wt>
-/home/nea/ensemble-src/.venv/bin/python -c "import daemon; print(daemon.__file__)"
-#   MUST print /tmp/<wt>/daemon/__init__.py  — make this a HARD GATE before any pytest run
-timeout 300 /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/... --tb=short -q
+git -C <abs-path> worktree add --detach <scratch><wt> <commit>
+cd <scratch><wt>
+<canonical-venv> -c "import daemon; print(daemon.__file__)"
+#   MUST print <scratch><wt>/daemon/__init__.py  — make this a HARD GATE before any pytest run
+timeout 300 <canonical-venv> -m pytest tests/unit/... --tb=short -q
 ```
 
 - Do NOT use `scripts/run_tests_scrubbed.sh` for base legs — it `cd`s back to the main repo

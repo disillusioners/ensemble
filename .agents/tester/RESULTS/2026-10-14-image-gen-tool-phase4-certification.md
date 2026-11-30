@@ -9,7 +9,7 @@ Full certification matrix as commissioned — NO scope reduction (commission-lev
 ## Metadata
 
 - **Date**: 2026-10-14 (22:5x UTC window)
-- **Worktree**: `/home/ensemble-worktrees/image-gen-tool` · branch `feature/image-gen-tool` · HEAD `6eeed8694` · base `8c525315e`
+- **Worktree**: `<abs-path>` · branch `feature/image-gen-tool` · HEAD `6eeed8694` · base `8c525315e`
 - **Commit count discrepancy (noted, non-blocking)**: `8c525315e..HEAD` = **11 commits**, not the 12 stated in the commission. HEAD matches exactly. Merge-base ancestry verified (exit 0).
 - **Approver/leader artifacts uncommitted on tree** (`M .agents/approver/active.md`, `?? .agents/approver/image-gen-tool-tracking.md`, `?? .agents/shared/planning/image-gen-tool/`) — no code impact, left for their owners.
 - **Execution**: 10 workers (1 discovery + 9 pack lanes), 0 re-dispatches, 0 timeouts.
@@ -68,11 +68,11 @@ Coverage: FULL CHAIN (marker `<!-- ens-img:image-gen:<32hex> -->` → both-seam 
 
 - **Runner**: `test/packs/image_gen_lane_a.sh` (548 lines, commit `1a3f58d9e`) — dual-layer timeouts, FAKE_HOME + escape-guard allowlist, file-backed budget counter.
 - **Boot**: `Starting Ensemble v0.20.3` on :8079 (worktree dev daemon, fenced .env honored).
-- **Local dev proxy**: Go build required user-space Go 1.26 bootstrap to `/home/nea/sdk/go` (go.mod requires 1.26; system had 1.22.2 — one-time, user-space, not on $PATH). Proxy store seeded under FAKE_HOME (`/tmp/imagegen-fake-home-proxy.QXY4zz/.config/llm-supervisor-proxy/config.db` — stricter than the ~/.config allowance, zero live-shaped path resolution). Model row verified: `{"id":"minimax-image-01","internal_model":"image-01","enabled":true,"kind":"image-gen"}`; minimax credential reused from proxy-repo `.env-minimax` (never minted, never echoed).
+- **Local dev proxy**: Go build required user-space Go 1.26 bootstrap to `<abs-path>` (go.mod requires 1.26; system had 1.22.2 — one-time, user-space, not on $PATH). Proxy store seeded under FAKE_HOME (`<scratch>` — stricter than the ~/.config allowance, zero live-shaped path resolution). Model row verified: `{"id":"minimax-image-01","internal_model":"image-01","enabled":true,"kind":"image-gen"}`; minimax credential reused from proxy-repo `.env-minimax` (never minted, never echoed).
 - **Chain evidence**:
   - image_id: `5de377d4fdd742e8a4456b4f81a1684d`
   - sha256 (served == stored == on-disk, byte-exact): `7a1124fbdc2ae3a884a6715284f87f051a310b8e7437c200ffd6ff5ec760610f`
-  - `GET /views/tmp-images/<id>` → 200, `image/jpeg`, 64196 bytes
+  - `GET /views<scratch>-images/<id>` → 200, `image/jpeg`, 64196 bytes
   - tmp_images sidecar: `{"content_type":"image/jpeg","size_bytes":64196,"sha256_hex":"7a1124fb…","provenance":{"feature":"image-gen","source_agent":"worker"}}` ✅ feature=image-gen
   - marker in agent reply: `<!-- ens-img:image-gen:5de377d4fdd742e8a4456b4f81a1684d -->`
   - tool success payload verified (ok/images[]/view_url/markers[]); agent = worker (image-gen granted)
@@ -82,7 +82,7 @@ Coverage: FULL CHAIN (marker `<!-- ens-img:image-gen:<32hex> -->` → both-seam 
 ## 5. Live budget — HARD CAP 5 (script-enforced counter, shown)
 
 ```
-[budget] initialized at /tmp/imagegen_budget.count (hard cap = 5)
+[budget] initialized at <scratch> (hard cap = 5)
 [budget] state at run start: counter=0
 [budget] BEFORE lane-a: counter=0 / assert OK
 [budget] AFTER lane-a: counter=1 (cap=5; remaining=4)
@@ -98,15 +98,15 @@ Hard-cap enforcement independently verified: pre-setting counter=5 → `[budget]
 - ONE cheap probe, zero registrations/writes on the live proxy.
 - HTTP **404** `{"error":{"type":"server_error","message":"unknown model \"minimax-image-01\" (image-gen models are served by /v1/image_generation only)"}}`
 - → model row NOT registered on live proxy (user-gate closed) → **SKIP-WITH-DISCLOSURE**, exit 0, 0 images.
-- Disclosure artifact: `/tmp/lane_b_disclosure_20261014T221758.md`
+- Disclosure artifact: `<scratch>`
 
 ## 7. Artifacts
 
-- `/tmp/imagegen-run/lane-all.log` — canonical Lane A+B run log (budget lines verbatim)
-- `/tmp/lane_b_disclosure_20261014T221758.md` — Lane B disclosure
-- `data_dev/tmp_images/5de377d4fdd742e8a4456b4f81a1684d{,.json}` — stored blob + sidecar (worktree dev data dir)
-- `/tmp/lane_a_5de377d4fdd742e8a4456b4f81a1684d.bin` — bytes served by /views/tmp-images (sha256 match)
-- Proxy store: `/tmp/imagegen-fake-home-proxy.QXY4zz/.config/llm-supervisor-proxy/config.db` (left intact)
+- `<scratch>` — canonical Lane A+B run log (budget lines verbatim)
+- `<scratch>` — Lane B disclosure
+- `data_dev<scratch>_images/5de377d4fdd742e8a4456b4f81a1684d{,.json}` — stored blob + sidecar (worktree dev data dir)
+- `<scratch>` — bytes served by /views`<scratch>`-images (sha256 match)
+- Proxy store: `<scratch>` (left intact)
 
 ## FAIL classification summary
 

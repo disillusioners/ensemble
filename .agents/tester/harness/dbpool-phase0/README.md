@@ -54,7 +54,7 @@ SQL
   those names.)
 * **No live contact.** No daemon boot, no restart, no signal, no
   promote/rollback/stage script, no live install path, no `ensemble_prod`.
-* **Certified interpreter.** `/home/nea/ensemble-src/.venv/bin/python`
+* **Certified interpreter.** `<canonical-venv>`
   (pytest 9.0.2, psycopg 3.3.4, SQLAlchemy 2.0.48, asyncpg 0.31.0).
   NOT `uv run` (uv is off-PATH on this host) and NOT `/usr/bin/python3`
   (no pytest).

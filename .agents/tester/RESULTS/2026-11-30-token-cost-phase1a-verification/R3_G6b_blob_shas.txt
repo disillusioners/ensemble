@@ -1,0 +1,23 @@
+R3 G6b blob sha re-verification — 2026-11-30T09:44:25Z
+WT HEAD=ad5c6342665ed962eb8dacef45807920eb482c03  commissioned tip=83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a
+code identity: git diff --stat 83b9a7b4..HEAD -- tests/ daemon/ agents/ = EMPTY (doc-only commits ahead)
+
+FILE                                       EXPECTED                                                           ACTUAL                                                             MATCH
+phase1a_baseline_tokens.json               e1f47a35ac3f3c8542b12b21545fe4c0864da9ba9e584bea0fc8fd70664ae56e   e1f47a35ac3f3c8542b12b21545fe4c0864da9ba9e584bea0fc8fd70664ae56e   PASS
+phase1a_current_tokens.json                fa6c6737d6cf23473c5e4268bf4b9d9c1a83f97958d6bac62a024e6d110f4107   fa6c6737d6cf23473c5e4268bf4b9d9c1a83f97958d6bac62a024e6d110f4107   PASS
+phase1a_progressive_off_tokens.json        544853ffe800456bcbf2f96adbf033ec4c21d0f4447f8287fb6130a54d068621   544853ffe800456bcbf2f96adbf033ec4c21d0f4447f8287fb6130a54d068621   PASS
+scope-trim-calibration.json                93bbb235b796e020361c9cb377774cf68ff2c8ed755a34276de0edde006c3451   93bbb235b796e020361c9cb377774cf68ff2c8ed755a34276de0edde006c3451   PASS
+manifest.json                              ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377   ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377   PASS
+real-matched-set.json                      1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd   1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd   PASS
+phase0_baseline_tokens.json                faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748   faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748   PASS
+phase0_current_tokens.json                 54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec   54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec   PASS
+
+=== WORKING TREE sha BEFORE any harness run (all receipts) ===
+phase1a_baseline_tokens.json               e1f47a35ac3f3c8542b12b21545fe4c0864da9ba9e584bea0fc8fd70664ae56e
+phase1a_current_tokens.json                fa6c6737d6cf23473c5e4268bf4b9d9c1a83f97958d6bac62a024e6d110f4107
+phase1a_progressive_off_tokens.json        544853ffe800456bcbf2f96adbf033ec4c21d0f4447f8287fb6130a54d068621
+phase0_baseline_tokens.json                faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748
+phase0_current_tokens.json                 54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec
+scope-trim-calibration.json                93bbb235b796e020361c9cb377774cf68ff2c8ed755a34276de0edde006c3451
+manifest.json                              ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377
+real-matched-set.json                      1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd

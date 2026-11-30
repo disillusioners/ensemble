@@ -83,7 +83,7 @@ Located in `tests/job_queue/test_job_queue_mgmt_service.py`:
 
 ## Notes
 - Browser session noted a potential bug with queue GET/delete by name endpoint returning "Queue not found" — **pre-existing**, unrelated to system_defer_queue feature
-- Screenshots saved at /tmp/queue_list.png, /tmp/system_defer_queue_detail.png, etc.
+- Screenshots saved at `<scratch>`, `<scratch>`, etc.
 
 ## Overall Status: ✅ READY
 

@@ -4092,7 +4092,7 @@ class InstanceManager:
             # BlueprintScanService.execute() for the writer side.
             from datetime import datetime
             _SCAN_LAST_RUN_KEY = "blueprint_scan_last_run"
-            _SYSTEM_DEFAULT_PID = "71931ae0-0f25-5fbf-853b-2a78cc978d7e"
+            _SYSTEM_DEFAULT_PID = "<uuid>"
             last_run_dt: datetime | None = None
             if self._project_repository is not None:
                 try:
@@ -7875,7 +7875,7 @@ class InstanceManager:
             "ALTER TABLE instances ADD COLUMN IF NOT EXISTS agent_tag VARCHAR",
             # message_queue.image_refs (Phase 2 / clipboard-image-chat,
             # council NEEDS-FIXES, 2026-09-19): DEDICATED JSONB column
-            # for clipboard ``/api/tmp_images/<32hex>`` refs. Distinct
+            # for clipboard ``/api<scratch>_images/<32hex>`` refs. Distinct
             # from the legacy ``images`` column (data-URIs only). Fresh
             # databases get the column from SQLModel.metadata.create_all()
             # via the MessageQueue SQLModel declaration at
@@ -9297,7 +9297,7 @@ class InstanceManager:
         # Phase 2 / clipboard-image-chat (council NEEDS-FIXES, 2026-09-19,
         # C2-f migration sweep): on databases that pre-date the
         # dedicated ``image_refs`` column, ref-style entries
-        # (canonical ``/api/tmp_images/<32hex>`` URLs or the
+        # (canonical ``/api<scratch>_images/<32hex>`` URLs or the
         # ``tmpimg://<32hex>`` alias) may still live on the
         # ``images`` JSONB column (the round-2 schema overloaded both
         # channels onto ``images``). Detect rows where the entries
@@ -9308,7 +9308,7 @@ class InstanceManager:
         # distinguishes refs from legacy data-URIs.
         #
         # Discriminator: a REF is any string starting with
-        # ``/api/tmp_images/`` OR ``tmpimg://`` (NEVER a
+        # ``/api<scratch>_images/`` OR ``tmpimg://`` (NEVER a
         # ``data:image/...;base64,...`` — legacy data-URI path is
         # preserved). An entry that is a ref lands on
         # ``image_refs``; the entry stays on ``images`` if and only
@@ -9759,7 +9759,7 @@ class InstanceManager:
 
         Sweep logic: for every ``message_queue`` row whose
         ``images`` JSONB array contains at least one entry matching
-        the REF shape (``/api/tmp_images/<32hex>`` or
+        the REF shape (``/api<scratch>_images/<32hex>`` or
         ``tmpimg://<32hex>``), move the ref entries to ``image_refs``
         and remove them from ``images``.
 
@@ -9785,7 +9785,7 @@ class InstanceManager:
 
         # The sweep: for each row, partition ``images`` into
         # ``ref_entries`` and ``legacy_entries`` by the discriminator
-        # (URL/tmpimg prefix). Set ``image_refs`` to the union of
+        # (URL<scratch>img prefix). Set ``image_refs`` to the union of
         # ``existing image_refs`` and ``ref_entries`` (NULL-safe; if
         # ``image_refs`` already carries refs from a prior run we
         # union-merge instead of clobber). Set ``images`` to
@@ -9804,7 +9804,7 @@ class InstanceManager:
                     (
                         SELECT jsonb_agg(elem)
                         FROM jsonb_array_elements_text(m.images) AS elem
-                        WHERE elem !~ '^(/api/tmp_images/|tmpimg://)[a-f0-9]{32}$'
+                        WHERE elem !~ '^(/api<scratch>_images/|tmpimg://)[a-f0-9]{32}$'
                     ),
                     '[]'::jsonb
                 ),
@@ -9813,7 +9813,7 @@ class InstanceManager:
                     FROM (
                         SELECT elem
                         FROM jsonb_array_elements_text(m.images) AS elem
-                        WHERE elem ~ '^(/api/tmp_images/|tmpimg://)[a-f0-9]{32}$'
+                        WHERE elem ~ '^(/api<scratch>_images/|tmpimg://)[a-f0-9]{32}$'
                         UNION
                         SELECT elem
                         FROM jsonb_array_elements_text(COALESCE(m.image_refs, '[]'::jsonb)) AS elem
@@ -9824,7 +9824,7 @@ class InstanceManager:
                 AND EXISTS (
                     SELECT 1
                     FROM jsonb_array_elements_text(m.images) AS elem
-                    WHERE elem ~ '^(/api/tmp_images/|tmpimg://)[a-f0-9]{32}$'
+                    WHERE elem ~ '^(/api<scratch>_images/|tmpimg://)[a-f0-9]{32}$'
                 )
             """
         )
@@ -10427,7 +10427,7 @@ class InstanceManager:
 
         ``image_refs`` (Phase 2 / clipboard-image-chat, round-2
         amendment #27): the new display channel — a list of refs
-        (``/api/tmp_images/<32hex>`` URL form, canonical) that persists
+        (``/api<scratch>_images/<32hex>`` URL form, canonical) that persists
         into the DEDICATED ``MessageQueue.image_refs`` JSONB column
         (audit, post-C2-f migration — refs MUST NEVER land on
         ``MessageQueue.images``) AND stamps the

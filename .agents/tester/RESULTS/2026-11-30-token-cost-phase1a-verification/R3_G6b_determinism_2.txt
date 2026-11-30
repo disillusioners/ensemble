@@ -1,0 +1,151 @@
+Tool config validation: Agent 'maintenancer': deny entry 'git_commit' is neither a known category nor a known tool
+[Memoir] ENSEMBLE_MEMOIR_ENABLED is unset — memoir surface ENABLED by default; set `ENSEMBLE_MEMOIR_ENABLED=false` to disable
+=== QW0a CURRENT ===
+schema tokens per role:
+  leader       20203
+  developer    15391
+  reviewer     17678
+  tester       19829
+target tool schema tokens:
+  spawn_instance      1365
+  send_message         363
+docstring tokens:
+  spawn_instance       109
+  send_message         104
+context blocks:
+  blueprint        tokens=    79 chars=    370
+  metadata         tokens=  2250 chars=  13805
+  skills_turn1     tokens=   242 chars=   1147
+fc9 (vs itself): PASS
+=== Phase 1a CURRENT ===
+import guard: PASS  module=daemon/services/context_messages.py  sha256=ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a  is_worktree=True
+synthetic full-verbatim pin: PASS  sha256=6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353 chars=25161  cl100k_base=4464  o200k_base=4463
+real-set fixture:  sha256=1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd verified=True  rows=5 content_chars=22691
+receivers: 51 (tool_bearing=3 tool_less=47 capability_ambiguous=1)  opted_out=['blueprinter', 'kb-writer']
+real-set per-role blueprint block (tokens; scope_off / scope_on):
+  aegis              tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  approver           tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  approver[v2]       tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  architect          tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  ari                tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  canary             tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  charter            tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  coder              tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  cracker            tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  critic             tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  designer           tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  developer          tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  developer[v2]      tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  devops             tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  doc-maintainer     tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  doc-writer         tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  experiencer        tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  explorer           tool_bearing           cl100k    424 /    424  o200k    417 /    417  delta_o200k=     +0
+  gaia               tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  giter              tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  governor           tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  hacker             tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  image-comparator   tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  image-reader       tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  jober              tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  kb-importer        tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  leader             tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  maintenancer       tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  planner            tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  planner[v2]        tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  project-manager    tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  reviewer           tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  reviewer[v2]       tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  sketcher           tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  skill-keeper       tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  sonic-coder        tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  sonic-developer    tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  sonic-leader       tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  sonic-reviewer     tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  sonic-tester       tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  sweeper            tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  tester             tool_bearing           cl100k    424 /    424  o200k    417 /    417  delta_o200k=     +0
+  tidier             tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  tidier[v2]         tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  video-capturer     tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  video-editor       tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  video-producer     tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  video-verifier     tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+  wanderer           tool_bearing           cl100k    424 /    424  o200k    417 /    417  delta_o200k=     +0
+  watcher            capability_ambiguous   cl100k   6862 /   6862  o200k   6903 /   6903  delta_o200k=     +0
+  worker             tool_less              cl100k   6862 /   2213  o200k   6903 /   2224  delta_o200k=  -4679
+corpus:  present=True entries=28  note=''
+fallback rate:  4/28  = 0.14285714285714285  (eligible roles=47)
+scoped tokens (o200k_base):  mean=3314.464 median=2716.5 worst=6903  full_block=6903  band_ceiling=3452
+=== Phase 0 deltas (baseline -> current) ===
+schema tokens per role:
+  leader       24587 ->   20203  delta=  -4384 (-17.8%)
+  developer    19775 ->   15391  delta=  -4384 (-22.2%)
+  reviewer     22062 ->   17678  delta=  -4384 (-19.9%)
+  tester       24213 ->   19829  delta=  -4384 (-18.1%)
+target tool schema tokens:
+  spawn_instance      3097 ->    1365  delta=  -1732
+  send_message        3015 ->     363  delta=  -2652
+context blocks (tokens):
+  blueprint           4464 ->      79  delta=  -4385
+  metadata            5172 ->    2250  delta=  -2922
+  skills_turn1        1249 ->     242  delta=  -1007
+FC9 (baseline vs current):
+  leader     growth=  -4384 pct=-0.178 pass=True
+  developer  growth=  -4384 pct=-0.222 pass=True
+  reviewer   growth=  -4384 pct=-0.199 pass=True
+  tester     growth=  -4384 pct=-0.181 pass=True
+snapshot written to <scratch>
+FC9: PASS
+=== Phase 1a deltas (baseline -> current), REAL 5-set, scope_on leg ===
+  aegis              o200k   6903 ->   2224  delta= -4679
+  approver           o200k   6903 ->   2224  delta= -4679
+  approver[v2]       o200k   6903 ->   2224  delta= -4679
+  architect          o200k   6903 ->   2224  delta= -4679
+  ari                o200k   6903 ->   2224  delta= -4679
+  canary             o200k   6903 ->   2224  delta= -4679
+  charter            o200k   6903 ->   2224  delta= -4679
+  coder              o200k   6903 ->   2224  delta= -4679
+  cracker            o200k   6903 ->   2224  delta= -4679
+  critic             o200k   6903 ->   2224  delta= -4679
+  designer           o200k   6903 ->   2224  delta= -4679
+  developer          o200k   6903 ->   2224  delta= -4679
+  developer[v2]      o200k   6903 ->   2224  delta= -4679
+  devops             o200k   6903 ->   2224  delta= -4679
+  doc-maintainer     o200k   6903 ->   2224  delta= -4679
+  doc-writer         o200k   6903 ->   2224  delta= -4679
+  experiencer        o200k   6903 ->   2224  delta= -4679
+  explorer           o200k   6903 ->    417  delta= -6486
+  gaia               o200k   6903 ->   2224  delta= -4679
+  giter              o200k   6903 ->   2224  delta= -4679
+  governor           o200k   6903 ->   2224  delta= -4679
+  hacker             o200k   6903 ->   2224  delta= -4679
+  image-comparator   o200k   6903 ->   2224  delta= -4679
+  image-reader       o200k   6903 ->   2224  delta= -4679
+  jober              o200k   6903 ->   2224  delta= -4679
+  kb-importer        o200k   6903 ->   2224  delta= -4679
+  leader             o200k   6903 ->   2224  delta= -4679
+  maintenancer       o200k   6903 ->   2224  delta= -4679
+  planner            o200k   6903 ->   2224  delta= -4679
+  planner[v2]        o200k   6903 ->   2224  delta= -4679
+  project-manager    o200k   6903 ->   2224  delta= -4679
+  reviewer           o200k   6903 ->   2224  delta= -4679
+  reviewer[v2]       o200k   6903 ->   2224  delta= -4679
+  sketcher           o200k   6903 ->   2224  delta= -4679
+  skill-keeper       o200k   6903 ->   2224  delta= -4679
+  sonic-coder        o200k   6903 ->   2224  delta= -4679
+  sonic-developer    o200k   6903 ->   2224  delta= -4679
+  sonic-leader       o200k   6903 ->   2224  delta= -4679
+  sonic-reviewer     o200k   6903 ->   2224  delta= -4679
+  sonic-tester       o200k   6903 ->   2224  delta= -4679
+  sweeper            o200k   6903 ->   2224  delta= -4679
+  tester             o200k   6903 ->    417  delta= -6486
+  tidier             o200k   6903 ->   2224  delta= -4679
+  tidier[v2]         o200k   6903 ->   2224  delta= -4679
+  video-capturer     o200k   6903 ->   2224  delta= -4679
+  video-editor       o200k   6903 ->   2224  delta= -4679
+  video-producer     o200k   6903 ->   2224  delta= -4679
+  video-verifier     o200k   6903 ->   2224  delta= -4679
+  wanderer           o200k   6903 ->    417  delta= -6486
+  watcher            o200k   6903 ->   6903  delta=    +0
+  worker             o200k   6903 ->   2224  delta= -4679

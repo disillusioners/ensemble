@@ -1,0 +1,46 @@
+# R4 G6b — receipts integrity + FC9 + AC13 band + AC11 stamp (tip 05330d86)
+
+Tree: $WT = <worktree>, HEAD = 05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e (== commissioned tip, no drift).
+Fence: per-variable scrub (20 ENSEMBLE_AUTH_* names + POSTGRES_*/DATABASE_URL*/ENSEMBLE_CONFIG), ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 pinned, FAKE_HOME, PYTHONPATH per tree, timeout 300 per run, provenance assert per tree. No DB, no daemon, no ports touched.
+
+## 1. Committed blob sha + SIZE
+| receipt | sha256 | size | verdict |
+|---|---|---|---|
+| phase1a_baseline_tokens.json | 6fee5a7eb40e83a2e64124bca1d1b36d9e3dc67aa55d4acae81da858522405a0 | 138779 B | size PASS; sha MATCHES the commissioned string over its first 56 chars — the commissioned expected value is 62 hex chars (MALFORMED, "45" dropped from the tail "522405a0"); the canonical 64-hex digest is above |
+| phase1a_current_tokens.json | c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab | 139992 B | PASS (sha+size) |
+| phase1a_progressive_off_tokens.json | 96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145 | 138680 B | PASS (sha+size) |
+| scope-trim-calibration.json | cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659 | 21093 B | PASS |
+| task_texts/manifest.json | ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377 | 12494 B | PASS (unchanged vs R3) |
+| real-matched-set.json | 1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd | 36774 B | PASS (unchanged vs R3) |
+| phase0_baseline_tokens.json | faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748 | 1525 B | PASS UNCHANGED |
+| phase0_current_tokens.json | 54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec | 1556 B | PASS UNCHANGED |
+Working-tree copies == blob bytes for all 8. Fixture: row_count 5, content 22,691 ch, export_time 2026-11-30T02:59:58.067219+00:00, scrub tc-p1a-fixture-scrub-v1 (9 replaced, 0 remaining, 1 exempt header digest). Calibration frozen τ = 0.7.
+
+## 2. Redaction verdict — PASS
+Per committed blob (3 receipts + calibration), over the C3 regex families: /home/ 0, <scratch> 0, <abs-path> 0, leading-slash path 0, host:port (localhost|127.0.0.1|10.44.0.2):PORT 0, :(5432|5433) 0, UUID 0/0/0. The only 4 broad-regex matches per receipt are `<tree-root>/tests/benchmarks/...` (placeholder + repo-relative, lines 84/89/1402/3134) — NOT absolute paths. Digests intact: 215 per receipt (unique 7 baseline / 11 current / 7 progressive-off), calibration 3. Placeholders present: <tree-root> (receipts), <blueprint-id>/<port>/<project-uuid>/<worktree> (calibration).
+
+## 3. AC16 — PASS
+Default --baseline (27s) and --current (17s): rc=0, both "no output path requested — nothing was written"; all 8 receipts byte-identical before→after. Two --current --output runs into <scratch> (18s, 19s): both sha c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab (139,992 B), byte-identical to each other AND to the committed phase1a_current_tokens.json.
+
+## 4. GUARD-BEFORE-SLIM — PASS
+Source ordering: assert_import_guard at measure_tokens.py:1539, --slim-existing branch at :1545 (guard first).
+Wrong --expect-prefix (<abs-path>): rc=3, stderr "IMPORT GUARD FAILED: daemon.services.context_messages resolved to '<WT>/daemon/services/context_messages.py', which is NOT under the harness tree PosixPath('<abs-path>')", no file written (target absent), git status clean. Same for --slim-existing on a <scratch> copy: rc=3, target sha UNCHANGED (c507e99e…, 139,992 B).
+Correct --expect-prefix: rc=0, "snapshot written to <scratch>" (sha c507e99e…); --slim-existing rc=0 ("slimmed … 139992 -> 139992 bytes", byte-identical).
+
+## 5. AC11 stamp shape + per-receipt stamping rule — PASS
+All three receipts: context_messages_module_path = "daemon/services/context_messages.py" (REPO-RELATIVE), context_messages_sha256 present, tree_under_test_is_worktree = true, import_guard_passed = true, encodings = [cl100k_base, o200k_base], primary_encoding = cl100k_base, fixture/corpus/calibration shas = 1bb0b335…/ff950bf0…/cefdc24d…, scope_query_sha256 8fa0f916…, forced_switches all 7 present. NO absolute path in any stamp value.
+Per-receipt rule: baseline stamps 103488b18e932cc539668db771aa7105528a455c6f5339e6e1e9d87ba06ab8f8 (= the PRE-1a module at 10f4a0261; scope_constants_source = "harness fallback (pre-1a tree — scoper not importable)", scope_constants_selfcheck = null, progressive "0"); current + progressive-off stamp 040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb == actual $WT/daemon/services/context_messages.py sha == HEAD blob.
+
+## 6. AC13 band — PASS, UNCHANGED
+Independent probe (harness render + both encoders, 28 corpus texts, probe sha 9ee98c5cbb9b50d182c6c41ea0fc6bed83cc3f718ddb292fe306c326b74afecc): o200k mean 3314.464 / median 2716.5 / worst 6903 / best 1501; cl100k mean 3293.107 / median 2696.0 / worst 6862 / best 1484; fallback 4/28 = 14.2857%. All 8 figures match the developer record + calibration. Margin vs ceiling 3452 = 137.536 tok (3.984%, mean = 96.016% of ceiling); reduction vs 6905 = 51.999%. FALLBACK COUNT UNCHANGED (4, delta 0); MARGIN UNCHANGED (137.536 tok / 3.984%). Delta vs R1/R3: o200k 0.0, cl100k 0.0. Estimator: _CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN = 1, encoder published (source=loader), max fixture paragraph 1614 B < rule-8 budget 2338 ⇒ rule 8 never trips; τ frozen 0.7, corpus/fixture shas unchanged.
+
+## 7. FC9 — PASS (both legs + within-tree)
+BASE 10f4a0261 (fresh <scratch>, plain copy <scratch>, provenance assert PASS) vs HEAD 05330d86: leader 20203→20203, developer 15391→15391, reviewer 17678→17678, tester 19829→19829 (growth 0, 0.0000%, allowed 10000). Within-tree HEAD baseline→current: −4384 each (−17.8306% / −22.1694% / −19.8713% / −18.1060%).
+
+## 8. AC10 — PASS
+Base harness sha @10f4a0261 = a6814a58fbfd9a00157b75f24bee0ebacc064461d40a23b053654385e2543e68. Synthetic pin: 25,161 ch / 6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353 / 4464 cl100k (4463 o200k), passed=true, re-derived every run. Three sibling keys present in all 3 1a snapshots, absent from both phase-0 receipts. phase0 top-level key sets BASE == HEAD (6 keys each).
+
+## 9. Provenance / runtimes / teardown
+HEAD: harness __file__ → $WT; import guard PASS module=daemon/services/context_messages.py sha256=04040489… is_worktree=True. BASE: script-based assert resolved <scratch>, sys.path[:2]=['<scratch>','<scratch>']. Trap: neutral CWD <scratch> + venv python + NO PYTHONPATH → <abs-path>/daemon/services/context_messages.py (stale); with PYTHONPATH=$WT → the worktree.
+Runtimes: baseline 27s; current 17s; determinism 18s/19s; guard wrong 2s-ish (rc=3), guard correct 18s; band probe 7s; BASE leg 9s.
+Teardown: git worktree remove <scratch> rc=0; worktree list grep count 0; dirs harness=NO, base-run=NO, out=NO. No tracked file written by any harness run (all 8 receipt shas byte-identical before→after). Concurrent planner dirt (4 planning docs, mtime 10:57:28–10:57:47Z) is NOT from this lane; the receipts' mtime is 10:37:06Z (pre-run) and their shas are unchanged.

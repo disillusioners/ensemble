@@ -16,4 +16,4 @@ psql: error: connection to server at "127.0.0.1", port 18912 failed: Connection 
 psql: error: connection to server at "127.0.0.1", port 18912 failed: Connection refused
 	Is the server running on that host and accepting TCP/IP connections?
 === sink dir ===
-ls: cannot access '/tmp/ens-e2e-CGZYkzmr/data/skill-capture-observability/': No such file or directory
+ls: cannot access '<scratch>': No such file or directory

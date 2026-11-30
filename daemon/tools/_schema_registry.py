@@ -74,12 +74,14 @@ payload via :func:`openai_tool_payloads`.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 from typing import Any, Callable, Sequence
 
 from langchain_core.tools import StructuredTool
 from langchain_core.tools import tool as _langchain_tool
+
+# Phase 1a (tidier B2): policy-as-data helper in the neutral daemon leaf.
+from .._env_flag import env_flag_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +103,6 @@ __all__ = [
 #: trimmed) disables slimming; every other value — including unset — keeps the
 #: slim model-facing description. Mirrors the other Phase-0 kill switches.
 _SLIM_DOCSTRINGS_ENV = "ENSEMBLE_SLIM_TOOL_DOCSTRINGS"
-_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
 
 
 def slim_docstrings_enabled() -> bool:
@@ -111,7 +112,7 @@ def slim_docstrings_enabled() -> bool:
     (``_full_doc_``) as the serialized tool description at schema assembly
     time. This is the QW1 kill switch — a clean revert with no source surgery.
     """
-    return os.environ.get(_SLIM_DOCSTRINGS_ENV, "1").strip().lower() not in _DISABLE_VALUES
+    return env_flag_enabled(_SLIM_DOCSTRINGS_ENV)
 
 
 #: Only these two tools' docstrings are slimming targets (QW1). Other tools

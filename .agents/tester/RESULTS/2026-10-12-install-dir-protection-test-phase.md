@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-12 (phase ran ~20:55Z–~21:5xZ UTC)
 - **Commission**: install-dir protection layers 1+3+4 (incident 891820f3 followup) — TEST phase, report-only
-- **Worktree**: `/home/nea/ensemble-src-wt-install-dir-protection`, branch `feature/install-dir-protection`
+- **Worktree**: `<worktree>`, branch `feature/install-dir-protection`
 - **Commits under test**: `ef5282132 → c527cdd32 → 6ad917338 → 7dcf86942 → f0c394388` (primary evidence) **plus `ffb4acd6a`** (review round 3 landed MID-PHASE; layer-1 packs + tools-complement re-verified at tip). Base = `c8a3fbf6a` (latest).
 - **Workers**: 9 (W1 `01e13eab` layer-1 packs · W2 `ff698649` upgrade-surface sweep · W3 `0e6e72d5` unit sweep minus tools · W4 `886ea88e` maintenancer base-proof · W5 `a2b243d5` host L3+L4 · W6 `bd67d124` host L1 inert · W7 `f9db23ee` tools complement · W8 `d4f4963c` sweep base-proof + flaky budgets · W9 `9966e261` HEAD re-verify). Zero re-dispatches; zero junk reports.
 
@@ -52,7 +52,7 @@ W2 scope note: literal `tests/unit/tools` dir = 3,564 tests ≈ 370s (> 300s cap
 
 | Class | Count | Evidence |
 |---|---|---|
-| Stable drift families, base-proven | 61F + 21E | W8: all 17 failing files re-run at base `c8a3fbf6a` (temp worktree `/tmp/ensemble-base-sweep`, uv venv, import-proved, removed after) → **61F + 21E ≡ 61F + 21E**, per-family match. Two 1-node count swaps (`configure_builtin_idempotency` 16↔15, `repository_claim_lane` 5↔6) = batch-ordering artifacts within identical drift clusters. Services 9F == maintenance-gate 2026-10-12 documented 9F exactly. |
+| Stable drift families, base-proven | 61F + 21E | W8: all 17 failing files re-run at base `c8a3fbf6a` (temp worktree `<scratch>`, uv venv, import-proved, removed after) → **61F + 21E ≡ 61F + 21E**, per-family match. Two 1-node count swaps (`configure_builtin_idempotency` 16↔15, `repository_claim_lane` 5↔6) = batch-ordering artifacts within identical drift clusters. Services 9F == maintenance-gate 2026-10-12 documented 9F exactly. |
 | Maintenancer release-tag pin | 1F | W4 base-proof: **FAILS-AT-BASE** — same assertion at `c8a3fbf6a` (`EXPECTED_RELEASE_TAG=v0.12.4` vs pyproject `v0.20.0`). Root cause: `5f2936c38` "chore(release): bump version to v0.20.0" (2026-10-12 02:07Z) forgot the pin; ANCESTOR of base; both files byte-identical base↔HEAD. **Not a branch blocker.** |
 | Tools-side families | 8F | W7 @ ffb4acd6a → exact node-ID match to standing ledger rows: prompt-integrity ×6 (row 2026-10-07: developer[v2]/charter bare-`.md` ×4 + odd fences ×2, byte-identical at base 2753ee78d) + `TestExploreCallerModelOverrides` ×2 (row 2026-10-03, KB-stale-vs-1a40bc56 family, base-attributed 24705dc4). |
 | Flaky | 2F | `llm_failover_v2` latency-caps: **3/3 PASS solo** → batch-only flake, no quarantine. `plane_sync` concurrent-calls: **2P/1F solo** → FLAKY CONFIRMED (already QUARANTINE row 2026-09-04; escalated from partition-only to solo-visible — addendum appended). |
@@ -65,17 +65,17 @@ Drift families (all base-attributed, cross-referenced in QUARANTINE.md consolida
 
 ### B.4 L3 snapshots — PASS
 - Timer `ensemble-install-snapshot.timer` **active (waiting)**, 30-min cadence; last service run SUCCESS 1.26s (`snap-20261012T210007Z ok (set=5, total=184M, linkbase=snap-20261012T203002Z)`).
-- `/home/nea/.install-snapshots/` = `drwx------ root root` (700) with 5 timestamped snapshots; newest 166–184M, 5,358 files.
+- `<abs-path>` = `drwx------ root root` (700) with 5 timestamped snapshots; newest 166–184M, 5,358 files.
 - Retention script (deployed `/usr/local/sbin/ensemble-install-snapshot.sh` vs repo copy): logically identical — byte-diff confined to the repo-side 6-line banner. Retention = newest **96** snapshots (48h @ 30-min), `rsync -aHAX --link-dest` hardlink trees (near-zero cost for unchanged files), lexicographic prune.
 
 ### B.5 L3 recovery drill — PASS, EXCEEDS PLAN
-- Throwaway restore (`cp -a` newest snapshot → `/tmp/ensemble-restore-drill-*`): **3.02s wall** (plan claim ~2 min; incident baseline ~2h manual rebuild → **~2400× faster than rebuild, ~40× faster than plan**).
+- Throwaway restore (`cp -a` newest snapshot → `<scratch>*`): **3.02s wall** (plan claim ~2 min; incident baseline ~2h manual rebuild → **~2400× faster than rebuild, ~40× faster than plan**).
 - Integrity: 5,358/5,358 files; top-level shape correct (`config.yaml current data docs launcher.sh releases` + dotfiles incl. `.env`; `releases/v0.20.0/` + `state.json`).
-- **`.env` byte-identical: yes** (cmp, content never printed). /tmp cleaned and verified gone.
+- **`.env` byte-identical: yes** (cmp, content never printed). `<scratch>` cleaned and verified gone.
 
 ### B.6 L4 treecheck — PASS
 - Timer active, NEXT/LAST exactly 60s apart; service triplets (`Starting → Deactivated → Finished`) every 60s, **zero CRIT in sliding window = healthy silence**.
-- Devops drill CRIT on disk: `19:40:24Z TREE LOSS DETECTED: /tmp/ensemble-treecheck-drill-absent-533230-mustnotexist absent …` (dispatch said "~19:45Z"; actual = timer-arm moment; the only CRIT today).
+- Devops drill CRIT on disk: `19:40:24Z TREE LOSS DETECTED: <scratch> absent …` (dispatch said "~19:45Z"; actual = timer-arm moment; the only CRIT today).
 - **Re-fire drill (ours)**: absent throwaway path → exit 2 + new CRIT `21:03:34Z` within seconds. Interface: `$1` arg or `ENSEMBLE_TREECHECK_PATH` env (default `releases/state.json`); nea-runnable (logger-only writes). Never pointed at the real path.
 
 ### B.7 L4 auditd — BLOCKED-absent stands
@@ -114,7 +114,7 @@ No contradictions between ensure.md methods and pack/timeout rules this phase (a
 2. Snapshot dir mtimes are rsync-preserved (all equal) → `ls -1t` returns lexically-first, not newest. Harmless here (identical hardlink shapes; retention sorts lexicographically by design). Suggested one-line runbook note for devops: use `sort | tail -1` for "newest" in ad-hoc inspection.
 3. Worktree carried one actively-appended tracked scratch file `.agents/shared/planning/designer-agent/install-audit.jsonl` (opendesign daemon audit sink) — dirty at every before/after proof, hash-stable across workers where checked; not a test input.
 4. `test_supervision_python.py` collects 0 tests (conditional collection — legitimate).
-5. `uv` not on default PATH on this host → use `/home/nea/.local/bin/uv` (W8 finding).
+5. `uv` not on default PATH on this host → use `<abs-path>` (W8 finding).
 6. Editable-install trap variant (W8): running python from a foreign cwd shadows the target worktree via sys.path cwd entry — always `cd` into the worktree before import-proof.
 
 ## ACTION NEEDED (base-level test-debt, NOT branch blockers)
@@ -137,7 +137,7 @@ None. Report-only phase: zero source/test modifications, zero commits on the fea
 
 ## PART C — COMMISSION-LEVEL VERIFICATION STATEMENT
 
-**Damage class: agent-authored destructive op against the live install dir (`/home/nea/agents-ensemble`).**
+**Damage class: agent-authored destructive op against the live install dir (`<abs-path>`).**
 
 | Layer | Capability | Status | Proof |
 |---|---|---|---|

@@ -1,6 +1,6 @@
 # FUNCTIONAL GATE — promote-preflight-hang (board wi-fc1786a2)
 
-**Lane:** `fix/promote-preflight-hang` @ HEAD `0b6a2123669b0c3597dbb59646e181c36bfa9f96` (worktree `/home/nea/ensemble-src-wt-preflight-hang`), base `b1183a637`.
+**Lane:** `fix/promote-preflight-hang` @ HEAD `0b6a2123669b0c3597dbb59646e181c36bfa9f96` (worktree `<worktree>`), base `b1183a637`.
 **Gate:** independent, execution-based (dev assertions never trusted); 12 worker instances, all gates sandbox-fenced; lane HEAD pinned throughout (no worker commits; porcelain foreign-delta attributed below).
 **Date:** 2026-10-30. **Verifier:** tester (functional-gate commission).
 
@@ -53,7 +53,7 @@
 
 ## G3 — the single net-new red + VERIFIED remediation (REQUIRED pre-stage fold)
 
-- Corpus: 21 pytest files (scoped to the 9 shipped files' surfaces), 8 chunks both legs, identical commands. BASE 573P/2F/1S/4desel · HEAD 608P/**3F**/1S/4desel. FAILED-diff = exactly 1: `tests/unit/tools/test_agent_restart.py::TestT8Extras::test_restart_kind_argv_lock_adoption_and_unit_prefix`. Digests: BASE `b5bd39532226ad1c…a8bd` · HEAD `e7dda500fea51740…2ae6` (full lists `/tmp/pfh-g3-scratch/FAILED-{BASE,HEAD}.txt`).
+- Corpus: 21 pytest files (scoped to the 9 shipped files' surfaces), 8 chunks both legs, identical commands. BASE 573P/2F/1S/4desel · HEAD 608P/**3F**/1S/4desel. FAILED-diff = exactly 1: `tests/unit/tools/test_agent_restart.py::TestT8Extras::test_restart_kind_argv_lock_adoption_and_unit_prefix`. Digests: BASE `b5bd39532226ad1c…a8bd` · HEAD `e7dda500fea51740…2ae6` (full lists `<scratch>{BASE,HEAD}.txt`).
 - 3× isolation: BASE 3/3 PASS, HEAD 3/3 FAIL ⇒ deterministic. Test file byte-identical base↔HEAD.
 - Mechanism: lane-added `daemon/manager.py:5579` threads `unit_properties=_promote_unit_props` into `spawn_executor`; the test's local `_rec` stub lacks the kwarg ⇒ TypeError ⇒ drain fails ⇒ pending_op stranded (boot-sweep fallback) ⇒ `assert False is True`. Stale-stub-on-contract-widening (the v0.27.11 class).
 - **Remediation VERIFIED in disposable tree (no commit; lane HEAD pinned):**
@@ -80,12 +80,12 @@
 
 ## G9 — fence audit
 
-Common fence `tests/helpers/preflight_pack_common.sh` (live-path/main-checkout/.git/HOME-derived refusals :57-69; scratch+FAKE_HOME first :75-98 incl. baked-in escape-guard self-test; per-variable scrub :80-87 with the `env -u POSTGRES_*` no-op idiom grep-asserted absent; cleanup scoped :102-107). Matrix harness `preflight_mutation_matrix_test.sh:51-54` sources common fence + `PF_PACK_NAME` (M9 fix; no local drift; PF_PY probe :135-145; `assert_plants_clean_or_die` :219 pre-leg). 6 packs sampled — all source the same helper. **Safe-copy trip:** runner + helpers copied to /tmp ⇒ `FATAL: no interpreter can import the daemon package` rc=2 BEFORE any plant/leg; predicate arms proven from the copy (live/main-checkout refused, lane worktree accepted); no-touch proof: porcelain + live `state.json` sha `8735ea8515360be25582a3dcd501c22401200a70cc1e2caed65e9efe11132223` before==after. Negative control: census 10/0, stage-lock 13/0 green from the worktree. Sanctioned exception: `PYV=/home/nea/ensemble-src/.venv/bin/python` read-only borrow in watchdog/logging packs (house worktree convention).
+Common fence `tests/helpers/preflight_pack_common.sh` (live-path/main-checkout/.git/HOME-derived refusals :57-69; scratch+FAKE_HOME first :75-98 incl. baked-in escape-guard self-test; per-variable scrub :80-87 with the `env -u POSTGRES_*` no-op idiom grep-asserted absent; cleanup scoped :102-107). Matrix harness `preflight_mutation_matrix_test.sh:51-54` sources common fence + `PF_PACK_NAME` (M9 fix; no local drift; PF_PY probe :135-145; `assert_plants_clean_or_die` :219 pre-leg). 6 packs sampled — all source the same helper. **Safe-copy trip:** runner + helpers copied to `<scratch>` ⇒ `FATAL: no interpreter can import the daemon package` rc=2 BEFORE any plant/leg; predicate arms proven from the copy (live/main-checkout refused, lane worktree accepted); no-touch proof: porcelain + live `state.json` sha `8735ea8515360be25582a3dcd501c22401200a70cc1e2caed65e9efe11132223` before==after. Negative control: census 10/0, stage-lock 13/0 green from the worktree. Sanctioned exception: `PYV=<canonical-venv>` read-only borrow in watchdog/logging packs (house worktree convention).
 
 ## Disclosures & fence statement
 
 1. **Foreign concurrent-lane porcelain delta** (5 workers independently sighted, identical attribution): `.agents/shared/planning/promote-preflight-hang/review-code-council.md` grew +73 (14:23:55Z) then +85 (15:01:59Z) — the reviewer council's fix-cycle-2 delta for this same commission. Docs-only planning prose; HEAD never moved; every worker proved its own footprint. NOT included in the gate's docs commit (targeted adds only).
-2. **Live contact: ZERO.** All work in mktemp scratch + FAKE_HOME + disposable /tmp worktrees; per-variable env scrub on every invocation (the `env -u POSTGRES_*` no-op idiom used nowhere); port 9797 untouched; no live daemon restarts; no promote/stage/rollback against live; no symlink flips; live PG untouched. The one live-`state.json` churn observation (G1) was read-only attributed to the live daemon's own `mcp_server_state` journaling (context7 quarantine cycling, post-v0.27.11 documented behavior).
+2. **Live contact: ZERO.** All work in mktemp scratch + FAKE_HOME + disposable `<scratch>` worktrees; per-variable env scrub on every invocation (the `env -u POSTGRES_*` no-op idiom used nowhere); port 9797 untouched; no live daemon restarts; no promote/stage/rollback against live; no symlink flips; live PG untouched. The one live-`state.json` churn observation (G1) was read-only attributed to the live daemon's own `mcp_server_state` journaling (context7 quarantine cycling, post-v0.27.11 documented behavior).
 3. **Filename corrections vs the commission brief:** `preflight_pack_common.sh`, `preflight_mutation_apply.py`, `preflight_mutation_matrix_test.sh`; `stop-ensemble.sh` at `scripts/` root.
 4. **Worker-side near-misses (both caught before evidence, disclosed):** G6 + G3-mechanism scripts initially resolved `daemon` from the main checkout (script-mode `sys.path[0]`); fixed with explicit path pins + module-origin asserts; defective runs were read-only.
 5. **G2 worker-grouping deviation:** packs dispatched in 4 same-lane groups (4 workers) rather than 1 worker/pack — individual dual-layer `timeout 300` per pack preserved, per-pack verbatim counts recorded; grouping disclosed here.
@@ -99,4 +99,4 @@ Common fence `tests/helpers/preflight_pack_common.sh` (live-path/main-checkout/.
 
 ## Worker instances
 
-G1 `41f711a7` · G2a `309b280d` · G2b `b94ba747` · G2c `700171ae` · G2d `ffdf9848` · G3 `75f08746` (+follow-up) · G4 `cfd376df` · G5 `7037827b` · G6 `6ad0ead5` · G7 `57dac733` · G8 `7ebc59de` · G9 `7831cda3`. Scratch evidence: per-worker /tmp paths in their reports (session-scoped; lane repo carries this RESULTS file + PACKS.md rows only).
+G1 `41f711a7` · G2a `309b280d` · G2b `b94ba747` · G2c `700171ae` · G2d `ffdf9848` · G3 `75f08746` (+follow-up) · G4 `cfd376df` · G5 `7037827b` · G6 `6ad0ead5` · G7 `57dac733` · G8 `7ebc59de` · G9 `7831cda3`. Scratch evidence: per-worker `<scratch>` paths in their reports (session-scoped; lane repo carries this RESULTS file + PACKS.md rows only).

@@ -1,0 +1,42 @@
+=== AC11 stamp full basis_1a (committed phase1a_current_tokens.json) ===
+  blueprint_legs_progressive = "1"
+  calibration_sha256 = "93bbb235b796e020361c9cb377774cf68ff2c8ed755a34276de0edde006c3451"
+  context_messages_module_path = "daemon/services/context_messages.py"
+  context_messages_sha256 = "ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a"
+  corpus_manifest_sha256 = "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377"
+  encodings = ["cl100k_base", "o200k_base"]
+  fixture_sha256 = "1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd"
+  forced_switches = {"ENSEMBLE_BASH_COMPACT": "1", "ENSEMBLE_BLUEPRINT_PROGRESSIVE": "1", "ENSEMBLE_BLUEPRINT_SCOPE_TRIM": "1", "ENSEMBLE_METADATA_ABSOLUTE_CAP": "1", "ENSEMBLE_PROC_LOGS_BOUND": "1", "ENSEMBLE_SKILL_DEDUP_TURN1": "1", "ENSEMBLE_SLIM_TOOL_DOCSTRINGS": "1"}
+  import_guard_passed = true
+  mode = "current"
+  payload_cache_cleared = false
+  primary_encoding = "cl100k_base"
+  python = "3.13.15"
+  scope_constants_imported = ["BLUEPRINT_SCOPE_ENV", "FLOOR_TOKENS", "FLOOR_CHARS"]
+  scope_constants_selfcheck = true
+  scope_constants_source = "daemon.services._blueprint_scope"
+  scope_query_chars = 664
+  scope_query_sha256 = "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc"
+  scope_query_source = "corpus[0] (task-01)"
+  scope_switch = "ENSEMBLE_BLUEPRINT_SCOPE_TRIM"
+  serialization = "json.dumps(sort_keys=True, separators=(',', ':'))"
+  tiktoken_version = "0.12.0"
+  tree_under_test_is_worktree = true
+
+=== sha256 cross-check ===
+  stamp context_messages_sha256      : ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a
+  actual <worktree>/daemon/services/context_messages.py: ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a
+  git show HEAD blob sha             : ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a
+
+=== absolute-path grep across 1a snapshots + freshly emitted snapshot ===
+  phase1a_baseline_tokens.json: /home/=0 <scratch>=0 ensemble-src-wt=0
+  phase1a_current_tokens.json: /home/=0 <scratch>=0 ensemble-src-wt=0
+  phase1a_progressive_off_tokens.json: /home/=0 <scratch>=0 ensemble-src-wt=0
+  R3_G6b_current_det_1.json: /home/=0 <scratch>=0 ensemble-src-wt=0
+
+=== import-guard test inventory ===
+41
+346:def test_ac11_import_guard_resolves_inside_the_derived_tree():
+363:def test_fixture_integrity_pins():
+748:def test_b2_env_flag_helper_is_a_neutral_leaf_and_the_sites_import_it_eagerly():
+1301:def test_frozen_template_shape():

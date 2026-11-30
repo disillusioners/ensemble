@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # GATE E — phase-6 staged-smoke REHEARSAL — per-leg fenced boot (SOURCE-RUN form).
 #
-# Boot form:  cd <worktree> && /home/nea/ensemble-src/.venv/bin/python -m daemon
+# Boot form:  cd <worktree> && <canonical-venv> -m daemon
 # Env form:   `env -i` with a FULL explicit allowlist — nothing ambient is
 #             inherited (the worker shell is live-poisoned: POSTGRES_DB=ensemble_prod,
 #             ENSEMBLE_SELF_ENV=live). The armed worktree .env is NEVER sourced.
@@ -9,9 +9,9 @@
 #             PLANE_MCP_URL is the PUBLIC url. No real bearer anywhere.
 set -euo pipefail
 
-RUN=/tmp/plane-pm-smoke-2026-11-02
-WT=/home/nea/ensemble-src-wt-plane-pm
-VENV_PY=/home/nea/ensemble-src/.venv/bin/python
+RUN=<scratch>
+WT=<worktree>
+VENV_PY=<canonical-venv>
 LEG="$1"
 
 # shellcheck disable=SC1090
@@ -32,7 +32,7 @@ ENVARGS=(
     "PYTHONPATH=$WT"
     "PYTHONUNBUFFERED=1"
     "PYTHONDONTWRITEBYTECODE=1"
-    "TMPDIR=$SCRATCH/tmp"
+    "TMPDIR=$SCRATCH<scratch>"
     "LANG=C.UTF-8"
     "LOG_LEVEL=info"
     "RAG_IS_REQUIRED=false"
@@ -42,7 +42,7 @@ ENVARGS=(
     # ── scratch filesystem fences ──
     "ENSEMBLE_DATA_DIR=$SCRATCH/data"
     "ENSEMBLE_CONFIG=$WT/config.yaml"
-    # ── scratch PG (LOCAL 127.0.0.1:5432 only) ──
+    # ── scratch PG (LOCAL <host>:<pg-port> only) ──
     "POSTGRES_HOST=127.0.0.1"
     "POSTGRES_PORT=5432"
     "POSTGRES_DB=$DB"

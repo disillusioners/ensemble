@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-14 (UTC) — addendum to `RESULTS/2026-11-14-project-future-functional-gate.md`
 - **Trigger:** original verdict pinned to `706837dbf`; branch moved (merge of `origin/latest` `5e6586cf3` = ENSEMBLE-32 ram-guard lane v0.30.5 era + lane polish).
-- **Worktree:** `/home/nea/ensemble-src-wt-project-future` · branch `feature/project-future` · **HEAD `c15d64a729348bd2b50e68c2ef4074256eda4cbd`** (merge commit; parents `9f2448dcd` + `5e6586cf3`; 24 ahead / 0 behind `origin/latest`; clean, pushed)
+- **Worktree:** `<worktree>` · branch `feature/project-future` · **HEAD `c15d64a729348bd2b50e68c2ef4074256eda4cbd`** (merge commit; parents `9f2448dcd` + `5e6586cf3`; 24 ahead / 0 behind `origin/latest`; clean, pushed)
 - **Method:** focused re-gate — same pack designs re-executed on the merged tree (recon + 5 packs), zero live contact, read-only product code.
 
 ## VERDICT: ✅ **PASS** — 8/8 law clauses re-proven on `c15d64a72`; original advisory (C5) now FIXED and pinned; 0 lane-caused regressions; 0 merge-induced interference.
@@ -47,9 +47,9 @@
 
 🟠 **RESOLVED** — per-tool `_FULL_DOCS` cap/eviction/purpose tokens now present on all three docs (C5 PASS), regression-pinned by `TestFullDocContract` (3/3). No open product defects.
 
-## Artifacts (ephemeral /tmp)
+## Artifacts (ephemeral `<scratch>`)
 
-`/tmp/pf-regate-a-3793811/` · `/tmp/pf-regate-b-3802131/` (b1 traces, b2 compiled, b3 responses, sab log) · `/tmp/pf-regate-c-3791373/` · `/tmp/pf-regate-d-20261114a/` (run1.log, run2.log, failed_ids.txt) · `/tmp/pf-regate-e-3794709/`
+`<scratch>` · `<scratch>` (b1 traces, b2 compiled, b3 responses, sab log) · `<scratch>` · `<scratch>` (run1.log, run2.log, failed_ids.txt) · `<scratch>`
 
 ## Overall
 

@@ -88,4 +88,4 @@ The bus must process watchers one at a time (atomic transitions):
 - Total tests: 80
 - Execution time: ~15 seconds
 - All tests reproducible (ran twice, no flakes)
-- Requires PostgreSQL running at localhost:5432 with `ensemble_test` DB
+- Requires PostgreSQL running at `<host>`:`<pg-port>` with `ensemble_test` DB

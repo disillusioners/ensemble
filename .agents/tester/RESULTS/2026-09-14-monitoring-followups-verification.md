@@ -14,7 +14,7 @@
 - **Design**: leaf constant `RETRY_BUDGET_EXHAUSTED_MARKER` (constants.py) + ONE stamp at the `create_agent_node` loud-ERROR handler before all 3 raise exits (pre-terminal repair never raises — folds `abort_reason="second-exception"` — so one site covers every exit) + classification branch in `_classify_error_type` (`getattr(marker)` → `validation_error_exhausted`, else fallthrough) + `CRITICAL_ERROR_TYPES` frozenset 2→3 (only the exhausted lane added).
 - **Plain `validation_error` byte-identical**: structural diff (unstamped fallthrough unchanged) + behavioral probe (unstamped `LLMResponseValidationError`/`EmptyLLMResponseError` → lane `validation_error` → `**Severity:** warning` at the real `_send_error_report`, base ≡ tip).
 - **8 new tests PASS** (4 lineage integration incl. REAL-graph stamp pin + 4 unit severity classification).
-- **Independent 3-shape re-derivation** (`/tmp/mon-b1/probe_severity.py`): (a) transient-recover → `connection_error`, never the validation lane; (b) unstamped/post-ladder-repaired → warning; (c) stamped exhaustion → `validation_error_exhausted` → `**Severity:** critical`. Discriminator claim holds end-to-end.
+- **Independent 3-shape re-derivation** (`<scratch>`): (a) transient-recover → `connection_error`, never the validation lane; (b) unstamped/post-ladder-repaired → warning; (c) stamped exhaustion → `validation_error_exhausted` → `**Severity:** critical`. Discriminator claim holds end-to-end.
 
 ### B2. Watchover family — ✅ 268/268 claim VERIFIED (claim scope = 9 files)
 - 9 watchover files (the dev's family boundary): **268/268 GREEN**. Historical cluster 5/6 files fully green (143/143).
@@ -26,7 +26,7 @@
 - 8-test collection delta (tip 18,128 vs base 18,120) = the severity tests, all PASS.
 - Known-family checklist confirmed COMMON; count drift vs older baselines is the newer v0.12.9 base lineage (httpx row-60 now 0, job_queue 15, maintenancer 1) — both legs equal, informational.
 - **Flake `TestContinuousEmptyGraphEndToEnd` (tests/integration/test_empty_guard_error_lineage.py) independently verified PRE-EXISTING order-dependent, NOT branch-caused**: full-file default-order runs fail a DIFFERENT parametrization per run on BOTH legs (tip: test_c/test_a/test_b across 3 runs; base: pass/test_b); solo 3× matrices flake on BOTH legs (tip test_b P,F,P; base test_a F,P,P + test_b P,P,F). NOT quarantined (report-only; leader routes — quarantine candidate or test-architecture fix).
-- Artifacts: `/tmp/mon-b3/` (rosters, flake logs, per-partition outputs).
+- Artifacts: `<scratch>` (rosters, flake logs, per-partition outputs).
 
 ### B4. Baselines + PG spot — ✅ all byte-exact
 - emptyguard **343/343** · ladder_symptom 87/87 · ladder_durable_sqlite 3/3 · ladder family 106/106 (per-file exact).
@@ -41,7 +41,7 @@
 - Diff FE-only as claimed. Cosmetic: `chat-interface.scss` +7.07 kB over component budget (warning-class, baseline-tolerated).
 
 ### A2. Real-DOM web-automation — ✅ 9/9
-- Playwright harness exists (e2e/, 19 specs) but stock config boots the daemon — forbidden. Worker drove **Playwright-as-library** with bundled Chromium against a one-origin mock: fresh `npm run build` (14.5s, bundle grep-verified for branch strings) served with `/api` SSE mock on **127.0.0.1:10180** (>10000 ✓; relative `API_BASE` = no override needed). Wire shapes emitted exactly per pins.
+- Playwright harness exists (e2e/, 19 specs) but stock config boots the daemon — forbidden. Worker drove **Playwright-as-library** with bundled Chromium against a one-origin mock: fresh `npm run build` (14.5s, bundle grep-verified for branch strings) served with `/api` SSE mock on **`<host>`:`<port>`** (>10000 ✓; relative `API_BASE` = no override needed). Wire shapes emitted exactly per pins.
 - Assertions (DOM evidence captured): dict-shape → red `[data-testid="sse-error-row"]` `⛔ Message processing failed (streaming) / LLM provider timeout after 120s`, computed red styling + `role="alert"`; **redelivery dedupe** (same message_id ×2 → 1 row, id-keyed upsert); bare-string shutdown lane card; `status_change{error}` title-only card; banner decoder outputs strings (`{"message":...}`) — **`[object Object]` negative scan false**; **System-toggle OFF still renders all 3 error rows** while hiding the plain-system canary.
 - Cleanup proven: mock SIGTERM'd, port 10180 zero connections, prod daemon 9797 untouched (same PID), 8079/4199 never used.
 - Lanes: dict/bare/status/dedupe/decode/toggle-negative AUTOMATED; 3 lanes post-deploy-only (real daemon shutdown mid-stream; real LiveEventHub reconnect-redelivery; session-transience across real reload) — documented manual recipe remains the gate for those.

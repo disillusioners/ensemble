@@ -1,7 +1,7 @@
 # REAL-PG Gate — `feature/blob-prune-default-on` @ `0a2e78a0a` (base `1bab756c6`)
 
 **Date:** 2026-10-11 (UTC) · **Gate owner:** Tester (instance 7aa18e76) · **Mode:** REPORT-ONLY (no fixes, no production edits)
-**Worktree:** `/home/nea/ensemble-src-wt-blobprune-default` (branch HEAD verified `0a2e78a0a` before every leg)
+**Worktree:** `<worktree>` (branch HEAD verified `0a2e78a0a` before every leg)
 **Change set:** 39 files, +3106/−684 (10 commits `3ce50e8db..0a2e78a0a`) — destructive-by-default checkpoint-blob prune (dual-arm env gate fully removed), LIMIT-batched chunk deletes (batch=1000, per-chunk SERIALIZABLE, retry on 40001/40P01), `partial_completion` audit visibility, `_is_due` never-due guard, FE dead-field removal (6 surfaces).
 
 ## VERDICT: **PASS-WITH-PREEXISTING**
@@ -29,7 +29,7 @@ Step 1 summary: `7 passed in 0.36s`. No-env-remnants grep-proof suite `tests/uni
 
 ## 1. Real-PG gate — the 4 skip-loudly suites (ALL LIVE, disposable PostgreSQL 16.15)
 
-Procedure per leg (prior-art recipe, RESULTS/2026-09-26 §40): `initdb -A trust -U ensemble` (PGDATA under mktemp `/tmp`), `pg_ctl -o "-p <port> -k $TMP -h 127.0.0.1"`, `create database ensemble_test`, `PG_TEST_*` wiring, live-evidence `select version(), current_database(), inet_server_port()`, teardown `pg_ctl stop -m fast` + rm + port-freed proof (pg_isready exit 2). Env scrub per leg: `env -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PORT -u POSTGRES_DB -u SSL_CERT_FILE -u SSL_CERT_DIR` → survivor grep count **0** (ambient live-prod `ensemble_prod@10.44.0.2` never touched; port 8088 never touched). Live-prod creds ARE ambient in every worker shell (7 vars) — scrub verified on all 5 PG legs.
+Procedure per leg (prior-art recipe, RESULTS/2026-09-26 §40): `initdb -A trust -U ensemble` (PGDATA under mktemp `<scratch>`), `pg_ctl -o "-p <port> -k $TMP -h 127.0.0.1"`, `create database ensemble_test`, `PG_TEST_*` wiring, live-evidence `select version(), current_database(), inet_server_port()`, teardown `pg_ctl stop -m fast` + rm + port-freed proof (pg_isready exit 2). Env scrub per leg: `env -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PORT -u POSTGRES_DB -u SSL_CERT_FILE -u SSL_CERT_DIR` → survivor grep count **0** (ambient live-prod `ensemble_prod@10.44.0.2` never touched; port 8088 never touched). Live-prod creds ARE ambient in every worker shell (7 vars) — scrub verified on all 5 PG legs.
 
 | Suite | Port | Result | Counts | Runtime |
 |---|---|---|---|---|
@@ -90,7 +90,7 @@ Node v22.23.2/npm 10.9.8; `npm ci` 29.7s (897 pkgs, lockfile untouched); **Jest 
 `TestExpectedBytesBigIntegerIntegration::test_ensure_postgres_columns_widens_existing_int4_column` (suite :1016):
 `psycopg.errors.UndefinedTable: relation "drift_events" does not exist` ← `CREATE INDEX IF NOT EXISTS ix_drift_events_plugin ON drift_events(plugin)` from `daemon/manager.py` `_ensure_postgres_columns` (:7639 @ HEAD).
 
-**A/B at base `1bab756c6`** (worker f85aca27: temp detached worktree `/tmp/blobprune-base-ab`, own venv, `daemon.__file__` import-proved inside it, disposable PG :15440, single-node run): **byte-identical failure** — same class, relation, DDL. `1F @ HEAD ≡ 1F @ base`. Static corroboration: index DDL introduced @ `27b48af20` (ancestor of base); branch diff does not touch `daemon/manager.py`; no suite-file hunk near :1016. The prior `46P+1S` baseline predates `27b48af20`.
+**A/B at base `1bab756c6`** (worker f85aca27: temp detached worktree `<scratch>`, own venv, `daemon.__file__` import-proved inside it, disposable PG :15440, single-node run): **byte-identical failure** — same class, relation, DDL. `1F @ HEAD ≡ 1F @ base`. Static corroboration: index DDL introduced @ `27b48af20` (ancestor of base); branch diff does not touch `daemon/manager.py`; no suite-file hunk near :1016. The prior `46P+1S` baseline predates `27b48af20`.
 ⇒ **NOT a blobprune regression.** Quarantined (QUARANTINE.md Active, 2026-10-11 row); details + suggested fix commission in `LESSONS/2026-10-11-drift-events-base-red-discovered.md`.
 
 ## Worker instances

@@ -81,7 +81,7 @@ Console: **0 pageerrors** (normal + degraded windows). 1 console error total, pr
 - **F-3 (🟢 minor) — Arrow-key tree nav not implemented**: ArrowRight/ArrowLeft are no-ops on focused mission rows (Enter/Space + Escape work). Was in the smoke checklist, not in the original acceptance list.
 - **F-4 (🟢 minor) — LIVE MISSIONS section unexercised live**: dataset had zero live-liveness rows in the recent-20 page, so the top "Live missions" section never rendered live (template-level confirmation only).
 
-Artifacts: `/tmp/mission-tree-smoke/` — `mission-tree-smoke.js`, `tooltip-probe.js`, screenshots `01-app-with-pill.png`, `02-panel-open.png`, `03-tree-expanded.png`, `04-degraded.png`.
+Artifacts: `<scratch>` — `mission-tree-smoke.js`, `tooltip-probe.js`, screenshots `01-app-with-pill.png`, `02-panel-open.png`, `03-tree-expanded.png`, `04-degraded.png`.
 
 ## D. Pre-existing baseline-hygiene findings on `latest` (base `e202e277`, base-evidenced)
 
@@ -130,7 +130,7 @@ Contradiction handling: none found — ensure.md is already pack-mapped and time
 ## Repro commands
 
 ```bash
-cd /Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble   # feature/job-queue-mission-tree @ 708ee7a5
+cd <abs-path>   # feature/job-queue-mission-tree @ 708ee7a5
 # focused
 timeout 300 bash test/packs/missions_api_unit_test.sh
 timeout 300 bash test/packs/mission_resolver_unit_test.sh
@@ -142,9 +142,9 @@ timeout 300 bash test/packs/regression_job_queue_test.sh
 EXPECTED_BRANCH=feature/job-queue-mission-tree timeout 300 bash test/packs/fe_static_typecheck_build_test.sh
 timeout 300 bash test/packs/frontend_full_unit_test.sh
 # UI smoke (own daemon on disposable PG + own FE)
-nohup ./dev.sh > /tmp/mission-tree-smoke/dev.log 2>&1 &   # POSTGRES_DB=ensemble_dev; never ensemble_prod
-cd frontend && nohup npm start > /tmp/mission-tree-smoke/fe.log 2>&1 &
-timeout 300 node /tmp/mission-tree-smoke/mission-tree-smoke.js
+nohup ./dev.sh > <scratch> 2>&1 &   # POSTGRES_DB=ensemble_dev; never ensemble_prod
+cd frontend && nohup npm start > <scratch> 2>&1 &
+timeout 300 node <scratch>
 ```
 
 ## Re-Verification Round (2026-09-08) — fix commits `30266275` + `c6670144`
@@ -160,7 +160,7 @@ Trigger: the 3 gaps flagged above were fixed frontend-only. 4 workers (scope/inf
 5. **Scoped regression — ✅ PASS**: targeted jest (NEW ad-hoc pack `mission_tree_fe_targeted_test.sh`) **292/292 across exactly the 3 touched suites** (2.0s); `tsc --noEmit` **0 errors**; `npm run build` SUCCESS — **10/10 known warning identities, 0 NEW** (bundle-initial 5.85→5.86 MB, same identity).
 6. **Worktree/infra — ✅ PASS**: all 4 uncommitted infra files present, flags correct (`M` PACKS.md; `??` RESULTS/LESSONS/mission_tree_unit_test.sh + new `mission_tree_fe_targeted_test.sh`), 10/10 content markers PASS, zero unexpected entries.
 
-Console: 0 pageerrors; 0 NEW console errors (16 observed = known pre-existing + intentional route-abort artifacts). Stack provenance: worker-booted daemon on `ensemble_dev` PG (non-prod; `ensemble_prod` untouched) + own FE; clean teardown, ports freed. Artifacts: `/tmp/mission-tree-resmoke/` (`playwright_resmoke.js`, `results.json`, 12 screenshots).
+Console: 0 pageerrors; 0 NEW console errors (16 observed = known pre-existing + intentional route-abort artifacts). Stack provenance: worker-booted daemon on `ensemble_dev` PG (non-prod; `ensemble_prod` untouched) + own FE; clean teardown, ports freed. Artifacts: `<scratch>` (`playwright_resmoke.js`, `results.json`, 12 screenshots).
 
 **Re-verification verdict: 5.5/6 PASS (T2 partial — original bug dead, one new consistency finding F-5).**
 
@@ -183,7 +183,7 @@ Zero production-code changes. Zero commits.
 
 ## F-5 Mini-Verification (2026-09-08) — commit `906e51bf` — **VERDICT: F-5 NOT FIXED**
 
-Setup: HEAD verified exactly `906e51bf` (sole commit after `c6670144`), scope claim HOLDS (2 files, both `job-queue-indicator/`: component.ts + spec.ts). Stack: worker-booted daemon on `ensemble_dev` (non-prod) + own FE; dataset persisted from prior rounds (L=7 live processing, U=82, live ∩ recent-20 = ∅ — exactly the shape F-5 must wire correctly). tsc clean (exit 0). Artifacts: `/tmp/mission-tree-fv/` (diag scripts, screenshots, `d3-summary.json`, API blobs).
+Setup: HEAD verified exactly `906e51bf` (sole commit after `c6670144`), scope claim HOLDS (2 files, both `job-queue-indicator/`: component.ts + spec.ts). Stack: worker-booted daemon on `ensemble_dev` (non-prod) + own FE; dataset persisted from prior rounds (L=7 live processing, U=82, live ∩ recent-20 = ∅ — exactly the shape F-5 must wire correctly). tsc clean (exit 0). Artifacts: `<scratch>` (diag scripts, screenshots, `d3-summary.json`, API blobs).
 
 | Check | Verdict | Evidence |
 |---|---|---|
@@ -224,7 +224,7 @@ Live-stack verification (same persisted dataset: L=7 live processing, U=82, live
 | S4 No live bleed into RECENT | ✅ | 8 RECENT rows all terminal (`check_circle completed`); nonTerminal=[] |
 | S5 Degraded honest | ✅ | retains `0/8 │ 7` + last-good tooltip during abort, honest stale aria-label + `.degraded`, clean recovery; 0 pageerrors |
 
-Bracket: `mission_tree_fe_targeted` **PASS 300/300** (3/3 suites; +1 net-new indicator test from the fix; pack pin re-rolled to bbcae9a2 under tester authorization). Console: 0 pageerrors, 0 NEW console errors (known bucket + intentional route-abort artifacts only). Stack: worker-booted daemon on `ensemble_dev` (prod untouched) + own FE; full teardown; 8088 never touched. Artifacts: `/tmp/mission-tree-f5r/` (script, report.json, 6 screenshots, API oracle snapshots). Honest gaps: (a) 5/7 live rows show agent_id fallback titles because the API returns `title=null` for them (data shape, not UI); (b) degraded-retention verified for one ~18s window, not multi-cycle.
+Bracket: `mission_tree_fe_targeted` **PASS 300/300** (3/3 suites; +1 net-new indicator test from the fix; pack pin re-rolled to bbcae9a2 under tester authorization). Console: 0 pageerrors, 0 NEW console errors (known bucket + intentional route-abort artifacts only). Stack: worker-booted daemon on `ensemble_dev` (prod untouched) + own FE; full teardown; 8088 never touched. Artifacts: `<scratch>` (script, report.json, 6 screenshots, API oracle snapshots). Honest gaps: (a) 5/7 live rows show agent_id fallback titles because the API returns `title=null` for them (data shape, not UI); (b) degraded-retention verified for one ~18s window, not multi-cycle.
 
 **Merge-readiness: ✅ READY.** F-5 closed; acceptance 1-4 all verified; regression-clean across all rounds (~13.6k BE + 2,520→2,521 FE, 0 branch-caused failures). Round-1 hygiene backlog (17 pre-existing-on-latest nodes @ `e202e277`) remains mainline debt.
 
@@ -238,7 +238,7 @@ Bracket: `mission_tree_fe_targeted` **PASS 300/300** (3/3 suites; +1 net-new ind
 
 Scope: `3ee54883` FE-only (5/5 paths — panel SCSS, indicator HTML+spec, panel spec, global `styles.scss`); exactly the 2 expected specs touched; tsc exit 0. NOTE: working tree was CLEAN at round start — the previous rounds' 6 tester-infra entries were landed (committed) upstream alongside the v0.12.2 bump; the only dirt after this round is the authorized 2-line pack-pin re-roll + PACKS.md row (for giter).
 
-Live-stack verification (own daemon on `ensemble_dev`, 7 live missions confirmed via API; screenshots + raw measurements in `/tmp/spot-overflow/`):
+Live-stack verification (own daemon on `ensemble_dev`, 7 live missions confirmed via API; screenshots + raw measurements in `<scratch>`):
 
 | Check | Verdict | Numbers |
 |---|---|---|
@@ -278,7 +278,7 @@ Worktree: `agents-ensemble-wt-instance-tree` (main checkout untouched). Scope: 3
 
 **Merge-readiness: ⚠️ FIX-FIRST recommended** — every acceptance behavior is demonstrated and the regression surface is clean, but F1 breaks the acceptance-1 letter for child-bound receipts (hierarchies >1 level) and F2 breaks acceptance-2's "Enter does the same" clause. Both look small (F2 trivially rides the same handler; F1 is a one-sided contract fix). Alternatively merge with both tracked as follow-ups — leader's call.
 
-Artifacts: `/tmp/it-wt/` (screenshots: empty-state, tree structure, never-hide census, final-with-ROOT-E; dev/fe logs; seed inventory + wire dumps). Gaps: QUEUED section exercised via F1-orphaned `active` receipts (a genuinely admissible queued job would execute → LLM cost); ROOT-E rule assignment is observed-consistent, code path not isolated; disposable DB `ensemble_wt_it` left as scratch (`DROP DATABASE` reclaims).
+Artifacts: `<scratch>` (screenshots: empty-state, tree structure, never-hide census, final-with-ROOT-E; dev/fe logs; seed inventory + wire dumps). Gaps: QUEUED section exercised via F1-orphaned `active` receipts (a genuinely admissible queued job would execute → LLM cost); ROOT-E rule assignment is observed-consistent, code path not isolated; disposable DB `ensemble_wt_it` left as scratch (`DROP DATABASE` reclaims).
 
 ---
 
@@ -322,7 +322,7 @@ Worktree `agents-ensemble-wt-panel-activity` (main checkout + other worktrees un
 
 **Brackets**: BE ad-hoc pack `instances_activity_unit_test` — 82 collected: NEW order-api 8/8 + NEW order-repository 10/10 + repaired hide_kb 17/17 + test_api 45/47 where the 2 failures are **exactly the known Mock-await baseline nodes (verbatim signatures, confirmed unchanged, attributed out-of-scope)** → **0 new regressions**. FE `mission_tree_fe_targeted` (re-pinned + spec list aligned to this branch's 3 touched suites) — **PASS 192/192** (panel 118 (+2), api.service 21, instance.service 53).
 
-**Gaps / backlog findings**: (a) `/api/jobs` multi-status combo containing `settled` appears to drop `failed` rows (settled branch adds `job_type='message'` clause; OR-interaction suspect) — pre-existing, out-of-scope for this fix, needs its own investigation; (b) producer-side M3 predicate drops settled rows with `terminal_reason IS NULL` (carried over from prior round). Artifacts: `/tmp/pa-wt/` (4 phase scripts, idempotent seeds, screenshots, panel-page/tree-dump/requests JSON). Disposable DB `ensemble_wt_pa` left as scratch (DROP reclaims).
+**Gaps / backlog findings**: (a) `/api/jobs` multi-status combo containing `settled` appears to drop `failed` rows (settled branch adds `job_type='message'` clause; OR-interaction suspect) — pre-existing, out-of-scope for this fix, needs its own investigation; (b) producer-side M3 predicate drops settled rows with `terminal_reason IS NULL` (carried over from prior round). Artifacts: `<scratch>` (4 phase scripts, idempotent seeds, screenshots, panel-page/tree-dump/requests JSON). Disposable DB `ensemble_wt_pa` left as scratch (DROP reclaims).
 
 **Merge-readiness: ✅ READY** — the user's prod-trap scenario is fixed (fresh unpinned root renders as a tree on the activity-ordered page), live-first semantics hold, sidebar contract intact, validation + regressions clean; the single BLOCKED sub-item is a glyph observation blocked by an unrelated pre-existing jobs-filter behavior whose FE mapping is unit-pinned.
 
@@ -352,7 +352,7 @@ Worktree `agents-ensemble-wt-jobs-combo` (main + other worktrees untouched). Sco
 
 **Merge-readiness: ⚠️ FIX-FIRST recommended** — the user's symptoms are dead and the panel now shows previously-invisible failures, but Gap A is a NEW solo-probe leak introduced by this fix (small, one-mapping fix); Gap B is a pre-existing union bug worth the same touch. Leader's call: fix-then-reverify (single API-probe pass, ~2 min) or merge with both tracked.
 
-Artifacts: `/tmp/jc-wt/` (seed.sql, probe.sh + verbatim probe-results.txt, panel captures + glyphs JSON, screenshots, boot logs). `ensemble_wt_jc` DROPPED after run.
+Artifacts: `<scratch>` (seed.sql, probe.sh + verbatim probe-results.txt, panel captures + glyphs JSON, screenshots, boot logs). `ensemble_wt_jc` DROPPED after run.
 
 ### Landing artifacts for giter (worktree dirty set)
 1. `.agents/tester/RESULTS/2026-09-07-job-queue-mission-tree-e2e-verification.md` (this append)
@@ -363,7 +363,7 @@ Artifacts: `/tmp/jc-wt/` (seed.sql, probe.sh + verbatim probe-results.txt, panel
 
 ## Gap A/B Re-Probe @ `19b40e49` (2026-09-10, worktree) — **VERDICT: BOTH GAPS DEAD — ALL PASS → ✅ merge proceeds**
 
-Single new commit `19b40e49` ("fix(api): settled admission mapping + dead_letter combo union") — exactly the two filed gaps. Same seed inventory re-used verbatim (10 receipts incl. 2 dead-letter, aliases, error); fresh disposable `ensemble_wt_jc2` (boot line verified; dropped after; zero prod contact); daemon :8123 + FE :4199 with /tmp proxy override (no repo mutations); zero LLM calls.
+Single new commit `19b40e49` ("fix(api): settled admission mapping + dead_letter combo union") — exactly the two filed gaps. Same seed inventory re-used verbatim (10 receipts incl. 2 dead-letter, aliases, error); fresh disposable `ensemble_wt_jc2` (boot line verified; dropped after; zero prod contact); daemon :8123 + FE :4199 with `<scratch>` proxy override (no repo mutations); zero LLM calls.
 
 | Check | Expected | Got | Verdict |
 |---|---|---|---|
@@ -389,7 +389,7 @@ Honest gaps: `pending,dead_letter` union not live-probeable with this seed (0 pe
 
 ## CLOSING Round — jobs-page arc @ `feature/jobs-page-improvement` `029719c1` (2026-09-12, worktree) — **VERDICT: P1/P5 PASS · P2/P4/P6 PASS-partial · P3 FAIL (wire-contract break) → ⚠️ FIX-FIRST on P3 before the single merge**
 
-Worktree `agents-ensemble-wt-jobs-page-plan` (main + other worktrees untouched). Stack: worktree daemon :8124 on disposable `ensemble_wt_jp` (boot line verified; dropped after; **zero prod contact**) + FE :4219 with /tmp proxy override (no repo mutations); zero LLM calls; rich SQL seed (245 dead + 65 done + 8 queued jobs; 4 missions incl. titled/untitled/stalled/paused; defer queue + 3 defer-pending + active-on-paused; defer-blocked = true, pending 3, holders 4). Artifacts: `/tmp/jp-wt/` (21 screenshots, 22 logs/HTML, 19 scripts, network captures).
+Worktree `agents-ensemble-wt-jobs-page-plan` (main + other worktrees untouched). Stack: worktree daemon :8124 on disposable `ensemble_wt_jp` (boot line verified; dropped after; **zero prod contact**) + FE :4219 with `<scratch>` proxy override (no repo mutations); zero LLM calls; rich SQL seed (245 dead + 65 done + 8 queued jobs; 4 missions incl. titled/untitled/stalled/paused; defer queue + 3 defer-pending + active-on-paused; defer-blocked = true, pending 3, holders 4). Artifacts: `<scratch>` (21 screenshots, 22 logs/HTML, 19 scripts, network captures).
 
 | Phase | Verdict | Evidence |
 |---|---|---|
@@ -414,7 +414,7 @@ Worktree `agents-ensemble-wt-jobs-page-plan` (main + other worktrees untouched).
 
 ## P3 Title Re-Probe @ `e38dea27` (2026-09-12, worktree) — **VERDICT: SPLIT — queues surface FIXED (all 4 checks PASS), all-work surface STILL FALLBACK (new root cause) → ⚠️ one more small FE fix before merge**
 
-Stack: worktree daemon :8125 on disposable `ensemble_wt_jp2` (boot line verified; dropped after; zero prod contact) + FE :4220 (/tmp proxy override); zero LLM calls; seed = 2 titled missions (8+5 jobs incl. settled receipts) + 1 untitled + missionless buckets.
+Stack: worktree daemon :8125 on disposable `ensemble_wt_jp2` (boot line verified; dropped after; zero prod contact) + FE :4220 (`<scratch>` proxy override); zero LLM calls; seed = 2 titled missions (8+5 jobs incl. settled receipts) + 1 untitled + missionless buckets.
 
 | Check | Queues view | All-work view |
 |---|---|---|
@@ -431,7 +431,7 @@ Stack: worktree daemon :8125 on disposable `ensemble_wt_jp2` (boot line verified
 
 **Merge-readiness: ⚠️ NOT YET** — P3's letter ("group headers render real titles") holds on ONE of the two surfaces. The one-field interface fix + a ~3-min two-surface re-probe closes it. (Editing note: the bracket worker hit the known parallel-same-file lost-update trap during pin edits and recovered atomically — documented.)
 
-Artifacts: `/tmp/jp2-wt/` (probe JSONs per surface, scripts, screenshots incl. `grouped-allwork-fallback.png`, boot logs).
+Artifacts: `<scratch>` (probe JSONs per surface, scripts, screenshots incl. `grouped-allwork-fallback.png`, boot logs).
 
 ### Landing artifacts for giter (worktree dirty set, 4 entries)
 1. `.agents/tester/RESULTS/2026-09-07-job-queue-mission-tree-e2e-verification.md` (arc appends incl. this)
@@ -443,14 +443,14 @@ Artifacts: `/tmp/jp2-wt/` (probe JSONs per surface, scripts, screenshots incl. `
 
 ## CLOSING GATE @ `670626a0` (2026-09-12, worktree) — **VERDICT: ✅ ALL PASS — mission-title fix verified on BOTH surfaces → merge proceeds**
 
-The `Work`-interface fix (`mission_id` carried through `workToJob()`) closes the e38dea27 split. Disposable `ensemble_wt_jp3` (boot line verified; dropped after; zero prod contact); daemon :8126 + FE :4221 (/tmp proxy override; zero LLM — dead base URL + kill-switches); drift-clean throughout.
+The `Work`-interface fix (`mission_id` carried through `workToJob()`) closes the e38dea27 split. Disposable `ensemble_wt_jp3` (boot line verified; dropped after; zero prod contact); daemon :8126 + FE :4221 (`<scratch>` proxy override; zero LLM — dead base URL + kill-switches); drift-clean throughout.
 
 | Surface | `/api/missions/{id}` fetches | Titled groups | Untitled fallback | Missionless bucket | 0 pageerrors |
 |---|---|---|---|---|---|
 | QUEUES | 5 fired | `JP3 Title Alpha` / `JP3 Title Beta` — DOM == API flat title, exact | `No mission context` (honest) | `developer · just now` (designed) | ✅ |
 | **ALL-WORK (kill-shot)** | **5 fired (was 0 @ e38dea27)** | same real titles, exact match | same | same | ✅ |
 
-Wire shape FLAT on both surfaces (no wrapper). Console: known bucket only (pre-existing Plane CSP environmental). Screenshots/probes: `/tmp/jp3-wt/` (per-surface grouped + expanded captures, seed, probe JSONs).
+Wire shape FLAT on both surfaces (no wrapper). Console: known bucket only (pre-existing Plane CSP environmental). Screenshots/probes: `<scratch>` (per-surface grouped + expanded captures, seed, probe JSONs).
 
 **Bracket**: `mission_tree_fe_targeted` @ `670626a0` — **PASS 116/116** (mission.service 14 + jobs bindings 89 + **work.model 13 NEW**; zero failures; sequential-edit discipline honored after the prior round's lost-update incident).
 

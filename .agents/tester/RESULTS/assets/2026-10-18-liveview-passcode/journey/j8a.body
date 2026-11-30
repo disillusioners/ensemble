@@ -30,12 +30,12 @@ button:hover { background: #1d4ed8; }
   <div class="wrap">
 <h1>Enter passcode</h1>
 <p>Enter the 6-character passcode to view this document.</p>
-<form method="post" action="/views/public/tmp-images/8f820b5fa8934ae19b9da54f9c040cab" autocomplete="off">
+<form method="post" action="/views/public<scratch>-images/8f820b5fa8934ae19b9da54f9c040cab" autocomplete="off">
   <label for="code">Passcode</label>
   <input type="text" id="code" name="code" inputmode="latin" pattern="[a-zA-Z0-9]{6}" maxlength="6" minlength="6" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
   <button type="submit">Submit</button>
 </form>
-<p class="note">Path: /tmp-images/8f820b5fa8934ae19b9da54f9c040cab</p>
+<p class="note">Path: <scratch>-images/8f820b5fa8934ae19b9da54f9c040cab</p>
 
   </div>
 </body>

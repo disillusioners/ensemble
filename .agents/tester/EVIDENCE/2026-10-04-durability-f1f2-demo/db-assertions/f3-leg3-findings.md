@@ -11,7 +11,7 @@
 - Default: True (lane enabled)
 
 ## LEG 3a: Kill-switch OFF boot
-- Wrapper invoked with `/tmp/f3-lane6-off.env` (contains `export SERVICES_REPORT_DELIVERY_RECOVERY_LANE_STUCK_WAKE=false`)
+- Wrapper invoked with `<scratch>` (contains `export SERVICES_REPORT_DELIVERY_RECOVERY_LANE_STUCK_WAKE=false`)
 - Constructor log: `lanes=[deferred=True, no_row_backstop=True, pending_age=True, recovery_retry=True, orphan=True, stuck_wake=False]`
 - /proc/<pid>/environ: `SERVICES_REPORT_DELIVERY_RECOVERY_LANE_STUCK_WAKE=false` ✓
 - Wedge PERSISTS ≥120s:

@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-05
 **Verifier:** tester (this lane's Phase-5 functional gate)
-**Branch / tree verified:** `feature/aegis-security-family` @ `eff1ff27fa237476af00878a3538428c47cdb30d` (worktree `/home/nea/ensemble-src-wt-aegis-security-family`)
+**Branch / tree verified:** `feature/aegis-security-family` @ `eff1ff27fa237476af00878a3538428c47cdb30d` (worktree `<worktree>`)
 **True pre-fix base:** `1f6898ae2889ff002b4656486f6be3ee1048b649` (= `origin/latest` at lane start; ancestor-verified). Lane = **24 commits** over base (`git rev-list --count`); committed diff = 47 files, +12235/−11.
 **Plan (locked, authority):** `.agents/shared/planning/aegis-security-family/phase5-plan.md` + `plan-overview.md` §"Verification gates" (:145-157).
 **Verdict: GO.** No lane-attributable blocker. Net-new deterministic reds = **0**. Two gates carry *disclosed pre-existing base debt* (B, D-2) and one carries a *disclosed stale-predicate tolerance* (H) — none is lane-attributable.
@@ -25,7 +25,7 @@
 | Scope | **Full plan scope executed** — no reduction (the plan is locked) |
 | Quick fixes by tester | **none** (verification-only phase; the only writes are `.agents/tester/**` documentation) |
 | Repo-file modifications by verification | **none** (evidence + this report + PACKS.md + LESSONS only) |
-| Live contact | **none** (:9797 / `/home/nea/agents-ensemble` / `ensemble_prod` / `releases/` / `state.json` untouched; boot used a scratch port + scratch DATA_DIR + `ensemble_dev`) |
+| Live contact | **none** (:9797 / `<abs-path>` / `ensemble_prod` / `releases/` / `state.json` untouched; boot used a scratch port + scratch DATA_DIR + `ensemble_dev`) |
 
 ## 2. Per-gate results
 
@@ -37,8 +37,8 @@ House method (FAILED-list **diff** of identical commands, not a raw count), exec
 
 | Leg | Tree | Collected | P / F / E / S / xf | Closure | Shards | Digest |
 |---|---|---|---|---|---|---|
-| HEAD | `eff1ff27f` (lane worktree) | 33,843 (1,145 deselected) | 33,037 / 444 / 22 / 334 / 6 | **exact** | 11 (greedy ≤3300 nodes) | `/tmp/aegis-head-ids.txt` — 466 BARE-IDs, sha256 `2ae2ea8e173693703f0a9e198d732d4c0293da82e7c51267da4bdc50e67e7cc0` |
-| BASE | `1f6898ae2` (separate worktree `/tmp/aegis-base-wt`) | 33,324 (1,145 deselected) | 32,507 / 455 / 25 / 331 / 6 | **exact** | 11 (rule re-derived at base) | `/tmp/aegis-base-ids.txt` — 480 BARE-IDs, sha256 `a7dc46fdfdd32fe11baa093c8939aa36dc8e9f02c99933b26fe9dfe08dd89198` |
+| HEAD | `eff1ff27f` (lane worktree) | 33,843 (1,145 deselected) | 33,037 / 444 / 22 / 334 / 6 | **exact** | 11 (greedy ≤3300 nodes) | `<scratch>` — 466 BARE-IDs, sha256 `2ae2ea8e173693703f0a9e198d732d4c0293da82e7c51267da4bdc50e67e7cc0` |
+| BASE | `1f6898ae2` (separate worktree `<scratch>`) | 33,324 (1,145 deselected) | 32,507 / 455 / 25 / 331 / 6 | **exact** | 11 (rule re-derived at base) | `<scratch>` — 480 BARE-IDs, sha256 `a7dc46fdfdd32fe11baa093c8939aa36dc8e9f02c99933b26fe9dfe08dd89198` |
 
 * Same command form both legs: per-variable env scrub (never the `env -u POSTGRES_*` glob no-op) + `OPENAI_BASE_URL=http://127.0.0.1:9/v1` stub + `QUEUE_LLM_RETRY_*=1` + `PYTHONDONTWRITEBYTECODE=1`; `timeout 1750` per shard; `-p no:cacheprovider -q --tb=line -rEf --timeout=30 -n auto`; no `-x`; verdict greps on FILES.
 * No shard death, no rc=124, no mid-shard timeout → **zero gaps**; projection guard: 1,035-1,101 nodes/min measured → ~32 min projected vs 90-min advisory (no breach). HEAD wall ≈35 min, BASE wall ≈71 min (isolation runs dominated).
@@ -98,7 +98,7 @@ No empty allow-list, no `mcp_full_access` anywhere → matches DP1 exactly.
 |---|---|
 | anchors | PASS — HEAD `eff1ff27f`, branch correct, base is ancestor, lane = 24 commits, diff 47 files (+12235/−11) |
 | scope complement | PASS-W-DISCLOSURE — complement (13) = planning set (12) **+ `.agents/tidier/notes.md`** |
-| secret scan (R5 fail-closed) | PASS — `git diff 1f6898ae2..HEAD > /tmp/aegis-diff.txt` rc=0 (12,567 lines / 897,110 B) then `grep -nE 'sk-(proj|ant)-|BEGIN [A-Z ]*PRIVATE KEY'` → **zero hits**; broader shape sweep → zero. Conclusive, not vacuous |
+| secret scan (R5 fail-closed) | PASS — `git diff 1f6898ae2..HEAD > <scratch>` rc=0 (12,567 lines / 897,110 B) then `grep -nE 'sk-(proj|ant)-|BEGIN [A-Z ]*PRIVATE KEY'` → **zero hits**; broader shape sweep → zero. Conclusive, not vacuous |
 | worker byte-identity | PASS — `git diff --stat BASE..HEAD -- agents/worker/` empty; tree object `bbf3b8a6672eb61eb396321b9efa39a1d6d4462f` identical at both revs (6 files) |
 | artifact scan | PASS — zero corpus/crash/dump/log/db/screenshot paths; one disclosed name-hit = `planning/aegis-security-family/research-findings.md` (a planning **document**, not an artifact); content-level vocabulary hits are the lane's **off-repo runtime layout prose** (findings live at `$HOME/.local/state/aegis/engagements/<id>/`) |
 | foreign-file hygiene | PASS — `install-audit.jsonl` is **working-tree-only** (0 hits in the committed diff), sha `ab417083…` unchanged pre/post, `git status --porcelain` identical at start and end (single foreign entry) |
@@ -122,9 +122,9 @@ Accepted-as-disclosed by leader/council and carried unchanged: rare bash trap-pa
 | R1 | `SEALED_SHA_BASELINES` map stale for 4 entries (ari/workflow.md, ari/rule.md, daemon/sources/registry.py, daemon/constants.py) — base-proven tripwire; needs the seal re-pin ceremony (a release-lane write) | release / seal lane |
 | R2 | Charter + developer prompt debt: 3 bare-`.md` token hits + 2 odd-fence-count files; plus **param-id instability** (parametrize on repo-relative path so future agent additions stop shifting ids and re-opening this diff every time) | prompt-debt lane |
 | R3 | `daemon/persistence.py:326` checkpointer log prints **file-config** values while the effective DSN is env-first → a **false prod-contact signal** for any future fence that trusts that line (use `pg_stat_activity`) | mechanical-file lane |
-| R4 | Orphan base worktree `/tmp/ensemble-src-wt-aegis-base` (registered, duplicate of the base sha) left by the wedged first base-leg worker | reaped by this lane's cleanup |
+| R4 | Orphan base worktree `<scratch><worktree>` (registered, duplicate of the base sha) left by the wedged first base-leg worker | reaped by this lane's cleanup |
 | R5 | `test_leader_team_members_length_16` — function name stale while the pin now asserts 17 (cosmetic) | owner of `tests/unit/test_maintenancer_agent.py` |
-| R6 | `/tmp/aegis-base-wt` intentionally left registered as the **replay fixture** (`git worktree remove` rc=128: untracked `.venv`; not forced) — removal is a deliberate, documented retention, not an oversight | this lane (retained) |
+| R6 | `<scratch>` intentionally left registered as the **replay fixture** (`git worktree remove` rc=128: untracked `.venv`; not forced) — removal is a deliberate, documented retention, not an oversight | this lane (retained) |
 
 ## 6. Open questions for the orchestrator (leader) — decisions routed back through you
 
@@ -157,7 +157,7 @@ Accepted-as-disclosed by leader/council and carried unchanged: rare bash trap-pa
 
 ## 9. Fence discipline (this gate)
 
-* Live install untouched throughout (:9797 / `/home/nea/agents-ensemble` / `ensemble_prod` / `releases/` / `state.json`); the one boot used a **scratch port (18090)**, a **scratch DATA_DIR**, `ensemble_dev`, and `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` **pinned explicitly** (verified from `/proc/<pid>/environ`; the sibling lane's live pytest workers all survived the boot).
+* Live install untouched throughout (:9797 / `<abs-path>` / `ensemble_prod` / `releases/` / `state.json`); the one boot used a **scratch port (18090)**, a **scratch DATA_DIR**, `ensemble_dev`, and `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` **pinned explicitly** (verified from `/proc/<pid>/environ`; the sibling lane's live pytest workers all survived the boot).
 * Per-variable env scrub on every invocation; ambient was **live-poisoned** in the agent shell (`POSTGRES_DB=ensemble_prod`, `PORT=9797`, `ENSEMBLE_SELF_ENV=live`, `ENSEMBLE_UPGRADE_LIVE=1`) and was neutralised each time.
 * Foreign `install-audit.jsonl` preserved: the HEAD-leg run appended 27 KMS-audit rows to the lane copy and the BASE-leg run grew the base copy — **both restored byte-exact** from pre-run snapshots (sha re-verified); `git status --porcelain` identical at every worker's start/end.
 * No `git add -A`, no `git stash`, no `git clean`, no `checkout --` in the lane worktree; no commits/pushes by any verification worker; no production or prompt file modified by the verification lane.
@@ -176,16 +176,16 @@ Accepted-as-disclosed by leader/council and carried unchanged: rare bash trap-pa
 
 ## 11. Artifacts (local, on the gate host)
 
-`/tmp/aegis-head-full.log` · `/tmp/aegis-head.txt` (GREP-FULL 519) · `/tmp/aegis-head-ids.txt` (canonical 466, sha `2ae2ea8e…`) · `/tmp/aegis-head-gateA/` (shards, progress, isolation logs) · `/tmp/aegis-base-full.log` · `/tmp/aegis-base-ids.txt` (canonical 480, sha `a7dc46fd…`) · `/tmp/aegis-base-gateA/GATE-A-BASE-LEG-REPORT.md` · `/tmp/aegis-netnew-head-only.txt` · `/tmp/aegis-base-only.txt` · `/tmp/aegis-verdict/sweep_digest_verdict.log` · `/tmp/aegis-iso/{head,base}.results.tsv` · `/tmp/aegis-boot.log` · `/tmp/aegis-census.json` · `/tmp/aegis-e1-*.log` · `/tmp/aegis-mut{1,2}-*.log` · `/tmp/aegis-scope-complement.txt` · `/tmp/aegis-scope-planning.txt` · `/tmp/aegis-diff.txt`
+`<scratch>` · `<scratch>` (GREP-FULL 519) · `<scratch>` (canonical 466, sha `2ae2ea8e…`) · `<scratch>` (shards, progress, isolation logs) · `<scratch>` · `<scratch>` (canonical 480, sha `a7dc46fd…`) · `<scratch>` · `<scratch>` · `<scratch>` · `<scratch>` · `<scratch>{head,base}.results.tsv` · `<scratch>` · `<scratch>` · `<scratch>*.log` · `<scratch>{1,2}-*.log` · `<scratch>` · `<scratch>` · `<scratch>`
 
 Replay recipe (no re-collection needed):
 ```
-cd /tmp/aegis-base-wt && .venv/bin/python -m pytest -p no:cacheprovider \
-  $(cat /tmp/aegis-base-gateA/shards/shard-NN.txt) -q --tb=line -rEf --timeout=30 -n auto
+cd <scratch> && .venv/bin/python -m pytest -p no:cacheprovider \
+  $(cat <scratch>) -q --tb=line -rEf --timeout=30 -n auto
 # fence: per-variable env -u POSTGRES_*/PG*/ENSEMBLE_* + OPENAI_BASE_URL=http://127.0.0.1:9/v1
 #        + QUEUE_LLM_RETRY_*=1 + PYTHONDONTWRITEBYTECODE=1 ; timeout 1750
-# diff:  LC_ALL=C comm -13 /tmp/aegis-base-ids.txt /tmp/aegis-head-ids.txt
-#        LC_ALL=C comm -23 /tmp/aegis-base-ids.txt /tmp/aegis-head-ids.txt
+# diff:  LC_ALL=C comm -13 <scratch> <scratch>
+#        LC_ALL=C comm -23 <scratch> <scratch>
 ```
 
 ---

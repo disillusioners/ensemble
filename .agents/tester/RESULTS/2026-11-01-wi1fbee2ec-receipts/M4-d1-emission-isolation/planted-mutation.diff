@@ -1,5 +1,5 @@
---- /tmp/wi1fbee2ec-receipts/M4-d1-emission-isolation/original.child_reports.py	2026-11-01 16:12:33.693396669 +0000
-+++ /home/nea/ensemble-src-wt-obligation/daemon/services/child_reports.py	2026-11-01 16:12:33.748397859 +0000
+--- <scratch>	2026-11-01 16:12:33.693396669 +0000
++++ <worktree>/daemon/services/child_reports.py	2026-11-01 16:12:33.748397859 +0000
 @@ -2816,26 +2816,11 @@
              # happens BEFORE the ``> 0`` comparison (a Mock
              # comparison raises TypeError, which would masquerade as

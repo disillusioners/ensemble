@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-26
 **Commission:** TEST & VERIFY `fix/embedding-gzip-exemption` — Debug-workflow close-out (original symptom must be proven dead, not just suites green)
-**Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-embed-gzip` (branch `fix/embedding-gzip-exemption`)
+**Worktree:** `<abs-path>` (branch `fix/embedding-gzip-exemption`)
 **Fix under test:** `ce644d4a` ("fix: exempt embedding path from gzip request transport"), base v0.15.2 @ `139ba352`, 1-commit-clean lineage (verified: merge-base, tag `v0.15.2` points at base, no side-commits)
 **Worker instances:** W1 `ca3064db` (verify+census, infra) · W2 `688b9d0c` (pack creation, infra) · W3 `f53006e5` (consumers pack, test-pack-execution) · W4 `6727f981` (gzip pack, test-pack-execution) · W5 `44a65efa` (wire repro + quick-fix, mock-test/quick-fix) · W6 final commit (infra)
 
@@ -43,7 +43,7 @@ Both runs: drift-pin green (branch `fix/embedding-gzip-exemption`; `139ba352` ve
 
 ## Task 2 — Original-scenario repro, red→green (closure proof)
 
-**Method.** Local strict embeddings server (ports 18771 green / 18772 red, mock range 10000-19999) that emulates direct OpenAI `/embeddings` exactly: any gzip body (`Content-Encoding: gzip` or gzip magic `1f 8b`) → HTTP 400 `{"error":{"message":"We could not parse the JSON body of your request...","type":"invalid_request_error",...}}`; valid JSON → 200 embeddings-shaped response. The REAL code path (`SkillEmbeddingService.embed_text` → `_do_embed_call` → `openai.OpenAI(...)`) is driven with `request_gzip=True` and base_url pointed at the server; no HTTP-layer monkeypatching (construction discipline preserved the wire proof). RED side runs in an isolated temp linked worktree (`git worktree add /tmp/embed-gzip-red-139ba352 139ba352`) — the fix worktree's git state was NEVER mutated; temp worktree removed + pruned after.
+**Method.** Local strict embeddings server (ports 18771 green / 18772 red, mock range 10000-19999) that emulates direct OpenAI `/embeddings` exactly: any gzip body (`Content-Encoding: gzip` or gzip magic `1f 8b`) → HTTP 400 `{"error":{"message":"We could not parse the JSON body of your request...","type":"invalid_request_error",...}}`; valid JSON → 200 embeddings-shaped response. The REAL code path (`SkillEmbeddingService.embed_text` → `_do_embed_call` → `openai.OpenAI(...)`) is driven with `request_gzip=True` and base_url pointed at the server; no HTTP-layer monkeypatching (construction discipline preserved the wire proof). RED side runs in an isolated temp linked worktree (`git worktree add <scratch> 139ba352`) — the fix worktree's git state was NEVER mutated; temp worktree removed + pruned after.
 
 ### RED @ base `139ba352` (pre-fix) — original 400 symptom REPRODUCED
 ```

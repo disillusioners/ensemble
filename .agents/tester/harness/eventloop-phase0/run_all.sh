@@ -105,10 +105,10 @@ unset ENSEMBLE_UPGRADE_LIVE ENSEMBLE_SELF_ENV
 # certified venv, else uv (off-PATH on this host — full path given).
 if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
     PY="$REPO_ROOT/.venv/bin/python"
-elif [ -x "/home/nea/ensemble-src/.venv/bin/python" ]; then
-    PY="/home/nea/ensemble-src/.venv/bin/python"
-elif [ -x "/home/nea/.local/bin/uv" ]; then
-    PY="/home/nea/.local/bin/uv run python"
+elif [ -x "<canonical-venv>" ]; then
+    PY="<canonical-venv>"
+elif [ -x "<abs-path>" ]; then
+    PY="<abs-path> run python"
 else
     echo "FAIL: no certified interpreter found" >&2
     exit 1

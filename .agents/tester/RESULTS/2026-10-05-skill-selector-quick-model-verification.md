@@ -5,7 +5,7 @@
 Requirement closure: *"Update the skill selector to use the 'quick' model, with 'quick' as the model-name default."* — **CLOSED.** Unconfigured selector resolves `"quick"`; `SKILL_EVOLUTION_SELECTOR_MODEL` override wins; main `OPENAI_MODEL` proven NOT consulted on the selector path (end-to-end, live-value probe); skill-keeper evolution/analysis model config untouched (diff-verified).
 
 - Branch: `feature/skill-selector-quick-model` @ `4df0b10038ba172113c4b37b5353869bbe99ece4` (verified), base `ac1bf7b9`, commits `b178d5c5` (code+tests, 7 paths, +161/−6) + `4df0b100` (docs-only, 3 paths, +5/−0).
-- Workers: f443604b (git-hygiene), 0b719e4b (pack-config), 8c61a534 (pack-search), 9c6dc90d (gap-analysis), c2e10a2d (parent-baseline), 752e3b8b (behavioral). Artifacts: `/tmp/ens-selsel/`.
+- Workers: f443604b (git-hygiene), 0b719e4b (pack-config), 8c61a534 (pack-search), 9c6dc90d (gap-analysis), c2e10a2d (parent-baseline), 752e3b8b (behavioral). Artifacts: `<scratch>`.
 - Repo held READ-ONLY: zero tracked-file modifications, zero commits by this commission.
 
 ## Scope Decision
@@ -35,7 +35,7 @@ Selector-specific tests, all green by execution:
 
 Unpinned-gap scan (read-only, worker 9c6dc90d) found exactly ONE residual gap — the end-to-end real-`Config`→manager-dict→`_llm_select` no-leak chain — closed by the behavioral pack above. No duplication of already-pinned cases.
 
-## 3. Pre-existing failures — base-proven at `ac1bf7b9` (worktree `/tmp/ens-selsel-parent`, import-verified cwd-first, removed after)
+## 3. Pre-existing failures — base-proven at `ac1bf7b9` (worktree `<scratch>`, import-verified cwd-first, removed after)
 
 All 5 HEAD failures have identical test ids + identical error signatures at parent → PRE-EXISTING; **0 branch-caused failures**. Matches the dev's stash-baseline claim independently.
 
@@ -54,7 +54,7 @@ Parent config-file leg: 2F/10P (vs HEAD 2F/14P — the +4 delta is exactly the b
 - `git diff-tree -r --name-only ac1bf7b9..HEAD` = **exactly the 10 expected paths**, 0 missing / 0 unexpected.
 - `4df0b100` stat: exactly 3 paths (`.env.example` +3, `CHANGELOG.md` +1, `docs/skill-evolution.md` +1), **5 insertions, 0 deletions, no code files** — docs-only confirmed.
 - Dirty worktree files (`.agents/approver/*`, `.agents/tester/*`, `_PROVENANCE_READ_STATUS=unreadable`) appear in **no commit** (grep-swept the committed diff).
-- Branch/HEAD verified before every pack run; `import daemon` resolved to `/home/nea/ensemble-src/daemon` in all legs (editable-install trap guard).
+- Branch/HEAD verified before every pack run; `import daemon` resolved to `<abs-path>/daemon` in all legs (editable-install trap guard).
 
 ## 5. Evolution/analysis model config untouched (diff-verified)
 
@@ -79,10 +79,10 @@ Parent config-file leg: 2F/10P (vs HEAD 2F/14P — the +4 delta is exactly the b
 
 | Pack | Location | Scope | Last Run | Status |
 |---|---|---|---|---|
-| `skill_evol_config_unit_test` (ad-hoc) | /tmp/ens-selsel/skill_evol_config_unit_test.sh | tests/test_skill_evolution_config.py full file | 2026-10-05 @ 4df0b100 | ✅ PASS (14P/2F, both base-proven) |
-| `skill_search_service_unit_test` (ad-hoc) | /tmp/ens-selsel/skill_search_service_unit_test.sh | tests/services/test_skill_search_service.py full file | 2026-10-05 @ 4df0b100 | ✅ PASS 34/34 |
-| `selector_parent_baseline_test` (ad-hoc, attribution leg) | /tmp/ens-selsel/selector_parent_baseline_test.sh | 2 files @ HEAD vs ac1bf7b9 | 2026-10-05 | ✅ 5/5 PRE-EXISTING, 0 branch-caused |
-| `selector_e2e_leak_behavior_test` (ad-hoc) | /tmp/ens-selsel/selector_e2e_leak_behavior_test.sh | real Config→manager-dict→real `_llm_select` leak probe | 2026-10-05 @ 4df0b100 | ✅ PASS (3 PASS legs + 1 SKIP-known-env) |
+| `skill_evol_config_unit_test` (ad-hoc) | `<scratch>` | tests/test_skill_evolution_config.py full file | 2026-10-05 @ 4df0b100 | ✅ PASS (14P/2F, both base-proven) |
+| `skill_search_service_unit_test` (ad-hoc) | `<scratch>` | tests/services/test_skill_search_service.py full file | 2026-10-05 @ 4df0b100 | ✅ PASS 34/34 |
+| `selector_parent_baseline_test` (ad-hoc, attribution leg) | `<scratch>` | 2 files @ HEAD vs ac1bf7b9 | 2026-10-05 | ✅ 5/5 PRE-EXISTING, 0 branch-caused |
+| `selector_e2e_leak_behavior_test` (ad-hoc) | `<scratch>` | real Config→manager-dict→real `_llm_select` leak probe | 2026-10-05 @ 4df0b100 | ✅ PASS (3 PASS legs + 1 SKIP-known-env) |
 
 ## New failures found: NONE
 
@@ -92,13 +92,13 @@ Parent config-file leg: 2F/10P (vs HEAD 2F/14P — the +4 delta is exactly the b
 
 ## 🟢 VERDICT: READY-TO-PUSH
 
-Merge commit `7dc927a9` (parents `39036550` + `1879bfad` — verified via `git log --format="%H %P" -1`). Workers: d7664100 (static), 8d43bbb3 (config pack), 02a94ecc (search pack). Logs: `/tmp/ens-selsel/merge_*`.
+Merge commit `7dc927a9` (parents `39036550` + `1879bfad` — verified via `git log --format="%H %P" -1`). Workers: d7664100 (static), 8d43bbb3 (config pack), 02a94ecc (search pack). Logs: `<scratch>*`.
 
 1. **HEAD/parents**: `latest` @ `7dc927a9668426b0b954b948309c3952c9ca0851`, parents exactly `39036550` + `1879bfad`. ✓
 2. **Merged `skill_llm_config` block (manager.py:1510-1532)**: `"selector_model": self.config.skill_evolution.selector_model` present at :1519; dict balanced, all-unique keys, comma-clean; selector addition is a pure 5-line insertion between `model` and `model_vision`. Chat-tab side's manager.py change confined to `list_instances` (~:11997, purely additive `source` param) — ~10k lines away, different function/scope, no encroachment. ✓
 3. **Pack re-runs on merged latest**:
    - `tests/services/test_skill_search_service.py`: **34P/0F/0E/0S**, `TestSelectorModelResolution` 3/3 — exact match to pre-merge. ✓
    - `tests/test_skill_evolution_config.py`: **14P/2F/0E/0S**, both failures MATCH-EXPECTED (F1 ambient `SKILL_EVOLUTION_EMBEDDING_BASE_URL`; F2 `ab_sample_size` 20-vs-10) — byte-identical signatures to the pre-merge run (and base-proven pre-existing at `ac1bf7b9` in the main verification). Selector tests green: YamlMirror 3/3, EnvOverride incl. `test_env_override_selector_model`. ✓
-4. **Import sanity**: `daemon` + `daemon.config` + `daemon.services.skill_search_service` import cleanly, resolve to `/home/nea/ensemble-src/daemon`; `py_compile` on manager.py/config.py/skill_search_service.py exit 0. ✓
+4. **Import sanity**: `daemon` + `daemon.config` + `daemon.services.skill_search_service` import cleanly, resolve to `<abs-path>/daemon`; `py_compile` on manager.py/config.py/skill_search_service.py exit 0. ✓
 
 **New failures vs pre-merge baseline: NONE.** Push gate satisfied.

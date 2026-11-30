@@ -14,7 +14,7 @@ queue-selection bug**.
 ### Root cause
 The spec hardcodes:
 ```ts
-const INSTANCE_ID = 'eb79d594-648f-400e-8df8-30893de1ef80';
+const INSTANCE_ID = '<uuid>';
 ```
 This is the *target* instance, which is now in `waiting_children` status (not
 `idle`). The queue selector is conditionally rendered only when:

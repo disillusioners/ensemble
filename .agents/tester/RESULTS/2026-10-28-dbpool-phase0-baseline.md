@@ -4,7 +4,7 @@
 - **Measured at base:** `19fc11c8b52239813fd91327ee0c1961c5b6fc87` (= `origin/latest` = the staged **v0.27.11** soak-gate tree).
 - **Measured by:** tester (this report). **MEASUREMENT + EVIDENCE ONLY — no production code was implemented or changed.**
 - **Branch:** `tester/dbpool-phase0-baseline` (evidence only; no code changes).
-- **Worktree:** `/home/nea/ensemble-src-wt-dbpool-phase0` (separate from the lane worktree `/home/nea/ensemble-src-wt-dbpool-idletxn`).
+- **Worktree:** `<worktree>` (separate from the lane worktree `<worktree>`).
 - **Date:** 2026-10-28.
 - **Verdict:** **5/5 targets measured.** Four of the five produced results that **change a plan premise**; the fifth closed an open question the plan had left as OQ-1.
 
@@ -18,8 +18,8 @@ is therefore **documentation-only**. This report replaces those claims with meas
 
 | Item | Value |
 |---|---|
-| PostgreSQL | 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1), local `127.0.0.1:5432` |
-| Python | 3.13.15 — `/home/nea/ensemble-src/.venv/bin/python` (certified) |
+| PostgreSQL | 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1), local `<host>:<pg-port>` |
+| Python | 3.13.15 — `<canonical-venv>` (certified) |
 | psycopg / SQLAlchemy / asyncpg | 3.3.4 / 2.0.48 / 0.31.0 |
 | Scratch DB | `ensemble_dbpool_scratch_phase0`, owned by throwaway role `dbpool_phase0` |
 | Harness | `.agents/tester/harness/dbpool-phase0/` (NOT SHIPPED), raw output in `raw/` |

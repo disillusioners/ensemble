@@ -81,7 +81,7 @@
 | Check | Result |
 |-------|--------|
 | Frontend build | ✅ Success (~2.5s) |
-| Dev server start | ✅ Started on localhost:4199 |
+| Dev server start | ✅ Started on `<host>`:`<port>` |
 | Root route (/) | ✅ 200 |
 | Jobs route (/jobs) | ✅ 200 |
 | JS bundles | ✅ main.js present |

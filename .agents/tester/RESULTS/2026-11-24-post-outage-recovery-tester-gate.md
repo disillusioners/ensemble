@@ -115,7 +115,7 @@ Both throwaway worktrees removed + pruned (`worktree list | grep -c por-gate` = 
 
 ## §3 Deliverable 3 — THREE-SHAPE REPRO EXECUTION (worker `4243b412`, skill `test-pack-execution`)
 
-Evidence: `/tmp/por-repro-evidence/` (28 files). HEAD re-attested at `ee27ae970`: **107/107 PASS**.
+Evidence: `<scratch>` (28 files). HEAD re-attested at `ee27ae970`: **107/107 PASS**.
 
 | Shape | Pin file(s) | HEAD | BASE | Classification |
 |---|---|---|---|---|

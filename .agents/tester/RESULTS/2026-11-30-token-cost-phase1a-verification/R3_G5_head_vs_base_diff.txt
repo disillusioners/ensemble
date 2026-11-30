@@ -1,0 +1,2 @@
+DIFF comparable_cells=108 mismatches=0
+VERDICT=IDENTICAL

@@ -42,7 +42,7 @@ worktree (`POSTGRES_DB=ensemble_dev`, `DAEMON_PORT=8079`, `ENSEMBLE_SELF_ENV=dev
 → `uv sync --frozen --python 3.13.3` → import proof (`daemon.__file__` resolves **inside** the leg tree)
 → post-run `git status --porcelain` empty → `git worktree remove` (no `--force`).
 
-Shared evidence tree for the original tip: `/tmp/pr1-frozen-01` @ `5fce2dbdd`.
+Shared evidence tree for the original tip: `<scratch>` @ `5fce2dbdd`.
 
 **Interpreter:** CPython **3.13.3** in every leg (`uv sync --frozen --python 3.13.3`, per-tree venv, never
 the shared/system python). `uv.lock` unchanged everywhere (`--frozen` held).
@@ -101,9 +101,9 @@ body-equality)**; the commit's comment block and runbook prose are **uncovered**
 
 ## 5. Live confirm (read-only — `curl` / `ls` / `stat` only; `stop-ensemble.sh` never executed)
 
-- `GET http://localhost:9797/livez` → **HTTP 200** `{"status":"alive","version":"0.29.16"}`
-- `GET http://localhost:9797/readyz` → **HTTP 200** `{"status":"ready"}` — components `database/queue_freshness/services/checkpoint_saver` all `true`, `reasons: []`, `draining: false`
-- `/Users/nguyenminhkha/agents-ensemble/scripts/stop-ensemble.sh` → present, mode **`-rwxr-xr-x`** (executable bit SET), 43468 bytes, mtime 2026-11-11 04:50:49 — metadata only
+- `GET http://<host>:<port>/livez` → **HTTP 200** `{"status":"alive","version":"0.29.16"}`
+- `GET http://<host>:<port>/readyz` → **HTTP 200** `{"status":"ready"}` — components `database/queue_freshness/services/checkpoint_saver` all `true`, `reasons: []`, `draining: false`
+- `<abs-path>` → present, mode **`-rwxr-xr-x`** (executable bit SET), 43468 bytes, mtime 2026-11-11 04:50:49 — metadata only
 
 No writes, no execution, no daemon/promote/upgrade/journal/pending-op operation, no process kill; ports
 8088 and 9797 untouched.
@@ -116,7 +116,7 @@ No writes, no execution, no daemon/promote/upgrade/journal/pending-op operation,
 - **F-4 — gate-integrity incident (process, not product).** The commissioned "frozen" worktree was a live dev surface: uncommitted WIP appeared in the three files under test mid-run, was `git add`-ed, then committed as `add499b93`. Legs whose validity depends on the tree state were re-run in detached evidence worktrees; legs whose subject bytes were provably stable (stop-ownership, watchdog, launcher) stand at `5fce2dbdd` with hash/timestamp evidence. **Recommend: gate legs run in a detached worktree at the pinned commit, and pin the subject by sha256 rather than by porcelain.**
 - **F-5 — pack defect (pre-existing, not PR1): `tests/packs/preflight_ceremony_readiness_test.sh:328` uses `sed -i -E` — BSD sed consumes `-E` as the in-place backup suffix** (stray `t.txt-E` artifact), the script is then parsed as BRE and dies (`RE error: braces not balanced`). Structurally RED on macOS with or without a plant. Fix: `sed -i.bak -E '…'; rm -f f.bak` (or a Python/`perl` edit). **Out of PR1 scope** (PR1 touches no `tests/packs/`).
 - **F-6 — latent FALSE PASS in the same pack.** `E2`'s discriminator (`grep -qi 'watchdog' && rc=78`) is satisfied by the **honored** branch as well (`promote.sh` prints "watchdog" in both branches), so with the fixture never actually unarmed E2 reports ok while proving nothing. `E2b` already uses the correct discriminator (`grep -q 'watchdog token honored' && ! grep -q 'NOT armed'`). Tighten E2 to match. Also out of PR1 scope.
-- **F-7 — resource hygiene.** The launcher pack leaves 122 `/tmp/launcher-*` dirs and **289 orphaned `sleep` processes** (known class `awk-01-watchdog-process-leak`, `ulimit -u` 2666) — fork exhaustion is a self-DoS risk for repeat runs. Left in place (not killed).
+- **F-7 — resource hygiene.** The launcher pack leaves 122 `<scratch>*` dirs and **289 orphaned `sleep` processes** (known class `awk-01-watchdog-process-leak`, `ulimit -u` 2666) — fork exhaustion is a self-DoS risk for repeat runs. Left in place (not killed).
 
 ## 7. Row text for the PACKS.md single writer (not applied by the tester — read-only gate)
 
@@ -126,7 +126,7 @@ No writes, no execution, no daemon/promote/upgrade/journal/pending-op operation,
 | `upgrade_tool_interlock_unit_test` | `timeout 300 bash test/packs/upgrade_tool_interlock_unit_test.sh` | P2.2 tools: system_upgrade surface + journal/lock/nonce interlocks; arm-preflight tokens | 2026-11-11 @ `add499b93` | ✅ **302P/1S** clean-tree run, 37 s. Baseline note: the same commit's **dirty-tree** run also reads 302P/1S because the dirty tree already carried `add499b93`'s tests — the clean 5fce2dbdd baseline is 299P/1S |
 | `stop_ownership_unit_test` | `timeout 300 bash test/packs/stop_ownership_unit_test.sh` | stop-ensemble.sh ownership scoping | 2026-11-11 @ `5fce2dbdd` | ✅ 43/43 in 19 s |
 | `watchdog_watcher_unit_test` | `timeout 300 bash test/packs/watchdog_watcher_unit_test.sh` | watchdog-watcher observation-only latch | 2026-11-11 @ `5fce2dbdd` | ✅ 90/90 in 8 s (fixture ports 19139/19140 freed) |
-| `test_launcher` | `timeout 300 env -u <19 vars> bash tests/test_launcher.sh` | 8x sweep pins + chain/halt gates | 2026-11-11 @ `5fce2dbdd` | ✅ 417P/**1F (quarantined `8b-c2`)**/1S, 33/33 sections, 93 s — branch reachability nil; leaves 122 /tmp dirs + 289 orphan sleeps (`awk-01-watchdog-process-leak`) |
+| `test_launcher` | `timeout 300 env -u <19 vars> bash tests/test_launcher.sh` | 8x sweep pins + chain/halt gates | 2026-11-11 @ `5fce2dbdd` | ✅ 417P/**1F (quarantined `8b-c2`)**/1S, 33/33 sections, 93 s — branch reachability nil; leaves 122 <scratch> dirs + 289 orphan sleeps (`awk-01-watchdog-process-leak`) |
 ```
 
 ## 8. Open questions for the leader
@@ -135,13 +135,13 @@ No writes, no execution, no daemon/promote/upgrade/journal/pending-op operation,
 2. **Pack-hardening lane:** F-5 (`sed -i -E` portability) and F-6 (E2 false pass) are pack-only fixes — own lane, no product change, macOS baseline re-anchor 40/0 → 39/1.
 3. **Matrix cap:** the mutation pack's own internal budget is 400 s per invocation while the house cap is 300 s — subset A ran at 294 s (98 % of cap). Splitting the 11 legs into ≤5-leg subsets (or a dedicated cap) keeps the matrix inside the discipline.
 
-## 9. Artifacts (retained in /tmp)
+## 9. Artifacts (retained in `<scratch>`)
 
-`/tmp/pr1-frozen-01` (evidence tree @5fce2dbdd) · `/tmp/pr1-sedshim-1309536699/sed` (BSD-sed shim) ·
-`/tmp/pr1-muta2-1309536699.tsv`, `/tmp/pr1-mutb2-b.tsv` (matrix digests @5fce2dbdd) ·
-`/tmp/pr1-tip-muta-ta-132140.tsv`, `/tmp/pr1-tip-mutb-tb1.tsv` (matrix digests @add499b93) ·
-`/tmp/pr1-tip-ceremony-t0617a-leg{A,B}{,-shim}.log` · `/tmp/pr1-tip-py-w01-run.log` ·
-`/tmp/pr1-base-ceremony-out/` (base-leg evidence).
+`<scratch>` (evidence tree @5fce2dbdd) · `<scratch>` (BSD-sed shim) ·
+`<scratch>`, `<scratch>` (matrix digests @5fce2dbdd) ·
+`<scratch>`, `<scratch>` (matrix digests @add499b93) ·
+`<scratch>{A,B}{,-shim}.log` · `<scratch>` ·
+`<scratch>` (base-leg evidence).
 
 ## 10. Overall status
 

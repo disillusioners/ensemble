@@ -20,13 +20,13 @@ All releases built from the SAME tagged tree (`50a85ab9`, lightweight LOCAL tags
 
 ## 1. Clean cycle on demo (Exit Criterion 1 + T10 item 1) — PASS
 
-**Promote vA (first-ever promote; flat→staged seam):** transcript `/tmp` capture, verbatim key lines:
+**Promote vA (first-ever promote; flat→staged seam):** transcript `<scratch>` capture, verbatim key lines:
 
 ```
-upgrade-promote[demo]: resolved env: target=demo dir=/Users/nguyenminhkha/agents-ensemble-demo port=7979 db=ensemble_demo
+upgrade-promote[demo]: resolved env: target=demo dir=<abs-path> port=7979 db=ensemble_demo
 upgrade-promote[demo]: txn open: promote target=v0.10.5-p2.1-e2e1 pid=90505 (outer window 600s from txn start)
 stop-ensemble: launcher-owned stop: TERMinG launcher(s) ONLY (single TERM, forwarded to daemon): 12146
-stop-ensemble: done — /Users/nguyenminhkha/agents-ensemble-demo is stopped
+stop-ensemble: done — <abs-path> is stopped
 upgrade-promote[demo]: launcher swapped from release v0.10.5-p2.1-e2e1 (stopped window)
 upgrade-promote[demo]: current -> releases/v0.10.5-p2.1-e2e1 (atomic flip)
 upgrade-promote[demo]: livez OK:  {"status":"alive","uptime_seconds":1.98…,"version":"0.10.5"}
@@ -55,8 +55,8 @@ upgrade-promote[demo]: promote complete — demo serves 0.10.5 on :7979    EXIT:
 
 ```
 2026-08-23T05:18:58+0700 launcher[92032]: journal sweep: in_flight promote txn (target=v0.10.5-p2.1-e2e1) is fresh (2s ≤ 600s) — leaving alone
-2026-08-23T05:18:58+0700 launcher[92032]: starting: /Users/nguyenminhkha/agents-ensemble-demo/current/ensemble-prod
-(prior flat-era boots: "…launcher[12146]: starting: /Users/nguyenminhkha/agents-ensemble-demo/ensemble-prod")
+2026-08-23T05:18:58+0700 launcher[92032]: starting: <abs-path>
+(prior flat-era boots: "…launcher[12146]: starting: <abs-path>")
 ```
 
 **Staged launcher deployed + sweep wiring live:** promote-time `launcher_swap` made deployed launcher ≡ staged release launcher ≡ repo tip — sha256 `37d538b2df506748946552e35bb6b1f4578217dc97b7dd7c832526b4a0a216b4` ×3 (deployed / `releases/v0.10.5-p2.1-e2e2/launcher.sh` / repo; pre-drill deployed launcher was `b52169ab…` sweep-stub era). 7 sweep-deferral lines across the drill's restarts, covering both txn kinds:

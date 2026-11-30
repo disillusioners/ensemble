@@ -184,10 +184,10 @@ The 4 critical targets (C1, PG, E2E, grep) all pass cleanly. The degraded criter
 - `.agents/tester/PACKS.md` (4 new Phase 7 entries + summary update)
 
 ## Test Logs
-- `/tmp/phase7_postgres_test.log`
-- `/tmp/phase7_e2e_test{1,2,3,4}.log`
-- `/tmp/phase7_unit_test.log`
-- `/tmp/phase7_unit_failures.txt`
+- `<scratch>`
+- `<scratch>{1,2,3,4}.log`
+- `<scratch>`
+- `<scratch>`
 
 ## Session IDs
 - ses_109be5dc4ffe4vxK80A1btxVpL (admit-pool-test)

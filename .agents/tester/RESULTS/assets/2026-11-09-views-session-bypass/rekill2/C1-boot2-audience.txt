@@ -2,7 +2,7 @@
 
 #### C1 Origin https://op.example ⇒ EXPECT 303 (audience-vouched apex)
 EXPECT: 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://op.example --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://op.example --data code=uhftde
 -- status: 303   (expect 303)  => MATCH
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -22,7 +22,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C2 Origin https://www.op.example ⇒ EXPECT 303 (www ≡ apex on a vouched name)
 EXPECT: 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://www.op.example --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://www.op.example --data code=uhftde
 -- status: 303   (expect 303)  => MATCH
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -40,7 +40,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C3 Origin https://WWW.OP.EXAMPLE (mixed case) ⇒ EXPECT 303 (case-normalized)
 EXPECT: 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://WWW.OP.EXAMPLE --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://WWW.OP.EXAMPLE --data code=uhftde
 -- status: 303   (expect 303)  => MATCH
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -58,7 +58,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C4 Origin https://op.example. (trailing dot) ⇒ RECORD (brief predicted 403)
 EXPECT: RECORD
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://op.example. --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://op.example. --data code=uhftde
 -- status: 303   (expect RECORD)  => RECORD
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -76,7 +76,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C5 NO Origin ⇒ EXPECT 303 (absent-Origin allow — unchanged)
 EXPECT: 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example --data code=uhftde
 -- status: 303   (expect 303)  => MATCH
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -93,7 +93,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C6 Origin null, NO Sec-Fetch-Site ⇒ EXPECT 303 (null-allow, unchanged)
 EXPECT: 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: null --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: null --data code=uhftde
 -- status: 303   (expect 303)  => MATCH
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -111,7 +111,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C7 Origin null + Sec-Fetch-Site: cross-site ⇒ EXPECT 403 (the null-allow is cross-site-guarded)
 EXPECT: 403
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: null -H Sec-Fetch-Site: cross-site --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: null -H Sec-Fetch-Site: cross-site --data code=uhftde
 -- status: 403   (expect 403)  => MATCH
 -- content-type: text/html;   set-cookie headers: 0
    HTTP/1.1 403 Forbidden
@@ -138,7 +138,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C8 Origin https://evil.example ⇒ EXPECT 403 (cross-site)
 EXPECT: 403
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://evil.example --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://evil.example --data code=uhftde
 -- status: 403   (expect 403)  => MATCH
 -- content-type: text/html;   set-cookie headers: 0
    HTTP/1.1 403 Forbidden
@@ -165,7 +165,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C9 forged XFH evil.example + Origin evil + Host op.example ⇒ EXPECT 403 (no declared front ⇒ forwarded inert; the audience never vouches evil)
 EXPECT: 403
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H X-Forwarded-Host: evil.example -H Origin: https://evil.example --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H X-Forwarded-Host: evil.example -H Origin: https://evil.example --data code=uhftde
 -- status: 403   (expect 403)  => MATCH
 -- content-type: text/html;   set-cookie headers: 0
    HTTP/1.1 403 Forbidden
@@ -192,7 +192,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C10 forged XFH evil.example + Origin op.example ⇒ EXPECT 303 (grant source = the AUDIENCE anchor, not the forwarded value)
 EXPECT: 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H X-Forwarded-Host: evil.example -H Origin: https://op.example --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H X-Forwarded-Host: evil.example -H Origin: https://op.example --data code=uhftde
 -- status: 303   (expect 303)  => MATCH
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -212,7 +212,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C11 Host evil.example (unvouched) + Origin op.example ⇒ EXPECT 303 (the audience anchor vouches the Origin; the Host is not needed)
 EXPECT: 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: evil.example -H Origin: https://op.example --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: evil.example -H Origin: https://op.example --data code=uhftde
 -- status: 303   (expect 303)  => MATCH
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -232,7 +232,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C12 Origin https://op.example:8443 + Host op.example ⇒ RECORD (port elision on the portless audience anchor)
 EXPECT: RECORD
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://op.example:8443 --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Origin: https://op.example:8443 --data code=uhftde
 -- status: 303   (expect RECORD)  => RECORD
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -250,7 +250,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C13 Host op.example:8443 + Origin https://op.example:8443 ⇒ RECORD
 EXPECT: RECORD
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example:8443 -H Origin: https://op.example:8443 --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example:8443 -H Origin: https://op.example:8443 --data code=uhftde
 -- status: 303   (expect RECORD)  => RECORD
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -266,9 +266,9 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 -- body (first 400B):
 
 
-#### C14 Origin https://[::1] + Host 127.0.0.1:8082 ⇒ EXPECT 403 (the loopback anchor is 127.0.0.1:8082, not ::1)
+#### C14 Origin https://[::1] + Host <host>:<port> ⇒ EXPECT 403 (the loopback anchor is <host>:<port>, not ::1)
 EXPECT: 403
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: 127.0.0.1:8082 -H Origin: https://[::1] --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: <host>:<port> -H Origin: https://[::1] --data code=uhftde
 -- status: 403   (expect 403)  => MATCH
 -- content-type: text/html;   set-cookie headers: 0
    HTTP/1.1 403 Forbidden
@@ -293,9 +293,9 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
    html, body { margin: 0; padding: 0; background: #fafafa; color: #222; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
    .wrap { max-widt
 
-#### C15 Origin https://127.0.0.1:8082 + Host 127.0.0.1:8082 ⇒ EXPECT 303 (exact-loopback carve — allowed source)
+#### C15 Origin https://<host>:<port> + Host <host>:<port> ⇒ EXPECT 303 (exact-loopback carve — allowed source)
 EXPECT: 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: 127.0.0.1:8082 -H Origin: https://127.0.0.1:8082 --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: <host>:<port> -H Origin: https://<host>:<port> --data code=uhftde
 -- status: 303   (expect 303)  => MATCH
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -313,7 +313,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C16 Host op.example.evil.com + Origin https://op.example.evil.com ⇒ EXPECT 403 (suffix lookalike)
 EXPECT: 403
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example.evil.com -H Origin: https://op.example.evil.com --data code=uhftde
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example.evil.com -H Origin: https://op.example.evil.com --data code=uhftde
 -- status: 403   (expect 403)  => MATCH
 -- content-type: text/html;   set-cookie headers: 0
    HTTP/1.1 403 Forbidden

@@ -11,22 +11,22 @@ branch/worktree churn.** Always commit E2E evidence to the branch immediately.
 
 Recovery path that worked (in order): `explore()` KB query → live daemon `/proc/<pid>/environ` of the
 previous 8079 source-run (the previous commission's daemon was still running — its exact env IS the proven
-boot recipe) → `/home/nea/dev-daemon-8079-v0.16.11/HANDOFF.md` + `boot.env` (frozen fallback + creds).
+boot recipe) → `<abs-path>` + `boot.env` (frozen fallback + creds).
 
 ## 2. Proven dev-lane source-run recipe (8079), validated again 2026-10-04
 
 ```
 data dir (OUTSIDE the worktree, survives worktree removal):
-  /home/nea/dev-daemon-8079-<tag>/data/ensemble.json  # copy verbatim from /home/nea/dev-daemon-8079-srcfix/data/ensemble.json
-  /home/nea/dev-daemon-8079-<tag>/logs/                # nohup stdout capture + e2e artifacts
-wrapper (/tmp/<tag>-boot.sh): scrub POSTGRES_*/ENSEMBLE_*/PORT/HOST/SSL_CERT_* →
-  source /home/nea/dev-daemon-8079-v0.16.11/boot.env (ENSEMBLE_SELF_ENV=dev, PG ensemble_dev @127.0.0.1
+  <abs-path><tag>/data/ensemble.json  # copy verbatim from <abs-path>
+  <abs-path><tag>/logs/                # nohup stdout capture + e2e artifacts
+wrapper (<scratch><tag>-boot.sh): scrub POSTGRES_*/ENSEMBLE_*/PORT/HOST/SSL_CERT_* →
+  source <abs-path> (ENSEMBLE_SELF_ENV=dev, PG ensemble_dev @127.0.0.1
   user ensemble_dev_app, PORT=8079 HOST=127.0.0.1 QUEUE_DISCARD_ON_STARTUP=true) →
   export ENSEMBLE_DATA_DIR=<data dir> → cd <worktree> → exec .venv/bin/python -m daemon
-isolation evidence (all 4): factory engine line "127.0.0.1:5432/ensemble_dev" + /livez version ==
+isolation evidence (all 4): factory engine line "<host>:<pg-port>/ensemble_dev" + /livez version ==
   branch version (NOT 0.16.11) + /readyz components true + /proc/<pid>/environ dev-clean.
   NEVER trust /api/health current_database (misleading "postgres" on every daemon).
-revert: kill pid (ss-verified 8079 owner) → bash /home/nea/dev-daemon-8079-v0.16.11/boot.sh → livez 0.16.11.
+revert: kill pid (ss-verified 8079 owner) → bash <abs-path> → livez 0.16.11.
 ```
 
 ## 3. Agent-pairing gotchas for spawn_hot_instance E2E on dev
@@ -43,4 +43,4 @@ revert: kill pid (ss-verified 8079 owner) → bash /home/nea/dev-daemon-8079-v0.
 - Pre-existing failure family is **5 tests**, not 1: the whole `TestAccessMemoryArchive` class fails "Access denied" on base `2ae91046` identically (same lines, same messages). Expect 5, not 1, when confirming isolation.
 - Worktree removal after a source-run daemon: runtime residue (untracked) blocks clean remove → verify evidence commit is on the branch ref FIRST, then `git worktree remove --force`.
 
-**Artifacts:** evidence `.agents/tester/RESULTS/2026-10-04-r18-spawn-hot-auto-dispatch-e2e.md` @ `ea2a4573` (on branch); raw payloads `/home/nea/dev-daemon-8079-r18/logs/e2e-artifacts/`; Phase-1 detail `/tmp/r18-phase1-results.md` (volatile).
+**Artifacts:** evidence `.agents/tester/RESULTS/2026-10-04-r18-spawn-hot-auto-dispatch-e2e.md` @ `ea2a4573` (on branch); raw payloads `<abs-path>`; Phase-1 detail `<scratch>` (volatile).

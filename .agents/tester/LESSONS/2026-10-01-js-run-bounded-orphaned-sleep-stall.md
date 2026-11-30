@@ -40,6 +40,6 @@ Adjudicated RIDE-INTO-v0.16.9; fixed as **7957332e** (watcher stdio detached fro
 
 ## Verification patterns that paid off
 
-- Instrumented /tmp copy with disclosed output-only deltas (`_pass` printf) — reveals PASS progress in suites that only print FAILs; diff-verified byte-identical otherwise.
+- Instrumented `<scratch>` copy with disclosed output-only deltas (`_pass` printf) — reveals PASS progress in suites that only print FAILs; diff-verified byte-identical otherwise.
 - 900 s soak OUTSIDE the pack cap as diagnostic evidence (disclosed as such; the pack itself honestly reported TIMEOUT).
 - bash -x trace to pin the hang site + `ps` process-tree to catch the orphaned sleeps (ppid=1).

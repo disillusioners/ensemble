@@ -65,7 +65,7 @@ Static sweep (33 sites classified, full-sentence reads): **0 MINT, 0 DELIVERY**,
 
 ## Job 6 — PG family: PASS 21/21
 
-`lca3_pg_attestation_integration_test.sh` @ disposable PG14 :15433 (self-contained; prod env scrubbed by pack): **21 passed in 3.32s**, 7.1s wall. Teardown verified: no listener :15433, datadir removed, 0 residual PIDs (all visible postgres PIDs foreign: homebrew :5432, ensemble_prod, unrelated user DBs). `tests/postgres/` contains exactly 1 attestation file — no coverage gap.
+`lca3_pg_attestation_integration_test.sh` @ disposable PG14 :15433 (self-contained; prod env scrubbed by pack): **21 passed in 3.32s**, 7.1s wall. Teardown verified: no listener :15433, datadir removed, 0 residual PIDs (all visible postgres PIDs foreign: homebrew :`<pg-port>`, ensemble_prod, unrelated user DBs). `tests/postgres/` contains exactly 1 attestation file — no coverage gap.
 
 ## Job 7 — Boot smoke: PASS 39/0 in 14s
 

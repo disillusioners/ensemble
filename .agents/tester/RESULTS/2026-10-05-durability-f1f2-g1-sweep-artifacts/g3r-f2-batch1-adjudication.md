@@ -2,7 +2,7 @@
 
 **Label:** serial re-run (contamination adjudicated)
 **Pin:** f53a0638
-**Worktree:** /home/nea/ensemble-src-wt-durability
+**Worktree:** `<worktree>`
 **Date:** 2026-10-05
 
 ## Run #1 — Original (concurrent)
@@ -17,7 +17,7 @@
   rows that reference `projects`.
 
 ## Run #2 — Serial re-run (this file)
-- Log: /tmp/ac-gate/g3r-f2-batch1-rerun.log (64 lines, 6732 bytes)
+- Log: `<scratch>` (64 lines, 6732 bytes)
 - Start: 2026-10-05T04:48:09Z
 - End: 2026-10-05T04:48:58Z
 - Active connections to ensemble_test at start: 0 (verified via
@@ -49,5 +49,5 @@
 - **G3r F-2 family OVERALL: PASS 140/140**
 
 The Run #1 ERROR is **superseded** by Run #2 for the gate record. Both
-artifacts retained (this adjudication note + /tmp/ac-gate/g3r-f2-batch1-rerun.log
+artifacts retained (this adjudication note + `<scratch>`
 + the prior turn's terminal output for Run #1).

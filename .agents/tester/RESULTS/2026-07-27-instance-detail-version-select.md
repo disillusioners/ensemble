@@ -51,7 +51,7 @@ Worker flagged a Jest flag discrepancy: the skill contract used `--testPathPatte
 None (benign Vite/Sass `lighten()` deprecation in build output only).
 
 ### Evidence Artifacts
-Screenshots at `frontend/e2e-shots/version-picker/` + `/tmp/e2e-version-picker/`:
+Screenshots at `frontend/e2e-shots/version-picker/` + `<scratch>`:
 - `multi-06-developer-version-picker.png` — picker showing Base
 - `multi-07-version-selected-v2.png` — picker showing v2
 - `single-03-leader-no-picker.png` — picker absent for single-version agent

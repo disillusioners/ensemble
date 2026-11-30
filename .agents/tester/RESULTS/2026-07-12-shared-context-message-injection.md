@@ -4,7 +4,7 @@
 **Commit**: `6fa1f41a` (base) → `5c0195d0` (E2E test fix)
 **Date**: 2026-07-12
 **Test Leader**: Tester (ensemble multi-agent system)
-**Working dir**: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble`
+**Working dir**: `<abs-path>`
 
 ---
 

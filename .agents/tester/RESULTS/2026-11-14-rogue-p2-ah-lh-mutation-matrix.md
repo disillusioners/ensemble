@@ -1,7 +1,7 @@
 # rogue-containment-p2 — AH/LH mutation matrix + post-A2 legs (S6/D/harness)
 
 **Lane:** post-A2 verification (worker, tester) · **Pin SHA:** `cc154c308` (A2 tip)
-**Date:** 2026-11-14 · **Venue:** scratch worktree `/tmp/rc-p2-va2-a7f3` (DETACHED @ cc154c308, `uv sync --frozen`, `daemon.__file__` provenance verified inside venue)
+**Date:** 2026-11-14 · **Venue:** scratch worktree `<scratch>` (DETACHED @ cc154c308, `uv sync --frozen`, `daemon.__file__` provenance verified inside venue)
 **Full table:** `tests/bind_race_port_ownership_mutation_matrix.md` §"A2 AH/LH mutation-matrix execution" (row × mutation × pins reddened × restore × green-after) — this file is the compact cross-reference + the Leg-2/Leg-3 evidence pointer.
 
 ## Row set executed (union per A2 §8 + E2↔A2 numbering map + landed pins)
@@ -36,7 +36,7 @@ every row, green re-run after every restore.
 - AH-M17 → `test_AH13_v4mapped_tcp6_only`; AH-M18 → `test_AH3_fd_eaccess_degrade`
 - LH-M1/M2/M3 → `test_LH1_write_refusal_family_record_best_effort` / `test_LH2_surface_carries_family_source` / `test_LH3_watchdog_refusal_marker_latch`
 
-Raw logs: `/tmp/rc-p2-evidence/<ROW>.log` (red) + `<ROW>.green.log` (39-passed after restore). Spawn-safety audit + one disclosed parallel-writer incident (contaminated rows re-run serially; serial evidence authoritative) — both documented in the full table file.
+Raw logs: `<scratch><ROW>.log` (red) + `<ROW>.green.log` (39-passed after restore). Spawn-safety audit + one disclosed parallel-writer incident (contaminated rows re-run serially; serial evidence authoritative) — both documented in the full table file.
 
 ## Leg 2 — fast-refuse-ON single cycle (E2 §D deferred slot)
 
@@ -77,15 +77,15 @@ Three harness legs + disposable PG cluster (user-space `initdb -A trust -U nea`
   `kill -TERM $DPID` TERMed an intermediate shell, NOT the daemon python —
   the happy-leg daemon (pid 335807) SURVIVED as an orphan holding 18790 (fd
   inherited by its MCP children 335966/336117). All three verified as this
-  run's own (environ HOME=/tmp/rogue-mirror-home-335796, PORT=18790) and
+  run's own (environ HOME=`<scratch>`, PORT=18790) and
   TERMed; scratch ports 18790/18792/55432 all released; no strays remain.
   Harness fix suggestion (owner's call, NOT applied here): resolve the daemon
   pid via pgrep on the ROGUE_MIRROR_CMD pattern (or drop eval), probe `/readyz`,
   and set EXPECT_RC to the observed TERM disposition.
 - Teardown: `pg_ctl stop -m fast` + cluster dir removed; 55432 released; live
-  trio identical pre/post (`0.0.0.0:9797`, `127.0.0.1:9798`, `127.0.0.1:7979`);
+  trio identical pre/post (`0.0.0.0:9797`, `<host>:<port>`, `<host>:<port>`);
   secret scans clean; zero live mutation; supplementary run.log kept at
-  `/tmp/rc-p2-happy-manual-336990/run.log` (sha256 `c36314a9f0e08d7448b3183c39cd35a56485b34d3c6eac7bc7b7845bd20d6993`).
+  `<scratch>` (sha256 `c36314a9f0e08d7448b3183c39cd35a56485b34d3c6eac7bc7b7845bd20d6993`).
 
 ## Artifacts
 

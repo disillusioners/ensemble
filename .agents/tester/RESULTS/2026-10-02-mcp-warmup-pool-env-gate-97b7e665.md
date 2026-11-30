@@ -1,6 +1,6 @@
 # Test Report: MCP warmup-pool env starvation fix — INDEPENDENT GATE
 Date: 2026-10-02
-Branch: `fix/mcp-warmup-pool-env` @ 97b7e665 (base 24705dc4 = latest), repo /home/nea/ensemble-src
+Branch: `fix/mcp-warmup-pool-env` @ 97b7e665 (base 24705dc4 = latest), repo `<abs-path>`
 Gate commissioner: leader (independent verification layer; developer's own review 0-critical is NOT counted as evidence here)
 Worker instances: gate-mcp-audit d0926011 · gate-mcp-basefail 9510fa5c · gate-mcp-seam c97ee5a0 · gate-mcp-newtests 4da07f6b · gate-mcp-probe a3937807 · g2-warmup-suite 74a3aa90 · g2-mcpsetenv-pack bdd3dca8 · g2-mcp-a1 563b9191 · g2-mcp-a2 e35ae460 · g2-mcp-b1 916c149f · g2-mcp-b2 ff84da53 · g2-mcp-c e3ad4699 · g2-mcp-d d1e4ac0c · g2-mcp-e-integration 8d32c93e · g2-kms-family 09f75e8e · g2-kms-lane1-pack d0359309 · g2-frozen-pack 2b7973e4 · g2-tools-suite 6dcd2530 · g2-concurrency d5597b24 · g2-basecmp-builtin 16e8df82 · g2-toolsdir-inventory 03d20057 · g2-shard-A 13c6b8a9 · g2-shard-B 836b4c36 · g2-shard-C 4e2912fe · g2-shard-D 5a59d465 · g2-basecmp-shardA ed26cf78 · g2-basecmp-shardD 2198001b · g2-basecmp-shardC 4778a772 (in flight at write time)
 

@@ -3,8 +3,8 @@ Date: 2026-07-26T13:37:27Z
 Branch: `feature/loop-repairer-fix`
 Commits under test: `dfbddc44` (fix) + `e625b84e` (test fixture type fix)
 Worker instances:
-- `221d2441-5c43-4cb5-bd9a-485154d7d4b6` (loop-repairer-unit-test, `load_skill=test-pack-execution`)
-- `02ed8eb3-3df7-40d4-a6ab-39488d9f9c5b` (loop-breaker-integration-test, `load_skill=test-pack-execution`)
+- `<uuid>` (loop-repairer-unit-test, `load_skill=test-pack-execution`)
+- `<uuid>` (loop-breaker-integration-test, `load_skill=test-pack-execution`)
 
 ## Summary
 - **Total: 46 | Passed: 46 | Failed: 0 | Errors: 0**
@@ -24,7 +24,7 @@ Change set derived from:
 - `tests/test_loop_breaker_integration.py` is the unmodified integration regression target for the same component
 
 ## Unit Test Results — `tests/unit/test_loop_repairer.py`
-- Worker: `221d2441-5c43-4cb5-bd9a-485154d7d4b6`
+- Worker: `<uuid>`
 - **RESULT: PASS — 29 passed, 0 failed**
 - Runtime: 2.92s (≪ 2-min unit limit)
 - Exit code: 0
@@ -41,7 +41,7 @@ Change set derived from:
 - ✅ Non-ValueError exceptions still propagate (no over-broad catch) — `test_runtime_error_still_bubbles_to_outer_failure`
 
 ## Integration Test Results — `tests/test_loop_breaker_integration.py`
-- Worker: `02ed8eb3-3df7-40d4-a6ab-39488d9f9c5b`
+- Worker: `<uuid>`
 - **RESULT: PASS — 17 passed, 0 failed**
 - Runtime: 2.02s (≪ 5-min integration limit)
 - Exit code: 0

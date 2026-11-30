@@ -55,7 +55,7 @@ Detached worktrees (`git worktree add --detach`), both bootstrapped `uv sync`, n
 - All 65 FAILED + 23 ERROR map to QUARANTINE.md families (AccessMemoryArchive ×5, job_queue_proxy_phase1 ×8, find_near ×13, paused_auto_resume ×5, coder_developer_migration ×5, bootstrap/context7/webfetch error family ×23, etc.).
 - Known reds adjudicated: `test_in_progress_guard` ×2 **absent from BOTH sides** (fixed upstream of base — allowed per mission clause); `TestAccessMemoryArchive` in both (5/5 byte-identical); `test_dotdot_traversal_blocked` in both (consistent pre-existing, not divergent this run).
 - **Count delta vs developer claim** (64F vs our 65F branch): 1 node flipped within the pre-existing red set between runs (normal flake, e.g. mcp_tool_timeout ctx-flake class); set identity is the load-bearing result.
-- Branch carries **+10 passing** over base. Logs preserved: `/tmp/ae-crcs-branch-run.log`, `/tmp/ae-crcs-base-run.log`, `/tmp/{branch,base}-{failed,error}.txt`. Worktrees removed post-run.
+- Branch carries **+10 passing** over base. Logs preserved: `<scratch>`, `<scratch>`, `<scratch>{branch,base}-{failed,error}.txt`. Worktrees removed post-run.
 
 ## 6. Footprint anomaly adjudicated
 

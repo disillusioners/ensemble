@@ -1,11 +1,11 @@
 # Post-Merge Verification Gate — scheduled-fire supervisor receipt-truth lane (merged tip `c8de86df5`)
 
 Date: 2026-11-28 (UTC)
-Worktree: `/home/nea/ensemble-src-wt-sched-supervisor`
+Worktree: `<worktree>`
 Branch: `fix/scheduled-fire-supervisor-receipt`
 HEAD: `c8de86df586677da6d3e48c54b9cfbbd7f3d65f7` = origin/latest `5cc5912f7` (v0.31.64 bump) + lane. Merge `8098d735ff` ("Merge remote-tracking branch 'origin/latest' (5cc5912f7) into fix/scheduled-fire-supervisor-receipt"): P1 `01c9a3f87` (lane pre-merge), P2 `5cc5912f7`; then `ac1c89972` (gate-artifact docs), `c8de86df5` (CHANGELOG v0.31.65). `git rev-list --count 5cc5912f7..HEAD` = 14.
 Mode: READ + RUN ONLY — no file modified inside the worktree, no commit/push/stage/promote/tag, no live/dev DB writes, no PG-marked tests, no process killed.
-Gate root (CONTEXT_KEY): `9a8d7f8d-4309-40f4-8bdb-0ce71cffeaa5`. Prior gate: `RESULTS/2026-11-28-scheduled-fire-supervisor-receipt-code-gate-head-leg.md` (HEAD `de0a07b19`).
+Gate root (CONTEXT_KEY): `<uuid>`. Prior gate: `RESULTS/2026-11-28-scheduled-fire-supervisor-receipt-code-gate-head-leg.md` (HEAD `de0a07b19`).
 
 ## 0. VERDICT — **READY** for the `v0.31.65` stage (no blocking item) · 3 non-blocking residuals · 4 handoffs
 
@@ -31,7 +31,7 @@ ensure.md status (Core, scoped to the change set): Critical — changed packs PA
 
 ## 1. Fence acknowledgement (Rule #1 — acknowledged and enforced)
 
-No agent in this gate ran `env`, `printenv`, `set`, `export -p`, `declare -x`, `env | grep …`, or any environment-printing command. Non-secret knobs were read only via `printf '%s\n' "${VAR:-}"`; secret presence only via `${VAR:+SET}` (no value). Rule #2 (no `#` inside a backslash continuation) — every fence was a single line with no comments. Rule #3 — every command began with `cd /home/nea/ensemble-src-wt-sched-supervisor &&`; `.venv/bin/python` 3.14.7 only; `ENSEMBLE_SELF_ENV=dev` (unit legs) and `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` SET explicitly (never `env -u`'d); PG scrubbed per-variable (`-u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_URL -u DATABASE_URL`, plus `DATABASE_URL_POSTGRES` and the `PG*` family where the registered row names them) — never `env -u POSTGRES_*`; the `ENSEMBLE_AUTH_*` family unset whole (7 names). Rule #4 — no promote/stage/tag/push, no live/dev DB writes, no PG-marked tests; the only worktree write is this file.
+No agent in this gate ran `env`, `printenv`, `set`, `export -p`, `declare -x`, `env | grep …`, or any environment-printing command. Non-secret knobs were read only via `printf '%s\n' "${VAR:-}"`; secret presence only via `${VAR:+SET}` (no value). Rule #2 (no `#` inside a backslash continuation) — every fence was a single line with no comments. Rule #3 — every command began with `cd <worktree> &&`; `.venv/bin/python` 3.14.7 only; `ENSEMBLE_SELF_ENV=dev` (unit legs) and `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` SET explicitly (never `env -u`'d); PG scrubbed per-variable (`-u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_URL -u DATABASE_URL`, plus `DATABASE_URL_POSTGRES` and the `PG*` family where the registered row names them) — never `env -u POSTGRES_*`; the `ENSEMBLE_AUTH_*` family unset whole (7 names). Rule #4 — no promote/stage/tag/push, no live/dev DB writes, no PG-marked tests; the only worktree write is this file.
 
 Ambient shell facts that made the fence load-bearing (presence only, no values): `ENSEMBLE_SELF_ENV=live`, `OPENAI_BASE_URL` SET, `ENSEMBLE_AUTH_ISSUER` SET, `ENSEMBLE_AUTH_DISCOVERY_URL` SET, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES` SET, `POSTGRES_DB/HOST/USER` unset. Under the fence, `import daemon.config` leaves `POSTGRES_DB/POSTGRES_HOST/POSTGRES_USER/DATABASE_URL` absent from `os.environ` (boolean probe).
 
@@ -43,8 +43,8 @@ $ git branch --show-current     → fix/scheduled-fire-supervisor-receipt
 $ git status --porcelain        → (empty, clean; pre-existing .agents/approver/ entries were committed in ac1c89972)
 $ .venv/bin/python -c "import sys, daemon, daemon.graph; print(sys.version); print(daemon.__file__); print(daemon.graph.__file__)"
 3.14.7 (main, Aug 14 2026, 15:35:28) [Clang 22.1.3]
-/home/nea/ensemble-src-wt-sched-supervisor/daemon/__init__.py
-/home/nea/ensemble-src-wt-sched-supervisor/daemon/graph.py
+<worktree>/daemon/__init__.py
+<worktree>/daemon/graph.py
 ```
 **PROVENANCE-SAFE** — both resolve INSIDE the gated worktree (never the canonical tree). `.env`: mode `600`, `DEV_OK` (no `ensemble_prod`), `POSTGRES_DB_DEV_OK`. Every leg re-asserted provenance in its own pre-flight; `git status --porcelain` was empty before and after every leg.
 
@@ -84,7 +84,7 @@ E     Left contains 68 more items, first extra item: ('frontend/src/app/componen
 ```
 68 offenders — identical to the prior gate; pre-existing/upstream (`bd86f6aa7`, 2026-11-19; POK `p11-frontend-tree-pin-upstream-red`). Marker list confirmed: `SANCTIONED_LANE_MARKERS = (` at `:939`, token `"scheduled-fire-supervisor",` at `:1040`.
 
-Run-file sha256: pins `f610f75c…a80579` / `b36dcd81…6a36bcc` / `ebca90fe…d04bb`; gc `00d043d0ef9e3c8c18b672fff9e7b80f23f1f3ca05812906099d3ef9f274d22c`; sched-a `33c8f9cc…245b12` / `4685f13a…30e42`; sched-b `9c9c3813…0b60e` / `8292fd77…b7dd2` (transcripts under `/tmp/gate-pins/`, `/tmp/gate-gc/`, `/tmp/gate-sched-a/`, `/tmp/gate-sched-b/`).
+Run-file sha256: pins `f610f75c…a80579` / `b36dcd81…6a36bcc` / `ebca90fe…d04bb`; gc `00d043d0ef9e3c8c18b672fff9e7b80f23f1f3ca05812906099d3ef9f274d22c`; sched-a `33c8f9cc…245b12` / `4685f13a…30e42`; sched-b `9c9c3813…0b60e` / `8292fd77…b7dd2` (transcripts under `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>`).
 
 ## 4. Packs (item 3) — re-derived with their OWN `--collect-only`; counts declared BEFORE running
 
@@ -103,7 +103,7 @@ SLICING PROOF: OK (48 nodes collected, expected 48)
 SUMMARY: 48 passed, 7 warnings in 42.90s
 RESULT: PASS
 ```
-(warnings summary elided — the 7 pre-existing deprecations.) PACK_EXIT=0 · WALL_S=56 · sha256 `/tmp/gate-porb3/run.txt` = `f723a018197a0f263d65bfc8064295eba3a2566c12fddff9f632e36ad65881dc`.
+(warnings summary elided — the 7 pre-existing deprecations.) PACK_EXIT=0 · WALL_S=56 · sha256 `<scratch>` = `f723a018197a0f263d65bfc8064295eba3a2566c12fddff9f632e36ad65881dc`.
 
 ### `test/packs/por_b4_stale_running_sweep_unit_test.sh` — own `--collect-only`: `80 tests collected in 0.60s`, `grep -c '::'` = 80, COLLECT_EXIT=0, 0 collection errors. Declared = collected = run: **80 / 80 / 80**.
 ```
@@ -119,7 +119,7 @@ SLICING PROOF: OK (80 nodes collected, expected 80)
 SUMMARY: 80 passed, 1 warning in 16.36s
 RESULT: PASS
 ```
-PACK_EXIT=0 · WALL_S=30 · sha256 `/tmp/gate-porb4/run.txt` = `26b2c27857dc4930d176321a1597c5e932de9730d199e4759a0f09da47aee4b2`.
+PACK_EXIT=0 · WALL_S=30 · sha256 `<scratch>` = `26b2c27857dc4930d176321a1597c5e932de9730d199e4759a0f09da47aee4b2`.
 
 Pack total: **128 / 128 PASS** (matches PACKS.md `:329`/`:330`). Dual-layer timeout on both (outer `timeout 300` + the scripts' internal timers, neither touched).
 
@@ -135,7 +135,7 @@ Pin: `tests/unit/services/test_supervisor_riders_b4_pins.py::TestReceiptTruthRea
 
 Verbatim first-failing assertion: B → `tests/unit/services/test_supervisor_riders_b4_pins.py:975: assert out_e.skipped_delivery_in_flight == 1, out_e`. C → `:975` (first), plus `:976` (`terminal_dead_lineage == 0`, was 1), `:978` (`rec_e.terminalized == []`, non-empty), `:979` (`status == "dispatched"`, was `"failed-to-dispatch"`); `:977` (`terminal_cap == 0`) passes.
 
-**Both perturbations go RED — the pin bites at the merged tip** (the merge's `daemon/tools/instance.py` / `filesystem.py` changes did not sever the blinded JobItem read or the instance-bearing assertions). Harness `/tmp/gate_clause_e_nonvacuity.py`, sha256 `4061db3a7c817d72fd7b7baa3052199250264863873e29d20af5c5d96c804604` (in-memory SQLite StaticPool, imports the test module from the gated worktree, sets `ENSEMBLE_SCHEDULED_FIRE_SUPERVISOR=1`, monkeypatches nothing on disk). Pre/post porcelain: empty/empty. Source archived in Appendix A.
+**Both perturbations go RED — the pin bites at the merged tip** (the merge's `daemon/tools/instance.py` / `filesystem.py` changes did not sever the blinded JobItem read or the instance-bearing assertions). Harness `<scratch>`, sha256 `4061db3a7c817d72fd7b7baa3052199250264863873e29d20af5c5d96c804604` (in-memory SQLite StaticPool, imports the test module from the gated worktree, sets `ENSEMBLE_SCHEDULED_FIRE_SUPERVISOR=1`, monkeypatches nothing on disk). Pre/post porcelain: empty/empty. Source archived in Appendix A.
 
 ## 6. `concurrency_atomic_unit_test` (item 4b) — **FAIL as-run (exit 1): 5 failed / 94 passed / 74 skipped** — all 5 reds = the QUARANTINE.md `:154` set (exact match, pre-existing); **0 non-quarantined failures**
 
@@ -143,7 +143,7 @@ Registered invocation (PACKS.md canonical rows ~`:2615/:2632/:2651`): `env -u PO
 
 Own `--collect-only`: **173 collected**, RC 0, 0 collection errors (13 files present). Run: **173 = 94 P + 5 F + 74 S**. Diff vs declared baseline: −5 P / +5 F / 0 S.
 
-Verbatim pack output (`/tmp/gate-conc/run.txt`, sha256 `911558770997097d336cafc0f1f19eef1a474fba4cca582400b0927104dc2ffb`):
+Verbatim pack output (`<scratch>`, sha256 `911558770997097d336cafc0f1f19eef1a474fba4cca582400b0927104dc2ffb`):
 ```
 === Test Pack: concurrency_atomic_unit_test ===
 [note] Running 13 test file(s):
@@ -181,14 +181,14 @@ Improvement notices (test-side, not applied — read + run gate):
 
 ## 7. Tier-2 whole-tree dual-side leg (item 4a) — comparator exit 1 at sweep level (composition artefacts) → after the recipe §6 ladder + full-composition base proof: **genuinely NET-NEW = EMPTY, both forms, both bases** · 90-min advisory **BREACHED (+27 min — declared, one re-scope)** · closing leg for the 84 non-shard_04 ids: §7.9
 
-Worker `fed7d584-ee96-4cac-b557-ba790eb2e61f`. Canon recipes read in full (deterministic paths): `ensure.md` 73 lines · `whole-tree-base-proven-diff.md` 144 (+ `sweep_digest_verdict.sh` 192) · `failed-digest-equality-gate.md` 117 · `ab-base-leg-provisioning-artifacts.md` 63 · precedent `RESULTS/2026-11-10-memoir-v2-gate.md` 281. Recipe §3's defective fence block was NOT copied (comment-free one-line SWEEP FENCE used, byte-identical on all three legs; recorded divergence: `ENSEMBLE_SELF_ENV` UNSET per recipe form, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` SET). Evidence kept under `/tmp/gate-tier2/` (32 MB).
+Worker `<uuid>`. Canon recipes read in full (deterministic paths): `ensure.md` 73 lines · `whole-tree-base-proven-diff.md` 144 (+ `sweep_digest_verdict.sh` 192) · `failed-digest-equality-gate.md` 117 · `ab-base-leg-provisioning-artifacts.md` 63 · precedent `RESULTS/2026-11-10-memoir-v2-gate.md` 281. Recipe §3's defective fence block was NOT copied (comment-free one-line SWEEP FENCE used, byte-identical on all three legs; recorded divergence: `ENSEMBLE_SELF_ENV` UNSET per recipe form, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` SET). Evidence kept under `<scratch>` (32 MB).
 
 ### 7.1 Provenance — 3 legs, all asserted
 | Leg | Tree | `daemon.__file__` / `daemon.graph.__file__` | Interpreter |
 |---|---|---|---|
-| HEAD | `/home/nea/ensemble-src-wt-sched-supervisor` @ `c8de86df586677da6d3e48c54b9cfbbd7f3d65f7` (merge `8098d735ff` is an ancestor) | both inside the gated worktree | `.venv` py 3.14.7 · pytest 9.0.2 · xdist 3.8.0 |
-| BASE P2 (primary) | `/tmp/gate-tier2/base-p2` @ `5cc5912f706fda7cc2793973aaf8521aceec19d1` (v0.31.64 bump = release baseline) | `IDENTITY True` → `/tmp/gate-tier2/base-p2/daemon/{__init__,graph}.py`; worker cwd verified; post-run re-check OK | shared venv python + `PYTHONPATH=/tmp/gate-tier2/base-p2` (PYTHONPATH wins over the editable `.pth`; `uv sync` not needed) |
-| BASE P1 (attribution) | `/tmp/gate-tier2/base-p1` @ `01c9a3f87af64d1258f611be5ebff5e748ea10b2` (lane pre-merge) | `IDENTITY True` → `/tmp/gate-tier2/base-p1/daemon/…` | same |
+| HEAD | `<worktree>` @ `c8de86df586677da6d3e48c54b9cfbbd7f3d65f7` (merge `8098d735ff` is an ancestor) | both inside the gated worktree | `.venv` py 3.14.7 · pytest 9.0.2 · xdist 3.8.0 |
+| BASE P2 (primary) | `<scratch>` @ `5cc5912f706fda7cc2793973aaf8521aceec19d1` (v0.31.64 bump = release baseline) | `IDENTITY True` → `<scratch>{__init__,graph}.py`; worker cwd verified; post-run re-check OK | shared venv python + `PYTHONPATH=<scratch>` (PYTHONPATH wins over the editable `.pth`; `uv sync` not needed) |
+| BASE P1 (attribution) | `<scratch>` @ `01c9a3f87af64d1258f611be5ebff5e748ea10b2` (lane pre-merge) | `IDENTITY True` → `<scratch>…` | same |
 
 Boolean PG probe at HEAD under the fence: `{'POSTGRES_DB': False, 'POSTGRES_HOST': False, 'POSTGRES_USER': False, 'DATABASE_URL': False, 'ENSEMBLE_SELF_ENV': False}`. `pgrep pytest` empty at start; 16 cores, ~7 GB RAM available. `install-audit.jsonl` preserved (sha `c1b7fdc2…`) and **unchanged** afterwards (no restore needed).
 
@@ -198,7 +198,7 @@ HEAD: **`42238/43519 tests collected (1281 deselected) in 141.85s`**, COLLECT_EX
 ### 7.3 Projection and budget (fail-loud)
 Shard-0 probe (3,243 nodes, `-n auto`=16): 360 s → 540 nodes/min. Pre-re-scope projection ≈120–135 min → **breach survived the shard-0 re-projection → STOP + ONE re-scope**: v1 13 shards → v2 shard_00 + 8 LPT file-boundary shards (~4,863 nodes / 212–215 files each); `-n` left at auto (raising it rejected on memory evidence — an OOM could hit a foreign lane). v2 measured 182–280 s/shard. **Actual total ≈ 117 min vs 90 min advisory → BREACH (+27 min)**: head sweep 43.4 min (52.5 min incl. collection/sharding), base legs 18 min, ladder + full-composition proof ~40 min.
 
-### 7.4 HEAD sweep — shard table (`/tmp/gate-tier2/head/progress.final.tsv`, from each shard's own summary line)
+### 7.4 HEAD sweep — shard table (`<scratch>`, from each shard's own summary line)
 ```
 shard|nodes|P|F|E|S|xfail|dur_s|rc
 shard_00|3243|3181|45|0|17|0|360|1
@@ -245,7 +245,7 @@ Per-head-red accounting at base: P2 PASS 127 / FAILED 422 / ERROR 22 / SKIPPED 0
 === FINAL VERDICT ===
 NET-NEW is NOT EMPTY in at least one form — the whole-tree leg's net-new claim does NOT hold as stated.
 ```
-**P2, suffix-stripped BARE-ID (v1.0.3) → EXIT 1:** both forms `BASE 444 / HEAD 571 · base-only 0 · head-only 127 · both 444 · DIGEST base 2ebc6744…3dcdd · DIGEST head 73a1507a…86960a · VERDICT [grepfull]: NET-NEW = 127 · VERDICT [bareid]: NET-NEW = 127`. **P1, raw GREP-FULL → EXIT 1:** `456/580 · base-only 2 / head-only 126 / both 454 · DIGEST base e6a77ae6…d6795 · head 227b22db…806cc · NET-NEW = 126` (both forms). **P1, stripped BARE-ID → EXIT 1:** `447/571 · 0 / 124 / 447 · DIGEST base e409ab61…7c203 · head 73a1507a…960a · NET-NEW = 124`. Raw `LC_ALL=C comm` BARE-ID: P2 **127/0/444**, P1 **124/0/447**; GREP-FULL: P2 129/2/451, P1 126/2/454 (the raw-form ±2 are two `tests/test_api.py` nodes with differing message suffixes — the v1.0.3 trap; the stripped form collapses them). Full id lists: `/tmp/gate-tier2/verdict-*/sweep_digest_verdict.log`, `head_only.{p1,p2,union}.bare.txt`, `head_only.{p1,p2}.verbatim.txt`.
+**P2, suffix-stripped BARE-ID (v1.0.3) → EXIT 1:** both forms `BASE 444 / HEAD 571 · base-only 0 · head-only 127 · both 444 · DIGEST base 2ebc6744…3dcdd · DIGEST head 73a1507a…86960a · VERDICT [grepfull]: NET-NEW = 127 · VERDICT [bareid]: NET-NEW = 127`. **P1, raw GREP-FULL → EXIT 1:** `456/580 · base-only 2 / head-only 126 / both 454 · DIGEST base e6a77ae6…d6795 · head 227b22db…806cc · NET-NEW = 126` (both forms). **P1, stripped BARE-ID → EXIT 1:** `447/571 · 0 / 124 / 447 · DIGEST base e409ab61…7c203 · head 73a1507a…960a · NET-NEW = 124`. Raw `LC_ALL=C comm` BARE-ID: P2 **127/0/444**, P1 **124/0/447**; GREP-FULL: P2 129/2/451, P1 126/2/454 (the raw-form ±2 are two `tests/test_api.py` nodes with differing message suffixes — the v1.0.3 trap; the stripped form collapses them). Full id lists: `<scratch>*/sweep_digest_verdict.log`, `head_only.{p1,p2,union}.bare.txt`, `head_only.{p1,p2}.verbatim.txt`.
 
 Head-only union P2∪P1 = **129 ids** (P2-only 5, P1-only 2). By file: `test_defer_blocked_api.py` 22 · `test_slash_commands_router.py` 21 · `test_injection_api.py` 19 · `test_instance_search_api.py` 13 · `test_initiative_message_integration.py` 10 · `test_work_router.py` 7 · `test_mcp_warmup_pool.py` 6 · `test_hide_kb_instances.py` 5 · `test_critical_notes_phase2_orchestrator.py` 4 · `test_instance_list_order_api.py` 3 · `test_prompt_reload_tool.py` 3 · singles elsewhere. HEAD-sweep signature for the API/router bulk: `daemon/services/db_offload.py:188: RuntimeError: Task <Task pending name='starlette…call_next…coro'> got Future attached to a different loop`. The lane's delta on top of P2 touches 7 `daemon/` files (manager.py +9, one migration, source models/repository, task repository, scheduled_fire_supervisor, scheduler adapter) — **none** of db_offload/loader/api.py/graph.py/instance_messaging/task_processor/job_queue_service.
 
@@ -264,9 +264,9 @@ Worker disclosures: (a) one launch wrote `env PYTHONPATH=… -u …` (assignment
 ### 7.9 Closing leg — full-composition base proof for the 84 non-shard_04 head-only ids
 > The §7.6 proof reproduces the dense-composition reds at base for shard_04's 43 ids. The remaining 84 head-only ids (other shards) were, at the end of the main leg, classified by (i) 3/3 solo-pass at HEAD, (ii) pass at base in the sparse base re-run, (iii) the shared `db_offload.py:188` loop-affinity signature, (iv) zero lane reach into the failing subsystem. The tester judged that insufficient as *inference* for a core-seam promote gate and dispatched a closing leg: identical-composition (full shard) re-run at base P2 for every other shard that contributed head-only ids.
 
-**Execution record.** Closing-leg attempt 1 (same worker `fed7d584…`, revived with its manifests/runner): worktree recreated, identity `True`; shards 00–02 completed at base P2 under identical composition — **shard_00 `45 failed, 3181 passed, 17 skipped`** (head had 45F), **shard_01 `85 failed, 4731 passed, 48 skipped`** (head 83F; 1 head-only id GREEN at base: `tests/unit/tools/test_schema_registry.py::test_all…`, HEAD-solo 3/3 PASS), **shard_02 `33 failed, 4791 passed, 39 skipped`** (head 30F; 2 head-only → 2 RED) — then the worker **WEDGED** (status RUNNING, zero activity 06:23Z → 14:20Z, ~8 h; transcript frozen at 176 messages; anomaly `e2f4757c`; the two earlier watchdog notices for this instance were false positives — anomaly `e09a4c5f`). Terminated by the tester at 14:20Z. **Attempt 2 (the one permitted re-dispatch) — replacement worker `14bdbc08-7589-4a90-a039-e47117a4b379`, resume from artifacts (27 m 12 s of measurement work):**
+**Execution record.** Closing-leg attempt 1 (same worker `fed7d584…`, revived with its manifests/runner): worktree recreated, identity `True`; shards 00–02 completed at base P2 under identical composition — **shard_00 `45 failed, 3181 passed, 17 skipped`** (head had 45F), **shard_01 `85 failed, 4731 passed, 48 skipped`** (head 83F; 1 head-only id GREEN at base: `tests/unit/tools/test_schema_registry.py::test_all…`, HEAD-solo 3/3 PASS), **shard_02 `33 failed, 4791 passed, 39 skipped`** (head 30F; 2 head-only → 2 RED) — then the worker **WEDGED** (status RUNNING, zero activity 06:23Z → 14:20Z, ~8 h; transcript frozen at 176 messages; anomaly `e2f4757c`; the two earlier watchdog notices for this instance were false positives — anomaly `e09a4c5f`). Terminated by the tester at 14:20Z. **Attempt 2 (the one permitted re-dispatch) — replacement worker `<uuid>`, resume from artifacts (27 m 12 s of measurement work):**
 
-Inventory finding: on disk **all 8 non-04 shards were already complete** from attempt 1 (the driver ran 06:06:21→06:47:00Z and wrote `CLOSING_SUMMARY.txt` at 06:50Z — only the worker's *turn* wedged afterwards). Every shard output was verified before reuse: pytest summary line present, `.rc` present, **P+F+E+S+xf == nodes_run for every shard**; red sets re-derived in canon BARE-ID form (`grep -E '^(FAILED|ERROR) '` + prefix/suffix strip + `LC_ALL=C sort -u`) → node-id content identical to attempt 1's `red.txt` for all 8 shards (0 prev-only lines); `classify.tsv` byte-identical. Runner `run_shard.sh` read in full: `timeout 1750`, `-n auto`, `-p no:cacheprovider -q --tb=line -rEf`, `mapfile` form, no `#` inside any continuation → compliant. Base worktree recreated (attempt 1 had removed it): HEAD `5cc5912f7…`, porcelain 0; identity via `PYTHONPATH` pin → `/tmp/gate-tier2/base-p2/daemon/…` (negative control without `PYTHONPATH` resolves to the gated HEAD tree — the editable `.pth`; the pin is load-bearing). Leftover processes: 0; nothing killed. No dense shard needed re-running.
+Inventory finding: on disk **all 8 non-04 shards were already complete** from attempt 1 (the driver ran 06:06:21→06:47:00Z and wrote `CLOSING_SUMMARY.txt` at 06:50Z — only the worker's *turn* wedged afterwards). Every shard output was verified before reuse: pytest summary line present, `.rc` present, **P+F+E+S+xf == nodes_run for every shard**; red sets re-derived in canon BARE-ID form (`grep -E '^(FAILED|ERROR) '` + prefix/suffix strip + `LC_ALL=C sort -u`) → node-id content identical to attempt 1's `red.txt` for all 8 shards (0 prev-only lines); `classify.tsv` byte-identical. Runner `run_shard.sh` read in full: `timeout 1750`, `-n auto`, `-p no:cacheprovider -q --tb=line -rEf`, `mapfile` form, no `#` inside any continuation → compliant. Base worktree recreated (attempt 1 had removed it): HEAD `5cc5912f7…`, porcelain 0; identity via `PYTHONPATH` pin → `<scratch>…` (negative control without `PYTHONPATH` resolves to the gated HEAD tree — the editable `.pth`; the pin is load-bearing). Leftover processes: 0; nothing killed. No dense shard needed re-running.
 
 Reconciliation: the brief's "127 − 43 = 84" used attempt 1's `head_only.from_shard04.txt`, which is the **P1∪P2 union form** (41 P2 ids + 2 P1-only ids, both RED at base in full composition). The correct P2 split is **41 + 86 = 127** (independent recount 127; unattributed 0).
 
@@ -300,11 +300,11 @@ Lane production delta (7 files): `daemon/manager.py` +9 · `daemon/migrations/ve
 
 **Closing-leg adjudication:** of 127 head-only ids, **118 reproduce RED at base P2 under the identical full-shard composition**; of the 9 residual, 2 are xdist worker-crash artifacts, 2 are proven both-side flakes, 1 is a base-reproducible load flake, and 4 are single-sample dense reds that are 3/3 green in isolation on both legs (3 of them in a file that is itself 2/5 red at base under the same shard). **None is lane-attributable on the evidence; genuinely NET-NEW = EMPTY stands.** Disclosed limit: the 4 base-asymmetric ids have one dense sample per side (not the ladder's 3×-at-dense-granularity); the optional closing step is a dense 3× per side of shards 01 + 06 (~17 min) when the host is quiet — registered as QUARANTINE.md pending follow-up, not run here (budget doctrine: the one re-scope is spent).
 
-Attempt-2 disclosures: (a) fence application for the REUSED dense runs is attested by attempt 1's scripts/notes and the compliant `run_shard.sh`, not independently re-executable; every run attempt 2 executed itself used the fence verbatim; (b) attempt 2's own replication of shard_06 was **host-killed** at ~37 % (`[gw1] node down: Not properly terminated`, process group vanished, no rc) while another lane (`husk-recovery`) ran pytest concurrently (load 2.3–5.7) — discarded, shard_06 stands on the verified reused run; (c) per-run logs for 4 ids overwritten by a tag reuse — verdicts survive in `solo_base/matrix.tsv`; (d) cleanup: both worktrees removed (rc 0 ×2), pruned, `gate-tier2*` entries 0; gated worktree final `git rev-parse HEAD` = `c8de86df5…`, porcelain = 3 untracked lines byte-identical to baseline (RESULTS file + the two addendum test files); `install-audit.jsonl` unchanged; process census `pytest` 0 / `gate-tier2` 0. Evidence bundle: `/tmp/gate-tier2/resume/` (`RESUME_SUMMARY.txt`, `closing_leg_table.tsv`, `solo_base/matrix.tsv`, `solo_head/matrix.tsv`, `lane_reach.txt`, per-shard re-derived red/classify files).
+Attempt-2 disclosures: (a) fence application for the REUSED dense runs is attested by attempt 1's scripts/notes and the compliant `run_shard.sh`, not independently re-executable; every run attempt 2 executed itself used the fence verbatim; (b) attempt 2's own replication of shard_06 was **host-killed** at ~37 % (`[gw1] node down: Not properly terminated`, process group vanished, no rc) while another lane (`husk-recovery`) ran pytest concurrently (load 2.3–5.7) — discarded, shard_06 stands on the verified reused run; (c) per-run logs for 4 ids overwritten by a tag reuse — verdicts survive in `solo_base/matrix.tsv`; (d) cleanup: both worktrees removed (rc 0 ×2), pruned, `gate-tier2*` entries 0; gated worktree final `git rev-parse HEAD` = `c8de86df5…`, porcelain = 3 untracked lines byte-identical to baseline (RESULTS file + the two addendum test files); `install-audit.jsonl` unchanged; process census `pytest` 0 / `gate-tier2` 0. Evidence bundle: `<scratch>` (`RESUME_SUMMARY.txt`, `closing_leg_table.tsv`, `solo_base/matrix.tsv`, `solo_head/matrix.tsv`, `lane_reach.txt`, per-shard re-derived red/classify files).
 
 ## Positive control + sharpened negative (addendum — front-door directive 2026-11-28T14:05Z)
 
-Worker `a198218e-320d-47e5-a80e-337ef668bb85` (high tier). Analysis first; TEST-ONLY additions only for the halves no existing node asserts. Fence rules (1)–(3) honored; `pgrep pytest` = 0 before every run (no overlap with the closing leg); `git rev-parse HEAD` unchanged (`c8de86df5…`); `git diff --stat` EMPTY (zero existing files modified).
+Worker `<uuid>` (high tier). Analysis first; TEST-ONLY additions only for the halves no existing node asserts. Fence rules (1)–(3) honored; `pgrep pytest` = 0 before every run (no overlap with the closing leg); `git rev-parse HEAD` unchanged (`c8de86df5…`); `git diff --stat` EMPTY (zero existing files modified).
 
 ### Phase A — existing-node analysis (every cited node run once: PASS)
 | Case | Node | Verdict | What is missing (decisive) | Run |
@@ -337,7 +337,7 @@ What the new nodes assert (real substrate, frozen clock, in-memory SQLite):
 - **(2A)** — 63-min `dispatched` row + instance **`completed`** + `JobItem(admission=done, terminal_reason=completed)` → tick 1: `healed_receipt=1`, row **`executed`** (`!= failed-to-dispatch`), no callback, `terminalized=[]`, `redrive_attempts=0`; 3 more ticks at +305 s each (past the 180 s deadline + cap=2): `candidates=0`, `calls=[]`, `redrive_attempts=0`, still `executed`.
 - **(2B)** — 63-min `dispatched` row + instance **`completed`** + JobItem **absent** + `MessageQueue(status=completed)` → tick 1: `skipped_delivery_began=1`, row **stays `dispatched`** (`!= failed-to-dispatch`), `calls=[]`, `terminalized=[]`, `redrive_attempts=0`; 3 more ticks at +305 s each: the row is re-**selected** every tick (`candidates=1`, `skipped_delivery_began=1`) but never re-**claimed** (`claimed=[]`, `calls=[]`, `redrive_attempts=0`, `redrive_count=0`), still `dispatched`. *Selection ≠ claim: the open BEGAN row is re-evaluated and skipped truthfully each 300 s tick — never re-claimed, never re-driven, never stamped `failed-to-dispatch`.*
 
-### Non-vacuity — runtime perturbation, in-process, zero repo edits (harness `/tmp/gate-posneg/nonvacuity_harness.py`, sha256 `f5812bafb88c05fd926a24100a28f780e1eaa351638690a8ad3edb95e6bd77ea`; source in Appendix B)
+### Non-vacuity — runtime perturbation, in-process, zero repo edits (harness `<scratch>`, sha256 `f5812bafb88c05fd926a24100a28f780e1eaa351638690a8ad3edb95e6bd77ea`; source in Appendix B)
 | Node | Perturbation | RED (verbatim) | Restore |
 |---|---|---|---|
 | (1) | `resolve_execution_delivery` → `NO_DELIVERY` | `test_receipt_truth_positive_control_pins.py:119 … assert 0 == 1  +  where 0 = SupervisorResult(...).skipped_delivery_in_flight` | 1 passed |
@@ -358,7 +358,7 @@ What the new nodes assert (real substrate, frozen clock, in-memory SQLite):
 - 🔴 **Canon-recipe hazard (anomaly `5e7890a8`):** `.agents/tester/skills/whole-tree-base-proven-diff/whole-tree-base-proven-diff.md` §3 (`:48–54`) carries a `#` comment INSIDE the backslash-continued `env -u … \` fence (`:53`). Copied verbatim, bash joins `:53` into the logical line and the `#` comments out everything after it → the command collapses to a **bare `env`** (whole-environment print — live credentials) and `:54` runs as `-u: command not found`; pytest never runs. Same class as the 2026-11-25 incident. Workers were given a comment-free one-line fence; the file was NOT edited (read + run gate). **Needs a canon fix** (move the comment above the block / single-line form).
 - **Fence divergence (recorded, intentional):** unit legs SET `ENSEMBLE_SELF_ENV=dev` (commission form; parity with the prior gate's census). The Tier-2 leg uses the recipe's `ENSEMBLE_SELF_ENV` UNSET form (see §7) so the heterogeneous whole-tree sweep cannot resolve the dev `.env`'s PG DSN — this serves commission fence #4 better than the literal `dev` pin; both legs identical.
 - **PACKS.md rows:** `por_b3`/`por_b4` confirmed present at `:329`/`:330` by direct read and by `git show HEAD:… | grep`. The earlier "no matches" was a tool false-negative (the `grep_files` tool silently returns "No matches found" on this ~6,000-line file) — use `git show HEAD:… | grep` or direct line reads for PACKS.md.
-- **Worker side actions (not gate work):** new skill `post-merge-verification-gate` (`8661b913-776d-4345-aca5-959674d59e60`, created by the por_b3 worker); POK entry `source-gc-03-merged-span-both-lanes-green` (`86051870-59e6-4133-be15-9104e07b00b2`); `skill_feedback` recorded on `test-pack-execution` (8/10 ×3).
+- **Worker side actions (not gate work):** new skill `post-merge-verification-gate` (`<uuid>`, created by the por_b3 worker); POK entry `source-gc-03-merged-span-both-lanes-green` (`<uuid>`); `skill_feedback` recorded on `test-pack-execution` (8/10 ×3).
 - **Budget (Tier-2):** main leg ≈ 117 min vs the 90-min advisory (+27, one re-scope 13 → 9 LPT shards, fail-loud); closing legs ≈ 72 min more including the wedged attempt (driver 41 min + resume 27 min). Total Tier-2 wall ≈ 190 min. Structural for this corpus (42k nodes, 540 nodes/min measured) under the identical-command-shape contract; the ladder alone is ~40 min.
 - **Worker lifecycle incidents:** Tier-2 worker `fed7d584…` genuinely wedged after its driver finished (RUNNING, zero activity 06:23Z → 14:20Z; anomaly `e2f4757c`) — terminated, ONE replacement (`14bdbc08…`) resumed from the verified on-disk artifacts (no dense shard re-run needed). The two earlier watchdog "stuck 1h56m" notices for that instance were false positives (anomaly `e09a4c5f` — `last_activity_at` never advanced during the long turn). The replacement's own shard_06 replication was host-killed at ~37 % while the `husk-recovery` lane ran pytest concurrently (load 2.3–5.7) — discarded; the reused run stands, re-verified by independent re-derivation.
 - **Tooling:** `grep_files` silently returns "No matches found" on the ~6,000-line PACKS.md (anomaly `459416f2`) — the root cause of the prior gate's PACKS.md false negative; use `git show HEAD:… | grep` or direct line reads.
@@ -367,7 +367,7 @@ What the new nodes assert (real substrate, frozen clock, in-memory SQLite):
 
 ## 9. Worker instances
 
-`254ef7e1-3da0-49ca-a596-242bf5c21044` (provenance/PACKS.md/census) · `2dd0517c-8fce-493c-b836-68f8e3e52052` (por_b3) · `5be29ff5-7eec-41a1-b5d2-3275e75d1302` (por_b4) · `a1479a66-6bff-48e6-870b-07101bdf6a98` (lane pins per-file) · `496e48b4-fa78-459d-998a-2e5110b71a3e` (P11 gate file) · `5c223ada-231b-4f9c-9058-25086695ee7e` (scheduler adapter+api) · `da1a0c80-60ca-4b47-96cd-acc9c2cd4fe5` (scheduler guards+rearm) · `654780d1-8562-4ba1-90fc-b3ef534fa508` (clause (e)) · `549ee982-f7af-44d0-b9af-dbe66de6c607` (concurrency pack) · `fed7d584-ee96-4cac-b557-ba790eb2e61f` (Tier-2 whole-tree leg + closing-leg attempt 1 — wedged 06:23Z, terminated 14:20Z) · `14bdbc08-7589-4a90-a039-e47117a4b379` (Tier-2 closing leg, attempt 2 — resume from artifacts) · `a198218e-320d-47e5-a80e-337ef668bb85` (addendum: positive control + sharpened negative).
+`<uuid>` (provenance/PACKS.md/census) · `<uuid>` (por_b3) · `<uuid>` (por_b4) · `<uuid>` (lane pins per-file) · `<uuid>` (P11 gate file) · `<uuid>` (scheduler adapter+api) · `<uuid>` (scheduler guards+rearm) · `<uuid>` (clause (e)) · `<uuid>` (concurrency pack) · `<uuid>` (Tier-2 whole-tree leg + closing-leg attempt 1 — wedged 06:23Z, terminated 14:20Z) · `<uuid>` (Tier-2 closing leg, attempt 2 — resume from artifacts) · `<uuid>` (addendum: positive control + sharpened negative).
 
 ## Appendix A — clause-(e) harness (verbatim, sha256 `4061db3a…04604`)
 
@@ -376,7 +376,7 @@ import asyncio, importlib.util, os, sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-REPO = Path("/home/nea/ensemble-src-wt-sched-supervisor")
+REPO = Path("<worktree>")
 sys.path.insert(0, str(REPO))
 os.environ["ENSEMBLE_SCHEDULED_FIRE_SUPERVISOR"] = "1"
 
@@ -467,7 +467,7 @@ async def main():
 asyncio.run(main())
 ```
 
-## Appendix B — addendum non-vacuity harness (verbatim, `/tmp/gate-posneg/nonvacuity_harness.py`, sha256 `f5812bafb88c05fd926a24100a28f780e1eaa351638690a8ad3edb95e6bd77ea`)
+## Appendix B — addendum non-vacuity harness (verbatim, `<scratch>`, sha256 `f5812bafb88c05fd926a24100a28f780e1eaa351638690a8ad3edb95e6bd77ea`)
 
 ```python
 """In-process runtime perturbation non-vacuity harness for Phase B3.
@@ -489,7 +489,7 @@ import pytest
 from sqlalchemy import text
 from sqlmodel import Session
 
-REPO = Path("/home/nea/ensemble-src-wt-sched-supervisor")
+REPO = Path("<worktree>")
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 

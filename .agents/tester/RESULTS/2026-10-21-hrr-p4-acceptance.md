@@ -1,11 +1,11 @@
 # ACCEPTANCE RECORD — hard-reboot recovery, P4 E2E + full regression (hrr-20261021)
 
 **Date:** 2026-10-21 · **Lane:** tester acceptance (commissioned by the leader)
-**Worktree:** `/home/nea/ensemble-src-wt-hard-reboot-recovery`, branch `feature/hard-reboot-recovery`
+**Worktree:** `<worktree>`, branch `feature/hard-reboot-recovery`
 **ACCEPTANCE TIP (recorded, verified byte-identical at run time):** `4641b17d5f3bc644b0a0dfd5c2acafa75b86333c`
 **TRUE pre-fix BASE (A/B regression):** `4c888fbbbe630ebf0c52877beda0a1b839f7cbd5`
-**Base worktree:** `/tmp/hrr-base-4c888fbb` (detached, porcelain EMPTY, import-proved: `daemon.__file__`
-→ `/tmp/hrr-base-4c888fbb/daemon/__init__.py`; base `daemon.__version__` = `0.26.2`)
+**Base worktree:** `<scratch>` (detached, porcelain EMPTY, import-proved: `daemon.__file__`
+→ `<scratch>`; base `daemon.__version__` = `0.26.2`)
 **Shipped-tree final:** `6c318abc0` (dev fold B) — the tip carries that plus the tester's harness/docs/packs commits.
 
 ---
@@ -35,7 +35,7 @@
 ## PART 1 — Shipped-default drill leg (P4-1..6 mandatory): **PASS**
 
 Run at tip `4641b17d5` (pack blob byte-identical to HEAD; HEAD did not move; `tree_drift_during_run: "no"`).
-`RESULT: PASS`, `Failed checks: 0`, exit 0, wall **66 s**. Evidence bundle `/tmp/hrr-drill-20261021140755`.
+`RESULT: PASS`, `Failed checks: 0`, exit 0, wall **66 s**. Evidence bundle `<scratch>`.
 
 | Item | Verdict | Evidence (verbatim) |
 |---|---|---|
@@ -44,7 +44,7 @@ Run at tip `4641b17d5` (pack blob byte-identical to HEAD; HEAD did not move; `tr
 | **P4-3** `pending_count == 1` (moved, not deleted) | ✅ PASS | `"mq_pending_count": "1"` |
 | **P4-4** busy-guard predicate + branch | ✅ PASS (shipped default — guard did NOT clear, by design) | `TRUE (1>0 or 0>0)`; `"busy_guard_branch": "visible-pending-shipped-default"`; corroborated by the journal line `P3/decision-f deferred DELETE_PHASE: no doomed ids (operator gate QUEUE_DISCARD_ON_STARTUP may be off, or no rows matched the doomed predicate; DELETE no-ops)` |
 | **P4-5** AutoContinue resume | ✅ PASS | `AutoContinue boot pass: ContinueResult(candidates=1, scheduled=1, skipped_no_checkpoint=0, skipped_resume_refused=0, skipped_kill_switch=0, skipped_no_boot_epoch=0, skipped_multi_task_instance=0, errors=0, duration_seconds=0.048…)` + `[BOOT_CONTINUE] instance=ffa0c48f work_id=98130ce5 epoch=2026-10-21T14:08:45.250637` |
-| **P4-6** schedule survival | ✅ PASS | same UUID `7564d7e6-af8e-4d91-bfd2-6180918d471f` `running` pre-kill AND post-restart |
+| **P4-6** schedule survival | ✅ PASS | same UUID `<uuid>` `running` pre-kill AND post-restart |
 | Isolation | ✅ PASS | `0::/system.slice/hrr-drill-20261021140755-825603.service` for BOTH pids (pre-kill 825821, post-restart 827230) — never the live cgroup |
 | `/livez` + `/readyz` post-restart | ✅ PASS | 200 / 200; `readyz_post.json` `status: ready`, all four components true |
 | Anchoring negative control | ✅ PROVEN | FULL journal **2** `MQ boot pass: reset=` lines (`reset=0` @14:08:09 pid 825821; `reset=1` @14:08:45 pid 827230) vs cursor-anchored view **exactly 1**; `Boot epoch captured` 2-vs-1 corroborates |
@@ -72,7 +72,7 @@ fresh start → `/readyz` 200 → recovery markers. It does **NOT** include host
 - PG **not** started in parallel with the daemon — the local cluster was already up, so AC6's PG-start race (daemon first, preflight exit-75, backoff) is NOT reproduced. G6 ordering is instead proven by the unit-template check (Part 4, C4) and the P1 `connect_timeout` pack.
 - The transient unit is **not** the production unit — `Restart=`/`RestartSec=10`/`KillMode`/`TimeoutStopSec` only partially mirrored.
 - **STR is not observable within a 5-minute cap** — threshold default 10 min (`daemon/config.py:1821`), boot-time epoch clamp defers a frozen-heartbeat orphan to ≈boot+threshold (`daemon/services/stale_task_recovery.py:763`), background loop 60 s (`:211`). "All mechanisms fire" claims must state STR was not observed, **by design**.
-- **G6 preflight success is unobservable in logs** (leader ruling #1 — deferred known gap): `daemon/__main__.py main()` emits INFO before `daemon.api` installs handlers, so `lastResort=WARNING` drops it (empirically proven: the `__main__` logger produced zero records for its own INFO lines). Covered by the fail-closed exit-75 contract + the observed `Creating PostgreSQL engine: 127.0.0.1:5432/<scratch>` marker.
+- **G6 preflight success is unobservable in logs** (leader ruling #1 — deferred known gap): `daemon/__main__.py main()` emits INFO before `daemon.api` installs handlers, so `lastResort=WARNING` drops it (empirically proven: the `__main__` logger produced zero records for its own INFO lines). Covered by the fail-closed exit-75 contract + the observed `Creating PostgreSQL engine: <host>:<pg-port>/<scratch>` marker.
 - LLM-dependent observations are structural (dead local `OPENAI_BASE_URL`, no live proxy/credential).
 - Turn-resume vs re-dispatch is not distinguishable; the one-shot scheduler duplicate-fire marker is in-RAM; interrupted tool calls may re-run (NG-4 at-least-once).
 
@@ -159,7 +159,7 @@ commands + identical 22-var scrub on both legs, per-ID FAILED-list diffs, `red-a
 and a 3× no-code-change flaky re-proof for every single-leg discrepancy.
 
 **Base-leg artifact taxonomy (5 classes, all adjudicated, none credited to the branch):**
-1. `/tmp`-path exemption (`workspace_guard`) — U5 ×5
+1. `<scratch>`-path exemption (`workspace_guard`) — U5 ×5
 2. base-worktree **name** failing `^ensemble-src(-wt-…)?$` — U3 ×1
 3. base worktree lacks `.venv` — U3 ×2, R2 ×1, D2 ×3
 4. load-sensitive wall-clock tests under concurrent-lane contention — the 13-node flaky bucket
@@ -267,7 +267,7 @@ evidence**, not as stability. **A skip is not a pass.**
 **HEAD drift proven benign:** a sibling lane's `186768717` landed mid-shard; it changed exactly
 one file (a shell pack pytest never collects) and the **entire `tests/` subtree is byte-identical**
 across the drift, with a spot-check re-run at the new head reproducing the identical failures.
-The scrubbed test env resolves PG to `localhost:5432`, which holds **0** `ensemble_prod`/
+The scrubbed test env resolves PG to `<host>:<pg-port>`, which holds **0** `ensemble_prod`/
 `ensemble_demo` databases — the real-PG test files are structurally disjoint from live.
 
 **D3 detail — the lane read the fixtures FIRST and found the env contract is `PG_TEST_*`, not
@@ -437,7 +437,7 @@ nodes are all environmental, mechanisms read from the logs, not assumed:
   chunk run, 3/3 PASS isolated → FLAKY bucket.
 
 **Complete base-leg artifact taxonomy for this sweep (adjudication rules):**
-1. `/tmp`-path exemption (`workspace_guard` exempts temp dirs) — U5, 5 nodes
+1. `<scratch>`-path exemption (`workspace_guard` exempts temp dirs) — U5, 5 nodes
 2. base-worktree **name** not matching `^ensemble-src(-wt-…)?$` — U3, 1 node
 3. base worktree lacks `.venv` — U3 ×2, R2 ×1
 4. load-sensitive wall-clock tests under concurrent-lane contention — R3, D4, R1 (the flaky bucket)
@@ -487,7 +487,7 @@ base-inherited, no quarantine row → **test-debt candidates**.
    failing core — pre-existing at BOTH legs, not branch-caused.
 2. **One symmetric list exclusion, applied identically to both legs:**
    `tests/e2e/test_context_injection_hybrid.py` performs a **module-level HTTP GET to
-   `localhost:8079` at import time** (line 50), which aborts the entire pytest session with a
+   `<host>:<port>` at import time** (line 50), which aborts the entire pytest session with a
    collection ERROR. Dropped from both run lists; it contributes 0 executable nodes (both its
    tests are integration-marked). **Flagged as a test-hygiene defect** — a module-level network
    call at import is the collection-abort class, worth its own small fix.
@@ -505,20 +505,20 @@ quarantine row → **test-debt candidates**, frozen as the proven `tests/unit/to
    acceptance verdict.** Consolidated with the other partitions' non-quarantined base reds into a
    single test-debt list in this record (see Part 5 summary) for ONE follow-up
    quarantine/test-debt commission — not scattered per-partition commissions.
-2. *The unscrubbed concurrent pytest against `/tmp/base_tree` with ambient live PG coordinates* →
+2. *The unscrubbed concurrent pytest against `<scratch>` with ambient live PG coordinates* →
    **NOT one of this lane's 17 commissioned partitions** (none was briefed with that path); it is
    a foreign lane's process. Recorded as an env-poison exposure and **escalated to the leader in
    the acceptance report** — not killed and not modified (it is not mine to signal).
 
 **Base-leg artifact class (ADJUDICATION RULE for the whole sweep):** the shared base worktree
-lives at `/tmp/hrr-base-4c888fbb`, and `daemon/services/workspace_guard` **exempts temp-dir
+lives at `<scratch>`, and `daemon/services/workspace_guard` **exempts temp-dir
 paths** — so any filesystem-path-sensitive test run from the base leg violates its own
 "non-temp workdir" precondition and fails **at base only**, masquerading as "fixed by the
 branch". U5 caught it and **proved it two ways**: (1) git-object proof — the two test files and
 `workspace_guard.py` are blob-identical base↔tip and the branch's `daemon/` delta never touches
-their code path; (2) location proof — the SAME base code, `git archive`d into a non-`/tmp` path,
+their code path; (2) location proof — the SAME base code, `git archive`d into a non-`<scratch>` path,
 passes **3/3**. Rule: **any BASE-only failure in a filesystem-path-sensitive test is an
-environment artifact until a non-`/tmp` probe says otherwise — never credited to the branch.**
+environment artifact until a non-`<scratch>` probe says otherwise — never credited to the branch.**
 U5's 5 BASE-only nodes are so classified. **Genuinely-fixed-by-branch count for the sweep remains 0.**
 
 *R2's single "fixed" node is **environment-attributable, NOT branch-attributable** and is NOT
@@ -552,7 +552,7 @@ Cluster E row), `test_migration_api_comprehensive.py` ×2 (U9 row) — plus
 `test_memory_system.py` ×8, `test_job_queue_tools.py` ×4, `test_models.py` ×1,
 `test_phase8_docs_gate.py` ×1, `test_prompt_version_resolution_core.py` ×1 which are
 base-evidenced (red at both legs) without a current quarantine row → **test-debt candidates**.
-Full lists preserved in `/tmp/hrr-part-R2.{tip,base}-failed.txt`.
+Full lists preserved in `<scratch>{tip,base}-failed.txt`.
 
 **Flaky bucket ∅ for R2** — the one asymmetry (the drill-smoke node) is deterministic in BOTH
 directions (3/3 PASS at tip, 3/3 FAIL at base), which is the signature of an environmental
@@ -561,7 +561,7 @@ difference, not flake. The lane diagnosed the mechanism instead of pocketing it 
 
 **Base-worktree hygiene conflict disclosed:** the foreign KMS lane's `install-audit.jsonl`
 append recurred inside R2's base-leg window; R2 reverted that single file (diff saved to
-`/tmp/hrr-part-R2.base-residue-install-audit.diff`) restoring porcelain to EMPTY. R1 had left
+`<scratch>`) restoring porcelain to EMPTY. R1 had left
 the same append untouched. Both handlings are recorded; the file is under `.agents/` and affects
 no code path under test.
 
@@ -618,7 +618,7 @@ partition test reads it (reads only in `daemon/config.py`, `manager.py`, `api.py
 
 **U7 detail:** both legs fully green, run **twice** each (the confirmation pass was added by the
 lane itself because a single green/green sample cannot separate "stable" from "lucky"). Import
-proofs passed on both legs (base resolves inside `/tmp/hrr-base-4c888fbb`). 0 of 27 files absent
+proofs passed on both legs (base resolves inside `<scratch>`). 0 of 27 files absent
 at base. Arithmetic check `collected == P+F+E+S+D` holds on every leg. Base porcelain stayed
 EMPTY. Chunked 3×9 files per leg, sequential, max 86 s per invocation. Disclosure: pytest's
 assertion-rewrite hook wrote gitignored `.pyc` into the base tree's `__pycache__`
@@ -638,7 +638,7 @@ reported as 0 nodes, never as a pass.
 **[PENDING — final re-attestation at lane close]**
 Standing baseline across all prior runs (7 drill runs + all recon/ensure lanes):
 `ensemble-main` MainPID **528942**, NRestarts **0**, ActiveEnterTimestamp **Wed 2026-10-21 10:38:47 UTC**;
-`ensemble-demo` MainPID **898`; `/home/nea/agents-ensemble/current` → **`releases/v0.26.3`**;
+`ensemble-demo` MainPID **898`; ``<abs-path>`` → **`releases/v0.26.3`**;
 demo → `releases/v0.16.3`; ports 9797/7979 held by the same live `ensemble-prod` pids (529346 / 1147);
 port 8088 never signalled; `/etc/systemd/system/*` never touched; remote PG `10.44.0.2/ensemble_prod`
 never connected.
@@ -687,12 +687,12 @@ Final attestation lane `071098c4`, read-only, 12/12 checks, at ≈20:15Z:
    `ensemble_promptver_test_*`, owners `ensemble`/`ens_p2_coder`) — **other commissions' residue,
    not this lane's** (this lane's `hrr%` count is 0). Routed to a cleanup commission; not dropped
    here (shared-role ownership, possible active use).
-4. **/tmp residue** — 12 `/tmp/hrr-drill-*` evidence bundles + ~600 lane artifact files + the
+4. **`<scratch>` residue** — 12 `<scratch>*` evidence bundles + ~600 lane artifact files + the
    329 MB base worktree. **The evidence bundles and failed-lists are the acceptance evidence and
-   are deliberately retained** (cited throughout this record); `/tmp` is volatile and
+   are deliberately retained** (cited throughout this record); `<scratch>` is volatile and
    self-cleans on reboot. The base worktree is **retained for re-verification reproducibility**
    (one command to re-materialize if lost); a duplicate registered worktree at the same commit
-   (`/home/nea/ensemble-src-wt-hrr-base`) and 20+ stale stage worktrees are noted for the giter
+   (`<worktree>`) and 20+ stale stage worktrees are noted for the giter
    cleanup lane.
 
 ---

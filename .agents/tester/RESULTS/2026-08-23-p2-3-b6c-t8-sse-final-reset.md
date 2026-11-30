@@ -7,7 +7,7 @@
   - `T8 FINDING-RECORDED: the tool-driven in-daemon refusal FIRED exactly as designed (ari → system_upgrade(dry_run=false) → verbatim "Error: UPGRADE REFUSED — reason=rollback-cap-exceeded: (3/24h) … ADR-005 D2.") but NO refusal event was journaled in-process and NO SSE upgrade alert materialized — the subscribed client saw only the ari instance_created + instance-completion notifications. Root cause (source-cited, HEAD c0993119 == deployed binary fd7c1ac0): the tool layer never calls journal_history_append — _refusal() (upgrade_tools.py:634-637) is a pure string formatter and the cap-refusal return (:1728-1737) performs no journal write, so the B3 sink (registered, wired, correctly spelled) is unreachable from the tool lane. Per the B6 ruling: recorded, NOT debug-fixed mid-drill.`
   - `R3.2-bis PASS: FINAL journal reset executed on the real demo journal — exact-path assert, archive-then-fresh (state.json.archive-dr4-final-20260823-2105, md5 9793404f… preserved), fresh init via the dr4reset stage precedent (binary reused, authorized), counters 24h=0 / cooldown null / quarantined [] / history [] (halt CLEARED), daemon uptime CONTINUOUS (journal-file-only reset, no restart, livez 740s at verify); ledger_check.py captured for BOTH f2-states (open ⇒ BLOCKED, closed ⇒ NOT-READY — the FL-12 token pair); demo green on dr4r1; live untouched.`
 
-**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `/tmp/b6c-ev/` (lsof output sed-redacted BEFORE capture). Demo port 7979 is not restricted.
+**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `<scratch>` (lsof output sed-redacted BEFORE capture). Demo port 7979 is not restricted.
 
 ---
 
@@ -28,13 +28,13 @@ F-B6b-10 handoff confirmed by direct read at 21:02:40Z (journal md5 `9793404f653
 ### 2.1 SSE client (subscribed FIRST)
 
 - Endpoint discovered from source: `GET /api/notifications/stream` (daemon/routers/notifications.py; mounted at api.py:1689; the NotificationBroadcaster singleton is wired at api.py:607 and the B3 sink `register_alert_sink(broadcaster_alert_sink(...))` at api.py:613-615).
-- Client: transcript-logging stdlib Python client (`/tmp/b6c-ev/sse_client.py`), every line arrival-stamped. Connected **21:02:45Z**: `event: connected` + `data: {"status": "connected"}` (log: `/tmp/b6c-ev/sse-capture.log`, kept connected through the §4 reset window).
+- Client: transcript-logging stdlib Python client (`<scratch>`), every line arrival-stamped. Connected **21:02:45Z**: `event: connected` + `data: {"status": "connected"}` (log: `<scratch>`, kept connected through the §4 reset window).
 
 ### 2.2 The ari job (JAFP public path)
 
 - `POST /api/jobs` (demo-authorized), `agent_id=ari`, `idempotency_key=b6c-t8-sse-capture-1`, message instructing exactly ONE tool call: `system_upgrade(target_env="demo", version="v0.10.6-p2.3-dr4r2", dry_run=false)`, self-executed, no dispatch, no bash — refusal expected and wanted verbatim.
-- Job `b80abb8e-e014-4480-99da-20e8afed9b83`: queued 21:03:07Z → active 21:03:23Z (instance `5d50289f`, titled "System Upgrade Drill") → **completed 21:04:13Z**, `result_summary {"success": true}`.
-- **The tool call (raw, from the instance messages — `/tmp/b6c-ev/ari-messages-raw.json`):**
+- Job `<uuid>`: queued 21:03:07Z → active 21:03:23Z (instance `5d50289f`, titled "System Upgrade Drill") → **completed 21:04:13Z**, `result_summary {"success": true}`.
+- **The tool call (raw, from the instance messages — `<scratch>`):**
 
 ```json
 {"id": "call_-7323266582275155693", "name": "system_upgrade",
@@ -76,8 +76,8 @@ Cross-checked BOTH spellings against the deployed binary's source (HEAD `c099311
 | Step | Command / check | Result |
 |---|---|---|
 | 1. Pre-touch asserts | `status.sh demo`: in_flight null, lock free; probes green; journal = F-B6b-10 state | ✓ |
-| 2. **EXACT-PATH assertion** | `$JP = /Users/nguyenminhkha/agents-ensemble-demo/releases/state.json`; case-anchored under `$HOME/agents-ensemble-demo/`; explicit NOT-under-`$HOME/agents-ensemble/` check | ✓ PASS before ANY touch |
-| 3. Stale-break artifact (FL-13 handoff) | `mv releases/rollback.lock.d.stale.65094 → /tmp/b6c-ev/` (mv, never rm — sweep evidence preserved; releases/ clean) | ✓ |
+| 2. **EXACT-PATH assertion** | `$JP = <abs-path>`; case-anchored under `$HOME/agents-ensemble-demo/`; explicit NOT-under-`$HOME/agents-ensemble/` check | ✓ PASS before ANY touch |
+| 3. Stale-break artifact (FL-13 handoff) | `mv releases/rollback.lock.d.stale.65094 → <scratch>` (mv, never rm — sweep evidence preserved; releases/ clean) | ✓ |
 | 4. **Archive-then-fresh** | `mv state.json → state.json.archive-dr4-final-20260823-2105` (21:05Z); canonical path verified ABSENT after; archive md5 `9793404f…` == pre-reset | ✓ |
 | 5. Stage attempt 1 | `VERSION=v0.10.6-p2.3-dr4reset … stage.sh demo` → **exit 78**: tag-guard refused — `git describe --exact-match HEAD` returns `dr4a` (FOUR tags sat at HEAD after B6b's legs: dr4a/dr4b/dr4d/dr4reset) | FL-2 recurrence, disclosed |
 | 6. Tag rotation (B6b precedent) | `git tag -d v0.10.6-p2.3-dr4a v0.10.6-p2.3-dr4b v0.10.6-p2.3-dr4d` (all @ c0993119 — same commit, no history change) → describe = `v0.10.6-p2.3-dr4reset` (single-tag HEAD) | ✓ |
@@ -94,7 +94,7 @@ Post-reset releases on disk (7 + 2 archives): `dr4b2 [QUAR]`, `dr4b3 [QUAR]`, `d
 2026-08-23T21:06:52Z — uv run python scripts/upgrade/ledger_check.py \
     --journal ~/agents-ensemble-demo/releases/state.json --f2-state open   (exit 0)
 
-ledger-check: journal=/Users/nguyenminhkha/agents-ensemble-demo/releases/state.json
+ledger-check: journal=<abs-path>
 f2-state: open
 cycles: 0
 staleness: none (all cycles at the current version)
@@ -108,7 +108,7 @@ note: coverage: journal-checkable clauses of test-strategy.md 4.1 only; clauses 
 ```text
 2026-08-23T21:06:53Z — same journal, --f2-state closed   (exit 0)
 
-ledger-check: journal=/Users/nguyenminhkha/agents-ensemble-demo/releases/state.json
+ledger-check: journal=<abs-path>
 f2-state: closed
 cycles: 0
 staleness: none (all cycles at the current version)
@@ -142,7 +142,7 @@ note: coverage: journal-checkable clauses of test-strategy.md 4.1 only; clauses 
 
 ## 7. Findings
 
-1. **F-B6c-1 (T8 FINDING, seam gap):** the tool-driven refusal lane is alert-silent by construction at HEAD: `_refusal()` is a pure formatter, `upgrade_tools.py` has zero `journal_history_append` calls, and the only daemon-process appenders write non-terminal-class events (`nonce_consumed`, `sweep`). The B3 sink + `ALERT_KIND_BY_EVENT` chain is correctly wired and spelled but currently unreachable from ANY refusal path (shell refusals journal via file-write, bypassing the Python sink). Evidence: `/tmp/b6c-ev/` (sse-capture.log, ari-messages-raw.json, job-*.json, journal md5s). Fix-shape pointer in §2.4 — decision belongs to B8, not mid-drill.
+1. **F-B6c-1 (T8 FINDING, seam gap):** the tool-driven refusal lane is alert-silent by construction at HEAD: `_refusal()` is a pure formatter, `upgrade_tools.py` has zero `journal_history_append` calls, and the only daemon-process appenders write non-terminal-class events (`nonce_consumed`, `sweep`). The B3 sink + `ALERT_KIND_BY_EVENT` chain is correctly wired and spelled but currently unreachable from ANY refusal path (shell refusals journal via file-write, bypassing the Python sink). Evidence: `<scratch>` (sse-capture.log, ari-messages-raw.json, job-*.json, journal md5s). Fix-shape pointer in §2.4 — decision belongs to B8, not mid-drill.
 2. **F-B6c-2 (T9 starting baseline, final):** journal all-zero (`current/previous` null — re-anchor happens on T9's first commit), halt cleared, quarantine empty, cooldown null, lock free, releases/ clean of artifacts; demo green on dr4r1 (v0.10.5 serving, uptime continuous through the reset); `.env` bit-exact, knob 0 lines; checker baseline captured both ways (BLOCKED f2-open / NOT-READY f2-closed, cycles 0, consecutive clean 0). Single-tag HEAD `v0.10.6-p2.3-dr4reset` @ `c0993119`.
 3. **F-B6c-3 (incidental, disclosed):** the ari instance-completion SSE notification (21:04:04Z) confirms the broadcaster's NON-upgrade lane is live end-to-end on the deployed binary — the T8 gap is specific to the upgrade alert seam, not the SSE infrastructure.
 
@@ -151,7 +151,7 @@ note: coverage: journal-checkable clauses of test-strategy.md 4.1 only; clauses 
 - Journal: fresh/zeroed (§4 step 8); demo daemon pid 65491-family serving dr4r1 since 20:54:08Z, untouched by the reset.
 - Live: pid 31150 byte-identical at every checkpoint; zero live contact; live port rendered `<live-port>` everywhere.
 - Repo: B6a+B6b+B6c RESULTS files staged+committed as the single B6 evidence commit (this file is the third); no other repo writes; `dist/ensemble-prod` gitignored; tags single at HEAD.
-- Evidence: `/tmp/b6c-ev/` (13 items: sse-capture.log, sse_client.py, job-payload/create-resp/final.json, ari-transcript.txt, ari-messages-raw.json, ledger-check-f2-{open,closed}.txt, stage-dr4reset-b6c{,-attempt2}.txt, rollback.lock.d.stale.65094/).
+- Evidence: `<scratch>` (13 items: sse-capture.log, sse_client.py, job-payload/create-resp/final.json, ari-transcript.txt, ari-messages-raw.json, ledger-check-f2-{open,closed}.txt, stage-dr4reset-b6c{,-attempt2}.txt, rollback.lock.d.stale.65094/).
 
 ## 9. Verdicts (final)
 

@@ -1,13 +1,13 @@
 # RESUME-NOTE — revive-wedge gate (replacement tester) — STATE @ 2026-11-26T16:00Z
 
-Lane `fix/revive-wedge-terminalization` @ `/home/nea/ensemble-src-wt-revive-wedge`, HEAD `9fc39c056`, base `35ec50e3c`.
+Lane `fix/revive-wedge-terminalization` @ `<worktree>`, HEAD `9fc39c056`, base `35ec50e3c`.
 Replacement for dead tester 968f4659. Evidence root: `.agents/tester/RESULTS/2026-11-26-revive-wedge-gate/`.
 
 ## DONE (evidence on disk)
 | Leg | Result | Evidence |
 |---|---|---|
 | STEP 0 hygiene | CLEAN — no live mutation; nothing restored | `00-step0-hygiene.txt` |
-| Predecessor audit | NO evidence on disk ⇒ every leg newly run; predecessor's `/tmp/rw-mut-L2b2` carried a LIVE b2 mutation (`de0e6af5…`≠HEAD) — recorded then REMOVED | this note |
+| Predecessor audit | NO evidence on disk ⇒ every leg newly run; predecessor's `<scratch>` carried a LIVE b2 mutation (`de0e6af5…`≠HEAD) — recorded then REMOVED | this note |
 | L0 static/import + tool-name drift | PASS (imports ok, 4 system-log names unchanged, drift pin 7 passed) | `10-L0-static-import.txt` |
 | L1 core | base 30 failed/102 passed → merge 132 passed/0 failed; digest cmp rc=1; **comm -13 net-new = 0**; 30 base-only reds all FIXED at merge; **zero collection deltas** (13/22/65/13/17/2 both sides) | `20-L1-console.txt` |
 | L2N stay-green net | base 85 passed / head 85 passed, PASSED-set byte-identical (cmp rc=0), 0 reds both sides | `20-L1-console.txt` |

@@ -5,16 +5,16 @@ Matrix: `tests/bind_race_port_ownership_mutation_matrix.md` @ tip `a7aec8582` (s
 
 ## Incident disclosure (venue deviation, leader-authorized)
 
-The dispatch-designated worktree `/home/nea/ensemble-src-wt-rogue-contain` was DELETED by an external actor mid-turn (~00:51Z; anomaly 2c52097b, cluster ad9184ac, 3 reports). Test-leader incident guidance then bound this re-run: (1) NO worktree re-creation at that path, (2) NO commits to `feature/rogue-port-containment` (finalize drift-guard owns the tip; `origin/latest` verified UNMOVED at `bf4bfde6e`), (3) remaining legs against a READ-ONLY `git archive a7aec8582 | tar -x` reconstruction (gate-2 worker precedent, provenance disclosed here). Zero git mutations were performed; nothing was committed to any branch.
+The dispatch-designated worktree `<worktree>` was DELETED by an external actor mid-turn (~00:51Z; anomaly 2c52097b, cluster ad9184ac, 3 reports). Test-leader incident guidance then bound this re-run: (1) NO worktree re-creation at that path, (2) NO commits to `feature/rogue-port-containment` (finalize drift-guard owns the tip; `origin/latest` verified UNMOVED at `bf4bfde6e`), (3) remaining legs against a READ-ONLY `git archive a7aec8582 | tar -x` reconstruction (gate-2 worker precedent, provenance disclosed here). Zero git mutations were performed; nothing was committed to any branch.
 
 ## Venue + provenance
 
-- Reconstruction: `git archive a7aec8582 | tar -x` → `/tmp/rc-p2-ahlh-g1b` (NO `.git`; byte-parity cross-checks: matrix sha == pre-deletion read `449b9a9f…`; `scripts/watchdog-watcher.sh` sha `675a854a…` == the matrix's own recorded digest §123).
+- Reconstruction: `git archive a7aec8582 | tar -x` → `<scratch>` (NO `.git`; byte-parity cross-checks: matrix sha == pre-deletion read `449b9a9f…`; `scripts/watchdog-watcher.sh` sha `675a854a…` == the matrix's own recorded digest §123).
 - Interpreter: venue `uv sync --frozen` → `.venv/bin/python` (3.14.7); every run asserted `daemon.__file__` inside the venue (module identity).
 - Restore discipline (archive-venue adaptation of the git-checkout pattern): byte-exact pristine copies per file; per-leg PRE==POST sha256 verified. The known `git archive`/git-checkout silent-no-op hazard is structurally excluded: no git steps exist in the loop — apply/verify-changed/restore are all plain file ops with sha proof.
 - Source digests (current tip; differ from §117–124 which were recorded at cc154c308 pre-gate-8): port_ownership.py `4ef7c2f4…a1f6`, port_holder.py `cf5dd8c8…9831`, __main__.py `b4ebe4c4…c21a0` (full shas in per-row JSON), watchdog-watcher.sh `675a854a…b0edb`.
 - Spawn-seam recorder (NORMATIVE per dispatcher + contract rule 1): autouse `_spawn_seam_recorder` installed VENUE-SIDE in BOTH pin files (record-instead-of-spawn over `asyncio.create_subprocess_exec/shell`; per-pin teardown fails on ANY recorded spawn = automatic gate failure). Clean baseline WITH the seam: **42 passed in 7.42s** (matches the recorded §278 baseline).
-- Env discipline: per-variable PG scrub (`POSTGRES_DB/USER/PASSWORD/HOST/PORT`, `DATABASE_URL`, `PGHOST/PGPORT/PGUSER/PGPASSWORD` — never the `env -u POSTGRES_*` glob no-op), `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned, `ENSEMBLE_PORT_CLAIMS_DIR=/tmp/rc-p2-ahlh-g1b-claims` (scratch). No real sockets planted; no live-shape kills anywhere; ports 9797/9798/7979/8079 untouched.
+- Env discipline: per-variable PG scrub (`POSTGRES_DB/USER/PASSWORD/HOST/PORT`, `DATABASE_URL`, `PGHOST/PGPORT/PGUSER/PGPASSWORD` — never the `env -u POSTGRES_*` glob no-op), `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned, `ENSEMBLE_PORT_CLAIMS_DIR=<scratch>` (scratch). No real sockets planted; no live-shape kills anywhere; ports 9797/9798/7979/8079 untouched.
 - Invocation per leg: `timeout 120 <venue>/.venv/bin/python -m pytest tests/unit/test_port_holder_identity.py tests/unit/test_port_ownership_pins.py --timeout=90 -q --tb=line` (cwd=venue, `PYTHONPATH=<venue>`), matrix's --timeout=90 inside the 120s command wrapper.
 
 ## Per-mutant table (22 executed legs + 2 recorded riders)
@@ -66,16 +66,16 @@ Score: 22 executed legs — **22/22 REDDENED** (0 findings, 0 non-reddening rows
 
 ## Cleanup rider (RECORDED per POK rogue-cleanup-rider-recorded-addendum)
 
-Scratch venue `/tmp/rc-p2-ahlh-g1b` (archive reconstruction, no .git), claims dir `/tmp/rc-p2-ahlh-g1b-claims`, and spec/runner scratch dirs removed after evidence capture; raw leg outputs (66 files: per-row red/green transcripts + summary JSON), mutant specs, and this evidence file PRESERVED in the rescue pack `/tmp/rogue-p2-g1b-evidence-rescue-20261115T0057Z/` (never deleted). Venue files verified byte-pristine (4/4 source shas == pristine pool) immediately before removal.
+Scratch venue `<scratch>` (archive reconstruction, no .git), claims dir `<scratch>`, and spec/runner scratch dirs removed after evidence capture; raw leg outputs (66 files: per-row red/green transcripts + summary JSON), mutant specs, and this evidence file PRESERVED in the rescue pack `<scratch>` (never deleted). Venue files verified byte-pristine (4/4 source shas == pristine pool) immediately before removal.
 
 ## Commit — DEFERRED (incident order), ready-to-apply
 
 Per test-leader incident guidance the branch is finalize-owned; NO commit was made. Ready-to-apply AFTER the finalize drift-guard clears (leader-authorized):
 
 ```bash
-mkdir -p /home/nea/ensemble-src-wt-rogue-contain/.agents/tester/RESULTS && \
-cp /tmp/rogue-p2-g1b-evidence-rescue-20261115T0057Z/RESULTS/2026-11-15-rogue-p2-mutation-ahlh.md \
-   /home/nea/ensemble-src-wt-rogue-contain/.agents/tester/RESULTS/ && \
-git -C /home/nea/ensemble-src-wt-rogue-contain add .agents/tester/RESULTS/2026-11-15-rogue-p2-mutation-ahlh.md && \
-git -C /home/nea/ensemble-src-wt-rogue-contain commit --only -m 'test: rogue-p2 gate 1b — AH/LH mutation matrix re-run evidence' -- .agents/tester/RESULTS/2026-11-15-rogue-p2-mutation-ahlh.md
+mkdir -p <worktree>/.agents/tester/RESULTS && \
+cp <scratch> \
+   <worktree>/.agents/tester/RESULTS/ && \
+git -C <worktree> add .agents/tester/RESULTS/2026-11-15-rogue-p2-mutation-ahlh.md && \
+git -C <worktree> commit --only -m 'test: rogue-p2 gate 1b — AH/LH mutation matrix re-run evidence' -- .agents/tester/RESULTS/2026-11-15-rogue-p2-mutation-ahlh.md
 ```

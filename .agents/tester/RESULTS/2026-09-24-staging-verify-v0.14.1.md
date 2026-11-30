@@ -1,7 +1,7 @@
 # Independent Staging Verification Report: v0.14.1 — release/v0.14.1 @ 4cb9b8a3
 Date: 2026-09-24
 Branch: release/v0.14.1 (bump `4cb9b8a3` + CHANGELOG `02ab698f` + base `a79aba7a`)
-Staged artifact: /tmp/ens-sbx-v0.14.1/releases/v0.14.1/ (sandbox install dir, fence-compliant)
+Staged artifact: `<scratch>` (sandbox install dir, fence-compliant)
 Method: read-only git/file/manifest inspection + non-booting binary version smoke + sha256/mtime recompute. No fixes; no commits beyond this artifact; no live/demo contact.
 
 ## FINAL VERDICT: **READY-TO-TAG — YES**, with **one release-plan decision surfaced** (item 6 lineage wrinkle).
@@ -17,7 +17,7 @@ Method: read-only git/file/manifest inspection + non-booting binary version smok
 | 7 | Schema gate (migrations/persistence/factory) | ✅ PASS — empty diffs across all three paths; `known_schema_gen` identical to v0.14.0; no alembic anywhere in range |
 | 8 | Tag/push/tree hygiene | ✅ PASS — no `v0.14.1` tag local or remote; both release commits unpushed; tracked tree clean (only 5 known untracked `.agents` scratch files) |
 | 9 | Version smoke (non-booting) | ✅ PASS — binary printed `Starting Ensemble v0.14.1` verbatim before sqlite migration preflight fail (pre-existing v0.14.0-era PG-only defect, rc=3); no port bind; 9797/7979/8088 untouched; POSTGRES scrub effective |
-| 10 | Sandbox durability note | ✅ informational — `/tmp` is throwaway; rebuildable from tagged source via validated pipeline |
+| 10 | Sandbox durability note | ✅ informational — `<scratch>` is throwaway; rebuildable from tagged source via validated pipeline |
 
 ## Item 6 FINDING (release-plan decision — for sign-off before giter tags)
 
@@ -39,14 +39,14 @@ The staged v0.14.1 was staged WITH `ENSEMBLE_ROLLBACK_SAFE=1` (manifest = `true`
 
 ## Minor informational findings (non-blocking)
 
-- **Reference path**: task brief's `/home/nea/ensemble-src/releases/v0.14.0/` doesn't exist in-repo (the `releases/` tree lives in INSTALL dirs only). Worker used the demo install-dir reference; parity conclusions stand.
+- **Reference path**: task brief's `<abs-path>/releases/v0.14.0/` doesn't exist in-repo (the `releases/` tree lives in INSTALL dirs only). Worker used the demo install-dir reference; parity conclusions stand.
 - **Dispatch literal typo**: task brief's expected sha256 `…fea022832832a84ea4` was 67 chars (impossible — duplicated `83` segment). True digest is 64-hex `…fea022832a84ea4`; artifact integrity intact.
 - **`version` field shape**: manifest `version="v0.14.1"` (v-prefixed) — pipeline convention, identical to v0.14.0's `"v0.14.0"`.
-- **Smoke log additive**: ~10 lines appended to `/home/nea/ensemble-src/data/logs/ensemble.log` from the version-smoke run (CWD-relative daemon logging) — additive only, no corruption.
+- **Smoke log additive**: ~10 lines appended to `<abs-path>/data/logs/ensemble.log` from the version-smoke run (CWD-relative daemon logging) — additive only, no corruption.
 
 ## Safety ledger
 - No live (9797) / demo (7979) / self (8088) contact throughout — verified byte-stable pre/post every operation.
 - Ambient-LIVE POSTGRES scrubbed and verified-empty pre-smoke; smoke fail-fast at sqlite migration (pre-existing, not new) prevented any DB connection.
 - 9797 (pid 819745), 7979 (pid 800677) socket owners byte-unchanged before and after smoke.
 - No commits beyond this artifact; tracked tree clean (5 known untracked `.agents` scratch files only).
-- Evidence preserved: `/tmp/ens-sbx-v0.14.1/` (sandbox artifact) + `/tmp/e2eg-*-{baseline,post}.txt` snapshots.
+- Evidence preserved: `<scratch>` (sandbox artifact) + `<scratch>*-{baseline,post}.txt` snapshots.

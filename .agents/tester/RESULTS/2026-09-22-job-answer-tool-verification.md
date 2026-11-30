@@ -37,7 +37,7 @@ Mock seams: real repos/QuestionManager/WorkResolver/access-check/helper run unmo
 → **121 passed / 1 failed / 1 skipped, 6.27s.** The single failure IS the quarantined `test_add_watch_creates_record` (:935, `'settled' != 'failed'`). `failures ⊆ {quarantine}` = TRUE. No HOLD signal.
 
 ## 4. "13 pre-existing failures" — PROVEN (A/B full-directory diff)
-Method: identical 6-chunk partition definitions (C1–C6, 92 branch files / 91 base files) run at base (2 disposable detached worktrees `/tmp/ens-basejob-a.wwEES1`, `/tmp/ens-basejob-b.WLSFj2`, `.env` parity copied, ambient `POSTGRES_*`/`ENSEMBLE_JOB_SYSTEM_JOB_RETRY_SCHEDULER_ENABLED=false` disclosed, both worktrees removed + verified) and at HEAD (main worktree, read-only). Every chunk `timeout 300`-wrapped; no chunk timed out (longest 25s). C3 asymmetry pre-declared: `test_job_answer_tool.py` exists only on branch (base C3 ran without it).
+Method: identical 6-chunk partition definitions (C1–C6, 92 branch files / 91 base files) run at base (2 disposable detached worktrees `<scratch>`, `<scratch>`, `.env` parity copied, ambient `POSTGRES_*`/`ENSEMBLE_JOB_SYSTEM_JOB_RETRY_SCHEDULER_ENABLED=false` disclosed, both worktrees removed + verified) and at HEAD (main worktree, read-only). Every chunk `timeout 300`-wrapped; no chunk timed out (longest 25s). C3 asymmetry pre-declared: `test_job_answer_tool.py` exists only on branch (base C3 ran without it).
 
 **Diff table — branch-vs-base failing-node sets, 13 ≡ 13:**
 
@@ -88,7 +88,7 @@ Probe replicating the exact test-factory path (`create_job_tools(job_service, qu
 Consolidated gate row appended to QUARANTINE.md (13 nodes; 7 = standing mission settled-rename family re-proven at this base; 6 newly-documented: 3 event_driven MagicMock-JSON + 2 census + 1 round2 event-loop). Rising pre-existing debt in tests/job_queue/ is a quality signal for the standing migration follow-up — not attributable to this branch.
 
 ## Evidence artifacts
-- Branch sweep C4-C6 logs: `/tmp/branch_sweep_c4c5c6/chunk_C{4,5,6}.log`
+- Branch sweep C4-C6 logs: `<scratch>{4,5,6}.log`
 - Base worktrees removed and verified gone; main checkout unchanged (only the foreign tidier line).
 
 **Overall: Unit/scenario ✅ · Count-pin ✅ (quarantine-shaped) · A/B pre-existing proof ✅ (13≡13) · Answer-route ✅ · Tool surface ✅ → SHIP.**

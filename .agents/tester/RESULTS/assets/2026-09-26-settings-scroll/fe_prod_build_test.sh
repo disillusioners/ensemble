@@ -6,16 +6,16 @@
 
 set -u
 
-LOG="/home/nea/ensemble-src/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll/fe_prod_build.log"
+LOG="<abs-path>/.agents/tester/RESULTS/assets/2026-09-26-settings-scroll/fe_prod_build.log"
 WATCHDOG_S=270
 
 echo "=== Test Pack: fe_prod_build_test ==="
 echo "Pack: Angular production build (npm run build)"
-echo "Repo HEAD (expected dd14d975): $(git -C /home/nea/ensemble-src log -1 --format='%h %s')"
+echo "Repo HEAD (expected dd14d975): $(git -C <abs-path> log -1 --format='%h %s')"
 echo "Start: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "Internal watchdog: ${WATCHDOG_S}s"
 
-cd /home/nea/ensemble-src/frontend || { echo "RESULT: FAIL (cannot cd into frontend)"; exit 1; }
+cd <abs-path>/frontend || { echo "RESULT: FAIL (cannot cd into frontend)"; exit 1; }
 
 : > "$LOG"
 

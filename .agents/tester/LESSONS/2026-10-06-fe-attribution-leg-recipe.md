@@ -9,8 +9,8 @@ Full evidence: RESULTS/2026-10-06-fe-instance-id-copy-e2e-gate.md.
 
 ## 2. FE swap recipe (branch↔base A/B on one port)
 
-1. `git worktree add --detach /tmp/<name>-base <base-sha>`
-2. `cp -al <feature-wt>/frontend/node_modules /tmp/<name>-base/frontend/node_modules` — hardlinks, ~2s, zero disk duplication (verify shared inode on `.bin/ng`)
+1. `git worktree add --detach <scratch><name>-base <base-sha>`
+2. `cp -al <feature-wt>/frontend/node_modules <scratch><name>-base/frontend/node_modules` — hardlinks, ~2s, zero disk duplication (verify shared inode on `.bin/ng`)
 3. Verify current FE pid's cmdline binds :4199 AND cwd, then stop it (never by bare name/pid)
 4. `ng serve --port 4199` from the base tree — cached builds swap in ~14s
 5. Sanity: grep a branch-only symbol in the served tree's template (chip-wrap = 2 hits branch / 0 base) — proves which code is under test

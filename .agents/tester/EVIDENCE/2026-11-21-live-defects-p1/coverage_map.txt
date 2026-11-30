@@ -34,5 +34,5 @@ Code anchors (file:line):
   daemon/repositories/bash_spawn/repository.py:183 prune_reaped_older_than
 
 Existing test file: tests/unit/services/test_bash_spawn_retention_sweep.py (21 tests, all PASS)
-Scratch tests: /tmp/scratchpad/scratch_bounds_2016301.py (13 tests, all PASS)
-Evidence dir: /home/nea/ensemble-src-wt-live-defects-p1/.agents/tester/EVIDENCE/2026-11-21-live-defects-p1/
+Scratch tests: <scratch> (13 tests, all PASS)
+Evidence dir: <worktree>/.agents/tester/EVIDENCE/2026-11-21-live-defects-p1/

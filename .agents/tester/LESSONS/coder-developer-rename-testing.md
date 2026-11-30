@@ -39,4 +39,4 @@ Full test suite validated across 6 opencode sessions. **0 rename-caused failures
 - Used 5 opencode sessions across 2 execution groups
 - Group 1 (parallel): critical tests, unit tests, frontend tests
 - Group 2 (sequential): PostgreSQL migration, job queue + root tests, pre-existing verification
-- PostgreSQL connection `ensemble_dev` available on localhost:5432 for migration testing
+- PostgreSQL connection `ensemble_dev` available on `<host>`:`<pg-port>` for migration testing

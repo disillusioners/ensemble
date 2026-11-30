@@ -1,6 +1,6 @@
 # TESTER GATE — row2 agent-turn CPU lane (2A tier-A de-dup / 2B schema registry / 2C shape-aware chunked counting) — POST-FIX
 
-**Date:** 2026-11-20 (UTC) · **Worktree:** `/home/nea/ensemble-src-wt-row2-int` · **Branch:** `feature/agent-turn-cpu-row2` · **Lane base:** `213ea6c1e`
+**Date:** 2026-11-20 (UTC) · **Worktree:** `<worktree>` · **Branch:** `feature/agent-turn-cpu-row2` · **Lane base:** `213ea6c1e`
 **Verdict: PASS** — all eight gates executed; zero net-new reds; zero hard-exclusion hits; the packaged-artifact boot smoke RAN GREEN against the NEW staged binary (the lane's "unrunnable" claim was wrong and is disproven here); every mutation pin REDDENED under its mutation and was restored byte-identically; the tree is clean; LIVE is untouched.
 
 **Gate tips (the tip moved once during the gate — every gate is anchored below):**
@@ -10,7 +10,7 @@
 
 **Fences:** `.env` → `POSTGRES_DB=ensemble_dev` (NON-prod, asserted before every gate), `ENSEMBLE_SELF_ENV=dev`, `POSTGRES_USER=ensemble_dev_app`; worktree venv only (`.venv/bin/python`, CPython 3.14.7); PG/DSN family scrubbed **per-variable** (`env -u POSTGRES_*` is a silent NO-OP — bash does not glob env names); `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` and `ENSEMBLE_ORPHAN_F1_ENABLED=0` pinned **explicitly** (never `env -u` — that strips the guard and the boot sweep kills LIVE processes). **Zero edits to lane source** (all mutation plants reverted with `git checkout --`, sha256-verified). **No `git push`, no `git stash`, no `git clean`, no merge.** `git status --porcelain` = **empty** at the end.
 
-**Evidence root:** `/tmp/row2-gate/` · **Gate scripts:** `/tmp/row2-gate/run_gate{1,1b_*,2,5,5b,6}.sh`, `/tmp/row2-gate/gate3_drift.py`, `/tmp/row2-gate/bench_prefix.py`, `/tmp/row2-gate/probe_payload_classes.py`
+**Evidence root:** `<scratch>` · **Gate scripts:** `<scratch>{1,1b_*,2,5,5b,6}.sh`, `<scratch>`, `<scratch>`, `<scratch>`
 
 ---
 
@@ -18,7 +18,7 @@
 
 The lane declared this "NOT RUN (fail-closed on isolation: `systemd-run --user` has no user bus in an agent shell)". **That claim is false and is disproven here.** The user bus EXISTS — the agent shell only lacked `XDG_RUNTIME_DIR`.
 
-**Invocation** (tip `7f2fcc36a`, binary `/home/nea/agents-ensemble/releases/v0.31.16/ensemble-prod`):
+**Invocation** (tip `7f2fcc36a`, binary `<abs-path>`):
 
 ```
 export XDG_RUNTIME_DIR=/run/user/1000
@@ -29,7 +29,7 @@ set -a; . ./.env; set +a
 #                      ENSEMBLE_DATA_DIR ENSEMBLE_CONFIG ENSEMBLE_LAUNCHER_STATE_FILE
 #                      ENSEMBLE_UPGRADE_SCRIPTS_DIR
 timeout 400 bash scripts/upgrade/boot_smoke.sh \
-  --binary /home/nea/agents-ensemble/releases/v0.31.16/ensemble-prod --timeout 90
+  --binary <abs-path> --timeout 90
 ```
 
 **Result: `PASS: boot smoke OK` (rc=0) — executed TWICE** (unit `ensemble-boot-smoke-00346c` port 19114; unit `ensemble-boot-smoke-004e5b` port 19502, the second run with the script's `TMP_ROOT` preserved so the in-unit fence echo landed in the durable evidence).
@@ -44,7 +44,7 @@ timeout 400 bash scripts/upgrade/boot_smoke.sh \
 | DSN family in the boot env | `POSTGRES_URL=<absent> DATABASE_URL=<absent> PGHOST=<absent> PGUSER=<absent> PGPASSWORD= PGPORT=<absent> PGDATABASE=<absent>`; `dsn_family_absent=POSTGRES_URL,DATABASE_URL,PGHOST,PGUSER,PGPASSWORD,PGPORT,PGDATABASE` | ✅ |
 | DB | `POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=ensemble_dev_scratch POSTGRES_USER=ensemble_dev_app` | ✅ scratch DB, **no prod contact** |
 | CREATEDB | **not needed** — `ensemble_dev_scratch` exists and authenticates as `ensemble_dev_app` (`rolcreatedb=false`) → `USE_FRESH=0`, **no scratch DB created**; post-flight query for `ensemble_dev_boot_smoke%` → **0 rows** | ✅ |
-| Scratch HOME / DATA_DIR / CONFIG | `HOME=/tmp/ens-boot-smoke-home-rueKG2`, `ENSEMBLE_DATA_DIR=/tmp/ens-boot-smoke-…/data`, `ENSEMBLE_CONFIG=/tmp/ens-boot-smoke-…/config/config.yaml` | ✅ |
+| Scratch HOME / DATA_DIR / CONFIG | `HOME=<scratch>`, `ENSEMBLE_DATA_DIR=<scratch>…/data`, `ENSEMBLE_CONFIG=<scratch>…/config/config.yaml` | ✅ |
 | Scratch port | `PORT=19502 DAEMON_PORT=19502` (house range 19100–19999) | ✅ |
 | Banner | `Starting Ensemble v0.31.16` | ✅ |
 | `/livez` body | `{"status":"alive","uptime_seconds":6.784,"version":"0.31.16"}` | ✅ 200 |
@@ -88,7 +88,7 @@ Re-run in full at the **final tip `775acf892`** (identical outcome to the `7f2fc
 
 **FINDING (raised at `7f2fcc36a`, CLOSED at `775acf892`):** at the tip the dispatch named, the 2A and 2C rows were **orphan table rows** — 5 columns each but sitting alone between two HTML comment blocks, with **no section heading, no header row and no `|---|` separator**, so they did **not** render as a GFM table (only the 2B row did). The pre-fix tree had the same gap, i.e. the fix pass did **not** close it. The mid-gate doc-only commit `ef42a1e59` ("…PACKS table headers") added the missing `## ROW2-2A` / `## ROW2-2C` headings plus the `| Pack | Invocation | Scope | Last run | Status |` header and separator to both blocks. **Re-verified structurally at `775acf892`: all three rows render as proper GFM tables.** (Rows are present → registered → gate-verifiable.)
 
-### 2.2 MAIN registry cross-check (`/home/nea/ensemble-src/.agents/tester/PACKS.md`)
+### 2.2 MAIN registry cross-check (`<abs-path>/.agents/tester/PACKS.md`)
 MAIN is **DETACHED at `bf4bfde6e`**, **559 commits behind** `origin/latest` (`6b4614daa`), **0 ahead** — the row2 registrations are **absent from MAIN's tree**, which is expected: the row2 lane lives on an **unpushed** branch, so "behind" is **not** "unregistered". The registration that ships with this lane is the one on the branch tip `775acf892` (§2.1). MAIN's working-tree `PACKS.md` additionally carries **18 uncommitted lines** belonging to **other** lanes (`systemctl_intent_guard_unit`, `instances_list_mcp_tool_names_wire_shape_unit_test`) — agent runtime state, untouched by this gate.
 
 ---
@@ -115,7 +115,7 @@ Methodology = the lane's own (`ROW2-DEEP-DIVE §2.1.4` / `scripts/bench_tier_b_t
 | letters_run | 100000 | 100000 | 0.0000 % | 100000 | 0.0000 % | 0 | 0 | ✅ |
 | symbols_run | 25000 | 25000 | 0.0000 % | 25000 | 0.0000 % | 0 | 0 | ✅ |
 
-**Machine-checked invariants over all 52 rows** (`/tmp/row2-gate/gate3_drift.json`):
+**Machine-checked invariants over all 52 rows** (`<scratch>`):
 - **over-count only (never smaller):** `AFTER >= exact` on **52/52** rows ✅ and `BEFORE >= exact` on **52/52** rows ✅
 - **no shape worse after the fix:** `AFTER drift% <= BEFORE drift%` on **52/52** rows ✅ (strictly better on the two synthetic breaching shapes)
 - **`ENSEMBLE_TOKEN_COUNT_EXACT=1` restores byte-identical exact counts:** `KILL == exact` on **52/52** rows ✅
@@ -152,7 +152,7 @@ RESULT: FAIL
 The cut-rule choice does **not** affect the headline: the n² term lives in the EXACT path; the chunked path is O(n) either way.
 
 ### 4.3 The pydantic per-assembly count stays near-zero
-Independent probe (`/tmp/row2-gate/probe_payload_classes.py`, tree resolution **asserted**: `daemon.__file__` under the probed tree), runtime surface `n_tools=199`:
+Independent probe (`<scratch>`, tree resolution **asserted**: `daemon.__file__` under the probed tree), runtime surface `n_tools=199`:
 
 | Metric | BASE `213ea6c1e` | HEAD `775acf892` |
 |---|---|---|
@@ -193,7 +193,7 @@ Each mutation was planted by an exact-anchor textual edit (plant verified by sha
 
 ## 6. GATE 6 — QUARANTINE A/B (`tests/test_api.py`) ✅
 
-Base `213ea6c1e` extracted with `git archive` to `/tmp/row2-gate/base-213ea6c1e`; the base leg ran `python -m pytest` **from that cwd** (CWD is `sys.path[0]`, so `import daemon` resolves to the base tree — **proven**: `daemon.__file__ = /tmp/row2-gate/base-213ea6c1e/daemon/__init__.py`; the base `daemon/loader.py` has **0** `_WHITESPACE_RUN_MIN` occurrences vs **2** at HEAD, so the trees are genuinely different).
+Base `213ea6c1e` extracted with `git archive` to `<scratch>`; the base leg ran `python -m pytest` **from that cwd** (CWD is `sys.path[0]`, so `import daemon` resolves to the base tree — **proven**: `daemon.__file__ = <scratch>`; the base `daemon/loader.py` has **0** `_WHITESPACE_RUN_MIN` occurrences vs **2** at HEAD, so the trees are genuinely different).
 
 | Leg | Result |
 |---|---|
@@ -232,7 +232,7 @@ The pre-fix measurement (41 failed / 6 passed on BOTH sides, empty sorted FAILED
 2. **PACKS.md 2A/2C rows were not GFM tables at `7f2fcc36a`** — closed by the mid-gate doc-only commit `ef42a1e59`; re-verified at `775acf892`.
 3. **F3 mutation-matrix figure is 2 REDs, not 3** (§5) — lane documentation correction; the third pin is a control.
 4. **The branch tip moved during the gate** (`7f2fcc36a` → `775acf892`, docs-only). GATE 2 was re-run in full at the final tip; GATE 5 ran at the final tip; the remaining gates ran at `7f2fcc36a` against a tree whose **executable** content is byte-identical to `775acf892` (`git diff --name-only 7f2fcc36a..775acf892` = `HANDOFF.md`, `PACKS.md`, `CHANGELOG.md` only).
-5. **The pre-fix binary's boot smoke** was run by the earlier tester wave (`/tmp/sonic-row2-bootsmoke.log`, 05:58Z); this gate ran the **NEW** binary twice, green.
+5. **The pre-fix binary's boot smoke** was run by the earlier tester wave (`<scratch>`, 05:58Z); this gate ran the **NEW** binary twice, green.
 6. Lane-declared untested items **2–12** of the handoff remain as declared (live LLM bind, boot-warm load test, 2A delta-maintained pre-call estimate, 2B residual 50 classes, the mirrored F3 staleness residual, the 41 quarantined reds).
 7. **PG usage:** real PostgreSQL was used — `ensemble_dev_scratch` (shared scratch, house-sanctioned) for the boot smoke, `ensemble_dev` via the worktree `.env` for the unit/pack legs. **No production database and no live install were contacted.**
 8. **`origin/latest` ADVANCED DURING THE GATE WINDOW (ceremony-relevant).** At the GATE-7 check (06:44Z) `origin/latest` was `026833336` — unmoved, as the dispatch expected. At **06:57:33Z** a **foreign lane** ("cleanup optional") fast-forwarded it to **`6b4614daa`** (`026833336` is an ancestor → fast-forward; 9 commits: cleanup C1/C2/C3/C4/C5). **This lane pushed nothing** — the branch and the `v0.31.16` tag both have **0** remote refs, and there is no remote `v0.31.16` tag collision. Consequences for the ceremony: (a) the L1 freshness baseline the payload was staged against (`origin/latest` = `026833336`) has moved further away, so a **re-stage** would still need the sanctioned `reason=non-tip-tree` override; (b) the **tag → branch-tip offset has grown** (tag `95dfe51a5` → tip `0845a1f14`, now 4 commits: the two doc-only corrections + the tester's results commit + the HANDOFF commit), all documentation-only, so the payload's `git_head` still matches the **tag** exactly; (c) the ceremony must still publish the lineage (`git push origin feature/agent-turn-cpu-row2:latest` + `git push origin v0.31.16`) — **that publish was deliberately NOT performed by this gate.**

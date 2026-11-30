@@ -2,7 +2,7 @@
 
 Run a file-partitioned regression comparison between a TIP worktree and a READ-ONLY BASE worktree, producing a defensible net-new-failure verdict.
 
-> Canonical in-repo version. Supersedes dynamic-skill `fd1e01dc-37d5-4a0b-a05e-1933d18a006d` (DB copy retained for searchability; SUPERSEDED preamble requested via `skill_fix`, pending evolution-lane enablement — not yet applied; canonized 2026-10-31, commission tiered-gate-doctrine). Tier contract: `.agents/tester/rules/ensure.md` § Gate Tiers — Tier 2, budget ≤ 90 min advisory, fail-loud; projection guard applies before legs.
+> Canonical in-repo version. Supersedes dynamic-skill `<uuid>` (DB copy retained for searchability; SUPERSEDED preamble requested via `skill_fix`, pending evolution-lane enablement — not yet applied; canonized 2026-10-31, commission tiered-gate-doctrine). Tier contract: `.agents/tester/rules/ensure.md` § Gate Tiers — Tier 2, budget ≤ 90 min advisory, fail-loud; projection guard applies before legs.
 
 ## When to use
 
@@ -22,12 +22,12 @@ env -u POSTGRES_HOST -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POS
 - **TIP leg**: `cd <TIP>` then `.venv/bin/pytest` (daemon resolves via the worktree's editable `.pth`).
 - **BASE leg**: `cd <BASE>` then `<TIP>/.venv/bin/python -m pytest` — `sys.path[0]=''` makes `import daemon` resolve to the BASE tree; deps come from the shared TIP venv.
 - The fence is asserted **inside the child**, never in the parent (the parent legitimately carries `ensemble_prod`).
-- **Write the scrub+fence ONCE, verbatim, into a runner script file** (e.g. `/tmp/<lane>/run_leg.sh`) and have both legs + every chunk invoke that file. Nesting the fence `sh -c '...'` inside another `sh -c '...'` gets mangled by the agent bash tool's `/bin/sh` wrapper ("Bad substitution" / unterminated quote), and hand-duplicating the string lets the two legs silently diverge. Cheap identity proof: grep both legs' runner scripts for `-u POSTGRES_DB` and `FENCE BREACH` — identical text, or STOP.
+- **Write the scrub+fence ONCE, verbatim, into a runner script file** (e.g. `<scratch><lane>/run_leg.sh`) and have both legs + every chunk invoke that file. Nesting the fence `sh -c '...'` inside another `sh -c '...'` gets mangled by the agent bash tool's `/bin/sh` wrapper ("Bad substitution" / unterminated quote), and hand-duplicating the string lets the two legs silently diverge. Cheap identity proof: grep both legs' runner scripts for `-u POSTGRES_DB` and `FENCE BREACH` — identical text, or STOP.
 
 ## Mandatory order
 
 1. **Import proof FIRST** (base leg): `cd <BASE> && <TIP>/.venv/bin/python -c "import daemon; print(daemon.__file__)"` → MUST print `<BASE>/daemon/__init__.py`. Anything else = STOP.
-2. **Venv gate**: from a NEUTRAL cwd (`cd /tmp`), the TIP venv's `import daemon` must print a path inside the TIP worktree — a cwd-relative import would mask a wrong `.pth`.
+2. **Venv gate**: from a NEUTRAL cwd (`cd <scratch>`), the TIP venv's `import daemon` must print a path inside the TIP worktree — a cwd-relative import would mask a wrong `.pth`.
 3. **Fence + scrub self-test (4-case matrix)** — proves each layer independently: **L1 = the `env -u` scrub, L2 = the in-child fence**. Use a marker child (`<cmd>` = `echo CHILD-RAN`). A single naive test proves NEITHER layer (the D7 harness shape burned ~4 diagnostic calls, 2026-10-21). Run all four; any failure = STOP and report:
    - **(A) in-child poison** (L2 fires): `sh -c 'POSTGRES_DB=ensemble_prod; export POSTGRES_DB; [ "${POSTGRES_DB:-}" != "ensemble_prod" ] || { echo "FENCE BREACH"; exit 1; }; exec "$@"' sh <cmd>` → rc != 0, `FENCE BREACH` emitted, `CHILD-RAN` ABSENT.
    - **(B) positive control**: full scrub + unpoisoned marker child → rc 0, `CHILD-RAN` present, no `FENCE BREACH`.

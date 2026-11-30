@@ -3,11 +3,11 @@ Date: 2026-11-29
 Lane: feature/edit-file-flexibility
 Base: 3b71dd0c3 (v0.31.66)
 HEAD: debcc3f89
-Worktree: /home/nea/ensemble-src-wt-edit-file-flex
+Worktree: `<worktree>`
 Instance IDs:
-- worker-pack: a455fcaa-cb04-4213-a627-8098313e1df1
-- worker-core-gate: a10dea6e-c28c-43ca-9125-a68d9f4d3f6b
-- worker-broader-git: beaa71ae-d02d-49b8-84ef-4d7b3bde7eed
+- worker-pack: `<uuid>`
+- worker-core-gate: `<uuid>`
+- worker-broader-git: `<uuid>`
 
 ### Summary
 - Core 5-File Gate Suite: 257 passed, 2 skipped (100% PASS)
@@ -21,7 +21,7 @@ Instance IDs:
 ### 1. Core 5-File Gate Suite
 Command:
 ```bash
-cd /home/nea/ensemble-src-wt-edit-file-flex && env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT ENSEMBLE_SELF_ENV=dev PYTHONDONTWRITEBYTECODE=1 timeout 300 /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit/test_edit_file_flexibility.py tests/unit/test_filesystem_write_race_fix.py tests/unit/test_filesystem_absolute_path.py tests/test_prompt_artifact_guards.py tests/unit/graph/test_injection_tool_pairing.py -p no:cacheprovider -p no:randomly -p no:xdist -q -rs
+cd <worktree> && env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT ENSEMBLE_SELF_ENV=dev PYTHONDONTWRITEBYTECODE=1 timeout 300 <canonical-venv> -m pytest tests/unit/test_edit_file_flexibility.py tests/unit/test_filesystem_write_race_fix.py tests/unit/test_filesystem_absolute_path.py tests/test_prompt_artifact_guards.py tests/unit/graph/test_injection_tool_pairing.py -p no:cacheprovider -p no:randomly -p no:xdist -q -rs
 ```
 Results:
 - `tests/unit/test_edit_file_flexibility.py`: 120 passed (target 120)
@@ -34,7 +34,7 @@ Total: 257 passed, 2 skipped in 14.4s (pytest 8.95s), Exit code 0.
 ### 2. Pack Verification
 Command:
 ```bash
-cd /home/nea/ensemble-src-wt-edit-file-flex && timeout 300 bash test/packs/edit_file_flexibility_unit_test.sh
+cd <worktree> && timeout 300 bash test/packs/edit_file_flexibility_unit_test.sh
 ```
 Results:
 - Slicing proof: `SLICING PROOF: OK (229 nodes collected, expected 229)`

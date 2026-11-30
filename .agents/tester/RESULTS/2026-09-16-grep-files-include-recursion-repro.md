@@ -1,7 +1,7 @@
 # Test Report: grep_files include-filter non-recursive bug — reproduction + red regression pin
 
 Date: 2026-09-16
-Worker Instance: 2a20d4b4-e9d7-489d-92f9-e16f2cd3e76a (grep-files-repro, no load_skill — infrastructure/test-creation dispatch)
+Worker Instance: `<uuid>` (grep-files-repro, no load_skill — infrastructure/test-creation dispatch)
 Branch: `fix-grep-files-recursive-include` (pre-fix state)
 Status: BUG CONFIRMED — 4/4 repro rows reproduce; regression pin filed RED (5 red / 3 green controls). Tool NOT fixed. Test NOT committed (per leader instruction — parallel developer fix in flight).
 
@@ -27,7 +27,7 @@ Status: BUG CONFIRMED — 4/4 repro rows reproduce; regression pin filed RED (5 
 | 3 | tmp tree: root has 0 `.py`, subdirs `inner/`, `inner/deeper/` have `.py` | `*.py` | `import` | `No matches found for: import` | subdir hits | 🔴 REPRODUCED (smoking gun — impossible result) |
 | 4 | same tmp tree | (none) | `import` | both nested files returned | recursive hits | ✅ CONTROL-OK |
 | 5 | `daemon/` | `*.py` | `import` (limit 50) | 50 hits, ALL root-level single-segment paths, 0 subdir | subdir hits present | 🔴 REPRODUCED (skip, not depth-limit) |
-| 6 | `/tmp/definitely_missing_dir_xyz_12345` | `*.py` | `import` | `ERROR: Path does not exist: ...` | proper error | ✅ CONTROL-OK |
+| 6 | `<scratch>` | `*.py` | `import` | `ERROR: Path does not exist: ...` | proper error | ✅ CONTROL-OK |
 
 ## Regression pin (uncommitted — intentional)
 
@@ -51,7 +51,7 @@ Note: family is purely hermetic (tmp_path); no prior grep_files content-behavior
 ## Constraints honored
 
 - Zero edits under `daemon/` or any source; no fix applied; no commit/stage/push.
-- Only repo write = the one test file. Scratch scripts in `/tmp`.
+- Only repo write = the one test file. Scratch scripts in `<scratch>`.
 - All pytest via `uv run python -m pytest` from repo root (bare pytest broken on this machine); timeout-wrapped.
 
 ## Foreign working-tree edits (disclosed by worker, untouched)

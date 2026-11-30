@@ -1,6 +1,6 @@
 # Lessons — resource-telemetry PostgreSQL verification (2026-10-19)
 
-Commission: verify the `estimated` boolean fix (A–H) on worktree `ensemble-src-wt-resource-telemetry-estimated-bool` @ `69cea24ea` (+ `7b0920021` test pin). Full report: `RESULTS/2026-10-19-resource-telemetry-fix-verification.md`.
+Commission: verify the `estimated` boolean fix (A–H) on worktree `<worktree>` @ `69cea24ea` (+ `7b0920021` test pin). Full report: `RESULTS/2026-10-19-resource-telemetry-fix-verification.md`.
 
 ## 1. PG test packs: `PG_TEST_*`, not `POSTGRES_*`
 `tests/postgres/conftest.py` builds its URL from **`PG_TEST_HOST/PORT/DB/USER/PASSWORD`** (default DB `ensemble_test`). Ambient `POSTGRES_*` is ignored — good (prod poisoning can't leak), but it means a scratch DB must be created **before** the run and passed via the `PG_TEST_*` names.

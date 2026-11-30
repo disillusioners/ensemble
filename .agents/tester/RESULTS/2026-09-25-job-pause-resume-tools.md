@@ -1,14 +1,14 @@
 # Test Report: job_pause/job_resume agent tools — regression + verification (commits 1c774667 → delta 5369c9bf)
 
 Date: 2026-09-25
-Worktree: `/home/nea/ensemble-worktrees/job-pause-resume-tools` — branch `feature/job-pause-resume-tools`, base `75d7e2d1cb6c1e9263bc0500c13f176acd8c5894`
+Worktree: `<abs-path>` — branch `feature/job-pause-resume-tools`, base `75d7e2d1cb6c1e9263bc0500c13f176acd8c5894`
 Original run HEAD: `1c77466740440f6ce7ab4dd72553e45201cc2679` (3 commits ahead of base: 5b194ef7, 64a88b9b, 1c774667)
 Delta run HEAD: `5369c9bf1965888fe51cda1bc749f4f2cf0648f0` (4th commit: kind-refusal fail-closed + guard-order pin + parametrized terminal-status + STUCK_AWAITING_ANSWER constant) — see §Delta (COMPLETE, final verdict at end of file).
 Commission: report-only regression + verification. Read-only on code — no fixes, no commits by tester.
 
 Worker instances (original run): jpr-discover `47ea85cd` · jpr-basesetup `58fc5164` · jpr-b1-feature `c24d29f1` · jpr-b2-jobtools `7f09ec00` · jpr-b3-sibling `29b5acf7` · jpr-b4-conc `609ee34a` · jpr-b5-boot `22c54355` · jpr-x2-jobtools-base `85c03d72` · jpr-x3-sibling-base `fbb36714`
 
-Safety: `POSTGRES_*` / `PG*` / `DATABASE_URL` scrubbed (`env -u` full list) in every worker shell + the boot-probe env (verified "SCRUB-CLEAN" inside the boot shell); import-path guard verified in EVERY worker (`daemon.__file__` inside the target worktree — feature worktree, or `/tmp/ens-base-75d7e2d1` for base legs); live daemon (ensemble_prod, port 9797, pid 1220496) verified untouched; all runs `timeout 300`-wrapped; zero PG connections (pure-mock unit selections); both worktrees left at their HEADs with zero tester-introduced changes; feature worktree clean except a concurrent tidier commission's `.agents/tidier/notes.md` edit (not ours, left untouched).
+Safety: `POSTGRES_*` / `PG*` / `DATABASE_URL` scrubbed (`env -u` full list) in every worker shell + the boot-probe env (verified "SCRUB-CLEAN" inside the boot shell); import-path guard verified in EVERY worker (`daemon.__file__` inside the target worktree — feature worktree, or `<scratch>` for base legs); live daemon (ensemble_prod, port 9797, pid 1220496) verified untouched; all runs `timeout 300`-wrapped; zero PG connections (pure-mock unit selections); both worktrees left at their HEADs with zero tester-introduced changes; feature worktree clean except a concurrent tidier commission's `.agents/tidier/notes.md` edit (not ours, left untouched).
 
 ## VERDICT (original run @ 1c774667): 🟠 REGRESSION-FOUND — 1 branch-caused failure
 
@@ -34,7 +34,7 @@ Safety: `POSTGRES_*` / `PG*` / `DATABASE_URL` scrubbed (`env -u` full list) in e
 
 ## 2. A/B regression table (base 75d7e2d1 vs branch 1c774667)
 
-Methodology mirrors 2026-09-25-parallel-default-queue-verification.md: pristine scratch base worktree `/tmp/ens-base-75d7e2d1` (detached @ 75d7e2d1, own venv, `_editable_impl_ensemble.pth` → base path, `daemon.__version__` 0.14.1), identical selection both sides, node-id-exact comparison.
+Methodology mirrors 2026-09-25-parallel-default-queue-verification.md: pristine scratch base worktree `<scratch>` (detached @ 75d7e2d1, own venv, `_editable_impl_ensemble.pth` → base path, `daemon.__version__` 0.14.1), identical selection both sides, node-id-exact comparison.
 
 | Selection | Base (75d7e2d1) | Branch (1c774667) | Outcome |
 |---|---|---|---|
@@ -48,7 +48,7 @@ Methodology mirrors 2026-09-25-parallel-default-queue-verification.md: pristine 
 
 - Exact id: `tests/test_job_queue_tools.py::TestJobQueueToolRegistration::test_create_job_tools_returns_expected_count` (tests/test_job_queue_tools.py:41)
 - NEW on branch: yes — proven by A/B (base leg X2 passed it as part of 134/134, identical selection, same machine, minutes apart)
-- Verbatim assertion (recovered via jpr-b2 revival, captured at 1c774667; log `/tmp/job_tools_pack_20260925_074709.log`):
+- Verbatim assertion (recovered via jpr-b2 revival, captured at 1c774667; log `<scratch>`):
   ```
   tests/test_job_queue_tools.py:41: in test_create_job_tools_returns_expected_count
       assert len(tools) == 22
@@ -67,7 +67,7 @@ Boot probe (belt-and-braces, sibling-commission precedent — NOT an ensure.md m
 
 ## 5. Boot probe — branch-neutral FAIL attribution
 
-Scrubbed dev.sh boot in the feature worktree: uvicorn + reloader started, config loaded (sqlite, isolated /tmp data), service-init lines emitted (ServiceTool/ContextMessages/CriticalNotes/ResponseValidation/SymptomRepair, TmpImages ready), then lifespan died at InstanceManager init → migrations:
+Scrubbed dev.sh boot in the feature worktree: uvicorn + reloader started, config loaded (sqlite, isolated `<scratch>` data), service-init lines emitted (ServiceTool/ContextMessages/CriticalNotes/ResponseValidation/SymptomRepair, TmpImages ready), then lifespan died at InstanceManager init → migrations:
 `MigrationError: Migration 20260714_000001 failed: (sqlite3.OperationalError) near "EXISTS": syntax error [SQL: ALTER TABLE job_queues DROP CONSTRAINT IF EXISTS ck_job_queues_queue_type]` → `Application startup failed`.
 Attribution: traceback frames confined to `daemon/api.py:385`, `daemon/manager.py:530`, `daemon/migrations/runner.py:747/608`; ZERO frames/log mentions of `_tool_registry.py`, `meta.json`, `job_pause`/`job_resume`. The failing migration SQL lives in `daemon/migrations/` — untouched by the branch — and this sqlite-boot death is the documented open pre-existing defect (project critical note: "sqlite boot dies at migration 20260714_000001 (PG-only DDL) — separate commission"). Teardown clean: cwd-verified kills only, port 8079 freed, 9797 untouched. Registration-surface boot sanity is instead evidenced by: the suite's `TestRegistration` class (factory surface + KNOWN_TOOL_NAMES, 27/27 incl.) + boot reaching service init past all tool-module imports. Note for the record: the 2026-09-24 sibling commission's boot probe PASSED on adjacent lineage — conditions differed; our attribution rests on frame-level evidence above.
 
@@ -75,13 +75,13 @@ Attribution: traceback frames confined to `daemon/api.py:385`, `daemon/manager.p
 
 1. jpr-b2-jobtools final report lost in transit (interim only) — RESOLVED via revival: full report delivered from captured data (verbatim `assert 24 == 22`, counts 133P/1F/0S @ 1c774667; no re-run performed, per the moved-HEAD warning).
 2. Feature worktree NOT byte-clean: `.agents/tidier/notes.md` modified by a CONCURRENT tidier commission working this same branch (mtime 07:47, pre-dates our boot probe; content = tidier iteration-001 record @ 1c774667). Left untouched. HEAD unaffected. Delta workers must verify HEAD == 5369c9bf before running.
-3. `uv` not on PATH on this host — all workers used `/home/nea/.local/bin/uv` (absolute).
+3. `uv` not on PATH on this host — all workers used `<abs-path>` (absolute).
 4. PACKS.md active-commission header still references the 2026-09-24 agent-pause-resume gate; this branch's ad-hoc packs are documented here (registered-pack usage: concurrency_atomic_unit_test only). Gate author may want to catalogue this commission.
-5. Stale `/tmp/mfq-gate*` worktrees (246b7325) confirmed unused; base leg used fresh `/tmp/ens-base-75d7e2d1`.
+5. Stale `<scratch>*` worktrees (246b7325) confirmed unused; base leg used fresh `<scratch>`.
 
 ## Delta verification @ 5369c9bf (4th commit: kind != "job" fail-closed refusal ×2 tests, guard-order pin, parametrized terminal-status, STUCK_AWAITING_ANSWER constant) — COMPLETE
 
-Original A/B was against 1c774667, NOT the delta HEAD → branch-side legs re-run on 5369c9bf (D1–D3, all STEP-0-verified HEAD `5369c9bf1965888fe51cda1bc749f4f2cf0648f0`, import-isolation proven, env-scrubbed, `timeout 300`-wrapped). Base legs NOT re-run — X2/X3 (this session, `/tmp/ens-base-75d7e2d1` @ 75d7e2d1) remain valid: base sha unchanged, selection identical, results deterministic (prior evidence); the polish commit's new tests do not exist on base, so no base-side counterpart exists.
+Original A/B was against 1c774667, NOT the delta HEAD → branch-side legs re-run on 5369c9bf (D1–D3, all STEP-0-verified HEAD `5369c9bf1965888fe51cda1bc749f4f2cf0648f0`, import-isolation proven, env-scrubbed, `timeout 300`-wrapped). Base legs NOT re-run — X2/X3 (this session, `<scratch>` @ 75d7e2d1) remain valid: base sha unchanged, selection identical, results deterministic (prior evidence); the polish commit's new tests do not exist on base, so no base-side counterpart exists.
 
 | Leg | Selection | Result | Worker |
 |---|---|---|---|
@@ -101,4 +101,4 @@ Original A/B was against 1c774667, NOT the delta HEAD → branch-side legs re-ru
 
 - RESULTS: this file (original + delta sections complete).
 - PACKS.md: concurrency_atomic_unit_test Last Run updated → 2026-09-25 (98P/74S/0F @ 1c774667).
-- No code changes, no commits by tester (report-only commission). RESULTS/PACKS.md edits live in the MAIN checkout (/home/nea/ensemble-src, itself at 75d7e2d1) — commit of these docs is left to the leader per read-only mandate on repo state.
+- No code changes, no commits by tester (report-only commission). RESULTS/PACKS.md edits live in the MAIN checkout (`<abs-path>`, itself at 75d7e2d1) — commit of these docs is left to the leader per read-only mandate on repo state.

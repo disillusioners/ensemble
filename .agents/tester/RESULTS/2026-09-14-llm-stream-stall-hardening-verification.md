@@ -27,7 +27,7 @@ Reviewer's "83/83 touched suites, 3 consecutive flake-free passes" independently
 
 ## 1. Marquee Proof — independent real-socket probe (the user's explicit ask)
 
-Probe: `/tmp/marquee_probe_llm_stream_stall.py` (throwaway; not in worktree), run 2× with identical results, ~15s wall, exit 0. All production symbols imported at file:line (no reimplementations): `WatchdogHTTPTransport` (`llm_stream_watchdog.py:322`), `StreamStalledError` (:101, `httpx.ReadTimeout` subclass), `STREAM_WATCHDOG_REGISTRY` (:215), `make_watchdog_httpx_client` (:583), `run_stream_watchdog_loop` (:536), `TIMEOUT_EXCEPTIONS` (`llm_error_classifier.py:483`), `make_llm_retry_strategy` (:695), `classify_llm_errors` (:890); tenacity `Retrying` mirroring `graph.py:8036-8041`. Wire shape cribbed from the repo's own `_SSETestServer` (real chunked SSE). Servers bind `127.0.0.1:0`; read deadline 600s so ONLY the watchdog can unblock.
+Probe: `<scratch>` (throwaway; not in worktree), run 2× with identical results, ~15s wall, exit 0. All production symbols imported at file:line (no reimplementations): `WatchdogHTTPTransport` (`llm_stream_watchdog.py:322`), `StreamStalledError` (:101, `httpx.ReadTimeout` subclass), `STREAM_WATCHDOG_REGISTRY` (:215), `make_watchdog_httpx_client` (:583), `run_stream_watchdog_loop` (:536), `TIMEOUT_EXCEPTIONS` (`llm_error_classifier.py:483`), `make_llm_retry_strategy` (:695), `classify_llm_errors` (:890); tenacity `Retrying` mirroring `graph.py:8036-8041`. Wire shape cribbed from the repo's own `_SSETestServer` (real chunked SSE). Servers bind `127.0.0.1:0`; read deadline 600s so ONLY the watchdog can unblock.
 
 | Leg | Proof | Result |
 |---|---|---|
@@ -130,7 +130,7 @@ Mission-defined scope (leader dispatch): new families + touched families + broad
 1. 🟠 **Test debt (pre-existing, 80 nodes):** consolidated QUARANTINE row added 2026-09-14; largest coherent fixables: job_queue_proxy_phase1 ×7 (real production deficit candidate — Instance-status canonical map missing entries + mirror override), mock-gap families (slash_commands ×17 / blueprint ×6 @ `manager.py:1138`/`:1045`), find_near ×13 (2-tuple mocks), MagicMock-await ×5+1.
 2. 🟢 Watchdog repo-test tightening: add lower-bound timing assertion + tighten `elapsed < 8.0` toward threshold; import-level lifespan wiring pin (currently grep-pinned).
 3. 🟢 Activation: daemon restart required post-merge (watchdog thread + ClassVar wiring boot at lifespan). Post-restart soak anchors: watchdog thread boot line in api lifespan; `[StreamWatchdog] stream stalled …` only on real incidents; `stream_stall_threshold_seconds` effective value in boot log if logged.
-4. 🟢 Probe retention: `/tmp/marquee_probe_llm_stream_stall.py` is throwaway; the tight-band (lower+upper bound) pattern from leg A is the pattern to adopt in the repo test (follow-up 2).
+4. 🟢 Probe retention: `<scratch>` is throwaway; the tight-band (lower+upper bound) pattern from leg A is the pattern to adopt in the repo test (follow-up 2).
 
 ## 10. Dispatch & evidence ledger
 

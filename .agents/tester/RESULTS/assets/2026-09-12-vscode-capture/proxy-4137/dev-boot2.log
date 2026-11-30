@@ -1,10 +1,10 @@
 [0;32mStarting Ensemble Daemon (Development Mode)...[0m
 [0;32mLoading environment from .env...[0m
 [0;32mStarting server with auto-reload...[0m
-[0;32mAPI Documentation: http://localhost:8079/docs[0m
+[0;32mAPI Documentation: http://<host>:<port>/docs[0m
 
-INFO:     Will watch for changes in these directories: ['/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble']
-INFO:     Uvicorn running on http://127.0.0.1:8079 (Press CTRL+C to quit)
+INFO:     Will watch for changes in these directories: ['<abs-path>']
+INFO:     Uvicorn running on http://<host>:<port> (Press CTRL+C to quit)
 INFO:     Started reloader process [92042] using WatchFiles
 11:41:32 - daemon.api - INFO - Starting Ensemble v0.12.6
 INFO:     Started server process [92044]
@@ -17,7 +17,7 @@ INFO:     Waiting for application startup.
 11:41:32 - daemon.rag.config - INFO - Running RAG auto-test...
 11:41:35 - daemon.rag.config - INFO - RAG auto-test passed: LightRAG is reachable
 11:41:35 - daemon.manager - INFO - Context compaction enabled: threshold=0.8, recent_window=10, min_window=3
-11:41:35 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: localhost:5432/ensemble_dev
+11:41:35 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev
 11:41:35 - daemon.migrations.runner - INFO - Skipping migrations for non-SQLite database (schema evolution handled by EnsembleManager._ensure_postgres_columns)
 11:41:35 - daemon.manager - DEBUG - Legacy `status` column already dropped; skipping backfill statement: UPDATE job_queue_items SET admission_state = 'queued' WHERE status = 'pending' A
 11:41:35 - daemon.manager - DEBUG - Legacy `status` column already dropped; skipping backfill statement: UPDATE job_queue_items SET admission_state = 'active' WHERE status IN ('processi
@@ -41,7 +41,7 @@ INFO:     Waiting for application startup.
 11:41:36 - daemon.manager - INFO - OpenCode session registry initialized at data_dev/opencode_sessions.db
 11:41:36 - daemon.manager - INFO - [/compact] registered /compact command (availability predicate unpopulated — O-B6)
 11:41:36 - daemon.manager - INFO - Bootstrapping 3 built-in MCP servers...
-11:41:36 - daemon.repositories.mcp_server.repository - INFO - Updated MCP server: id=4702da16-8458-4335-9a70-de9c202db881
+11:41:36 - daemon.repositories.mcp_server.repository - INFO - Updated MCP server: id=<uuid>
 11:41:36 - daemon.manager - INFO - Built-in MCP server 'webfetch' disabled (MCP_DISABLE_BUILT_IN_WEBFETCH), deactivated existing record
 11:41:36 - daemon.manager - DEBUG - Built-in MCP server already exists: context7
 11:41:36 - daemon.manager - DEBUG - Built-in MCP server already exists: plane
@@ -60,7 +60,7 @@ INFO:     Waiting for application startup.
 11:41:36 - daemon.manager - INFO - MCP server 'webfetch' disabled (env var), skipping warmup pool registration
 11:41:36 - daemon.mcp.warmup_pool - DEBUG - Registered server 'context7' with pool_size=1
 11:41:36 - daemon.manager - INFO - MCP warm-up pool initialized: 1 server(s) registered, warmup running in background
-11:41:36 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for localhost:5432/ensemble_test
+11:41:36 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for <host>:<pg-port>/ensemble_test
 11:41:36 - daemon.persistence - INFO - PostgreSQL checkpointer adapter ready (saver=AsyncPostgresSaver, pool=asyncpg.Pool)
 11:41:36 - daemon.services.maintenance - DEBUG - Registered maintenance job: checkpoint_cleanup (interval=24h)
 11:41:36 - daemon.manager - INFO - Skill trigger seed (Phase 4): 0 new default triggers inserted
@@ -71,7 +71,7 @@ INFO:     Waiting for application startup.
 11:41:36 - daemon.manager - DEBUG - Eager-warmed tool metadata + tiktoken encoder
 11:41:36 - daemon.services.skill_seed_service - INFO - Skill seeding complete: 0 new, 0 updated, 61 unchanged, 0 errors
 11:41:36 - daemon.manager - DEBUG - Skill bank seeding (Phase 3): {'new': 0, 'updated': 0, 'unchanged': 61, 'errors': 0}
-11:41:36 - daemon.manager - INFO - SessionManager initialized with PostgreSQL checkpointer (localhost:5432/ensemble_test)
+11:41:36 - daemon.manager - INFO - SessionManager initialized with PostgreSQL checkpointer (<host>:<pg-port>/ensemble_test)
 11:41:36 - daemon.services.main_loop_bridge - INFO - MainLoopBridge: event loop set to <uvloop.Loop running=True closed=False debug=False>
 11:41:36 - daemon.services.stale_task_recovery - INFO - Running startup crash recovery (no grace period)...
 11:41:36 - daemon.services.stale_task_recovery - INFO - Startup recovery complete: 0 tasks recovered
@@ -111,7 +111,7 @@ INFO:     Waiting for application startup.
 11:41:37 - daemon.services.dependency_bus - INFO - bus start: warmed=0 pending watchers, recovered=0 fired-but-unsent watchers, swept=0 orphan pending watcher(s)
 11:41:37 - daemon.services.dependency_bus - INFO - DependencyBus registered
 11:41:37 - daemon.api - INFO - DependencyBus started (recovered=0 FIRED-but-unsent watchers)
-11:41:37 - daemon.api - INFO - System default project bootstrapped: 71931ae0-0f25-5fbf-853b-2a78cc978d7e
+11:41:37 - daemon.api - INFO - System default project bootstrapped: <uuid>
 11:41:37 - daemon.services.job_processor - INFO - JobProcessor started
 11:41:37 - daemon.api - INFO - JobProcessor started
 11:41:37 - daemon.services.job_processor - INFO - JobProcessor: JobFeedbackObserver wired (MESSAGE jobs route through observer — sole dispatch path post-Phase-D)
@@ -230,7 +230,7 @@ INFO:     Waiting for application startup.
 11:41:37 - daemon.api - INFO - VS Code proxy mounted at /vscode
 11:41:37 - daemon.api - INFO - Editor preference is 'vscode' — auto-starting code-server at boot
 11:41:37 - daemon.services.vscode_server_manager - INFO - VSCode allow_remote=false; code-server will bind 127.0.0.1 only.
-11:41:38 - daemon.services.vscode_server_manager - INFO - code-server started: pid=92082 port=58934 workdir=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble
+11:41:38 - daemon.services.vscode_server_manager - INFO - code-server started: pid=92082 port=58934 workdir=<abs-path>
 11:41:38 - daemon.api - INFO - code-server auto-started on port 58934
 11:41:38 - daemon.api - INFO - Skills router wired: store=True search=True metrics=True evolution=True triggers=True dispatcher=True usage_repo=True
 11:41:38 - mcp.server.streamable_http_manager - INFO - StreamableHTTP session manager started
@@ -257,7 +257,7 @@ Context7 Documentation MCP Server v4.1.0 running on stdio
 11:42:20 - daemon.api - INFO - [1m127.0.0.1:59162[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/out/vs/code/browser/workbench/workbench.css [92m200[0m
 11:42:20 - daemon.api - INFO - [1m127.0.0.1:59167[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/out/nls.messages.js [92m200[0m
 11:42:20 - daemon.api - INFO - [1m127.0.0.1:59168[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/out/vs/code/browser/workbench/workbench.js [92m200[0m
-INFO:     127.0.0.1:59185 - "WebSocket /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5?reconnectionToken=443e4622-4559-4a7f-a973-03e6b2728630&reconnection=false&skipWebSocketFrames=false" [accepted]
+INFO:     <host>:<port> - "WebSocket /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5?reconnectionToken=<uuid>&reconnection=false&skipWebSocketFrames=false" [accepted]
 INFO:     connection open
 11:42:22 - daemon.api - INFO - [1m127.0.0.1:59167[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/node_modules/vsda/rust/web/vsda.js [93m404[0m
 11:42:22 - daemon.api - INFO - [1m127.0.0.1:59168[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/node_modules/vsda/rust/web/vsda_bg.wasm [93m404[0m
@@ -265,7 +265,7 @@ INFO:     connection open
 11:42:22 - daemon.api - INFO - [1m127.0.0.1:59168[0m [92mGET[0m /vscode/update/check [92m200[0m
 11:42:22 - daemon.api - INFO - [1m127.0.0.1:59167[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/out/media/letterpress-light.svg [92m200[0m
 11:42:22 - daemon.api - INFO - [1m127.0.0.1:59167[0m [92mGET[0m /vscode/_static/out/browser/serviceWorker.js [92m200[0m
-INFO:     127.0.0.1:59198 - "WebSocket /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5?reconnectionToken=b6a0968a-3b66-4024-8226-212d263fda71&reconnection=false&skipWebSocketFrames=false" [accepted]
+INFO:     <host>:<port> - "WebSocket /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5?reconnectionToken=<uuid>&reconnection=false&skipWebSocketFrames=false" [accepted]
 INFO:     connection open
 11:42:22 - daemon.api - INFO - [1m127.0.0.1:59167[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/out/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html [92m200[0m
 11:42:22 - daemon.api - INFO - [1m127.0.0.1:59210[0m [92mGET[0m /vscode/_static/src/browser/media/templates.png [92m200[0m
@@ -347,7 +347,7 @@ INFO:     connection closed
 11:44:02 - daemon.api - INFO - [1m127.0.0.1:59835[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/out/vs/code/browser/workbench/workbench.css [92m200[0m
 11:44:02 - daemon.api - INFO - [1m127.0.0.1:59843[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/out/nls.messages.js [92m200[0m
 11:44:03 - daemon.api - INFO - [1m127.0.0.1:59844[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/out/vs/code/browser/workbench/workbench.js [92m200[0m
-INFO:     127.0.0.1:59853 - "WebSocket /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5?reconnectionToken=af2a6e30-0d05-4155-b299-38f8f26a182f&reconnection=false&skipWebSocketFrames=false" [accepted]
+INFO:     <host>:<port> - "WebSocket /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5?reconnectionToken=<uuid>&reconnection=false&skipWebSocketFrames=false" [accepted]
 INFO:     connection open
 11:44:04 - daemon.api - INFO - [1m127.0.0.1:59844[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/node_modules/vsda/rust/web/vsda_bg.wasm [93m404[0m
 11:44:04 - daemon.api - INFO - [1m127.0.0.1:59843[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/node_modules/vsda/rust/web/vsda.js [93m404[0m
@@ -355,7 +355,7 @@ INFO:     connection open
 11:44:04 - daemon.api - INFO - [1m127.0.0.1:59844[0m [92mGET[0m /vscode/update/check [92m200[0m
 11:44:04 - daemon.api - INFO - [1m127.0.0.1:59843[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/out/media/letterpress-light.svg [92m200[0m
 11:44:04 - daemon.api - INFO - [1m127.0.0.1:59843[0m [92mGET[0m /vscode/_static/out/browser/serviceWorker.js [92m200[0m
-INFO:     127.0.0.1:59862 - "WebSocket /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5?reconnectionToken=230e0738-d2ea-4a5b-add0-f80818d4dfdb&reconnection=false&skipWebSocketFrames=false" [accepted]
+INFO:     <host>:<port> - "WebSocket /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5?reconnectionToken=<uuid>&reconnection=false&skipWebSocketFrames=false" [accepted]
 INFO:     connection open
 11:44:04 - daemon.api - INFO - [1m127.0.0.1:59843[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/out/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html [92m200[0m
 11:44:04 - daemon.api - INFO - [1m127.0.0.1:59844[0m [92mGET[0m /vscode/stable-b11dabdaca0d3369986975be285db92c8795cea5/static/out/media/codicon.ttf [92m200[0m

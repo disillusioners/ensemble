@@ -3,10 +3,10 @@
 > **READ THE RE-GATE SECTION — the operative verdict lives there.** The header below records the ORIGINAL gate run (NO-GO, G6 FAIL at `7b6fa2cdf`). The blocking fix landed at `fadb2dde1`; the scoped re-gate (executed 2026-11-08 by the same mutation-matrix worker, independently) flipped the verdict — see `# RE-GATE (scoped)` at the bottom.
 
 - **Commission:** source-gc (board wi-ed230eb4) — unused scheduler schedules + their source rows GC-removed.
-- **Lane:** `feature/source-gc` @ HEAD `7b6fa2cdf` (worktree `/home/nea/ensemble-src-wt-source-gc`, fenced dev `.env` → `ensemble_dev`).
+- **Lane:** `feature/source-gc` @ HEAD `7b6fa2cdf` (worktree `<worktree>`, fenced dev `.env` → `ensemble_dev`).
 - **TRUE base for regression diffs:** `b21bbb87f` (v0.29.2 bump = `origin/latest`; merge-base verified). **Base correction:** the dispatch's `f0f3e1724` carries a wrong parenthetical ("our lane's code commits sit above it") — `daemon/services/sources_gc_service.py` is created at `a6b181ead` which sits BELOW the sync-merge, so `f0f3e1724` already contains the impl and would have HIDDEN impl-caused regressions. Both the G1(a) base leg and the G6 whole-tree base leg ran at `b21bbb87f`.
 - **Gate date:** 2026-11-08 (legs 02:27–04:4x UTC). **Tester instances:** A2 `bc457a0f` (integration-test), B `88ec1fda` (test-pack-execution), C `dbc64097` (test-pack-execution), D2 `449d6ac0` (test-pack-execution). Original A `2e72db27` + D `1368ed4b` wedged at 2026-11-07 ~15:35–15:37Z (anomaly `b7423ea5`) — terminated, one re-dispatch each per house ladder.
-- **Evidence:** `/tmp/sgc-g135-re/` (A2) · `/tmp/sgc-g4/` (B) · `/tmp/sgc-g78/` (C) · `/tmp/sgc-g6/` (D2, 23 MB).
+- **Evidence:** `<scratch>` (A2) · `<scratch>` (B) · `<scratch>` (C) · `<scratch>` (D2, 23 MB).
 
 ## VERDICT: **NO-GO** — one deterministic lane-caused defect (G6); everything else PASS.
 
@@ -91,7 +91,7 @@ The runner strips full-line comments but leaves **trailing** comments, then spli
 6. G5 point-in-time REST "before" was unobservable at 20s tick cadence — compensated with the conservation identity (`live + archived == 105` at every instant) + full observed shrink sequence + Phase A `REST total == DB total == 105`.
 7. Fixture chat rows must use REAL `SourceType` members (literal `'chat'` 500s in `_source_to_info` — fixture detail).
 8. CPython 3.14.7 venvs used by C/D2 (house py_note: certified 3.13 reader cannot read 3.14 artifacts — relevant to the later staged-verification leg).
-9. `install-audit.jsonl` KMS-audit side effects in D2's worktrees preserved to `/tmp/sgc-g6/` and both worktrees restored to porcelain-0 before teardown; all scratch worktrees removed; dev DB left zero-residual (`source_configs=0 … archives=0`; archive TABLES remain — daemon `create_all` owns them).
+9. `install-audit.jsonl` KMS-audit side effects in D2's worktrees preserved to `<scratch>` and both worktrees restored to porcelain-0 before teardown; all scratch worktrees removed; dev DB left zero-residual (`source_configs=0 … archives=0`; archive TABLES remain — daemon `create_all` owns them).
 10. Foreign POK-lane pytest overlapped D2's start — completed before D2's first leg; untouched.
 
 ## Action Needed (lane owner)
@@ -107,13 +107,13 @@ Gate scoped to the lane's surface per blast radius (16-file lane diff, `daemon/a
 
 # RE-GATE (scoped) — @ `fadb2dde1` — **GO**
 
-**Executor:** worker `88ec1fda` (revived; same instance that ran the G4 matrix and filed F1/F2 — it re-verified its own findings). Scratch worktree `ensemble-src-wt-sgc-regate` @ `fadb2dde1`, porcelain-empty + removed; lane worktree read-only throughout; evidence `/tmp/sgc-regate-*`. Flake ledger: zero.
+**Executor:** worker `88ec1fda` (revived; same instance that ran the G4 matrix and filed F1/F2 — it re-verified its own findings). Scratch worktree `<worktree>` @ `fadb2dde1`, porcelain-empty + removed; lane worktree read-only throughout; evidence `<scratch>*`. Flake ledger: zero.
 
 | Leg | Verdict | Evidence |
 |---|---|---|
 | **R0** lineage | **PASS** | `fadb2dde1 → 205e08602 → 7b6fa2cdf`; fix commit touches exactly 4 files (implementation-notes, migration .sql, corpus pin, service pack), **zero `.agents/tester/` hits**; `git diff 205e08602 fadb2dde1 -- .agents/tester/` EMPTY (rider untouched); lane porcelain clean |
 | **R1** the 5 original red ids | **PASS — 5/5 GREEN** | one scoped run, 17.5s (board-runner full-dir, dup-prefix fresh boot, both legacy-ledger-shadow ids, prompt-version parity) |
-| **R2** fresh-SQLite FULL-DIR boot (independent harness, not the pack node) | **PASS** | `/tmp/sgc-regate-r2.py`: blocker `20260714_000001` pre-marked via `MigrationFile.parse` + `_persist_ledger_row`; real `run_pending_migrations()` over the full dir → **no MigrationError, 115 applied incl. `20261107_122648`, both archive tables + all 3 indexes + ledger row** |
+| **R2** fresh-SQLite FULL-DIR boot (independent harness, not the pack node) | **PASS** | `<scratch>`: blocker `20260714_000001` pre-marked via `MigrationFile.parse` + `_persist_ledger_row`; real `run_pending_migrations()` over the full dir → **no MigrationError, 115 applied incl. `20261107_122648`, both archive tables + all 3 indexes + ledger row** |
 | **R3a-i** replant the EXACT original defect (spaced trailing `;` at :92) | **PASS — corpus RED + boot error reproduced** | pack RED via `TestFreshSqliteFullDirBoot::…source_gc_archive`; independent repro verbatim `Migration 20261107_122648 failed: (sqlite3.OperationalError) near "chat": syntax error`; restored GREEN. **But the two comment-SCAN nodes stayed GREEN under the exact defect → finding F-A** |
 | **R3a-ii** new full-line `;` offender | **finding F-B** | corpus stays GREEN — the docstring's "stricter no-;-in-any-comment per-file standard" is NOT implemented; full-line class excluded by CLASS exemption (rationale documented; inert to the runner — R3a-ii's boot node passing under the plant proves inertness) |
 | **R3b** AM-10 per-site | **4/5 discriminating — F2 PARTIALLY CLOSED (finding F-C)** | S1:308, S2:314, S3:339, S4:384 each RED their node individually; **S5:429 (post-probe) — NO node REDs** (pin composes `all_idents` across find+count+row; order destroyed, `[-1]` always S4's ident). 0/5 → 4/5 coverage |

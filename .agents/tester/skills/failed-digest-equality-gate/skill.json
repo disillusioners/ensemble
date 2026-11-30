@@ -9,5 +9,5 @@
   "body": "failed-digest-equality-gate.md",
   "assets": [],
   "loads": [],
-  "supersedes": { "store": "dynamic-skill", "skill_id": "76e3e1a7-1a5a-4228-957f-f8e556e04213" }
+  "supersedes": { "store": "dynamic-skill", "skill_id": "<uuid>" }
 }

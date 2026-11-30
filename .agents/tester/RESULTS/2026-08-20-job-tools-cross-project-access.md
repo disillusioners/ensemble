@@ -28,7 +28,7 @@ Small, isolated change (1 production file, tool-ACL layer only, no queue/process
 | `e2e_workflows_ensure_test` (live daemon :8079) | ⚠️ 3/4 (see Anomaly) | 1 PASS / 3 FAIL | See §Anomaly — environment, not branch |
 
 ### 3. Functional Validation (real stack) — ALL 6 PASS
-Script: `/tmp/func_xproject_job_tools.py` (repo untouched). Layer: real tool callables + real SQLite repo stack (real `SQLModelInstanceRepository`, real `JobRepository`/`TaskRepository`/`LockRepository`, real `JobQueueService` + `WorkResolverService` resolving genuine DB `JobItem` rows; only the manager handle a thin facade). End-to-end daemon path NOT exercised (no system-default agent spawn) — tool/service layer with real repo writes, stated per task item 4.
+Script: `<scratch>` (repo untouched). Layer: real tool callables + real SQLite repo stack (real `SQLModelInstanceRepository`, real `JobRepository`/`TaskRepository`/`LockRepository`, real `JobQueueService` + `WorkResolverService` resolving genuine DB `JobItem` rows; only the manager handle a thin facade). End-to-end daemon path NOT exercised (no system-default agent spawn) — tool/service layer with real repo writes, stated per task item 4.
 
 | AC | Verdict | Evidence |
 |---|---|---|
@@ -62,7 +62,7 @@ Script: `/tmp/func_xproject_job_tools.py` (repo untouched). Layer: real tool cal
 
 **Branch verdict: EXONERATED.** Feature commit + W1 polish both clean on healthy DB context. Real bug for a separate fix task: job_processor scan window (raise limit / prioritize system-default / explicit ordering).
 
-**Gate re-opened → ✅ CLOSED GREEN (2026-08-21, ship gate):** tip `656b61fe` (daemon/ verified byte-identical at HEAD c15959fa) on `ensemble_prod` (engine-log-verified, 21 projects, system-default rank #1) → **4/4 PASS** (41s/39s/123s + pause+resume 41s passing as QUARANTINED-FLAKE), 0 GUARD lines, 21 PROCESSING / 23 tool calls / 7 spawns, all 4 leaders' PENDING jobs found by job_processor. Log: /tmp/ens_ship_gate.log. NOTE: direct `POSTGRES_DB=ensemble_prod` env override on the main repo FAILS — dev.sh sources `.env` (→ ensemble_dev) AFTER process env; the worktree route (no .env → prod default) was used instead. **MERGE GREEN-LIGHT.**
+**Gate re-opened → ✅ CLOSED GREEN (2026-08-21, ship gate):** tip `656b61fe` (daemon/ verified byte-identical at HEAD c15959fa) on `ensemble_prod` (engine-log-verified, 21 projects, system-default rank #1) → **4/4 PASS** (41s/39s/123s + pause+resume 41s passing as QUARANTINED-FLAKE), 0 GUARD lines, 21 PROCESSING / 23 tool calls / 7 spawns, all 4 leaders' PENDING jobs found by job_processor. Log: `<scratch>` NOTE: direct `POSTGRES_DB=ensemble_prod` env override on the main repo FAILS — dev.sh sources `.env` (→ ensemble_dev) AFTER process env; the worktree route (no .env → prod default) was used instead. **MERGE GREEN-LIGHT.**
 
 **Protocol change (mandatory):** every gate/e2e run records DB NAME (engine-log or POSTGRES_DB), project count, system-default rank. Worktree runs: explicitly source the intended DB env.
 
@@ -70,5 +70,5 @@ Script: `/tmp/func_xproject_job_tools.py` (repo untouched). Layer: real tool cal
 - `b215327c` job_visibility_tools_unit_test pack · `d30684e4` job_queue_tools_unit_test pack · `c43302c4` turn_transitions_reconciler_unit_test pack · (pending) quarantine-deselect commit — see PACKS.md.
 
 ### Gaps
-- ✅ ~~Release Gate blocker~~ — **RESOLVED 2026-08-21: branch EXONERATED (DB-confound confirmed by base+ensemble_dev reproduction).** Remaining for a fully green gate: one 3-test run of `656b61fe` on a healthy DB context (system-default rank <100); `0c692463` already 3/3 on prod after flake quarantine. Separate pre-existing bug filed by evidence: job_processor `list_projects(limit=100)` scan starvation (`/tmp/ens_db_confound.log`).
+- ✅ ~~Release Gate blocker~~ — **RESOLVED 2026-08-21: branch EXONERATED (DB-confound confirmed by base+ensemble_dev reproduction).** Remaining for a fully green gate: one 3-test run of `656b61fe` on a healthy DB context (system-default rank <100); `0c692463` already 3/3 on prod after flake quarantine. Separate pre-existing bug filed by evidence: job_processor `list_projects(limit=100)` scan starvation (`<scratch>`).
 - Follow-ups: (2) pre-bootstrap `caller.project_id=None` fail-open branch — deliberate but worth a product decision note; (3) commit-message drift: 656b61fe cites api.py:512-528, actual backfills at :520/:542 (cosmetic); (4) pause+resume reconciliation-gap flake — quarantined 2026-08-21 (1F/4P @ 0c692463, 0F/4P @ base), needs root-cause fix under the Phase 4b/4c family + 3× clean re-run to un-quarantine.

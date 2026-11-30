@@ -1,0 +1,1 @@
+IMPORT GUARD FAILED: daemon.services.context_messages resolved to '<worktree>/daemon/services/context_messages.py', which is NOT under the harness tree PosixPath('<abs-path>') — you are measuring a DIFFERENT tree than the harness you invoked (run the worktree copy of the harness).

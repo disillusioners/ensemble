@@ -3,7 +3,7 @@
 Date: 2026-09-07 · Tester lane
 Branch: `feature/leader-completion-attestation` @ `9d042c88` (base `26f908a4`; delta 4 commits: `53baef57` / `f965345a` / `e321bdb3` / `7be6b1d8`)
 Blast radius: 26 files (attestation conditional-gating + enqueue-lane stamp + nudge enlargement + 2 new test files + docs/setup.md)
-Worktree: `/Users/nguyenminhkha/All/Code/opensource-projects/ens-lca-cond` (CLEAN pre-gate; 2 tester-doc commits added during gate: `8eace79e`, `9d042c88`)
+Worktree: `<abs-path>` (CLEAN pre-gate; 2 tester-doc commits added during gate: `8eace79e`, `9d042c88`)
 Workers: 6 dispatched (1 recon + 5 execution). 0 retries. 0 escape-valve re-dispatches. 0 production-code changes. Main worktree untouched (`192dee4e [latest]`).
 
 ## VERDICT: ✅ PASS — merge green-lit

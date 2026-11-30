@@ -5,7 +5,7 @@ Gate: `fix/question-pause-resume-asymmetry` @ `b1ec0c0d7` (base `1ebdf469f`) —
 ## 1. Env-fence gaps that bite dev-lane daemon boots (PORT > DAEMON_PORT)
 - **`PORT` leaks through `config.yaml` (`daemon.port: ${PORT:-8088}`) and the yaml-derived pydantic init kwarg BEATS the `DAEMON_PORT` env var.** Ambient `PORT=9797` (live prod) made the first boot run its whole lifespan then die at bind — protective only because prod owns the port. On a host with 9797 free, the same leak binds prod's port silently.
 - **House scrub list must include `-u PORT -u HOST` (+ explicit `PORT=8079 HOST=127.0.0.1`)** in addition to POSTGRES_*/ENSEMBLE_*/SCHEDULER*/SSL_* (16→18 vars). Recorded in KB + PACKS.md maintenance ledger.
-- **The `.env` dev credential `ensemble_dev_app` had a stale SCRAM verifier host-wide.** Repair recipe: socket peer-auth superuser → `ALTER ROLE … WITH PASSWORD <.env value>` → verify TCP. Dev DB is LOCAL (127.0.0.1:5432 / `/var/run/postgresql`), not the prod host.
+- **The `.env` dev credential `ensemble_dev_app` had a stale SCRAM verifier host-wide.** Repair recipe: socket peer-auth superuser → `ALTER ROLE … WITH PASSWORD <.env value>` → verify TCP. Dev DB is LOCAL (`<host>`:`<pg-port>` / `<abs-path>`), not the prod host.
 
 ## 2. Partition-baseline adjudication: anchor to the CURRENT ledger, never the PACKS.md row
 - Three partitions (P-4/P-5/P-6) would have produced false-NEW verdicts from their 2026-09 rows; the current QUARANTINE.md (rows through 2026-10-20) + newer RESULTS rows are the authoritative anchors. P-6's row was even self-inconsistent (1,895 ≠ 1,890).

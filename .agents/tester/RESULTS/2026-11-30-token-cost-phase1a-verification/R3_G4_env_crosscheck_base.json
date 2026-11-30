@@ -1,0 +1,59 @@
+{
+  "cells": {
+    "C1_prog_unset_scope_unset": {
+      "ambient_env": {
+        "ENSEMBLE_BLUEPRINT_PROGRESSIVE": "0",
+        "ENSEMBLE_BLUEPRINT_SCOPE_TRIM": "0"
+      },
+      "ambient_is_opposite_of_cell": true,
+      "fresh_process_roles": 51,
+      "fresh_switch_state": {
+        "progressive_enabled": true,
+        "scope_trim_enabled": null
+      },
+      "mismatched_roles": [],
+      "reproducible": true
+    },
+    "C2_prog_unset_scope_0": {
+      "ambient_env": {
+        "ENSEMBLE_BLUEPRINT_PROGRESSIVE": "0"
+      },
+      "ambient_is_opposite_of_cell": true,
+      "fresh_process_roles": 51,
+      "fresh_switch_state": {
+        "progressive_enabled": true,
+        "scope_trim_enabled": null
+      },
+      "mismatched_roles": [],
+      "reproducible": true
+    },
+    "C3_prog_0_scope_unset": {
+      "ambient_env": {
+        "ENSEMBLE_BLUEPRINT_SCOPE_TRIM": "0"
+      },
+      "ambient_is_opposite_of_cell": true,
+      "fresh_process_roles": 51,
+      "fresh_switch_state": {
+        "progressive_enabled": false,
+        "scope_trim_enabled": null
+      },
+      "mismatched_roles": [],
+      "reproducible": true
+    },
+    "C4_prog_0_scope_0": {
+      "ambient_env": {},
+      "ambient_is_opposite_of_cell": true,
+      "fresh_process_roles": 51,
+      "fresh_switch_state": {
+        "progressive_enabled": false,
+        "scope_trim_enabled": null
+      },
+      "mismatched_roles": [],
+      "reproducible": true
+    }
+  },
+  "note": "each cell re-rendered in a FRESH process whose ambient env was the OPPOSITE of the cell; the per-role sha256+chars match the in-process render \u21d2 the renderer reads the switches at CALL time, not at import time, and every cell is reproducible.",
+  "probe": "G4_env_crosscheck",
+  "tree": "<scratch>",
+  "verdict": "PASS"
+}

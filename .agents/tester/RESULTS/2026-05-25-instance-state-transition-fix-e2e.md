@@ -1,8 +1,8 @@
 # E2E Test: Instance State Transition Fixes — Post-Fix Verification
 
 **Date:** 2026-05-25
-**Dev Server:** http://localhost:8079 (healthy, uptime 199s at test time)
-**Project:** agents-ensemble (83da04de-a410-4fb5-9e92-251a99d28a52)
+**Dev Server:** http://`<host>`:`<port>` (healthy, uptime 199s at test time)
+**Project:** agents-ensemble (`<uuid>`)
 **Commit:** 3b8fa74 — fix: instance state transition bugs — parent stuck waiting_children + simple agent wrong state
 
 ## Bugs Fixed
@@ -22,7 +22,7 @@
 ### Test 1: Simple Agent State Transition (Bug 2)
 | Detail | Value |
 |--------|-------|
-| Instance | `4262139e-f510-45e1-9648-1af3c5508eed` |
+| Instance | `<uuid>` |
 | Agent | coder |
 | Message | "Say the exact phrase: Hello world test passed. Say nothing else." |
 | Final Status | **completed** ✅ |
@@ -33,9 +33,9 @@ State transitions: `idle` → `running` → `completed`
 ### Test 2: Agent-to-Agent Communication (Bug 1)
 | Detail | Value |
 |--------|-------|
-| Leader Instance | `1a554128-f54f-4766-95da-ab1d8bdab9e0` |
+| Leader Instance | `<uuid>` |
 | Leader Agent | leader |
-| Child Instance | `c1592eee-9837-44de-9895-2d121e3405f1` |
+| Child Instance | `<uuid>` |
 | Child Agent | coder |
 | Child Final Status | **terminated** ✅ |
 | Leader Final Status | **completed** ✅ |

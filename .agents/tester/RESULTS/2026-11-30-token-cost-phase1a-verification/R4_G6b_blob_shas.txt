@@ -1,0 +1,35 @@
+receipt                                          expected sha                                                     actual sha                                                           size exp size verdict
+phase1a_baseline_tokens.json                     6fee5a7eb40e83a2e64124bca1d1b36d9e3dc67aa55d4acae81da8585220a0   6fee5a7eb40e83a2e64124bca1d1b36d9e3dc67aa55d4acae81da858522405a0   138779   138779 FAIL (sha=MISMATCH size=MATCH)
+phase1a_current_tokens.json                      c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab   139992   139992 PASS (sha=MATCH size=MATCH)
+phase1a_progressive_off_tokens.json              96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145 96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145   138680   138680 PASS (sha=MATCH size=MATCH)
+scope-trim-calibration.json                      cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659 cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659    21093     None PASS (sha=MATCH size=n/a)
+manifest.json                                    None                                                             ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377    12494     None PASS (sha=n/a size=n/a)
+real-matched-set.json                            None                                                             1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd    36774     None PASS (sha=n/a size=n/a)
+phase0_baseline_tokens.json                      faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748 faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748     1525     None PASS (sha=MATCH size=n/a)
+phase0_current_tokens.json                       54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec 54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec     1556     None PASS (sha=MATCH size=n/a)
+
+=== working-tree copy sha + size (must equal blob) ===
+  phase1a_baseline_tokens.json                     sha=6fee5a7eb40e83a2e64124bca1d1b36d9e3dc67aa55d4acae81da858522405a0 size=138779 equal_blob=True
+  phase1a_current_tokens.json                      sha=c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab size=139992 equal_blob=True
+  phase1a_progressive_off_tokens.json              sha=96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145 size=138680 equal_blob=True
+  scope-trim-calibration.json                      sha=cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659 size=21093 equal_blob=True
+  manifest.json                                    sha=ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377 size=12494 equal_blob=True
+  real-matched-set.json                            sha=1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd size=36774 equal_blob=True
+  phase0_baseline_tokens.json                      sha=faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748 size=1525 equal_blob=True
+  phase0_current_tokens.json                       sha=54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec size=1556 equal_blob=True
+
+=== fixture metadata ===
+  row_count = 5 | content_chars_total = 22691
+  export_time = 2026-11-30T02:59:58.067219+00:00
+  source_ref = wanderer-tc-p1a/bp_rows.json | source_sha256 = 3185fcf5de38d6528c80753f97d75ae1203c67b700a224ef320dbcc41272ceda
+  scrub = {"applied_classes": {"(a) absolute worktree path": 0, "(b) any absolute host path": 0, "(c) host:port / bare port / IPv4 literal": 3, "(d) UUID (live project uuid + the 5 blueprint row uuids)": 6, "(e) blueprint row id (a subset of class d)": 5, "(f) blueprint id embedded in text": 0}, "content_hits": 0, "export_pass_note": "the ORIGINAL export-time scrub (2026-11-30T02:59:58Z) found 0 content hits and 1 exempt header digest; the tc-p1a-fixture-scrub-v1 pass (2026-11-30) replaced 9 identifier/port hits (3 in row content, 6 in the header + row id fields). hits / content_hits above are the REMAINING counts (0 / 0).", "export_pass_value_shaped_patterns": ["ipv4", "cred_url", "aws_key", "pem_block", "long_hex", "long_base64_token", "secret_assignment"], "header_digest_hits_exempt": 1, "hits": 0, "pattern_set": "tc-p1a-fixture-scrub-v1", "remaining_hits": 0, "replaced_in_header_and_row_ids": 6, "replaced_in_row_content": 3, "replaced_total": 9, "scope": "content + file_refs + tags of the 5 selected rows PLUS the _provenance header and the 5 row id fields; DIGEST fields are EXEMPT (a header sha256 is a digest, not a secret)", "scrub_date": "2026-11-30", "scrubbed": true, "value_shaped_patterns": ["absolute_worktree_path", "absolute_host_path", "host_port_literal", "bare_port_number", "ipv4_literal", "uuid", "blueprint_row_id", "blueprint_id_in_text"]}
+
+=== calibration ===
+  frozen_tau = 0.7
+  band = {"ac13_met": true, "ceiling_o200k_base": 3452, "denominator_o200k_base": 6905, "evaluated_on": "the committed REAL task-text corpus (28 texts, manifest order), REAL 5-set fixture", "fallback_rate_pct": 14.286, "individual_pct_at_or_below_ceiling_o200k_base": 67.857, "mean_cl100k_base": 3293.107, "mean_o200k_base": 3314.464, "median_cl100k_base": 2696.0, "median_o200k_base": 2716.5, "reduction_vs_full_block_pct_o200k_base": 51.985, "worst_case_is_full_block_by_construction": true, "worst_cl100k_base": 6862, "worst_o200k_base": 6903}
+  production_budget = {"basis": "cl100k_base", "derivation": "the plan's \u00a74.5 budget is 3,452 \u2212 1,096 = 2,356 on the o200k_base basis; the PRODUCTION scoper measures with cl100k_base ONLY (the encoder the daemon already resolves in-process at boot), so the constant is the scaled equivalent of the MEASURED Core-render pair (1,096 \u2194 1,087): 2356 \u00d7 1087/1096 = 2338.", "no_encoder_fallback": "the production estimator is the BYTE-BASIS divisor-1 estimate (daemon/_token_encoder.py::_CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN = 1): the UTF-8 byte length is a provable upper bound on the token count for every input (a token covers at least one byte), so the estimate NEVER under-counts and always over-counts - the fail-open direction. The chars/3 estimate is retired: it under-counted dense emoji and inverted the fail-open direction. The scoper never raises into the injection path.", "rule": "plan \u00a74.5 rule 8 \u2014 a retained paragraph larger than the remaining budget \u21d2 today's full block", "tokens": 2338, "why_not_o200k_in_production": "tiktoken would resolve o200k_base by fetching a separate ~3.6 MB BPE file over the network (its default cache directory, under the OS temp dir, is not durable) - inside the context-assembly path, with no timeout. The o200k_base figures in this artefact are harness-measured (offline-safe)."}
+
+=== manifest ===
+  version = 1 | entries = 28
+
+ALL BLOB SHAS/SIZES PASS = False

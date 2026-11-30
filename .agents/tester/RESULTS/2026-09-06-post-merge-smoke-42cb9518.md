@@ -29,7 +29,7 @@ Drift gate (shared-worktree discipline): `latest` @ `42cb9518` confirmed by ALL 
 
 ### 2 — PG revive harness (worker 918feb8e)
 - File: `tests/integration/test_message_metadata_send_message_revive.py` — contains exactly the 2 gated nodes (`--collect-only` confirmed).
-- PG gating mechanism: `_probe_pg` fixture (file :302-304) → `require_postgres()` (`tests/helpers/checkpoint_prune_pg.py:83`), probes `postgresql://ensemble:…@localhost:5432/ensemble_test`, skips on connection failure. Both nodes PASSED ⇒ real PG execution (a PG outage would have surfaced as SKIPPED — it did not).
+- PG gating mechanism: `_probe_pg` fixture (file :302-304) → `require_postgres()` (`tests/helpers/checkpoint_prune_pg.py:83`), probes `postgresql://ensemble:…@<host>:<pg-port>/ensemble_test`, skips on connection failure. Both nodes PASSED ⇒ real PG execution (a PG outage would have surfaced as SKIPPED — it did not).
 - Both test-created disposable DBs (`ensemble_blob_prune_<uuid>`) dropped via in-test `finally`; pre/post straggler parity (7 pre-existing stragglers unchanged). `ensemble_prod`/`ensemble_dev` never touched.
 - Meaning: the 6ab16261 PG boolean-default hotfix is intact on the merged commit; the ReviveGuard scope fix does not regress the send_message→COMPLETED→RUNNING revive path on real PG.
 
@@ -42,7 +42,7 @@ Drift gate (shared-worktree discipline): `latest` @ `42cb9518` confirmed by ALL 
 - Port 8079 verified free pre-boot; booted `nohup ./dev.sh` (BOOT_PID 30469, BOOT_TS 2026-09-06 05:26:25); PID tree collected via inline `pgrep -P` (6 PIDs incl. uvicorn reloader 30475, server 30477, mcp children).
 - Health: /livez 200 first poll (~4s to healthy), body `{"status":"alive","version":"0.12.0"}`; /docs 200; bonus /api/instances?limit=5 → 200.
 - Boot-log assertions (time-bracketed 05:26:25→05:28:00, 354 lines; never line windows):
-  - `Creating PostgreSQL engine: localhost:5432/ensemble_dev` ✓
+  - `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev` ✓
   - Attestation line VERBATIM (05:26:28): `Leader completion attestation resolved: mode=dry window=3 deny_bound=3 attestation_enabled=true N_le_min_recent_window=PASS (env ENSEMBLE_LEADER_ATTESTATION_MODE=<unset>, ENSEMBLE_LEADER_ATTESTATION_WINDOW=<unset>, ENSEMBLE_LEADER_ATTESTATION_DENY_BOUND=<unset>). Restart required to flip. See docs/setup.md (ENSEMBLE_LEADER_ATTESTATION_MODE).` ✓
   - **Migration evidence (methodology finding — see LESSONS/2026-09-06-pg-boot-migration-evidence-channel.md)**: SQL runner logs `Skipping migrations for non-SQLite database (schema evolution handled by EnsembleManager._ensure_postgres_columns)` — the shipped `.sql` is the SQLite companion; PG columns evolve via the ensure-path (`ALTER TABLE instances ADD COLUMN IF NOT EXISTS … attestation_denied_count INTEGER NOT NULL DEFAULT 0 / completion_gate_escalated BOOLEAN NOT NULL DEFAULT FALSE`). Proof by read-only catalog query on the 138-row pre-existing `instances` table: `attestation_denied_count|integer|0`, `completion_gate_escalated|boolean|false` ⇒ applied by this boot, PG-valid. ✓
   - Error scan: NO ERROR/Traceback/Exception/CRITICAL in the window. ✓

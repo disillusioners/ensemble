@@ -3,7 +3,7 @@
 **Date**: 2026-10-29 · **Leg**: FM4 whole-tree, merged tree
 **Tree A (merged)**: `6947cc2b862e24481e0ce14ac82b5f0744aca3a5` (tester/dbpool-functional-gate tip; merge `2655d7d67` + docs `6947cc2b8`)
 **Tree B (release / origin/latest)**: `69d767b2aa6c86981a8a34966f99ed432ca4fcd4`
-**Method**: method-identical to the base leg (/tmp/tdbp-wtbase/driver.sh) and rehead attempt-2 (driver2.sh): house `--ignore` ×2 at census; per-var `env -u POSTGRES_×5 + DAEMON_PORT`; `ENSEMBLE_SELF_ENV=dev`; `HOME=$(mktemp -d)`; certified interpreter `/home/nea/ensemble-src/.venv/bin/python`; `-q --tb=no -rfE --timeout=120`; `timeout 1500` per chunk; ~400-id chunks via mapfile+quoted arrays; strictly sequential; ONE pytest at a time.
+**Method**: method-identical to the base leg (`<scratch>`) and rehead attempt-2 (driver2.sh): house `--ignore` ×2 at census; per-var `env -u POSTGRES_×5 + DAEMON_PORT`; `ENSEMBLE_SELF_ENV=dev`; `HOME=$(mktemp -d)`; certified interpreter `<canonical-venv>`; `-q --tb=no -rfE --timeout=120`; `timeout 1500` per chunk; ~400-id chunks via mapfile+quoted arrays; strictly sequential; ONE pytest at a time.
 
 ## 1. Census (STOP gate) — PASS
 `31150/32259 tests collected (1109 deselected) in 82.27s` — **EXACT match** to the expectation recorded at merge time (expected-collected.md merged-tree reconciliation). Id list byte-faithful (`grep -E "^tests/.*::"` on collect output — re-verified to reproduce the base leg's `ids.base.txt` byte-exactly before use).

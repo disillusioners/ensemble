@@ -21,7 +21,7 @@ Running ONLY the failing node IDs at base (the cheap protocol) misclassified 18 
 ## 3. Scratch-worktree attribution hygiene (what worked)
 
 - `git worktree add <tmp> <base>` + `uv sync` in the worktree → own `.venv`. MANDATORY isolation proof before any run: `.venv/bin/python -c "import daemon; print(daemon.__file__)"` must resolve INSIDE the worktree — the main repo's venv likely carries an editable install pointing at the main worktree (would silently test HEAD code "at base" and invalidate everything).
-- Failure-list build: `grep -hE "^(FAILED|ERROR) tests/" /tmp/full-p*.log` — the ` tests/` (single space) filter drops daemon-logger `ERROR    daemon.…` lines that are not pytest results. In `-q` mode some FAILED lines truncate (`- d...`); recover full IDs manually.
+- Failure-list build: `grep -hE "^(FAILED|ERROR) tests/" <scratch>*.log` — the ` tests/` (single space) filter drops daemon-logger `ERROR    daemon.…` lines that are not pytest results. In `-q` mode some FAILED lines truncate (`- d...`); recover full IDs manually.
 - `git worktree remove --force` + verify `git worktree list` + main HEAD unchanged afterwards.
 
 ## 4. Misc

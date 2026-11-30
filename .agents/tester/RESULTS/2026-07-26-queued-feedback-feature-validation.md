@@ -1,6 +1,6 @@
 # Queued Message Feedback Feature Validation (commits 0ecc91f7+dbe382dd)
 **Date:** 2026-07-26
-**Worker Instance:** ff3cd6a3-2747-4e0f-844a-92a37b982ce6 (queued-feedback-feature-validation)
+**Worker Instance:** `<uuid>` (queued-feedback-feature-validation)
 **Skill:** `e2e-test`
 **Branch:** `feature/queue-dispatch-option-b` @ `0ecc91f7` + `dbe382dd`
 **Trigger:** User request — validate the Queued Message Feedback feature + e2e regression

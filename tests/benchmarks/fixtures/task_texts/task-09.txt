@@ -1,0 +1,1 @@
+Create a new **governor** agent that acts as a council-manager: it spawns multiple instances of ONE agent_id (the `councilor_agent_id`), each with a DIFFERENT LLM model, forwards the same user request to each, then collects, aggregates, and refines their outputs to produce a high-confidence, high-correctness final answer.

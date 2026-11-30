@@ -30,9 +30,9 @@ carries the **A3a leg**. The claim is now exactly what the table says: **13 disc
 ## 2. Reproduce
 
 ```bash
-cd /home/nea/ensemble-src-wt-project-skill-loader
+cd <worktree>
 .venv/bin/python tests/packs/psl_fix_cycle_mutation_matrix.py \
-    [--legs W1-corpus,A3a] [--out /tmp/psl-fix-cycle-matrix.tsv]
+    [--legs W1-corpus,A3a] [--out <scratch>]
 # exit 0 ⇔ every leg RED-with-defect AND GREEN-after-restore
 ```
 

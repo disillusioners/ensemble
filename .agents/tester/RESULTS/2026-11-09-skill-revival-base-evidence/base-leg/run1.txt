@@ -10,7 +10,7 @@ __________ TestCheckABTestResolution.test_ab_resolution_threshold_met __________
 tests/services/test_skill_evolution_service.py:1915: in test_ab_resolution_threshold_met
     assert old_after.is_active is False
 E   AssertionError: assert True is False
-E    +  where True = Skill(is_active=True, total_applied=0, id='40f64fbc-ea09-4207-bf3e-3337d02f02d8', status='active', total_completions=0...:00', content='content for old', source_skill_bank_id=None, last_used_at=None, category='workflow', total_selections=0).is_active
+E    +  where True = Skill(is_active=True, total_applied=0, id='<uuid>', status='active', total_completions=0...:00', content='content for old', source_skill_bank_id=None, last_used_at=None, category='workflow', total_selections=0).is_active
 _____________ test_skill_services_initialized_when_config_present ______________
 .venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1967: in _exec_single_context
     self.dialect.do_execute(
@@ -166,7 +166,7 @@ ERROR    daemon.migrations.runner:runner.py:723 Migration 20260714_000001 failed
 (Background on this error at: https://sqlalche.me/e/20/e3q8)
 =============================== warnings summary ===============================
 .venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
-  /home/nea/ensemble-src-wt-skill-revival-base1/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
     from pydantic.v1.fields import FieldInfo as FieldInfoV1
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

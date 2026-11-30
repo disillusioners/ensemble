@@ -37,7 +37,7 @@ Every partition rev-parse gated; zero NEW failures anywhere; all failures map to
 | 11 | regression_job_queue | 1,674 (+24) | 1,629P/7F/38S | 7F = **node-for-node exact** quarantined settled-rename family — **0 NEW** |
 | 12 | regression_integration_opencode_e2e | ~829 outcomes (+95) | 805P/16F/8E/2S | 16 ledgered: bucket5 ×6 + complete_cancel ×4 + w7 + vscode + answer_dismiss + pause-during-report ×3; httpx ×19 not reproduced; 8E = context_injection_hybrid (env-blocked by design, daemon down) — **0 NEW** |
 
-### Base A/B legs (disposable worktree `/private/tmp/qsmb-base` @ `96231383`, isolation-proven via `daemon.__file__`)
+### Base A/B legs (disposable worktree `/private<scratch>` @ `96231383`, isolation-proven via `daemon.__file__`)
 - **P-11 job_queue: MATCH 7≡7** — all 7 HEAD failures reproduce at base with byte-similar signatures (observer-guard ×4 + settled-vocabulary ×3). **Branch-caused = 0** on the branch's most-adjacent surface.
 - **P-9 ambiguous pair:**
   - **N1** `test_instance_messaging_queue_routing.py::…::test_router_forwards_queue_id_to_enqueue_message_job` — FAILS at base solo with the IDENTICAL `messages.py:258` MagicMock-await signature → **PRE-EXISTING** (13th node of the mock-await class; added to that ledger row).
@@ -46,7 +46,7 @@ Every partition rev-parse gated; zero NEW failures anywhere; all failures map to
 ## 3. Pin hardened form — all 3 legs PASS
 - **LEG 1 clean:** 5/5 selected (`bind_contract`, byte-match ×2, BoundedQueryCount ×2) @ `13782089`, 1.15s.
 - **LEG 2 mechanism:** `_expected_runtime_binds` is **paramstyle-agnostic by construction** — it replays SQLAlchemy's dialect-independent `expanding=True` rule over a canonical body-order tuple (`_DEFER_SYSTEM_BIND_BODY_ORDER`, `terminal_statuses` twice = two textual occurrences). Docstring "regardless of paramstyle" is accurate BECAUSE the dialect is never consulted — dialect-independent value-equality (stronger guarantee than paramstyle-awareness).
-- **LEG 3 mutation kill:** 1-line sentinel appended to the expected bind tuple in a disposable worktree (`/private/tmp/qsmb-pinmut`, uv-synced, isolation-proven) → the fresh-engine bind-VALUES assertion **FIRED** with its designated error (expected 10-tuple incl. sentinel vs observed 9-tuple). Worktree removed; main worktree untouched (`git diff` empty).
+- **LEG 3 mutation kill:** 1-line sentinel appended to the expected bind tuple in a disposable worktree (`/private<scratch>`, uv-synced, isolation-proven) → the fresh-engine bind-VALUES assertion **FIRED** with its designated error (expected 10-tuple incl. sentinel vs observed 9-tuple). Worktree removed; main worktree untouched (`git diff` empty).
 - ⚠️ Spec note: the driver-level bind-VALUES pin lives inside `TestFreshEngineNegativeFixture::test_terminated_instance_with_residual_active_job_is_not_a_witness` (not in `BoundedQueryCount`); `-k` filters for future re-runs must include `residual_active`.
 
 ## 4. Web automation (real chromium, BE :8079 on PG `ensemble_dev` + FE :4199, serial)
@@ -59,7 +59,7 @@ Every partition rev-parse gated; zero NEW failures anywhere; all failures map to
 | W2c NONE (no affordance) | ✅ EXERCISED | pending=0 → no icon; DOM-asserted `{hasWarningIcon:false}` + screenshot |
 | W3 Settled rows in recent list | ✅ EXERCISED | Panel renders RECENT rows with `SETTLED` chip + check_circle (8× mission: completed, 1× cancelled); a11y labels verbatim. Screenshot `w3_settled_rows.png` |
 
-Zero probe entities created (zero writes to shared PG). Teardown: only self-started processes killed after port-verified identity (8079/4199 freed; **8088 never touched**). Screenshots + REPORT in `/tmp/qsmb-webauto/`.
+Zero probe entities created (zero writes to shared PG). Teardown: only self-started processes killed after port-verified identity (8079/4199 freed; **8088 never touched**). Screenshots + REPORT in `<scratch>`.
 
 ## 5. ensure.md (blast-radius scoped)
 - **Critical #1** (no regressions in changed packs): ✅ — acceptance pack 26/26 + P-3/P-11 branch-adjacent partitions green-or-ledgered; 0 product regressions.

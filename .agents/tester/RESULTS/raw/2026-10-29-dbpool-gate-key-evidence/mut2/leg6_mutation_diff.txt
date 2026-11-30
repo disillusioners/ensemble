@@ -1,4 +1,4 @@
---- /tmp/tdbp-mut2/leg6_readiness_pristine.py	2026-10-29 09:21:16.585058557 +0000
+--- <scratch>	2026-10-29 09:21:16.585058557 +0000
 +++ daemon/services/readiness.py	2026-10-29 09:21:16.673058438 +0000
 @@ -1846,13 +1846,6 @@
              # bound in ens_db_repair_postgres_select (see

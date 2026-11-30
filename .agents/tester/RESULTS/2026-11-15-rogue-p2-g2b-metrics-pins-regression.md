@@ -3,7 +3,7 @@
 - **Date:** 2026-11-15 (UTC)
 - **Executor:** worker (test-pack-execution skill, single-pack contract, 3 scoped legs)
 - **Commission:** settle the LITERAL reading of "the +39 metrics pins claimed untouched-green" + run the two named regression neighbors (bind_retry, test_main_entry)
-- **Venue:** `/home/nea/ensemble-src-wt-rogue-contain`, detached HEAD `a7aec858204d33f5ef5247f9bab9e3cc936b63e3` (reconstruction tree; 4 foreign dirty files present — untouched, uncommitted, unswept)
+- **Venue:** `<worktree>`, detached HEAD `a7aec858204d33f5ef5247f9bab9e3cc936b63e3` (reconstruction tree; 4 foreign dirty files present — untouched, uncommitted, unswept)
 - **Lane diff under test:** `bf4bfde6e..a7aec8582`
 
 ## VERDICT
@@ -108,12 +108,12 @@ The named bind_retry regression file (`tests/test_bind_retry.py`, untouched by t
 The venue is a detached-HEAD reconstruction tree with foreign dirty files; whether/when to commit this addendum is the finalize lane's call. If recorded per the rogue-cleanup-rider rule (non-commit rider lands a one-line RECORDED addendum in matrix/RESULTS), the sanctioned shape is:
 
 ```bash
-# 1. Copy this evidence dir's RESULTS file into the venue (path is /tmp; copy BEFORE any /tmp cleanup)
-cp /tmp/rogue-p2-g2b-evidence-rescue-20261115T011840Z/2026-11-15-rogue-p2-g2b-metrics-pins-regression.md \
-   /home/nea/ensemble-src-wt-rogue-contain/.agents/tester/RESULTS/2026-11-15-rogue-p2-g2b-metrics-pins-regression.md
+# 1. Copy this evidence dir's RESULTS file into the venue (path is <scratch>; copy BEFORE any <scratch> cleanup)
+cp <scratch> \
+   <worktree>/.agents/tester/RESULTS/2026-11-15-rogue-p2-g2b-metrics-pins-regression.md
 
 # 2. Commit EXPLICIT-PATHS ONLY (shared/dirty-worktree safe: --only, never bare git commit)
-cd /home/nea/ensemble-src-wt-rogue-contain && \
+cd <worktree> && \
 git add -- .agents/tester/RESULTS/2026-11-15-rogue-p2-g2b-metrics-pins-regression.md && \
 git commit --only -m "docs(rogue-containment-p2): G2b metrics-pins existence + regression-neighbors verification — literal reading PROVEN (8 untouched metrics pin files, 190 nodes green); +39 = 13+11+8+7 added port-gate defs CONFIRMED; bind_retry 92 + test_main_entry 29 green" \
   -- .agents/tester/RESULTS/2026-11-15-rogue-p2-g2b-metrics-pins-regression.md

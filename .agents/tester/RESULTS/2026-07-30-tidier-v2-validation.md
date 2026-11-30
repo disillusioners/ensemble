@@ -101,7 +101,7 @@ Boundary extensively documented across **all 7 files**:
 
 ## Category 6: Registration — PASS ✅
 
-**Daemon NOT running** at localhost:8079 (no live registry check possible).
+**Daemon NOT running** at `<host>`:`<port>` (no live registry check possible).
 
 **Source-code verification of auto-registration mechanism:**
 - `tidier[v2]` is NOT in SKIP_DIRS (`daemon/registry.py:19-24`) ✓

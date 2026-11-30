@@ -1,76 +1,76 @@
 +++++++++++++++++++++++++++++++++++ Timeout ++++++++++++++++++++++++++++++++++++
 ~~~~~~~~~~~~~~~~~~~~~ Stack of asyncio_0 (126272508262080) ~~~~~~~~~~~~~~~~~~~~~
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/threading.py", line 1044, in _bootstrap
+  File "<abs-path>", line 1044, in _bootstrap
     self._bootstrap_inner()
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/threading.py", line 1082, in _bootstrap_inner
+  File "<abs-path>", line 1082, in _bootstrap_inner
     self._context.run(self.run)
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/threading.py", line 1024, in run
+  File "<abs-path>", line 1024, in run
     self._target(*self._args, **self._kwargs)
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/concurrent/futures/thread.py", line 119, in _worker
+  File "<abs-path>", line 119, in _worker
     work_item.run(ctx)
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/concurrent/futures/thread.py", line 86, in run
+  File "<abs-path>", line 86, in run
     result = ctx.run(self.task)
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/concurrent/futures/thread.py", line 73, in run
+  File "<abs-path>", line 73, in run
     return fn(*args, **kwargs)
-  File "/home/nea/ensemble-src-wt-d1f2-base/daemon/services/llm_failover.py", line 605, in invoke
+  File "<worktree>/daemon/services/llm_failover.py", line 605, in invoke
     return self._retrying(self._classified.invoke, *args, **kwargs)
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/tenacity/__init__.py", line 473, in __call__
+  File "<worktree>/.venv/lib/python3.14/site-packages/tenacity/__init__.py", line 473, in __call__
     result = fn(*args, **kwargs)
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/runnables/base.py", line 5018, in invoke
+  File "<worktree>/.venv/lib/python3.14/site-packages/langchain_core/runnables/base.py", line 5018, in invoke
     return self._call_with_config(
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/runnables/base.py", line 2060, in _call_with_config
+  File "<worktree>/.venv/lib/python3.14/site-packages/langchain_core/runnables/base.py", line 2060, in _call_with_config
     context.run(
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/runnables/config.py", line 461, in call_func_with_variable_args
+  File "<worktree>/.venv/lib/python3.14/site-packages/langchain_core/runnables/config.py", line 461, in call_func_with_variable_args
     return func(input, **kwargs)  # type: ignore[call-arg]
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/runnables/base.py", line 4875, in _invoke
+  File "<worktree>/.venv/lib/python3.14/site-packages/langchain_core/runnables/base.py", line 4875, in _invoke
     output = call_func_with_variable_args(
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/runnables/config.py", line 461, in call_func_with_variable_args
+  File "<worktree>/.venv/lib/python3.14/site-packages/langchain_core/runnables/config.py", line 461, in call_func_with_variable_args
     return func(input, **kwargs)  # type: ignore[call-arg]
-  File "/home/nea/ensemble-src-wt-d1f2-base/daemon/llm_error_classifier.py", line 909, in _run_with_classification
+  File "<worktree>/daemon/llm_error_classifier.py", line 909, in _run_with_classification
     result = llm_with_tools.invoke(messages, **kwargs)
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/language_models/chat_models.py", line 402, in invoke
+  File "<worktree>/.venv/lib/python3.14/site-packages/langchain_core/language_models/chat_models.py", line 402, in invoke
     self.generate_prompt(
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/language_models/chat_models.py", line 1123, in generate_prompt
+  File "<worktree>/.venv/lib/python3.14/site-packages/langchain_core/language_models/chat_models.py", line 1123, in generate_prompt
     return self.generate(prompt_messages, stop=stop, callbacks=callbacks, **kwargs)
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/language_models/chat_models.py", line 933, in generate
+  File "<worktree>/.venv/lib/python3.14/site-packages/langchain_core/language_models/chat_models.py", line 933, in generate
     self._generate_with_cache(
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/language_models/chat_models.py", line 1192, in _generate_with_cache
+  File "<worktree>/.venv/lib/python3.14/site-packages/langchain_core/language_models/chat_models.py", line 1192, in _generate_with_cache
     for chunk in self._stream(messages, stop=stop, **kwargs):
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_openai/chat_models/base.py", line 1395, in _stream
+  File "<worktree>/.venv/lib/python3.14/site-packages/langchain_openai/chat_models/base.py", line 1395, in _stream
     for chunk in response:
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/openai/_streaming.py", line 49, in __iter__
+  File "<worktree>/.venv/lib/python3.14/site-packages/openai/_streaming.py", line 49, in __iter__
     for item in self._iterator:
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/openai/_streaming.py", line 62, in __stream__
+  File "<worktree>/.venv/lib/python3.14/site-packages/openai/_streaming.py", line 62, in __stream__
     for sse in iterator:
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/openai/_streaming.py", line 53, in _iter_events
+  File "<worktree>/.venv/lib/python3.14/site-packages/openai/_streaming.py", line 53, in _iter_events
     yield from self._decoder.iter_bytes(self.response.iter_bytes())
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/openai/_streaming.py", line 297, in iter_bytes
+  File "<worktree>/.venv/lib/python3.14/site-packages/openai/_streaming.py", line 297, in iter_bytes
     for chunk in self._iter_chunks(iterator):
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/openai/_streaming.py", line 308, in _iter_chunks
+  File "<worktree>/.venv/lib/python3.14/site-packages/openai/_streaming.py", line 308, in _iter_chunks
     for chunk in iterator:
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/httpx/_models.py", line 897, in iter_bytes
+  File "<worktree>/.venv/lib/python3.14/site-packages/httpx/_models.py", line 897, in iter_bytes
     for raw_bytes in self.iter_raw():
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/httpx/_models.py", line 951, in iter_raw
+  File "<worktree>/.venv/lib/python3.14/site-packages/httpx/_models.py", line 951, in iter_raw
     for raw_stream_bytes in self.stream:
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/httpx/_client.py", line 153, in __iter__
+  File "<worktree>/.venv/lib/python3.14/site-packages/httpx/_client.py", line 153, in __iter__
     for chunk in self._stream:
-  File "/home/nea/ensemble-src-wt-d1f2-base/daemon/services/llm_stream_watchdog.py", line 246, in __iter__
+  File "<worktree>/daemon/services/llm_stream_watchdog.py", line 246, in __iter__
     for chunk in self._inner:
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/httpx/_transports/default.py", line 127, in __iter__
+  File "<worktree>/.venv/lib/python3.14/site-packages/httpx/_transports/default.py", line 127, in __iter__
     for part in self._httpcore_stream:
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/httpcore/_sync/connection_pool.py", line 403, in __iter__
+  File "<worktree>/.venv/lib/python3.14/site-packages/httpcore/_sync/connection_pool.py", line 403, in __iter__
     for part in self._stream:
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/httpcore/_sync/http11.py", line 334, in __iter__
+  File "<worktree>/.venv/lib/python3.14/site-packages/httpcore/_sync/http11.py", line 334, in __iter__
     for chunk in self._connection._receive_response_body(**kwargs):
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/httpcore/_sync/http11.py", line 203, in _receive_response_body
+  File "<worktree>/.venv/lib/python3.14/site-packages/httpcore/_sync/http11.py", line 203, in _receive_response_body
     event = self._receive_event(timeout=timeout)
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/httpcore/_sync/http11.py", line 217, in _receive_event
+  File "<worktree>/.venv/lib/python3.14/site-packages/httpcore/_sync/http11.py", line 217, in _receive_event
     data = self._network_stream.read(
-  File "/home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/httpcore/_backends/sync.py", line 128, in read
+  File "<worktree>/.venv/lib/python3.14/site-packages/httpcore/_backends/sync.py", line 128, in read
     return self._sock.recv(max_bytes)
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/ssl.py", line 1297, in recv
+  File "<abs-path>", line 1297, in recv
     return self.read(buflen)
-  File "/home/nea/.local/share/uv/python/cpython-3.14.7-linux-x86_64-gnu/lib/python3.14/ssl.py", line 1152, in read
+  File "<abs-path>", line 1152, in read
     return self._sslobj.read(len)
 +++++++++++++++++++++++++++++++++++ Timeout ++++++++++++++++++++++++++++++++++++
 F                                                                        [100%]
@@ -123,17 +123,17 @@ INFO     daemon.config:config.py:4717 [ResponseValidation] empty_response_guard=
 INFO     daemon.config:config.py:4743 [SymptomRepair] symptom_repair_ladder=True (env ENSEMBLE_SYMPTOM_REPAIR_LADDER), repair_loop_durable=True (env ENSEMBLE_REPAIR_LOOP_DURABLE)
 =============================== warnings summary ===============================
 .venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
-  /home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
     from pydantic.v1.fields import FieldInfo as FieldInfoV1
 
 tests/integration/test_attestation_bound_escalation.py::test_bound_plus_one_escalates_once_without_fourth_nudge
 tests/integration/test_attestation_bound_escalation.py::test_bound_plus_one_escalates_once_without_fourth_nudge
-  /home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/runnables/utils.py:756: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/runnables/utils.py:756: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
     return asyncio.iscoroutinefunction(func) or (
 
 tests/integration/test_attestation_bound_escalation.py::test_bound_plus_one_escalates_once_without_fourth_nudge
 tests/integration/test_attestation_bound_escalation.py::test_bound_plus_one_escalates_once_without_fourth_nudge
-  /home/nea/ensemble-src-wt-d1f2-base/.venv/lib/python3.14/site-packages/langchain_core/runnables/utils.py:758: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/runnables/utils.py:758: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
     and asyncio.iscoroutinefunction(func.__call__)
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

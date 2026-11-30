@@ -32,7 +32,7 @@ Chrome 153 did NOT convention-fetch /favicon.ico in any run despite no `<link>` 
 4. 98368dd9 (SVG-only declaration): SVG fetched in every mode — GATE PASS
 
 ## Hygiene
-Server PID 16313 killed; port 10091 freed; 8088 never touched; worktree /tmp/agents-ens-icon-verify4 removed; main checkout (foreign session) untouched. Runtime ~3.5 min.
+Server PID 16313 killed; port 10091 freed; 8088 never touched; worktree `<scratch>` removed; main checkout (foreign session) untouched. Runtime ~3.5 min.
 
 ## Overall Status
 - SVG-FETCH GATE: ✅ PASS (headed 3/3 + headless 1/1)

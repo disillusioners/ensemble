@@ -29,9 +29,11 @@ restores the legacy front-slice, because the front-slice IS the bug.
 
 from __future__ import annotations
 
-import os
 import re
 from typing import Any
+
+# Phase 1a (tidier B2): policy-as-data helper in the neutral daemon leaf.
+from .._env_flag import env_flag_enabled
 
 __all__ = [
     "HEAD_CHARS",
@@ -64,12 +66,11 @@ _OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _TWO_BYTE_RE = re.compile(r"\x1b[@-Z\\-_]")
 
 _BASH_COMPACT_ENV = "ENSEMBLE_BASH_COMPACT"
-_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
 
 
 def bash_compact_enabled() -> bool:
     """Return whether the cosmetic ANSI strip + line cap are active (default ON)."""
-    return os.environ.get(_BASH_COMPACT_ENV, "1").strip().lower() not in _DISABLE_VALUES
+    return env_flag_enabled(_BASH_COMPACT_ENV)
 
 
 def strip_ansi(text: str) -> str:

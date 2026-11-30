@@ -1,0 +1,36 @@
+GATE G2 golden suite — round 3 re-run on new tip (fix round 3)
+Date: 2026-11-30
+Pack: tests/unit/test_tool_selection_golden.py (exactly ONE file)
+Stated new tip: 83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a
+Actual WT HEAD (recorded git rev-parse HEAD): ad5c6342665ed962eb8dacef45807920eb482c03
+  NOTE: actual HEAD is 2 commits PAST the stated tip; both are docs-only
+  (.agents/shared/planning/... .md), zero daemon/tests/scripts/frontend paths;
+  target file unchanged between them. Behaviorally identical for this gate.
+Base: 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+
+MODE: default addopts from pyproject.toml (no -m override, -n NOT used, serial).
+  pytest 9.0.2 / Python 3.13.15; -q --tb=short -p no:cacheprovider; timeout 300 outer.
+  deselected=0, skipped=0 (no such lines in -q output) -> NON-VACUOUS.
+
+PROVENANCE HEAD leg: daemon=<worktree>/daemon/__init__.py
+PROVENANCE HEAD leg: context_messages=<worktree>/daemon/services/context_messages.py
+PROVENANCE HEAD leg: _schema_registry=<worktree>/daemon/tools/_schema_registry.py
+PROVENANCE BASE leg: daemon=<scratch>
+PROVENANCE BASE leg: context_messages=<scratch>
+PROVENANCE BASE leg: _schema_registry=<scratch>
+(import assertion: __file__ resolves under tree under test, NOT under <abs-path>/)
+
+RESULT HEAD: PASS (rc=0 both runs); collected=11 passed=11 failed=0 skipped=0 deselected=0
+  run1: 11 passed in 6.03s (wall 12s); run2: 11 passed in 5.43s (wall 11s)
+  determinism cmp (timing stripped): rc=0
+RESULT BASE: PASS (rc=0 both runs); collected=11 passed=11 failed=0 skipped=0 deselected=0
+  run1: 11 passed in 6.08s (wall 13s); run2: 11 passed in 7.14s (wall 13s)
+  determinism cmp (timing stripped): rc=0
+
+CROSS-LEG: sorted node ids identical (11/11, cmp rc=0); failed sets empty both;
+  rc identical (0); fingerprint switch lines identical (16/16, cmp rc=0).
+FINGERPRINTS (both legs, switch=0 AND switch=1, 4 roles each) vs round-1:
+  spawn_instance b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72 -> UNCHANGED
+  send_message  1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38 -> UNCHANGED
+FILE UNCHANGED: diff --stat base..stated-tip = EMPTY
+  sha256 base/tip/working-tree/actual-HEAD = faac4131002647a7510848c33712bf7236b482609d6afcabda53eb167ddfc555 (== round-1)

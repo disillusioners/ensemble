@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-19
 - **Verdict**: 🟢 **PASS — all 3 gates green, 0 new failures vs parent**
-- **Worktree**: `/home/nea/ensemble-src-wt-qpk-rehydrate` (branch `fix/question-pack-boot-rehydrate`)
+- **Worktree**: `<worktree>` (branch `fix/question-pack-boot-rehydrate`)
 - **HEAD**: `d1377f5963ee08286f6a592ec784f48502a80533` | **Parent base**: `333b2c22553338acf685de00ac29630fe2d3bfee`
 - **Diff 333b2c225..d1377f596**: `daemon/api.py`, `daemon/manager.py`, `tests/test_question_pack_boot_rehydrate.py` (test-side = only the new test file; no conftest changes)
 - **Workers**: 6 (w1 `5c54c92f` G1 · w2 `20ba6e11` G2 · w3 `cb1509a8` inventory · w4 `688c1621` sweep A · w5 `7a018e77` sweep B · w6 `c7bec6d5` sweep C). 0 re-dispatches, 0 timeouts.
@@ -20,7 +20,7 @@ timeout 300 ./.venv/bin/pytest tests/test_question_pack_boot_rehydrate.py -v --t
 ```
 Per-test: helper-exists / restores-pack-with-original-id / silently-swallows-unwired / loud-signal-on-missing-wiring / summary-log-line / setup_worker_pool-wires-then-restores / lifespan-structural-ordering — all PASSED.
 
-**Parent run** (isolated: `git archive 333b2c225 | tar -x -C $(mktemp -d /tmp/qpk-parent.XXXXXX)`, HEAD test file + `.env` copied in, `PYTHONPATH=$TMP:$SITE` with asserted `daemon.__file__ = $TMP/daemon/__init__.py`):
+**Parent run** (isolated: `git archive 333b2c225 | tar -x -C $(mktemp -d <scratch>)`, HEAD test file + `.env` copied in, `PYTHONPATH=$TMP:$SITE` with asserted `daemon.__file__ = $TMP/daemon/__init__.py`):
 ```
 → 6 failed, 1 passed, 1 warning in 5.44s   (exit 1)
 ```
@@ -29,11 +29,11 @@ All 6 failures **behavioral, not environmental**:
 - ×1 `AssertionError: Expected EXACTLY ONE _boot_rehydrate_question_packs(manager) call in daemon/api.py lifespan, found 0.`
 - The 1 parent-pass (`test_rehydrate_method_silently_swallows_when_task_repo_unwired`) is AST/inspect-based by design.
 
-Note: developer's claim was "4 failed/1 passed at parent" — direction correct, count imprecise; authoritative independent count is **6F/1P**. Cleanup verified (no `/tmp/qpk-parent.*` leftovers; worktree `git status --porcelain` empty before and after).
+Note: developer's claim was "4 failed/1 passed at parent" — direction correct, count imprecise; authoritative independent count is **6F/1P**. Cleanup verified (no `<scratch>*` leftovers; worktree `git status --porcelain` empty before and after).
 
 ## Gate 2 — restart-simulation on real PG `ensemble_dev` — ✅ PASS (worker `20ba6e11`, skill integration-test)
 
-Harness: mktemp-fenced (`/tmp/qpk-sim.*` + EXIT trap), `timeout 280` outer + `signal.alarm(240)` inner, total wall **8.159s**. Double DB fence (bash `. ./.env` + Python re-derive via `EnsembleConfig.get_postgres_url()`, asserted host=127.0.0.1 port=5432 db=ensemble_dev). Ambient `POSTGRES_HOST=10.44.0.2 / ensemble_prod` was present in the environment and **overridden by the fence on every run** — live DB never touched. Live prod daemon observed on 9797 (PID 131667) — noted, untouched.
+Harness: mktemp-fenced (`<scratch>*` + EXIT trap), `timeout 280` outer + `signal.alarm(240)` inner, total wall **8.159s**. Double DB fence (bash `. ./.env` + Python re-derive via `EnsembleConfig.get_postgres_url()`, asserted host=127.0.0.1 port=5432 db=ensemble_dev). Ambient `POSTGRES_HOST=10.44.0.2 / ensemble_prod` was present in the environment and **overridden by the fence on every run** — live DB never touched. Live prod daemon observed on 9797 (PID 131667) — noted, untouched.
 
 **Seed (durable only, RAM empty)** — instance `inst-qpk-sim-74227ae5-04d63154`, task `paused / suspension=awaiting_answer`, pack ONLY in `instances.metadata['question_pack_payload']`; pre-boot check `QuestionManager._packs[iid] = None`.
 
@@ -42,7 +42,7 @@ Harness: mktemp-fenced (`/tmp/qpk-sim.*` + EXIT trap), `timeout 280` outer + `si
 INFO daemon.services.question_manager: QuestionManager.rehydrate_from_payloads: restored 1 pending question pack(s) from instance_metadata
 INFO daemon: question-packs rehydrated: 1 (candidates=2)
 ```
-- **(a) Original id restored**: `restored_pack_id = 7047a5a5-6c4f-48b6-a2d8-9aaa97ae2354 == seeded_pack_id` (no re-mint). `candidates=2` = our seed + a first-run orphan (harness dev artifact) — both correctly counted, both cleaned afterwards.
+- **(a) Original id restored**: `restored_pack_id = <uuid> == seeded_pack_id` (no re-mint). `candidates=2` = our seed + a first-run orphan (harness dev artifact) — both correctly counted, both cleaned afterwards.
 - **(b) Answerable**: pack queryable in RAM post-boot (pending question for the instance).
 
 **Answer routing post-boot** — `POST /api/instances/{id}/answer` (route `daemon/routers/instances.py:1063` → shared impl `daemon/routers/answer_helper.py:551`; payload `{"answers": {"q-original": "alpha"}, "question_pack_id": "7047a5a5-…", "resume_message": null}`):
@@ -90,7 +90,7 @@ Path correction: `test_discard_on_startup_dependency_bus_race.py` lives at `test
 
 ## Landmine compliance
 
-No run pointed at `ensemble_prod` or 10.44.0.2 (fence asserted per worker, ambient poison caught and overridden); `/home/nea/agents-ensemble` never touched; all scratch under `mktemp /tmp/qpk-*` with escape-guarded cleanup; no process kills (live 9797 daemon observed untouched); SQLite fresh-boot migration landmine never hit (all runs on PG or mocked fixtures); no repo modifications, no commits (verification-only — nothing to commit).
+No run pointed at `ensemble_prod` or 10.44.0.2 (fence asserted per worker, ambient poison caught and overridden); `<abs-path>` never touched; all scratch under `mktemp <scratch>*` with escape-guarded cleanup; no process kills (live 9797 daemon observed untouched); SQLite fresh-boot migration landmine never hit (all runs on PG or mocked fixtures); no repo modifications, no commits (verification-only — nothing to commit).
 
 ## Overall
 

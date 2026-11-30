@@ -1,6 +1,6 @@
 ================================================================================
 LIVE-DEFECTS-P1 — TRUE-BASE A/B GATE  (tester)
-  base = b71742fe33e25db177bd86761f5b5ef16da0f425  (/tmp/live-defects-base-b71742fe3, detached, removed after)
+  base = b71742fe33e25db177bd86761f5b5ef16da0f425  (<scratch>, detached, removed after)
   head = c8db252e871ba758e705924656fc47827b960858  (fix/phase1-live-defects)
   both legs: uv sync --frozen from the SAME uv.lock (sha ad418aa6d2fe4ca3 both),
              Python 3.14.7, 117 packages, pip-freeze diff EMPTY (byte-equal venvs)
@@ -155,19 +155,19 @@ CREDENTIAL EXPOSURE (self-reported, CONTAINED) — see EXPOSURE-NOTE-credential-
   files mode 644 in a 755 dir. CONTAINED: all 32 occurrences replaced with
   sk-proj-REDACTED(sha256_12=6929fff25068,len=85); every *.txt chmod 600, dir 700;
   `git grep` over HEAD finds the value in NO tracked object; dir is untracked and
-  NOT gitignored. The same value was already resident in /home/nea/ensemble-src/.env
-  and /home/nea/agents-ensemble/.env (standing dev embedding credential, not new
+  NOT gitignored. The same value was already resident in <abs-path>/.env
+  and <abs-path> (standing dev embedding credential, not new
   material). The ensemble proxy key OPENAI_API_KEY (e33c34f5af4278a0) was NOT
   exposed by this lane. Logged to the standing deferred-rotation ledger; no
   rotation performed here.
 
 CLEANUP STATE (complete)
-  `git worktree remove --force /tmp/live-defects-base-b71742fe3` -> rc=0; the path
+  `git worktree remove --force <scratch>` -> rc=0; the path
   no longer exists and `git worktree list` no longer shows it. All base runs and
   every transcript were saved BEFORE removal. Temp runner scripts and the three
-  junit XMLs under /tmp were deleted. Worktree HEAD-leg `git status --short` shows
+  junit XMLs under <scratch> were deleted. Worktree HEAD-leg `git status --short` shows
   exactly ONE untracked entry: .agents/tester/EVIDENCE/2026-11-21-live-defects-p1/
   ZERO source/test edits, ZERO commits by this lane (rev-list b71742fe3..HEAD
-  still 3 — all three are the lane author's). /home/nea/ensemble-src untouched
+  still 3 — all three are the lane author's). <abs-path> untouched
   (still bf4bfde6e detached); ports 8079/8088/9797 never contacted; no
   ensemble_prod connection attempted (fence refuses any POSTGRES_DB != ensemble_dev).

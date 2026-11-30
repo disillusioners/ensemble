@@ -3,8 +3,8 @@
 **Result:** WRONG WEDGE CAUGHT (F-1 wedge, not F-2 wedge)
 
 ## What happened
-- Parent: 3541055b-9c12-4e7a-bfed-d184f4efa9b4 (tester)
-- Child: 2feb0f5f-66e3-45f3-b7cd-973576694737 (worker, slept 45s)
+- Parent: `<uuid>` (tester)
+- Child: `<uuid>` (worker, slept 45s)
 - At t_kill (00:26:39Z):
   - Child instance: status=completed
   - Parent instance: status=waiting_children ✓

@@ -47,7 +47,7 @@ Session IDs: jsonb-git-verify, sqlite-regression, pg-concurrency-tests, pg-start
 
 ## PG Startup Verification
 - Daemon started on port 18079 against `ensemble_dev` (PostgreSQL)
-- Engine created cleanly: `Creating PostgreSQL engine: localhost:5432/ensemble_dev`
+- Engine created cleanly: `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev`
 - **Zero `CannotCoerce` errors** in stderr
 - **Zero JSONB-related errors**
 - Health endpoint returned 200 OK (status: healthy, version 0.6.10)

@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-07 03:55 UTC · **Tester lane**: worker 9e774851 (`slice05b-preflight`, 3 sequential phases) · **Code changes by tester**: NONE (one sanctioned guarded-restart env override; zero tracked-file modifications; one untracked evidence dir from od.save's canonical lane)
 - **Main evidence artifact**: `.agents/shared/planning/plugin-subsystem/2026-10-07-slice-5b-parity-evidence.md` (commission-specified path — full tables + drift + constraint statements)
-- Raw: `/tmp/slice05b/runs/` (29 + criterion files), `/tmp/slice05b/prompts/`
+- Raw: `<scratch>` (29 + criterion files), `<scratch>`
 
 ## Verdict: 🟢 PASS — (a) 6/6 · (b) zero-bypass · (c) full chain · (d) 3/3. RETIRE ⑦ unblocked from the test side.
 

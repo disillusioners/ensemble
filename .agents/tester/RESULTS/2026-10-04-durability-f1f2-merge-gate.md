@@ -2,14 +2,14 @@
 
 Date: 2026-10-05 (commission opened 2026-10-04)
 Tester: Test Leader instance 6830971a — 11 worker instances dispatched (4 pack runners, 1 E2E driver ×3 rounds, 1 inventory, 4 sweep lanes, 1 base-A/B, 1 ensure), all reported
-Subject: branch `feature/durability-f1-f2`, worktree `/home/nea/ensemble-src-wt-durability`, code-state pin **`fb0f4655`** (base `18827dbd`, 12 commits)
+Subject: branch `feature/durability-f1-f2`, worktree `<worktree>`, code-state pin **`fb0f4655`** (base `18827dbd`, 12 commits)
 Gate type: MERGE GATE (independent validation; nothing trusted from prior lanes)
 Ruling honored: evidence-only — NO code changes, NO fixes from the test lane; failures get root-cause reports.
 
 ## Overall Verdict
 
 **❌ NOT READY for merge.**
-- **G1 full-dir sweep: FAIL** — 298 branch-side failure nodeids attributed by fresh-base A/B (`18827dbd`): 283 PRE-EXISTING / 8 per-A-B BRANCH-CAUSED / 7 DIVERGENT (env-class) — **post-wrap correction: the langgraph entry is REFUTED (uv.lock diff EMPTY; test file identical base↔branch; 12/12 pass in BOTH venvs on re-run — transient venv state during the sweep) → 7 CONFIRMED branch-caused**. The commission's expected 4 known REDs (v0.13.10-era) are confirmed **exactly 4, unchanged**. Any NEW failure was the blocker bar → the 7 confirmed entries block, with full repro in `/tmp/ac-gate/g1-ab-verdict.md` (durable copy: `RESULTS/2026-10-05-durability-f1f2-g1-sweep-artifacts/`).
+- **G1 full-dir sweep: FAIL** — 298 branch-side failure nodeids attributed by fresh-base A/B (`18827dbd`): 283 PRE-EXISTING / 8 per-A-B BRANCH-CAUSED / 7 DIVERGENT (env-class) — **post-wrap correction: the langgraph entry is REFUTED (uv.lock diff EMPTY; test file identical base↔branch; 12/12 pass in BOTH venvs on re-run — transient venv state during the sweep) → 7 CONFIRMED branch-caused**. The commission's expected 4 known REDs (v0.13.10-era) are confirmed **exactly 4, unchanged**. Any NEW failure was the blocker bar → the 7 confirmed entries block, with full repro in `<scratch>` (durable copy: `RESULTS/2026-10-05-durability-f1f2-g1-sweep-artifacts/`).
 - **G2 pack re-runs: PASS** (15/15 + 56/56).
 - **G3 auto-continue regression chain: PASS** (14/14 + 94/94 incl. MANDATORY real-seam integration 15/15 on real PG).
 - **G4 F-2 demo E2E (UNCONDITIONAL): FAIL (main leg)** — a true straddle capture (marker PENDING, wake ready, SIGSTOP→verify→SIGKILL) leaves the parent **wedged in `waiting_children` indefinitely** (no heal in 300s; RDRS lane-2 emits zero sweep lines for the child; watchdog interval 3600s; a manual ping deadlocks against the worker-pool per-instance guard). Controls: (b) non-straddle PASS, (c) run-twice idempotency PASS; kill-switch-OFF boot config verified (behavioral OFF→ON contrast moot — ON does not heal the captured variant); multi-child mixed leg = declared gap (capture-luck).
@@ -53,7 +53,7 @@ Lanes (execution HEAD `8a1a196f`, code-state `fb0f4655`, import-gate verified pe
 
 **Branch-side failure total:** 338 entries → 298 unique nodeids A/B-attributed (below). Known-4 census: **exactly the 4 expected** (3× TestSite1InlineMirrorFinalize @ tests/job_queue/test_event_driven_completion.py:262 — MagicMock JSON vs task_repository; 1× enqueue_shared idle→running @ tests/test_enqueue_shared.py:486) — all four fail identically at base. UNCHANGED, as the commission required.
 
-## 3. Base A/B (`18827dbd`, fresh detached worktree `/home/nea/ensemble-src-wt-d1f2-base`, own `uv sync` venv, no-`.env` parity both legs, location-vs-commit confound structurally eliminated)
+## 3. Base A/B (`18827dbd`, fresh detached worktree `<worktree>`, own `uv sync` venv, no-`.env` parity both legs, location-vs-commit confound structurally eliminated)
 
 **283 PRE-EXISTING · 8 per-A/B BRANCH-CAUSED (→ 7 CONFIRMED after wrap) · 7 DIVERGENT (env-class) = 298.**
 (The 6 C2d live-LLM signal-kills + 1 macOS-path ENV-DEFECT are classified by mechanism, not A/B — disclosed.)
@@ -113,7 +113,7 @@ Environment: R18 dev-lane recipe (8079/ensemble_dev, `QUEUE_DISCARD_ON_STARTUP=t
 
 ## 8. Artifacts
 
-- G1 sweep: `RESULTS/2026-10-05-durability-f1f2-g1-sweep-artifacts/` (identity files ×4 lanes + base, `g1-ab-verdict.md` [458 lines, authoritative 3-bucket tables], gzipped chunk logs, ensure log, uv-lock check) — durable copies; originals `/tmp/ac-gate/` (volatile).
+- G1 sweep: `RESULTS/2026-10-05-durability-f1f2-g1-sweep-artifacts/` (identity files ×4 lanes + base, `g1-ab-verdict.md` [458 lines, authoritative 3-bucket tables], gzipped chunk logs, ensure log, uv-lock check) — durable copies; originals `<scratch>` (volatile).
 - G4: `.agents/tester/EVIDENCE/2026-10-04-durability-f1f2-demo/` (committed).
 - Chunk plan: `RESULTS/2026-10-05-durability-f1f2-g1-chunk-plan.md`.
 

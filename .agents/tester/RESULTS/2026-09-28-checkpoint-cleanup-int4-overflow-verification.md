@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-28 · **Tester instance:** this gate
 **Branch:** `fix/checkpoint-cleanup-int4-overflow` @ `0386c344` (commits `0179f11e` + `0386c344`; base `64da8806` = latest tip, "New version 0.16.3")
-**Incident:** POST `/api/maintenance/checkpoint-cleanup/execute` → HTTP 500 (`psycopg.errors.NumericValueOutOfRange`, `%(expected_bytes)s::INTEGER` bind cast) when dry-run `would_free_bytes` exceeded int4 — incident value **27,233,813,846** (~25.4 GiB). Incident doc (read-only): `/home/nea/agents-ensemble/docs/2026-09-28-checkpoint-cleanup-500-int4-overflow.md`.
+**Incident:** POST `/api/maintenance/checkpoint-cleanup/execute` → HTTP 500 (`psycopg.errors.NumericValueOutOfRange`, `%(expected_bytes)s::INTEGER` bind cast) when dry-run `would_free_bytes` exceeded int4 — incident value **27,233,813,846** (~25.4 GiB). Incident doc (read-only): `<abs-path>`.
 
 ## VERDICT: ✅ PASS — READY TO MERGE
 
@@ -26,7 +26,7 @@ Full-suite run was NOT requested and is NOT warranted: diff = 7 files, single-pu
 | `int4_breadth_migration` | `tests/migration/` + `test_ensure_deferred_schema_pin.py` + `test_critical_notes_migrations.py` | ✅ **71P / 1F / 5S** — the 1F is the pre-known attestation red (§5); 5S = PG-env skips (no DB touched) | 10.19s |
 | `concurrency_atomic_unit_test` (registered) | ensure.md Core #2/#3 | ✅ **98P / 0F / 74S — baseline-exact, zero drift** | 64.70s |
 | `int4_fe_pw` | Playwright `maintenance-checkpoint-cleanup` (14 cases) on boot-script stack (daemon :8099, FE :4299, disposable PG :15432) | ✅ **14 passed / 0 skipped** | 1.4m |
-| `int4_base_red` | single attestation node at base `64da8806` (detached worktree `/tmp/ens-int4-base`, removed after) | ✅ **BASE-RED CONFIRMED** (expected FAIL reproduced; §5) | 0.30s |
+| `int4_base_red` | single attestation node at base `64da8806` (detached worktree `<scratch>`, removed after) | ✅ **BASE-RED CONFIRMED** (expected FAIL reproduced; §5) | 0.30s |
 
 **HEAD totals:** 372 passed / 1 failed (pre-existing, base-identical) / 80 skipped (1 designed SQLite-dialect fallback + 5 PG-env + 74 concurrency-pack design skips).
 
@@ -88,9 +88,9 @@ Test (verified by source read BEFORE running — it does what the incident deman
 1. **Brief vs reality — 3 corrections:** (a) FE spec is NOT in the diff (pre-existing file); (b) execute returns **202**, not 200 (endpoint contract; symptom-dead equivalence holds); (c) diff contains an 8th-touched file: `20260927_000001` (type-token + comment; SAFE per §4). W1 test lives in the integration file (not the unit file as the brief implied) — verified real regardless.
 2. **"36P" companion ambiguity:** no single maintenance/checkpoint file collects 36. 15P = `test_maintenance_run_lock_and_capture.py` (exact). Ran the full candidate family as superset (57 total) — every plausible "36P" composition is covered.
 3. **Dirty working tree (pre-existing, untouched):** `M .agents/tidier/notes.md`, `?? _u7s15_boot_isolated.sh`, `?? data_dev_scratch/` (U7/S15-era residue; owner decision pending per critical notes).
-4. **Tooling PATH gaps (workers):** `uv` at `/home/nea/.local/bin/uv` and PG binaries at `/usr/lib/postgresql/16/bin` are NOT on inherited PATH — resolved per-worker by PATH prepend. LESSONS recorded.
+4. **Tooling PATH gaps (workers):** `uv` at `<abs-path>` and PG binaries at `/usr/lib/postgresql/16/bin` are NOT on inherited PATH — resolved per-worker by PATH prepend. LESSONS recorded.
 5. **Report-only log noise:** `maintenance.py:1056/:1147` "not enough values to unpack (expected 3, got 0)" ERROR lines under PASSING negative-path mock tests (companion pack) — mock-shape artifact; if that sub-op ever sees a real backend returning empty rows it degrades to a logged error. Worth a glance in review; not a gate finding.
-6. `test_jsonb_migration` 5 skips performed localhost:5432 reachability probes (local cluster; live prod is a different host 10.44.0.2) — env skips, zero live-host contact.
+6. `test_jsonb_migration` 5 skips performed `<host>`:`<pg-port>` reachability probes (local cluster; live prod is a different host 10.44.0.2) — env skips, zero live-host contact.
 
 ## 9. Safety Audit
 

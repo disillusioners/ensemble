@@ -4,7 +4,7 @@
 - **Worktree**: `agents-ensemble-wt-critical-notes-cap-fix`
 - **HEAD verified before any work**: `c8252f916c2a76ec8e4af07315e8c3ff051140b0` (`c8252f916`, branch `feature/critical-notes-cap-fix`)
 - **PG server**: `PostgreSQL 14.22 (Homebrew) on aarch64-apple-darwin23.6.0, compiled by Apple clang version 16.0.0 (clang-1600.0.26.6), 64-bit`
-- **psql client**: 14.22 (Homebrew), `/opt/homebrew/opt/postgresql@14/bin/psql`
+- **psql client**: 14.22 (Homebrew), `<abs-path>@14/bin/psql`
 
 ## Phase 0 — fencing + credentials (read-only)
 
@@ -13,15 +13,15 @@
   `POSTGRES_USER=ensemble`, `POSTGRES_PASSWORD=<empty>`.
 - Ambient poison confirmed present in host shell: `POSTGRES_DB=ensemble_prod` (+ `POSTGRES_HOST/PORT/USER/PASSWORD`).
   Every command scrubbed: `env -u POSTGRES_DB -u DATABASE_URL -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_USER -u POSTGRES_PASSWORD`.
-- Target assertions before EVERY connect: target name checked against `{ensemble_prod, ensemble_dev, ensemble_prod_test}` — HARD ABORT wired in both the teardown script and `/tmp/cncap_pg_parity.py` (which additionally asserts `SELECT current_database()` equals the scratch name post-connect, and that `daemon.__file__` resolves inside the worktree).
+- Target assertions before EVERY connect: target name checked against `{ensemble_prod, ensemble_dev, ensemble_prod_test}` — HARD ABORT wired in both the teardown script and `<scratch>` (which additionally asserts `SELECT current_database()` equals the scratch name post-connect, and that `daemon.__file__` resolves inside the worktree).
 - Role capabilities probed: `ensemble super=false createrole=false createdb=true`.
 - Owners (drives the conftest fence): `ensemble_dev`, `ensemble_prod`, `ensemble_test`, `ensemble_test_only` ALL `owner=ensemble`; `postgres` (maintenance) `owner=nguyenminhkha`.
 
 ## Phase 1 — scratch DB
 
 - Created via autocommit psql to the `postgres` maintenance DB:
-  **`ensemble_test_cncap_parity_43592`** (bash PID suffix; name recorded in `/tmp/cncap_scratch_db.txt`), `CREATE DATABASE` OK, `owner=ensemble`.
-- **Fence interaction (expected, by design):** the repo's PG lane (tests/postgres/conftest.py G5 fence) REFUSES this unique-name DB because its owner role also owns the live DBs, and the `ensemble` role has no CREATEROLE to mint a distinct owner. Demo run (PG_TEST_DB=<scratch> + PG_TEST_ALLOWED_DBS declared) failed closed at session setup with **zero SQL against the scratch DB**:
+  **`ensemble_test_cncap_parity_43592`** (bash PID suffix; name recorded in `<scratch>`), `CREATE DATABASE` OK, `owner=ensemble`.
+- **Fence interaction (expected, by design):** the repo's PG lane (tests/postgres/conftest.py G5 fence) REFUSES this unique-name DB because its owner role also owns the live DBs, and the `ensemble` role has no CREATEROLE to mint a distinct owner. Demo run (PG_TEST_DB=`<scratch>` + PG_TEST_ALLOWED_DBS declared) failed closed at session setup with **zero SQL against the scratch DB**:
   `RuntimeError: refused: the owner role 'ensemble' of the scratch database 'ensemble_test_cncap_parity_43592' also owns the live database 'ensemble_dev' — a scratch database must not be co-owned with production` (rc=1, 2 errors at setup, fence fixture `tests/postgres/conftest.py:211`).
   Therefore the repo lane ran against the conftest's sanctioned exact-name scratch `ensemble_test` (repo convention: multiple packs export `PG_TEST_DB=ensemble_test`; ownership-exempt `CO_OWNED_LEGACY_THROW_AWAYS`); the unique scratch DB hosted the Phase-3 harness, which carries its own target assertions.
 
@@ -37,22 +37,22 @@
   → `2 passed in 0.75s`, **rc=0**. No failing nodes.
 - (Marker trap check: the `postgres` marker auto-applies inside `tests/postgres/`; both forms selected the same 2 tests.)
 
-## Phase 3 — ad-hoc resolver parity harness (`/tmp/cncap_pg_parity.py`)
+## Phase 3 — ad-hoc resolver parity harness (`<scratch>`)
 
-Run: `cd <wt> && timeout 120 env -u … .venv/bin/python /tmp/cncap_pg_parity.py 2>&1 | tee /tmp/cncap_pg_parity.log` → **HARNESS_RC=0, 11/11 probes pass** (`"all_pass": true`).
+Run: `cd <wt> && timeout 120 env -u … .venv/bin/python <scratch> 2>&1 | tee <scratch>` → **HARNESS_RC=0, 11/11 probes pass** (`"all_pass": true`).
 
-Full harness JSON output (one line per probe, verbatim from `/tmp/cncap_pg_parity.log`):
+Full harness JSON output (one line per probe, verbatim from `<scratch>`):
 
 ```json
-{"probe": "seed_bytes_raw_sql", "variant": null, "expected": {"stored_matrix": ["3F2B8A6E-1C4D-4E5F-9A0B-2C3D4E5F6A7B", "5e5f6a7b-8c9d-4e0f-1a2b-3c4d5e6f7a8b", "a1b2c3d4-e5f6-4789-abcd1-ef0123456789", "b7e4c2d0-9a8b-4c3d-8e7f-1a2b3c4d5e6f ", "d1e2f3a4b5c64d7e8f9a0b1c2d3e4f5a", "\u200bc9d8e7f6-a5b4-4231-90af-fedcba987654"], "stored_twin_ok": true}, "observed": {"stored_matrix": ["3F2B8A6E-1C4D-4E5F-9A0B-2C3D4E5F6A7B", "5e5f6a7b-8c9d-4e0f-1a2b-3c4d5e6f7a8b", "a1b2c3d4-e5f6-4789-abcd1-ef0123456789", "b7e4c2d0-9a8b-4c3d-8e7f-1a2b3c4d5e6f ", "d1e2f3a4b5c64d7e8f9a0b1c2d3e4f5a", "\u200bc9d8e7f6-a5b4-4231-90af-fedcba987654"], "stored_twin_ok": true}, "pass": true}
+{"probe": "seed_bytes_raw_sql", "variant": null, "expected": {"stored_matrix": ["<uuid>", "<uuid>", "a1b2c3d4-e5f6-4789-abcd1-ef0123456789", "<uuid> ", "d1e2f3a4b5c64d7e8f9a0b1c2d3e4f5a", "\u200b<uuid>"], "stored_twin_ok": true}, "observed": {"stored_matrix": ["<uuid>", "<uuid>", "a1b2c3d4-e5f6-4789-abcd1-ef0123456789", "<uuid> ", "d1e2f3a4b5c64d7e8f9a0b1c2d3e4f5a", "\u200b<uuid>"], "stored_twin_ok": true}, "pass": true}
 {"probe": "variant_remove_via_canonical", "variant": "uppercase", "expected": {"listed": true, "remove_canonical": true, "row_gone": true}, "observed": {"listed": true, "remove_canonical": true, "row_gone": true}, "pass": true}
 {"probe": "variant_remove_via_canonical", "variant": "trailing", "expected": {"listed": true, "remove_canonical": true, "row_gone": true}, "observed": {"listed": true, "remove_canonical": true, "row_gone": true}, "pass": true}
 {"probe": "variant_remove_via_canonical", "variant": "zwsp", "expected": {"listed": true, "remove_canonical": true, "row_gone": true}, "observed": {"listed": true, "remove_canonical": true, "row_gone": true}, "pass": true}
 {"probe": "variant_remove_via_canonical", "variant": "unhyph", "expected": {"listed": true, "remove_canonical": true, "row_gone": true}, "observed": {"listed": true, "remove_canonical": true, "row_gone": true}, "pass": true}
 {"probe": "malformed_unresolvable", "variant": "malformed(unhyph-33hex-request)", "expected": {"listed": true, "remove_canonical": false, "row_survives": true, "resolution": "MissingCriticalNoteId"}, "observed": {"listed": true, "remove_canonical": false, "row_survives": true, "resolution": "MissingCriticalNoteId"}, "pass": true}
 {"probe": "malformed_exact_bytes_retry", "variant": "malformed(exact-bytes)", "expected": {"remove_canonical": true, "row_gone": true}, "observed": {"remove_canonical": true, "row_gone": true}, "pass": true}
-{"probe": "junk_prefix_refused", "variant": "'x5e5f6a7b-8c9d-4e0f-1a2b-3c4d5e6f7a8b'", "expected": {"remove_canonical": false, "control_survives": true, "resolution": "MissingCriticalNoteId"}, "observed": {"remove_canonical": false, "control_survives": true, "resolution": "MissingCriticalNoteId"}, "pass": true}
-{"probe": "junk_prefix_refused", "variant": "'zz-5e5f6a7b-8c9d-4e0f-1a2b-3c4d5e6f7a8b'", "expected": {"remove_canonical": false, "control_survives": true, "resolution": "MissingCriticalNoteId"}, "observed": {"remove_canonical": false, "control_survives": true, "resolution": "MissingCriticalNoteId"}, "pass": true}
+{"probe": "junk_prefix_refused", "variant": "'x<uuid>'", "expected": {"remove_canonical": false, "control_survives": true, "resolution": "MissingCriticalNoteId"}, "observed": {"remove_canonical": false, "control_survives": true, "resolution": "MissingCriticalNoteId"}, "pass": true}
+{"probe": "junk_prefix_refused", "variant": "'zz-<uuid>'", "expected": {"remove_canonical": false, "control_survives": true, "resolution": "MissingCriticalNoteId"}, "observed": {"remove_canonical": false, "control_survives": true, "resolution": "MissingCriticalNoteId"}, "pass": true}
 {"probe": "control_remove_canonical", "variant": "control", "expected": {"remove_canonical": true, "row_gone": true}, "observed": {"remove_canonical": true, "row_gone": true}, "pass": true}
 {"probe": "twin_ambiguous_refusal", "variant": "twin-representation-pair", "expected": {"resolution": "AmbiguousCriticalNoteId", "match_count": 2, "remove_canonical": false, "both_rows_untouched": true}, "observed": {"resolution": "AmbiguousCriticalNoteId", "match_count": 2, "remove_canonical": false, "both_rows_untouched": true}, "pass": true}
 {"probe": "SUMMARY", "server_version": "PostgreSQL 14.22 (Homebrew) on aarch64-apple-darwin23.6.0, compiled by Apple clang version 16.0.0 (clang-1600.0.26.6), 64-bit", "scratch_db": "ensemble_test_cncap_parity_43592", "probes_run": 11, "all_pass": true}
@@ -93,6 +93,6 @@ Full harness JSON output (one line per probe, verbatim from `/tmp/cncap_pg_parit
 
 ## Artifacts
 
-- Harness script: `/tmp/cncap_pg_parity.py`
-- Harness log: `/tmp/cncap_pg_parity.log`
-- Scratch name record: `/tmp/cncap_scratch_db.txt` (DB dropped)
+- Harness script: `<scratch>`
+- Harness log: `<scratch>`
+- Scratch name record: `<scratch>` (DB dropped)

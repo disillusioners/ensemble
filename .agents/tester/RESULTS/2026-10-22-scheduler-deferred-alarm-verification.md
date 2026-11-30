@@ -1,7 +1,7 @@
 # Commission `scheduler-deferred-alarm-delivery` — Final Functional Gate Verification
 
 - **Date:** 2026-10-22 · tester lane (this document)
-- **Tree:** worktree `/home/nea/ensemble-src-wt-sched-deferred-alarm`, branch `feature/scheduler-deferred-alarm-delivery` @ `8f06c7f921c1a13eeab36600dfffac90c25c723f` (FROZEN — never pulled/merged/rebased; HEAD verified unmoved at every lane boundary)
+- **Tree:** worktree `<worktree>`, branch `feature/scheduler-deferred-alarm-delivery` @ `8f06c7f921c1a13eeab36600dfffac90c25c723f` (FROZEN — never pulled/merged/rebased; HEAD verified unmoved at every lane boundary)
 - **Version at HEAD:** 0.27.1 · **Migrations:** 108 at tip, **our delta +0** (incoming: `20261021_120000_create_instance_ops_audit.sql`, `20260622… 20261022_000001_create_mcp_gateway_audit.sql`)
 - **Tree state at close:** `git status --porcelain` == exactly ` M .agents/shared/planning/designer-agent/install-audit.jsonl` (cross-lane, excluded, untouched); 0 untracked files; byte-identity of every mutation-touched file proven (`git hash-object` == `HEAD:<path>`)
 
@@ -58,7 +58,7 @@ Scenario: real instance busy in a live `graph.astream` turn (paced mock LLM) →
 | A3 | NEXT serialized turn, in order | busy Task `17:11:07.61→17:12:04.07 completed`; ALARM Task created `17:11:17.02` (during busy), started `17:12:08.01` (after busy completed), completed `17:12:09.33`; control third; SQL `busy.completed_at <= alarm.started_at → 1`; MQ rows same order (`api`→`scheduler`→`api`) |
 | A4 | Real `graph.astream` | mock-minted nonce `1c08ae2f4e4b4129` in 3 `checkpoint_blobs` rows; `checkpoints`=11; alarm MQ row `completed`; alarm turn prompt = the deferred body (mock sha16 ties prompt↔reply) |
 
-Isolation/teardown: daemon pid cgroup `0::/system.slice/sched-alarm-d1-20261022171036-2805079.service` (asserted pre-signal); live table MainPID 2199019/NRestarts 0/`ensemble-main.service`/livez 0.27.1 **identical before/after both runs**; scratch role+DB DROP-verified gone (0 rows `pg_database`/`pg_roles`); unit gone; ports 10020/10021 free; fence self-test refused a deliberate `ensemble_prod` pointer. Pack: `/tmp/sched-alarm-d1-20261022/d1_e2e_test.sh` (+ `d1_mock_llm.py`); bundles `/tmp/sched-alarm-d1-20261022170823/`, `/tmp/sched-alarm-d1-20261022171036/`.
+Isolation/teardown: daemon pid cgroup `0::/system.slice/sched-alarm-d1-20261022171036-2805079.service` (asserted pre-signal); live table MainPID 2199019/NRestarts 0/`ensemble-main.service`/livez 0.27.1 **identical before/after both runs**; scratch role+DB DROP-verified gone (0 rows `pg_database`/`pg_roles`); unit gone; ports 10020/10021 free; fence self-test refused a deliberate `ensemble_prod` pointer. Pack: `<scratch>` (+ `d1_mock_llm.py`); bundles `<scratch>`, `<scratch>`.
 
 ### Receipt 2 (D6) — PASS · 60/60 · 140 s
 
@@ -75,7 +75,7 @@ Bonus — **D6 DEC-11 observed live**: a second alarm fired AT the paused caller
 
 Shape disclosure: the pause landed **between turns** (caller resting in `running` with the delivery pending); `resume_results:{target:{"status":"no_active_job"}}` proves the release was the gate (ADR-7 mechanism), not a suspended-turn resume. The **mid-turn pause branch** (cancel-at-node-boundary / DB-only resume / `is_retry` from checkpoint) was NOT exercised — see §7.
 
-Isolation/teardown: cgroup `0::/system.slice/sched-alarm-d6-20261022171124-2806169.service` asserted pre-signal + pack refuses any pid in `ensemble-main.service`; live before/after identical (incl. demo PID 898, `current → releases/v0.27.1`); scratch DB/role verified gone (0/0); ports 10040/10041 free; 0 leftover units system-wide. Pack: `/tmp/sched-alarm-d6-20261022163555/sched_alarm_d6_e2e_test.sh`; bundle `/tmp/sched-alarm-d6-20261022171124-2806169/`, final log `/tmp/sched-alarm-d6-20261022163555/final_run.log`.
+Isolation/teardown: cgroup `0::/system.slice/sched-alarm-d6-20261022171124-2806169.service` asserted pre-signal + pack refuses any pid in `ensemble-main.service`; live before/after identical (incl. demo PID 898, `current → releases/v0.27.1`); scratch DB/role verified gone (0/0); ports 10040/10041 free; 0 leftover units system-wide. Pack: `<scratch>`; bundle `<scratch>`, final log `<scratch>`.
 
 ---
 
@@ -192,7 +192,7 @@ Symptom-divergence notes (pins RED via an adjacent assertion than the docstring 
 
 1. **D6 mid-turn pause branch NOT exercised** (pause-between-turns shape only): cancel-at-node-boundary / DB-only resume / `is_retry`-from-checkpoint semantics remain covered by the existing pause/resume corpus, not by this receipt.
 2. **R15 census clause** ("live self-alarm population carries no `_project_id`") is not statically verifiable without DB access — noted as time-bounded (pre-D11 rows only).
-3. **E2e packs are /tmp-external by design** (frozen tree ⇒ zero untracked repo files): scripts at `/tmp/sched-alarm-d1-20261022/`, `/tmp/sched-alarm-d6-20261022163555/` are ephemeral; invocations recorded here and in PACKS.md.
+3. **E2e packs are `<scratch>`-external by design** (frozen tree ⇒ zero untracked repo files): scripts at `<scratch>`, `<scratch>` are ephemeral; invocations recorded here and in PACKS.md.
 4. Mutation sweeps prove discrimination at the sites the fixtures can reach; the two specified-site gaps (F-M1/F-M2) are covered at sibling sites instead.
 
 ---
@@ -220,6 +220,6 @@ Conditions/recommendations riding the GO (non-blocking):
 | Mutation 2/3 | `46eb38e3` (1 interruption, recovered) | 12/12 RED |
 | Mutation 3/3 | `2592ddc8` (1 interruption, recovered) | 6/6 RED |
 
-Evidence bundles: `/tmp/sched-alarm-d1-20261022170823/`, `/tmp/sched-alarm-d1-20261022171036/`, `/tmp/sched-alarm-d6-20261022171124-2806169/`; mutation notes `/tmp/mut-plan/`, `/tmp/mut-review/`, `/tmp/mut-adjacent/`; suite chunk logs `/tmp/r2_A{1..4}.log`, `/tmp/r2_B{1,2}.log`, `/tmp/r2_B2_rs.log`, `/tmp/r2_C{1,2}.log`, `/tmp/r3_node{1,2}.log`.
+Evidence bundles: `<scratch>`, `<scratch>`, `<scratch>`; mutation notes `<scratch>`, `<scratch>`, `<scratch>`; suite chunk logs `<scratch>{1..4}.log`, `<scratch>{1,2}.log`, `<scratch>`, `<scratch>{1,2}.log`, `<scratch>{1,2}.log`.
 
 Live-safety record: `ensemble-main` MainPID 2199019 / NRestarts 0 / livez 0.27.1 verified identical before and after EVERY lane; no process ever killed by name without a bound-port check; ports 8088/9797/8079/7979 never bound by any lane; `releases/`, `current`, remote PG untouched.

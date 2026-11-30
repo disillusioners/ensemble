@@ -3,7 +3,7 @@
 **Date:** 2026-10-05 (UTC)
 **Verifier:** Tester (independent whole-branch verification round 3)
 **Feature / branch:** `feature/chart-render-opt-in` @ `66141241ccf032933572124cbbd64af75018af7b`, base `52ab3b6e` (v0.17.0)
-**Worktree:** `/home/nea/ensemble-src-wt-render-opt`
+**Worktree:** `<worktree>`
 **Commit chain verified:** `52ab3b6e` → `617bf69a` (option flag) → `1675ce11` (review fixes) → `3119556e` (smoke fold-in: 6 install fixes + memory doc + backlog) → `44cf90d7` (hardening W1-W5) → `66141241` (fold-in test repair) — all 5 present, in order.
 **Workers (13):** `cid3-discover` `cid3-contract-read` `cid3-fold-docs` `cid3-chart` `cid3-charter` `cid3-dispatcher` `cid3-discord` `cid3-tgslack` `cid3-outbound` `cid3-auditpy` `cid3-e2e-int` `cid3-audit` `cid3-mutations`
 
@@ -62,7 +62,7 @@ Plus hoisted constants pinned twice (`test_timeout_constants_match_spec` :1218-1
 ## T5 — Fold-in commits
 
 - **3119556e (T5a): 6/6 clean.** All six committed install-path fixes map 1:1 to memory-doc §§1-6: (1) `-w 1200`→`--size 1200`; (2) inline `-c JSON`→staged temp-file with dual-path cleanup; (3) dropped `ulimit -v` (chromium 154 VA); (4) PATH prepend of `dirname $mmdc_bin` (nvm vs system node); (5) top-level puppeteer cfg derivation (jq flatten); (6) `--no-sandbox` fallback jq `.args` fix + mmd_json temp-leak fix. Prose sync + decisions.md backlog line (image_save transport corruption) also present.
-- **66141241 (T5b): two-sided pin PROVEN discriminating.** Pin = `test_verify_toolchain_passes_on_real_evidence` (:683-695). Side A (:689) regex `-c\s+/tmp/charter-mmdc-cfg\.\w+\.json\b` on the ARGS log; Side B (:692) literal `'"securityLevel":"strict","htmlLabels":false'` in the lib source. Mutations: (A) revert temp-file form to inline at both `-c` sites → **RED at :689**; (B) change `strict`→`safe` in the staging printf → **RED at :692**. Each side fires independently on orthogonal mutations. No false positives/negatives.
+- **66141241 (T5b): two-sided pin PROVEN discriminating.** Pin = `test_verify_toolchain_passes_on_real_evidence` (:683-695). Side A (:689) regex `-c\s+<scratch>\.\w+\.json\b` on the ARGS log; Side B (:692) literal `'"securityLevel":"strict","htmlLabels":false'` in the lib source. Mutations: (A) revert temp-file form to inline at both `-c` sites → **RED at :689**; (B) change `strict`→`safe` in the staging printf → **RED at :692**. Each side fires independently on orthogonal mutations. No false positives/negatives.
 
 ## T6 — Test-the-test (default flip)
 
@@ -96,4 +96,4 @@ Zero new `pytest.skip` / `xfail` / `skipif` / early-return guards added to `test
 
 ## Verdict
 
-**✅ USER-STORY-VERIFIED (opt-in) @ 66141241** — validation mandatory + default-pure (no render/PNG/tmp_images/marker; dispatchers no-op), explicit-image-only True path reproducing the byte-stable v0.17.0 chain end-to-end, 1200s/600s differential wired on both wait paths and mutation-proven. Merge gate: **PASS from the testing lane.**
+**✅ USER-STORY-VERIFIED (opt-in) @ 66141241** — validation mandatory + default-pure (no render/PNG`<scratch>`_images/marker; dispatchers no-op), explicit-image-only True path reproducing the byte-stable v0.17.0 chain end-to-end, 1200s/600s differential wired on both wait paths and mutation-proven. Merge gate: **PASS from the testing lane.**

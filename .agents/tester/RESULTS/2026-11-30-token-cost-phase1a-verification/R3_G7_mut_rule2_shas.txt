@@ -1,0 +1,4 @@
+=== BEFORE sha256 ===
+f8cf65c50a0b8ee95e7d3327971c2313690a7f8cbf1000cf47532f2aff439160  <scratch>
+=== AFTER sha256 ===
+f8cf65c50a0b8ee95e7d3327971c2313690a7f8cbf1000cf47532f2aff439160  <scratch>

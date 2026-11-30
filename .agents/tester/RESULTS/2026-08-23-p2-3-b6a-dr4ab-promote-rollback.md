@@ -7,7 +7,7 @@
   - `DR-4(a) PASS: clean promote REAL build v0.10.6-p2.3-dr4a — gates green in budget, version verify OK, 300s soak clean, journal commit; F-DR1-1 frozen-binary proof captured (differential PYZ); redeploy checkpoints asserted; live untouched`
   - `DR-4(b) PASS: induced readyz-gate failure on v0.10.6-p2.3-dr4b → auto-rollback to v0.10.5-p2.1-e2e2 within window, re-gate green, journal rollback+quarantine, cooldown 19:43:22Z, counter 2→3 (cap-armed as pre-declared), knob removed bit-exact; live untouched`
 
-**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `/tmp/b6a-ev/` (redaction applied at capture time). Demo port 7979 is not restricted.
+**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `<scratch>` (redaction applied at capture time). Demo port 7979 is not restricted.
 
 ---
 
@@ -15,9 +15,9 @@
 
 | Item | Observed (19:10:28–19:10:55Z) | Match vs expectation |
 |---|---|---|
-| `status.sh demo` triple + journal | `target=demo dir=/Users/nguyenminhkha/agents-ensemble-demo port=7979 db=ensemble_demo`; journal healthy, `current -> releases/v0.10.5-p2.1-e2e2`, `previous=v0.10.5-p2.1-e2e1`, `in_flight:null`, lock free, `version smoke: OK (0.10.5 == manifest binary_version)` | ✓ §0.1 |
+| `status.sh demo` triple + journal | `target=demo dir=<abs-path> port=7979 db=ensemble_demo`; journal healthy, `current -> releases/v0.10.5-p2.1-e2e2`, `previous=v0.10.5-p2.1-e2e1`, `in_flight:null`, lock free, `version smoke: OK (0.10.5 == manifest binary_version)` | ✓ §0.1 |
 | Demo probes | `/livez` 200 `{"status":"alive",…,"version":"0.10.5"}` (uptime 714s ⇒ born 18:58:34Z = DR-1 re-run's restore daemon); `/readyz` 200 `reasons:[]` | ✓ green baseline |
-| **Demo family (re-derived, not trusted)** | wrapper **8394** (`/bin/sh -c`, DR-1's D1.4 relaunch wrapper, ppid 1) → launcher **8396** (`/bin/bash ./launcher.sh`) → bootloader **8415** → daemon **8416** (listener 127.0.0.1:7979); lstart all `Mon Aug 24 01:58:30/31 2026` local (+0700) = 18:58:30Z; all cwd = demo install | ✓ dispatch expectation 8394→8396→8416 (task named 3 key members; bootloader 8415 recorded) |
+| **Demo family (re-derived, not trusted)** | wrapper **8394** (`/bin/sh -c`, DR-1's D1.4 relaunch wrapper, ppid 1) → launcher **8396** (`/bin/bash ./launcher.sh`) → bootloader **8415** → daemon **8416** (listener `<host>`:`<port>`); lstart all `Mon Aug 24 01:58:30/31 2026` local (+0700) = 18:58:30Z; all cwd = demo install | ✓ dispatch expectation 8394→8396→8416 (task named 3 key members; bootloader 8415 recorded) |
 | **Live pid baseline** | listener pid **31150** / ppid **31130**, lstart `Sat Aug 22 10:04:07 2026`, `./ensemble-prod` — resolved read-only (port from live install's own `.env`; lsof sed-redacted to `<live-port>` BEFORE capture) | ✓ all-day baseline |
 | Demo `.env` | md5 `1ba30c018078a60281cba4baeacc03c4` (== DR-1/DR-3 records); 5 `POSTGRES_*` part lines; `ENSEMBLE_SELF_ENV=demo` at L82 | ✓ |
 | `.launcher-state` pre-batch | `last_exit=75 crash_count=4 window_start=1787507522 last_backoff=60 notified_75=1 last_uptime=2` — DR-1 re-run residue; burst budget untouched through this batch (final state byte-identical, §6) | ✓ recorded, not asserted |
@@ -35,7 +35,7 @@ Releases on disk pre-batch: `v0.10.5-p2.1-e2e-bad2 [QUARANTINED]`, `v0.10.5-p2.1
 | Step | Detail |
 |---|---|
 | Tag-guard precondition (F-DR2-1) | LOCAL lightweight tag `v0.10.6-p2.3-dr4a` created at `c0993119` (19:11:03Z); `git describe --tags --exact-match HEAD` → `v0.10.6-p2.3-dr4a` ✓ |
-| Stale-binary removal | repo `dist/ensemble-prod` (mtime Aug 23 05:17 local = Aug 22 22:17Z, **predates `91ace51c`** Aug 23 18:51Z) **moved aside** to `/tmp/b6a-ev/dist-stale-pre-fdr11-ensemble-prod` (sha `d4e84933…`) — REQUIRED: stage.sh reuses any existing `dist/ensemble-prod` ("using existing binary") without rebuilding, which would silently violate the REAL-build intent and the forward-ref proof. Friction FL-1 |
+| Stale-binary removal | repo `dist/ensemble-prod` (mtime Aug 23 05:17 local = Aug 22 22:17Z, **predates `91ace51c`** Aug 23 18:51Z) **moved aside** to `<scratch>` (sha `d4e84933…`) — REQUIRED: stage.sh reuses any existing `dist/ensemble-prod` ("using existing binary") without rebuilding, which would silently violate the REAL-build intent and the forward-ref proof. Friction FL-1 |
 | Stage cmd | `VERSION=v0.10.6-p2.3-dr4a ENSEMBLE_BINARY_VERSION=0.10.5 ENSEMBLE_ROLLBACK_SAFE=1 bash scripts/upgrade/stage.sh demo` |
 | **Override uses (recorded per D-FA4.5)** | `ENSEMBLE_ROLLBACK_SAFE=1` ×1 (stage (a)) — drill-release intra-set rollback override; derived value would be `false` (`contains_contract_phase=true` from DROP TABLE in migration set). `ENSEMBLE_BINARY_VERSION=0.10.5` ×1 — `daemon/__init__.py:3 __version__="0.10.5"` at HEAD; tag-strip default (`0.10.6-p2.3-dr4a`) would fail version-verify spuriously (P2.1 e2e precedent: `.agents/tester/RESULTS/2026-08-22-p2-1-demo-e2e-release-pipeline.md:14`). Both are stage.sh's documented author-call knobs |
 | Build | REAL: stage.sh ran `rm -rf build/ && uv run python -m PyInstaller ensemble.spec` (full log in `stage-dr4a.txt`; "Building Analysis because Analysis-00.toc is non existent") — fresh binary sha `fd7c1ac0efd4dbfeaf7a11f0cf375efdce5c79051e0a0be5f4032d18879b9f0c` ≠ stale `d4e84933…`; staged copy byte-identical (`shasum` match) |
@@ -64,7 +64,7 @@ Promote exited via the exit-0 path ("promote complete — demo serves 0.10.5 on 
 
 ### 2.4 Forward-reference closure — frozen-binary proof of `91ace51c` (user-ruled)
 
-The booted release's frozen entry (`run_app`, a direct CArchive entry in `current/ensemble-prod`) — PYZ-extracted via `PyInstaller.archive.readers.CArchiveReader`, strings-scanned in the marshalled bytecode (`/tmp/b6a-ev/fwdref-pyz-proof.txt`):
+The booted release's frozen entry (`run_app`, a direct CArchive entry in `current/ensemble-prod`) — PYZ-extracted via `PyInstaller.archive.readers.CArchiveReader`, strings-scanned in the marshalled bytecode (`<scratch>`):
 
 ```text
 [NEW-dr4a]            run_app extracted: 1673 bytes (magic=b'\xe3\x00\x00\x00')
@@ -76,7 +76,7 @@ The booted release's frozen entry (`run_app`, a direct CArchive entry in `curren
 [STALE-pre-91ace51c]  'run_preflight' present in run_app bytecode: False
 ```
 
-**Differential proof:** the deployed dr4a binary's frozen entry contains the explicit `_boot_db_preflight()` call + `main(run_preflight=False)` hand-off (`91ace51c`, F-DR1-1 hardening); the stale pre-`91ace51c` binary contains neither (plain `main()` delegation). Boot-log side-evidence (launcher.log 02:13:21–24 local): T7 sweep ran BEFORE binary resolution — `journal sweep: in_flight promote txn (target=v0.10.6-p2.3-dr4a) is fresh (3s ≤ 600s) — leaving alone` — then `starting: …/current/ensemble-prod` → `Starting Ensemble v0.10.5` → `Creating PostgreSQL engine: localhost:5432/ensemble_demo` (the preflight itself is silent on success by design; DR-1 re-run proved its failure-path lines on this same lineage).
+**Differential proof:** the deployed dr4a binary's frozen entry contains the explicit `_boot_db_preflight()` call + `main(run_preflight=False)` hand-off (`91ace51c`, F-DR1-1 hardening); the stale pre-`91ace51c` binary contains neither (plain `main()` delegation). Boot-log side-evidence (launcher.log 02:13:21–24 local): T7 sweep ran BEFORE binary resolution — `journal sweep: in_flight promote txn (target=v0.10.6-p2.3-dr4a) is fresh (3s ≤ 600s) — leaving alone` — then `starting: …/current/ensemble-prod` → `Starting Ensemble v0.10.5` → `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_demo` (the preflight itself is silent on success by design; DR-1 re-run proved its failure-path lines on this same lineage).
 
 ### 2.5 Redeploy checkpoint table — the ONLY planned demo changes (each asserted-EXPECTED)
 
@@ -174,8 +174,8 @@ State after (b): `current=v0.10.5-p2.1-e2e2` (flip-back ✓), `previous=v0.10.6-
 | Releases on disk | 4 dirs: bad2 [QUARANTINED], e2e2, dr4a, dr4b [QUARANTINED] — retention_evict is SKIPPED in the cap branch (promote.sh exits at :372 before :379); next commit/reset evicts. Neither pinned release affected |
 | `.env` | bit-exact baseline `1ba30c01…`; `.env.dr4-backup` kept as evidence; knob line count 0 |
 | `.launcher-state` | byte-identical to pre-batch (`last_exit=75 crash_count=4 …`) — both legs restart via stop-script TERM path, no crash-track writes |
-| Repo | local tags `v0.10.6-p2.3-dr4a` + `v0.10.6-p2.3-dr4b` BOTH at `c0993119`, left in place (dr4a deleted-then-recreated for the tag-guard, FL-2); `dist/ensemble-prod` = fresh build `fd7c1ac0…` (gitignored); NO commits; stale pre-F-DR1-1 binary preserved at `/tmp/b6a-ev/dist-stale-pre-fdr11-ensemble-prod` |
-| Evidence dir | `/tmp/b6a-ev/` — 20+ files: dr0 inventory, stage/promote transcripts ×2, fwdref-pyz-proof, journal pre/post, knob-set/clearance, redeploy checkpoints ×4, live pid start/mid/end, cooldown, boot logs |
+| Repo | local tags `v0.10.6-p2.3-dr4a` + `v0.10.6-p2.3-dr4b` BOTH at `c0993119`, left in place (dr4a deleted-then-recreated for the tag-guard, FL-2); `dist/ensemble-prod` = fresh build `fd7c1ac0…` (gitignored); NO commits; stale pre-F-DR1-1 binary preserved at `<scratch>` |
+| Evidence dir | `<scratch>` — 20+ files: dr0 inventory, stage/promote transcripts ×2, fwdref-pyz-proof, journal pre/post, knob-set/clearance, redeploy checkpoints ×4, live pid start/mid/end, cooldown, boot logs |
 
 ---
 

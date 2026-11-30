@@ -43,7 +43,7 @@ Other Core requirements (concurrency_atomic_unit_test, sync DB calls, dev.sh gra
 
 ### What This File Covers (all PASS)
 - Tiered cleanup (tier1 + tier2 sweep): 5 tests
-- Process tree isolation (siblings/root/children): 4 tests
+- Process tree isolation (siblings`<abs-path>`): 4 tests
 - Real-process kills (bash/proc/nohup/setsid orphans): 4 tests
 - Registry error handlers (H1/H2/H3): 3 tests
 - Concurrent cleanup_instance safety: 3 tests

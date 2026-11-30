@@ -111,7 +111,7 @@ AND the instance row remains `running`. The base leg is NOT vacuous.
 ## 7. Base-leg import-resolution proof (the vacuity trap)
 
 The tip venv is an **editable path-append install**: `.venv/lib/python3.14/site-packages/_editable_impl_ensemble.pth`
-contains the single line `/home/nea/ensemble-src-wt-revive-wedge` (38 bytes, no trailing newline). There is
+contains the single line `<worktree>` (38 bytes, no trailing newline). There is
 no `__editable___*_finder.py`.
 
 | Invocation from the base tree | `daemon.__file__` resolves to |
@@ -120,7 +120,7 @@ no `__editable___*_finder.py`.
 | `cd base && PYTHONPATH=base tipvenv/bin/python …` | **BASE** |
 | `cd base && PYTHONSAFEPATH=1 tipvenv/bin/python …` | **TIP — VACUITY TRAP** |
 | `cd base && tipvenv/bin/python -P …` | **TIP — VACUITY TRAP** |
-| `cd /tmp && PYTHONPATH=base tipvenv/bin/python …` | **BASE** (CWD-independent) |
+| `cd <scratch> && PYTHONPATH=base tipvenv/bin/python …` | **BASE** (CWD-independent) |
 | `cd base && PYTHONSAFEPATH=1 PYTHONPATH=base tipvenv/bin/python …` | **BASE** (survives `-P`) |
 | negative control: `cd tip && tipvenv/bin/python …` | TIP — proves resolution is CWD-driven, not accidental |
 
@@ -130,15 +130,15 @@ TIP tree** — any base-leg invocation using it would run the FIXED code and rep
 Deliverable command form for the base leg:
 
 ```bash
-cd /home/nea/ensemble-src-wt-revive-gate-base && \
-PYTHONPATH=/home/nea/ensemble-src-wt-revive-gate-base \
-/home/nea/ensemble-src-wt-revive-wedge/.venv/bin/python -m pytest <args>
+cd <worktree> && \
+PYTHONPATH=<worktree> \
+<worktree>/.venv/bin/python -m pytest <args>
 ```
 
 Stronger variant (pytest's own `prepend` import mode inserts the base repo root at `sys.path[0]`, because
 `tests/__init__.py`, `tests/unit/__init__.py` and `tests/unit/services/__init__.py` all exist):
-`[PROBE] sys.path[0:5] = ['/home/nea/ensemble-src-wt-revive-gate-base', ...]`, `daemon.__file__` = base,
-`child_reports.__file__` = base. The probe plugin lives at `/tmp/probe_resolve.py` (outside both trees).
+`[PROBE] sys.path[0:5] = ['<worktree>', ...]`, `daemon.__file__` = base,
+`child_reports.__file__` = base. The probe plugin lives at `<scratch>` (outside both trees).
 
 Base tree facts: `tests/unit/services/test_child_reports.py` EXISTS (109,666 B) and collects **50** tests
 with NO overlay and NO collection error. `scripts/run_tests_scrubbed.sh` EXISTS in the base tree but is

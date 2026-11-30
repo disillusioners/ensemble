@@ -2,7 +2,7 @@
 
 **Branch:** `feature/agent-snapshot-v1` · **Feature tip:** `02b68247` (24 commits over base) · **Base:** `db71500a73da89159d3d3eaf48e748076a3c6fea` (v0.14.2 bump) · **Gate HEAD:** `79de1b5e` (= 02b68247 + 4 test-only gate commits: 2a691591 slice packs, d65982c7 FE spec, 0e249c42 spot pack, 79de1b5e PG smoke pack — production code verified UNCHANGED 02b68247→79de1b5e; zero daemon/agents/frontend-non-spec deltas)
 
-**Method (house A/B):** 24 letter-range slice packs (zero-gap over 22,639 collected tests / 970 files; commit-stable globs; byte-identical invocation at both legs), run in per-worktree venvs (`daemon.__file__` containment proven per leg), env scrub (`POSTGRES*`/`ENSEMBLE*`/`DATABASE*`/`PG_TEST*` + `SSL_CERT_FILE`/`SSL_CERT_DIR`) baked into every script, dual-layer timeout (240s internal / 300s wrapper), junit per slice → mechanical per-node diff (parser: `/tmp/snapab/compare.py`; matrix: `/tmp/snapab/ab_matrix.md`). Base legs via `SNAP_WT=/home/nea/ensemble-worktrees/agent-snapshot-v1-base` (detached @ db71500a). Solo tiebreaks for every HEAD-only candidate.
+**Method (house A/B):** 24 letter-range slice packs (zero-gap over 22,639 collected tests / 970 files; commit-stable globs; byte-identical invocation at both legs), run in per-worktree venvs (`daemon.__file__` containment proven per leg), env scrub (`POSTGRES*`/`ENSEMBLE*`/`DATABASE*`/`PG_TEST*` + `SSL_CERT_FILE`/`SSL_CERT_DIR`) baked into every script, dual-layer timeout (240s internal / 300s wrapper), junit per slice → mechanical per-node diff (parser: `<scratch>`; matrix: `<scratch>`). Base legs via `SNAP_WT=<abs-path>` (detached @ db71500a). Solo tiebreaks for every HEAD-only candidate.
 
 **Scope decision:** Full suite warranted — 58-file cross-module feature (+13,448/−248) touching daemon core, new repo/service/tool surface, 2 migrations, FE. Exclusions (documented): `tests/e2e/` (daemon+real-LLM lane, judged per execution-lane rule, not suite-run); `tests/postgres/` (PG-server-gated; compensated by Gate 3 targeted PG smoke); `tests/performance/test_message_api_cost.py` (real-PG producer cells; env-class both legs); bash suite `tests/test_release_journal.sh` (host-arch quarantined row 87, outside pytest scope).
 
@@ -37,7 +37,7 @@
 **Unexplained regressions: 0.**
 
 ### Per-slice totals (24 × 2)
-See `/tmp/snapab/ab_matrix.md` (authoritative). Slices fully green both legs: top_opencode, top_tools, unit_small_subdirs, unit_tools_a_o. Largest red slices (top_misc 14F/1E, root_i_q 66F, root_r_z 13-14F, top_integration 8-10F+13-15E) are dominated by the documented migration-trap/Mock-await/growth-rules/attestation families — all base-identical.
+See `<scratch>` (authoritative). Slices fully green both legs: top_opencode, top_tools, unit_small_subdirs, unit_tools_a_o. Largest red slices (top_misc 14F/1E, root_i_q 66F, root_r_z 13-14F, top_integration 8-10F+13-15E) are dominated by the documented migration-trap/Mock-await/growth-rules/attestation families — all base-identical.
 
 ---
 
@@ -129,7 +129,7 @@ Jest 30 infra (npm ci 53s; node v22). Existing spec 82/82 → **90/90 after +8 f
 ### Re-gate verdict: **SHIP**
 All 3 blockers resolved and independently verified at 552c6e61; production scope = repository.py (B1) only beyond the commissioned tip; full-suite A/B verdict (0 unexplained regressions) stands; canonical domain green 533/533.
 
-*Re-gate evidence: /tmp/snapregate/ (canonical pack junit + wrappers), /tmp/snapshot_rerun/ (drift-pin rendered-SQL probes), /tmp/regate_wrapper.sh (B2/B3 scrub wrapper); all sessions env-scrub-verified zero-survivor.*
+*Re-gate evidence: `<scratch>` (canonical pack junit + wrappers), `<scratch>` (drift-pin rendered-SQL probes), `<scratch>` (B2/B3 scrub wrapper); all sessions env-scrub-verified zero-survivor.*
 
 ### Documentation updated
 - [x] RESULTS/2026-09-26-agent-snapshot-v1-ab-gate.md (this file, incl. §8 re-gate addendum)
