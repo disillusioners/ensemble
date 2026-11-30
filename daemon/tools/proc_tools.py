@@ -63,6 +63,12 @@ timed_out and user_stopped.
 
 from __future__ import annotations
 
+# Module-band rationale: one module by design (~2.9k lines) — the process
+# lifecycle (spawn/wait/kill), the hybrid log buffer (memory ring + spill file),
+# the proc_logs tail reader, and the per-call env fencing / secret-scrub
+# resolver form one cohesive safety envelope; splitting them would scatter a
+# single gate across files.
+
 import asyncio
 import errno
 import glob
@@ -81,8 +87,8 @@ from typing import Any, List, Optional, Union
 # Phase 1a (tidier B2): policy-as-data helper in the neutral daemon leaf.
 from .._env_flag import env_flag_enabled
 
-from ._schema_registry import tool
 from ._output_compactor import compact_output
+from ._schema_registry import tool
 from ._tail_truncate import tail_truncate
 from ._tool_registry import register_tool_category
 # agent-secrets P2 (design §1b) — resolver vocabulary is IMPORTED
@@ -148,6 +154,21 @@ from daemon.services.ram_guard.verdict import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _apply_output_compaction(content: str) -> str:
+    """Run the domain compactor, degrading to no compaction on failure.
+
+    The compactor is invoked through the module-global ``compact_output`` name
+    so a monkeypatch of ``daemon.tools.proc_tools.compact_output`` takes effect.
+    A rule bug must never cost us the captured output (B2): on any exception we
+    log and return the input unchanged.
+    """
+    try:
+        return compact_output(content)
+    except Exception as exc:  # noqa: BLE001 - degrade to no compaction, never to no output
+        logger.warning("output compactor failed (%s); returning uncompacted output", type(exc).__name__)
+        return content
 
 CATEGORY_NAME = "Background Processes"
 CATEGORY_DOC = """\
@@ -2772,19 +2793,9 @@ Returns:
         # preserving the failure summary at the bottom.
         #
         # ── Phase 1b: the DOMAIN compactor runs BEFORE the tail net (R4). ──
-        # ORDER (binding): capture → DOMAIN COMPACTOR → ``_tail_truncate`` →
-        # ToolMessage. WHY: the head+tail net is a BLIND POSITIONAL cut (head
-        # 15k + tail 12k CHARS of a 150,000-char output ⇒ ~82 % dropped
-        # positionally) and a pytest ``=== FAILURES ===`` block sits
-        # MID-output ⇒ the net would swallow it, violating
-        # plan-overview.md:175 ("the LLM must retain access to test summaries,
-        # failure counts, and exit status"). The order costs NO extra memory:
-        # the full body is already resident (``body`` was captured above).
-        # ``_tail_truncate`` stays the UNCONDITIONAL final safety net — never
-        # deleted, never modified. ``proc_logs`` has NO command, so the
-        # compactor falls back to its conservative CONTENT detection; an
-        # unrecognised body is returned UNCHANGED (no marker, no guessing).
-        body = compact_output(body)
+        # ORDER (binding) — see daemon/tools/_output_compactor.py, THE ORDER:
+        # domain compaction BEFORE the tail net. Degrades to no compaction.
+        body = _apply_output_compaction(body)
         body = tail_truncate(body, max_lines=None)
 
         # Annotate with status so the agent can decide whether to

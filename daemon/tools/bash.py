@@ -24,8 +24,8 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Sequence
 
 from pydantic import BaseModel
 
-from ._schema_registry import tool
 from ._output_compactor import compact_output
+from ._schema_registry import tool
 from ._tail_truncate import compact_bash_output
 from ._tool_registry import register_tool_category
 # Shared pure intent guard (2026-11-18 triple outage). The matcher lives in
@@ -144,6 +144,26 @@ if TYPE_CHECKING:
     from daemon.repositories.bash_spawn import BashSpawnRepository
 
 logger = logging.getLogger(__name__)
+
+
+def _apply_output_compaction(content: str, command=None) -> str:
+    """Run the domain compactor, degrading to no compaction on failure.
+
+    The compactor is invoked through the module-global ``compact_output`` name
+    so a monkeypatch of ``daemon.tools.bash.compact_output`` takes effect. A
+    rule bug must never cost us the captured output (B2): on any exception we
+    log and return the input unchanged.
+    """
+    try:
+        return compact_output(
+            content,
+            command=command if isinstance(command, str)
+            else " ".join(command) if command is not None
+            else None,
+        )
+    except Exception as exc:  # noqa: BLE001 - degrade to no compaction, never to no output
+        logger.warning("output compactor failed (%s); returning uncompacted output", type(exc).__name__)
+        return content
 
 # bash-tool orphan reaper minor-5: the durable spawn stamp must NOT
 # queue on the loop's DEFAULT executor. During a PG outage a spawn
@@ -1825,23 +1845,9 @@ async def bash(
         # line cap, never the head+tail correctness fix.
         #
         # ── Phase 1b: the DOMAIN compactor runs BEFORE the tail net (R4). ──
-        # ORDER (binding): capture → DOMAIN COMPACTOR → ``_tail_truncate`` →
-        # ToolMessage. WHY: ``_tail_truncate``'s head+tail net is a BLIND
-        # POSITIONAL cut — head 15k + tail 12k CHARS of a 150,000-char output
-        # ⇒ ~82 % dropped positionally — and the pytest ``=== FAILURES ===``
-        # block sits MID-output ⇒ the net would swallow it, violating
-        # plan-overview.md:175 ("the LLM must retain access to test summaries,
-        # failure counts, and exit status"). The order costs NO extra memory:
-        # the FULL output string is already resident (``content`` was joined
-        # above, at the capture point). ``_tail_truncate`` stays the
-        # UNCONDITIONAL final safety net — it is never deleted or modified.
-        # The domain compactor only removes classified noise (never a
-        # must-survive marker) and announces itself with one
-        # ``compacted: N lines -> M`` marker line.
-        content = compact_output(
-            content,
-            command=command if isinstance(command, str) else " ".join(command),
-        )
+        # ORDER (binding) — see daemon/tools/_output_compactor.py, THE ORDER:
+        # domain compaction BEFORE the tail net. Degrades to no compaction.
+        content = _apply_output_compaction(content, command)
         content = compact_bash_output(content)
         # ── The additive RAM surfaces (arch §15 B25) — they ride AFTER
         # the truncation so they are never swallowed, and they are
