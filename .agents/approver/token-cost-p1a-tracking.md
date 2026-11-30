@@ -21,6 +21,7 @@ None — 0 blocking.
 2. **Id-less fixture render** — 1,634 ch / 411 / 418 — the counterfactual id-less fixture figure quoted in N4; not re-measured by the approver.
 
 ### Artifact pins
-- Committed real-set fixture `tests/benchmarks/fixtures/blueprints/real-matched-set.json` @ sha256 `e54732452574cd5fd93a327781f4651380f54904f1150ef3e589a12c655d68ff` (34,248 B, row_count 5, export_time 2026-11-30T02:59:58Z, scrub outcome "1 hit (header digest, exempt); 0 on content") — pinned in **AC17** and **§8(b)** only.
+- Committed real-set fixture `tests/benchmarks/fixtures/blueprints/real-matched-set.json` @ sha256 `1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd` (36,774 B, row_count 5, content 22,691 ch, scrub `tc-p1a-fixture-scrub-v1` 2026-11-30: **9 replaced, 0 remaining**, 5 distinct `<blueprint-id-N>` placeholders) — pinned in **AC17** and **§8(b)** only.
+- Re-pin commit: see git log (docs(token-cost): Phase 1a plan amendment — re-pin)
 - Phase 0 receipts (AC10, unchanged): `phase0_baseline_tokens.json` sha256 `faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748`; `phase0_current_tokens.json` sha256 `54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec`; synthetic harness-file pin `a6814a58fbfd9a00157b75f24bee0ebacc064461d40a23b053654385e2543e68` @ `10f4a0261`.
 - Acceptance set unchanged by this round: AC1–AC17 (`phase1a-plan.md` §7).
