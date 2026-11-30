@@ -208,7 +208,7 @@ _sod_next="$(sed -n 's/.*"NextUpdate":"\([^"]*\)".*/\1/p' "$_sod_meta" | head -n
 if [ -z "$_sod_next" ]; then
     die 3 "trivy DB expired/unverifiable: $_sod_meta has no \"NextUpdate\" field — re-run mirror-refresh.sh on the HOST"
 fi
-_sod_epoch="$(rfc3339_epoch "$_sod_next")"
+_sod_epoch="$(rfc3339_epoch "$_sod_next" || true)"
 if [ -z "$_sod_epoch" ]; then
     die 3 "trivy DB expired/unverifiable: NextUpdate=\"$_sod_next\" unparseable — re-run mirror-refresh.sh on the HOST"
 fi
