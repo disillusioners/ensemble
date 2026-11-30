@@ -5,7 +5,14 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v0.32.0] — 2026-11-30
+
+### Added — token-cost Phase 0 + 1a + 1b
+
+- Phase 0 quick wins (10f4a0261): slimmed spawn_instance/send_message docstrings (-3,969 tok/turn), bash head+tail truncation (front-slice fix), blueprint progressive disclosure for tool-bearing roles, turn-1 skill dedup, metadata absolute cap, bounded proc_logs. Six kill switches, default ON.
+- Phase 1a (bc5465541): blueprint scope-trimming for roles without blueprint_get — blueprint block 6,905 -> 3,314 mean o200k tokens (-51.99% per turn), fallback 14.29%; kill switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM.
+- Phase 1b (22725eda0): pure-Python output compactor at the bash/proc capture seam — corpus-relative -14.18% (pytest --collect-only -59%); failure visibility never reduced; kill switches ENSEMBLE_OUTPUT_COMPACTOR / ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES.
+- Release prep (c52562dc7, 50921ed65): prompt-artifact baseline re-stamp (217 rows), two release-doc corrections.
 
 ### Fixed — air-gapped audit lane freshness stamp (commission audit-stamp-followup)
 
@@ -14,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - No-op refresh no longer claims "updated": trivy skips the download when the DB is fresh (metadata.json byte-identical) and prints `trivy DB: verified, not downloaded`; only `verified_at` moves; `trivy_db_downloaded:false`.
 - Consumers refuse wrong-tool_versions / expired / pre-v2 stamps; cure is a re-run of `mirror-refresh.sh`.
 - Docs corrected: flat `<ID>.json` layout proven by the 2026-11-30 live refresh (10,077 entries, atomic swap); schema v2 pinned in the guideline §6 and README "Freshness stamp (schema v2)".
+
+### Deferred
+
+- Critical-notes cap counting fix (anomaly aca31611) — deferred to the next release.
 
 ## [v0.31.68] — 2026-11-29
 
