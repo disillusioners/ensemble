@@ -49,7 +49,7 @@ Run in this order; do not reorder.
 
 ## 4. The rules that bite
 
-1. **Offline ⊇ online.** **Wrong move:** treat a higher offline advisory count as a broken mirror and re-scan online. **Silent consequence:** none if you hold the rule — the offline set legitimately carries advisories the Go vuln DB index has not ingested. Measured on this host: proxy 65 vs 41, layout 61 vs 38 (the higher offline count is the expected superset). **Signal:** the count difference itself; it is expected, not a defect.
+1. **Offline ⊇ online.** **Wrong move:** treat a higher offline advisory count as a broken mirror and re-scan online. **Silent consequence:** none if you hold the rule — the offline set legitimately carries advisories the Go vuln DB index has not ingested. Measured by the operator on this host on 2026-11-30 (REPORTED — not independently reproduced in this lane): proxy-mode offline 65 vs online 41; layout-mode offline 61 vs online 38. The OFFLINE count is the higher one in each pair, and it is the expected superset. **Signal:** the count difference itself; it is expected, not a defect.
 2. **Three known gaps** (each is a coverage hole, not a scanner failure):
    - `acl` pins `gopsutil v2.20.1+incompatible` → `undefined: KinfoProc` on darwin / Go 1.26 — **unscannable until the dep is bumped**;
    - `common/go.mod` does not declare `github.com/aws/aws-sdk-go` → the module **does not build as committed**;
@@ -62,8 +62,9 @@ Run in this order; do not reorder.
 ## 5. Verification & probe
 
 - **Audit-lane probe:** `scripts/security-audit/precondition.sh` — exit 0 = READY, non-zero = NOT READY (stop, do not dispatch). This is the gate for every audit commission; it is the check whose absence caused §8's incident.
+- **Audit-lane pack (sibling module of this commission):** `timeout 600 bash test/packs/security_audit_scripts_test.sh` — the pack that exercises the four scripts hermetically; it lands with the audit-lane module, so in a tree that predates that module the path is absent (that is a version artifact, not a missing check).
 - **Guideline-ships probe (registered pack):** `timeout 600 bash test/packs/guidelines_read_tool_unit_test.sh` — its `tests/test_guidelines_payload.sh` leg compares the STAGED guidelines file set/count with the SOURCE `docs/guidelines/`, so this new file must be counted; the registration leg parses every file for a Status line and its sections.
-- **What an unrun check MEANS:** a skipped probe is an **open risk, not a pass**. "No scanner complaint" is not evidence of coverage — a scan can be clean precisely because the toolchain was cold or the snapshot absent (§4.2). Record the probe's exit and the stamp, not just the scan output.
+- **What an unrun check MEANS:** a skipped probe is an **open risk, not a pass**. "No scanner complaint" is not evidence of coverage — a scan can be clean precisely because the toolchain was cold or the snapshot absent (§4.2). Record the probe's exit and the stamp, not just the scan output. On macOS the guidelines pack's payload leg aborts on its own D7 fixture-root guard (it accepts only a fixture root under /tmp, while the macOS TMPDIR is /var/folders/... and /tmp resolves to /private/tmp) — a pre-existing harness artifact of the pack, unrelated to this guideline's content; the content legs pass.
 
 ## 6. Evidence discipline
 
@@ -78,7 +79,7 @@ Zero migration. Rollback = delete the four scripts, the runbook, and this guidel
 
 ## 8. First real use
 
-- **2026-11-30 — host proof (the capability):** on this Mac host, three scanners ran offline against the local snapshot (10,077 OSV advisories in `~/.cache/osv-go-db`); the offline-superset measurement was taken (proxy 65 vs 41, layout 61 vs 38). This proved the air-gapped path works with the network hard-blocked.
+- **2026-11-30 — host proof (the capability):** on this Mac host, three scanners ran offline against the local snapshot (10,077 OSV advisories in `~/.cache/osv-go-db`); the offline-superset measurement was taken (proxy-mode offline 65 vs online 41; layout-mode offline 61 vs online 38 — operator-reported on 2026-11-30, not independently reproduced in this lane). This proved the air-gapped path works with the network hard-blocked.
 - **2026-11-27 — the incident this doctrine exists for:** a ydbackend scan **silently degraded to manual review** because the lane had no egress; the missing coverage class was noticed only at delivery. No precondition probe had been run before dispatch. This is the anti-silent-degradation rule's motivating case: without the probe, "done" hid "not covered".
 
 ## 9. Status
