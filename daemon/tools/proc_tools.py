@@ -82,6 +82,7 @@ from typing import Any, List, Optional, Union
 from .._env_flag import env_flag_enabled
 
 from ._schema_registry import tool
+from ._output_compactor import compact_output
 from ._tail_truncate import tail_truncate
 from ._tool_registry import register_tool_category
 # agent-secrets P2 (design §1b) — resolver vocabulary is IMPORTED
@@ -2769,6 +2770,21 @@ Returns:
         # could otherwise return ~100k tokens in one call; the shared helper
         # bounds it to head 15k + tail 12k chars with an explicit marker,
         # preserving the failure summary at the bottom.
+        #
+        # ── Phase 1b: the DOMAIN compactor runs BEFORE the tail net (R4). ──
+        # ORDER (binding): capture → DOMAIN COMPACTOR → ``_tail_truncate`` →
+        # ToolMessage. WHY: the head+tail net is a BLIND POSITIONAL cut (head
+        # 15k + tail 12k CHARS of a 150,000-char output ⇒ ~82 % dropped
+        # positionally) and a pytest ``=== FAILURES ===`` block sits
+        # MID-output ⇒ the net would swallow it, violating
+        # plan-overview.md:175 ("the LLM must retain access to test summaries,
+        # failure counts, and exit status"). The order costs NO extra memory:
+        # the full body is already resident (``body`` was captured above).
+        # ``_tail_truncate`` stays the UNCONDITIONAL final safety net — never
+        # deleted, never modified. ``proc_logs`` has NO command, so the
+        # compactor falls back to its conservative CONTENT detection; an
+        # unrecognised body is returned UNCHANGED (no marker, no guessing).
+        body = compact_output(body)
         body = tail_truncate(body, max_lines=None)
 
         # Annotate with status so the agent can decide whether to

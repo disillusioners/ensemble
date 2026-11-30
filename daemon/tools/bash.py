@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Sequence
 from pydantic import BaseModel
 
 from ._schema_registry import tool
+from ._output_compactor import compact_output
 from ._tail_truncate import compact_bash_output
 from ._tool_registry import register_tool_category
 # Shared pure intent guard (2026-11-18 triple outage). The matcher lives in
@@ -1822,6 +1823,25 @@ async def bash(
         # keeps head 15k + tail 12k chars with an explicit omission marker;
         # ``ENSEMBLE_BASH_COMPACT=0`` disables ONLY the cosmetic ANSI strip and
         # line cap, never the head+tail correctness fix.
+        #
+        # ── Phase 1b: the DOMAIN compactor runs BEFORE the tail net (R4). ──
+        # ORDER (binding): capture → DOMAIN COMPACTOR → ``_tail_truncate`` →
+        # ToolMessage. WHY: ``_tail_truncate``'s head+tail net is a BLIND
+        # POSITIONAL cut — head 15k + tail 12k CHARS of a 150,000-char output
+        # ⇒ ~82 % dropped positionally — and the pytest ``=== FAILURES ===``
+        # block sits MID-output ⇒ the net would swallow it, violating
+        # plan-overview.md:175 ("the LLM must retain access to test summaries,
+        # failure counts, and exit status"). The order costs NO extra memory:
+        # the FULL output string is already resident (``content`` was joined
+        # above, at the capture point). ``_tail_truncate`` stays the
+        # UNCONDITIONAL final safety net — it is never deleted or modified.
+        # The domain compactor only removes classified noise (never a
+        # must-survive marker) and announces itself with one
+        # ``compacted: N lines -> M`` marker line.
+        content = compact_output(
+            content,
+            command=command if isinstance(command, str) else " ".join(command),
+        )
         content = compact_bash_output(content)
         # ── The additive RAM surfaces (arch §15 B25) — they ride AFTER
         # the truncation so they are never swallowed, and they are
