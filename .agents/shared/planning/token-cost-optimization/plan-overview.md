@@ -3,7 +3,7 @@
 Date: 2026-11-29
 Author: planner[v2] via plan-creation worker
 Status: plan ready for executive review
-Revision: 3 — Phase 1a amendment (2026-11-30): leader decisions D1–D4 — Phase 1a scope-trimming for roles WITHOUT `blueprint_get`; retroactive authorisation of the `_agent_has_blueprint_get` gate (D3); measured blueprint baselines replacing the ~6,240 ESTIMATE
+Revision: 3 — Phase 1a amendment (2026-11-30): leader decisions D1–D4 — Phase 1a scope-trimming for roles WITHOUT `blueprint_get`; retroactive authorisation of the `_agent_has_blueprint_get` gate (D3); measured blueprint baselines replacing the ~6,240 ESTIMATE; leader rulings R1–R5 applied 2026-11-30
 Companion plan (Phase 1a): phase1a-plan.md (same directory; SINGLE AUTHORITATIVE COPY for Phase 1a — its tasks, criteria and gates are NOT restated here)
 Companion evidence: investigation.md (same directory; sibling worker)
 Worktree: /home/nea/ensemble-src-wt-token-cost-optimization
@@ -141,7 +141,7 @@ Effort axis follows the ranked table's Effort column (S → Easy, M → Medium) 
   7. Golden-output tests per compactor heuristic; pairing-invariant tests for ToolMessage stubs; performance budget tests (compactor <2ms, memo-hit token counting).
   8. **Compaction-path tail preservation (new):** upgrade the pre-existing front-slice paths in `daemon/compaction.py` (`:1755`, `:1798`, `:1810`, `:1958`, `:1976` — Tool/Human messages front-sliced to 2,000 chars) to head+tail under the Tail Preservation invariant; explicit carve-out ONLY where a compaction summary is intended (head+tail is the safer default). Kill switch: `ENSEMBLE_COMPACTION_TAIL_PRESERVE=0`.
 - **Deliverables:** `_output_compactor.py` (wrapping/superseding `_tail_truncate.py`) + wiring + token-count memoization + ToolMessage compaction + blueprint identity/audience changes + compaction.py tail-preserve upgrade + test suite + Phase 1a scope-trim lever and per-role harness extension (see phase1a-plan.md).
-- **Exit criteria:** Heuristic coverage + golden outputs green; CPU budget met (compactor <2ms; memo-hit counting verified against the recorded benchmarks); zero pairing violations; no regression in tool-selection accuracy; compaction.py paths head+tail (or documented carve-out); Phase 1a exit criteria per phase1a-plan.md §7 (AC1–AC14).
+- **Exit criteria:** Heuristic coverage + golden outputs green; CPU budget met (compactor <2ms; memo-hit counting verified against the recorded benchmarks); zero pairing violations; no regression in tool-selection accuracy; compaction.py paths head+tail (or documented carve-out); Phase 1a exit criteria per phase1a-plan.md §7 (AC1–AC16).
 - **Dependencies:** Phase 0 (compactor wraps the `_tail_truncate.py` helper from QW2). P4a stable IDs do NOT depend on the hybrid two-slot context model — that messaging dependency is UNUSED and NOT needed for this initiative; blueprint injection is already once-per-instance inside the cached prefix.
 - **Estimated savings:** 65–85% on test/build/git output; 5,000–50,000 tokens/session on historical ToolMessages; P2 (audience tagging + threshold) is folded into P3's blueprint projection — no separate savings line.
 - **Kill switches:** `ENSEMBLE_OUTPUT_COMPACTOR=0`, `ENSEMBLE_TOKEN_COUNT_MEMOIZE=0`, `ENSEMBLE_HISTORICAL_TOOL_COMPACT=0`, `ENSEMBLE_BLUEPRINT_STABLE_ID=0`, `ENSEMBLE_BLUEPRINT_AUDIENCE=0`, `ENSEMBLE_COMPACTION_TAIL_PRESERVE=0`, `ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0` (Phase 1a — see phase1a-plan.md §9).
@@ -259,6 +259,8 @@ Schema-token basis throughout: full OpenAI schema JSON serialized `sort_keys+com
 | Token-count memoization | 637 ms / 150 msgs; 845 ms / 510 msgs (recorded benchmarks; 122.9 ms / 75 msgs = UNVERIFIED local probe (Wanderer)) | memo hit, no per-turn re-encode | hot path eliminated |
 
 *Footnote (Revision 3):* the 19,696 → 9,260 persistent-context arithmetic (the §1 bullet and the "Persistent context per agent" row above) used the ~6,240 blueprint ESTIMATE; it is re-based by the Phase 1a harness against the measured 6,905 tok o200k_base / 6,864 tok cl100k_base real-set figures (see phase1a-plan.md §8).
+
+*Annotation (R2, leader 2026-11-30):* `phase0_current_tokens.json` books the **3-of-53 BEST CASE** (79 tok cl100k_base, tool-bearing meta), **not a fleet-wide figure**; fleet-wide per-role numbers land in the new `phase1a_*.json` snapshots (phase1a-plan.md §8).
 
 **Cumulative target:** persistent context 19,696 → 9,260 tokens (~53% reduction; arithmetic in §1); tool schema ~25k → ~4.5k (~80% aggregate (81.3% on leader, 82.4% on wanderer); 5-role average 80.3%); plus output/history savings of 5,000–50,000 tokens per multi-turn session.
 

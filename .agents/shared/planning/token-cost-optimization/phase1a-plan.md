@@ -2,7 +2,7 @@
 
 ## 0. Header
 
-- **Date:** 2026-11-30 · **Author:** plan-creation worker (commissioned via planner[v2]) · **Status:** amendment pending leader ratification
+- **Date:** 2026-11-30 · **Author:** plan-creation worker (commissioned via planner[v2]) · **Status:** amendment RATIFIED (leader, 2026-11-30, R1–R5) — ready for implementation dispatch
 - **Worktree:** `/home/nea/ensemble-src-wt-tc-p1a` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `10f4a0261ae36d4c45f89af8c7006846d11a0e49` (= `origin/latest`)
 - **Supersedes:** nothing. **Sequential over** the Phase 0 QW3/QW5 edits to `daemon/services/context_messages.py` — Phase 1a never re-owns a Phase 0 edit.
 - **Companion (authoritative for the initiative):** `plan-overview.md` (same directory). This file is the **single authoritative copy for Phase 1a**; siblings cite it and never restate it.
@@ -50,6 +50,9 @@ Receipts copied from the verification report; not re-derived here.
 | c3 | The reason tool-less roles still get the full block is that the alternative was a pointer they cannot follow | **CONFIRMED** — verbatim in code | VR `:18` |
 | c4 | The plan's P3 assumed on-demand pull for every agent | **CONFIRMED** — the shipped gate is a code-level addition the plan never authorised (plan↔code divergence) | VR `:19`, `:301-309` |
 | c5 | "Phase 0 follow-up #3 = extract a shared env-flag helper" | **REFUTED — no such item exists** in the plan set or the Phase 0 verification report. The real anchor is the tidier Low (`6× duplicated env-flag polarity rule`, `.agents/tidier/notes.md:8`). The copy count is **18 = 6 new + 12 pre-existing** | VR `:257-266` |
+| c6 | arch §4.1's "≤450 tokens" budget | **REFUTED** — measured **512 tok o200k_base / 519 tok cl100k_base** for the compact index (real 5-set) | VR §5 `:161` |
+| c7 | The Emperor's "blueprint section metadata" exists to scope against | **REFUTED as a premise** — no section metadata exists; the granularity is **paragraph + file_refs** | VR §6 `:205-211` |
+| c8 | "50 tool-less roles are scannable" | **CORRECTED to 49** — `watcher` is capability-ambiguous (empty `tools.allow` ⇒ all tools at runtime) and is never scoped | VR §2 `:63` |
 
 ## 4. Design contract (WHAT — not HOW)
 
@@ -61,7 +64,7 @@ Receipts copied from the verification report; not re-derived here.
 - `user_query` only — the first user message; the block is rebuilt once per instance (F6, F8). **Path tokens are inferred from the task text** (regex for file paths and directory tokens), since no path list reaches the seam (F8). Matching surfaces: `file_refs` (basename or path-prefix), paragraph text, `trigger_queries`.
 
 ### 4.3 Mechanism (proposal only — implementation is the developer's)
-Per-paragraph lexical overlap score (BM25-style or normalised term overlap; may reuse the matcher's normalisation) **plus** a blueprint-level boost when any task-text path token hits one of that blueprint's `file_refs` (near-disjoint ⇒ strong scope signal, F10). Threshold `τ` is a **measured, not asserted**, constant: start from `τ ≈ 0.12` (below the blueprint-level 0.30 because paragraph text is far shorter) and let the harness (§8) tune it to the AC13 band. A LOW `τ` errs toward inclusion; failing to retain falls back to the full block, so the error direction is never under-injection.
+Per-paragraph lexical overlap score (BM25-style or normalised term overlap; may reuse the matcher's normalisation) **plus** a blueprint-level boost when any task-text path token hits one of that blueprint's `file_refs` (near-disjoint ⇒ strong scope signal, F10). Threshold `τ` is a **measured, not asserted**, constant: start from `τ ≈ 0.12` (below the blueprint-level 0.30 because paragraph text is far shorter) and let the harness (§8) tune it to the AC13 band — **tuned on the harness corpus, then FROZEN; the tuning set and the frozen value are recorded in the plan/report** (AC13 (i)). A LOW `τ` errs toward inclusion; failing to retain falls back to the full block, so the error direction is never under-injection.
 
 ### 4.4 Core Architecture — ALWAYS ON, never trimmed
 Core is 4,067 chars / **911 tok o200k_base** (cl100k_base to be derived by the harness, AC11). It stays whole in every scoped render. Justification against never-under-inject: Core is the cross-cutting map (agents, prompt artifacts, migrations-per-table, pause-first, repositories) whose invariants are **not task-local** — a task about the frontend still needs the write-refusal and migration rules. Trimming Core risks under-injection for **every** role, so it is excluded from the trimmable set by contract, not by heuristic.
@@ -86,6 +89,7 @@ A **trimmable** blueprint whose best paragraph scores < `τ` is **omitted whole*
 - The index never names a blueprint **id** and never contains the string `blueprint_get` (dead pointer — §11).
 
 ### 4.7 Branch topology + 2×2 switch matrix
+**CONTRACT (R1, ratified 2026-11-30): either kill switch OFF ⇒ never LESS content than today for any role.**
 **Explicit non-goals of the contract:** no LLM call, no DB access, no schema change, no new dependency, no change to the compact renderer, no change to any tool-bearing role's output.
 ```
 if   progressive_enabled() and has_tool                          -> compact         (UNCHANGED)
@@ -99,7 +103,7 @@ else                                                              -> full verbat
 | OFF | ON | compact index | full verbatim | identical |
 | OFF | OFF | full verbatim | full verbatim | identical |
 
-`ENSEMBLE_BLUEPRINT_PROGRESSIVE=0` is a **master restore** of the full verbatim block for every role (its documented meaning at `context_messages.py:2326-2327`); `ENSEMBLE_BLUEPRINT_SCOPE_TRIM` is the separate lever for the scoped path and has its own default (ON). **The only behavioural delta 1a introduces is the top row's tool-less column** — in every other cell all 53 receivers render byte-identical to today (rows 2–4) or to today's tool-bearing rendering (row 1, tool-bearing column). §14 Q1 records the planner's ruling (master restore).
+`ENSEMBLE_BLUEPRINT_PROGRESSIVE=0` is a **master restore** of the full verbatim block for every role (its documented meaning at `context_messages.py:2326-2327`); `ENSEMBLE_BLUEPRINT_SCOPE_TRIM` is the separate lever for the scoped path and has its own default (ON). **The only behavioural delta 1a introduces is the top row's tool-less column** — in every other cell all 53 receivers render byte-identical to today (rows 2–4) or to today's tool-bearing rendering (row 1, tool-bearing column). R1 ratified this matrix (see §14).
 
 ## 5. Guard rails (D4 as testable rules)
 
@@ -118,11 +122,11 @@ else                                                              -> full verbat
 
 | # | Task | Owns (edit-level) | Acceptance |
 |---|---|---|---|
-| T1 | **Harness extension (test-only)** — per-role `tools.allow` loader, real-set fixture loader, corpus loader, both tokenizers, new sibling JSON keys | `tests/benchmarks/measure_tokens.py`; new `tests/benchmarks/fixtures/**` | AC10, AC11 |
+| T1 | **Harness extension (test-only)** — per-role `tools.allow` loader, real-set fixture loader, corpus loader, both tokenizers, new sibling JSON keys, **output-path/dir option (R2)** | `tests/benchmarks/measure_tokens.py`; new `tests/benchmarks/fixtures/**` | AC10, AC11, AC16 |
 | T2 | **Baseline run** → commit `phase1a_baseline_tokens.json` | new file `.agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json` | AC10, AC11, AC12 |
 | T3 | **Production change** — new `daemon/services/_env_flag.py` (leaf helper), new `daemon/services/_blueprint_scope.py` (scoper), 7th switch + scoped branch in `context_messages.py` (sequential over QW3/QW5), ≤ 6 one-line behaviour-identical env-flag swaps | `daemon/services/_env_flag.py` (new), `daemon/services/_blueprint_scope.py` (new), `daemon/services/context_messages.py` (branch + switch), `daemon/tools/_schema_registry.py`, `daemon/tools/_tail_truncate.py`, `daemon/tools/proc_tools.py`, `daemon/services/skill_identity_dedupe.py` (swaps only) | AC1–AC9, AC14 |
 | T4 | **Current run** → commit `phase1a_current_tokens.json` | new file `.agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json` | AC10, AC11, AC13 |
-| T5 | **Unit tests** | new `tests/unit/test_blueprint_scope.py` | AC1–AC9, AC14 (AC8 = the zero-contribution case) |
+| T5 | **Unit tests** | new `tests/unit/test_blueprint_scope.py` | AC1–AC9, AC14, AC15 (AC8 = the zero-contribution case) |
 | T6 | **Gates** — reviewer + tidier + tester | no production edit | AC12 |
 
 Order is load-bearing: **T2 (baseline) precedes T3 (any production change)**. Phase 0 files are "sequential over QW3/QW5" — Phase 1a never re-owns a Phase 0 edit; the ≤ 6 env-flag swaps are behaviour-identical refactors of Phase 0 switch readers, not re-implementations.
@@ -141,20 +145,22 @@ Order is load-bearing: **T2 (baseline) precedes T3 (any production change)**. Ph
 - **AC10** — The harness emits the sibling keys `blueprint_per_role`, `blueprint_real_set_per_role`, `blueprint_fallback_rate` **without** changing the committed JSON shape, and the committed `phase0_baseline_tokens.json` / `phase0_current_tokens.json` are **unmodified** (sha256 unchanged).
 - **AC11** — Every 1a snapshot figure carries **both** encodings (`cl100k_base` and `o200k_base`) with its basis line, plus the resolved `context_messages.__file__` path proving the worktree tree was measured.
 - **AC12** — Gates green: new lever verified in **both** states; Phase 0 levers re-verified in both states after the swaps; Tier-1 dual-side **NET-NEW = ∅**; golden suite unchanged; FC9 unchanged.
-- **AC13** — Headline band (**PROPOSED, pending leader ratification**): for the 11 headline tool-less roles, the scoped render is **≥ 50 % smaller** than 6,905 tok o200k_base (≤ 3,452 tok o200k_base) at **fallback rate ≤ 20 %**; the worst case is the full block by construction.
+- **AC13** — **RATIFIED (leader, 2026-11-30)** Headline band: for the 11 headline tool-less roles, the scoped render is **≥ 50 % smaller** than 6,905 tok o200k_base (≤ 3,452 tok o200k_base) at **fallback rate ≤ 20 %**; the worst case is the full block by construction. **(i) PRECEDENCE:** the never-under-inject guard rails (§5) and the §4.5 fallback rules OUTRANK the band; τ is tuned on the harness corpus and then FROZEN, with the tuning set and the frozen value recorded in the plan/report. **(ii) EVALUATION:** the band is evaluated over the committed REAL task-text corpus — report mean, median and worst case, not only the 11-role table; the matched set is query-gated, not agent-gated, so the 11 tool-less rows are role-invariant by construction. **(iii) ESCALATION:** if the band cannot be met without weakening a guard rail, the developer reports the achieved numbers and the leader decides — never weaken a rule to hit the band.
 - **AC14** — No behaviour change for tool-bearing roles and no change to the compact renderer's text; the scoped branch is reachable only for tool-less roles.
+- **AC15** — progressive OFF × scope ON renders all 53 receivers byte-identical to the pre-1a commit (the other cells are covered by AC2 and AC3 — cited, not restated).
+- **AC16** — a normal `--baseline`/`--current` run leaves every committed receipt byte-identical (sha256); 1a snapshots land under new filenames; the phase0 write path is reachable only by explicit request
 
 ## 8. Measurement protocol (harness-first)
 
 Extends the Phase 0 harness along the verification report's 5 points (VR `:388-396` — per-role `tools.allow` source; loop `measure_blueprint_block()` over roles; carry the per-role map through `measure_context_blocks()`; surface it in `measure_all()`; print one line per role plus the per-role delta).
 **(a) Per-role `tools.allow` loader** — reads `agents/<role>/meta.json` → `tools.allow`, including bracket-named dirs (`developer[v2]`, `planner[v2]`, …). Drift assumption disclosed: the `*[v2]` dirs may diverge from their base role's allow list; the loader reads each directory literally, so base-vs-versioned drift stays visible as a measurement difference (§12).
 **(b) REAL 5-blueprint fixture** — committed, provenance-stamped JSON `tests/benchmarks/fixtures/blueprints/real-matched-set.json`: 5 rows verbatim from the live project rows at export time, produced by the developer via a **read-only PG export**, no secrets. Loaded **when present**; the synthetic single-blueprint fixture remains the deterministic regression fixture.
-**(c) Task-text corpus** — `tests/benchmarks/fixtures/task_texts/*.txt`: N de-identified first-user-messages, no secrets ⇒ **fallback rate = corpus texts where any §4.5 rule fires ÷ N; worst case = max scoped-render tokens over the corpus (= the full block whenever a rule fires)**.
+**(c) REAL task-text corpus** — `tests/benchmarks/fixtures/task_texts/*.txt`: **REAL task texts, never synthetic** — commission/dispatch-style texts drawn from on-disk planning objectives, approver trackers, tester RESULTS headers, or this commission itself; **committed as a fixture with per-entry provenance (source path)**; **N target ≥ 20**; de-identified, no secrets ⇒ **fallback rate = corpus texts where any §4.5 rule fires ÷ N; worst case = max scoped-render tokens over the corpus (= the full block whenever a rule fires)**.
 **(d) Both tokenizers** — every figure carries `cl100k_base` **and** `o200k_base` with its basis line; every snapshot stamps the resolved `context_messages.__file__` (tree-resolution guard, F13).
-**(e) New sibling JSON keys** — `blueprint_per_role`, `blueprint_real_set_per_role`, `blueprint_fallback_rate`; the committed shape is not broken; **`phase0_*.json` is NEVER rewritten** (historical gate receipts) — the misleading best-case booking is corrected by annotation in this plan and by the sibling keys (§14 Q2).
-**(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0 six. **(g) Run from INSIDE the worktree** with the project venv: `cd /home/nea/ensemble-src-wt-tc-p1a && /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/measure_tokens.py --baseline` — the venv editable install points at the stale main checkout, so `_REPO_ROOT` must win by CWD (F13). The harness writes JSON into the plan dir; **ad-hoc read-only runs use a `/tmp` copy** of the tree.
+**(e) New sibling JSON keys + IMMUTABLE receipts (R2)** — `blueprint_per_role`, `blueprint_real_set_per_role`, `blueprint_fallback_rate`; the committed shape is not broken. **`phase0_*.json` are IMMUTABLE gate receipts (sha256-pinned, AC10)** — the "fix" for the misleading best-case booking is (i) the plan-overview annotation and (ii) the NEW per-role snapshot filenames (`phase1a_*.json`) carrying basis lines (AC11), never a rewrite of a committed receipt. **NEW REQUIREMENT (R2):** the harness must NOT silently overwrite committed receipts on a normal run — today both modes hardcode writes into the repo (`tests/benchmarks/measure_tokens.py:329-331`), so T1 adds an **output-path/dir option** (or routes 1a snapshots to new filenames); the phase0 write path stays reachable **only when explicitly requested**. Developer judges the shape; reviewer verifies (AC16).
+**(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0 six. **(g) Run from INSIDE the worktree** with the project venv: `cd /home/nea/ensemble-src-wt-tc-p1a && /home/nea/ensemble-src/.venv/bin/python tests/benchmarks/measure_tokens.py --baseline` — the venv editable install points at the stale main checkout, so `_REPO_ROOT` must win by CWD (F13). With the R2 output-path option (AC16), a normal run never overwrites a committed receipt; ad-hoc read-only runs still use a `/tmp` copy of the tree.
 **(h) Coverage** — measure **all 53 receivers** (cheap); headline the 11 tool-less roles (leader, developer, developer[v2], reviewer, planner, architect, tidier, approver, giter, devops, doc-writer) and the 3 compact roles (explorer, tester, wanderer — must be unchanged).
-**(i) Report** — per-role before/after, fallback rate, worst case; target band per AC13, **PROPOSED pending leader ratification**.
+**(i) Report** — per-role before/after, fallback rate, worst case; target band per AC13. The band is evaluated over the committed REAL task-text corpus: report **mean, median and worst case**, not only the 11-role table; the matched set is **query-gated, not agent-gated**, so the 11 tool-less rows are **role-invariant by construction** (AC13 (ii)).
 
 ## 9. Kill switch + env-flag helper policy
 
@@ -189,7 +195,7 @@ Extends the Phase 0 harness along the verification report's 5 points (VR `:388-3
 | S1 | `watcher` has `tools.allow: []` ⇒ the gate says "no `blueprint_get`" while the runtime grants every tool ⇒ it is charged the full block | the gate itself is not fixed in 1a (owner-gated), but §4.5 rule 7 makes the SCOPED path refuse to trim a role whose capability is ambiguous ⇒ `watcher` stays on the full block and cannot be under-injected. The gate's wrong answer remains a follow-up |
 | S2 | `_agent_has_blueprint_get` ignores `deny` and list-shaped tools (tidier `:2298`) | gate rewrite is out of 1a's edit scope |
 | S3 | Base-vs-versioned `tools.allow` drift for `*[v2]` agents | visible as a measurement difference (§8a); fix needs an owner ruling |
-| S4 | Harness `--baseline` writes into the repo; `tests/benchmarks/` lacks `__init__.py` | changing the harness write path is a separate concern; 1a only adds a `/tmp`-copy convention for ad-hoc runs. The packaging nit is unrelated to 1a |
+| S4 | `tests/benchmarks/` lacks `__init__.py` | packaging nit, unrelated to 1a. (The repo-write behaviour of `--baseline` is addressed by R2 in T1 — output-path option, AC16.) |
 | S5 | `daemon/services/context_messages.py` is 3,070 lines (tidier flagged > 3,000) | 1a mitigates by putting the scoper in a new module; the split itself is a separate task |
 
 ## 13. Out of scope + follow-ups
@@ -198,8 +204,10 @@ Extends the Phase 0 harness along the verification report's 5 points (VR `:388-3
 
 **Follow-ups raised by 1a:** `file_refs` sub-scoping (drop the 24/34/35-path lists to the relevant subset for retained blueprints); paragraph-level metadata authoring (so scoping stops guessing from prose); base-vs-versioned `tools.allow` drift (S3); `watcher` gate semantics (S1).
 
-## 14. Open questions for the leader (0–3) — Q1 decided; Q2 and Q3 open
+## 14. Leader rulings (2026-11-30) — no open questions
 
-1. **Scope/progressive interaction — Decided by planner — master restore** (leader may override; only §4.7's matrix changes if so). `ENSEMBLE_BLUEPRINT_PROGRESSIVE=0` returns the whole fleet to the full verbatim block for every role (scope ON + progressive OFF ⇒ full verbatim for tool-less roles), honouring the switch's documented meaning at `context_messages.py:2326-2327` and the never-under-inject rule. If the leader overrides, §4.5, §5 and the ACs are unaffected.
-2. **D2's "fix the misleading best-case booking" — annotation vs mutation.** 1a treats the committed `phase0_baseline_tokens.json` / `phase0_current_tokens.json` as **historical gate receipts and does not rewrite them**; the correction lands as annotation here plus the new sibling keys. **Recommendation: keep the history immutable.** Correcting the headline *in* the Phase 0 files is a record-mutation decision needing an explicit ruling.
-3. **Ratify the numeric target.** AC13's band (**≥ 50 % smaller than 6,905 tok o200k_base at fallback ≤ 20 %**) is **PROPOSED**. Ratify, or set other numbers — it drives `τ` calibration in T1/T3.
+- **R1 — ACCEPTED:** master restore — `ENSEMBLE_BLUEPRINT_PROGRESSIVE=0` returns every role to the full verbatim block (§4.7 CONTRACT; AC15).
+- **R2 — ACCEPTED:** immutable receipts — `phase0_*.json` stay sha256-pinned (AC10); the fix is the plan-overview annotation + new `phase1a_*.json` snapshots with basis lines (AC11); no silent overwrite of a committed receipt on a normal run (AC16).
+- **R3 — RATIFIED:** the AC13 band plus its precedence, evaluation and escalation clauses; guard rails and §4.5 fallbacks outrank the band; τ tuned then FROZEN.
+- **R4 — ACCEPTED:** the corpus is REAL task text with per-entry provenance, N ≥ 20 (§8c).
+- **R5 — ACCEPTED:** arch `:22` annotated with the measured figures (architecture-recommendation.md only); **investigation.md untouched** (dated evidence).
