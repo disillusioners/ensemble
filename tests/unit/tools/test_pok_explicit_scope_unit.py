@@ -331,6 +331,12 @@ def test_schema(tool_env) -> None:
 
 # 10. Audit line
 def test_audit_line(tool_env, caplog) -> None:
+    """The explicit-scope audit line names the CALLING TOOL.
+
+    The tool label is passed EXPLICITLY by every tool (never derived
+    from the call stack), so a wrapper refactor cannot silently
+    degrade it: the label is PINNED here.
+    """
     tools = create_pok_tools(
         _manager(tool_env, None, "developer"),
         current_instance_id="inst-1",
@@ -341,4 +347,28 @@ def test_audit_line(tool_env, caplog) -> None:
             {"slug": "aud-01", "body": "fact", "reason": "r", "project_id": "p-target"}
         )
     msgs = [r.getMessage() for r in caplog.records]
-    assert any("scope=explicit" in m for m in msgs), msgs
+    lines = [m for m in msgs if "scope=explicit" in m]
+    assert lines, msgs
+    line = lines[0]
+    assert "scope=explicit" in line
+    assert "tool=pok_upsert" in line
+    assert "project_id=p-target" in line
+    assert "caller_instance=inst-1" in line
+    assert "caller_project=None" in line
+    assert "by=developer" in line
+
+
+def test_audit_line_names_the_read_tool(tool_env, caplog) -> None:
+    """A READ stamps its OWN tool name — never the write tool's."""
+    tools = create_pok_tools(
+        _manager(tool_env, None, "developer"),
+        current_instance_id="inst-1",
+        agent_id="developer",
+    )
+    with caplog.at_level(logging.DEBUG):
+        tools[1].invoke({"project_id": "p-target"})
+    msgs = [r.getMessage() for r in caplog.records]
+    lines = [m for m in msgs if "scope=explicit" in m]
+    assert lines, msgs
+    assert "tool=pok_query" in lines[0]
+    assert "tool=pok_upsert" not in lines[0]

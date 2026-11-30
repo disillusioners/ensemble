@@ -779,15 +779,20 @@ def create_pok_tools(
 
     def _scope(
         explicit_project_id: str | None = None,
+        tool_name: str = "",
     ) -> tuple[str | None, str | None, dict | None]:
         """(project_id, project_name, refusal-dict-or-None).
 
         Implements the explicit-scope resolution order (pok-explicit-scope):
         the implicit path is byte-identical to the pre-existing behaviour;
         an explicit target is verified against the project repository.
-        """
-        import inspect as _inspect
 
+        ``tool_name`` is the CALLING TOOL's name — passed EXPLICITLY by
+        every one of the five tools, never derived from the call stack: a
+        wrapper refactor must not silently degrade the audit label. An
+        empty name renders ``tool=unknown`` (loudly unnamed) rather than
+        stamping another tool's name.
+        """
         implicit_id = _resolve_project_id(instance_repository, current_instance_id)
         implicit_name = _project_name(manager, implicit_id) if implicit_id else None
         implicit_usable = bool(implicit_id) and not is_default_project(
@@ -875,10 +880,7 @@ def create_pok_tools(
 
         # 3e. honour the explicit target.
         # AUDIT line.
-        try:
-            caller_name = _inspect.stack()[1].function
-        except Exception:  # noqa: BLE001
-            caller_name = "unknown"
+        caller_name = tool_name or "unknown"
         level = (
             logging.INFO
             if caller_name in {"pok_upsert", "pok_curate", "pok_gate_answer"}
@@ -1495,7 +1497,9 @@ def create_pok_tools(
                 "the POK store is unavailable on this boot — the tool "
                 "refuses rather than writing blind",
             )
-        project_id, project_name, refusal = _scope(project_id)
+        project_id, project_name, refusal = _scope(
+            project_id, tool_name="pok_upsert"
+        )
         if refusal is not None:
             return refusal
         # Reason (the OPERATIONAL CLAIM) is the gate's primary input.
@@ -1705,7 +1709,9 @@ def create_pok_tools(
                 "the POK store is unavailable on this boot — the tool "
                 "refuses rather than reading blind",
             )
-        project_id, project_name, refusal = _scope(project_id)
+        project_id, project_name, refusal = _scope(
+            project_id, tool_name="pok_query"
+        )
         if refusal is not None:
             return refusal
         try:
@@ -1820,7 +1826,9 @@ def create_pok_tools(
                 "the POK store is unavailable on this boot — the tool "
                 "refuses rather than writing blind",
             )
-        project_id, project_name, refusal = _scope(project_id)
+        project_id, project_name, refusal = _scope(
+            project_id, tool_name="pok_gate_answer"
+        )
         if refusal is not None:
             return refusal
         pending, refusal_code = _PENDING_GATES.resolve(
@@ -2077,7 +2085,9 @@ def create_pok_tools(
                 "the POK store is unavailable on this boot — the tool "
                 "refuses rather than curating blind",
             )
-        project_id, project_name, refusal = _scope(project_id)
+        project_id, project_name, refusal = _scope(
+            project_id, tool_name="pok_curate"
+        )
         if refusal is not None:
             return refusal
         # The in-body role gate is ALSO stated here (the service
@@ -2231,7 +2241,9 @@ def create_pok_tools(
                 "the POK store is unavailable on this boot — the tool "
                 "refuses rather than reading blind",
             )
-        project_id, project_name, refusal = _scope(project_id)
+        project_id, project_name, refusal = _scope(
+            project_id, tool_name="pok_census"
+        )
         if refusal is not None:
             return refusal
         if not is_curator(captured_agent_id):
