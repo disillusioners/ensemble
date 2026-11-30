@@ -62,6 +62,11 @@ from .skill_identity_dedupe import (
     turn1_skill_dedup_enabled,
 )
 from .skill_metrics_service import REPLACED_SKILLS_METADATA_KEY
+# Phase 1a T3 — the shared env-flag helper (leaf module: ``os`` only) and the
+# blueprint scoper (leaf module: stdlib only). Both are imported here so the
+# Phase 0 kill switches and the Phase 1a scope switch share ONE polarity rule.
+from ._env_flag import env_flag_enabled
+from ._blueprint_scope import build_scoped_blueprint_block
 
 # Phase-2 selector lazy import keeps the module-level surface
 # small; the orchestrator itself owns imports of the heavier
@@ -137,31 +142,37 @@ CONTEXT_KIND_SHARED_META_KV = "shared_meta_kv"
 #: verbatim blueprint dump (kill switch). The compact index emits a title, a
 #: ~200-char summary and a ``blueprint_get`` pointer per matched blueprint.
 _BLUEPRINT_PROGRESSIVE_ENV = "ENSEMBLE_BLUEPRINT_PROGRESSIVE"
-_BLUEPRINT_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
 _BLUEPRINT_SUMMARY_CHARS = 200
 
 
 def blueprint_progressive_enabled() -> bool:
     """Return whether compact blueprint injection is active (default: True)."""
-    return (
-        os.environ.get(_BLUEPRINT_PROGRESSIVE_ENV, "1").strip().lower()
-        not in _BLUEPRINT_DISABLE_VALUES
-    )
+    return env_flag_enabled(_BLUEPRINT_PROGRESSIVE_ENV)
+
+
+# ── Phase 1a — blueprint scope-trim (the 7th switch) ────────────────────────
+#: Default ON. ``ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0`` restores today's full
+#: verbatim block for every role. This is a SEPARATE lever from
+#: ``ENSEMBLE_BLUEPRINT_PROGRESSIVE`` (which stays the master restore of the
+#: full block): the scope switch only gates the SCOPED path for roles
+#: WITHOUT ``blueprint_get``.
+_BLUEPRINT_SCOPE_ENV = "ENSEMBLE_BLUEPRINT_SCOPE_TRIM"
+
+
+def blueprint_scope_trim_enabled() -> bool:
+    """Return whether the scoped blueprint render is active (default: True)."""
+    return env_flag_enabled(_BLUEPRINT_SCOPE_ENV)
 
 
 # ── Phase 0 QW5 — metadata absolute-cap supersession ─────────────────────────
 #: Default ON. ``ENSEMBLE_METADATA_ABSOLUTE_CAP=0`` re-opens the legacy
 #: ``dropped == len(variable_keys)`` recovery hatch (POK §4.8 AC6/AC15).
 _METADATA_CAP_ENV = "ENSEMBLE_METADATA_ABSOLUTE_CAP"
-_METADATA_CAP_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
 
 
 def metadata_absolute_cap_enabled() -> bool:
     """Return whether the absolute 16,384-char metadata cap is active."""
-    return (
-        os.environ.get(_METADATA_CAP_ENV, "1").strip().lower()
-        not in _METADATA_CAP_DISABLE_VALUES
-    )
+    return env_flag_enabled(_METADATA_CAP_ENV)
 # Hallucination-recovery ladder phase 1 (A-4/T-11): the durable loop
 # repair doc ("what was attempted" summary emitted by
 # ``daemon/services/symptom_repair_engine.py``). Stamping the doc with
@@ -2318,32 +2329,31 @@ def _agent_has_blueprint_get(agent_meta: Any) -> bool:
     return "blueprint" in lowered or "blueprint_get" in lowered
 
 
-def _build_blueprint_block_text(matched: list, agent_meta: Any = None) -> str:
-    """Format matched blueprints into injection message text.
+def _build_blueprint_full_block(matched: list) -> str:
+    """Render the FULL verbatim blueprint block (today's block, unchanged).
 
-    QW3 (Phase 0): by default emit a COMPACT INDEX — title, ~200-char summary
-    and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
-    agent pulls full content on demand via ``blueprint_get(id)``. Setting
-    ``ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`` restores the legacy verbatim block.
+    This is the fail-open target of every confidence rule (plan §4.5) and the
+    pre-1a rendering — the bytes are unchanged by Phase 1a.
     """
-    # QW3: compact only when the switch is on AND the recipient can
-    # actually call blueprint_get; otherwise render the full verbatim block
-    # so agents without the tool are never deprived of content nor told to
-    # call a tool they do not possess.
-    if not (blueprint_progressive_enabled() and _agent_has_blueprint_get(agent_meta)):
-        lines = ["Matched Project Blueprints:"]
-        for bp in matched:
-            source_tag = "core" if bp.kind == "core" else "matched"
-            lines.append(f"✓ {bp.name} (score: {bp.score:.2f}, source: {source_tag})")
-        lines.append("")  # blank line
-        for bp in matched:
-            lines.append(f"--- {bp.name} ---")
-            lines.append(bp.content)
-            if bp.file_refs:
-                lines.append(f"For more detail read: {', '.join(bp.file_refs)}")
-            lines.append("")
-        return "\n".join(lines)
+    lines = ["Matched Project Blueprints:"]
+    for bp in matched:
+        source_tag = "core" if bp.kind == "core" else "matched"
+        lines.append(f"✓ {bp.name} (score: {bp.score:.2f}, source: {source_tag})")
+    lines.append("")  # blank line
+    for bp in matched:
+        lines.append(f"--- {bp.name} ---")
+        lines.append(bp.content)
+        if bp.file_refs:
+            lines.append(f"For more detail read: {', '.join(bp.file_refs)}")
+        lines.append("")
+    return "\n".join(lines)
 
+
+def _build_blueprint_compact_index(matched: list) -> str:
+    """Render the COMPACT INDEX (Phase 0 QW3 — the tool-bearing path).
+
+    The bytes are unchanged by Phase 1a (AC14).
+    """
     lines = [
         "Matched Project Blueprints: compact index — call "
         "blueprint_get(<id>) for full content:"
@@ -2369,6 +2379,62 @@ def _build_blueprint_block_text(matched: list, agent_meta: Any = None) -> str:
             summary = summary[:_BLUEPRINT_SUMMARY_CHARS] + "…"
         lines.append(f"  Summary: {summary}")
     return "\n".join(lines)
+
+
+def _build_blueprint_block_text(
+    matched: list, agent_meta: Any = None, user_query: str = ""
+) -> str:
+    """Format matched blueprints into injection message text.
+
+    QW3 (Phase 0): by default emit a COMPACT INDEX — title, ~200-char summary
+    and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
+    agent pulls full content on demand via ``blueprint_get(id)``. Setting
+    ``ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`` restores the legacy verbatim block.
+
+    Phase 1a: a role WITHOUT ``blueprint_get`` cannot pull anything on
+    demand, so it keeps the full block today. The scoped branch renders only
+    the paragraphs relevant to the task text (``user_query``) plus an index of
+    what was dropped. ``ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0`` restores today's
+    block; ``ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`` remains the master restore
+    of the full block for every role.
+
+    Branch topology (plan §4.7)::
+
+        if   progressive and has_tool                          -> compact
+        elif progressive and scope and not has_tool            -> scoped
+        else                                                   -> full verbatim
+    """
+    # QW3: compact only when the switch is on AND the recipient can
+    # actually call blueprint_get; otherwise render the full verbatim block
+    # so agents without the tool are never deprived of content nor told to
+    # call a tool they do not possess.
+    progressive = blueprint_progressive_enabled()
+    has_tool = _agent_has_blueprint_get(agent_meta)
+    if progressive and has_tool:
+        return _build_blueprint_compact_index(matched)
+
+    full_block = _build_blueprint_full_block(matched)
+
+    if progressive and blueprint_scope_trim_enabled() and not has_tool:
+        try:
+            outcome = build_scoped_blueprint_block(
+                matched,
+                user_query,
+                agent_meta=agent_meta,
+                full_block_chars=len(full_block),
+            )
+        except Exception as exc:  # noqa: BLE001 — rule 4: fail open, never a
+            # partial render. Any scoper exception returns today's block.
+            logger.warning(
+                f"[ContextMessages] Blueprint scope-trim failed, using the full "
+                f"block: {exc}"
+            )
+            return full_block
+        if outcome.text is not None:
+            return outcome.text
+        return full_block
+
+    return full_block
 
 
 async def assemble_context_messages(
@@ -2895,7 +2961,9 @@ async def assemble_context_messages(
                 matched = []
 
             if matched:
-                blueprint_text = _build_blueprint_block_text(matched, agent_meta=agent_meta)
+                blueprint_text = _build_blueprint_block_text(
+                    matched, agent_meta=agent_meta, user_query=user_query
+                )
                 persistent_msgs.append(
                     _make_context_message(
                         CONTEXT_KIND_BLUEPRINT,
@@ -3065,6 +3133,8 @@ __all__ = [
     # Phase 0 quick-win switches
     "blueprint_progressive_enabled",
     "metadata_absolute_cap_enabled",
+    # Phase 1a switch
+    "blueprint_scope_trim_enabled",
     # Async orchestrator
     "assemble_context_messages",
 ]

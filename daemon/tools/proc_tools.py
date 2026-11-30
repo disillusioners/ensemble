@@ -188,15 +188,17 @@ _DEFAULT_LOG_LINES: int = 50
 _MAX_LOG_LINES: int = 5000
 _BOUNDED_LOG_LINES: int = 500
 _PROC_LOGS_BOUND_ENV = "ENSEMBLE_PROC_LOGS_BOUND"
-_PROC_LOGS_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
 
 
 def proc_logs_bound_enabled() -> bool:
     """Return whether the QW6 bounded line cap is active (default: True)."""
-    return (
-        os.environ.get(_PROC_LOGS_BOUND_ENV, "1").strip().lower()
-        not in _PROC_LOGS_DISABLE_VALUES
-    )
+    # Phase 1a T3 — the shared helper owns the polarity rule. The import is
+    # LAZY on purpose: a module-level ``daemon.services`` import would drag
+    # the services package __init__ (and its daemon.tools imports) into this
+    # module's import graph.
+    from daemon.services._env_flag import env_flag_enabled  # noqa: PLC0415
+
+    return env_flag_enabled(_PROC_LOGS_BOUND_ENV)
 
 
 def proc_logs_line_cap() -> int:

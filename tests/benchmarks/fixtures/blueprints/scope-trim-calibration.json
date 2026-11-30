@@ -1,0 +1,482 @@
+{
+  "artifact": "blueprint scope-trim calibration (Phase 1a, T3b)",
+  "created_at": "2026-11-30T06:14:01+00:00",
+  "frozen_tau": 0.7,
+  "scorer_id": "minmax-bm25-paragraph-v1",
+  "scorer_description": "min-max normalised BM25 per AREA paragraph (Core excluded), mirroring daemon/services/blueprint_matcher.py:342-363; additive +0.30 file_refs boost on paragraphs with lexical evidence; capped at 1.0; tokenizer and BM25 mirror daemon/services/skill_search_service.py:201-290.",
+  "deviation_from_plan_reference_tau": {
+    "plan_reference_tau": 0.4,
+    "frozen_tau": 0.7,
+    "flagged": true,
+    "why": "The plan calls tau an ENVELOPE (section 4.3), not a hard-coded value: 'the developer may deviate from 0.40 only with evidence + a note to the leader'. On the committed 28-text corpus the sweep needs tau >= 0.70 to land the AC13 mean ceiling: 4 of 28 texts (14.3%) trip the section 4.5 rule-1 floor and each fallback pays the full 6,905 tok, and the corpus' task texts are this project's OWN architectural text - the paragraphs that genuinely match ARE the large ones.",
+    "evidence": "the sweep below is the evidence; 0.70 is the LOWEST swept tau that meets the mean ceiling"
+  },
+  "tuning_set": {
+    "corpus_manifest_path": "tests/benchmarks/fixtures/task_texts/manifest.json",
+    "corpus_manifest_sha256": "bc16885976a9309b219bda630c36182701cd58c5a22c95ede6e818468df58163",
+    "corpus_entries": 28,
+    "corpus_order": "manifest order",
+    "fixture_path": "tests/benchmarks/fixtures/blueprints/real-matched-set.json",
+    "fixture_sha256": "e54732452574cd5fd93a327781f4651380f54904f1150ef3e589a12c655d68ff",
+    "fixture_row_count": 5,
+    "rule1_floor": {
+      "tokens": 6,
+      "chars": 40,
+      "tokenizer": "whitespace_split (mirrors the harness rule-1 attribution)",
+      "texts_below_floor": 4,
+      "text_ids_below_floor": [
+        "task-23",
+        "task-24",
+        "task-25",
+        "task-26"
+      ]
+    }
+  },
+  "tokenizer_encodings": {
+    "o200k_base": {
+      "tiktoken_version": "0.12.0",
+      "role": "primary band basis"
+    },
+    "cl100k_base": {
+      "tiktoken_version": "0.12.0",
+      "role": "secondary (Phase 0 harness basis)"
+    }
+  },
+  "full_block_reference": {
+    "chars": 27488,
+    "tokens_o200k_base": 6905,
+    "tokens_cl100k_base": 6864,
+    "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689",
+    "render": "today's full verbatim block (the fail-open target of every rule)"
+  },
+  "band": {
+    "ceiling_o200k_base": 3452,
+    "denominator_o200k_base": 6905,
+    "evaluated_on": "the committed REAL task-text corpus (28 texts, manifest order), REAL 5-set fixture",
+    "mean_o200k_base": 3324.179,
+    "median_o200k_base": 2716.5,
+    "worst_o200k_base": 6905,
+    "worst_case_is_full_block_by_construction": true,
+    "mean_cl100k_base": 3302.786,
+    "median_cl100k_base": 2696.0,
+    "worst_cl100k_base": 6864,
+    "fallback_rate_pct": 14.286,
+    "reduction_vs_full_block_pct_o200k_base": 51.858,
+    "individual_pct_at_or_below_ceiling_o200k_base": 67.857,
+    "ac13_met": true
+  },
+  "sweep": [
+    {
+      "tau": 0.12,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 6170.786,
+        "median": 6115.5,
+        "worst": 6905,
+        "best": 4994
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 6129.536,
+        "median": 6075.0,
+        "worst": 6864,
+        "best": 4962
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 10.633,
+      "individual_entries_at_or_below_ceiling_o200k_base": 0,
+      "individual_pct_at_or_below_ceiling_o200k_base": 0.0,
+      "mean_within_band_ceiling_o200k_base": false,
+      "non_fallback_mean_o200k_base": 6048.417
+    },
+    {
+      "tau": 0.2,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 5925.643,
+        "median": 5885.0,
+        "worst": 6905,
+        "best": 4497
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 5887,
+        "median": 5844.5,
+        "worst": 6864,
+        "best": 4466
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 14.183,
+      "individual_entries_at_or_below_ceiling_o200k_base": 0,
+      "individual_pct_at_or_below_ceiling_o200k_base": 0.0,
+      "mean_within_band_ceiling_o200k_base": false,
+      "non_fallback_mean_o200k_base": 5762.417
+    },
+    {
+      "tau": 0.3,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 5501.786,
+        "median": 5419.0,
+        "worst": 6905,
+        "best": 4219
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 5465.464,
+        "median": 5380.0,
+        "worst": 6864,
+        "best": 4187
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 20.322,
+      "individual_entries_at_or_below_ceiling_o200k_base": 0,
+      "individual_pct_at_or_below_ceiling_o200k_base": 0.0,
+      "mean_within_band_ceiling_o200k_base": false,
+      "non_fallback_mean_o200k_base": 5267.917
+    },
+    {
+      "tau": 0.4,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 4996.929,
+        "median": 4745.5,
+        "worst": 6905,
+        "best": 3297
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 4964.357,
+        "median": 4716.0,
+        "worst": 6864,
+        "best": 3275
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 27.633,
+      "individual_entries_at_or_below_ceiling_o200k_base": 2,
+      "individual_pct_at_or_below_ceiling_o200k_base": 7.143,
+      "mean_within_band_ceiling_o200k_base": false,
+      "non_fallback_mean_o200k_base": 4678.917
+    },
+    {
+      "tau": 0.45,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 4706.821,
+        "median": 4568.0,
+        "worst": 6905,
+        "best": 2162
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 4675.393,
+        "median": 4533.5,
+        "worst": 6864,
+        "best": 2142
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 31.835,
+      "individual_entries_at_or_below_ceiling_o200k_base": 3,
+      "individual_pct_at_or_below_ceiling_o200k_base": 10.714,
+      "mean_within_band_ceiling_o200k_base": false,
+      "non_fallback_mean_o200k_base": 4340.458
+    },
+    {
+      "tau": 0.5,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 4378.857,
+        "median": 4268.0,
+        "worst": 6905,
+        "best": 2033
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 4350.357,
+        "median": 4237.5,
+        "worst": 6864,
+        "best": 2010
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 36.584,
+      "individual_entries_at_or_below_ceiling_o200k_base": 8,
+      "individual_pct_at_or_below_ceiling_o200k_base": 28.571,
+      "mean_within_band_ceiling_o200k_base": false,
+      "non_fallback_mean_o200k_base": 3957.833
+    },
+    {
+      "tau": 0.55,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 4065.786,
+        "median": 4023.0,
+        "worst": 6905,
+        "best": 2033
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 4038.857,
+        "median": 3994.5,
+        "worst": 6864,
+        "best": 2010
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 41.118,
+      "individual_entries_at_or_below_ceiling_o200k_base": 11,
+      "individual_pct_at_or_below_ceiling_o200k_base": 39.286,
+      "mean_within_band_ceiling_o200k_base": false,
+      "non_fallback_mean_o200k_base": 3592.583
+    },
+    {
+      "tau": 0.6,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 3829,
+        "median": 3583.0,
+        "worst": 6905,
+        "best": 1501
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 3803.714,
+        "median": 3556.0,
+        "worst": 6864,
+        "best": 1484
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 44.547,
+      "individual_entries_at_or_below_ceiling_o200k_base": 14,
+      "individual_pct_at_or_below_ceiling_o200k_base": 50.0,
+      "mean_within_band_ceiling_o200k_base": false,
+      "non_fallback_mean_o200k_base": 3316.333
+    },
+    {
+      "tau": 0.65,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 3562.357,
+        "median": 3085.0,
+        "worst": 6905,
+        "best": 1501
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 3539.464,
+        "median": 3069.5,
+        "worst": 6864,
+        "best": 1484
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 48.409,
+      "individual_entries_at_or_below_ceiling_o200k_base": 17,
+      "individual_pct_at_or_below_ceiling_o200k_base": 60.714,
+      "mean_within_band_ceiling_o200k_base": false,
+      "non_fallback_mean_o200k_base": 3005.25
+    },
+    {
+      "tau": 0.7,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 3324.179,
+        "median": 2716.5,
+        "worst": 6905,
+        "best": 1501
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 3302.786,
+        "median": 2696.0,
+        "worst": 6864,
+        "best": 1484
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 51.858,
+      "individual_entries_at_or_below_ceiling_o200k_base": 19,
+      "individual_pct_at_or_below_ceiling_o200k_base": 67.857,
+      "mean_within_band_ceiling_o200k_base": true,
+      "non_fallback_mean_o200k_base": 2727.375
+    },
+    {
+      "tau": 0.75,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 3225.786,
+        "median": 2570.0,
+        "worst": 6905,
+        "best": 1501
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 3205.786,
+        "median": 2559.0,
+        "worst": 6864,
+        "best": 1484
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 53.283,
+      "individual_entries_at_or_below_ceiling_o200k_base": 20,
+      "individual_pct_at_or_below_ceiling_o200k_base": 71.429,
+      "mean_within_band_ceiling_o200k_base": true,
+      "non_fallback_mean_o200k_base": 2612.583
+    },
+    {
+      "tau": 0.8,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 3071.036,
+        "median": 2427.0,
+        "worst": 6905,
+        "best": 1501
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 3052.25,
+        "median": 2418.0,
+        "worst": 6864,
+        "best": 1484
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 55.524,
+      "individual_entries_at_or_below_ceiling_o200k_base": 21,
+      "individual_pct_at_or_below_ceiling_o200k_base": 75.0,
+      "mean_within_band_ceiling_o200k_base": true,
+      "non_fallback_mean_o200k_base": 2432.042
+    },
+    {
+      "tau": 0.85,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 2938.679,
+        "median": 2224.0,
+        "worst": 6905,
+        "best": 1501
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 2920.071,
+        "median": 2213.0,
+        "worst": 6864,
+        "best": 1484
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 57.441,
+      "individual_entries_at_or_below_ceiling_o200k_base": 22,
+      "individual_pct_at_or_below_ceiling_o200k_base": 78.571,
+      "mean_within_band_ceiling_o200k_base": true,
+      "non_fallback_mean_o200k_base": 2277.625
+    },
+    {
+      "tau": 0.9,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 2890.107,
+        "median": 2224.0,
+        "worst": 6905,
+        "best": 1501
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 2871.964,
+        "median": 2213.0,
+        "worst": 6864,
+        "best": 1484
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 58.145,
+      "individual_entries_at_or_below_ceiling_o200k_base": 23,
+      "individual_pct_at_or_below_ceiling_o200k_base": 82.143,
+      "mean_within_band_ceiling_o200k_base": true,
+      "non_fallback_mean_o200k_base": 2220.958
+    },
+    {
+      "tau": 0.95,
+      "corpus_entries": 28,
+      "tokenizer_basis": "both encodings reported side by side; every figure below names its own basis",
+      "scoped_tokens_o200k_base": {
+        "mean": 2735.393,
+        "median": 1982.5,
+        "worst": 6905,
+        "best": 1501
+      },
+      "scoped_tokens_cl100k_base": {
+        "mean": 2718.25,
+        "median": 1966.5,
+        "worst": 6864,
+        "best": 1484
+      },
+      "fallback_count": 4,
+      "fallback_rate_pct": 14.286,
+      "fallback_rules": {
+        "rule1_task_text_below_floor": 4
+      },
+      "reduction_vs_full_block_pct_o200k_base": 60.385,
+      "individual_entries_at_or_below_ceiling_o200k_base": 24,
+      "individual_pct_at_or_below_ceiling_o200k_base": 85.714,
+      "mean_within_band_ceiling_o200k_base": true,
+      "non_fallback_mean_o200k_base": 2040.458
+    }
+  ],
+  "notes": [
+    "The sweep calls the PRODUCTION scoper (daemon/services/_blueprint_scope.py) with a tau override; production always uses the frozen constant.",
+    "A fallback is a corpus text whose scoped render is byte-identical to the full block (i.e. some section 4.5 rule fired).",
+    "The worst case is the full block by construction (the fallback texts).",
+    "The band is a MEAN, not a per-entry guarantee: the individual percentage at or below the ceiling is reported per tau.",
+    "Rule 4 (scoper exception), rule 5 (kill switch off), rule 7 (ambiguous capability) and rule 3 (scoping bought nothing) are role/state-driven, not tau-driven; they never fire on this corpus."
+  ]
+}
