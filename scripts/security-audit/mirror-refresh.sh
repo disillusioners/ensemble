@@ -225,13 +225,20 @@ NOW_EPOCH="$(date -u +%s)"
 TRIVY_META="$TRIVY_DB_DIR/db/metadata.json"
 if [ -f "$TRIVY_META" ]; then
     TRIVY_UPDATED="$(sed -n 's/.*"UpdatedAt":"\([^"]*\)".*/\1/p' "$TRIVY_META" | head -n 1)"
+    TRIVY_NEXT_UPDATE="$(sed -n 's/.*"NextUpdate":"\([^"]*\)".*/\1/p' "$TRIVY_META" | head -n 1)"
 else
     TRIVY_UPDATED=""
+    TRIVY_NEXT_UPDATE=""
 fi
 if [ -n "$TRIVY_UPDATED" ]; then
     TRIVY_JSON="\"$(json_escape "$TRIVY_UPDATED")\""
 else
     TRIVY_JSON="null"
+fi
+if [ -n "$TRIVY_NEXT_UPDATE" ]; then
+    TRIVY_NEXT_JSON="\"$(json_escape "$TRIVY_NEXT_UPDATE")\""
+else
+    TRIVY_NEXT_JSON="null"
 fi
 
 {
@@ -242,6 +249,7 @@ fi
     printf '  "osv_sha256": "%s",\n' "$(json_escape "$OSV_SHA")"
     printf '  "osv_entry_count": %d,\n' "$entry_count"
     printf '  "trivy_db_updated_at": %s,\n' "$TRIVY_JSON"
+    printf '  "trivy_db_next_update": %s,\n' "$TRIVY_NEXT_JSON"
     printf '  "tool_versions": {\n'
     printf '    "go": %s,\n' "$(tool_version_or_null "$GO_BIN" version)"
     printf '    "govulncheck": %s,\n' "$(tool_version_or_null "$GOVULNCHECK_BIN" -version)"
