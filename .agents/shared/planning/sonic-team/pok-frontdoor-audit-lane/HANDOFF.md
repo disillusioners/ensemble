@@ -37,7 +37,7 @@ Six modules, disjoint file sets, merged `--no-ff` in merge-order slots, no confl
 **Developer-authored (sonic-developer, the integration layer):**
 - `.agents/shared/planning/sonic-team/pok-frontdoor-audit-lane/HANDOFF.md` (this file)
 
-**Total vs `origin/latest`:** 11 files changed, 947 insertions(+), 6 deletions(-).
+**Total vs `origin/latest`:** 11 module files changed, 947 insertions(+), 6 deletions(-) — plus this handoff's own rewrite (1 file, +92/−90) for **12 files changed, 1039 insertions(+), 96 deletions(-)** overall.
 
 ## What changed
 
