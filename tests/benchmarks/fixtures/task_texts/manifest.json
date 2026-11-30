@@ -2,6 +2,7 @@
   "version": 1,
   "note": "scrubbed of identifiers and ports; internal project vocabulary RETAINED because it is the measurement signal",
   "note_reasoning": "Domain vocabulary (role names, product names, endpoint paths, module names, tool names, file:line anchors) IS the signal the blueprint scoper matches against; stripping it would destroy the measurement (the fallback rate and the AC13 band are computed over these exact texts). Only concrete identifiers were scrubbed: absolute host paths, host:port and bare port literals, IPv4 literals, UUIDs and blueprint row ids. DIGEST fields (per-entry sha256, the fixture's source_sha256) are EXEMPT — a digest is not a secret.",
+  "excerpt_semantics": "excerpt=true => the entry was truncated/edited from the named source (a concrete identifier or port replaced, or an extract trimmed); provenance carries the source path (per-entry source_path). excerpt=false => untouched byte-copy of the named source.",
   "scrub": {
     "scrubbed": true,
     "scrub_date": "2026-11-30",
@@ -30,7 +31,7 @@
     "replaced_total": 2,
     "remaining_hits": 0,
     "rationale": "an out-of-tree fixture makes the suite non-reproducible on a plain clone — the same defect class the Reviewer just blocked on (a committed test hardcoding a worktree prefix, failing wholesale outside this box)",
-    "excerpt_flag_semantics": "excerpt=true marks an entry whose text was EDITED by the tc-p1a-corpus-scrub-v1 pass (a concrete identifier or port replaced by a placeholder); that entry is NO LONGER a byte-copy of its source. excerpt=false marks an untouched entry that IS a byte-copy of its source.",
+    "excerpt_flag_semantics": "excerpt=true marks an entry whose text was truncated/edited from the named source by the tc-p1a-corpus-scrub-v1 pass (a concrete identifier or port replaced by a placeholder, or an extract trimmed); that entry is NO LONGER a byte-copy of its source. excerpt=false marks an untouched entry that IS a byte-copy of the named source. Provenance for both cases is the per-entry source_path (the file the text was drawn from).",
     "scrub_hits_semantics": "per-entry count of tc-p1a-corpus-scrub-v1 replacements applied to that entry's text (0 for untouched entries).",
     "applied_classes_semantics": "applied_classes counts the hits FOUND AND REPLACED by the tc-p1a-corpus-scrub-v1 pass (class f = 1: the single blueprint-tool reference in task-27, replaced by the <blueprint-tool> placeholder). The post-scrub REMAINING count is 0 for every class (see remaining_hits)."
   },
