@@ -188,16 +188,61 @@ done
     die 3 "OSV snapshot has $osv_count entries (< $MIN_ENTRIES) — stale or broken mirror"
 
 [ -f "$STAMP" ] || die 3 "freshness stamp missing: $STAMP — run mirror-refresh.sh on the HOST"
-stamp_epoch="$(sed -n 's/.*"refreshed_at_epoch":[ ]*\([0-9][0-9]*\).*/\1/p' "$STAMP" | head -n 1)"
+# v2 contract: the stamp-age gate reads verified_at_epoch (falling back to
+# parsing verified_at, GNU then BSD date). NO mtime fallback — a stamp with
+# no verified-fresh time is not a v2 stamp; refuse (die 3 naming
+# verified_at), never guess from the file mtime.
+stamp_epoch="$(sed -n 's/.*"verified_at_epoch":[ ]*\([0-9][0-9]*\).*/\1/p' "$STAMP" | head -n 1)"
 if [ -z "$stamp_epoch" ]; then
-    stamp_epoch="$(stat -f %m "$STAMP" 2>/dev/null || stat -c %Y "$STAMP" 2>/dev/null)"
+    _st_iso="$(sed -n 's/.*"verified_at":[ ]*"\([^"]*\)".*/\1/p' "$STAMP" | head -n 1)"
+    if [ -n "$_st_iso" ]; then
+        stamp_epoch="$(date -u -d "$_st_iso" +%s 2>/dev/null || true)"
+        if [ -z "$stamp_epoch" ]; then
+            stamp_epoch="$(date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$_st_iso" +%s 2>/dev/null || true)"
+        fi
+    fi
 fi
-[ -n "$stamp_epoch" ] || die 3 "freshness stamp unreadable: $STAMP"
+[ -n "$stamp_epoch" ] || die 3 "freshness stamp unreadable: $STAMP has no verified_at(_epoch) — not a v2 stamp — re-run mirror-refresh.sh on the HOST"
 now_epoch="$(date -u +%s)"
 age=$((now_epoch - stamp_epoch))
 max_age=$((MAX_AGE_HOURS * 3600))
 if [ "$age" -lt 0 ] || [ "$age" -gt "$max_age" ]; then
     die 3 "freshness stamp STALE (age ${age}s, max ${max_age}s) — re-run mirror-refresh.sh on the HOST"
+fi
+
+# Stamp tool_versions must equal the LIVE toolchain — the SAME anchored
+# parsers the refresher (and precondition.sh) use, NOT the pins: a stamp is
+# a snapshot of the run that wrote it. Closes the poisoned live shape
+# (greedy digit-run parse): go "64" / govulncheck "10.0" / gitleaks "30.1"
+# / trivy "76.2".
+_st_go="$(sed -n 's/.*"go":[ ]*"\([^"]*\)".*/\1/p' "$STAMP" | head -n 1)"
+_st_gv="$(sed -n 's/.*"govulncheck":[ ]*"\([^"]*\)".*/\1/p' "$STAMP" | head -n 1)"
+_st_gl="$(sed -n 's/.*"gitleaks":[ ]*"\([^"]*\)".*/\1/p' "$STAMP" | head -n 1)"
+_st_tv="$(sed -n 's/.*"trivy":[ ]*"\([^"]*\)".*/\1/p' "$STAMP" | head -n 1)"
+_st_live_go="$(go_version_of "$GO_BIN" || true)"
+_st_live_gv="$(govulncheck_version_of "$GOVULN_BIN" || true)"
+_st_live_gl="$(gitleaks_version_of "$GITLEAKS_BIN" || true)"
+_st_live_tv="$(trivy_version_of "$TRIVY_BIN" || true)"
+if [ -z "${_st_go:-}" ] || [ -z "${_st_gv:-}" ] || [ -z "${_st_gl:-}" ] || [ -z "${_st_tv:-}" ] \
+   || [ "$_st_go" != "$_st_live_go" ] || [ "$_st_gv" != "$_st_live_gv" ] \
+   || [ "$_st_gl" != "$_st_live_gl" ] || [ "$_st_tv" != "$_st_live_tv" ]; then
+    die 3 "stamp tool_versions {go=${_st_go:-absent},govulncheck=${_st_gv:-absent},gitleaks=${_st_gl:-absent},trivy=${_st_tv:-absent}} != live {go=${_st_live_go:-absent},govulncheck=${_st_live_gv:-absent},gitleaks=${_st_live_gl:-absent},trivy=${_st_live_tv:-absent}} — re-run mirror-refresh.sh on the HOST"
+fi
+
+# The STAMP's recorded trivy_db_next_update must still be in the future —
+# independent of the ARTIFACT gate below (which decides on the artifact's
+# metadata.json, never on the stamp). A stamp claiming an expired DB was
+# written ahead of a stale artifact and must not pass.
+_st_next="$(sed -n 's/.*"trivy_db_next_update":[ ]*"\([^"]*\)".*/\1/p' "$STAMP" | head -n 1)"
+if [ -z "$_st_next" ]; then
+    die 3 "stamp records trivy_db_next_update=<absent> which is MISSING — re-run mirror-refresh.sh on the HOST"
+fi
+_st_next_epoch="$(rfc3339_epoch "$_st_next" || true)"
+if [ -z "$_st_next_epoch" ]; then
+    die 3 "stamp records trivy_db_next_update=$_st_next which is UNPARSEABLE — re-run mirror-refresh.sh on the HOST"
+fi
+if [ "$_st_next_epoch" -le "$now_epoch" ]; then
+    die 3 "stamp records trivy_db_next_update=$_st_next which is in the PAST — re-run mirror-refresh.sh on the HOST"
 fi
 
 _sod_meta="$TRIVY_DB_DIR/db/metadata.json"
