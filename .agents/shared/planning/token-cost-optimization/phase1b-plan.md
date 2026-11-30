@@ -36,15 +36,19 @@
 
 **The corpus contains real failures — it is not all-pass.** Failure inventory (files carrying each class): **62** files with `=== FAILURES ===`, **158** with `short test summary info`, **174** with `^FAILED `, **22** with a traceback, **5** with `fatal:`/`error:`. (The traceback class is pattern-variant-sensitive: the canonical `Traceback (most recent call last):` header appears in **23** corpus files; the packet's 22 used its own header variant. The class is unambiguously non-empty either way.)
 
-**Measured per-family anatomy (`o200k_base`):**
+**Measured per-family anatomy (904-file ranking corpus) and the MEASURED saving on the COMMITTED corpus (62 entries, tiktoken 0.12.0, both bases).** The anatomy column is measured over the 904-file ranking corpus (§1.2 table); the saving column is measured over the **committed 62-entry corpus** (§6.1) by the shipped compactor — it is **MEASURED, not estimated**:
 
-| family | dominant anatomy | achievable saving |
+| family | dominant anatomy (904-file ranking corpus) | **MEASURED saving (committed 62-entry corpus)** |
 |---|---|---|
-| pytest | non-per-test lines **77.8 %**, per-test id/`PASSED` lines **16.7 %**, failure lines **4.1 %**, headers 1.3 % | **~60–85 %** (banner/log strip + pass-collapse); 22,828 tok of failure/hdr lines are untouchable |
-| pytest_collect | node IDs **100 %** | **~100 % of the node-list payload** (≈ 39 % of corpus tokens) — but ZERO failure signal |
-| git_diff | `del` payload **88.5 %**, `add` 6.2 %, context-beyond-3/hunk **2.5 %**, headers 1.0 % | **~3 % ONLY** — the `del` payload IS the diff's content and must not be dropped; the actionable part is context>3 per hunk (2.5 %) |
-| grep | match lines `path:line:content` **95.8 %** | **~4 %** without a per-file cap; matches-per-file capping is the only real lever |
-| ls_find | listing entries **99.99 %** | **NO MEASURED BASIS** — the family's volume is a markdown inventory report, not `ls` output |
+| pytest | non-per-test lines **77.8 %**, per-test id/`PASSED` lines **16.7 %**, failure lines **4.1 %**, headers 1.3 % | **3.33 % `o200k` / 3.37 % `cl100k`** (99,323 → 96,014 / 98,588 → 95,267) — the plan's ~60–85 % estimate is **NOT MET on this corpus** (§8 `f9`) |
+| pytest_collect | node IDs **100 %** | **59.27 % `o200k` / 59.34 % `cl100k`** (94,051 → 38,307 / 91,981 → 37,395) |
+| git_diff | `del` payload **88.5 %**, `add` 6.2 %, context-beyond-3/hunk **2.5 %**, headers 1.0 % | **3.96 % `o200k` / 3.91 % `cl100k`** (55,209 → 53,022 / 55,501 → 53,331) — the `del` payload IS the diff's content and is not dropped |
+| grep | match lines `path:line:content` **95.8 %** | **0.00 % / 0.00 %** (168,667 → 168,667) — the matches-per-file cap ships **default OFF**, so **no match line is dropped**; the plan's ~4 % assumed a cap |
+| ls | listing | **0.00 %** (1,531 → 1,531) — **NO MEASURED BASIS** (an inventory report, not `ls` output) |
+| ls_find | listing entries **99.99 %** | **0.00 %** (13,107 → 13,107) — **NO MEASURED BASIS**; a **CORPUS GAP**, not a rule defect |
+| **TOTAL** | — | **14.18 % `o200k` / 14.07 % `cl100k`** (431,888 → 370,648 / 427,099 → 367,022) |
+
+**`global_on` compacts 31 of the 62 entries; the other 31 are byte-identical no-ops (no marker).** **No worst case grew.** All figures are **CORPUS-RELATIVE** (§1.5) — there is **no fleet-level headline**.
 
 ### 1.3 Family SCOPE (4 families)
 
@@ -106,6 +110,8 @@ compacted: N lines -> M
 
 where `N` = the input line count and `M` = the output line count. The marker states that **compaction happened** — its absence means the output was not compacted (raw), so the reader can never mistake a compacted body for a raw one.
 
+**Marker placement — the marker is LAST (NORMATIVE).** This §3.1/§3.3 statement wins over §3.2's **illustrative** block, which shows the marker above the collection summary + hint for readability. The implementation ships `MARKER_AT_END = True`; **a one-line flip (`MARKER_AT_END`) exists if the ordering is ever wanted.**
+
 ### 3.2 The actionable hint (the `--collect-only` rule only)
 
 The node-id listing is replaced by **a per-file count summary PLUS an actionable hint naming the cheap filtered query**. The hint is a **pointer** — legitimate here, unlike 1a's tool-less roles (a tool-less role cannot follow a pointer; an agent running pytest CAN run a filtered query):
@@ -117,6 +123,8 @@ hint: re-run with a filter to get only the ids you need, e.g.
       pytest --collect-only -q -k "<substring>" <path>
 ```
 
+**The block above is ILLUSTRATIVE ONLY** — the normative marker placement is **marker LAST** (§3.1); the summary + hint precede it.
+
 **Rules for the collection rule:** the header survives; the final collected-count line survives; **any collection ERROR block + its traceback + the error summary survive VERBATIM**; the node-id list is replaced (never silently dropped — the marker + the summary + the hint say so).
 
 ### 3.3 Losslessness rules
@@ -124,6 +132,7 @@ hint: re-run with a filter to get only the ids you need, e.g.
 - The **tail is LOSSLESS** — the compactor NEVER front-slices. (Phase 0's anti-front-slice rule; the tail net is separate and unconditional — §5.)
 - The marker line is appended **at the END** of the compacted body, so the head of the output still reads as the command's own output.
 - **NEVER silently drop the payload the command was run to obtain** — if a family's payload cannot be represented (e.g. a `--collect-only` node list the agent asked for), the replacement states what was replaced and how to get it (the hint). A silent drop is REJECT-grade.
+- **`never_worse` is STRICT (leader ruling):** an output is returned **WITH** a marker **only if it is STRICTLY shorter** than its input; otherwise **the input comes back byte-identical with NO marker**. Rationale: **no output ever grows**, and there is **no marker tax on no-op calls**. (This is what makes 31 of the 62 committed entries byte-identical no-ops with no marker.)
 
 ## 4. THE KILL SWITCHES (both states verified)
 
@@ -181,6 +190,8 @@ The commissioned brief's seam numbers for `proc_tools.py` were each 2 lines stal
 | `tail_truncate` definition (`head_chars=15000`, `tail_chars=12000`, `max_lines=2000`) | **`:111`** |
 | truncation markers | **`:60`** / **`:61`** |
 
+**`proc_logs` has no command ⇒ conservative CONTENT detection.** The `proc_logs` seam has only the captured body — no argv — so family detection there runs a **deliberately conservative content fallback**: when nothing is recognised, the body is returned **unchanged, never guessed**. (The `bash` seam has the command and uses command-keyed detection.)
+
 **Wiring shape (1b):** insert the **domain** compactor call BETWEEN the capture and the tail net — i.e. at `bash.py` between `:1799` and `:1825`, and at `proc_tools.py` between `:2761` and `:2772`. `_tail_truncate` remains the last step. Phase 0's `compact_bash_output` (cosmetic legs only) is **unchanged** and still runs.
 
 ## 6. THE CORPUS CONTRACT + MEASUREMENT PROTOCOL
@@ -189,17 +200,23 @@ The commissioned brief's seam numbers for `proc_tools.py` were each 2 lines stal
 
 The committable corpus draws **only** from the git-resident `.agents/**` trees at `origin/latest`. **The `data/evidence` set (1,344 files / 49.7 MB) is install-root state and is NOT in git** ⇒ it is **ranking evidence only, NEVER committed.** (This resolves the packet's §8.3: a committable corpus can only draw from the git-resident trees unless install-root state is copied in deliberately — **not done**.)
 
-**Committed corpus (R3): 55 files / 2,064,596 B / 572,229 tok `o200k_base`**
+**Committed corpus (R3, RE-PINNED to the committed blobs): 62 git-resident entries / 1,665,269 B / 431,888 tok `o200k_base` / 427,099 tok `cl100k_base`**
 
-| family | files | bytes | tok `o200k_base` |
-|---|---|---|---|
-| git_diff | 4 | 599,899 | 152,299 |
-| grep | 12 | 599,823 | 211,898 |
-| ls | 1 | 3,592 | 1,531 |
-| ls_find | 12 | 61,407 | 13,107 |
-| pytest | 17 | 399,961 | 99,343 |
-| pytest_collect | 9 | 399,914 | 94,051 |
-| **TOTAL** | **55** | **2,064,596** | **572,229** |
+| family | files | bytes | tok `o200k_base` | tok `cl100k_base` |
+|---|---|---|---|---|
+| grep | 11 | 598,357 | 168,667 | 166,512 |
+| pytest | 17 | 399,925 | 99,323 | 98,588 |
+| pytest_collect | 9 | 399,914 | 94,051 | 91,981 |
+| git_diff | 12 | 202,074 | 55,209 | 55,501 |
+| ls_find | 12 | 61,407 | 13,107 | 12,879 |
+| ls | 1 | 3,592 | 1,531 | 1,638 |
+| **TOTAL** | **62** | **1,665,269** | **431,888** | **427,099** |
+
+**WHY the table changed — the OLD table (55 files / 2,064,596 B / 572,229 tok `o200k_base`) is SUPERSEDED** (receipt: the committed manifest's `plan_table_deviation` block): that table was computed over ALL corpus sources including the **install-root `data/evidence` set** — **5 of its 55 files, 43.8 % of its bytes** — which this very section forbids committing. Those 5 files were **dropped** and **git-resident files re-selected**, so the byte/token totals differ and **AC1 must be re-pinned** (which this is).
+
+**PINNED metadata (digests computed from the committed blobs, prefix…suffix cross-checked):** manifest `tests/benchmarks/fixtures/output_compactor/manifest.json` sha256 `c21b4d803ee3ef1769f09703fb1c82a641a79524ddb25709223607a496f6e85d` (60,208 B); `tests/benchmarks/fixtures/output_compactor/README.md` sha256 `1eb560900d41d7bb0b83b91cf2ad4912eeefb6987dac527cddb17291c6bb4742` (7,457 B) ⇒ **64 tracked files / 1,732,934 B** under `tests/benchmarks/fixtures/output_compactor/`.
+
+**⚠️ FLAG — recorded, NOT pinned:** the leader-reported figures **1,667,093 B / 433,181 tok** reproduce under **NO composition** (entries-only = 1,665,269 B / 431,888 tok; all-64 = 1,732,934 B / 453,538 tok, incl. 21,650 tok of manifest+README) ⇒ recorded as **"developer-reported, UNREPRODUCED from the committed blobs"**. The two reproducible figures above are the pinned ones.
 
 **Location:** under `tests/benchmarks/fixtures/` — the 1a fixture+corpus precedent (`tests/benchmarks/fixtures/blueprints/`, `tests/benchmarks/fixtures/task_texts/`).
 
@@ -230,12 +247,12 @@ The committable corpus draws **only** from the git-resident `.agents/**` trees a
 
 | # | measurement | instrument |
 |---|---|---|
-| M1 | **Per-family savings on the REAL corpus** — `o200k_base` **and** `cl100k_base`, estimator named (**tiktoken 0.12.0**) | the harness over the committed 55-file corpus, per family: before tokens / after tokens / % saved |
+| M1 | **Per-family savings on the REAL corpus** — `o200k_base` **and** `cl100k_base`, estimator named (**tiktoken 0.12.0**) | the harness over the committed 62-entry corpus, per family: before tokens / after tokens / % saved |
 | M2 | **The WORST CASE per family** (the largest committed file per family) — reported, never averaged away | per-family worst-case before/after |
 | M3 | **The behavioural deltas** — the exact set of lines removed and the exact set kept, per file | a diff report per file (kept lines ⊆ input, verbatim) |
 | M4 | **The mechanical failure-visibility check** — for EVERY file, assert EVERY must-survive marker of §2 survives | a per-file assertion over the compacted output: every marker present in the input is present VERBATIM in the output. **This is the acceptance instrument** — exactly as 1a's fallback counter was. A violation is a RED. |
 | M5 | **Both switch states** — the global switch ON and OFF, and the per-family disable for each family | the same per-file assertions in both states |
-| M6 | **Marker correctness** — exactly one `compacted: N lines -> M` line per compacted output, `N`/`M` matching the actual counts | a per-file assertion |
+| M6 | **Marker correctness** — `compacted := changed` (the marker appears **iff** the output was compacted); exactly one `compacted: N lines -> M` line per compacted output, `N`/`M` matching the actual counts; under the STRICT `never_worse` rule a byte-identical output carries **no marker** | a per-file assertion |
 
 **M4 is the acceptance instrument.** A compactor that saves tokens but fails M4 is REJECT-grade, regardless of the saving.
 
@@ -258,11 +275,11 @@ The committable corpus draws **only** from the git-resident `.agents/**` trees a
 
 ### 7.2 Acceptance criteria (mechanically checkable)
 
-- **AC1** — The committed corpus matches the §6.1 table exactly (55 files / 2,064,596 B / 572,229 tok `o200k_base`), every file is git-resident, and the scrub classes of §6.3 are 0 hits in the committed corpus (verified by the harness, not by prose).
+- **AC1** — The committed corpus matches the §6.1 table exactly (**62 git-resident entries / 1,665,269 B / 431,888 tok `o200k_base` / 427,099 tok `cl100k_base`**) and the metadata pins match (§6.1: manifest + README ⇒ **64 tracked files / 1,732,934 B**); every file is git-resident, and the scrub classes of §6.3 are 0 hits in the committed corpus (verified by the harness, not by prose).
 - **AC2** — The harness emits per-family before/after token counts in **both** `cl100k_base` and `o200k_base`, the estimator named (tiktoken 0.12.0), plus the per-family **worst case** and the **behavioural-delta** report; the baseline receipt is committed and **immutable** (a normal run never overwrites it — the 1a R2 output-path precedent applies).
 - **AC3** — **M4 — the failure-visibility check:** for **every** file in the committed corpus, **every** §2 must-survive marker present in the input is present **VERBATIM** in the compacted output. **0 violations.** A violation is RED.
-- **AC4** — **Both switch states verified:** with `ENSEMBLE_OUTPUT_COMPACTOR=0` the output is the raw captured string (no `compacted:` marker, every input line present); with the per-family disable set to each family in turn, that family's output is uncompacted and the other families are compacted — and the AC3 assertions hold in every state.
-- **AC5** — The marker is **exactly** `compacted: N lines -> M`, **one per compacted output**, with `N`/`M` matching the actual counts; the `--collect-only` output additionally carries the per-file count summary + the actionable filtered-query hint (§3.2), and the collection rule **keeps** the header, the final collected-count line, and any collection ERROR block + traceback + error summary.
+- **AC4** — **Both switch states verified:** with `ENSEMBLE_OUTPUT_COMPACTOR=0` the output is the raw captured string (no `compacted:` marker, every input line present) — this raw-presence leg stays **switch-keyed**; with the per-family disable set to each family in turn, that family's output is uncompacted and the other families are compacted — and the AC3 assertions hold in every state.
+- **AC5** — The marker is **exactly** `compacted: N lines -> M`, **one per compacted output**, with `N`/`M` matching the actual counts, and it appears **iff** the output was compacted (`compacted := changed`): under the STRICT `never_worse` rule an output that is not strictly shorter comes back byte-identical with **no marker**; the `--collect-only` output additionally carries the per-file count summary + the actionable filtered-query hint (§3.2), and the collection rule **keeps** the header, the final collected-count line, and any collection ERROR block + traceback + error summary.
 - **AC6** — **The exit code survives in every family and every state:** `EXIT CODE: {returncode}` is present VERBATIM in the compacted output, and a **non-zero** exit code is never dropped.
 - **AC7** — **The ORDER holds:** the domain compactor runs **before** `_tail_truncate` at both seams (§5.2) — asserted by a test that pins the call order, and by a fixture whose pytest `=== FAILURES ===` block sits **mid-output** and still survives a >150k-char input (the positional-cut regression case).
 - **AC8** — **Gates green:** the compactor is a **no-op when disabled**; the **tail is never front-sliced** by the domain compactor; the per-family savings are reported **per family** with the **corpus-relative** caveat attached to every report; the 65–85 % band is restated per family (§8, §1.5); and the §2 must-survive set is asserted over the whole committed corpus.
@@ -277,31 +294,38 @@ The committable corpus draws **only** from the git-resident `.agents/**` trees a
 
 ### 7.4 Follow-ups (NOT fixed in 1b)
 
-1. **A production-representative corpus** — the 1b corpus is corpus-relative (§1.5). A later validation pass may use a **scrubbed, byte-budgeted** sample of production bash output; the credential path is the blocker (§1.4) and needs its own owner ruling.
-2. **grep matches-per-file cap** — the only real grep lever (matches are 95.8 % of the family's tokens); the cap's value is unmeasured ⇒ **ship the mechanism, default OFF (no match line dropped in 1b)**; B2 measures it; **any default requires measured evidence + leader ratification**.
+1. **A production-representative corpus — the prod-export was NOT TAKEN.** `ensemble_prod_ro` **cannot read app tables**; the daemon's own credential would have to come from `/proc/<pid>/environ` = a **credential-handling event** with **3 prior leak incidents** recorded against exactly this class of probing ⇒ the option was not taken. **Consequence: all 1b figures are CORPUS-RELATIVE by construction, and the PRODUCTION bash distribution is UNMEASURED.** A later validation pass may use a **scrubbed, byte-budgeted** sample of production bash output; the credential path is the blocker (§1.4) and needs its own owner ruling.
+2. **grep matches-per-file cap** — the only real grep lever (matches are 95.8 % of the family's tokens); the cap's value is unmeasured ⇒ **ship the mechanism, default OFF (no match line dropped in 1b)** — the measured grep saving is therefore **0.00 %**, because **no cap is active in 1b**; B2 measures it; **any default requires measured evidence + leader ratification**.
 3. **git-diff context budget** — 2.5 % of the family; the rule ships for legibility, not for tokens. Re-measure if the corpus ever contains real diffs rather than inventory reports.
-4. **ls/find dir-prefix collapse** — NO measured basis; the family's volume is a markdown inventory report, not `ls` output. Instrument before claiming any saving.
+4. **ls/find dir-prefix collapse — a CORPUS GAP, not a rule defect.** NO measured basis (measured 0.00 %): the family's volume is a markdown inventory report, not raw `ls`/`find` output. **Raw `ls`/`find` outputs are needed before any rule can be measured**; instrument before claiming any saving.
 5. **A `git status` / `git log` corpus** — zero files today; the rules stay unshipped until a corpus exists.
 6. **The `--collect-only` hint's query form** — the hint names a filtered query; the exact cheapest form depends on the pytest version and the project's conftest ⇒ re-derive rather than freeze.
 7. **Reversibility** — Phase 1's "show full output" flag (raw-output retrieval) is **not** in 1b; the LRU raw-output cache in the arch diagram is likewise deferred. Until then, the kill switch is the only reversal path.
 8. **`daemon/_env_flag.py` census** — 1b adds **no** boolean env-flag copy (§4). If a future phase needs one, it uses the helper; the census (19 constants / 20 readers) stays as the tracking baseline.
+9. **The pre-strict docstring sentence in `compact()`** — the function docstring still carries the pre-strict `never_worse` wording; **cosmetic and now unreachable** under the STRICT rule (§3.3). Correct it when the docstring is next touched.
+10. **Carried 1a items** — the PACKS.md registration (owned by the TESTER), `G5_truth_table_driver.py:25`, and the Tier-1 NET-NEW tester leg are carried in from Phase 1a and are not re-owned by 1b.
 
 ## 8. FALSIFICATION TABLE (the commission's claims)
 
 | # | claim | verdict | receipt |
 |---|---|---|---|
 | **f1** | **The top families are pytest / git diff-status-log / ls-find / grep** | **PARTLY REFUTED — the #1 family is `pytest --collect-only`** (84 files / 6,451,756 tok / **39.0 %** of the corpus, 259,478 lines, **ZERO failure signal**), and it has **no rule** in the Phase-1 Task-1 heuristic list. `git status` + `git log` have **ZERO corpus files** ⇒ **UNMEASURED**. `ls_find`'s volume (23.8 %) is dominated by a **markdown inventory report** (the single largest file is 64 % of the family), **not** `ls` output. | §2 family ranking (packet §2); §1.2 table |
-| **f2** | **The compactor saves 65–85 %** | **PARTLY SUPPORTED (pytest) / REFUTED (git)** — pytest anatomy (77.8 % non-per-test + 16.7 % per-test vs 4.1 % failure lines) supports **~60–85 %**; git-diff measures **~3 %** because the `del` payload is **88.5 %** of the family's tokens and **IS the change itself** (dropping it would drop the content). grep measures **~4 %** without a per-file cap (**no cap is active in 1b** — the cap mechanism ships default OFF); ls/find has **no measured basis**. **All figures are CORPUS-RELATIVE** (§1.5). | §1.2 anatomy table; §1.5 |
+| **f2** | **The compactor saves 65–85 %** | **PARTLY SUPPORTED (pytest) / REFUTED (git)** — as an ESTIMATE this was supported by the anatomy (77.8 % non-per-test + 16.7 % per-test vs 4.1 % failure lines) and refuted for git (the `del` payload is **88.5 %** of the family's tokens and **IS the change itself**). **MEASURED on the committed corpus the picture is sharper — see `f9`:** pytest **3.33 %** (the 60–85 % band NOT MET), git **3.96 %** (65–85 % refuted), grep **0.00 %** (the cap ships default OFF ⇒ **no cap is active in 1b** ⇒ no match line is dropped; the ~4 % estimate assumed a cap), ls/ls_find **0.00 %** with **NO MEASURED BASIS**. **All figures are CORPUS-RELATIVE** (§1.5). | §1.2 measured table; §1.5; `f9` |
 | **f3** | **The capture seam is shared by `bash.py` and `proc_tools.py`** | **CONFIRMED** — bash captures at `daemon/tools/bash.py:1787` (stdout read), joins the full output at `:1799` (the `EXIT CODE:` append is `:1798`), and applies compaction at `:1825`; proc captures at `daemon/tools/proc_tools.py:2761`, truncates at `:2772`, caps at `:2748`. **The commissioned brief's proc_tools numbers were each 2 lines stale** — the corrected values are in §5.2. | §5.2 |
 | **f4** | **The tail net can run first (or the order is free)** | **REFUTED — the ORDER is load-bearing (R4):** `_tail_truncate`'s head+tail net drops ~82 % of a 150k-char output **positionally**, and the pytest `=== FAILURES ===` block sits **mid-output** ⇒ the net swallows it ⇒ violates `plan-overview.md:175`. The order costs **no extra memory** (the full string is already resident at `:1799` / `:2761`). | §5.1 |
 | **f5** | **A production export would give fleet-representative numbers** | **NOT TAKEN (and not taken here)** — the registered prod role `ensemble_prod_ro` **cannot read app tables**; a prod export needs the daemon's own `ensemble` credential from `/proc/<daemon-pid>/environ` — a **credential-handling event** with **3 prior leak incidents** from this class of probing. **Therefore the 1b numbers are CORPUS-RELATIVE BY CONSTRUCTION** and are labelled as such. | §1.4; packet §6 |
-| **f6** | **The corpus can draw on the largest available output source** | **PARTLY REFUTED** — the largest source (`data/evidence`, 1,344 files / 49.7 MB) is **install-root state, NOT in git** ⇒ **ranking evidence only, NEVER committed**. The committed corpus is **git-resident only**: 55 files / 2,064,596 B / 572,229 tok. | §6.1 |
+| **f6** | **The corpus can draw on the largest available output source** | **PARTLY REFUTED** — the largest source (`data/evidence`, 1,344 files / 49.7 MB) is **install-root state, NOT in git** ⇒ **ranking evidence only, NEVER committed**. The committed corpus is **git-resident only**: **62 git-resident entries / 1,665,269 B / 431,888 tok `o200k_base` / 427,099 tok `cl100k_base`** (+ manifest + README ⇒ 64 tracked files / 1,732,934 B). | §6.1 |
 | **f7** | **A blanket hex/base64 scrub is the safe scrub** | **REFUTED** — the hex/base64 hits are mostly **false positives** (sha256 manifest lines, long node ids, long paths), and blanket redaction would **destroy the git-blob SHAs the diff family depends on**. Scrub IPv4 / credential-URLs / secret-assignments / `host:port`; triage hex/base64 individually. | §6.3 |
+| **f9** | **The plan's pytest band (60–85 %) will hold** | **REFUTED — NOT MET on this corpus: 3.33 % `o200k` / 3.37 % `cl100k`** (99,323 → 96,014 / 98,588 → 95,267). **Why:** the corpus's pytest entries are **markdown gate receipts + long traceback/timeout dumps** (of the 17: 1 markdown gate receipt, 12 long `.full`/traceback dumps, the rest oversized session logs) — not the compact pass/session output the band was estimated from — and **§3.3 forbids silently dropping the traceback echo**, so the rule **correctly refused to chase the band by dropping it**. The same reasoning refutes the git headline (**3.96 %** measured; 65–85 % refuted). **ls / ls_find have NO MEASURED BASIS (0.00 %) — a CORPUS GAP (inventory reports, not raw `ls`/`find` output), NOT a rule defect.** The measured TOTAL is **14.18 % `o200k` / 14.07 % `cl100k`** (431,888 → 370,648 / 427,099 → 367,022); `global_on` compacts **31/62**, the other 31 are byte-identical no-ops (no marker), and **no worst case grew**. | §1.2 measured table; the committed `phase1b_current_tokens.json` (M1 block) |
 | **f8** | **The 1a plan needs rewriting for 1b** | **REFUTED** — `phase1a-plan.md` is **MERGED and PINNED** (sha256 `cb6c79af9af08da60664cf91ce35a612f04ad6bc2471f92007bd4a8e6f3e7707`): 1b **CITES** it and **never rewrites** it. The shared-helper discipline it established (the `daemon/_env_flag.py` policy-as-data helper) is **inherited** by 1b's global switch (§4). | §0; §4 |
 
 ## 9. Leader rulings carried into this plan (2026-11-30)
 
 - **R1 — `pytest --collect-only` IS IN SCOPE as a DISTINCT rule.** Its rule keeps the header, the final collected-count line, and ANY collection ERROR block + traceback + error summary VERBATIM; the node-id list may be replaced by a per-file count summary PLUS an actionable filtered-query hint (a pointer is legitimate here); the marker must say compaction happened; the payload must never be silently dropped. → §1.3 (rule 1a), §2, §3.2.
-- **R2 — Restate savings PER FAMILY and mark the rest honestly.** pytest ~60–85 % · pytest_collect ~100 % of the node-list payload (≈ 39 % of corpus tokens) · git_diff ~3 % ONLY (the `del` payload must not be dropped) · grep ~4 % without a per-file cap · ls/find NO MEASURED BASIS · git status/log UNMEASURED. State PROMINENTLY that these are **CORPUS-RELATIVE, not fleet-relative** (the 1a synthetic-4.4k trap). The 65–85 % plan figure is **PARTLY SUPPORTED (pytest) / REFUTED (git)**. → §1.2, §1.5, §8 `f2`.
-- **R3 — The committed corpus is GIT-RESIDENT ONLY** (55 files / 2,064,596 B / 572,229 tok); selection = failure-bearing first, then by token volume, ≤ 12 files/family, per-family byte budget; worst-case exemplars truncated-with-marker; corpus under `tests/benchmarks/fixtures/`; scrub IPv4 / credential-URLs / secret-assignments and do **not** blanket-redact hex/base64; the corpus STAYS in the tree, scrubbed, self-describing. → §6.1–§6.3.
+- **R2 — Restate savings PER FAMILY and mark the rest honestly** (these were the ESTIMATES of the planning round; the MEASURED outcome on the committed corpus is `f9` — pytest **3.33 %**, git **3.96 %**, grep **0.00 %**, ls/ls_find **0.00 %**, TOTAL **14.18 %**). pytest ~60–85 % · pytest_collect ~100 % of the node-list payload (≈ 39 % of corpus tokens) · git_diff ~3 % ONLY (the `del` payload must not be dropped) · grep ~4 % without a per-file cap · ls/find NO MEASURED BASIS · git status/log UNMEASURED. State PROMINENTLY that these are **CORPUS-RELATIVE, not fleet-relative** (the 1a synthetic-4.4k trap). The 65–85 % plan figure is **PARTLY SUPPORTED (pytest) / REFUTED (git)**. → §1.2, §1.5, §8 `f2`.
+- **R3 — The committed corpus is GIT-RESIDENT ONLY** (RE-PINNED: **62 git-resident entries / 1,665,269 B / 431,888 tok `o200k_base` / 427,099 tok `cl100k_base`** + manifest + README ⇒ 64 tracked files / 1,732,934 B — §6.1; the earlier table is SUPERSEDED); selection = failure-bearing first, then by token volume, ≤ 12 files/family, per-family byte budget; worst-case exemplars truncated-with-marker; corpus under `tests/benchmarks/fixtures/`; scrub IPv4 / credential-URLs / secret-assignments and do **not** blanket-redact hex/base64; the corpus STAYS in the tree, scrubbed, self-describing. → §6.1–§6.3.
+- **R5 (leader, 2026-11-30) — marker LAST:** §3.1's normative placement wins over §3.2's illustrative block; the implementation ships `MARKER_AT_END = True` and **a one-line flip (`MARKER_AT_END`) exists if the ordering is ever wanted**. → §3.1, §3.2, §3.3.
+- **R6 (leader, 2026-11-30) — `never_worse` is STRICT:** an output is returned **WITH** a marker **only if strictly shorter** than its input; otherwise the input comes back **byte-identical with NO marker** ⇒ no output ever grows and no-op calls carry no marker tax. The harness M6 is amended to **`compacted := changed`**; its AC4 raw-presence leg stays **switch-keyed**. → §3.3, §6.4 (M6), §7.2 (AC4/AC5).
+- **R7 (leader, 2026-11-30) — `proc_logs` has no command ⇒ conservative CONTENT detection:** an unrecognised body is returned **unchanged, never guessed**. → §5.2.
+- **R8 (leader, 2026-11-30) — the test lane ran IN PARALLEL with the production lane, against the FROZEN contract:** the two lanes were not serialised; the test lane asserted the frozen §2/§3 contract while the production lane implemented it. → §6.4, §7.2.
 - **R4 — ORDER: the domain compactor runs BEFORE `_tail_truncate`** (blind positional cut; the pytest FAILURES block is mid-output; the order costs no extra memory; the net stays the unconditional final safety net). → §5.1.
