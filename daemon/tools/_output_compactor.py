@@ -63,14 +63,15 @@ illustrative block shows the marker FIRST — the normative placement statement
 (§3.3) beats the example, so marker-LAST is the ruling implemented here; the
 leader may flip it in one line (see ``MARKER_AT_END``).
 
-THE NEVER-WORSE POST-CONDITION
--------------------------------
-The compacted BODY never grows: every rule either drops a classified-noise
-line or replaces a block with a STRICTLY smaller block (the replacement is
-size-checked before it is applied). The marker is the only addition — it is
-the disclosure that makes the body auditable, and it reports the TRUE ``N``
-and ``M`` (so a rule that found nothing droppable reads ``N lines -> N``: an
-honest no-op, never a false savings claim).
+THE NEVER-WORSE POST-CONDITION (STRICT — leader ruling)
+------------------------------------------------------
+"compacted" means CHANGED, not merely ELIGIBLE. The compactor builds the
+candidate (body + marker) and returns the input UNCHANGED — byte-identical,
+no marker — unless the candidate is STRICTLY shorter than the input. No output
+ever grows; the marker tax on a no-op call disappears. The marker reports the
+TRUE ``N`` and ``M`` (so a rule that found nothing droppable reads
+``N lines -> N``: an honest no-op, never a false savings claim). A genuinely
+shrinking input is returned with exactly one marker and is strictly shorter.
 
 THE SWITCHES (plan §4)
 ----------------------
@@ -806,8 +807,9 @@ def compact(text: str, *, family: str | None = None, command: str | None = None)
     Returns:
         The compacted text with exactly ONE ``compacted: N lines -> M`` marker
         line appended at the END, or the INPUT UNCHANGED (byte-identical, no
-        marker) when the compactor is disabled, the family is unknown, or the
-        family is disabled by the per-family switch.
+        marker) when the compactor is disabled, the family is unknown, the
+        family is disabled by the per-family switch, or the candidate
+        (body + marker) is not STRICTLY shorter than the input.
     """
     if not isinstance(text, str) or not text:
         return text
@@ -824,21 +826,25 @@ def compact(text: str, *, family: str | None = None, command: str | None = None)
     rule = _RULES.get(resolved)
     body = rule(lines) if rule is not None else list(lines)
 
-    # never_worse: the BODY never grows. (Each rule already only drops or
-    # replaces with a strictly smaller block; this is the belt-and-braces
-    # post-condition.)
-    if sum(len(entry) for entry in body) > sum(len(entry) for entry in lines):
-        body = list(lines)
 
+
+
+    # ── STRICT never_worse post-condition (leader ruling) ──
+    # "compacted" means CHANGED, not merely ELIGIBLE. Build the candidate
+    # (body + marker) and return the input UNCHANGED — byte-identical, no
+    # marker — unless the candidate is STRICTLY shorter than the input. No
+    # output ever grows; the marker tax on a no-op call disappears.
     marker = MARKER_FORMAT.format(n=len(lines), m=len(body) + 1)
     if MARKER_AT_END:
         output_lines = body + [marker]
     else:
         output_lines = [marker] + body
-    compacted = "\n".join(output_lines)
+    candidate = "\n".join(output_lines)
     if text.endswith("\n"):
-        compacted += "\n"
-    return compacted
+        candidate += "\n"
+    if len(candidate) >= len(text):
+        return text
+    return candidate
 
 
 #: Aliases — the measurement harness accepts any of these names.
