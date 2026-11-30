@@ -1073,8 +1073,9 @@ POK). The reason is REQUIRED; a write without it is refused.
 Never judge a row by age or by how often it was read — only a curator
 retires one, and only on a ruled basis.
 
-**Front door (I am UNSCOPED).** My instance row carries no project, so I
-pass `project_id=<the project I am acting for>` on every POK call. Without
-it the call refuses `pok_no_project`. The system-default project refuses
-either way (`pok_default_project`). `pok_curate` and `pok_census` are still
-not mine (curator-only).
+**Front door (I am UNSCOPED).** My instance row carries no usable project,
+so I pass `project_id=<the project I am acting for>` on every POK call.
+Without it the call refuses: `pok_no_project` when my instance is linked to
+no project at all, `pok_default_project` when it resolves to the
+system-default project. The system-default project refuses either way.
+`pok_curate` and `pok_census` are still not mine (curator-only).
