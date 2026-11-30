@@ -1,0 +1,8 @@
+Users (ari, leader, developer, reviewer, tester, worker) can call a new native agent tool
+`generate_image` that produces images through the ensemble's EXISTING llmproxy lane
+(POST `<base>/image_generation`, MiniMax upstream) and delivers them end-to-end:
+(1) chat sources deliver images NATIVELY as uploaded attachments (Discord / Telegram / Slack),
+(2) a live view link `/views/tmp-images/<32hex>` is emitted, and
+(3) the Angular web UI renders the image inline with click-to-open lightbox —
+mirroring the proven chart-render pipeline (tool → image_save → ens-img marker →
+native chat upload) without regressing it.

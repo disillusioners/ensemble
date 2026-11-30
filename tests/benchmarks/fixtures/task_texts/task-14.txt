@@ -1,0 +1,1 @@
+Reform the `inner_soul` tool to prevent misuse: stop it from accepting project state content (git operations, task progress, deployment info) and instead reject with helpful hints pointing to `project_history_add()` and `experience()`. Add clear decision-table guidance to agent prompts.

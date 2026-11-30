@@ -1,0 +1,6 @@
+Grow the landed default-OFF central-metrics lane into the v1 system: **ONE** native query door over the
+metric registry (three JSON routes under the existing `/api/metrics` family) with an in-RAM trend buffer,
+wired to the adjudicated **16-of-26-family** extension subset and a **zero-dependency** FE charts page —
+while the shipped Prometheus-text exposure and the `:9798` listener contracts stay **structurally
+identical** to base (modulo the enumerated 3-carrier value-delta allowlist — AM-16), the migration
+count stays at zero, the dependency count stays at zero, and **no live promote happens in this lane**.

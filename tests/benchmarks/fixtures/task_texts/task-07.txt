@@ -1,0 +1,1 @@
+Create a new `db` tool category that gives agents (coder, devops, tester) the ability to manage named external database connections and execute read-only PostgreSQL SELECT queries against them. This is an agent-facing tool — **NOT** related to the ensemble's internal database.

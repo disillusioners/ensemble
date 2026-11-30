@@ -1,0 +1,2 @@
+# Phase 6 Final Validation — Type Consistency & Final Polish
+**Scope**: Standardize `Optional[T]` → `T | None` and `Union[A, B]` → `A | B` across all daemon/ files. NO logic changes.

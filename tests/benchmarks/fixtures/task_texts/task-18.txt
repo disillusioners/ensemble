@@ -1,0 +1,1 @@
+Next: iteration 002 opens on a folded artifact set. Re-dispatch fresh workers; zero history passed.

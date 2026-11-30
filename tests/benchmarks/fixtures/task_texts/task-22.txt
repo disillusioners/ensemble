@@ -1,0 +1,2 @@
+# Test Report: Instance Sidebar Scrolling Fix
+**Task**: Fix instance sidebar scrolling on chat page

@@ -1,0 +1,9 @@
+Let a user **paste an image from clipboard** into the web chatbox. The image uploads to a
+daemon-owned tmp store (`data/tmp_images/`), a **stable URL ref** is persisted for display, and the
+**image-reader agent converts the image to text synchronously in POST, BEFORE the agent turn** —
+the chat model is never switched to vision (guaranteed **by signature**, not convention: the
+display channel never reaches `_build_message_content`). Files auto-clear after 30 days; loss is
+acceptable because the text persists. The existing data-URI multimodal path (Discord = live
+consumer) is untouched — strictly additive. Display works on **both legs** (durable + 202
+injection) via one serializer union — h4-S1 also closes the pre-existing legacy 202 images-drop
+defect as a bonus.

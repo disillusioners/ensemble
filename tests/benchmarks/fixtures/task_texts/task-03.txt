@@ -1,0 +1,7 @@
+Ensure no process spawned through the bash tool can outlive its sanctioned cleanup
+opportunities: every bash-tool process group is durably attributable at spawn, and every
+cleanup point (instance terminal transitions, terminate, daemon shutdown, one-shot boot
+reconcile) reaps leak survivors — including groups whose direct child already exited
+(Path A, the 2026-10-31 incident), setsid/job-control escapees (Paths B/C/D), and
+groups stranded across a daemon restart (Path F) — while the sanctioned restart
+supervisor lane remains structurally untouchable.
