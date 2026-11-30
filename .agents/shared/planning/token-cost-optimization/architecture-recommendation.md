@@ -31,7 +31,7 @@ The architecture delivers a **four-seam token-budget enforcement pipeline**, ent
 | **Persistent Context** (per agent) | ~19,696 tokens | ~9,260 tokens | **~53%** (~10,436 tok delta) | Progressive disclosure (P3: 6,240 $\to$ 900 — **6,240 is an ESTIMATE**, superseded by the measured 6,905 tok o200k_base / 6,864 tok cl100k_base full block; see phase1a-plan.md) + metadata absolute cap (P1: 4,096 $\to$ 1,500) + turn-1 skill dedup (2,500 $\to$ 0) |
 | **Tool Schemas** (Leader, 105 tools) | 24,093 tokens | ~4,500 tokens | **81.3%** | Two-Tier Tool Registry (Hybrid Seed + 7-Day Telemetry): 12 core tools bound + dynamic dispatcher |
 | **Tool Schemas** (Wanderer + MCP) | ~40,000 tokens | ~4,500 tokens | **~89%** (~80% aggregate; 81.3% on leader, 82.4% on wanderer) | 73+ MCP tools routed via `execute_tool(name, args)` |
-| **Command Output** (Heavy test/build) | ~37,500 tokens (150k chars) | ~5,600–13,100 tokens | **65–85%** | Domain-keyed heuristic state machine + unconditional tail net (`head 15k + tail 12k`) |
+| **Command Output** (Heavy test/build) | ~37,500 tokens (150k chars) | ~5,600–13,100 tokens | **65–85% — PARTLY SUPPORTED (pytest) / REFUTED (git)** (measured, per family): pytest **~60–85 %** · pytest `--collect-only` **~100 % of the node-list payload** (≈39 % of corpus tokens) · git diff **~3 % ONLY** (the `del` payload is 88.5 % of the family and IS the change) · grep **~4 %** without a per-file cap · ls/find **NO MEASURED BASIS** · git status/log **UNMEASURED** (zero corpus files). **Every figure is CORPUS-RELATIVE (a test-runner corpus), NOT fleet-relative.** Restatement + receipts: **phase1b-plan.md §1.2 / §1.5 / §8** | Domain-keyed heuristic state machine + unconditional tail net (`head 15k + tail 12k`); the **domain compactor runs BEFORE the tail net** (phase1b-plan.md §5.1) |
 | **proc_logs Output** (Worst-case) | ~100,000 tokens (5,000 lines) | ~7,500 tokens | **~92%** | Tail-preserving line cap + ANSI stripping + domain compactor |
 | **Historical ToolMessages** | 5,000–50,000 tokens/session | Target: ~250 tokens (stubbed) | **~95%** | Read-time content stubbing ($N \ge 2$ turns), preserving `tool_call_id` pairing |
 | **Token Counting CPU Latency** | 637 ms / 150 msgs (845 ms / 510 msgs; 122.9 ms / 75 msgs probe) | Target: < 10 ms | **> 12×** | Message-content blake2b memoization (`ENSEMBLE_TOKEN_COUNT_MEMOIZE`) |
@@ -252,7 +252,7 @@ The compactor is a pure-Python post-processing middleware module: `daemon/tools/
                │
                ▼
   Tempfile / Ring Buffer Read 
-  (bash.py:1788 / proc_tools.py:2741)
+  (bash.py:1787-1799 / proc_tools.py:2761)
                │
                ▼
   ┌─────────────────────────────────────────────────────────────┐
@@ -278,12 +278,14 @@ The compactor is a pure-Python post-processing middleware module: `daemon/tools/
                      ToolMessage Construction
 ```
 
+**ORDER (binding — leader ruling R4, 2026-11-30): the DOMAIN compactor runs BEFORE `_tail_truncate`.** The tail net is a **blind positional cut** (head 15k + tail 12k of a 150k-char output ⇒ ~82 % dropped positionally) and the pytest `=== FAILURES ===` block sits **mid-output** ⇒ the net would swallow it, violating `plan-overview.md:175` (failure visibility). The order costs **no extra memory** — the full output string is already resident at `bash.py:1799` / `proc_tools.py:2761`. `_tail_truncate` remains the **unconditional final safety net** (Phase 0's anti-front-slice rule). Full receipt: **phase1b-plan.md §5.1**.
+
 #### Precise Insertion Seams
 1. **`daemon/tools/bash.py`:**
-   - *Line 1798:* Output parts joined (`content = "\n\n".join(output_parts)`). If `timed_out` (line 1800), compactor processes captured text before appending the timeout banner.
-   - *Lines 1818–1819:* Legacy front-slicing condition (`if len(content) > 150000:`) and slice (`truncated = content[:150000] + ...`) are **permanently eliminated**. The compactor replaces `content` at line 1798 before any truncation checks.
+   - *Lines 1787–1799:* capture and assembly — stdout bytes read at `:1787`; `EXIT CODE: {proc.returncode}` appended to `output_parts` at `:1798`; `content = "\n\n".join(output_parts)` at `:1799` (**the full output string is resident here**). The **domain** compactor is inserted BETWEEN `:1799` and the existing `compact_bash_output(content)` at `:1825`. If `timed_out`, compaction runs on the captured text before the timeout banner is appended.
+   - *Lines 1818–1826:* **STALE REF — the legacy front-slicing condition is GONE** (Phase 0 replaced it): this range now carries the QW2 comment plus `content = compact_bash_output(content)` at `:1825`. The 150,000-char front-slice and its `content[:150000]` slice are **permanently eliminated**.
 2. **`daemon/tools/proc_tools.py`:**
-   - *Line 2741:* In `proc_logs`, immediately after `body = await manager._get_recent_lines(...)`. Replaces `body` with compacted text.
+   - *Line 2761:* In `proc_logs`, immediately after `body = await manager._get_recent_lines(info, n)` — **the full body is resident here**. The **domain** compactor is inserted BETWEEN `:2761` and the existing `body = tail_truncate(body, max_lines=None)` at `:2772` (the per-call line cap `n = min(n, proc_logs_line_cap())` is at `:2748`).
 3. **`daemon/compaction.py` (Emergency Truncation Paths):**
    - Front-slice slices at lines 1755, 1798, 1810, 1958, 1976 are converted in Wave 1 to head+tail truncation via `daemon/tools/_tail_truncate.py`, ensuring tail preservation across the entire engine.
 
@@ -307,7 +309,7 @@ Command strings are parsed via `shlex.split(cmd)`. Detection inspects `os.path.b
 | Domain | Detector Predicate | State Machine & Reduction Actions |
 |---|---|---|
 | **pytest (pass)** | `argv0 in ("pytest", "py.test")` or `(argv0 in ("python", "python3") and argv[1:3] == ["-m", "pytest"])` or `argv0.startswith("pytest-")`<br>*and* output matches `(\d+) passed` without failures. | **Collapse to single line:**<br>`Pytest: {N} passed in {X.XXs} ({K} warnings)`<br>Drops: progress dots, captured stdout/stderr, warnings summary. **99% reduction.** |
-| **pytest (fail)** | Same detector, but exit code `rc != 0` or output contains `FAILED`. | **Extract diagnostic signals:**<br>- Preserves: failure headers `FAILED tests/...::test_x`, traceback line `file.py:line`, exact assertion lines starting with `E `.<br>- Preserves: final summary `N failed, M passed in Xs` and `EXIT CODE: {rc}`.<br>- Hides: captured stdout/stderr sections and warnings summary. **65–85% reduction.** |
+| **pytest (fail)** | Same detector, but exit code `rc != 0` or output contains `FAILED`. | **Extract diagnostic signals:**<br>- Preserves: failure headers `FAILED tests/...::test_x`, traceback line `file.py:line`, exact assertion lines starting with `E `.<br>- Preserves: final summary `N failed, M passed in Xs` and `EXIT CODE: {rc}`.<br>- Hides: captured stdout/stderr sections and warnings summary. **65–85% reduction — HISTORICAL; PARTLY SUPPORTED (pytest) / REFUTED (git); per-family restatement: phase1b-plan.md §1.2/§1.5/§8.** |
 | **git diff** | `argv0 == "git" and argv[1] == "diff"` | **Hunk context budgeting:**<br>- Preserves: `diff --git`, `---/+++`, `@@` hunk headers, changed lines (`+`/`-`).<br>- Caps: maximum 2–3 unchanged context lines per hunk; maximum 100 lines per hunk; maximum 400 lines total.<br>- Appends recovery hint: `[diff truncated: N hunks omitted — rerun with git diff -U1 or target specific file]` |
 | **git status** | `argv0 == "git" and argv[1] == "status"` | **Porcelain-style filtering:**<br>- Strips: all `hint:` advice lines and verbose clean-working-tree text.<br>- Preserves: branch headers (`## main...origin/main`), detached HEAD, rebase/merge conflict headers (`UU`, `AA`). |
 | **git log** | `argv0 == "git" and argv[1] == "log"` | **Commit bounding:**<br>- Enforces max 10 commits if unbounded.<br>- Single-line format compaction (`%h %s (%ar)`).<br>- Caps commit message body to 3 lines max per commit. |
@@ -664,7 +666,7 @@ Every architectural capability is governed by an environment kill switch. **All 
 |---|---|---|---|---|---|
 | `ENSEMBLE_SLIM_TOOL_DOCSTRINGS` | `1` | `1` | Docstrings revert to full legacy descriptions via `_full_doc_` swap | None | +5,619 schema tokens/turn |
 | `ENSEMBLE_BASH_COMPACT` | `1` | `1` | Disables ANSI strip and line cap; head+tail truncation ALWAYS retained | None | Loss of ANSI stripping; un-capped line count |
-| `ENSEMBLE_OUTPUT_COMPACTOR` | `1` | `1` | Disables domain heuristics & ANSI strip; falls back to tail net | None | Command outputs cost 65–85% more tokens; tail preserved |
+| `ENSEMBLE_OUTPUT_COMPACTOR` | `1` | `1` | Disables domain heuristics & ANSI strip; falls back to tail net | None | Command outputs cost 65–85% more tokens (HISTORICAL; PARTLY SUPPORTED (pytest) / REFUTED (git) — see phase1b-plan.md §1.2/§1.5/§8); tail preserved |
 | `ENSEMBLE_OUTPUT_COMPACTOR_DISABLE` | `""` | e.g. `"pytest"`| Disables named domain heuristic state machines | None | Selected domains revert to tail net |
 | `ENSEMBLE_BLUEPRINT_PROGRESSIVE` | `1` | `1` | Injects full verbatim ~25k-char Blueprint block | None | +5,340 context tokens/instance |
 | `ENSEMBLE_SKILL_DEDUP_TURN1` | `1` | `1` | BM25 search does not exclude auto-load skills | None | +2,500 duplicate tokens on turn 1 |
@@ -730,8 +732,8 @@ To guarantee the **Single-Ownership invariant (REJECT-grade)**, every codebase f
   Wave 1 (Phase 1: Compactor, History & Identity)
   ├── daemon/tools/_compactor_constants.py (new module: shared marker constants)
   ├── daemon/tools/_output_compactor.py (new module: domain heuristic state machines)
-  ├── daemon/tools/bash.py (sequential edit: wires compactor into line 1798)
-  ├── daemon/tools/proc_tools.py (sequential edit: wires compactor into line 2741)
+  ├── daemon/tools/bash.py (sequential edit: wires the domain compactor between line 1799 and line 1825)
+  ├── daemon/tools/proc_tools.py (sequential edit: wires the domain compactor between line 2761 and line 2772)
   ├── daemon/compaction.py (adopts _tail_truncate.py on front-slice paths 1755, 1798, 1810, 1958, 1976)
   ├── daemon/loader.py (message-content memoization _MESSAGE_TOKEN_CACHE)
   ├── daemon/graph.py (sequential edit 1: read-time historical ToolMessage stubbing & precall gate)

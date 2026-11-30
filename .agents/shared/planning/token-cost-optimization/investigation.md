@@ -42,7 +42,7 @@ The agents-ensemble daemon spends tokens across four independent surfaces: comma
 
 | Lever | Surface | Tokens saved (per turn / per instance) | Risk | Effort |
 |-------|---------|----------------------------------------|------|--------|
-| A. Python output compactor (bash.py + proc_tools.py) | command output | 65–85% of test/build/git output (≈20k–30k tokens per heavy call) | Low | Medium |
+| A. Python output compactor (bash.py + proc_tools.py) | command output | 65–85% of test/build/git output (≈20k–30k tokens per heavy call) — HISTORICAL; PARTLY SUPPORTED (pytest) / REFUTED (git), see phase1b-plan.md §1.2/§1.5/§8 | Low | Medium |
 | B. Blueprint progressive disclosure (P3) | context injection | ~5,340 tokens/instance | Low | Low |
 | B. Turn-1 skill dedup | context injection | ~2,500 tokens | Low | Low |
 | B. Metadata absolute cap + role-gated allowlist (P1) | context injection | ~2,600 tokens (**ESTIMATE — verify with Phase-0 measurement harness**) | Medium | Medium |
@@ -60,7 +60,7 @@ Numbers are per-turn, per-instance unless marked. "Projected" assumes all recomm
 
 | Surface | Today | Projected | Delta | % |
 |---------|-------|-----------|-------|---|
-| Command output (heavy test/build call) | ~37,500 tok | ~5,600–13,100 tok | 24,400–31,900 | 65–85% |
+| Command output (heavy test/build call) | ~37,500 tok | ~5,600–13,100 tok | 24,400–31,900 | 65–85% (HISTORICAL; PARTLY SUPPORTED (pytest) / REFUTED (git) — see phase1b-plan.md §1.2/§1.5/§8) |
 | Persistent context (blueprint + metadata + skills) | 19,696 tok | 9,260 tok | ~10,436 | ~53% |
 | Tool schemas (leader, no MCP; full OpenAI schema JSON, `sort_keys+compact`, `cl100k_base`) | 24,093 tok | ~4,500 tok | ~19,593 | 81.3% |
 | Tool schemas (wanderer, with MCP) | 25,551 + 12k–18k ≈ 40k tok | ~4,500 tok | ~35,500 | ~89% |
@@ -116,7 +116,7 @@ rtk (https://github.com/rtk-ai/rtk) is a Rust CLI proxy reporting 60–90% token
 |--------|-------------|------|------|---------|
 | (1) Native rtk binary | Install rtk on the host, invoke as proxy | Proven 60–90% reduction (externally sourced / unverified locally); battle-tested heuristics | Requires host binary install (violates self-install philosophy); multi-arch maintenance; BUSL engine licensing (external, unverified locally); breaks on hosts without the binary | Rejected |
 | (2) Shell wrapper | Alias/wrapper injecting rtk into the shell | No new binary in daemon process | **Broken:** `create_subprocess_shell` runs `/bin/sh` (dash), bypassing `.bashrc` aliases; `create_subprocess_exec` bypasses the shell entirely. Bash-only syntax (`${PIPESTATUS[0]}`) fails under dash | Rejected |
-| (3) Custom Python output compactor middleware in `daemon/tools/_output_compactor.py` | Pure-Python post-processing of captured stdout/stderr | Zero host prerequisites; intercepts both exec and shell paths; <2ms overhead; tail-preserving truncation (head 15k + tail 12k); 65–85% reduction on test/build/git outputs; no license | Must be maintained in-repo; heuristic quality depends on implementation | **Winner** |
+| (3) Custom Python output compactor middleware in `daemon/tools/_output_compactor.py` | Pure-Python post-processing of captured stdout/stderr | Zero host prerequisites; intercepts both exec and shell paths; <2ms overhead; tail-preserving truncation (head 15k + tail 12k); 65–85% reduction on test/build/git outputs — HISTORICAL; PARTLY SUPPORTED (pytest) / REFUTED (git), per-family restatement in phase1b-plan.md §1.2/§1.5/§8; no license | Must be maintained in-repo; heuristic quality depends on implementation | **Winner** |
 
 ### 2.4 Recommendation, expected savings, risks
 
@@ -132,7 +132,7 @@ rtk (https://github.com/rtk-ai/rtk) is a Rust CLI proxy reporting 60–90% token
 
 **Kill switches (INV-9 / Tail Preservation):** `ENSEMBLE_BASH_COMPACT=0` is the active kill switch, disabling ONLY the ANSI strip and per-domain line cap; **head+tail truncation is ALWAYS on and cannot be switched off**. (Note: `ENSEMBLE_BASH_TAIL_PRESERVE` is an anti-pattern guard / rejected toggle, not an active switch — there is NO switch that reverts head+tail to legacy front-slicing).
 
-**Expected savings:** 65–85% on test/build/git output; a heavy pytest run that today costs ~37,500 tokens drops to ~5,600–13,100 tokens. ANSI stripping alone is typically 5–15%.
+**Expected savings:** 65–85% on test/build/git output; a heavy pytest run that today costs ~37,500 tokens drops to ~5,600–13,100 tokens. ANSI stripping alone is typically 5–15%. **Restated 2026-11-30 (per-family, measured, CORPUS-RELATIVE — the 65–85% figure above is PARTLY SUPPORTED for pytest and REFUTED for git; see `phase1b-plan.md` §1.2/§1.5/§8 — this line is dated evidence otherwise unchanged):** pytest ~60–85 % · pytest `--collect-only` ~100 % of the node-list payload (≈39 % of corpus tokens) · git diff ~3 % only · grep ~4 % without a per-file cap · ls/find no measured basis · git status/log unmeasured (zero corpus files).
 
 **Risks:**
 
@@ -454,7 +454,7 @@ These front-slice Tool/Human messages to 2,000 chars (4,000 for Human), discardi
 | POK bound | 2,900 chars / ~700 tokens | finding D |
 | RAG memory bound | 2,000 tokens | finding D |
 | Compactor overhead | <2 ms | finding A |
-| Compactor reduction | 65–85% (test/build/git) | finding A |
+| Compactor reduction | 65–85% (test/build/git) — HISTORICAL; PARTLY SUPPORTED (pytest) / REFUTED (git), see phase1b-plan.md §1.2/§1.5/§8 | finding A |
 | Output compactor truncation | head 15k + tail 12k | finding A |
 
 ### 8.3 External sources cited
