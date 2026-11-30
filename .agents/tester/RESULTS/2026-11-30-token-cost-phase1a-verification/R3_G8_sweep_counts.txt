@@ -1,0 +1,401 @@
+==========================================================================================================
+GATE G8 ROUND 3 — absolute-host-path / identifier sweep
+==========================================================================================================
+GATE TIP  = 83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a  (the tip named in the commission)
+LIVE HEAD = ad5c6342665ed962eb8dacef45807920eb482c03  (advanced 2 docs-only commits beyond the gate tip)
+BASE      = 10f4a0261ae36d4c45f89af8c7006846d11a0e49  (== origin/latest)
+OLD TIP   = d1b7b0f8e98c8999888b4e2b4341ef86becc6970  (round-1/round-2 tip)
+SCOPE     = COMMITTED content only (git grep/diff/show against the gate tip); working tree NOT swept
+
+C6 literals extracted from tests/benchmarks/fixtures/blueprints/real-matched-set.json at the gate tip:
+   <blueprint-id-1>
+   <blueprint-id-2>
+   <blueprint-id-3>
+   <blueprint-id-4>
+   <blueprint-id-5>
+row_count=5  scrubbed=True  scrub_pattern_set=tc-p1a-fixture-scrub-v1  source_sha256=3185fcf5de38d6528c80753f97d75ae1203c67b700a224ef320dbcc41272ceda
+count of '<blueprint-id-' occurrences in fixture = 5
+
+----------------------------------------------------------------------------------------------------------
+PER-CLASS x PER-SCOPE COUNT TABLE
+----------------------------------------------------------------------------------------------------------
+class | S1 tip tree (total | by top-level dir)               | S2 diff added lines (total | by dir)                 | S3 evidence set
+C1    |   7473 | daemon=0 tests=43 .agents=7398 scripts=6 agents=2 other=24 |    335 | daemon=0 tests=1 .agents=334 scripts=0 agents=0 other=0 | 0
+C2    |  18850 | daemon=5 tests=146 .agents=18536 scripts=39 agents=2 other=122 |    602 | daemon=0 tests=3 .agents=599 scripts=0 agents=0 other=0 | 0
+C3    |   7317 | daemon=13 tests=324 .agents=6555 scripts=12 agents=13 other=400 |    762 | daemon=0 tests=0 .agents=762 scripts=0 agents=0 other=0 | 0
+C4    |  28997 | daemon=33 tests=450 .agents=28323 scripts=0 agents=0 other=191 |    678 | daemon=0 tests=0 .agents=678 scripts=0 agents=0 other=0 | 0
+C5    |    455 | daemon=32 tests=35 .agents=383 scripts=0 agents=5 other=0 |    344 | daemon=10 tests=9 .agents=325 scripts=0 agents=0 other=0 | 0
+C6    |     45 | daemon=0 tests=5 .agents=40 scripts=0 agents=0 other=0 |     45 | daemon=0 tests=5 .agents=40 scripts=0 agents=0 other=0 | 5 [real-matched-set.json:5]
+
+S3 evidence set = 36 committed files:
+   .agents/shared/planning/token-cost-optimization/phase0_baseline_tokens.json    0
+   .agents/shared/planning/token-cost-optimization/phase0_current_tokens.json     0
+   .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json   0
+   .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json    0
+   .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json 0
+   tests/benchmarks/fixtures/blueprints/real-matched-set.json                     {'C6': 5}
+   tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json               0
+   tests/benchmarks/fixtures/task_texts/manifest.json                             0
+   tests/benchmarks/fixtures/task_texts/task-01.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-02.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-03.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-04.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-05.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-06.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-07.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-08.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-09.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-10.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-11.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-12.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-13.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-14.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-15.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-16.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-17.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-18.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-19.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-20.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-21.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-22.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-23.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-24.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-25.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-26.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-27.txt                               0
+   tests/benchmarks/fixtures/task_texts/task-28.txt                               0
+
+S3 HITS — EVERY hit, path:line + <=120-char excerpt:
+   [C1] 0 hit(s)
+   [C2] 0 hit(s)
+   [C3] 0 hit(s)
+   [C4] 0 hit(s)
+   [C5] 0 hit(s)
+   [C6] 5 hit(s)
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:116:       "id": "<blueprint-id-1>",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:175:       "id": "<blueprint-id-2>",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:256:       "id": "<blueprint-id-3>",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:282:       "id": "<blueprint-id-4>",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:335:       "id": "<blueprint-id-5>",
+
+----------------------------------------------------------------------------------------------------------
+THE REVERT CHECK — 11 files reverted by fa8609afd
+----------------------------------------------------------------------------------------------------------
+revert commit: 'fa8609afda729f834a7d513cb7bec99bff874644 revert "chore(token-cost): scrub absolute host paths from daemon sources"'
+path                                                                           diff BASE..TIP         base blob sha == tip blob sha
+daemon/auth/cookie.py                                                          EMPTY (byte-identical) YES (c45ec5260bf2)
+daemon/migrations/README.md                                                    EMPTY (byte-identical) YES (3ef5a5ce3a4b)
+daemon/plugin_subsystem/opendesign/compose_brief.py                            EMPTY (byte-identical) YES (2f9fbc2f44fd)
+daemon/plugin_subsystem/opendesign/lint.py                                     EMPTY (byte-identical) YES (9e9ad25fd0cf)
+daemon/plugin_subsystem/sync_runner.py                                         EMPTY (byte-identical) YES (2112a4ce7b70)
+daemon/routers/live_views.py                                                   EMPTY (byte-identical) YES (41e42c9919e4)
+daemon/routers/maintenance_origin_guard.py                                     EMPTY (byte-identical) YES (e4450f783d19)
+daemon/routers/vscode_proxy.py                                                 EMPTY (byte-identical) YES (e75ca05517aa)
+daemon/services/live_views/assets/mermaid/PROVENANCE.md                        EMPTY (byte-identical) YES (e350ccc005bf)
+daemon/services/maintenance.py                                                 EMPTY (byte-identical) YES (c0d8d36a6e73)
+daemon/tools/upgrade_tools.py                                                  EMPTY (byte-identical) YES (3a8244010c93)
+
+files NOT byte-identical to base: NONE
+
+C1-C4 hits contributed by the 11 reverted files (at gate tip, all base-attributed):
+   C1 = 0
+   C2 = 5
+      daemon/plugin_subsystem/opendesign/compose_brief.py:11: ``/home/nea/services/opendesign/node_modules/open-design-mcp/dist/src/tools/compose-brief.js``
+      daemon/plugin_subsystem/opendesign/lint.py:11: ``/home/nea/opt/open-design/apps/daemon/src/lint-artifact.ts`` plus
+      daemon/plugin_subsystem/sync_runner.py:988:         # ``/home/nea/opt/open-design`` as the working upstream for
+      daemon/services/live_views/assets/mermaid/PROVENANCE.md:13:     /home/nea/.nvm/versions/node/v24.21.0/lib/node_modules/@mermaid-js/mermaid-cli/node_modules/mermaid/dist/mermaid.min
+      daemon/tools/upgrade_tools.py:372: #                 HOME/<name> (e.g. /home/nea/agents-ensemble);
+   C3 = 7
+      daemon/auth/cookie.py:258:        ``Origin: http://localhost:4199``; it cannot make its peer
+      daemon/migrations/README.md:33: curl http://localhost:8079/api/migrations/status
+      daemon/migrations/README.md:339: curl http://localhost:8079/api/migrations/status
+      daemon/migrations/README.md:376: curl -X POST http://localhost:8079/api/migrations/rollback/20240101_000001
+      daemon/routers/live_views.py:1721:     * ``localhost:9797`` / ``127.0.0.1:9797`` → single colon ⇒ the
+      daemon/routers/maintenance_origin_guard.py:39:        the daemon sees ``Origin: http://localhost:4199``.
+      daemon/routers/vscode_proxy.py:670:     determines the encoded host (e.g. ``localhost:8079`` →
+   C4 = 1
+      daemon/services/maintenance.py:378: MAINTENANCE_SYSTEM_PROJECT_ID = "71931ae0-0f25-5fbf-853b-2a78cc978d7e"
+
+BASE-SIDE PROOF — one example per class, quoted from the BASE tree (10f4a0261):
+   [C2] 10f4a0261ae36d4c45f89af8c7006846d11a0e49:daemon/plugin_subsystem/opendesign/compose_brief.py:11:``/home/nea/services/opendesign/node_modules/open-design-mcp/dist/src/tools/compose-
+   [C3] 10f4a0261ae36d4c45f89af8c7006846d11a0e49:daemon/auth/cookie.py:258:       ``Origin: http://localhost:4199``; it cannot make its peer
+   [C4] 10f4a0261ae36d4c45f89af8c7006846d11a0e49:daemon/services/maintenance.py:378:MAINTENANCE_SYSTEM_PROJECT_ID = "71931ae0-0f25-5fbf-853b-2a78cc978d7e"
+   [C1] 0 hits in the reverted set (all 11 are daemon/ files; C1 lives in .agents/ docs).
+        tree-wide base example: 10f4a0261ae36d4c45f89af8c7006846d11a0e49:.agents/approver/active.md:3:Plan: liveness-instrument-truth (.agents/shared/planning/liveness-instrument-truth/: plan-overview.md 1305 + p
+
+----------------------------------------------------------------------------------------------------------
+CORPUS / FIXTURE RE-INTRODUCTION CHECK
+----------------------------------------------------------------------------------------------------------
+fixture tests/benchmarks/fixtures/blueprints/real-matched-set.json at gate tip:
+   sha256(content) = 1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd
+   git blob sha    = 24a035bb29afe2086af06b08875ceee13ef6ff75
+   '<blueprint-id-' occurrences = 5 ; row_count = 5
+   scrub fields: scrubbed=True ; scrub_pattern_set=tc-p1a-fixture-scrub-v1 ; scrub_pattern_set_classes=['absolute_worktree_path', 'absolute_host_path', 'host_port_literal', 'bare_port_number', 'ipv4_literal', 'uuid', 'blueprint_row_id', 'blueprint_id_in_text']
+   corpus files swept = 29 ; C1-C6 hits total = 0 {}
+
+----------------------------------------------------------------------------------------------------------
+COMMITTED BLOB SHAS — evidence set at gate tip (git blob sha1 + sha256(content))
+----------------------------------------------------------------------------------------------------------
+mode   git blob sha                             sha256(content)                                                  path
+100644 f64ba8069c4f47ed33e32bf413c17a5ad6f7a2ad faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748 .agents/shared/planning/token-cost-optimization/phase0_baseline_tokens.json
+100644 b5dbbb4d0c9bfa11a298994b68412b1210a03d41 54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec .agents/shared/planning/token-cost-optimization/phase0_current_tokens.json
+100644 3ee47aca86be5e555ff660729996e1b972db6ed5 e1f47a35ac3f3c8542b12b21545fe4c0864da9ba9e584bea0fc8fd70664ae56e .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json
+100644 4954e2bc0f79c349c57685a6b840571653faa7a0 fa6c6737d6cf23473c5e4268bf4b9d9c1a83f97958d6bac62a024e6d110f4107 .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json
+100644 6550457a22a5b9b4e65519cc7f10d43bb1128dd3 544853ffe800456bcbf2f96adbf033ec4c21d0f4447f8287fb6130a54d068621 .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json
+100644 24a035bb29afe2086af06b08875ceee13ef6ff75 1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd tests/benchmarks/fixtures/blueprints/real-matched-set.json
+100644 3813663938b908a68c12d8f5dca1e46b3379824c 93bbb235b796e020361c9cb377774cf68ff2c8ed755a34276de0edde006c3451 tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json
+100644 680ea9fe32a297b2190ff4f89bf3717598051a78 ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377 tests/benchmarks/fixtures/task_texts/manifest.json
+100644 8b150839979b29de3b41acc3069bfad31d32c725 8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc tests/benchmarks/fixtures/task_texts/task-01.txt
+100644 0bae4d43ba80a9fc36a6cb315c74f3ddad3f19c3 86f5df406428b95710bdaac14c77435f39813d5a2038d6c8c09e82e5dec6a72b tests/benchmarks/fixtures/task_texts/task-02.txt
+100644 b31c8078932f75ee8d70b225c3da726d02591e59 49aa1b00c348e4d4b2a53d5a4f9d57dbed64a67adb3375f63b3962c0df631b61 tests/benchmarks/fixtures/task_texts/task-03.txt
+100644 0819ef47c1cda07e1f9ceeb602a237386430507a 1b74a9bcd43f63b72115eaa76829c6003d3c55a10d04b228dedb97023ce13ffa tests/benchmarks/fixtures/task_texts/task-04.txt
+100644 a8fd2bd935bfc0d13a06b6063fe44d93a3100ba4 ac70295244d35e48b92ea74384a3dc88275dc0206e7633005dd2fe9372e0e53c tests/benchmarks/fixtures/task_texts/task-05.txt
+100644 52631f2c711cd485fdbb70712502a36e93902913 ce80618382034593f7defb2458714a45beb937993b24400b488228fd6ed4e6e3 tests/benchmarks/fixtures/task_texts/task-06.txt
+100644 6be56ae3e527f042b8deb92c3976455342bcaa4a 10617ebf397e83cc9458347cf49ebcdf79082eb2ec2c84a490efde1f564ad6ff tests/benchmarks/fixtures/task_texts/task-07.txt
+100644 6858756cacfd2560875760b455addaa82ece94cb 3bb529cf39a502b9f83543268e3ed727bf55195aa556f0f07a83a62c02af9cd6 tests/benchmarks/fixtures/task_texts/task-08.txt
+100644 ea0e9b64035d2e0a60fee378b66c0c066b8ba2c6 c5c0e6e291cd944313625b065aef64e5ed305cf00558d2526162bb2c349946fb tests/benchmarks/fixtures/task_texts/task-09.txt
+100644 636a70b2267c9e10b55d4039afbed9d7cdf12c17 fc9347b4523fc571b86346eea02009e8e433ffaacaf287db8753364eb3fea46f tests/benchmarks/fixtures/task_texts/task-10.txt
+100644 a43bff9a7563ded056e3fcd9bec4a2084c6fb2ae 0c4fb0c6d06a39bda81412e89208e97075f498f929c863179a24de45651de0f2 tests/benchmarks/fixtures/task_texts/task-11.txt
+100644 be95291003b9bcb296f908e48b2b46c486c4d3c9 9f57f8942db87a0c9c5c73aa390afb24b54dca2deb21c6829a917c79b566cac0 tests/benchmarks/fixtures/task_texts/task-12.txt
+100644 ace699af95ca8afdfbbf89becfc0a1f2164aa45e 7fa90abde4531f3b5b398ebeec2474a646bcdc21d389b2a506393be33c8f943a tests/benchmarks/fixtures/task_texts/task-13.txt
+100644 d00608273c9ab3490e188ca1df92410457eaec19 acd1290daa256fe9d0a380a788f41c67bb52b8e2507efeaca708133870f901e4 tests/benchmarks/fixtures/task_texts/task-14.txt
+100644 cd212bce597e84fd28de9c4fc58edea80c11e5eb 67913073db44799c5405f31e259ad3f8290070ba2f4bec6340435b6bb5d7dfb4 tests/benchmarks/fixtures/task_texts/task-15.txt
+100644 ffcae586f61c939ed9de823e8c386bfd10fccd84 bdd7304f2417f8278a515704181d37a8d29dbd47e7434db6aebe3b29eeda0322 tests/benchmarks/fixtures/task_texts/task-16.txt
+100644 dfb38cd342de0293ae34d137a5d796a679263710 1c6e01e97ba241b93a83d98ccb430e4e6a3492b5a81470b9dffb0fefb0dd944e tests/benchmarks/fixtures/task_texts/task-17.txt
+100644 b31bcd5151717ffb74da1456674674cca98fceec 48773a3967168830cfbbfbc80f201aace623fe9512c63b885bd8af6677a84ff8 tests/benchmarks/fixtures/task_texts/task-18.txt
+100644 819f7a5e5cb5b1475ed1d0da967295bbc2a6be42 0878f45437a5413fb4ad938522ec2b72d277da970d987ed9493b9a8813b9bab9 tests/benchmarks/fixtures/task_texts/task-19.txt
+100644 5f5fa0469408732ec9ce0029e706c0241d0af8ea 74af54158859fa443d5bf200021c77bdd6133d37722692ed2b87317d980721a8 tests/benchmarks/fixtures/task_texts/task-20.txt
+100644 7c50f31cf769a9cb307a05b821015ce391196207 ca439bfb76b6be396b342fb9f3624b2a4471d4142eebbc4906b99a6769f17abb tests/benchmarks/fixtures/task_texts/task-21.txt
+100644 46044e184ee31e83de43f2e63eb293fdc047f0dd 60a849bef47db11c9e22497700b67b766ebb6baf356fd6ba98e971aab8cc0f87 tests/benchmarks/fixtures/task_texts/task-22.txt
+100644 2e7ae2028bea18f9bbb28b5792b61eb33abab155 ce6b8edd082632c71fb49ea9269fea0414dc582b69142393b2033543881054ac tests/benchmarks/fixtures/task_texts/task-23.txt
+100644 89cd3bf27087432da1bdca2ff2d2cda7dcf53e04 8b000721e534fde03f88b9bdbd68fec7c4c35b7e75f708234a44292eab50bc9a tests/benchmarks/fixtures/task_texts/task-24.txt
+100644 dcd37ed1f0f7fd12bf6ac37b37ffb7a4e8769d89 2e9e24a138b75d9513a592a3abc2343bd5372ba5236661a59746e82bdece8471 tests/benchmarks/fixtures/task_texts/task-25.txt
+100644 ece48e16fd4017264f77f9334df8e0c1b9767ede bfb1373e3f2e5f470883110d90566847049d95a6944ec1289d605f300847a640 tests/benchmarks/fixtures/task_texts/task-26.txt
+100644 4d9fea0a97b921b87b7e9d10bf43d6159fd3580f d011aea915798e8781fac3c3b073dd42f9e92dcf3745404e534e195a52727281 tests/benchmarks/fixtures/task_texts/task-27.txt
+100644 2ac51a552ca6113d779e322d6e6749fce73094d9 b4540362810b88da795bbb790647a430c29e73f697da5dd6ca7e38433802369f tests/benchmarks/fixtures/task_texts/task-28.txt
+
+EXPECTED-vs-ACTUAL sha256(content) check:
+   tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json               MATCH  (93bbb235b796e020361c9cb377774cf68ff2c8ed755a34276de0edde006c3451)
+   tests/benchmarks/fixtures/task_texts/manifest.json                             MATCH  (ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377)
+   .agents/shared/planning/token-cost-optimization/phase0_baseline_tokens.json    MATCH  (faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748)
+   .agents/shared/planning/token-cost-optimization/phase0_current_tokens.json     MATCH  (54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec)
+   .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json   MATCH  (e1f47a35ac3f3c8542b12b21545fe4c0864da9ba9e584bea0fc8fd70664ae56e)
+   .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json    MATCH  (fa6c6737d6cf23473c5e4268bf4b9d9c1a83f97958d6bac62a024e6d110f4107)
+   .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json MATCH  (544853ffe800456bcbf2f96adbf033ec4c21d0f4447f8287fb6130a54d068621)
+
+----------------------------------------------------------------------------------------------------------
+CHANGED-FILE SET vs BASE at gate tip, grouped with +/−
+----------------------------------------------------------------------------------------------------------
+   [daemon/] 9 files ; +1477 / -58
+      +115    -0      daemon/_env_flag.py
+      +141    -0      daemon/_token_encoder.py
+      +15     -0      daemon/loader.py
+      +959    -0      daemon/services/_blueprint_scope.py
+      +229    -42     daemon/services/context_messages.py
+      +7      -5      daemon/services/skill_identity_dedupe.py
+      +4      -3      daemon/tools/_schema_registry.py
+      +4      -3      daemon/tools/_tail_truncate.py
+      +3      -5      daemon/tools/proc_tools.py
+   [tests/] 33 files ; +3810 / -22
+      +405    -0      tests/benchmarks/fixtures/blueprints/real-matched-set.json
+      +508    -0      tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json
+      +320    -0      tests/benchmarks/fixtures/task_texts/manifest.json
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-01.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-02.txt
+      +7      -0      tests/benchmarks/fixtures/task_texts/task-03.txt
+      +9      -0      tests/benchmarks/fixtures/task_texts/task-04.txt
+      +6      -0      tests/benchmarks/fixtures/task_texts/task-05.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-06.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-07.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-08.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-09.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-10.txt
+      +8      -0      tests/benchmarks/fixtures/task_texts/task-11.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-12.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-13.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-14.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-15.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-16.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-17.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-18.txt
+      +2      -0      tests/benchmarks/fixtures/task_texts/task-19.txt
+      +2      -0      tests/benchmarks/fixtures/task_texts/task-20.txt
+      +2      -0      tests/benchmarks/fixtures/task_texts/task-21.txt
+      +2      -0      tests/benchmarks/fixtures/task_texts/task-22.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-23.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-24.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-25.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-26.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-27.txt
+      +1      -0      tests/benchmarks/fixtures/task_texts/task-28.txt
+      +1197   -22     tests/benchmarks/measure_tokens.py
+      +1322   -0      tests/unit/test_blueprint_scope.py
+   [.agents/] 107 files ; +42950 / -18
+      +27     -0      .agents/approver/token-cost-p1a-tracking.md
+      +6      -2      .agents/shared/planning/token-cost-optimization/approach-comparison.md
+      +14     -4      .agents/shared/planning/token-cost-optimization/architecture-recommendation.md
+      +248    -0      .agents/shared/planning/token-cost-optimization/phase1a-plan.md
+      +4961   -0      .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json
+      +4961   -0      .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json
+      +4961   -0      .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json
+      +27     -12     .agents/shared/planning/token-cost-optimization/plan-overview.md
+      +19     -0      .agents/tester/PACKS.md
+      +213    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification.md
+      +548    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G1_base_collect.txt
+      +5      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G1_base_nodeids.txt
+      +66     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G1_base_run.txt
+      +548    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G1_head_collect.txt
+      +43     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G1_head_d1_collect.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G1_head_d1_run.txt
+      +5      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G1_head_nodeids.txt
+      +66     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G1_head_run.txt
+      +21     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G2_BASE_fingerprints.txt
+      +31     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G2_BASE_verbose.txt
+      +21     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G2_HEAD_fingerprints.txt
+      +31     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G2_HEAD_verbose.txt
+      +13     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G2_base_collect.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G2_base_run1.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G2_base_run2.txt
+      +13     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G2_head_collect.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G2_head_run1.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G2_head_run2.txt
+      +22     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_ac15_receipt_shas.txt
+      +4964   -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_ac15_rerun_snapshot.json
+      +2469   -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_base_probe.json
+      +1      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_base_probe_run.txt
+      +14     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_env_crosscheck.txt
+      +59     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_env_crosscheck_base.json
+      +59     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_env_crosscheck_head.json
+      +152    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_harness_ac15.txt
+      +2479   -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_head_probe.json
+      +1      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_head_probe_run.txt
+      +4331   -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_matrix.json
+      +197    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_report.txt
+      +14     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G4_teardown.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_fc9_baseline_run.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_head_vs_base_diff.txt
+      +9      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_import_check.txt
+      +109    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_provenance.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_quick_wins_run.txt
+      +1302   -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_site_diffs.txt
+      +16     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_teardown.txt
+      +109    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_truth_table_BASE.tsv
+      +1      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_truth_table_BASE_run.txt
+      +127    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_truth_table_HEAD.tsv
+      +1      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_truth_table_HEAD_run.txt
+      +40     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G5_truth_table_matrix.txt
+      +63     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6a_content.json
+      +11     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6a_content.txt
+      +38     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_FC9_base_current.txt
+      +14     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_FC9_table.txt
+      +1      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_ac10_base_harness_sha.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_ac10_phase0_keys.txt
+      +5      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_ac10_sibling_keys.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_ac11_importguard_tests.txt
+      +1      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_ac11_trap_demo.txt
+      +8      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_ac14_compact_renderer.txt
+      +258    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_ac14_context_messages_diff.txt
+      +64     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_ac14_diff_tail.txt
+      +12     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_ac17_fixture_meta.txt
+      +66     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_band_probe.txt
+      +18     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_before_shas.txt
+      +152    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_determinism_1.txt
+      +152    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_determinism_2.txt
+      +81     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_harness_baseline.txt
+      +152    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_harness_current.txt
+      +102    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_recorded_figures.txt
+      +28     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G6b_verdict.txt
+      +43     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_clone_collect.txt
+      +3      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_clone_run.txt
+      +3      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_mut_rule2_green.txt
+      +13     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_mut_rule2_red.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_mut_rule2_shas.txt
+      +3      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_mut_rule6_green.txt
+      +41     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_mut_rule6_red.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_mut_rule6_shas.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_no_xdist_check.txt
+      +2      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_provenance.txt
+      +3      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_stepC_base_absence.txt
+      +9      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G7_stepC_pathgrep.txt
+      +45     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_committed_blob_shas.txt
+      +1897   -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_s1_code_fixture_hits.txt
+      +2963   -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_s1_file_aggregates.txt
+      +205    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_supplementary_scrub_checks.txt
+      +300    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_sweep_counts.txt
+      +322    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_verdict.txt
+      +520    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8b_production_diffset.txt
+      +113    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G9_concurrency_run.txt
+      +362    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G4_analyze.py
+      +118    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G4_env_crosscheck.py
+      +389    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G4_matrix.py
+      +169    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G4_report.py
+      +1      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G5_fake_home_base.path
+      +1      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G5_fake_home_head.path
+      +1      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G5_fake_home_pytest1.path
+      +1      -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G5_fake_home_pytest2.path
+      +37     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G5_import_check.py
+      +68     -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G5_truth_table.py
+      +184    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G5_truth_table_driver.py
+      +434    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G6a_content.py
+      +124    -0      .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/G6b_band.py
+   [other] 0 files ; +0 / -0
+
+CORE-SEAM CHECK (6 paths):
+   daemon/graph.py                               0 changed — OK
+   daemon/manager.py                             0 changed — OK
+   daemon/api.py                                 0 changed — OK
+   daemon/services/instance_messaging.py         0 changed — OK
+   daemon/services/task_processor.py             0 changed — OK
+   daemon/services/job_queue_service.py          0 changed — OK
+
+git log --oneline d1b7b0f8e..83b9a7b4b (fix-round-3 commits):
+   83b9a7b4b test(token-cost): cover B1/B2 fixes, rules 3/4/5/8, and public-API scoping pins
+   d4d03c618 test(token-cost): re-capture Phase 1a receipts with AC11 module sha256 and manifest pin
+   add445024 fix(token-cost): harden harness error/atomic paths and AC11 relative-path+sha stamp
+   69e1f888f docs(token-cost): Phase 1a plan amendment — M1 Core render figure
+   67befbe08 fix(token-cost): Protocol typing, dead-code removal, and malformed-row observability
+   98f65a064 fix(token-cost): divisor-1 conservative estimator and clean encoder logging
+   b8604ae8d fix(token-cost): total full-block fallback, seam guard, and atomic rule-5 counters
+   c011a7b91 docs(token-cost): Phase 1a plan amendment — A2 env-flag import correction
+   fa8609afd revert "chore(token-cost): scrub absolute host paths from daemon sources"
+   447d20703 test(token-cost): document excerpt semantics in corpus manifest header
+   d8b82f8aa test: register Phase-1a blueprint-scope verification (T6 gate receipts)
+total commits vs base at gate tip = 39 ; at live HEAD = 41
+
+==========================================================================================================
+VERDICT
+==========================================================================================================
+PASS — 0 C1/C2/C3/C4/C5 hits in the entire evidence set (36 committed files) at the gate tip.
+       C6 = 5 hits, all the scrubbed placeholder definitions <blueprint-id-1..5> inside tests/benchmarks/fixtures/blueprints/real-matched-set.json.
+       All 11 files reverted by fa8609afd are BYTE-IDENTICAL to base (empty diff + matching blob shas).
+       Their C1-C4 hits (C1=0, C2=5, C3=7, C4=1) are base-attributed, not lane-introduced.
+
+CLASSIFICATION NOTE for S2: the round-1 G8 evidence files were COMMITTED between the old tip and
+the gate tip. Their added lines legitimately quote host paths/UUIDs (they ARE sweeps of the tree).
+They are TESTER RECEIPTS under .agents/tester/RESULTS/, not lane production artifacts and not part
+of the S3 evidence set. They explain the bulk of S2 C1/C2/C4 volume at this tip.
+
+EVIDENCE FILES (all under /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification):
+   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_verdict.txt
+   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_sweep_counts.txt
+   /home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_committed_blob_shas.txt
+
+ADDENDUM — S2 added-line attribution at the gate tip (why the S2 counts are large)
+----------------------------------------------------------------------------------
+The round-1 G8 evidence files were COMMITTED between the old tip d1b7b0f8e and the
+gate tip 83b9a7b4b. They are sweeps of the whole tree, so their added lines quote
+host paths/UUIDs verbatim. Attribution of the S2 added-line hits:
+
+  C1  335 hits / 33 files -> 31 files are .agents/tester/RESULTS/ receipts;
+       remaining: phase1a-plan.md (plan prose), tests/benchmarks/measure_tokens.py (harness code)
+  C2  602 hits / 39 files -> 36 files are .agents/tester/RESULTS/ receipts;
+       remaining: phase1a-plan.md (plan prose), .agents/tester/PACKS.md (tester doc),
+       tests/benchmarks/measure_tokens.py (harness code)
+  C3  762 hits /  6 files -> 4 files are .agents/tester/RESULTS/ receipts;
+       remaining: phase1a-plan.md (plan prose), .agents/tester/PACKS.md (tester doc)
+  C4  678 hits /  3 files -> ALL 3 are .agents/tester/RESULTS/ receipts;
+       ZERO added-line C4 hits in production code, fixtures, corpus, snapshots or calibration.
+
+Therefore NO C1-C4 added line at the gate tip comes from lane production code or
+from the S3 evidence set. All such hits are tester-receipt quotations, plan prose,
+or the harness's deliberate STALE_TREE_PREFIXES path-awareness constants.

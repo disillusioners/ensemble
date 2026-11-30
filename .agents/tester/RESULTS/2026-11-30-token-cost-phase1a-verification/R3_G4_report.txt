@@ -1,0 +1,145 @@
+GATE G4 RE-RUN (round 3) — 2x2 kill-switch matrix byte-identity
+ensemble / Token Cost Optimization Phase 1a
+NEW TIP (user-named): 83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a
+ACTUALLY RUN ON: ad5c6342665ed962eb8dacef45807920eb482c03 (docs-only descendant of 83b9a7b4;
+  diff 83b9a7b4..ad5c6342 touches only .agents/shared/planning/.../*.md, zero daemon/tests/fixtures/agents)
+====================================================================================================
+
+## 1. HEAD column digests (round-3 tip) — sha256 over the SORTED list of the 51 per-role shas
+  C1 PROG unset x SCOPE unset : c11d11a2155d54b0003f57e1b4fd11b9f82f344326060d76d8bcc1eaceb74fd9  (round-1: c11d11a2155d54b0... UNCHANGED)
+  C2 PROG unset x SCOPE 0     : b1069c8465a1fd1e5b66791c6da9b5e233a41011063d5ff611229881ad59b54c  (round-1: b1069c8465a1fd1e... UNCHANGED)
+  C3 PROG 0     x SCOPE unset : 50788a083c8c4cdae9624f63837ffe1edbe16c2de39139384c630be1a94adf88  (round-1: 50788a083c8c4cda... UNCHANGED)
+  C4 PROG 0     x SCOPE 0     : 50788a083c8c4cdae9624f63837ffe1edbe16c2de39139384c630be1a94adf88  (round-1: 50788a083c8c4cda... UNCHANGED)
+  BASE progressive-UNSET       : b1069c8465a1fd1e5b66791c6da9b5e233a41011063d5ff611229881ad59b54c  (== HEAD C2; UNCHANGED)
+  BASE progressive-0           : 50788a083c8c4cdae9624f63837ffe1edbe16c2de39139384c630be1a94adf88  (== HEAD C3 & C4; UNCHANGED)
+  Conclusion: ALL FOUR HEAD column digests and BOTH BASE column digests are
+  BYTE-IDENTICAL to round 1. The estimator change (divisor 1) did not move
+  any column.
+
+## 2. Per-cell single-render shas (reproduced independently)
+  Scoped (leader role, task-01 corpus text) : 9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b
+      reproduces the developer-reported "scoped 9ab83b80e7993b4c..."  (MATCH, full sha)
+  Compact (explorer role)                  : efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54
+      reproduces "compact efb15f7223546f1d..."  (MATCH, full sha)
+  Full verbatim (watcher role)             : 7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02
+      reproduces "full 7e4eb8171c8a908a..."  (MATCH, full sha)
+  Role/corpus mapping: scoped & full use the leader/watcher roles with the
+  committed REAL 5-blueprint fixture (sha 1bb0b335... verified) and the ONE
+  fixed corpus task text = corpus[0] = task-01.txt (sha 8fa0f916..., 664 ch,
+  unchanged from round 1). Compact uses the explorer role (tool-bearing gate).
+  The scoped render header is still "Matched Project Blueprints (scoped — 10 of
+  48 sections retained):" at 9,092 chars (UNCHANGED from round 1).
+
+## 3. AC3 re-verified (scope-OFF cells == BASE, 51/51)
+  HEAD C2 (PROG unset, SCOPE 0) vs BASE progressive-UNSET : 0/51 differ -> PASS
+  HEAD C4 (PROG 0,     SCOPE 0) vs BASE progressive-0     : 0/51 differ -> PASS
+  GR4 holds.
+
+## 4. AC15 re-verified (PROG 0 x SCOPE ON == BASE prog-0, 51/51)
+  HEAD C3 (PROG 0, SCOPE unset) vs BASE progressive-0 : 0/51 differ -> PASS
+
+## 5. DELTA CHECK (round-1 G4_matrix.json vs round-3 per-role table)
+  Source of round-1 table: git show d8b82f8aa:.agents/tester/RESULTS/.../G4_matrix.json
+  (fetched to /tmp/r1_G4_matrix.json; column digests verified against round-1 report).
+  Comparisons: 51 roles x 6 (4 HEAD cells + 2 BASE cells) = 306 (role,cell) pairs.
+  CHANGED entries: 0.
+  RESULT: The round-3 estimator change (divisor 1, _CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN
+  now 1 instead of 2) was a NO-OP for this corpus — NO role moved in ANY cell.
+  No §4.5 rule decision flipped (rule 8 oversized-paragraph threshold 2,338 stayed
+  untripped because every retained paragraph is <= 2,338 bytes even at the stricter
+  byte/1 estimate; the scoped render remains 9,092 chars / 10 of 48 sections).
+  This matches the developer's expectation stated in the re-run brief.
+
+## 6. AC15 artefact re-verification
+  Committed blob (via git show HEAD:<path> | sha256sum):
+    phase1a_progressive_off_tokens.json = 544853ffe800456bcbf2f96adbf033ec4c21d0f4447f8287fb6130a54d068621
+  Independent re-run: python tests/benchmarks/measure_tokens.py --current \
+    --blueprint-legs-progressive 0 --output /tmp/r3_ac15/r3_prog_off_snapshot.json
+    rc=0, import guard PASS, synthetic pin PASS, receivers 51.
+  Re-run sha256 = 544853ffe800456bcbf2f96adbf033ec4c21d0f4447f8287fb6130a54d068621
+  BYTE-IDENTICAL: committed artefact == re-run. PASS.
+
+## 7. Committed-receipt sha re-check (committed blobs at the new tip)
+  path                                                          expected (brief)   actual (git show HEAD)   match
+  phase1a_baseline_tokens.json        e1f47a35...56e   e1f47a35ac3f3c8542b12b21545fe4c0864da9ba9e584bea0fc8fd70664ae56e   PASS
+  phase1a_current_tokens.json         fa6c6737...107   fa6c6737d6cf23473c5e4268bf4b9d9c1a83f97958d6bac62a024e6d110f4107   PASS
+  phase1a_progressive_off_tokens.json 544853ff...621   544853ffe800456bcbf2f96adbf033ec4c21d0f4447f8287fb6130a54d068621   PASS
+  scope-trim-calibration.json        93bbb235...451   93bbb235b796e020361c9cb377774cf68ff2c8ed755a34276de0edde006c3451   PASS
+  task_texts/manifest.json           ff950bf0...377   ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377   PASS
+  phase0_baseline_tokens.json        faa029a1...      faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748   PASS
+  phase0_current_tokens.json         54ca0c07...      54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec   PASS
+  A default harness run (--current, no --output) prints
+  "no output path requested — nothing was written" and leaves every receipt
+  byte-identical (verified BEFORE/AFTER, diff empty). PASS.
+
+## 8. Population census (new tip) + per-cell split
+  Receivers: 51 (UNCHANGED from round 1).
+  meta.json files on disk: 57; '_'-prefixed skipped: 4 (_baby_template, _inner_soul,
+    _mother, _prompt_system); opt-outs: 2 (blueprinter, kb-writer); roles without meta: 0.
+  Capability split: tool-bearing 3 (explorer, tester, wanderer) + tool-less 47
+    + capability-ambiguous 1 (watcher, tools.allow: []).
+  Per-cell split (HEAD):
+    C1 (PROG unset, SCOPE unset): compact=3, scoped=47, full=1 (watcher)
+    C2 (PROG unset, SCOPE 0):     compact=3, full=48
+    C3 (PROG 0,     SCOPE unset): full=51
+    C4 (PROG 0,     SCOPE 0):     full=51
+  The 4 roles byte-identical in the scoped cell (C1 vs BASE) and WHY (§4.5):
+    explorer / tester / wanderer : NO §4.5 rule fires — the branch topology
+      (progressive and has_tool -> compact index) short-circuits them to the
+      unchanged compact renderer; the scoped path is unreachable for them.
+    watcher : §4.5 rule 7 (capability ambiguous — tools.allow empty/absent =>
+      runtime grants every tool => the scoped path refuses to trim => full
+      verbatim block). No other §4.5 rule fired for task-01 in this matrix.
+
+## 9. Provenance, teardown, logs
+  HEAD tree  : /home/nea/ensemble-src-wt-tc-p1a
+    HEAD sha  : ad5c6342665ed962eb8dacef45807920eb482c03 (docs-only descendant of
+                user-named 83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a; receipts identical)
+    resolved  : /home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py
+    import guard: PASS (under tree); scoper present; encoder published at import
+      (source=loader, via context_messages.py:275 -> loader.estimate_tokens).
+  BASE tree  : /tmp/tc-p1a-r3-matrix (scratch, REMOVED)
+    HEAD sha  : 10f4a0261ae36d4c45f89af8c7006846d11a0e49
+    resolved  : /tmp/tc-p1a-r3-matrix/daemon/services/context_messages.py (PASS)
+    scoper    : absent (pre-1a tree).
+  Teardown proof: git worktree remove rc=0; grep count = 0; dir gone;
+    WT HEAD unchanged (ad5c6342...); git status unchanged (pre-existing planner dirt
+    .agents/tidier/notes.md + untracked EVID dir only).
+  Env-at-call-time proof: all 4 HEAD cells and all 4 BASE cells re-rendered in
+    FRESH processes with the OPPOSITE ambient env -> per-role sha256 identical
+    (8/8 reproducible). See R3_G4_env_crosscheck_{head,base}.json.
+  Evidence (R3_* prefix; round-1 G4_* files UNTOUCHED):
+    R3_G4_head_probe.json / R3_G4_base_probe.json (raw 4x51 renders)
+    R3_G4_head_probe_run.txt / R3_G4_base_probe_run.txt
+    R3_G4_harness_ac15.txt (harness re-run log)
+    R3_G4_ac15_rerun_snapshot.json (byte-identical to committed artefact)
+    R3_G4_env_crosscheck_{head,base}.json + _run.txt
+    R3_G4_teardown.txt
+    R3_G4_report.txt (this file)
+    probes/R3_G4_matrix.py (sha256 7c490610e7655f700c2df4e4605da98c41dca9965d3526521ca77127ba79e275)
+    round-1 evidence preserved: G4_matrix.json, G4_report.txt, probes/G4_*.py (shas
+    in round-1 report), R3_G4_matrix.py is the only new probe.
+  Round-1 baseline table used for the delta check:
+    /tmp/r1_G4_matrix.json (fetched from git show d8b82f8aa:...; column digests
+    verified against round-1 report values before comparison).
+
+## WARNINGS (none blocking)
+  - Check (a) reading A ("all 4 HEAD cells mutually identical") is still FAIL by
+    design, exactly as in round 1: the tool-bearing column is compact (1,571 ch)
+    at PROG=UNSET and full-verbatim (27,494 ch) at PROG=0, because
+    ENSEMBLE_BLUEPRINT_PROGRESSIVE=0 is the documented master restore of the full
+    block for every role (plan §4.7). Reading B (per-progressive-state vs BASE) is
+    PASS. No change from round 1.
+  - The scoped render remains role-invariant for task-01 (all 47 share one sha)
+    because the matched set is query-gated, not agent-gated (plan §8(i)/AC13 (ii));
+    this gate does not exercise per-role divergence. Unchanged from round 1.
+  - Only `watcher` failed open for task-01; the other 7 §4.5 rules are untested
+    by this matrix (out of G4 scope). Unchanged from round 1.
+  - The divisor-1 estimator change is a NO-OP here because every retained
+    paragraph is <= 2,338 bytes; had a retained paragraph been between 2,339 and
+    4,676 bytes, rule 8 would have newly fired and flipped that role to
+    full-verbatim (and the scoped sha would have changed). Flagged for awareness
+    if the corpus or fixture changes.
+REPORT
+path">
+/home/nea/ensemble-src-wt-tc-p1a/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_report.txt

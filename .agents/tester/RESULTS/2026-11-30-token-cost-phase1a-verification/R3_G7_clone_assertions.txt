@@ -1,0 +1,13 @@
+=== checkout NAMED tip (dispatch target) ===
+checkout rc=0
+clone HEAD: 83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a
+expected  : 83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a
+HEAD MATCH: PASS
+git-dir: .git
+is-worktree (git-dir != .git means FAIL): .git
+worktree-list hits for r3-clone: 0
+branch:  (empty = detached at named tip)
+=== byte-identity of gate files: named tip vs current WT tip ===
+IDENTICAL blob  tests/unit/test_blueprint_scope.py  a59a11710a0c179b40bd1c383b0e90f815332c04
+IDENTICAL blob  daemon/services/_blueprint_scope.py  af7a4641a185909d8c133b686e9bc0540d77fd4d
+IDENTICAL blob  daemon/services/context_messages.py  d9f2ae6262e5770bb83a1236d607ce47282b314d

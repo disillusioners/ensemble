@@ -1,0 +1,38 @@
+=== /home/nea/ensemble-src-wt-tc-p1a log (last 8) ===
+8f471b45f docs(token-cost): Phase 1a plan amendment — 5th round (T6 receipts)
+83b9a7b4b test(token-cost): cover B1/B2 fixes, rules 3/4/5/8, and public-API scoping pins
+d4d03c618 test(token-cost): re-capture Phase 1a receipts with AC11 module sha256 and manifest pin
+add445024 fix(token-cost): harden harness error/atomic paths and AC11 relative-path+sha stamp
+69e1f888f docs(token-cost): Phase 1a plan amendment — M1 Core render figure
+67befbe08 fix(token-cost): Protocol typing, dead-code removal, and malformed-row observability
+98f65a064 fix(token-cost): divisor-1 conservative estimator and clean encoder logging
+b8604ae8d fix(token-cost): total full-block fallback, seam guard, and atomic rule-5 counters
+=== is named tip an ancestor of current WT tip? ===
+YES: 83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a is ancestor of WT tip
+=== commits after named tip ===
+8f471b45f docs(token-cost): Phase 1a plan amendment — 5th round (T6 receipts)
+=== does named tip exist? ===
+commit
+=== named tip subject ===
+83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a 2026-11-30 09:33:40 +0000 test(token-cost): cover B1/B2 fixes, rules 3/4/5/8, and public-API scoping pins
+=== current WT tip subject ===
+8f471b45fe15cb0d80fc227d882e09532958a3cf 2026-11-30 09:36:30 +0000 docs(token-cost): Phase 1a plan amendment — 5th round (T6 receipts)
+=== files changed named tip -> WT tip ===
+ .../architecture-recommendation.md                 |  2 ++
+ .../token-cost-optimization/phase1a-plan.md        | 31 +++++++++++++---------
+ 2 files changed, 21 insertions(+), 12 deletions(-)
+=== WT HEAD moved again during the run ===
+ad5c63426 docs(token-cost): Phase 1a plan amendment — stale-pin markers
+8f471b45f docs(token-cost): Phase 1a plan amendment — 5th round (T6 receipts)
+83b9a7b4b test(token-cost): cover B1/B2 fixes, rules 3/4/5/8, and public-API scoping pins
+d4d03c618 test(token-cost): re-capture Phase 1a receipts with AC11 module sha256 and manifest pin
+=== new commit subject ===
+ad5c6342665ed962eb8dacef45807920eb482c03 2026-11-30 09:38:48 +0000 docs(token-cost): Phase 1a plan amendment — stale-pin markers
+=== diff named-tip -> current HEAD (files) ===
+ .../architecture-recommendation.md                 |  2 ++
+ .../token-cost-optimization/phase1a-plan.md        | 33 +++++++++++++---------
+ 2 files changed, 22 insertions(+), 13 deletions(-)
+=== gate-file blob identity named-tip vs current HEAD ===
+IDENTICAL  tests/unit/test_blueprint_scope.py  a59a11710a0c179b40bd1c383b0e90f815332c04
+IDENTICAL  daemon/services/_blueprint_scope.py  af7a4641a185909d8c133b686e9bc0540d77fd4d
+IDENTICAL  daemon/services/context_messages.py  d9f2ae6262e5770bb83a1236d607ce47282b314d

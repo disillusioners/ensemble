@@ -1,0 +1,38 @@
+Tool config validation: Agent 'maintenancer': deny entry 'git_commit' is neither a known category nor a known tool
+[Memoir] ENSEMBLE_MEMOIR_ENABLED is unset — memoir surface ENABLED by default; set `ENSEMBLE_MEMOIR_ENABLED=false` to disable
+=== QW0a CURRENT ===
+schema tokens per role:
+  leader       20203
+  developer    15391
+  reviewer     17678
+  tester       19829
+target tool schema tokens:
+  spawn_instance      1365
+  send_message         363
+docstring tokens:
+  spawn_instance       109
+  send_message         104
+context blocks:
+  blueprint        tokens=    79 chars=    370
+  metadata         tokens=  2250 chars=  13805
+  skills_turn1     tokens=   242 chars=   1147
+fc9 (vs itself): PASS
+=== Phase 0 deltas (baseline -> current) ===
+schema tokens per role:
+  leader       24587 ->   20203  delta=  -4384 (-17.8%)
+  developer    19775 ->   15391  delta=  -4384 (-22.2%)
+  reviewer     22062 ->   17678  delta=  -4384 (-19.9%)
+  tester       24213 ->   19829  delta=  -4384 (-18.1%)
+target tool schema tokens:
+  spawn_instance      3097 ->    1365  delta=  -1732
+  send_message        3015 ->     363  delta=  -2652
+context blocks (tokens):
+  blueprint           4464 ->      79  delta=  -4385
+  metadata            5172 ->    2250  delta=  -2922
+  skills_turn1        1249 ->     242  delta=  -1007
+FC9 (baseline vs current):
+  leader     growth=  -4384 pct=-0.178 pass=True
+  developer  growth=  -4384 pct=-0.222 pass=True
+  reviewer   growth=  -4384 pct=-0.199 pass=True
+  tester     growth=  -4384 pct=-0.181 pass=True
+FC9: PASS

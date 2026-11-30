@@ -1,0 +1,13 @@
+-- synthetic pin from committed HEAD snapshot --
+{"actual_chars": 25161, "actual_cl100k_base_tokens": 4464, "actual_o200k_base_tokens": 4463, "actual_sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353", "expected_chars": 25161, "expected_cl100k_base_tokens": 4464, "expected_sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353", "passed": true, "render": "full verbatim (ENSEMBLE_BLUEPRINT_PROGRESSIVE=0, scope switch off)"}
+-- harness stdout pin lines (R3 current) --
+synthetic full-verbatim pin: PASS  sha256=6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353 chars=25161  cl100k_base=4464  o200k_base=4463
+-- sibling keys --
+phase1a_baseline_tokens.json present= ['blueprint_fallback_rate', 'blueprint_per_role', 'blueprint_real_set_per_role'] missing= []
+phase1a_current_tokens.json present= ['blueprint_fallback_rate', 'blueprint_per_role', 'blueprint_real_set_per_role'] missing= []
+phase1a_progressive_off_tokens.json present= ['blueprint_fallback_rate', 'blueprint_per_role', 'blueprint_real_set_per_role'] missing= []
+phase0_baseline_tokens.json present= [] missing= ['blueprint_fallback_rate', 'blueprint_per_role', 'blueprint_real_set_per_role']
+phase0_current_tokens.json present= [] missing= ['blueprint_fallback_rate', 'blueprint_per_role', 'blueprint_real_set_per_role']
+-- phase0 top-level key sets BASE vs HEAD --
+phase0_baseline_tokens.json BASE= ['basis', 'context_block_tokens', 'docstring_tokens', 'fc9_per_role', 'schema_tokens_per_role', 'target_tool_schema_tokens'] HEAD= ['basis', 'context_block_tokens', 'docstring_tokens', 'fc9_per_role', 'schema_tokens_per_role', 'target_tool_schema_tokens'] IDENTICAL= True
+phase0_current_tokens.json BASE= ['basis', 'context_block_tokens', 'docstring_tokens', 'fc9_per_role', 'schema_tokens_per_role', 'target_tool_schema_tokens'] HEAD= ['basis', 'context_block_tokens', 'docstring_tokens', 'fc9_per_role', 'schema_tokens_per_role', 'target_tool_schema_tokens'] IDENTICAL= True

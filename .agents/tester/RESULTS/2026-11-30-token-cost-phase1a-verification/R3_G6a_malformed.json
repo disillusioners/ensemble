@@ -1,0 +1,299 @@
+{
+  "tip": "83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a",
+  "head_actual": "ad5c6342665ed962eb8dacef45807920eb482c03",
+  "context_messages_file": "/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py",
+  "cases": {
+    "file_refs_int_5": {
+      "case": "file_refs_int_5",
+      "overridden_field": "file_refs=5",
+      "full_exception": null,
+      "full_render_produced": true,
+      "scoped_exception": null,
+      "scoped_kwarg_accepted": true,
+      "scoped_render_produced": true,
+      "scoper_exception": null,
+      "scoper_rule": null,
+      "scoper_malformed_rows": 1,
+      "scoper_scoped": true,
+      "real_id_present": {
+        "full": false,
+        "scoped": false
+      },
+      "malformed_leak": {
+        "full": false,
+        "scoped": false
+      },
+      "refs_lines": {
+        "full": [
+          "For more detail read: agents/, daemon/manager.py, daemon/graph.py, daemon/services/job_state_machine.py, daemon/repositories/job_queue/models.py, daemon/checkpoint_adapter.py, daemon/constants.py, daemon/migrations/versions/, daemon/sources/, daemon/tools/, daemon/tools/filesystem.py, daemon/tools/prompt_artifacts.py, daemon/tools/inner_soul.py, daemon/services/instance_lifecycle.py, daemon/services/instance_messaging.py, daemon/tools/instance.py, daemon/tools/_auth.py, daemon/cancellation.py, daemon/repositories/dependency_bus/repository.py, daemon/repositories/instance/models.py, daemon/repositories/skill/skill_bank_repository.py, daemon/services/plane_sync_service.py, daemon/clients/plane_http_client.py, daemon/plugin_subsystem/"
+        ],
+        "scoped": [
+          "For more detail read: agents/, daemon/manager.py, daemon/graph.py, daemon/services/job_state_machine.py, daemon/repositories/job_queue/models.py, daemon/checkpoint_adapter.py, daemon/constants.py, daemon/migrations/versions/, daemon/sources/, daemon/tools/, daemon/tools/filesystem.py, daemon/tools/prompt_artifacts.py, daemon/tools/inner_soul.py, daemon/services/instance_lifecycle.py, daemon/services/instance_messaging.py, daemon/tools/instance.py, daemon/tools/_auth.py, daemon/cancellation.py, daemon/repositories/dependency_bus/repository.py, daemon/repositories/instance/models.py, daemon/repositories/skill/skill_bank_repository.py, daemon/services/plane_sync_service.py, daemon/clients/plane_http_client.py, daemon/plugin_subsystem/"
+        ]
+      },
+      "verdict": "PASS",
+      "scoped_excerpt": [
+        "Matched Project Blueprints (scoped \u2014 12 of 20 sections retained):",
+        "--- Core Architecture ---",
+        "agents-ensemble is a persistent multi-agent daemon on LangGraph. Agent definitions live under `agents/{name}/`; `meta.json` supplies tools, team membership, innate skills, and paths; dynamic-skill agents add `skill-set.yaml`. Agent prompt artifacts (soul, rule, workflow, tools_note, memory, growth) are DB-versioned, not file-written: runtime writes are refused at two `daemon/tools/filesystem.py` sites by `daemon/tools/prompt_artifacts.py` `check_write`; edits run through a DB state machine with a HUMAN-SESSION-ONLY approval lane (contract: `agent-prompt-versioning`).",
+        "",
+        "`daemon/manager.py` coordinates lifecycle, repositories, queues, source adapters, MCP/OpenCode resources, tool construction, and Graph assembly. `daemon/graph.py` builds the execution graph with middleware slots for context injection, report framing, tool throttling, loop repair, and compaction; the loop breaker flags repeated tool-call patterns (threshold three), replacing looping history with a repair summary.",
+        "",
+        "Jobs expose a four-value `AdmissionState` \u2014 `QUEUED`, `ACTIVE`, `DONE`, `DEAD`. `daemon/services/job_state_machine.py` defines valid transitions: retry, dead-letter, replay, cancel, post-commit re-arm.",
+        "",
+        "PostgreSQL is primary; repositories retain SQLite compatibility. LangGraph checkpoints normalize through `daemon/checkpoint_adapter.py`; retention is bounded by `CHECKPOINT_TTL_HOURS` (168h) and swept every 24h. That window also bounds **Agent Snapshot capture availability**: capture must finish before cleanup erases the checkpoint.",
+        "",
+        "`daemon/migrations/versions/` is the schema-audit trail: ordered, checksummed SQL migrations. **Every new SQLModel table requires its own `*.sql` file** there \u2014 the file is the persistent record (the runner is SQLite-only); 119 files, zero exceptions.",
+        "",
+        "`daemon/sources/` implements pluggable external message sources via normalized messages and adapter contracts; circuit breakers and token-bucket rate limiters isolate external failures, and dispatch uses bounded per-user locks. `daemon/tools/` combines per-instance factories with a documentation and category registry; authorization helpers fail closed. Dynamic Skill, Blueprint, RAG, MCP, Governor, Snapshot, and Plane Sync stay modular; Plane sync mirrors projects one-way (E\u2192P), never raising. The Skill Bank is a separate template store, isolated from evolution lineage, embeddings, triggers, and metrics. A tier-2 plugin subsystem has its own `plugin-subsystem` blueprint.",
+        "",
+        "**Pause-First Then Quiesce.** A feature needing a quiescent instance runs `pause_instance_cascade` FIRST (`instance_lifecycle.py`), then quiesce, mutate, resume. Pause cancels the in-flight graph task; LangGraph checkpoints at node boundaries, freezing the turn. Resume is DB-only (`PAUSED \u2192 RUNNING`); the next dispatch with `is_retry=True` resumes from checkpoint. Pause-cancelled tasks stay `PROCESSING`, not `FAILED`; `CancellationReason` discriminates pause from shutdown.",
+        "",
+        "**Reuse, Revive, Scoping.** `send_message` to a `COMPLETED`, `TERMINATED`, `ERROR`, or `FAILED` instance revives it \u2014 auto-transitioning to `RUNNING` and reusing the checkpoint (`instance_messaging.py:2432` carve-out). Paused instances are exempt; dependency watchers re-arm for the revived child. The send enforces no parent-ownership check; scoping is tool-layer: a team-membership gate (`instance.py:3194` \u2192 `_auth.py:89`), while `_validate_subtree_target` (`instance.py:1909`) covers subtree READ tools only. `instances.parent_id` is permanent for the child row; `instance_hierarchy` rows are transient, so lineage survives revive.",
+        "",
+        "**Task-Context Truncation.** The `context` dict passed to `send_message` is truncated at the TOOL layer before injection: `_TASK_CONTEXT_MAX_CHARS = 4000` (`instance.py:116`), enforced by `_format_task_context`, which appends `[... truncated, N chars total]`. The text reaches the recipient as a HumanMessage stamped `injected_message=True` and `context_kind=\"task_context\"` (`instance_messaging.py:5058`). A large artifact cannot be relayed verbatim \u2014 stage it to a file, pass the PATH.",
+        "For more detail read: agents/, daemon/manager.py, daemon/graph.py, daemon/services/job_state_machine.py, daemon/repositories/job_queue/models.py, daemon/checkpoint_adapter.py, daemon/constants.py, daemon/migrations/versions/, daemon/sources/, daemon/tools/, daemon/tools/filesystem.py, daemon/tools/prompt_artifacts.py, daemon/tools/inner_soul.py, daemon/services/instance_lifecycle.py, daemon/services/instance_messaging.py, daemon/tools/instance.py, daemon/tools/_auth.py, daemon/cancellation.py, daemon/repositories/dependency_bus/repository.py, daemon/repositories/instance/models.py, daemon/repositories/skill/skill_bank_repository.py, daemon/services/plane_sync_service.py, daemon/clients/plane_http_client.py, daemon/plugin_subsystem/"
+      ],
+      "full_excerpt": [
+        "Matched Project Blueprints:",
+        "\u2713 Core Architecture (score: 1.00, source: core)",
+        "\u2713 Designer Agent & OD Plugin Integration (score: 0.52, source: matched)",
+        "",
+        "--- Core Architecture ---",
+        "agents-ensemble is a persistent multi-agent daemon on LangGraph. Agent definitions live under `agents/{name}/`; `meta.json` supplies tools, team membership, innate skills, and paths; dynamic-skill agents add `skill-set.yaml`. Agent prompt artifacts (soul, rule, workflow, tools_note, memory, growth) are DB-versioned, not file-written: runtime writes are refused at two `daemon/tools/filesystem.py` sites by `daemon/tools/prompt_artifacts.py` `check_write`; edits run through a DB state machine with a HUMAN-SESSION-ONLY approval lane (contract: `agent-prompt-versioning`).",
+        "",
+        "`daemon/manager.py` coordinates lifecycle, repositories, queues, source adapters, MCP/OpenCode resources, tool construction, and Graph assembly. `daemon/graph.py` builds the execution graph with middleware slots for context injection, report framing, tool throttling, loop repair, and compaction; the loop breaker flags repeated tool-call patterns (threshold three), replacing looping history with a repair summary.",
+        "",
+        "Jobs expose a four-value `AdmissionState` \u2014 `QUEUED`, `ACTIVE`, `DONE`, `DEAD`. `daemon/services/job_state_machine.py` defines valid transitions: retry, dead-letter, replay, cancel, post-commit re-arm.",
+        "",
+        "PostgreSQL is primary; repositories retain SQLite compatibility. LangGraph checkpoints normalize through `daemon/checkpoint_adapter.py`; retention is bounded by `CHECKPOINT_TTL_HOURS` (168h) and swept every 24h. That window also bounds **Agent Snapshot capture availability**: capture must finish before cleanup erases the checkpoint.",
+        "",
+        "`daemon/migrations/versions/` is the schema-audit trail: ordered, checksummed SQL migrations. **Every new SQLModel table requires its own `*.sql` file** there \u2014 the file is the persistent record (the runner is SQLite-only); 119 files, zero exceptions.",
+        "",
+        "`daemon/sources/` implements pluggable external message sources via normalized messages and adapter contracts; circuit breakers and token-bucket rate limiters isolate external failures, and dispatch uses bounded per-user locks. `daemon/tools/` combines per-instance factories with a documentation and category registry; authorization helpers fail closed. Dynamic Skill, Blueprint, RAG, MCP, Governor, Snapshot, and Plane Sync stay modular; Plane sync mirrors projects one-way (E\u2192P), never raising. The Skill Bank is a separate template store, isolated from evolution lineage, embeddings, triggers, and metrics. A tier-2 plugin subsystem has its own `plugin-subsystem` blueprint.",
+        "",
+        "**Pause-First Then Quiesce.** A feature needing a quiescent instance runs `pause_instance_cascade` FIRST (`instance_lifecycle.py`), then quiesce, mutate, resume. Pause cancels the in-flight graph task; LangGraph checkpoints at node boundaries, freezing the turn. Resume is DB-only (`PAUSED \u2192 RUNNING`); the next dispatch with `is_retry=True` resumes from checkpoint. Pause-cancelled tasks stay `PROCESSING`, not `FAILED`; `CancellationReason` discriminates pause from shutdown.",
+        "",
+        "**Reuse, Revive, Scoping.** `send_message` to a `COMPLETED`, `TERMINATED`, `ERROR`, or `FAILED` instance revives it \u2014 auto-transitioning to `RUNNING` and reusing the checkpoint (`instance_messaging.py:2432` carve-out). Paused instances are exempt; dependency watchers re-arm for the revived child. The send enforces no parent-ownership check; scoping is tool-layer: a team-membership gate (`instance.py:3194` \u2192 `_auth.py:89`), while `_validate_subtree_target` (`instance.py:1909`) covers subtree READ tools only. `instances.parent_id` is permanent for the child row; `instance_hierarchy` rows are transient, so lineage survives revive."
+      ]
+    },
+    "file_refs_none": {
+      "case": "file_refs_none",
+      "overridden_field": "file_refs=None",
+      "full_exception": null,
+      "full_render_produced": true,
+      "scoped_exception": null,
+      "scoped_kwarg_accepted": true,
+      "scoped_render_produced": true,
+      "scoper_exception": null,
+      "scoper_rule": null,
+      "scoper_malformed_rows": null,
+      "scoper_scoped": true,
+      "real_id_present": {
+        "full": false,
+        "scoped": false
+      },
+      "malformed_leak": {
+        "full": false,
+        "scoped": false
+      },
+      "refs_lines": {
+        "full": [
+          "For more detail read: agents/, daemon/manager.py, daemon/graph.py, daemon/services/job_state_machine.py, daemon/repositories/job_queue/models.py, daemon/checkpoint_adapter.py, daemon/constants.py, daemon/migrations/versions/, daemon/sources/, daemon/tools/, daemon/tools/filesystem.py, daemon/tools/prompt_artifacts.py, daemon/tools/inner_soul.py, daemon/services/instance_lifecycle.py, daemon/services/instance_messaging.py, daemon/tools/instance.py, daemon/tools/_auth.py, daemon/cancellation.py, daemon/repositories/dependency_bus/repository.py, daemon/repositories/instance/models.py, daemon/repositories/skill/skill_bank_repository.py, daemon/services/plane_sync_service.py, daemon/clients/plane_http_client.py, daemon/plugin_subsystem/"
+        ],
+        "scoped": [
+          "For more detail read: agents/, daemon/manager.py, daemon/graph.py, daemon/services/job_state_machine.py, daemon/repositories/job_queue/models.py, daemon/checkpoint_adapter.py, daemon/constants.py, daemon/migrations/versions/, daemon/sources/, daemon/tools/, daemon/tools/filesystem.py, daemon/tools/prompt_artifacts.py, daemon/tools/inner_soul.py, daemon/services/instance_lifecycle.py, daemon/services/instance_messaging.py, daemon/tools/instance.py, daemon/tools/_auth.py, daemon/cancellation.py, daemon/repositories/dependency_bus/repository.py, daemon/repositories/instance/models.py, daemon/repositories/skill/skill_bank_repository.py, daemon/services/plane_sync_service.py, daemon/clients/plane_http_client.py, daemon/plugin_subsystem/"
+        ]
+      },
+      "verdict": "PASS",
+      "scoped_excerpt": [
+        "Matched Project Blueprints (scoped \u2014 12 of 20 sections retained):",
+        "--- Core Architecture ---",
+        "agents-ensemble is a persistent multi-agent daemon on LangGraph. Agent definitions live under `agents/{name}/`; `meta.json` supplies tools, team membership, innate skills, and paths; dynamic-skill agents add `skill-set.yaml`. Agent prompt artifacts (soul, rule, workflow, tools_note, memory, growth) are DB-versioned, not file-written: runtime writes are refused at two `daemon/tools/filesystem.py` sites by `daemon/tools/prompt_artifacts.py` `check_write`; edits run through a DB state machine with a HUMAN-SESSION-ONLY approval lane (contract: `agent-prompt-versioning`).",
+        "",
+        "`daemon/manager.py` coordinates lifecycle, repositories, queues, source adapters, MCP/OpenCode resources, tool construction, and Graph assembly. `daemon/graph.py` builds the execution graph with middleware slots for context injection, report framing, tool throttling, loop repair, and compaction; the loop breaker flags repeated tool-call patterns (threshold three), replacing looping history with a repair summary.",
+        "",
+        "Jobs expose a four-value `AdmissionState` \u2014 `QUEUED`, `ACTIVE`, `DONE`, `DEAD`. `daemon/services/job_state_machine.py` defines valid transitions: retry, dead-letter, replay, cancel, post-commit re-arm.",
+        "",
+        "PostgreSQL is primary; repositories retain SQLite compatibility. LangGraph checkpoints normalize through `daemon/checkpoint_adapter.py`; retention is bounded by `CHECKPOINT_TTL_HOURS` (168h) and swept every 24h. That window also bounds **Agent Snapshot capture availability**: capture must finish before cleanup erases the checkpoint.",
+        "",
+        "`daemon/migrations/versions/` is the schema-audit trail: ordered, checksummed SQL migrations. **Every new SQLModel table requires its own `*.sql` file** there \u2014 the file is the persistent record (the runner is SQLite-only); 119 files, zero exceptions.",
+        "",
+        "`daemon/sources/` implements pluggable external message sources via normalized messages and adapter contracts; circuit breakers and token-bucket rate limiters isolate external failures, and dispatch uses bounded per-user locks. `daemon/tools/` combines per-instance factories with a documentation and category registry; authorization helpers fail closed. Dynamic Skill, Blueprint, RAG, MCP, Governor, Snapshot, and Plane Sync stay modular; Plane sync mirrors projects one-way (E\u2192P), never raising. The Skill Bank is a separate template store, isolated from evolution lineage, embeddings, triggers, and metrics. A tier-2 plugin subsystem has its own `plugin-subsystem` blueprint.",
+        "",
+        "**Pause-First Then Quiesce.** A feature needing a quiescent instance runs `pause_instance_cascade` FIRST (`instance_lifecycle.py`), then quiesce, mutate, resume. Pause cancels the in-flight graph task; LangGraph checkpoints at node boundaries, freezing the turn. Resume is DB-only (`PAUSED \u2192 RUNNING`); the next dispatch with `is_retry=True` resumes from checkpoint. Pause-cancelled tasks stay `PROCESSING`, not `FAILED`; `CancellationReason` discriminates pause from shutdown.",
+        "",
+        "**Reuse, Revive, Scoping.** `send_message` to a `COMPLETED`, `TERMINATED`, `ERROR`, or `FAILED` instance revives it \u2014 auto-transitioning to `RUNNING` and reusing the checkpoint (`instance_messaging.py:2432` carve-out). Paused instances are exempt; dependency watchers re-arm for the revived child. The send enforces no parent-ownership check; scoping is tool-layer: a team-membership gate (`instance.py:3194` \u2192 `_auth.py:89`), while `_validate_subtree_target` (`instance.py:1909`) covers subtree READ tools only. `instances.parent_id` is permanent for the child row; `instance_hierarchy` rows are transient, so lineage survives revive.",
+        "",
+        "**Task-Context Truncation.** The `context` dict passed to `send_message` is truncated at the TOOL layer before injection: `_TASK_CONTEXT_MAX_CHARS = 4000` (`instance.py:116`), enforced by `_format_task_context`, which appends `[... truncated, N chars total]`. The text reaches the recipient as a HumanMessage stamped `injected_message=True` and `context_kind=\"task_context\"` (`instance_messaging.py:5058`). A large artifact cannot be relayed verbatim \u2014 stage it to a file, pass the PATH.",
+        "For more detail read: agents/, daemon/manager.py, daemon/graph.py, daemon/services/job_state_machine.py, daemon/repositories/job_queue/models.py, daemon/checkpoint_adapter.py, daemon/constants.py, daemon/migrations/versions/, daemon/sources/, daemon/tools/, daemon/tools/filesystem.py, daemon/tools/prompt_artifacts.py, daemon/tools/inner_soul.py, daemon/services/instance_lifecycle.py, daemon/services/instance_messaging.py, daemon/tools/instance.py, daemon/tools/_auth.py, daemon/cancellation.py, daemon/repositories/dependency_bus/repository.py, daemon/repositories/instance/models.py, daemon/repositories/skill/skill_bank_repository.py, daemon/services/plane_sync_service.py, daemon/clients/plane_http_client.py, daemon/plugin_subsystem/"
+      ],
+      "full_excerpt": [
+        "Matched Project Blueprints:",
+        "\u2713 Core Architecture (score: 1.00, source: core)",
+        "\u2713 Designer Agent & OD Plugin Integration (score: 0.52, source: matched)",
+        "",
+        "--- Core Architecture ---",
+        "agents-ensemble is a persistent multi-agent daemon on LangGraph. Agent definitions live under `agents/{name}/`; `meta.json` supplies tools, team membership, innate skills, and paths; dynamic-skill agents add `skill-set.yaml`. Agent prompt artifacts (soul, rule, workflow, tools_note, memory, growth) are DB-versioned, not file-written: runtime writes are refused at two `daemon/tools/filesystem.py` sites by `daemon/tools/prompt_artifacts.py` `check_write`; edits run through a DB state machine with a HUMAN-SESSION-ONLY approval lane (contract: `agent-prompt-versioning`).",
+        "",
+        "`daemon/manager.py` coordinates lifecycle, repositories, queues, source adapters, MCP/OpenCode resources, tool construction, and Graph assembly. `daemon/graph.py` builds the execution graph with middleware slots for context injection, report framing, tool throttling, loop repair, and compaction; the loop breaker flags repeated tool-call patterns (threshold three), replacing looping history with a repair summary.",
+        "",
+        "Jobs expose a four-value `AdmissionState` \u2014 `QUEUED`, `ACTIVE`, `DONE`, `DEAD`. `daemon/services/job_state_machine.py` defines valid transitions: retry, dead-letter, replay, cancel, post-commit re-arm.",
+        "",
+        "PostgreSQL is primary; repositories retain SQLite compatibility. LangGraph checkpoints normalize through `daemon/checkpoint_adapter.py`; retention is bounded by `CHECKPOINT_TTL_HOURS` (168h) and swept every 24h. That window also bounds **Agent Snapshot capture availability**: capture must finish before cleanup erases the checkpoint.",
+        "",
+        "`daemon/migrations/versions/` is the schema-audit trail: ordered, checksummed SQL migrations. **Every new SQLModel table requires its own `*.sql` file** there \u2014 the file is the persistent record (the runner is SQLite-only); 119 files, zero exceptions.",
+        "",
+        "`daemon/sources/` implements pluggable external message sources via normalized messages and adapter contracts; circuit breakers and token-bucket rate limiters isolate external failures, and dispatch uses bounded per-user locks. `daemon/tools/` combines per-instance factories with a documentation and category registry; authorization helpers fail closed. Dynamic Skill, Blueprint, RAG, MCP, Governor, Snapshot, and Plane Sync stay modular; Plane sync mirrors projects one-way (E\u2192P), never raising. The Skill Bank is a separate template store, isolated from evolution lineage, embeddings, triggers, and metrics. A tier-2 plugin subsystem has its own `plugin-subsystem` blueprint.",
+        "",
+        "**Pause-First Then Quiesce.** A feature needing a quiescent instance runs `pause_instance_cascade` FIRST (`instance_lifecycle.py`), then quiesce, mutate, resume. Pause cancels the in-flight graph task; LangGraph checkpoints at node boundaries, freezing the turn. Resume is DB-only (`PAUSED \u2192 RUNNING`); the next dispatch with `is_retry=True` resumes from checkpoint. Pause-cancelled tasks stay `PROCESSING`, not `FAILED`; `CancellationReason` discriminates pause from shutdown.",
+        "",
+        "**Reuse, Revive, Scoping.** `send_message` to a `COMPLETED`, `TERMINATED`, `ERROR`, or `FAILED` instance revives it \u2014 auto-transitioning to `RUNNING` and reusing the checkpoint (`instance_messaging.py:2432` carve-out). Paused instances are exempt; dependency watchers re-arm for the revived child. The send enforces no parent-ownership check; scoping is tool-layer: a team-membership gate (`instance.py:3194` \u2192 `_auth.py:89`), while `_validate_subtree_target` (`instance.py:1909`) covers subtree READ tools only. `instances.parent_id` is permanent for the child row; `instance_hierarchy` rows are transient, so lineage survives revive."
+      ]
+    },
+    "file_refs_list_ok_int7": {
+      "case": "file_refs_list_ok_int7",
+      "overridden_field": "file_refs=[\"ok\", 7]",
+      "full_exception": null,
+      "full_render_produced": true,
+      "scoped_exception": null,
+      "scoped_kwarg_accepted": true,
+      "scoped_render_produced": true,
+      "scoper_exception": null,
+      "scoper_rule": null,
+      "scoper_malformed_rows": null,
+      "scoper_scoped": true,
+      "real_id_present": {
+        "full": false,
+        "scoped": false
+      },
+      "malformed_leak": {
+        "full": true,
+        "scoped": true
+      },
+      "refs_lines": {
+        "full": [
+          "For more detail read: agents/, daemon/manager.py, daemon/graph.py, daemon/services/job_state_machine.py, daemon/repositories/job_queue/models.py, daemon/checkpoint_adapter.py, daemon/constants.py, daemon/migrations/versions/, daemon/sources/, daemon/tools/, daemon/tools/filesystem.py, daemon/tools/prompt_artifacts.py, daemon/tools/inner_soul.py, daemon/services/instance_lifecycle.py, daemon/services/instance_messaging.py, daemon/tools/instance.py, daemon/tools/_auth.py, daemon/cancellation.py, daemon/repositories/dependency_bus/repository.py, daemon/repositories/instance/models.py, daemon/repositories/skill/skill_bank_repository.py, daemon/services/plane_sync_service.py, daemon/clients/plane_http_client.py, daemon/plugin_subsystem/",
+          "For more detail read: ok, 7"
+        ],
+        "scoped": [
+          "For more detail read: agents/, daemon/manager.py, daemon/graph.py, daemon/services/job_state_machine.py, daemon/repositories/job_queue/models.py, daemon/checkpoint_adapter.py, daemon/constants.py, daemon/migrations/versions/, daemon/sources/, daemon/tools/, daemon/tools/filesystem.py, daemon/tools/prompt_artifacts.py, daemon/tools/inner_soul.py, daemon/services/instance_lifecycle.py, daemon/services/instance_messaging.py, daemon/tools/instance.py, daemon/tools/_auth.py, daemon/cancellation.py, daemon/repositories/dependency_bus/repository.py, daemon/repositories/instance/models.py, daemon/repositories/skill/skill_bank_repository.py, daemon/services/plane_sync_service.py, daemon/clients/plane_http_client.py, daemon/plugin_subsystem/",
+          "For more detail read: ok, 7"
+        ]
+      },
+      "verdict": "REVIEW",
+      "scoped_excerpt": [
+        "Matched Project Blueprints (scoped \u2014 12 of 20 sections retained):",
+        "--- Core Architecture ---",
+        "agents-ensemble is a persistent multi-agent daemon on LangGraph. Agent definitions live under `agents/{name}/`; `meta.json` supplies tools, team membership, innate skills, and paths; dynamic-skill agents add `skill-set.yaml`. Agent prompt artifacts (soul, rule, workflow, tools_note, memory, growth) are DB-versioned, not file-written: runtime writes are refused at two `daemon/tools/filesystem.py` sites by `daemon/tools/prompt_artifacts.py` `check_write`; edits run through a DB state machine with a HUMAN-SESSION-ONLY approval lane (contract: `agent-prompt-versioning`).",
+        "",
+        "`daemon/manager.py` coordinates lifecycle, repositories, queues, source adapters, MCP/OpenCode resources, tool construction, and Graph assembly. `daemon/graph.py` builds the execution graph with middleware slots for context injection, report framing, tool throttling, loop repair, and compaction; the loop breaker flags repeated tool-call patterns (threshold three), replacing looping history with a repair summary.",
+        "",
+        "Jobs expose a four-value `AdmissionState` \u2014 `QUEUED`, `ACTIVE`, `DONE`, `DEAD`. `daemon/services/job_state_machine.py` defines valid transitions: retry, dead-letter, replay, cancel, post-commit re-arm.",
+        "",
+        "PostgreSQL is primary; repositories retain SQLite compatibility. LangGraph checkpoints normalize through `daemon/checkpoint_adapter.py`; retention is bounded by `CHECKPOINT_TTL_HOURS` (168h) and swept every 24h. That window also bounds **Agent Snapshot capture availability**: capture must finish before cleanup erases the checkpoint.",
+        "",
+        "`daemon/migrations/versions/` is the schema-audit trail: ordered, checksummed SQL migrations. **Every new SQLModel table requires its own `*.sql` file** there \u2014 the file is the persistent record (the runner is SQLite-only); 119 files, zero exceptions.",
+        "",
+        "`daemon/sources/` implements pluggable external message sources via normalized messages and adapter contracts; circuit breakers and token-bucket rate limiters isolate external failures, and dispatch uses bounded per-user locks. `daemon/tools/` combines per-instance factories with a documentation and category registry; authorization helpers fail closed. Dynamic Skill, Blueprint, RAG, MCP, Governor, Snapshot, and Plane Sync stay modular; Plane sync mirrors projects one-way (E\u2192P), never raising. The Skill Bank is a separate template store, isolated from evolution lineage, embeddings, triggers, and metrics. A tier-2 plugin subsystem has its own `plugin-subsystem` blueprint.",
+        "",
+        "**Pause-First Then Quiesce.** A feature needing a quiescent instance runs `pause_instance_cascade` FIRST (`instance_lifecycle.py`), then quiesce, mutate, resume. Pause cancels the in-flight graph task; LangGraph checkpoints at node boundaries, freezing the turn. Resume is DB-only (`PAUSED \u2192 RUNNING`); the next dispatch with `is_retry=True` resumes from checkpoint. Pause-cancelled tasks stay `PROCESSING`, not `FAILED`; `CancellationReason` discriminates pause from shutdown.",
+        "",
+        "**Reuse, Revive, Scoping.** `send_message` to a `COMPLETED`, `TERMINATED`, `ERROR`, or `FAILED` instance revives it \u2014 auto-transitioning to `RUNNING` and reusing the checkpoint (`instance_messaging.py:2432` carve-out). Paused instances are exempt; dependency watchers re-arm for the revived child. The send enforces no parent-ownership check; scoping is tool-layer: a team-membership gate (`instance.py:3194` \u2192 `_auth.py:89`), while `_validate_subtree_target` (`instance.py:1909`) covers subtree READ tools only. `instances.parent_id` is permanent for the child row; `instance_hierarchy` rows are transient, so lineage survives revive.",
+        "",
+        "**Task-Context Truncation.** The `context` dict passed to `send_message` is truncated at the TOOL layer before injection: `_TASK_CONTEXT_MAX_CHARS = 4000` (`instance.py:116`), enforced by `_format_task_context`, which appends `[... truncated, N chars total]`. The text reaches the recipient as a HumanMessage stamped `injected_message=True` and `context_kind=\"task_context\"` (`instance_messaging.py:5058`). A large artifact cannot be relayed verbatim \u2014 stage it to a file, pass the PATH.",
+        "For more detail read: agents/, daemon/manager.py, daemon/graph.py, daemon/services/job_state_machine.py, daemon/repositories/job_queue/models.py, daemon/checkpoint_adapter.py, daemon/constants.py, daemon/migrations/versions/, daemon/sources/, daemon/tools/, daemon/tools/filesystem.py, daemon/tools/prompt_artifacts.py, daemon/tools/inner_soul.py, daemon/services/instance_lifecycle.py, daemon/services/instance_messaging.py, daemon/tools/instance.py, daemon/tools/_auth.py, daemon/cancellation.py, daemon/repositories/dependency_bus/repository.py, daemon/repositories/instance/models.py, daemon/repositories/skill/skill_bank_repository.py, daemon/services/plane_sync_service.py, daemon/clients/plane_http_client.py, daemon/plugin_subsystem/"
+      ],
+      "full_excerpt": [
+        "Matched Project Blueprints:",
+        "\u2713 Core Architecture (score: 1.00, source: core)",
+        "\u2713 Designer Agent & OD Plugin Integration (score: 0.52, source: matched)",
+        "",
+        "--- Core Architecture ---",
+        "agents-ensemble is a persistent multi-agent daemon on LangGraph. Agent definitions live under `agents/{name}/`; `meta.json` supplies tools, team membership, innate skills, and paths; dynamic-skill agents add `skill-set.yaml`. Agent prompt artifacts (soul, rule, workflow, tools_note, memory, growth) are DB-versioned, not file-written: runtime writes are refused at two `daemon/tools/filesystem.py` sites by `daemon/tools/prompt_artifacts.py` `check_write`; edits run through a DB state machine with a HUMAN-SESSION-ONLY approval lane (contract: `agent-prompt-versioning`).",
+        "",
+        "`daemon/manager.py` coordinates lifecycle, repositories, queues, source adapters, MCP/OpenCode resources, tool construction, and Graph assembly. `daemon/graph.py` builds the execution graph with middleware slots for context injection, report framing, tool throttling, loop repair, and compaction; the loop breaker flags repeated tool-call patterns (threshold three), replacing looping history with a repair summary.",
+        "",
+        "Jobs expose a four-value `AdmissionState` \u2014 `QUEUED`, `ACTIVE`, `DONE`, `DEAD`. `daemon/services/job_state_machine.py` defines valid transitions: retry, dead-letter, replay, cancel, post-commit re-arm.",
+        "",
+        "PostgreSQL is primary; repositories retain SQLite compatibility. LangGraph checkpoints normalize through `daemon/checkpoint_adapter.py`; retention is bounded by `CHECKPOINT_TTL_HOURS` (168h) and swept every 24h. That window also bounds **Agent Snapshot capture availability**: capture must finish before cleanup erases the checkpoint.",
+        "",
+        "`daemon/migrations/versions/` is the schema-audit trail: ordered, checksummed SQL migrations. **Every new SQLModel table requires its own `*.sql` file** there \u2014 the file is the persistent record (the runner is SQLite-only); 119 files, zero exceptions.",
+        "",
+        "`daemon/sources/` implements pluggable external message sources via normalized messages and adapter contracts; circuit breakers and token-bucket rate limiters isolate external failures, and dispatch uses bounded per-user locks. `daemon/tools/` combines per-instance factories with a documentation and category registry; authorization helpers fail closed. Dynamic Skill, Blueprint, RAG, MCP, Governor, Snapshot, and Plane Sync stay modular; Plane sync mirrors projects one-way (E\u2192P), never raising. The Skill Bank is a separate template store, isolated from evolution lineage, embeddings, triggers, and metrics. A tier-2 plugin subsystem has its own `plugin-subsystem` blueprint.",
+        "",
+        "**Pause-First Then Quiesce.** A feature needing a quiescent instance runs `pause_instance_cascade` FIRST (`instance_lifecycle.py`), then quiesce, mutate, resume. Pause cancels the in-flight graph task; LangGraph checkpoints at node boundaries, freezing the turn. Resume is DB-only (`PAUSED \u2192 RUNNING`); the next dispatch with `is_retry=True` resumes from checkpoint. Pause-cancelled tasks stay `PROCESSING`, not `FAILED`; `CancellationReason` discriminates pause from shutdown.",
+        "",
+        "**Reuse, Revive, Scoping.** `send_message` to a `COMPLETED`, `TERMINATED`, `ERROR`, or `FAILED` instance revives it \u2014 auto-transitioning to `RUNNING` and reusing the checkpoint (`instance_messaging.py:2432` carve-out). Paused instances are exempt; dependency watchers re-arm for the revived child. The send enforces no parent-ownership check; scoping is tool-layer: a team-membership gate (`instance.py:3194` \u2192 `_auth.py:89`), while `_validate_subtree_target` (`instance.py:1909`) covers subtree READ tools only. `instances.parent_id` is permanent for the child row; `instance_hierarchy` rows are transient, so lineage survives revive."
+      ]
+    },
+    "content_none": {
+      "case": "content_none",
+      "overridden_field": "content=None",
+      "full_exception": null,
+      "full_render_produced": true,
+      "scoped_exception": null,
+      "scoped_kwarg_accepted": true,
+      "scoped_render_produced": true,
+      "scoper_exception": null,
+      "scoper_rule": "rule6_zero_contribution",
+      "scoper_malformed_rows": null,
+      "scoper_scoped": false,
+      "real_id_present": {
+        "full": false,
+        "scoped": false
+      },
+      "malformed_leak": {
+        "full": false,
+        "scoped": false
+      },
+      "scoped_has_area_divider": true,
+      "verdict": "PASS",
+      "scoped_excerpt": [
+        "Matched Project Blueprints:",
+        "\u2713 Core Architecture (score: 1.00, source: core)",
+        "\u2713 Designer Agent & OD Plugin Integration (score: 0.52, source: matched)",
+        "",
+        "--- Core Architecture ---",
+        "agents-ensemble is a persistent multi-agent daemon on LangGraph. Agent definitions live under `agents/{name}/`; `meta.json` supplies tools, team membership, innate skills, and paths; dynamic-skill agents add `skill-set.yaml`. Agent prompt artifacts (soul, rule, workflow, tools_note, memory, growth) are DB-versioned, not file-written: runtime writes are refused at two `daemon/tools/filesystem.py` sites by `daemon/tools/prompt_artifacts.py` `check_write`; edits run through a DB state machine with a HUMAN-SESSION-ONLY approval lane (contract: `agent-prompt-versioning`).",
+        "",
+        "`daemon/manager.py` coordinates lifecycle, repositories, queues, source adapters, MCP/OpenCode resources, tool construction, and Graph assembly. `daemon/graph.py` builds the execution graph with middleware slots for context injection, report framing, tool throttling, loop repair, and compaction; the loop breaker flags repeated tool-call patterns (threshold three), replacing looping history with a repair summary.",
+        "",
+        "Jobs expose a four-value `AdmissionState` \u2014 `QUEUED`, `ACTIVE`, `DONE`, `DEAD`. `daemon/services/job_state_machine.py` defines valid transitions: retry, dead-letter, replay, cancel, post-commit re-arm.",
+        "",
+        "PostgreSQL is primary; repositories retain SQLite compatibility. LangGraph checkpoints normalize through `daemon/checkpoint_adapter.py`; retention is bounded by `CHECKPOINT_TTL_HOURS` (168h) and swept every 24h. That window also bounds **Agent Snapshot capture availability**: capture must finish before cleanup erases the checkpoint.",
+        "",
+        "`daemon/migrations/versions/` is the schema-audit trail: ordered, checksummed SQL migrations. **Every new SQLModel table requires its own `*.sql` file** there \u2014 the file is the persistent record (the runner is SQLite-only); 119 files, zero exceptions.",
+        "",
+        "`daemon/sources/` implements pluggable external message sources via normalized messages and adapter contracts; circuit breakers and token-bucket rate limiters isolate external failures, and dispatch uses bounded per-user locks. `daemon/tools/` combines per-instance factories with a documentation and category registry; authorization helpers fail closed. Dynamic Skill, Blueprint, RAG, MCP, Governor, Snapshot, and Plane Sync stay modular; Plane sync mirrors projects one-way (E\u2192P), never raising. The Skill Bank is a separate template store, isolated from evolution lineage, embeddings, triggers, and metrics. A tier-2 plugin subsystem has its own `plugin-subsystem` blueprint.",
+        "",
+        "**Pause-First Then Quiesce.** A feature needing a quiescent instance runs `pause_instance_cascade` FIRST (`instance_lifecycle.py`), then quiesce, mutate, resume. Pause cancels the in-flight graph task; LangGraph checkpoints at node boundaries, freezing the turn. Resume is DB-only (`PAUSED \u2192 RUNNING`); the next dispatch with `is_retry=True` resumes from checkpoint. Pause-cancelled tasks stay `PROCESSING`, not `FAILED`; `CancellationReason` discriminates pause from shutdown.",
+        "",
+        "**Reuse, Revive, Scoping.** `send_message` to a `COMPLETED`, `TERMINATED`, `ERROR`, or `FAILED` instance revives it \u2014 auto-transitioning to `RUNNING` and reusing the checkpoint (`instance_messaging.py:2432` carve-out). Paused instances are exempt; dependency watchers re-arm for the revived child. The send enforces no parent-ownership check; scoping is tool-layer: a team-membership gate (`instance.py:3194` \u2192 `_auth.py:89`), while `_validate_subtree_target` (`instance.py:1909`) covers subtree READ tools only. `instances.parent_id` is permanent for the child row; `instance_hierarchy` rows are transient, so lineage survives revive."
+      ],
+      "full_excerpt": [
+        "Matched Project Blueprints:",
+        "\u2713 Core Architecture (score: 1.00, source: core)",
+        "\u2713 Designer Agent & OD Plugin Integration (score: 0.52, source: matched)",
+        "",
+        "--- Core Architecture ---",
+        "agents-ensemble is a persistent multi-agent daemon on LangGraph. Agent definitions live under `agents/{name}/`; `meta.json` supplies tools, team membership, innate skills, and paths; dynamic-skill agents add `skill-set.yaml`. Agent prompt artifacts (soul, rule, workflow, tools_note, memory, growth) are DB-versioned, not file-written: runtime writes are refused at two `daemon/tools/filesystem.py` sites by `daemon/tools/prompt_artifacts.py` `check_write`; edits run through a DB state machine with a HUMAN-SESSION-ONLY approval lane (contract: `agent-prompt-versioning`).",
+        "",
+        "`daemon/manager.py` coordinates lifecycle, repositories, queues, source adapters, MCP/OpenCode resources, tool construction, and Graph assembly. `daemon/graph.py` builds the execution graph with middleware slots for context injection, report framing, tool throttling, loop repair, and compaction; the loop breaker flags repeated tool-call patterns (threshold three), replacing looping history with a repair summary.",
+        "",
+        "Jobs expose a four-value `AdmissionState` \u2014 `QUEUED`, `ACTIVE`, `DONE`, `DEAD`. `daemon/services/job_state_machine.py` defines valid transitions: retry, dead-letter, replay, cancel, post-commit re-arm.",
+        "",
+        "PostgreSQL is primary; repositories retain SQLite compatibility. LangGraph checkpoints normalize through `daemon/checkpoint_adapter.py`; retention is bounded by `CHECKPOINT_TTL_HOURS` (168h) and swept every 24h. That window also bounds **Agent Snapshot capture availability**: capture must finish before cleanup erases the checkpoint.",
+        "",
+        "`daemon/migrations/versions/` is the schema-audit trail: ordered, checksummed SQL migrations. **Every new SQLModel table requires its own `*.sql` file** there \u2014 the file is the persistent record (the runner is SQLite-only); 119 files, zero exceptions.",
+        "",
+        "`daemon/sources/` implements pluggable external message sources via normalized messages and adapter contracts; circuit breakers and token-bucket rate limiters isolate external failures, and dispatch uses bounded per-user locks. `daemon/tools/` combines per-instance factories with a documentation and category registry; authorization helpers fail closed. Dynamic Skill, Blueprint, RAG, MCP, Governor, Snapshot, and Plane Sync stay modular; Plane sync mirrors projects one-way (E\u2192P), never raising. The Skill Bank is a separate template store, isolated from evolution lineage, embeddings, triggers, and metrics. A tier-2 plugin subsystem has its own `plugin-subsystem` blueprint.",
+        "",
+        "**Pause-First Then Quiesce.** A feature needing a quiescent instance runs `pause_instance_cascade` FIRST (`instance_lifecycle.py`), then quiesce, mutate, resume. Pause cancels the in-flight graph task; LangGraph checkpoints at node boundaries, freezing the turn. Resume is DB-only (`PAUSED \u2192 RUNNING`); the next dispatch with `is_retry=True` resumes from checkpoint. Pause-cancelled tasks stay `PROCESSING`, not `FAILED`; `CancellationReason` discriminates pause from shutdown.",
+        "",
+        "**Reuse, Revive, Scoping.** `send_message` to a `COMPLETED`, `TERMINATED`, `ERROR`, or `FAILED` instance revives it \u2014 auto-transitioning to `RUNNING` and reusing the checkpoint (`instance_messaging.py:2432` carve-out). Paused instances are exempt; dependency watchers re-arm for the revived child. The send enforces no parent-ownership check; scoping is tool-layer: a team-membership gate (`instance.py:3194` \u2192 `_auth.py:89`), while `_validate_subtree_target` (`instance.py:1909`) covers subtree READ tools only. `instances.parent_id` is permanent for the child row; `instance_hierarchy` rows are transient, so lineage survives revive."
+      ]
+    }
+  },
+  "all_pass": false
+}

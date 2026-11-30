@@ -1,0 +1,7 @@
+R3 G6a rule-4 / outer-seam exception path
+all_pass=True
+renderer_raises: patched=_build_blueprint_block_text exc=ChosenRenderFault escaped=None persistent=0 markers=[] type_in_error_log=True secret_in_logs=False secret_in_output=False verdict=PASS
+  LOG level=ERROR logger=daemon.services.context_messages msg=[ContextMessages] Blueprint block render failed (ChosenRenderFault); omitting the blueprint block
+full_block_builder_raises: patched=_build_blueprint_full_block exc=ChosenFullFault escaped=None persistent=0 markers=[] type_in_error_log=True secret_in_logs=False secret_in_output=False verdict=PASS
+  LOG level=ERROR logger=daemon.services.context_messages msg=[ContextMessages] Blueprint full-block render failed (ChosenFullFault); omitting the blueprint block
+  LOG level=ERROR logger=daemon.services.context_messages msg=[ContextMessages] Blueprint block render failed (ChosenFullFault); omitting the blueprint block

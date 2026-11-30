@@ -3,7 +3,8 @@
 - **Date**: 2026-11-30 (UTC)
 - **Lane**: `feature/token-cost-p1a-blueprint-scope` (Token Cost Optimization, Phase 1a)
 - **Worktree**: `/home/nea/ensemble-src-wt-tc-p1a`
-- **HEAD at verification**: `d1b7b0f8e98c8999888b4e2b4341ef86becc6970` · **Base**: `10f4a0261ae36d4c45f89af8c7006846d11a0e49` (= `origin/latest`)
+- **HEAD at verification**: `d1b7b0f8e98c8999888b4e2b4341ef86becc6970` (round 1) · **round-3 re-run: commissioned tip `83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a`, verdict carries forward to live HEAD `ad5c6342665ed962eb8dacef45807920eb482c03`** (docs-only drift — see §14)
+- **Base**: `10f4a0261ae36d4c45f89af8c7006846d11a0e49` (= `origin/latest`)
 - **Range**: 28 commits, 61 files changed, +20,361 / −103 (the developer's handoff said "17 implementation/test commits" — **stale**; all 28 are `giter`-authored lane commits, contiguous 03:29→08:14 UTC, `origin/latest == base` exactly)
 - **Tier**: **Tier 1** (blast-radius dual-side FAILED-digest leg) — mechanically confirmed: **0** of the 6 Tier-2 core-seam paths appear in the diff. Release Gate **not warranted**.
 - **Plan**: `.agents/shared/planning/token-cost-optimization/phase1a-plan.md` (AC1–AC17; sha pins re-pinned in the committed plan — every sha below taken from **committed artifacts**, never plan prose)
@@ -211,3 +212,81 @@ Evidence set = 2 fixture JSON + 29 corpus files (28 `task-NN.txt` + `manifest.js
 - [ ] **Developer** — D1: fix the `concurrency_atomic_unit_test.sh` `set -e` / `EXIT_CODE=$?` capture (~3 lines) so the pack prints its `RESULT:` line; it is pre-existing and currently masks the pack's own verdict convention.
 - [ ] **Planner** — O1: add `daemon/_token_encoder.py` + `daemon/loader.py` to the plan's T3 ownership list; O2: correct the "pure `os` import", F5 template-dir count, and the F1 live-token figures to the committed post-scrub fixture values.
 - [ ] (Nice-to-have) — pin the AC13 band as a test (residual 1); add per-rule fail-open cases for §4.5 rules 3/4/5/8 (residual 3).
+
+---
+
+# 14. ROUND-3 RE-RUN (fix round 3) — 2026-11-30
+
+- **Commissioned tip**: `83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a` · **live HEAD at verification**: `ad5c6342665ed962eb8dacef45807920eb482c03` (41 commits vs base; round 1 was 28)
+- **Fix round 3** closed the two blocking defects (total full-block builder + rule-4 outer seam; conservative estimator + offline `_MEASURED_CL100K_TABLE`), added rule-5 counting + atomic counters, removed dead code, reverted the 11 unrelated files (`fa8609afd`), and fixed the harness/manifest/tests.
+- **VERDICT: READY — all gates PASS on the new tip. No gate-blocking defect.** One non-blocking observation (O4), one upstream-resolved wording drift (O6), one tester-owned note (O7).
+
+## 14.0 Tip-drift classification (read-only git forensics — the binding decision)
+
+`83b9a7b4b..ad5c63426` = **2 commits**, both `giter`, both **docs-only**: `phase1a-plan.md` + `architecture-recommendation.md` (+22/−13). Blob-identity over the **whole gate surface** — `daemon/tools/_tail_truncate.py`, `daemon/tools/_schema_registry.py`, `daemon/services/context_messages.py`, `tests/benchmarks/measure_tokens.py`, `tests/unit/test_blueprint_scope.py`, all 5 receipts, the calibration, the corpus manifest, the fixture — is **IDENTICAL** at both tips; no uncommitted change to any of them. Second independent proof: `git diff --quiet 83b9a7b4 HEAD -- daemon/ tests/` → **rc=0**; third: `git diff --stat 83b9a7b4..HEAD -- tests/ daemon/ agents/` → EMPTY. ⇒ **the verdict at `83b9a7b4b` carries forward to `ad5c63426`.**
+
+## 14.1 Per-gate receipts on the new tip
+
+| Gate | Result | Receipt |
+|---|---|---|
+| **G1** Tier-1 dual-side | ✅ **NET-NEW = ∅** | 540/540 both legs, per-file counts identical (programmatically compared); BARE-ID digest **BASE = HEAD = `889a75075a90c88aff71adce4ac8c15bea16ec0eac91d3a0c29283856f0b7d4e`** (`cmp` rc=0) — **the same digest as round 1**; `comm -13` = ∅, `comm -23` = ∅; 534P/5F/1S both legs; all 5 reds quarantined (QUARANTINE rows :10, :11, :22×2), **0 un-quarantined reds**; D1 grew 41 → **43 collected / 43 passed** (rc=0, 8 s) and still absent at BASE (`git show` rc=128); 149 files changed vs base, **0 of 6** core seams touched ⇒ Tier 1 stands |
+| **G2** golden | ✅ PASS | 11 collected / 11 passed on HEAD and BASE, ×2 runs each (rc=0, **0 deselected / 0 skipped**); timing-stripped `cmp` identical per leg; cross-leg node-id sets identical; fingerprints `b8f3730c…` / `1f3e2ab8…` **unchanged** (16/16 lines equal); suite file sha `faac4131…` equal at base / `83b9a7b4b` / `ad5c63426` / worktree; `diff --stat` empty |
+| **G3** FC9 (both legs) | ✅ PASS | BASE→HEAD growth **0 tok / 0.0000 %** on all four schema roles — leader 20,203 · developer 15,391 · reviewer 17,678 · tester 19,829 (allowed 10,000); within-tree baseline→current −4,384 each (−17.8 … −22.2 %) |
+| **G4** 2×2 matrix | ✅ PASS | column digests **UNCHANGED**: `c11d11a2155d54b0…` (PROG unset × SCOPE unset) · `b1069c8465a1fd1e…` (PROG unset × SCOPE 0) · `50788a083c8c4cda…` (PROG 0 × SCOPE unset) · `50788a083c8c4cda…` (PROG 0 × SCOPE 0); BASE digests unchanged. The developer's per-cell shas **reproduced independently**: scoped `9ab83b80e7993b4c…` · compact `efb15f7223546f1d…` · full `7e4eb8171c8a908a…`. AC3 scope-OFF == BASE **51/51**; AC15 (PROG 0 × SCOPE ON) == BASE prog-0 **51/51**; committed AC15 artefact `544853ff…` re-derived **byte-identical**; population still 51 (3 tool-bearing + 47 scannable + `watcher`) |
+| **G4 DELTA** (the round-3 no-op proof) | ✅ **0 of 306 (role, cell) pairs moved** | the new per-role table was diffed against the **committed round-1** `G4_matrix.json` (blob `d8b82f8aa`), column digests verified against the round-1 report before comparing. The bytes-per-token 2→1 estimator change flipped **no** §4.5 decision — the largest retained paragraph is ≤ 2,338 bytes, so rule 8 stays untripped |
+| **G5** env-flag surface | ✅ PASS | env-flag surface **UNMOVED**: `daemon/_env_flag.py` blob identical; `proc_tools.py` −1 line = **whitespace only**; `context_messages.py`'s 8 hunks touch **no** Phase-0 wrapper (the two Phase-0 names appear only as call sites); `_schema_registry.py` / `_tail_truncate.py` / `skill_identity_dedupe.py` unchanged. Truth table re-run anyway: **126 HEAD / 108 BASE cells**, `comparable_cells=108, mismatches=0` → IDENTICAL; all 6 PUBLIC names + the 7th import from the tree under test (`fail=0`); `quick_wins` 32/32 (4.22 s), `fc9_baseline` 6/6 (0.37 s); the 7 named pre-existing copies still untouched |
+| **G6** content matrix | ✅ PASS | 1,344 renders (48 tool-less roles × 28 corpus texts) re-derived identically to round 1: AC1 **0** `blueprint_get` / **0** row ids / **0** UUIDs / **0** long-hex; AC4 216 fail-open renders **all byte-identical** to the full reference (rule 1 floor 192 · rule 7 ambiguous 24 · rules 2/3/4/5/6/8 = 0); AC5/AC6 **0 violations**; AC7 Core byte-identical in all **1,128** scoped renders; `watcher` the only never-scoped role; **full-verbatim reference `7e4eb8171c8a908a…` UNCHANGED** (the TOTAL hardening changed builder code, not rendered bytes for well-formed rows) |
+| **G6 NEW** malformed rows | ✅ (1 🟢 obs O4) | `file_refs=5` → ignored, no exception, render produced · `file_refs=None` → ignored · `content=None` → full block via rule 6 · no real row id leaks in any case |
+| **G6 NEW** rule-4 outer seam | ✅ PASS | faults injected into the scoped builder and the full builder: **no exception escapes**, **no blueprint markers**, **no partial render**; the outer seam ERROR-logs `type(exc).__name__` (`[ContextMessages] Blueprint block render failed (ChosenRenderFault); omitting the blueprint block`); inner+outer logs both carry the type name; **no secret text** in logs or output |
+| **G6 NEW** estimator | ✅ PASS | divisor 1, offline (`network_fetch=False`, cache pinned), **0 skips**; `est ≥ true` on **both** encoders for all 8 cases (ASCII 4.33×, ASCII+punct 2.40×, CJK 3.00×, emoji 1.44×, flags 1.33×, emoji-ZWJ 1.39×, mixed 2.19×, empty 0/0); across the 48 fixture paragraphs **0 under-counts** (est 22,784 vs true 5,755 cl / 5,784 o200k ≈ 3.96×) ⇒ the band cannot be optimistic. `_MEASURED_CL100K_TABLE` is a **test-only** oracle (`tests/unit/test_blueprint_scope.py:104`); production is pure byte-length |
+| **G7** plain clone | ✅ PASS | true `git clone` (git-dir `.git`, absent from `worktree list`) pinned to `83b9a7b4b`: **43 collected / 43 passed** in 2.70 s (rc=0, 0 deselected / 0 skipped / 0 xfailed); provenance under the clone; suite **absent at BASE** (rc=128); 0 `/home/nea` / `ensemble-src-wt` literals in the suite, scoper or context module |
+| **G7 AC8** re-proof | ✅ load-bearing | the predicates **moved** (583/586 → **647/650**) and were found by reading the file, not by line number. Rule 2 → RED `test_rule2_zero_paragraphs_clear_tau` (1F/42P; the rule-6 tests correctly stayed green — the two sides are distinct). Rule 6 → RED **4 nodes** (`test_ac8_zero_contribution_full_block`, `test_ac8_rule_is_load_bearing_in_memory_mutation`, `test_m1_malformed_row_degrades_to_the_full_block_and_never_drops_context`, `test_rule6_zero_contribution`; 4F/39P). Both restores byte-identical to sha `f8cf65c50a0b8ee95e7d3327971c2313690a7f8cbf1000cf47532f2aff439160`; both re-runs **GREEN 43/43**. No named test failed to go red |
+| **G8** sweep | ✅ PASS | evidence set (36 files) **C1–C5 = 0**; C6 = **5**, all scrubbed placeholder definitions (`real-matched-set.json:116/175/256/282/335`); **all 11 reverted files byte-identical to base** (base blob == tip blob for each; the revert set's symmetric difference against the daemon/ diff = **0**; daemon/ 20 → 9 files); the hits they contribute (C2 5 · C3 7 · C4 1) are **base-attributed** (e.g. `maintenance.py:378` UUID, `cookie.py:258` `http://localhost:4199`); fixture sha `1bb0b335…`, `<blueprint-id-` count 5, row_count 5, corpus 29 files 0 hits; 7 receipt shas match; core seams 0 |
+| **ensure.md** Core | ✅ PASS | concurrency pack 173 → **94P/5F/74S** (124.9 s, no timeout); the round-3 FAILED set is **byte-identical** to round 1 (diff empty), all 5 = QUARANTINE row 154 ⇒ **net-new ∅**; `dev.sh:159`; 10/10 converted-async call sites awaited; delta check: **0 of the pack's 13 test files** and **0 of the directly-exercised daemon modules** changed in round 3 (`context_messages.py` hunks confined to blueprint helpers) |
+| **G9** pack registry | ✅ updated | `token_cost_phase1a_blueprint_scope_unit_test` re-counted to **43 nodes** (worktree + plain clone) |
+
+## 14.2 New committed receipt shas (verified at the live HEAD, 8/8)
+
+`phase1a_baseline_tokens.json e1f47a35…56e` · `phase1a_current_tokens.json fa6c6737…107` · `phase1a_progressive_off_tokens.json 544853ff…621` · `scope-trim-calibration.json 93bbb235…451` · `task_texts/manifest.json ff950bf0…377` · `real-matched-set.json 1bb0b335…` · **`phase0_baseline_tokens.json faa029a1…` UNCHANGED** · **`phase0_current_tokens.json 54ca0c07…` UNCHANGED**.
+AC16: a default `--baseline` (27 s) and `--current` (17 s) each printed *"no output path requested — nothing was written"*; all receipts byte-identical before→after; two `--current --output /tmp/…` runs both = `fa6c6737d6cf23473c5e4268bf4b9d9c1a83f97958d6bac62a024e6d110f4107` (139,988 B) = the committed receipt.
+AC10: base harness sha `a6814a58…` ✓; synthetic pin 25,161 ch / `6879cd19…` / 4,464 cl100k ✓; the three sibling keys present in all 3 1a snapshots and absent from both phase-0 receipts; phase-0 top-level key sets BASE == HEAD.
+
+## 14.3 AC11 — the NEW stamp shape (PASS)
+
+`context_messages_module_path = "daemon/services/context_messages.py"` (**repo-relative**) · `context_messages_sha256 = ac47b5220f2b24dad7c387c997a9811809e2ca86bc66f8f5eec02daece9bba8a` (== the working-tree module) · `tree_under_test_is_worktree = true` · `import_guard_passed = true` · `encodings = [cl100k_base, o200k_base]` · `calibration_sha256` / `corpus_manifest_sha256` / `fixture_sha256` · `mode` · `blueprint_legs_progressive` · `scope_query_sha256`. The **baseline** snapshot carries the BASE module sha `103488b18e93…` — correct for a baseline capture, not drift. Absolute-path grep over all 3 committed 1a snapshots + a freshly emitted one: `/home/` **0**, `/tmp/` **0**, `ensemble-src-wt` **0**. Import-guard / fixture-integrity pins: 3 passed / 40 deselected (rc=0).
+
+## 14.4 AC13 band — independently re-measured, both bases: **UNMOVED**
+
+| basis | mean | median | worst | best | fallback | Δ vs round 1 |
+|---|---:|---:|---:|---:|---|---:|
+| o200k_base | **3,314.464** | 2,716.5 | 6,903 | 1,501 | 4/28 = **14.2857 %** | **0.000** |
+| cl100k_base | **3,293.107** | 2,696.0 | 6,862 | 1,484 | 4/28 | **0.000** |
+
+All eight figures match the developer record and the calibration exactly. **Margin:** 3,314.464 vs the ratified ceiling **3,452** ⇒ **137.536 tok headroom (3.984 %)**; the mean is **96.016 %** of the ceiling; reduction vs the 6,905 denominator = **51.999 %** (≥ 50 %); fallback 14.29 % (≤ 20 %). τ frozen at **0.70**; the 11 headline roles remain role-invariant (query-gated). The estimator change moved the band by **zero** — the measurement uses the shared cl100k/o200k encoders (`source=loader`), and rule 8 never trips (largest fixture paragraph 1,614 bytes < the 2,338 budget).
+
+## 14.5 Defects & observations (round 3)
+
+**D1 (🟠 important, PRE-EXISTING, still open)** — `test/packs/concurrency_atomic_unit_test.sh` cannot print its `RESULT:` line when pytest exits non-zero (`set -euo pipefail` + unguarded `EXIT_CODE=$?`). *Repro:* run the script with the canonical pytest binary → pytest rc=1 → the script aborts before the `RESULT:` echo; the caller sees raw rc=1. *Impact:* the pack's PASS/FAIL convention breaks whenever quarantined reds exist (fail-loud survives via rc≠0). *Fix (≈3 lines, developer/tester):* `set +e; timeout 280 … ; EXIT_CODE=$?; set -e` or `EXIT_CODE=0; timeout 280 … || EXIT_CODE=$?`. Not fixed here — this lane is verification-only.
+
+**O4 (🟢 new, NOT a gate defect)** — a **non-str element inside a valid `file_refs` list** is stringified. *Repro:* a blueprint row with `file_refs=["ok", 7]` renders `For more detail read: ok, 7` in BOTH the full and the scoped render (the container is type-checked; the element is coerced by `[str(ref) for ref in refs]`). No exception escapes, no row id leaks, no secret. The commissioned assertion ("wrong-typed `file_refs=5` degrades gracefully") is **met** — `5` and `None` are both ignored — and no ratified AC requires element-level filtering ⇒ **accepted as-is**; one-line fix if the leader wants strictness: `[ref for ref in refs if isinstance(ref, str)]`.
+
+**O5 (🟢)** — the estimator change is a no-op **only by corpus accident**: bytes-per-token 2→1 moved no rule-8 decision because every retained paragraph is ≤ 2,338 bytes; a retained paragraph in the **2,339–4,676-byte band would flip rule 8** to fail-open. The band is unaffected in this corpus, but a corpus/fixture edit can move it ⇒ re-measure the band whenever the fixture or corpus changes.
+
+**O6 (🟢 resolved upstream)** — plan §9's "pure `os` import" wording was already corrected by commit `c011a7b91` ("imports `logging` + `os`"); the helper blob is unchanged. The round-1 observation is closed.
+
+**O7 (🟢, tester-owned)** — my **own committed round-1 receipts** quote base host/UUID literals verbatim as audit excerpts (e.g. `maintenance.py:378`'s UUID, `cookie.py:258`'s `http://localhost:4199`). That is why G8's S2 added-line counts are large (C1 335 · C2 602 · C3 762 · C4 678) — the bulk sits in 31–36 **tester receipt** files, not in lane code. **Production-code lane-introduced counts: C1–C4 = 0**, C5 = 10 legitimate `blueprint_get` code references, C6 = 0. If the Emperor's condition is read as "no host/UUID literal anywhere in the committed tree", the receipts need redaction — a tester-owned follow-up on request.
+
+## 14.6 Residuals (carry-forward)
+
+1. **Band headroom is 137.536 tok (3.984 %)** — pin the band as a test so a fixture edit cannot silently erode it.
+2. `phase0_current_tokens.json` carries no per-role compact figures — compact-role "unchanged" rests on digests + the AC14 source/output shas.
+3. §4.5 rules 3/5/8 are still not exercised by the corpus (rules 1 and 7 fire; rules 2 and 6 by the AC8 mutation; rule 4 by the injected-fault probe).
+4. The scoped render is role-invariant for the committed corpus (query-gated) ⇒ per-role divergence remains untested.
+5. **POK is at its 1024-active cap** — worker lanes can no longer land operating knowledge (`pok_active_cap`); needs a leader/curator pass (not lane-owned).
+6. **The verdict binds to `83b9a7b4b` and carries forward to `ad5c63426`** (docs-only drift, proven). Any further code/test movement ⇒ re-run G1 (and G4/G6 if the scoper or the fixtures changed).
+
+## 14.7 Round-3 documentation updated
+
+- `.agents/tester/PACKS.md` — the `token_cost_phase1a_blueprint_scope_unit_test` row re-counted to **43 nodes** (worktree + plain clone + AC8 mutation proof) with the R3 run recorded; the round-3 legs added to the block.
+- `.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification.md` — §14 added; §0–§13 remain the round-1 record at `d1b7b0f8e`.
+- Evidence — `R3_G1_*`, `R3_G2_*`, `R3_G6b_*` (FC9/receipts/band/AC11), `R3_G4_*`, `R3_G5_*`, `R3_G6a_*`, `R3_G7_*`, `R3_G8_*`, `R3_G9_*` in the same dated folder; round-1 files untouched.

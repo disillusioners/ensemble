@@ -1,0 +1,21 @@
+Tool config validation: Agent 'maintenancer': deny entry 'git_commit' is neither a known category nor a known tool
+[Memoir] ENSEMBLE_MEMOIR_ENABLED is unset — memoir surface ENABLED by default; set `ENSEMBLE_MEMOIR_ENABLED=false` to disable
+PROVENANCE daemon=/tmp/tc-p1a-r3-golden/daemon/__init__.py
+PROVENANCE context_messages=/tmp/tc-p1a-r3-golden/daemon/services/context_messages.py
+PROVENANCE _schema_registry=/tmp/tc-p1a-r3-golden/daemon/tools/_schema_registry.py
+switch=0	role=leader	tool=spawn_instance	sha256=b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72
+switch=0	role=leader	tool=send_message	sha256=1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38
+switch=0	role=developer	tool=spawn_instance	sha256=b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72
+switch=0	role=developer	tool=send_message	sha256=1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38
+switch=0	role=reviewer	tool=spawn_instance	sha256=b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72
+switch=0	role=reviewer	tool=send_message	sha256=1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38
+switch=0	role=tester	tool=spawn_instance	sha256=b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72
+switch=0	role=tester	tool=send_message	sha256=1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38
+switch=1	role=leader	tool=spawn_instance	sha256=b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72
+switch=1	role=leader	tool=send_message	sha256=1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38
+switch=1	role=developer	tool=spawn_instance	sha256=b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72
+switch=1	role=developer	tool=send_message	sha256=1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38
+switch=1	role=reviewer	tool=spawn_instance	sha256=b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72
+switch=1	role=reviewer	tool=send_message	sha256=1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38
+switch=1	role=tester	tool=spawn_instance	sha256=b8f3730c31c0d9df2a17c2fe228a84ceba0aeb63f263fb438cbc4eaf00a78e72
+switch=1	role=tester	tool=send_message	sha256=1f3e2ab8a1b77428e9ecad1e139f340b3e655ec0025e2d3192b80f28c10deb38

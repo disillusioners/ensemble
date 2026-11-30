@@ -1,0 +1,11 @@
+=== R3 TEARDOWN 2026-11-30T09:44:10Z ===
+--- removing scratch worktree /tmp/tc-p1a-r3-matrix (mine) ---
+worktree remove rc=0
+--- proof 1: worktree list entries matching tc-p1a-r3-matrix ---
+0
+--- proof 2: directory gone? ---
+DIR GONE: /tmp/tc-p1a-r3-matrix
+--- proof 3: WT HEAD unchanged ---
+ad5c6342665ed962eb8dacef45807920eb482c03
+--- proof 4: git status (only pre-existing + untracked EVID) ---
+(untracked EVID dir unchanged)

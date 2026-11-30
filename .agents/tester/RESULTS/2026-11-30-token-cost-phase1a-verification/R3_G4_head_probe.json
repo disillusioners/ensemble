@@ -1,0 +1,3099 @@
+{
+  "cells": {
+    "C1_prog_unset_scope_unset": {
+      "env": {
+        "ENSEMBLE_BLUEPRINT_PROGRESSIVE": null,
+        "ENSEMBLE_BLUEPRINT_SCOPE_TRIM": null
+      },
+      "progressive_enabled": true,
+      "roles": {
+        "aegis": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "approver": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "approver[v2]": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "architect": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "ari": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 42,
+          "user_query_kwarg_accepted": true
+        },
+        "canary": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 5,
+          "user_query_kwarg_accepted": true
+        },
+        "charter": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "coder": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "cracker": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "critic": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 5,
+          "user_query_kwarg_accepted": true
+        },
+        "designer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 19,
+          "user_query_kwarg_accepted": true
+        },
+        "developer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "developer[v2]": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "devops": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 24,
+          "user_query_kwarg_accepted": true
+        },
+        "doc-maintainer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 12,
+          "user_query_kwarg_accepted": true
+        },
+        "doc-writer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "experiencer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 7,
+          "user_query_kwarg_accepted": true
+        },
+        "explorer": {
+          "capability": "tool_bearing",
+          "chars": 1571,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints: compact index — call blueprint_get(<id>) for full content:",
+          "kind": "compact_index",
+          "sha256": "efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "gaia": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 7,
+          "user_query_kwarg_accepted": true
+        },
+        "giter": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "governor": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "hacker": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "image-comparator": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "image-reader": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "jober": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 13,
+          "user_query_kwarg_accepted": true
+        },
+        "kb-importer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "leader": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 29,
+          "user_query_kwarg_accepted": true
+        },
+        "maintenancer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "planner": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "planner[v2]": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "project-manager": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 63,
+          "user_query_kwarg_accepted": true
+        },
+        "reviewer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 18,
+          "user_query_kwarg_accepted": true
+        },
+        "reviewer[v2]": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "sketcher": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "skill-keeper": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 12,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-coder": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 11,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-developer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-leader": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 15,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-reviewer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-tester": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "sweeper": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "tester": {
+          "capability": "tool_bearing",
+          "chars": 1571,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints: compact index — call blueprint_get(<id>) for full content:",
+          "kind": "compact_index",
+          "sha256": "efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54",
+          "tools_allow_count": 25,
+          "user_query_kwarg_accepted": true
+        },
+        "tidier": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "tidier[v2]": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "video-capturer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 15,
+          "user_query_kwarg_accepted": true
+        },
+        "video-editor": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "video-producer": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "video-verifier": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "wanderer": {
+          "capability": "tool_bearing",
+          "chars": 1571,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints: compact index — call blueprint_get(<id>) for full content:",
+          "kind": "compact_index",
+          "sha256": "efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54",
+          "tools_allow_count": 20,
+          "user_query_kwarg_accepted": true
+        },
+        "watcher": {
+          "capability": "capability_ambiguous",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "reason",
+              "scorer",
+              "tau"
+            ],
+            "reason": "role capability is ambiguous (tools.allow empty/absent)",
+            "rule": "rule7_ambiguous_capability",
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule7_ambiguous_capability",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 0,
+          "user_query_kwarg_accepted": true
+        },
+        "worker": {
+          "capability": "tool_less",
+          "chars": 9092,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints (scoped — 10 of 48 sections retained):",
+          "kind": "scoped",
+          "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b",
+          "tools_allow_count": 24,
+          "user_query_kwarg_accepted": true
+        }
+      },
+      "scope_trim_enabled": true,
+      "switch_readers_env_at_call_time": true
+    },
+    "C2_prog_unset_scope_0": {
+      "env": {
+        "ENSEMBLE_BLUEPRINT_PROGRESSIVE": null,
+        "ENSEMBLE_BLUEPRINT_SCOPE_TRIM": "0"
+      },
+      "progressive_enabled": true,
+      "roles": {
+        "aegis": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "approver": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "approver[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "architect": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "ari": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 42,
+          "user_query_kwarg_accepted": true
+        },
+        "canary": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 5,
+          "user_query_kwarg_accepted": true
+        },
+        "charter": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "coder": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "cracker": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "critic": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 5,
+          "user_query_kwarg_accepted": true
+        },
+        "designer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 19,
+          "user_query_kwarg_accepted": true
+        },
+        "developer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "developer[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "devops": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 24,
+          "user_query_kwarg_accepted": true
+        },
+        "doc-maintainer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 12,
+          "user_query_kwarg_accepted": true
+        },
+        "doc-writer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "experiencer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 7,
+          "user_query_kwarg_accepted": true
+        },
+        "explorer": {
+          "capability": "tool_bearing",
+          "chars": 1571,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints: compact index — call blueprint_get(<id>) for full content:",
+          "kind": "compact_index",
+          "sha256": "efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "gaia": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 7,
+          "user_query_kwarg_accepted": true
+        },
+        "giter": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "governor": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "hacker": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "image-comparator": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "image-reader": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "jober": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 13,
+          "user_query_kwarg_accepted": true
+        },
+        "kb-importer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "leader": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 29,
+          "user_query_kwarg_accepted": true
+        },
+        "maintenancer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "planner": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "planner[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "project-manager": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 63,
+          "user_query_kwarg_accepted": true
+        },
+        "reviewer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 18,
+          "user_query_kwarg_accepted": true
+        },
+        "reviewer[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "sketcher": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "skill-keeper": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 12,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-coder": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 11,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-developer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-leader": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 15,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-reviewer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-tester": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "sweeper": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "tester": {
+          "capability": "tool_bearing",
+          "chars": 1571,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints: compact index — call blueprint_get(<id>) for full content:",
+          "kind": "compact_index",
+          "sha256": "efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54",
+          "tools_allow_count": 25,
+          "user_query_kwarg_accepted": true
+        },
+        "tidier": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "tidier[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "video-capturer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 15,
+          "user_query_kwarg_accepted": true
+        },
+        "video-editor": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "video-producer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "video-verifier": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "wanderer": {
+          "capability": "tool_bearing",
+          "chars": 1571,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints: compact index — call blueprint_get(<id>) for full content:",
+          "kind": "compact_index",
+          "sha256": "efb15f7223546f1d25bda8ad5049ea378962406e6388d2358ceb5d3b32accc54",
+          "tools_allow_count": 20,
+          "user_query_kwarg_accepted": true
+        },
+        "watcher": {
+          "capability": "capability_ambiguous",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "reason",
+              "scorer",
+              "tau"
+            ],
+            "reason": "role capability is ambiguous (tools.allow empty/absent)",
+            "rule": "rule7_ambiguous_capability",
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 0,
+          "user_query_kwarg_accepted": true
+        },
+        "worker": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": {
+            "detail_keys": [
+              "area_paragraphs",
+              "path_tokens",
+              "reason",
+              "retained_trimmable_paragraphs",
+              "scoped_chars",
+              "scorer",
+              "tau"
+            ],
+            "reason": "scoped",
+            "rule": null,
+            "tau": 0.7
+          },
+          "fail_open_rule": "rule5_scope_switch_off",
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 24,
+          "user_query_kwarg_accepted": true
+        }
+      },
+      "scope_trim_enabled": false,
+      "switch_readers_env_at_call_time": true
+    },
+    "C3_prog_0_scope_unset": {
+      "env": {
+        "ENSEMBLE_BLUEPRINT_PROGRESSIVE": "0",
+        "ENSEMBLE_BLUEPRINT_SCOPE_TRIM": null
+      },
+      "progressive_enabled": false,
+      "roles": {
+        "aegis": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "approver": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "approver[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "architect": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "ari": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 42,
+          "user_query_kwarg_accepted": true
+        },
+        "canary": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 5,
+          "user_query_kwarg_accepted": true
+        },
+        "charter": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "coder": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "cracker": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "critic": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 5,
+          "user_query_kwarg_accepted": true
+        },
+        "designer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 19,
+          "user_query_kwarg_accepted": true
+        },
+        "developer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "developer[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "devops": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 24,
+          "user_query_kwarg_accepted": true
+        },
+        "doc-maintainer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 12,
+          "user_query_kwarg_accepted": true
+        },
+        "doc-writer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "experiencer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 7,
+          "user_query_kwarg_accepted": true
+        },
+        "explorer": {
+          "capability": "tool_bearing",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "gaia": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 7,
+          "user_query_kwarg_accepted": true
+        },
+        "giter": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "governor": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "hacker": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "image-comparator": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "image-reader": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "jober": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 13,
+          "user_query_kwarg_accepted": true
+        },
+        "kb-importer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "leader": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 29,
+          "user_query_kwarg_accepted": true
+        },
+        "maintenancer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "planner": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "planner[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "project-manager": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 63,
+          "user_query_kwarg_accepted": true
+        },
+        "reviewer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 18,
+          "user_query_kwarg_accepted": true
+        },
+        "reviewer[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "sketcher": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "skill-keeper": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 12,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-coder": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 11,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-developer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-leader": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 15,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-reviewer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-tester": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "sweeper": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "tester": {
+          "capability": "tool_bearing",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 25,
+          "user_query_kwarg_accepted": true
+        },
+        "tidier": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "tidier[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "video-capturer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 15,
+          "user_query_kwarg_accepted": true
+        },
+        "video-editor": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "video-producer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "video-verifier": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "wanderer": {
+          "capability": "tool_bearing",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 20,
+          "user_query_kwarg_accepted": true
+        },
+        "watcher": {
+          "capability": "capability_ambiguous",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 0,
+          "user_query_kwarg_accepted": true
+        },
+        "worker": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 24,
+          "user_query_kwarg_accepted": true
+        }
+      },
+      "scope_trim_enabled": true,
+      "switch_readers_env_at_call_time": true
+    },
+    "C4_prog_0_scope_0": {
+      "env": {
+        "ENSEMBLE_BLUEPRINT_PROGRESSIVE": "0",
+        "ENSEMBLE_BLUEPRINT_SCOPE_TRIM": "0"
+      },
+      "progressive_enabled": false,
+      "roles": {
+        "aegis": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "approver": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "approver[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "architect": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "ari": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 42,
+          "user_query_kwarg_accepted": true
+        },
+        "canary": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 5,
+          "user_query_kwarg_accepted": true
+        },
+        "charter": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "coder": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "cracker": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "critic": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 5,
+          "user_query_kwarg_accepted": true
+        },
+        "designer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 19,
+          "user_query_kwarg_accepted": true
+        },
+        "developer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "developer[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "devops": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 24,
+          "user_query_kwarg_accepted": true
+        },
+        "doc-maintainer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 12,
+          "user_query_kwarg_accepted": true
+        },
+        "doc-writer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "experiencer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 7,
+          "user_query_kwarg_accepted": true
+        },
+        "explorer": {
+          "capability": "tool_bearing",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "gaia": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 7,
+          "user_query_kwarg_accepted": true
+        },
+        "giter": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "governor": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 10,
+          "user_query_kwarg_accepted": true
+        },
+        "hacker": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "image-comparator": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "image-reader": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "jober": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 13,
+          "user_query_kwarg_accepted": true
+        },
+        "kb-importer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "leader": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 29,
+          "user_query_kwarg_accepted": true
+        },
+        "maintenancer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "planner": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "planner[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "project-manager": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 63,
+          "user_query_kwarg_accepted": true
+        },
+        "reviewer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 18,
+          "user_query_kwarg_accepted": true
+        },
+        "reviewer[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "sketcher": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "skill-keeper": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 12,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-coder": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 11,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-developer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-leader": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 15,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-reviewer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "sonic-tester": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 9,
+          "user_query_kwarg_accepted": true
+        },
+        "sweeper": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 8,
+          "user_query_kwarg_accepted": true
+        },
+        "tester": {
+          "capability": "tool_bearing",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 25,
+          "user_query_kwarg_accepted": true
+        },
+        "tidier": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "tidier[v2]": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 16,
+          "user_query_kwarg_accepted": true
+        },
+        "video-capturer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 15,
+          "user_query_kwarg_accepted": true
+        },
+        "video-editor": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "video-producer": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 17,
+          "user_query_kwarg_accepted": true
+        },
+        "video-verifier": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 14,
+          "user_query_kwarg_accepted": true
+        },
+        "wanderer": {
+          "capability": "tool_bearing",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 20,
+          "user_query_kwarg_accepted": true
+        },
+        "watcher": {
+          "capability": "capability_ambiguous",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 0,
+          "user_query_kwarg_accepted": true
+        },
+        "worker": {
+          "capability": "tool_less",
+          "chars": 27494,
+          "fail_open_detail": null,
+          "fail_open_rule": null,
+          "head_marker": "Matched Project Blueprints:",
+          "kind": "full_verbatim",
+          "sha256": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+          "tools_allow_count": 24,
+          "user_query_kwarg_accepted": true
+        }
+      },
+      "scope_trim_enabled": false,
+      "switch_readers_env_at_call_time": true
+    }
+  },
+  "context_messages_file": "/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py",
+  "encoder_status": {
+    "available": true,
+    "source": "loader",
+    "warmed_at": 579708.757085415
+  },
+  "fixture": {
+    "bytes": 36774,
+    "content_chars_total": 22691,
+    "kinds": [
+      "core",
+      "area",
+      "area",
+      "area",
+      "area"
+    ],
+    "names": [
+      "Core Architecture",
+      "Designer Agent & OD Plugin Integration",
+      "Pause/Resume Report Delivery",
+      "Frontend Architecture",
+      "Self-Upgrade Pipeline (Shell Substrate)"
+    ],
+    "path": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/blueprints/real-matched-set.json",
+    "row_count": 5,
+    "scores": [
+      1.0,
+      0.52,
+      0.49,
+      0.48,
+      0.48
+    ],
+    "sha256": "1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd",
+    "sha256_verified": true
+  },
+  "import_guard": "PASS",
+  "population": {
+    "capability_ambiguous": [
+      "watcher"
+    ],
+    "count": 51,
+    "meta_files_on_disk": 55,
+    "opted_out": [
+      "blueprinter",
+      "kb-writer"
+    ],
+    "roles": [
+      "aegis",
+      "approver",
+      "approver[v2]",
+      "architect",
+      "ari",
+      "canary",
+      "charter",
+      "coder",
+      "cracker",
+      "critic",
+      "designer",
+      "developer",
+      "developer[v2]",
+      "devops",
+      "doc-maintainer",
+      "doc-writer",
+      "experiencer",
+      "explorer",
+      "gaia",
+      "giter",
+      "governor",
+      "hacker",
+      "image-comparator",
+      "image-reader",
+      "jober",
+      "kb-importer",
+      "leader",
+      "maintenancer",
+      "planner",
+      "planner[v2]",
+      "project-manager",
+      "reviewer",
+      "reviewer[v2]",
+      "sketcher",
+      "skill-keeper",
+      "sonic-coder",
+      "sonic-developer",
+      "sonic-leader",
+      "sonic-reviewer",
+      "sonic-tester",
+      "sweeper",
+      "tester",
+      "tidier",
+      "tidier[v2]",
+      "video-capturer",
+      "video-editor",
+      "video-producer",
+      "video-verifier",
+      "wanderer",
+      "watcher",
+      "worker"
+    ],
+    "roles_without_meta": [],
+    "tool_bearing": [
+      "explorer",
+      "tester",
+      "wanderer"
+    ],
+    "tool_less": [
+      "aegis",
+      "approver",
+      "approver[v2]",
+      "architect",
+      "ari",
+      "canary",
+      "charter",
+      "coder",
+      "cracker",
+      "critic",
+      "designer",
+      "developer",
+      "developer[v2]",
+      "devops",
+      "doc-maintainer",
+      "doc-writer",
+      "experiencer",
+      "gaia",
+      "giter",
+      "governor",
+      "hacker",
+      "image-comparator",
+      "image-reader",
+      "jober",
+      "kb-importer",
+      "leader",
+      "maintenancer",
+      "planner",
+      "planner[v2]",
+      "project-manager",
+      "reviewer",
+      "reviewer[v2]",
+      "sketcher",
+      "skill-keeper",
+      "sonic-coder",
+      "sonic-developer",
+      "sonic-leader",
+      "sonic-reviewer",
+      "sonic-tester",
+      "sweeper",
+      "tidier",
+      "tidier[v2]",
+      "video-capturer",
+      "video-editor",
+      "video-producer",
+      "video-verifier",
+      "worker"
+    ],
+    "underscore_skipped": [
+      "_baby_template",
+      "_inner_soul",
+      "_mother",
+      "_prompt_system"
+    ]
+  },
+  "probe": "G4_matrix",
+  "scoper_available": true,
+  "task_text": {
+    "chars": 664,
+    "chars_match_manifest": true,
+    "expected_chars": 664,
+    "expected_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
+    "file": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/task_texts/task-01.txt",
+    "manifest": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/task_texts/manifest.json",
+    "manifest_sha256": "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377",
+    "sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
+    "sha256_matches_manifest": true,
+    "source": "corpus[0] (task-01)",
+    "whitespace_tokens": 86
+  },
+  "tree": "/home/nea/ensemble-src-wt-tc-p1a",
+  "tree_head": "ad5c6342665ed962eb8dacef45807920eb482c03"
+}

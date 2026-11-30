@@ -1,0 +1,131 @@
+G5 R3 teardown 2026-11-30T10:11:58Z
+--- worktree entries matching tc-p1a-r3 (before) ---
+2
+remove_head_rc=0
+remove_base_rc=0
+prune_rc=0
+--- worktree entries matching tc-p1a-r3 (after, expect 0) ---
+0
+--- dirs exist? (expect NO / NO) ---
+HEAD_DIR_NO
+BASE_DIR_NO
+--- FAKE_HOME cleanup ---
+REMOVED /tmp/g5-r3-fh-base-qdseXT
+REMOVED /tmp/g5-r3-fh-head-1grstS
+REMOVED /tmp/g5-r3-fh-py1-eca7Kb
+REMOVED /tmp/g5-r3-fh-py2-18Ywss
+--- WT porcelain (tracked dirt only; R3 files are new/untracked) ---
+ M .agents/tidier/notes.md
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G1_base_collect.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G1_base_nodeids.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G1_base_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G1_head_collect.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G1_head_d1_collect.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G1_head_d1_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G1_head_nodeids.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G1_head_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_BASE_collect.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_BASE_fingerprints.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_BASE_fp.switch.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_BASE_nodeids.sorted.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_BASE_run1.norm.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_BASE_run1.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_BASE_run2.norm.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_BASE_run2.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_HEAD_collect.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_HEAD_fingerprints.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_HEAD_fp.switch.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_HEAD_nodeids.sorted.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_HEAD_run1.norm.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_HEAD_run1.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_HEAD_run2.norm.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_HEAD_run2.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_report.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G2_teardown.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_ac15_rerun_snapshot.json
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_base_probe.json
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_base_probe_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_env_crosscheck_base.json
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_env_crosscheck_base_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_env_crosscheck_head.json
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_env_crosscheck_head_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_harness_ac15.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_head_probe.json
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_head_probe_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_report.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G4_teardown.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_fc9_baseline_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_head_vs_base_diff.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_import_check.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_quick_wins_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_site_diffs.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_teardown.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_truth_table_BASE.tsv
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_truth_table_BASE_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_truth_table_HEAD.tsv
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_truth_table_HEAD_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_truth_table_matrix.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_content.json
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_content.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_estimator.json
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_estimator.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_estimator_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_full_builder_diff.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_malformed.json
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_malformed.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_malformed_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_matrix_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_rule4.json
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_rule4.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6a_rule4_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_FC9_base_current.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_FC9_table.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_ac10.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_ac11_collect.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_ac11_selected_nodes.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_ac11_stamp.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_ac11_tests.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_ac11_trap.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_band_probe.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_blob_shas.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_determinism_1.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_determinism_2.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_fixture_calibration_stamp.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_harness_baseline.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_harness_current.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_verdict.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G6b_worktree_add.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_clone_assertions.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_clone_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_collect.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_green.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_red.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_red_named.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule2_shas.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_green.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_red.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_red_named.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_mut_rule6_shas.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_nodeids.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_porcelain_after.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_porcelain_before.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_provenance.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_receipt.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_stepC_base_and_paths.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G7_tip_drift.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_committed_blob_shas.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_sweep_counts.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G8_verdict.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G9_concurrency_run.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G9_provenance.txt
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R3_G4_matrix.py
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R3_G5_fake_home_base.path
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R3_G5_fake_home_head.path
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R3_G5_fake_home_pytest1.path
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R3_G5_fake_home_pytest2.path
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R3_G6a_estimator.py
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R3_G6a_malformed.py
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R3_G6a_matrix.py
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R3_G6a_rule4.py
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R3_G6b_ac10.py
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/probes/R3_G6b_band.py
