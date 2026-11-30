@@ -153,8 +153,8 @@ CORPUS_MANIFEST_SHA256 = "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53
 
 #: The COMMITTED τ-calibration artifact (AC13 (i)). Its sha256 rides every
 #: receipt so a calibration drift is visible without re-deriving τ.
-#: Cycle 2a re-pin: its tuning_set.corpus_manifest_sha256 now matches above.
-CALIBRATION_SHA256 = "93bbb235b796e020361c9cb377774cf68ff2c8ed755a34276de0edde006c3451"
+#: Re-pinned after the estimator record was corrected (byte-basis divisor-1).
+CALIBRATION_SHA256 = "cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659"
 CALIBRATION_PATH = (
     _REPO_ROOT / "tests" / "benchmarks" / "fixtures" / "blueprints" / "scope-trim-calibration.json"
 )
@@ -174,11 +174,53 @@ CORPUS_MANIFEST_PATH = CORPUS_DIR / "manifest.json"
 AGENTS_DIR = _REPO_ROOT / "agents"
 RECEIVER_OPT_OUT: tuple[str, ...] = ("blueprinter", "kb-writer")
 
+def _derive_stale_tree_prefixes() -> tuple[str, ...]:
+    """Derive the STALE checkout(s) from THIS tree's own git metadata.
+
+    In a git WORKTREE the ``.git`` entry is a FILE whose content is a single
+    ``gitdir:`` pointer into the main checkout's worktree administrative area.
+    The MAIN checkout is then three levels up from that gitdir (the admin area
+    lives two levels below the main checkout's own git directory, which is one
+    level below the main checkout itself).
+
+    In a PLAIN CLONE the ``.git`` entry is a DIRECTORY and there is no sibling
+    checkout to be stale — an empty tuple is returned so the guard never flags
+    the repository as its own stale sibling.
+
+    No absolute host path is hardcoded: the value is derived, so the harness
+    file itself carries no host literal.
+    """
+    marker = _REPO_ROOT / ".git"
+    if not marker.is_file():
+        return ()
+    try:
+        content = marker.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ()
+    if not content.startswith("gitdir:"):
+        return ()
+    target = content.split(":", 1)[1].strip()
+    if not target:
+        return ()
+    gitdir = Path(target)
+    if not gitdir.is_absolute():
+        gitdir = (marker.parent / gitdir).resolve()
+    try:
+        main_checkout = gitdir.parents[2]
+    except IndexError:
+        return ()
+    resolved = str(main_checkout)
+    if not resolved or resolved == str(_REPO_ROOT):
+        return ()
+    return (resolved,)
+
+
 #: Known STALE trees — the main checkout the venv's editable install points at.
 #: The import guard REFUSES to measure them (AC11). The comparison is
-#: PATH-COMPONENT aware: ``/home/nea/ensemble-src-wt-tc-p1a`` is NOT under
-#: ``/home/nea/ensemble-src``.
-STALE_TREE_PREFIXES: tuple[str, ...] = ("/home/nea/ensemble-src",)
+#: PATH-COMPONENT aware, so a sibling worktree is never "under" the main
+#: checkout. DERIVED from the git metadata, never hardcoded (no host literal
+#: lives in this file).
+STALE_TREE_PREFIXES: tuple[str, ...] = _derive_stale_tree_prefixes()
 
 #: Plan §4.5 rule 1 — the task-text floor ("< 6 tokens or < 40 chars").
 #: M7: FLOOR_TOKENS/FLOOR_CHARS are imported from the scoper above (with a
@@ -303,12 +345,9 @@ def assert_import_guard(expected_prefix: Path, stale_prefixes: tuple[str, ...]) 
     resolved = resolve_context_messages_file()
     resolved_path = Path(resolved).resolve()
     prefix_path = Path(expected_prefix).resolve()
-    if not resolved_path.is_relative_to(prefix_path):
-        raise ImportGuardError(
-            f"daemon.services.context_messages resolved to {resolved!r}, which is NOT under "
-            f"the harness tree {prefix_path!r} — you are measuring a DIFFERENT tree than the "
-            f"harness you invoked (run the worktree copy of the harness)."
-        )
+    # The STALE diagnosis comes FIRST: when the import lands in the main
+    # checkout that is the precise cause, and it is the message the AC11 trap
+    # probe looks for. Both checks refuse the same way (exit 3).
     for stale in stale_prefixes:
         stale_path = Path(stale).resolve()
         if resolved_path.is_relative_to(stale_path):
@@ -316,6 +355,12 @@ def assert_import_guard(expected_prefix: Path, stale_prefixes: tuple[str, ...]) 
                 f"daemon.services.context_messages resolved to the STALE tree {resolved!r} "
                 f"(stale prefix {stale_path!r}) — refusing to measure the stale main checkout."
             )
+    if not resolved_path.is_relative_to(prefix_path):
+        raise ImportGuardError(
+            f"daemon.services.context_messages resolved to {resolved!r}, which is NOT under "
+            f"the harness tree {prefix_path!r} — you are measuring a DIFFERENT tree than the "
+            f"harness you invoked (run the worktree copy of the harness)."
+        )
     return resolved
 
 

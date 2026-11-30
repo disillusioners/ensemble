@@ -47,8 +47,8 @@
     "basis": "cl100k_base",
     "tokens": 2338,
     "derivation": "the plan's \u00a74.5 budget is 3,452 \u2212 1,096 = 2,356 on the o200k_base basis; the PRODUCTION scoper measures with cl100k_base ONLY (the encoder the daemon already resolves in-process at boot), so the constant is the scaled equivalent of the MEASURED Core-render pair (1,096 \u2194 1,087): 2356 \u00d7 1087/1096 = 2338.",
-    "why_not_o200k_in_production": "tiktoken would resolve o200k_base by fetching a separate ~3.6 MB BPE file over the network (its default cache, /tmp/data-gym-cache, is not durable) \u2014 inside the context-assembly path, with no timeout. The o200k_base figures in this artefact are harness-measured (offline-safe).",
-    "no_encoder_fallback": "chars/3 estimate (over-counts \u21d2 the check fails OPEN); the scoper never raises into the injection path"
+    "why_not_o200k_in_production": "tiktoken would resolve o200k_base by fetching a separate ~3.6 MB BPE file over the network (its default cache directory, under the OS temp dir, is not durable) - inside the context-assembly path, with no timeout. The o200k_base figures in this artefact are harness-measured (offline-safe).",
+    "no_encoder_fallback": "the production estimator is the BYTE-BASIS divisor-1 estimate (daemon/_token_encoder.py::_CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN = 1): the UTF-8 byte length is a provable upper bound on the token count for every input (a token covers at least one byte), so the estimate NEVER under-counts and always over-counts - the fail-open direction. The chars/3 estimate is retired: it under-counted dense emoji and inverted the fail-open direction. The scoper never raises into the injection path."
   },
   "full_block_reference": {
     "chars": 27494,
@@ -504,5 +504,23 @@
     ],
     "note": "The measurement corpus and fixture this artifact describes are SCRUBBED: identifiers, ports and UUIDs are replaced by placeholders (<project-uuid>, <port>, <worktree>, <blueprint-id>); internal project vocabulary is RETAINED DELIBERATELY because it is the measurement signal the blueprint scoper matches against. The corpus is kept IN-TREE (not moved out-of-tree) because an out-of-tree fixture makes the suite non-reproducible on a plain clone - the same defect class the Reviewer blocked on (a committed test hardcoding a worktree prefix, failing wholesale outside this box).  Manifest header re-pin (2026-11-30, Cycle 2a): the manifest gained a top-level `excerpt_semantics` documentation key; all 28 `.txt` texts, their per-entry digests, the frozen tau (0.70) and every sweep/band number are UNCHANGED. Only the manifest file bytes (and therefore its sha256) changed.",
     "rationale_for_in_tree": "Reproducibility on a plain clone: an out-of-tree fixture breaks the suite for every clone that lacks the fixture path."
+  },
+  "estimator": {
+    "name": "estimate_tokens_conservative",
+    "module": "daemon/_token_encoder.py",
+    "constant": "daemon/_token_encoder.py::_CONSERVATIVE_ESTIMATE_BYTES_PER_TOKEN = 1",
+    "basis": "the UTF-8 byte length of the text",
+    "divisor": 1,
+    "over_count_contract": "estimate >= cl100k_base token count for every input (a token covers at least one byte, so tokens <= byte_length always holds); the estimate therefore never under-counts and always over-counts, so a 'fits the budget' verdict is always safe (fail-open)",
+    "divisor_2_failure_evidence": {
+      "sample": "a 33-byte dense multibyte/emoji string (11 x U+D020)",
+      "byte_length": 33,
+      "cl100k_base_tokens": 23,
+      "estimate_at_divisor_1": 33,
+      "estimate_at_divisor_2": 17,
+      "estimate_at_divisor_2_floor": 16,
+      "verdict": "at divisor 2 the estimate (17; 16 by floor division) is BELOW the true 23 cl100k_base tokens, so divisor 2 UNDER-counts and inverts the fail-open direction; at divisor 1 the estimate is 33 >= 23 (over-count, safe)"
+    },
+    "note": "the estimator never touches tiktoken and never performs a network fetch"
   }
 }
