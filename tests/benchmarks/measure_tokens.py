@@ -52,6 +52,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import statistics
 import sys
 import tempfile
@@ -1147,12 +1148,19 @@ def _write(path: Path, payload: dict[str, Any]) -> None:
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    # Preserve the target's mode when it exists; mkstemp would otherwise leave
+    # the receipt 0600 (owner-only) where the committed receipts are 0644.
+    try:
+        mode = path.stat().st_mode & 0o777
+    except OSError:
+        mode = 0o644
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
+        os.chmod(tmp_name, mode)
         os.replace(tmp_name, path)
     except BaseException:
         try:
@@ -1166,30 +1174,74 @@ def _write(path: Path, payload: dict[str, Any]) -> None:
 # M9 — the SINGLE receipt slimming transform (writer AND --slim-existing)
 # ---------------------------------------------------------------------------
 
+#: Emperor condition 1 — the snapshot OUTPUT carries no base host literal.
+#: Absolute host paths, host:port literals and canonical UUID shapes are
+#: replaced by placeholders. MEASUREMENT CONTENT IS NEVER TOUCHED: a digest is
+#: 64 hex chars with NO hyphen/colon (so it matches none of the rules below)
+#: and every measured figure is a NUMBER, not a string.
+_TREE_ROOT_PLACEHOLDER = "<tree-root>"
+_PORT_PLACEHOLDER = "<port>"
+_UUID_PLACEHOLDER = "<uuid>"
+
+#: An absolute host path, whole-string or embedded. The host ROOT (plus the
+#: user directory for /home and /Users) is what gets replaced; the repo-relative
+#: tail is kept so the receipt stays auditable AND the user name never leaks.
+_ABSOLUTE_PATH_RE = re.compile(
+    r"(?<![\w~/])(?P<root>/(?:home|Users)(?:/[A-Za-z0-9_.~\-]+)?|/tmp|/root)"
+    r"(?P<tail>(?:/[A-Za-z0-9_.~\-]+)*)"
+)
+
+#: ``host:port`` — the host MUST carry a dot (FQDN/IP) or be ``localhost``, so
+#: an ISO timestamp (``2026-11-30T02:59:58.067219+00:00``) can NEVER match:
+#: it has no dotted host followed by a colon.
+_HOST_PORT_RE = re.compile(
+    r"(?<![\w\-])((?:[A-Za-z0-9\-_]+\.)+[A-Za-z0-9\-_]+|localhost):(\d{2,5})(?![\w.])"
+)
+
+#: The canonical UUID shape (8-4-4-4-12 hex). A 64-hex sha256 has NO hyphens,
+#: so it can never match this — every digest survives untouched.
+_UUID_RE = re.compile(
+    r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+    r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f-])"
+)
+
+
+def _redact_host_literals(text: str) -> str:
+    """Redact absolute host paths, host:port literals and UUID shapes.
+
+    The ONLY string-level scrubber. It never touches a measured NUMBER (numbers
+    are not strings) nor a digest (a digest has no hyphen, no colon and no
+    dotted host, so it matches none of the three rules).
+    """
+    root = str(_REPO_ROOT)
+    if text == root:
+        text = _TREE_ROOT_PLACEHOLDER
+    elif text.startswith(root + os.sep):
+        text = _TREE_ROOT_PLACEHOLDER + text[len(root) :]
+    for stale in STALE_TREE_PREFIXES:
+        if text == stale:
+            text = _TREE_ROOT_PLACEHOLDER
+        elif text.startswith(stale + os.sep):
+            text = _TREE_ROOT_PLACEHOLDER + text[len(stale) :]
+    # Any remaining absolute host path (embedded in prose, or from a tree the
+    # harness does not live in) — collapse the host ROOT, keep the tail.
+    text = _ABSOLUTE_PATH_RE.sub(
+        lambda match: _TREE_ROOT_PLACEHOLDER + match.group("tail"), text
+    )
+    text = _HOST_PORT_RE.sub(_PORT_PLACEHOLDER, text)
+    text = _UUID_RE.sub(_UUID_PLACEHOLDER, text)
+    return text
+
 
 def _scrub_host_paths(obj: Any) -> Any:
-    """Replace absolute host paths with placeholders — the receipt carries SHAPE.
+    """Redact base host literals in a snapshot — the receipt carries SHAPE.
 
     Emperor class a/b: the receipt set must contain ZERO absolute host paths.
     The import guard's runtime assertion (``assert_import_guard``) is the real
     evidence; the receipt only records the placeholder-shaped result.
     """
     if isinstance(obj, str):
-        wt = str(_REPO_ROOT)
-        if obj == wt:
-            return "<worktree>"
-        if obj.startswith(wt + os.sep):
-            return "<worktree>" + obj[len(wt) :]
-        for stale in STALE_TREE_PREFIXES:
-            if obj == stale:
-                return "<stale-tree>"
-            if obj.startswith(stale + os.sep):
-                return "<stale-tree>" + obj[len(stale) :]
-        if obj.startswith("/"):
-            # Any other absolute path (e.g. a scratch worktree from a prior
-            # capture) — collapse generically, never leak a host path.
-            return "<host-path>"
-        return obj
+        return _redact_host_literals(obj)
     if isinstance(obj, dict):
         return {key: _scrub_host_paths(value) for key, value in obj.items()}
     if isinstance(obj, list):
@@ -1427,16 +1479,36 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # ---- AC11 import guard: fail LOUDLY before ANY branch ------------------
+    # HOISTED above the --slim-existing branch: the slim path rewrites a
+    # COMMITTED receipt, so it must ALSO prove which tree is under test —
+    # otherwise a receipt measured from the wrong tree could be rewritten
+    # without the guard ever running. Exit code 3 = import guard.
+    expected_prefix = (
+        Path(args.expect_prefix).expanduser().resolve()
+        if args.expect_prefix
+        else _REPO_ROOT
+    )
+    stale_prefixes = tuple(args.stale_prefix or ()) + STALE_TREE_PREFIXES
+    try:
+        resolved_context_messages = assert_import_guard(expected_prefix, stale_prefixes)
+    except ImportGuardError as exc:
+        print(f"IMPORT GUARD FAILED: {exc}", file=sys.stderr)
+        return 3
+
     # ---- M9: slim an existing receipt with the SAME writer transform --------
     if args.slim_existing:
         target = Path(args.slim_existing).expanduser().resolve()
-        if target.name in ("phase0_baseline_tokens.json", "phase0_current_tokens.json"):
-            if not args.force:
-                print(
-                    f"REFUSING to slim the IMMUTABLE phase0 receipt {target} — pass --force",
-                    file=sys.stderr,
-                )
-                return 6
+        # The committed phase0 receipts are IMMUTABLE (AC16 / R2). Refuse by
+        # committed PATH and by NAME (a copy under any directory is refused too).
+        is_phase0_receipt = target.name in ("phase0_baseline_tokens.json", "phase0_current_tokens.json")
+        is_committed_phase0 = target in (BASELINE_PATH.resolve(), CURRENT_PATH.resolve())
+        if (is_phase0_receipt or is_committed_phase0) and not args.force:
+            print(
+                f"REFUSING to slim the IMMUTABLE phase0 receipt {target} — pass --force",
+                file=sys.stderr,
+            )
+            return 6
         try:
             before = target.stat().st_size
             payload = json.loads(target.read_text(encoding="utf-8"))
@@ -1456,19 +1528,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     mode = "baseline" if args.baseline else "current"
-
-    # ---- AC11 import guard: fail LOUDLY before any measurement -------------
-    expected_prefix = (
-        Path(args.expect_prefix).expanduser().resolve()
-        if args.expect_prefix
-        else _REPO_ROOT
-    )
-    stale_prefixes = tuple(args.stale_prefix or ()) + STALE_TREE_PREFIXES
-    try:
-        resolved_context_messages = assert_import_guard(expected_prefix, stale_prefixes)
-    except ImportGuardError as exc:
-        print(f"IMPORT GUARD FAILED: {exc}", file=sys.stderr)
-        return 3
 
     # WARNING 3/4 (reviewer): guarantee a clean measurement regardless of
     # ambient env. Baseline runs with ALL switches forced OFF (legacy
