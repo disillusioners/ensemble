@@ -721,14 +721,14 @@ index 000000000..fbd2c4026
 +# Path inference (the only relevance input besides the paragraph text)
 +# ══════════════════════════════════════════════════════════════════════════
 +
-+#: A path-like <secret>
++#: A path-like token: one or more ``/``-separated segments. The look-behind /
 +#: look-ahead keep the match from starting or ending mid-path.
 +_PATH_TOKEN_RE = re.compile(
 +    r"(?<![\w./-])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+/?)(?![\w./-])"
 +)
 +
 +
-+def _looks_like_path(<secret>
++def _looks_like_path(token: str) -> bool:
 +    """Whether an inferred token is path-shaped enough to match a ``file_ref``.
 +
 +    Keeps ``and/or``-style prose out of the reference set while still
@@ -743,7 +743,7 @@ index 000000000..fbd2c4026
 +        extension = last.rsplit(".", 1)[-1]
 +        if extension.isalnum() and 1 <= len(extension) <= 8:
 +            return True
-+    # A directory-ish <secret>
++    # A directory-ish token: at least two segments, the last one non-trivial.
 +    return trimmed.count("/") >= 1 and len(last) >= 2
 +
 +
@@ -756,7 +756,7 @@ index 000000000..fbd2c4026
 +    """
 +    seen: list[str] = []
 +    for match in _PATH_TOKEN_RE.finditer(str(text or "")):
-+        <secret>
++        token = match.group(1)
 +        if not _looks_like_path(token):
 +            continue
 +        if token not in seen:

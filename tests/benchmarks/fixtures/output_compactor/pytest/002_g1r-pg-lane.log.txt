@@ -321,7 +321,7 @@ _______ test_list_queues_with_admittable_work_includes_queued_and_active _______
 ../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
     return waiting.wait(gen, self.pgconn.socket, interval=interval)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-psycopg_binary/_psycopg/<port>: in psycopg_binary._psycopg.wait_c
+psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
     ???
 ../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
     yield from self._exec_command(b"COMMIT")
@@ -365,7 +365,7 @@ tests/postgres/test_list_queues_with_admittable_work_pg.py:264: in test_list_que
 ../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
     return waiting.wait(gen, self.pgconn.socket, interval=interval)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-psycopg_binary/_psycopg/<port>: in psycopg_binary._psycopg.wait_c
+psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
     ???
 ../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
     yield from self._exec_command(b"COMMIT")
@@ -384,7 +384,7 @@ ___________ test_list_queues_with_admittable_work_4_shapes_combined ____________
 ../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
     return waiting.wait(gen, self.pgconn.socket, interval=interval)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-psycopg_binary/_psycopg/<port>: in psycopg_binary._psycopg.wait_c
+psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
     ???
 ../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
     yield from self._exec_command(b"COMMIT")
@@ -428,7 +428,7 @@ tests/postgres/test_list_queues_with_admittable_work_pg.py:382: in test_list_que
 ../<worktree>/.venv/lib/python3.13/site-packages/psycopg/connection.py:484: in wait
     return waiting.wait(gen, self.pgconn.socket, interval=interval)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-psycopg_binary/_psycopg/<port>: in psycopg_binary._psycopg.wait_c
+psycopg_binary/_psycopg/waiting.pyx:241: in psycopg_binary._psycopg.wait_c
     ???
 ../<worktree>/.venv/lib/python3.13/site-packages/psycopg/_connection_base.py:585: in _commit_gen
     yield from self._exec_command(b"COMMIT")

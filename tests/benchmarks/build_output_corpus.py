@@ -38,10 +38,16 @@ IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 CRED = re.compile(r"(?i)\b[a-z][a-z0-9+.\-]*://[^\s:/@]+:[^\s/@]+@")
 SECRET_KW = (r"(?:api[_-]?key|apikey|secret|password|passwd|pwd|token|"
              r"private[_-]?key|credential|auth[_-]?token|access[_-]?key|client[_-]?secret)")
-SECRET = re.compile(r"(?i)\b" + SECRET_KW + r"(\s*[:=]\s*)([^\s#][^\r\n]*)")
+# Only a REAL assignment qualifies: `name = <secret-like value>`, never a
+# `name: type` annotation and never a code expression such as `token = f(x)`.
+SECRET = re.compile(
+    r"(?i)\b" + SECRET_KW + r"\b\s*=\s*"
+    r"(?:\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|[A-Za-z0-9_+\-/=]{16,})"
+)
 # Source-file extensions whose `path:line` references must NOT be read as ports.
-_SOURCE_EXTS = ("py", "txt", "md", "sh", "json", "ya?ml", "sql", "ts", "js",
-                "tsv", "out", "log", "cfg", "ini", "toml", "html", "css",
+_SOURCE_EXTS = ("py", "pyx", "pyi", "rs", "c", "h", "cpp", "cc", "go", "java",
+                "ts", "tsx", "js", "jsx", "txt", "md", "sh", "json", "ya?ml",
+                "sql", "tsv", "out", "log", "cfg", "ini", "toml", "html", "css",
                 "diff", "patch", "xml", "csv")
 FILEEXT = re.compile(r"(?i)\.(?:" + "|".join(_SOURCE_EXTS) + r")$")
 HOSTPORT = re.compile(
@@ -56,6 +62,10 @@ PORT_KW = re.compile(r"(?i)(?<!<)\bport\b(?!>)([\s=:>*+\-]{1,6})(\d{2,5})\b")
 ORPH = re.compile(r"(<ipv4>|<host>|<pg-host>|<pg-port>|<cred-url>)(:\s*|\s*[+-]\s*)(\d{2,5})\b")
 CLASSES = ("ipv4", "credential_url", "secret_assignment", "host_port",
            "word_form_port", "orphan_host_port")
+# Audit-only detector (plan §6.3: absolute host paths and UUIDs are already
+# clean). Not a scrub class — kept here so the rescan is non-vacuous: injecting
+# a UUID into a scratch copy is reported, while the committed corpus stays 0.
+UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 
 
 def _valid_ipv4(value: str) -> bool:
@@ -115,6 +125,7 @@ def rescan(text: str) -> collections.Counter:
                          if not FILEEXT.search(m.group(1))),
         "word_form_port": len(PORT_KW.findall(text)),
         "orphan_host_port": len(ORPH.findall(text)),
+        "uuid": len(UUID.findall(text)),
     })
 
 

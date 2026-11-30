@@ -15,8 +15,8 @@
   "scrub_hits_replaced": {
     "ipv4": 158,
     "credential_url": 50,
-    "secret_assignment": 4,
-    "host_port": 19,
+    "secret_assignment": 0,
+    "host_port": 15,
     "word_form_port": 138,
     "orphan_host_port": 2
   },
@@ -133,9 +133,9 @@
   },
   "stored": {
     "files": 62,
-    "bytes": 1665269,
-    "tokens_o200k_base": 431888,
-    "tokens_cl100k_base": 427099
+    "bytes": 1665432,
+    "tokens_o200k_base": 431942,
+    "tokens_cl100k_base": 427149
   },
   "entries": [
     {
@@ -174,18 +174,18 @@
       "selection_bytes": 44286,
       "selection_tokens_o200k_base": 10947,
       "selection_tokens_cl100k_base": 10826,
-      "stored_bytes": 44250,
+      "stored_bytes": 44286,
       "stored_lines": 627,
-      "stored_tokens_o200k_base": 10927,
-      "stored_tokens_cl100k_base": 10810,
-      "sha256": "2687947aa170a7fd8279140971326483a4c0de82e192fc07ed9a15299092e762",
+      "stored_tokens_o200k_base": 10947,
+      "stored_tokens_cl100k_base": 10826,
+      "sha256": "fb9dbeee13550f36034c32437070036a5602a931d8c6420dbaabefb278378516",
       "failure_bearing": true,
       "truncated": false,
       "scrub_hits": {
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 4,
+        "host_port": 0,
         "word_form_port": 0,
         "orphan_host_port": 0
       }
@@ -824,17 +824,17 @@
       "selection_bytes": 56948,
       "selection_tokens_o200k_base": 14521,
       "selection_tokens_cl100k_base": 14878,
-      "stored_bytes": 56821,
+      "stored_bytes": 56948,
       "stored_lines": 1303,
-      "stored_tokens_o200k_base": 14487,
-      "stored_tokens_cl100k_base": 14844,
-      "sha256": "123b9d6aa862f56f5ba7f73e912cd7575c6989f69fea69558a0d2cfd832915b1",
+      "stored_tokens_o200k_base": 14521,
+      "stored_tokens_cl100k_base": 14878,
+      "sha256": "b78c20726925ed340b56d30eebc516118aa32fb192bcc6f1484259b6b1ae75f0",
       "failure_bearing": false,
       "truncated": false,
       "scrub_hits": {
         "ipv4": 0,
         "credential_url": 0,
-        "secret_assignment": 4,
+        "secret_assignment": 0,
         "host_port": 0,
         "word_form_port": 0,
         "orphan_host_port": 0
