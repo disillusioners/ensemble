@@ -6,7 +6,7 @@
 
 ## VERDICT: ✅ **FINAL PASS — CLEARED FOR MERGE.** Zero 🔴 caused regressions.
 
-Dispatched: 24 worker instances (1 wave-0 discovery, 3 wave-1 [W3/red-green/…], 7 acceptance+ensure+runtime, 12 partitions, 1 base attribution). Repo modifications by gate: ONE test-infra commit `ab567195` (runtime-matrix pack pair; test-code only, zero production changes). Evidence: `/tmp/dg-gate/p01–p12.log`, `/tmp/dg-w3/`, `/tmp/dg-redgreen-853abb1b/` (removed), `/tmp/dg-base-f77fb892/` (removed).
+Dispatched: 24 worker instances (1 wave-0 discovery, 3 wave-1 [W3/red-green/…], 7 acceptance+ensure+runtime, 12 partitions, 1 base attribution). Repo modifications by gate: ONE test-infra commit `ab567195` (runtime-matrix pack pair; test-code only, zero production changes). Evidence: `<scratch>–p12.log`, `<scratch>`, `<scratch>` (removed), `<scratch>` (removed).
 
 ---
 
@@ -55,7 +55,7 @@ Dispatched: 24 worker instances (1 wave-0 discovery, 3 wave-1 [W3/red-green/…]
 **Anything HEAD-fail/base-pass = 🔴 caused: NONE.**
 
 ## 3. W3 — Empirical Hold-Reach on prod PG (spec §5.3) ✅
-Read-only session on `ensemble_prod` (`SET default_transaction_read_only=on`, 5s statement timeout; INSERT probe correctly rejected; evidence `/tmp/dg-w3/`).
+Read-only session on `ensemble_prod` (`SET default_transaction_read_only=on`, 5s statement timeout; INSERT probe correctly rejected; evidence `<scratch>`).
 
 | Metric | Value |
 |---|---|

@@ -1,0 +1,26 @@
+=== guard ordering in harness source ===
+322:class ImportGuardError(RuntimeError):
+337:def assert_import_guard(expected_prefix: Path, stale_prefixes: tuple[str, ...]) -> str:
+354:            raise ImportGuardError(
+359:        raise ImportGuardError(
+1155:        # absolute host path is written; runtime assert_import_guard is the proof.
+1285:    The import guard's runtime assertion (``assert_import_guard``) is the real
+1539:        resolved_context_messages = assert_import_guard(expected_prefix, stale_prefixes)
+1540:    except ImportGuardError as exc:
+1541:        print(f"IMPORT GUARD FAILED: {exc}", file=sys.stderr)
+1545:    if args.slim_existing:
+1546:        target = Path(args.slim_existing).expanduser().resolve()
+
+=== --slim-existing on a <scratch> COPY with WRONG --expect-prefix ===
+  target before: c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab size=139992
+  rc=3
+IMPORT GUARD FAILED: daemon.services.context_messages resolved to '<worktree>/daemon/services/context_messages.py', which is NOT under the harness tree PosixPath('<abs-path>') — you are measuring a DIFFERENT tree than the harness you invoked (run the worktree copy of the harness).
+  target after : c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab size=139992
+  UNCHANGED = YES
+  git status tracked:  M .agents/tidier/notes.md 
+
+=== --slim-existing on the SAME <scratch> COPY with CORRECT --expect-prefix ===
+  rc=0
+slimmed <scratch>: 139992 -> 139992 bytes
+  target after : c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab size=139992
+  git status tracked:  M .agents/tidier/notes.md 

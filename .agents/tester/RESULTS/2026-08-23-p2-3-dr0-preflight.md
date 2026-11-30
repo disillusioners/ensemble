@@ -18,7 +18,7 @@
 | **S2** | Demo inventory | ✅ PASS | `GET :7979/livez` → 200 `alive`, version **0.10.5**; `GET :7979/readyz` → 200, `reasons: []`, `draining:false`; releases layout **5/5** healthy incl. `current → releases/v0.10.5-p2.1-e2e2`; `ENSEMBLE_SELF_ENV=demo` marker present in the demo install `.env`. |
 | **S3** | F3 guarded clear | ✅ PASS (no action taken) | F3 subject pids **69870/69871** (stuck `promote.sh` + child, premerge-verification §7 F3) **self-exited before any action**. Identity assertion on pid 69871 **failed**: the pid was **recycled to the ACTIVE demo launcher** (lstart 2026-08-23 05:49:20, supervising daemon 69918). Kill correctly **withheld** per the identity-assertion protocol — **zero signals sent**. F3 closed **self-resolved**. |
 | **S4** | Dev environment | ✅ PASS | `uv sync --extra dev` clean (bare `uv sync` strips the dev extra — project venv gotcha); `pytest-timeout 2.4.0` registered under `pytest 9.0.2`. |
-| **S5** | tmp cleanup | ✅ PASS | `/tmp/launcher-*` absent (prior F5 concern clear); `/tmp/journal-timing.log` (mtime 2026-08-23 03:47) **left in place** per the zero-risk rule — pre-existing, not ours, removal has no upside mid-batch. |
+| **S5** | tmp cleanup | ✅ PASS | `<scratch>*` absent (prior F5 concern clear); `<scratch>` (mtime 2026-08-23 03:47) **left in place** per the zero-risk rule — pre-existing, not ours, removal has no upside mid-batch. |
 
 **All 5 steps PASS · zero BLOCKS-DRILLS findings · live state untouched (S1 invariance held).**
 
@@ -40,7 +40,7 @@
 |---|---|---|---|
 | A1 | Demo launcher md5 NOT-EQUAL vs repo HEAD (`54320be2…` vs `bc65594c…`) | INFORMATIONAL | Expected skew (ADR-030 launcher-in-payload; HEAD ahead of deployed demo release). No action. |
 | A2 | F3 pid 69871 recycled to the ACTIVE demo launcher — identity assertion failed before any signal | INFORMATIONAL | Kill withheld per protocol; zero signals sent; F3 closed self-resolved. Protocol worked as designed. |
-| A3 | `/tmp/journal-timing.log` (mtime 2026-08-23 03:47) present | INFORMATIONAL | Pre-existing; left per zero-risk rule. |
+| A3 | `<scratch>` (mtime 2026-08-23 03:47) present | INFORMATIONAL | Pre-existing; left per zero-risk rule. |
 | A4 | Dev venv pairing recorded: pytest-timeout 2.4.0 under pytest 9.0.2 (no suite executed in DR-0 itself) | INFORMATIONAL | Recorded for the drill batches' pack runs; `uv sync --extra dev` is the standing pre-run rule. |
 | A5 | Repo porcelain carries pre-existing ` M .agents/approver/active.md` | INFORMATIONAL | Not ours; left exactly as-is per dispatch constraint. |
 

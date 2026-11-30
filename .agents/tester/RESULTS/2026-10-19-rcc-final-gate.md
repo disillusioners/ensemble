@@ -1,9 +1,9 @@
 # Final Gate Report — resource-cost-control (P1–P8 whole-tree integration gate)
 
-**Date:** 2026-10-19 · **Tester instance:** 6b1630e7 mission · **Worktree:** `/home/nea/ensemble-src-wt-resource-cost-control` · **Branch:** `feature/resource-cost-control`
+**Date:** 2026-10-19 · **Tester instance:** 6b1630e7 mission · **Worktree:** `<worktree>` · **Branch:** `feature/resource-cost-control`
 **Tree evaluated:** implementation @ `a385c102f` (P6 tip, all P1–P8+O-optimizations ancestors-verified) → FE-fix `dae97a500` (frontend-only, +367/−36) landed mid-gate; FE gates re-run post-fix
 **Base for attribution:** `8b8b32dcc` (branch point; `latest` = 18 commits ahead, several stale-test repairs live there)
-**Runner:** `/home/nea/ensemble-src/.venv/bin/python` throughout; worktree `.env` fences `ENSEMBLE_SELF_ENV=dev` / `POSTGRES_DB=ensemble_dev` (verified); live daemon/DB (9797) NEVER touched; port 8088 never touched.
+**Runner:** `<canonical-venv>` throughout; worktree `.env` fences `ENSEMBLE_SELF_ENV=dev` / `POSTGRES_DB=ensemble_dev` (verified); live daemon/DB (9797) NEVER touched; port 8088 never touched.
 
 ---
 
@@ -27,7 +27,7 @@
 
 ---
 
-## AC7 — Self-cost numbers (recorded at HEAD, fence-guarded driver `/tmp/rcc_selfcost_measure.py`, 3 runs)
+## AC7 — Self-cost numbers (recorded at HEAD, fence-guarded driver `<scratch>`, 3 runs)
 
 | Case | median ms | max ms | p95 ms | Budget | Headroom |
 |---|---|---|---|---|---|

@@ -1,21 +1,21 @@
 // LIVE E2E — clipboard image paste full path (Scenario B4 of FINAL MERGE GATE)
 // Walks the FE through the original-promise flow:
-//   paste image -> composer chip -> upload POST /api/tmp_images -> message POST
+//   paste image -> composer chip -> upload POST /api<scratch>_images -> message POST
 //   carrying image_refs (NOT data-URI) -> waits for agent turn to complete.
 // Captures every network request/response, DOM evidence, screenshots.
 //
 // Run with:  timeout 300 node data-gate-main/scripts/paste_e2e.mjs
 
-import { chromium } from '/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/frontend/node_modules/playwright/index.mjs';
+import { chromium } from '<abs-path>';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-const ROOT = '/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img';
+const ROOT = '<abs-path>';
 const SCRIPT_DIR = path.join(ROOT, 'data-gate-main', 'scripts');
-const FE_BASE = 'http://127.0.0.1:4199';
-const DAEMON_BASE = 'http://127.0.0.1:8090';
-const MAIN_ID = process.env.MAIN_ID || '2bf16de7-71a9-4097-b9e4-2ad7fcd17f4c';
+const FE_BASE = 'http://<host>:<port>';
+const DAEMON_BASE = 'http://<host>:<port>';
+const MAIN_ID = process.env.MAIN_ID || '<uuid>';
 const PROJECT_CTX = 'all';  // matches the route /projects/all/instances/:id
 const IMAGE_PATH = process.env.IMAGE_PATH || path.join(SCRIPT_DIR, 'gate42.png');
 const AGENT_WAIT_MS = 120_000;
@@ -77,7 +77,7 @@ const page = await context.newPage();
 const requests = [];
 page.on('request', req => {
   const u = req.url();
-  if (u.includes('/api/') || u.includes('/tmp_images') || u.includes('/messages')) {
+  if (u.includes('/api/') || u.includes('<scratch>_images') || u.includes('/messages')) {
     requests.push({
       kind: 'req',
       ts: Date.now(),
@@ -90,7 +90,7 @@ page.on('request', req => {
 });
 page.on('response', async resp => {
   const u = resp.url();
-  if (u.includes('/api/') || u.includes('/tmp_images') || u.includes('/messages')) {
+  if (u.includes('/api/') || u.includes('<scratch>_images') || u.includes('/messages')) {
     let body = null;
     try {
       const ct = (resp.headers()['content-type'] || '').toLowerCase();
@@ -229,7 +229,7 @@ try {
   while (Date.now() < deadline) {
     await page.waitForTimeout(1000);
     attempts++;
-    localUploadResp = requests.find(r => r.kind === 'resp' && /\/api\/tmp_images(\?|$|\/)/.test(r.url) && r.status === 200);
+    localUploadResp = requests.find(r => r.kind === 'resp' && /\/api\<scratch>_images(\?|$|\/)/.test(r.url) && r.status === 200);
     localMessageReq = requests.find(r => r.kind === 'req' && r.method === 'POST' && /\/api\/instances\/.*\/messages(\?|$|\/)/.test(r.url));
     localMessageResp = requests.find(r => r.kind === 'resp' && /\/api\/instances\/.*\/messages(\?|$|\/)/.test(r.url));
     if (localUploadResp && localMessageReq && localMessageResp) break;
@@ -237,8 +237,8 @@ try {
   await page.screenshot({ path: path.join(EVIDENCE_DIR, '03-after-send.png'), fullPage: false });
 
   // Pull the upload + message POST events out of the requests buffer
-  const uploadReq = requests.find(r => r.kind === 'req' && r.method === 'POST' && /\/api\/tmp_images(\?|$|\/)/.test(r.url));
-  const uploadResp = localUploadResp || requests.find(r => r.kind === 'resp' && /\/api\/tmp_images(\?|$|\/)/.test(r.url) && r.status === 200);
+  const uploadReq = requests.find(r => r.kind === 'req' && r.method === 'POST' && /\/api\<scratch>_images(\?|$|\/)/.test(r.url));
+  const uploadResp = localUploadResp || requests.find(r => r.kind === 'resp' && /\/api\<scratch>_images(\?|$|\/)/.test(r.url) && r.status === 200);
   const messageReq = localMessageReq || requests.find(r => r.kind === 'req' && r.method === 'POST' && /\/api\/instances\/.*\/messages(\?|$|\/)/.test(r.url));
   const messageResp = localMessageResp || requests.find(r => r.kind === 'resp' && /\/api\/instances\/.*\/messages(\?|$|\/)/.test(r.url));
 
@@ -334,8 +334,8 @@ try {
   try {
     thumbInfo = await page.evaluate(async () => {
       const imgs = Array.from(document.querySelectorAll('[data-testid="message-image"]'));
-      // Filter to ones with /api/tmp_images src
-      const refImgs = imgs.filter(i => (i.getAttribute('src') || '').startsWith('/api/tmp_images/'));
+      // Filter to ones with /api<scratch>_images src
+      const refImgs = imgs.filter(i => (i.getAttribute('src') || '').startsWith('/api<scratch>_images/'));
       const dataImgs = imgs.filter(i => (i.getAttribute('src') || '').startsWith('data:image/'));
       // Wait for naturalWidth to settle on the first ref image
       const waitLoad = (img, ms = 8000) => new Promise((res) => {

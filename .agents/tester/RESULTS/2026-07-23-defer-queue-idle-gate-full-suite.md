@@ -34,7 +34,7 @@
 | 5 | `postgres_test` | constructed | ✅ **PASS** | 109 | 0 | 33 | 9.9s |
 | 6 | `static_checks` (5 checks) | opencode | ✅ **5/5 PASS** | — | — | — | — |
 
-Test environment: `.venv/bin/pytest` (pytest 9.0.2), Python 3.13, PostgreSQL 16 (localhost:5432, `ensemble_test` DB).
+Test environment: `.venv/bin/pytest` (pytest 9.0.2), Python 3.13, PostgreSQL 16 (`<host>`:`<pg-port>`, `ensemble_test` DB).
 
 ---
 
@@ -159,11 +159,11 @@ This is the right call — fixing the migration requires a production-code chang
 
 | Worker | Instance ID | Instance Name | Result |
 |---|---|---|---|
-| Job-queue unit test | 3b4d6cc5-a05c-421c-b49d-afdea1501ea5 | job-queue-unit-test | ✅ PASS |
-| Core unit test | 65a1a82e-5bdc-4c26-9b02-b68a1fcdcf58 | core-unit-test | ❌ FAIL (pre-existing infra bug) |
-| Concurrency atomic | 870578cd-daa5-4055-ba6a-0338a2ec6622 | concurrency-atomic | ✅ PASS |
-| Defer-seam regression | 417a1ed9-34cc-4adb-91f9-5f4e65498ae0 | defer-seam-regression | ✅ PASS |
-| Postgres test | baa0463e-24ca-4be2-9173-c8f2cd11c7c2 | postgres-test | ✅ PASS |
+| Job-queue unit test | `<uuid>` | job-queue-unit-test | ✅ PASS |
+| Core unit test | `<uuid>` | core-unit-test | ❌ FAIL (pre-existing infra bug) |
+| Concurrency atomic | `<uuid>` | concurrency-atomic | ✅ PASS |
+| Defer-seam regression | `<uuid>` | defer-seam-regression | ✅ PASS |
+| Postgres test | `<uuid>` | postgres-test | ✅ PASS |
 | Static checks | ses_07171de90ffe9OyQdOSJgTYgiX | defer-static-checks | ✅ 5/5 PASS |
 
 ---

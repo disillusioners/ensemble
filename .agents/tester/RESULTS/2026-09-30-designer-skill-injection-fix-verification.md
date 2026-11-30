@@ -1,10 +1,10 @@
 # Test Report: designer-skill-injection-fix — Independent Verification (items A–G)
 
 Date: 2026-09-30T18:07Z commission, completed ~18:20Z
-Branch/Worktree: feature/designer-skill-injection-fix @ /home/nea/ensemble-worktrees/designer-skill-fix
+Branch/Worktree: feature/designer-skill-injection-fix @ `<abs-path>`
 Base: 4a40560c · HEAD verified: e35846600d571f32ad8f08dbd14f6fcee81e598a (tree clean)
 Commits under test: 962364f0 (designer skill files), e3584660 (warmup-pool log demote)
-Instance IDs: W1-static c06ddc24-9a7c-4685-bd95-42ee60a4ad5d (no skill) · W2-E 62323e24-23f0-4596-b067-85cb524c868e (`test-pack-execution`) · W3-F a32eab92-83b9-49f4-9e92-55a09f61b6a7 (`test-pack-execution`)
+Instance IDs: W1-static `<uuid>` (no skill) · W2-E `<uuid>` (`test-pack-execution`) · W3-F `<uuid>` (`test-pack-execution`)
 
 ## Summary
 
@@ -42,7 +42,7 @@ Scoped verification, full suite not warranted: change = 2 commits / 5 files / si
 - Test hunk @@ -861,8 +861,8 @@ (TestReplenish): `mock_logger.warning.assert_called()` → `mock_logger.debug.assert_called()` + comment, only change
 
 ### [E] Targeted unit run — PASS (executed, not N/A)
-- Import-resolution proof: `daemon.__file__` → `/home/nea/ensemble-worktrees/designer-skill-fix/daemon/__init__.py` (PYTHONPATH beat the main-venv editable .pth — correct branch tested)
+- Import-resolution proof: `daemon.__file__` → `<abs-path>` (PYTHONPATH beat the main-venv editable .pth — correct branch tested)
 - Rot pre-check: 67 tests collected in 0.93s, zero errors
 - `timeout 150 … -m pytest tests/unit/test_mcp_warmup_pool.py -q --tb=short` → **67 passed in 59.59s**, exit 0
 

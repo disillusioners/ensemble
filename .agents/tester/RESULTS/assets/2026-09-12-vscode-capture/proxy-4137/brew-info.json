@@ -69,7 +69,7 @@
       "conflicts_with": [],
       "conflicts_with_reasons": [],
       "link_overwrite": [],
-      "caveats": "The launchd service runs on http://127.0.0.1:8080. Logs are located at $HOMEBREW_PREFIX/var/log/code-server.log.\n",
+      "caveats": "The launchd service runs on http://<host>:<port>. Logs are located at $HOMEBREW_PREFIX<abs-path>\n",
       "installed": [
         {
           "version": "4.112.0_1",
@@ -254,14 +254,14 @@
       "post_install_steps": [],
       "post_install_defined": false,
       "service": {
-        "run": "/opt/homebrew/opt/code-server/bin/code-server",
+        "run": "<abs-path>",
         "run_type": "immediate",
         "keep_alive": {
           "always": true
         },
-        "working_dir": "/Users/nguyenminhkha",
-        "log_path": "/opt/homebrew/var/log/code-server.log",
-        "error_log_path": "/opt/homebrew/var/log/code-server.log"
+        "working_dir": "<abs-path>",
+        "log_path": "<abs-path>",
+        "error_log_path": "<abs-path>"
       },
       "tap_git_head": "14e6bd604be62db00102c25e234390eb1ffb7b93",
       "ruby_source_path": "Formula/c/code-server.rb",

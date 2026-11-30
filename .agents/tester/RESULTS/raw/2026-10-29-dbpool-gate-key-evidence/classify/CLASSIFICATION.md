@@ -1,15 +1,15 @@
 # NET-NEW RED CLASSIFICATION — dbpool-idle-txn functional gate G3.5 (2026-10-29)
 
-Comm source: /home/nea/ensemble-src-wt-tdbp-gate/.agents/tester/RESULTS/raw/2026-10-29-dbpool-wholetree-head/comm_vs_base.txt
-(== /tmp/tdbp-wthead-120/comm_vs_base.txt, diff-verified IDENTICAL)
-HEAD leg = /tmp/tdbp-wthead-120 (78 chunks, timeout=120, fence-matched to base leg).
+Comm source: `<worktree>`/.agents/tester/RESULTS/raw/2026-10-29-dbpool-wholetree-head/comm_vs_base.txt
+(== `<scratch>`, diff-verified IDENTICAL)
+HEAD leg = `<scratch>` (78 chunks, timeout=120, fence-matched to base leg).
 
 Worktrees (pre-run verification):
-- HEAD: /home/nea/ensemble-src-wt-tdbp-mut1 @ c89e3470c64756f6df989a2868ac9d68b484980e, porcelain = only `?? .agents/tester/RESULTS/raw/`
-- BASE: /home/nea/ensemble-src-wt-tdbp-base-r1 @ 19fc11c8b52239813fd91327ee0c1961c5b6fc87, porcelain clean
+- HEAD: `<worktree>` @ c89e3470c64756f6df989a2868ac9d68b484980e, porcelain = only `?? .agents/tester/RESULTS/raw/`
+- BASE: `<worktree>` @ 19fc11c8b52239813fd91327ee0c1961c5b6fc87, porcelain clean
 
 Fence used for EVERY run (matches gate driver2.sh verbatim):
-  env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT HOME="$(mktemp -d)" ENSEMBLE_SELF_ENV=dev /home/nea/ensemble-src/.venv/bin/python -m pytest "<id>" -q --tb=short --timeout=120
+  env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT HOME="$(mktemp -d)" ENSEMBLE_SELF_ENV=dev `<canonical-venv>` -m pytest "<id>" -q --tb=short --timeout=120
 
 Scratch PG: NOT CREATED — zero of the 19 ids required PG (all failures/passers resolved at unit level; no PG_TEST_* exported; nothing to tear down).
 
@@ -27,9 +27,9 @@ pool.checkedout() unconditionally — SQLAlchemy StaticPool (sqlite test engines
 objects lack .checkedout()/.url. All 11 reds' tracebacks terminate in readiness.py lane code.
 
 Minimal repro (deterministic, <1s):
-  cd /home/nea/ensemble-src-wt-tdbp-mut1 && env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
+  cd `<worktree>` && env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
   -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT HOME="$(mktemp -d)" ENSEMBLE_SELF_ENV=dev \
-  /home/nea/ensemble-src/.venv/bin/python -m pytest \
+  `<canonical-venv>` -m pytest \
   "tests/test_health_probes.py::test_amnesty_epoch_boundary_is_inclusive" -q --tb=short --timeout=120
 
 ## CLASSIFICATION TABLE (15 HEAD-only)

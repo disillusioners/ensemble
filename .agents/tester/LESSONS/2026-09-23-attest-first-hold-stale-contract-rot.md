@@ -14,7 +14,7 @@ Two failure signatures, same root:
 `test_lcan_childlie_e2e.py` is `-m integration`-marked and DESELECTED by default addopts (`-m 'not integration and not postgres'`). Dev lanes that run default addopts never execute it → the rot shipped invisibly. Any gate that wants true full-surface attestation coverage MUST include an addopts-override pack for integration-marked files.
 
 ## Adjudication recipe (what worked)
-1. Detached throwaway worktree at base (`git worktree add --detach /tmp/<name> <base>`; NEVER the shared gate worktree).
+1. Detached throwaway worktree at base (`git worktree add --detach <scratch><name> <base>`; NEVER the shared gate worktree).
 2. Prove the test file untouched: `git diff <base> <tip> -- <file>` EMPTY (or, for childlie, the touched hunk provably excludes the failing test).
 3. Same-session A/B, same invocation shape (env scrubs, addopts override, timeout wrappers): node-level at base AND tip.
 4. Determinism check: solo re-run ×2 at base (distinguishes rot from flake).

@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-06, completed 20:17 UTC
 - **Commission**: Overnight build — slice ④ independent verification (report-only, no modifications, no boots)
-- **Worktree**: `/home/nea/ensemble-src-wt-plugin-subsystem-04`, branch `feature/plugin-subsystem-04`, HEAD `fc3ee0da8df36d9b1cb3ee91b1ab08ffb2ac2446`, base `ea1242201` (2 commits: `e1d4ac165` foundation → `fc3ee0da8` skill+W5)
+- **Worktree**: `<worktree>`, branch `feature/plugin-subsystem-04`, HEAD `fc3ee0da8df36d9b1cb3ee91b1ab08ffb2ac2446`, base `ea1242201` (2 commits: `e1d4ac165` foundation → `fc3ee0da8` skill+W5)
 - **Workers**: `slice01-suite-run` (1c19528f, test-pack-execution) · `slice02-registry-cirunner` (c6386792) · `slice01-git-state` (7b886250) · `slice01-negcheck-greps` (afa7f0db) — all reused/revived
 - **Overall verdict**: 🟢 **GREEN — 7/7 checks PASS, zero flags** (all observations informational)
 - Code changes by tester: NONE
@@ -32,7 +32,7 @@
 `git diff ea1242201..fc3ee0da8 -- plugins/opendesign/MANIFEST.yaml` = **2 hunks, +34/−0 (pure additions)**: (1) W5 parity row (16 ln — 11 upstream preview JPGs excluded with full rationale, parity_boundary.intentionally_not_vendored); (2) `skills.entries` section (18 ln, one entry). **Slice-② class sections byte-untouched.** Skills-section comment pre-documents the slice-③ merge as byte-exact union (matches build-lane conflict-watch).
 
 ## S4-6 — W5 tripwire: PASS
-`TestW5CarryForward::test_w5_count_matches_upstream_listing` (test_plugin_skill.py:1009): pins **11** JPGs at `/home/nea/opt/open-design/assets/prompt-templates/image/` (upstream currently holds exactly 11 — independently listed; game-screenshot/illustration/etc.). Skip-guard = inline `pytest.skip()` on `is_dir()` — simulated absent-path against /tmp → skip fires with exact reason; present-path asserts 11. Sibling `test_w5_row_present_in_manifest` (:999) uses `@skipif` correctly. (Stylistic inline-vs-decorator note only.)
+`TestW5CarryForward::test_w5_count_matches_upstream_listing` (test_plugin_skill.py:1009): pins **11** JPGs at `<abs-path>` (upstream currently holds exactly 11 — independently listed; game-screenshot/illustration/etc.). Skip-guard = inline `pytest.skip()` on `is_dir()` — simulated absent-path against `<scratch>` → skip fires with exact reason; present-path asserts 11. Sibling `test_w5_row_present_in_manifest` (:999) uses `@skipif` correctly. (Stylistic inline-vs-decorator note only.)
 
 ## S4-7 — Sentinels + branch state: PASS
 - Vocab: zero violations; totals byte-identical to slice ② except allowed test-zone growth (execution_mode tests 24→41, lifted_symbol 6→15). New `plugin_skill.py` + new skill YAML: **0 vocab hits, 0 import machinery**. Vendored corpus still vocabulary-silent.
@@ -49,4 +49,4 @@
 4. Refusal-code surface is a large closed enum (skill_missing/unparseable/size_exceeded, schema_version_unsupported, plugin_ref_* , upstream_tag_*, license_invalid, content_*, vendored_reference_*, consumption_*, skill_id_*, skills_entry_duplicate) — well-structured for CI reporting.
 
 ## Boundary compliance
-No boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `/home/nea/opt/open-design` read-only honored (listing only) · no key changes · zero modifications/commits · scratch in /tmp/slice04/ + /tmp/slice01-negcheck/ · `-p no:cacheprovider`.
+No boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `<abs-path>` read-only honored (listing only) · no key changes · zero modifications/commits · scratch in `<scratch>` + `<scratch>` · `-p no:cacheprovider`.

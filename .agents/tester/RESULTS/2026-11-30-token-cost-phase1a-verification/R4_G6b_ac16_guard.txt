@@ -1,0 +1,20 @@
+=== determinism: two --current --output runs into <scratch> ===
+  run1 rc=0 runtime=18s sha=c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab size=139992
+  run2 rc=0 runtime=19s sha=c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab size=139992
+  byte-identical: YES
+  committed phase1a_current sha: c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab
+  equals committed receipt: YES
+
+=== GUARD-BEFORE-SLIM: WRONG --expect-prefix ===
+  rc=3
+IMPORT GUARD FAILED: daemon.services.context_messages resolved to '<worktree>/daemon/services/context_messages.py', which is NOT under the harness tree PosixPath('<abs-path>') — you are measuring a DIFFERENT tree than the harness you invoked (run the worktree copy of the harness).
+  target exists after failed run: NO
+  outdir listing: run1.json run2.json 
+  git status tracked:  M .agents/tidier/notes.md 
+
+=== GUARD-BEFORE-SLIM: CORRECT --expect-prefix ===
+  rc=0
+    import guard: PASS  module=daemon/services/context_messages.py  sha256=040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb  is_worktree=True
+    snapshot written to <scratch>
+  target exists: YES sha=c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab
+  git status tracked:  M .agents/tidier/notes.md 

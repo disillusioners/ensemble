@@ -25,7 +25,7 @@
 
 ## 1. Work item 1 — LIVE-PG PROBE (the twice-deferred merge blocker)
 
-**Setup:** fresh disposable PG14 cluster (`initdb -A trust`, `/tmp/cnret-pgprobe/data`, port 15432, OS-user superuser); wholesale `POSTGRES_*`/`PG_TEST_*` env scrub; `ensemble_prod` never contacted; teardown via `pg_ctl stop -m fast` confirmed (`no server running`, port free).
+**Setup:** fresh disposable PG14 cluster (`initdb -A trust`, `<scratch>`, port 15432, OS-user superuser); wholesale `POSTGRES_*`/`PG_TEST_*` env scrub; `ensemble_prod` never contacted; teardown via `pg_ctl stop -m fast` confirmed (`no server running`, port free).
 
 ### 1.1 Mirror DDL (source of truth, `daemon/manager.py:5884–5916`)
 
@@ -218,7 +218,7 @@ Full suite NOT run. Branch = 5 prod files + 3 test files (+ docs) around critica
 ## 12. Repository state
 
 - Working tree: dirty ONLY on `.agents/` planning/tracking artifacts (approver active.md, tidier notes.md, untracked planning docs + prior-gate RESULTS) — pre-existing, no source dirt; `git diff --stat HEAD -- daemon/ tests/` empty at probe time.
-- Zero repo writes, zero commits, zero production changes by any gate worker. Scratch confined to `/tmp/cnret-*/`.
+- Zero repo writes, zero commits, zero production changes by any gate worker. Scratch confined to `<scratch>*/`.
 
 ## 13. Worker roster
 

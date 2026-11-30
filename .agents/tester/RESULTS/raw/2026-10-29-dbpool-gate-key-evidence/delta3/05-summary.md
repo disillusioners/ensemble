@@ -1,7 +1,7 @@
 # Δ3 (J2) — post-F8 legitimate manager-engine hold measurement — 2026-10-29
 
-Worktree: `/home/nea/ensemble-src-wt-tdbp-delta3` detached @ `4cc63574a` (lane HEAD with F8 landed; porcelain clean; nothing committed).
-Scratch PG: native disposable cluster, port **5444** (`initdb -A trust`), db `dbpool_d3m` OWNER role `dbpool_d3m` (LOGIN, later +CREATEDB for the packs). Fence: per-variable `env -u` scrub + `mktemp -d` HOME on every command; in-script fence refuses any ambient `POSTGRES_*`/`DAEMON_PORT` and asserts the engine URL is `127.0.0.1:5444/dbpool_d3m`.
+Worktree: `<worktree>` detached @ `4cc63574a` (lane HEAD with F8 landed; porcelain clean; nothing committed).
+Scratch PG: native disposable cluster, port **5444** (`initdb -A trust`), db `dbpool_d3m` OWNER role `dbpool_d3m` (LOGIN, later +CREATEDB for the packs). Fence: per-variable `env -u` scrub + `mktemp -d` HOME on every command; in-script fence refuses any ambient `POSTGRES_*`/`DAEMON_PORT` and asserts the engine URL is `<host>:<port>/dbpool_d3m`.
 Engine under test: the daemon's OWN `create_postgres_engine` (pool 5/10, `pool_pre_ping`, conninfo `application_name=ensemble-manager`, UTC connect args) — D-23.
 Instruments:
   (i) per-scope self-read `xact_age_s = clock_timestamp() − xact_start` (D-48 metric) from inside each `_session_scope` just before close — P0 = scope #1, P2 = scope #2 of the REAL `InstanceManager` reconcile methods rebound on the house holder;
@@ -73,7 +73,7 @@ WHY this formula (vs the alternatives):
 - 10× on the worst max keeps: **12.6× above the worst measured p95**, **7.6× above the worst warm-up outlier** (0.0329 s), **4× below** the shortest deliberate-leak dwell (1.0 s — F7-a legs sleep budget+0.5 s and RED with 3× margin), and **8–32× below** the F8-b-class mutation dwell (2.0 s) and the production sync-fetch budget (8.0 s) — a re-introduced borrow-then-await REDs immediately.
 - It remains the DEFAULT per-call-site hold budget for any site declaring no tighter budget (constants.py comment) — 0.25 s sits 1–2 orders below the incident class (minutes-stuck backends).
 
-**Provenance line to write**: `measured post-F8 at pin-writing (NOT Phase-0)` — anchor: max measured hold 0.021607 s / p95 0.019867 s, n=20/leg (7 legs × 23 calls incl. 3 warm-ups excluded), scratch PG 16 on 127.0.0.1:5444, lane HEAD 4cc63574a, 2026-10-29; raw: `.agents/tester/RESULTS/raw/2026-10-29-dbpool-delta3/`.
+**Provenance line to write**: `measured post-F8 at pin-writing (NOT Phase-0)` — anchor: max measured hold 0.021607 s / p95 0.019867 s, n=20/leg (7 legs × 23 calls incl. 3 warm-ups excluded), scratch PG 16 on `<host>`:`<port>`, lane HEAD 4cc63574a, 2026-10-29; raw: `.agents/tester/RESULTS/raw/2026-10-29-dbpool-delta3/`.
 
 ## 4. F7 header call-site table (as found at 4cc63574a)
 
@@ -83,7 +83,7 @@ WHY this formula (vs the alternatives):
 | churn census cycle (`test_dbpool_churn_census.py`) | — (none; REPORTED only) | no budget-judgment; occupancy half only (Deferred #5 reconciliation) |
 | deferred-report reconcile P2 (`daemon/manager.py`) | `MANAGER_ENGINE_LEGITIMATE_HOLD_BUDGET_S` = **-1.0 sentinel** | NOT-DERIVABLE at pin-writing (Δ3(iii)/DR-11); measured post-F8 by the TESTER; scoped OUT while negative — never guessed |
 
-## 5. Verification runs on this cluster (fenced, PG_TEST_* → 127.0.0.1:5444)
+## 5. Verification runs on this cluster (fenced, PG_TEST_* → `<host>`:`<port>`)
 
 - F7 guard pack `test_db_pool_idle_in_transaction_guard.py`: **7 passed** (5.38 s)
 - churn pack `test_dbpool_churn_census.py`: **3 passed** (3.71 s)
@@ -92,7 +92,7 @@ WHY this formula (vs the alternatives):
 
 ## 6. Raw artifacts
 
-`/tmp/tdbp-delta3/raw/` and `.agents/tester/RESULTS/raw/2026-10-29-dbpool-delta3/` (untracked; nothing committed):
+`<scratch>` and `.agents/tester/RESULTS/raw/2026-10-29-dbpool-delta3/` (untracked; nothing committed):
 - `00-pg-setup.txt`, `00-initdb.log`, `00-pg.log` — cluster bring-up
 - `delta3_measure.py` — the harness (fence + instruments + legs)
 - `delta3-measure.json` — full raw record (142 leg entries, per-scope wall/body_wall/xact/hold, fetch traces, sampler rows summary)

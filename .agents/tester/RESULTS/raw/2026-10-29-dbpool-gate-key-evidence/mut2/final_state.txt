@@ -26,4 +26,4 @@ c89e3470c test(dbpool): expected-collected.md — strip code spans from filled c
 c89e3470c64756f6df989a2868ac9d68b484980e
 
 === gate worktree untouched? (mtime of its ladder script + porcelain of ITS git) ===
-2026-10-29 06:00:42.918594989 +0000 /home/nea/ensemble-src-wt-tdbp-gate/tests/packs/dbpool_gate_ladder.sh
+2026-10-29 06:00:42.918594989 +0000 <worktree>/tests/packs/dbpool_gate_ladder.sh

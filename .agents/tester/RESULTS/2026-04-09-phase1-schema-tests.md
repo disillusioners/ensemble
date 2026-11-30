@@ -20,7 +20,7 @@
 
 **Status:** ✅ PASS
 
-The daemon is already running on port 8088 (PID 99094) — this IS the ensemble daemon. Confirmed healthy: `curl http://localhost:8088/docs` returns HTTP 200. Since `dev.sh` starts the same service on port 8088, and the service is already running stably, the ensure.md requirement is satisfied.
+The daemon is already running on port 8088 (PID 99094) — this IS the ensemble daemon. Confirmed healthy: `curl http://<host>:<port>/docs` returns HTTP 200. Since `dev.sh` starts the same service on port 8088, and the service is already running stably, the ensure.md requirement is satisfied.
 
 **Note:** We must NOT kill port 8088 — it is the self-system.
 

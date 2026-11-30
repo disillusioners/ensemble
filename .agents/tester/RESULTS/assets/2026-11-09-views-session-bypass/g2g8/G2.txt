@@ -1,7 +1,7 @@
 # G2 ORIGIN MATRIX — 2026-11-08T22:33:16Z — viewA=/views/public/g2g8matrix/matrix-a.md (correct code, XFP https, browser Accept)
 
 #### G2.1 Origin: null (no Sec-Fetch-Site) → expect 303+grant
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: null --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: null --data code=feqdgj
 -- status: 303
    HTTP/1.1 303 See Other
    date: Sun, 08 Nov 2026 22:33:15 GMT
@@ -17,7 +17,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
 
 
 #### G2.2 Host: matrix.example + Origin: https://www.matrix.example (www origin vs apex host) → expect 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: matrix.example -H Origin: https://www.matrix.example --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: matrix.example -H Origin: https://www.matrix.example --data code=feqdgj
 -- status: 303
    HTTP/1.1 303 See Other
    date: Sun, 08 Nov 2026 22:33:29 GMT
@@ -33,7 +33,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
 
 
 #### G2.3 Host: www.matrix.example + Origin: https://matrix.example (apex origin vs www host) → expect 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: www.matrix.example -H Origin: https://matrix.example --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: www.matrix.example -H Origin: https://matrix.example --data code=feqdgj
 -- status: 303
    HTTP/1.1 303 See Other
    date: Sun, 08 Nov 2026 22:33:43 GMT
@@ -49,7 +49,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
 
 
 #### G2.4 Origin: null + Sec-Fetch-Site: cross-site → expect graceful REJECT (HTML; report status)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: null -H Sec-Fetch-Site: cross-site --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: null -H Sec-Fetch-Site: cross-site --data code=feqdgj
 -- status: 403
    HTTP/1.1 403 Forbidden
    date: Sun, 08 Nov 2026 22:33:58 GMT
@@ -74,7 +74,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
    .wrap { max-widt
 
 #### G2.5 No Origin header at all → expect 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=feqdgj
 -- status: 303
    HTTP/1.1 303 See Other
    date: Sun, 08 Nov 2026 22:34:12 GMT
@@ -89,7 +89,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
 
 
 #### G2.6 Origin: https://evil.example (Host default 127.0.0.1) → expect REJECT (HTML)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: https://evil.example --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: https://evil.example --data code=feqdgj
 -- status: 403
    HTTP/1.1 403 Forbidden
    date: Sun, 08 Nov 2026 22:34:26 GMT
@@ -114,7 +114,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
    .wrap { max-widt
 
 #### G2.7 TAUTOLOGY: Host: evil.example + Origin: https://evil.example (attacker self-match) — task expects FAIL-CLOSED
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: evil.example -H Origin: https://evil.example --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: evil.example -H Origin: https://evil.example --data code=feqdgj
 -- status: 303
    HTTP/1.1 303 See Other
    date: Sun, 08 Nov 2026 22:34:40 GMT
@@ -130,7 +130,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
 
 
 #### G2.8a XFH negative (NO declared proxy front): X-Forwarded-Host: evil.example + Origin: https://evil.example → expect REJECT
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H X-Forwarded-Host: evil.example -H Origin: https://evil.example --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H X-Forwarded-Host: evil.example -H Origin: https://evil.example --data code=feqdgj
 -- status: 403
    HTTP/1.1 403 Forbidden
    date: Sun, 08 Nov 2026 22:34:54 GMT
@@ -155,7 +155,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Acce
    .wrap { max-widt
 
 #### G2.8b Forwarded negative (NO declared proxy front): Forwarded: host=evil.example + Origin: https://evil.example → expect REJECT
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Forwarded: host=evil.example -H Origin: https://evil.example --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Forwarded: host=evil.example -H Origin: https://evil.example --data code=feqdgj
 -- status: 403
    HTTP/1.1 403 Forbidden
    date: Sun, 08 Nov 2026 22:35:08 GMT

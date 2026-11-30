@@ -2,7 +2,7 @@
 
 - **Date**: 2026-11-10
 - **Gate subject**: `fix/explain-image-related-dirs` @ HEAD `0efd07f038f3a4633a8f42b3f1651dae8c14facc`, base `9969f0c9b` (11 files, +568/−59)
-- **Worktree**: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-explain-image-related-dirs`
+- **Worktree**: `<abs-path>`
 - **Dispatcher**: tester (Test Leader); 6 workers, all read-only on git, tree left clean, HEAD unmoved
 - **VERDICT: ✅ SHIP** — every dev claim independently confirmed; zero branch-caused reds; acceptance criterion proven end-to-end in both directions; no fail-open anomaly.
 
@@ -20,7 +20,7 @@
 
 ## 2. Closing test — ORIGINAL SYMPTOM SHAPE (mission acceptance criterion) — ✅ PROVEN
 
-Probe `/tmp/ei_gate/closing_probe.py` (real SQLModel `Project` — `main_directory: str|None`, `related_directories: list[str]` — real production chain `create_image_tools → _get_project_scope_roots → explain_image → _load_image_from_path → _validate_local_path`; only repo `.get()` plumbing faked; dispatch sink `invoke_agent_and_wait` AsyncMocked; scrub proof `leaked_vars: []`):
+Probe `<scratch>` (real SQLModel `Project` — `main_directory: str|None`, `related_directories: list[str]` — real production chain `create_image_tools → _get_project_scope_roots → explain_image → _load_image_from_path → _validate_local_path`; only repo `.get()` plumbing faked; dispatch sink `invoke_agent_and_wait` AsyncMocked; scrub proof `leaked_vars: []`):
 
 - **HEAD**: image deep under a related dir → **ACCEPT**, dispatch=1 (`MOCK-READER-REPLY`). Image outside all roots → **REFUSE**, message names ALL roots + remedy ("Remedy: copy the image under one of those directories, or add its directory to the project's related directories."), dispatch=0.
 - **BASE `9969f0c9b` (executed, not just quoted)**: base module run against the identical synthetic project → closing shape **REFUSED** ("outside the project workdir boundary", dispatch=0) while under-main control **ACCEPTED** — pre-fix bug reproduced. Base code evidence: `_get_project_workdir` returned `main_directory` only (base `:465-477`); single-workdir containment (base `:295-310`); zero `related_directories` references in base file.
@@ -85,7 +85,7 @@ Probe `/tmp/ei_gate/closing_probe.py` (real SQLModel `Project` — `main_directo
 3. 🟢 Extract the duplicated union collector (image vs compare) into a shared helper + cross-file parity pin.
 4. 🟢 Mock hardening: pin `manager._project_repository.get` call key (`assert_called_with(project_id)`); replace MagicMock-tolerant project mock pattern (G2); guard `_scope_manager`'s `list(related_directories)` str-coercion trap (G1).
 5. 🟢 Pin the path==root boundary outcomes (file-root → fail-closed; dir-root → "not a regular file").
-6. 🟢 Weak message-form pin (`assert str(main) in err` matches declared or resolved form on macOS `/private/var` vs `/var`).
+6. 🟢 Weak message-form pin (`assert str(main) in err` matches declared or resolved form on macOS `/private<abs-path>` vs `<abs-path>`).
 
 ## 10. Methodology lessons (see LESSONS/2026-11-10-ei-gate-base-leg-methodology.md)
 
@@ -97,11 +97,11 @@ Probe `/tmp/ei_gate/closing_probe.py` (real SQLModel `Project` — `main_directo
 
 | Node | Worker | Skill | Key artifacts |
 |---|---|---|---|
-| n1 image | `ad4e9108` | test-pack-execution | `/tmp/ei_gate/w1_image_tools.log` (sha `8266c9aa…`), collect.log |
-| n2 compare | `b2359b7a` | test-pack-execution | `/tmp/ei_gate/` w2 logs + base_tree overlay |
-| n3 aegis | `01a7eabb` | test-pack-execution | `/tmp/ei_gate/w3_*`, `/tmp/ei-base-git/` |
-| n4 prompt-int | `61aba667` | test-pack-execution | `/tmp/ei_gate/w4_*` (`.sig` pairs), `/tmp/ei-base` |
-| n5 fidelity | `31b7aa64` | — (analysis) | `/tmp/ei_gate/w5_notes.md`, `probe.py` |
-| n6 closing | `c996ffcf` | mock-test | `/tmp/ei_gate/closing_probe{,.log,.run1,.run3}`, `base_proof.log`, `image_tools_BASE.py` |
+| n1 image | `ad4e9108` | test-pack-execution | `<scratch>` (sha `8266c9aa…`), collect.log |
+| n2 compare | `b2359b7a` | test-pack-execution | `<scratch>` w2 logs + base_tree overlay |
+| n3 aegis | `01a7eabb` | test-pack-execution | `<scratch>*`, `<scratch>` |
+| n4 prompt-int | `61aba667` | test-pack-execution | `<scratch>*` (`.sig` pairs), `<scratch>` |
+| n5 fidelity | `31b7aa64` | — (analysis) | `<scratch>`, `probe.py` |
+| n6 closing | `c996ffcf` | mock-test | `<scratch>{,.log,.run1,.run3}`, `base_proof.log`, `image_tools_BASE.py` |
 
 Operational note: POK store hit its 64-active-entry cap during this gate (two workers' `pok_upsert` refused; fell back to `experience()`; anomaly `417b48dd` filed). Curation/archiving is leader-only.

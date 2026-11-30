@@ -4,7 +4,7 @@
 **Commissioned HEAD:** `46ba66eacd14b79f223e7bce25099dfe5ba7c358` (48 ahead of `origin/latest` `a551d19a2`, unpushed)
 **Measured HEAD:** `34b980fa7ec4252398ee979c3fb24531c33f3014` (51 ahead; the 3 intervening commits are 2 docs-only + 1 `PACKS.md` count correction — `git diff --stat 46ba66eac..HEAD -- daemon tests agents scripts` is EMPTY, so the **code under test is byte-identical** to the commissioned SHA; every worker independently re-verified this)
 **Lane BASE (the "before"):** `a1130e257a3c3bb3929455aec28cacafcbfaa1a7`
-**Worktree:** `/home/nea/ensemble-src-wt-pok-write-gate` (shared, multi-lane — never mutated by this gate)
+**Worktree:** `<worktree>` (shared, multi-lane — never mutated by this gate)
 **Date:** 2026-11-24 · **Tester gate lead:** the dispatched tester instance · **12 worker legs, 12 worker instances**
 
 ---
@@ -24,7 +24,7 @@
 
 **Re-verification after the fixes (the lane's own two nodes, one command each):**
 ```bash
-cd /home/nea/ensemble-src-wt-pok-write-gate && \
+cd <worktree> && \
   env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT \
       -u DATABASE_URL -u ENSEMBLE_DB_DSN -u PORT -u DAEMON_PORT \
       ENSEMBLE_SELF_ENV=dev ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 \
@@ -39,7 +39,7 @@ With those two green, this gate's verdict becomes **GO-WITH-DISCLOSURES** (the d
 
 The commission named 10 legs plus the pack matrix. I scoped it as a **Tier-2 dual-side gate**: the lane diff touches `daemon/manager.py` (+63 lines), which is a **mechanical core-seam trigger** per `.agents/tester/rules/ensure.md` §Gate Tiers, so the whole-tree base-proven-diff shape applies — which is also exactly what the commission's L8 asked for. L8b ran **isolated last** so its base-vs-HEAD measurement could not be load-coupled by the other 11 legs; the two sweep legs were additionally **disjoint in time** (base 15:57→16:46, head 16:48→17:37) per the `failed-digest-equality-gate` recipe.
 
-**Fences held on every leg (verified per worker, per run):** no live-store writes (scratch in-memory SQLite + the deterministic stub only; a read-only prod fingerprint was taken once, server-enforced `default_transaction_read_only=on`, byte-identical before/after); no promote; no push; no live config change; no daemon restart; nothing signalled on :8088; the canonical checkout `/home/nea/ensemble-src` byte-identical before and after; `.agents/shared/planning/**` and the guideline read-only; the shared lane worktree porcelain-clean before and after every leg; every mutation executed only in a throwaway `git archive`/detached-worktree extract with a per-tree `uv sync` and an in-tree import assertion.
+**Fences held on every leg (verified per worker, per run):** no live-store writes (scratch in-memory SQLite + the deterministic stub only; a read-only prod fingerprint was taken once, server-enforced `default_transaction_read_only=on`, byte-identical before/after); no promote; no push; no live config change; no daemon restart; nothing signalled on :8088; the canonical checkout `<abs-path>` byte-identical before and after; `.agents/shared/planning/**` and the guideline read-only; the shared lane worktree porcelain-clean before and after every leg; every mutation executed only in a throwaway `git archive`/detached-worktree extract with a per-tree `uv sync` and an in-tree import assertion.
 
 ---
 
@@ -71,7 +71,7 @@ Both are **assertion-count pins**, both **lane-owned** (upstream `a551d19a2` is 
 1. `tests/unit/services/test_context_module_split.py::test_context_messages_is_under_three_thousand_lines` — base 0/8 red, head **8/8 red**. `daemon/services/context_messages.py`: 2998 → **3015** lines (lane commit `bf23c8c10`).
 2. `tests/test_settings_resolution.py::TestManagedKeysConsistency::test_every_entry_is_consistent` — base 0/8 red, head **8/8 red**. `MANAGED_KEYS` in `daemon/services/settings_service.py`: 22 → **25** entries.
 
-**Method (the whole shape, so the figure is auditable):** two throwaway detached worktrees (`/tmp/pok-gate-L8b/{base,head}` at `a1130e257` and the measured HEAD), per-tree `uv sync` with the mandatory import assertion (`daemon.__file__` resolves inside each tree), collection with the recipe's pre-exclusion registry (`--ignore=tests/packs --ignore=tests/e2e/test_context_injection_hybrid.py`, node list built with `grep '::'`), 13 shards per leg at 3300 nodes, **identical command shape on both legs** with an identical LLM fence (`OPENAI_BASE_URL=http://127.0.0.1:9/v1`, `OPENAI_REQUEST_TIMEOUT=5`, the retry trims, and a per-variable `env -u` scrub of every `POSTGRES_*`/`PG*`/`DATABASE_URL`/`ENSEMBLE_DB_DSN`/`PORT`/`DAEMON_PORT` + the whole `ENSEMBLE_AUTH_*` family — **no globs**), per-shard `timeout 1750`, **base leg first, then head, never concurrently**. Authoritative red set = **`grep '^FAILED'` only**, the prefix **and** the ` - <message>` suffix stripped, `LC_ALL=C sort -u`. Comparison both ways (`cmp` + `comm -23` + `comm -13`). Classification ladder: **every diff node re-run 3× in isolation, sequential, no `-n`**, per side, borderline nodes extended to 8 runs per side; attribution by `git show <rev>:<file>` and `git diff BASE MERGE^1` (lane-own) vs `git diff BASE MERGE^2` (upstream-drift).
+**Method (the whole shape, so the figure is auditable):** two throwaway detached worktrees (`<scratch>{base,head}` at `a1130e257` and the measured HEAD), per-tree `uv sync` with the mandatory import assertion (`daemon.__file__` resolves inside each tree), collection with the recipe's pre-exclusion registry (`--ignore=tests/packs --ignore=tests/e2e/test_context_injection_hybrid.py`, node list built with `grep '::'`), 13 shards per leg at 3300 nodes, **identical command shape on both legs** with an identical LLM fence (`OPENAI_BASE_URL=http://127.0.0.1:9/v1`, `OPENAI_REQUEST_TIMEOUT=5`, the retry trims, and a per-variable `env -u` scrub of every `POSTGRES_*`/`PG*`/`DATABASE_URL`/`ENSEMBLE_DB_DSN`/`PORT`/`DAEMON_PORT` + the whole `ENSEMBLE_AUTH_*` family — **no globs**), per-shard `timeout 1750`, **base leg first, then head, never concurrently**. Authoritative red set = **`grep '^FAILED'` only**, the prefix **and** the ` - <message>` suffix stripped, `LC_ALL=C sort -u`. Comparison both ways (`cmp` + `comm -23` + `comm -13`). Classification ladder: **every diff node re-run 3× in isolation, sequential, no `-n`**, per side, borderline nodes extended to 8 runs per side; attribution by `git show <rev>:<file>` and `git diff BASE MERGE^1` (lane-own) vs `git diff BASE MERGE^2` (upstream-drift).
 
 **Slicing proof (executed == declared):** BASE 41137/42415 collected (1278 deselected) → 41137 ids; HEAD 41675/42956 (1281 deselected) → 41675 ids. HEAD closes **exactly** (40720P + 527F + 26E + 396S + 6xF = 41675); BASE 41138 vs 41137 (one node double-reported inside shard-000; 0 duplicate ids in the collected list; disclosed).
 
@@ -139,7 +139,7 @@ All executed in throwaway extracts (`git archive` / detached worktree + per-tree
 - **[A3] 🟢** The DELTA merge is unreachable from the stub (`merged_body_proposal` is always `None`, `pok_gate.py:1109`) — proven via deterministic verdict injection, the same seam the registered pack uses.
 - **[A4] 🟢** `ASK_EXPIRED` is written by the **librarian pass**, not the answer path; the second expiry answer returns `pok_gate_unknown` (pending popped). By design per `plan-overview.md:274` — the claim wording should not be read as an answer-path audit.
 - **[A5] 🟢** Offline safety is single-layered: the gate's default mode is `llm` (`pok_gate.py:365`), so test-surface offline safety rests entirely on 22/24 call sites plus the addopts deselection. A pin asserting "no `judge_pok_write` call site in the default surface lacks an offline seam" would harden it.
-- **[A6] 🟢** `scripts/pok_librarian_mutations.py:22-24` hardcodes the shared worktree and mutates it **in place** — this is exactly why the reviewers never executed the mutation legs. Take the repo root as an argument; refuse to run on a dirty tree. (Anomaly `5a6f0631-a6e4-4ca3-921d-d96485f92f51` filed.)
+- **[A6] 🟢** `scripts/pok_librarian_mutations.py:22-24` hardcodes the shared worktree and mutates it **in place** — this is exactly why the reviewers never executed the mutation legs. Take the repo root as an argument; refuse to run on a dirty tree. (Anomaly `<uuid>` filed.)
 - **[A7] 🟢** `KNOWN_TOOL_NAMES` prose says "269→270" while the authoritative pin asserts **271** (`test_pok_gate_tool_unit.py:1008`) — in the `PACKS.md` W2 scope cell **(corrected in this gate's commit)** and in the test file's docstring (lane-owned).
 - **[A8] 🟢** `tests/unit/test_pok_grant_pins.py:22-28` docstring still claims `VOCABULARY_VERSION == 10` / "65 categories" while the live assertions are 11 / 66.
 - **[A9] 🟢** The enforcement-switch (`pok_gate.semantic_enforcement`) settings-row write → next-call visibility was not separately mutated, and `pok_gate.softmax_tightening` was out of scope.
@@ -179,20 +179,20 @@ L8b's two sweep legs took **98m04s** against the Tier-2 90-minute **advisory** c
 
 | Leg | Instance | Result |
 |---|---|---|
-| L1 | `62b0a175-10f3-4b10-813b-9bc29b689c61` | PASS |
-| L2 | `ba6032e5-fe3a-4c9f-8dfc-6fe05e62a622` | PASS |
-| L3 | `a046c68e-68e0-40c3-aedd-7caa550cc9de` | PASS |
-| L4 | `8c91f840-042f-4cd8-95f6-d102ad8d9c4d` | PASS |
-| L5 | `aeb676b6-8476-4338-a471-ec10dd3b817d` | PASS |
-| L6 | `a7bf3220-3019-42f1-98c9-d28630c90218` | PASS |
-| L7a | `079f79e4-27be-4019-b453-927d08691294` | PASS |
-| L7b | `be75f2be-10f2-4e81-95af-98c64ed1a446` | PASS |
-| L8a | `f3d2bf95-10d2-45c1-a31f-4888da944a97` | PASS |
-| L8b | `8504b2f0-47a9-490e-a007-1187b6e56da4` | FAIL (lane verdict; leg execution complete) |
-| L9 | `1b87b974-d1fa-40e6-af8d-c70fa3193465` | PASS |
-| L10 | `42b8bdc7-ebe9-45ef-94e0-e69b61db048a` | PASS |
+| L1 | `<uuid>` | PASS |
+| L2 | `<uuid>` | PASS |
+| L3 | `<uuid>` | PASS |
+| L4 | `<uuid>` | PASS |
+| L5 | `<uuid>` | PASS |
+| L6 | `<uuid>` | PASS |
+| L7a | `<uuid>` | PASS |
+| L7b | `<uuid>` | PASS |
+| L8a | `<uuid>` | PASS |
+| L8b | `<uuid>` | FAIL (lane verdict; leg execution complete) |
+| L9 | `<uuid>` | PASS |
+| L10 | `<uuid>` | PASS |
 
-Worker artifacts are retained under `/tmp/pok-gate-L{1,2,3,4,5,6,7a,7b,8a,8b,9,10}/` (L8b's bundle, 37 MB, includes every digest list, the pack outputs, and the 69-node classification table).
+Worker artifacts are retained under `<scratch>{1,2,3,4,5,6,7a,7b,8a,8b,9,10}/` (L8b's bundle, 37 MB, includes every digest list, the pack outputs, and the 69-node classification table).
 
 ---
 
@@ -253,7 +253,7 @@ Embedded body sha256 **`2bfd8c8283a533fbe7e727709cac120d7445407e5082b1b0db2b7340
 2. **[prior I1→resolved] The `governance` class drop is accepted as a design decision** — dead code removed, reachability pinned, guideline truthful. No action. *(Recorded here so the release notes state the ruling, not just the drop.)*
 
 ### Advisory disclosures (non-blocking; fix at the lane's discretion)
-3. **[RA-D2] 🟢 The new `pok_context` extraction has no fork/ownership pin** — `test_context_module_split.py` never references `pok_context`, and a partial re-fork (re-inserting `CONTEXT_KIND_POK = "pok"` into the old module) leaves every pin green (proven on a /tmp copy). The size ceiling is only a coarse backstop. Suggested: a `POK_CONTEXT_NAMES` tuple + a mutation leg.
+3. **[RA-D2] 🟢 The new `pok_context` extraction has no fork/ownership pin** — `test_context_module_split.py` never references `pok_context`, and a partial re-fork (re-inserting `CONTEXT_KIND_POK = "pok"` into the old module) leaves every pin green (proven on a `<scratch>` copy). The size ceiling is only a coarse backstop. Suggested: a `POK_CONTEXT_NAMES` tuple + a mutation leg.
 4. **[RA-D3] 🟢 A 2-name surface narrowing** — `POK_BLOCK_TITLE` / `POK_HEADER_LINE` are no longer importable from `daemon.services.context_messages` (canonical home `daemon.services.pok_injection` intact; zero in-repo blast radius; the new module's docstring overclaims "the historical import surface is unchanged").
 5. **[RA-D4] 🟢 The board body has no size cap** — n proposals → n lines (measured 1000 → 1007 lines / 58 KB); `BoardService.create_item` validates the title only. The "bounded" claim is per-line, not per-item.
 6. **[RA-D5] 🟢 The grounding evidence is still not persisted** — the proposal payload carries `evidence`, but nothing persisted carries it; the *why* still lives only in the discarded in-memory report. The fix closed the *which-rows* half of I2, not the *why* half.
@@ -268,9 +268,9 @@ Embedded body sha256 **`2bfd8c8283a533fbe7e727709cac120d7445407e5082b1b0db2b7340
 ### Re-adjudication worker roster
 | Leg | Instance | Result |
 |---|---|---|
-| R1 drivers + packs | `b30875f6-903f-4a03-8575-60fe601f043d` | PASS |
-| R2 I1 DROP + reachability pin | `7674ef01-f5b2-41b8-930a-aa682dd52f76` | PASS — DROP IS SOUND |
-| R3 I2 + I3 + fixture adjudication | `5de14b52-794d-44e5-b7a7-05d98b91e952` | PASS (1 new 🟠 disclosure) |
+| R1 drivers + packs | `<uuid>` | PASS |
+| R2 I1 DROP + reachability pin | `<uuid>` | PASS — DROP IS SOUND |
+| R3 I2 + I3 + fixture adjudication | `<uuid>` | PASS (1 new 🟠 disclosure) |
 | R4 ratification-diff shas | the tester, directly | VERIFIED |
 | R5 carried items | the tester, directly | CONFIRMED report-only |
 
@@ -291,7 +291,7 @@ Embedded body sha256 **`2bfd8c8283a533fbe7e727709cac120d7445407e5082b1b0db2b7340
 # STAGED VERIFICATION — v0.31.52 (the artifact gate; appended 2026-11-24)
 
 **Scope (leader-instructed):** S1 artifact integrity · S2 isolated boot smoke · S3 one-way content · S4 ceremony inputs. No whole-tree re-sweep — the functional gate above owns the code verdict; this is the artifact gate.
-**Target:** v0.31.52 staged at `/home/nea/agents-ensemble/releases/v0.31.52`, tag `7908b3bb0` → `ca440288b`, binary 4-way sha `5a836184a8a9043d9dc05cc8aa179673e774649767fc2e0c4b60e448a69fef42`, stage worktree `/home/nea/ensemble-src-wt-stage-v03152`. Live: `current → v0.31.49`.
+**Target:** v0.31.52 staged at `<abs-path>`, tag `7908b3bb0` → `ca440288b`, binary 4-way sha `5a836184a8a9043d9dc05cc8aa179673e774649767fc2e0c4b60e448a69fef42`, stage worktree `<worktree>`. Live: `current → v0.31.49`.
 
 # VERDICT: ✅ STAGED-VERIFIED — PASS-WITH-NOTES
 
@@ -327,10 +327,10 @@ Binary **copied** to scratch (sha verified; never executed in place); `ENSEMBLE_
 ## Staged-verification worker roster
 | Leg | Instance | Result |
 |---|---|---|
-| S1 integrity | `7b81af77-840e-4239-be36-3748b59e12a1` | PASS |
-| S2 boot smoke | `6224b0be-34ce-4d06-8e32-b2c8121dd2ea` | PASS |
-| S3 one-way content | `1ff9d98b-ce83-46ea-96c2-598f53165d76` | PASS |
-| S4 ceremony inputs | `99b3e825-c463-42c5-a5f7-fc1cf0570069` | PASS |
+| S1 integrity | `<uuid>` | PASS |
+| S2 boot smoke | `<uuid>` | PASS |
+| S3 one-way content | `<uuid>` | PASS |
+| S4 ceremony inputs | `<uuid>` | PASS |
 
 ### Overall Status (staged verification)
 - S1/S2/S3/S4: ✅ all PASS, zero artifact defects

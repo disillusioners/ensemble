@@ -2,7 +2,7 @@
 
 Date: 2026-10-20
 Tester lane: independent verification of the Phase-2 capability (not a re-run of the developer's suite)
-Worktree: `/home/nea/ensemble-src-wt-ari-tools` (branch `feature/ari-tools`)
+Worktree: `<worktree>` (branch `feature/ari-tools`)
 Developer's range: `99a28e4f3..bb2d109a7` (**6 commits** — the commission brief said "8"; git says 6)
 Verification-wave commits on top: `bfff96933` (coverage-gap pins), `928dba2ae` (comment fix) ⇒ 8 commits total in `99a28e4f3..928dba2ae`
 Binding spec: `.agents/shared/planning/ari-tools/phase2-plan.md` (+ `decisions.md` §C9 / §C9.4)
@@ -46,7 +46,7 @@ Ten lanes, one pack each, run in parallel on the dev fence. Each lane was handed
 (`test-pack-execution`, `integration-test`, `quick-fix`, `ensure-validation`) and a self-contained brief.
 
 **Fences (held by every lane, verified in each lane's own audit):**
-- DEV fence only: PostgreSQL `ensemble_dev` @ 127.0.0.1:5432, daemon port 8079.
+- DEV fence only: PostgreSQL `ensemble_dev` @ `<host>`:`<pg-port>`, daemon port 8079.
 - Live install `:9797` / `ensemble_prod` — never contacted, signalled, restarted or killed (live pid
   `2296421` observed unchanged across lanes). Port `8088` (ensemble self-system) never touched.
 - The ambient shell carries `POSTGRES_DB=ensemble_prod` @ 10.44.0.2 — overridden on every DB-touching
@@ -100,7 +100,7 @@ real seam `instance.py:2340 create_self_alarm_tools_if_available(manager, instan
 agent_tag)` → exactly **1** tool, invoked as `await tool.coroutine(**kwargs)`.
 
 **Every row assertion was read back with raw SQL** (`SELECT … FROM source_configs`) — never on the
-tool's echo. One-command reproduction: `/tmp/rt-p2-verify/run-all.sh` → **PACK RESULT: PASS, 55 s**.
+tool's echo. One-command reproduction: `<scratch>` → **PACK RESULT: PASS, 55 s**.
 
 **P1 — create → armed, real engine.** Persisted row: `name = self-alarm:tester-p2-p1-6653ec2e`,
 `agent = ari`, `instance_mode = new_instance`, `recurrence = once`, `status = running` (armed),
@@ -577,7 +577,7 @@ a single HEAD by a dedicated final gate lane.
 | F6 Phase-1 board corpus | 110 (56+34+20) | `110 passed, 65 warnings in 11.19s` | 0 | ✅ |
 | F7 verification wave is tests-only | 5 × `tests/**` | **5/5, zero non-test files** | 0 | ✅ |
 
-**Provenance.** `daemon.__file__ = /home/nea/ensemble-src-wt-ari-tools/daemon/__init__.py` — the
+**Provenance.** `daemon.__file__ = <worktree>/daemon/__init__.py` — the
 worktree, not the live install.
 
 **Developer-scope proof.** `git diff --name-only 99a28e4f3..HEAD -- daemon/ agents/ frontend/ plugins/`

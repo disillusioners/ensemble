@@ -2,7 +2,7 @@
 
 **Date:** 2026-07-25
 **Branch:** `latest` (feature merged at 2f522b29)
-**Dev Server:** http://localhost:8079 — healthy (PostgreSQL, v0.9.8)
+**Dev Server:** http://`<host>`:`<port>` — healthy (PostgreSQL, v0.9.8)
 **Workers:** governor-e2e-spawn-test (987ec245), governor-tool-validation-test (45c9e11d)
 
 ---
@@ -121,7 +121,7 @@ The synthesis-quality aspects (does the governor actually produce the degraded n
 - Strict validation: all guards (C2, C3, C4, W1, W7, Pydantic) fire correctly
 
 ### 2. ⚠️ Dev-server project_id discrepancy
-The task-specified project_id `83da04de-a410-4fb5-9e92-251a99d28a52` did not exist on the dev DB. Worker 1 found the actual project `39ed737e-f106-4b1a-beb4-667c1c887918` (same `main_directory`). This is a known dev-environment inconsistency, not a governor bug.
+The task-specified project_id `<uuid>` did not exist on the dev DB. Worker 1 found the actual project `<uuid>` (same `main_directory`). This is a known dev-environment inconsistency, not a governor bug.
 
 ### 3. ⚠️ `/injection` endpoint ≠ system prompt
 The `/api/instances/{id}/injection` endpoint returns **pending dynamic-skill injection content**, not the assembled system prompt. To inspect the system prompt at runtime, the Python path (`append_allowed_models` appender in `daemon/services/instance_lifecycle.py`) is the authoritative source. Worker 1 correctly pivoted to this approach.

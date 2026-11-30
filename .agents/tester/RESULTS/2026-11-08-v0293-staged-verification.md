@@ -1,8 +1,8 @@
 # v0.29.3 STAGED VERIFICATION — source-gc lane (board wi-ed230eb4)
 
-- **Staged artifact:** `/home/nea/agents-ensemble/releases/v0.29.3` · staging worktree `/home/nea/ensemble-src-wt-stage-v0293` detached @ `8730bfb8a` · tag `v0.29.3` = annotated `2e24f5ec3` → `8730bfb8a` PUSHED (peels local AND origin) · origin/latest = `8730bfb8a`.
+- **Staged artifact:** `<abs-path>` · staging worktree `<worktree>` detached @ `8730bfb8a` · tag `v0.29.3` = annotated `2e24f5ec3` → `8730bfb8a` PUSHED (peels local AND origin) · origin/latest = `8730bfb8a`.
 - **Binary sha (4-way, independently recomputed):** `4de6200f6af4b9fd0a1057ddbcc7c19e7951e0d6f227d3ae134ebf055b68b086` — release dir == stage-worktree dist == manifest == sidecar.
-- **Executor:** worker `dbc64097` (revived; same instance that ran this gate's G7/G8 PG legs). Evidence: `/tmp/sgc-sv/`. Flake ledger: **empty** — every leg first-shot.
+- **Executor:** worker `dbc64097` (revived; same instance that ran this gate's G7/G8 PG legs). Evidence: `<scratch>`. Flake ledger: **empty** — every leg first-shot.
 - **Prior gates:** functional gate NO-GO @ `7b6fa2cdf` → fix @ `fadb2dde1` → scoped re-gate **GO** (`d7fbcaf13` evidence riders on the branch) → this leg verifies the FROZEN bytes.
 
 ## VERDICT: **PASS — CEREMONY-READY** (all S1–S5 legs green; the user's 3-factor nonce ceremony owns the flip)
@@ -26,7 +26,7 @@
 3. **Knob-name proof granularity:** the 5 knobs verified as `daemon.config` field names + `SERVICES_SOURCES_GC_` prefix (=2 staged / absent live) — full env literals don't exist as single consts because env names compose from `env_prefix="SERVICES_"` (house config pattern).
 4. **W7 const-level non-discrimination:** the guard reuses pre-existing string consts; the one-way evidence is marshal-sha diff + instruction-count/flow + the byte-verified source hunk at the exact staged tree. Honest shape, disclosed.
 5. **state.json carrier path:** the live journal lives at `releases/state.json` (not the install root) — the actual file was fenced.
-6. Ambient env poison recurred in the worker shell (ensemble_prod / 9797 / live) — scrubbed per-variable everywhere; boot via `env -i` allowlist; zero prod contact; nothing written under `/home/nea/agents-ensemble` (read-only honored in full); staging worktree untouched (porcelain 0).
+6. Ambient env poison recurred in the worker shell (ensemble_prod / 9797 / live) — scrubbed per-variable everywhere; boot via `env -i` allowlist; zero prod contact; nothing written under `<abs-path>` (read-only honored in full); staging worktree untouched (porcelain 0).
 
 ## Ceremony
 - **Command:** `ENSEMBLE_UPGRADE_LIVE=1 VERSION=v0.29.3 bash scripts/upgrade/promote.sh live --f2-verified-closed` (env-first; CWD = scripts-pin worktree or stage worktree — CWD selects the executing script).

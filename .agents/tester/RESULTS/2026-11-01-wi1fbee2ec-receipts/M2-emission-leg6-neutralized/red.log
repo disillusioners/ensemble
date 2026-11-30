@@ -3,7 +3,7 @@ F                                                                        [100%]
 ____ TestEmissionGateLeg6.test_pin_a_outstanding_obligation_denies_the_root ____
 
 self = <tests.unit.services.test_report_obligation_emission_pins.TestEmissionGateLeg6 object at 0x758042678690>
-engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-674/test_pin_a_outstanding_obligat0/obligation-pins.db)
+engine = Engine(sqlite:///<scratch>)
 
     @pytest.mark.asyncio
     async def test_pin_a_outstanding_obligation_denies_the_root(self, engine):

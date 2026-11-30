@@ -16,7 +16,7 @@ Initial read could be mistaken for "feature fixed 3 pre-existing failures". It i
 ## Root cause
 
 Those tests shell out to a **relative** `.venv/bin/pytest` subprocess. The base leg ran in a detached
-git worktree (`/tmp/abgate-base-db71500a`), which has no local `.venv` (worktrees do not carry
+git worktree (`<scratch>`), which has no local `.venv` (worktrees do not carry
 untracked/ignored files). The feature leg ran in the main checkout, which has `.venv`. The asymmetry
 is a property of the **gate protocol**, not of the code under test.
 
@@ -28,11 +28,11 @@ environment paths instead of deriving them (`Path(__file__)`-relative repo root,
 Parity symlink inside the worktree, run, then remove:
 
 ```bash
-cd /tmp/abgate-base-db71500a
-ln -s /home/nea/ensemble-src/.venv .venv
-PYTHONPATH=/tmp/abgate-base-db71500a timeout 300 /home/nea/ensemble-src/.venv/bin/pytest \
+cd <scratch>
+ln -s <canonical-venv> .venv
+PYTHONPATH=<scratch> timeout 300 <canonical-venv> \
   tests/job_queue/test_f1_killswitch_tz_matrix.py -q --tb=short -p no:cacheprovider
-rm /tmp/abgate-base-db71500a/.venv   # restore pristine worktree
+rm <scratch>   # restore pristine worktree
 ```
 
 Result: **29 passed** (the 3 previously-FileNotFound tests pass at base) → base-only reds disposed

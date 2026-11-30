@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-21
 - **Feature**: hard-reboot recovery (Phase 2 — `daemon/services/message_queue_boot_recovery.py` + the guarded UPDATE / selector in `daemon/repositories/message_queue/repository.py`)
-- **Worktree**: `/home/nea/ensemble-src-wt-hard-reboot-recovery` (branch `feature/hard-reboot-recovery`)
+- **Worktree**: `<worktree>` (branch `feature/hard-reboot-recovery`)
 - **Verdict**: 🟢 **PASS — the shipped selector + shipped guarded UPDATE behave exactly as specified on real PostgreSQL, inside ONE transaction that was ROLLED BACK (zero residue)**
 - **Classification**: 🔵 **DEV-LANE SUPPLEMENTARY EVIDENCE — this artifact does NOT discharge AC6.**
 
@@ -84,9 +84,9 @@ Process exit code: `0`.
 ## 5. Reproduction
 
 ```
-cd /home/nea/ensemble-src-wt-hard-reboot-recovery
+cd <worktree>
 set -a && . ./.env && set +a
-.venv/bin/python /tmp/hrr_pg_smoke.py
+.venv/bin/python <scratch>
 ```
 
 The smoke script asserts its own fence before touching anything

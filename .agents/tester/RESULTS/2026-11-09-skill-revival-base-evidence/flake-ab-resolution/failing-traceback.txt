@@ -41,7 +41,7 @@ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = <daemon.services.skill_evolution_service.SkillEvolutionService object at 0x77d1b3b50ad0>
 ab_test_group = 'g-threshold'
-winner_id = '65a071fa-d5a0-455b-abd8-80cf446d9266'
+winner_id = '<uuid>'
 
     async def check_ab_test_resolution(
         self,
@@ -240,10 +240,10 @@ daemon/services/skill_evolution_service.py:1448:
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
 func = <bound method SkillRepository.deactivate of <daemon.repositories.skill.repository.SkillRepository object at 0x77d1b3b50440>>
-args = ('41fb4337-96fb-4c50-9c48-c91d555d1e48',), kwargs = {}
+args = ('<uuid>',), kwargs = {}
 loop = <_UnixSelectorEventLoop running=False closed=False debug=False>
 ctx = <_contextvars.Context object at 0x77d1b3110180>
-func_call = functools.partial(<built-in method run of _contextvars.Context object at 0x77d1b3110180>, <bound method SkillRepositor...aemon.repositories.skill.repository.SkillRepository object at 0x77d1b3b50440>>, '41fb4337-96fb-4c50-9c48-c91d555d1e48')
+func_call = functools.partial(<built-in method run of _contextvars.Context object at 0x77d1b3110180>, <bound method SkillRepositor...aemon.repositories.skill.repository.SkillRepository object at 0x77d1b3b50440>>, '<uuid>')
 
     async def to_thread(func, /, *args, **kwargs):
         """Asynchronously run function *func* in a separate thread.
@@ -280,7 +280,7 @@ ctx = <concurrent.futures.thread.WorkerContext object at 0x77d1b3b51be0>
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
 self = <concurrent.futures.thread.WorkerContext object at 0x77d1b3b51be0>
-task = (functools.partial(<built-in method run of _contextvars.Context object at 0x77d1b3110180>, <bound method SkillReposito...ositories.skill.repository.SkillRepository object at 0x77d1b3b50440>>, '41fb4337-96fb-4c50-9c48-c91d555d1e48'), (), {})
+task = (functools.partial(<built-in method run of _contextvars.Context object at 0x77d1b3110180>, <bound method SkillReposito...ositories.skill.repository.SkillRepository object at 0x77d1b3b50440>>, '<uuid>'), (), {})
 
     def run(self, task):
         fn, args, kwargs = task
@@ -291,7 +291,7 @@ task = (functools.partial(<built-in method run of _contextvars.Context object at
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
 self = <daemon.repositories.skill.repository.SkillRepository object at 0x77d1b3b50440>
-skill_id = '41fb4337-96fb-4c50-9c48-c91d555d1e48'
+skill_id = '<uuid>'
 
     def deactivate(self, skill_id: str) -> Skill | None:
         """Soft-deactivate a skill.
@@ -313,7 +313,7 @@ daemon/repositories/skill/repository.py:396:
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
 self = <daemon.repositories.skill.repository.SkillRepository object at 0x77d1b3b50440>
-skill_id = '41fb4337-96fb-4c50-9c48-c91d555d1e48'
+skill_id = '<uuid>'
 fields = {'is_active': False, 'status': 'inactive'}
 protected = {'created_at', 'id'}
 session = <sqlmodel.orm.session.Session object at 0x77d1b31249b0>
@@ -1181,7 +1181,7 @@ E                   sqlalchemy.orm.exc.StaleDataError: UPDATE statement on table
 .venv/lib/python3.14/site-packages/sqlalchemy/orm/persistence.py:948: StaleDataError
 =============================== warnings summary ===============================
 .venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
-  /home/nea/ensemble-src-wt-skill-revival-base1/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
     from pydantic.v1.fields import FieldInfo as FieldInfoV1
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

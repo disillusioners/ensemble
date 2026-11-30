@@ -4,7 +4,7 @@
 - HEAD leg: `a7aec8582` (feature/rogue-port-containment tip, "test: harden AH8/AH9 pin robustness")
 - BASE leg: `bf4bfde6e` (= origin/latest at gate time, UNMOVED — TRUE PRE-FIX BASE)
 - Pack: `rogue_p2_regression_scoped_test` (ad-hoc, registered post-run by tester)
-- Executor: gate-7 worker · venue provenance: HEAD+BASE both `git archive <sha> | tar -x` /tmp
+- Executor: gate-7 worker · venue provenance: HEAD+BASE both `git archive <sha> | tar -x` `<scratch>`
   venues (READ-ONLY reconstruction — sanctioned after the ~00:51Z foreign worktree deletion;
   see PROVENANCE.md in this rescue pack + anomaly id 527394b1). Zero git mutations, zero commits.
 - Interpreter: Python 3.14.7 (uv-managed cpython-3.14.7, byte-matched both legs) · pytest 9.0.2
@@ -30,7 +30,7 @@ Signature-drift observation for row maintainers (no edit made): row-13's origina
 … attached to a different loop` (py3.14.7/asyncio loop-identity class) on 5 of the 9 reds —
 same node set, evolved signature; identical at base ⇒ environmental drift, gate-neutral.
 
-## LEG B — HEAD shards (10 files, one shard each, venue /tmp/rogue-p2-g7-head-a7aec8582)
+## LEG B — HEAD shards (10 files, one shard each, venue `<scratch>`)
 
 | # | File | nodes | rc | passed | failed | wall |
 |---|---|---|---|---|---|---|
@@ -62,7 +62,7 @@ ENSEMBLE_PORT_CLAIMS_DIR tmp per run)
 
 ## LEG D — base attribution (triggered: tests/test_api.py failed at HEAD; other 9 files green at HEAD ⇒ no base leg)
 
-Base venue /tmp/rogue-p2-g7-base-bf4bfde6e (git archive bf4bfde6e, uv sync --frozen, py3.14.7 —
+Base venue `<scratch>` (git archive bf4bfde6e, uv sync --frozen, py3.14.7 —
 byte-matched interpreter). Identical invocation.
 
 | File | HEAD failures (9) | BASE failures (9) | diff | verdict |
@@ -93,16 +93,16 @@ net-new = 0; NEW-file stability 3×3 green; no TIMEOUTs.
 
 ## Cleanup RECORDED addendum (POK rogue-cleanup-rider-recorded-addendum)
 
-/tmp riders created by this gate (all KEPT for reviewer byte-reproduction — no deletion, so the
+`<scratch>` riders created by this gate (all KEPT for reviewer byte-reproduction — no deletion, so the
 staleness-proof is "intentionally retained"; sizes as of 01:0xZ):
-- /tmp/rogue-p2-g7-head-a7aec8582/ — HEAD archive venue (tree+venv), kept
-- /tmp/rogue-p2-g7-base-bf4bfde6e/ — BASE archive venue (tree+venv), kept
-- /tmp/rogue-p2-g7/ — collect/shard/stab logs + scripts (~40 files), kept (raw evidence)
-- /tmp/rogue-p2-g7-evidence-rescue-20261115T005835Z/ — THIS pack (PROVENANCE.md + raw-collect/
+- `<scratch>` — HEAD archive venue (tree+venv), kept
+- `<scratch>` — BASE archive venue (tree+venv), kept
+- `<scratch>` — collect/shard/stab logs + scripts (~40 files), kept (raw evidence)
+- `<scratch>` — THIS pack (PROVENANCE.md + raw-collect/
   + raw-shard/ + this RESULTS file + ready-to-apply commit cmd), kept — never delete
-- 12 mktemp stab dirs /tmp/rogue-p2-g7/stab-*-r{1,2,3}-XXXXXX (empty-data dirs, ~0 bytes each), kept
-- NOT touched: sibling artifacts (/tmp/rogue-p2-pgcluster PG on 15432, leg1-6 logs, gate2 rescue pack,
-  worktree /home/nea/ensemble-src-wt-rogue-contain incl. its scratch-config.yaml — foreign, do not touch)
+- 12 mktemp stab dirs `<scratch>`*-r{1,2,3}-XXXXXX (empty-data dirs, ~0 bytes each), kept
+- NOT touched: sibling artifacts (`<scratch>` PG on 15432, leg1-6 logs, gate2 rescue pack,
+  worktree `<worktree>` incl. its scratch-config.yaml — foreign, do not touch)
 
 ## Commit landing (BLOCKED by design — branch frozen mid-finalize)
 

@@ -1,6 +1,6 @@
 # E2E Release Gate — ensure.md Validation
 **Date:** 2026-07-25
-**Worker Instance:** f7f3707e-3c7a-448c-821a-ff62cc779ac7 (e2e-ensure-release-gate)
+**Worker Instance:** `<uuid>` (e2e-ensure-release-gate)
 **Skill:** `test-pack-execution`
 **Pack:** `test/packs/e2e_workflows_ensure_test.sh`
 **Trigger:** User request — "run e2e test in ensure.md"
@@ -30,7 +30,7 @@
 
 ## Prerequisites Verified
 
-- ✅ Daemon running on `localhost:8079` (HTTP 200, 3ms)
+- ✅ Daemon running on `<host>:<port>` (HTTP 200, 3ms)
 - ✅ SSL certs cleaned (`unset SSL_CERT_FILE SSL_CERT_DIR` before each test)
 - ✅ Queue cleanup: 0 pending jobs before each test (checked between runs, all clean)
 - ✅ Tests run **one by one** (each makes real LLM calls; combined exceeds 5-min cap)

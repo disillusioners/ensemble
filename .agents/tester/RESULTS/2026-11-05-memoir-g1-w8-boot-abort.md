@@ -3,10 +3,10 @@
 **Gate:** G1 of 5 (gate worker 1). **Verdict: PASS-WITH-NOTES** — all legs hold
 against the binding W8.2 observations; two disclosed caveats (below).
 **Date:** 2026-11-05 (local) / 2026-11-06T01:0xZ.
-**Worktree:** `/home/nea/ensemble-src-wt-memoir-store`, branch `feature/ari-memoir-store`,
+**Worktree:** `<worktree>`, branch `feature/ari-memoir-store`,
 HEAD `f054a08bc55cc64360ba15eb010ef7ef350cad8b` (re-verified on arrival; unchanged throughout).
 **Interpreter:** worktree `.venv` 3.14.7, pytest 9.0.2; `import daemon` resolves to the
-worktree (`/home/nea/ensemble-src-wt-memoir-store/daemon/__init__.py`, re-proven).
+worktree (`<worktree>/daemon/__init__.py`, re-proven).
 **Binding spec read in full first:** `architecture-recommendation.md` §12.4 (W8.1–W8.5) +
 §12.5 R10, `decisions.md` §4 row 17, `phase1-plan.md` AC3, `phase7-plan.md` D7.3/D7.6.
 
@@ -34,7 +34,7 @@ Process disclosure: an intermediate binary (`b230d681…`) carrying the `try/exc
 
 ## 2. Leg A — INDUCTION (frozen-binary COPY, scratch PG 16.15, scratch root)
 
-Launch fences: binary COPY at `<scratch>/root-induction/bin/ensemble-prod` (never in place),
+Launch fences: binary COPY at `<scratch><abs-path>-induction/bin/ensemble-prod` (never in place),
 payload `agents/` + `plugins/` beside it, scratch `config.yaml`, fake `HOME`,
 `ENSEMBLE_SELF_ENV=sandbox`, **`ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly**,
 `ENSEMBLE_ORPHAN_F1_ENABLED=0`, `ENSEMBLE_MEMOIR_ENABLED=false`, dead-port embedding
@@ -48,7 +48,7 @@ payload `agents/` + `plugins/` beside it, scratch `config.yaml`, fake `HOME`,
 
 | # | Assertion | Observed |
 |---|---|---|
-| A1 | boot FAILS, no listener | exit **rc=3**; `127.0.0.1:17350` never served `/livez` |
+| A1 | boot FAILS, no listener | exit **rc=3**; `<host>:<port>` never served `/livez` |
 | A2 | the offending memoir statement is NAMED | log carries `[SQL: ALTER TABLE memoir_episodes ADD COLUMN IF NOT EXISTS tsv tsvector GENERATED ALWAYS AS (no_such_imm_function(title)) STORED]` + `Application startup failed. Exiting.`; traceback pins `daemon/manager.py:1012 __init__ → :9651 _ensure_postgres_columns` |
 | A3 | no partial memoir ENSURE schema | `tsv` column count **0**, `idx_memoir_episodes_tsv` count **0** (transaction rolled back). The four memoir TABLES are present (count 4) — see caveat §6.1 |
 | A4 | inherited sentinels ABSENT (collateral rollback) | `instance_execution_leases` → `to_regclass` NULL; `uq_projects_name` index count **0** |
@@ -71,7 +71,7 @@ Sentinel choice (justified):
 
 | # | Assertion | Observed |
 |---|---|---|
-| B1 | clean boot succeeds | `/livez` 200 on `127.0.0.1:17350`; log `Starting Ensemble v0.28.11`, `Uvicorn running on http://127.0.0.1:17350` |
+| B1 | clean boot succeeds | `/livez` 200 on `<host>:<port>`; log `Starting Ensemble v0.28.11`, `Uvicorn running on http://<host>:<port>` |
 | B2 | memoir tables exist | 4/4 (`memoir_episodes`, `memoir_persona`, `memoir_persona_versions`, `memoir_syntheses`) |
 | B3 | `tsv` generated column | `information_schema`: `tsvector` / `is_generated=ALWAYS` |
 | B4 | GIN index | `idx_memoir_episodes_tsv` via `USING gin` |
@@ -86,7 +86,7 @@ Sentinel choice (justified):
 
 `state.json` sha256 `520fce7f10fd4c1f0c2945f763d57af4e1e88a0cc417922dbe5512ed1359e0e6`
 **PRE == MID == POST**; `current -> releases/v0.28.12` unchanged; `:9797/livez` **200/200/200**
-(monotone). No write anywhere under `/home/nea/agents-ensemble/**`; no stage/promote/rollback
+(monotone). No write anywhere under `<abs-path>**`; no stage/promote/rollback
 script run; nothing on 9797/8079/8088 touched; the shared main checkout untouched.
 
 ---
@@ -145,7 +145,7 @@ protect the boot; the rollback is fix-loss only and every inherited statement is
 ## 7. Pack + invocation
 
 * Pack: `test/packs/memoir_w8_boot_abort_test.sh` (registered in `.agents/tester/PACKS.md`).
-* Invocation used: `MEMOIR_W8_BINS_DIR=/tmp/g1-w8/bins timeout 900 bash test/packs/memoir_w8_boot_abort_test.sh`
+* Invocation used: `MEMOIR_W8_BINS_DIR=<scratch> timeout 900 bash test/packs/memoir_w8_boot_abort_test.sh`
   (`MEMOIR_W8_KEEP_SCRATCH=1` used once to archive raw logs).
 * The pack self-provisions the scratch PG16 cluster + DB, the three payload roots, the
   pre-shaped sentinels, the fences, and the teardown; it requires the three binaries (a

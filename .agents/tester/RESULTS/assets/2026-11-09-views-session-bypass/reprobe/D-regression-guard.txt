@@ -1,7 +1,7 @@
 # GROUP D — REGRESSION GUARD — 2026-11-09T00:17:26Z — view=/views/public/g27fix/reprobe.md (correct code, XFP https, browser Accept)
 
-#### D1 audience leg: Origin: https://operator.example (Host default 127.0.0.1:8082) → EXPECT 303 + grant
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: https://operator.example --data code=m2enz6
+#### D1 audience leg: Origin: https://operator.example (Host default <host>:<port>) → EXPECT 303 + grant
+$ curl -X POST http://<host>:<port>/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: https://operator.example --data code=m2enz6
 -- status: 303
    HTTP/1.1 303 See Other
    date: Mon, 09 Nov 2026 00:17:25 GMT
@@ -20,7 +20,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: t
 
 
 #### D2 plain flow: NO Origin, NO Sec-Fetch-Site, correct code → EXPECT 303 + grant
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=m2enz6
+$ curl -X POST http://<host>:<port>/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data code=m2enz6
 -- status: 303
    HTTP/1.1 303 See Other
    date: Mon, 09 Nov 2026 00:17:43 GMT
@@ -36,7 +36,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: t
 
 
 #### D3 audience leg port-elision: Origin: https://operator.example:443 → EXPECT 303 + grant (scheme-default explicit port vs portless anchor)
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: https://operator.example:443 --data code=m2enz6
+$ curl -X POST http://<host>:<port>/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: https://operator.example:443 --data code=m2enz6
 -- status: 303
    HTTP/1.1 303 See Other
    date: Mon, 09 Nov 2026 00:17:57 GMT

@@ -1,6 +1,6 @@
 # 2026-10-31 — critical-notes cap-fix: READ-ONLY delta + claim-verification map
 
-Worktree: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-critical-notes-cap-fix`
+Worktree: `<abs-path>`
 Branch: `feature/critical-notes-cap-fix` · Base: `78f1aaead` · Mid: `5aa92c915` · Tip: `c8252f916`
 Mode: read-only (no edits, no commits, no checkout/reset/stash, no daemon ops; only this evidence file written).
 

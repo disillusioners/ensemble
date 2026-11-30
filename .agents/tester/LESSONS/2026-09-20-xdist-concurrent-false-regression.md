@@ -8,7 +8,7 @@ A full `tests/job_queue` run with `-n auto` (xdist), executed WHILE a sibling wo
 
 ## Resolution pattern (worked, reuse it)
 1. Isolation re-run of just the flagged containers: single process, NO xdist, NO sibling pytest, 3× retry budget, no code changes. All 7 passed 3/3 → execution-environment artifact, not regression.
-2. Provenance guard for base comparison in a worktree: the main `.venv` carries an editable install (`_editable_impl_ensemble.pth → /home/nea/ensemble-src`), so a worktree pytest would silently import the FIX's daemon while running BASE tests. Always verify `import daemon; daemon.__file__` resolves inside the worktree (fresh `uv sync` venv in the worktree is the reliable fix).
+2. Provenance guard for base comparison in a worktree: the main `.venv` carries an editable install (`_editable_impl_ensemble.pth → <abs-path>`), so a worktree pytest would silently import the FIX's daemon while running BASE tests. Always verify `import daemon; daemon.__file__` resolves inside the worktree (fresh `uv sync` venv in the worktree is the reliable fix).
 3. Traceback attribution for remaining consistent failures: compare frames against the diff's changed-file set; a failure living entirely in `daemon/tools/inner_soul.py:824` cannot come from a diff that doesn't touch it.
 
 ## Takeaways

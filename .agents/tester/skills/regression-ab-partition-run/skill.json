@@ -9,5 +9,5 @@
   "body": "regression-ab-partition-run.md",
   "assets": [],
   "loads": ["failed-digest-equality-gate", "ab-base-leg-provisioning-artifacts"],
-  "supersedes": { "store": "dynamic-skill", "skill_id": "fd1e01dc-37d5-4a0b-a05e-1933d18a006d" }
+  "supersedes": { "store": "dynamic-skill", "skill_id": "<uuid>" }
 }

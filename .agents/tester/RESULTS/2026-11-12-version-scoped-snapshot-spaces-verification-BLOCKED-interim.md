@@ -3,7 +3,7 @@
 > ⚠️ **NOT A VERDICT.** This file is an evidence checkpoint written while the verification was blocked by an environmental LLM wallet exhaustion (`insufficient_balance`, cascade across 12/15 Wave-2 workers). **SHIP / NO-GO has NOT been determined.** Do not treat this as the mission deliverable; the final verdict file is `2026-11-12-version-scoped-snapshot-spaces-verification.md` (to be written after resume).
 
 - Date: 2026-11-12
-- Worktree: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-vsss`
+- Worktree: `<abs-path>`
 - Branch: `feature/version-scoped-snapshot-spaces` @ **48e0ab662** (4 commits on base `6b644f770` = origin/latest tip)
 - Blocker: LLM `insufficient_balance` cascade — Coding Plan quota exhausted, wallet empty (resets 2026-11-17; wallet does not replenish). Anomaly `15daba64` already filed; mission brief said top-up pending. One revive probe attempted (A/B base leg) → failed identically → retries stopped per recovery guidance.
 
@@ -56,7 +56,7 @@
 
 ## UPDATE — A/B BASE LEG COMPLETED (revive #1 succeeded) — KEY FINDING
 
-BASE leg @ `6b644f770` executed on fresh scratch tree `/tmp/vsss-ab-base` (detached worktree; `uv sync --frozen` exit 0, 117 pkgs; Python 3.13.3; dual-cwd import proofs both → `/private/tmp/vsss-ab-base/daemon/__init__.py`; tree removed after capture).
+BASE leg @ `6b644f770` executed on fresh scratch tree `<scratch>` (detached worktree; `uv sync --frozen` exit 0, 117 pkgs; Python 3.13.3; dual-cwd import proofs both → `/private<scratch>`; tree removed after capture).
 
 | Cell (identical command both legs) | BASE 6b644f770 | TIP 48e0ab662 | Delta |
 |---|---|---|---|

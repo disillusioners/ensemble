@@ -1,6 +1,6 @@
 # Post-fix fenced boot smoke — fix/post-outage-recovery (ratification ITEM 1)
 
-**Date:** 2026-11-24 · **Worktree:** `/home/nea/ensemble-src-wt-post-outage-recovery`
+**Date:** 2026-11-24 · **Worktree:** `<worktree>`
 **Branch:** `fix/post-outage-recovery` · **HEAD:** `1ab6cceaeab8afaa350445e985127d283f2d2b08`
 **Purpose:** persist the POST-fix boot-smoke artifact that closes the reviewer's BOOT-EVID nit — the
 pre-fix smoke (tester gate §4, worker `d13b2512`) RED'd on `[STALE_RUNNING_SWEEP_DB_ERROR]`
@@ -10,7 +10,7 @@ pre-fix smoke (tester gate §4, worker `d13b2512`) RED'd on `[STALE_RUNNING_SWEE
 
 ## Env fence (POK `engine-boot-fence-env-recipe`, VERBATIM)
 
-Sourced the worktree `.env` (`ENSEMBLE_SELF_ENV=dev`, `POSTGRES_DB=ensemble_dev@127.0.0.1:5432`,
+Sourced the worktree `.env` (`ENSEMBLE_SELF_ENV=dev`, `POSTGRES_DB=ensemble_dev@<host>:<pg-port>`,
 user `ensemble_dev_app`, mode 600, gitignored), then applied the recipe verbatim:
 
 ```
@@ -85,6 +85,6 @@ Contrast pre-fix: 1 `[STALE_RUNNING_SWEEP_DB_ERROR]` (UndefinedColumn), summary 
 
 ## Evidence
 
-- Log: `/tmp/ratification_bootsmoke_20261124.log` (51,815 bytes, 300 lines)
+- Log: `<scratch>` (51,815 bytes, 300 lines)
 - sha256: `da274039545e7ab8cf30623adbf0a1b59a0f9b2dd1f4347aa30c87171b48ddaa`
-- Launcher: `/tmp/ratification_bootsmoke_launch.sh` (fence setup, `exec .venv/bin/python -m daemon`)
+- Launcher: `<scratch>` (fence setup, `exec .venv/bin/python -m daemon`)

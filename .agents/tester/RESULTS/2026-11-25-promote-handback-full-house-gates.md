@@ -1,6 +1,6 @@
 # FULL HOUSE GATE — promote hand-back false-halt, landing merge M = 8d306f2e
 
-**Date**: 2026-11-25 · **Tester lane**: promote-machinery · **Tree**: `/home/nea/ensemble-src-wt-maintsys-cut2` (branch `latest`)
+**Date**: 2026-11-25 · **Tester lane**: promote-machinery · **Tree**: `<worktree>` (branch `latest`)
 **Landing merge M** = `8d306f2e31b7ed8b26ce1f273e5c75db5982cb4b` (parents P1 = `35ec50e3c` = origin/latest pre-merge = RED base; P2 = `6056d1d05`)
 **Refresh merge R** = `5ba3223edda631669f392f081e4c66473fbf0013` (parents `573c5c4b1` + `35ec50e3c`) — 3 hand-resolved conflicts H1–H3 in `scripts/upgrade/lib.sh`
 **Commits added by this gate**: `dc92b8b4` (harness), `2b0ad740` (P-38 fixture re-anchor), `4dd98327` (d3 nounset-on leg) — all unpushed; no promote, no live-install mutation.
@@ -259,11 +259,11 @@ post-merge drift guard, not a merge-shape checker — but it must not be read as
 
 ## 7. FENCE COMPLIANCE
 
-- **Never** read / `cd`'d into / ran anything under `/home/nea/ensemble-src` (detached HEAD, drifts by
+- **Never** read / `cd`'d into / ran anything under `<abs-path>` (detached HEAD, drifts by
   design) — except the house-sanctioned read-only use of its `.venv/bin/python` **interpreter binary** where
   the worktree venv was absent (the worktree venv exists: Python 3.14.7). The two forbidden fix worktrees
   (`…-wt-fix-promote-handback`, `…-wt-hbfix`) were never touched.
-- **No promote; no live-install mutation** — nothing under `/home/nea/agents-ensemble` was written (`current`,
+- **No promote; no live-install mutation** — nothing under `<abs-path>` was written (`current`,
   `state.json`, journal, `releases/`); two lanes recorded the live install's mtimes before/after as proof.
 - **No branch/tag deleted or renamed; no push; no fetch; no amend; no rebase.** Two commits were added on
   `latest` (`dc92b8b4`, `2b0ad740`), unpushed.
@@ -303,7 +303,7 @@ post-merge drift guard, not a merge-shape checker — but it must not be read as
 6. 🟡 **Dual-layer timeout inner layer unmet** on two registered packs (`handback_verify_budget_test.sh`,
    `test_ceremony_wallclock.sh`) — the caller's outer timeout is the only guard.
 7. 🟡 **Pack hygiene**: `handback_verify_budget_test.sh:723` mints a `mktemp` dir inside a `bash -c`
-   subshell without registering it ⇒ one empty `/tmp/hbv-l11.*` per run (pre-existing, byte-identical at base).
+   subshell without registering it ⇒ one empty `<scratch>*` per run (pre-existing, byte-identical at base).
 8. 🟡 **`gate_defer_reason` family is DORMANT** on both sides (defined, unwired — ledger §10 #4); the harness
    pins its presence, not its wiring.
 9. 🟡 **The 12 out-of-scope gate call sites** in `promote.sh`/`restart.sh`/`rollback.sh` still treat any

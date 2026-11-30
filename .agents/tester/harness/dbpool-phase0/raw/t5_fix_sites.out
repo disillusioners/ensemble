@@ -2026,21 +2026,21 @@
     "anchor": "anchor-mint-1",
     "mode": "first",
     "ok": true,
-    "mission_id": "3c835079-ce33-4d04-b975-a7a8ae4aa9df",
+    "mission_id": "<uuid>",
     "rung": 3
   },
   "c2_second_mint_same_anchor": {
     "anchor": "anchor-mint-1",
     "mode": "second-same-anchor",
     "ok": true,
-    "mission_id": "3c835079-ce33-4d04-b975-a7a8ae4aa9df",
+    "mission_id": "<uuid>",
     "rung": 1
   },
   "c3_mint_different_anchor": {
     "anchor": "anchor-mint-2",
     "mode": "different-anchor",
     "ok": true,
-    "mission_id": "a00c4629-f03b-41fa-ae51-9bf9fd9f03aa",
+    "mission_id": "<uuid>",
     "rung": 3
   },
   "c4_concurrent_same_anchor_8_way": {

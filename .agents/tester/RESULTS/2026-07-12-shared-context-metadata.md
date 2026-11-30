@@ -3,7 +3,7 @@
 **Branch**: `feature/shared-context-metadata`
 **Date**: 2026-07-12
 **Test Leader**: Tester (ensemble multi-agent system)
-**Working dir**: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble`
+**Working dir**: `<abs-path>`
 
 ---
 

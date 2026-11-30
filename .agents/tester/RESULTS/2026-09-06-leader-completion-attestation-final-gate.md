@@ -39,7 +39,7 @@ Scope decision: full suite **warranted** (final merge gate, 71-file blast radius
 
 ### Attribution evidence (three independent layers, all converging)
 1. **Git forensics** (lca-attr-gitdiff): zero branch-plausible clusters — every failing test file AND its production counterpart untouched by the 9 LCA commits (manager.py/instance_messaging.py/repository.py hunks confined to attestation ledger/gate/resolver).
-2. **Base worktree A/B** (lca-attr-baseworktree-2, house Worktree-Based Regression Proof; isolation proven via `daemon.__file__` resolving inside `/tmp/lca-base-e866c116`): R1–R9, **79/79 suspect nodes FAIL-AT-BASE with node-level signature identity** vs HEAD.
+2. **Base worktree A/B** (lca-attr-baseworktree-2, house Worktree-Based Regression Proof; isolation proven via `daemon.__file__` resolving inside `<scratch>`): R1–R9, **79/79 suspect nodes FAIL-AT-BASE with node-level signature identity** vs HEAD.
 3. **Env adjudication** (lca-attr-env): the 23-node httpx-TypeError class = documented SSL-env artifact (stale PyInstaller certifi paths in shell); `unset SSL_CERT_FILE SSL_CERT_DIR` clears 23/23 of that class; 1 solo-persisting vscode C1 failure also fails identically at base (R9).
 
 ### New pre-existing baseline registered (QUARANTINE.md addendum this gate)
@@ -91,7 +91,7 @@ Boot 5s to healthy; `/docs` 200; `GET /api/instances?limit=5` 200 (7 rows, read-
 | `test_message_metadata_send_message_revive.py::TestSendMessageRevive::test_send_message_revives_completed_instance_and_read_stays_aget_only` | `psycopg.errors.DatatypeMismatch` (completion_gate_escalated boolean/int) | **introduced-by-branch** (§6) |
 | `...::test_send_message_on_running_instance_does_not_fire_revive_branch` | same | **introduced-by-branch** (§6) |
 
-Every other observed failure (196F+39E total): pre-existing-baseline (sealed fingerprints, quarantined families, base-A/B-proven, env-artifact, or documented fresh-SQLite trap). Full per-node tables in partition worker reports (preserved in this gate's worker transcripts; base logs at `/tmp/lca_pack_R1..R9.log`).
+Every other observed failure (196F+39E total): pre-existing-baseline (sealed fingerprints, quarantined families, base-A/B-proven, env-artifact, or documented fresh-SQLite trap). Full per-node tables in partition worker reports (preserved in this gate's worker transcripts; base logs at `<scratch>`).
 
 ## 8. Action needed
 
@@ -121,8 +121,8 @@ Chain: …6e679c16 → `6ab16261` (`fix(lca): PG-valid boolean defaults on attes
 
 | # | Item | Result | Evidence |
 |---|---|---|---|
-| H1 | The 2 deterministic failing nodes under real PG | **2/2 PASS in 1.68s** (PG 14 @ localhost:5432, user `ensemble`) — `psycopg.errors.DatatypeMismatch` gone | `test_send_message_revives_completed_instance_and_read_stays_aget_only` + `test_send_message_on_running_instance_does_not_fire_revive_branch` |
-| H2 | Original repro: fresh-PG `create_all()` | **CREATE_ALL_OK, zero DatatypeMismatch**; catalog: `completion_gate_escalated → data_type='boolean', column_default='false'`; `attestation_denied_count → 'integer', '0'`; 42 tables, instances present; disposable DB `lca_hotfix_verify_*` dropped clean | imports mirror `daemon/migrations/data_migrator.py:62-71`; script at /tmp (not repo) |
+| H1 | The 2 deterministic failing nodes under real PG | **2/2 PASS in 1.68s** (PG 14 @ `<host>`:`<pg-port>`, user `ensemble`) — `psycopg.errors.DatatypeMismatch` gone | `test_send_message_revives_completed_instance_and_read_stays_aget_only` + `test_send_message_on_running_instance_does_not_fire_revive_branch` |
+| H2 | Original repro: fresh-PG `create_all()` | **CREATE_ALL_OK, zero DatatypeMismatch**; catalog: `completion_gate_escalated → data_type='boolean', column_default='false'`; `attestation_denied_count → 'integer', '0'`; 42 tables, instances present; disposable DB `lca_hotfix_verify_*` dropped clean | imports mirror `daemon/migrations/data_migrator.py:62-71`; script at `<scratch>` (not repo) |
 | H3 | Migration suite + guard non-vacuity | **18/18 at HEAD**; **mutation-proven**: new guard transplanted onto a `6e679c16` worktree (isolation verified via `daemon.__file__`) → **1 failed / 17 passed**, failing with the exact offender `20260905_000001: 'BOOLEAN NOT NULL DEFAULT 0'` — the guard WOULD have caught the original defect | regex `(?i)\bBOOLEAN\b[^;\n]*\bDEFAULT\s+0\b` (statement-bounded); 5-file legacy allowlist with per-file justification, files NEVER edited (checksum ledger respected) |
 | H4 | Attestation matrix at 6ab16261 | **314/314 PASS in 7.35s** (296 matrix + 18 migration; developer's claim matched exactly; new guard node `TestNoBooleanIntegerDefaultInShippedMigrations::test_no_boolean_int_literal_default` collected=1, PASSED) | full 33-file glob incl. `tests/migration/` |
 | H5 | Hotfix diff scope | **EXACT**: 1 commit; exactly 3 files (`models.py`, `20260905_000001.sql`, `test_attestation_migration.py`); +74/−3 matches; verbatim hunks confirmed (`text("0")`→`text("false")` @ models.py:112; `DEFAULT 0`→`DEFAULT FALSE` @ migration :54 + :19 header; guard +71) | `git diff --name-only 6e679c16..6ab16261` |

@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-12
 - **Verdict:** **PASS-WITH-DISCLOSURES — READY FOR STAGING** (no live promote)
-- **Worktree:** `/home/nea/ensemble-src-wt-ram-auto-termination`
+- **Worktree:** `<worktree>`
 - **Branch / HEAD:** `feature/ram-auto-termination` @ `2f531319b39c3d0ac54756b46625a55c1493f484`
 - **Feature diff:** `2612ae5ba..2f531319b` (50 files, +16984/−155)
 - **Base for the dual-side leg:** `f3259c2a3` (independent detached worktree, own venv, CPython 3.14.7)
@@ -101,11 +101,11 @@ Fairness counter-mutation is additionally pinned inside `test_ram_guard_fairness
 
 ## Artifacts
 
-- `/tmp/ram-gate-2/` — census, chunk logs, `cand.failed.txt` (469), `base.failed.txt` (487), `NETNEW.txt` (8), `RESOLVED.txt` (26), `netnew_iso/` (24 runs), `BASE_LEG_REPORT.txt`
-- `/tmp/ram-matrix-gate-A|B|C.tsv`, `/tmp/ram-gate-hashes-*.txt`
-- `/tmp/ramguard-envelope.txt`, `/tmp/ramguard_envelope_probe.py`
+- `<scratch>` — census, chunk logs, `cand.failed.txt` (469), `base.failed.txt` (487), `NETNEW.txt` (8), `RESOLVED.txt` (26), `netnew_iso/` (24 runs), `BASE_LEG_REPORT.txt`
+- `<scratch>|B|C.tsv`, `<scratch>*.txt`
+- `<scratch>`, `<scratch>`
 - PACKS.md: 8 new rows registered (was 0 `ram_guard` rows) · QUARANTINE.md: load-flake row added · LESSONS: normalization-trap entry
 
 ## Worktree state
 
-`git status --short` on candidate: only the pre-existing `.agents/approver/*` lane artifacts **plus this gate's three tester files** (RESULTS, PACKS.md, QUARANTINE.md, LESSONS) — for the merge lane to commit. Base worktree clean. Zero commits by the gate. The base worktree `/home/nea/ensemble-src-wt-ram-base-f3259c2a3` is left in place for re-verification and can be removed after merge.
+`git status --short` on candidate: only the pre-existing `.agents/approver/*` lane artifacts **plus this gate's three tester files** (RESULTS, PACKS.md, QUARANTINE.md, LESSONS) — for the merge lane to commit. Base worktree clean. Zero commits by the gate. The base worktree `<worktree>` is left in place for re-verification and can be removed after merge.

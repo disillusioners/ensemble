@@ -250,7 +250,7 @@ Zero discrepancies.
 
 - `dev.sh` ran for full 30 seconds without crashing
 - Server startup complete at 8s
-- PostgreSQL checkpointer ready (localhost:5432/ensemble_dev)
+- PostgreSQL checkpointer ready (`<host>`:`<pg-port>`/ensemble_dev)
 - WorkerPool: 4 workers started
 - MCP warmup pool: context7 ready (1/1 healthy)
 - 21 system project queues auto-provisioned

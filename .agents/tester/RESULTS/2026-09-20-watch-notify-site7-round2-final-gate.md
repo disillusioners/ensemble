@@ -3,7 +3,7 @@
 - **Date**: 2026-09-20
 - **Branch**: `feature/watch-notify-site7` @ `cc3a458b` · **Base**: `61cdfb28` (ANCESTOR-OK; 4 commits — see provenance note)
 - **Mode**: VERIFY-ONLY — 0 commits, 0 repo modifications; 5 sanctioned mutation cycles all restored sha256-verified; both worktrees porcelain-empty at close.
-- **Environments**: `/private/tmp/watch-notify-gate-r2/wt-head` (@cc3a458b) + `wt-base` (@61cdfb28); pytest 9.0.2 + pytest-timeout; dual-layer `timeout 300` + `--timeout=270` on every pack.
+- **Environments**: `/private<scratch>` (@cc3a458b) + `wt-base` (@61cdfb28); pytest 9.0.2 + pytest-timeout; dual-layer `timeout 300` + `--timeout=270` on every pack.
 - **Workers**: 8 (infra ce37a4b0 · jq 63294a00 · new2 5be79bbf · adj fb544c1a · conc 4d7d08c3 · basejq a3aad7ce · baseadj ee699ea1 · static a782b6f4 · sim 6280d3be).
 
 ## VERDICT: ✅ SHIP
@@ -70,7 +70,7 @@ Criticals 4/4 PASS: scoped packs green (modulo differential-proven pre-existing)
 3. Leader's commit-count note (5) vs actual (4); guard-rails attribution resolved via `git log -S` (cc3a458b). Cosmetic.
 4. jq skip-delta 39S→38S (one skip→pass migration, non-material).
 5. `test_phase4_manager_decomposition.py` kwarg-rot — pre-existing both legs; test-debt follow-up (documented bug class).
-6. Worktrees `/tmp/watch-notify-gate-r2/*` retired post-gate.
+6. Worktrees `<scratch>*` retired post-gate.
 
 ## 11. Verify-only attestation
 

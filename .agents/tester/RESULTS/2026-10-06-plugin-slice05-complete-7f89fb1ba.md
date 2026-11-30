@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-06, completed 23:28 UTC
 - **Commission**: slice ⑤ COMPLETE (report-only, NO daemon boots — live validation is ⑤b, separate)
-- **Worktree**: `/home/nea/ensemble-src-wt-plugin-subsystem-05`, branch `feature/plugin-subsystem-05`, HEAD `7f89fb1ba16c6bf479789c170a0022bdc8d28157`, base `eaf66f9be` (5 commits)
+- **Worktree**: `<worktree>`, branch `feature/plugin-subsystem-05`, HEAD `7f89fb1ba16c6bf479789c170a0022bdc8d28157`, base `eaf66f9be` (5 commits)
 - **Workers**: 1c19528f (suite + pre-existence) · 7b886250 (designer lane + manifest + branch) · afa7f0db (gate + ports + degradation)
 - **Overall verdict**: 🟢 **GREEN — 8/8 checks PASS on intent** (the gate's core requirement — NO failure shape can return success — proven); **authoritative suite count is 458, not the claimed 465**; 3 cheap fold-in recommendations, none blocking.
 - Code changes by tester: NONE
@@ -36,4 +36,4 @@
 - 81 warnings on Py 3.14 = pre-existing pydantic-v1/asyncio deprecation noise.
 
 ## Boundary compliance
-NO daemon boots (unit seams only) · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `/home/nea/opt/open-design` untouched · no MCP config reads/writes · no key changes · zero modifications/commits · worktrees byte-identical at end (temp base worktree created + removed with proof).
+NO daemon boots (unit seams only) · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `<abs-path>` untouched · no MCP config reads/writes · no key changes · zero modifications/commits · worktrees byte-identical at end (temp base worktree created + removed with proof).

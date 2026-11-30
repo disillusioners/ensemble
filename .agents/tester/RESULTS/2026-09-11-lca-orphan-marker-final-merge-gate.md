@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-11
 **Gate:** `feature/leader-completion-attestation`, delta `latest..975cdf19` (latest = `7d5285aa`), exactly 3 commits: `d950d2c8` (idle-orphan two-set live semantics), `06ddad57` (marker scan + judge-on-allow + informational hint), `975cdf19` (dry-mode marker logging + stable hint supersede id — review W1+W2).
-**Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-lca-idle-orphan` — verified PRISTINE at tip `975cdf19` before any run (inventory child `3e14a6ad`).
+**Worktree:** `<abs-path>` — verified PRISTINE at tip `975cdf19` before any run (inventory child `3e14a6ad`).
 **Mode:** 12 workers (1 inventory + 6 matrix packs + PG + A/B + boot + ensure) Wave A, 2 authoring workers Wave B. All runs `uv run python -m pytest`, drift-pinned per invocation, dual-layer timeouts, no `-x`. Zero production-code changes.
 
 ## VERDICT: ✅ PASS FOR MERGE (GO) — all 7 jobs green, 0 introduced regressions
@@ -73,7 +73,7 @@ Compaction seam (hint rides `context_kind`): `test_attestation_compaction.py` + 
 ## Job 6 — Boot smoke from branch: ✅ PASS (all 6 checks)
 
 Disposable PG 15442 + temp DATA_DIR, uvicorn port 8091 (dev.sh bypassed; ports 8079/8088 untouched; no `.env` copy).
-1. Boot line `Creating PostgreSQL engine: 127.0.0.1:15442/ensemble_smoke` ✓
+1. Boot line `Creating PostgreSQL engine: <host>:<port>/ensemble_smoke` ✓
 2. Attestation boot announcement `mode=enforce window=3 deny_bound=3 attestation_enabled=true llm_judge_enabled=true llm_judge_timeout_s=25.0` ✓ — log ≡ code (`attestation_resolver.py:111 DEFAULT_MODE="enforce"`; ship default confirmed).
 3. Gate log row = **exactly 28 `%s` placeholders** (22 canonical + 6 NEW marker fields: `marker_hit`, `marker_terms`, `marker_path`, `marker_judge_verdict`, `marker_judge_latency_ms`, `marker_judge_error_class`) at `attestation_gate.py:990-1003` ✓
 4. Natural gate-fire scenario: **SKIPPED — no zero-cost path** (no-LLM boot by design; judge transport failure would populate marker fields with noise, not signal). Static shape check = mandatory bar, satisfied.

@@ -4,7 +4,7 @@
 **Branch:** `latest` @ merge commit `ea6becf6`
 **Tester:** tester (ensemble)
 **Project:** agents-ensemble
-**Worker Instance:** e2e-defer-queue-release-gate (`0fbcded8-771c-4e12-9c12-6e65a771c980`)
+**Worker Instance:** e2e-defer-queue-release-gate (`<uuid>`)
 **Skill:** test-pack-execution
 
 ---
@@ -46,7 +46,7 @@
 
 ### Prerequisites Met
 
-- ✅ Daemon running on localhost:8079 (`./dev.sh`, health=healthy, database=postgres, v0.9.7)
+- ✅ Daemon running on `<host>`:`<port>` (`./dev.sh`, health=healthy, database=postgres, v0.9.7)
 - ✅ SSL certs cleaned (`unset SSL_CERT_FILE SSL_CERT_DIR` before each run)
 - ✅ Timeout override: `PYTEST_TIMEOUT=280` + `--override-ini="timeout=280"` (pyproject default `timeout=30` would kill E2E prematurely)
 - ✅ Queue cleanup: 0 pending jobs verified before and after each test (tests self-cleaned properly)

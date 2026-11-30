@@ -50,7 +50,7 @@ Feature: ChatComponent.loadInitialData() now seeds `selectedVersionTag` from per
 **API response — created instance:**
 ```json
 {
-  "instance_id": "138a42ef-5af9-4358-b6cd-c8c56775a9a2",
+  "instance_id": "<uuid>",
   "agent_dir": ".../agents/developer[v2]",
   "agent_tag": "v2"
 }

@@ -2,7 +2,7 @@
 
 **Branch**: `feature/fix-revive-guard-scope` @ `1683cd40` (base `770da22a`)
 **Feature**: only ERROR/FAILED prior-status agent-tool revives consume the ReviveGuard counter; COMPLETED/TERMINATED revives granted without incrementing; refusal check (counter ≥ 1) unchanged; job_continue FAILED still consumes.
-**Worktree**: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-revive-fix` (main repo checkout BUSY — never operated in; verified by all workers)
+**Worktree**: `<abs-path>` (main repo checkout BUSY — never operated in; verified by all workers)
 **Branch diff**: exactly 6 files — `daemon/manager.py`, `daemon/tools/instance.py`, `daemon/tools/job_queue.py` + `tests/helpers/send_message_fixtures.py`, `tests/test_job_queue_tools.py`, `tests/unit/tools/test_instance_tools.py` (+813/−99, +8 net tests)
 
 ## VERDICT: ❌ FAIL as merge gate — feature VERIFIED WORKING, but ONE branch-correlated test-hygiene regression (intermittent, test-isolation class)

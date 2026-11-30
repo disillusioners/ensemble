@@ -51,7 +51,7 @@ Full feature-scope gate (new cross-stack subsystem, BE+FE, 8 commits) — full f
 
 ## Scope 3 — Original scenario (live browser, LLM-LIVE mode)
 
-Mode: **LLM-LIVE** (api.openai.com reachable; probe reply 32s). Instance `e1206f9a…` (agent `ari`) created, verified, terminated by exact id. Artifacts: /tmp/scope3/ (11 screenshots, 3 message-list JSON snapshots, run logs/timelines).
+Mode: **LLM-LIVE** (api.openai.com reachable; probe reply 32s). Instance `e1206f9a…` (agent `ari`) created, verified, terminated by exact id. Artifacts: `<scratch>` (11 screenshots, 3 message-list JSON snapshots, run logs/timelines).
 
 | Check | Verdict | Evidence |
 |---|---|---|
@@ -65,7 +65,7 @@ Mode: **LLM-LIVE** (api.openai.com reachable; probe reply 32s). Instance `e1206f
 
 | # | Sev | Component | Summary | Evidence |
 |---|---|---|---|---|
-| 1 | 🔴 HIGH | BE compact_executor | Mid-turn /compact pause→resume leaves instance **stuck `paused` >130s**, queue fully stalled; `resume_instance_cascade` never lands. Manual resume unblocks, but re-dispatch processes only 1 of 8 queued jobs — **7 silently dropped** (pending_count 0 after). Suspect: resume-in-finally path. | run logs 12:59:37+, updated_at frozen; /tmp/scope3/run*-result.json |
+| 1 | 🔴 HIGH | BE compact_executor | Mid-turn /compact pause→resume leaves instance **stuck `paused` >130s**, queue fully stalled; `resume_instance_cascade` never lands. Manual resume unblocks, but re-dispatch processes only 1 of 8 queued jobs — **7 silently dropped** (pending_count 0 after). Suspect: resume-in-finally path. | run logs 12:59:37+, updated_at frozen; `<scratch>`*-result.json |
 | 2 | 🟠 MED | BE | /compact on terminal (completed) instance acks `accepted`→`waiting` ~174s before `failed(terminal_instance)` — should reject at ack time per executor docstring; user watches misleading "waiting to quiesce" on an already-quiescent instance. | command d34c1026, elapsed_ms 174361 |
 | 3 | 🟠 MED | BE | `GET /commands/active` → HTTP 500 `OrderedDict mutated during iteration` racing a message POST. Transient (5 subsequent probes 200). | run5-net.json t=2.1s |
 | 4 | 🟠 LOW-MED | BE | Escape-path double-insert: one POST `//compact is useful` persisted 2 identical user rows (same created_at µs). Intermittent (retest = 1 row). | ids fb125533/f5739113, d-escape-api-post.txt |
@@ -102,7 +102,7 @@ None — repo READ-ONLY gate; zero commits, zero source edits by any worker. (Pr
 - [x] PACKS.md — gate entry added
 - [x] LESSONS/2026-08-31-verbatim-plan-string-grep-false-negative.md — grep false-negative lesson
 - [ ] QUARANTINE.md — no new quarantines (no flaky tests observed)
-- [ ] MOCK_TESTS.md — no new mock tests registered this gate (stack-driven scenario, ad-hoc scripts in /tmp)
+- [ ] MOCK_TESTS.md — no new mock tests registered this gate (stack-driven scenario, ad-hoc scripts in `<scratch>`)
 
 ## Overall Status
 - Scope 1 (BE regression): ✅ PASS 226/226, mocks faithful

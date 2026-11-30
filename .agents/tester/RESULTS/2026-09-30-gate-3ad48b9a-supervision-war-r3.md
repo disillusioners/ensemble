@@ -40,7 +40,7 @@ Notes:
 
 ## 2. Original-symptom simulation (acceptance core) — 4/4 cells PASS + BASE A/B ✅
 
-Hermetic driver (502 lines) at `/tmp/r3_sim_setup/driver.sh`, full report `/tmp/r3_sim.9XFa8M/REPORT.txt`; harness seams reused (`INSTALL_DIR`, `SUPERVISION_UNIT_DIR`, `SYSTEMCTL_BIN`, `_supervision_owned_pids`/`_supervision_pid_cgroup_leaf` overrides, PATH-stubbed lsof, journal template); dual-layer timeout (outer `timeout 300`, inner 280s self-abort).
+Hermetic driver (502 lines) at `<scratch>`, full report `<scratch>`; harness seams reused (`INSTALL_DIR`, `SUPERVISION_UNIT_DIR`, `SYSTEMCTL_BIN`, `_supervision_owned_pids`/`_supervision_pid_cgroup_leaf` overrides, PATH-stubbed lsof, journal template); dual-layer timeout (outer `timeout 300`, inner 280s self-abort).
 
 | Cell | Verdict | Key evidence |
 |---|---|---|
@@ -86,9 +86,9 @@ Hermetic driver (502 lines) at `/tmp/r3_sim_setup/driver.sh`, full report `/tmp/
 - [ ] (optional) stray untracked root `current` symlink + `data_dev_scratch/` cleanup pass.
 
 ## 9. Artifacts
-- Suite outputs: `/tmp/supervision_classify.out/.err`, `/tmp/sup_handback_run.out`, `/tmp/supervision_journal.eM3TIM.log`, `/tmp/supervision_e2e.out`, `/tmp/suptwins_ambient_1790796486.log`, `/tmp/suptwins_scrubbed_1790796514.log`
-- rjournal A/B: `/tmp/gate-rj-A/` (leg stdout/stderr, normalized lists + byte-identical verdict); base worktree removed+pruned
-- Simulation: `/tmp/r3_sim_setup/driver.sh`, `/tmp/r3_sim.9XFa8M/REPORT.txt`
+- Suite outputs: `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>`
+- rjournal A/B: `<scratch>` (leg stdout/stderr, normalized lists + byte-identical verdict); base worktree removed+pruned
+- Simulation: `<scratch>`, `<scratch>`
 - Forensics: hashes + mtimes reproduced in §6 (worker 16bfeb9e report)
 
 ## 10. Worker roster

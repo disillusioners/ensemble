@@ -77,8 +77,8 @@ probe "$GF" "CX4 Referer-fallback self-match: Host: evil.example + Referer: http
   -X POST "$V" -H "$BACC" -H "X-Forwarded-Proto: https" \
   -H "Host: evil.example" -H "Referer: https://evil.example/whatever" --data "code=$CODE"
 sleep 14
-probe "$GF" "CX5 carve port participation: Host: 127.0.0.1:8443 + Origin: https://127.0.0.1:8443 → RECORD (expect GRANT via carve: exact name; ports equal — loopback dev on any port is carve by-design)" \
+probe "$GF" "CX5 carve port participation: Host: <host>:<port> + Origin: https://<host>:<port> → RECORD (expect GRANT via carve: exact name; ports equal — loopback dev on any port is carve by-design)" \
   -X POST "$V" -H "$BACC" -H "X-Forwarded-Proto: https" \
-  -H "Host: 127.0.0.1:8443" -H "Origin: https://127.0.0.1:8443" --data "code=$CODE"
+  -H "Host: <host>:<port>" -H "Origin: https://<host>:<port>" --data "code=$CODE"
 rowpeek "after-CX5"
 echo "== GROUP C7-CX complete: $(grep -c '^####' "$GF") probes"

@@ -28,7 +28,7 @@ nothing else blocks.
 | Image-reader converts to TEXT | Child `image-reader` instance, 1 VISION call, description text threaded into main HumanMessage | ✅ |
 | Chat agent receives TEXT ONLY (never vision-routed) | **0 `Invoking LLM (VISION)` for the main instance across ALL scenarios** (paste, both reload legs, 4× concurrency, revive probe); STANDARD-only; assistant: "I'm relaying the Image Reader agents' analysis rather than viewing the image directly" | ✅ |
 | Text persists as the message | GET /messages: conversion text in content; NO `data:image/` anywhere; refs in wire `images` via union | ✅ (idle/durable + multi-superstep legs) |
-| Thumbnail in message list | `img[data-testid=message-image] src=/api/tmp_images/<32hex>` through 4199 proxy, naturalWidth>0, persists after reload | ✅ |
+| Thumbnail in message list | `img[data-testid=message-image] src=/api<scratch>_images/<32hex>` through 4199 proxy, naturalWidth>0, persists after reload | ✅ |
 | Click → popup viewer; Esc closes | dialog opens/closes (screenshots 05/06) | ✅ |
 | Legacy data-URI untouched | leg (c): main agent VISION-routed as designed, reply reads image content | ✅ |
 
@@ -55,7 +55,7 @@ nothing else blocks.
 
 **Net branch-caused reds: 1** (kwarg rot, fixed). **All other census reds pre-existing**
 (QUARANTINE families or base-A/B proven at `307db932` in detached worktree
-`/tmp/ens-gate-base-307db932`). New-suspect ledger: 16 surfaced → 13 pre-existing, 1 fixed,
+`<scratch>`). New-suspect ledger: 16 surfaced → 13 pre-existing, 1 fixed,
 2 quarantined. `g7_unique_index_smoke_test` is NOT collected by any partition (out of census
 scope by construction — its collection INTERNALERROR remains a known pre-existing item).
 

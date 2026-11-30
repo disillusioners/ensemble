@@ -182,7 +182,7 @@ is never stubbed.
 
 ### Metadata
 - **Created**: 2026-08-23
-- **Script**: `tests/mocks/upgrade_tools_live_safety_mock.py` (during verification: developed/run from `/tmp/p22-dynamic-sandbox/` to keep the worktree pristine; placed into `tests/mocks/` + committed as test-infra after all parallel pack runs complete)
+- **Script**: `tests/mocks/upgrade_tools_live_safety_mock.py` (during verification: developed/run from `<scratch>` to keep the worktree pristine; placed into `tests/mocks/` + committed as test-infra after all parallel pack runs complete)
 - **Language**: Python
 - **Status**: ACTIVE (PASS 7/7, 2026-08-23 — see Last Run below)
 
@@ -231,7 +231,7 @@ Real P2.2 tool paths end-to-end against FAKE deploy state — proving (a) the 4 
 ### Last Run
 - **Date**: 2026-08-23 (P2.2 pre-merge tester verification)
 - **Worker Instance**: tester worker (mock-test skill dispatch)
-- **Script**: developed/run from `/tmp/p22-dynamic-sandbox/` (shared-worktree isolation); placed at `tests/mocks/upgrade_tools_live_safety_mock.py` + committed as test-infra after all parallel pack runs finished
+- **Script**: developed/run from `<scratch>` (shared-worktree isolation); placed at `tests/mocks/upgrade_tools_live_safety_mock.py` + committed as test-infra after all parallel pack runs finished
 - **Result**: PASS — 7/7 scenarios, 3 consecutive stable runs (~3s each vs 240s/300s caps); S1 parity 16/16; S2 live-restart refused with all factors satisfied; S3 7 distinct refusal tokens incl. spoofed-origin via real stamping path; S4 3-factor PASS + nonce consumed + replay refused; S5 real-spawn allowlist proof (ENSEMBLE_UPGRADE_LIVE/ENSEMBLE_DEPLOY_LIVE/ENSEMBLE_SELF_ENV/OPENAI_API_KEY/ANTHROPIC_API_KEY/POSTGRES_PASSWORD/POSTGRES_URL/AWS_SECRET_ACCESS_KEY/XDG_CONFIG_HOME/SECRET_POISON_CANARY all stripped; PGPASSWORD present by design per PG* prefix, R-SR09); S6 terminal same-run_id round-trip via shell-twin finalize; S7 guards all green (9797 lsof identical, live-install stat unchanged, sandbox-contained paths, no leaks)
 - **Quick Fixes**: none — no production bugs found; 4 real-behavior observations reported (PG* passthrough → P2.3 ledger; opportunistic GC of dead nonce records at write time — gate TTL is the real guard; Python/shell twin protocol interop confirmed; harness marker-drain note)
 - **Report**: `RESULTS/2026-08-23-p2-2-premerge-verification.md` §3
@@ -244,13 +244,13 @@ Real P2.2 tool paths end-to-end against FAKE deploy state — proving (a) the 4 
 ### Metadata
 - **Created**: 2026-08-29
 - **Script**: test/packs/pattern_f_killpath_matrix_test.py (+ .sh wrapper, dual-layer)
-- **Language**: Python (pytest-style, real repos, file-backed SQLite under /tmp)
+- **Language**: Python (pytest-style, real repos, file-backed SQLite under `<scratch>`)
 - **Status**: PLANNED (gate: feature/orphan-active-job-recovery @ ba39a40e)
 
 ### Configuration
 - **Timeout**: internal 240s / outer `timeout 300`
-- **Ports**: none (no daemon, no sockets; SQLite files under /tmp)
-- **Cleanup**: delete /tmp sqlite files on exit; no repo-tracked file modified
+- **Ports**: none (no daemon, no sockets; SQLite files under `<scratch>`)
+- **Cleanup**: delete `<scratch>` sqlite files on exit; no repo-tracked file modified
 
 ### What It Tests
 Recovery machinery that can KILL LIVE WORK — proves the guards don't leak, in real scenarios (real `JobRecoveryService._pattern_f_orphan_active_job_recovery`, real repositories, real lock rows; only manager/LLM-adjacent seams stubbed).
@@ -379,7 +379,7 @@ The widened defer-gate admission semantics at RUNTIME (real repository code, not
 
 ### Configuration
 - **Timeout**: internal 240s / outer 300s (dual-layer); actual pack runtime 17s; build (~13s) outside the pack
-- **Service Port**: 127.0.0.1:10180 ONLY (mock range; serves frontend/dist/ + /api on one origin — relative API_BASE needs no override)
+- **Service Port**: `<host>`:`<port>` ONLY (mock range; serves frontend/dist/ + /api on one origin — relative API_BASE needs no override)
 - **Mock Ports**: none beyond 10180
 - **Cleanup**: server PID recorded, SIGTERM in harness finally{}; lsof-proven zero listeners post-run; prod 9797 / dev 8079 / FE 4199 / 8088 never touched
 
@@ -470,7 +470,7 @@ Edit-Source modal agent selection fix (WeakMap memoization of toSelectOptions + 
 
 ### Last Run
 - **Date**: 2026-09-19
-- **Worker Instance**: cdc756fc-6b5a-4169-9dc1-85ac7efca124 (e2e-test skill)
+- **Worker Instance**: `<uuid>` (e2e-test skill)
 - **Result**: **PASS** — MIXED 11/11 (IDLE-ROOT + IDLE-CHILD absent panel-wide; RUN-ROOT visible aria-level=1; ORPHAN-CHILD promoted root aria-level=1; DONE-ROOT/ERR-ROOT in RECENT; receipts incl. MOCK-RCPT-IDLEPARENT Z4 bound to hidden idle root surfaced via recentFlat) + ALLIDLE 4/4 ("No jobs" + "Queue is currently idle", app responsive). 0 uncaught pageerrors (expected 404 noise: notifications SSE, /api/projects, /api/settings/*, /api/health, /api/agents, /api/migration/availability). Playwright-as-library 1.60.0 headless Chromium; browser-drive ~23s. Ports 10080/4199 verified freed; 8088/9797/8079 untouched.
 - **Quick Fixes**: none (smoke)
 - **Report**: `.agents/tester/RESULTS/2026-09-19-fe-job-queue-hide-idle-instances.md`; evidence `test/packs-fe-smoke-mock/evidence/`
@@ -511,7 +511,7 @@ Reproduces the ORIGINAL incident shape from mission f27e2d15 on a synthetic SQLi
 
 ### Last Run
 - **Date**: 2026-09-23T18:25Z
-- **Worker Instance**: c22292f3-1df1-4fc3-8214-348d5b7d2ef9 (verify-jw-scenario)
+- **Worker Instance**: `<uuid>` (verify-jw-scenario)
 - **Result**: ✅ PASS — 5/5 scenario verdicts (a)–(e); runtime 4.5s; commit `347896a2` (script only, parent ac789d45)
 - **Quick Fixes**: none
 - **Report**: RESULTS/2026-09-23-job-watch-replay-verification-ac789d45.md
@@ -522,7 +522,7 @@ Reproduces the ORIGINAL incident shape from mission f27e2d15 on a synthetic SQLi
 
 ## Mock Test: LCAFC boot smoke (Job 6b) — 2026-09-26
 - **Ports**: daemon 15800 · disposable PG 15810 · mock LLM 15820 (all >10000; NEVER 8079/8088/4199/5432).
-- **Config**: `DATA_DIR=/tmp/...`; all ENSEMBLE_* attestation vars UNSET (enforce-default proof).
+- **Config**: `DATA_DIR=<scratch>`; all ENSEMBLE_* attestation vars UNSET (enforce-default proof).
 - **Checks**: /livez + /readyz 200 <5s; boot line `mode=enforce … attestation_enabled=true llm_judge_enabled=true`; scripted escalation renders `completed (gate escalated — unverified)` at an HTTP read point; SIGTERM graceful; ports freed; full teardown. Pattern: `lcancheck_boot_smoke_test.sh`.
 ---
 
@@ -567,7 +567,7 @@ Reproduces the ORIGINAL incident shape from mission f27e2d15 on a synthetic SQLi
 
 ### Last Run
 - **Date**: 2026-09-26
-- **Worker Instance**: 44a65efa-5ac2-4dcf-80c1-4bac2eb86876 (W5)
+- **Worker Instance**: `<uuid>` (W5)
 - **Result**: PASS — GREEN (permanent pack, :18771): embed `Content-Encoding=absent`, plain JSON, 200; chat-path `Content-Encoding=gzip` (magic `1f8b`) present. RED (scratch, temp worktree @ base 139ba352, :18772): embed gzip on wire → 400 "We could not parse the JSON body of your request" → client RuntimeError. Two-sides closure proof satisfied.
 - **Quick Fixes**: driver repaired @ `7375503e` (gzip_magic scope hoist + PROBE_TEXT ~2160 chars above gzip-shrink threshold — see LESSONS/2026-09-26-gzip-wire-repro-body-threshold.md)
 - **Report**: RESULTS/2026-09-26-embedding-gzip-exempt-verification.md
@@ -579,14 +579,14 @@ Reproduces the ORIGINAL incident shape from mission f27e2d15 on a synthetic SQLi
 
 ### Metadata
 - **Created**: 2026-09-27 (commission sel-default-20260927)
-- **Scripts**: `/tmp/seldef_boot_a.sh`, `/tmp/seldef_boot_b.sh`, `/tmp/seldef_boot_c.sh` (ad-hoc, NOT registered in PACKS.md — single-commission packs; dual-layer timeout: outer `timeout 300` + internal `timeout 240`)
+- **Scripts**: `<scratch>`, `<scratch>`, `<scratch>` (ad-hoc, NOT registered in PACKS.md — single-commission packs; dual-layer timeout: outer `timeout 300` + internal `timeout 240`)
 - **Language**: bash
 - **Status**: ACTIVE (one-shot; evidence in RESULTS/2026-09-27-sel-default-verification.md)
 
 ### Configuration
 - **Timeout**: 300s outer / 240s internal
-- **Ports**: daemon 10081 (a) / 10082 (b) / 10083 (c); dead-LLM endpoint 10089 (`OPENAI_BASE_URL=http://127.0.0.1:10089` — guarantees zero real LLM calls)
-- **Scratch DBs (local dev PG 127.0.0.1:5432)**: `ensemble_seldef_a` / `_b` / `_c` — created per run, DROPPED after (proven)
+- **Ports**: daemon 10081 (a) / 10082 (b) / 10083 (c); dead-LLM endpoint 10089 (`OPENAI_BASE_URL=http://<host>:<port>` — guarantees zero real LLM calls)
+- **Scratch DBs (local dev PG `<host>`:`<pg-port>`)**: `ensemble_seldef_a` / `_b` / `_c` — created per run, DROPPED after (proven)
 - **Cleanup**: SIGTERM graceful shutdown; port-free + DB-dropped assertions; live/demo ports (9797/7979/8079/8088) never touched
 
 ### What It Tests
@@ -609,7 +609,7 @@ Reproduces the ORIGINAL incident shape from mission f27e2d15 on a synthetic SQLi
 
 ### Metadata
 - **Created**: 2026-09-27
-- **Script**: `/tmp/ens-probe-v32/projection_probe_test.py` (untracked — zero repo footprint; runner `/tmp/ens-probe-v32/run_probe.sh`)
+- **Script**: `<scratch>` (untracked — zero repo footprint; runner `<scratch>`)
 - **Language**: Python (mirrors `tests/integration/test_maintenance_checkpoint_cleanup_api.py` harness: disposable PG + app client through the real router)
 - **Status**: PLANNED (commission: dry-run-projection-v3.2 merge-blocking verification)
 
@@ -650,7 +650,7 @@ Reproduces the ORIGINAL incident shape from mission f27e2d15 on a synthetic SQLi
 - **Harness sanity (adjudicated)**: real router (`app.include_router(maintenance_router)` + ASGITransport), real `MaintenanceApiService` + `AsyncPostgresSaver` + `PostgresCheckpointerAdapter` stack; P5 tamper = real asyncpg UPDATE on `maintenance_runs.summary_json`; P4 drift = real INSERT into `checkpoint_blobs`. Sole mock: auxiliary `instance_repo`. Zero product-defect findings.
 - **Teardown**: port 15540 free, 0 pgdata dirs, 0 leftover postgres on 1554x; repo porcelain unchanged
 - **Report**: RESULTS/2026-09-27-dry-run-projection-v32-verification.md
-- **Artifacts**: /tmp/ens-probe-v32/summary-20260927T122043Z.json + logs/run-20260927T122043Z.log (ephemeral; copied into RESULTS narrative)
+- **Artifacts**: `<scratch>` + logs/run-20260927T122043Z.log (ephemeral; copied into RESULTS narrative)
 
 
 ---
@@ -732,7 +732,7 @@ The incident-TRUE round-2 shape: mid-list poison where the AIMessage carries `to
 a. **Pre-fix-brick arc — UNREACHABLE assertion**: simulate round-1 behavior explicitly: construct the poisoned history (`AIMessage(tool_calls=[], invalid_tool_calls=[X])` mid-list, NO answering TM anywhere), then demonstrate the round-1 failure mechanism in-test WITHOUT production code: (i) a gateway that unions both fields REJECTS the un-healed poison (assert the 2013-shaped rejection fires on the raw poison — proving the gateway strictness that produced the live loop); (ii) the round-1-strip simulation: if one manually removes/strips an answering TM (as round-1 heal did), the payload STILL carries unanswered X → gateway rejects again (the loop mechanism). Then assert ON THIS BRANCH both are moot: `has_pairing_violations(poison)` is True → W1 heals before dispatch → the branch NEVER ships the un-healed shape. Assert UNREACHABLE: after running the real W1 path, no captured payload contains an unanswered invalid id.
 b. **W1 pre-heal synthesizes for the invalid call**: poisoned history → real `create_agent_node` dispatch → strict gateway (always-validate mode) receives a CLEAN payload: the invalid X answered by a synthesized partner TM (id `partner-synth-X`, content `PARTNER_SYNTH_INVALID_TEXT` — the invalid-flavored text, NOT `PARTNER_SYNTH_TEXT`); invoke count == 1; node returns OK.
 c. **W2 arc with identity survival**: gateway in fail-once-then-succeed mode; use a history whose poison W1 heals, and where the first invoke raises the 2013-shaped BadRequestError (unioned-signature). Assert: exactly 2 invokes; in the SECOND (retry) payload, the synthesized TM from the W2 heal is present BY IDENTITY (same `id` string, same position class — adjacent block) AND the DB-repair-style uuid-id TM (if present in the scenario) is NOT stripped; retry passes; node returns OK.
-d. **Verbatim live shape — probe CLEAN, no removal**: the exact incident tuple: `AIMessage(invalid_tool_calls=[{id:"call_8ed9e1771dca42348dfa7ca0", name:"do_thing", args:"{broken"}])` answered by `ToolMessage(tool_call_id="call_8ed9e1771dca42348dfa7ca0", id="1c2a9d4f-3b71-4f0e-9a23-deadbeef0001")` (plain uuid, post-repair-blob form), embedded mid-list in a ~600-msg history. Assert: `has_pairing_violations` is False (probe CLEAN — the uuid TM answers the invalid call under the union rule); after a full W1 pass the TM object is STILL present by identity (`is` check on the list element) — NOT stripped; gateway accepts the payload; invoke count == 1.
+d. **Verbatim live shape — probe CLEAN, no removal**: the exact incident tuple: `AIMessage(invalid_tool_calls=[{id:"call_8ed9e1771dca42348dfa7ca0", name:"do_thing", args:"{broken"}])` answered by `ToolMessage(tool_call_id="call_8ed9e1771dca42348dfa7ca0", id="<uuid>")` (plain uuid, post-repair-blob form), embedded mid-list in a ~600-msg history. Assert: `has_pairing_violations` is False (probe CLEAN — the uuid TM answers the invalid call under the union rule); after a full W1 pass the TM object is STILL present by identity (`is` check on the list element) — NOT stripped; gateway accepts the payload; invoke count == 1.
 
 ### Success Criteria
 - [ ] (a) gateway rejects raw poison AND strip-simulation; branch ships no un-healed payload (unreachable assertion)
@@ -751,7 +751,7 @@ d. **Verbatim live shape — probe CLEAN, no removal**: the exact incident tuple
 ### Last Run
 - **Date**: 2026-10-09 (v2 pack: `timeout 300 bash test/packs/tool_pairing_original_symptom_v2_mock_test.sh`)
 - **Worker Instance**: pairing-heal-2 worktree executor (branch `fix/tool-pairing-invalid-tool-calls`, `.venv` 3.14.7, in-process)
-- **Result**: PASS — 4 passed in 1.50 s (dual-layer 240 s/300 s; exit 0). Per-arc: (a) union gateway rejects raw invalid-only poison + round-1-strip simulation, v1-view negative control ACCEPTS (blind spot proven), real-W1 UNREACHABLE assertion holds (no captured payload carries an unanswered invalid id); (b) W1 synth `partner-synth-{X}` with PARTNER_SYNTH_INVALID_TEXT (invalid flavor asserted ≠ PARTNER_SYNTH_TEXT), 1 invoke, OK; (c) 2 invokes, 2013-shaped unioned-signature rejection asserted on the RAW raised BadRequestError, synth TM identity-survives into the retry payload (same id string + same Python object + adjacent block), uuid-id TM present-and-not-stripped by identity, OK; (d) verbatim live tuple (`call_8ed9e1771dca42348dfa7ca0` + uuid TM `1c2a9d4f-3b71-4f0e-9a23-deadbeef0001`) mid-list in ~600 msgs — probe CLEAN, TM + AI survive by identity (`is`), zero removal, 1 invoke, OK. v1 regression pack re-run GREEN (4 passed, 1.24 s).
+- **Result**: PASS — 4 passed in 1.50 s (dual-layer 240 s/300 s; exit 0). Per-arc: (a) union gateway rejects raw invalid-only poison + round-1-strip simulation, v1-view negative control ACCEPTS (blind spot proven), real-W1 UNREACHABLE assertion holds (no captured payload carries an unanswered invalid id); (b) W1 synth `partner-synth-{X}` with PARTNER_SYNTH_INVALID_TEXT (invalid flavor asserted ≠ PARTNER_SYNTH_TEXT), 1 invoke, OK; (c) 2 invokes, 2013-shaped unioned-signature rejection asserted on the RAW raised BadRequestError, synth TM identity-survives into the retry payload (same id string + same Python object + adjacent block), uuid-id TM present-and-not-stripped by identity, OK; (d) verbatim live tuple (`call_8ed9e1771dca42348dfa7ca0` + uuid TM `<uuid>`) mid-list in ~600 msgs — probe CLEAN, TM + AI survive by identity (`is`), zero removal, 1 invoke, OK. v1 regression pack re-run GREEN (4 passed, 1.24 s).
 - **Quick Fixes**: 1 test-only quick-fix (<20 lines): arc (c) 2013-shape assertion moved from the `rejections` reason list (which stores only the walk reason, not the canonical body) to the RAW raised `BadRequestError` via a `CapturingGateway` subclass override — the canonical `_CANONICAL_2013` prefix rides the raised exception message only.
 - **Report**: RESULTS/2026-10-09-tool-pairing-original-symptom-v2-mock-test.md; deviation note documented in the arc-(c) test docstring (W1+W2 share the same idempotent heal helper — a W2-ONLY-minted synth is unreachable by construction; the pinned contract is the synth surviving the W2 cycle by identity)
 
@@ -759,7 +759,7 @@ d. **Verbatim live shape — probe CLEAN, no removal**: the exact incident tuple
 
 ### Metadata
 - **Created**: 2026-10-07
-- **Script**: ad-hoc `/tmp/lv_c/` recipe (not retained; recipe preserved in LESSONS/2026-10-07-live-views-merge-gate.md §1)
+- **Script**: ad-hoc `<scratch>` recipe (not retained; recipe preserved in LESSONS/2026-10-07-live-views-merge-gate.md §1)
 - **Language**: Bash + curl (real daemon boot)
 - **Status**: PASS (bonus leg of the live-views Phase 1 merge gate; see RESULTS/2026-10-07-live-views-phase1-merge-gate.md)
 
@@ -798,7 +798,7 @@ the entry is no longer re-runnable. Historical run evidence:
 > surface exists any more, so the two entries are retired rather than
 > re-runnable.
 >
-> The harness PATTERN (ephemeral `/tmp` driver + disposable PG cluster +
+> The harness PATTERN (ephemeral `<scratch>` driver + disposable PG cluster +
 > isolated uvicorn daemon) stays reusable for other boot smokes. The
 > historical run evidence is preserved in
 > `RESULTS/2026-10-16-cu-mcp-computer-use-verification.md` and the
@@ -816,7 +816,7 @@ the entry is no longer re-runnable. Historical run evidence:
 
 ### Metadata
 - **Created**: 2026-11-10
-- **Script**: `/tmp/ei_gate/closing_probe.py` (throwaway verification probe — NOT a repo file; read-only gate on worktree `fix/explain-image-related-dirs` @ `0efd07f03`)
+- **Script**: `<scratch>` (throwaway verification probe — NOT a repo file; read-only gate on worktree `fix/explain-image-related-dirs` @ `0efd07f03`)
 - **Language**: Python (worktree venv)
 - **Status**: PLANNED (one-shot, pre-merge gate)
 
@@ -824,7 +824,7 @@ the entry is no longer re-runnable. Historical run evidence:
 - **Timeout**: 240 s script-internal (signal.alarm) / 300 s outer `timeout` — dual-layer
 - **Service Port**: none (pure confinement-decision-layer probe; no daemon, no sockets)
 - **Mock Ports**: none
-- **Cleanup**: everything under `/tmp/ei_gate/` + `/tmp/ei_synth/`; worktree untouched
+- **Cleanup**: everything under `<scratch>` + `<scratch>`; worktree untouched
 
 ### What It Tests
 - Acceptance criterion of the explain_image path-confinement fix: synthetic project with `main_directory` ∪ `related_directories`; image under a related dir → ACCEPT (wrongly refused pre-fix); image outside all roots → REFUSED with a message naming the roots + a remedy.
@@ -937,7 +937,7 @@ The recovered promote hand-back false-halt mechanism, driven against the **REAL*
 
 ### Last Run
 - **Date**: 2026-11-25
-- **Worker Instance**: `phh-g2-harness` (8e692c9c-f7ba-43ee-81a5-2adc499f9e36) + `phh-c1-verify`
+- **Worker Instance**: `phh-g2-harness` (`<uuid>`) + `phh-c1-verify`
 - **Result**: RED at M (C1 defect repro), RED at base (cure repro) — see
   `RESULTS/2026-11-25-promote-handback-full-house-gates.md`
 - **Quick Fixes**: none to production code (frozen); the harness is test-code only

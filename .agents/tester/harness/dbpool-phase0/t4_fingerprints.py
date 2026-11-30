@@ -11,7 +11,7 @@ For each, MEASURE the byte string PG actually stores in
 ``pg_stat_activity.last_query`` at base (19fc11c8b) and compare it to
 the incident's recorded shape.
 
-Run:  /home/nea/ensemble-src/.venv/bin/python t4_fingerprints.py
+Run:  <canonical-venv> t4_fingerprints.py
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import sys
 import time
 from typing import Any
 
-sys.path.insert(0, "/home/nea/ensemble-src-wt-dbpool-phase0")
+sys.path.insert(0, "<worktree>")
 
 from sqlalchemy import text  # noqa: E402
 
@@ -34,7 +34,7 @@ from common import (  # noqa: E402
     make_repair_engine,
 )
 
-REPO = "/home/nea/ensemble-src-wt-dbpool-phase0"
+REPO = "<worktree>"
 
 
 def _raw_conn(obj):

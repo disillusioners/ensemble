@@ -1,7 +1,7 @@
 # Test Report: grep_files recursion fix — INDEPENDENT VERIFICATION (Debug Phase 5)
 
 Date: 2026-09-16
-Worker Instance: 2a20d4b4-e9d7-489d-92f9-e16f2cd3e76a (grep-files-repro, revived; no load_skill — verification dispatch)
+Worker Instance: `<uuid>` (grep-files-repro, revived; no load_skill — verification dispatch)
 Branch / commit verified: `fix-grep-files-recursive-include` @ `3fe667fa` ("fix: grep_files include now filters recursively + expands brace alternates") — HEAD at verification time
 Prior report: RESULTS/2026-09-16-grep-files-include-recursion-repro.md (repro + red pin)
 
@@ -38,7 +38,7 @@ Prior report: RESULTS/2026-09-16-grep-files-include-recursion-repro.md (repro + 
 
 Adjacency: grep for other tests pinning filesystem docstrings/grep_files text found none beyond the pin file (`tests/test_help_tool.py` uses synthetic tools, not real grep_files). No extra files needed.
 
-## Combo spot-check (beyond original suite; inline /tmp probes, no repo writes)
+## Combo spot-check (beyond original suite; inline `<scratch>` probes, no repo writes)
 
 | Combo | Include | Result | Per-alternate expansion? |
 |-------|---------|--------|--------------------------|
@@ -50,7 +50,7 @@ Behavior trace (B): `_expand_include_glob` tests `"**" not in pattern` on the wh
 ## Follow-ups (non-blocking)
 
 - [ ] 🟢 Leader decision: accept documented mixed-brace semantics OR extend fix to per-alternate prepend. If extended, add pin tests for `{**/*.x,*.y}` mixed form (current pin suite's brace cases all lack `**` at whole-pattern level, so they cannot catch this class).
-- [ ] Scratch evidence lives in /tmp only (`verify_grep_fix.py`, `combo_spotcheck.py`, outputs) — ephemeral by design; this report is the durable record.
+- [ ] Scratch evidence lives in `<scratch>` only (`verify_grep_fix.py`, `combo_spotcheck.py`, outputs) — ephemeral by design; this report is the durable record.
 
 ## Artifacts & status
 

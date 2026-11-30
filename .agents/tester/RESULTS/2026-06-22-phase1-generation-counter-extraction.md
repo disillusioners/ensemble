@@ -83,7 +83,7 @@
 **None.** All tests passed cleanly on first run across all 3 sessions.
 
 ## Notes
-- PostgreSQL 14.22 on localhost:5432, DB `ensemble_test`, user `ensemble`
+- PostgreSQL 14.22 on `<host>`:`<pg-port>`, DB `ensemble_test`, user `ensemble`
 - E2E tests required `.venv/bin/python` (Python 3.13 with MCP SDK); system python3.14 caused skip
 - Only warnings: Pydantic v1 compat on Python 3.14, sqlite3 datetime adapter deprecation — no impact
 

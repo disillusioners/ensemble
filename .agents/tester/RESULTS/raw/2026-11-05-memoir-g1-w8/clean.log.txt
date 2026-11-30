@@ -28,14 +28,14 @@ INFO:     Waiting for application startup.
 01:01:25 - daemon.config - INFO - [CriticalNotes:reserved] tail_cap=6 section_char_cap=12000 floor_count=2 query_max_chars=2000 mint_cap_per_read=10 fusion_bm25_weight=0.4 fusion_vector_weight=0.6 fusion_threshold=0.3 llm_select=False (all CONSUMED Phase-2; defaults only — no ENSEMBLE_* env flag, D4)
 01:01:25 - daemon.config - INFO - [ResponseValidation] empty_response_guard=True (env ENSEMBLE_EMPTY_RESPONSE_GUARD), empty_guard_compaction_skip=False (env ENSEMBLE_EMPTY_GUARD_COMPACTION_SKIP)
 01:01:25 - daemon.config - INFO - [SymptomRepair] symptom_repair_ladder=True (env ENSEMBLE_SYMPTOM_REPAIR_LADDER), repair_loop_durable=True (env ENSEMBLE_REPAIR_LOOP_DURABLE)
-01:01:25 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: 127.0.0.1:11558/memoir_w8_scratch
+01:01:25 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: <host>:<port>/memoir_w8_scratch
 01:01:25 - daemon.repositories.factory - INFO - MANAGER_ENGINE_IDLE_IN_TXN_TIMEOUT_MS DISABLED — no trustworthy Phase-0 measurement
 01:01:25 - daemon.repositories.factory - INFO - Manager engine pool sizing: pool_size=15 (limits.manager_pool_size; default tier 15, floor = default)
 01:01:25 - daemon.services.settings_service - INFO - [Settings] app_settings table absent (first boot or pre-migration) — no db overrides; lower tiers active
 01:01:25 - daemon.services.settings_service - INFO - [Settings] limits.checkpoint_pool_max_size: env tier wins — config field 10 -> 15 (applies on this boot; restart-required semantics)
 01:01:25 - daemon.services.settings_service - INFO - [Settings] limits.checkpoint_pool_timeout_s: env tier wins — config field 5.0 -> 20.0 (applies on this boot; restart-required semantics)
 01:01:25 - daemon.services.settings_service - INFO - [Settings] applied 0 db override(s)
-01:01:25 - daemon - INFO - [TmpImages] ready: dir=/tmp/memoir-w8.wd9PVU/root-clean/data/tmp_images count=0 max_bytes=1073741824
+01:01:25 - daemon - INFO - [TmpImages] ready: dir=<scratch> count=0 max_bytes=1073741824
 01:01:25 - daemon - INFO - [Config] reasoning_echo_disabled_models=[] (models matching these patterns will NOT echo reasoning_content; all others echo)
 01:01:25 - daemon - INFO - [Config] default_streaming=True (clean_llm_config injects streaming=True when callers don't pass an explicit flag; OPENAI_STREAMING env var controls it)
 01:01:25 - daemon - INFO - [Config] default_request_gzip=False (clean_llm_config attaches gzip httpx clients when True; OPENAI_REQUEST_GZIP env var controls it)
@@ -45,7 +45,7 @@ INFO:     Waiting for application startup.
 01:01:26 - daemon.rag.config - INFO - RAG auto-test passed: LightRAG is reachable
 01:01:26 - daemon.manager - INFO - Context compaction enabled: threshold=0.8, recent_window=10, min_window=3
 01:01:26 - daemon.manager - INFO - [InstanceCache] effective: ttl_hours=6 max_entries=64 (ttl source=default; restart-required)
-01:01:26 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: 127.0.0.1:11558/memoir_w8_scratch
+01:01:26 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: <host>:<port>/memoir_w8_scratch
 01:01:26 - daemon.repositories.factory - INFO - MANAGER_ENGINE_IDLE_IN_TXN_TIMEOUT_MS DISABLED — no trustworthy Phase-0 measurement
 01:01:26 - daemon.repositories.factory - INFO - Manager engine pool sizing: pool_size=15 (limits.manager_pool_size; default tier 15, floor = default)
 01:01:28 - daemon.migrations.runner - INFO - Skipping migrations for non-SQLite database (schema evolution handled by EnsembleManager._ensure_postgres_columns)
@@ -78,10 +78,10 @@ INFO:     Waiting for application startup.
 01:01:28 - daemon.manager - INFO - [/compact] registered /compact command (availability predicate unpopulated — O-B6)
 01:01:28 - daemon.manager - INFO - Bootstrapping 3 built-in MCP servers...
 01:01:29 - daemon.manager - INFO - Built-in MCP server 'webfetch' disabled (MCP_DISABLE_BUILT_IN_WEBFETCH), skipping creation
-01:01:29 - daemon.repositories.mcp_server.repository - INFO - Created MCP server: id=bdf358d5-869f-43d3-8162-125399d94992, name=context7
+01:01:29 - daemon.repositories.mcp_server.repository - INFO - Created MCP server: id=<uuid>, name=context7
 01:01:29 - daemon.manager - INFO - Created built-in MCP server: context7
 01:01:29 - daemon.mcp.builtin_servers.plane - INFO - Plane workspace resolution: env=sandbox source=explicit-marker slug=(account-default)
-01:01:29 - daemon.registry - WARNING - Agents directory does not exist: /tmp/memoir-w8.wd9PVU/root-clean/bin/agents
+01:01:29 - daemon.registry - WARNING - Agents directory does not exist: <scratch>
 01:01:29 - daemon.manager - WARNING - Builtin 'plane' skipped — workspace refused (POLICY): workspace 'nea' is production-only; this environment resolves to sandbox; no agent references it via mcp_full_access
 01:01:29 - daemon.manager - INFO - Built-in MCP server bootstrap complete
 01:01:29 - daemon.repositories.infra.repository - INFO - Upserted infra asset type: name=datacenter (description=updated, schema_doc=updated)
@@ -98,22 +98,22 @@ INFO:     Waiting for application startup.
 01:01:29 - daemon.manager - INFO - Plugin registry boot-scan: 0 plugin(s) (none), 0 plugin-skill(s)
 01:01:29 - daemon.manager - INFO - MCP server 'webfetch' disabled (env var), skipping warmup pool registration
 01:01:29 - daemon.manager - INFO - MCP warm-up pool initialized: 1 server(s) registered, warmup running in background
-01:01:29 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for localhost:5432/ensemble
+01:01:29 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for <host>:<pg-port>/ensemble
 01:01:29 - daemon.persistence - INFO - Checkpoint pool sizing applied: max_size=15 timeout_s=20.0 (explicit kwargs; boot caller resolves limits.checkpoint_pool_max_size / limits.checkpoint_pool_timeout_s from the YAML Config; default tier 10/5.0)
 01:01:29 - daemon.persistence - INFO - PostgreSQL checkpointer adapter ready (saver=AsyncPostgresSaver(pool=AsyncConnectionPool), adapter_pool=asyncpg.Pool)
-01:01:29 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=61147463-e5d7-42b1-ad19-6f81c8eedd34, name=low_completion_rate, project_id=None
-01:01:29 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=04f182d2-6b35-447d-9886-61e722a13d75, name=high_fallback_rate, project_id=None
-01:01:29 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=834c1164-5197-4da2-81cd-df655c9562a9, name=consecutive_failures, project_id=None
-01:01:30 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=6d49ef6c-a9f8-4aab-8a35-e7c5a2465637, name=periodic_scan, project_id=None
-01:01:30 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=afd6a78e-cf28-4d41-b95d-17e82d7d1fe6, name=task_count_scan, project_id=None
-01:01:30 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=59727309-ec45-476d-b1e0-51f597ce70cf, name=low_usefulness, project_id=None
-01:01:30 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=06923111-1341-4046-8de0-17056f35fddf, name=drift_event_observed, project_id=None
+01:01:29 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=low_completion_rate, project_id=None
+01:01:29 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=high_fallback_rate, project_id=None
+01:01:29 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=consecutive_failures, project_id=None
+01:01:30 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=periodic_scan, project_id=None
+01:01:30 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=task_count_scan, project_id=None
+01:01:30 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=low_usefulness, project_id=None
+01:01:30 - daemon.repositories.skill.repository - INFO - Created skill trigger: id=<uuid>, name=drift_event_observed, project_id=None
 01:01:30 - daemon.services.skill_trigger_seed - INFO - Seeded default skill triggers: project_id=None, inserted=7
 01:01:30 - daemon.manager - INFO - Skill trigger seed (Phase 4): 7 new default triggers inserted
 01:01:30 - daemon.services.maintenance_boot_sweep - INFO - maintenance boot sweep: 0 interrupted run(s) in section=checkpoint-cleanup
 01:01:30 - daemon.services.maintenance - INFO - Maintenance service started
-01:01:30 - daemon.manager - WARNING - Skill bank seeding (Phase 3) failed: [Errno 2] No such file or directory: '/tmp/memoir-w8.wd9PVU/root-clean/bin/agents'
-01:01:30 - daemon.manager - INFO - SessionManager initialized with PostgreSQL checkpointer (localhost:5432/ensemble)
+01:01:30 - daemon.manager - WARNING - Skill bank seeding (Phase 3) failed: [Errno 2] No such file or directory: '<scratch>'
+01:01:30 - daemon.manager - INFO - SessionManager initialized with PostgreSQL checkpointer (<host>:<pg-port>/ensemble)
 01:01:30 - daemon.services.message_queue_boot_recovery - INFO - [HardReboot] MQ boot pass: reset=0
 01:01:30 - daemon.config - INFO - [CriticalNotes:state] tiered=true projects_with_pins=0/0 total_pinned=0 (gating active when projects_with_pins>=1 per §4.2 #8; projects without pins fall back to render-all)
 01:01:30 - daemon.services.main_loop_bridge - INFO - MainLoopBridge: event loop set to <uvloop.Loop running=True closed=False debug=False>
@@ -177,7 +177,7 @@ INFO:     Waiting for application startup.
 01:01:31 - daemon.api - INFO - [StreamWatchdog] started: threshold=45s
 01:01:31 - daemon.services.resource_monitor.facade - INFO - resource-monitor started: sample_s=30 flush_s=60 retention=(2880, 336, 180)
 01:01:31 - daemon.api - INFO - [ResourceMonitor] started
-01:01:31 - daemon.services.metrics_listener - WARNING - [MetricsListener] DISABLED — bind failed on 127.0.0.1:9798 (OSError: [Errno 98] Address already in use)
+01:01:31 - daemon.services.metrics_listener - WARNING - [MetricsListener] DISABLED — bind failed on <host>:<port> (OSError: [Errno 98] Address already in use)
 01:01:31 - daemon.services.metrics_census - INFO - [MetricsCensus] started: interval=15s application_name=ensemble-metrics-census
 01:01:31 - daemon.services.metrics_query.wiring.sources - INFO - [Metrics] runtime source bundle resolved: present=census,mcp_snapshot,readiness_composite,resource_monitor,sweeps absent=db_connect,dsn,install_dir,manager,mcps_gateway_service,wedge_watchdog
 01:01:31 - daemon.manager - INFO - DeadLetterService connected to InstanceManager
@@ -189,7 +189,7 @@ INFO:     Waiting for application startup.
 01:01:31 - daemon.services.dependency_bus - INFO - bus start: warmed=0 pending watchers, recovered=0 fired-but-unsent watchers, swept=0 orphan pending watcher(s)
 01:01:31 - daemon.services.dependency_bus - INFO - DependencyBus registered
 01:01:31 - daemon.api - INFO - DependencyBus started (recovered=0 FIRED-but-unsent watchers)
-01:01:31 - daemon.api - INFO - System default project bootstrapped: 71931ae0-0f25-5fbf-853b-2a78cc978d7e
+01:01:31 - daemon.api - INFO - System default project bootstrapped: <uuid>
 01:01:31 - daemon.services.job_processor - INFO - JobProcessor started
 01:01:31 - daemon.api - INFO - JobProcessor started
 01:01:31 - daemon.services.job_processor - INFO - JobProcessor: JobFeedbackObserver wired (MESSAGE jobs route through observer — sole dispatch path post-Phase-D)
@@ -211,7 +211,7 @@ INFO:     Waiting for application startup.
 01:01:32 - daemon.services.auto_continue_boot_pass - INFO - [BOOT_CONTINUE] orphan-sweep summary: candidates=0 scheduled=0 skipped_no_checkpoint=0 skipped_resume_refused=0 skipped_kill_switch=0 skipped_no_boot_epoch=0 errors=0 duration_s=0.036 boot_epoch=2026-11-06T01:01:28.678547 mode=on
 01:01:32 - daemon.api - INFO - Stale-pause boot sweep: {'candidates': 0, 'resumed': 0, 'skipped_protected': 0, 'errors': 0, 'instances': []}
 01:01:32 - daemon.services.upgrade_journal_sweep - INFO - UpgradeJournalSweepService started: interval=90s (default 90s), reaper_timeout=660s (default 660s), install_dir=<none — dev/unresolved>
-01:01:32 - daemon.wedge_capture.watchdog - INFO - Wedge-capture watchdog started: dir=/tmp/memoir-w8.wd9PVU/root-clean/data/wedge-captures interval=1.0s cpu>=95.0%/30.0s lag>=5.00s/15.0s concentration>=85.0%/30.0s cooldown=300.0s deadline=20.0s
+01:01:32 - daemon.wedge_capture.watchdog - INFO - Wedge-capture watchdog started: dir=<scratch> interval=1.0s cpu>=95.0%/30.0s lag>=5.00s/15.0s concentration>=85.0%/30.0s cooldown=300.0s deadline=20.0s
 01:01:32 - daemon.api - INFO - UpgradeJournalSweepService started: interval=90s (default 90s), reaper_timeout=660s (default 660s), install_dir=<none — dev/unresolved>
 01:01:32 - daemon.api - INFO - [ServiceTool] reconcile_boot_sweep alive=0 reaped=0 errors=0
 01:01:32 - daemon.api - INFO - ServiceReconciliationService started: interval=90s
@@ -219,7 +219,7 @@ INFO:     Waiting for application startup.
 01:01:32 - daemon.api - INFO - Skills router wired: store=True search=True metrics=True evolution=True triggers=True dispatcher=True usage_repo=True
 01:01:32 - mcp.server.streamable_http_manager - INFO - StreamableHTTP session manager started
 INFO:     Application startup complete.
-INFO:     Uvicorn running on http://127.0.0.1:17350 (Press CTRL+C to quit)
+INFO:     Uvicorn running on http://<host>:<port> (Press CTRL+C to quit)
 INFO:     Shutting down
 INFO:     Waiting for application shutdown.
 01:01:33 - mcp.server.streamable_http_manager - INFO - StreamableHTTP session manager shutting down
@@ -248,7 +248,7 @@ npm notice New major version of npm available! 10.9.8 -> 12.2.2
 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.2
 npm notice To update run: npm install -g npm@12.2.2
 npm notice
-npm error A complete log of this run can be found in: /tmp/memoir-w8.wd9PVU/root-clean/home/.npm/_logs/2026-11-06T01_01_29_607Z-debug-0.log
+npm error A complete log of this run can be found in: <scratch>
 01:01:35 - daemon.sources.dispatcher - INFO - Stopping ResponseDispatcher
 01:01:35 - daemon.sources.registry - INFO - Stopping all adapters...
 01:01:35 - daemon.sources.registry - INFO - All adapters stopped

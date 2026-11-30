@@ -1,0 +1,6 @@
+=== stale-tree trap demo: neutral CWD <scratch>, venv python, NO PYTHONPATH ===
+<abs-path>/daemon/services/context_messages.py
+rc=0
+=== same, WITH PYTHONPATH=$WT (correct tree) ===
+<worktree>/daemon/services/context_messages.py
+rc=0

@@ -1,0 +1,9 @@
+=== Step C2: grep path deps in suite + _blueprint_scope.py ===
+-- suite: <abs-path> --
+0
+-- suite: ensemble-src-wt --
+0
+-- _blueprint_scope.py: <abs-path> --
+0
+-- _blueprint_scope.py: ensemble-src-wt --
+0

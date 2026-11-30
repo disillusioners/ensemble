@@ -32,7 +32,7 @@ The round-3 `[watch-cas]`/`[watch-deliver]` instrumentation **never emitted** du
 - Ari auto-recovery produced one extra coder job (89770002) pre-prompt — harmless noise, noted.
 
 ## Safety ledger
-Ambient-LIVE POSTGRES scrubbed every lane (verified pre-run each time); engine ensemble_dev; 9797/7979/8088 untouched (unrelated parallel demo-promote activity observed and avoided); .env backup/restore discipline incl. LOG_LEVEL=debug for the round (restored at teardown); no fixes; parked refs untouched; evidence logs in /tmp.
+Ambient-LIVE POSTGRES scrubbed every lane (verified pre-run each time); engine ensemble_dev; 9797/7979/8088 untouched (unrelated parallel demo-promote activity observed and avoided); .env backup/restore discipline incl. LOG_LEVEL=debug for the round (restored at teardown); no fixes; parked refs untouched; evidence logs in `<scratch>`.
 
 ## Teardown
-Dev daemon graceful on single TERM to uvicorn 1103378 (full tree cascade; all 5 workers drained claimed=22/completed=22/failed=0; "Graceful shutdown complete"); 8079 freed. LIVE 9797 (819745) + demo 7979 (800677) unchanged (elapsed-time progression confirms alive, untouched). `.env` restored byte-identical (sha256 11db2814…; LOG_LEVEL=info + mock combo back). Git: zero tracked modifications; branch fix/watch-notify-delivery-gaps @ 81fc769d intact. Evidence preserved (/tmp/e2eg-* incl. 11.8MB daemon log, pre/post baseline snapshots).
+Dev daemon graceful on single TERM to uvicorn 1103378 (full tree cascade; all 5 workers drained claimed=22/completed=22/failed=0; "Graceful shutdown complete"); 8079 freed. LIVE 9797 (819745) + demo 7979 (800677) unchanged (elapsed-time progression confirms alive, untouched). `.env` restored byte-identical (sha256 11db2814…; LOG_LEVEL=info + mock combo back). Git: zero tracked modifications; branch fix/watch-notify-delivery-gaps @ 81fc769d intact. Evidence preserved (`<scratch>`* incl. 11.8MB daemon log, pre/post baseline snapshots).

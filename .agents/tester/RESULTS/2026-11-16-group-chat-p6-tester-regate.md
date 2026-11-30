@@ -1,9 +1,9 @@
 # Group-Chat P6 — Independent Tester Gate, FOCUSED RE-GATE @ `5d13a1c6c`
 
-- **Lane**: `feature/group-chat-p6` @ **`5d13a1c6c`** = 4 fix commits over `e6d984272` (`9593a8d47` F-3 · `04f8e07c5` F-1/F-2/F-4 · `10edd36fc` A-P6-26 doc · `5d13a1c6c` F-3 manager.py sanctioned-lane markers) + `cd32c855c` (tester-docs commit — mine, `.agents/tester/` only). Worktree `/home/nea/ensemble-src-wt-group-chat-p6`; tree clean before/after every leg; **validate-only — no fixes, no code edits**.
+- **Lane**: `feature/group-chat-p6` @ **`5d13a1c6c`** = 4 fix commits over `e6d984272` (`9593a8d47` F-3 · `04f8e07c5` F-1/F-2/F-4 · `10edd36fc` A-P6-26 doc · `5d13a1c6c` F-3 manager.py sanctioned-lane markers) + `cd32c855c` (tester-docs commit — mine, `.agents/tester/` only). Worktree `<worktree>`; tree clean before/after every leg; **validate-only — no fixes, no code edits**.
 - **Prior gate**: ❌ FAIL — net-new = 6 deterministic lane-attributable reds + finding F-3 (SSE room-resolution exposure) + advisory F-4. Full record: `RESULTS/2026-11-16-group-chat-p6-tester-gate.md`.
 - **RE-GATE VERDICT: ✅ PASS-WITH-NOTES** — **the P6 testing axis is CLOSED**: the net-new is gone (6/6 green + sibling-miss sweep clean + needle census clean), F-3's content exposure is CLOSED (adversarially), F-4's WRITE side is exact. **0 net-new. 0 blocking findings.** Residual items are 9 carried notes (2 doc-only, 1 disclosed producer gap, 1 contract anchor, 5 hygiene/record items) — none behavior-risky.
-- **Workers**: 12 dispatches (11 re-gate legs + 1 prior-gate docs commit), **0 re-dispatches, 0 failures, 0 terminations**. Evidence roots: `/tmp/gc_p6_gate/{regate_*,gc_p6_regate_leg1,gc_f4_regate}` + `/tmp/probes/` (F-3 probes) + `/tmp/gc_p6_base` (base extraction for byte-equality).
+- **Workers**: 12 dispatches (11 re-gate legs + 1 prior-gate docs commit), **0 re-dispatches, 0 failures, 0 terminations**. Evidence roots: `<scratch>{regate_*,gc_p6_regate_leg1,gc_f4_regate}` + `<scratch>` (F-3 probes) + `<scratch>` (base extraction for byte-equality).
 
 ## §1 F-1 + F-2 — the 6 net-new reds → **CLOSED**
 

@@ -1,7 +1,7 @@
 # TESTER VERIFICATION — nest-ops commission (instance_read + instance_ops privileged categories)
 
 - **Date**: 2026-10-21 (UTC)
-- **Target**: `/home/nea/ensemble-src-wt-nest-ops`, branch `feature/nest-ops-instance-ops`
+- **Target**: `<worktree>`, branch `feature/nest-ops-instance-ops`
 - **HEAD**: `54b806dff8ba73fdc8b404495eea770e20f9e0e9` — base `8e6df58e445cd56b5e775dacebe0ef53f0add0b4`
 - **Commits**: `5260bfa37` (impl + pin ceremony) → `431827842` (review advisories) → `54b806dff` (tidier fixes)
 - **Lane**: independent tester gate, direct execution (dispatch instruction: "NO CHILDREN")
@@ -54,7 +54,7 @@
 
 **SQLite (scratch)**: ORM `create_all` (with `daemon.repositories.instance_ops.models` registered — the factory late-import path) → `instance_ops_audit` present (50 tables). `discover_migrations()` → **105 valid** (2 legacy files skipped for a missing `-- UP` section — pre-existing) → **dup-prefix guard PASSED** (no `DuplicateMigrationVersionError`). Only pre-existing blocker hit: **`20260714_000001`** (`ALTER TABLE … DROP CONSTRAINT IF EXISTS` → `near "EXISTS": syntax error` on SQLite) — **ledger-pre-marked per the documented workaround; NOT this commission's defect**. After pre-mark: 46 applied (100 ledger rows), **`20261021_120000` applied cleanly**, table carries all 18 audit columns (incl. `provenance_class/depth`, `root_source`, `root_message_id`, `error_message`, `preview_run_id`).
 
-**PG (scratch, isolated)**: unit `nestops-gate-pg.service`; cgroup `/user.slice/user-1000.slice/user@1000.service/app.slice/nestops-gate-pg.service` — **outside** the live `/system.slice/ensemble-main.service`; scratch CWD `/tmp/nestops-gate-pg` + scratch DB `ens_nestops_g`@127.0.0.1:5432. Banner **"Starting Ensemble v0.26.3"** (unchanged — no bump). `livez` 200 `version=0.26.3`; `readyz` 200 (database/queue_freshness/services/checkpoint_saver all true, `draining=false`). `instance_ops_audit` present on the scratch PG (`information_schema` count = 1). **LIVE untouched**: `:9797` → 200 before **and** after; `ensemble-main` MainPID **528942 unchanged**; port 8091 freed; scratch role+DB dropped at teardown.
+**PG (scratch, isolated)**: unit `nestops-gate-pg.service`; cgroup `/user.slice/user-1000.slice/user@1000.service/app.slice/nestops-gate-pg.service` — **outside** the live `/system.slice/ensemble-main.service`; scratch CWD `<scratch>` + scratch DB `ens_nestops_g`@`<host>`:`<pg-port>`. Banner **"Starting Ensemble v0.26.3"** (unchanged — no bump). `livez` 200 `version=0.26.3`; `readyz` 200 (database/queue_freshness/services/checkpoint_saver all true, `draining=false`). `instance_ops_audit` present on the scratch PG (`information_schema` count = 1). **LIVE untouched**: `:9797` → 200 before **and** after; `ensemble-main` MainPID **528942 unchanged**; port 8091 freed; scratch role+DB dropped at teardown.
 
 ## GATE E — E2E HTTP dismiss: **PASS-WITH-NOTES**
 

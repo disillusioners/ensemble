@@ -1,7 +1,7 @@
 # RESULTS — sonic test gate: sweep-truth-gate-hygiene (merged tree)
 
 - **Commission**: sweep-truth-gate-hygiene · **Branch**: feature/sweep-truth-gate-hygiene @ 29f368431 (tag v0.30.11) · **Base**: bf4bfde6e
-- **Worktree**: /home/nea/ensemble-src-wt-sweep-truth-gate-hygiene (clean throughout; all mutations in throwaway detached worktrees, removed after)
+- **Worktree**: `<worktree>` (clean throughout; all mutations in throwaway detached worktrees, removed after)
 - **Date**: 2026-11-14 · **Tester**: sonic-tester · **Verdict**: **TEST: PASS**
 
 ## Targeted suites (developer's exact commands, re-run independently)
@@ -36,7 +36,7 @@ Throwaway detached worktree @ 29f368431 + symlinked venv; pins file re-run per l
 
 ## Broader regression shard (blast-radius-intersecting, sized to wall)
 
-66 files = grep-derived seam set (worker_pool/pool_orchestrator/eligible_pending_sweep/safe_notify_all_pools/list_pending_tasks_older_than/notify_work/logging_setup in tests/{unit,services,repositories}) + job_queue themed subset (sweep|recover|reconcil|notify|wedge|defer|a2_|a3_|vgap|midflight|seam_invariants|autopromote|watchdog). 1696 collected, `pytest -n 8`, junitxml + -rf, wall **176 s** (log `/tmp/stgh_shard_212311.log`).
+66 files = grep-derived seam set (worker_pool/pool_orchestrator/eligible_pending_sweep/safe_notify_all_pools/list_pending_tasks_older_than/notify_work/logging_setup in tests/{unit,services,repositories}) + job_queue themed subset (sweep|recover|reconcil|notify|wedge|defer|a2_|a3_|vgap|midflight|seam_invariants|autopromote|watchdog). 1696 collected, `pytest -n 8`, junitxml + -rf, wall **176 s** (log `<scratch>`).
 
 **1684 passed / 12 failed / 3 deselected.** All 12 failures A/B-attributed at base bf4bfde6e (throwaway detached worktree, same commands): **12 failed / 0 passed at base, identical signature classes** — all PRE-EXISTING, zero commission-caused:
 
@@ -51,7 +51,7 @@ Per-failing-file `git diff bf4bfde6e..29f368431 -- <file>`: **all 6 EMPTY**. QUA
 
 ## PG-dialect gap — CLOSED
 
-Developer-flagged unexercised path exercised: disposable PG16 cluster (native `initdb -A trust -U stgh_probe`, TCP 127.0.0.1:5544, scratch DB `stgh_scratch`, DROP teardown, ambient POSTGRES_* scrubbed per-variable, psycopg3 `postgresql+psycopg://`). Script `/tmp/stgh_pg_exercise.py` (removed after), worktree venv:
+Developer-flagged unexercised path exercised: disposable PG16 cluster (native `initdb -A trust -U stgh_probe`, TCP `<host>`:`<port>`, scratch DB `stgh_scratch`, DROP teardown, ambient POSTGRES_* scrubbed per-variable, psycopg3 `postgresql+psycopg://`). Script `<scratch>` (removed after), worktree venv:
 
 1. `list_pending_tasks_older_than(60, limit=2)` → exactly 2 oldest, asc — **PASS**
 2. default unbounded → 5 eligible, heartbeat-carrier + young excluded (reconciler shape) — **PASS**

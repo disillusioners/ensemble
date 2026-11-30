@@ -55,7 +55,7 @@ After a child agent completed and reported back to parent, the parent's subseque
 
 ### ensure.md Validation
 - ✅ dev.sh runs for 30 seconds without crashing
-- Server starts cleanly on http://127.0.0.1:8079
+- Server starts cleanly on http://`<host>`:`<port>`
 - All services initialized, graceful shutdown
 
 ### Overall Status

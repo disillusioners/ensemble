@@ -8,10 +8,10 @@ produced a false "live churn" alarm).
 
 Method constraints honored:
 - Identity via ONLY: (1) `systemctl show -p MainPID -p ActiveState -p SubState
-  ensemble-main.service` and (2) `ss -tlnp 'sport = :<port>'` for 9797/9798/7979.
+  ensemble-main.service` and (2) `ss -tlnp 'sport = :`<port>`'` for 9797/9798/7979.
 - NO pgrep -f, NO `ps aux | grep`, NO ss -tnp client rows, NO process-list greps.
 - Read-only: no kill, no systemctl restart/start/stop, no writes in the repo or
-  live install, no DB contact. Only artifact written: this /tmp file.
+  live install, no DB contact. Only artifact written: this `<scratch>` file.
 - Dwell between reads: 230 s (requirement >= 180 s).
 
 === READ-1 @ 2026-11-15T00:31:16Z (UTC) ===
@@ -24,10 +24,10 @@ $ ss -tlnp 'sport = :9797'
 LISTEN 0  2048  0.0.0.0:9797  0.0.0.0:*  users:(("ss",pid=413491,fd=6),("sh",pid=413486,fd=6),("npm exec @upsta",pid=393911,fd=6),("MainThread",pid=305835,fd=6),("ensemble-prod",pid=305455,fd=6))
 
 $ ss -tlnp 'sport = :9798'
-LISTEN 0  5  127.0.0.1:9798  0.0.0.0:*  users:(("ensemble-prod",pid=305455,fd=31))
+LISTEN 0  5  `<host>`:`<port>`  0.0.0.0:*  users:(("ensemble-prod",pid=305455,fd=31))
 
 $ ss -tlnp 'sport = :7979'
-LISTEN 0  2048  127.0.0.1:7979  0.0.0.0:*  users:(("ensemble-prod",pid=304612,fd=27))
+LISTEN 0  2048  `<host>`:`<port>`  0.0.0.0:*  users:(("ensemble-prod",pid=304612,fd=27))
 
 === READ-2 @ 2026-11-15T00:35:06Z (UTC) — after 230 s dwell ===
 $ systemctl show -p MainPID -p ActiveState -p SubState ensemble-main.service
@@ -39,10 +39,10 @@ $ ss -tlnp 'sport = :9797'
 LISTEN 0  2048  0.0.0.0:9797  0.0.0.0:*  users:(("ss",pid=416060,fd=6),("sh",pid=414074,fd=6),("npm exec @upsta",pid=413927,fd=6),("MainThread",pid=305835,fd=6),("ensemble-prod",pid=305455,fd=6))
 
 $ ss -tlnp 'sport = :9798'
-LISTEN 0  5  127.0.0.1:9798  0.0.0.0:*  users:(("ensemble-prod",pid=305455,fd=31))
+LISTEN 0  5  `<host>`:`<port>`  0.0.0.0:*  users:(("ensemble-prod",pid=305455,fd=31))
 
 $ ss -tlnp 'sport = :7979'
-LISTEN 0  2048  127.0.0.1:7979  0.0.0.0:*  users:(("ensemble-prod",pid=304612,fd=27))
+LISTEN 0  2048  `<host>`:`<port>`  0.0.0.0:*  users:(("ensemble-prod",pid=304612,fd=27))
 
 === STABILITY VERDICT: STABLE — single stable generation ===
 - MainPID: 4119088 in BOTH reads (stable). ActiveState/SubState: active/running both.

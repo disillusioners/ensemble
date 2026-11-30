@@ -21,8 +21,8 @@ echo "== worktree: $WT"
 cd "$WT"
 
 # ── 0. fence ─────────────────────────────────────────────────────────────
-DRILL_TMP="$(mktemp -d /tmp/lvjourney.XXXXXX)"
-case "$DRILL_TMP" in /tmp/lvjourney.*) ;; *) echo "FENCE FAIL: $DRILL_TMP"; exit 99;; esac
+DRILL_TMP="$(mktemp -d <scratch>)"
+case "$DRILL_TMP" in <scratch>*) ;; *) echo "FENCE FAIL: $DRILL_TMP"; exit 99;; esac
 
 # ── 1. fenced env ────────────────────────────────────────────────────────
 set -a; source "$WT/.env"; set +a
@@ -49,7 +49,7 @@ export ENSEMBLE_AUTH_ENABLED=true
 export ENSEMBLE_AUTH_CLIENT_ID=drill-client
 export ENSEMBLE_AUTH_CLIENT_SECRET=drill-secret
 export ENSEMBLE_AUTH_ISSUER=https://drill.invalid
-export ENSEMBLE_AUTH_ALLOWED_ORIGINS="http://127.0.0.1:8081 https://127.0.0.1:8443"
+export ENSEMBLE_AUTH_ALLOWED_ORIGINS="http://<host>:<port> https://<host>:<port>"
 
 # Drill-local roots: UNIQUE root journeyroot1 + the tmp-images substrate.
 VIEWS_ROOT="$DRILL_TMP/roots/journeyroot1"
@@ -127,7 +127,7 @@ echo "== booting daemon pid=$BOOT_PID (log: journey/boot.log)"
 
 UP=0
 for i in $(seq 1 90); do
-  if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:8081/views/livez"; then UP=1; break; fi
+  if curl -s -o /dev/null --max-time 2 "http://<host>:<port>/views/livez"; then UP=1; break; fi
   if ! kill -0 "$BOOT_PID" 2>/dev/null; then echo "== BOOT DIED after ${i}s"; break; fi
   sleep 1
 done

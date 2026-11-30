@@ -1,0 +1,16 @@
+G5 teardown 2026-11-30T08:39:44Z
+--- before: worktree entries matching tc-p1a-base-flags ---
+1
+remove_rc=0
+--- after: worktree entries matching tc-p1a-base-flags (expect 0) ---
+0
+--- dir exists? (expect NO) ---
+NO
+--- FAKE_HOME cleanup ---
+REMOVED <scratch>
+REMOVED <scratch>
+REMOVED <scratch>
+REMOVED <scratch>
+--- WT status porcelain (expected dirt) ---
+ M .agents/tidier/notes.md
+?? .agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/

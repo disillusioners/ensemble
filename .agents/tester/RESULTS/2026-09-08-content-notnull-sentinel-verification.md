@@ -15,7 +15,7 @@ Incident closed against: sweep `no_row_backstop` on b7ead8a4's three deferred pa
 The migration runner is a **NO-OP on PostgreSQL** (runner.py:482-484 gates on "sqlite" in URL); PG schema = create_all + `_ensure_postgres_columns` (additive idempotent). NOTHING in the chain sets `content NOT NULL` — the only report_injections migration (20260819_000001) never touches content. Legacy NOT NULL exists **natively in prod's own history only**. Consequence: a migration-built disposable PG is nullable (LEG M0 live-confirmed: `MigrationRunner.run_pending_migrations() → []`, `is_nullable='YES'`), and the REAL legacy-NOT-NULL proof on PG requires `ALTER TABLE report_injections ALTER COLUMN content SET NOT NULL` simulation — implemented as authorized LEG M1L. This corrects the task premise ("build via FULL MIGRATION CHAIN") — the chain cannot carry what it never had.
 
 ## 3. Pre-fix proof (strongest form — incident mode reproduced)
-Parent `50080e81` /tmp worktree (own venv, daemon.__file__ real-path verified, cleaned):
+Parent `50080e81` `<scratch>` worktree (own venv, daemon.__file__ real-path verified, cleaned):
 - Schema-pin file: **4/7 FAIL**, incl. `test_legacy_not_null_schema_accepts_marker` → `sqlalchemy.exc.IntegrityError: NOT NULL constraint failed: report_injections.content [parameters: ..., None, None, ...]` + the exact incident log pair (`phantom conflict ... inserting DEFERRED marker` / `repeated IntegrityError ... persistent conflict; re-raising`) that looped every sweep on b7ead8a4.
 - Classification file: **9/11 FAIL** (ImportError on fix-era `_is_obligation_triple_unique_violation` — structural corroboration).
 - At HEAD: 7/7 + 11/11 (see §4). Pack: `schema_pin_prefix_worktree_test.sh` (commit `0f84bd9b`).

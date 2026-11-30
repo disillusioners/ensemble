@@ -1,6 +1,6 @@
 # E2E Release Gate — ensure.md Validation (Option B re-run, message_id fixed)
 **Date:** 2026-07-26
-**Worker Instance:** 43038aa7-e31b-4e29-aa21-b39128190ac8 (e2e-ensure-release-gate-option-b-rerun)
+**Worker Instance:** `<uuid>` (e2e-ensure-release-gate-option-b-rerun)
 **Skill:** `test-pack-execution`
 **Pack:** `test/packs/e2e_workflows_ensure_test.sh` (run via per-test `-k` filter, one-by-one)
 **Branch:** `feature/queue-dispatch-option-b` (with message_id contract fix applied)
@@ -41,7 +41,7 @@ The previous run failed because Option B returned `message_id: null` in the `POS
 
 ## Prerequisites Verified
 
-- ✅ Daemon running on `localhost:8079` (worker started it via `./dev.sh`, reached HTTP 200 at `/docs`)
+- ✅ Daemon running on `<host>:<port>` (worker started it via `./dev.sh`, reached HTTP 200 at `/docs`)
 - ✅ SSL certs cleaned (`unset SSL_CERT_FILE SSL_CERT_DIR` before every test)
 - ✅ Queue cleanup before each test: `GET /api/jobs?status=pending` → clean (0 jobs) every time
 - ✅ Tests run **one by one** via `-k` filter (per ensure.md mandate)

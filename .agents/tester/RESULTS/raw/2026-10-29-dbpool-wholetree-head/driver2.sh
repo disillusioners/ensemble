@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # G1.5/G3.5 HEAD LEG — ATTEMPT 2 (method-matched to the BASE leg).
 #
-# METHOD-MATCH CHECK vs base leg (/tmp/tdbp-wtbase/driver.sh, read verbatim):
+# METHOD-MATCH CHECK vs base leg (<scratch>, read verbatim):
 #   timeout 1500 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \
 #     -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \
 #     ENSEMBLE_SELF_ENV=dev HOME="$(mktemp -d)" \
@@ -14,9 +14,9 @@
 # Tests only: NO edits, NO commits, NO source changes.
 set -uo pipefail
 
-WT=/home/nea/ensemble-src-wt-tdbp-gate
-PY=/home/nea/ensemble-src/.venv/bin/python
-OUT=/tmp/tdbp-wthead-120
+WT=<worktree>
+PY=<canonical-venv>
+OUT=<scratch>
 STATUS="$OUT/driver.status"
 UNRESOLVED="$OUT/unresolved.txt"
 : > "$STATUS"

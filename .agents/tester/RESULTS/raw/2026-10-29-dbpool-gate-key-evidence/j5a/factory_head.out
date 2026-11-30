@@ -1,6 +1,6 @@
 {
-  "daemon_file": "/home/nea/ensemble-src-wt-tdbp-j5a/daemon/__init__.py",
-  "cwd": "/home/nea/ensemble-src-wt-tdbp-j5a",
+  "daemon_file": "<worktree>/daemon/__init__.py",
+  "cwd": "<worktree>",
   "runtime_pool_config": {
     "pool_size": 5,
     "max_overflow": 10,
@@ -8,7 +8,7 @@
     "pool_recycle": 3600,
     "pool_timeout": 30,
     "reset_on_return": "ResetStyle.reset_rollback",
-    "url": "postgresql+psycopg://dbpool_g5a:***@127.0.0.1:5441/dbpool_g5a?application_name=ensemble-manager&connect_timeout=10"
+    "url": "postgresql+psycopg://dbpool_g5a:***@<host>:<port>/dbpool_g5a?application_name=ensemble-manager&connect_timeout=10"
   },
   "aborted_txn_probe": {
     "borrower1_pid": 2976083,

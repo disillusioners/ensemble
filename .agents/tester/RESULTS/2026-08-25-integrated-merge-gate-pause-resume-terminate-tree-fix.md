@@ -47,7 +47,7 @@ Fixed test-inra (all test-file-only commits): bogus `GET /api/instances?parent_i
 
 ## §3 Original Symptom Close-Out (the initiative's purpose)
 
-Fresh daemon on branch tip (`1ac71270`), 3-level tree, full procedure mirrored from the 2026-08-24 repro. Evidence: `/tmp/pause-repro-closeout-20260825/` (61 files: raw API bodies, log slices, 620KB daemon log). Runtime 52m.
+Fresh daemon on branch tip (`1ac71270`), 3-level tree, full procedure mirrored from the 2026-08-24 repro. Evidence: `<scratch>` (61 files: raw API bodies, log slices, 620KB daemon log). Runtime 52m.
 
 | Symptom | Verdict | Decisive evidence |
 |---|---|---|

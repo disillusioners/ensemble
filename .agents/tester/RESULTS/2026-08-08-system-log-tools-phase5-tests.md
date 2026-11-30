@@ -3,7 +3,7 @@
 **Date:** 2026-08-08
 **Feature:** System Log Tools (`ens_system_log_list/read/search/tail`)
 **Plan:** `.agents/shared/planning/system-log-tools/phase5-plan.md`
-**Worker Instance:** c7b847fa-b08d-4609-a307-f493a88fa675
+**Worker Instance:** `<uuid>`
 **Commit:** `aca3db11`
 
 ## Result: PASS

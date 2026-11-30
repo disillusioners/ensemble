@@ -2,7 +2,7 @@
 
 #### C17 VALID SESSION + forged XFH evil + Origin evil ⇒ EXPECT 303 (BY-DESIGN R1 session bypass — the session precedes the origin gate)
 EXPECT: 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Cookie: ensemble_sid=y8TwLEoipi5L50JSUx8pfe2R4jTMRlua4Np7ql_yiMA -H X-Forwarded-Host: evil.example -H Origin: https://evil.example --data code=dummy-not-used
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Cookie: ensemble_sid=y8TwLEoipi5L50JSUx8pfe2R4jTMRlua4Np7ql_yiMA -H X-Forwarded-Host: evil.example -H Origin: https://evil.example --data code=dummy-not-used
 -- status: 303   (expect 303)  => MATCH
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -20,7 +20,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C18 VALID SESSION + vouched shape (XFH op.example + Origin op.example) ⇒ EXPECT 303 (regression guard: the legit proxied shape must grant)
 EXPECT: 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Cookie: ensemble_sid=y8TwLEoipi5L50JSUx8pfe2R4jTMRlua4Np7ql_yiMA -H X-Forwarded-Host: op.example -H Origin: https://op.example --data code=dummy-not-used
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Cookie: ensemble_sid=y8TwLEoipi5L50JSUx8pfe2R4jTMRlua4Np7ql_yiMA -H X-Forwarded-Host: op.example -H Origin: https://op.example --data code=dummy-not-used
 -- status: 303   (expect 303)  => MATCH
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -40,7 +40,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C19 VALID SESSION + NO Origin ⇒ EXPECT 303
 EXPECT: 303
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Cookie: ensemble_sid=y8TwLEoipi5L50JSUx8pfe2R4jTMRlua4Np7ql_yiMA --data code=dummy-not-used
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Cookie: ensemble_sid=y8TwLEoipi5L50JSUx8pfe2R4jTMRlua4Np7ql_yiMA --data code=dummy-not-used
 -- status: 303   (expect 303)  => MATCH
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -57,7 +57,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C20 VALID SESSION + Origin null + Sec-Fetch-Site: cross-site ⇒ EXPECT 303 (RECORD — the session bypass is total: never origin-checked)
 EXPECT: RECORD
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Cookie: ensemble_sid=y8TwLEoipi5L50JSUx8pfe2R4jTMRlua4Np7ql_yiMA -H Origin: null -H Sec-Fetch-Site: cross-site --data code=dummy-not-used
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Cookie: ensemble_sid=y8TwLEoipi5L50JSUx8pfe2R4jTMRlua4Np7ql_yiMA -H Origin: null -H Sec-Fetch-Site: cross-site --data code=dummy-not-used
 -- status: 303   (expect RECORD)  => RECORD
 -- content-type: <none>   set-cookie headers: 1
    HTTP/1.1 303 See Other
@@ -75,7 +75,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: t
 
 #### C21 GARBAGE session cookie + forged XFH evil + Origin evil ⇒ EXPECT 403 (a stale/garbage session falls through to the anonymous chain)
 EXPECT: 403
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Cookie: ensemble_sid=not-a-real-session-id -H X-Forwarded-Host: evil.example -H Origin: https://evil.example --data code=dummy-not-used
+$ curl -X POST http://<host>:<port>/views/public/g27fix/rekill2.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Host: op.example -H Cookie: ensemble_sid=not-a-real-session-id -H X-Forwarded-Host: evil.example -H Origin: https://evil.example --data code=dummy-not-used
 -- status: 403   (expect 403)  => MATCH
 -- content-type: text/html;   set-cookie headers: 0
    HTTP/1.1 403 Forbidden

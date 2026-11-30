@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-10 (local +07) · **Verifier:** tester (test leader)
 **Gated commit:** **`a444c2b94a1927948ad02a8b8895fc55b9d2c7b7`** · BASE `818411107`
-**Branch:** `feature/launcher-journal-sweep-fix` · **Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-launcher-fix`
+**Branch:** `feature/launcher-journal-sweep-fix` · **Worktree:** `<abs-path>`
 **Chain:** `818411107` → `d9274053d` → `14d342bda` → `510e72f64` → `e5545b458` → `f7eccfb26` → `c535ab89f` → `f2414f8ec` → `59cc868c9` → **`361cba6b3`** → `a444c2b94` (tester RESULTS doc only)
 **Upstream note:** `origin/latest` has moved to `424494082`; this gate is of the BRANCH, not of a merge.
 **Supersedes:** the earlier report against `14d342bda`, and the prior re-gate against `361cba6b3` (both FAIL). This document replaces that file's content so the repo's last word is the current gate.
@@ -169,7 +169,7 @@ Entry #1 is **inside the boot sweep, BEFORE `starting:`**; entry #2 is inside th
 ```
 20246:+ [4s]   _js_serving_defer … v9.9.9-stub@2026-06-01T00:00:00Z 13999623 observation-not-qualifying …
 20249:+ [4s]   _js_history_has_defer_reason … "observation-not…"     ← scan #1 (boot sweep, pre-banner)
-247168:+[103s] _log 'starting: /private/tmp/g7-item7a/current/ensemble-prod'
+247168:+[103s] _log 'starting: /private<scratch>'
 265852:+[107s] _js_serving_defer … (T15 hook pass)                    ← scan #2 AFTER starting:
 ```
 
@@ -201,7 +201,7 @@ Entry #1 is **inside the boot sweep, BEFORE `starting:`**; entry #2 is inside th
 | 1 | Launcher pack `tests/test_launcher.sh` | ✅ **PASS** | `launcher tests: 296 passed, 0 failed, 1 skipped` / `ALL PASS`; exit 0; **83 s**; the 1 skip is id **`8b-r2`** ("repo `_journal_sweep` body ≡ live-install copy — no live-install path configured (set `ENS_TEST_LIVE_LAUNCHER` to opt in)"), env-gated at `tests/test_launcher.sh:927`/`:951`; zero delta vs both the brief and the PACKS.md registration |
 | 2 | Cap pack `tests/unit/tools/test_mcp_init_guard.py` | ✅ **PASS** | `27 passed in 0.74s`; import proof clean (`daemon/__init__.py` and `daemon/mcp/init_guard.py` both inside the worktree — no wrong-tree import); `27 tests collected` verified separately, so the 27 is a real collection |
 | 3 | Concurrency pack `test/packs/concurrency_atomic_unit_test.sh` | ✅ **PASS-WITH-CLASSIFIED** | raw **5F / 94P / 74S** — identical in the registered form and the fully-scrubbed form; all 5 reds are `DetachedInstanceError` in `tests/test_instance_metadata_atomic.py`, matching **QUARANTINE.md row 134** (`test_instance_metadata_atomic.py` ×5). **0 branch-caused**: the failing test file is byte-identical base↔HEAD and absent from the diff; `daemon/repositories/instance/` is sha256-equal base↔HEAD; the branch's only daemon file (`daemon/mcp/init_guard.py`) is **not imported at all** by the failure path. Pack exits **1 bare** under `set -euo pipefail` (never prints `RESULT:`) — status read from the exit code |
-| 4 | Journal splice `tests/test_journal_splice.sh` | ✅ **EXPECTED-FAIL-CLOSED** | `FATAL F1: resolved LIVE_PARENT escapes /tmp (/private/tmp/ens-upglib-home.0u2HPj/agents-ensemble) — refusing to run live-install cells` at **preflight stage 3**; exit 1 in 1 s (not 124). The abort precedes any mutation — `grep -cE '^\+ LIVE_PARENT=|^\+ LIVE_DIR='` → **0**, i.e. the variables `mkdir -p "$LIVE_DIR"` / `rm -rf "$LIVE_PARENT"` depend on were **never assigned**; the fake-HOME and both live-install-shaped children do not exist post-run. Pre-existing fence defect (macOS `pwd -P` canonicalizes `/tmp`→`/private/tmp`; maintenancer report `6ca4043d`): both `tests/upgrade_test_lib.sh` (`15bc1597…`) and `tests/test_journal_splice.sh` (`b9917b96…`) are **byte-identical at BASE and HEAD** |
+| 4 | Journal splice `tests/test_journal_splice.sh` | ✅ **EXPECTED-FAIL-CLOSED** | `FATAL F1: resolved LIVE_PARENT escapes <scratch> (/private<scratch>) — refusing to run live-install cells` at **preflight stage 3**; exit 1 in 1 s (not 124). The abort precedes any mutation — `grep -cE '^\+ LIVE_PARENT=|^\+ LIVE_DIR='` → **0**, i.e. the variables `mkdir -p "$LIVE_DIR"` / `rm -rf "$LIVE_PARENT"` depend on were **never assigned**; the fake-HOME and both live-install-shaped children do not exist post-run. Pre-existing fence defect (macOS `pwd -P` canonicalizes `<scratch>`→`/private<scratch>`; maintenancer report `6ca4043d`): both `tests/upgrade_test_lib.sh` (`15bc1597…`) and `tests/test_journal_splice.sh` (`b9917b96…`) are **byte-identical at BASE and HEAD** |
 | 5 | Syntax `bash -n launcher.sh` | ✅ **PASS** | exit **0**, empty output at HEAD; BASE control also exit 0 / empty |
 | 6 | BASE dual-side legs (Tier-1 blast radius) | ✅ **PASS (no regressions)** — §6 | NET-NEW **∅** across three pairings; L3 cross-leg discrimination **holds** |
 | 7a | Deferred-path boot @ 220 KB | ❌ **FAIL (blocking)** | §4 |
@@ -276,15 +276,15 @@ The prior report against `361cba6b3` is treated as a **claim set**, not ground t
 
 ## 9. Disclosures and caveats
 
-1. 🔴 **Operator action — credential exposure.** The item-3 worker echoed the **values** of `POSTGRES_PASSWORD` (ensemble_prod) and `PLANE_API_KEY` into the transcript during an ambient-env census that only needed *presence*. Self-disclosed; anomaly `ea971ba6-3d4a-43d7-9dc2-52f36f8b4140`; **no credential was used** (the pack is filesystem-only — no DB connection, no Plane call). Both are now transcript-recoverable, and the Plane key is an **independent second exposure** of the class already tracked at commit `560c2e90`. **Rotation is an operator action outside the tester's mandate** — it was not attempted.
-2. 🟡 **Live-daemon contact (one run).** The first item-7a census run resolved `PORT=9797` from the inherited ambient env and made two **read-only** `GET /livez` requests to the live prod daemon (200, v0.29.8). No state change, no signal. Remediated immediately (`PORT=19999` pinned; all later runs show zero hits on 9797). Anomaly `7918790f-ba9c-42bb-b02c-1326c0db3afa`. **Lesson: a sandbox probe must pin its own PORT, never inherit it.**
-3. 🟡 **Item 8f is vacuous on BSD hosts (test-only, pre-existing).** `tests/test_launcher.sh:462` `_ts_off` builds `date -u -v"${off}"S`; BSD date rejects an **unsigned positive** offset (`-v300S` invalid, `-v+300S` valid), so its only positive-offset caller (`:555`) seeds the 8f fixture's `cooldown_until` as an **empty string** instead of a future timestamp (GNU hosts take the `-d "@$((now+off))"` branch and are unaffected — the same bug class was already fixed for GNU at `:511`). Impact is contained (`launcher.sh:260-261` states cap/cooldown are entry-side only and the sweep never *reads* `cooldown_until`), so 8f's three assertions still hold — but 8f's stated precondition "cooldown_until in the FUTURE" is **not established on macOS**, so 8f degenerates toward plain 8a. Anomaly `d4a3134c-1b9c-4175-9d5d-1e5a8677da0e`. One-line sign normalisation fixes it when the tree is unlocked.
+1. 🔴 **Operator action — credential exposure.** The item-3 worker echoed the **values** of `POSTGRES_PASSWORD` (ensemble_prod) and `PLANE_API_KEY` into the transcript during an ambient-env census that only needed *presence*. Self-disclosed; anomaly `<uuid>`; **no credential was used** (the pack is filesystem-only — no DB connection, no Plane call). Both are now transcript-recoverable, and the Plane key is an **independent second exposure** of the class already tracked at commit `560c2e90`. **Rotation is an operator action outside the tester's mandate** — it was not attempted.
+2. 🟡 **Live-daemon contact (one run).** The first item-7a census run resolved `PORT=9797` from the inherited ambient env and made two **read-only** `GET /livez` requests to the live prod daemon (200, v0.29.8). No state change, no signal. Remediated immediately (`PORT=19999` pinned; all later runs show zero hits on 9797). Anomaly `<uuid>`. **Lesson: a sandbox probe must pin its own PORT, never inherit it.**
+3. 🟡 **Item 8f is vacuous on BSD hosts (test-only, pre-existing).** `tests/test_launcher.sh:462` `_ts_off` builds `date -u -v"${off}"S`; BSD date rejects an **unsigned positive** offset (`-v300S` invalid, `-v+300S` valid), so its only positive-offset caller (`:555`) seeds the 8f fixture's `cooldown_until` as an **empty string** instead of a future timestamp (GNU hosts take the `-d "@$((now+off))"` branch and are unaffected — the same bug class was already fixed for GNU at `:511`). Impact is contained (`launcher.sh:260-261` states cap/cooldown are entry-side only and the sweep never *reads* `cooldown_until`), so 8f's three assertions still hold — but 8f's stated precondition "cooldown_until in the FUTURE" is **not established on macOS**, so 8f degenerates toward plain 8a. Anomaly `<uuid>`. One-line sign normalisation fixes it when the tree is unlocked.
 4. 🟡 **Item 8b-c2 is host-timing-flaky (BASE-only, 1/3).** It asserts a 1-second wall-clock deadline observed at 2 s. Classified BASE-only-flaky; **not** a lane regression. **Recommended follow-up: add a QUARANTINE row** — deliberately **not** done in this gate, because the brief restricts the commit to this one path and editing the ledger would leave the gated tree dirty. Recorded as POK `gate-02-launcher-8b-c2-flaky`.
 5. ⚠️ **220 KB byte-parity not executed** for either implementation (§2). Not implied, not extrapolated as a pass.
 6. ⚠️ **Absolute seconds vary with host load** (load 4→70 during the session); the **ratios** are the load-robust evidence and are stable at ×3.8–4.3 for the readers. The two independent per-entry measurements of the same function at 225 KB differ (4.17 s LC_ALL=C net vs 28.492 s least-contended full-function) because of locale, harness baseline and contention — the quadratic conclusion is identical in both.
 7. ⚠️ **220 KB OLD-at-scale was executed only once, under a 300 s bound** (rc 124, file unchanged). It was never run unbounded. The OLD reference points in the brief (6,256 B → 3.140 s; 32,862 B → 57.143 s) are for the *per-char validator* under a different locale; under `LC_ALL=C` this gate measured 3.262 s / 83.576 s. **Locale is the dominant confound and was pinned.**
-8. **Harness defects disclosed by workers:** (a) `timeout`-SIGKILL cannot forward signals, so two killed legs' bash children orphaned and ran to completion — all writes stayed inside `/tmp/`, no orphans remain; (b) early census attempts raced on a shared journal path (detected by sha-chain mismatch, discarded and rerun sequentially); (c) the item-6 digest strip is pytest-shaped and silently no-ops on shell packs (see §6).
-9. **Two toolchain anomalies filed:** `92b26e88-df44-4c92-ab5d-996574eaedd6` — instance metadata `last_activity_at` is not refreshed during a long tool call, which makes the hang detector fire falsely and would have caused a healthy worker to be terminated.
+8. **Harness defects disclosed by workers:** (a) `timeout`-SIGKILL cannot forward signals, so two killed legs' bash children orphaned and ran to completion — all writes stayed inside `<scratch>`, no orphans remain; (b) early census attempts raced on a shared journal path (detected by sha-chain mismatch, discarded and rerun sequentially); (c) the item-6 digest strip is pytest-shaped and silently no-ops on shell packs (see §6).
+9. **Two toolchain anomalies filed:** `<uuid>` — instance metadata `last_activity_at` is not refreshed during a long tool call, which makes the hang detector fire falsely and would have caused a healthy worker to be terminated.
 
 ---
 
@@ -308,16 +308,16 @@ The prior report against `361cba6b3` is treated as a **claim set**, not ground t
 
 | Artefact | Location |
 |---|---|
-| Launcher pack log | `/tmp/g7-item1/pack.log` (1,930 B) |
-| Cap pack log + import proof | `/tmp/g7-item2/pack_run.log`, `/tmp/g7-item2/import_proof.log` |
-| Concurrency pack + base-file leg | `/tmp/g7-item3/` |
-| Journal-splice trace | `/tmp/g7-item4/` |
-| BASE dual-side legs, digests, traces | `/tmp/g7-item6/`, `/tmp/g7-probe/` |
-| Deferred-path fixtures, traces, timings | `/tmp/g7-item7a/` (`gen_reach.py`, `boot_run.py`, `runs/*.result.json`) |
-| Per-function timings + parity | `/tmp/g7-item7bc/` (165 artefacts, 45 MB) |
-| Walker audit harness | `/tmp/g7-item7d/` (1.8 MB) |
-| Acceptance corpus + differential | `/tmp/g7-item7e/out/` (`oldnew_verdicts.diff` = 0 bytes) |
-| Prior-lane corpora reused | `/tmp/ljf-perf/out/`, `/tmp/ljf-boot/`, `/tmp/ljf-boot-ab/`, `/tmp/sweepdiff/`, `/tmp/diffproof/` |
+| Launcher pack log | `<scratch>` (1,930 B) |
+| Cap pack log + import proof | `<scratch>`, `<scratch>` |
+| Concurrency pack + base-file leg | `<scratch>` |
+| Journal-splice trace | `<scratch>` |
+| BASE dual-side legs, digests, traces | `<scratch>`, `<scratch>` |
+| Deferred-path fixtures, traces, timings | `<scratch>` (`gen_reach.py`, `boot_run.py`, `runs/*.result.json`) |
+| Per-function timings + parity | `<scratch>` (165 artefacts, 45 MB) |
+| Walker audit harness | `<scratch>` (1.8 MB) |
+| Acceptance corpus + differential | `<scratch>` (`oldnew_verdicts.diff` = 0 bytes) |
+| Prior-lane corpora reused | `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>`, `<scratch>` |
 
 **Gated-tree integrity.** `git status --porcelain` = exactly one line (` M .agents/tidier/notes.md` — a **pre-existing foreign** tidier-lane edit, untouched by every worker and by the tester) before and after every leg; `git diff --cached` empty; no untracked files; `launcher.sh` sha256 `008f88909bd401f0541323f3e4eb3e08c92c70144077d936a445d026a438254e` unchanged throughout; no worktree added; no push, merge or tag; **no live install path written or executed against**; no daemon signalled; port 8088 untouched.
 
@@ -329,7 +329,7 @@ The prior report against `361cba6b3` is treated as a **claim set**, not ground t
 
 **Date:** 2026-11-10 (local +07) · **Verifier:** tester (test leader)
 **Gated commit:** **`7b0b7955db5834905bd01b3ba91fb32981f88f22`** · BASE `818411107` · FIRST_GATE `f02e2dfa1`
-**Branch:** `feature/launcher-journal-sweep-fix` · **Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-launcher-fix`
+**Branch:** `feature/launcher-journal-sweep-fix` · **Worktree:** `<abs-path>`
 **Delta under test (5 commits, claimed order — verified):** `5f8528869` (B1/B2/B3 → O(n) walkers; pin LC_ALL=C; macOS `date -v` fix) → `3bcde2c44` (Q1 guard-as-bound + Q2 pre-flip guard) → `2686d47c7` (Q4 portable cooldown) → `39567b769` + `7b0b7955d` (ledger/counts).
 **This round does NOT delete the first round above.** The first-gate FAIL record is the evidence that these five commits answer; it stays.
 
@@ -407,7 +407,7 @@ The boot path sweeps **twice** per boot (main() before `starting:`, then the T15
 
 \* the 55 KB→110 KB step is a **different code path**, not a scaling sample: 55,000 B is *below* the 98,304 B guard, so it takes the serving-green ladder (defer reason `observation-not-qualifying`) whereas 110/220/440/880 KB take the size-guard arm (`journal-size-guard`). The two regimes are flagged, not silently mixed. Function-level amortised confirmation: `_js_history_has_defer_reason` 0.050→0.231→0.304→0.883→1.369 s; `_js_history_has_event_for_target` 0.044→0.197→0.318→0.711→1.386 s; `_js_journal_read` 0.019→0.084→0.125→0.276→0.318 s — all ~1.5–3× per doubling.
 
-**The 880 KB → 1.76 MB cliff (4.65×) is proven environmental, not algorithmic.** Controls at the top size, no launcher involved: plain `cat` 0.0051 s @880 KB → **0.0039 s** @1.76 MB (zero growth), while the launcher's **single-pass, provably-O(n)** balance awk went 0.155 s → **3.672 s (23.7×)** — a one-pass awk cannot be 23.7× slower for 2× the data. Host state at the time: **swap 17,010 MB of 18,432 MB (92 %)**, ~58 MB free RAM of 16 GB, load 17.12. All five functions jumped at the same size together — the signature of host thrash. Re-running the largest size first reproduced 45.5 s; the 220 KB leg measured last gave 1.791 s against a 0.032 s spread versus a 2.349 s median when measured first. Anomaly `8fec9bf7-42bb-4b05-870f-41f0ad4effa4`. **Production journals are capped at 98,304 B — 18× smaller than even the 880 KB point, where the ratio is a textbook 2.26–2.63×.**
+**The 880 KB → 1.76 MB cliff (4.65×) is proven environmental, not algorithmic.** Controls at the top size, no launcher involved: plain `cat` 0.0051 s @880 KB → **0.0039 s** @1.76 MB (zero growth), while the launcher's **single-pass, provably-O(n)** balance awk went 0.155 s → **3.672 s (23.7×)** — a one-pass awk cannot be 23.7× slower for 2× the data. Host state at the time: **swap 17,010 MB of 18,432 MB (92 %)**, ~58 MB free RAM of 16 GB, load 17.12. All five functions jumped at the same size together — the signature of host thrash. Re-running the largest size first reproduced 45.5 s; the 220 KB leg measured last gave 1.791 s against a 0.032 s spread versus a 2.349 s median when measured first. Anomaly `<uuid>`. **Production journals are capped at 98,304 B — 18× smaller than even the 880 KB point, where the ratio is a textbook 2.26–2.63×.**
 
 ### Versus the OLD implementation (first-gate numbers, cited — the OLD path was NOT re-run)
 
@@ -566,17 +566,17 @@ Seven places where the second-gate brief was wrong or imprecise, each caught by 
 
 ## §S8 — Findings and follow-ups (none blocks the release GO)
 
-1. 🟡 **The serving-green arm may be permanently unreachable on bash-3.2 hosts.** A real FastAPI/uvicorn `/livez` also answers keep-alive with an **unterminated** JSON body. If that holds, the launcher's serving-green arm would appear permanently unable to reach GREEN — a **product** portability defect, not just the fixture's. **Not verified here** (no live daemon; fenced) and filed as anomaly `4b67edb4-0d43-4c24-a195-e4ef9556001a`. **A live re-smoke on a bash-3.2 host is the way to settle it.**
+1. 🟡 **The serving-green arm may be permanently unreachable on bash-3.2 hosts.** A real FastAPI/uvicorn `/livez` also answers keep-alive with an **unterminated** JSON body. If that holds, the launcher's serving-green arm would appear permanently unable to reach GREEN — a **product** portability defect, not just the fixture's. **Not verified here** (no live daemon; fenced) and filed as anomaly `<uuid>`. **A live re-smoke on a bash-3.2 host is the way to settle it.**
 2. 🟡 **The Q1 refusal WARN conflates two causes** — it quotes `awk rc=1` even in the *overrun* case, where the reader actually succeeded with a content verdict (rc 1 = "no matching row"). An operator can misread it as an extractor failure. Non-blocking; the unavailable arm genuinely produces rc 2.
 3. 🟡 **`5f8528869`'s subject over-claims.** C7 has **zero hunks**: `_js_awk_pass` already carried `LC_ALL=C exec awk` at `:396`/`:398` **identically at the first gate**, so every new scan is locale-pinned *by construction* — the subject describes **reliance on that seam, not a new pin**. There is also **no new locale-invariance pin** for the two rewritten history readers (§13d's locale section covers `_js_journal_read` only and pre-dates this range). **Release-note line**, same treatment as the Q4 subject (§S3).
 4. 🟡 **`2686d47c7`'s subject over-claims** — it names "the launcher `_ts_off` fix — its D4 defect", which describes the *launcher's* bug class; lib.sh never had the unsigned-offset defect (§S3). Same treatment.
 5. 🟢 **PACKS.md's boot-sweep rows overstate the A/B.** Rows `:4464`/`:4518` pair "BASE 38/0 ≡ HEAD 51/2", but the BASE pack had only 38 cells (pre-C5 re-shape), so that pairing is **not** an A/B on the re-shaped C5a cells and does not establish "C5a red at parent". The base-leg replay does. **Documentation finding; PACKS.md not edited** (read-only fence).
 6. 🟢 **Dead `local`s left by the rewrites** — `launcher.sh:1218` (`rest entry t_space t_end r_space r_end`) and `:1310` (`rest entry t_eq r_eq marker`), unused after the awk conversion. Cosmetic; they sit outside every diff hunk, which is why they produced no `??`. A shellcheck pass would flag them.
 7. 🟢 **The POK store has hit its hard 64-active cap** — three legs this round were refused (`pok_active_cap`). One worker correctly declined to archive `deploy-01-make-install-live-dir-hazard` (a live safety fact) to make room for a parity fact, and instead superseded the fact that was *actually wrong* (`launcher-02-defer-reason-quadratic`, which claimed B2/B3 are still O(n²) at head — false since `5f8528869`). **Curator/leader action required**; the global-64 and `launcher`-family-3/3 pressure should be routed accordingly.
-8. 🟢 **A `MOCK_TESTS.md` entry for the GNU-`date` stub was not written** — the gate's write fence confined the worker to `/tmp`; the spec is captured in the worker's report instead. **Owner action.**
+8. 🟢 **A `MOCK_TESTS.md` entry for the GNU-`date` stub was not written** — the gate's write fence confined the worker to `<scratch>`; the spec is captured in the worker's report instead. **Owner action.**
 9. 🟢 **A QUARANTINE row for `8b-c2`** was deliberately **not** added — the brief restricts the commit to this one path, and editing the ledger would leave the gated tree dirty. **Ledger-owner action.** (Recorded as POK `gate-02-launcher-8b-c2-flaky`.)
 10. 🟢 **Host hygiene:** the 5-variable scrub used in this gate is **narrower than the repo's canonical 18-name scrub** — on this host `PLANE_MCP_WORKSPACE_SLUG` and `PLANE_BASE_URL` remain set. Presence/length were checked only; **no secret values were echoed** in this round (the first gate's credential leak was made an explicit firing offence in every brief). Future gate runs on this host should use `scripts/run_tests_scrubbed.sh` or add both Plane vars.
-11. 🟢 **Stale harness trap:** the first gate's scratch dir `/tmp/g7-item7a/launcher.sh` holds the **OLD** implementation (172,946 B, sha `008f8890…`). Any future leg reusing that directory must re-copy HEAD's launcher (187,468 B, sha `09c2db10…`).
+11. 🟢 **Stale harness trap:** the first gate's scratch dir `<scratch>` holds the **OLD** implementation (172,946 B, sha `008f8890…`). Any future leg reusing that directory must re-copy HEAD's launcher (187,468 B, sha `09c2db10…`).
 12. 🟢 **~80–160 orphaned `sleep 60`** from the `_js_awk_bounded` watchdog (0 `fork:` errors, no verdict impact, self-expiring in 60 s, not killed per fence) — the same trap seen in the first gate.
 
 ---
@@ -600,16 +600,16 @@ Seven places where the second-gate brief was wrong or imprecise, each caught by 
 
 | Artefact | Location |
 |---|---|
-| Launcher pack log | `/tmp/g2-launcher/pack.log` |
-| Cap pack log + import proof | `/tmp/g2-cap/` |
-| Concurrency pack, both env legs | `/tmp/g2-conc/` |
-| Boot-sweep pack + base-leg replay + 4-cell matrix | `/tmp/g2-bootsweep/` (`head.log`, `EVIDENCE.md`, `rep1..3`) |
-| Splice trace + syntax A/B | `/tmp/g2-splice/` |
-| Timing legs, fixtures, traces, scaling tables | `/tmp/g2-timing/` (56 MB, 468 files) |
-| Q1/Q2 probes, clock + awk shims, fixtures | `/tmp/g2-guards/` (`probes/p1..p6`, `shim/`, `shimawk/`) |
-| Q4 parent leg, lib.sh extractions, date stub | `/tmp/g2-q4/` |
-| Parity legs, D1 matrix, verdict artifact | `/tmp/g2-parity/` (`GATE2-ITEM9-PARITY-VERDICT.md`, `legs.out`, `d1_matrix.out`) |
-| Diff audit evidence | `/tmp/g2-audit/` (`launcher_U0.diff`, `lib_U0.diff`, `test_launcher.diff`, `test_boot.diff`) |
+| Launcher pack log | `<scratch>` |
+| Cap pack log + import proof | `<scratch>` |
+| Concurrency pack, both env legs | `<scratch>` |
+| Boot-sweep pack + base-leg replay + 4-cell matrix | `<scratch>` (`head.log`, `EVIDENCE.md`, `rep1..3`) |
+| Splice trace + syntax A/B | `<scratch>` |
+| Timing legs, fixtures, traces, scaling tables | `<scratch>` (56 MB, 468 files) |
+| Q1/Q2 probes, clock + awk shims, fixtures | `<scratch>` (`probes/p1..p6`, `shim/`, `shimawk/`) |
+| Q4 parent leg, lib.sh extractions, date stub | `<scratch>` |
+| Parity legs, D1 matrix, verdict artifact | `<scratch>` (`GATE2-ITEM9-PARITY-VERDICT.md`, `legs.out`, `d1_matrix.out`) |
+| Diff audit evidence | `<scratch>` (`launcher_U0.diff`, `lib_U0.diff`, `test_launcher.diff`, `test_boot.diff`) |
 
 **Gated-tree integrity.** `git status --porcelain` = exactly one line (` M .agents/tidier/notes.md` — the **pre-existing foreign** tidier-lane edit, untouched by every worker and by the tester) before and after every leg; `git diff --cached` empty; no untracked files; `launcher.sh` sha256 `09c2db10…` unchanged throughout; worktree ≡ committed blob; no worktree added; no push, merge or tag; **no live install path written or executed against**; no daemon signalled; port 8088 untouched; **0 hits on port 9797 from any probe**.
 
@@ -648,7 +648,7 @@ Seven places where the second-gate brief was wrong or imprecise, each caught by 
 | 2 | Cap pack | ✅ **PASS** | `27 passed in 0.80s`; `27 tests collected` separately. **Per-file merge attribution: `daemon/mcp/init_guard.py` and the pack are byte-identical to HEAD** across three diff views (`--stat HEAD`, `--cached --stat HEAD`, `--stat 9091f9208`) while the surrounding daemon moved ⇒ the cap behaviour holds under the merged daemon. (The gate-2 "daemon-side control" role is **retired** — the daemon did move; this is now a green union leg, not a control) |
 | 3 | **§13g/§13j/§13k non-vacuity tripwire** | ✅ **HOLDS** | Pristine control 418/0/1S; **mutant `j < tn` → `j <= tn` @ `:884` (`_js_json_sub`) ⇒ 404 passed / 14 failed / 1 skipped**, deterministic 3/3, one-line/one-site edit (mutant sha `6bacbae5…`); restore sha256 identical → 418/0/1S. All 14 reds are **§13k**, with the exact truncation signature (`expected: 1 actual: 0`; EMPTY-stdout asserts seeing 6/4/12/8 bytes; `case_0124/0154/0230` returning rc 0 and emitting 1/1/**77** bytes). Byte-level probe: pristine `rc=1 bytes=0` → mutant `rc=0 bytes=6/4/8` |
 | 4 | 220 KB deferred-path timing (UTF-8) | ✅ **PASS — no regression** | Paired same-host A/B, 8 interleaved reps: pre-merge median **3.798 s** vs merge **3.790 s** (**Δ median −0.306 s**, merge marginally faster), max 8.173 → **5.234 s**. Exit 0 in all 21 runs; journal 220,000 → 220,375 B every run (+375 B = exactly **one** `sweep_deferred` row; original 1,500 rows an exact prefix). Function-entry census **identical to gate-2: 29 entries**, every count matching. Internal `LC_ALL=C` pin survives the merge (22/22 runs, `launcher.sh:694`, `:696`). Host was at load ≈17, so the idle-host gate-2 figure (1.773 s) is not comparable — the paired A/B is the load-robust evidence |
-| 5 | Upstream's macOS PATH/STATE_FILE leg | ✅ **PASS — ran, not skipped out** | §13 Supervisor-env PATH strategy (`:1369`), §14 STATE_FILE relocation (`:1891`), §15 Plist template (`:2022`). **§13/§14 are unconditional on this host** — no `_skip`, no `uname`/`Darwin`/`launchd` guard. §15's only guard is `command -v python3` → python3 3.14.6 present ⇒ `15.d` ran. The **only** skip in the whole pack is `8b-r2` (opt-in live-install, `ENS_TEST_LIVE_LAUNCHER` unset) — **not** a PATH/STATE_FILE assert. Reconciled against `/tmp/n1-launcher/pack.log`: section headers present and PATH-strategy runtime output (probe no-op / synthesis / override) captured |
+| 5 | Upstream's macOS PATH/STATE_FILE leg | ✅ **PASS — ran, not skipped out** | §13 Supervisor-env PATH strategy (`:1369`), §14 STATE_FILE relocation (`:1891`), §15 Plist template (`:2022`). **§13/§14 are unconditional on this host** — no `_skip`, no `uname`/`Darwin`/`launchd` guard. §15's only guard is `command -v python3` → python3 3.14.6 present ⇒ `15.d` ran. The **only** skip in the whole pack is `8b-r2` (opt-in live-install, `ENS_TEST_LIVE_LAUNCHER` unset) — **not** a PATH/STATE_FILE assert. Reconciled against `<scratch>`: section headers present and PATH-strategy runtime output (probe no-op / synthesis / override) captured |
 | 6 | Merge attribution of `launcher.sh` | ✅ **VERIFIED (with a numeric correction)** | 11 hunks, **all class (P)** PATH/env/`_env_strip_value`/STATE_FILE/`_path_ensure`/MALLOC: **355 added / 11 removed**. **(J) journal lines = 0. (O) other = 0.** All **14** journal/awk functions **byte-identical** across the merge (`_js_journal_read` `e182a361…`, `_js_json_sub` `40b74406…`, `_js_journal_update` `b9e03307…`, `_js_history_append` `60dd957f…`, `_js_history_has_defer_reason` `40fc15f4…`, `_js_history_has_event_for_target` `e57ca2d3…`, `_js_size_guard_defer_decision` `c9859e23…`, `_js_sweep_flipped_disposition` `c51d2580…`, `_js_serving_defer` `ba84e5df…`, `_journal_sweep` `4778ba2c…`, `_js_awk_bounded` `b33c90f2…`, `_js_awk_pass` `f58cf472…`, `_js_awk_rc_begin` `986c5526…`, `_js_awk_rc_end` `f3318052…`). O(n) machinery unchanged: 1 `_js_awk_bounded` call inside each of the three rewritten functions, at both revs |
 | — | MAIN hygiene | ✅ **PASS** | MAIN's single stray untracked file (`added`, 10 B, `NO - file\n`, sha `71529999…`, ~12.9 h stale, proven untracked and un-ignored) removed by `rm -- added` only (never `git clean`). Porcelain now **0 lines**; HEAD `9a54a836c` unmoved; live installs untouched. *(MAIN is `behind 9` vs `origin/latest` — pre-existing, untouched.)* |
 

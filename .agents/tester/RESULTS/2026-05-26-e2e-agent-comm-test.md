@@ -10,9 +10,9 @@ Verify that agent-to-agent communication via the MESSAGE job queue works correct
 ## Test Execution
 
 ### Instance IDs
-- **Leader Instance**: `1dc8c7f4-ab68-4af1-b5ea-a2572e497dc0` (agent: leader)
-- **Coder Instance**: `1a64d9cd-5941-47e9-891a-f8eacd09b127` (agent: coder)
-- **Initial Message ID**: `b5729b65-d43e-452a-91f4-bded0a8b51f4`
+- **Leader Instance**: `<uuid>` (agent: leader)
+- **Coder Instance**: `<uuid>` (agent: coder)
+- **Initial Message ID**: `<uuid>`
 - **Stress Test Messages**: `4bd5ce5c`, `3784809b`, `1ed96440`
 
 ### Test Duration

@@ -29,8 +29,8 @@ Full verification explicitly requested as the final merge gate; blast radius hon
 
 ## §2 Frontend full suite — PASS
 
-- **Jest (CI one-shot)**: 58/58 suites, **2150/2150 tests**, 0 failed/skipped, 7.1s (`CI=true npm test`; log /tmp/fe_jest_full.log). Key specs all PASS: message-merge.util.spec.ts, sse.service.spec.ts (incl. N2 real-service block), chat.component.spec.ts.
-- **Production build**: exit 0, 12s (`ng build`). Warnings 9, ALL pre-existing baseline (NG8113 ×1, Sass ×2, bundle initial ×1, any-component-style ×6); **0 new**. Log /tmp/fe_build.log.
+- **Jest (CI one-shot)**: 58/58 suites, **2150/2150 tests**, 0 failed/skipped, 7.1s (`CI=true npm test`; log `<scratch>`). Key specs all PASS: message-merge.util.spec.ts, sse.service.spec.ts (incl. N2 real-service block), chat.component.spec.ts.
+- **Production build**: exit 0, 12s (`ng build`). Warnings 9, ALL pre-existing baseline (NG8113 ×1, Sass ×2, bundle initial ×1, any-component-style ×6); **0 new**. Log `<scratch>`
 
 ## §3 Mock fidelity — verdicts
 
@@ -40,7 +40,7 @@ Full verification explicitly requested as the final merge gate; blast radius hon
 
 ## §4 Web automation (MANDATORY) — 4/4 PASS
 
-Setup: fresh BE via ./dev.sh (8079, livez+readyz 200) + fresh FE via npm start (4199); Playwright 1.60 + Chromium; agent `worker`; instances mdl-e2e-a/mdl-e2e-b (both terminated after); 21 screenshots + RESULTS.json + console logs in /tmp/mdl-e2e/.
+Setup: fresh BE via ./dev.sh (8079, livez+readyz 200) + fresh FE via npm start (4199); Playwright 1.60 + Chromium; agent `worker`; instances mdl-e2e-a/mdl-e2e-b (both terminated after); 21 screenshots + RESULTS.json + console logs in `<scratch>`
 
 | Scenario | Result | Key measurements |
 |---|---|---|

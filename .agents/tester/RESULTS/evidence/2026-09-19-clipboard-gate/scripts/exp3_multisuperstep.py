@@ -2,8 +2,8 @@
 """EXP-3: does a tool-loop (multi-superstep) turn tap the 202 injection mid-turn?"""
 import base64, json, time, urllib.error, urllib.request
 from pathlib import Path
-DAEMON = "http://127.0.0.1:8090"
-SCRIPTS = Path("/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/data-gate-main/scripts")
+DAEMON = "http://<host>:<port>"
+SCRIPTS = Path("<abs-path>")
 OUT = SCRIPTS / "exp3"
 TR = []
 def call(method, url, payload=None, timeout=120):
@@ -41,7 +41,7 @@ print(f"   RUNNING at +{round((run_at or time.time())-t0,2)}s; waiting 6s so sup
 time.sleep(6.0)
 
 b64 = base64.b64encode((SCRIPTS / "legE.png").read_bytes()).decode()
-st, b = call("POST", f"{DAEMON}/api/tmp_images",
+st, b = call("POST", f"{DAEMON}/api<scratch>_images",
              {"images": [{"filename": "legE.png", "content_type": "image/png", "data_base64": b64}]})
 ref = b["uploads"][0]["ref_url"]
 print(f"3. upload: HTTP {st} ref={ref}")

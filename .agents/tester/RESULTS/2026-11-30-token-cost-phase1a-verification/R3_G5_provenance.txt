@@ -1,0 +1,31 @@
+GATE G5 — ROUND 3 (fix round 3) re-run on NEW TIP
+captured_utc=2026-11-30T10:12:08Z
+WT=<worktree>
+REQUESTED_TIP=83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a
+WT_HEAD_AT_RUN=8f471b45fe15cb0d80fc227d882e09532958a3cf
+ROUND1_TIP=d1b7b0f8e98c8999888b4e2b4341ef86becc6970
+BASE=10f4a0261ae36d4c45f89af8c7006846d11a0e49
+HEAD_SCRATCH=<scratch> @83b9a7b4b (removed+pruned)
+BASE_SCRATCH=<scratch> @10f4a0261 (removed+pruned)
+interpreter=<canonical-venv> + pytest
+pytest_addopts=DEFAULT (pyproject.toml:105) = -m 'not integration and not postgres and not slow and not conformance' — not overridden
+pytest_flags=-p no:cacheprovider --tb=short -q ; explicit single file ; no -x ; timeout 300 ; per-var env scrub ; ENSEMBLE_SELF_ENV=dev ; ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 ; PYTHONDONTWRITEBYTECODE=1 ; FAKE_HOME
+--- probe sha256 (committed in-tree copies at 83b9a7b4b; identical to round 1) ---
+c03f937171c898ded2c9d151291f72fcb8ec5f19a6f04f8a23668e092add0213  -
+fafe65c9a604ec519a38644dba96ba94b285e43a3b63c2bf1b9e0ab38574533c  -
+64e7ea740c18466e84072c1c6e67bc5c2f6c6c3204b3fd4e419f63d3aa630448  -
+--- R3 evidence files ---
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_fc9_baseline_run.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_head_vs_base_diff.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_import_check.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_provenance.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_quick_wins_run.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_site_diffs.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_teardown.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_truth_table_BASE.tsv
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_truth_table_BASE_run.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_truth_table_HEAD.tsv
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_truth_table_HEAD_run.txt
+<worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R3_G5_truth_table_matrix.txt
+--- round-1 G5 files still present and unmodified (git) ---
+0

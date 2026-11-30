@@ -1,0 +1,1 @@
+Fix: 3-line insertion (one per agent).

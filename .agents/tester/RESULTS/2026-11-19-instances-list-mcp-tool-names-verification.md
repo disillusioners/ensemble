@@ -4,7 +4,7 @@
 
 - **Lane:** `feature/instances-list-mcp-tool-names` @ `6ff047f13` (HANDOFF-v2) — code under test = merge `fd2212fa6`
 - **Base:** `43e8d8db6` (v0.31.11 bump) — true pre-fix regression legs ran here
-- **Worktree under test:** `/home/nea/ensemble-src-wt-ilnames` (fenced: `ENSEMBLE_SELF_ENV=dev`, `POSTGRES_DB=ensemble_dev` @127.0.0.1:5432, `DAEMON_PORT=8079`)
+- **Worktree under test:** `<worktree>` (fenced: `ENSEMBLE_SELF_ENV=dev`, `POSTGRES_DB=ensemble_dev` @`<host>`:`<pg-port>`, `DAEMON_PORT=8079`)
 - **Verifier:** sonic-tester (verification wave) — independent execution, own venvs, own scratch worktrees
 - **Diff audited:** `43e8d8db6..fd2212fa6` — exactly 2 files (`daemon/routers/instances.py` +36/−2, `tests/api/test_instances_list_mcp_tool_names.py` +461 new). Matches the handoff's file list; no undisclosed files.
 
@@ -21,12 +21,12 @@ GET `/api/instances/{id}` **DETAIL** keeps it **populated**; machinery untouched
 | 2 | same pack, `ENSEMBLE_AUTH_ENABLED=false` | feature | **5/5 PASS** (4.15 s) — hermetic vs auth posture |
 | 3 | sibling pack `tests/api/test_list_instances_source_param.py` | feature | **6/6 PASS** (3.59 s) |
 | 4 | `tests/api/` DIR SWEEP (`ENSEMBLE_AUTH_ENABLED=false`) | feature | **2 FAILED / 72 PASSED** (24.97 s) |
-| 5 | `tests/api/` DIR SWEEP — BASE leg | `/tmp/sonic-ilnames-base` @ `43e8d8db6` | **6 FAILED / 63 PASSED** (28.19 s), 69 items collected |
+| 5 | `tests/api/` DIR SWEEP — BASE leg | `<scratch>` @ `43e8d8db6` | **6 FAILED / 63 PASSED** (28.19 s), 69 items collected |
 | 6 | sibling pack **alone** | base | **6/6 PASS** (3.73 s) |
 | 7 | `ui_prefs` + sibling pack (no new pack) | base | **6 FAILED / 13 PASSED** — reproduces leg 5's 4 extra reds WITHOUT the change |
 | 8 | NON-VACUOUS: new pack vs BASE router (pack file copied into base tree) | base | **3 FAILED / 2 PASSED** — pins die on the old behaviour |
-| 9 | MUTATION A — revert ONLY `response_model_exclude` (kwarg still deleted) | `/tmp/sonic-ilnames-mutA` | **2 FAILED / 3 PASSED** — key returns as `null` |
-| 10 | MUTATION B — exclude intact, re-add ONLY the constructor kwarg | `/tmp/sonic-ilnames-mutB` | **1 FAILED / 4 PASSED** — list re-sources metadata |
+| 9 | MUTATION A — revert ONLY `response_model_exclude` (kwarg still deleted) | `<scratch>` | **2 FAILED / 3 PASSED** — key returns as `null` |
+| 10 | MUTATION B — exclude intact, re-add ONLY the constructor kwarg | `<scratch>` | **1 FAILED / 4 PASSED** — list re-sources metadata |
 | 11 | independent wire-shape pack (mine, `TestClient`) | feature | **5/5 PASS** (7.32 s) |
 | 12 | my pack vs BASE router | base | **1 FAILED / 4 PASSED** — detection power |
 | 13 | my pack vs MUTATION A | mutA | **1 FAILED / 4 PASSED** — detection power |
@@ -54,7 +54,7 @@ The base leg carries **4 extra failures** in `tests/api/test_list_instances_sour
 
 ## Mutation legs (non-vacuity) — both pins proven load-bearing
 
-Both applied in throwaway worktrees (`git worktree add --detach /tmp/sonic-ilnames-mut{A,B} fd2212fa6`, own `uv sync --frozen` venv, `daemon.__file__` asserted inside each tree). **No mutation ever touched the feature worktree**; both trees restored to the clean sha `9c755ab1ef3f869fb5b5a056ca11a86e4316c2acf958a7437e067991bc3f8fda` with empty `git status` afterwards.
+Both applied in throwaway worktrees (`git worktree add --detach <scratch>{A,B} fd2212fa6`, own `uv sync --frozen` venv, `daemon.__file__` asserted inside each tree). **No mutation ever touched the feature worktree**; both trees restored to the clean sha `9c755ab1ef3f869fb5b5a056ca11a86e4316c2acf958a7437e067991bc3f8fda` with empty `git status` afterwards.
 
 - **A** (revert ONLY `response_model_exclude={"instances": {"__all__": {"mcp_tool_names"}}}`) → 1-line deletion, diff reviewed → **2 FAILED**:
   `test_list_rows_omit_the_mcp_tool_names_key` (key back as `null`), `test_instance_without_metadata_key_is_key_absent_on_list`.
@@ -65,7 +65,7 @@ Both applied in throwaway worktrees (`git worktree add --detach /tmp/sonic-ilnam
 
 ## Independent wire-shape leg (mine — a DIFFERENT transport from the deliverable's pack)
 
-New pack: `test/packs/instances_list_mcp_tool_names_wire_shape_unit_test.sh` (sha256 `e76ae61c69171f368d094aad038ff5cdfd2df85122d5189d4af047e59cbdedcb`; present byte-identically in the canonical tree `/home/nea/ensemble-src/test/packs/` and in the feature worktree `/home/nea/ensemble-src-wt-ilnames/test/packs/`; **registered with ONE row** in the shared registry `/home/nea/ensemble-src/.agents/tester/PACKS.md`, section `sonic-ilnames-wire-shape-pack-registration`).
+New pack: `test/packs/instances_list_mcp_tool_names_wire_shape_unit_test.sh` (sha256 `e76ae61c69171f368d094aad038ff5cdfd2df85122d5189d4af047e59cbdedcb`; present byte-identically in the canonical tree `<abs-path>/test/packs/` and in the feature worktree `<worktree>/test/packs/`; **registered with ONE row** in the shared registry `<abs-path>/.agents/tester/PACKS.md`, section `sonic-ilnames-wire-shape-pack-registration`).
 
 - Transport: `fastapi.testclient.TestClient` (sync, per-request portal) — **not** the deliverable's `httpx` + `ASGITransport`; own fixtures, own manager stand-in ⇒ a harness bug in one cannot mask the other.
 - 5 nodes: tree-identity assertion; LIST rows carry no key + **raw response bytes** carry no `"mcp_tool_names"` anywhere; envelope intact (`total`/`limit`/`offset`/`has_more`/`truncated`, `total == 2`); DETAIL key **present + populated** (`["mcp_alpha","mcp_beta","mcp_gamma"]`); DETAIL key present and `null` when the metadata has none.
@@ -134,5 +134,5 @@ This host's **ambient** env carries `ENSEMBLE_AUTH_ENABLED=true`; most `tests/ap
 ## Artifacts / tree hygiene
 
 - Feature worktree: **code untouched** — `git status --porcelain` shows only the two tester artifacts added by this wave (`test/packs/instances_list_mcp_tool_names_wire_shape_unit_test.sh`, this RESULTS file). **No code edit was made by the verifier** (a broken change is reported, not fixed).
-- Scratch worktrees `/tmp/sonic-ilnames-{base,mutA,mutB}` — used for the base leg and the two mutation legs, then removed.
+- Scratch worktrees `<scratch>{base,mutA,mutB}` — used for the base leg and the two mutation legs, then removed.
 - Live daemon: **not probed**; live install dir: **not touched**; no merge / push / tag / stash / commit performed.

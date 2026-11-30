@@ -76,7 +76,7 @@ byte-exactly (A/B base leg) or matched documented pre-existing sets. All pre-exi
 
 1. **Env-poison 3rd event (P3 boot smoke):** scrub-only wrapper INSUFFICIENT — `_auto_derive_env()` reads `~/agents-ensemble/.env` directly (bypasses process env) → first boot appended ONE `supervision_boot` advisory to LIVE `releases/state.json` (2026-09-30T00:30:46Z; `current/previous/in_flight/quarantined` untouched; left in place + disclosed — pruning is a second write). **Hardened + proven same drill: wrapper must EXPORT `ENSEMBLE_SELF_ENV=dev`** (explicit marker beats auto-derive). LESSONS: `LESSONS/2026-09-30-boot-smoke-env-poison-recurrence-unset-insufficient.md`. This falsifies the 2026-09-29 "unset is enough" remediation for the boot lane on multi-install hosts.
 2. **Local PG auth drift recurrence (2nd in 2 days):** `ensemble` role password had drifted from `.env` `testpw`; re-carved identically (dev-local PG only, reversible). Owner should find what resets it. (P11 independently avoided system PG via throwaway initdb :16930 — cleaned fully.)
-3. **Pre-existing host residue (not gate-caused):** 30 stale `ae-ownertest-C.*` procs + 3 empty `D.*` tmpdirs (2026-09-29); 17 stray `/tmp/upgrade-test.*` fixtures. Cleanup commission candidate.
+3. **Pre-existing host residue (not gate-caused):** 30 stale `ae-ownertest-C.*` procs + 3 empty `D.*` tmpdirs (2026-09-29); 17 stray `<scratch>*` fixtures. Cleanup commission candidate.
 
 ## 6. Findings ledger (non-blocking; routed)
 

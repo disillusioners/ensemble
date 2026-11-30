@@ -34,8 +34,8 @@ Pack registration audit: all 6 feature packs registered in committed PACKS.md (`
 
 ## 2. Drill Stability (task item 2)
 
-- Run 1: exit 0, 9/9 checks (2 preflight + D1..D6 + live-isolation), run-dir `/tmp/ens-wake-drills/20261004T001118`.
-- Run 2: exit 0, 9/9 checks, run-dir `/tmp/ens-wake-drills/20261004T001224`.
+- Run 1: exit 0, 9/9 checks (2 preflight + D1..D6 + live-isolation), run-dir `<scratch>`.
+- Run 2: exit 0, 9/9 checks, run-dir `<scratch>`.
 - **STABLE**: normalized diff (run-ids/timestamps excluded) → 63/63 check lines identical verbatim (9 verdicts + 54 per-scenario sub-checks: D1=16, D2=10, D3=6, D4=7, D5=11, D6=4). Zero flakiness/retries/reordering.
 - Scenario content verified green: D1 restart-lane wake one-shot + api sentinel; D2 upgrade-lane terminal_outcome=commit; D3 `discord:user123` source preserved (ADR-041); D4 double-arm coalesce ONE enqueue coalesced_count=2; D5 kill-switch OFF→no record / persisted→abandoned / re-enable→no stale flood; D6 FAKE-live outright refusal (A2 token intact, state.json byte-identical).
 - Safety: live pid set unchanged across all drills (checkpoint `3321986` baseline==end); fake HOME + env scrub + preflight collision refusal ran as designed; no daemon boot / DB / network; port 8088 never touched; `git status` byte-identical pre/post. Fakehomes retained by design (drill EXIT trap is a documented no-op; evidence artifacts inside run dirs).
@@ -64,7 +64,7 @@ A/B legs: TIP = main checkout @1b75f23f; BASE = temp detached worktree @24ad2f28
 
 - Totals: services TIP 15F/2312P (4 shards) vs BASE 15F/2279P; delta 33 = the feature-new sweep test file (green at tip, absent at base — only scope asymmetry).
 - Byte-similarity: sorted diff of all 46 E-lines → 44 identical, 2 differ only by generator-object heap addresses.
-- Failure families (all committed-tree rot, NOT location/environment-attributed): phase1 JobItem-mirror status canonicalization (7); anti-drift/static-site pins (3); context-hint 0%-match render (1); legacy-status helper export (1); `service_tool_manager` KeyError 'reason' (1); `b1_wc_durable_send` VisionModelNotAllowedError stale-MagicMock fixture + hardcoded `/Users/nguyenminhkha/...` author path (2).
+- Failure families (all committed-tree rot, NOT location/environment-attributed): phase1 JobItem-mirror status canonicalization (7); anti-drift/static-site pins (3); context-hint 0%-match render (1); legacy-status helper export (1); `service_tool_manager` KeyError 'reason' (1); `b1_wc_durable_send` VisionModelNotAllowedError stale-MagicMock fixture + hardcoded `<abs-path>` author path (2).
 - **Action for dev/leader: correct the claim text — (a) and (c) never fail; the failing file is `test_job_queue_proxy_phase1.py` + the 15 services failures.**
 
 ## 5. Execution-Lane Intersection (task item 5) — EMPTY → e2e N/A

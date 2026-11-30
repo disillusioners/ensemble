@@ -7,12 +7,12 @@
 
 ## Environment anomaly (disclosure — load-bearing for leg provenance)
 
-The commissioned worktree `/home/nea/ensemble-src-wt-rogue-contain` was **deleted by an external actor mid-run** (between LEG AH completion ~00:50Z and LEG HY start ~00:51Z):
+The commissioned worktree `<worktree>` was **deleted by an external actor mid-run** (between LEG AH completion ~00:50Z and LEG HY start ~00:51Z):
 
 - LEG BF and LEG AH ran inside the commissioned worktree against its own `.venv` (cpython-3.14) — both green.
 - LEG HY first attempt crashed at pytest plugin-load (`PackageNotFoundError: No package metadata was found for pytest_asyncio`) — the venv was being deleted under the running process; directory confirmed gone at ~00:52Z. Zero tests executed on that attempt; **no pin signal lost** (crash was pre-collection).
 - `git worktree list` shows the registration as `prunable`; the **branch is intact** at `a7aec8582`; `origin/latest` unmoved at `bf4bfde6e`; branch **not yet merged** at time of check (~00:53Z). Note: the lane's own KV cleanup ruling said "delete at merge cleanup" — the deletion preceded the merge.
-- LEG HY was completed on a **byte-identical reconstruction**: `git archive a7aec8582` extracted to `/tmp/rogue-p2-gate2-hy-repro-427990` + `uv sync --frozen` (the task's sanctioned venv-repair path). Zero git mutations; zero interference with the pending finalize. The worktree's `tests/` files were clean vs HEAD at run time (foreign dirty set was `.agents/`-only), so archive bytes == the bytes BF/AH executed.
+- LEG HY was completed on a **byte-identical reconstruction**: `git archive a7aec8582` extracted to `<scratch>` + `uv sync --frozen` (the task's sanctioned venv-repair path). Zero git mutations; zero interference with the pending finalize. The worktree's `tests/` files were clean vs HEAD at run time (foreign dirty set was `.agents/`-only), so archive bytes == the bytes BF/AH executed.
 
 ## LEG BF — prod-DSN fence + DB resolution guard
 
@@ -22,7 +22,7 @@ The commissioned worktree `/home/nea/ensemble-src-wt-rogue-contain` was **delete
 - Count: **44 passed** — claim 44 = 26 `test_prod_dsn_fence.py` + 18 `test_db_resolution_guard.py` (census-exact match).
 - Wall time: 7s (pytest 1.12s).
 - Failures: none.
-- Raw output: rescued as `leg-bf-raw.txt` (orig `/tmp/rogue_p2_leg_bf_426848.txt`).
+- Raw output: rescued as `leg-bf-raw.txt` (orig `<scratch>`).
 
 ## LEG AH — port ownership + pins + holder identity
 
@@ -32,7 +32,7 @@ The commissioned worktree `/home/nea/ensemble-src-wt-rogue-contain` was **delete
 - Count: **68 passed** (commission said "record actual"). Census split: `test_port_ownership.py` 26 + `test_port_ownership_pins.py` 31 + `test_port_holder_identity.py` 11 = 68. Reconciliation note: pins(31) + holder(11) = **42 exactly** — the commission's claimed "42-passed shape verified at a7aec8582" maps to the pins+holder sub-family; `test_port_ownership.py` adds 26 beyond it.
 - Wall time: 11s (pytest 5.98s).
 - Failures: none.
-- Raw output: rescued as `leg-ah-raw.txt` (orig `/tmp/rogue_p2_leg_ah_427021.txt`).
+- Raw output: rescued as `leg-ah-raw.txt` (orig `<scratch>`).
 
 ## LEG HY — pkill overlay guard + pins
 
@@ -42,7 +42,7 @@ The commissioned worktree `/home/nea/ensemble-src-wt-rogue-contain` was **delete
 - Count: **29 passed** — claim 29 = 16 `test_pkill_overlay_guard.py` + 13 `test_pkill_overlay_pins.py` (census-exact match).
 - Wall time: 12s (pytest 2.76s).
 - Failures: none.
-- Raw output: rescued as `leg-hy-retry-raw.txt` (orig `/tmp/rogue_p2_leg_hy_retry_429901.txt`).
+- Raw output: rescued as `leg-hy-retry-raw.txt` (orig `<scratch>`).
 
 ## Collect-only census (per-file counts; no test execution)
 
@@ -58,7 +58,7 @@ The commissioned worktree `/home/nea/ensemble-src-wt-rogue-contain` was **delete
 
 ## COMMIT STATUS: BLOCKED (mechanical; evidence preserved)
 
-The instructed commit target (the worktree) was deleted mid-run, and committing to `feature/rogue-port-containment` NOW would mutate the branch tip while giter's finalize merge (drift-guard pins `latest==bf4bfde6e` + `v0.30.11==29f368431`) is pending — deliberately not done to avoid interfering with the in-flight landing. This evidence pack is rescued at `/tmp/rogue-p2-gate2-evidence-rescue-20261115T0053Z/` (this file mirrors the intended path `.agents/tester/RESULTS/2026-11-15-rogue-p2-pin-families.md`). Ready-to-apply once the dispatcher re-homes a tree:
+The instructed commit target (the worktree) was deleted mid-run, and committing to `feature/rogue-port-containment` NOW would mutate the branch tip while giter's finalize merge (drift-guard pins `latest==bf4bfde6e` + `v0.30.11==29f368431`) is pending — deliberately not done to avoid interfering with the in-flight landing. This evidence pack is rescued at `<scratch>` (this file mirrors the intended path `.agents/tester/RESULTS/2026-11-15-rogue-p2-pin-families.md`). Ready-to-apply once the dispatcher re-homes a tree:
 
 ```
 git add .agents/tester/RESULTS/2026-11-15-rogue-p2-pin-families.md && git commit --only -m "test: rogue-p2 gate 2 — pin families green evidence" -- .agents/tester/RESULTS/2026-11-15-rogue-p2-pin-families.md

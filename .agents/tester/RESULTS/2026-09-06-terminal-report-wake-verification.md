@@ -16,7 +16,7 @@ ORDER BY CASE WHEN task_type = :report_wake_task_type THEN 0 ELSE 1 END,
 `daemon/services/child_reports.py` — replaces the misleading "bus callback owns completion" log with truthful bus-is-pure-state-machine documentation; parent terminal transition rides natural PROCESS_REPORT delivery.
 
 ## 2. Pre-fix failure proof (strongest evidence — cat-b)
-Worktree pinned at parent `77ce4ae8` (daemon.__file__ real-path verified inside worktree; macOS /private/tmp resolution handled):
+Worktree pinned at parent `77ce4ae8` (daemon.__file__ real-path verified inside worktree; macOS /private`<scratch>` resolution handled):
 ```
 FAILED tests/integration/test_report_wake_priority_claim.py::TestReportWakeLane::test_report_task_claims_ahead_of_older_pending_under_saturation
 tests/integration/test_report_wake_priority_claim.py:209
@@ -53,7 +53,7 @@ E   assert 5 == 13      # older process_message id=5 won via strict FIFO; report
 `tests/unit/services/test_w5_claim_order_wc_wake.py::TestW5TwoTurnClaimOrder::test_user_msg_first_created_claimed_first_report_second_turn` FAILED at HEAD (56/57): the W5 pin asserted symmetric created_at-driven claim order ("not type-biased"); ee66f0eb deliberately makes order type-biased (PROCESS_REPORT outranks FIFO) — that IS the fix. Adjudicated intended-new-behavior; amended minimally (commit `9b0dab41`, 12+/7−, one file): both claims still asserted with identities, order flipped to report-first, comment cites the superseding contract + canonical tests. Mirror variant and all other W5/D1/pairing tests untouched; re-run 57/57 PASS.
 **Ratification needed because this changes a pinned WC-wake invariant:** user messages now claim AFTER a pending child-report task across tiers. Delivery remains exactly-once (4/4 barrier-race tests); report volume is bounded by child completions; the 7807e521 incident is precisely the case this trade-off resolves.
 
-## 6. Edge-case matrix (investigation + /tmp scratch, repo untouched)
+## 6. Edge-case matrix (investigation + `<scratch>` scratch, repo untouched)
 | Edge | Verdict | Evidence |
 |---|---|---|
 | Multi PROCESS_REPORT FIFO (tier-0 tiebreak) | 2-report case COVERED in-repo (:252-276); 3+/interleaved VERIFIED-OK by scratch (R1..R4 before M1..M3, oldest-first per tier); identical created_at = implementation-defined rowid order (SQLite) — coverage note, not a defect |

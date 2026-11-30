@@ -1,7 +1,7 @@
 # Engine Arc FLIP-PREP — Tester Gate Report (the kill-switch execution wiring; the trust-transfer legs the review council could not boot)
 
 - **Date:** 2026-11-22 · **Tester role:** dispatch-only gate
-- **Tree:** `/home/nea/ensemble-src-wt-engine-flipprep` · branch `feature/engine-killswitch-exec`
+- **Tree:** `<worktree>` · branch `feature/engine-killswitch-exec`
 - **Tips:** all legs @ `72d64e867b1eec3806810f47ac3381d4c09af4e4` (the 4-commit lane: `688042646` D3.6/D3.12 wiring → `ad0175229` F1 posture truth → `290000cbd` F2 gate ownership → `72d64e867` W1–W5 riders); the registration fold landed post-gate as `7b97bee7d`. TRUE base `8a1045c02` (v0.31.32 bump).
 - **Evidence:** `raw/2026-11-22-engine-flipprep-tester-gate/` (25 artifacts: 4 boot logs, warm-gate transcripts ×2, 12 ceremony legs, Tier-2 digests/ladder/attribution)
 

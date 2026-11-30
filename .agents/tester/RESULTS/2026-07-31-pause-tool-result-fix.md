@@ -26,18 +26,18 @@ Full regression warranted — critical infrastructure change (pause/cascade race
 
 | Pack | Instance ID |
 |------|-------------|
-| P1 (new unit race tests) | 60311c00-9e7a-41ea-82dd-e95d2677c63e |
-| P2 (new integ Phase 1) | 407e97f6-7551-4595-95c6-fc3973bdd78d |
-| P3 (new integ Phase 2) | 961e2e5c-c847-4a3b-afe7-0ffa84be0e3c |
-| P4 (existing pause regression) | dd75d2e8-a4b4-49e1-926e-2c1d77be3322 |
-| P5 (child_reports broader) | 940bed67-798f-4bda-b57a-783ee09a7df8 |
-| P6 (instance_messaging broader) | 996c5f0d-3476-45a8-b96c-caa0061844e6 |
-| P7 (pause flows broader) | 7a7ff3ac-eea3-499f-9a96-0a50e415712d |
-| P8 (lifecycle/cascade broader) | cf36288d-ec56-4daa-9787-225d544654bf |
-| P9 (task/queue/question broader) | 3efa1d8e-96cd-4cd3-b954-b23e60a22966 |
-| P10 (PostgreSQL regression) | 2415f70c-6317-4716-9014-19875d1c0cc6 |
-| Ensure concurrency | 2201a375-e4bd-45ea-bf90-be304a85eb92 |
-| Ensure static | a23443e9-cabd-43ac-8489-663c1fc9790e |
+| P1 (new unit race tests) | `<uuid>` |
+| P2 (new integ Phase 1) | `<uuid>` |
+| P3 (new integ Phase 2) | `<uuid>` |
+| P4 (existing pause regression) | `<uuid>` |
+| P5 (child_reports broader) | `<uuid>` |
+| P6 (instance_messaging broader) | `<uuid>` |
+| P7 (pause flows broader) | `<uuid>` |
+| P8 (lifecycle/cascade broader) | `<uuid>` |
+| P9 (task/queue/question broader) | `<uuid>` |
+| P10 (PostgreSQL regression) | `<uuid>` |
+| Ensure concurrency | `<uuid>` |
+| Ensure static | `<uuid>` |
 
 ## What Was Tested
 

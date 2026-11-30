@@ -1,7 +1,7 @@
 # DELTA RE-GATE — promote hand-back recovery, BUMP COMMIT B59 = 6ee363fb (v0.31.59)
 
 **Date**: 2026-11-25/26Z · **Tester gate** (cold-spawn, operating freeze) · **Lane**: promote-machinery / release cut v0.31.59
-**Worktree**: `/home/nea/ensemble-src-wt-maintsys-cut2` (branch `latest`)
+**Worktree**: `<worktree>` (branch `latest`)
 **Gated tree**: **B59 = `6ee363fb5726b42542718dc63ba280a28bc97bbd`** ("chore(release): bump version to 0.31.59"), single parent **P = `4a17398d28c1f570c76055a3b4814a8c71b202b6`** (= origin/latest integration tip — a MERGE commit, two parents `40301a5e3` + `4c252adf5`).
 **Baseline**: the committed RESULTS at the previously-gated tree `f418bdd6e` — `.agents/tester/RESULTS/2026-11-25-promote-handback-v0318-delta-regate.md`; blob `17fc6129d7ef9474dc48100d5581d0ba659d6545` — **identical at f418bdd6e, at B59, and in the worktree** (re-derived this gate).
 This report adds ONE further DOCS-ONLY commit on top of B59 (this file). No code, no test, no payload path is touched by that commit — the gate evidence for B59 carries to the tagged tree unchanged.
@@ -41,7 +41,7 @@ The commission enumerated D1–D5; I executed **all of it** and added nothing. E
 | uv.lock @ B59 | `name = "ensemble"` block, line 482 `version = "0.31.59"` | ✅ |
 | CHANGELOG.md @ B59 | line 8 `## [v0.31.59] — 2026-11-25`; line 14 `## [v0.31.58]`; line 20 `## [v0.31.56]` (strictly newer on top) | ✅ |
 | Residue | `git grep -n '0\.31\.58' B59 -- pyproject.toml daemon/__init__.py tests/test_api.py uv.lock` → rc=1, **zero hits**; same for `0\.31\.57` and `0\.31\.60` | ✅ |
-| Runtime proof (a) | under the fence: `daemon.__file__` = `/home/nea/ensemble-src-wt-maintsys-cut2/daemon/__init__.py` (INSIDE WT) and `daemon.__version__` = **`0.31.59`** (python 3.14.7) | ✅ |
+| Runtime proof (a) | under the fence: `daemon.__file__` = `<worktree>/daemon/__init__.py` (INSIDE WT) and `daemon.__version__` = **`0.31.59`** (python 3.14.7) | ✅ |
 | Runtime proof (b) | the version-asserting node is `tests/test_api.py::test_health_check` (assert at :227, enclosing `async def test_health_check(client):` at :219) → direct node run → **1 passed** in 4.39 s (pytest), 12 s wall | ✅ |
 
 Sentinels before/after: `.launcher-state` mtime `2026-11-23 16:44:36.521921185 +0000` size 96; `current` → `<LIVE>/releases/v0.31.52` — identical.
@@ -127,22 +127,22 @@ across `f418bdd6e..6ee363fb` is **EMPTY** — i.e. **no foreign delta touched an
 ### 5.1 Fence applied at run time on every leg (pack-native fences were NOT edited)
 mktemp `FAKE_HOME` + `export HOME=` (never the ambient HOME; the literal mktemp path baked into each runner via a `__FAKE_HOME__` placeholder + `sed`) · per-variable `unset` of `POSTGRES_DB/USER/PASSWORD/HOST/PORT/URL`, `PGHOST/PORT/USER/PASSWORD/DATABASE`, `DATABASE_URL`, `ENSEMBLE_DB_DSN`, `ENSEMBLE_UPGRADE_SCRIPTS_DIR`, `ENSEMBLE_LAUNCHER_STATE_FILE`, `PORT`, `DAEMON_PORT`, `OPENAI_API_KEY` (and `ADAPTIVE_SOAK_CAP_S` on 4.13) — never the `env -u POSTGRES_*` no-op · `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly (never `env -u`'d) · `ENSEMBLE_SELF_ENV=dev` · `PYTHONDONTWRITEBYTECODE=1` · `GIT_CONFIG_COUNT=1 / GIT_CONFIG_KEY_0=gc.auto / GIT_CONFIG_VALUE_0=0` (so in-pack git subprocesses inherit it) · `umask 077` · `timeout 300` outer layer on every run (pack-internal timers left enabled) · **no bare `env` anywhere**, no `#` comment inside a backslash continuation, no `env \` continuations (the por_* defect class) · every git call `-c gc.auto=0` · the `por_*` packs UNRUN · no push / promote / tag / force / branch delete-rename / lock-file removal / `rm -rf` outside mktemp · ports 8088 / 8079 / 9797 never bound or killed, no process killed by name.
 
-Fence proof printed inside every runner: `HOME=/tmp/…` (non-empty, never `/home/nea`) · `POSTGRES_NAMES=0` · `PG_NAMES=0` · the seven unsets · `BOOT_SWEEP=0 SELF_ENV=dev`. A void check was in force: a run whose `HOME` printed empty or `/home/nea` was to be discarded and redone.
+Fence proof printed inside every runner: `HOME=<scratch>…` (non-empty, never `<abs-path>`) · `POSTGRES_NAMES=0` · `PG_NAMES=0` · the seven unsets · `BOOT_SWEEP=0 SELF_ENV=dev`. A void check was in force: a run whose `HOME` printed empty or `<abs-path>` was to be discarded and redone.
 
 ### 5.2 Sentinels — byte-identical before AND after every leg
 - `<LIVE>/.launcher-state` → `mtime=2026-11-23 16:44:36.521921185 +0000 | size=96`
 - `readlink -f <LIVE>/current` → `<LIVE>/releases/v0.31.52`
 - WT `HEAD` = `6ee363fb5726b42542718dc63ba280a28bc97bbd` (B59) before and after every leg.
 - WT `git status --porcelain --untracked-files=all` EMPTY before and after every leg; no tracked file modified.
-- `git worktree list | wc -l` unchanged across the gate's legs (110 → 110); no worktree registered by this lane; no `/tmp`-rooted worktree belongs to this lane (the 2 present — `/tmp/wt-base-c2`, `/tmp/wt-stage-v03155` — belong to other lanes).
-- `/home/nea/ensemble-src` and the three fix worktrees and the stage worktree were never touched. The live install was read-only (names + stat on two sentinels); `state.json`, the journal and everything else under it were never read or written.
+- `git worktree list | wc -l` unchanged across the gate's legs (110 → 110); no worktree registered by this lane; no `<scratch>`-rooted worktree belongs to this lane (the 2 present — `<scratch>`, `<scratch>` — belong to other lanes).
+- `<abs-path>` and the three fix worktrees and the stage worktree were never touched. The live install was read-only (names + stat on two sentinels); `state.json`, the journal and everything else under it were never read or written.
 
 ### 5.3 Disclosed deviations (all in the safe direction)
 1. **D1 runtime leg**: one earlier attempt was VOIDED (pytest rc=4 = node-not-found — the worker's detector matched `def ` but not `async def `, so it resolved to a fixture). The worker corrected the detector and re-ran fence-clean; the clean re-run is the authoritative result.
-2. **4.1b / 4.14 briefs carried two wrong premises about the host, corrected by measurement**: (a) the worktree count is **110**, not the 109 stated in the brief — unchanged before/after each run; (b) `worktree list | grep -c /tmp/` is **2, not 0** — those two worktrees belong to other lanes. The enforced invariant in both legs was "UNCHANGED + empty diff", which held.
+2. **4.1b / 4.14 briefs carried two wrong premises about the host, corrected by measurement**: (a) the worktree count is **110**, not the 109 stated in the brief — unchanged before/after each run; (b) `worktree list | grep -c <scratch>` is **2, not 0** — those two worktrees belong to other lanes. The enforced invariant in both legs was "UNCHANGED + empty diff", which held.
 3. **4.12 ran 6 times, not 3**: the third run reproduced the registered L8b boundary flake, and PACKS.md:1719 requires a re-run before a red there is read as a regression — three further runs were executed (all clean). The commissioned 3× tally is runs 1–3; runs 4–6 are the flake isolation.
 4. **4.13** emitted one benign pack-internal stderr line (`tests/test_adaptive_soak.sh:587` — a first write into a not-yet-created stub dir; the following write succeeds). Pre-existing, filed, not fixed.
-5. **4.12** leaked 6 throwaway fixture dirs (`/tmp/hbv-l11.*`, 8 → 14) — the pack's known hygiene defect (one per run, `:723`). Nothing outside the mktemp dirs was removed.
+5. **4.12** leaked 6 throwaway fixture dirs (`<scratch>*`, 8 → 14) — the pack's known hygiene defect (one per run, `:723`). Nothing outside the mktemp dirs was removed.
 6. **Three workers** reported "PACKS.md not registered" from a repo-root lookup; PACKS.md lives at `.agents/tester/PACKS.md` and the recon proved **all 14 packs registered with ≥1 row** (row counts 1–11 each; the L8b rule at :1719; `serving_green-4`/`supervision-33` at :5736-5737). Informational only.
 7. **Additive out-of-repo writes** (disclosed, no repo mutation): the P11 worker recorded POK row `p11-01-span-base-nonmerge-bump` (the span-base invariant) and filed `skill_feedback` on `test-pack-execution`; several workers filed skill feedback. The 4.10 worker's run log was leak-scanned: zero hits for `OPENAI_API_KEY`, `sk-`, `postgres://`, `postgresql://`, `password`, `SYSTEM_ENCRYPTION_KEY`.
 8. **Report-format note**: none of the shell packs emits a literal `RESULT: PASS` token — each prints its own tally line; the verdicts above are the packs' own summary lines + rc, quoted verbatim. The one pack that DOES emit `RESULT:` is the repro harness (`RESULT: PASS`).
@@ -161,8 +161,8 @@ The only change on top of B59 made by this gate is **this file** (`.agents/teste
 2. 🟡 **Shape-1 vacuity is a property of HEAD being the merge, not of "the bump".** A gate at a non-merge HEAD (a bump commit) gets a NON-vacuous shape 1 — here it judged the 5-file bump delta and passed. Gate recipes should state the MEASURED span base (`git rev-list --first-parent --merges -1 HEAD`) instead of assuming "HEAD..HEAD". (Recorded as POK `p11-01-span-base-nonmerge-bump`.)
 3. 🟡 **The L8b 1-second boundary flake reproduced at B59** (1 of 6 runs) after NOT reproducing in the predecessor's 3 runs. It is the registered flake and did not reproduce in the 3 re-runs, so it is not a regression — but it is live: a future single red there must still be re-run before being read as a regression. The pack's 1-second tolerance remains the weakest timing margin in the lane.
 4. 🟡 **The `frontend/` allowlist pin (P11's single red) is not in QUARANTINE.md** — it lives in the tester RESULTS ledger + PACKS.md (predecessor residual, unchanged).
-5. 🟡 **`handback_verify_budget_test.sh` leaks one `/tmp/hbv-l11.*` dir per run** (6 leaked in this gate) and has **no inner timeout layer** — routed to the pack owner.
-6. 🟢 Pre-existing `/tmp` litter from earlier lanes was left untouched (not this gate's).
+5. 🟡 **`handback_verify_budget_test.sh` leaks one `<scratch>*` dir per run** (6 leaked in this gate) and has **no inner timeout layer** — routed to the pack owner.
+6. 🟢 Pre-existing `<scratch>` litter from earlier lanes was left untouched (not this gate's).
 7. 🟢 `tests/test_adaptive_soak.sh:587`'s benign stderr line is pre-existing and unrelated to this lane.
 
 ---

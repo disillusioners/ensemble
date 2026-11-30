@@ -1,4 +1,4 @@
-# Preserved from /tmp/mw-replay/replay.py (instance 6953dce2, gate 2026-09-19, branch feature/mission-watch-toolset @ 0b504b5e)
+# Preserved from <scratch> (instance 6953dce2, gate 2026-09-19, branch feature/mission-watch-toolset @ 0b504b5e)
 # Ad-hoc SQLite tool-layer incident-replay harness — R1-R4 all PASS
 
 #!/usr/bin/env python3
@@ -37,7 +37,7 @@ Constraints honoured:
   * NO pytest suite execution — standalone script.
 
 Dual-layer timeout: ``signal.alarm(280)`` (inner guard) + the caller wraps
-this script in ``timeout 300 uv run python /tmp/mw-replay/replay.py``.
+this script in ``timeout 300 uv run python <scratch>``.
 """
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ signal.alarm(WATCHDOG_SECONDS)
 
 # ── Repo path resolution (must mirror tests/unit/tools/test_mission_watch_tools.py) ──
 REPO_ROOT = Path(
-    "/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble"
+    "<abs-path>"
 )
 
 
@@ -880,7 +880,7 @@ def main() -> int:
 
     for name, fn in scenarios:
         _stamp(f"Starting scenario {name}")
-        db_path = Path(f"/tmp/mw-replay/r{name[-1]}.sqlite")
+        db_path = Path(f"<scratch>{name[-1]}.sqlite")
         # Ensure clean state per scenario.
         for ext in ("", "-wal", "-shm"):
             p = Path(str(db_path) + ext)
@@ -892,7 +892,7 @@ def main() -> int:
         _stamp(f"Scenario {name}: {verdict}")
 
     # Dump full JSON evidence for the RESULTS report.
-    evidence_path = Path("/tmp/mw-replay/evidence.json")
+    evidence_path = Path("<scratch>")
     evidence = {
         "scenarios": SCENARIO_RESULTS,
         "details": SCENARIO_DETAILS,

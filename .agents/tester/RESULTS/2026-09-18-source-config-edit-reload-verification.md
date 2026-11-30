@@ -8,7 +8,7 @@
   `M daemon/routers/schedules.py` · `M daemon/routers/sources.py` · `M daemon/sources/base.py` · `M daemon/sources/registry.py` · `A tests/test_source_config_edit_reload_bugfix.py`
 - **Reviewer**: APPROVED prior to gate.
 - **Method**: 8 workers, every run `uv run python -m pytest` from worktree root (bare `pytest` never invoked), dual-layer timeout (`timeout 300` wrapper + repo per-test pytest-timeout), READ-ONLY mandate (0 fixes, 0 production changes, 0 staging). Drift check (`git rev-parse --abbrev-ref HEAD` + short sha) before/after every git session on all workers — pinned `feature/fix-source-config-edit-reload` / `581b15ea` throughout.
-- **Throwaway worktrees** (repo convention, main worktree never checked out/stashed/reset): `/tmp/ens-wt-scer-base-a6442bff`, `/tmp/ens-wt-scer-reds-a6442bff`, `/tmp/ens-wt-scer-mid-28179686` — all removed and verified gone (`git worktree list` clean). Foreign dirt in main worktree (11 disclosed entries) untouched; porcelain snapshots byte-identical before/after.
+- **Throwaway worktrees** (repo convention, main worktree never checked out/stashed/reset): `<scratch>`, `<scratch>`, `<scratch>` — all removed and verified gone (`git worktree list` clean). Foreign dirt in main worktree (11 disclosed entries) untouched; porcelain snapshots byte-identical before/after.
 
 ## VERDICT: ✅ PASS — SHIP
 
@@ -33,7 +33,7 @@
 - Router-level end-to-end symptom pin green: `test_router_start_source_uses_edited_config_after_stop` (#12).
 
 ### 1b. BASE @ a6442bff — 12F/4P (EXACT match to prediction)
-- Method: throwaway worktree `git worktree add --detach /tmp/ens-wt-scer-base-a6442bff a6442bff`; suite copied in as UNTRACKED file (never committed); `uv sync` warm-up; timed run same command; worktree removed after.
+- Method: throwaway worktree `git worktree add --detach <scratch> a6442bff`; suite copied in as UNTRACKED file (never committed); `uv sync` warm-up; timed run same command; worktree removed after.
 - Result: **12 failed / 4 passed in 1.39s**, exit 1.
 
 ### Base-compare table (16 rows)
@@ -116,11 +116,11 @@
 ```
 # T1a HEAD
 timeout 300 uv run python -m pytest tests/test_source_config_edit_reload_bugfix.py -v
-# T1b BASE (throwaway worktree /tmp/ens-wt-scer-base-a6442bff @ a6442bff, suite copied untracked)
+# T1b BASE (throwaway worktree <scratch> @ a6442bff, suite copied untracked)
 timeout 300 uv run python -m pytest tests/test_source_config_edit_reload_bugfix.py -v
-# T2 INTERMEDIATE (worktree /tmp/ens-wt-scer-mid-28179686 @ 28179686, HEAD suite copied as ..._head16.py)
+# T2 INTERMEDIATE (worktree <scratch> @ 28179686, HEAD suite copied as ..._head16.py)
 timeout 300 uv run python -m pytest "tests/test_source_config_edit_reload_bugfix_head16.py::test_scheduler_pause_resume_round_trip_regression" "tests/test_source_config_edit_reload_bugfix_head16.py::test_scheduler_start_after_boot_skip_rebuilds_adapter" "tests/test_source_config_edit_reload_bugfix_head16.py::test_stop_adapter_evicts_before_persisting_status" "tests/test_source_config_edit_reload_bugfix_head16.py::test_scheduler_start_when_adapter_already_running_is_idempotent" -v --tb=short
-# T3c BASE known-reds (worktree /tmp/ens-wt-scer-reds-a6442bff @ a6442bff)
+# T3c BASE known-reds (worktree <scratch> @ a6442bff)
 timeout 300 uv run python -m pytest "tests/test_api.py::test_send_message_success" "tests/test_api.py::test_global_exception_handler" -v --tb=short
 # T3a-1 HEAD neighborhood (15 files)
 timeout 300 uv run python -m pytest tests/test_discord_adapter.py tests/test_scheduler_adapter.py tests/test_scheduler_api.py tests/test_scheduler_instance_mode.py tests/test_slack_adapter.py tests/test_source_formatter_edge_cases.py tests/test_source_formatters.py tests/test_sources_circuit_breaker.py tests/test_sources_dispatcher.py tests/test_sources_mapper.py tests/test_sources_persistence.py tests/test_sources_registry.py tests/test_sources_system_fix.py tests/test_telegram_adapter.py tests/unit/routers/test_source_reservation.py -q --tb=short

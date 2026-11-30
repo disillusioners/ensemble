@@ -55,7 +55,7 @@
 ## Live >125s Test (test-plan item 8)
 
 - **llm.ensem.dev (CF-proxied, the actual 524 path): DONE** — stream:true TTFB **0.229s**, 22 incremental SSE chunks (no proxy buffering), clean `[DONE]`; comparison stream:false TTFB 1.582s = zero bytes until completion. Byte-flow precondition for surviving CF 125s **validated on the production path**.
-- **localhost:4123: SKIPPED** — connection refused, backend offline. Honest skip.
+- **`<host>`:`<port>`: SKIPPED** — connection refused, backend offline. Honest skip.
 - Not attempted: an actual >125s generation (no need — TTFB + incremental flow is the mechanism-level proof).
 
 ## Findings Requiring Developer Attention

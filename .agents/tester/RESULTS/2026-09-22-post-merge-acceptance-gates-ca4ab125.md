@@ -1,8 +1,8 @@
 # Post-Merge Acceptance Gates — latest @ ca4ab125 (midflight-qa-channel merge)
 
-**Date:** 2026-09-22 (13:14–13:41 UTC) · **Target:** `/home/nea/ensemble-src`, branch `latest` @ `ca4ab1259428e42a42bf005bf2283023a4c6cf1e` (2-parent --no-ff merge: `b024bb09` v0.13.10 lineage + `56248e9c` feature/midflight-qa-channel tip, 18 commits)
+**Date:** 2026-09-22 (13:14–13:41 UTC) · **Target:** `<abs-path>`, branch `latest` @ `ca4ab1259428e42a42bf005bf2283023a4c6cf1e` (2-parent --no-ff merge: `b024bb09` v0.13.10 lineage + `56248e9c` feature/midflight-qa-channel tip, 18 commits)
 **Verdict: ✅ ALL GATES PASS — ZERO merge-caused failures.** Both guarantee sets survive simultaneously on the merged base: (A) v0.13.10 result-arm (EventKind.JOB_COMPLETED + content stamping + resolver surfacing + ERROR extraction) and (B) Q&A channel (5 QA event kinds + pause-deadlock resolution + wedge guard).
-**Read-only mission honored:** HEAD pinned `ca4ab125` before/after by every worker; no branch switch, no code edits, no commits, no push/tag; ports 9797 (live) / 7979 (demo) untouched (PIDs 30696 / 540168 stable across all legs); worktree `/home/nea/ensemble-worktrees/qa-channel` untouched; no servers left running (8079 + mock-LLM 4124 verified freed after each daemon leg).
+**Read-only mission honored:** HEAD pinned `ca4ab125` before/after by every worker; no branch switch, no code edits, no commits, no push/tag; ports 9797 (live) / 7979 (demo) untouched (PIDs 30696 / 540168 stable across all legs); worktree `<abs-path>` untouched; no servers left running (8079 + mock-LLM 4124 verified freed after each daemon leg).
 
 ## Workers (12 dispatches, 0 re-dispatches)
 recon `f5cb2c57` · g1a `b8d44b50` · g1b `f18d6cb3` · g1c `3d9ab4f7` · g1d `9c6f081a` · g1e `302da102` · g2a `82142dff` · g2c `014f822f` · adjA `ea60a6f3` · adjB `248b2c43` · adjC `0657e27c` · g2b `45694bfa`
@@ -54,7 +54,7 @@ Verbatim tracebacks for the three deterministic pre-existing failures captured i
 
 ## GATE 2 — v0.13.10 acceptance + four emission surfaces: **PASS (30/30 + Intent5 1/1, 4/4 surfaces baseline-equivalent)**
 
-**Acceptance pack re-run (mock layer, no daemon):** `RESULT: PASS-WITH-SKIP (mock layer PASS; intent5=SKIPPED: Daemon not running at localhost:8079)` — exit 0, **30/30** in 4.49s (15+15 across `test_job_result_summary_and_gate.py` + `test_round2_council_fixes.py`). All 4 intent points green. Skip shape = the pack's documented F5 contract.
+**Acceptance pack re-run (mock layer, no daemon):** `RESULT: PASS-WITH-SKIP (mock layer PASS; intent5=SKIPPED: Daemon not running at <host>:<port>)` — exit 0, **30/30** in 4.49s (15+15 across `test_job_result_summary_and_gate.py` + `test_round2_council_fixes.py`). All 4 intent points green. Skip shape = the pack's documented F5 contract.
 
 **Intent5 live-mock leg (sanctioned `./dev_with_mock.sh` on 8079, mock LLM on 4124):** livez 200 at t=2.1s; **Intent5 1/1 in 12.94s** (baseline 12.96s — noise-level drift). Per-surface vs v0.13.10 baseline (93804b1b-era, all-green incl. DB row non-null):
 
@@ -74,7 +74,7 @@ Safety note: the F1 env-guard refused the worker's first Intent5 attempt (ambien
 
 ## GATE 3 — Boot gate: **BOOT-PASS**
 
-- ensure.md citations: Release-Gate prerequisite line 37 (`./dev.sh`, health at localhost:8079), line 38 (SSL unset), Core #4 static (dev.sh:99/102 `--timeout-graceful-shutdown 10` present).
+- ensure.md citations: Release-Gate prerequisite line 37 (`./dev.sh`, health at `<host>`:`<port>`), line 38 (SSL unset), Core #4 static (dev.sh:99/102 `--timeout-graceful-shutdown 10` present).
 - Scrubbed boot (`env -u POSTGRES_* -u DATABASE_URL`, `SSL_CERT_FILE= SSL_CERT_DIR=`): port 8079 verified free pre-boot → **livez 200 at t=3s** `{"status":"alive","version":"0.13.10"}` (self-ID pre-bump — informational, no version commit on the merged tip), **readyz 200 all-green** (database/queue_freshness/services true), `Application startup complete`. DB resolved = **ensemble_dev @ localhost** (connection rows verified) — scrub proven load-bearing; the known SQLite-migration `20260714_000001` adjudication path was not even exercised (dev resolves PG).
 - Teardown: process tree collected (pgrep -P), every PID port-verified 8079 before TERM; 8079 freed; 9797/7979 untouched (PIDs stable).
 - Corroboration: `boot_probes_unit_test` **75/75**; import sweep of all **22 merge-diff-touched production modules** → `IMPORT_SWEEP_OK` (0 ImportError).

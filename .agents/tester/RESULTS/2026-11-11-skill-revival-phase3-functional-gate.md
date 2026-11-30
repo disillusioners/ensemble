@@ -90,7 +90,7 @@ Canonical HEAD `0138952876bb456f63417e040884ab28761c9835` (detached confirmed) u
 | `c024ef7f` | salvage + adjudication + diffs | delivered (incl. self-caught vacuous-digest bug, fixed pre-report) |
 | `a9230d16` | merged-shape 4-arm verify | delivered, no shared-state writes |
 
-## Evidence (session-scoped, `/tmp`): `gate3-base-results/` · `gate3-head-digests/` · `gate3-salvage/{results,evidence}/` · `gate3-mut-backup/`
+## Evidence (session-scoped, `<scratch>`): `gate3-base-results/` · `gate3-head-digests/` · `gate3-salvage/{results,evidence}/` · `gate3-mut-backup/`
 Digest sha256s + counts above are the durable fingerprints. All scratch worktrees removed (`git worktree list` gate3-free); feature worktree porcelain 0; canonical untouched; no commits/pushes/tags by any lane except this RESULTS/LESSONS commit.
 
 ## Overall Status

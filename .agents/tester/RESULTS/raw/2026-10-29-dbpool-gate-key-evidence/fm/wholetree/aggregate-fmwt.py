@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """FM4: aggregate chunk summaries + extract FAILED/ERROR ids from all chunk logs.
 
-Mirrors /tmp/tdbp-wtbase/aggregate.py + extract_failures.py (byte-compatible
+Mirrors <scratch> + extract_failures.py (byte-compatible
 id extraction: longest-prefix match against the chunk's id list).
 Writes: failed.fmwt.raw.tsv, failed.fmwt.txt (bare sorted dedup ids),
 aggregate.fmwt.summary.txt.
 """
 import collections, glob, hashlib, os, re, subprocess
 
-OUT = "/tmp/tdbp-fm4"
-WT = "/home/nea/ensemble-src-wt-tdbp-fmwt"
+OUT = "<scratch>"
+WT = "<worktree>"
 KEYS = ("passed", "failed", "error", "errors", "skipped", "xfailed", "xpassed", "warnings")
 
 # ---- chunk status from driver.status ----
@@ -105,7 +105,7 @@ def sha(p):
 lines = []
 lines.append("=== FM4 whole-tree leg — merged tree 6947cc2b8 — aggregate summary ===")
 lines.append(f"worktree: {WT}")
-lines.append("interpreter: /home/nea/ensemble-src/.venv/bin/python (pytest 9.0.2)")
+lines.append("interpreter: <canonical-venv> (pytest 9.0.2)")
 lines.append("census: 31150 collected (of 32259; 1109 deselected) — house --ignore x2 at census")
 lines.append(f"ids_executed: {ids_total}   accounted(p+f+e+s+xf+xp): {accounted}   delta: {ids_total - accounted}")
 lines.append("")

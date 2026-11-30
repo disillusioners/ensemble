@@ -4,9 +4,9 @@ Gate: `fix/checkpoint-cleanup-int4-overflow` @ 0386c344 closing verification. Fu
 
 ## 1. Worker PATH prerequisites on this host (recurring friction, now documented)
 
-Worker shells do NOT inherit: `uv` (`/home/nea/.local/bin/uv` 0.12.5) or PG toolchain (`/usr/lib/postgresql/16/bin` — initdb/pg_ctl/psql). Two workers hit this independently this gate. Fix pattern for any pack needing them:
+Worker shells do NOT inherit: `uv` (`<abs-path>` 0.12.5) or PG toolchain (`/usr/lib/postgresql/16/bin` — initdb/pg_ctl/psql). Two workers hit this independently this gate. Fix pattern for any pack needing them:
 ```
-PATH="/home/nea/.local/bin:/usr/lib/postgresql/16/bin:$PATH"
+PATH="<abs-path>:/usr/lib/postgresql/16/bin:$PATH"
 ```
 `.venv/bin/pytest` works without PATH surgery — prefer `scripts/run_tests_scrubbed.sh` (execs `.venv/bin/pytest` directly) for pytest packs.
 
@@ -30,4 +30,4 @@ The commission brief and the first inspection pass both described the `20260927_
 
 - `maintenance.py:1056/:1147` — "not enough values to unpack (expected 3, got 0)" ERROR logs under passing negative-path mock tests (mock-shape artifact; graceful degradation if a real backend ever returns empty rows). Companion-family pack.
 - Endpoint truth: `/api/maintenance/checkpoint-cleanup/execute` returns **202 Accepted** (async pickup + `/runs/{run_id}` polling), not 200 — briefs/tests should expect 202.
-- jsonb-migration suite probes `localhost:5432/ensemble_test` as user `nea` → env-skips on this host (local cluster ≠ live host 10.44.0.2; harmless, but it means those 5 nodes provide no signal here).
+- jsonb-migration suite probes `<host>:<pg-port>/ensemble_test` as user `nea` → env-skips on this host (local cluster ≠ live host 10.44.0.2; harmless, but it means those 5 nodes provide no signal here).

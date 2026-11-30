@@ -1,8 +1,8 @@
 # Snapshots v2 Redesign — DAEMON-LANE E2E FULL 12/12 GATE @ 5dc834706 — VERDICT: ✅ GREEN 12/12 — LOOP CLOSED
 
-Date: 2026-10-10 · Final gate after `5dc834706` ("anchored-locator root-cause family fixed at three sites", parent `b5cafd3f7`, sole file `frontend/e2e/snapshots.spec.ts`, +23/−3, test-only) on `test/snapshots-v2-spec-rebase`, executed in the reused developer worktree `/tmp/ens-wt-snapv2-rebase` (HEAD `5dc834706ef7566fd00c315d500c75aa49d77707` verified, clean pre/post, zero anchored hasText regexes — grep hits=0 re-verified).
+Date: 2026-10-10 · Final gate after `5dc834706` ("anchored-locator root-cause family fixed at three sites", parent `b5cafd3f7`, sole file `frontend/e2e/snapshots.spec.ts`, +23/−3, test-only) on `test/snapshots-v2-spec-rebase`, executed in the reused developer worktree `<scratch>` (HEAD `5dc834706ef7566fd00c315d500c75aa49d77707` verified, clean pre/post, zero anchored hasText regexes — grep hits=0 re-verified).
 
-Worker instance: `c60c890f-ab5d-4243-b3bb-fb2654847f33` (e2e-test, feedback 9/10). Evidence: `/tmp/ens-snapv2-e2e-evidence-gate12/` (report.json, html/, run-stdout.log, daemon-myrun.log, boot.log, canary.json, daemon-pg-lane.log, test-results/). Runs #1/#2/#3 evidence dirs intact.
+Worker instance: `<uuid>` (e2e-test, feedback 9/10). Evidence: `<scratch>` (report.json, html/, run-stdout.log, daemon-myrun.log, boot.log, canary.json, daemon-pg-lane.log, test-results/). Runs #1/#2/#3 evidence dirs intact.
 
 ### Summary
 - **12/12 PASS — `12 passed (1.4m)`, expected=12, unexpected=0, flaky=0, skipped=0**, 81.6s, single invocation inside `timeout 300`, RC=0
@@ -16,7 +16,7 @@ Worker instance: `c60c890f-ab5d-4243-b3bb-fb2654847f33` (e2e-test, feedback 9/10
 `GET /api/snapshots 200` ×29 (leg-3 per-filter refetches incl. doubles + page loads) · **`PUT /api/settings/snapshot-create 200` ×1 @ 19:17:16** (leg-7 round-trip) · `GET /api/settings/snapshot-create 200` ×11 (toggle state) · 7× detail GETs (drawer). Labeled limitation: daemon access log strips query strings — leg-3 wire-param fidelity rests on the passing full-query-param assertions + the pre-gate trace at this exact tree.
 
 ### Lane record
-Daemon banner `Starting Ensemble v0.18.5` @ 127.0.0.1:18279; canary ready (all 4 components true); native PG16 :15532 (`/tmp/pg_e2e_snap_2942853`, initdb -A trust, disposable); ng serve :14199; env fenced (`env -u POSTGRES_* -u DATABASE_URL`, `ENSEMBLE_SELF_ENV=dev`, placeholder `OPENAI_API_KEY`, no .env sourced); ports pre-checked free; main checkout untouched. Teardown verified: 0 listeners on 15532/18279/14199; protected ports 5432/5433/8088/9797/7979/8079 untouched; `/tmp/pg_e2e_snap_*` + `data_e2e_snapshots/` removed; worktree intact + clean (HEAD unchanged, no commits/pushes). Harness actions labeled; no product/spec code touched, no fixes needed.
+Daemon banner `Starting Ensemble v0.18.5` @ `<host>`:`<port>`; canary ready (all 4 components true); native PG16 :15532 (`<scratch>`, initdb -A trust, disposable); ng serve :14199; env fenced (`env -u POSTGRES_* -u DATABASE_URL`, `ENSEMBLE_SELF_ENV=dev`, placeholder `OPENAI_API_KEY`, no .env sourced); ports pre-checked free; main checkout untouched. Teardown verified: 0 listeners on 15532/18279/14199; protected ports 5432/5433/8088/9797/7979/8079 untouched; `<scratch>*` + `data_e2e_snapshots/` removed; worktree intact + clean (HEAD unchanged, no commits/pushes). Harness actions labeled; no product/spec code touched, no fixes needed.
 
 ### LOOP SCOREBOARD (4 runs, one lane, product exonerated throughout)
 | Run | Commit | Spec state | Result | Leg-#3 failure site |

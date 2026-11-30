@@ -1,8 +1,8 @@
 # Staged Verification — Release v0.25.5 (2026-10-20)
 
-**Staging:** `/home/nea/agents-ensemble/releases/v0.25.5` · `staged_at 2026-10-20T00:14:37Z` · `stage.sh` exit 0 (live mode, `ENSEMBLE_ROLLBACK_SAFE=1` — legitimate: migration delta vs v0.25.4 verified EMPTY).
-**Provenance source:** merge `fadf1f69c25a2c464edc800cf55aad340b1d76f2` (--no-ff, 9 branch commits `6ed385752..7592d35ff`) → bump `b85804a152c3…` (chore(release): bump version to 0.25.5). Both pushed to origin; tag `v0.25.5` local-only (`cb160cac54df9bdb8919b6c825dbb6cb74b0bca9` → `b85804a15…`); `git ls-remote origin refs/tags/v0.25.5` **EMPTY**. Audit-trail branch `fix/job-scoped-answer-resolution` pushed, local branch + fix worktree removed; staging worktree `/home/nea/ensemble-src-wt-stage-v0255` RETAINED so sidecars survive the promote ceremony (closes the v0.25.2 sidecar-loss lesson).
-**Runner / fences:** all hashing + git inspection in MAIN checkout + stage worktree; read-only throughout — no DB sessions, no daemon starts, no `systemctl`, no signals, no writes outside `/tmp/jaaf-s{1,2}/`. Stage-2 boot smoke: scrub → source main-dev `.env` (POSTGRES_DB=ensemble_dev asserted), FAKE_HOME=mktemp+escape, port 8079 verified free before, freed after, TERM only the exact child PID (triple-verified own binary + own port + own env).
+**Staging:** `<abs-path>` · `staged_at 2026-10-20T00:14:37Z` · `stage.sh` exit 0 (live mode, `ENSEMBLE_ROLLBACK_SAFE=1` — legitimate: migration delta vs v0.25.4 verified EMPTY).
+**Provenance source:** merge `fadf1f69c25a2c464edc800cf55aad340b1d76f2` (--no-ff, 9 branch commits `6ed385752..7592d35ff`) → bump `b85804a152c3…` (chore(release): bump version to 0.25.5). Both pushed to origin; tag `v0.25.5` local-only (`cb160cac54df9bdb8919b6c825dbb6cb74b0bca9` → `b85804a15…`); `git ls-remote origin refs/tags/v0.25.5` **EMPTY**. Audit-trail branch `fix/job-scoped-answer-resolution` pushed, local branch + fix worktree removed; staging worktree `<worktree>` RETAINED so sidecars survive the promote ceremony (closes the v0.25.2 sidecar-loss lesson).
+**Runner / fences:** all hashing + git inspection in MAIN checkout + stage worktree; read-only throughout — no DB sessions, no daemon starts, no `systemctl`, no signals, no writes outside `<scratch>{1,2}/`. Stage-2 boot smoke: scrub → source main-dev `.env` (POSTGRES_DB=ensemble_dev asserted), FAKE_HOME=mktemp+escape, port 8079 verified free before, freed after, TERM only the exact child PID (triple-verified own binary + own port + own env).
 
 ## VERDICT: 🟡 PASS-WITH-NOTES — payload integrity + ancestry + boot smoke ALL PASS; 3 disclosed operational notes below, none affecting the staged artifact.
 
@@ -73,10 +73,10 @@ FE sidecar: same `git_head`, `git_dirty:false`, `build_at 2026-10-20T00:05:31Z`,
 
 | Check | Value | Verdict |
 |---|---|---|
-| `readlink -f /home/nea/agents-ensemble/current` | `releases/v0.25.3` | ✅ PASS — not flipped to v0.25.5 |
+| `readlink -f <abs-path>` | `releases/v0.25.3` | ✅ PASS — not flipped to v0.25.5 |
 | `releases/state.json` | `current=v0.25.3`, `previous=v0.25.1`, `in_flight=null`, `pending_op=null`, `pending_restart=null`, `pending_actions={}`, `pending_wakes={}`, `quarantined=[]`; **mtime `2026-10-19 18:00:20Z`** | ✅ PASS — last event = v0.25.3 `supervision_boot` epoch; **zero 2026-10-20 entries** |
 | `ls releases/` | `v0.25.1 v0.25.2 v0.25.3 v0.25.4 v0.25.5` | ✅ PASS — all 5 present (v0.25.0 evicted per keep-3, expected) |
-| Live daemon continuity (read-only) | PID **969387**, started **2026-10-19T17:59:58Z** (`/proc/969387/stat` field 22 = 3,803,789 ticks @ CLK_TCK 100; btime 1,792,394,761), uptime 6h27m, cmdline `/home/nea/agents-ensemble/current/ensemble-prod`, `:9797` listener | ✅ PASS — **continuous, zero `systemctl`, zero signals** |
+| Live daemon continuity (read-only) | PID **969387**, started **2026-10-19T17:59:58Z** (`/proc/969387/stat` field 22 = 3,803,789 ticks @ CLK_TCK 100; btime 1,792,394,761), uptime 6h27m, cmdline `<abs-path>`, `:9797` listener | ✅ PASS — **continuous, zero `systemctl`, zero signals** |
 | Tag `v0.25.5` (local-only) | object `cb160cac54df9bdb8919b6c825dbb6cb74b0bca9` → `b85804a15…`; `git ls-remote origin refs/tags/v0.25.5` **EMPTY** | ✅ PASS |
 | Pre-promote gate | `journalctl -t ensemble-treecheck --since "-10 min"` → `-- No entries --` | ✅ PASS — green |
 | Files in `releases/v0.25.5/` modified | **0** | ✅ PASS — staged payload byte-stable, not promoted |
@@ -104,11 +104,11 @@ Boot path chosen: **C (fallback)** after `ensemble_dev ` ``ensemble_sandbox`` ab
 ## 6. Discipline + fences honored
 
 - **Env scrub (every command, from the first):** full 12-var ambient scrub (`POSTGRES_*`, `DATABASE_URL`, `ENSEMBLE_*`, `SSL_*`) — ambient verifiably carries live-prod poison in agent shells; the v0.25.5 path-C boot required `POSTGRES_DB=ensemble_dev` AND verified-asserted before any connection.
-- **No live-shaped paths:** FAKE_HOME via `mktemp -d /tmp/jaaf-s2-home.XXXXXX`, escape-guard for every `rm -rf`; only `ensemble_dev` (the sanctioned dev DB) written, and the writes were the standard boot state rows the dev lane always produces (here: zero instance/task/message-queue writes — boot was a clean ensure + probe cycle).
+- **No live-shaped paths:** FAKE_HOME via `mktemp -d <scratch>`, escape-guard for every `rm -rf`; only `ensemble_dev` (the sanctioned dev DB) written, and the writes were the standard boot state rows the dev lane always produces (here: zero instance/task/message-queue writes — boot was a clean ensure + probe cycle).
 - **No `systemctl`, no signals to live:** live PID 969387 untouched throughout. Boot only TERMed its own PID after triple verification.
 - **No `pytest -x`, no broad commands:** SV-1 ran no pytest at all; SV-2 ran no pytest.
 - **Every "N passed/M deselected" claim names files:** n/a for SV-1 (no pytest); SV-2 boot asserted specific livez/readyz status codes + version + banner line.
-- **Sidecar retention:** staging worktree `ensemble-src-wt-stage-v0255` retained for the promote ceremony — the attestation is durable until promote; closes the v0.25.2 lesson.
+- **Sidecar retention:** staging worktree `<worktree>` retained for the promote ceremony — the attestation is durable until promote; closes the v0.25.2 lesson.
 
 ## Disclosed notes (none weakening the verdict)
 
@@ -129,6 +129,6 @@ None. All 6 commission items executed; payload integrity + ancestry + no-promote
 
 ## Evidence
 
-`/tmp/jaaf-s1/` — 29 files (hashes.txt · migration.txt · ancestry.txt · sidecar.json · nopromote.txt + 24 raw per-step outputs).
-`/tmp/jaaf-s2/` — EVIDENCE.md, boot.log, livez.final, readyz.final, ss_before/during/after.txt, ps_before/during/after.txt, baseline_counts.txt, after_counts.txt, provisioning probe scripts + outputs.
-Stage worktree `/home/nea/ensemble-src-wt-stage-v0255/` — **RETAIN** until the promote ceremony so sidecars survive (v0.25.2 lesson).
+`<scratch>` — 29 files (hashes.txt · migration.txt · ancestry.txt · sidecar.json · nopromote.txt + 24 raw per-step outputs).
+`<scratch>` — EVIDENCE.md, boot.log, livez.final, readyz.final, ss_before/during/after.txt, ps_before/during/after.txt, baseline_counts.txt, after_counts.txt, provisioning probe scripts + outputs.
+Stage worktree `<worktree>/` — **RETAIN** until the promote ceremony so sidecars survive (v0.25.2 lesson).

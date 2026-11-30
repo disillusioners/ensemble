@@ -37,7 +37,7 @@ from daemon.services.child_reports import ChildReportsService
 from daemon.services.mission_record_reads import MISSION_READ_UNKNOWN
 from daemon.write_pause_guard import WritePauseGuard
 
-ROOT = "11111111-1111-4111-8111-111111111111"
+ROOT = "<uuid>"
 
 
 @pytest.fixture

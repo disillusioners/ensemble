@@ -9,7 +9,7 @@ of 27 fenced runs.**
 
 ## PROVENANCE — venue reconstruction + incident disclosure (read first)
 
-1. The commissioned worktree `/home/nea/ensemble-src-wt-rogue-contain` was
+1. The commissioned worktree `<worktree>` was
    **deleted by an external actor mid-turn** (existed 2026-11-15T00:47:57Z —
    HEAD verified `a7aec8582`, matrix file read from it; gone by 00:49Z; the
    stale git worktree admin entry was pruned by another actor minutes later).
@@ -19,13 +19,13 @@ of 27 fenced runs.**
    UNMOVED. Anomaly report `f6493f80` (cluster `ad9184ac`, 4 reports).
 2. Per test-leader incident guidance (effective ~00:52Z): NO worktree
    re-creation at the claimed path; **NO branch writes** (finalize owns the
-   tip). This evidence is therefore delivered as a **/tmp rescue pack**
+   tip). This evidence is therefore delivered as a **`<scratch>` rescue pack**
    (this file + raw leg logs + ready-to-apply commit command in
    `APPLY-COMMAND.sh`). The commit command was NOT executed.
 3. Venue: built as a REAL detached git worktree (the matrix's own recorded
    venue method, and the prior-lane lesson that `git archive` exports make
    checkout-based mutant restore silently no-op):
-   `git worktree add --detach /tmp/rc-p2-bfhy-g1a a7aec8582` + `uv sync
+   `git worktree add --detach <scratch> a7aec8582` + `uv sync
    --frozen` inside the venue. Zero ref mutations; repo untouched.
 4. **Tip disclosure:** the matrix's BF+HY section recorded execution at pin
    `26acaf702`; this re-run executes at the CURRENT lane tip `a7aec8582`
@@ -36,12 +36,12 @@ of 27 fenced runs.**
 
 ## Venue discipline (as executed)
 
-- Venue: `/tmp/rc-p2-bfhy-g1a`, detached @ `a7aec8582`, `uv sync --frozen`
+- Venue: `<scratch>`, detached @ `a7aec8582`, `uv sync --frozen`
   (Python 3.14.7).
 - Module identity proven before ANY run:
   `<venue>/.venv/bin/python -c "import daemon, tests; print(daemon.__file__)"`
-  ⇒ `/tmp/rc-p2-bfhy-g1a/daemon/__init__.py` and
-  `/tmp/rc-p2-bfhy-g1a/tests/__init__.py` (inside the venue).
+  ⇒ `<scratch>` and
+  `<scratch>` (inside the venue).
 - **Env fence (superset of the recorded per-variable scrub):** each run used
   a minimal clean environment (PATH/HOME/LANG/TMPDIR/TERM only) + fence vars
   — this kills every ambient identity poison present in the executor shell:
@@ -54,7 +54,7 @@ of 27 fenced runs.**
   `ENSEMBLE_SELF_ENV=live` was live in the executor shell and the recorded
   recipe does not name it).
 - Fence vars set: `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`,
-  `ENSEMBLE_PORT_CLAIMS_DIR=/tmp/rc-p2-bfhy-g1a-claims`, `PYTHONPATH=<venue>`.
+  `ENSEMBLE_PORT_CLAIMS_DIR=<scratch>`, `PYTHONPATH=<venue>`.
 - Timeouts: pytest `--timeout=90` (commission's recorded inner value; the
   BF+HY venue section recorded 300/120 — the commission mandates the tighter
   pairing), leg-internal kill deadline 110s, outer shell wrapper
@@ -151,7 +151,7 @@ EXACTLY — no drift, no extra collateral, no missing reds at tip `a7aec8582`.
    No leg approached any cap; behavior identical.
 4. **Evidence destination changed by leader guidance** (worktree deleted
    mid-turn; branch writes forbidden mid-finalize): this file + raw logs +
-   `APPLY-COMMAND.sh` live in a /tmp rescue pack; commit NOT executed.
+   `APPLY-COMMAND.sh` live in a `<scratch>` rescue pack; commit NOT executed.
 5. **Harness aborts (clean, pre-application, venue untouched):** first
    BF-M5 attempt (applier's post-replace assertion invalid for
    deletion-mutants — fixed), two BF-M8 attempts (anchor lacked the em-dash
@@ -167,21 +167,21 @@ EXACTLY — no drift, no extra collateral, no missing reds at tip `a7aec8582`.
 
 ## Recorded cleanup addendum (POK rogue-cleanup-rider-recorded-addendum)
 
-Non-commit rider cleanup of THIS lane's /tmp scratch, recorded at execution
+Non-commit rider cleanup of THIS lane's `<scratch>` scratch, recorded at execution
 time immediately before removal:
 
 | Removed path | Note | Size at removal |
 | --- | --- | --- |
-| `/tmp/rc-p2-bfhy-g1a/` | mutation venue (detached worktree @ a7aec8582, .venv from uv sync) | **559,018,827 B** (~533 MB, mostly .venv) |
-| `/tmp/rc-p2-bfhy-g1a-claims/` | port-claims dir for fenced runs (empty) | **0 B** |
-| `/tmp/rc-p2-bfhy-g1a-harness/` | applier + leg runner + 27 leg logs (copied into the rescue pack first) | **88,687 B** |
+| `<scratch>` | mutation venue (detached worktree @ a7aec8582, .venv from uv sync) | **559,018,827 B** (~533 MB, mostly .venv) |
+| `<scratch>` | port-claims dir for fenced runs (empty) | **0 B** |
+| `<scratch>` | applier + leg runner + 27 leg logs (copied into the rescue pack first) | **88,687 B** |
 
 Reclaimed floor: **~533 MB**. Raw-log paste-safety: the single log carrying
 the live-name argv literal (`logs/hy-m2-red.log`, 3 occurrences) is scrubbed
 to `pkill -f <live-name>` in the rescue-pack copy before this sweep.
 
-Kept: `/tmp/rogue-p2-g1a-evidence-rescue-<ts>/` (the rescue pack — evidence
-survives the scratch sweep). Live-claims spared: nothing under /tmp touching
+Kept: `<scratch><ts>/` (the rescue pack — evidence
+survives the scratch sweep). Live-claims spared: nothing under `<scratch>` touching
 9797/9798/7979 was created, read, or removed by this lane.
 
 ## Ready-to-apply commit command (NOT executed — finalize owns the branch tip)

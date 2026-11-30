@@ -11,8 +11,8 @@ only, full cleanup between (port-verify-before-kill; 8083 FREE at end).
 
 | Cell | Auth | Declared base | Bind | Daemon pid (now dead) |
 |---|---|---|---|---|
-| (ii) | OFF (`ENSEMBLE_AUTH_ENABLED=false`) | **`ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL=https://views.example`** | 127.0.0.1:8083 | 417996 |
-| (iii) | OFF | **none** (unset) | 127.0.0.1:8083 | 418888 |
+| (ii) | OFF (`ENSEMBLE_AUTH_ENABLED=false`) | **`ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL=https://views.example`** | `<host>`:`<port>` | 417996 |
+| (iii) | OFF | **none** (unset) | `<host>`:`<port>` | 418888 |
 | (iv) | OFF | **none** (unset) | **192.168.1.151:8083 interface bind ONLY** (ss-asserted, no wildcard) | 420156 |
 
 **Declared-base knob used (DISCLOSED):** `ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL`
@@ -28,7 +28,7 @@ rejected candidate `ENSEMBLE_AUTH_EXTERNAL_REDIRECT_BASE` (a) needs auth ON,
 Safety envelope: dev-DB assert passed (`ensemble_dev`); ambient
 `POSTGRES_*` / `ENSEMBLE_AUTH_*` scrubbed per-variable; drill-only auth env;
 `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` exported on every boot;
-FAKE_HOME inside the mktemp fence (`/tmp/lvcells.rsYQp7`) with escape
+FAKE_HOME inside the mktemp fence (`<scratch>`) with escape
 guard; ONE drill Fernet key; browser Accept + `X-Forwarded-Proto: https`
 on grant-expecting POSTs; ≥14s pacing (bucket cap 5 / refill 5/min);
 `.venv/bin/python`; no Docker; no live contact.
@@ -66,12 +66,12 @@ filing as the loop's next blocker candidate.
 
 | Probe | Expected | Observed | Verdict |
 |---|---|---|---|
-| p1 `Host: 127.0.0.1:8083` + `Origin: https://127.0.0.1:8083` (peer=loopback) | 303 + grant (carve) | **303 + grant** | ✅ MATCH |
-| p2 `Host: localhost:8083` + `Origin: https://localhost:8083` | grant if `localhost` accepted | **303 + grant** | ✅ MATCH |
+| p1 `Host: <host>:<port>` + `Origin: https://<host>:<port>` (peer=loopback) | 303 + grant (carve) | **303 + grant** | ✅ MATCH |
+| p2 `Host: <host>:<port>` + `Origin: https://<host>:<port>` | grant if `localhost` accepted | **303 + grant** | ✅ MATCH |
 | p3 `Host: 127.0.0.1.evil.example` self-match | 403, zero strikes | **403**, 0 strikes | ✅ MATCH |
 | p4 `Host: localhost.evil.example` | 403, zero strikes | **403**, 0 strikes | ✅ MATCH |
 | p5 `Host: 127.0.0.2:8083` self-match | 403 (range ≠ canonical; record actual) | **403**, 0 strikes — actual: 127.0.0.2 is NOT an accepted loopback spelling | ✅ MATCH |
-| p6 cross-name `Host: localhost:8083` + `Origin: https://127.0.0.1:8083` | 403, zero strikes | **403**, 0 strikes | ✅ MATCH |
+| p6 cross-name `Host: <host>:<port>` + `Origin: https://<host>:<port>` | 403, zero strikes | **403**, 0 strikes | ✅ MATCH |
 
 Loopback carve accepted-name record (TCP-proven): **`127.0.0.1` ✅ ,
 `localhost` ✅ ; `::1` code-accepted (`_views_exact_loopback_name`) but not
@@ -112,7 +112,7 @@ declared front) — full transcript in cell2-transcript.txt.
 Three boots, each killed via cleanup.sh (ss port-verify-before-kill):
 pids 417996, 418888, 420156 — all TERM'd cleanly, 8083 FREE after each and
 at end. No wildcard bind ever observed (cell iv ss-asserted). Fence
-/tmp/lvcells.rsYQp7 left in place (drill key + view fixtures; inside /tmp,
+`<scratch>` left in place (drill key + view fixtures; inside `<scratch>`,
 escaped by guard).
 
 ## Files
@@ -126,4 +126,4 @@ escaped by guard).
 - rowpeek-cell{2,3,4}-{before,after}.txt — the ledger
 - mint-output.txt — view mint (passcode redacted here; live value only in
   the transcript POST lines and the fence)
-- Mirror: /tmp/cells-evidence/
+- Mirror: `<scratch>`

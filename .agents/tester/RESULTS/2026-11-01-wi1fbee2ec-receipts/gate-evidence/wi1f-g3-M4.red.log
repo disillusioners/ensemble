@@ -3,7 +3,7 @@ F                                                                        [100%]
 _ TestEmissionGateLeg6.test_d1_read_error_holds_inside_the_leg_never_fail_open _
 
 self = <tests.unit.services.test_report_obligation_emission_pins.TestEmissionGateLeg6 object at 0x7e2ce0c63100>
-engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-690/test_d1_read_error_holds_insid0/obligation-pins.db)
+engine = Engine(sqlite:///<scratch>)
 
     @pytest.mark.asyncio
     async def test_d1_read_error_holds_inside_the_leg_never_fail_open(
@@ -31,7 +31,7 @@ daemon/services/child_reports.py:2820: in _root_completion_gate
     self._manager.count_outstanding_report_obligations(
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
 
-_iid = '11111111-1111-4111-8111-111111111111'
+_iid = '<uuid>'
 
     def _explode(_iid):
 >       raise RuntimeError("obligation read exploded")

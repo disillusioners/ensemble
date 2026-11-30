@@ -1,0 +1,85 @@
+module sha at HEAD (tip 05330d86)      : 040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb
+module sha at base 10f4a0261           : 103488b18e932cc539668db771aa7105528a455c6f5339e6e1e9d87ba06ab8f8
+module sha at working tree file        : 040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb
+
+================================================================================================
+RECEIPT phase1a_baseline_tokens.json  sha256 = 6fee5a7eb40e83a2e64124bca1d1b36d9e3dc67aa55d4acae81da858522405a0
+   context_messages_module_path       = "daemon/services/context_messages.py"
+   context_messages_sha256            = "103488b18e932cc539668db771aa7105528a455c6f5339e6e1e9d87ba06ab8f8"
+   tree_under_test_is_worktree        = true
+   import_guard_passed                = true
+   encodings                          = ["cl100k_base", "o200k_base"]
+   primary_encoding                   = "cl100k_base"
+   mode                               = "baseline"
+   blueprint_legs_progressive         = "0"
+   scope_switch                       = "ENSEMBLE_BLUEPRINT_SCOPE_TRIM"
+   scope_query_sha256                 = "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc"
+   scope_query_source                 = "corpus[0] (task-01)"
+   scope_query_chars                  = 664
+   fixture_sha256                     = "1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd"
+   corpus_manifest_sha256             = "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377"
+   calibration_sha256                 = "cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659"
+   tiktoken_version                   = "0.12.0"
+   python                             = "3.13.15"
+   scope_constants_source             = "harness fallback (pre-1a tree \u2014 scoper not importable)"
+   scope_constants_selfcheck          = null
+   other basis_1a keys: ['forced_switches', 'payload_cache_cleared', 'scope_constants_imported', 'serialization']
+   -> stamped module sha : 103488b18e932cc539668db771aa7105528a455c6f5339e6e1e9d87ba06ab8f8
+   -> path field         : daemon/services/context_messages.py | repo-relative = True
+   -> absolute-path substrings in stamp values: NONE
+   -> cross-check vs TIP module sha  : MISMATCH
+   -> import_guard_passed present    : True value = True
+================================================================================================
+RECEIPT phase1a_current_tokens.json  sha256 = c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab
+   context_messages_module_path       = "daemon/services/context_messages.py"
+   context_messages_sha256            = "040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb"
+   tree_under_test_is_worktree        = true
+   import_guard_passed                = true
+   encodings                          = ["cl100k_base", "o200k_base"]
+   primary_encoding                   = "cl100k_base"
+   mode                               = "current"
+   blueprint_legs_progressive         = "1"
+   scope_switch                       = "ENSEMBLE_BLUEPRINT_SCOPE_TRIM"
+   scope_query_sha256                 = "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc"
+   scope_query_source                 = "corpus[0] (task-01)"
+   scope_query_chars                  = 664
+   fixture_sha256                     = "1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd"
+   corpus_manifest_sha256             = "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377"
+   calibration_sha256                 = "cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659"
+   tiktoken_version                   = "0.12.0"
+   python                             = "3.13.15"
+   scope_constants_source             = "daemon.services._blueprint_scope"
+   scope_constants_selfcheck          = true
+   other basis_1a keys: ['forced_switches', 'payload_cache_cleared', 'scope_constants_imported', 'serialization']
+   -> stamped module sha : 040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb
+   -> path field         : daemon/services/context_messages.py | repo-relative = True
+   -> absolute-path substrings in stamp values: NONE
+   -> cross-check vs TIP module sha  : MATCH
+   -> import_guard_passed present    : True value = True
+================================================================================================
+RECEIPT phase1a_progressive_off_tokens.json  sha256 = 96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145
+   context_messages_module_path       = "daemon/services/context_messages.py"
+   context_messages_sha256            = "040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb"
+   tree_under_test_is_worktree        = true
+   import_guard_passed                = true
+   encodings                          = ["cl100k_base", "o200k_base"]
+   primary_encoding                   = "cl100k_base"
+   mode                               = "current"
+   blueprint_legs_progressive         = "0"
+   scope_switch                       = "ENSEMBLE_BLUEPRINT_SCOPE_TRIM"
+   scope_query_sha256                 = "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc"
+   scope_query_source                 = "corpus[0] (task-01)"
+   scope_query_chars                  = 664
+   fixture_sha256                     = "1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd"
+   corpus_manifest_sha256             = "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377"
+   calibration_sha256                 = "cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659"
+   tiktoken_version                   = "0.12.0"
+   python                             = "3.13.15"
+   scope_constants_source             = "daemon.services._blueprint_scope"
+   scope_constants_selfcheck          = true
+   other basis_1a keys: ['forced_switches', 'payload_cache_cleared', 'scope_constants_imported', 'serialization']
+   -> stamped module sha : 040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb
+   -> path field         : daemon/services/context_messages.py | repo-relative = True
+   -> absolute-path substrings in stamp values: NONE
+   -> cross-check vs TIP module sha  : MATCH
+   -> import_guard_passed present    : True value = True

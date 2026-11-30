@@ -1,7 +1,7 @@
 # MCPS Gateway Session-Expiry Hardening — Final Independent Verification
 
 - **Date**: 2026-10-26
-- **Branch**: `feature/mcps-gateway-session-expiry-hardening` (worktree `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-mcps-gateway-session-expiry-hardening`)
+- **Branch**: `feature/mcps-gateway-session-expiry-hardening` (worktree `<abs-path>`)
 - **HEAD**: `6e63f348222f577259e2e8f5183e641df21bad48` (6 commits: `8362502ea`, `81c1a1d42`, `6c5b89ec3`, `8af4473d3`, `20ca90b02`, `6e63f3482`)
 - **BASE**: `0138952876bb456f63417e040884ab28761c9835` (= remote `latest` tip at gate time)
 - **Verifier**: tester (independent; 8 dispatched workers — recon, M1, M2a, M2b, M3×3 lanes, M4, M5)
@@ -38,7 +38,7 @@
 
 **Change set** (blast radius): 17 files, +4530/−83 — `daemon/services/mcps_gateway/{__init__,config,protocol,service,tombstones}.py` (5), `daemon/tools/mcp_rpc_tools.py`, `daemon/routers/mcps_gateway_read.py` (2), `docs/mcps-gateway.md` (1), `tests/**` (8: 3 conformance, 2 integration, 3 unit), `.agents/shared/planning/mcps-gateway-interop/p0-gate-evidence.md` (1 — evidence note, see §6.4). Only 3 of the 9 L1 unit files are branch-modified (`config_and_tools` +2 tests, `docs` +11, `session_expiry` **new file, 59 tests**).
 
-**Method**: 8 workers, all scratch-isolated. Scratch trees were created only via `git archive` into `/tmp/mcps-gate/*` (never `checkout`/`stash`/`reset` in the worktree); each mutation worker re-initialised a local git repo in its scratch for restore discipline. The worktree HEAD never moved (`6e63f3482` verified before/after by 4 workers); the worktree `.venv` was never `uv sync`ed (that path can rewrite the tracked `uv.lock`); no push, merge, rebuild, restart, or activation was performed; ports 8088/8079 never touched.
+**Method**: 8 workers, all scratch-isolated. Scratch trees were created only via `git archive` into `<scratch>*` (never `checkout`/`stash`/`reset` in the worktree); each mutation worker re-initialised a local git repo in its scratch for restore discipline. The worktree HEAD never moved (`6e63f3482` verified before/after by 4 workers); the worktree `.venv` was never `uv sync`ed (that path can rewrite the tracked `uv.lock`); no push, merge, rebuild, restart, or activation was performed; ports 8088/8079 never touched.
 
 **Branch purpose as tested**: the gateway CENTRE's idle/TTL sweep becomes the single owner of the expiry reap — two-pass (batch centre-side release with no await, then serial bounded `session.end` forwards), reason-coded end responses (`why_not_ended ∈ {expired, already_ended, unknown_session, machine_refused}`; `{machine_unreachable, machine_timeout}` ledger-only, never in a response), bounded tombstone store (512 entries / 3600 s), `session.end` + `session.expire` audit rows, type-gated timeout discrimination (a relayed `TOOL_TIMEOUT` is a refusal and the session survives; only the centre's own deadline releases authoritatively). Wire contract unchanged: `session.end` params stay exactly `{"session_id": ...}`.
 
@@ -46,7 +46,7 @@
 
 ## 2. Mandate 1 — integrated incident reproduction (PASS, both legs)
 
-**Scenario** (one narrative, `/tmp/mcps-gate/m1/scenario.py`, 25 KB, kept OUT of the branch; recommended **not** a keeper test — every symptom already has dedicated unit coverage in `tests/unit/test_mcps_gateway_session_expiry.py`, and the script's unique value is cross-tree A/B, which is gate-harness, not unit-test, scope):
+**Scenario** (one narrative, `<scratch>`, 25 KB, kept OUT of the branch; recommended **not** a keeper test — every symptom already has dedicated unit coverage in `tests/unit/test_mcps_gateway_session_expiry.py`, and the script's unique value is cross-tree A/B, which is gate-harness, not unit-test, scope):
 
 1. connect a fake machine → centre; 2. agent opens a session; 3. pinned `Clock` advanced past the **idle** timeout (1000 ms; TTL 600 000 ms so idle fires), `service.expire_sessions()` invoked **directly** (background monitor never started → nothing else can reap); 4. observe S1→S4 in order. Anti-tautology: `session.end` frames counted **before** the sweep (=0), so any observed frame is provably the sweep's. Fail-closed tree gate: exits 2 unless `daemon.__file__` **and** `sys.prefix` both resolve under the target tree. In-process; no socket, no port, nothing left behind.
 
@@ -139,7 +139,7 @@ Discipline enforced: control-green-first in the unmutated scratch, **every** pro
 
 ### 5.1 Attempt tables (nodeid identical in both trees: `tests/integration/mcps_gateway/test_real_pair.py::test_p3_audit_db_proof_and_read_parity`)
 
-BASE scratch (`/tmp/mcps-gate/m4/base`, base archive + `uv sync`):
+BASE scratch (`<scratch>`, base archive + `uv sync`):
 
 | attempt | exit | result | runtime | failing sub-gates |
 |---|---|---|---|---|
@@ -230,11 +230,11 @@ HEAD worktree (`6e63f3482`):
 
 ## 9. Artifacts
 
-- M1 scenario: `/tmp/mcps-gate/m1/scenario.py` (+ `base-run.txt`, `head-run.txt`; scratch `/tmp/mcps-gate/m1/base`)
-- M2a logs: `/tmp/mcps-gate/m2a/{control,m_a,m_b,m_c,m_d,m_e,real_tree}.log`; scratch `/tmp/mcps-gate/m2a/base`
-- M2b logs: `/tmp/mcps-gate/m2b/*.log`; scratch `/tmp/mcps-gate/m2b/base`, `head_pre`
-- L1/L5 logs: `/tmp/mcps-gate/l15/logs/`; L2: `/tmp/mcps-gate/l2/logs/`; L3/L4: `/tmp/mcps-gate/l34/logs/`
-- M4 logs: `/tmp/mcps-gate/m4/{base_a1..a5, head_a1..a6, pre_a1..a3}.log`; runner `/tmp/mcps-gate/m4/run_leg.sh`
+- M1 scenario: `<scratch>` (+ `base-run.txt`, `head-run.txt`; scratch `<scratch>`)
+- M2a logs: `<scratch>{control,m_a,m_b,m_c,m_d,m_e,real_tree}.log`; scratch `<scratch>`
+- M2b logs: `<scratch>*.log`; scratch `<scratch>`, `head_pre`
+- L1/L5 logs: `<scratch>`; L2: `<scratch>`; L3/L4: `<scratch>`
+- M4 logs: `<scratch>{base_a1..a5, head_a1..a6, pre_a1..a3}.log`; runner `<scratch>`
 - Ledger updates: `.agents/tester/QUARANTINE.md` (2 new Active rows), `.agents/tester/PACKS.md` (d2 lane packs registered)
 
 ---

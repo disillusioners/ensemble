@@ -1,0 +1,14 @@
+=== HEAD cross-check ===
+C1_prog_unset_scope_unset: ambient={'ENSEMBLE_BLUEPRINT_PROGRESSIVE': '0', 'ENSEMBLE_BLUEPRINT_SCOPE_TRIM': '0'} reproducible=True mismatched=[]
+C2_prog_unset_scope_0: ambient={'ENSEMBLE_BLUEPRINT_PROGRESSIVE': '0'} reproducible=True mismatched=[]
+C3_prog_0_scope_unset: ambient={'ENSEMBLE_BLUEPRINT_SCOPE_TRIM': '0'} reproducible=True mismatched=[]
+C4_prog_0_scope_0: ambient={} reproducible=True mismatched=[]
+wrote <scratch> verdict=PASS
+rc=0
+=== BASE cross-check ===
+C1_prog_unset_scope_unset: ambient={'ENSEMBLE_BLUEPRINT_PROGRESSIVE': '0', 'ENSEMBLE_BLUEPRINT_SCOPE_TRIM': '0'} reproducible=True mismatched=[]
+C2_prog_unset_scope_0: ambient={'ENSEMBLE_BLUEPRINT_PROGRESSIVE': '0'} reproducible=True mismatched=[]
+C3_prog_0_scope_unset: ambient={'ENSEMBLE_BLUEPRINT_SCOPE_TRIM': '0'} reproducible=True mismatched=[]
+C4_prog_0_scope_0: ambient={} reproducible=True mismatched=[]
+wrote <scratch> verdict=PASS
+rc=0

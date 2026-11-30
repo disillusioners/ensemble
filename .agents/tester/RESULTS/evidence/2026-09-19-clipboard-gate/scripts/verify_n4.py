@@ -2,7 +2,7 @@
 import json, os
 import httpx
 
-BASE = "http://127.0.0.1:8090"
+BASE = "http://<host>:<port>"
 HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "burst_n4_transcript.json")) as f:
     t = json.load(f)

@@ -3,7 +3,7 @@
 **Date:** 2026-09-09
 **Branch:** `feature/maintenancer-agent` @ `2f17e823` (LOCAL commit, not pushed; parent `28efe5c4` = W1 gate-PASSED)
 **Base:** `a6b0ac0f` (`latest`, v0.12.4) — inherited via W1
-**Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-maintenancer-a` (clean; drift-pinned branch+HEAD before AND before each invocation; `daemon.__file__` verified worktree-local on every pack)
+**Worktree:** `<abs-path>` (clean; drift-pinned branch+HEAD before AND before each invocation; `daemon.__file__` verified worktree-local on every pack)
 **Diff under test:** `28efe5c4..2f17e823` — **15 files, +905/−59 (verified exact)**; file list: M `agents/maintenancer/{memory,rule,workflow}.md` + `skill-set.yaml`; A 6× `skills-template/*.md` (bug-advisory, ens-db-repair, health-check, job-mission-repair, log-forensics, restart-upgrade-ops); A 4× `tests/unit/test_maintenancer_*.py`; M `tests/unit/tools/test_ens_db_repair_idempotent.py`. **Zero files outside `agents/maintenancer/` + `tests/`** (verified twice, independently).
 **Prior art inherited:** RESULTS/2026-09-09-w1-maintenancer-full-regression.md (W1 PASS @ 28efe5c4 + appendix) — base-attribution table NOT re-litigated.
 **Workers:** 7 — static `7253142c` (skill integrity) / `845f5434` (rule-workflow-memory) / `0bf4d3a3` (tautology); packs `70d7c1ee` (new-pin) / `d1dae58a` (integrity gate) / `cbc1a915` (affected) / `c8ffa94e` (rider-a PG). All report-only; no edits, no commits, no pushes anywhere.
@@ -51,12 +51,12 @@
 
 ## Item 4 — Rider-a PG re-verification: ✅ VERIFIED on real PG (NOT deferred)
 
-- **Docker still down** (`docker info` exit 1) → predecessor's path B replicated: local PG 14 binaries (homebrew `postgresql@14`), disposable cluster `/tmp/w2-pgdata`, loopback **port 15432**, db `ensemble_test`; `POSTGRES_*` scrubbed before every command (inherited env pointed at LIVE PROD `ensemble_prod` — never contacted); driver `psycopg2 2.9.12` already present from W1 (no install needed).
+- **Docker still down** (`docker info` exit 1) → predecessor's path B replicated: local PG 14 binaries (homebrew `postgresql@14`), disposable cluster `<scratch>`, loopback **port 15432**, db `ensemble_test`; `POSTGRES_*` scrubbed before every command (inherited env pointed at LIVE PROD `ensemble_prod` — never contacted); driver `psycopg2 2.9.12` already present from W1 (no install needed).
 - **Fix-diff:** hunk confirmed — `CREATE TABLE IF NOT EXISTS upsert_t` + `INSERT ... ON CONFLICT (id) DO NOTHING`; sibling setup tables `idemp_t` / `idemp_do` also `IF NOT EXISTS`.
 - **SQLite-default:** 1 passed / 2 skipped (0.32s), engine-conditional skip messages — unchanged default path.
 - **PG clean run:** **3/3 PASSED** (0.39s), 0 skips.
 - **PG DIRTY RERUN (the rider-a acceptance):** same command, SAME database, no reset → **3/3 PASSED** (0.30s). The W1 `DuplicateTable: relation "upsert_t" already exists` failure **did not recur**. Corroboration: `repair_log` 12 → 24 (+12 audit rows across the rerun's 3 tests); `upsert_t` stayed at **1 row** (true idempotency, not re-insert).
-- **Teardown proven:** server stopped, `/tmp/w2-pgdata` + log removed, port 15432 listener empty, 8088 untouched, worktree clean.
+- **Teardown proven:** server stopped, `<scratch>` + log removed, port 15432 listener empty, 8088 untouched, worktree clean.
 
 ## Item 5 — Affected existing suites: ✅ PASS, no regression vs W1
 

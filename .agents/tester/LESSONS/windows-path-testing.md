@@ -16,8 +16,8 @@ Since `pathlib.Path` on macOS/Linux treats `\\` as a literal path component (not
 - Use `unittest.mock.patch` context managers
 
 #### Temp Directory Isolation
-On macOS, `/tmp` → `/private/tmp` and temp files live under `/var/folders/...`. To test that `_is_within_workdir` correctly rejects paths outside workdir even when they're temp dirs:
-- Create workdir outside the `/var/folders` hierarchy to prevent false positives from the temp-directory allowlist
+On macOS, `<scratch>` → `/private<scratch>` and temp files live under `<abs-path>`. To test that `_is_within_workdir` correctly rejects paths outside workdir even when they're temp dirs:
+- Create workdir outside the `<abs-path>` hierarchy to prevent false positives from the temp-directory allowlist
 - Use `/etc/passwd` as symlink escape target (definitively outside any temp dir)
 
 #### Empty Environment Variable Bypass

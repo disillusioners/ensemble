@@ -1,4 +1,4 @@
-ari-plane-tracking G2 guard-pack summary — assembled from /tmp/ari-plane-gate logs (2026-11-06). Nothing invented; every line below is log-verbatim or a verified recompute.
+ari-plane-tracking G2 guard-pack summary — assembled from <scratch> logs (2026-11-06). Nothing invented; every line below is log-verbatim or a verified recompute.
 
 --- Seal recompute (STEP 0; recomputed == pinned, both entries) ---
 $ git show 5ab2009c0:agents/ari/rule.md     | sha256sum

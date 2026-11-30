@@ -1,0 +1,68 @@
+{
+  "tip": "05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e",
+  "head_actual": "05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e",
+  "context_messages_file": "<worktree>/daemon/services/context_messages.py",
+  "cases": [
+    {
+      "case": "renderer_raises",
+      "patched_target": "_build_blueprint_block_text",
+      "exception_class": "ChosenRenderFault",
+      "exception_escaped_to_caller": null,
+      "persistent_count": 0,
+      "ephemeral_count": 0,
+      "blueprint_markers_in_output": [],
+      "counters_before": {},
+      "counters_after": {
+        "full_block_render_failed": 1
+      },
+      "counter_delta": {
+        "full_block_render_failed": 1
+      },
+      "full_block_render_failed_delta": 1,
+      "rule4_delta": 0,
+      "error_log_records": [
+        {
+          "level": "ERROR",
+          "logger": "daemon.services.context_messages",
+          "message": "[ContextMessages] Blueprint block render failed (ChosenRenderFault); omitting the blueprint block"
+        }
+      ],
+      "type_name_in_error_log": true,
+      "secret_in_logs": false,
+      "secret_in_output": false,
+      "verdict": "PASS"
+    },
+    {
+      "case": "full_block_builder_raises",
+      "patched_target": "_build_blueprint_full_block",
+      "exception_class": "ChosenFullFault",
+      "exception_escaped_to_caller": null,
+      "persistent_count": 0,
+      "ephemeral_count": 0,
+      "blueprint_markers_in_output": [],
+      "counters_before": {
+        "full_block_render_failed": 1
+      },
+      "counters_after": {
+        "full_block_render_failed": 2
+      },
+      "counter_delta": {
+        "full_block_render_failed": 1
+      },
+      "full_block_render_failed_delta": 1,
+      "rule4_delta": 0,
+      "error_log_records": [
+        {
+          "level": "ERROR",
+          "logger": "daemon.services.context_messages",
+          "message": "[ContextMessages] Blueprint block render failed (ChosenFullFault); omitting the blueprint block"
+        }
+      ],
+      "type_name_in_error_log": true,
+      "secret_in_logs": false,
+      "secret_in_output": false,
+      "verdict": "PASS"
+    }
+  ],
+  "all_pass": true
+}

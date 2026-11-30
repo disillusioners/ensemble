@@ -1,7 +1,7 @@
 # Live-View Passcode — Full Verification + E2E Closure (commission liveview-passcode-1)
 
 - **Date:** 2026-10-18 (UTC)
-- **Target:** worktree `/home/nea/ensemble-src-wt-liveview-passcode`, branch `feature/live-view-passcode` @ HEAD `1121f2604` (17 commits from base `a3e9f1bda`; 35 files, +13,372/−98)
+- **Target:** worktree `<worktree>`, branch `feature/live-view-passcode` @ HEAD `1121f2604` (17 commits from base `a3e9f1bda`; 35 files, +13,372/−98)
 - **Test leader:** tester instance (dispatcher); 7 workers (see table)
 - **VERDICT: 🟢 PASS — commission closure. Zero branch-caused failures across the full sweep; all 7 mandate items green; ORIGINAL user scenario closed live.**
 
@@ -89,12 +89,12 @@ Full suite was explicitly mandated (item 6) — no reduction taken. Scope discip
 
 | Worker | Instance | Skill |
 |---|---|---|
-| liveview-intel | e3c79228-3bf1-4a96-bb54-a9babcf212b1 | — (infrastructure) |
-| liveview-sweep | 28d417e3-c41d-4215-816d-322dd1381a64 | test-pack-execution |
-| liveview-core-gates | 1498dd19-6f06-4bfd-a9d5-40d3e3907132 | test-pack-execution |
-| liveview-surface-196 | f68f3f4c-a755-452a-b2f3-e07bd590150f | test-pack-execution |
-| liveview-e2e-journey | 0aee6acb-a44a-49d0-b987-4d3db66f76a0 | e2e-test |
-| liveview-e2e-brute | 902bdf65-ec86-4f83-b0b8-ca208afffbf5 | e2e-test |
-| liveview-e2e-parity | ce093362-0f12-478a-9fd5-f4de04fa34b5 | integration-test |
+| liveview-intel | `<uuid>` | — (infrastructure) |
+| liveview-sweep | `<uuid>` | test-pack-execution |
+| liveview-core-gates | `<uuid>` | test-pack-execution |
+| liveview-surface-196 | `<uuid>` | test-pack-execution |
+| liveview-e2e-journey | `<uuid>` | e2e-test |
+| liveview-e2e-brute | `<uuid>` | e2e-test |
+| liveview-e2e-parity | `<uuid>` | integration-test |
 
 Safety compliance: all drills fenced (mktemp + escape guards, no live-shaped path resolution); throwaway ports 8081/8083/8085, released and verified; port 8088 never touched; main checkout / live demo / k8s untouched; no kubectl; no merge/push; zero implementation-code changes; pre-existing dirty file `install-audit.jsonl` left untouched by every worker.

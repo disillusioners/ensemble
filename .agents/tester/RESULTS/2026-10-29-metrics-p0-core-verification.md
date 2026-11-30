@@ -65,19 +65,19 @@ GREEN-AT-ZERO: none (all ≥5 collected). No marker-deselected node.
 ## 2. PG pack at HEAD + abort-trap (item 1) — PASS
 
 - **Leg 1 (real pack)**: `timeout 300 bash test/packs/metrics_census_pg_test.sh` → `RESULT: PASS`, exit 0, 8s, **10 passed / 0 F / 0 S / 0 D** (explicit N≥1 check satisfied). Residue independently verified: scratch DB + throwaway role **0 rows** post-run; `ensemble_dev`/`ensemble_prod` never written.
-- **Leg 2 (injected abort on /tmp COPY)**: inner pytest target poisoned → **`RESULT: FAIL (rc=4, collected-count check: no "N passed" N>=1 …)`**, exit 1, 3s (bounded, no hang), exit-trap cleanup provably fired (residue 0/0). Loud-abort requirement MET. Design note: RESULT labels are emitted from the fail-closed check path after a `set +e`-captured leg (documented in the pack header), not echoed literally inside the bash trap function — equivalent semantics, recorded.
+- **Leg 2 (injected abort on `<scratch>` COPY)**: inner pytest target poisoned → **`RESULT: FAIL (rc=4, collected-count check: no "N passed" N>=1 …)`**, exit 1, 3s (bounded, no hang), exit-trap cleanup provably fired (residue 0/0). Loud-abort requirement MET. Design note: RESULT labels are emitted from the fail-closed check path after a `set +e`-captured leg (documented in the pack header), not echoed literally inside the bash trap function — equivalent semantics, recorded.
 - **Leg 3 (vacuous-green signature)**: bare run of the module under default addopts → `no tests collected (10 deselected)` — documents why the pack pins `--override-ini="addopts=" -m postgres`.
 - PACKS.md last-run row was stale (`eef7f457a`); re-verified PASS at `6a307f888` (row update pending commit — see Follow-ups; the tester's own PACKS.md edit was blocked by report-only discipline this run).
 
 ## 3. E2E contract on the fenced daemon (item 2) — PASS (all legs, 12 boots total)
 
-Boot form: explicit `uvicorn daemon.api:app --host 127.0.0.1 --port 8091` from the worktree venv (`dev.sh` hard-codes PORT=8079 — prod port — and was NOT used; KB-recorded). DATA_DIR under /tmp. Boot wall-times 11–34s.
+Boot form: explicit `uvicorn daemon.api:app --host 127.0.0.1 --port 8091` from the worktree venv (`dev.sh` hard-codes PORT=8079 — prod port — and was NOT used; KB-recorded). DATA_DIR under `<scratch>`. Boot wall-times 11–34s.
 
 ### 3a. DEFAULT (no env) — contract table
 | case | observed |
 |---|---|
 | `/livez`, `/readyz` on 8091 | 200 / 200 (daemon boots normally; components all true) |
-| `GET 127.0.0.1:9798/metrics` | **200, `text/plain; version=0.0.4`, body 0 bytes (valid EMPTY)** — never 503, never refused (m8/MA-15 held) |
+| `GET <host>:<port>/metrics` | **200, `text/plain; version=0.0.4`, body 0 bytes (valid EMPTY)** — never 503, never refused (m8/MA-15 held) |
 | main port `/metrics` | **404** (`{"error":"Asset not found"}`) |
 | no-Origin scrape | 200 |
 
@@ -119,7 +119,7 @@ Settings-API surface used: `PUT/DELETE /api/settings/daemon/limits.metrics_enabl
 ### 3f. Bind-failure resilience — PASS (both DEFAULT and ENABLED=1 boots)
 Occupy 9798 with a signature dummy → boot daemon:
 - boot COMPLETES (livez 200, 34.3s / 18.6s), `/readyz` 200 all-components-true;
-- log carries EXACTLY ONE degradation line, verbatim: `[MetricsListener] DISABLED — bind failed on 127.0.0.1:9798 (OSError: [Errno 48] Address already in use)`;
+- log carries EXACTLY ONE degradation line, verbatim: `[MetricsListener] DISABLED — bind failed on <host>:<port> (OSError: [Errno 48] Address already in use)`;
 - 9798 still answered by the dummy (daemon did not steal/crash); 0 tracebacks; no retry storm (total listener lines = 1).
 
 ### 3g. Registry behavior — PASS
@@ -138,7 +138,7 @@ Live (clean boot, ENABLED=1): 4 scrapes, counter `1→2→3→4` monotonic, expo
 
 ## 6. Regression gate (item 4) — PASS, 0 branch-caused
 
-Executed in a **pristine detached worktree pinned at `6a307f888`** (`/tmp/metrics-head-reg`, symlinked shared venv, `UV_NO_SYNC=1`) after the live worktree proved to be moving (see boundary). 17 slices (14 registered packs + 3 gap-fills), each `timeout 300`, census-reconciled, source-fingerprinted STABLE on every slice.
+Executed in a **pristine detached worktree pinned at `6a307f888`** (`<scratch>`, symlinked shared venv, `UV_NO_SYNC=1`) after the live worktree proved to be moving (see boundary). 17 slices (14 registered packs + 3 gap-fills), each `timeout 300`, census-reconciled, source-fingerprinted STABLE on every slice.
 
 **Totals: 30,220 nodes collected · 29,513 P · 299 F · 22 E · 381 S · 6 D. Green-at-zero: none.**
 Every slice ≤ 245s (≤ 5-min cap held; the one projected over-budget slice was empirically under).
@@ -158,7 +158,7 @@ Every slice ≤ 245s (≤ 5-min cap held; the one projected over-budget slice wa
 - **F2 silent under-run** — `regression_unit_tools_test.sh` INTERNALERROR-aborted (quarantined session-aborter `test_upgrade_executor_systemd_service.py::TestDetectorContract::test_swallowed_exception_classifies_unavailable_not_legacy` not deselected by the pack), dropping 357 items with a plausible summary. Caught by census-vs-collected reconciliation; re-run with the aborter deselected on BOTH legs (4,218 vs 4,213 nodes, identical red sets). BASE reproduces the same INTERNALERROR ⇒ base-identical.
 - Collateral (repaired + verified): `uv run` in the symlinked worktree re-synced the shared venv's `_editable_impl_ensemble.pth`; restored byte-exactly, dist-info RECORD sha corrected, import re-verified to main worktree; `UV_NO_SYNC=1` used thereafter.
 
-Artifacts: `/tmp/ens_reggate/` (CLASSIFICATION.md 89 rows, final_diff.json with all 294 node ids both legs, 17 slice logs + fingerprints).
+Artifacts: `<scratch>` (CLASSIFICATION.md 89 rows, final_diff.json with all 294 node ids both legs, 17 slice logs + fingerprints).
 
 **Ensure.md scorecard (final):**
 - Core Critical #1 changed packs PASS — ✅ (legs 273/273 + PG pack 10/10 + regression 0 branch-caused)

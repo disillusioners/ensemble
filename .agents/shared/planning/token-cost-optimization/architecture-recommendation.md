@@ -3,7 +3,7 @@
 **Date:** 2026-11-29  
 **Status:** Proposed — Pending Review  
 **Author:** Architect Agent  
-**Worktree:** `/home/nea/ensemble-src-wt-token-cost-optimization`  
+**Worktree:** `<planning-worktree>`  
 **Branch:** `planning/token-cost-optimization`  
 **Base:** `07a6fa8a811355e26524e1aff3e82e86b6ae37a0` (`origin/latest`)  
 **Companion Documents:**
@@ -19,7 +19,7 @@
 The agents-ensemble daemon exhibits structural token inflation across four independent execution surfaces:
 1. **Tool Schema Bloat:** Monolithic serialization of all available tools via `convert_to_openai_tool` into the LLM request. Tools such as `spawn_instance` (3,095 tokens) and `send_message` (2,524 tokens) alone consume 5,619 tokens (~22–30% of the entire tool budget across roles) because internal engineering notes, incident postmortems, ASCII state-machine diagrams, and examples are stored in function docstrings. Roles carry 19k–25k schema tokens across 65–108 tools (up to ~40k with MCP) on *every single turn*.
    - *QW1 Docstring Slimming Math:* Docstrings alone measure 16,090–18,423 characters (~4,021–4,606 tokens). The remainder up to 5,619 tokens is model-facing parameter `Field(description=)` text, which is preserved. Target = docstring-only slimming saving **$\ge 3,800$ tokens** via the `_full_doc_` repository swap pattern (`ENSEMBLE_SLIM_TOOL_DOCSTRINGS=0` cleanly swaps `__doc__` and `_full_doc_` at schema assembly time with zero source surgery).
-2. **Context Injection Bloat:** Uncapped `Project Blueprint` injection (~25,000 chars / ~6,240 tokens) injected verbatim into 55 of 57 agents in blueprint-active projects (only 2 agents opt out via `blueprint_inactive: true` — `kb-writer` and `blueprinter` — across the 57 defined roles; historically measured on a 24-role active deployment roster). This is compounded by an escape hatch in `context_messages.py:1286` (`or dropped == len(variable_keys)`) that allows all 11 allowlisted project metadata keys to completely bypass the 16,384-char section cap.
+2. **Context Injection Bloat:** Uncapped `Project Blueprint` injection (measured, Phase 1a amendment: **6,905 tok o200k_base / 6,864 tok cl100k_base**, persistent — re-paid every turn) injected verbatim into 51 receivers in blueprint-active projects (55 `meta.json` − 2 `_`-prefixed template dirs − 2 opt-outs) (only 2 agents opt out via `blueprint_inactive: true` — `kb-writer` and `blueprinter` — across the 57 defined roles; historically measured on a 24-role active deployment roster). This is compounded by an escape hatch in `context_messages.py:1286` (`or dropped == len(variable_keys)`) that allows all 11 allowlisted project metadata keys to completely bypass the 16,384-char section cap.
 3. **Command Output Truncation Defect:** `daemon/tools/bash.py:1818` enforces a blunt `content[:150000]` front-slicing cap that discards the **tail** where test summaries, failure counts, and exit codes live, while `proc_logs` allows up to 5,000 lines (~100,000 tokens) with zero domain compaction. Similar front-slicing slices exist in `daemon/compaction.py` emergency truncation paths (:1755, :1798, :1810, :1958, :1976).
 4. **Un-Instrumented Caching & History Residue:** Provider prompt caching (Anthropic `cache_control` / OpenAI prefix matching) is un-instrumented; dynamic microsecond timestamps and UUIDs in the system prompt invalidate prefix caching; `ToolMessage` outputs accumulate verbatim across turns (5k–50k tokens/session); and repeated tiktoken encoding of 75+ messages on every turn in `daemon/loader.py:1243` blocks CPU (recorded benchmarks: 637 ms / 150 msgs, 845 ms / 510 msgs; 122.9 ms / 75 msgs on an unverified local probe).
 
@@ -28,7 +28,7 @@ The architecture delivers a **four-seam token-budget enforcement pipeline**, ent
 
 | Surface | Baseline (Today) | Projected (End-State) | Reduction | Mechanism |
 |---|---|---|---|---|
-| **Persistent Context** (per agent) | ~19,696 tokens | ~9,260 tokens | **~53%** (~10,436 tok delta) | Progressive disclosure (P3: 6,240 $\to$ 900) + metadata absolute cap (P1: 4,096 $\to$ 1,500) + turn-1 skill dedup (2,500 $\to$ 0) |
+| **Persistent Context** (per agent) | ~19,696 tokens | ~9,260 tokens | **~53%** (~10,436 tok delta) | Progressive disclosure (P3: 6,240 $\to$ 900 — **6,240 is an ESTIMATE**, superseded by the measured 6,905 tok o200k_base / 6,864 tok cl100k_base full block; see phase1a-plan.md) + metadata absolute cap (P1: 4,096 $\to$ 1,500) + turn-1 skill dedup (2,500 $\to$ 0) |
 | **Tool Schemas** (Leader, 105 tools) | 24,093 tokens | ~4,500 tokens | **81.3%** | Two-Tier Tool Registry (Hybrid Seed + 7-Day Telemetry): 12 core tools bound + dynamic dispatcher |
 | **Tool Schemas** (Wanderer + MCP) | ~40,000 tokens | ~4,500 tokens | **~89%** (~80% aggregate; 81.3% on leader, 82.4% on wanderer) | 73+ MCP tools routed via `execute_tool(name, args)` |
 | **Command Output** (Heavy test/build) | ~37,500 tokens (150k chars) | ~5,600–13,100 tokens | **65–85%** | Domain-keyed heuristic state machine + unconditional tail net (`head 15k + tail 12k`) |
@@ -37,7 +37,7 @@ The architecture delivers a **four-seam token-budget enforcement pipeline**, ent
 | **Token Counting CPU Latency** | 637 ms / 150 msgs (845 ms / 510 msgs; 122.9 ms / 75 msgs probe) | Target: < 10 ms | **> 12×** | Message-content blake2b memoization (`ENSEMBLE_TOKEN_COUNT_MEMOIZE`) |
 | **Prompt Cache Hit-Rate** | 0% (un-instrumented) | Target: > 75% multi-turn | **Significant $** | 3 Anthropic `cache_control` breakpoints + Turn Runtime dynamic field isolation |
 
-*Persistent Context Reconciliation:* Baseline = 6,240 (blueprint) + 4,096 (metadata) + 2,500 (turn-1 duplicate) + 6,860 (base context: project, shared context, skills base) = 19,696 tokens. Projected = 900 (blueprint index) + 1,500 (capped metadata) + 0 (deduped skills) + 6,860 (base context) = 9,260 tokens. Net reduction: $(19,696 - 9,260) / 19,696 = 52.99\% \approx 53\%$ (a delta of ~10,436 tokens).
+*Persistent Context Reconciliation:* Baseline = 6,240 (blueprint — **ESTIMATE**, superseded by the measured 6,905 tok o200k_base / 6,864 tok cl100k_base; see phase1a-plan.md) + 4,096 (metadata) + 2,500 (turn-1 duplicate) + 6,860 (base context: project, shared context, skills base) = 19,696 tokens. Projected = 900 (blueprint index) + 1,500 (capped metadata) + 0 (deduped skills) + 6,860 (base context) = 9,260 tokens. Net reduction: $(19,696 - 9,260) / 19,696 = 52.99\% \approx 53\%$ (a delta of ~10,436 tokens).
 
 ```
                               THE FOUR-SEAM TOKEN BUDGET PIPELINE
@@ -365,8 +365,9 @@ Replaces the monolithic ~25,000-char Blueprint dump with a compact, queryable in
     Full text: blueprint_get(blueprint_id="{blueprint_id}")
   ```
 - **Summary Derivation:** Deterministically derived as `" ".join(bp.content.split())[:200] + "..."`. Zero LLM calls; zero database schema requirements.
-- **Token Budget:** Maximum 5 blueprints matching threshold $\to$ $\le 450$ tokens (well below the 900-token ceiling).
+- **Token Budget:** design ESTIMATE ≤ 450 tokens — **superseded by measurement** (Phase 1a amendment, real 5-blueprint set): **512 tok o200k_base / 519 tok cl100k_base**, within the 900-token ceiling.
 - **Tool Pointer:** Points to the existing `blueprint_get(blueprint_id="...")` tool for full on-demand retrieval.
+- **Precondition (Phase 1a amendment):** the pointer is emitted ONLY when the recipient's `tools.allow` grants the `blueprint` category — gate `daemon/services/context_messages.py:2299-2318`, decision branch `:2333`; this gate is **retroactively authorised** by leader decision D3 (it shipped in Phase 0 ahead of this text). Roles WITHOUT `blueprint_get` receive no pointer; they are governed by phase1a-plan.md (task-scoped blueprint paragraphs + a titles-only omitted index). See phase1a-plan.md — the authoritative copy for that contract.
 
 ### 4.2 Blueprint Message ID Architecture (Proposal P4a)
 Current blueprints are injected with `id=None`, causing LangGraph's `add_messages` to assign random UUIDs on each injection, creating stale, duplicate blueprint rows in checkpoint history.
@@ -714,6 +715,17 @@ To guarantee the **Single-Ownership invariant (REJECT-grade)**, every codebase f
   ├── daemon/services/context_messages.py (P3 progressive disclosure text & P1 metadata cap closure)
   ├── daemon/services/skill_identity_dedupe.py (QW4 turn-1 skill dedup pre-exclusion)
   └── daemon/services/skill_search_service.py (adds exclude_ids to search signature)
+
+  Wave 0.5 (Phase 1a: Blueprint scope-trim for tool-less roles)
+  ├── daemon/services/context_messages.py (sequential edit: Phase 1a scope-trim branch wiring — owner Phase 1a; sequential over Phase 0 QW3/QW5)
+  ├── daemon/_env_flag.py (new — owner Phase 1a)
+  ├── daemon/_token_encoder.py (new — owner Phase 1a; neutral leaf, owns the only in-process cl100k_base encoder)
+  ├── daemon/loader.py:1249-1251 (publish_encoder at boot — owner Phase 1a; sequential over loader)
+  ├── daemon/services/_blueprint_scope.py (new — owner Phase 1a)
+  ├── daemon/tools/_schema_registry.py (one-line env-flag swap only — owner Phase 1a; sequential over Phase 0 QW1)
+  ├── daemon/tools/_tail_truncate.py (one-line env-flag swap only — owner Phase 1a; sequential over Phase 0 QW2)
+  ├── daemon/tools/proc_tools.py (one-line env-flag swap only — owner Phase 1a; sequential over Phase 0 QW6)
+  └── daemon/services/skill_identity_dedupe.py (one-line env-flag swap only — owner Phase 1a; sequential over Phase 0 QW4)
 
   Wave 1 (Phase 1: Compactor, History & Identity)
   ├── daemon/tools/_compactor_constants.py (new module: shared marker constants)

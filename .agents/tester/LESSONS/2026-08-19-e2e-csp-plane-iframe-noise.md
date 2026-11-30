@@ -2,7 +2,7 @@
 
 ## Symptom
 Every frontend e2e test with a zero-console-errors tail FAILS when PLANE_BASE_URL is enabled:
-2-3× `[error] Framing 'https://plane.ensem.dev/' violates ... "frame-ancestors 'self' https://*.ensem.dev https://*.mtri.app http://localhost:8079 http://localhost:9797"`.
+2-3× `[error] Framing 'https://plane.ensem.dev/' violates ... "frame-ancestors 'self' https://*.ensem.dev https://*.mtri.app http://<host>:<port> http://<host>:<port>"`.
 The Plane iframe is ALWAYS-MOUNTED (app.html) → emits on every page load/navigation.
 
 ## Root cause
@@ -23,7 +23,7 @@ attaches to via `reuseExistingServer`). Environmental — zero relation to repo 
    Evidence recovery WITHOUT modification: `--grep` per-test runs for self-seeding tests
    (verified with --list first); chain-dependent tests may be unobtainable — say so explicitly.
 3. Permanent fixes (owner's call, all one-liners):
-   (a) backend: add `http://localhost:4199` to plane frame-ancestors allowlist (root fix),
+   (a) backend: add `http://<host>:<port>` to plane frame-ancestors allowlist (root fix),
    (b) test-code: extend filterConsoleErrors with the CSP signature,
    (c) run e2e with PLANE_BASE_URL unset in dev.
 4. Baseline note: earlier report said "2× CSP errors"; actual count is 3× per fresh-context+reload

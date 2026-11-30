@@ -49,7 +49,7 @@ activation is precisely a change that MOVES execution into a previously-dead cod
 Mid-verification, uncommitted dev WIP (+219 test / +37 prod lines, "W1" stream_usage follow-up) appeared
 in the SHARED worktree while tester packs were running against it. Attribution required a forensic audit
 (timestamps + symbol diff + paired prod/test changes). Mitigation used: **verify committed HEAD in an
-isolated `git worktree add /tmp/...` checkout** — non-destructive to dev's in-flight work, gives clean
+isolated `git worktree add <scratch>` checkout** — non-destructive to dev's in-flight work, gives clean
 gate numbers. Pack scripts hard-code relative `.venv/bin/pytest`; run the main repo's absolute venv
 pytest with the pack's exact flags from the temp worktree instead.
 

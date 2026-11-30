@@ -1,23 +1,23 @@
 === ATTEMPT 2: PATH-SHIM ROUTE — VERDICT BLOCKED ===
 
 The PATH-shim route WORKED: spawned code-server IS 4.137.0 tarball binary.
-  - PUT /api/settings/editor: "binary_path":"/tmp/vscode-proxy-4137/shim/code-server"
+  - PUT /api/settings/editor: "binary_path":"<scratch>"
   - ps -o pid,command -p 92082: 
-    /tmp/vscode-proxy-4137/code-server-4.137.0-macos-arm64/lib/node
-    /tmp/vscode-proxy-4137/code-server-4.137.0-macos-arm64
+    <scratch>
+    <scratch>
     --bind-addr 127.0.0.1:0 --auth none ...
   - The 4.137.0 webview pre/index.html is served (proven by stable-b11dabdaca0d3369986975be285db92c8795cea5 hash in URLs)
   - The 4.137.0 internal node binary is the process image
-  - vscode-remote-resource requests target /private/tmp/vscode-proxy-4137/code-server-4.137.0-macos-arm64/... (not /opt/homebrew)
+  - vscode-remote-resource requests target /private<scratch> (not <abs-path>)
 
 Despite the correct version, image preview is BLOCKED with the EXACT same CSP-blocked
 pattern as 4.112.0 via proxy. This rules out "old version" as the root cause.
 
 === EXACT CSP VIOLATION (verbatim from console.log) ===
 
-[error] Loading the stylesheet 'https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/private/tmp/vscode-proxy-4137/code-server-4.137.0-macos-arm64/lib/vscode/extensions/media-preview/media/imagePreview.css' violates the following Content Security Policy directive: "style-src 'self' 'unsafe-inline'". Note that 'style-src-elem' was not explicitly set, so 'style-src' is used as a fallback. The action has been blocked.
+[error] Loading the stylesheet 'https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/private<scratch>' violates the following Content Security Policy directive: "style-src 'self' 'unsafe-inline'". Note that 'style-src-elem' was not explicitly set, so 'style-src' is used as a fallback. The action has been blocked.
 
-[error] Loading the script 'https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/private/tmp/vscode-proxy-4137/code-server-4.137.0-macos-arm64/lib/vscode/extensions/media-preview/media/imagePreview.js' violates the following Content Security Policy directive: "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:". Note that 'script-src-elem' was not explicitly set, so 'script-src' is used as a fallback. The action has been blocked.
+[error] Loading the script 'https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/private<scratch>' violates the following Content Security Policy directive: "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:". Note that 'script-src-elem' was not explicitly set, so 'script-src' is used as a fallback. The action has been blocked.
 
 === EFFECTIVE META-CSP (4.137.0 webview HTML body) ===
 default-src 'none';
@@ -53,7 +53,7 @@ The bug is structural, not version-specific.
 URL pattern: https://vscode-remote+localhost-003a8079.vscode-resource.vscode-cdn.net/{absolute-path}
 - "localhost-003a8079" encodes port 8079 (the proxy), not the loopback
 - The virtual host is supposed to be a rewrite target for /vscode-remote-resource?path=...&tkn=
-- But CSP treats this origin as different from 'self' (which is the proxy http://localhost:8079)
+- But CSP treats this origin as different from 'self' (which is the proxy http://<host>:<port>)
 - Result: extension's CSS/JS are blocked
 
 === IN-IFRAME naturalWidth check ===

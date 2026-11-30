@@ -2,7 +2,7 @@
 
 Date: 2026-09-14/15
 Branch: `feature/fix-joblock-leak` @ `6622d85c` (base `56391477`, = latest after question-resume-stuck merge)
-Worktree: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-question-resume-stuck`
+Worktree: `<abs-path>`
 Worker instances: J1 `c14bdc1d` (infra) · J2 `cdb2a89f` (analysis) · J3 `2270a694` (prime exact-failure) · J4 `1be57099` (acceptance) · J5 `59305c78` (PG) · J6a-d `d73c8324`/`a8e42c18`/`dbd4c400`/`b34a0cdf` (branch census) · J7a-d `2c9c9b84`/`23e92161`/`d0236157`/`f14db657` (base census) · J8 `b621ccc2` (gates) · lifecycle `4e217b99` · adjudication `d1fa8728` · cleanup `b8ce713a` · concurrency `2670630f`
 Mode: verification-only — **zero commits** (per mission constraint); 4 disclosed untracked test additions left in the worktree for leader adoption decision.
 
@@ -12,7 +12,7 @@ Mode: verification-only — **zero commits** (per mission constraint); 4 disclos
 - **Exact-failure proofs (prime directive): 3/3 CONFIRMED** at base `56391477` — F1-inline, F1-paused (the 8h45m prod wedge), F5 all fail with the exact leak shape (`assert 1 == 0` on `_lock_count`). Independent re-execution succeeded via a disclosed rescue variant because **the raw file-copy method is broken** (see F1 finding below).
 - **Acceptance: 26/26 green at branch** (dev claim exact); `tests/unit/job_queue` family 80/80; prod-wedge repro green.
 - **PG (was SQLite-only): gap CLOSED** — 8 new disclosed PG tests green under **PROD-shape** constraint triggers (F1-inline ×2, F1-backstop ×3, F3-sweep ×3 incl. negatives); pre-existing PG suites 17/17; no trigger-interplay defect.
-- **Census: branch ↔ base byte-identical** on all 4 slices (57F+23E both sides after adjudication) — zero branch-induced regressions; the single observed delta (filesystem_workdir) adjudicated ENVIRONMENTAL with same-commit-under-/tmp proof.
+- **Census: branch ↔ base byte-identical** on all 4 slices (57F+23E both sides after adjudication) — zero branch-induced regressions; the single observed delta (filesystem_workdir) adjudicated ENVIRONMENTAL with same-commit-under-`<scratch>` proof.
 - **Gates**: constitution drift 24/24 PASS (census pins 10/10); config knob CONFIRMED (default 90, `ge=1` fail-fast, lifespan wiring); concurrency pack 98/0/74 PASS; flag-policy PASS (cadence-only knob, no disable value, dead DISABLED branch removed).
 - Dev claims audit: 26/26 ✓ · constitution 10/10 ✓ · prod-wedge ✓ · exact-failure-at-base ✓ (outcome) with methodology caveat · "targeted 716/716" composition unverifiable (job_queue dir = 80; census covers the tree) · "SQLite-only" accurate → closed.
 
@@ -22,9 +22,9 @@ One fix family (2 commits, 6 files, +1961/−34) in a dedicated worktree. Packs:
 ---
 
 ### 1. Prime directive — independently re-executed exact-failure-at-base (J3)
-Base worktree `/tmp/ens-base-56391477` (detached @ 56391477), test file copied, NO production code copied.
+Base worktree `<scratch>` (detached @ 56391477), test file copied, NO production code copied.
 
-**🔴 METHODOLOGY FINDING (F1):** the acceptance file imports `daemon.services.job_lock_sweep` at module level (line 90) — a module that does NOT exist at base → whole-file collection error. The "self-contained per commit census" claim is false for base-provability; the coder's original proofs must have used a modified copy. J3 built a disclosed rescue variant (sweep plumbing stripped, loud skips; preserved at `/tmp/j3-artifacts/`) — 17/26 tests provable.
+**🔴 METHODOLOGY FINDING (F1):** the acceptance file imports `daemon.services.job_lock_sweep` at module level (line 90) — a module that does NOT exist at base → whole-file collection error. The "self-contained per commit census" claim is false for base-provability; the coder's original proofs must have used a modified copy. J3 built a disclosed rescue variant (sweep plumbing stripped, loud skips; preserved at `<scratch>`) — 17/26 tests provable.
 
 **Repro verdicts (via rescue):**
 | Repro | Verdict | Evidence |
@@ -57,7 +57,7 @@ All **8/8 PASS**; combined 25/25 no-regression. Trigger interplay analysis: JobI
 | D root½2 | 14F+2E / 3095P / 101s | 14F+2E / 3095P / 105s | **IDENTICAL** |
 | **Total** | **57F+23E / 11,081P / 57S** | **58F+23E / 11,054P / 57S** | arithmetic-consistent: +26 acceptance + 1 environmental flip |
 
-**Delta adjudication (`d1fa8728`):** `test_filesystem_workdir.py::TestIsWithinWorkdir::test_dotdot_traversal_blocked` fails at base, passes at branch → **ENVIRONMENTAL, proven**: same commit `6622d85c` PASSes at `/Users/...` (×2) and FAILs under `/tmp` (×2, incl. fresh same-commit worktree); `_is_within_workdir`'s `_is_in_temp_dir` allow-list (workspace_guard.py:134-139) absorbs the fixture's `data` parent when the tree lives under the `/tmp → /private/tmp` symlink. Pre-existing test-bug masked at normal dev locations; zero file overlap with the fix. Not attributable; direction precludes regression.
+**Delta adjudication (`d1fa8728`):** `test_filesystem_workdir.py::TestIsWithinWorkdir::test_dotdot_traversal_blocked` fails at base, passes at branch → **ENVIRONMENTAL, proven**: same commit `6622d85c` PASSes at `<abs-path>` (×2) and FAILs under `<scratch>` (×2, incl. fresh same-commit worktree); `_is_within_workdir`'s `_is_in_temp_dir` allow-list (workspace_guard.py:134-139) absorbs the fixture's `data` parent when the tree lives under the `<scratch> → /private<scratch>` symlink. Pre-existing test-bug masked at normal dev locations; zero file overlap with the fix. Not attributable; direction precludes regression.
 All failure families match the documented pre-existing backlog (job_queue_proxy_phase1 ×7, archive_lifecycle ×5 quarantined, messages.py:249 await-rot ×6+1, find_near ×13, builtin_mcp/context7/webfetch mock AttributeErrors ×23, agent-drift, release-tag pin, api-size, etc.).
 
 ### 5. Gates
@@ -73,7 +73,7 @@ All failure families match the documented pre-existing backlog (job_queue_proxy_
 2. `tests/postgres/test_f1_backstop_writer_pg.py` (433 ln)
 3. `tests/postgres/test_f3_sweep_pg.py` (466 ln)
 4. `tests/unit/job_queue/test_joblock_sweep_lifecycle.py` (359 ln — closes gaps g/k: start→first-tick-reclaim→stop, idempotent-restart, default=90, ge=1 rejection, lifespan doc-truth; 6/6 green, acceptance re-verified 26/26)
-Plus transient proof artifacts preserved OUTSIDE the repo at `/tmp/j3-artifacts/` (raw + rescue copies). Final worktree state: HEAD `6622d85c`, tracked diff empty, staged empty, exactly the 4 untracked files above.
+Plus transient proof artifacts preserved OUTSIDE the repo at `<scratch>` (raw + rescue copies). Final worktree state: HEAD `6622d85c`, tracked diff empty, staged empty, exactly the 4 untracked files above.
 
 ### 7. Residuals / risks
 - **R1 (🟠 methodology):** base-proof file-copy broken by module-level `job_lock_sweep` import; test-file runbook lists an unprovable 4th repro. Recommend: (a) local imports or `importorskip` guard for sweep-dependent tests, (b) a dedicated `cleanup_terminal_job_locks` primitive test that runs at BOTH heads, (c) fix the runbook text.
@@ -82,14 +82,14 @@ Plus transient proof artifacts preserved OUTSIDE the repo at `/tmp/j3-artifacts/
 - **R4 (🟢):** "lock stays gone" pinned by instant + idempotency only (no delayed re-check). Mitigated by F3 sweep + idempotency test.
 - **R5 (🟢):** R8 healthy-path pins exercise LockRepository primitives, not the observer's own SQL.
 - **R6 (🟢 divergence):** prod trigger body (manager.py:5537, narrower) vs `PHASE2_INSTALL_STATEMENTS` (wider) — my PG tests pin the PROD shape; recommend reconciling the shared constant to one source of truth.
-- **R7 (🟢 pre-existing test-bug):** `test_filesystem_workdir` dotdot test is location-dependent (temp-dir escape hatch) — fails for any checkout under /tmp on macOS; harden fixture.
+- **R7 (🟢 pre-existing test-bug):** `test_filesystem_workdir` dotdot test is location-dependent (temp-dir escape hatch) — fails for any checkout under `<scratch>` on macOS; harden fixture.
 - **R8 (🟢):** F4 disjointness proven by doc block + 2 functional tests only; no dedicated named class.
 - Pre-existing census families (58 base failures) unchanged — backlog, not this branch.
 - Concurrency-pack script quirk (informational): under `set -euo pipefail` a failing pytest would abort before printing `RESULT: FAIL` — PASS lines trustworthy; flag to pack owner.
 - The 4 disclosed additions are UNCOMMITTED per mission constraint — leader/dev must review and commit or discard.
 
 ### 8. Worktree end-state (J9)
-`/tmp/ens-base-56391477` removed (git worktree list clean of it); feature worktree @ `6622d85c`, `git status --porcelain` = exactly the 4 disclosed untracked files; ports 15432/8088 verified untouched; `/tmp/j3-artifacts` preserved.
+`<scratch>` removed (git worktree list clean of it); feature worktree @ `6622d85c`, `git status --porcelain` = exactly the 4 disclosed untracked files; ports 15432/8088 verified untouched; `<scratch>` preserved.
 
 ### Documentation Updated
 - [x] RESULTS/2026-09-14-joblock-leak-verification.md — this report

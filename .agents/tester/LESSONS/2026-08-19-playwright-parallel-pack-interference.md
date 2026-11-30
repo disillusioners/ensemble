@@ -22,7 +22,7 @@ and the sibling regression pack passed 5/5 in the same window.
 
 ## Evidence chain (deterministic-vs-interference discriminator)
 1. Isolated re-run (port quiet) → PASS 4/4, `opens=1` before Plan click. ✅
-2. `/tmp/ens-fe-4199.log` unchanged (81 lines before/after) → no mid-run rebuild. ✅
+2. `<scratch>` unchanged (81 lines before/after) → no mid-run rebuild. ✅
 3. Fix diff is 15 sync lines in App constructor (localStorage read) — no EventSource wiring touched. ✅
 
 ## Rule going forward

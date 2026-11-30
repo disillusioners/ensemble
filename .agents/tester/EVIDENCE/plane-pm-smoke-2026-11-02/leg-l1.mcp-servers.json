@@ -1,7 +1,7 @@
 {
  "mcp_servers": [
   {
-   "id": "1b7bc18d-59bb-40fd-963b-c116001734a4",
+   "id": "<uuid>",
    "name": "plane",
    "description": "Project management tools for Plane (issues, projects, cycles, modules, etc.). Tools are exposed with the native 'plane_' prefix.",
    "config": {
@@ -23,7 +23,7 @@
    "health_state": null
   },
   {
-   "id": "92a7863a-016c-45dd-ad97-e0b57b56f810",
+   "id": "<uuid>",
    "name": "webfetch",
    "description": "Fetch and read web page content. Allows agents to access web URLs and retrieve readable page content.",
    "config": {

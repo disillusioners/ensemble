@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-31
 - **Commission**: tiered-gate-doctrine (user-approved 2026-10-26/31)
-- **Worktree**: `/home/nea/ensemble-src-wt-tiered-gate-doctrine` (branch `feature/tiered-gate-doctrine`, base `cbafcc8d9`, dev-fenced: `.env` ENSEMBLE_SELF_ENV=dev, POSTGRES_DB=ensemble_dev)
+- **Worktree**: `<worktree>` (branch `feature/tiered-gate-doctrine`, base `cbafcc8d9`, dev-fenced: `.env` ENSEMBLE_SELF_ENV=dev, POSTGRES_DB=ensemble_dev)
 - **Author**: tester instance (docs authored directly per Dispatch Model docs lane; git via worker)
 
 ## Scope Decision
@@ -18,10 +18,10 @@ Docs-only commission — Tier 0 by its own doctrine. Writes confined to `.agents
 | Skill | tier(s) | supersedes (dynamic-skill id) |
 |---|---|---|
 | blast-radius-leg | 1 | — (new; G2 counterfactual baked in) |
-| whole-tree-base-proven-diff | 2 | 9e79ccad-1e2c-456b-8762-82d7f5eeec0f |
-| regression-ab-partition-run | 2 | fd1e01dc-37d5-4a0b-a05e-1933d18a006d |
-| failed-digest-equality-gate | 1, 2 | 76e3e1a7-1a5a-4228-957f-f8e556e04213 |
-| ab-base-leg-provisioning-artifacts | 2 | 08e67030-1c11-498b-a451-04da3e552982 |
+| whole-tree-base-proven-diff | 2 | `<uuid>` |
+| regression-ab-partition-run | 2 | `<uuid>` |
+| failed-digest-equality-gate | 1, 2 | `<uuid>` |
+| ab-base-leg-provisioning-artifacts | 2 | `<uuid>` |
 
 Each dir: exactly `skill.json` (schema v1: schema_version/name/version/description/category=gate-runner/scope=project/tiers/body/assets/loads/supersedes) + `<name>.md` body. Validation 4/4 PASS at fc266ad5a; 5/5 after the fold round (below). Checks: name==dir, exactly one skill.json per dir, body exists (directory listings + name-field grep on record).
 

@@ -2,10 +2,10 @@
 
 **Date:** 2026-11-06
 **Stage state:** STAGE-ONLY — no promote performed; the user's 3-factor nonce ceremony owns the flip.
-**Artifact:** `/home/nea/agents-ensemble/releases/v0.28.15` · binary `37df42db1989e66c3fb7da269e0b666e0fe991925f341846547c47265f117abd`
+**Artifact:** `<abs-path>` · binary `37df42db1989e66c3fb7da269e0b666e0fe991925f341846547c47265f117abd`
 **Build tree / tag:** `eb32a7d3ddffd11c6f9a022311a168c9768d437a` (annotated tag object `33e67971…`, pushed; peeled target == origin/latest)
-**Stage worktree:** `/home/nea/ensemble-src-wt-stage-v02815` (detached @ `eb32a7d3d`, both provenance sidecars)
-**Live release at verification:** v0.28.13 (`state.json` sha `6eee0f90dd007be2e5787905fa711c189900af0820fa6fdb7b0babb0362f3fb8`, current symlink `/home/nea/agents-ensemble/current` → `releases/v0.28.13`)
+**Stage worktree:** `<worktree>` (detached @ `eb32a7d3d`, both provenance sidecars)
+**Live release at verification:** v0.28.13 (`state.json` sha `6eee0f90dd007be2e5787905fa711c189900af0820fa6fdb7b0babb0362f3fb8`, current symlink `<abs-path>` → `releases/v0.28.13`)
 
 ## Verdict
 
@@ -31,7 +31,7 @@
 
 ## S2 — Isolated boot smoke (house isolation contract)
 
-Isolation: binary **copied** to scratch (`/tmp/v2815-smoke.Ipk7DT`), scratch sha == `37df42db…`; `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly; `ENSEMBLE_SELF_ENV=sandbox`; curated env (no ambient leak — ambient `PORT=9797` poison vector explicitly excluded); throwaway PG DB `ensemble_smoke_v2815` on the local server; scratch port **18050**; SIGTERM-only teardown to the exact binary PID.
+Isolation: binary **copied** to scratch (`<scratch>`), scratch sha == `37df42db…`; `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly; `ENSEMBLE_SELF_ENV=sandbox`; curated env (no ambient leak — ambient `PORT=9797` poison vector explicitly excluded); throwaway PG DB `ensemble_smoke_v2815` on the local server; scratch port **18050**; SIGTERM-only teardown to the exact binary PID.
 
 - (a) Banner `Starting Ensemble v0.28.15`; time-to-livez ≈ 12 s (second boot).
 - (b) `livez` 200 `{"status":"alive","version":"0.28.15"}`; `readyz` 200 `status=ready`, all components true, `reasons=[]`, `grace_active=false`, `leak_signal detected=false`, MCP all ok, `skill_sources enabled=true / db_stack_present=true`.
@@ -40,7 +40,7 @@ Isolation: binary **copied** to scratch (`/tmp/v2815-smoke.Ipk7DT`), scratch sha
 - (e) skill bank: 69 seeded rows; `injection-screen` auto_load polarity **EXACT** — canary=true, sweeper=true, aegis=false, worker=false.
 - (f) persona dual shape: all five (aegis, hacker, cracker, sweeper, worker) `rule.md` carry BOTH `[UNTRUSTED-ADJACENCY:` (1 each) and `## Reporting Anomalies` (1 each) — merged-tree shape confirmed.
 
-**Live fence (PRE == MID == POST):** `state.json` sha `6eee0f90…` identical all three rounds; `/home/nea/agents-ensemble/current` → `releases/v0.28.13` identical; live `livez` v0.28.13 with monotone uptime 15698.7 → 16097.0 → 16123.9 s. Teardown: SIGTERM exact PID → exit 1 s; port 18050 freed; scratch DB dropped (0 rows post); scratch dir removed.
+**Live fence (PRE == MID == POST):** `state.json` sha `6eee0f90…` identical all three rounds; `<abs-path>` → `releases/v0.28.13` identical; live `livez` v0.28.13 with monotone uptime 15698.7 → 16097.0 → 16123.9 s. Teardown: SIGTERM exact PID → exit 1 s; port 18050 freed; scratch DB dropped (0 rows post); scratch dir removed.
 
 **Harness lesson (disclosed, not a binary defect):** the copied binary resolves `agents/` from its own scratch install root — the first boot registered 0 agents until the payload `agents/` tree (48 dirs) was copied alongside the binary; second boot = 44 agents / 69 seeded rows. Future smoke recipes must copy the agents tree with the binary.
 
@@ -55,7 +55,7 @@ Isolation: binary **copied** to scratch (`/tmp/v2815-smoke.Ipk7DT`), scratch sha
 
 ## S4 — Ceremony inputs
 
-- **Promote command:** `ENSEMBLE_UPGRADE_LIVE=1 VERSION=v0.28.15 bash scripts/upgrade/promote.sh live --f2-verified-closed` (env-first; run from `/home/nea/ensemble-src-wt-scripts-pin` or the stage worktree — CWD selects the executing script).
+- **Promote command:** `ENSEMBLE_UPGRADE_LIVE=1 VERSION=v0.28.15 bash scripts/upgrade/promote.sh live --f2-verified-closed` (env-first; run from `<worktree>` or the stage worktree — CWD selects the executing script).
 - **Scripts-pin fence:** pin HEAD `84df6b55c` (3 commits ahead of floor `2147c0298`); `merge-base --is-ancestor 2147c0298 HEAD` → **exit 0** ⇒ the arm-time provenance guard passes.
 - **Tip-identity 3-way:** origin/latest == tag target == stage tree == `eb32a7d3d…`; `git diff --name-only eb32a7d3d origin/latest` = EMPTY ⇒ **PROMOTE STAGED AS-IS**.
 - **Manifest:** `rollback_safe=true` (source=explicit lives in the stage journal/tag annotation, not the manifest field); `config_sha256=0f0875bd…`, `launcher_sha256=c4f640e1…`, `known_schema_gen=20261105_020501_create_anomaly_clusters.sql`, agents_tree `5249b874…`, staged_at 2026-11-06T06:31:45Z, `pipeline_scripts_floor_commit=2147c0298`. No top-level `fe_index_sha256` field (the FE sidecar carries `7a050d4e…`).
@@ -65,8 +65,8 @@ Isolation: binary **copied** to scratch (`/tmp/v2815-smoke.Ipk7DT`), scratch sha
 
 ## Demo leg (read-only, zero writes)
 
-- `/home/nea/agents-ensemble-demo/.env:107` reads EXACTLY `ENSEMBLE_SELF_ENV=demo` (mode 600, mtime 2026-11-06 06:29:23 UTC).
-- Demo `/home/nea/agents-ensemble-demo/releases/v0.28.15` present; binary sha `37df42db…` == live stage (**byte-identical**).
+- `<abs-path>:107` reads EXACTLY `ENSEMBLE_SELF_ENV=demo` (mode 600, mtime 2026-11-06 06:29:23 UTC).
+- Demo `<abs-path>` present; binary sha `37df42db…` == live stage (**byte-identical**).
 
 ## Disclosures
 

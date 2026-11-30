@@ -3,7 +3,7 @@
 - **Date**: 2026-09-20
 - **Branch**: `feature/watch-notify-engine` @ `b0d9ff5e` · **Base**: `b0a4f21d` (ANCESTOR-OK verified)
 - **Mode**: VERIFY-ONLY — 0 commits, 0 repo file modifications, 0 daemon boots, 0 prod restarts. Both disposable worktrees porcelain-clean at close (sha256-verified restore on the one sanctioned mutation).
-- **Environments**: detached worktrees `/private/tmp/watch-notify-gate/wt-head` (@b0d9ff5e) + `wt-base` (@b0a4f21d); uv sync 1.3–1.5s; pytest 9.0.2 + pytest-timeout (dual-layer `timeout 300` + `--timeout=270` on every pack).
+- **Environments**: detached worktrees `/private<scratch>` (@b0d9ff5e) + `wt-base` (@b0a4f21d); uv sync 1.3–1.5s; pytest 9.0.2 + pytest-timeout (dual-layer `timeout 300` + `--timeout=270` on every pack).
 - **Workers**: 9 worker instances (infra 5f2cd457 · jq-head 2e5359a2 · new3-head 24719063 · adj-head 4e23f663 · conc-head 7663127e · base-jq 9078c098 · base-adj e2d2d092 · static eb76fcf8 · census-sim 53f8d9b2).
 
 ## VERDICT: ✅ SHIP

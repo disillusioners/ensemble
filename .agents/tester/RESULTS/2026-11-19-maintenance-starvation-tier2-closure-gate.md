@@ -1,6 +1,6 @@
 # MAINTENANCE-IDLE-STARVATION — Tier-2 Whole-Tree Closure Gate (2026-11-19)
 
-- **Lane**: `feature/maintenance-idle-starvation` · worktree `/home/nea/ensemble-src-wt-maint-starve`
+- **Lane**: `feature/maintenance-idle-starvation` · worktree `<worktree>`
 - **Base**: `c36c3e07c` (true pre-fix base, ancestor; 15 lane commits)
 - **Gate tip evolution**: `d38fc1093` (branch gate) → `c1d5b00c7` (PACKS.md registration) → `0c759f3f8` (lane-test caplog fix) → this report commit
 - **Tier**: **2 — mechanical** (`daemon/manager.py` in-range ⇒ core-seam list; closed with evidence, not justification)
@@ -69,7 +69,7 @@ All 12 shards accounting-closed (P+F+E+S(+xfail) == nodes, per shard). Collectio
 
 ## Integrity
 
-HEAD worktree clean before/after every leg · `/home/nea/ensemble-src` never touched · no frozen-binary boot · `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` never unset · no `env -u` globs · names-only env reporting enforced after the two incidents · two tracked-file pollution events restored via `git checkout --` with preserved copies (`p0-gate-evidence.md.polluted.bak`) · base tree removed after use.
+HEAD worktree clean before/after every leg · `<abs-path>` never touched · no frozen-binary boot · `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` never unset · no `env -u` globs · names-only env reporting enforced after the two incidents · two tracked-file pollution events restored via `git checkout --` with preserved copies (`p0-gate-evidence.md.polluted.bak`) · base tree removed after use.
 
 ## Worker instance ledger
 

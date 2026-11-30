@@ -5,7 +5,7 @@ PART 1 — 10:35 shape at BASE _root_completion_gate
 [1a] base repo primitives SEE the obligation (data shape sane):
      find_deferred_for_parent(ROOT)              -> 1 row(s)
      count_pending_for_parent(ROOT)              -> 1
-     count_pending_for_parent_with_terminal_child -> 1 row(s) [{'injection_id': '2b48b380-6822-46e1-b0a9-9c210063742b', 'child_instance_id': '22222222-2222-4222-8222-222222222222', 'state': 'DEFERRED', 'child_terminal_status': 'completed'}]
+     count_pending_for_parent_with_terminal_child -> 1 row(s) [{'injection_id': '<uuid>', 'child_instance_id': '<uuid>', 'state': 'DEFERRED', 'child_terminal_status': 'completed'}]
 [1b] drive BASE _root_completion_gate(None, ROOT):
      BASE VERDICT (with obligation outstanding): (True, None, False)
 [1c] counterfactual — obligation row terminal (delivered):

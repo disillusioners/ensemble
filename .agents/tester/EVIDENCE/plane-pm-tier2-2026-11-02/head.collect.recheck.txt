@@ -11132,7 +11132,7 @@ tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_pat
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[-False]
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[   -False]
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[/etc/passwd-True]
-tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[/tmp/foo-True]
+tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[<scratch>]
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[./foo-False]
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_unix_absolute_paths[../foo-False]
 tests/test_workspace_guard.py::TestAbsolutePathDetection::test_windows_drive_letter_backslashes_mocked
@@ -12807,9 +12807,9 @@ tests/unit/repositories/test_critical_note_embeddings.py::TestBackfillCommand::t
 tests/unit/repositories/test_critical_note_embeddings.py::TestBackfillCommand::test_fail_open_one_bad_row_others_still_minted
 tests/unit/repositories/test_critical_note_embeddings.py::TestBackfillCommand::test_scoped_to_project_leaves_other_projects_unminted
 tests/unit/repositories/test_critical_note_embeddings.py::TestBackfillCommand::test_unscoped_sweeps_all_projects
-tests/unit/repositories/test_critical_note_id_resolution.py::test_variant_resolves_and_removable[d0371008-a55d-4b86-831d-1c76b381a920 ]
-tests/unit/repositories/test_critical_note_id_resolution.py::test_variant_resolves_and_removable[\u200bd0371008-a55d-4b86-831d-1c76b381a920]
-tests/unit/repositories/test_critical_note_id_resolution.py::test_variant_resolves_and_removable[D0371008-A55D-4B86-831D-1C76B381A920]
+tests/unit/repositories/test_critical_note_id_resolution.py::test_variant_resolves_and_removable[<uuid> ]
+tests/unit/repositories/test_critical_note_id_resolution.py::test_variant_resolves_and_removable[\u200b<uuid>]
+tests/unit/repositories/test_critical_note_id_resolution.py::test_variant_resolves_and_removable[<uuid>]
 tests/unit/repositories/test_critical_note_id_resolution.py::test_variant_resolves_and_removable[d0371008a55d4b86831d1c76b381a920]
 tests/unit/repositories/test_critical_note_id_resolution.py::test_malformed_shape_is_asserted_limitation_not_resolved
 tests/unit/repositories/test_critical_note_id_resolution.py::test_junk_prefixed_id_never_fingerprint_matches
@@ -15435,7 +15435,7 @@ tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_acc
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[[::1]]
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[[2001:db8::1]]
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[example.com:8080]
-tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[127.0.0.1:8079]
+tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[<host>:<port>]
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[[::1]:8080]
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
 tests/unit/services/test_live_views_base_url.py::TestIsValidHostHeader::test_accepts_well_formed[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]
@@ -15796,9 +15796,9 @@ tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestBootSwee
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestBootSweep::test_boot_sweep_retry_succeeds_after_transient_failures
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestBootSweep::test_boot_sweep_retry_exhausted_never_raises
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[None-True]
-tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://localhost:8079-True]
-tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://localhost:4199-True]
-tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://127.0.0.1:9999-True]
+tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://<host>:<port>-True]
+tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://<host>:<port>-True]
+tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://<host>:<port>-True]
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[https://[::1]:8443-True]
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[http://ops-box.lan-False]
 tests/unit/services/test_maintenance_checkpoint_cleanup_service.py::TestOriginGuardMatrix::test_origin_guard_rules[null-False]
@@ -16027,9 +16027,9 @@ tests/unit/services/test_metrics_listener.py::test_non_loopback_origin_is_refuse
 tests/unit/services/test_metrics_listener.py::test_non_loopback_origin_is_refused[http://192.168.1.10:3000]
 tests/unit/services/test_metrics_listener.py::test_non_loopback_origin_is_refused[null]
 tests/unit/services/test_metrics_listener.py::test_non_loopback_referer_is_refused
-tests/unit/services/test_metrics_listener.py::test_loopback_origin_is_allowed[http://localhost:4199]
-tests/unit/services/test_metrics_listener.py::test_loopback_origin_is_allowed[http://127.0.0.1:9798]
-tests/unit/services/test_metrics_listener.py::test_loopback_origin_is_allowed[http://127.0.0.1:3000]
+tests/unit/services/test_metrics_listener.py::test_loopback_origin_is_allowed[http://<host>:<port>]
+tests/unit/services/test_metrics_listener.py::test_loopback_origin_is_allowed[http://<host>:<port>]
+tests/unit/services/test_metrics_listener.py::test_loopback_origin_is_allowed[http://<host>:<port>]
 tests/unit/services/test_metrics_listener.py::test_loopback_origin_is_allowed[https://localhost]
 tests/unit/services/test_metrics_listener.py::test_loopback_origin_is_allowed[http://[::1]:8080]
 tests/unit/services/test_metrics_listener.py::test_programmatic_scraper_without_origin_is_allowed
@@ -16146,7 +16146,7 @@ tests/unit/services/test_metrics_managed_keys.py::test_in_bounds_values_are_acce
 tests/unit/services/test_metrics_managed_keys.py::test_in_bounds_values_are_accepted[limits.metrics_census_interval_s-300]
 tests/unit/services/test_metrics_managed_keys.py::test_in_bounds_values_are_accepted[limits.metrics_sampler_interval_s-1]
 tests/unit/services/test_metrics_managed_keys.py::test_in_bounds_values_are_accepted[limits.metrics_sampler_interval_s-60]
-tests/unit/services/test_metrics_managed_keys.py::test_in_bounds_values_are_accepted[limits.metrics_textfile_dir-/tmp/metrics]
+tests/unit/services/test_metrics_managed_keys.py::test_in_bounds_values_are_accepted[limits.metrics_textfile_dir-<scratch>]
 tests/unit/services/test_metrics_managed_keys.py::test_in_bounds_values_are_accepted[limits.metrics_cardinality_cap-100]
 tests/unit/services/test_metrics_managed_keys.py::test_in_bounds_values_are_accepted[limits.metrics_cardinality_cap-10000]
 tests/unit/services/test_metrics_managed_keys.py::test_in_bounds_values_are_accepted[limits.metrics_cardinality_cap-2000]
@@ -28852,7 +28852,7 @@ tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesNonIde
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesNonIdempotentDML::test_non_idempotent_dml_refused[UPDATE foo SET updated_at = clock_timestamp() WHERE id = 1]
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[repair.sql]
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[fix_data.sql]
-tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[/tmp/migration.sql]
+tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[<scratch>]
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[./apply.sql]
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesSqlFilenameInput::test_sql_filename_refused[subdir/run.sql]
 tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py::TestRefusesEmptySql::test_empty_sql_refused
@@ -32729,7 +32729,7 @@ tests/vfy/test_watchloss_edge_probes.py::TestE6GcLogAndContinue::test_scan_raise
 
 =============================== warnings summary ===============================
 .venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
-  /home/nea/ensemble-src-wt-ppm-tier2-head/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
     from pydantic.v1.fields import FieldInfo as FieldInfoV1
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

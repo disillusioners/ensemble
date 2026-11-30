@@ -1,11 +1,11 @@
 # FINAL TEST PASS — upgrade-resilience fix branch (Stage 2.3 + deferred regressions)
 
 **Date:** 2026-10-07 17:02–19:05 UTC
-**Worktree:** /home/nea/ensemble-src-wt-upgrade-resilience (branch feature/upgrade-executor-resilience)
+**Worktree:** `<worktree>` (branch feature/upgrade-executor-resilience)
 **Commissioned tip:** dc17a9142 · **Final tip at gate close:** b78c9fbba (= dc17a9142 + 16 authorized test-lane commits + 2 concurrent-actor production commits dc01af6a1/83f0b53a5 — see §5)
 **BASE discrimination pin:** 2753ee78d (scratch worktree, created + removed this session; cwd-import-verified)
 **Workers:** 30 spawned (4 replaced after dispatch-loss), 7 investigation riders, all evidence commit-pinned
-**Live system:** READ-ONLY throughout — /home/nea/agents-ensemble mtime 2026-10-07 13:08:14 and demo 2026-10-04 09:30:40 unchanged at every check; port 8088 never touched; ensemble-main.service/ensemble-demo untouched; zero stray units/processes at final sweep.
+**Live system:** READ-ONLY throughout — `<abs-path>` mtime 2026-10-07 13:08:14 and demo 2026-10-04 09:30:40 unchanged at every check; port 8088 never touched; ensemble-main.service/ensemble-demo untouched; zero stray units/processes at final sweep.
 
 ---
 
@@ -30,7 +30,7 @@ Scope note (full suite warranted): final pre-promote gate, all lanes deferred re
 - **R1 pgroup immunity (a+b):** transient unit MainPID (PPID=1, own cgroup) SURVIVED killpg of the sacrificial systemd-run client's pgroup (+60s verified); journal: unit unaware of client death.
 - **R2 KillMode=mixed (c):** straggler child SIGKILLed on unit stop — journal smoking-gun `Killing process 1822514 (sleep) with signal SIGKILL`; cgroup auto-cleaned.
 - **R6 loud refusal:** all 3 production failure signatures reproduced (user-bus denial, invalid Restart, duplicate unit) matching `_is_systemd_run_failure` `:2105-2118`; in-process raise pinned by pack `:397-468`.
-- Evidence: /tmp/ensemble-kill-evidence/ (SUMMARY.md + R1/R2/R6 + argv logs).
+- Evidence: `<scratch>` (SUMMARY.md + R1/R2/R6 + argv logs).
 
 ## §2 Full regression suites — totals + triage
 

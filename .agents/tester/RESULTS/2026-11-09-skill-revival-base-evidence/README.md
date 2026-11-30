@@ -1,19 +1,19 @@
 # Phase-1 Skill-System-Revival — BASE-LEG EVIDENCE PACK
 
-> **PROVENANCE (copy):** copied VERBATIM on 2026-11-09 from the out-of-repo original at `/home/nea/skill-revival-base-evidence-20261109-0813Z/` — that original is the raw of record and was KEPT IN PLACE (not moved, not deleted). File set and bytes are identical; only this header line was added here.
+> **PROVENANCE (copy):** copied VERBATIM on 2026-11-09 from the out-of-repo original at `<abs-path>` — that original is the raw of record and was KEPT IN PLACE (not moved, not deleted). File set and bytes are identical; only this header line was added here.
 
-**Pack:** `/home/nea/skill-revival-base-evidence-20261109-0813Z/`
+**Pack:** `<abs-path>`
 **Produced by:** giter (git/worktree lane), 2026-11-09
 **Purpose:** INPUT to the Phase-1 tester lane. Pre-measured base leg + the
 quarantine classification the tester must apply to both legs.
 
 **Provenance of every number below**
-- Base worktree: `/home/nea/ensemble-src-wt-skill-revival-base1` — **detached** at
+- Base worktree: `<worktree>` — **detached** at
   `ae5bbafedde90c7af1065b9660196bbffbbbf9c1` (= `origin/latest` = the Phase-1 base sha).
 - Base worktree venv: **CPython 3.14.7**, own `uv sync --frozen --python 3.14`
   (`uv.lock` sha256 unchanged). The canonical checkout's stale 3.13 venv was NOT used.
 - All runs were executed with CWD = the base worktree (the agent bash tool's default
-  CWD is `/home/nea/ensemble-src` — see §5 — so an un-`cd`'d run would import the
+  CWD is `<abs-path>` — see §5 — so an un-`cd`'d run would import the
   canonical tree and silently corrupt the leg).
 - No daemon booted. No PostgreSQL touched. No binary executed. The canonical checkout
   was read-only throughout (96-line status identical before/after).
@@ -181,17 +181,17 @@ the sidecar, and the promote is driven by the currently-live daemon binary.)
 
 ## 5. WORKTREE FACTS THE TESTER MUST NOT RE-DERIVE BY GUESSING
 
-- **Base worktree:** `/home/nea/ensemble-src-wt-skill-revival-base1` — detached @ `ae5bbafed`, venv **3.14.7**.
-- **Feature worktree:** `/home/nea/ensemble-src-wt-skill-revival-phase1` — branch `feature/skill-system-revival-phase1`, venv **3.14.7**.
+- **Base worktree:** `<worktree>` — detached @ `ae5bbafed`, venv **3.14.7**.
+- **Feature worktree:** `<worktree>` — branch `feature/skill-system-revival-phase1`, venv **3.14.7**.
 - **`cd` first, always.** The agent bash tool's default CWD is the **project main_directory**
-  (`/home/nea/ensemble-src`) — auto-filled by `daemon/tools/instance.py:2396 _make_workdir_aware`
+  (`<abs-path>`) — auto-filled by `daemon/tools/instance.py:2396 _make_workdir_aware`
   → `_get_project_workdir` → project `main_directory`. Because Python puts CWD first on
   `sys.path`, an un-`cd`'d run imports the **canonical** tree even with a correct worktree
-  venv (proven: worktree CWD → worktree path; `/tmp` → worktree path; canonical CWD → canonical path).
+  venv (proven: worktree CWD → worktree path; `<scratch>` → worktree path; canonical CWD → canonical path).
   Scope is **per-project** (per instance→project link), not host-global.
-- **`uv` is not on PATH** — it lives at `/home/nea/.local/bin/uv`. Packs that call bare
+- **`uv` is not on PATH** — it lives at `<abs-path>`. Packs that call bare
   `uv run` (e.g. `test/packs/skill_capture_killswitch_unit_test.sh`) fail with
-  `uv: command not found` unless `PATH=/home/nea/.local/bin:$PATH` is exported.
+  `uv: command not found` unless `PATH=<abs-path>:$PATH` is exported.
 - Both worktrees carry an identical fenced `.env` (mode 600, 7 assignments,
   `ENSEMBLE_SELF_ENV=dev`, `POSTGRES_DB=ensemble_dev`, `DAEMON_PORT=8079`). Same
   `DAEMON_PORT` is safe only because **no daemon boots** in either.
@@ -223,7 +223,7 @@ README.md                           this document
 - The feature worktree's `.agents/shared/planning/skill-system-revival/phase0-facts-extract.md`
   is the **leader's** artifact (written by wanderer at the leader's commission). giter has
   **not** moved, deleted, staged, or modified it, and will not.
-- Promote for this release runs from `/home/nea/ensemble-src-wt-scripts-pin` @ `84df6b55c`
+- Promote for this release runs from `<worktree>` @ `84df6b55c`
   — **not** the feature worktree, **not** the canonical dir (the canonical dir is
   disqualified on three independent counts: floor `2147c0298…` is **not** an ancestor of
   its HEAD `013895287`; its working-tree stamp is `953603108f…` ≠ floor and **no stamp

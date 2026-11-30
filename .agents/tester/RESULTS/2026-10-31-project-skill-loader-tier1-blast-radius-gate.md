@@ -2,7 +2,7 @@
 
 - **Date:** 2026-10-31
 - **Commission:** Phase-1 Tier-1 blast-radius gate for the `project-skill-loader` commission
-- **Worktree:** `/home/nea/ensemble-src-wt-project-skill-loader` (`feature/project-skill-loader`)
+- **Worktree:** `<worktree>` (`feature/project-skill-loader`)
 - **HEAD:** `bb8b81f375ff78f2a9ec9f6dbc4b78d47683c7ec` · **BASE:** `b56444244fbf93814fbac3c71e2cded010f7d225`
 - **Change set:** 5 commits, 32 files, **+7991 / −0** (purely additive; the non-additive check `awk '$2!=0'` returned empty)
 - **Recipe:** `.agents/tester/skills/blast-radius-leg/` v1.0.0 (loaded deterministically, per the doctrine's mandatory recipe-load rule) + `.agents/tester/skills/failed-digest-equality-gate/`
@@ -60,7 +60,7 @@ Any enumerated file added by the lane moves to D1. Overflow dropped by priority 
 
 ## 3. Slicing proof (executed == declared)
 
-Two detached worktrees at the exact revs (`/home/nea/ensemble-src-wt-gate-psl-base` @ `b56444244`, `…-head` @ `bb8b81f37`), per-tree `.venv` via `uv sync`, and the mandatory assertion discharged: `daemon.__file__` printed inside each worktree (Python 3.14.7).
+Two detached worktrees at the exact revs (`<worktree>` @ `b56444244`, `…-head` @ `bb8b81f37`), per-tree `.venv` via `uv sync`, and the mandatory assertion discharged: `daemon.__file__` printed inside each worktree (Python 3.14.7).
 
 **D1 (lane-owned, HEAD only).** 7 files, **123 unit nodes** collected at HEAD — model 12, manifest 48, resolver 18, embedding 7, index 29, migrations 9 — plus **12 PG nodes** under `-m postgres`. At BASE these files do not exist; absence confirmed and recorded as *expected by construction*, not a failure.
 
@@ -152,7 +152,7 @@ One scratch role+DB **per leg**, each created and dropped inside that leg (never
 
 `cmp_rc=0`; `comm -23` empty; `comm -13` **empty** → **zero net-new**, base reds byte-identical at HEAD.
 
-Attribution: `TestC4NullConsumerAudit` (13), `TestEnsurePostgresColumnsPath` (7), `TestSQLiteCompanionParity` (1), `TestW3DedupPreCheck` (5), `TestW8RollbackOrder` (4) — full list `/tmp/cmp-base.nodeids.txt`. Root cause of the 24 errors: `_MinimalManagerProxy` lacks `_migrate_overloaded_image_refs_rows` (`daemon/manager.py:9003`), a base-tree fixture/proxy mismatch. **Pre-existing ⇒ not a lane regression**, and per ensure.md § Quarantine-aware it should be quarantined rather than left to permanently red the gate (finding §9).
+Attribution: `TestC4NullConsumerAudit` (13), `TestEnsurePostgresColumnsPath` (7), `TestSQLiteCompanionParity` (1), `TestW3DedupPreCheck` (5), `TestW8RollbackOrder` (4) — full list `<scratch>`. Root cause of the 24 errors: `_MinimalManagerProxy` lacks `_migrate_overloaded_image_refs_rows` (`daemon/manager.py:9003`), a base-tree fixture/proxy mismatch. **Pre-existing ⇒ not a lane regression**, and per ensure.md § Quarantine-aware it should be quarantined rather than left to permanently red the gate (finding §9).
 
 This closes the one methodological gap in the first pass: the legs lane had adjudicated these on matching *counts*; counts are not proof, node ids are.
 
@@ -160,7 +160,7 @@ This closes the one methodological gap in the first pass: the legs lane had adju
 
 ## 8. Mutation verification of the pins relied on (independent)
 
-A pin that cannot go RED is worthless. Every pin this gate leans on was mutation-verified in a **separate scratch worktree** (`/home/nea/ensemble-src-wt-mut-psl`) with its own throwaway PG role/DB. Gate worktree untouched.
+A pin that cannot go RED is worthless. Every pin this gate leans on was mutation-verified in a **separate scratch worktree** (`<worktree>`) with its own throwaway PG role/DB. Gate worktree untouched.
 
 **Baseline (green before mutation — otherwise nothing below is interpretable):** unit `test_project_skill_source_migrations.py` **9 passed** (2.20s) · PG `test_project_skill_source_pg.py` **12 passed** (11.22s), real PG16.
 

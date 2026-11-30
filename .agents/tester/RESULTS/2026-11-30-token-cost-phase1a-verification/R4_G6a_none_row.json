@@ -1,0 +1,97 @@
+{
+  "tip": "05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e",
+  "context_messages_file": "<worktree>/daemon/services/context_messages.py",
+  "prefix_commit": "83b9a7b4ba9f7dd2ce032b2b84d0ec865921fa7a",
+  "prefix_shim_root": "<scratch>",
+  "prefix_shim_file": "<scratch>",
+  "prefix_shim_sha256": "f8cf65c50a0b8ee95e7d3327971c2313690a7f8cbf1000cf47532f2aff439160",
+  "full_ref_sha": "7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02",
+  "full_ref_none_rows_sha": "98e4a0ad6f1d43146d4cadf5721270b0280d5d1fede0526bfaefcb0211587219",
+  "cases": {
+    "after_fix": {
+      "seam_exception": null,
+      "render_produced": true,
+      "full_block_exception": null,
+      "full_block_produced": true,
+      "direct_scoper_exception": null,
+      "direct_scoper_rule": null,
+      "counters_before": {},
+      "counters_after": {},
+      "counter_delta": {},
+      "rule4_counted": 0,
+      "full_block_render_failed_counted": 0,
+      "render_equals_full_block": false,
+      "render_equals_full_block_of_this_rowset": false,
+      "render_sha": "7152ca4328a2caf76db7c119a6010f8380b1e9984f0c62ccad0d0640140541ca",
+      "render_chars": 8837,
+      "render_first_line": "Matched Project Blueprints (scoped \u2014 10 of 20 sections retained):"
+    },
+    "before_fix": {
+      "seam_exception": null,
+      "render_produced": true,
+      "full_block_exception": null,
+      "full_block_produced": true,
+      "direct_scoper_exception": "KeyError",
+      "direct_scoper_rule": null,
+      "counters_before": {},
+      "counters_after": {
+        "rule4_scoper_exception": 1
+      },
+      "counter_delta": {
+        "rule4_scoper_exception": 1
+      },
+      "rule4_counted": 1,
+      "full_block_render_failed_counted": 0,
+      "render_equals_full_block": false,
+      "render_equals_full_block_of_this_rowset": true,
+      "render_sha": "98e4a0ad6f1d43146d4cadf5721270b0280d5d1fede0526bfaefcb0211587219",
+      "render_chars": 12722,
+      "render_first_line": "Matched Project Blueprints:"
+    }
+  },
+  "corpus_fallback_after": {
+    "tool_less_roles": 47,
+    "corpus_size": 28,
+    "fallback_count_total": 188,
+    "denominator": 1316,
+    "fallback_rate": 0.142857,
+    "distinct_fallback_counts_per_role": [
+      4
+    ],
+    "fallback_texts_per_role": 4,
+    "fallback_rate_per_role": 0.14285714285714285,
+    "rule_counts": {
+      "rule1_task_text_below_floor": 188
+    }
+  },
+  "corpus_fallback_before": {
+    "tool_less_roles": 47,
+    "corpus_size": 28,
+    "fallback_count_total": 188,
+    "denominator": 1316,
+    "fallback_rate": 0.142857,
+    "distinct_fallback_counts_per_role": [
+      4
+    ],
+    "fallback_texts_per_role": 4,
+    "fallback_rate_per_role": 0.14285714285714285,
+    "rule_counts": {
+      "rule1_task_text_below_floor": 188
+    }
+  },
+  "inflation_demo_after": {
+    "fallback_count": 4,
+    "corpus_size": 28,
+    "fallback_rate": 0.142857
+  },
+  "inflation_demo_before": {
+    "fallback_count": 28,
+    "corpus_size": 28,
+    "fallback_rate": 1.0
+  },
+  "PASS_none_row_no_exception": true,
+  "PASS_none_row_render": true,
+  "PASS_no_rule4_counted": true,
+  "PASS_metric_uninflated": true,
+  "all_pass": true
+}

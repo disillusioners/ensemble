@@ -2,13 +2,13 @@
 
 **Date:** 2026-10-19
 **Commission:** independently verify the resource-telemetry `estimated` boolean fix (items A–I), no merge/push/promote, scratch DBs only.
-**Worktree:** `/home/nea/ensemble-src-wt-resource-telemetry-estimated-bool`
+**Worktree:** `<worktree>`
 **Branch:** `feature/resource-telemetry-estimated-bool`
 **Product code verified:** `69cea24ea` (chain `333b2c225` → `dc47f4680` → `cab8eceee` → `69cea24ea`)
 **Branch HEAD at end of verification:** `7b0920021` (item H test-only commit, +2/−0 in one test file; `git diff 69cea24ea..HEAD -- daemon/ frontend/` = EMPTY)
 **Base:** `333b2c225` (`latest` at claim time). **NOTE: `latest` has since advanced to `ac1e6454b` (v0.25.3) — branch is behind, see Finding F2.**
 **Runner:** worktree `.venv/bin/python` — Python 3.14.7, pytest 9.0.2, psycopg 3.3.4
-**Local PG:** PostgreSQL 16.15 @ `127.0.0.1:5432` (scratch DBs/roles only)
+**Local PG:** PostgreSQL 16.15 @ `<host>:<pg-port>` (scratch DBs/roles only)
 
 ---
 
@@ -24,7 +24,7 @@
 | **F** — regression suites | **PASS** | **204/204** tests, 0 failures, 0 errors; PG pack **12/12** (14.27s) |
 | **G** — frontend/API verification | **PASS** | `/history` 7 points incl. seeded values; `/live` non-empty with `estimated` JSON boolean; real Chromium **22/22** assertions, 0 empty-state, 0 pageerrors |
 | **H** — 2-line invariant pins | **PASS** | commit `7b0920021`, +2/−0 one file, `2 passed, 43 deselected in 0.44s` |
-| **I** — evidence archived | **PASS** | this file + `/tmp/rt-verify/**` (113 files, ~1.2 MB) |
+| **I** — evidence archived | **PASS** | this file + `<scratch>**` (113 files, ~1.2 MB) |
 
 **ensure.md Core (scoped):** Critical **3/3** (+1 inherited), Important **1/1** (+1 inherited), Nice-to-have **1/1** — all PASS, no contradictions.
 
@@ -129,7 +129,7 @@ resource_instance_sample: {id:1, bucket_ts:"2026-10-19 16:19:07", instance_id:"i
   graph_cache_present:true, in_flight_tasks:1, all_state_messages_len:3, child_rss_kb:8192,
   child_cpu_user_usec:100000, cpu_share_usec_est:4321, estimated:true}
 resource_pid_map : {id:1, pid:51001, start_time:3001, instance_id:"inst-b-1",
-  agent_id:"agent-rt-verify", kind:"bash", command:"ls -la /tmp", exit_code:0,
+  agent_id:"agent-rt-verify", kind:"bash", command:"ls -la <scratch>", exit_code:0,
   exit_kind:"exit", peak_rss_kb:4096, cpu_user_usec:1000, ...}
 resource_limit_policy: (no rows from the flusher)
 ```
@@ -270,7 +270,7 @@ Boot log: `_ensure_postgres_columns: resource_monitor boolean repair complete (a
 **UI — PASS (22/22 assertions, 0 errors)**
 Live tab: `live-content=1`, `live-error=0`, `live-skeleton=0`; daemon PID **627015** in DOM == port owner; `stat-daemon-rss = "330 MB"` (not `—`); self-cost chip shows 30 samples.
 Timeline tab: `timeline-empty=0`, `timeline-error=0`, `timeline-skeleton=0`; 3 `series-line` with non-empty `d`; first tick **"16:11"**; legend ranges `daemon_rss_mb "128–329.3"`, `cgroup_mem_mb "256–8,824"`, `instances_active "0–2"`; `instances_active` path non-degenerate (distinct y = 288/164/40); browser-received history JSON contains the seeded points.
-Screenshots (pixel-verified non-blank, 99.98% non-white): `/tmp/rt-verify/g/resources-view.png`, `/tmp/rt-verify/g/resources-live-tab.png`.
+Screenshots (pixel-verified non-blank, 99.98% non-white): `<scratch>`, `<scratch>`.
 Error hygiene: 0 console errors from `/api/resources/*`, 0 pageerrors. Unrelated noise: `/api/prompts/pending-count` 503 `AUTH_NOT_CONFIGURED` (auth disabled in dev) and a Plane iframe CSP violation.
 
 **Disclosures:** `/live` pid/rss/threads are transiently null ~33% of frames (ring drained every 60s, refilled every 30s) — pre-existing, not a defect; `/live.instances` is empty until an instance exists (sampler universe = graph-cache/charge registry); `estimated` is not rendered anywhere in the FE (only `/live` serializes it); HEAD moved mid-run (`69cea24ea → 7b0920021`) with empty `daemon/`+`frontend/` diff.
@@ -324,7 +324,7 @@ Error hygiene: 0 console errors from `/api/resources/*`, 0 pageerrors. Unrelated
 
 **F5 — `/live` transient + `estimated` not rendered (informational).** See G disclosures.
 
-**F6 — Hygiene.** `/tmp/rt-verify/ab/.rolepw` is a stale plaintext credential for an already-dropped role (mode 600). `ensemble_resource_fix_test` DB pre-exists and is not ours (not dropped). Several hundred `ensemble_promptver_test_*` / `ensemble_blob_prune_*` DBs are pre-existing litter.
+**F6 — Hygiene.** `<scratch>` is a stale plaintext credential for an already-dropped role (mode 600). `ensemble_resource_fix_test` DB pre-exists and is not ours (not dropped). Several hundred `ensemble_promptver_test_*` / `ensemble_blob_prune_*` DBs are pre-existing litter.
 
 **F7 — A4 wording conflict resolved by running both variants** (seeded-rows and emptied-table); both recorded.
 
@@ -343,11 +343,11 @@ Error hygiene: 0 console errors from `/api/resources/*`, 0 pageerrors. Unrelated
 
 | Path | Content |
 |---|---|
-| `/tmp/rt-verify/ab/` (596K) | item A–D drivers + logs (`A_*`, `B_*`, `C_*`, `D_*`), repo-pack corroboration, consolidated clean-slate run, teardown |
-| `/tmp/rt-verify/e/` (212K) | SQLite boot harness (`harness*.py`, `driver*.sh`, `logs*/`) |
-| `/tmp/rt-verify/f/` (56K) | 7 suite logs + `*-DIAG-nodb.log` per self-fence abort |
-| `/tmp/rt-verify/g/` (392K) | daemon log, raw API JSONs, `ui-report.json`, `rendered-text.json`, screenshots, seed script |
-| `/tmp/rt-verify/ensure/` | `concurrency_atomic.log` |
+| `<scratch>` (596K) | item A–D drivers + logs (`A_*`, `B_*`, `C_*`, `D_*`), repo-pack corroboration, consolidated clean-slate run, teardown |
+| `<scratch>` (212K) | SQLite boot harness (`harness*.py`, `driver*.sh`, `logs*/`) |
+| `<scratch>` (56K) | 7 suite logs + `*-DIAG-nodb.log` per self-fence abort |
+| `<scratch>` (392K) | daemon log, raw API JSONs, `ui-report.json`, `rendered-text.json`, screenshots, seed script |
+| `<scratch>` | `concurrency_atomic.log` |
 
 Total: 113 files, ~1.2 MB. Scratch DB/role names and all commands are recorded inline above.
 
@@ -402,7 +402,7 @@ No failures/skips ⇒ nothing to attribute; no A/B against pre-merge needed. Scr
 - Cleanup: graceful SIGTERM (port-owner re-verified) exit 2s; 8079 free; scratch DB/role 0/0; fence HOME removed; tree clean; 9797 untouched.
 - **Scope caveat:** fresh DB → `create_all` already produced booleans, so the INTEGER→BOOLEAN **conversion branch was not exercised** in this smoke. It is proven separately by R1 item A on a genuine legacy integer fixture.
 - **Pre-existing noise:** 25 MCP ERROR lines (`libXtst.so.6` missing → computer-use; plane connection closed). Not merge- or fix-caused; branch diff has zero files under `daemon/mcp/**` or MCP services.
-- **New informational (display-only):** checkpointer log reads `Creating PostgreSQL checkpointer for localhost:5432/ensemble` from raw config (`daemon/persistence.py:221-225`) while `pg_stat_activity` proves the actual connection is the scratch DB. Mislabelled log line, no functional impact.
+- **New informational (display-only):** checkpointer log reads `Creating PostgreSQL checkpointer for <host>:<pg-port>/ensemble` from raw config (`daemon/persistence.py:221-225`) while `pg_stat_activity` proves the actual connection is the scratch DB. Mislabelled log line, no functional impact.
 
 ## R2 verdict
 **No merge-caused regressions. The integrated tree `8d7c33884` is green: payload byte-intact, 195/195 suites, boot healthy with both health endpoints 200 and the resource-monitor ensure/monitor intact.**

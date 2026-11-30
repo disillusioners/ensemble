@@ -1,0 +1,12 @@
+BASE leg schemas: {'leader': 20203, 'developer': 15391, 'reviewer': 17678, 'tester': 19829} cross-check regenerated base receipt match= True
+HEAD leg schemas: {'leader': 20203, 'developer': 15391, 'reviewer': 17678, 'tester': 19829} cross-check committed 1a receipt match= True
+HEAD within-tree --baseline (all switches OFF): {'leader': 24587, 'developer': 19775, 'reviewer': 22062, 'tester': 24213}
+
+=== R3 G3 FC9 TABLE (BASE vs HEAD + within-tree) ===
+role            BASE    HEAD   growth       pct   allowed  PASS |  WT-base   WT-cur   growth       pct  PASS
+leader         20203   20203        0  0.0000%     10000  True |    24587    20203    -4384 -17.8306%  True
+developer      15391   15391        0  0.0000%     10000  True |    19775    15391    -4384 -22.1694%  True
+reviewer       17678   17678        0  0.0000%     10000  True |    22062    17678    -4384 -19.8713%  True
+tester         19829   19829        0  0.0000%     10000  True |    24213    19829    -4384 -18.1060%  True
+roles reported by harness: ['developer', 'leader', 'reviewer', 'tester']
+ALL PASS = True

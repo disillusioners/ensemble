@@ -8,7 +8,7 @@ Feature set under test:
 - (W1) auto-path trigger gated at min(session, override) window + one-shot WARN
 
 Instance IDs (workers): 583ad1aa (W1 pack) · 4a949a2d (W2 per-file+budget) · 85e92cfa (W3 mock-quality) · f819861d (W4 dispatcher) · 11e6266b (W5 executor) · ed27dae0 (W6 FE) · 1321ab79 (W7 live) · cab0668d (W8 concurrency)
-Round posture: **READ-ONLY verification — 0 code changes, 0 commits.** Evidence root: `/tmp/tester-evidence/compaction-parallel/`
+Round posture: **READ-ONLY verification — 0 code changes, 0 commits.** Evidence root: `<scratch>`
 
 Excluded per reviewer: 2 known env-coupled pre-existing failures in `tests/unit/test_llm_allowed_models_precedence.py` — not in any dispatched pack (exclusion automatic).
 
@@ -92,7 +92,7 @@ Blast surface (`git diff --stat 7394e716..8155bb57`): `config.yaml` +16 · `daem
 
 ## Scope 3 — LIVE Verification (worker 1321ab79) — ALL OBSERVED ✅
 
-Evidence root: `/tmp/tester-evidence/compaction-parallel/live/` (PHASE0-findings.md, mitm-calls.jsonl w/ 33+ calls start/end/model/status, S1/S2/S3 evidence JSONs, daemon logs daemon-s1/s2/s3/s3b.log, config-test.yaml + dev-wrapper.sh harness in /tmp only).
+Evidence root: `<scratch>` (PHASE0-findings.md, mitm-calls.jsonl w/ 33+ calls start/end/model/status, S1/S2/S3 evidence JSONs, daemon logs daemon-s1/s2/s3/s3b.log, config-test.yaml + dev-wrapper.sh harness in `<scratch>` only).
 
 ### S1 — Parallelism OBSERVED (serial is gone)
 - Setup: `COMPACTION_CHUNK_CONCURRENCY=3`, fresh instance `31d23701` (agent developer), 27 exchanges × ~800-word fillers → daemon estimator: 56 compactable groups → **3 batches**, 34,895 compactable tokens > 30,000 gate.
@@ -110,9 +110,9 @@ Evidence root: `/tmp/tester-evidence/compaction-parallel/live/` (PHASE0-findings
 - Result: command phase `fallback_applied`, `compacted_type=partial_summary, failure_kind=timeout`, tokens `31283 → 5333`. (Engine `stop_reason=budget` → wire `partial_summary`/`fallback_applied` — consistent with the engine→wire total-by-construction map.)
 
 ### Disclosed deviations (flagged by worker, accepted)
-1. `.env` `OPENAI_BASE_URL=http://localhost:4123/v1` DEAD (curl exit 7) → proceeded on the ambient-env proxy `https://llm.ensem.dev/v1` (same llm-supervisor-proxy family, .env key accepted) via the sanctioned env-override mechanism. Proof: proxy-remote-ensem.json.
-2. Sizing harness: stock config makes the chunked path unreachable live (`agentic`→600,000 window ⇒ 360k-token gate) → boots used `ENSEMBLE_CONFIG=/tmp/.../config-test.yaml` (window 50,000, threshold 0.95, preserved window 2). Env-var mechanism, zero repo edits, feature code paths production-identical.
-3. dev.sh:58-64 `set -a; source .env` clobbers command-line-prefixed vars → /tmp dev-wrapper.sh applies overrides AFTER .env source (verified by reading dev.sh).
+1. `.env` `OPENAI_BASE_URL=http://<host>:<port>/v1` DEAD (curl exit 7) → proceeded on the ambient-env proxy `https://llm.ensem.dev/v1` (same llm-supervisor-proxy family, .env key accepted) via the sanctioned env-override mechanism. Proof: proxy-remote-ensem.json.
+2. Sizing harness: stock config makes the chunked path unreachable live (`agentic`→600,000 window ⇒ 360k-token gate) → boots used `ENSEMBLE_CONFIG=<scratch>` (window 50,000, threshold 0.95, preserved window 2). Env-var mechanism, zero repo edits, feature code paths production-identical.
+3. dev.sh:58-64 `set -a; source .env` clobbers command-line-prefixed vars → `<scratch>` dev-wrapper.sh applies overrides AFTER .env source (verified by reading dev.sh).
 4. Soft budget exceeded (~65 min vs ~25): two failed boots (empty-env pydantic error; port-race errno-48 from a reload-supervisor orphan) + per-scenario history rebuilds (each /compact consumes the fixture).
 5. Mitm capture observational only (timestamp/model logging, byte-exact pass-through); no client-visible behavior change.
 

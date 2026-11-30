@@ -1,8 +1,8 @@
 # Approach Comparison: Token Cost Optimization & Reduction
 
 **Date:** 2026-11-29  
-**Status:** Proposed — Pending Review  
-**Worktree:** `/home/nea/ensemble-src-wt-token-cost-optimization`  
+**Status:** P3 (Approach D) **RATIFIED + IMPLEMENTED** (Phase 0); the tool-less-role path = **Phase 1a** — see phase1a-plan.md (the authoritative copy).  
+**Worktree:** `<planning-worktree>`  
 **Branch:** `planning/token-cost-optimization`  
 **Base:** `07a6fa8a811355e26524e1aff3e82e86b6ae37a0` (`origin/latest`)  
 **Companion Documents:**
@@ -91,10 +91,14 @@ How should project blueprints (~25,000 chars / ~6,240 tokens) be surfaced into a
 
 | Approach | Simplicity | Scalability | Maintainability | Risk | Cost | Recommendation |
 |---|---|---|---|---|---|---|
-| **A: Monolithic Verbatim** | High (Simple) | Low (6.2k tokens injected into 55 of 57 agents in blueprint-active projects) | Med (Zero logic) | Med (Stale blueprint text frozen in checkpoint) | Low (Severe persistent token waste) | **Reject:** Unbounded context inflation on all roles. |
+| **A: Monolithic Verbatim** | High (Simple) | Low (6,905 tok o200k_base / 6,864 tok cl100k_base injected into 51 receivers in blueprint-active projects) | Med (Zero logic) | Med (Stale blueprint text frozen in checkpoint) | Low (Severe persistent token waste) | **Reject:** Unbounded context inflation on all roles. |
 | **B: Audience Tagging Only** | Med (Schema migration + role match) | Med (Cuts irrelevant blueprints, keeps full text) | Med (Audience tags require upkeep) | Med (High threshold may drop useful context) | Med (Saves ~30–50%) | **Partial Step:** Locked to Phase 1 alongside P4a; insufficient alone. |
 | **C: Ephemeral Rebuild** | Low (Rebuilt per turn) | Med (Avoids checkpoint accumulation) | Low (Context churn across turns) | Low (Breaks prompt caching if prefix varies) | Med | **Reject:** Churns prompt-cache prefix; violates byte-stability invariant. |
 | **D: Progressive + Stable ID (Winner)** | Med (Deterministic ID + index template) | **High (≤450 tokens index, 85%+ reduction)** | Med-High (Deterministic, clean tool handoff) | Med-High (Observed-ID guard prevents ValueError) | **High (6,240 $\to$ <900 tokens per agent)** | **ADOPT:** Radical token reduction, zero checkpoint bloat, full text available on demand. |
+
+**Row A — RATIFIED + IMPLEMENTED (Phase 0):** the monolithic cost is the measured **6,905 tok o200k_base / 6,864 tok cl100k_base** full block across **51 receivers** (persistent — re-paid every turn), replacing the ~6.2k / 55-of-57 estimate.
+
+**Row D (P3) — RATIFIED + IMPLEMENTED (Phase 0):** the "≤450 tokens index" / "<900 tokens per agent" cells are **superseded by measurement — 512 tok o200k_base / 519 tok cl100k_base** for the compact index (real 5-set); the tool-presence precondition (pointer only for roles whose `tools.allow` grants `blueprint`) and the tool-less-role path are governed by **phase1a-plan.md** (the authoritative copy).
 
 ---
 

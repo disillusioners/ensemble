@@ -2,7 +2,7 @@
 
 Date: 2026-11-28
 Tip under test: `3a04a78b41344b8f3e7986d3b97672edc843d513` (branch `fix/revive-wedge-terminalization`)
-Worktree: `/home/nea/ensemble-src-wt-revive-wedge`
+Worktree: `<worktree>`
 Evidence root: `.agents/tester/RESULTS/2026-11-28-revive-wedge-regate/`
 
 Every pack below ran at its **PACKS.md-registered invocation** (verbatim), with the `timeout 300`
@@ -66,7 +66,7 @@ Each green was checked for that:
 
 | Fact | Value |
 |---|---|
-| Target DB | `ensemble_test` @ 127.0.0.1:5432 (PostgreSQL 16.15), throwaway, `public` table count 0 before the legs |
+| Target DB | `ensemble_test` @ `<host>`:`<pg-port>` (PostgreSQL 16.15), throwaway, `public` table count 0 before the legs |
 | App role | `ensemble_dev_app` (from `.env` `POSTGRES_PASSWORD`, 32 chars, never printed) — granted `CONNECT` + `USAGE, CREATE` on schema `public` (**load-bearing**: `public` is owned by role `ensemble`, not `pg_database_owner`, so `create_all` would have failed without it) |
 | Superuser | role `ensemble` (`rolsuper=true, rolcreatedb=true`) — used only to grant; the app role lacks `CREATEDB` |
 | Prod safety | `ensemble_prod` / `ensemble_prod_test` **do not exist on this cluster**; `ensemble_dev` is in the conftest's `FORBIDDEN_DB_NAMES` and was never targeted |
@@ -82,7 +82,7 @@ Each green was checked for that:
   BEFORE pytest was spawned, `0afeb003` same). In every case the pack itself was unaffected and the exit
   code was re-captured POSIX-safely (`> "$OUT" 2>&1; RC=$?`). POK already carries this fact
   (`gate-pipe-tee-exit-code-dash-trap`, `bash-tool-dash-shell`); a skill-evolution fix was dispatched to
-  the skill-keeper for `test-pack-execution` (`357d3c12-997f-41d2-b544-dd9b65aa9a77`, job `53cc275c`).
+  the skill-keeper for `test-pack-execution` (`<uuid>`, job `53cc275c`).
 - Four `WARNING daemon.services.child_reports:child_reports.py:3766 No assistant content found for
   instance root-...` lines appear inside GREEN `terminal_row_status_strand` nodes — expected log output
   from passing tests, not failures.

@@ -6,7 +6,7 @@
 |---|---|
 | Task | `pok-cap-1024` — POK per-project active-entry storage cap **512 → 1024** + read-budget pin + doc alignment |
 | Lane | sonic-tester (verification), board commission `wi-1921ba17`, 2026-11-23 |
-| Worktree | `/home/nea/ensemble-src-wt-pok-cap-1024` |
+| Worktree | `<worktree>` |
 | Tree under test | **pushed tip `b5484776e`** (= `refs/tags/v0.31.41^{}`; tag object `c86061ad`) |
 | Base | `04bc5e513` |
 | Diff range | `04bc5e513..b5484776e` — **14 files, +121/−22** (matches the commission) |
@@ -19,7 +19,7 @@
 
 * The worktree `HEAD` is `91900b21f` — a **LOCAL-ONLY post-tag HANDOFF commit**. Its ENTIRE delta vs the pushed tip is one markdown planning file:
   `git diff --name-only b5484776e..91900b21f` → `.agents/shared/planning/sonic-team/pok-cap-1024/HANDOFF.md` (+67 lines). Code-identical.
-* The scoped/mutation runs were executed in a **clean `git archive b5484776e` extract** (`/tmp/pokcap-pushed`) — byte-verified against `git show b5484776e:<file>` for all 6 key files (`pok_service.py`, `pok_injection.py`, `test_pok_injection_unit.py`, `test_pok_service_unit.py`, `test_pok_tools_unit.py`, `daemon/tools/pok.py` → **6/6 MATCH**).
+* The scoped/mutation runs were executed in a **clean `git archive b5484776e` extract** (`<scratch>`) — byte-verified against `git show b5484776e:<file>` for all 6 key files (`pok_service.py`, `pok_injection.py`, `test_pok_injection_unit.py`, `test_pok_service_unit.py`, `test_pok_tools_unit.py`, `daemon/tools/pok.py` → **6/6 MATCH**).
 * `origin/latest` has since moved to `ea5325a6` (v0.31.42) — a **descendant** of `b5484776e` (our change is merged forward, not reverted). At `origin/latest` the constants are still `POK_ACTIVE_CAP_PER_PROJECT = 1024`, `POK_BLOCK_MAX_ENTRIES = 8`, `POK_BLOCK_MAX_CHARS = 2_900`, and the read path is untouched since the tag. The disclosed release-slot race (handoff "Known risks") materialised benignly.
 
 ---
@@ -57,7 +57,7 @@ tests/unit/services/test_pok_injection_unit.py::TestCapIndependenceReadBudget::t
 * In-process, the read budget was deliberately widened (`daemon.services.pok_injection.POK_BLOCK_MAX_ENTRIES` 8 → 16) → the harness **detected the violation** (admitted **10**, not 8) and the budget restored cleanly afterwards.
 * Note: the FIRST attempt patched `pok_service.POK_BLOCK_MAX_ENTRIES` and the harness stayed green — that is the by-value binding above, i.e. the probe itself was inert. The pack now patches the binding the read path actually reads.
 
-### 1e. MUTATION MATRIX (disposable `/tmp` copies — the live worktree never mutated)
+### 1e. MUTATION MATRIX (disposable `<scratch>` copies — the live worktree never mutated)
 
 | mutation | expected | observed |
 |---|---|---|

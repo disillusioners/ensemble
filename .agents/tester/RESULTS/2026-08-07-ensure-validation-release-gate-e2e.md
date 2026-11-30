@@ -5,7 +5,7 @@
 - **Validation Type:** Release Gate (Critical, mandatory for CORE pause/resume changes)
 - **Requirement:** ensure.md Release Gate — E2E tests for pause/resume behavior
 - **Change Context:** Resume-doesn't-restart-graph fix touches CORE pause/resume, so Release Gate E2E is mandatory.
-- **Daemon Status:** RUNNING (HTTP 200 at `http://localhost:8079/health`)
+- **Daemon Status:** RUNNING (HTTP 200 at `http://<host>:<port>/health`)
 - **Test File:** `tests/e2e/test_e2e_workflows.py`
 - **Pack Reference:** `test/packs/e2e_workflows_ensure_test.sh`
 
@@ -13,7 +13,7 @@
 
 | Prerequisite | Status |
 |--------------|--------|
-| Daemon running at localhost:8079 | ✅ RUNNING (HTTP 200) |
+| Daemon running at `<host>`:`<port>` | ✅ RUNNING (HTTP 200) |
 | `SSL_CERT_FILE` / `SSL_CERT_DIR` unset | ✅ Confirmed unset |
 | `PYTEST_TIMEOUT=280` | ✅ Exported |
 | Pending jobs at start | ✅ 0 |

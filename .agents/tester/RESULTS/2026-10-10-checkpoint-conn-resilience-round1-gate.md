@@ -2,7 +2,7 @@
 
 Date: 2026-10-10
 Commission: TEST & VERIFY the checkpoint-connection-resilience fix (incident 2026-10-10).
-Worktree: `/home/nea/ensemble-src-wt-checkpoint-conn-resilience`, branch `feature/checkpoint-conn-resilience`.
+Worktree: `<worktree>`, branch `feature/checkpoint-conn-resilience`.
 Incident doc: `.agents/shared/incident-20261010-checkpoint-connection-pool.md` (148 lines, committed on the branch).
 
 ## Certified range
@@ -19,7 +19,7 @@ Leader's 3-phase plan (A/B/C) + ensure.md always-on Core. `tests/postgres/` redu
 ## Phase results
 
 ### Recon (worker a952d961, no skill) — PASS
-HEAD/branch/clean-tree verified; venv + pins confirmed; new-test inventory with node IDs; **ambient shell `POSTGRES_*` resolves to PROD (10.44.0.2/ensemble_prod) → mandatory `env -u` fence applied on every pack**; PG server binaries at `/usr/lib/postgresql/16/bin` (not on PATH); dev PG exists at 127.0.0.1:5432 (`ensemble_dev`, non-prod, untouched); `tests/postgres` consumes **`PG_TEST_*`** namespace (not `POSTGRES_*`).
+HEAD/branch/clean-tree verified; venv + pins confirmed; new-test inventory with node IDs; **ambient shell `POSTGRES_*` resolves to PROD (10.44.0.2/ensemble_prod) → mandatory `env -u` fence applied on every pack**; PG server binaries at `/usr/lib/postgresql/16/bin` (not on PATH); dev PG exists at `<host>`:`<pg-port>` (`ensemble_dev`, non-prod, untouched); `tests/postgres` consumes **`PG_TEST_*`** namespace (not `POSTGRES_*`).
 
 ### Phase A1 — targeted delivered tests: ✅ PASS (worker 910da1cd, test-pack-execution)
 `tests/{test_persistence,test_checkpoint_adapter_resilience,test_readiness_checkpoint_saver,test_health_probes}.py` → **126 passed / 2 skipped / 0 failed** — exact delivered baseline. Runtime 13.3s (pytest). Both skips are the delivered-baseline pair (`langgraph.types` absent in langgraph 1.0.9; real-`langgraph.graph` required) — see Coverage Gaps.
@@ -37,7 +37,7 @@ Notes: (a) neither integration file carries the `integration` marker — default
 `concurrency_atomic_unit_test` → **99 passed / 0 failed / 74 skipped** (68.4s; baseline 98P/0F/74S — +1 pass informational, skip count stable, 0 regressions). Statics (recon): `dev.sh:142` `--timeout-graceful-shutdown 10` ✓; all `_get_system_prompt_tokens`/`_compute_context_usage`/`get_queue_stats` call sites awaited ✓; `psycopg_pool.AsyncConnectionPool` wired at `persistence.py:273` with `check=check_connection` (:278) ✓; `make_checkpoint_saver_probe` at `readiness.py:535` ✓.
 
 ### Phase B2 — REAL PG recovery (the incident's exact repro): ✅ REAL-RECOVERY-PROVEN (worker 2365b524, integration-test)
-Throwaway PG 16.15 cluster (127.0.0.1:15432, `ensemble_b2_test`, trust auth). Script `/tmp/cp-resilience-b2/recovery_probe.py` (log alongside) using the REAL `create_postgres_checkpointer`:
+Throwaway PG 16.15 cluster (`<host>`:`<port>`, `ensemble_b2_test`, trust auth). Script `<scratch>` (log alongside) using the REAL `create_postgres_checkpointer`:
 - topology: raw_saver = `_SaverRetryProxy`, saver.conn = `psycopg_pool AsyncConnectionPool` ✓
 - pre-kill aput/aget_tuple PASS (4.2/5.6 ms)
 - `pg_terminate_backend` on **3/3 own connections** (the incident's server-side kill)
@@ -45,14 +45,14 @@ Throwaway PG 16.15 cluster (127.0.0.1:15432, `ensemble_b2_test`, trust auth). Sc
 - pool stats post-recovery: `connections_lost: 2` detected + replaced ✓
 - `make_checkpoint_saver_probe` → True after recovery (4.3 ms) ✓
 - cleanup: cluster stopped, pgdata removed, 0 listeners, 0 residual sessions ✓
-Throwaway-cluster RECIPE recorded (worker report; `/usr/lib/postgresql/16/bin`, port 15432, sock dir `/tmp/...` required).
+Throwaway-cluster RECIPE recorded (worker report; `/usr/lib/postgresql/16/bin`, port 15432, sock dir `<scratch>` required).
 
 ### Phase A3 — PG-side readiness pack: ⚠️ PASS-but-GATE-NOT-SATISFIED (worker 3b7a9001, test-pack-execution)
 `tests/postgres/test_readiness_pg.py` (scoped; `PG_TEST_*` → throwaway cluster) → **7 passed / 2 skipped / 0 failed** (6.9s). **Both fix-specific tests SKIPPED — deterministically, branch-caused (H1)**: async fixture `pool_backed_checkpointer` (test_readiness_pg.py:272) calls the SYNC `require_postgres()` guard (asyncio.run inside) from pytest-asyncio's running loop → `RuntimeError: asyncio.run() cannot be called from a running event loop` → helper's bare except mislabels it "PostgreSQL not available" → pytest.skip. Evidence: live `SELECT 1` OK on the same cluster; 7 siblings PASSED; isolated repro of both halves; skip is 100% deterministic. The tests' own skip text says "do NOT merge … on a skip". **The PG-side probe coverage for this fix NEVER EXECUTED in round 1.**
 
 ### Phase C — live-boot smoke: ⚠️ SMOKE-PASS-PARTIAL (worker f16e2790, e2e)
 Boot HEAD `0ea77bfdf`, unchanged through the window (concurrent fix did not land mid-smoke; attribution clean).
-- daemon boots (banner `Starting Ensemble v0.18.5`), T+12s to /livez 200, port 8381, throwaway CWD `/tmp/cp-resilience-c` ✓
+- daemon boots (banner `Starting Ensemble v0.18.5`), T+12s to /livez 200, port 8381, throwaway CWD `<scratch>` ✓
 - **pool-backed saver on the PG path** (log line verbatim): `daemon.persistence - INFO - PostgreSQL checkpointer adapter ready (saver=AsyncPostgresSaver(pool=AsyncConnectionPool), adapter_pool=asyncpg.Pool)` ✓ (no sqlite fallback)
 - `/readyz` 200: `"checkpoint_saver": true` (+ database/queue_freshness/services) ✓
 - **Degrade flip NOT OBSERVED**: two attack rounds (single kill-burst of 11 conns; sustained 0.3s-interval killing ~75s) — `checkpoint_saver` stayed true throughout while logs showed `psycopg.pool - WARNING - discarding broken connection` + an `AdminShutdown` hit. Root cause: the pool self-heals conn churn faster than the 10s readiness refresh tick; `make_checkpoint_saver_probe` fails closed only on STRUCTURAL failure (timeout/exception of `pool.check()`), which conn-churn never produces. **Attack-vector mismatch, not a wiring defect** (wiring proven by log line + B2 probe pass). Round 2 must use an outage-class attack (stop the throwaway PG > 2× refresh interval) to observe `checkpoint_saver:false` + HTTP 503 with /livez still 200, then recovery.
@@ -65,7 +65,7 @@ Authoritative run = **pinned-source@f19803dc3** (verified byte-identical to comm
 - **K2 CONFIRMED (BASE-RESOLVED, inert)**: `proxy.alist` binds `BaseCheckpointSaver.alist`; call-level `async for` → NotImplementedError via base stub chain; wrapped saver's `alist` (MarkerError-armed, control-proven) never reached → `aget_state_history` broken pre-fix.
 - **Post-fix cross-check @ `0122db579`** (clean `daemon/` tree, attributable — "explicit forwarders for every concrete BaseCheckpointSaver member"): **K1-REFUTED** (returns `'…0002'` via explicit proxy forwarder) and **K2-DELEGATES** (`alist` reaches the wrapped saver — MarkerError fired). Proxy class dict now carries 25 explicit non-dunder members.
 - Probe adaptation (noted): `_SaverRetryProxy` is factory-nested inside `_wrap_saver_with_connection_retry` — probe constructs via the production factory (same class object production creates). Version note: base package `langgraph-checkpoint` is **4.1.1** in the venv (distinct from `langgraph-checkpoint-postgres` 3.1.0; pins unchanged by the fix).
-- Artifacts: `/tmp/k1-probe/{k1_probe_pinned.py,cpa_pinned.py,run-pinned.log,run2-live-dirty.log}`; pinned source sha256 `2b79628a…51b1`.
+- Artifacts: `<scratch>{k1_probe_pinned.py,cpa_pinned.py,run-pinned.log,run2-live-dirty.log}`; pinned source sha256 `2b79628a…51b1`.
 
 ## Findings ledger (round 1)
 | ID | Class | Finding | Disposition |

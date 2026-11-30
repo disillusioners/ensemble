@@ -1,6 +1,6 @@
 # Observer Re-Spawn Fix Validation (commit b6d4953f)
 **Date:** 2026-07-26
-**Worker Instance:** c5201e8a-4a30-4d0e-88c6-aceb7945e02e (observer-respawn-fix-validation)
+**Worker Instance:** `<uuid>` (observer-respawn-fix-validation)
 **Skill:** `test-pack-execution`
 **Branch:** `feature/queue-dispatch-option-b` @ `b6d4953f` — `fix: prevent observer re-spawn UniqueViolation for message jobs`
 **Trigger:** User request — validate the observer re-spawn fix + re-run Release Gate e2e tests
@@ -29,7 +29,7 @@
 # Part A: E2E Release Gate Regression (commit b6d4953f)
 
 ## Prerequisites Verified
-- ✅ Daemon running on `localhost:8079` (worker started it via `./dev.sh`, HTTP 200 at `/docs`)
+- ✅ Daemon running on `<host>:<port>` (worker started it via `./dev.sh`, HTTP 200 at `/docs`)
 - ✅ SSL certs cleaned (`unset SSL_CERT_FILE SSL_CERT_DIR` before every test)
 - ✅ Queue cleanup before each test — clean (0 pending jobs) every time
 - ✅ Tests run **one by one** via `-k` filter (per ensure.md mandate)

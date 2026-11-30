@@ -3,7 +3,7 @@
 Drives the 10:35 shape against the BASE tree (f7039c3ff) at the
 emission checkpoint (child_reports._root_completion_gate) plus the
 in-turn decide() 4-evaluation arc and the G2 base walk. cwd MUST be
-/home/nea/ensemble-src-wt-obligation-base.
+<worktree>
 
 EXPECTED OLD results (the blind spot):
   PART 1  gate PROCEEDS (True, None, False) with the obligation
@@ -43,9 +43,9 @@ from daemon.services.child_reports import ChildReportsService
 from daemon.write_pause_guard import WritePauseGuard
 from langchain_core.messages import AIMessage, HumanMessage
 
-ROOT = "11111111-1111-4111-8111-111111111111"
-CHILD = "22222222-2222-4222-8222-222222222222"
-DB = Path("/tmp/wi1f-g1g2-base-emission.db")
+ROOT = "<uuid>"
+CHILD = "<uuid>"
+DB = Path("<scratch>")
 if DB.exists():
     DB.unlink()
 
@@ -221,8 +221,8 @@ print(f"     obligations=1 changed nothing (blind): {res.decision is Decision.TE
 # ─────────────────────────────────────────────────────────────────────
 banner("PART 3 — G2 base direction: minted IDLE child, quiet tree")
 
-G2ROOT = "55555555-5555-4555-8555-555555555501"
-G2CHILD = "55555555-5555-4555-8555-555555555502"
+G2ROOT = "<uuid>"
+G2CHILD = "<uuid>"
 insert_instance(G2ROOT, InstanceStatus.RUNNING.value)
 insert_instance(G2CHILD, InstanceStatus.IDLE.value, parent_id=G2ROOT)
 
@@ -263,8 +263,8 @@ print(f"     BASE evaluate() end-to-end -> {res2.decision.name} (next={res2.next
 
 print("[3b] asymmetry note — the EMISSION gate at base DOES block the")
 print("     same minted-IDLE tree via its tree-liveness leg:")
-E_ROOT = "55555555-5555-4555-8555-555555555503"
-E_CHILD = "55555555-5555-4555-8555-555555555504"
+E_ROOT = "<uuid>"
+E_CHILD = "<uuid>"
 insert_instance(E_ROOT, InstanceStatus.COMPLETED.value)
 insert_instance(E_CHILD, InstanceStatus.IDLE.value, parent_id=E_ROOT)
 verdict_e = asyncio.run(make_gate_service()._root_completion_gate(None, E_ROOT))

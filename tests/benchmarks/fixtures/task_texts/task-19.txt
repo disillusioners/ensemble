@@ -1,0 +1,2 @@
+# Test Report: config.yaml session→instance field name fix
+**Issue**: Daemon failed to start — Pydantic validation errors for extra fields in `limits:` section

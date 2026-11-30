@@ -1,0 +1,322 @@
+========================================================================================================
+G8 — absolute-host-path / identifier sweep — FINAL VERDICT
+WT       = <worktree>
+HEAD     = d1b7b0f8e98c8999888b4e2b4341ef86becc6970
+base     = 10f4a0261ae36d4c45f89af8c7006846d11a0e49  (== origin/latest: 10f4a0261ae36d4c45f89af8c7006846d11a0e49)
+branch   = feature/token-cost-p1a-blueprint-scope
+scope    = COMMITTED content only (git grep/diff against HEAD; working tree NOT swept)
+========================================================================================================
+
+--------------------------------------------------------------------------------------------------------
+PER-CLASS x PER-SCOPE COUNT TABLE
+--------------------------------------------------------------------------------------------------------
+class | S1 tip tree (by top-level dir)                 | S2 diff added lines (by dir)                   | S3 evidence set
+      | total | daemon/ tests/ .agents/ scripts/ agents/ other | total | daemon/ tests/ .agents/ scripts/ agents/ other | total (by file)
+C1    |   7141 | daemon=0 tests=43 .agents=7066 scripts=6 agents=2 other=24 |      3 | daemon=0 tests=1 .agents=2 scripts=0 agents=0 other=0 | 0
+C2    |  18249 | daemon=0 tests=146 .agents=17940 scripts=39 agents=2 other=122 |      6 | daemon=0 tests=3 .agents=3 scripts=0 agents=0 other=0 | 0
+C3    |   6549 | daemon=6 tests=324 .agents=5794 scripts=12 agents=13 other=400 |      1 | daemon=0 tests=0 .agents=1 scripts=0 agents=0 other=0 | 0
+C4    |  28319 | daemon=33 tests=450 .agents=27645 scripts=0 agents=0 other=191 |      0 | daemon=0 tests=0 .agents=0 scripts=0 agents=0 other=0 | 0
+C5    |    151 | daemon=32 tests=35 .agents=79 scripts=0 agents=5 other=0 |     40 | daemon=10 tests=9 .agents=21 scripts=0 agents=0 other=0 | 0
+C6    |      5 | daemon=0 tests=5 .agents=0 scripts=0 agents=0 other=0 |      5 | daemon=0 tests=5 .agents=0 scripts=0 agents=0 other=0 | 5 [real-matched-set.json:5]
+
+NOTE: S1/S2 C1-C4 volume is dominated by PRE-EXISTING repo content (.agents/ tracking files, historical
+      evidence, docs) — informational only. The gate-bearing scopes are S3 (fixture/corpus/snapshot/
+      calibration CONTENT) and the S2 ADDED lines introduced by this lane.
+
+--------------------------------------------------------------------------------------------------------
+S3 — every file in the evidence set, per class
+--------------------------------------------------------------------------------------------------------
+.agents/shared/planning/token-cost-optimization/phase0_baseline_tokens.json 0
+.agents/shared/planning/token-cost-optimization/phase0_current_tokens.json 0
+.agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json 0
+.agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json 0
+.agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json 0
+tests/benchmarks/fixtures/blueprints/real-matched-set.json               {'C6': 5}
+tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json         0
+tests/benchmarks/fixtures/task_texts/manifest.json                       0
+tests/benchmarks/fixtures/task_texts/task-01.txt                         0
+tests/benchmarks/fixtures/task_texts/task-02.txt                         0
+tests/benchmarks/fixtures/task_texts/task-03.txt                         0
+tests/benchmarks/fixtures/task_texts/task-04.txt                         0
+tests/benchmarks/fixtures/task_texts/task-05.txt                         0
+tests/benchmarks/fixtures/task_texts/task-06.txt                         0
+tests/benchmarks/fixtures/task_texts/task-07.txt                         0
+tests/benchmarks/fixtures/task_texts/task-08.txt                         0
+tests/benchmarks/fixtures/task_texts/task-09.txt                         0
+tests/benchmarks/fixtures/task_texts/task-10.txt                         0
+tests/benchmarks/fixtures/task_texts/task-11.txt                         0
+tests/benchmarks/fixtures/task_texts/task-12.txt                         0
+tests/benchmarks/fixtures/task_texts/task-13.txt                         0
+tests/benchmarks/fixtures/task_texts/task-14.txt                         0
+tests/benchmarks/fixtures/task_texts/task-15.txt                         0
+tests/benchmarks/fixtures/task_texts/task-16.txt                         0
+tests/benchmarks/fixtures/task_texts/task-17.txt                         0
+tests/benchmarks/fixtures/task_texts/task-18.txt                         0
+tests/benchmarks/fixtures/task_texts/task-19.txt                         0
+tests/benchmarks/fixtures/task_texts/task-20.txt                         0
+tests/benchmarks/fixtures/task_texts/task-21.txt                         0
+tests/benchmarks/fixtures/task_texts/task-22.txt                         0
+tests/benchmarks/fixtures/task_texts/task-23.txt                         0
+tests/benchmarks/fixtures/task_texts/task-24.txt                         0
+tests/benchmarks/fixtures/task_texts/task-25.txt                         0
+tests/benchmarks/fixtures/task_texts/task-26.txt                         0
+tests/benchmarks/fixtures/task_texts/task-27.txt                         0
+tests/benchmarks/fixtures/task_texts/task-28.txt                         0
+
+S3 HITS (path:line + excerpt):
+  [C1] 0
+  [C2] 0
+  [C3] 0
+  [C4] 0
+  [C5] 0
+  [C6] 5
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json:116:       "id": "<blueprint-id-1>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json:175:       "id": "<blueprint-id-2>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json:256:       "id": "<blueprint-id-3>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json:282:       "id": "<blueprint-id-4>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json:335:       "id": "<blueprint-id-5>",
+
+S2 HITS (file :: added line excerpt) — every hit, all classes:
+  [C1] 3
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
+     tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+  [C2] 6
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `1
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **AC11** — Every 1a snapshot figure carries **both** encodings (`cl100k_base` and `o200k_base`) with its basis line, p
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0
+     tests/benchmarks/measure_tokens.py :: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+     tests/benchmarks/measure_tokens.py :: #: ``<abs-path>``.
+     tests/benchmarks/measure_tokens.py :: STALE_TREE_PREFIXES: tuple[str, ...] = ("<abs-path>",)
+  [C3] 1
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **Mandatory pre-commit scrub (M3) — VALUE-SHAPED patterns only; prose words like "token"/"secret" are NEVER a match crit
+  [C4] 0
+  [C5] 40
+     .agents/shared/planning/token-cost-optimization/architecture-recommendation.md :: - **Precondition (Phase 1a amendment):** the pointer is emitted ONLY when the recipient's `tools.allow` grants the `blue
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: # Phase 1a — Blueprint scope-trimming for roles WITHOUT `blueprint_get`
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **Emperor's design goal.** Roles that do NOT hold `blueprint_get` receive only the blueprint sections relevant to their 
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **D3 — amend the ratified plan.** Retroactively authorise the existing `_agent_has_blueprint_get` gate; add Phase 1a; 
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: | F7 | Gate + decision branch | `_agent_has_blueprint_get` `daemon/services/context_messages.py:2299-2318`; branch `:233
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: 7. the role's capability is **ambiguous**: `tools.allow` is empty or absent (⇒ the runtime grants **every** tool, `daemo
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - The index never names a blueprint **id** and never contains the string `blueprint_get` (dead pointer — §11).
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: | GR6 | No dead pointer | rendered text for tool-less roles contains **0** occurrences of `blueprint_get` and **0** blue
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: - **AC1** — Scoped render for tool-less roles contains **0** occurrences of `blueprint_get`, **0** blueprint ids, **0** 
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: 1. **Dead pointer** — never emit `blueprint_get` to a tool-less role; a test greps the rendered text (AC1, GR6).
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: 2. **Front-slice** — bodies are kept WHOLE or omitted WHOLE at paragraph granularity; only titles are head-capped (as la
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: | S1 | `watcher` has `tools.allow: []` ⇒ the gate says "no `blueprint_get`" while the runtime grants every tool ⇒ it is 
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: | S2 | `_agent_has_blueprint_get` ignores `deny` and list-shaped tools (tidier `:2298`) | gate rewrite is out of 1a's ed
+     .agents/shared/planning/token-cost-optimization/phase1a-plan.md :: **Reviewer PASS receipts (A9):** all 8 fail-open rules reachable + rule 8 proven to fire (12,004-tok paragraph ⇒ render 
+     .agents/shared/planning/token-cost-optimization/plan-overview.md :: Revision: 3 — Phase 1a amendment (2026-11-30): leader decisions D1–D4 — Phase 1a scope-trimming for roles WITHOUT `bluep
+     .agents/shared/planning/token-cost-optimization/plan-overview.md :: | 3 | Blueprint progressive disclosure (P3): title + 200-char summary + blueprint_get pointer instead of full ~25k-char 
+     .agents/shared/planning/token-cost-optimization/plan-overview.md :: - **What:** Inject title + 200-char summary + `blueprint_get` pointer instead of the full ~25,000-char block. No DB migr
+     .agents/shared/planning/token-cost-optimization/plan-overview.md :: - **How:** In `context_messages.py` blueprint injection hook, emit a compact index (title + 200-char summary + pointer) 
+     .agents/shared/planning/token-cost-optimization/plan-overview.md :: - **Success criterion (mechanical):** `blueprint_get` resolves 100% of golden blueprint-needed prompts; `blueprint_get` 
+     .agents/shared/planning/token-cost-optimization/plan-overview.md :: ### 4.0a Phase 1a — Blueprint scope-trimming for roles WITHOUT `blueprint_get`
+     .agents/shared/planning/token-cost-optimization/plan-overview.md :: - **Objective:** Roles that do not hold `blueprint_get` receive only the blueprint paragraphs relevant to their task — s
+     daemon/services/_blueprint_scope.py :: """Phase 1a — blueprint SCOPE-TRIM for roles WITHOUT ``blueprint_get``.
+     daemon/services/_blueprint_scope.py :: A role that cannot call ``blueprint_get`` receives the whole matched blueprint
+     daemon/services/_blueprint_scope.py ::     ``blueprint_get`` while the gate says it does not. Such a role is NEVER
+     daemon/services/_blueprint_scope.py ::       ``blueprint_get`` pointer.
+     daemon/services/context_messages.py :: #: WITHOUT ``blueprint_get``.
+     daemon/services/context_messages.py ::     and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
+     daemon/services/context_messages.py ::     agent pulls full content on demand via ``blueprint_get(id)``. Setting
+     daemon/services/context_messages.py ::     Phase 1a: a role WITHOUT ``blueprint_get`` cannot pull anything on
+     daemon/services/context_messages.py ::     # actually call blueprint_get; otherwise render the full verbatim block
+     daemon/services/context_messages.py ::     has_tool = _agent_has_blueprint_get(agent_meta)
+     tests/benchmarks/measure_tokens.py ::     """Classify a role by the ``blueprint_get`` gate (plan §4.5 rule 7).
+     tests/benchmarks/measure_tokens.py ::     ``tool_bearing``     — the gate says the role CAN call ``blueprint_get``.
+     tests/benchmarks/measure_tokens.py ::     if "blueprint" in lowered or "blueprint_get" in lowered:
+     tests/unit/test_blueprint_scope.py :: TOOL_BEARING = _meta(["blueprint", "blueprint_get"])
+     tests/unit/test_blueprint_scope.py ::         "blueprint_get(<id>) for full content:"
+     tests/unit/test_blueprint_scope.py ::     if "blueprint" in lowered or "blueprint_get" in lowered:
+     tests/unit/test_blueprint_scope.py ::     assert render.count("blueprint_get") == 0
+     tests/unit/test_blueprint_scope.py ::     assert compact.count("blueprint_get") >= 1
+     tests/unit/test_blueprint_scope.py ::     assert scoped.count("blueprint_get") == 0
+  [C6] 5
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json ::       "id": "<blueprint-id-1>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json ::       "id": "<blueprint-id-2>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json ::       "id": "<blueprint-id-3>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json ::       "id": "<blueprint-id-4>",
+     tests/benchmarks/fixtures/blueprints/real-matched-set.json ::       "id": "<blueprint-id-5>",
+
+--------------------------------------------------------------------------------------------------------
+CLASSIFICATION OF EVERY HIT
+--------------------------------------------------------------------------------------------------------
+C1/C2 in .agents/shared/planning/**.md  -> PLAN PROSE (legitimate: names the worktree path)
+C1/C2 in tests/benchmarks/measure_tokens.py -> HARNESS CODE (STALE_TREE_PREFIXES path-awareness
+      constants + comment; needed to detect a stale tree — legitimate, not fixture content)
+C3 <host>:<port>                      -> PLAN PROSE (M3 scrub-pattern spec listing the very
+      patterns to scrub)
+C5 in daemon/**                         -> CODE (legitimate blueprint_get references)
+C5 in tests/**                          -> CODE (legitimate test references)
+C5 in .agents/shared/planning/**.md      -> PLAN PROSE
+C6 <blueprint-id-N>                     -> the SCRUBBED PLACEHOLDER definitions themselves
+      (5 rows in real-matched-set.json). No real (UUID) row id survives anywhere: C4 = 0 in
+      the whole diff and 0 in the evidence set.
+
+C4 hits inside lane-touched files (S1, tip tree) = 3 — ALL PRE-EXISTING AT BASE, none on an
+   added line (S2 C4 = 0):
+   daemon/services/maintenance.py:378  MAINTENANCE_SYSTEM_PROJECT_ID = "71931ae0-..."
+        (present identically at 10f4a0261; the lane's only edit to that file was the
+         10.44.0.2 -> <host> scrub)
+   tests/benchmarks/measure_tokens.py:372-373  _DUP_SKILL_ID=11111111-1111-4111-8111-... /
+        _OTHER_SKILL_ID=22222222-2222-4222-8222-...  (synthetic placeholders, present at base)
+   The project UUID 83da04de-... appears NOWHERE in the diff and NOWHERE in the evidence set.
+
+C3 hits in daemon/ at the tip = 6, all PRE-EXISTING documentation/redaction examples, none in
+   a lane-touched file: daemon/_redact.py:30,35 (10.1.2.3:<pg-port> / postgres.internal:<pg-port>),
+   daemon/constants.py:461 (<host>:<port>), daemon/services/port_ownership.py:25 (<host>:<port>),
+   daemon/services/vscode_server_manager.py:164 (<host>:<port>), daemon/tools/system.py:31
+   (postgresql://...@host:<pg-port>/db redaction doc).
+
+--------------------------------------------------------------------------------------------------------
+VERDICT
+--------------------------------------------------------------------------------------------------------
+PASS — 0 C1/C2/C3/C4/C5 hits in the entire evidence set (36 files: 2 fixture JSON + 29 corpus
+       files + 5 planning JSON receipts incl. the AC15 progressive-off snapshot).
+       C6 = 5 hits, all of them the scrubbed placeholder literals <blueprint-id-1..5> in
+       real-matched-set.json itself (the definitions). 0 occurrences of any blueprint row id
+       literal OUTSIDE its own definition row. No real UUID row id survives: C4 = 0 across the
+       whole diff and 0 across the evidence set.
+
+Exempt-by-rule items inside the evidence set (NOT UUIDs/paths, per the task's own exemption):
+   sha256-64 digests in _provenance / receipt headers (e.g. source_sha256 3185fcf5..., 28 corpus
+   digests in task_texts/manifest.json, 214 per phase1a receipt).
+   '<scratch>' in scope-trim-calibration.json:50 — tiktoken's generic default cache dir
+   (no username, not host-specific, not a worktree path).
+   'daemon/plugin_subsystem/opendesign/**' + 'plugins/opendesign/**' file_refs — repo-relative
+   internal vocabulary, retained deliberately as the measurement signal.
+
+--------------------------------------------------------------------------------------------------------
+ADDITIONAL DELIVERABLES
+--------------------------------------------------------------------------------------------------------
+(a) G2 golden-file check — `git diff --stat 10f4a0261..HEAD -- tests/unit/test_tool_selection_golden.py`
+    output: (EMPTY)  -> PASS, file unchanged
+    file is tracked at HEAD: tests/unit/test_tool_selection_golden.py
+
+(b) commit list `git log --oneline 10f4a0261..HEAD`
+    count = 28  (TASK EXPECTED 17 -- ACTUAL 28; see discrepancy note below)
+      d1b7b0f8e docs(token-cost): Phase 1a plan amendment — re-pin
+      9cfd32b5c fix(token-cost): correct the conservative token-estimate docstring
+      d72488541 test(token-cost): slim the Phase 1a receipts and add the progressive-off artefact
+      37466d590 test(token-cost): make the scope-trim suite clone-portable and cover the round-2 branches
+      f2714f8cc test(token-cost): re-pin the harness to the scrubbed blueprint fixtures
+      92bcba3c3 docs(token-cost): Phase 1a plan amendment — 4th round cleanup
+      3877811d6 docs(token-cost): Phase 1a plan amendment — 4th round A1-A11
+      7652eea4a chore(token-cost): finalise calibration artifact on scrubbed corpus/fixture
+      510f22e4a chore(token-cost): scrub absolute host paths from daemon sources
+      6bd191d52 fix(token-cost): fail-open robustness and rule observability in the scoper
+      e92b8a5dc fix(token-cost): no encoder fetch on the blueprint render path
+      25c459fa7 test(token-cost): scrub the blueprint tool reference from the task-text corpus
+      7ac079674 test(token-cost): scrub identifiers and ports from the blueprint fixtures
+      be32abe45 fix(token-cost): policy-as-data env-flag helper in a neutral leaf
+      b82ff1883 test(token-cost): unit coverage for the blueprint scope-trim
+      e87007947 test(token-cost): Phase 1a post-change harness snapshot
+      ddf7cc3ae fix(token-cost): keep the blueprint scoper offline-safe (cl100k budget basis)
+      4e3014e69 feat(token-cost): scoped blueprint render for tool-less roles
+      31a001881 test(token-cost): Phase 1a baseline snapshot (pre-1a renderer)
+      13c787fac test(token-cost): Phase 1a harness extension + real task-text corpus
+      5e8eed0ef docs(token-cost): Phase 1a approver tracking record
+      6aa712926 docs(token-cost): Phase 1a plan amendment — hygiene round
+      cc9f2097a docs(token-cost): Phase 1a plan amendment — cycle-2 review fixes
+      9d2feef54 docs(token-cost): Phase 1a plan amendment — F13 fact-row fix
+      02a701f64 docs(token-cost): Phase 1a plan amendment — plan-review fixes
+      1d700aae6 docs(token-cost): Phase 1a plan amendment — leader rulings R1-R5
+      efb3306a8 docs(token-cost): Phase 1a plan amendment — coherence fixes
+      4af65af16 docs(token-cost): Phase 1a plan amendment
+
+    full `git diff --stat 10f4a0261..HEAD`:
+       .agents/approver/token-cost-p1a-tracking.md        |   27 +
+       .../token-cost-optimization/approach-comparison.md |    8 +-
+       .../architecture-recommendation.md                 |   18 +-
+       .../token-cost-optimization/phase1a-plan.md        |  248 +
+       .../phase1a_baseline_tokens.json                   | 4964 ++++++++++++++++++++
+       .../phase1a_current_tokens.json                    | 4964 ++++++++++++++++++++
+       .../phase1a_progressive_off_tokens.json            | 4964 ++++++++++++++++++++
+       .../token-cost-optimization/plan-overview.md       |   39 +-
+       daemon/_env_flag.py                                |  115 +
+       daemon/_token_encoder.py                           |  200 +
+       daemon/auth/cookie.py                              |    2 +-
+       daemon/loader.py                                   |   10 +
+       daemon/migrations/README.md                        |    6 +-
+       .../plugin_subsystem/opendesign/compose_brief.py   |    2 +-
+       daemon/plugin_subsystem/opendesign/lint.py         |    2 +-
+       daemon/plugin_subsystem/sync_runner.py             |    2 +-
+       daemon/routers/live_views.py                       |    2 +-
+       daemon/routers/maintenance_origin_guard.py         |    2 +-
+       daemon/routers/vscode_proxy.py                     |    2 +-
+       daemon/services/_blueprint_scope.py                |  885 ++++
+       daemon/services/context_messages.py                |  194 +-
+       .../live_views/assets/mermaid/PROVENANCE.md        |    2 +-
+       daemon/services/maintenance.py                     |    2 +-
+       daemon/services/skill_identity_dedupe.py           |   12 +-
+       daemon/tools/_schema_registry.py                   |    7 +-
+       daemon/tools/_tail_truncate.py                     |    7 +-
+       daemon/tools/proc_tools.py                         |    9 +-
+       daemon/tools/upgrade_tools.py                      |    4 +-
+       .../fixtures/blueprints/real-matched-set.json      |  405 ++
+       .../blueprints/scope-trim-calibration.json         |  508 ++
+       tests/benchmarks/fixtures/task_texts/manifest.json |  319 ++
+       tests/benchmarks/fixtures/task_texts/task-01.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-02.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-03.txt   |    7 +
+       tests/benchmarks/fixtures/task_texts/task-04.txt   |    9 +
+       tests/benchmarks/fixtures/task_texts/task-05.txt   |    6 +
+       tests/benchmarks/fixtures/task_texts/task-06.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-07.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-08.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-09.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-10.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-11.txt   |    8 +
+       tests/benchmarks/fixtures/task_texts/task-12.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-13.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-14.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-15.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-16.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-17.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-18.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-19.txt   |    2 +
+       tests/benchmarks/fixtures/task_texts/task-20.txt   |    2 +
+       tests/benchmarks/fixtures/task_texts/task-21.txt   |    2 +
+       tests/benchmarks/fixtures/task_texts/task-22.txt   |    2 +
+       tests/benchmarks/fixtures/task_texts/task-23.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-24.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-25.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-26.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-27.txt   |    1 +
+       tests/benchmarks/fixtures/task_texts/task-28.txt   |    1 +
+       tests/benchmarks/measure_tokens.py                 | 1171 ++++-
+       tests/unit/test_blueprint_scope.py                 | 1304 +++++
+       61 files changed, 20361 insertions(+), 103 deletions(-)
+
+(d) Tier-2 core-seam check — none of the 6 may appear in the diff:
+      daemon/graph.py                               -> 0 changed file(s)  OK
+      daemon/manager.py                             -> 0 changed file(s)  OK
+      daemon/api.py                                 -> 0 changed file(s)  OK
+      daemon/services/instance_messaging.py         -> 0 changed file(s)  OK
+      daemon/services/task_processor.py             -> 0 changed file(s)  OK
+      daemon/services/job_queue_service.py          -> 0 changed file(s)  OK
+
+      NOTE: daemon/services/context_messages.py IS in the diff (the injection seam) but is NOT one
+      of the 6 listed Tier-2 core seams; it is the documented Phase-1a edit target.
+
+(c) committed blob shas -> <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_committed_blob_shas.txt
+      (every file under tests/benchmarks/fixtures/** and .agents/shared/planning/token-cost-optimization/*.json)
+
+DISCREPANCY NOTES (reported, not resolved here):
+  1. commit count = 28, task expected 17. All 28 are giter-authored token-cost lane commits dated
+     2026-11-30 03:29 -> 08:14 UTC, contiguous on this branch. origin/latest == base exactly
+     (10f4a0261), so no other lane's commits are interleaved. The '17' figure appears stale.
+  2. The task's S3 list mentions 'the calibration file'; the committed calibration artefact is
+     tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json — included.
+  3. 'the AC15 snapshot' = phase1a_progressive_off_tokens.json (per phase1a-plan.md:167/179-180,
+     the --blueprint-legs-progressive 0 receipt) — included, alongside phase0_*.json and the
+     phase1a baseline/current receipts (all 5 planning JSON files swept).
+
+EVIDENCE FILES:
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_verdict.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_sweep_counts.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_s1_file_aggregates.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_s1_code_fixture_hits.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_committed_blob_shas.txt
+   <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_supplementary_scrub_checks.txt

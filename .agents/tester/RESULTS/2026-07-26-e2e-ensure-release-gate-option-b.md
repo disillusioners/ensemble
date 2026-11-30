@@ -1,6 +1,6 @@
 # E2E Release Gate — ensure.md Validation (Option B)
 **Date:** 2026-07-26
-**Worker Instance:** 93b7c7bd-7b6f-4245-b4be-2d45acf26a1c (e2e-ensure-release-gate-option-b)
+**Worker Instance:** `<uuid>` (e2e-ensure-release-gate-option-b)
 **Skill:** `test-pack-execution`
 **Pack:** `test/packs/e2e_workflows_ensure_test.sh` (run via per-test `-k` filter, one-by-one)
 **Branch:** `feature/queue-dispatch-option-b` @ `8e04f507 feat: route message dispatch through job queue (Option B)`
@@ -32,7 +32,7 @@
 
 ## Prerequisites Verified
 
-- ✅ Daemon running on `localhost:8079` (worker started it via `./dev.sh`, reached HTTP 200 at `/docs` after ~25s)
+- ✅ Daemon running on `<host>:<port>` (worker started it via `./dev.sh`, reached HTTP 200 at `/docs` after ~25s)
 - ✅ SSL certs cleaned (`unset SSL_CERT_FILE SSL_CERT_DIR` before every test)
 - ✅ Queue cleanup before each test: `GET /api/jobs?status=pending` → `{"jobs":[],"total":0}` every time
 - ✅ Tests run **one by one** via `-k` filter (per ensure.md mandate)
@@ -87,7 +87,7 @@ tests/e2e/test_e2e_workflows.py:1230: in test_parent_child_workflow_happy_path
 tests/e2e/test_e2e_workflows.py:193: in _send_message
     raise RuntimeError(f"Send message response missing message_id: {data}")
 E   RuntimeError: Send message response missing message_id: {'message_id': None, 'role': 'assistant',
-    'content': '', ..., 'job_id': '94ead37e-3238-47fa-85d4-6ccfbae925f6', 'auto_resumed': False, 'resume_info': None}
+    'content': '', ..., 'job_id': '<uuid>', 'auto_resumed': False, 'resume_info': None}
 ```
 
 ---

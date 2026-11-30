@@ -1,7 +1,7 @@
 # Pre-Deploy Validation — 84fd8018 graph tool-result placeholder synthesis
 
 Date: 2026-08-25 (UTC) | Mode: quick-deploy pre-validation, VALIDATION-ONLY (no fixes authorized)
-Repo: /Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble | Branch: `latest`
+Repo: `<abs-path>` | Branch: `latest`
 Commit: `84fd80189a6407fe491fccd2ff7ae2200da61333` — "fix(graph): synthesize tool-result placeholders before mid-turn HumanMessage injection"
 Worker instances: b9b930cd (verify), a75f9061 (pairing + bundle), 299f76ad (dir sweep + compaction), 476ef7cd (inj-graph + nudge), 8d91c195 (graph_retry), a3d84730 (context_graph), 879e704f (attribution). 10 dispatches, 0 direct executions.
 
@@ -52,7 +52,7 @@ All 4 failures share one signature: `daemon/manager.py:3488` in `_cleanup_instan
 1. `git log -S "_deferred_watchover_terminate.discard" -- daemon/manager.py` → introducer `12378edb` (2026-08-06, feat(watchover)); ancestor of HEAD (exit 0); 40 intervening manager.py commits.
 2. `git show --stat HEAD` → 84fd8018 touched ONLY graph.py + new test file, NOT manager.py.
 3. Failing test files last touched 2026-07-22 (`2ec1099a`) / 2026-07-13 (`700cad12`) — both PREDATE the introducer; stubs frozen before the attribute existed. Companion `_deferred_question_pause` attr IS present in stubs; only the watchover pair is missing.
-4. Decisive base re-run at parent `f5e4b79a` (worktree /tmp/attrib-base-84fd8018): `4 failed, 21 passed in 2.65s` — identical 4 test IDs, same line, same exception, verbatim.
+4. Decisive base re-run at parent `f5e4b79a` (worktree `<scratch>`): `4 failed, 21 passed in 2.65s` — identical 4 test IDs, same line, same exception, verbatim.
 5. Worktree removed; main checkout clean post-run.
 
 **Disposition:** 4 rows added to QUARANTINE.md (deterministic, base-evidenced). Fix when convenient: add `_deferred_watchover_terminate: set[str] = set()` to both `_ManagerStub` fixtures (test-code fix, ~2 lines). Not deploy-blocking.

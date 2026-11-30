@@ -11,5 +11,5 @@ Dispatch-template command lines ending in `echo "EXIT:${PIPESTATUS[0]}"` fail wi
 - Never adjudicate a pack result off the tool-level exit code alone when the template used `PIPESTATUS` — read the pack's own `RESULT:` line and the pytest tally from the tee'd log.
 
 ## Also observed same gate
-- `uv` is not on the dash PATH; absolute path `/home/nea/.local/bin/uv` works.
+- `uv` is not on the dash PATH; absolute path `<abs-path>` works.
 - `.pytest_cache` avoidance: `-p no:cacheprovider` on direct pytest invocations kept the worktree porcelain fully empty (pack scripts' own cache behavior aside).

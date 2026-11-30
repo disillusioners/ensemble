@@ -3,7 +3,7 @@
 **Date:** 2026-07-24
 **Branch:** `feature/agent-versioning`
 **Commits:** `204f4f8` → `f283e964` (includes fix `61b11f5d`)
-**Daemon:** Live on localhost:8079 (PostgreSQL primary)
+**Daemon:** Live on `<host>`:`<port>` (PostgreSQL primary)
 
 ---
 

@@ -1,7 +1,7 @@
 # G4 STALE/INVALID SESSION — 2026-11-08T22:36:31Z — expired sid minted with expires_at=now-1h
 
 #### G4a GET public viewA with EXPIRED ensemble_sid → expect 200 interstitial HTML (anonymous), never 403/JSON
-$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=h21xHqzcT5GQIu5qQixU1XAxwuw8izkSXe7WIYXCXjQ http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md
+$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=h21xHqzcT5GQIu5qQixU1XAxwuw8izkSXe7WIYXCXjQ http://<host>:<port>/views/public/g2g8matrix/matrix-a.md
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:36:31 GMT
@@ -25,7 +25,7 @@ $ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.
    .wrap { max-width
 
 #### G4b GET public viewA with GARBAGE ensemble_sid → expect 200 interstitial HTML (anonymous)
-$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=garbage-nonsense-value-12345 http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md
+$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=garbage-nonsense-value-12345 http://<host>:<port>/views/public/g2g8matrix/matrix-a.md
 -- status: 200
    HTTP/1.1 200 OK
    date: Sun, 08 Nov 2026 22:36:31 GMT
@@ -49,7 +49,7 @@ $ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.
    .wrap { max-width
 
 #### G4c POST verify with EXPIRED sid + correct code → expect anonymous chain (303+grant; sid contributes nothing)
-$ curl -X POST http://127.0.0.1:8082/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Cookie: ensemble_sid=h21xHqzcT5GQIu5qQixU1XAxwuw8izkSXe7WIYXCXjQ --data code=feqdgj
+$ curl -X POST http://<host>:<port>/views/public/g2g8matrix/matrix-a.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Cookie: ensemble_sid=h21xHqzcT5GQIu5qQixU1XAxwuw8izkSXe7WIYXCXjQ --data code=feqdgj
 -- status: 303
    HTTP/1.1 303 See Other
    date: Sun, 08 Nov 2026 22:36:31 GMT

@@ -30,10 +30,10 @@
 
 | | |
 |---|---|
-| **Work item id** | **`f445a1cd-f55b-48cf-945e-8043e2a0055c`** |
+| **Work item id** | **`<uuid>`** |
 | **Identifier** | **`E2E-8`** (project `E2E`) |
-| **Workspace** | `e2e` (`80859836-bd99-4b6e-bebe-cd29a0cc9dda`) |
-| **Project** | `0e9e0143-c9ad-4f58-9114-0d8b549ddea6` (`e2e`) |
+| **Workspace** | `e2e` (`<uuid>`) |
+| **Project** | `<uuid>` (`e2e`) |
 | **`is_draft`** | **true** |
 | **Created** | `2026-11-02T18:03:45Z` |
 | **URL** | the Plane create API returns **no URL field**; the handle is the identifier + `GET {PLANE_BASE_URL}/api/v1/workspaces/e2e/projects/0e9e0143…/work-items/f445a1cd…/activities/` |
@@ -106,7 +106,7 @@ Each was produced by **the daemon's own surfaces** — the boot `WARNING` (namin
 | `current` symlink | `releases/v0.28.4` — untouched |
 | Main checkout `.env` | sha256 `316124135557b241192659789256a1dc1cc0e3f6c8c39103445a179819ed4f0f` — **byte-unchanged**, mode `0600` |
 | Worktree `.env` | restored to the post-arming state (`PLANE_MCP_WORKSPACE_SLUG=e2e`, all five `PLANE_*` names present), mode `0600` |
-| Scratch PG | throwaway role + DB on `127.0.0.1:5432` — **DROPPED** (0 rows) |
+| Scratch PG | throwaway role + DB on `<host>:<pg-port>` — **DROPPED** (0 rows) |
 | Scratch root + fake HOME | removed |
 | Orphans | **zero** `python -m daemon`; zero MCP stdio children attributable to this run (the two live `context7` trees belong to the live :9797 daemon — pid 1675935's parent is **643626** — and the demo :7979 daemon) |
 | Secret hygiene | the plane bearer appears in **no** artifact, log, or report (leak-scanned); the *live* `GET /api/mcp-servers` response is **not** redacted by the daemon (the already-open critical note, re-confirmed) |

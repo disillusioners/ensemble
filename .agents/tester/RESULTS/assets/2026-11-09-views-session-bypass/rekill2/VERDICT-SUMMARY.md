@@ -3,7 +3,7 @@
 **Lane:** views-session-bypass / anomaly 6c543ecc (RE-KILL + third-class hunt)
 **Tip under test:** `4be947eeebcc1faf7e81c3c83fd25430c454398f` (verified FIRST, before any probe)
 **FIX-10 commit under test:** `523c5eed7` (test pin) / `ac5f024fc` (the fix) — "forwarded anchors constrained to declared set (class closure)"
-**Worktree:** `/home/nea/ensemble-src-wt-views-session-bypass` (branch `feature/views-session-bypass`)
+**Worktree:** `<worktree>` (branch `feature/views-session-bypass`)
 **Port:** 8082 ONLY (two sequential boots). 8088 never touched; 8079/8443/9797 never touched.
 **Runtime:** 2026-11-09T02:43Z → 03:21Z (~38 min wall; ~25 min of probing, pace-bound by the verify rate limiter)
 
@@ -159,8 +159,8 @@ Every probe: browser Accept, `X-Forwarded-Proto: https`, correct passcode (excep
 | C11 | `Host: evil.example` (unvouched) + Origin op.example | 303 (audience vouches the Origin) | 303 + cookie | MATCH |
 | C12 | `Origin: https://op.example:8443` | (record) | 303 + cookie | RECORD — see D2 |
 | C13 | `Host: op.example:8443` + `Origin: https://op.example:8443` | (record) | 303 + cookie | RECORD — see D2 |
-| C14 | `Origin: https://[::1]` + `Host: 127.0.0.1:8082` | 403 (the loopback anchor is `127.0.0.1:8082`) | 403 | MATCH |
-| C15 | `Origin: https://127.0.0.1:8082` + `Host: 127.0.0.1:8082` | 303 (exact-loopback carve — allowed) | 303 + cookie | MATCH |
+| C14 | `Origin: https://[::1]` + `Host: <host>:<port>` | 403 (the loopback anchor is `<host>:<port>`) | 403 | MATCH |
+| C15 | `Origin: https://<host>:<port>` + `Host: <host>:<port>` | 303 (exact-loopback carve — allowed) | 303 + cookie | MATCH |
 | C16 | `Host/Origin: op.example.evil.com` | 403 | 403 | MATCH |
 
 ### 3.8 GROUP C2 — session path (R1 session bypass; a valid session is an ALLOWED grant source)
@@ -214,7 +214,7 @@ Full ledger: `ROWPEEK-LEDGER.txt` (13 checkpoints, one per cluster). Summary:
 
 **BOOT 1 (`boot1`, declared front)** — config: `BOOT-CONFIG-boot1.txt`
 * auth **OFF**, **no audience**, `ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL=https://views.example` (the FIX-7 knob → `live_views.external_base_url` → `LiveViewsService.declared_external_base_url`).
-* `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned; `POSTGRES_DB=ensemble_dev` asserted; `FAKE_HOME=/tmp/lvrekill2.WkbRCf/home`; one drill Fernet key (`sha256:cb8cc7bf7996…`).
+* `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned; `POSTGRES_DB=ensemble_dev` asserted; `FAKE_HOME=<scratch>`; one drill Fernet key (`sha256:cb8cc7bf7996…`).
 * Ambient `POSTGRES_*` and `ENSEMBLE_AUTH_*` scrubbed **per-variable** before *and* after sourcing `.env`; `ENSEMBLE_AUTH_DISCOVERY_URL` / `ISSUER` / `EXTERNAL_REDIRECT_BASE` proved absent after the scrub.
 * Up on 8082; stopped with a **port-verified** kill (pid = the 8082 listener, cmdline `python -m daemon`, cwd = the worktree); **port 8082 re-verified free**.
 
@@ -258,7 +258,7 @@ Full ledger: `ROWPEEK-LEDGER.txt` (13 checkpoints, one per cluster). Summary:
 | `ROWPEEK-LEDGER.txt` | 13-checkpoint in-DB strike ledger |
 | `boot-boot1.log`, `boot-boot2.log` | daemon boot logs |
 | `rk_*.sh`, `rk_*.py` | the reusable harness (lib / boot / stop / mint / session / rowpeek / probe groups) |
-| `/tmp/lvrekill2-mirror/` | /tmp mirror of the transcripts + ledger |
-| `/tmp/lvrekill2.WkbRCf/` | the fence (FAKE_HOME, data dir, drill roots, state.env with the drill key) |
+| `<scratch>` | `<scratch>` mirror of the transcripts + ledger |
+| `<scratch>` | the fence (FAKE_HOME, data dir, drill roots, state.env with the drill key) |
 
 **No commit was made** — the worktree carries exactly one untracked path (this directory) and `HEAD` is still `4be947eee`. The lane owner owns the landing.

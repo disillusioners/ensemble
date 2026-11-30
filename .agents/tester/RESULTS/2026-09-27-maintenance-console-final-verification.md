@@ -26,12 +26,12 @@ Worker `61e9dfec`, 2 attempts (re-dispatch budget 1, used with cause).
 **Attempt 1 → INVALID (not a product verdict), 3 root causes adjudicated:**
 - Invocation omitted the config-documented file filter (`playwright.maintenance.config.ts:20-21` prescribes positional `maintenance-checkpoint-cleanup` filter) → 141 tests ran instead of 14 (123 out-of-gate specs hardcode dev ports 4199/8079 → ERR_CONNECTION_REFUSED noise).
 - Spec `beforeAll` guard (`spec:35`) requires `ENSEMBLE_DB_DSN` in the WORKER env (webServer env does NOT propagate to test workers; spec module-load scrubs `POSTGRES_*` at `:65`) → dispatcher-side scrub tripped the refusal guard. Any prior 14/14 attestation must have exported the DSN token.
-- Genuine infra defect discovered: **deterministic teardown leak** — Playwright SIGTERMs webServer#1 without the boot script's cleanup path running; `postgres -D /tmp/pg_e2e_maint_<pid>` survives on :15432 (reproduced 2/2 attempts; 8 dead `/tmp/pg_e2e_maint_*` clusters accumulated from earlier runs corroborate). Worker cleaned its own leftovers both times (port-verified).
+- Genuine infra defect discovered: **deterministic teardown leak** — Playwright SIGTERMs webServer#1 without the boot script's cleanup path running; `postgres -D <scratch><pid>` survives on :15432 (reproduced 2/2 attempts; 8 dead `<scratch>*` clusters accumulated from earlier runs corroborate). Worker cleaned its own leftovers both times (port-verified).
 
 **Attempt 2 (corrected protocol) → PASS:**
-- Env: `ENSEMBLE_DB_DSN=postgresql://ensemble@127.0.0.1:15432/ensemble_e2e_maint_disposable` (satisfies `:35` guard + `:41-43` prod-refusal; disposable-stack port, non-prod name).
+- Env: `ENSEMBLE_DB_DSN=postgresql://ensemble@<host>:<port>/ensemble_e2e_maint_disposable` (satisfies `:35` guard + `:41-43` prod-refusal; disposable-stack port, non-prod name).
 - Command: `cd frontend && timeout 300 npx playwright test -c playwright.maintenance.config.ts maintenance-checkpoint-cleanup --project maintenance --reporter=line` → **`14 passed (41.4s)`, PW_EXIT=0**, wall 42.0s.
-- Config-fact transcript proof: boot log `Initializing PostgreSQL cluster at /tmp/pg_e2e_maint_88610 on port 15432` → `ensemble_e2e_maint_88610` → daemon pid 88653 → canary `Canary response: state='ready'` → `daemon is READY on :8099`; ng serve `Local: http://localhost:4299/`; `reuseExistingServer:false` fresh-boot proven by NEW pid-suffixed cluster (88610 ≠ attempt-1's 85654) with all ports pre-free; per-test 90s / actionTimeout 20s never approached.
+- Config-fact transcript proof: boot log `Initializing PostgreSQL cluster at <scratch> on port 15432` → `ensemble_e2e_maint_88610` → daemon pid 88653 → canary `Canary response: state='ready'` → `daemon is READY on :8099`; ng serve `Local: http://<host>:<port>/`; `reuseExistingServer:false` fresh-boot proven by NEW pid-suffixed cluster (88610 ≠ attempt-1's 85654) with all ports pre-free; per-test 90s / actionTimeout 20s never approached.
 - 14/14 all passed, **zero skips** (the `:230 test.skip(!ready)` gate never fired — stack healthy). Per-case list (titles at spec lines 234–556): availability-driven gear-menu show/hide ×3, dual-flavor render ×2, skipped-render badge map, dry-run counts/fresh_until/duration, Cancel-no-POST, confirm-POST-polls-terminal, stale-dry-run-recheck-no-POST, 409-adoption-silent-resume, interrupted-card, cross-origin 403, kill-switch 503 banner.
 - Invocation detail: `--project` is variadic — positional filter must precede it (one instant CLI misfire, no boot, no tests, corrected).
 
@@ -105,7 +105,7 @@ Worker `61e9dfec`, 2 attempts (re-dispatch budget 1, used with cause).
 
 ## 7. Gaps found & dispositions
 
-- **F1 🟠 (test-infra, pre-existing, deterministic): e2e boot-script teardown leak** — Playwright SIGTERM bypasses cleanup; postgres survives :15432; 8 dead `/tmp/pg_e2e_maint_*` clusters + repo `data_e2e_maintenance/` residue accumulated. Fix = boot-script trap/action_stop hardening (test-infra only). Not merge-blocking (post-run damage, cleaned by runner each time).
+- **F1 🟠 (test-infra, pre-existing, deterministic): e2e boot-script teardown leak** — Playwright SIGTERM bypasses cleanup; postgres survives :15432; 8 dead `<scratch>*` clusters + repo `data_e2e_maintenance/` residue accumulated. Fix = boot-script trap/action_stop hardening (test-infra only). Not merge-blocking (post-run damage, cleaned by runner each time).
 - **F2 🟢: 2 NG8113 cleanliness warnings** — `maintenance.component.ts:30` orphan import; `vscode-editor-cache.component.ts:57` unused imports.
 - **F3 🟢 (methodology, this commission): T-shard enumeration must filter `test_*.py`** (python_files contract) — lesson recorded (LESSONS/2026-09-27-t-shard-enumeration-contract.md). Cost this cycle: forensics + base-parity legs to disposition 56 artifact nodes.
 - **F4 🟢: "guard 65" claim arithmetic** — referent = single file's collected count; family authoritative = 122. Evidence discipline note to dev: state file sets when quoting counts.
@@ -117,7 +117,7 @@ Worker `61e9dfec`, 2 attempts (re-dispatch budget 1, used with cause).
 - Worktree: ZERO writes by this commission outside `.agents/tester/` docs; foreign dirt (16 porcelain entries: approver/tidier/reviewer WIP + phase-1 artifacts + `data_e2e_maintenance/`) disclosed and untouched. HEAD anchored `c939aaa0` throughout (drift-guarded by 3 workers).
 - All disposable PGs (15532/15534/15535 + e2e 15432 instances) torn down; all scratch worktrees removed (`git worktree list` clean); local shared PG 5432 untouched except the smoke script's own disposable DB; port 8088 never contacted.
 - Worker instances (23): 8340a4f9 verify · 61e9dfec pw ×2 · 0f290f4b jest · c096ef17 smoke · d60cdbb2 unit · 4d461cad pgapi · 8dbd78dc realsaver · 6fbad2cb attest · bd1007cb febuild · 187c5c3b fespot · shards c0924cb2/f625b431/c19f0737/97121cda/9525bdcb/55c5cea6/438f2885/2d5722d3/ab22f6bd · 38e956b4 forensics · cd01225e mock-base · 45efa171 delta-agg · 4317359a ensure-statics.
-- Logs: /tmp/mc-*-final*.log, /tmp/mc-wt-*.log (+ node lists), /tmp/mc-mock-{base,head}.log.
+- Logs: `<scratch>`*-final*.log, `<scratch>`*.log (+ node lists), `<scratch>`{base,head}.log.
 
 ### Overall Status
 - Playwright e2e: ✅ PASS (independent) · FE full suite: ✅ PASS · BE suites: ✅ PASS · Smoke: ✅ 12/12 · Whole-tree delta: ✅ ZERO new · ensure.md: ✅ (scoped)

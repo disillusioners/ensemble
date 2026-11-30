@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # FM4 WHOLE-TREE LEG — merged tree (6947cc2b8), method-identical to the
-# base leg (/tmp/tdbp-wtbase/driver.sh) and rehead attempt-2 (driver2.sh):
+# base leg (<scratch>) and rehead attempt-2 (driver2.sh):
 #   * house --ignore files applied at census; corpus = census ids
 #   * ONE pytest process at a time (strictly sequential)
 #   * chunk = evidence only with a -q session summary; killed -> split in
@@ -10,9 +10,9 @@
 # Tests only: NO edits, NO commits, NO source changes.
 set -uo pipefail
 
-WT=/home/nea/ensemble-src-wt-tdbp-fmwt
-PY=/home/nea/ensemble-src/.venv/bin/python
-OUT=/tmp/tdbp-fm4
+WT=<worktree>
+PY=<canonical-venv>
+OUT=<scratch>
 STATUS="$OUT/driver.status"
 UNRESOLVED="$OUT/unresolved.txt"
 : > "$STATUS"

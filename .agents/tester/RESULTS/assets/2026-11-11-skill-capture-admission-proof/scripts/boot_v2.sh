@@ -3,8 +3,8 @@
 # umask 077 + ambient scrub BEFORE any capture (F7 harness rule).
 umask 077
 set -uo pipefail
-EV=/tmp/ens-e2e-evidence/v2
-TMPROOT=$(cat "$EV/tmp_root.txt")
+EV=<scratch>
+TMPROOT=$(cat "$EV<scratch>_root.txt")
 FAKE_HOME=$(cat "$EV/fake_home.txt")
 REL="$TMPROOT/releases/v0.29.17"
 LOG="$EV/daemon-boot-v2.log"
@@ -31,7 +31,7 @@ export HOME="$FAKE_HOME"
 export XDG_CONFIG_HOME="$FAKE_HOME/.config"
 export XDG_CACHE_HOME="$FAKE_HOME/.cache"
 export XDG_DATA_HOME="$FAKE_HOME/.local/share"
-export TMPDIR="$FAKE_HOME/tmp"; mkdir -p "$TMPDIR"
+export TMPDIR="$FAKE_HOME<scratch>"; mkdir -p "$TMPDIR"
 
 export ENSEMBLE_DATA_DIR="$TMPROOT/data"
 mkdir -p "$ENSEMBLE_DATA_DIR"
@@ -57,7 +57,7 @@ export ENSEMBLE_SKILL_EVOLUTION_ENABLED=1
 
 export ENSEMBLE_SELF_ENV=sandbox
 
-export OPENAI_BASE_URL="http://127.0.0.1:18791/v1"
+export OPENAI_BASE_URL="http://<host>:<port>/v1"
 export OPENAI_API_KEY="sk-local-e2e-mock-not-a-real-key"
 export OPENAI_MODEL=agentic
 export OPENAI_MODEL_VISION=vision
@@ -70,9 +70,9 @@ export ENSEMBLE_AUTH_ALLOW_INSECURE_COOKIE=true
 export ENSEMBLE_AUTH_COOKIE_SECURE=false
 export ENSEMBLE_AUTH_CLIENT_ID="e2e-local-client"
 export ENSEMBLE_AUTH_CLIENT_SECRET="e2e-local-secret-not-real"
-export ENSEMBLE_AUTH_ISSUER="http://127.0.0.1:18792/issuer"
-export ENSEMBLE_AUTH_DISCOVERY_URL="http://127.0.0.1:18792/.well-known/openid-configuration"
-export ENSEMBLE_AUTH_ALLOWED_ORIGINS="http://127.0.0.1:18790"
+export ENSEMBLE_AUTH_ISSUER="http://<host>:<port>/issuer"
+export ENSEMBLE_AUTH_DISCOVERY_URL="http://<host>:<port>/.well-known/openid-configuration"
+export ENSEMBLE_AUTH_ALLOWED_ORIGINS="http://<host>:<port>"
 # one-shot bootstrap token for the auth CLI (consumed once; value never captured to evidence)
 export ENSEMBLE_AUTH_BOOTSTRAP_TOKEN="e2e-bootstrap-local-not-a-real-secret"
 

@@ -1,6 +1,6 @@
 # STAGED VERIFICATION — v0.27.15 (promote-preflight-hang lane, board wi-fc1786a2) — FINAL GATE
 
-**Artifact:** `/home/nea/agents-ensemble/releases/v0.27.15` · binary sha256 `58a9a4cd39c2d0dd4f598fdc5c975dcfd54190d26206065ff27541a4dbd11706` · staging worktree `/home/nea/ensemble-src-wt-preflight-hang` @ `2f0c613a5f10dbe37aa79e215608dfe9b4d07cbe` (bump commit; sidecars kept in `dist/` + `frontend/dist/`) · merge `953603108` · floor-pin `5b80a8825` · tag `v0.27.15` = annotated `5c2f6c252` → `2f0c613a5` PUSHED · origin/latest == `2f0c613a5`.
+**Artifact:** `<abs-path>` · binary sha256 `58a9a4cd39c2d0dd4f598fdc5c975dcfd54190d26206065ff27541a4dbd11706` · staging worktree `<worktree>` @ `2f0c613a5f10dbe37aa79e215608dfe9b4d07cbe` (bump commit; sidecars kept in `dist/` + `frontend/dist/`) · merge `953603108` · floor-pin `5b80a8825` · tag `v0.27.15` = annotated `5c2f6c252` → `2f0c613a5` PUSHED · origin/latest == `2f0c613a5`.
 **Preceded by:** functional gate PASS-WITH-NOTES @ `bb0cda5fd` (`.agents/tester/RESULTS/2026-10-30-preflight-hang-functional-gate.md`; REQUIRED G3 1-line fold — folded by the lane as part of merge content per M=953603108 lineage; merged-tree Q2 gates: gate.sh 12/12, 13 packs 0-failed, daemon corpus 519P/1S/0F, G3 chunk 32/0).
 **Date:** 2026-10-30 · 3 fenced workers (S1 `75700331`, S2 `809f946e`, S3 `6a61fa78`) + tester aggregation. Live contact: READ-ONLY fence probes only.
 
@@ -20,8 +20,8 @@
 
 ## S2 — ISOLATED BOOT SMOKE: **PASS** (+ S5 fence evidence)
 
-- Arena technique (v0.27.13 recipe, recovered from git object `5693bb4a6`): binary+config copied to `/tmp/pfs2715-boot/releases/v0.27.15/`; sha 3-way on the copy; FAKE_HOME; PORT **18971** (verified free; 9797 untouched); ENSEMBLE_CONFIG→scratch; scrub-then-set scratch env; transient unit cgroup.
-- **Isolation proof:** `/proc/<pid>/cgroup` = `…/app.slice/pfs2715-smoke.service` (≠ live `/system.slice/ensemble-main.service`); boot.log verbatim `journal absent at /tmp/pfs2715-boot/releases/state.json` — path derivation resolved INTO the arena; the live journal was never bound.
+- Arena technique (v0.27.13 recipe, recovered from git object `5693bb4a6`): binary+config copied to `<scratch>`; sha 3-way on the copy; FAKE_HOME; PORT **18971** (verified free; 9797 untouched); ENSEMBLE_CONFIG→scratch; scrub-then-set scratch env; transient unit cgroup.
+- **Isolation proof:** `/proc/<pid>/cgroup` = `…/app.slice/pfs2715-smoke.service` (≠ live `/system.slice/ensemble-main.service`); boot.log verbatim `journal absent at <scratch>` — path derivation resolved INTO the arena; the live journal was never bound.
 - **Assertions:** banner (logged twice) `daemon.api - INFO - Starting Ensemble v0.27.15`; livez 200 `alive version 0.27.15`; readyz 200 `status=ready` ALL components true (`database, queue_freshness, services, checkpoint_saver`), `grace_active:false`, `leak_signal.detected:false`; MCP context7 **ok** (warmed 1/1), webfetch **degraded-advisory** (init_failed in fenced FAKE_HOME env; readiness NOT flipped — same class as the v0.27.13 precedent). Boot clean on scratch PG16.15 (`Skipping migrations for non-SQLite database…` — zero errors; 83 tables; attribution `ensemble-manager ×9 + ensemble-checkpoint-adapter ×1`).
 - **Teardown:** SIGTERM-only (`systemctl --user stop` → `Result=success`; `Graceful shutdown complete` / `Application shutdown complete.`); port freed; cgroup gone; scratch DB + role DROPPED (residual 0|0); cluster stopped; all scratch removed.
 
@@ -34,7 +34,7 @@
 
 ## S4 — CEREMONY-READINESS CHECKLIST (user-owned items, verified facts)
 
-1. **🔴 PRECONDITION — UNMET (the headline note):** live `.env:107` pins `ENSEMBLE_UPGRADE_SCRIPTS_DIR=/home/nea/ensemble-src/scripts/upgrade`; the main checkout HEAD is `0138952876…` (v0.27.8-era), `merge-base --is-ancestor 953603108 HEAD` **rc=1** (object present — not object-missing), `journal_read.py` **absent** from the pinned tree on disk, porcelain clean. ⇒ Every live arm would REFUSE pre-nonce **BY DESIGN** (the guard working as intended — verified behaviorally in S3(c)). **Resolution before ceremony (leader/user):** advance `/home/nea/ensemble-src` to ≥ `953603108` (ff to `2f0c613a5` satisfies tip-identity too) OR move the `ENSEMBLE_UPGRADE_SCRIPTS_DIR` pin to a floor-descendant tree.
+1. **🔴 PRECONDITION — UNMET (the headline note):** live `.env:107` pins `ENSEMBLE_UPGRADE_SCRIPTS_DIR=<abs-path>/scripts/upgrade`; the main checkout HEAD is `0138952876…` (v0.27.8-era), `merge-base --is-ancestor 953603108 HEAD` **rc=1** (object present — not object-missing), `journal_read.py` **absent** from the pinned tree on disk, porcelain clean. ⇒ Every live arm would REFUSE pre-nonce **BY DESIGN** (the guard working as intended — verified behaviorally in S3(c)). **Resolution before ceremony (leader/user):** advance `<abs-path>` to ≥ `953603108` (ff to `2f0c613a5` satisfies tip-identity too) OR move the `ENSEMBLE_UPGRADE_SCRIPTS_DIR` pin to a floor-descendant tree.
 2. **Ceremony queue:** v0.27.13 → v0.27.14 → **v0.27.15 (ours; supersedes content-wise)**; next free slot v0.27.16.
 3. **Promote command:** `ENSEMBLE_UPGRADE_LIVE=1 VERSION=v0.27.15 bash scripts/upgrade/promote.sh live --f2-verified-closed` — executing from a tree that satisfies #1.
 4. **Retention:** `releases/` holds **8 version dirs** (v0.27.4/.7/.8/.11/.12/.13/.14/.15) vs keep-3; eviction is promote-machinery-owned (known GNU no-op defect on this host); protected present: live v0.27.12 + candidates .13/.14/.15. Housekeeping residue (untouched, disclosed): 5 `state.json.*.bak`, `rollback.lock.d.stale.2480459`.
@@ -44,7 +44,7 @@
 - `state.json` sha256 **PRE=MID=POST byte-identical**: `47fa92ead2d917ac580313af361fe5244b22a6821a3b6360d30c40722ea92f76` (16:00:59Z → 16:07:06Z → 16:07:58Z).
 - `current` → `releases/v0.27.12` unchanged at every checkpoint; releases/ listing byte-identical PRE==POST.
 - Live daemon: livez `0.27.12` uptime **monotonic** 17192.4 → 17550.9 → 17603.5 s; MainPID 1181746 + epoch 11:14:09Z + NRestarts=2 unchanged (pre-existing state, recorded as-is); port 9797 bound only by the live daemon's own pid — never touched by this gate.
-- All other work: mktemp scratch + FAKE_HOME + disposable cgroup; per-variable env scrub on every invocation (the `env -u POSTGRES_*` no-op idiom used nowhere); zero writes to `/home/nea/agents-ensemble`, `/home/nea/ensemble-src`, and the staging worktree (porcelain empty pre/post, HEAD unmoved); zero commits until this evidence commit.
+- All other work: mktemp scratch + FAKE_HOME + disposable cgroup; per-variable env scrub on every invocation (the `env -u POSTGRES_*` no-op idiom used nowhere); zero writes to `<abs-path>`, `<abs-path>`, and the staging worktree (porcelain empty pre/post, HEAD unmoved); zero commits until this evidence commit.
 
 ## Notes (the "WITH-NOTES")
 
@@ -52,4 +52,4 @@
 2. S3(d) premise correction: scripts are not in the binary (by design); guard validates the external pinned dir — makes note 1 load-bearing, not cosmetic.
 3. webfetch MCP degraded-advisory at scratch boot (init_failed under fenced FAKE_HOME; readiness not flipped; v0.27.13 precedent class) — environment-shaped, not an artifact defect.
 4. R4 sha transcription correction (canonical value above; all byte-level proofs unaffected).
-5. Scratch-PG socket-dir hiccup (first start attempt; fixed via `-k /tmp/...`; disclosed) and the v0.27.13 recipe file recovered from git object `5693bb4a6` (not on disk in the worktree at 2f0c613a5 — expected: it landed post-stage on the audit ref, exactly where this report is headed).
+5. Scratch-PG socket-dir hiccup (first start attempt; fixed via `-k <scratch>`; disclosed) and the v0.27.13 recipe file recovered from git object `5693bb4a6` (not on disk in the worktree at 2f0c613a5 — expected: it landed post-stage on the audit ref, exactly where this report is headed).

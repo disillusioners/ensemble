@@ -5,7 +5,7 @@
 | Date | 2026-11-11 (UTC) |
 | Commission | prompt-assent — conversational approval lane (trust-model change) |
 | Verdict | **Gate at the graded tip `029416f2e`: NO-GO** — 2 net-new deterministic reds (both test-pin staleness, zero production defects); distance to GO = 2 mechanical test-side edits + a 2-cell re-verify. → **Re-verified 2026-11-11 at tip `e7742ce0b` after the developer's 2 authorized pin fixes: stage-cut verdict GO-WITH-DISCLOSURES** — both reds repaired and deterministically re-proven, `missing-at-base` EMPTY, all 3 packs green, production + FE byte-identical (see §15). → **Post-merge re-verify at the SHIPPED tree `6aa567153`: GO-WITH-DISCLOSURES** — affected surface `missing-at-base` EMPTY against TRUE base, packs 28/249/107 green, seal/memoir pins intact, 3/3 mutation proofs still bite; the foreign +22 did not disturb our seam (see §16). |
-| Branch / worktree | `feature/prompt-assist` @ `/home/nea/ensemble-src-wt-prompt-assent` (the "assist" spelling is the project's own convention — POK `prompt-assist-03-paths-use-assent-not-assist`) |
+| Branch / worktree | `feature/prompt-assist` @ `<worktree>` (the "assist" spelling is the project's own convention — POK `prompt-assist-03-paths-use-assent-not-assist`) |
 | Tip tested | `029416f2e7961ce5e9d951015c571d91d420ed1b` (HEAD identity verified; 23 commits over base — the commission's "16" was a stale phase-4 expectation captured at `e5b3cc2d1`; tip identity is the invariant) |
 | Base | `0efdf106f3f66ccb400405f4137694592b72097d` (verified ancestor, `merge-base --is-ancestor` rc=0) |
 | Gate tier | **Tier 2 — whole-tree dual-side** (ensure.md L19: promote-blocking gate AND core seam `daemon/api.py` touched, +14/-0) |
@@ -59,7 +59,7 @@ Head-only nodes = 266 (23 new prompt-assent files + 2 modified) → one extra he
 
 Sweep-level BARE-ID partition: **base-only 28 · head-only 11 · in-both 491** — non-vacuous (both sides non-empty, verdict block present).
 
-**Base-leg daemon-resolution assertion (the house editable-`.pth` trap): PROVEN** — `/tmp/assent-gate-base-0efdf106f/.venv/bin/python -c "import daemon"` → `/tmp/assent-gate-base-0efdf106f/daemon/__init__.py` (inside the base tree). Python 3.14.7 / pytest 9.0.2 / xdist 3.8.0 byte-matched to head. Base provisioned by `git worktree add --detach` + `uv sync --frozen --offline` (warm cache, **no network**).
+**Base-leg daemon-resolution assertion (the house editable-`.pth` trap): PROVEN** — `<scratch> -c "import daemon"` → `<scratch>` (inside the base tree). Python 3.14.7 / pytest 9.0.2 / xdist 3.8.0 byte-matched to head. Base provisioned by `git worktree add --detach` + `uv sync --frozen --offline` (warm cache, **no network**).
 
 ### 3.3 NET-NEW REDS — 2 (deterministic, branch-caused, unrepaired by design)
 
@@ -77,9 +77,9 @@ The branch adds the house-required 128th migration (`20261110_221500_create_prom
 
 ### 3.4 The other 9 sweep-level candidates — classified, none net-new
 
-1 × **environmental** (`job_queue/…::test_ensure_dev_sh_still_works` — hardcoded `/Users/nguyenminhkha/…` project_root; both arms fail identically now that :8079 is free) · 3 × shard-composition artifacts · 2 × flaky (auth-middleware latency budget; chart-tools reuse) · remainder artifacts (aegis cwd pin, paused-auto-resume ×2, plane-sync concurrency, dependency-bus lock).
+1 × **environmental** (`job_queue/…::test_ensure_dev_sh_still_works` — hardcoded `<abs-path>…` project_root; both arms fail identically now that :8079 is free) · 3 × shard-composition artifacts · 2 × flaky (auth-middleware latency budget; chart-tools reuse) · remainder artifacts (aegis cwd pin, paused-auto-resume ×2, plane-sync concurrency, dependency-bus lock).
 
-**Base-only 28** → 20 artifacts + 7 deterministic *base-leg path* artifacts (plugin-registry checkout-family assertion; 5 filesystem-walk/workdir guardrail pins that read "pin meaningless" under a `/tmp` checkout; scheduler deferred probe) + 1 flaky. These are base-leg provisioning artifacts, not branch behaviour.
+**Base-only 28** → 20 artifacts + 7 deterministic *base-leg path* artifacts (plugin-registry checkout-family assertion; 5 filesystem-walk/workdir guardrail pins that read "pin meaningless" under a `<scratch>` checkout; scheduler deferred probe) + 1 flaky. These are base-leg provisioning artifacts, not branch behaviour.
 
 ### 3.5 Known-reds attribution (all pre-existing, identical on both legs)
 
@@ -105,7 +105,7 @@ Probe shard-00: 4,542 nodes / 316.8 s = **860 nodes/min** (depressed by concurre
 ### 3.8 Safety
 
 HEAD worktree unmodified (`git status --porcelain | sha256` identical before/after: `5eabeaf2b64454a0762b6ed9852151b5c36de96b8cc17cbfec6e6cfe32442439`; the 3 dirty entries are another lane's pre-existing WIP, untouched) · bytecode redirected via `PYTHONPYCACHEPREFIX`, `-p no:cacheprovider` · base worktree removed (`git worktree remove --force` + prune; `git worktree list | grep -c assent-gate` = 0) · no repo modification, no quick fix (gate = disclose only), no daemon boot, **no process killed or signalled**, canonical checkout never entered, `:9797`/`ensemble_prod`/`releases/` untouched, no PG contact (per-variable scrub; a bare `env -u POSTGRES_*` was never used).
-**Evidence pack (survives teardown):** `/home/nea/gate-evidence/assent-gate-20261111T052600Z/` — SUMMARY.md, both progress TSVs, both GREP-FULL lists, node lists, verdict log + all 4 form-diffs, both adjudication TSVs + every per-iteration output, both collect raws, every runner script.
+**Evidence pack (survives teardown):** `<abs-path>` — SUMMARY.md, both progress TSVs, both GREP-FULL lists, node lists, verdict log + all 4 form-diffs, both adjudication TSVs + every per-iteration output, both collect raws, every runner script.
 
 ---
 
@@ -122,7 +122,7 @@ Attempt 0's only red = the known pre-existing freshness flake (`tests/unit/test_
 
 ### 4.1 Counter-mutation spot-verify — both pins STILL BITE after S-1 (`bfb8c22ca` routed both digest sites through `render_sha256`)
 
-Venue: throwaway detached worktree `/tmp/assent-mut-tip` @ 029416f2e + `uv sync --frozen` (0.97 s warm). **Import isolation proven**: `daemon.__file__` and `tests.__file__` resolve inside the scratch tree; the feature tree is absent from `sys.path`. The shared feature worktree was never mutated.
+Venue: throwaway detached worktree `<scratch>` @ 029416f2e + `uv sync --frozen` (0.97 s warm). **Import isolation proven**: `daemon.__file__` and `tests.__file__` resolve inside the scratch tree; the feature tree is absent from `sys.path`. The shared feature worktree was never mutated.
 
 **(a) "token in tool args only → REDDEN" pin** — cell `tests/unit/test_prompt_assent_lane.py::TestTheTokenMustBeInTheHumanMessage::test_a_token_only_in_the_tool_arguments_is_refused`
 Mutation: the factor-3g check in `daemon/tools/prompt_assent.py` deleted (14 lines → 1 comment comment-marker); sha256 `a597e20d…927c` → `aeb863ad…d3c`.
@@ -150,7 +150,7 @@ Worker `e09604b6`, skill `integration-test`. Wall-clock 18m11s.
 
 ### 5.1 C(ii) — the 128th `.sql` through the REAL SQLite MigrationRunner — PASS (21/21 assertions)
 
-Real runner (`daemon/migrations/runner.py`), scratch `/tmp` SQLite DBs, `timeout 300`.
+Real runner (`daemon/migrations/runner.py`), scratch `<scratch>` SQLite DBs, `timeout 300`.
 
 - **Faithful boot path (create_all → runner): ABORTS on the PRE-EXISTING `20260714_000001`** (`near "EXISTS": syntax error` — `ALTER TABLE job_queues DROP CONSTRAINT` is invalid on SQLite; the documented blocker, fix commission already queued). Verified the blocker is **not** the 128th file (absent from the ledger at abort).
 - **Sanctioned ledger-pre-mark** (`runner._record_skip`, documented `skip_reason`): the 128th file **applied cleanly, `skip_reason=None`**; table + 3 indexes present; the partial unique **behaviourally enforced**.
@@ -168,11 +168,11 @@ Behavioural proof: a 2nd `live` row for one `version_id` → `UNIQUE constraint 
 
 ### 5.2 C(i) — disposable-cluster boot smoke — PASS
 
-`/usr/lib/postgresql/16/bin/initdb -A trust -D /tmp/assent-gate-pgdata -U nea` → `/usr/lib/postgresql/16/bin/pg_ctl -o "-p 8432 -c listen_addresses=127.0.0.1 -c unix_socket_directories=/tmp/assent-gate-pgsock"` → scratch DB `assent_gate_smoke` created **over TCP** (server binaries are off-`PATH` on this host; the unix-socket dir override is required because `/var/run/postgresql` is not writable by `nea`). Port 8432 verified free before use; 5432/5433/8079/8088/9797/7979/9798 untouched.
+`/usr/lib/postgresql/16/bin/initdb -A trust -D <scratch> -U nea` → `/usr/lib/postgresql/16/bin/pg_ctl -o "-p 8432 -c listen_addresses=127.0.0.1 -c unix_socket_directories=<scratch>"` → scratch DB `assent_gate_smoke` created **over TCP** (server binaries are off-`PATH` on this host; the unix-socket dir override is required because `<abs-path>` is not writable by `nea`). Port 8432 verified free before use; 5432/5433/8079/8088/9797/7979/9798 untouched.
 
-Daemon booted **from the feature worktree** with `PORT=8179` (**`DAEMON_PORT` in `.env` is INERT — `config.yaml` binds `${PORT:-8088}`, and 8088 is the ensemble self-system port: never bound**), `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` **pinned** (mandatory from a daemon-child shell), `ENSEMBLE_SELF_ENV=dev`, `POSTGRES_*` explicitly overridden → `livez=200`; boot log `Application startup complete.` / `Uvicorn running on http://127.0.0.1:8179`.
+Daemon booted **from the feature worktree** with `PORT=8179` (**`DAEMON_PORT` in `.env` is INERT — `config.yaml` binds `${PORT:-8088}`, and 8088 is the ensemble self-system port: never bound**), `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` **pinned** (mandatory from a daemon-child shell), `ENSEMBLE_SELF_ENV=dev`, `POSTGRES_*` explicitly overridden → `livez=200`; boot log `Application startup complete.` / `Uvicorn running on http://<host>:<port>`.
 
-`\d+ prompt_assent_tokens` (scratch DB): table + PK + all 3 indexes, including `uq_prompt_assent_tokens_live_version UNIQUE, btree (version_id) WHERE status = 'live'::text`. **104 tables** materialised in the scratch DB. Targeting proof: `pg_stat_activity` on 8432 showed **12 live daemon connections, all on `assent_gate_smoke`** (`ensemble-manager`, `ensemble-checkpoint-adapter`); daemon pid `3255104` → `cwd=/home/nea/ensemble-src-wt-prompt-assent`, env `PORT=8179 / POSTGRES_PORT=8432 / POSTGRES_DB=assent_gate_smoke`.
+`\d+ prompt_assent_tokens` (scratch DB): table + PK + all 3 indexes, including `uq_prompt_assent_tokens_live_version UNIQUE, btree (version_id) WHERE status = 'live'::text`. **104 tables** materialised in the scratch DB. Targeting proof: `pg_stat_activity` on 8432 showed **12 live daemon connections, all on `assent_gate_smoke`** (`ensemble-manager`, `ensemble-checkpoint-adapter`); daemon pid `3255104` → `cwd=<worktree>`, env `PORT=8179 / POSTGRES_PORT=8432 / POSTGRES_DB=assent_gate_smoke`.
 
 **TARGETING VERIFICATION — PASS:** read-only `SET default_transaction_read_only=on` on the shared 5432 → `ensemble_dev` had **0** `prompt_assent%` tables **before and after** this lane (98 tables total, unchanged shape).
 
@@ -222,8 +222,8 @@ Daemon SIGTERM **after** verifying pid owns :8179 + `cwd` = feature worktree + c
 
 ### 7.1 disclosures (Core)
 
-- **The concurrency pack's raw result is exit 1, not green** (5F/94P/74S). The 5 failures are 100% the ACTIVE `QUARANTINE.md` row (`tests/test_instance_metadata_atomic.py` ×5, `DetachedInstanceError`; row dated 2026-11-10, same signature, same 5F/94P/74S) and were **proven red-at-base** by an executed base leg at this lane's base `0efdf106f` (read-only `git archive` → `/tmp`, same `.venv`, `PYTHONPATH`-pinned, import-verified `daemon → /tmp/base-leg-…/daemon/__init__.py`) — identical 5-node FAILED set, identical exception. The pack has no quarantine-skip mechanism, so it **cannot** print PASS. Read as: *no net-new concurrency defect* — not "pack green".
-- **The env scrub was load-bearing, not ceremony.** The pack does **not** scrub, and the ambient environment carried `POSTGRES_DB=ensemble_prod` pointing at a **remote** `10.44.0.2:5432`. The worker scrubbed `POSTGRES_DB/USER/PASSWORD/HOST/PORT` **per variable** (a bare `env -u POSTGRES_*` is a silent no-op) plus `ENSEMBLE_AUTH_ISSUER`/`ENSEMBLE_AUTH_DISCOVERY_URL` — the latter because ambient values make `create_app()` fail its origin check and produce collection ERRORs that mask reds. **No PG contact.**
+- **The concurrency pack's raw result is exit 1, not green** (5F/94P/74S). The 5 failures are 100% the ACTIVE `QUARANTINE.md` row (`tests/test_instance_metadata_atomic.py` ×5, `DetachedInstanceError`; row dated 2026-11-10, same signature, same 5F/94P/74S) and were **proven red-at-base** by an executed base leg at this lane's base `0efdf106f` (read-only `git archive` → `<scratch>`, same `.venv`, `PYTHONPATH`-pinned, import-verified `daemon → <scratch>…/daemon/__init__.py`) — identical 5-node FAILED set, identical exception. The pack has no quarantine-skip mechanism, so it **cannot** print PASS. Read as: *no net-new concurrency defect* — not "pack green".
+- **The env scrub was load-bearing, not ceremony.** The pack does **not** scrub, and the ambient environment carried `POSTGRES_DB=ensemble_prod` pointing at a **remote** `<host>:<pg-port>`. The worker scrubbed `POSTGRES_DB/USER/PASSWORD/HOST/PORT` **per variable** (a bare `env -u POSTGRES_*` is a silent no-op) plus `ENSEMBLE_AUTH_ISSUER`/`ENSEMBLE_AUTH_DISCOVERY_URL` — the latter because ambient values make `create_app()` fail its origin check and produce collection ERRORs that mask reds. **No PG contact.**
 - **Test-infra anomaly (filed `fbffb067`, minor):** the pack's `RESULT: FAIL` / `RESULT: TIMEOUT` echoes are **dead code** — `set -euo pipefail` aborts at the bare `timeout 280s pytest` line before `EXIT_CODE=$?` runs, so the failure path prints no `RESULT:` line (exit-code semantics are unaffected — rc 1 propagates, but a consumer grepping stdout for `RESULT:` sees nothing on failure). Suggested fix: `EXIT_CODE=0; timeout 280s … || EXIT_CODE=$?`. Not this lane's to land.
 
 ### 7.2 ensure.md Improvement Notices
@@ -241,7 +241,7 @@ Worker `0539d04f`, skill `e2e-test`. Wall-clock 41m47s (05:39:59Z → 06:21:46Z)
 
 | # | Leg | Result | Evidence |
 |---|---|---|---|
-| 1 | Create a real PENDING row | ✅ PASS | `create_draft → submit_for_approval` → `f8646aca-48a2-4918-87d5-2466b2cb7430`, `state=pending_approval`, `artifact_class=CORE`, agent `prompt-assist-e2e-probe` (synthetic id, so approval cannot alter a real agent's effective prompt) |
+| 1 | Create a real PENDING row | ✅ PASS | `create_draft → submit_for_approval` → `<uuid>`, `state=pending_approval`, `artifact_class=CORE`, agent `prompt-assist-e2e-probe` (synthetic id, so approval cannot alter a real agent's effective prompt) |
 | 2 | `list` reaches chat | ✅ PASS | `prompt_assent list — 1 pending CORE item(s) - version_id=f8646aca… agent=prompt-assist-e2e-probe artifact=rule version=1`; cross-agent (no agent filter) confirmed |
 | 3a | mint — pure API (honest counter-measure) | ✅ PASS | typed **`mint-requires-private-channel`** and **not** `no-user-origin-turn` ⇒ the api-origin window **did** arm (factor 2 proven on the real daemon); **no token row written** |
 | 3b | mint — adapter-shaped metadata | ✅ PASS | diff + token + `render_sha256: 573d10e7…` rendered in chat; row `live`, `token_hash` 64-hex, `mint_source_id=api`, `mint_channel_id=e2e-dm-01`, `mint_user_id=e2e-human-01`, `attempts=0`, TTL exactly +60 min (05:47:39Z → 06:47:39Z). **Hash-only proof:** `sha256("CONFIRM-<canonical-raw>")[:12] == 727b97b12285 == token_hash[:12]`, while the grouped rendering hashes to `b2c539923184` ⇒ the raw token is not stored |
@@ -324,12 +324,12 @@ Then re-run the 2 cells (plus the 2 lane packs for safety) — minutes, not anot
 
 | Artifact | Path |
 |---|---|
-| This report | `/home/nea/ensemble-src-wt-prompt-assent/.agents/tester/RESULTS/2026-11-11-prompt-assent-tester-gate.md` |
-| Lane A evidence pack (survives teardown) | `/home/nea/gate-evidence/assent-gate-20261111T052600Z/` |
-| Lane E evidence | `/tmp/prompt_assent_e2e/` (daemon1..6.log, verify.py output, driver scripts) — ephemeral |
-| Lane C scratch (removed) | `/tmp/assent-gate-pgdata`, `/tmp/assent-gate-pgsock`, scratch SQLite DBs — all removed |
-| Lane B scratch (removed) | `/tmp/assent-mut-tip` detached worktree — removed |
-| Lane A base worktree (removed) | `/tmp/assent-gate-base-0efdf106f` — removed + pruned |
+| This report | `<worktree>/.agents/tester/RESULTS/2026-11-11-prompt-assent-tester-gate.md` |
+| Lane A evidence pack (survives teardown) | `<abs-path>` |
+| Lane E evidence | `<scratch>` (daemon1..6.log, verify.py output, driver scripts) — ephemeral |
+| Lane C scratch (removed) | `<scratch>`, `<scratch>`, scratch SQLite DBs — all removed |
+| Lane B scratch (removed) | `<scratch>` detached worktree — removed |
+| Lane A base worktree (removed) | `<scratch>` — removed + pruned |
 | Lane packs (registered this gate) | `test/packs/prompt_assent_matrix_test.sh` · `test/packs/prompt_assent_phase3_unit_test.sh` |
 
 ## 14. Code changes made by this gate
@@ -362,7 +362,7 @@ Re-verify (2026-11-11) additions — **docs only**: this report's §15 re-verifi
 
 ### 15.2 Affected-surface dual-leg parity (TRUE pre-fix base `bbda3d957` ↔ head `e7742ce0b`)
 
-Base leg built by `git archive` into a **project-controlled scratch parent (NOT `/tmp`)** — a `/tmp` base tree manufactures false differences here (temp-dir path exemptions). `PYTHONPATH` pin + the **mandatory import-resolution assertion** passed on every base invocation (`daemon.__file__` resolved under `$BASE`). Env fence verified before every leg (per-variable scrub incl. the full `ENSEMBLE_AUTH_*` family; dead-port LLM fence; `SCRUB-OK` probe or the leg aborted).
+Base leg built by `git archive` into a **project-controlled scratch parent (NOT `<scratch>`)** — a `<scratch>` base tree manufactures false differences here (temp-dir path exemptions). `PYTHONPATH` pin + the **mandatory import-resolution assertion** passed on every base invocation (`daemon.__file__` resolved under `$BASE`). Env fence verified before every leg (per-variable scrub incl. the full `ENSEMBLE_AUTH_*` family; dead-port LLM fence; `SCRUB-OK` probe or the leg aborted).
 
 | leg | collected | passed | failed | runtime |
 |---|---|---|---|---|
@@ -390,7 +390,7 @@ The freshness flake **did not red** in either pack — no retry budget consumed.
 
 ### 15.5 Mutation spot-verification — 4 teeth proofs + 1 inverted spec
 
-Baselines at tip: `TestTheSealRePin` 5 passed · `test_memoir_v2_schema` 28 passed · the 2 repaired cells 2 passed. Venue: isolated detached worktree (`/tmp/assent-reverify-mut`) with import isolation proved (`daemon.__file__` + `sys.prefix` inside the scratch tree; the feature tree ABSENT from `sys.path`); every restore byte-identical (sha256 before == after); both scratch worktrees removed; the shared worktree untouched.
+Baselines at tip: `TestTheSealRePin` 5 passed · `test_memoir_v2_schema` 28 passed · the 2 repaired cells 2 passed. Venue: isolated detached worktree (`<scratch>`) with import isolation proved (`daemon.__file__` + `sys.prefix` inside the scratch tree; the feature tree ABSENT from `sys.path`); every restore byte-identical (sha256 before == after); both scratch worktrees removed; the shared worktree untouched.
 
 | proof | plant | result |
 |---|---|---|
@@ -436,7 +436,7 @@ Both net-new reds are **repaired**: deterministically GREEN 3/3 at HEAD, determi
 7. **N-2's growth leg is subsumed** by its ownership leg (`MEMOIR_V2_MIGRATION_REL in delta` ⇒ `delta` non-empty) — the pin carries **2 teeth-bearing legs, not 3**.
 8. **The N-1 seal-owner authorization has no in-tree artifact** — it is asserted by the fix commit's message ("Per the seal owner's classification") and by the commissioning authority; the classification itself is not recorded in the repo. A ceremony record would help the next auditor.
 9. **Recommended follow-up (DEFERRED by the lane owner — NOT built here):** a dev-only Discord-shaped source stub (emits adapter-shaped `metadata["discord"]` without a gateway) so the T3.5/K-3 E2E becomes repeatable in CI. Deferred because it touches the sources-adapter contract and the live operator probe already covers the gate.
-10. **Gate-cost note:** this scoped re-verify took ≈14 min (the `/tmp` base-tree trap was avoided deliberately). A full-tree Tier-2 dual-side on this corpus remains ≈129 min — parallelize the 3× ladder by node in future gates.
+10. **Gate-cost note:** this scoped re-verify took ≈14 min (the `<scratch>` base-tree trap was avoided deliberately). A full-tree Tier-2 dual-side on this corpus remains ≈129 min — parallelize the 3× ladder by node in future gates.
 
 ---
 
@@ -444,7 +444,7 @@ Both net-new reds are **repaired**: deterministically GREEN 3/3 at HEAD, determi
 
 **Why:** the branch was gated green; the **shipped tree is the merged tree**, which carries another lane's +22 commits — "the branch was green" is not "the merged tree is green".
 
-**Test tree:** `/home/nea/ensemble-src-wt-merge-prompt-assent` (clean, **detached HEAD @ `6aa56715389e3dcc796760d1b12654caa0b3e91b`**) — read-only; no checkout/branch/commit; the canonical checkout, the feature worktree and the foreign `wt-merge-v02917` were never touched.
+**Test tree:** `<worktree>` (clean, **detached HEAD @ `6aa56715389e3dcc796760d1b12654caa0b3e91b`**) — read-only; no checkout/branch/commit; the canonical checkout, the feature worktree and the foreign `wt-merge-v02917` were never touched.
 **Workers:** recon `765a8bbc` · surface `5a2a7efd` (skill `base-head-failing-set-parity`) · mutations `36e122c3` (mutation-cycle harness).
 
 ### 16.1 Merged identity
@@ -491,7 +491,7 @@ Both net-new reds are **repaired**: deterministically GREEN 3/3 at HEAD, determi
 
 ### 16.6 Mutation teeth at the MERGED tree — 3/3 still bite
 
-Baselines unplanted: lane file **50 passed**, `TestTheTokenMustBeInTheHumanMessage` **2 passed**, `TestTheSealRePin` **5 passed**, memoir **28 passed**. Venue: isolated detached worktree `/tmp/assent-merged-mut` @ `6aa567153`, import isolation proved (`daemon.__file__` + `sys.prefix` inside the scratch tree; merge worktree absent from `sys.path`).
+Baselines unplanted: lane file **50 passed**, `TestTheTokenMustBeInTheHumanMessage` **2 passed**, `TestTheSealRePin` **5 passed**, memoir **28 passed**. Venue: isolated detached worktree `<scratch>` @ `6aa567153`, import isolation proved (`daemon.__file__` + `sys.prefix` inside the scratch tree; merge worktree absent from `sys.path`).
 
 | proof | plant | RED (named assertion) | restore | GREEN |
 |---|---|---|---|---|

@@ -1,12 +1,12 @@
 #!/bin/bash
 # wi-1fbee2ec mutation-verification harness (review cycle 1, item 4):
-# per-leg receipt files — nothing depends on /tmp overwrite order.
+# per-leg receipt files — nothing depends on <scratch> overwrite order.
 # usage: run_receipt.sh <leg-name> <target-file> <edit-script> <test-node-id>
 set -u
 LEG="$1"; TARGET="$2"; EDITPY="$3"; TEST="$4"
-WT=/home/nea/ensemble-src-wt-obligation-mut
-PY=/home/nea/ensemble-src/.venv/bin/python
-RDIR="/tmp/wi1fbee2ec-receipts/$LEG"
+WT=<worktree>
+PY=<canonical-venv>
+RDIR="<scratch>$LEG"
 mkdir -p "$RDIR"
 date -u +"%Y-%m-%dT%H:%M:%SZ" > "$RDIR/started_at.txt"
 cp "$WT/$TARGET" "$RDIR/original.$(basename $TARGET)"

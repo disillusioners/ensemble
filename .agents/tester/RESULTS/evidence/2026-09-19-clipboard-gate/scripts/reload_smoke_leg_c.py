@@ -8,8 +8,8 @@ Fresh instance ID_C. POST message {"content", "images": ["data:image/png;base64,
 import base64, json, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
-DAEMON = "http://127.0.0.1:8090"
-SCRIPTS = Path("/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/data-gate-main/scripts")
+DAEMON = "http://<host>:<port>"
+SCRIPTS = Path("<abs-path>")
 OUT = SCRIPTS / "leg_c"
 TRANSCRIPT = []
 

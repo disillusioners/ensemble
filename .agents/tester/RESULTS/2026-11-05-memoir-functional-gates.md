@@ -1,7 +1,7 @@
 # Memoir Store v1 — Phase C Functional Gates (aggregate)
 
 Date: 2026-11-06 (gate window 2026-11-05T22:4xZ → 2026-11-06T07:0xZ)
-Lane: `feature/ari-memoir-store` · worktree `/home/nea/ensemble-src-wt-memoir-store`
+Lane: `feature/ari-memoir-store` · worktree `<worktree>`
 Gate anchor: **HEAD `0beae94e2`** (dispatch expected `f054a08bc`; G1–G4 ran across its successors `2a9a6f1b9 → 3a0ddf551 → 9e32950d7 → 6a99391eb → 9dda08ddc → 0beae94e2`, all ancestors; every gate re-verified actual HEAD on arrival and reported deltas)
 Base for Tier-2: `1f6898ae2889ff002b4656486f6be3ee1048b649`
 Binding spec: `.agents/shared/planning/ari-memoir-store/` — architecture-recommendation.md §12.4 (W8.1–W8.5), phase1 AC3, phase7-plan.md (D7.1–D7.9, AC1–AC8), mutation-matrix-digest.json
@@ -55,14 +55,14 @@ Companion-surface fixes (test-side / machine output only, no production edits): 
 2. **`VOCABULARY_VERSION` 3→4** (from the tool-categories regeneration) — lane-side ceremony per freeze rule P-1; artifact regenerated, constant not bumped.
 3. **PACKS.md drift (this lane's block)** — **FIXED at aggregate time**: the 5 invocation rows that pointed at non-existent `tests/unit/test_memoir_*_unit.py` now point at their `test/packs/*.sh` wrappers (knob→`test_memoir_knob_truth_table.py`, schema→`test_memoir_schema_contract.py`, seed→`test_memoir_persona_seed.py`, persona_lane→`test_memoir_persona_lane.py`, briefing_seam→`test_memoir_briefing_seam.py`); stale result-column counts annotated with the current values; the G4 block header now carries the re-verification verdict.
 4. **Stage-readiness note (giter lane)**: `frontend/dist/frontend/browser` absent → `stage.sh` will refuse until `bash scripts/upgrade/_build_frontend.sh` runs (binary-only gates unaffected).
-5. **FC9 harness** `/tmp/memoir-fc9/fc9_measure.sh` hardcodes the MAIN checkout venv — import-shadow hazard; G5 proved `daemon.__file__` under the worktree before trusting output. Harness-only.
+5. **FC9 harness** `<scratch>` hardcodes the MAIN checkout venv — import-shadow hazard; G5 proved `daemon.__file__` under the worktree before trusting output. Harness-only.
 6. **Pack wrapper quirk**: `concurrency_atomic_unit_test.sh` exits bare on pytest failure (`set -euo pipefail`, no `RESULT: FAIL` echo) — pre-existing, out of scope.
 7. **Quarantine note**: `test_instance_metadata_atomic.py` ×5 remains QUARANTINED (2026-10-22 Phase-C row, BASE-LEG A/B PROVEN; reconfirmed base-identical this gate).
 
 ## Envelope compliance
 
-- Zero writes to `/home/nea/agents-ensemble/**` across the whole gate; `releases/state.json` sha `9057ffe8…` PRE==POST; `current -> releases/v0.28.13` unchanged. **Disclosed external event**: the USER promoted v0.28.13 mid-G3 (journal-attributed `commit` 02:23:13Z / `sweep` 02:23:35Z); G3's fence distinguished our null delta structurally (MID==POST across boot two) and re-ran clean.
-- Zero writes to `/home/nea/ensemble-src/**` (main checkout read-only); no stage/promote/rollback/nonce machinery executed; ports 9797/8079/8088 untouched.
+- Zero writes to `<abs-path>**` across the whole gate; `releases/state.json` sha `9057ffe8…` PRE==POST; `current -> releases/v0.28.13` unchanged. **Disclosed external event**: the USER promoted v0.28.13 mid-G3 (journal-attributed `commit` 02:23:13Z / `sweep` 02:23:35Z); G3's fence distinguished our null delta structurally (MID==POST across boot two) and re-ran clean.
+- Zero writes to `<abs-path>/**` (main checkout read-only); no stage/promote/rollback/nonce machinery executed; ports 9797/8079/8088 untouched.
 - Env fences on every DB-touching command: inline `POSTGRES_*` + `ENSEMBLE_SELF_ENV`; `SELECT current_database()` pre-flight (the G4 scratch guard fail-closed-refused an `ensemble_prod` attempt on BOTH legs); never the glob-unset form; scratch PG 16.15 only (parity asserted); all scratch DBs/clusters/dirs torn down, ports freed.
 - `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly on every frozen-binary boot; binaries always COPY, never in place.
 
@@ -81,7 +81,7 @@ Companion-surface fixes (test-side / machine output only, no production edits): 
 | `9dda08ddc` | G4 tier-2 whole-tree gate + registration |
 | `0beae94e2` | G4 re-verification after companion fixes (lcancheck pin + tool-categories.json + RESULTS section) |
 
-**Final tree state**: HEAD `0beae94e2`, porcelain clean; base worktree removed+pruned; scratch resources torn down; foreign `designer-agent/install-audit.jsonl` rescued at `/tmp/designer-install-audit-rescue-g4-20261106.jsonl` and restored.
+**Final tree state**: HEAD `0beae94e2`, porcelain clean; base worktree removed+pruned; scratch resources torn down; foreign `designer-agent/install-audit.jsonl` rescued at `<scratch>` and restored.
 
 ## Artifacts
 

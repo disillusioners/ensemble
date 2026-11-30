@@ -18,8 +18,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-DAEMON = "http://127.0.0.1:8090"
-SCRIPTS = Path("/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/data-gate-main/scripts")
+DAEMON = "http://<host>:<port>"
+SCRIPTS = Path("<abs-path>")
 OUT = SCRIPTS / "leg_a"
 
 TRANSCRIPT = []
@@ -113,7 +113,7 @@ if running_at is None:
 refs = []
 for name in ("legA1.png", "legA2.png"):
     b64 = base64.b64encode((SCRIPTS / name).read_bytes()).decode()
-    st, body = call("POST", f"{DAEMON}/api/tmp_images",
+    st, body = call("POST", f"{DAEMON}/api<scratch>_images",
                     {"images": [{"filename": name, "content_type": "image/png",
                                  "data_base64": b64}]})
     emit(f"3a. upload {name} (batch-of-1)", st, body)

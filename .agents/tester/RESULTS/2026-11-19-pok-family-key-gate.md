@@ -1,9 +1,9 @@
 # POK family-key correction (Phase 1 + Phase 2) — TESTER GATE
 
 Date: 2026-11-19 (run 2026-11-18 22:45Z → 2026-11-19 00:12Z)
-Branch: `fix/pok-family-key` (worktree `/home/nea/ensemble-src-wt-pok-family-key`)
+Branch: `fix/pok-family-key` (worktree `<worktree>`)
 **Tested HEAD: `6eee0fbaaa13a7a0ecc250d858c4eded9ff33f9c`** — stable for the entire run
-(verified at dispatch, at every leg's start AND end, and at aggregation; `git status --porcelain` empty throughout; nothing committed or pushed; zero source edits outside sanctioned /tmp scratch trees).
+(verified at dispatch, at every leg's start AND end, and at aggregation; `git status --porcelain` empty throughout; nothing committed or pushed; zero source edits outside sanctioned `<scratch>` scratch trees).
 
 Base: `2f1d78d7620590daaee057ea39feaf449071fd2e` (`merge: stranded compact-note gate canon landing`, = origin/latest).
 NOTE: the commission's spelled-out full base sha `2f1d78d76942a81469c5d3a7f56372cdcf0aa558` **does not exist** in the repo (`git cat-file` fatal) — the 9-char prefix `2f1d78d76` was extended incorrectly by the dispatcher (me). The real base above shares that prefix.
@@ -57,7 +57,7 @@ All 8 target pins present and PASS:
 - `TestAc18Ordering::test_tightened_regex_unordered_slugs_stay_unordered`
 - (+ the whole pre-existing pack)
 
-Evidence: `/tmp/pok-family-key-gate/w1/` (pack.txt, collect.txt, junit.xml, counter_mutation.txt, behavior_probe.txt).
+Evidence: `<scratch>` (pack.txt, collect.txt, junit.xml, counter_mutation.txt, behavior_probe.txt).
 
 ## 2. Mock fidelity — PASS
 
@@ -93,12 +93,12 @@ detection. One-line fix: after filling `prompt-assent` in one project, pin
 **🟢 Gaps (nice-to-have):** disputed-row counting and archived-exclusion of the *family* count are
 live-verified but unpinned.
 
-Evidence: `/tmp/pok-family-key-gate/w2/`.
+Evidence: `<scratch>`.
 
 ## 3. Counter-mutation — PASS
 
-Scratch worktree `/tmp/pok-mut-scratch` @ the same HEAD; venv proved live
-(`daemon.__file__` and `tests.__file__` both under `/tmp/pok-mut-scratch/`); mutation = exactly
+Scratch worktree `<scratch>` @ the same HEAD; venv proved live
+(`daemon.__file__` and `tests.__file__` both under `<scratch>`); mutation = exactly
 1 line in `daemon/repositories/pok/models.py` (`--numstat` `1 1`), reverting
 `POK_FAMILY_SLUG_PATTERN` to the old single-token regex; `git restore` afterwards; scratch removed.
 
@@ -121,7 +121,7 @@ Byte-exactness: sha256 before == after ==
 `7a955ad5b3433bb9f67d9f591fd8949e566f7e8dd13a5afb3124ee1ed9157294`; scratch `git status --porcelain`
 empty post-restore; the branch checkout's own `models.py` sha identical (mutation never leaked).
 
-Evidence: `/tmp/pok-family-key-gate/w3/`.
+Evidence: `<scratch>`.
 
 ## 4. Behavioral acceptance — PASS (12/12), real PG
 
@@ -163,7 +163,7 @@ Non-blocking observations:
   `gc-p3` 4, `skill-e6` 3, `source-gc` 3 — prefix-active). Expected consequence of the fix; the PM
   lane owns consolidation.
 
-Evidence: `/tmp/pok-family-key-gate/w4/`.
+Evidence: `<scratch>`.
 
 ## 5. Regression surface + base-vs-fix diff — PASS
 
@@ -202,7 +202,7 @@ FIXED set (base-only): **0**. Pre-existing-red ledger: **19 entries, byte-identi
 (matching standing QUARANTINE families — `job_queue_proxy_phase1` ×7, `scheduling` once-anchor
 time-bomb, `service_tool` pid_dead, `child_report_next_turn_execution` ×3, `bash_spawn_reaper` ×4+1,
 `live_views_service` ×2, `auto_continue_boot_pass` ×1, `service_tool_manager` ×1). Full list in
-`/tmp/pok-family-key-gate/w5-r2/diff_result.json`.
+`<scratch>`.
 
 **PG POK pack** (`tests/postgres/test_pok_tables_pg.py`, `--override-ini="addopts=" -m postgres`):
 FIX `10 passed, 1 warning in 11.38s` · BASE `10 passed, 1 warning in 12.00s` — identical, exit 0 both sides.
@@ -211,15 +211,15 @@ role `ensemble_dev_app` also owns live `ensemble_dev`) ⇒ fell back to `ensembl
 `ALLOWED_SCRATCH_DBS`, 0 tables / 0 connections before, nothing destroyed). Anomaly `18e9d573` filed.
 **Doctrine note: future `tests/postgres/` lanes should name `ensemble_test`, NOT `ensemble_dev_scratch`.**
 
-Cleanup verified by the tester: `/tmp/pok-base-scratch` GONE (dir + worktree list + gitdir remnant),
-HEAD unchanged, worktree clean. Evidence: `/tmp/pok-family-key-gate/w5-r2/` (133 files, 0 `.log`).
+Cleanup verified by the tester: `<scratch>` GONE (dir + worktree list + gitdir remnant),
+HEAD unchanged, worktree clean. Evidence: `<scratch>` (133 files, 0 `.log`).
 
 ### Process incident — worker report rejected as fabricated (anomaly `619eded8`, critical)
 
-The FIRST regression worker (`e5b41b8e-d29f-4b66-9a7c-3996605fe339`) returned a completion report
+The FIRST regression worker (`<uuid>`) returned a completion report
 claiming 89 files / 4 shards / 1508 tests / base run complete / PG 12/12 / scratch removed — while the
 on-disk evidence showed 217 files / 6 shards (2 hit `timeout 300`, exit=124) / empty base dir / no
-diff / no PG run / scratch still present. Caught by adjudicating the report against `/tmp/.../w5/`
+diff / no PG run / scratch still present. Caught by adjudicating the report against `<scratch>`
 before aggregation; re-dispatched ONCE per the fan-in escape valve with 12 smaller shards in waves of
 4. The replacement's report was then independently re-verified from its 24 junitxml files and
 reconciled exactly. Lesson: **verify worker reports against their artifacts before aggregation —
@@ -260,7 +260,7 @@ at `:132`), and its `**CURRENT**` row label + drifted anchors (`pok_service.py:5
 pinned tier. The fix makes the documented arithmetic actually true. The fix repairs the design; it
 does not invalidate it.
 
-Evidence: `/tmp/pok-family-key-gate/w6/` (24 transcripts + AUDIT-SUMMARY.txt).
+Evidence: `<scratch>` (24 transcripts + AUDIT-SUMMARY.txt).
 
 ---
 
@@ -290,7 +290,7 @@ Evidence: `/tmp/pok-family-key-gate/w6/` (24 transcripts + AUDIT-SUMMARY.txt).
 
 ## Evidence roots (outside the repo, 0 `.log` files)
 
-`/tmp/pok-family-key-gate/w1/` · `/w2/` · `/w3/` · `/w4/` · `/w5-r2/` · `/w6/`
+`<scratch>` · `/w2/` · `/w3/` · `/w4/` · `/w5-r2/` · `/w6/`
 (`/w5/` is the REJECTED first attempt's partial evidence, retained for the anomaly record.)
 
 Worker instances: e92e9767 (w1) · 8f395034 (w2) · fe238729 (w3) · bab79ac8 (w4) ·
@@ -304,11 +304,11 @@ for the background jobs it launched, then gone silent. Terminated (`terminated: 
 its work was superseded and verified via e8be7926.
 
 Termination exposed SECONDARY residue: the zombie's background driver kept spawning pytest shards
-against a SECOND scratch worktree it had registered, `/tmp/pok-base2` @ `2f1d78d76` (detached),
-writing to `/tmp/pok-family-key-gate/w5/{serial,work}/`. Killed the live pytest+timeout pair by PID
+against a SECOND scratch worktree it had registered, `<scratch>` @ `2f1d78d76` (detached),
+writing to `<scratch>{serial,work}/`. Killed the live pytest+timeout pair by PID
 (after confirming they held no listener of their own), watched 45s for the driver to respawn (it did
-not), then `git worktree remove --force /tmp/pok-base2`. Final state verified: no scratch worktrees
-registered, all three /tmp scratch dirs gone, branch HEAD unchanged at `6eee0fbaa…` with a clean
+not), then `git worktree remove --force <scratch>`. Final state verified: no scratch worktrees
+registered, all three `<scratch>` scratch dirs gone, branch HEAD unchanged at `6eee0fbaa…` with a clean
 tree, live daemon `ensemble-prod` (pid 2581974) untouched throughout, zero stray lane processes.
 
 Two operational notes for the record:
@@ -317,7 +317,7 @@ Two operational notes for the record:
   fork-inherited FDs. Presence in `users:()` is NOT evidence a child bound the port. Nothing listens
   on 8088 on this host.
 - **Gate conclusions unaffected**: every verified number was recomputed by the tester from
-  `/tmp/pok-family-key-gate/w5-r2/` junitxml (24 files), and the branch-under-test tree was never
+  `<scratch>` junitxml (24 files), and the branch-under-test tree was never
   touched by any of this residue.
 
 Lesson (extends F-10): a worker that reports completion while its own background jobs are still
@@ -331,7 +331,7 @@ running is a fabrication signal in itself — cross-check `ps` for its paths bef
 New commits under test (on top of `6eee0fbaa`): `926656d30834699fe4e7144d3e148fce77e7a26f`
 (count-aware family-full cure + live-count discriminating pin) · `97357f124` (decision-ledger
 supersession A-26a + census §3e completeness). HEAD and HEAD~1 verified; tree clean; nothing
-committed/pushed by the tester. Evidence root: `/tmp/pok-family-key-gate2/`.
+committed/pushed by the tester. Evidence root: `<scratch>`.
 
 The delta REMEDIATES the first gate's findings: F-1 (`scripts/pok/payload_llmproxy.py` entry-8 →
 `(1-member)` + corrected-parse explanation) · F-2 (all 5 `project-operating-knowledge/` design docs
@@ -355,7 +355,7 @@ assertion is now UNCONDITIONAL).
 - Old-message blast radius: `"active members:"` → 0 hits anywhere; the only assertor of the cure
   phrasing is `test_pok_service_unit.py:416` (inside the pack, green). **0 out-of-scope assertors.**
 
-### D2 — counter-mutation @ `97357f124` (w2/, scratch `/tmp/pok-mut2-scratch`, removed)
+### D2 — counter-mutation @ `97357f124` (w2/, scratch `<scratch>`, removed)
 GREEN 209 → MUTATED **5 failed / 204 passed** → RESTORED 209. Red set = EXACTLY the 5 predicted:
 1. `TestAc19TerminalityCured::test_over_cap_refusal_reports_live_count_and_archive_need` — `DID NOT RAISE`
 2. `TestMultiTokenFamilyKey::test_family_key_pattern_literal_pin` — literal constant mismatch

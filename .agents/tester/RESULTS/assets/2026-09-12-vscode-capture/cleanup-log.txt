@@ -7,7 +7,7 @@ Pre-cleanup MY tree (snapshot at ~11:22):
   83140  83138 python -c from multiprocessing.spawn import spawn_main; ...  --multiprocessing-fork
   83196  83140 npm exec @upstash/context7-mcp
   83206  83140 code-server --bind-addr 127.0.0.1:0 --auth none --disable-workspace-trust --user-data-dir data_dev/vscode-user-data ...
-  83207  83206 node entry  (listening 127.0.0.1:62682)
+  83207  83206 node entry  (listening <host>:<port>)
 
 Cleanup sequence:
   T+0   kill -TERM 83132 (dev.sh) — bash subshell + uvicorn master stayed up (graceful)

@@ -32,7 +32,7 @@ The feature itself is functionally validated end-to-end. The gate fails because 
 
 - The CR-2 team-membership gate calls `manager.get_instance_info(instance_id)` **unguarded**, AHEAD of `_route_send_message`. If `get_instance` (async, `_resolve_instance_id`) succeeds but `get_instance_info` (sync) raises KeyError (in-memory cache hit / lifecycle-store eviction race), the raw KeyError propagates to the agent instead of the friendly error.
 - Violates plan delta-fix #1 contract on that path ("friendly error; NEITHER set_injection NOR enqueue_message called"). The helper's own KeyError-catch (instance.py:703-710) is correct but unreachable in this ordering.
-- Repro (behavioral probe): `manager.get_instance = AsyncMock(return_value=MagicMock(...))`, `manager.get_instance_info = MagicMock(side_effect=KeyError)` → `await send_message(...)` raises KeyError instead of returning error string. Probe artifacts: `/tmp/ait-p1-verify/behavior_probe.py` (745-line REAL-tool harness), `probe_output.log`.
+- Repro (behavioral probe): `manager.get_instance = AsyncMock(return_value=MagicMock(...))`, `manager.get_instance_info = MagicMock(side_effect=KeyError)` → `await send_message(...)` raises KeyError instead of returning error string. Probe artifacts: `<scratch>` (745-line REAL-tool harness), `probe_output.log`.
 - Corroborated by mock-fidelity audit note N3. Suggested fix: wrap :1959 lookup in `try/except KeyError` returning the same `"Instance '<id>' not found; no message dispatched."` text.
 - Primary unknown-id path (fully-missing instance) IS friendly — verified PASS (probe 11a).
 
@@ -62,7 +62,7 @@ Constants hoist: **PASS** — `INJECTION_ELIGIBLE_STATUSES` one definition (cons
 
 LOW notes: N1 `enqueue_message_job` mocked sync (inert — never called); N2 stale comment re `get_injection_count`. INFO notes: N3 = the :1959 defect above; N4 watcher happy-path untested; N5 no send→inject→drain integration test; N6 CR-2 gate structurally no-op in guard fixture.
 
-## 4. Behavioral spot-check (REAL tool function, /tmp harness) — 34/35 PASS
+## 4. Behavioral spot-check (REAL tool function, `<scratch>` harness) — 34/35 PASS
 
 Trim-check-first ordering (incl. PAUSED+empty → trim wins), RUNNING/WAITING_CHILDREN → injection (queue-busy guard correctly DROPPED, get_queue_stats not consulted), load_skill/context → enqueue-override with correct `<meta>`/task_context payloads, 4× terminal revive with prefix text, PAUSED verbatim byte-exact reject + zero state mutation, IDLE/WAITING/QUEUED enqueue parity + busy-guard fires after status check, unknown-id friendly error + zero dispatch calls (11a), 100k-char content no truncation/no exception, exhaustive 10-state sweep + bogus-status catch-all (no crash), exactly ONE INFO provenance log with all structured fields incl. `source="internal_agent:{caller}"`. The only FAIL is 11b = the :1959 defect above.
 

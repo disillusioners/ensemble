@@ -6,7 +6,7 @@ Branch: feature/context-injection-restructure
 - **4/4 E2E tests PASS** — ✅ Release Gate GREEN
 - Total wall-clock time: ~277s (4 tests run sequentially per ensure.md "one by one" rule)
 - Zero failures, zero timeouts, zero warnings
-- Daemon: healthy on localhost:8079, 0 leftover pending jobs at start
+- Daemon: healthy on `<host>`:`<port>`, 0 leftover pending jobs at start
 
 ## ensure.md Validation Results
 

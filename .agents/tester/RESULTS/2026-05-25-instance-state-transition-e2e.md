@@ -1,8 +1,8 @@
 # E2E Test: Instance State Transition Fixes
 
 **Date:** 2026-05-25
-**Dev Server:** http://localhost:8079 (healthy, uptime 458s+)
-**Project:** agents-ensemble (83da04de-a410-4fb5-9e92-251a99d28a52)
+**Dev Server:** http://`<host>`:`<port>` (healthy, uptime 458s+)
+**Project:** agents-ensemble (`<uuid>`)
 
 ## Bugs Under Test
 
@@ -14,7 +14,7 @@
 ### Test 1: Simple Agent State Transition (Bug 2)
 | Detail | Value |
 |--------|-------|
-| Instance | `96c659cd-68ed-480f-a535-20c9c0f7d6c6` |
+| Instance | `<uuid>` |
 | Agent | coder |
 | Message | "Say the exact phrase: Hello world test passed. Say nothing else." |
 | Initial Status | idle |
@@ -28,10 +28,10 @@
 ### Test 2: Agent-to-Agent Communication (Bug 1)
 | Detail | Value |
 |--------|-------|
-| Leader Instance | `5d50681a-1648-40e4-babc-65c46a6516bd` |
+| Leader Instance | `<uuid>` |
 | Leader Agent | leader |
 | Leader Message | "Spawn a coder instance and send it: 'Reply with: child test passed'. Wait for the coder to respond, then report what it said." |
-| Child Instance | `15c7091e-35ca-43b5-aefb-2ed78aee70dc` |
+| Child Instance | `<uuid>` |
 | Child Agent | coder |
 | Child Status | **terminated** (completed correctly) |
 | Leader Final Status | **waiting_children** |

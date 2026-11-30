@@ -1,0 +1,527 @@
+{
+  "stale_fallback_grep": {
+    "source_file": "<worktree>/daemon/_token_encoder.py",
+    "patterns": {
+      "chars_per_3": "chars_per_3|per_3_chars|CHARS_PER",
+      "divide_by_3": "/\\s*3\\b|//\\s*3\\b",
+      "len_chars_div3": "len\\(\\s*(?:str\\()?text[^)]*\\)?\\s*\\)\\s*/\\s*3",
+      "ceil_div3": "ceil\\([^)]*/\\s*3"
+    },
+    "hits": {
+      "chars_per_3": 0,
+      "divide_by_3": 0,
+      "len_chars_div3": 0,
+      "ceil_div3": 0
+    },
+    "total_hits": 0,
+    "divisor_constant": 1,
+    "estimator_source_sha256": "1758c68bbf9884fb19e659d40ae20e48d39bfc325962101a1b4b4d9dca7c4017"
+  },
+  "tip": "05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e",
+  "head_actual": "05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e",
+  "context_messages_file": "<worktree>/daemon/services/context_messages.py",
+  "cache_check": {
+    "cl100k_base": {
+      "path": "<scratch>",
+      "exists": true,
+      "bytes": 1681126
+    },
+    "o200k_base": {
+      "path": "<scratch>",
+      "exists": true,
+      "bytes": 3613922
+    }
+  },
+  "tiktoken_cache_dir_used": "<scratch>",
+  "network_fetch": false,
+  "divisor": 1,
+  "per_case": [
+    {
+      "label": "ascii-prose",
+      "est": 26,
+      "true_cl100k": 6,
+      "true_o200k": 6,
+      "ge_cl": true,
+      "ge_o2": true,
+      "ratio_cl": 4.333,
+      "ratio_o2": 4.333,
+      "skipped": false
+    },
+    {
+      "label": "ascii-code (mixed ASCII+punct)",
+      "est": 24,
+      "true_cl100k": 10,
+      "true_o200k": 10,
+      "ge_cl": true,
+      "ge_o2": true,
+      "ratio_cl": 2.4,
+      "ratio_o2": 2.4,
+      "skipped": false
+    },
+    {
+      "label": "cjk",
+      "est": 63,
+      "true_cl100k": 21,
+      "true_o200k": 15,
+      "ge_cl": true,
+      "ge_o2": true,
+      "ratio_cl": 3.0,
+      "ratio_o2": 4.2,
+      "skipped": false
+    },
+    {
+      "label": "emoji-8x4B",
+      "est": 33,
+      "true_cl100k": 23,
+      "true_o200k": 17,
+      "ge_cl": true,
+      "ge_o2": true,
+      "ratio_cl": 1.435,
+      "ratio_o2": 1.941,
+      "skipped": false
+    },
+    {
+      "label": "flags-4x4B",
+      "est": 32,
+      "true_cl100k": 24,
+      "true_o200k": 16,
+      "ge_cl": true,
+      "ge_o2": true,
+      "ratio_cl": 1.333,
+      "ratio_o2": 2.0,
+      "skipped": false
+    },
+    {
+      "label": "emoji-zwj",
+      "est": 32,
+      "true_cl100k": 23,
+      "true_o200k": 14,
+      "ge_cl": true,
+      "ge_o2": true,
+      "ratio_cl": 1.391,
+      "ratio_o2": 2.286,
+      "skipped": false
+    },
+    {
+      "label": "mixed-cjk-emoji",
+      "est": 35,
+      "true_cl100k": 16,
+      "true_o200k": 9,
+      "ge_cl": true,
+      "ge_o2": true,
+      "ratio_cl": 2.188,
+      "ratio_o2": 3.889,
+      "skipped": false
+    },
+    {
+      "label": "empty",
+      "est": 0,
+      "true_cl100k": 0,
+      "true_o200k": 0,
+      "ge_cl": true,
+      "ge_o2": true,
+      "ratio_cl": null,
+      "ratio_o2": null,
+      "skipped": false
+    }
+  ],
+  "skips": 0,
+  "case_pass": true,
+  "fixture_paragraphs": {
+    "count": 48,
+    "under_count_cl": 0,
+    "under_count_o2": 0,
+    "total_est": 22784,
+    "total_true_cl": 5755,
+    "total_true_o2": 5784,
+    "est_over_true_cl_ratio": 3.959,
+    "est_over_true_o2_ratio": 3.939,
+    "per_paragraph": [
+      {
+        "blueprint": "Core Architecture",
+        "est": 573,
+        "true_cl100k": 131,
+        "true_o200k": 130,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Core Architecture",
+        "est": 415,
+        "true_cl100k": 78,
+        "true_o200k": 79,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Core Architecture",
+        "est": 203,
+        "true_cl100k": 51,
+        "true_o200k": 52,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Core Architecture",
+        "est": 334,
+        "true_cl100k": 65,
+        "true_o200k": 67,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Core Architecture",
+        "est": 253,
+        "true_cl100k": 59,
+        "true_o200k": 59,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Core Architecture",
+        "est": 680,
+        "true_cl100k": 133,
+        "true_o200k": 133,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Core Architecture",
+        "est": 479,
+        "true_cl100k": 109,
+        "true_o200k": 111,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Core Architecture",
+        "est": 639,
+        "true_cl100k": 158,
+        "true_o200k": 160,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Core Architecture",
+        "est": 489,
+        "true_cl100k": 118,
+        "true_o200k": 119,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Designer Agent & OD Plugin Integration",
+        "est": 216,
+        "true_cl100k": 57,
+        "true_o200k": 57,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Designer Agent & OD Plugin Integration",
+        "est": 662,
+        "true_cl100k": 176,
+        "true_o200k": 177,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Designer Agent & OD Plugin Integration",
+        "est": 332,
+        "true_cl100k": 93,
+        "true_o200k": 95,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Designer Agent & OD Plugin Integration",
+        "est": 549,
+        "true_cl100k": 133,
+        "true_o200k": 133,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Designer Agent & OD Plugin Integration",
+        "est": 674,
+        "true_cl100k": 160,
+        "true_o200k": 156,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Designer Agent & OD Plugin Integration",
+        "est": 1171,
+        "true_cl100k": 313,
+        "true_o200k": 312,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Designer Agent & OD Plugin Integration",
+        "est": 1614,
+        "true_cl100k": 423,
+        "true_o200k": 423,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Designer Agent & OD Plugin Integration",
+        "est": 374,
+        "true_cl100k": 98,
+        "true_o200k": 98,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Designer Agent & OD Plugin Integration",
+        "est": 267,
+        "true_cl100k": 70,
+        "true_o200k": 71,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Designer Agent & OD Plugin Integration",
+        "est": 267,
+        "true_cl100k": 81,
+        "true_o200k": 81,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Designer Agent & OD Plugin Integration",
+        "est": 370,
+        "true_cl100k": 93,
+        "true_o200k": 92,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Pause/Resume Report Delivery",
+        "est": 316,
+        "true_cl100k": 77,
+        "true_o200k": 78,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Pause/Resume Report Delivery",
+        "est": 1043,
+        "true_cl100k": 272,
+        "true_o200k": 276,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Pause/Resume Report Delivery",
+        "est": 628,
+        "true_cl100k": 167,
+        "true_o200k": 166,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Pause/Resume Report Delivery",
+        "est": 315,
+        "true_cl100k": 79,
+        "true_o200k": 82,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Pause/Resume Report Delivery",
+        "est": 641,
+        "true_cl100k": 155,
+        "true_o200k": 153,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Pause/Resume Report Delivery",
+        "est": 199,
+        "true_cl100k": 51,
+        "true_o200k": 53,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Pause/Resume Report Delivery",
+        "est": 319,
+        "true_cl100k": 74,
+        "true_o200k": 76,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Frontend Architecture",
+        "est": 210,
+        "true_cl100k": 49,
+        "true_o200k": 47,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Frontend Architecture",
+        "est": 298,
+        "true_cl100k": 69,
+        "true_o200k": 68,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Frontend Architecture",
+        "est": 216,
+        "true_cl100k": 63,
+        "true_o200k": 62,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Frontend Architecture",
+        "est": 247,
+        "true_cl100k": 63,
+        "true_o200k": 64,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Frontend Architecture",
+        "est": 996,
+        "true_cl100k": 196,
+        "true_o200k": 198,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Frontend Architecture",
+        "est": 279,
+        "true_cl100k": 79,
+        "true_o200k": 79,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Frontend Architecture",
+        "est": 187,
+        "true_cl100k": 50,
+        "true_o200k": 50,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Frontend Architecture",
+        "est": 190,
+        "true_cl100k": 47,
+        "true_o200k": 47,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Frontend Architecture",
+        "est": 325,
+        "true_cl100k": 74,
+        "true_o200k": 74,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Frontend Architecture",
+        "est": 212,
+        "true_cl100k": 51,
+        "true_o200k": 51,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Frontend Architecture",
+        "est": 167,
+        "true_cl100k": 34,
+        "true_o200k": 33,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Self-Upgrade Pipeline (Shell Substrate)",
+        "est": 380,
+        "true_cl100k": 114,
+        "true_o200k": 114,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Self-Upgrade Pipeline (Shell Substrate)",
+        "est": 622,
+        "true_cl100k": 189,
+        "true_o200k": 190,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Self-Upgrade Pipeline (Shell Substrate)",
+        "est": 430,
+        "true_cl100k": 121,
+        "true_o200k": 119,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Self-Upgrade Pipeline (Shell Substrate)",
+        "est": 1008,
+        "true_cl100k": 269,
+        "true_o200k": 274,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Self-Upgrade Pipeline (Shell Substrate)",
+        "est": 451,
+        "true_cl100k": 115,
+        "true_o200k": 116,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Self-Upgrade Pipeline (Shell Substrate)",
+        "est": 334,
+        "true_cl100k": 89,
+        "true_o200k": 92,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Self-Upgrade Pipeline (Shell Substrate)",
+        "est": 436,
+        "true_cl100k": 117,
+        "true_o200k": 118,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Self-Upgrade Pipeline (Shell Substrate)",
+        "est": 368,
+        "true_cl100k": 101,
+        "true_o200k": 104,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Self-Upgrade Pipeline (Shell Substrate)",
+        "est": 1161,
+        "true_cl100k": 314,
+        "true_o200k": 318,
+        "ge_cl": true,
+        "ge_o2": true
+      },
+      {
+        "blueprint": "Self-Upgrade Pipeline (Shell Substrate)",
+        "est": 245,
+        "true_cl100k": 77,
+        "true_o200k": 77,
+        "ge_cl": true,
+        "ge_o2": true
+      }
+    ]
+  },
+  "all_pass": true
+}

@@ -2,7 +2,7 @@
 
 **Verdict: TEST: PASS** — all four commissioned items verified on the pushed tip's tree.
 
-**Tree identity.** Worktree `/home/nea/ensemble-src-wt-pok-rider`, branch `sonic/pok-cap-rider`.
+**Tree identity.** Worktree `<worktree>`, branch `sonic/pok-cap-rider`.
 HEAD `7be5c3a78` = `ea5325a60` + exactly one doc-only commit (`HANDOFF.md` +66, `git diff --stat` proven)
 with a clean working tree ⇒ every pack run below executed code byte-identical to the pushed tip.
 Remote state proven: `git ls-remote` → `refs/heads/latest == ea5325a60`, tag `v0.31.42`

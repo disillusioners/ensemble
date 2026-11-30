@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-14 (UTC) — second addendum to `RESULTS/2026-11-14-project-future-functional-gate.md`
 - **Trigger:** branch moved to `e166c67e9` (merge of `origin/latest` `6ec7b31bd` = Sonic routing lane incl. `daemon/tools/pok.py` + `pok_injection.py` behavioural changes and a Sonic-side `.prompt-artifacts.sha256` re-stamp; our addendum commit `7746b22c7` included).
-- **Worktree:** `/home/nea/ensemble-src-wt-project-future` · branch `feature/project-future` · **HEAD `e166c67e999e8b03f74e3da2c3bedae813eff3fd`** (clean; 26 ahead / 0 behind; version in tree 0.30.6)
+- **Worktree:** `<worktree>` · branch `feature/project-future` · **HEAD `e166c67e999e8b03f74e3da2c3bedae813eff3fd`** (clean; 26 ahead / 0 behind; version in tree 0.30.6)
 - **Method:** quick re-gate — identical A′–E′ pack designs re-executed (state-pinned per pack), plus two merge-specific checks (baseline union; Sonic cross-effect scan).
 
 ## VERDICT: ✅ **PASS** — 8/8 law clauses re-proven at `e166c67e9`; zero deltas vs the `c15d64a72` re-gate; zero merge interference.
@@ -16,7 +16,7 @@
 | 3 | Disclosure (multi-row oldest-first; 300-char byte-equal) | ✅ | A″: self-heal victims seq [4,5,6,7] oldest-first, new seq 39, final 32; ASCII + CJK/emoji byte-equality True |
 | 4 | Per-project independence | ✅ | A″: P1#33 evicts only P1#1; P2#33 only P2#1 |
 | 5 | Seq determinism under identical timestamps | ✅ | A″: 32 identical `created_at` → evicts exactly seq==1 |
-| 6 | Concurrency invariants | ✅ | B″ 13/13: lock-first trace (`projects` SELECT stmt [0]; FOR UPDATE absent on SQLite; PG compile ends `FOR UPDATE`); **sabotage pair** green exit 0 / sabotaged exit 1 (one-hunk guard removal, false-success disclosure; provenance asserted to the /tmp copy); unique-race rollback restores the 32-id victim set; D18 narrowing (`_is_seq_unique_race`: PG named-index True / SQLite column-pair True / FK+NOT NULL False); lane repo files verified ABSENT from the Sonic change-set |
+| 6 | Concurrency invariants | ✅ | B″ 13/13: lock-first trace (`projects` SELECT stmt [0]; FOR UPDATE absent on SQLite; PG compile ends `FOR UPDATE`); **sabotage pair** green exit 0 / sabotaged exit 1 (one-hunk guard removal, false-success disclosure; provenance asserted to the `<scratch>` copy); unique-race rollback restores the 32-id victim set; D18 narrowing (`_is_seq_unique_race`: PG named-index True / SQLite column-pair True / FK+NOT NULL False); lane repo files verified ABSENT from the Sonic change-set |
 | 7 | Tool surface / discoverability | ✅ | C″ 27/27 + C9 3/3: help listing trio only under `project_future` (owners == `['project_future']`); leader 3/3 via both seams, ari/worker/giter/coder 0 via both; deny wins both granularities; per-doc contract complete; twins sha `3038efbf…` equal; census 261/22/not-privileged |
 | 8 | Regression + census | ✅ | D″ reproduced EXACTLY: `26 failed, 339 passed in 137.25s`; failing set == the 26 collected nodes of `tests/test_project_history_api.py` (zero outside); leg 2 with all 7 ambient `ENSEMBLE_AUTH_*` scrubbed → `26 passed`. E″ 80/80 (`TestFullDocContract` 3/3; both drift pins green). C″: baseline `PROMPT-BASELINE: OK — 217 versioned artifact(s) match`, exit 0, 0 drift; migrations 130, no dup full-prefix |
 
@@ -47,6 +47,6 @@ Duplicate-path check (`awk '{print $NF}' … | sort | uniq -d`) → EMPTY (both 
 
 All 8 law clauses PASS, zero new reds, zero merge interference, baseline union clean. The 🟠 `created_at` consistency nit is the only open observation and does not block staging.
 
-## Artifacts (ephemeral /tmp)
+## Artifacts (ephemeral `<scratch>`)
 
-`/tmp/pf-q2-a/` · `/tmp/pf-q2-b-3818372/` · `/tmp/pf-q2-c-*/` · `/tmp/pf-q2-d-3817312/` · `/tmp/pf-q2-e-3819051/`
+`<scratch>` · `<scratch>` · `<scratch>*/` · `<scratch>` · `<scratch>`

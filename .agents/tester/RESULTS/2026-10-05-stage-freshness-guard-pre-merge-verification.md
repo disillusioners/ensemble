@@ -1,7 +1,7 @@
 # Thread C — stage.sh Freshness Guard: Pre-Merge Verification
 
 - **Date**: 2026-10-05 (02:06–02:45 UTC window)
-- **Worktree**: `/home/nea/ensemble-src-wt-stage-guard` · branch `feature/stage-freshness-guard` · HEAD `a0a61906` (verified)
+- **Worktree**: `<worktree>` · branch `feature/stage-freshness-guard` · HEAD `a0a61906` (verified)
 - **Base / merge target**: `ac1bf7b9` (`latest` tip)
 - **Commission**: pre-merge verification; verdict gates merge into `latest`. Fully sandboxed (mktemp fixtures / fake INSTALL_DIR only). Live `~/agents-ensemble` and `~/agents-ensemble-demo` never touched; no promote/rollback/restart; no merges/pushes/version bumps. This file is deliberately UNCOMMITTED.
 - **Tester instance**: c9bfbde7 (Test Leader); all execution via 21 dispatched workers (roster at end).

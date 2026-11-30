@@ -2,7 +2,7 @@
 
 Date: 2026-10-20
 Lane: independent verification of `99a28e4f3..bb2d109a7` (+ tip `bfff96933`) on `feature/ari-tools`
-Worktree: `/home/nea/ensemble-src-wt-ari-tools`
+Worktree: `<worktree>`
 Related: `RESULTS/2026-10-20-ari-tools-phase2-self-alarm-verification.md`
 
 Gotchas banked while verifying the `self_alarm` wrapper. Each one cost a lane time or could have

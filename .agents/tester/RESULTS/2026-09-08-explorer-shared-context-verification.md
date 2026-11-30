@@ -8,7 +8,7 @@ Mode: independent verification, throwaway worktrees only (`--detach` at fixed SH
 ### Summary
 - All 4 acceptance items: **PASS** (item 2 carries a count-claim discrepancy flag — not a code defect)
 - Failures attributed to the branch: **0** (every suite green at `b2e44d1e`)
-- New evidence test written by tester: 5 integration tests (PASS 5/5) — `/tmp/tester-evidence-explorer-ctx/test_explorer_shared_context_paths.py`
+- New evidence test written by tester: 5 integration tests (PASS 5/5) — `<scratch>`
 - Quarantined tests skipped/avoided: `tests/unit/tools/test_archive_lifecycle.py` (QUARANTINE.md, excluded per protocol)
 - Scope: leader-supplied verification protocol (items 1–5). ensure.md validated scoped (below).
 
@@ -47,7 +47,7 @@ Worktree `agents-ensemble-wt-tester-fix` (detached b2e44d1e), isolation proven, 
 - **Gating key**: `agents/explorer/meta.json` → `"context_injection": {"heuristic_match_shared_md_files": true}`; resolved via real AgentRegistry into `AgentMetadata.context_injection` (default **False**), consumed at `daemon/services/context_messages.py` ~:1364-1368.
 - **Partition semantics** (`daemon/services/instance_messaging.py` ~:3683-3694): messaging path reads `parent_id` from the PERMANENT instance row (spawn-shaped child carries `parent_id=caller`), threads into `assemble_context_messages(parent_id=…)`; `_resolve_tree_root_id` walks `instances.parent_id` chain via `instance_repository.get_tree_root_id(parent_id)` to the tree root (None/exception → fallback to parent_id; root → own id).
 - **Coverage adjudication**: dev's meta.json tests = config-loading only (correctly scoped, pass); the end-to-end enqueue-path coverage was a genuine GAP → filled by tester integration test.
-- **New integration pack** `tests/integration/test_explorer_shared_context_paths.py` (evidence: `/tmp/tester-evidence-explorer-ctx/`): REAL InstanceMessagingService + real registry/meta.json + real `assemble_context_messages`/`_resolve_tree_root_id`/`get_shared_context` filesystem match + real SQLite repos (file-backed tmp_path, NullPool, WAL, busy_timeout — no StaticPool/WriteGuard); mocked only fake graph `astream`/checkpoint probe/SSE. **RESULT: PASS — 5 passed in 1.22s**:
+- **New integration pack** `tests/integration/test_explorer_shared_context_paths.py` (evidence: `<scratch>`): REAL InstanceMessagingService + real registry/meta.json + real `assemble_context_messages`/`_resolve_tree_root_id`/`get_shared_context` filesystem match + real SQLite repos (file-backed tmp_path, NullPool, WAL, busy_timeout — no StaticPool/WriteGuard); mocked only fake graph `astream`/checkpoint probe/SSE. **RESULT: PASS — 5 passed in 1.22s**:
   - ON child (opted-in explorer, parent_id set, project-linked, FIRST enqueued message): exactly 1 `[SYSTEM CONTEXT: Shared Context]` block, body carries `context_key: {root_id}` (tree-root partition proven; child/mid keys absent); row → RUNNING.
   - OFF negative (real `developer` meta, no opt-in; matchable content PRESENT in partition): 0 blocks — the gate, not content absence, suppresses.
 
@@ -73,7 +73,7 @@ No deterministic failures encountered at `b2e44d1e` in any prescribed scope → 
 
 ### Findings / Follow-ups
 - 🟠 **Important — implementer count claim unreliable**: "293 passed / 1 skip" not reproducible from any prescribed scope (205P touched / 251P broader); "8 touched files" is actually 7. All green → does not block, but the review record should not carry the 293P figure.
-- 🟢 Nice-to-have — upstream `/tmp/tester-evidence-explorer-ctx/test_explorer_shared_context_paths.py` (5 tests) into the branch: it is the only end-to-end (real-service, real-DB, tree-root-assertion) coverage of items 3/4; branch tests are unit/kwargs-level for these rows.
+- 🟢 Nice-to-have — upstream `<scratch>` (5 tests) into the branch: it is the only end-to-end (real-service, real-DB, tree-root-assertion) coverage of items 3/4; branch tests are unit/kwargs-level for these rows.
 - 🟢 Nice-to-have — literal `spawn_instance`-tool-level variant of path (b) and a checkpoint-introspectable no-duplicate assertion (needs real-graph harness).
 - 🟢 Note — `TestExploreAutoInjection` lives in `tests/unit/tools/test_knowledge_tools.py` (task brief guessed `test_explorer_agent.py`); brief's file-location assumption corrected by grep before scoping.
 
@@ -86,7 +86,7 @@ None — all 3 workers reported; no incomplete nodes.
 - [ ] QUARANTINE.md — no changes (no new flaky/failing tests)
 
 ### Code Changes Summary
-None to production or test trees of the branch (report-only arc). Tester-authored evidence test lives OUTSIDE the repo at `/tmp/tester-evidence-explorer-ctx/test_explorer_shared_context_paths.py` (throwaway worktree removed after evidence copy). No commit required/possible per "no modifications to the branch" constraint.
+None to production or test trees of the branch (report-only arc). Tester-authored evidence test lives OUTSIDE the repo at `<scratch>` (throwaway worktree removed after evidence copy). No commit required/possible per "no modifications to the branch" constraint.
 
 ### Overall Status
 - Item 1 regression proof: ✅ CONFIRMED

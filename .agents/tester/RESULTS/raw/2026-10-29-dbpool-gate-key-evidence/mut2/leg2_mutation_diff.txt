@@ -1,4 +1,4 @@
---- /tmp/tdbp-mut2/leg2_manager_pristine.py	2026-10-29 09:15:24.746091712 +0000
+--- <scratch>	2026-10-29 09:15:24.746091712 +0000
 +++ daemon/manager.py	2026-10-29 09:15:24.869091105 +0000
 @@ -11681,6 +11681,7 @@
          with self._write_guard:

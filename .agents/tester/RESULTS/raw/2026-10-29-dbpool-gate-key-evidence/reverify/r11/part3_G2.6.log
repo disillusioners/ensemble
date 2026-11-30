@@ -1,5 +1,5 @@
 # db-pool gate ladder — interpreter certification
-/home/nea/ensemble-src-wt-tdbp-gate/daemon/__init__.py 9.0.2
+<worktree>/daemon/__init__.py 9.0.2
 ── G2.6 ──────────────────────────────────────────────
 COLLECTED-OK count=3 expected=3
 ...                                                                      [100%]

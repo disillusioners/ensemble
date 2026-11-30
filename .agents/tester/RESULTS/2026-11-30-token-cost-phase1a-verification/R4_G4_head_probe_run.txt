@@ -1,0 +1,1 @@
+wrote <worktree>/.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/R4_G4_head_probe.json cells=['C1_prog_unset_scope_unset', 'C2_prog_unset_scope_0', 'C3_prog_0_scope_unset', 'C4_prog_0_scope_0'] receivers=51

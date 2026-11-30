@@ -1,5 +1,5 @@
 === LEG s2  self_env=sandbox slug_mode=e2e port=8951 db=ens_v0287_s2_1793663324_2972 ===
-port 8951 bound: LISTEN 0 2048 127.0.0.1:8951 0.0.0.0:* users:(("ensemble-prod",pid=2404386,fd=25))
+port 8951 bound: LISTEN 0 2048 <host>:<port> 0.0.0.0:* users:(("ensemble-prod",pid=2404386,fd=25))
 livez http=200
 readyz http=200
 livez:  {"status":"alive","uptime_seconds":22.13015866279602,"version":"0.28.7"}

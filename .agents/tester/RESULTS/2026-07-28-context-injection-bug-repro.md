@@ -72,14 +72,14 @@ ContextSlot.assemble() [graph.py:430-435]
 - **Verdict:** ✅ Correct — `leader` explicitly sets `context_injection: false`
 
 ### Scenario 2: Child Developer (Leader-spawned) — 🔴 BUG
-- **Instance:** `040828fb-24f1-4f5a-917b-e4336a9a9929` (developer, parent=leader)
+- **Instance:** `<uuid>` (developer, parent=leader)
 - **Messages:** 7 total, **0 context messages**
 - **System prompt:** Does NOT contain `## Related Project` or any injected context
 - **AI behavior:** Agent had to manually fetch context — said "Let me find the project directory" instead of having it injected
 - **Verdict:** 🔴 BUG — developer should receive project + shared context
 
 ### Scenario 3: Direct Developer Instance — 🔴 BUG
-- **Instance:** `ce370efd-32c7-4908-b038-45a4a510e36a` (developer, direct spawn)
+- **Instance:** `<uuid>` (developer, direct spawn)
 - **Messages:** 4 total, **0 context messages**
 - **Message structure:**
   ```
@@ -93,7 +93,7 @@ ContextSlot.assemble() [graph.py:430-435]
 - **Verdict:** 🔴 BUG — developer should receive project + shared context
 
 ### Control: Tester Instance (CORRECT — proves orchestrator works)
-- **Instance:** `e1f911af-eee6-4257-bb9d-19bcc52e26ca` (tester, direct spawn)
+- **Instance:** `<uuid>` (tester, direct spawn)
 - **Messages:** 5 total, **1 context message** ✅
 - **Message structure:**
   ```

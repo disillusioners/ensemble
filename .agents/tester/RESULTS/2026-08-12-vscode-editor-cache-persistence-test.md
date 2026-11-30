@@ -1,6 +1,6 @@
 # Test Report: VS Code Editor Cache Persistence Fix
 Date: 2026-08-12
-Instance IDs: bac74331-39cb-411a-a5ff-f92eaa3d1ca2 (regression), 5e33d124-0a01-41d7-9a9b-7c39effef4c6 (edge case analysis)
+Instance IDs: `<uuid>` (regression), `<uuid>` (edge case analysis)
 
 ## Summary
 - **Total: 1907 tests | Passed: 1907 | Failed: 0 | Skipped: 0**

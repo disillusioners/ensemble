@@ -56,7 +56,7 @@ def seed(engine: Engine, *, project_id: str = "badge-cost-project") -> dict:
             s.add(Instance(
                 instance_id=iid,
                 agent_id="developer",
-                agent_dir="/tmp/agents/developer",
+                agent_dir="<scratch>",
                 agent_name="developer",
                 project_id=project_id,
                 status="running" if i % 3 != 0 else "completed",
@@ -84,7 +84,7 @@ def seed(engine: Engine, *, project_id: str = "badge-cost-project") -> dict:
             s.add(JobItem(
                 job_id=jid,
                 agent_id="developer",
-                agent_dir="/tmp/agents/developer",
+                agent_dir="<scratch>",
                 message="queued badge job",
                 source="api",
                 project_id=project_id,
@@ -108,7 +108,7 @@ def seed(engine: Engine, *, project_id: str = "badge-cost-project") -> dict:
             s.add(JobItem(
                 job_id=jid,
                 agent_id="developer",
-                agent_dir="/tmp/agents/developer",
+                agent_dir="<scratch>",
                 message="active badge job",
                 source="api",
                 project_id=project_id,
@@ -141,7 +141,7 @@ def seed(engine: Engine, *, project_id: str = "badge-cost-project") -> dict:
             s.add(JobItem(
                 job_id=jid,
                 agent_id="developer",
-                agent_dir="/tmp/agents/developer",
+                agent_dir="<scratch>",
                 message="dead letter job",
                 source="api",
                 project_id=project_id,
@@ -173,7 +173,7 @@ def seed(engine: Engine, *, project_id: str = "badge-cost-project") -> dict:
             s.add(JobItem(
                 job_id=jid,
                 agent_id="developer",
-                agent_dir="/tmp/agents/developer",
+                agent_dir="<scratch>",
                 message=f"terminal {reason} job",
                 source="api",
                 project_id=project_id,
@@ -232,7 +232,7 @@ def seed(engine: Engine, *, project_id: str = "badge-cost-project") -> dict:
 
 if __name__ == "__main__":
     import sys
-    db = sys.argv[1] if len(sys.argv) > 1 else "/tmp/badge_cost.db"
+    db = sys.argv[1] if len(sys.argv) > 1 else "<scratch>"
     if os.path.exists(db):
         os.remove(db)
     eng = make_engine(db)

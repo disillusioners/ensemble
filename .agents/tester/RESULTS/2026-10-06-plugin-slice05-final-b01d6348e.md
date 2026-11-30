@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-07, completed 00:41 UTC
 - **Commission**: slice ⑤ FINAL gate before merge — verify F1/F2 fixes + fold-ins + vendored extension + boundaries. Report-only, NO boots.
-- **Worktree**: `/home/nea/ensemble-src-wt-plugin-subsystem-05`, branch `feature/plugin-subsystem-05`, HEAD `b01d6348e718a5623f27c0b0a45af7af0f283bf7`, base `eaf66f9be`
+- **Worktree**: `<worktree>`, branch `feature/plugin-subsystem-05`, HEAD `b01d6348e718a5623f27c0b0a45af7af0f283bf7`, base `eaf66f9be`
 - **Workers**: 1c19528f (suite + F2) · 7b886250 (fold-ins + vendored + branch) · afa7f0db (F1 spot)
 - **Overall verdict**: 🟢 **GREEN — 6/6 checks PASS; F1 + F2 verified closed; all three of my fold-ins landed; 500/500 double-count-proven. Merge gate satisfied from the tester side.** One commission-spec note: actual commit count is 6, not 7.
 - Code changes by tester: NONE
@@ -29,4 +29,4 @@
 4. ℹ️ Forward note: the F1 fixture corpus pins Python==node at open-design-v0.23.0 — when slice-③ sync lands upstream drift, fixtures must regenerate via `generate_fixtures.mjs` (failures are loud py-vs-node byte counts — self-announcing by design).
 
 ## Boundary compliance
-NO daemon boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `/home/nea/opt/open-design` untouched · no MCP config reads/writes · no key changes · zero modifications/commits · disclosed scratch untouched · worktree byte-identical at end.
+NO daemon boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `<abs-path>` untouched · no MCP config reads/writes · no key changes · zero modifications/commits · disclosed scratch untouched · worktree byte-identical at end.

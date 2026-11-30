@@ -38,11 +38,11 @@ re-supplies dev-only `POSTGRES_*` values.
 
 ## DB-target proof (zero prod POSTGRES)
 
-Boot log (verbatim — `localhost:5432/ensemble_dev`):
+Boot log (verbatim — `<host>:<pg-port>/ensemble_dev`):
 
 ```
-08:47:18 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: localhost:5432/ensemble_dev
-08:47:19 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for localhost:5432/ensemble_dev
+08:47:18 - daemon.repositories.factory - INFO - Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev
+08:47:19 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for <host>:<pg-port>/ensemble_dev
 ```
 
 `/proc/520151/environ` POSTGRES_* dump (values scrubbed at capture; no prod
@@ -61,19 +61,19 @@ hits — both unrelated process-name artifacts from a previous PyInstaller
 build, NOT prod DB credentials:
 
 ```
-_PYI_ARCHIVE_FILE=/home/nea/agents-ensemble/ensemble-prod
+_PYI_ARCHIVE_FILE=<abs-path>
 _PYI_LINUX_PROCESS_NAME=ensemble-prod
 ```
 
 ## Daemon version self-ID
 
-`GET http://localhost:8079/livez`:
+`GET http://<host>:<port>/livez`:
 
 ```
 {"status":"alive","uptime_seconds":24.69210982322693,"version":"0.13.10"}
 ```
 
-`GET http://localhost:8079/readyz`:
+`GET http://<host>:<port>/readyz`:
 
 ```
 {"status":"ready","components":{"database":true,"queue_freshness":true,"services":true},"detail":{"reasons":[],"queue_max_age_seconds":null,"checked_at":"2026-09-22T08:47:40.784332+00:00"},"draining":false}
@@ -113,9 +113,9 @@ $ E2E_PG_DB=ensemble_dev \
     tests/e2e/test_result_summary_emission.py \
     -v --override-ini="addopts=" --tb=short -ra
 ============================= test session starts ==============================
-platform linux -- Python 3.13.15, pytest-9.0.2, pluggy-1.6.0 -- /home/nea/ensemble-src/.venv/bin/python
+platform linux -- Python 3.13.15, pytest-9.0.2, pluggy-1.6.0 -- <canonical-venv>
 cachedir: .pytest_cache
-rootdir: /home/nea/ensemble-src
+rootdir: <abs-path>
 configfile: pyproject.toml
 plugins: anyio-4.12.1, hypothesis-6.165.10, asyncio-1.3.0, mock-3.15.1, xdist-3.8.0, langsmith-0.7.7, timeout-2.4.0
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_test_loop_scope=function
@@ -135,13 +135,13 @@ Surface (a) — `GET /api/jobs/{job_id}/events` SSE → 200 (terminal `event: co
 `data.result_summary` non-null + JSON-envelope content truthy per F6a):
 
 ```
-08:48:25 - daemon.api - INFO - [127.0.0.1:32912] GET /api/jobs/ef4934ff-5687-44b1-b0c6-5caac8994944/events 200
+08:48:25 - daemon.api - INFO - [<host>:<port>] GET /api/jobs/<uuid>/events 200
 ```
 
 Surface (b) — `GET /api/jobs/{job_id}` → 200 (`result_summary` non-null):
 
 ```
-08:48:25 - daemon.api - INFO - [127.0.0.1:59652] GET /api/jobs/ef4934ff-5687-44b1-b0c6-5caac8994944 200
+08:48:25 - daemon.api - INFO - [<host>:<port>] GET /api/jobs/<uuid> 200
 ```
 
 Surface (c) — read-only DB query (event row `kind='job_completed'`,
@@ -150,14 +150,14 @@ the Intent5 test itself (no daemon-side INFO log line; PASSED on the run
 above is the proof):
 
 ```
-08:47:19 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for localhost:5432/ensemble_dev
+08:47:19 - daemon.persistence - INFO - Creating PostgreSQL checkpointer for <host>:<pg-port>/ensemble_dev
 ```
 
 Surface (d) — `/api/notifications/stream` SSE → 200 (notification for
 root instance carries `result_summary`):
 
 ```
-08:48:29 - daemon.api - INFO - [127.0.0.1:32892] GET /api/notifications/stream 200
+08:48:29 - daemon.api - INFO - [<host>:<port>] GET /api/notifications/stream 200
 ```
 
 ## Internal pipeline (Observer + ChildReports + jobs_streaming)
@@ -166,7 +166,7 @@ root instance carries `result_summary`):
 08:48:23 - daemon.services.child_reports - INFO - Instance 6375dafd... completed (no parent, no children), status=COMPLETED
 08:48:23 - daemon.services.job_feedback_observer - INFO - Observer: finalized job ef4934ff... status=completed for instance 6375dafd... (released 1 lock(s), instance_was_terminal=True)
 08:48:24 - daemon.services.job_feedback_observer - INFO - Observer: finalized job ef4934ff... status=completed for instance 6375dafd... (released 1 lock(s))
-08:48:25 - daemon.routers.jobs_streaming - INFO - Work ef4934ff-5687-44b1-b0c6-5caac8994944 completed with status: completed
+08:48:25 - daemon.routers.jobs_streaming - INFO - Work <uuid> completed with status: completed
 ```
 
 ## Teardown
@@ -203,7 +203,7 @@ worktree untouched.
 | (b) GET /api/jobs/{job_id} | ✅ GREEN | `GET /api/jobs/{job_id} 200` |
 | (c) DB event row kind='job_completed' | ✅ GREEN | test PASSED on assertion |
 | (d) /api/notifications/stream | ✅ GREEN | `GET /api/notifications/stream 200` |
-| DB-target = dev (no prod creds) | ✅ GREEN | boot log `localhost:5432/ensemble_dev`; `/proc/<pid>/environ` no prod POSTGRES_* |
+| DB-target = dev (no prod creds) | ✅ GREEN | boot log `<host>:<pg-port>/ensemble_dev`; `/proc/<pid>/environ` no prod POSTGRES_* |
 | Daemon version self-ID | ✅ v0.13.10 | `livez` 200 |
 | Boot time | ~24s | uvicorn ack at 08:47:18, Intent5 fired at 08:48:17 |
 | Teardown clean | ✅ | 8079, 4124 down; demo + LIVE + qa-channel untouched |

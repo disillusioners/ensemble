@@ -2,7 +2,7 @@
 
 - **Date:** 2026-09-22
 - **Branch:** `fix/job-event-premature-completed` @ `9e596604` (base `0062e6fc3aa4425cc72364bceb5ba1066e27a29b`)
-- **Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-jobevent-fix` (verified clean at HEAD before and after every run; read-only throughout — zero commits, zero source modifications, main checkout untouched)
+- **Worktree:** `<abs-path>` (verified clean at HEAD before and after every run; read-only throughout — zero commits, zero source modifications, main checkout untouched)
 - **Verifier:** Tester agent (dispatch-only); 10 worker instances executed all runs
 - **Verdict:** **FAIL** — solely on the scenario-audit bar (caller's criterion: "weak/missing scenario → FAIL"). Execution evidence is clean: **zero new failures vs base anywhere**; claims (a) and (c) CONFIRMED, claim (b) confirmed in the no-new-failures sense (literal "green" is false — 23 pre-existing, base-identical failures in the wider lineage/services surface).
 
@@ -74,7 +74,7 @@ Required before this fix's non-regression guarantee can be trusted at the caller
 - 🟢 Replace/retire the Phase-5-skipped PG premature-completion files (their `TestOriginalBugReproduction` intent is now the single most valuable missing test); 🟢 fix `test_b1_wc_durable_send` machine-specific `cwd`; 🟢 re-baseline or refactor `api.py` size pin (known debt).
 
 ## Cleanup / integrity
-Both throwaway base worktrees removed (`git worktree remove`, no force); `git worktree list` clean of `/tmp/ens-base*`; source worktree clean @ `9e596604` at every gate; no commits anywhere; ports 8088/5432 untouched; disposable PG (15432) initialized/stopped/removed with verification.
+Both throwaway base worktrees removed (`git worktree remove`, no force); `git worktree list` clean of `<scratch>*`; source worktree clean @ `9e596604` at every gate; no commits anywhere; ports 8088/5432 untouched; disposable PG (15432) initialized/stopped/removed with verification.
 
 ## Worker instances
 976a05f5 (discovery) · e7e543be (guard solo) · 118b24f1 (job_queue branch) · 7e788a65 (job_queue base + f1 env-proof + services spot-check) · 4aa30e0f (scenario/mock audit) · dc867e55 (lineage a) · 4564d263 (lineage b) · 14fa9630 (services unit) · aa93ce93 (PG lane) · 38baabe8 (lineage spot-checks + final cleanup)
@@ -102,11 +102,11 @@ Both throwaway base worktrees removed (`git worktree remove`, no force); `git wo
 - **M1 HIGH → CLOSED.** Zero `notify_watchers` mocks in the file (grep clean). Real chain wired: real `WorkResolverService` (L245-249, even sanity-probed at L1095-1097) → real `JobQueueService.notify_watchers` → real `notify_work_watchers` → real `JobWatcherRepository.claim_watchers_for_job_for_instances` CAS; the ONLY transport mock is `enqueue_message` (L252). Byte-path pinned at L297-306 (13 call sites): `[JOB_EVENT] Job {job_id[:8]}... completed ✓` + `source=internal_agent:job_event:{job_id}:completed` — kwarg-pinned, matches `work_notifier.py:470/:492/:102` byte-for-byte.
 - **(ii) WEAK → CLOSED.** Double-sweep no-ops at L660-672, L731-739, L834-843, L1117-1119, L1178-1181, L1227-1229 (incl. "settled job must not re-appear as f2 candidate"). Two-watchers-each-once at L676-739 + L1184-1229: count==2 AND `delivered_to == {watcher-a, watcher-b}` set-equality AND per-call byte pin AND CAS-claim of both rows.
 - **(i) WEAK → CLOSED.** `_assert_rows_survive` (real repo reads) at L554/L794/L889/L1104/L1164 + same-state true-terminal follow-through at L559-600 / L1099-1119 / L891-908 — flipping ONLY the mission liveness at identical state delivers exactly once: the guard proven to be the only difference.
-- **Mutation-probe claim → SUBSTANTIATED (independently re-run read-only).** No probe mechanism exists in committed code (audit finding), so I reproduced it via a `/tmp` pytest plugin (`-p` + PYTHONPATH; repo untouched, verified before/after): **guard disabled (`live=False` forced)** → all 3 hold tests FAIL (`test_mid_mission_leader_not_finalized`, `test_revive_mid_mission_holds_then_terminal_delivers`, `test_boot_sweep_holds_live_mission_then_delivers_once`), receipt pin GREEN. **Guard stuck (`live=True` forced)** → all 4 delivery tests FAIL (both crash-restart + both true-terminal), receipt pin GREEN. **NON-VACUOUS in both directions.** Patched-module set: mission_live_guard + job_recovery_service + job_queue_service (complete per sys.modules scan).
+- **Mutation-probe claim → SUBSTANTIATED (independently re-run read-only).** No probe mechanism exists in committed code (audit finding), so I reproduced it via a `<scratch>` pytest plugin (`-p` + PYTHONPATH; repo untouched, verified before/after): **guard disabled (`live=False` forced)** → all 3 hold tests FAIL (`test_mid_mission_leader_not_finalized`, `test_revive_mid_mission_holds_then_terminal_delivers`, `test_boot_sweep_holds_live_mission_then_delivers_once`), receipt pin GREEN. **Guard stuck (`live=True` forced)** → all 4 delivery tests FAIL (both crash-restart + both true-terminal), receipt pin GREEN. **NON-VACUOUS in both directions.** Patched-module set: mission_live_guard + job_recovery_service + job_queue_service (complete per sys.modules scan).
 - **Coverage lost: ZERO.** Every iter-1 test survived, was strengthened onto the real chain, or was split into its genuine halves (crash-before vs crash-after finalize); the mislabeled revive test renamed to `test_revive_mid_mission_holds_then_terminal_delivers`.
 
 ## 4. Residuals (non-blocking, nice-to-have)
-- 🟢 Dev's "mutation probes run" claim referenced nothing committed — recommend committing a probe test (monkeypatch `evaluate_mission_live` counterfactuals) or re-wording; my `/tmp/jobevent_probe/probe_plugin.py` reproduces it and can be adapted.
+- 🟢 Dev's "mutation probes run" claim referenced nothing committed — recommend committing a probe test (monkeypatch `evaluate_mission_live` counterfactuals) or re-wording; my `<scratch>` reproduces it and can be adapted.
 - 🟢 `lock_manager`/`queue_repo` are under-specified MagicMocks (L257-258) — safe today; refresh the seam contract if `notify_work_watchers` ever consults locks/queues.
 - 🟢 Pre-existing project debt unchanged from iteration 1 (13 job_queue reds, Phase-1 canonical map ×7, PG premature-completion files module-skip-dead, api.py size pin, b1 cwd hard-code) — all base-identical, none attributable to this branch.
 

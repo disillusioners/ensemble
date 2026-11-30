@@ -3,7 +3,7 @@
 **Verdict: COMPLETE — the 10 audited findings are closed, every new pin is
 counter-mutation-proven, net-new reds vs base = 0.**
 
-- Worktree: `/home/nea/ensemble-src-wt-guard-pipe-shapes`
+- Worktree: `<worktree>`
 - Branch: `fix/systemctl-guard-pipe-shapes`
 - Base: `c36c3e07c2f00947cd1257a7d1fc01190c56c376` (== `origin/latest`, unmoved)
 - Tip (code): `ee4edfb56ea49990284b7fb4a0e62297641e4132`

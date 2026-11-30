@@ -1,6 +1,6 @@
 # 2026-10-22 — scheduler-deferred-alarm final gate: mutation hygiene under interruption, pin-sensitivity gaps, e2e evidence traps
 
-Commission: `scheduler-deferred-alarm-delivery` final functional gate @ `8f06c7f92` (worktree `ensemble-src-wt-sched-deferred-alarm`). Full record: `RESULTS/2026-10-22-scheduler-deferred-alarm-verification.md`.
+Commission: `scheduler-deferred-alarm-delivery` final functional gate @ `8f06c7f92` (worktree `<worktree>`). Full record: `RESULTS/2026-10-22-scheduler-deferred-alarm-verification.md`.
 
 ## 1. Mutation hygiene holds under real interruptions — if recovery is hygiene-first
 Two sweep workers died mid-cycle on an upstream model deprecation. Each was revived ONCE with a mandatory STEP 0 (porcelain must equal the single excluded cross-lane line; `git diff --name-only`; `git hash-object <file>` == `git rev-parse HEAD:<path>`). Exactly one interruption-leftover mutant existed (sweep 2, W-A polarity-2 in `scheduler.py`) and was caught and restored byte-identically before any further work. Zero mutants survived; HEAD never moved. **Rule: every mutation-lane recovery message must START with the hygiene gate, not "continue".**

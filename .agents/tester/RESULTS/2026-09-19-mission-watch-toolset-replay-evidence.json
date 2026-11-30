@@ -8,31 +8,31 @@
   "details": {
     "R1": {
       "mission_id": "inst-8c6e163db62a",
-      "receipt_a": "56bef10d-d7de-451c-bade-3e51d2ab2597",
-      "receipt_b": "ae83aaf4-ca86-4c5d-a556-35495ee9706b",
+      "receipt_a": "<uuid>",
+      "receipt_b": "<uuid>",
       "r1a_result": "Mission watch registered: 2 receipt(s) of mission inst-8c6... (events: mission_terminal). Will notify at mission-terminal. Re-call watch_mission after job_continue \u2014 new receipts are not auto-watched.",
       "r1a_watched_job_ids": [
-        "56bef10d-d7de-451c-bade-3e51d2ab2597",
-        "ae83aaf4-ca86-4c5d-a556-35495ee9706b"
+        "<uuid>",
+        "<uuid>"
       ],
       "r1a_notify_await_count": 0,
       "r1a_pass": true,
       "r1b_result": "Mission watch registered: 2 receipt(s) of mission inst-8c6... (events: mission_terminal). Will notify at mission-terminal. Re-call watch_mission after job_continue \u2014 new receipts are not auto-watched.",
       "r1b_watched_job_ids": [
-        "56bef10d-d7de-451c-bade-3e51d2ab2597",
-        "ae83aaf4-ca86-4c5d-a556-35495ee9706b"
+        "<uuid>",
+        "<uuid>"
       ],
       "r1b_pass": true,
       "verdict": "PASS"
     },
     "R2": {
       "mission_id": "inst-d017e9229ecd",
-      "receipt_a": "c3b78b94-a8af-46ac-87f8-333d72fec49a",
-      "receipt_b": "90ff0f95-16fc-42ee-bf5b-c4cfd2503340",
+      "receipt_a": "<uuid>",
+      "receipt_b": "<uuid>",
       "register_result": "Mission inst-d01... is already terminal (completed). 2 receipt watch(es) registered; immediate notification sent on 0 receipt(s).",
       "rows_after_register": [
-        "90ff0f95-16fc-42ee-bf5b-c4cfd2503340",
-        "c3b78b94-a8af-46ac-87f8-333d72fec49a"
+        "<uuid>",
+        "<uuid>"
       ],
       "lookup_a_count": 1,
       "lookup_b_count": 1,
@@ -63,21 +63,21 @@
     },
     "R3": {
       "mission_id": "inst-f52fff9848e5",
-      "receipt_a": "7f4ffd8d-05f1-4a3d-bc91-5deb2fde37c4",
-      "receipt_b": "884e7557-cc76-416e-b2cc-4a39beb02ecd",
+      "receipt_a": "<uuid>",
+      "receipt_b": "<uuid>",
       "result": "Mission inst-f52... is already terminal (completed). 2 receipt watch(es) registered; immediate notification sent on 2 receipt(s).",
       "watched_job_ids": [
-        "7f4ffd8d-05f1-4a3d-bc91-5deb2fde37c4",
-        "884e7557-cc76-416e-b2cc-4a39beb02ecd"
+        "<uuid>",
+        "<uuid>"
       ],
       "notify_await_count": 2,
       "notify_calls": [
         [
-          "884e7557-cc76-416e-b2cc-4a39beb02ecd",
+          "<uuid>",
           "completed"
         ],
         [
-          "7f4ffd8d-05f1-4a3d-bc91-5deb2fde37c4",
+          "<uuid>",
           "completed"
         ]
       ],
@@ -86,7 +86,7 @@
     },
     "R4": {
       "r4a_response": {
-        "job_id": "b4a105c6-82b8-472a-a2a2-37613fad7f10",
+        "job_id": "<uuid>",
         "agent_id": "developer",
         "agent_dir": "agents/developer",
         "agent_tag": null,
@@ -114,7 +114,7 @@
       "r4a_mission_id_matches": true,
       "r4a_pass": true,
       "r4b_response": {
-        "job_id": "88b0bf99-59be-4f5f-9b47-4d90f43fc646",
+        "job_id": "<uuid>",
         "agent_id": "developer",
         "agent_dir": "agents/developer",
         "agent_tag": null,
@@ -141,7 +141,7 @@
       "r4b_pass": true,
       "r4c_result": "Watch registered on receipt 88b0bf99... (mission not yet dispatched). Will notify when admission AND mission liveness are both terminal.",
       "r4c_watched_job_ids": [
-        "88b0bf99-59be-4f5f-9b47-4d90f43fc646"
+        "<uuid>"
       ],
       "r4c_pass": true,
       "verdict": "PASS"

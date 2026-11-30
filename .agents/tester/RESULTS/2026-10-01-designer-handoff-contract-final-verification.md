@@ -1,7 +1,7 @@
 # Final Verification — feature/designer-handoff-contract @ cf51132b
 
 Date: 2026-10-01T22:1x UTC (verification wave)
-Repo: /home/nea/ensemble-src
+Repo: `<abs-path>`
 Chain: 82fc6131 (latest) → 75908c08 → cf51132b
 Workers: A `verify-static-scope` (8c6843f4, no skill) — checks 1/5/6 · B `verify-contract-seams` (4271809d, no skill) — checks 2/3 · C `verify-fixture-pack` (d42c8d68, test-pack-execution) — check 4
 Mode: verification only — zero file modifications, zero commits by testers.

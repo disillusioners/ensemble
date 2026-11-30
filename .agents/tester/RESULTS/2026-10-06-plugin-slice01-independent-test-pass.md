@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-06, completed 18:12 UTC
 - **Commission**: Overnight master build — slice ① independent verification (report-only, no modifications, no commits)
-- **Worktree**: `/home/nea/ensemble-src-wt-plugin-subsystem-01`, branch `feature/plugin-subsystem-01`, HEAD `c5fe025e`, base `d262c5e8`
+- **Worktree**: `<worktree>`, branch `feature/plugin-subsystem-01`, HEAD `c5fe025e`, base `d262c5e8`
 - **Workers**: `slice01-suite-run` (1c19528f, skill=test-pack-execution) · `slice01-git-state` (7b886250, no skill) · `slice01-negcheck-greps` (afa7f0db, no skill)
 - **Overall verdict**: 🟢 **GREEN** — 5/5 commission checks PASS; 1 yellow leader-attention flag (documented-by-design branch-pin deferral, see Check 2)
 - **Code changes by tester**: NONE (report-only contract honored by all 3 workers; worktree tree clean at start and end)
@@ -12,14 +12,14 @@
 ## Check 1 — Scoped suite: PASS
 
 - Command: `timeout 300 .venv/bin/python -m pytest tests/unit/plugin_subsystem/ -q --tb=short` (worktree root)
-- Preflight: `.venv/bin/python` = **Python 3.14.7** (no 3.13 rot exposure); `daemon.__file__` → `/home/nea/ensemble-src-wt-plugin-subsystem-01/daemon/__init__.py` ✅ inside worktree (editable-install trap NOT triggered)
+- Preflight: `.venv/bin/python` = **Python 3.14.7** (no 3.13 rot exposure); `daemon.__file__` → `<worktree>/daemon/__init__.py` ✅ inside worktree (editable-install trap NOT triggered)
 - Counts: **114 passed / 0 failed / 0 errors / 0 skipped**, 1 warning (pre-existing langchain_core Pydantic-V1/3.14 deprecation — environmental, project-wide)
 - Runtime: pytest 2.12s, wall 6.26s; **0 retries used** (no transient infra)
 - Developer claim 114/0: **EXACT MATCH** on independent run
 
 ## Check 2 — Negative spot-checks: PASS with 1 split sub-case (🟡 flag)
 
-All citations `tests/unit/plugin_subsystem/test_manifest_reader.py::<Class>::<test>`. Every covered item was ALSO ad-hoc re-fired from `/tmp` scratch against `validate_manifest()`; all refusal codes matched the test assertions. Zero UNCOVERED-AND-SILENT outcomes.
+All citations `tests/unit/plugin_subsystem/test_manifest_reader.py::<Class>::<test>`. Every covered item was ALSO ad-hoc re-fired from `<scratch>` scratch against `validate_manifest()`; all refusal codes matched the test assertions. Zero UNCOVERED-AND-SILENT outcomes.
 
 | # | Refusal semantic | Verdict | Evidence |
 |---|---|---|---|
@@ -74,7 +74,7 @@ No tier-1 files (manager/graph/__main__), no pyproject/uv.lock, no agents/ promp
 1. 🟡 **Branch-name pins ACCEPTED at manifest layer** (only deviation from commission's literal "non-tag → refusal"). Documented-by-design deferral to slice ③ (code comment + refusal message text); NOT silent. Gap: no characterization test pins the acceptance — recommend adding one (or it lands with slice ③).
 2. 🟢 Hex-named tags (e.g. `cafebabe`) false-positive as SHAs → `non_tag_pin`. Inherent to offline shape check; acceptable v1; deserves a code comment.
 3. 🟢 In-repo sentinel (`test_sentinels.py` VOCABULARY_STRINGS) omits `fence_grant` + `divergence_register` (has execution_mode/lifted_symbol/ipc_version/hosted_runtime_deps). My greps confirm both confined anyway — suggest developer adds them.
-4. 🟢 **Shared/live worktree**: `.pytest_cache/v/cache/nodeids` refreshed 18:07:35Z by a different agent mid-verification (negcheck worker ran `-p no:cacheprovider` — proven in /tmp it writes nothing); `lastfailed` @ 17:40Z (pre-slice green) also observed. Non-blocking — all my runs were against clean tree @ c5fe025e — but future slice passes in this worktree should expect concurrent traffic.
+4. 🟢 **Shared/live worktree**: `.pytest_cache/v/cache/nodeids` refreshed 18:07:35Z by a different agent mid-verification (negcheck worker ran `-p no:cacheprovider` — proven in `<scratch>` it writes nothing); `lastfailed` @ 17:40Z (pre-slice green) also observed. Non-blocking — all my runs were against clean tree @ c5fe025e — but future slice passes in this worktree should expect concurrent traffic.
 5. 🟢 Import-check CWD-shadowing false alarm: running `python -c "import daemon..."` from the MAIN repo CWD resolves main-repo `daemon/` via `sys.path[0]=''` — looks like the editable trap but isn't. Always `cd <worktree>` first. (→ LESSONS/2026-10-06-worktree-import-check-cwd-shadowing.md)
 
 ## Scope decision

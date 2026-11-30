@@ -1,0 +1,16 @@
+R4 G6a — None-row case + fallback-metric honesty
+tip=05330d86f7bb2d4de9cb3deb993a1b00c4d94b9e  full_ref_sha=7e4eb8171c8a908ae501fadac0995360e34b5cc91d42a056bf4e872624c24c02
+prefix shim=<scratch> sha=f8cf65c50a0b8ee95e7d3327971c2313690a7f8cbf1000cf47532f2aff439160
+[after_fix] seam_exc=None full_exc=None direct_scoper_exc=None direct_rule=None render_produced=True render_equals_full_of_this_rowset=False rule4_delta=0 full_block_render_failed_delta=0 counter_delta={}
+        render_first_line='Matched Project Blueprints (scoped — 10 of 20 sections retained):' chars=8837 sha=7152ca4328a2caf76db7c119a6010f8380b1e9984f0c62ccad0d0640140541ca
+[before_fix] seam_exc=None full_exc=None direct_scoper_exc=KeyError direct_rule=None render_produced=True render_equals_full_of_this_rowset=True rule4_delta=1 full_block_render_failed_delta=0 counter_delta={'rule4_scoper_exception': 1}
+        render_first_line='Matched Project Blueprints:' chars=12722 sha=98e4a0ad6f1d43146d4cadf5721270b0280d5d1fede0526bfaefcb0211587219
+corpus fallback AFTER : {"tool_less_roles": 47, "corpus_size": 28, "fallback_count_total": 188, "denominator": 1316, "fallback_rate": 0.142857, "distinct_fallback_counts_per_role": [4], "fallback_texts_per_role": 4, "fallback_rate_per_role": 0.14285714285714285, "rule_counts": {"rule1_task_text_below_floor": 188}}
+corpus fallback BEFORE: {"tool_less_roles": 47, "corpus_size": 28, "fallback_count_total": 188, "denominator": 1316, "fallback_rate": 0.142857, "distinct_fallback_counts_per_role": [4], "fallback_texts_per_role": 4, "fallback_rate_per_role": 0.14285714285714285, "rule_counts": {"rule1_task_text_below_floor": 188}}
+inflation demo AFTER (None row injected): {"fallback_count": 4, "corpus_size": 28, "fallback_rate": 0.142857}
+inflation demo BEFORE(None row injected): {"fallback_count": 28, "corpus_size": 28, "fallback_rate": 1.0}
+PASS_none_row_no_exception=True
+PASS_none_row_render=True
+PASS_no_rule4_counted=True
+PASS_metric_uninflated=True
+all_pass=True

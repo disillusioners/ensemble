@@ -3,7 +3,7 @@ Date: 2026-06-25
 Commit tested: `f79ce558` (Phase 6: E2E & Integration Validation)
 Additional fix: `03d81a59` (test(e2e): scan all projects when discovering job by instance_id)
 Sessions: phase6-targeted, phase6-e2e, phase6-regression-final
-Daemon: localhost:8079 (PostgreSQL, healthy)
+Daemon: `<host>`:`<port>` (PostgreSQL, healthy)
 
 ## Summary
 

@@ -15,7 +15,7 @@ FENCES (must hold for every script in this dir):
     path is ever touched.
 
 Usage (from the harness dir):
-    /home/nea/ensemble-src/.venv/bin/python t2_stat_activity.py
+    <canonical-venv> t2_stat_activity.py
 """
 
 from __future__ import annotations

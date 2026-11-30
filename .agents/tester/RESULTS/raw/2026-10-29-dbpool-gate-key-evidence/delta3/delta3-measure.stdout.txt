@@ -22,7 +22,7 @@
 [d3-c-cancelled] reconcile (sub-shape c, c_revival): no live carrier for message msg-e511... on alive parent p-7a240f...; enqueued fresh PROCESS_REPORT task + notify_work(). sub_shape=c_revival, parent_status=waiting_children
 [d3-c-cancelled] reconcile (sub-shape c, c_revival): no live carrier for message msg-1853... on alive parent p-7b6a39...; enqueued fresh PROCESS_REPORT task + notify_work(). sub_shape=c_revival, parent_status=waiting_children
 
-WROTE /tmp/tdbp-delta3/raw/delta3-measure.json
+WROTE <scratch>
 {
   "L2_recon_a_async_fetch0.05s::P0": {
     "wall": {

@@ -2,8 +2,8 @@
 
 **Date**: 2026-10-29 · **Leg**: HEAD side, merged gate tree
 **Tree**: merge `3d835d8ddae258fb6769b08be8c056dd8a72b7d4` (= `148a7b30d` + lane fix `441a1657d` "F4-A non-QueuePool shape guards")
-**Worktree**: /home/nea/ensemble-src-wt-tdbp-rehead (detached @ 3d835d8dd, porcelain clean at start)
-**Method**: identical to authoritative attempt-2 (fence: per-var `env -u` POSTGRES_×5 + DAEMON_PORT, `HOME=$(mktemp -d)`, `ENSEMBLE_SELF_ENV=dev`, certified interpreter /home/nea/ensemble-src/.venv/bin/python, `-q --tb=no -rfE --timeout=120`, `timeout 1500` per chunk, house tally-regex completion detection)
+**Worktree**: `<worktree>` (detached @ 3d835d8dd, porcelain clean at start)
+**Method**: identical to authoritative attempt-2 (fence: per-var `env -u` POSTGRES_×5 + DAEMON_PORT, `HOME=$(mktemp -d)`, `ENSEMBLE_SELF_ENV=dev`, certified interpreter `<canonical-venv>`, `-q --tb=no -rfE --timeout=120`, `timeout 1500` per chunk, house tally-regex completion detection)
 
 ## Census
 `31084/32158 tests collected (1074 deselected)` — EXACT match to expectation (fix touched no test files).
@@ -42,5 +42,5 @@
 
 ## Side effects
 - `install-audit.jsonl`: corpus run appended **+29 rows** (374 lines) — preserved at install-audit.jsonl.preserved + diff, worktree file restored via `git checkout --`; porcelain back to clean (only untracked artifacts under this dir + collect.rehead.txt).
-- Base worktree /home/nea/ensemble-src-wt-tdbp-base-r1: read-only respected (HEAD 19fc1…c8b unchanged, porcelain 0 before AND after legs).
+- Base worktree `<worktree>`: read-only respected (HEAD 19fc1…c8b unchanged, porcelain 0 before AND after legs).
 - Nothing committed, nothing pushed; gate worktree untouched; ports 9797/8088 never used; no processes killed.

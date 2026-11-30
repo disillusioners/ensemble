@@ -3,7 +3,7 @@
 **Date:** 2026-10-06
 **Branch:** `feature/fe-instance-id-click-copy` · implementation `4d245d39` → test-only `c5161d53` (+562/−0, 2 new test files)
 **Base:** `c55f2b0a` (= origin/latest tip at branch cut)
-**Worktree:** `/home/nea/ensemble-src-wt-fe-id-copy` (fenced `ENSEMBLE_SELF_ENV=dev`; `.env` untouched throughout)
+**Worktree:** `<worktree>` (fenced `ENSEMBLE_SELF_ENV=dev`; `.env` untouched throughout)
 **Worker instances:** recon `691906a3` · focus `eace45d9` · regression+attribution `19fbcac0`
 **VERDICT: ✅ PASS — merge-ready from testing. Zero branch-caused failures across focused e2e + scoped regression + 4-leg baseline attribution (10/10 reds base-attributed).**
 
@@ -22,13 +22,13 @@ FE-only change (5 impl files: instance-list html/ts, chat html/ts, new `instance
 |---|---|---|
 | Focus | snapshots-lane clone: new `playwright.copy-id.config.ts` reusing `boot-e2e-snapshots-daemon.sh` + `proxy.conf.snapshots.json` (BE :18279, FE :14199, disposable PG :15532) | Only in-tree lane with config-level `clipboard-read/write` permissions (`playwright.snapshots.config.ts:88`); self-contained disposable stack (dev DB untouched); runtime clipboard precedent `e2e/snapshots.spec.ts:481` |
 | Regression R1-R3 + baseline | dev lane (`playwright.config.ts`, BE :8079 via fenced worktree `dev.sh`, FE :4199 `ng serve`) | The habitat those specs were written for; manual bring-up mirroring config webServer blocks verbatim |
-| Baseline attribution | FE swap onto same :4199 from temp worktree `/tmp/ens-idcopy-base` @ `c55f2b0a`; BE reused (premise verified: diff frontend-only) | Branch↔base A/B with identical BE/DB/browser; `cp -al` hardlink node_modules (2s, shared inodes verified) |
+| Baseline attribution | FE swap onto same :4199 from temp worktree `<scratch>` @ `c55f2b0a`; BE reused (premise verified: diff frontend-only) | Branch↔base A/B with identical BE/DB/browser; `cp -al` hardlink node_modules (2s, shared inodes verified) |
 
 Mock lane rejected: `proxy.conf.mock.json` is a dead reservation (no committed mock-BE script). Serialization honored: one Playwright pack at a time.
 
 ## Pack 1 — Focused e2e `instance-id-copy.spec.ts` (snapshots lane): ✅ PASS
 
-`cd frontend && timeout 300 npx playwright test -c playwright.copy-id.config.ts e2e/instance-id-copy.spec.ts` — 1 passed + 1 documented skip, **71s**. Real API-created instance `d1870357-2b1b-4600-a6b6-abb61fb1fb3a` on the disposable BE.
+`cd frontend && timeout 300 npx playwright test -c playwright.copy-id.config.ts e2e/instance-id-copy.spec.ts` — 1 passed + 1 documented skip, **71s**. Real API-created instance `<uuid>` on the disposable BE.
 
 | # | Scenario | Evidence |
 |---|---|---|
@@ -85,7 +85,7 @@ Base-only drift (not a regression, not quarantined): `instances-state-cache-regr
 
 ## Teardown
 
-9 lane processes stopped (all cmdline-verified mine; graceful TERM; uvicorn `--timeout-graceful-shutdown 10` honored; 0 SIGKILL); :8079/:4199/:18279/:14199/:15532/:10080 unbound; `/tmp/ens-idcopy-base` worktree removed (hardlink-safe); other worktrees/ports untouched; **:8088 never connected/bound/killed** (status-checked only). Feature worktree intact @ `c5161d53`; 3 Playwright-regenerated PNG artifacts restored to committed state post-teardown.
+9 lane processes stopped (all cmdline-verified mine; graceful TERM; uvicorn `--timeout-graceful-shutdown 10` honored; 0 SIGKILL); :8079/:4199/:18279/:14199/:15532/:10080 unbound; `<scratch>` worktree removed (hardlink-safe); other worktrees/ports untouched; **:8088 never connected/bound/killed** (status-checked only). Feature worktree intact @ `c5161d53`; 3 Playwright-regenerated PNG artifacts restored to committed state post-teardown.
 
 ## Environment substitutions summary
 

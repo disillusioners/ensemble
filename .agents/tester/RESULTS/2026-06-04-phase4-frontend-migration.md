@@ -42,7 +42,7 @@
   - "Migration not available" state shown
   - Current database: `sqlite`, PostgreSQL configured: `no`
   - Required env vars listed
-- Screenshot saved: `/tmp/migration-evidence/migration-page.png`
+- Screenshot saved: `<scratch>`
 - All 5 migration API endpoints respond with valid JSON (verified via OpenAPI)
 
 ### ensure.md: ✅ PASS (from browser-test session)

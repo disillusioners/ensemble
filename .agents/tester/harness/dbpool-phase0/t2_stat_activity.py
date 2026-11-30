@@ -8,7 +8,7 @@ Sub-targets:
       backends under churn
   (e) whether idle_in_transaction_session_timeout actually fires
 
-Run:  /home/nea/ensemble-src/.venv/bin/python t2_stat_activity.py
+Run:  <canonical-venv> t2_stat_activity.py
 """
 
 from __future__ import annotations

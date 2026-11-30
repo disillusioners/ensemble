@@ -24,7 +24,7 @@ Full workspace viewer feature test warranted. This is a new feature spanning bac
 - **Pack**: workspace_guard_unit_test
 - **Worker**: workspace-guard-tests (eae6de83)
 - **Result**: ✅ PASS (48/48, 0.80s)
-- **Coverage**: Path resolution (resolve/resolve_strict modes), path traversal blocked (../../../etc/passwd, /etc/passwd), temp directory bypass blocked (/tmp/secret.txt), symlink containment, null byte handling, deleted workdir → 404 not 500, ignore patterns (.git, node_modules), depth limits
+- **Coverage**: Path resolution (resolve/resolve_strict modes), path traversal blocked (../../../etc/passwd, /etc/passwd), temp directory bypass blocked (`<scratch>`), symlink containment, null byte handling, deleted workdir → 404 not 500, ignore patterns (.git, node_modules), depth limits
 - **Warnings**: 2 PytestConfigWarning (unknown config options timeout/timeout_method — cosmetic)
 
 ## Backend Workspace API Tests

@@ -1,6 +1,6 @@
 # E2E Release Gate — Test Report
 Date: 2026-07-22 22:08–22:20 UTC
-Worker Instance: e2e-test-1-happy-path (7ece826f-7f9c-49ec-bf8d-59afdc198ac6)
+Worker Instance: e2e-test-1-happy-path (`<uuid>`)
 Skill: test-pack-execution
 
 ## Summary
@@ -31,7 +31,7 @@ Full E2E Release Gate — user explicitly requested "run e2e test in ensure.md".
 | E2E: 3-level cascade (leader→tester→staggered workers) | 52-53 | ✅ PASS |
 
 ### Prerequisites Met
-- ✅ Daemon running on localhost:8079 (./dev.sh, health=healthy, database=postgres)
+- ✅ Daemon running on `<host>`:`<port>` (./dev.sh, health=healthy, database=postgres)
 - ✅ SSL certs cleaned (unset SSL_CERT_FILE SSL_CERT_DIR before each run)
 - ✅ Timeout override: PYTEST_TIMEOUT=280 + --override-ini="timeout=280"
 - ✅ Queue cleanup: 0 pending jobs before each test

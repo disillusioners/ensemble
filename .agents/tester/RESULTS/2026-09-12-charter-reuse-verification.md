@@ -1,7 +1,7 @@
 # Charter Reuse — Final Verification Gate (generate_chart Iterative Refinement)
 
 **Date:** 2026-09-12 · **Gate:** final-shape verification
-**Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-charter-reuse`
+**Worktree:** `<abs-path>`
 **Branch:** `feature/generate-chart-charter-reuse`
 **Feature tip:** `438cdd20` (7-commit stack `25c56265..438cdd20` on base `bb060b08`; merge-base with latest = `a28ba9a5` side drift)
 **Gate-era commit added during verification:** `25053ca4` (quick fix, see §5)

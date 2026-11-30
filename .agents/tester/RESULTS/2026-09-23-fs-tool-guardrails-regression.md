@@ -41,7 +41,7 @@ Synthetic tree: 387 dirs / 4,216 files / 9.3MB in `data/fs-incident-20260923` (g
 - **glob_files**: 3,005 bounded entries in 104.8 ms; same exclusions; depth notice
 - **Refusals (both tools, both layers)**: bare-absolute-no-workdir → incident-referencing error; outside-workdir → "outside workspace boundary"
 - Notices verbatim: `⚠ Search incomplete: depth cap reached (10 levels); 3 oversized file(s) skipped (>1.4MB). Results may be incomplete — narrow the root or raise pattern specificity.` (cosmetic: 1.4MB = rounded display of the 1.5MB constant)
-- Script `/tmp/fs_incident_shape_20260923.py`; log `/tmp/fs_incident_shape_20260923.log`; cleanup verified
+- Script `<scratch>`; log `<scratch>`; cleanup verified
 
 ## 4. Edge/mocking audit (static, discovery worker)
 
@@ -65,6 +65,6 @@ Synthetic tree: 387 dirs / 4,216 files / 9.3MB in `data/fs-incident-20260923` (g
 
 ## 7. Artifacts
 
-- Base worktrees (left in place): `/tmp/ens-fsg-base`, `/tmp/ens-fsg-base-2` (detached @ 3c09c6ae)
-- Logs: `/tmp/iq_pack_run.log`, `/tmp/jq_pack_run.log{,2}`, `/tmp/integration_pack_run.log`, `/tmp/fsg_base{,2,3,4,5,6,6b}_run.log`, `/tmp/fsg_cand_tb{1,2}.log`, `/tmp/fs_incident_shape_20260923.log`
+- Base worktrees (left in place): `<scratch>`, `<scratch>` (detached @ 3c09c6ae)
+- Logs: `<scratch>`, `<scratch>{,2}`, `<scratch>`, `<scratch>{,2,3,4,5,6,6b}_run.log`, `<scratch>{1,2}.log`, `<scratch>`
 - Worktree hygiene: main tree on `feature/fs-tool-guardrails` @ 948c0f06 throughout; zero commits made by this gate (report-only arc)

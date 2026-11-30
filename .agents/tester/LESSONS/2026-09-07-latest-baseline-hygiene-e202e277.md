@@ -25,7 +25,7 @@
 
 ## Why P-10 showed a "FAIL-signature shift"
 
-Baseline (2026-09-03) 14F healed; these 12 appeared. The rotation is fixture-mask churn (e.g. sqlite-migration error class surfacing differently as fixtures/config defaults evolved on latest), not branch behavior. Adjudication protocol: disposable worktree at merge-base + `daemon.__file__` isolation proof + 3× solo at HEAD; worktrees under `/tmp/ens-mt-base*` and removed after.
+Baseline (2026-09-03) 14F healed; these 12 appeared. The rotation is fixture-mask churn (e.g. sqlite-migration error class surfacing differently as fixtures/config defaults evolved on latest), not branch behavior. Adjudication protocol: disposable worktree at merge-base + `daemon.__file__` isolation proof + 3× solo at HEAD; worktrees under `<scratch>*` and removed after.
 
 ## Disposition
 

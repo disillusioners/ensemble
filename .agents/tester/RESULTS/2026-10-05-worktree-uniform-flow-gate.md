@@ -1,10 +1,10 @@
 # Test Report: worktree-uniform-flow commission — FINAL gate @ bf827ee6
 
 Date: 2026-10-05 (UTC)
-Branch: `feature/worktree-uniform-flow` (worktree `/home/nea/ensemble-src-wt-uniform-flow`), base `39036550`, 7 commits.
+Branch: `feature/worktree-uniform-flow` (worktree `<worktree>`), base `39036550`, 7 commits.
 Worker instances:
-- `f1c38926-413c-4de9-a8ea-d4d8347e820f` (wtgate-static-t2) — static gates + pre-merge evidence, no skill loaded
-- `d047412c-c4a3-438e-a790-810082b059bb` (wtguard-empirical-t1) — empirical guard pack, `load_skill=test-pack-execution`
+- `<uuid>` (wtgate-static-t2) — static gates + pre-merge evidence, no skill loaded
+- `<uuid>` (wtguard-empirical-t1) — empirical guard pack, `load_skill=test-pack-execution`
 
 ## Overall Verdict: ✅ READY
 
@@ -14,12 +14,12 @@ Worker instances:
 - T3 evidence: captured; scratch cleanup confirmed by both workers
 - Quick fixes applied: 0 (evidence-only gate — no code modified by gate)
 - Quarantined tests affected: 0
-- Safety: no daemon boot, no port binds (only pre-existing listeners 5432/8079/7979/9797/7456/22/53 observed), no DB contact, no writes to either checkout, `rm` confined to /tmp scratch dirs (both removed, evidence captured)
+- Safety: no daemon boot, no port binds (only pre-existing listeners 5432/8079/7979/9797/7456/22/53 observed), no DB contact, no writes to either checkout, `rm` confined to `<scratch>` scratch dirs (both removed, evidence captured)
 
 ### Scope Decision
 Change set = 11 files (10 prompt/doc `.md` + `dev.sh`), ZERO `daemon/` code. From ensure.md Core only the `dev.sh` static check is in blast radius. `concurrency_atomic_unit_test` + async-await greps map to daemon code — untouched, scoped out. Release Gate (daemon-boot E2E) not warranted: docs + shell-guard change, no daemon/architecture change; additionally this commission explicitly forbids boot (see Improvement Notices).
 
-### T1 — dev.sh guard empirical behavior (scratch /tmp repos/worktrees only)
+### T1 — dev.sh guard empirical behavior (scratch `<scratch>` repos/worktrees only)
 Guard block at `dev.sh:66-104`; load-bearing: linked-worktree detection `git rev-parse --git-dir` vs `--git-common-dir` (l.85-91), fence regex l.94 `^[[:space:]]*([[:space:]]*export[[:space:]]+)?ENSEMBLE_SELF_ENV[[:space:]]*=[[:space:]]*[^[:space:]#]+`, refuse+exit 1 l.95-100, warn+proceed l.103.
 
 | Test | Expected | Observed | Verdict |
@@ -53,19 +53,19 @@ Method: allow-cases aborted via natural module-miss (dev.sh uses `$PYTHON -m uvi
 
 ### T3 — Evidence
 - Pre-merge snapshot: `status --porcelain` = 0 bytes (clean); HEAD = `bf827ee61a32b455c4e63ca82ed04e9a6236f359`; 7 commits listed (`3f931242`…`bf827ee6`); `worktree list` (from main checkout) shows uniform-flow @ bf827ee6 AND wt-durability @ 3a2bbdf8 registered (19 entries).
-- Scratch cleanup: static worker `/tmp/wtgate-static-wtuf-905853` removed (ls → ENOENT evidence); T1 worker `/tmp/wtgate-t1-906070` + sentinel removed; `pgrep -af uvicorn` empty; `ss -ltn` = pre-existing listeners only.
+- Scratch cleanup: static worker `<scratch>` removed (ls → ENOENT evidence); T1 worker `<scratch>` + sentinel removed; `pgrep -af uvicorn` empty; `ss -ltn` = pre-existing listeners only.
 
 ### ensure.md Validation Results (scoped)
 - **Critical**: dev.sh static check PASS. "No regressions in changed packs" → the only executable surface changed is `dev.sh`, covered by the T1 ad-hoc pack (PASS); `concurrency_atomic_unit_test` maps to daemon code (out of blast radius). No ensure.md critical failures.
 - **Release Gate**: not run — not warranted by blast radius AND commission forbids boot.
 
 ### ensure.md Improvement Notices
-- ⚠️ Release-Gate prerequisites ("Daemon running: `./dev.sh`", health at `localhost:8079`) contradict this commission's absolute no-boot/no-port constraint. Intent honored MY way: dev.sh's decision paths (guard allow/refuse/warn) exercised empirically T1.1–T1.6 with fail-closed aborts BEFORE uvicorn; zero port binds. Suggested ensure.md addition: a "no-boot commission" variant note (guard-level validation acceptable when the change set is dev.sh-only and boot is forbidden).
+- ⚠️ Release-Gate prerequisites ("Daemon running: `./dev.sh`", health at `<host>:<port>`) contradict this commission's absolute no-boot/no-port constraint. Intent honored MY way: dev.sh's decision paths (guard allow/refuse/warn) exercised empirically T1.1–T1.6 with fail-closed aborts BEFORE uvicorn; zero port binds. Suggested ensure.md addition: a "no-boot commission" variant note (guard-level validation acceptable when the change set is dev.sh-only and boot is forbidden).
 
 ### Improvement Notices for commission owner (non-blocking, 🟢)
 1. **Fence marker comment not load-bearing**: `giter/workflow.md:80-84` mandates marker comment + assignment; dev.sh regex (l.94) checks ONLY the assignment line — a marker-less fence boots. Permissive direction, giter's write path emits both lines. Suggest: tighten regex to require the marker OR reword workflow.md ("marker comment is human-readable documentation; the assignment is the machine check").
 2. **Sourcing layer fails closed on spaced forms**: `set -a; source .env` (dev.sh:57-64) runs BEFORE the guard and bash-rejects `export X = Y` (spaces around `=`). Guard regex itself accepts it (T1.5 v3). Fail-closed (exit 1, no boot), giter never emits that form. Suggest: document that fence lines must be shell-sourceable, or tolerate source errors deliberately.
-3. T1 pack was an ad-hoc one-shot commission gate (harness lived in /tmp, deliberately NOT registered in PACKS.md — ephemeral by design). No PACKS.md update made.
+3. T1 pack was an ad-hoc one-shot commission gate (harness lived in `<scratch>`, deliberately NOT registered in PACKS.md — ephemeral by design). No PACKS.md update made.
 
 ### Gaps
 None. All dispatched packs reported; no re-dispatch needed; no incomplete nodes.

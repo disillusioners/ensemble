@@ -1,14 +1,14 @@
 # Group-Chat P5 — Independent Tester Gate (FULL/REGRESSION + behavior)
 
 - **Lane**: `feature/group-chat-p5` @ **`77a869057`** (11 commits from base: implementation `9dbcebe1d` + tidier folds `db54b61f5` + honesty micro-lane `77a869057`) · base **`adbc7bf21`** (= `origin/latest`, P3 merge; verified)
-- **Worktree**: `/home/nea/ensemble-src-wt-group-chat-p5` (fenced `.env` mode 600, `POSTGRES_DB=ensemble_dev` @127.0.0.1:5432, `DAEMON_PORT=8079`, `ENSEMBLE_SELF_ENV=dev`, Python 3.14.7 / pytest 9.0.2). Porcelain empty before/after every leg; HEAD unmoved; **no commits, no edits, no fixes** (validate-only).
+- **Worktree**: `<worktree>` (fenced `.env` mode 600, `POSTGRES_DB=ensemble_dev` @`<host>`:`<pg-port>`, `DAEMON_PORT=8079`, `ENSEMBLE_SELF_ENV=dev`, Python 3.14.7 / pytest 9.0.2). Porcelain empty before/after every leg; HEAD unmoved; **no commits, no edits, no fixes** (validate-only).
 - **Gate tier**: **TIER-2 mechanically** — `daemon/manager.py` in the diff (+ `daemon/tools/_tool_registry.py`, `daemon/tools/room.py`, and **`daemon/loader.py`** — a boot-path seam NOT in the 6-seam list but touched; treat as Tier-2-relevant). Floor = dual-side `tests/unit` (P1/P2/P3 precedent).
 - **VERDICT: ❌ FAIL** — two independent blocking findings:
   1. **R-1 (regression): NET-NEW = 12 deterministic lane-attributable reds** (green at BASE, F/F/F at HEAD). Root cause = the lane's own data changes: 8 agents' `meta.json` `"room"` grants + the new privileged category, with the committed tool-category artifact left stale and 3 committed order/exact-set pins unupdated.
   2. **B-1 (behavior): the joined-room digest block loses its REQUIRED content under an unbounded room name** — name ≥3362 chars (or ~700 chars of `&`, escape expands 6×) silently voids RECENT → ROSTER → guidelines in every turn's block; delivered 4029 vs body-cap 4000. Live path (`room_create` has no name length/charset cap). Contradicts `architecture-recommendation.md:181` (required block content) + `decisions.md:60` ("system message = guidelines + short digest ONLY"). The lane's own A-P5-15 (`decisions.md:405`) already records the unsanitized room name as a live surface.
 - **Everything else PASS or NOTE** — FULL/REGRESSION accounting closed exactly on all 10 legs; behavior 4/6 legs fully PASS + 2 with the findings above; packs/ensure.md all green (quarantine-adjudicated); pre-existing-red ledger documented.
 - **Workers** (14 dispatches: 13 legs + 2 focused corroborations, 0 re-dispatches, 0 worker failures): gc-p5-infra `6a00efc3` · gc-p5-regbase `0fe67744` · gc-p5-reghead `1ec71b95` · gc-p5-digesteq `8ba4914d` · gc-p5-cat23 `9d325360` · gc-p5-verbs-a `2f7963db` · gc-p5-verbs-b `3ed663d7` · gc-p5-digestblk `7c8ab9c5` · gc-p5-warnid `23ef1cc2` · gc-p5-spot `fe5d0b96` · gc-p5-caprace `87e4216b` · gc-p5-f2confirm `8c47db62` · gc-p5-packs `bd8cb389`.
-- **Evidence root**: `/tmp/gc_p5_gate/{infra,base_leg,head_leg,digesteq,cat23,verbs_a,verbs_b,digestblock,warnid,spot,caprace,f2confirm,packs}/`.
+- **Evidence root**: `<scratch>{infra,base_leg,head_leg,digesteq,cat23,verbs_a,verbs_b,digestblock,warnid,spot,caprace,f2confirm,packs}/`.
 
 ## Scope Decision
 
@@ -60,7 +60,7 @@ Arithmetic exact (212+37=249; 212+47=259); per-leg junit F+E == digest count on 
 | # | id | signature |
 |---|---|---|
 | 1 | `tests/unit/tools/test_tool_category_artifact.py::TestToolCategoryArtifact::test_artifact_covers_every_registered_category` | `categories missing from the artifact: ['room']` |
-| 2 | `tests/unit/tools/test_tool_category_artifact.py::TestToolCategoryArtifact::test_artifact_is_generated_from_the_tool_registry` | artifact drifted — the pin prints the regeneration command (`ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=/tmp/tool-categories.json` + bump `VOCABULARY_VERSION`) |
+| 2 | `tests/unit/tools/test_tool_category_artifact.py::TestToolCategoryArtifact::test_artifact_is_generated_from_the_tool_registry` | artifact drifted — the pin prints the regeneration command (`ENSEMBLE_REGENERATE_TOOL_CATEGORY_ARTIFACT=<scratch>` + bump `VOCABULARY_VERSION`) |
 | 3 | `tests/unit/test_video_capturer_agent.py::TestToolAllowContract::test_allow_exact_set_and_order` | `tools.allow drifted — expected [… 'nest-report']` |
 | 4 | `tests/unit/test_video_capturer_agent.py::TestToolAllowContract::test_nest_report_is_last` | `assert 'room' == 'nest-report'` |
 | 5 | `tests/unit/test_video_editor_agent.py::TestToolAllowContract::test_allow_exact_set_and_order` | same |
@@ -155,7 +155,7 @@ Registered `gc_p5_room_family` + the gate legs (§ PACKS.md top block). Invocati
 ## 9. Process notes
 
 - Validate-only honored end-to-end: worktree porcelain 0 at every leg start/end; HEAD `77a869057` unmoved; no commits/edits/checkouts. Two workers self-disclosed and fully reverted incidental probe contamination (shared `public` tables; rows deleted, counts verified back to baseline).
-- Fences: every leg fail-closed dev-only (`ensemble_dev` @127.0.0.1:5432, `ENSEMBLE_SELF_ENV=dev`), per-variable scrubs (never `env -u POSTGRES_*`), zero leftover schemas, zero `ensemble_prod`/`:9797`/`:8088` contact, no secrets in any artifact (scan clean).
+- Fences: every leg fail-closed dev-only (`ensemble_dev` @`<host>`:`<pg-port>`, `ENSEMBLE_SELF_ENV=dev`), per-variable scrubs (never `env -u POSTGRES_*`), zero leftover schemas, zero `ensemble_prod`/`:9797`/`:8088` contact, no secrets in any artifact (scan clean).
 - Tester docs written by this gate (uncommitted — merge lane owns commits): `RESULTS/2026-11-16-group-chat-p5-tester-gate.md` (new), `PACKS.md` (gate section + `gc_p5_room_family` row), `QUARANTINE.md` (+1 consolidated row).
 
 
@@ -163,7 +163,7 @@ Registered `gc_p5_room_family` + the gate legs (§ PACKS.md top block). Invocati
 
 ## 10. FOCUSED RE-GATE @ `345420588` (2026-11-16; fixes `2ccd579e0` + `345420588` on `77a869057`) — **✅ PASS-WITH-NOTES, both blockings CLOSED, phase axis CLOSED**
 
-3 legs (gc-p5-regate-b1 `3620d86f` · gc-p5-regate-b2 `e32b36dd` · gc-p5-regate-rerun `67198d24`); evidence `/tmp/gc_p5_regate/{b1,b2,rerun}/`; porcelain = exactly the tester's 3 own artifacts before/after; fence dev-only on every run (ambient `ENSEMBLE_SELF_ENV=live` re-pinned per-variable); validate-only (all counter-mutations in-memory / /tmp HEAD copies; worktree untouched).
+3 legs (gc-p5-regate-b1 `3620d86f` · gc-p5-regate-b2 `e32b36dd` · gc-p5-regate-rerun `67198d24`); evidence `<scratch>{b1,b2,rerun}/`; porcelain = exactly the tester's 3 own artifacts before/after; fence dev-only on every run (ambient `ENSEMBLE_SELF_ENV=live` re-pinned per-variable); validate-only (all counter-mutations in-memory / `<scratch>` HEAD copies; worktree untouched).
 
 ### B1 (R-1) — CLOSED
 - **Artifact**: count **66**, `vocabulary_version` **11**, `room` present; live-registry cross-check = 4 tools exactly. **Regeneration provenance**: pin's own command → regen file **byte-identical** (sha256 `66832459…` both) ⇒ machine-generated, no hand-edit.

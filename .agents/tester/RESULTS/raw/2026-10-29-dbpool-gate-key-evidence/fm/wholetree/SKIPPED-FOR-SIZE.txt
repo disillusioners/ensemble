@@ -1,4 +1,4 @@
-# FM4: full chunk logs remain only under /tmp/tdbp-fm4/ (interim; /tmp is ephemeral). tails+sha256 carried here.
+# FM4: full chunk logs remain only under <scratch> (interim; <scratch> is ephemeral). tails+sha256 carried here.
 bf967b050c972592fb972116c0713ec16b0975947163f13c46d669374529b0ec  chunk_000.full.log
 abf0ed56314746e5b1bc62600f2c73715c3ee43b9b21f4eb476ccf5d0bf482f5  chunk_001.full.log
 a55383794613df924864bb3365eea3f6a44d80debf9bf679d4123af594ab6152  chunk_002.full.log

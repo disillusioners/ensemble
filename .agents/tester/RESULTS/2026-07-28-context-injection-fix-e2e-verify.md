@@ -18,7 +18,7 @@ The bug (commit `cc9ea7cc` flipped the default to `human_messages` but the gate 
 
 ## Verification Method
 
-1. Daemon already running on `localhost:8079` with fixed code (`latest` @ `78338bb4`)
+1. Daemon already running on `<host>:<port>` with fixed code (`latest` @ `78338bb4`)
 2. 9 instances created via API: 3× developer, 3× reviewer, 3× planner (all root instances, project=`39ed737e-...`)
 3. Each sent `"What context do you have?"`
 4. After ~20 min, fetched `GET /api/instances/{id}/messages` and inspected message structure
@@ -107,7 +107,7 @@ All 4 instances that started graph execution show the **identical injection patt
 
 ## Project ID Discrepancy (Note)
 
-The task specified `project_id=83da04de-a410-4fb5-9e92-251a99d28a52` (from the project metadata). However, the running daemon's DB resolved the "agents-ensemble" project to `39ed737e-f106-4b1a-beb4-667c1c887918`. The script adapted to use the DB-resolved ID so the project context would have real content. This discrepancy is a KB/DB sync issue, unrelated to the context injection fix.
+The task specified `project_id=<uuid>` (from the project metadata). However, the running daemon's DB resolved the "agents-ensemble" project to `<uuid>`. The script adapted to use the DB-resolved ID so the project context would have real content. This discrepancy is a KB/DB sync issue, unrelated to the context injection fix.
 
 ---
 

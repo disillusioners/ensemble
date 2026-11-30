@@ -2,7 +2,7 @@
 
 - **Date:** 2026-09-05 (run window ~07:40–08:16 UTC)
 - **Branch:** `feature/fix-context-message-identity` @ `00e2a814` (commits `9674b95b` + `33d65e5a` + `00e2a814`; base `5d7a0695`)
-- **Supersedes/completes:** the premature verification attempt whose only surviving artifacts were `RESULTS/2026-09-05-completion-regression-verification.log` (pack PASS at HEAD, re-confirmed below) and the PRE-fix diagnosis set `/tmp/stale-repro/` + `RESULTS/2026-09-05-stale-messages-revive-repro.md` (recipe reused for criterion E). The premature tester's claimed "criterion B PASS" and "D-202 A/B evidence" had **no on-disk post-fix artifacts** — both were **re-verified fresh** here.
+- **Supersedes/completes:** the premature verification attempt whose only surviving artifacts were `RESULTS/2026-09-05-completion-regression-verification.log` (pack PASS at HEAD, re-confirmed below) and the PRE-fix diagnosis set `<scratch>` + `RESULTS/2026-09-05-stale-messages-revive-repro.md` (recipe reused for criterion E). The premature tester's claimed "criterion B PASS" and "D-202 A/B evidence" had **no on-disk post-fix artifacts** — both were **re-verified fresh** here.
 - **Mode:** verification-only. ZERO code modifications (main worktree byte-identical before/after every dispatched job; two disposable base-attribution worktrees created and force-removed). Dev env only: BE :8079, FE :4199. Prod 9797 + 8088 untouched.
 - **Workers:** 20 (IDs in §Worker Ledger)
 
@@ -12,7 +12,7 @@
 
 ## Environment Proof
 
-- **Dev daemon provably on HEAD `00e2a814`:** booted 13:41:16 +0700 (`lsof` PID 4368/4370, `uvicorn daemon.api:app --port 8079`), AFTER last commit 13:31:30, with zero daemon-code dirt in the tree; `/livez` → `{"status":"alive","version":"0.12.0"}`. Criterion A's "restarted on branch code" precondition satisfied by this boot (evidence: repo `data/logs/ensemble.log:15976` `Creating PostgreSQL engine: localhost:5432/ensemble_dev` at 13:41:19).
+- **Dev daemon provably on HEAD `00e2a814`:** booted 13:41:16 +0700 (`lsof` PID 4368/4370, `uvicorn daemon.api:app --port 8079`), AFTER last commit 13:31:30, with zero daemon-code dirt in the tree; `/livez` → `{"status":"alive","version":"0.12.0"}`. Criterion A's "restarted on branch code" precondition satisfied by this boot (evidence: repo `data/logs/ensemble.log:15976` `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev` at 13:41:19).
 - **FE restarted for guaranteed post-fix bundle:** old `ng serve` PID 86290 → new PID 16278 (started 14:54:55), verified-safe kill (port 4199 + command check only; 8079/8088/9797 never touched).
 - **Known allowlist honored:** fresh-SQLite migration TRAP (`test_progressive_dispatch.py`) not re-run (disclosed allowlist); the ~19 disclosed proactive-compaction/dispatch-area failures sit in partitions not in this gate's pack set, and the two partitions that WERE run (`loose_s_z`, `loose_a_d`) were adjudicated node-for-node (below).
 
@@ -22,19 +22,19 @@
 
 Fresh project `stale-fix-verify-E1` (`f0a50cbf`, blueprint_active=true, blueprints initialized). Two independent first-context instances, same query.
 
-**T1** `24931842-be68-4978-ae01-c5ae9353436f` (artifact `/tmp/fixverify-a/E1_T1_id_compare.json`):
+**T1** `<uuid>` (artifact `<scratch>`):
 
 | row | context_kind/role | SSE id | GET id | MATCH |
 |---|---|---|---|---|
-| injected | project / user | `6a46f1e1-dc59-4cb4-90b0-d1855ab09393` | `6a46f1e1-dc59-4cb4-90b0-d1855ab09393` | ✓ |
-| user query | — / user | `45fd3415-536f-4faa-bfab-6a21d1af2a66` | `45fd3415-536f-4faa-bfab-6a21d1af2a66` | ✓ |
+| injected | project / user | `<uuid>` | `<uuid>` | ✓ |
+| user query | — / user | `<uuid>` | `<uuid>` | ✓ |
 
-**T2** `784bc8c4-1c8e-4360-932f-31488bbfda0f` (artifact `A2_T2_id_compare.json`):
+**T2** `<uuid>` (artifact `A2_T2_id_compare.json`):
 
 | row | context_kind/role | SSE id | GET id | MATCH |
 |---|---|---|---|---|
-| injected | project / user | `64ae5d2f-71e2-4b46-b241-07685e078893` | `64ae5d2f-71e2-4b46-b241-07685e078893` | ✓ |
-| user query | — / user | `e438352f-e745-4e9b-921e-04ff86e9f409` | `e438352f-e745-4e9b-921e-04ff86e9f409` | ✓ |
+| injected | project / user | `<uuid>` | `<uuid>` | ✓ |
+| user query | — / user | `<uuid>` | `<uuid>` | ✓ |
 
 Cross-check: per-instance fresh ids (T1≠T2 on both rows) — no stale reuse. Pre-fix contrast (from diagnosis): same flow produced SSE `49a48c71…` vs GET `15105d45…` and SSE `6a7f72c7…` vs GET `090f513c…` — **the mismatch class is gone**.
 
@@ -49,7 +49,7 @@ Instance `a1aaaf59` (project `91178018`): turn 1 blueprint-matching query → dr
 | Reload-equivalent stability | ✅ | GET_post == GET_reload (27==27 rows, identical signatures); **all 25 pre-block message_ids identical across pre/post/reload — zero re-mints** |
 | SSE revive stream | ✅ | 1 `user_message` event (the revive msg); **0** events with `injected_message:true` (no old-context re-emit) |
 
-**Browser-level (Playwright headless Chromium, post-restart FE):** pre-reload 19 bubbles → post-reload 19 bubbles, **ORDER MATCH: true** (index 0 = preserved turn-1 SYSTEM CONTEXT; 17/18 = revive user/assistant). Screenshots `/tmp/fixverify-b/fe_B1_{pre,post}_reload.png`. No stale block above the new message; nothing vanished.
+**Browser-level (Playwright headless Chromium, post-restart FE):** pre-reload 19 bubbles → post-reload 19 bubbles, **ORDER MATCH: true** (index 0 = preserved turn-1 SYSTEM CONTEXT; 17/18 = revive user/assistant). Screenshots `<scratch>{pre,post}_reload.png`. No stale block above the new message; nothing vanished.
 
 ## Criterion C — Legacy rows protected — ✅ PASS (with 1 informational residual)
 
@@ -67,9 +67,9 @@ Named fixtures `d88c5917/4e0e2bb6/07b27d8b/6a7f72c7` were **404-gone** (dev DB c
 
 ## Criterion D — Quick-display regression — ✅ PASS
 
-- **Jest (targeted, 192/192):** `mergeMessagesById — merge order (stale-message fix, 2026-09-05)` 4/4 incl. *preserves server array order through a post-send refetch — an old row re-stamped LATER than the new message must NOT jump above it*; `user_message dedup` 3/3 incl. *preserves ARRAY/ARRIVAL order regardless of created_at (no re-sort)*; optimistic/pending set green (*provisional → SSE echo → refetch keeps ONE confirmed bubble in its send position*; *pending stays cleared after both arrival orders*; *NOT evict aged pending on optimistic-append MIN-5*). Logs `/tmp/fva-fejest-{targeted,full}.log`.
+- **Jest (targeted, 192/192):** `mergeMessagesById — merge order (stale-message fix, 2026-09-05)` 4/4 incl. *preserves server array order through a post-send refetch — an old row re-stamped LATER than the new message must NOT jump above it*; `user_message dedup` 3/3 incl. *preserves ARRAY/ARRIVAL order regardless of created_at (no re-sort)*; optimistic/pending set green (*provisional → SSE echo → refetch keeps ONE confirmed bubble in its send position*; *pending stays cleared after both arrival orders*; *NOT evict aged pending on optimistic-append MIN-5*). Logs `<scratch>{targeted,full}.log`.
 - **Browser live:** send via UI → optimistic bubble appears at index 19 (END, not above block 0) → settles at 21 bubbles with reply "pong"; message text appears **exactly once** (no duplication). Screenshots `fe_D_{optimistic,settled}.png`.
-- **D-202 disposition (honest salvage finding):** the prior tester's D-202 content and A/B evidence **did not survive** — all `/tmp/stale-repro` captures are pre-fix raw evidence (10:44–11:26, before the 12:07+ fix commits) and no `D-202` string exists anywhere in `.agents/tester/` or `/tmp`. Fresh re-derivation of the quick-display surface found **zero defects** (jest + live clean), so nothing required pre-existing attribution; the prior attribution claim is neither contradicted nor confirmable — documented rather than fabricated.
+- **D-202 disposition (honest salvage finding):** the prior tester's D-202 content and A/B evidence **did not survive** — all `<scratch>` captures are pre-fix raw evidence (10:44–11:26, before the 12:07+ fix commits) and no `D-202` string exists anywhere in `.agents/tester/` or `<scratch>`. Fresh re-derivation of the quick-display surface found **zero defects** (jest + live clean), so nothing required pre-existing attribution; the prior attribution claim is neither contradicted nor confirmable — documented rather than fabricated.
 
 ## Criterion E — Repro recipe re-run post-restart — ✅ PASS
 
@@ -86,7 +86,7 @@ Exact recipe from `RESULTS/2026-09-05-stale-messages-revive-repro.md` executed a
 | `c2_messaging_lifecycle_unit_test` | PASS | 62P/14S (baseline-exact) | 7.1s |
 | `instance_messaging_regression_test` | PASS | 28/28 | 0.9s |
 | `wc_wake_d1_w5_pairing_unit_test` (incl. branch-NEW W5 file, 14 tests) | PASS | 57/57 | 1.1s |
-| AD-HOC `identity_fix_injection_graph` (/tmp-resident; `tests/test_injection_graph.py` +329 branch lines are in NO registered pack) | PASS | 42/42 | 0.8s |
+| AD-HOC `identity_fix_injection_graph` (`<scratch>`-resident; `tests/test_injection_graph.py` +329 branch lines are in NO registered pack) | PASS | 42/42 | 0.8s |
 | `compaction_unit_test` | PASS | 325/325 | 9.5s |
 | `completion_regression` (prior tester's surviving artifact, re-confirmed at HEAD) | PASS | 96P/37S/1D | 2.6s |
 | `core_unit_test` (persistence: `test_persistence.py` **all PASS** incl. +29 branch lines) | FAIL 4 | 715P/30S/4F | 19.6s |
@@ -99,7 +99,7 @@ Exact recipe from `RESULTS/2026-09-05-stale-messages-revive-repro.md` executed a
 
 | Partition | Observed | Baseline | Adjudication |
 |---|---|---|---|
-| `regression_unit_loose_s_z` | 1,044 → 973P/58F/2E/11S | ledger 1,036 → 971P/52F/2E (4-gate stable) | **0 branch-caused NEW.** Watchover 47-family + 5 singles + webfetch 2E exact. The 6-node `test_task_reconciliation` family (the "loose-s_z partition adjudication" left outstanding) — **sealed PRE-EXISTING at base**: full partition at `5d7a0695` in isolated worktree → **58F == 58F node-for-node fingerprint**, same 6 nodes, same `TypeError: Logger._log() got an unexpected keyword argument 'work_id'/'count'`. Solo runs pass BOTH sides (13/13) → family is environmentally gated (xdist sibling arms `daemon.*` logger ≤ INFO, defeating the `isEnabledFor` short-circuit). HEAD delta vs base = exactly **+1 passing test** (branch's `test_utils.py::test_serialize_message_mints_id_once_for_id_less_message` ✓). +7 collected drift = latest-side, sealed not-branch-owned. Logs `/tmp/fvb-loosesz.log`, `/tmp/ab-sz-{base,base-solo,head-solo}.log` |
+| `regression_unit_loose_s_z` | 1,044 → 973P/58F/2E/11S | ledger 1,036 → 971P/52F/2E (4-gate stable) | **0 branch-caused NEW.** Watchover 47-family + 5 singles + webfetch 2E exact. The 6-node `test_task_reconciliation` family (the "loose-s_z partition adjudication" left outstanding) — **sealed PRE-EXISTING at base**: full partition at `5d7a0695` in isolated worktree → **58F == 58F node-for-node fingerprint**, same 6 nodes, same `TypeError: Logger._log() got an unexpected keyword argument 'work_id'/'count'`. Solo runs pass BOTH sides (13/13) → family is environmentally gated (xdist sibling arms `daemon.*` logger ≤ INFO, defeating the `isEnabledFor` short-circuit). HEAD delta vs base = exactly **+1 passing test** (branch's `test_utils.py::test_serialize_message_mints_id_once_for_id_less_message` ✓). +7 collected drift = latest-side, sealed not-branch-owned. Logs `<scratch>`, `<scratch>{base,base-solo,head-solo}.log` |
 | `regression_unit_loose_a_d` | 1,052 → 1019P/10F/21E/2S | ledger 1,050 → 1,017P/10F/21E | **0 NEW** — `api_module_is_small` + coder/devops misc ×9 + slash/blueprint fixture-drift ×21E, exact family match; branch-owned `test_context_messages.py` all PASS in-partition; +2/+2 collected/passed reconciled |
 
 ### All non-green nodes attributed (worktree A/B at base `5d7a0695`, main worktree untouched)
@@ -120,7 +120,7 @@ Exact recipe from `RESULTS/2026-09-05-stale-messages-revive-repro.md` executed a
 2. 🟢 Test-debt cluster (pre-existing, sealed): `test_api` AsyncMock drift ×2; `test_agents_api` hardcoded-count ×2; `test_migration_api_comprehensive` skip-vs-pass ×1; `test_models` error-codes drift ×1. None touch branch scope.
 3. 🟢 Accepted residual confirmed empirically: legacy pre-fix rows can have `created_at` refreshed on revive (id/content unchanged; order server-derived). FE no longer re-sorts by `created_at`, so no user-visible time-travel (proven by criterion C + jest merge-order specs).
 4. 🟢 Browser console noise unrelated to fix: CSP iframe block (`plane.ensem.dev`), SSE reconnect notices.
-5. 🟢 Registered-pack gap: `tests/test_injection_graph.py` (this branch's heaviest test additions, +329 lines) is in NO registered pack — covered this run by /tmp ad-hoc pack. Recommend registering `identity_fix_injection_graph` (repo-side) as follow-up.
+5. 🟢 Registered-pack gap: `tests/test_injection_graph.py` (this branch's heaviest test additions, +329 lines) is in NO registered pack — covered this run by `<scratch>` ad-hoc pack. Recommend registering `identity_fix_injection_graph` (repo-side) as follow-up.
 
 ## Gaps
 
@@ -133,7 +133,7 @@ Exact recipe from `RESULTS/2026-09-05-stale-messages-revive-repro.md` executed a
 
 | Worker | ID | Scope |
 |---|---|---|
-| env-recon-salvage | d90ee7ca | git/daemon/FE state, /tmp salvage, legacy DB |
+| env-recon-salvage | d90ee7ca | git/daemon/FE state, `<scratch>` salvage, legacy DB |
 | f-test-discovery | 2f0d73f4 | change-set → pack map |
 | live-A-E | 40fbd3ae | criteria A + E + negative control |
 | live-B-C | 40683709 | criteria B + C + browser B/D + FE restart |
@@ -183,14 +183,14 @@ Exact recipe from `RESULTS/2026-09-05-stale-messages-revive-repro.md` executed a
 | Suite | Result | Disposition |
 |---|---|---|
 | `compaction_unit_test` (325) | **325/325 PASS** | A/B not triggered — clean |
-| `tests/test_injection_compaction.py` | 6P/**1F** — `TestProactiveCompactionPreservesInjection::test_all_injected_messages_skips_compaction` expects `CompactionResult is None` but the `compaction.py:2009` anti-refire skip returns a result (`skipping: every message carries injected_message flag … anti-refire stamp engaged`) | **A/B-sealed IDENTICAL at `e14f09f9`** (1F/6P, same node, same assertion, same WARNING; disposable worktree, removed) → **ctx-limit/latest-side, NOT ours — REPORT, not blocker**. Belongs to the proactive-compaction soak family ("skipped_injections_dominate"); recommend re-baseline/quarantine on `latest` — and note `9674b95b` (this branch) is the fix candidate under review for that live behavior. Logs `/tmp/ig-injcomp.log`, `/tmp/ig-ab-injc.log` |
+| `tests/test_injection_compaction.py` | 6P/**1F** — `TestProactiveCompactionPreservesInjection::test_all_injected_messages_skips_compaction` expects `CompactionResult is None` but the `compaction.py:2009` anti-refire skip returns a result (`skipping: every message carries injected_message flag … anti-refire stamp engaged`) | **A/B-sealed IDENTICAL at `e14f09f9`** (1F/6P, same node, same assertion, same WARNING; disposable worktree, removed) → **ctx-limit/latest-side, NOT ours — REPORT, not blocker**. Belongs to the proactive-compaction soak family ("skipped_injections_dominate"); recommend re-baseline/quarantine on `latest` — and note `9674b95b` (this branch) is the fix candidate under review for that live behavior. Logs `<scratch>`, `<scratch>` |
 
 ### T3 — FE
-- Jest targeted: **192/192 PASS** — `mergeMessagesById — merge order (stale-message fix, 2026-09-05)` 4/4; `user_message dedup` 3/3 (incl. *preserves ARRIVAL order regardless of created_at*); optimistic/TOCTOU/MIN-2/3/5 sets green. `tsc --noEmit` → **0 diagnostics**. Logs `/tmp/ig-fejest.log`, `/tmp/ig-fe-tsc.log`.
+- Jest targeted: **192/192 PASS** — `mergeMessagesById — merge order (stale-message fix, 2026-09-05)` 4/4; `user_message dedup` 3/3 (incl. *preserves ARRIVAL order regardless of created_at*); optimistic/TOCTOU/MIN-2/3/5 sets green. `tsc --noEmit` → **0 diagnostics**. Logs `<scratch>`, `<scratch>`.
 
 ### T4 — Boot smoke
-- Daemon restarted on `b76d6a74`: old 13:41 hierarchy (4368/62332) TERM'd, port free in 1s, new PIDs **72525/72527** (lstart 15:32:17); boot line `15:32:19 … Creating PostgreSQL engine: localhost:5432/ensemble_dev` (fresh, correct DB); `/livez` → `{"status":"alive","version":"0.12.0"}`.
-- GET-stability on existing instance `e78d0a39`: **28 rows / 28 rows, `id_sequence_equal: True`** across two GETs on the freshly restarted daemon (survives restart — stronger than pre-restart stability). Artifacts `/tmp/ig-boot/`.
+- Daemon restarted on `b76d6a74`: old 13:41 hierarchy (4368/62332) TERM'd, port free in 1s, new PIDs **72525/72527** (lstart 15:32:17); boot line `15:32:19 … Creating PostgreSQL engine: <host>:<pg-port>/ensemble_dev` (fresh, correct DB); `/livez` → `{"status":"alive","version":"0.12.0"}`.
+- GET-stability on existing instance `e78d0a39`: **28 rows / 28 rows, `id_sequence_equal: True`** across two GETs on the freshly restarted daemon (survives restart — stronger than pre-restart stability). Artifacts `<scratch>`.
 - Port safety: 8088 no listener; 9797 (prod) + 4199 (FE) untouched.
 
 ### Integration-gate worker ledger (13)

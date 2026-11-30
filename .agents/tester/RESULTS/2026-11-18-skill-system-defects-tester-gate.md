@@ -1,6 +1,6 @@
 # SKILL-SYSTEM-DEFECTS — TESTER GATE (2026-11-18)
 
-- **Lane**: `feature/skill-system-defects` · worktree `/home/nea/ensemble-src-wt-skillfix`
+- **Lane**: `feature/skill-system-defects` · worktree `<worktree>`
 - **Base**: `0181dadbf8641c60d7158ad59edfa4a4b36944c8` (ancestor of `origin/latest` `eca98397d`) · **gate HEAD**: `52ae65eaf3a2338289f15dc517de349ffaff5bac` (20 lane commits) · **gate test-only commits**: `613651570` (gap pins) · `28b1c8a68` (MagicMock test fix)
 - **Regression tier**: **Tier 2 — whole-tree dual-side** (mechanical: the lane touches `daemon/manager.py`, which is on ensure.md's core-seam path-prefix list; escalation is mechanical, never a judgment call)
 - **Scope**: default unit scope, both legs, identical algorithm (recipes `whole-tree-base-proven-diff` + `failed-digest-equality-gate`, read by deterministic path)
@@ -23,9 +23,9 @@
 
 | Item | BASE leg | HEAD leg |
 |---|---|---|
-| Tree | `git worktree add --detach /tmp/skillfix-regbase 0181dadbf` | lane worktree @ `52ae65eaf` |
+| Tree | `git worktree add --detach <scratch> 0181dadbf` | lane worktree @ `52ae65eaf` |
 | Venv | `uv sync --frozen` → CPython 3.14.7 | worktree `.venv` 3.14.7 |
-| Import proof | `/tmp/skillfix-regbase/daemon/__init__.py` | `daemon.__file__` inside the lane worktree |
+| Import proof | `<scratch>` | `daemon.__file__` inside the lane worktree |
 | Collected | 40,046 → 38,775 after marker deselect | 38,841 → 38,829 |
 | Registry excludes | `tests/packs/**` (g7 `sys.exit(0)` trap), `tests/performance/test_message_api_cost.py` (12 nodes) | same |
 | Fence-poison leg | 17 files / 435 nodes, ONE serial leg with `-u POSTGRES_DB` → self-heal → **435P, rc=0** | same → **435P, rc=0** |
@@ -175,8 +175,8 @@ misfires against the **pre-existing** consumer `tests/unit/test_composite_scorin
 
 ## 10. Evidence index
 
-- `/tmp/skillfix-regbase/` — BASE venue (logs, xml, `base_failed_ids.txt` + sha, `base_accounting.tsv`, `crash_node_classification.txt`, `progress.tsv`, leg-plan generator + runner)
-- `/tmp/skillfix-reghead/` — HEAD venue (`head.failed.ids.txt` + sha, shard map sha `911eecc7…`, `iso-sweep-all.tsv`, per-shard logs)
-- `/tmp/skillfix-diff/` — adjudication (`adjudication.md`, `head_only.txt` 43, `base_only.txt` 48, `final_classification.tsv`, 400 isolation logs, `iso_gatehead.tsv` 129 obs, base/gate-head `git archive` extractions, bisect output)
-- `/tmp/skillfix-mut{A..F}-report.md`, `/tmp/skillfix-pinauthor-report.md`, `/tmp/skillfix-mockfix-report.md` — per-worker mutation tables with sha256 restore proofs
+- `<scratch>` — BASE venue (logs, xml, `base_failed_ids.txt` + sha, `base_accounting.tsv`, `crash_node_classification.txt`, `progress.tsv`, leg-plan generator + runner)
+- `<scratch>` — HEAD venue (`head.failed.ids.txt` + sha, shard map sha `911eecc7…`, `iso-sweep-all.tsv`, per-shard logs)
+- `<scratch>` — adjudication (`adjudication.md`, `head_only.txt` 43, `base_only.txt` 48, `final_classification.tsv`, 400 isolation logs, `iso_gatehead.tsv` 129 obs, base/gate-head `git archive` extractions, bisect output)
+- `<scratch>{A..F}-report.md`, `<scratch>`, `<scratch>` — per-worker mutation tables with sha256 restore proofs
 - `.agents/tester/PACKS.md` lane block · `.agents/tester/QUARANTINE.md` gate row · `.agents/tester/LESSONS/2026-11-18-skill-system-defects-gate-lessons.md`

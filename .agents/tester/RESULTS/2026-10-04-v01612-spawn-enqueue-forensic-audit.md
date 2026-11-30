@@ -21,7 +21,7 @@
 >
 > The v0.16.11 "~6s auto-dispatch" control was a MISATTRIBUTION: control log shows spawn 20:19:30 → parent coder's OWN send_message call 20:19:35 → enqueue+task 20:19:36 (the only 'routed via enqueue' hit in the entire control file). Cohort divergence = mission shape: 10-03 E2E missions required the child's answer (graded) → coder sent; 10-04 perm-fix missions were result-shape verification → coders narrated and ended.
 >
-> ENVIRONMENT ARTIFACTS RULED OUT: single verified-up daemon; PG rotation 18h prior with writes working throughout; no boot overlap / port-DB switching. AFFECTED ARTIFACT: frozen v0.16.12 release binary (releases/v0.16.12/ensemble-prod, mtime Oct 3 13:30, PRE-1090f308 — /proc/3392589/exe proof), dev-fenced (ENSEMBLE_SELF_ENV=dev, ensemble_dev, cwd worktree /home/nea/ens-src-wt-snapshotfix). Incidental: 4th coder f4735227 at 05:17:07 exhibited the pre-fix perm-denial masquerade (no child, truncated result) — corroborates binary age.
+> ENVIRONMENT ARTIFACTS RULED OUT: single verified-up daemon; PG rotation 18h prior with writes working throughout; no boot overlap / port-DB switching. AFFECTED ARTIFACT: frozen v0.16.12 release binary (releases/v0.16.12/ensemble-prod, mtime Oct 3 13:30, PRE-1090f308 — /proc/3392589/exe proof), dev-fenced (ENSEMBLE_SELF_ENV=dev, ensemble_dev, cwd worktree `<abs-path>`). Incidental: 4th coder f4735227 at 05:17:07 exhibited the pre-fix perm-denial masquerade (no child, truncated result) — corroborates binary age.
 >
 > REAL DEFECTS / ACTION ITEMS:
 > A. spawn_hot_instance contract gap (predates v0.16.12; reachable with snapshot flag R15 OFF — tool registered unconditionally; only snapshot_create is R15-gated): task accepted-but-never-delivered + result teaches no follow-up. Fix direction: auto-enqueue task as child's first turn OR add follow-up instruction (parity with spawn_instance result, instance.py:2330).
@@ -36,7 +36,7 @@
 The verdict above is preserved verbatim as directed. The read-only re-pull of disk evidence in this pass produced **six refinements**, none of which alter any conclusion (marked by section):
 
 1. **Tool-call census is 4× `spawn_hot_instance` + 1× `snapshot_create`, not 5×+1×** (§7). Verified file-wide census = 5 `[LLM] Tool call` lines total: lines 208, 271, 440, 626 (spawn_hot_instance — the 4th being the f4735227 masquerade call) + line 385 (snapshot_create). ZERO `send_message` — unchanged, which is the material claim.
-2. **Affected artifact correction (§8)**: `/proc/3392589/exe` resolves to the uv-managed interpreter `/home/nea/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/bin/python3.13`; `cmdline` = `/home/nea/ens-src-wt-snapshotfix/.venv/bin/python -m daemon`; `cwd` = `/home/nea/ens-src-wt-snapshotfix`. **PID 3392589 ran WORKTREE CODE via the worktree venv, not the frozen `releases/v0.16.12/ensemble-prod` binary** — the "/proc exe proof" as stated conflated interpreter with artifact. The running code demonstrably predated 1090f308 (boot 05:14:34 precedes the fix merge; the 05:17:07 masquerade is behavioral confirmation), so the masquerade corroboration stands with "worktree code at boot" substituted for "frozen binary". Item C (staged release binary predates the fix) remains valid as an on-disk hygiene finding.
+2. **Affected artifact correction (§8)**: `/proc/3392589/exe` resolves to the uv-managed interpreter `<abs-path>`; `cmdline` = `<abs-path> -m daemon`; `cwd` = `<abs-path>`. **PID 3392589 ran WORKTREE CODE via the worktree venv, not the frozen `releases/v0.16.12/ensemble-prod` binary** — the "/proc exe proof" as stated conflated interpreter with artifact. The running code demonstrably predated 1090f308 (boot 05:14:34 precedes the fix merge; the 05:17:07 masquerade is behavioral confirmation), so the masquerade corroboration stands with "worktree code at boot" substituted for "frozen binary". Item C (staged release binary predates the fix) remains valid as an on-disk hygiene finding.
 3. **Report-injection claim timestamp**: the `[ReportInjection] … claimed for TASK delivery` line is at **05:43:56** (line 801); the 05:44:37–38 block is the delivery/adjudication processing of that same message_id 6a2d0784 (§4, §9).
 4. **Log file is 883 lines** (not ~874), and the `Starting Ensemble v0.16.12` boot line appears duplicated at lines 2–3 (PID on line 4) — cosmetic, immaterial.
 5. **Four additional `Spawning instance` lines exist** (250, 366, 424, 610): these are the **coder sessions themselves** (`agent=coder, parent=None` — 715c9ef9, 526ec0ca, a4f940b2, 655a7fbe), each immediately followed by that session's first `/messages` POST. No instance-creation HTTP request of ANY variant is logged file-wide (§7) — creation mechanism not HTTP-POST-logged (message-driven auto-spawn suspected; identifying it is out of scope for this audit). **No children exist beyond the three inventoried + the one masquerade non-spawn.**
@@ -59,9 +59,9 @@ Dev DB (`ensemble_dev`); original table driver-quoted via psql (secondhand-but-c
 
 | Child | Spawn path | Parent | Created | First msg (manual) | Idle | Outcome |
 |---|---|---|---|---|---|---|
-| 60392714-0cfe-4a54-9958-cb915cc7cf6d | warm (explicit snapshot b7471da1) | a4f940b2 (coder-C) | 05:27:21.307Z | 05:33:44.067Z | 6m23s | completed ~9s |
-| c654e3b1-fe8f-4451-a26f-b60434c8329c | cold (default search no-hit) | 715c9ef9 (coder-A; held WAITING_CHILDREN) | 05:20:41.343Z | 05:43:45.577Z | 23m04s | completed after send |
-| ea2ae968-26e2-4810-a1f8-1163915bd2f9 | cold (nonsense tag) | 655a7fbe (coder-D) | 05:37:13.504Z | 05:43:12.224Z | 5m59s | completed after send |
+| `<uuid>` | warm (explicit snapshot b7471da1) | a4f940b2 (coder-C) | 05:27:21.307Z | 05:33:44.067Z | 6m23s | completed ~9s |
+| `<uuid>` | cold (default search no-hit) | 715c9ef9 (coder-A; held WAITING_CHILDREN) | 05:20:41.343Z | 05:43:45.577Z | 23m04s | completed after send |
+| `<uuid>` | cold (nonsense tag) | 655a7fbe (coder-D) | 05:37:13.504Z | 05:43:12.224Z | 5m59s | completed after send |
 
 - **Incidental 4th**: coder f4735227 called `spawn_hot_instance` at 05:17:07 (log line 208) — **no child spawned** (pre-1090f308 perm-denial masquerade: zero `Spawning instance` lines with parent=f4735227 file-wide; investigator-reported truncated tool result). Corroborates that the running code predated the 1090f308 fix.
 - **Dev-DB enqueue census (05:45:08Z, secondhand)**: reported "only one row total for all three children — the manual send to 60392714". **Verified decode (§12)**: exactly one `message_queue` row + one task row per child, all `source=api`, `root_source=None`, `error_message=None` — the three manual sends. See corrigendum #6.
@@ -71,7 +71,7 @@ Dev DB (`ensemble_dev`); original table driver-quoted via psql (secondhand-but-c
 
 ## 4. Timeline Reconstruction
 
-Affected log: `/home/nea/dev-daemon-8079-srcfix/logs/daemon-dev-8079-srcfix.stdout.log` (883 lines). All line numbers verified this pass.
+Affected log: `<abs-path>` (883 lines). All line numbers verified this pass.
 
 **Environment events ruled out (investigator-reported, 10-03)**: 11:13Z prior daemon stop; 11:17Z PG role rotation — both ~18h before the window, with writes demonstrably working throughout the affected window (children completed, checkpoints and report injections written; §8).
 
@@ -114,13 +114,13 @@ Key shape: **every child's first turn begins at a manual `/messages` POST, never
 
 ### 5.1 Control decomposition (v0.16.11, the "~6s auto-dispatch" myth-killer)
 
-Control log `/home/nea/dev-daemon-8079-v0.16.11/logs/daemon-dev-8079.stdout.log`, lines 2119–2132 (all verified verbatim this pass):
+Control log `<abs-path>`, lines 2119–2132 (all verified verbatim this pass):
 
 ```
 2119: 20:19:24 - daemon.graph - INFO - [LLM] Tool call: spawn_hot_instance — {'agent_id': 'worker', 'instance_name': 'snapshot-e2e-dev-state-reporter', 'task..., tools: ['spawn_hot_instance']
-2125: 20:19:30 - daemon.services.instance_lifecycle - INFO - Spawning instance d56f6779-b2a0-4459-ad4d-23406afc10c5 (agent=worker, parent=91b22f49-fc05-4d35-9fa4-58a785bc967e, name=snapshot-e2e-dev-state-reporter, model=coding, source=llm_models)
-2127: 20:19:30 - daemon.tools.snapshot_tools - INFO - [SnapshotSpawnWarm] {"snapshot_id": "b7471da1-02b6-4a0a-ba0d-61b500b112b5", "new_instance_id": "d56f6779-b2a0-4459-ad4d-23406afc10c5", "counter": "spawn_warm", "project_id": "4c3b171f-67d4-49c6-b5ab-ff17966cc8c8"}
-2130: 20:19:35 - daemon.graph - INFO - [LLM] Tool call: send_message — {'instance_id': 'd56f6779-b2a0-4459-ad4d-23406afc10c5', 'message': 'Report the c..., tools: ['send_message']
+2125: 20:19:30 - daemon.services.instance_lifecycle - INFO - Spawning instance <uuid> (agent=worker, parent=<uuid>, name=snapshot-e2e-dev-state-reporter, model=coding, source=llm_models)
+2127: 20:19:30 - daemon.tools.snapshot_tools - INFO - [SnapshotSpawnWarm] {"snapshot_id": "<uuid>", "new_instance_id": "<uuid>", "counter": "spawn_warm", "project_id": "<uuid>"}
+2130: 20:19:35 - daemon.graph - INFO - [LLM] Tool call: send_message — {'instance_id': '<uuid>', 'message': 'Report the c..., tools: ['send_message']
 2131: 20:19:36 - daemon.tools.instance - INFO - agent_send_message routed via enqueue
 2132: 20:19:36 - daemon.services.task_processor - INFO - Processing message task 1137: message=a47b0ff1..., instance=d56f6779...
 ```
@@ -149,9 +149,9 @@ The "~6s" delta decomposes into **spawn 20:19:30 → the parent coder's OWN `sen
 
 ## 7. Log Census (both files, verified this pass)
 
-### 7.1 Affected daemon — `/home/nea/dev-daemon-8079-srcfix/logs/daemon-dev-8079-srcfix.stdout.log`
+### 7.1 Affected daemon — `<abs-path>`
 
-- **883 lines**; boot 05:14:34 v0.16.12 (lines 2–3, duplicated), PID 3392589 (line 4, sole occurrence file-wide); uvicorn on 127.0.0.1:8079 (line 163).
+- **883 lines**; boot 05:14:34 v0.16.12 (lines 2–3, duplicated), PID 3392589 (line 4, sole occurrence file-wide); uvicorn on `<host>`:`<port>` (line 163).
 - **Complete `[LLM] Tool call` census — 5 lines total** (see corrigendum #1):
 ```
 208: 05:17:07 - daemon.graph - INFO - [LLM] Tool call: spawn_hot_instance — {'agent_id': 'worker', 'task': 'Reply with the single word READY and nothing els..., tools: ['spawn_hot_instance']        (f4735227 — masquerade)
@@ -166,7 +166,7 @@ The "~6s" delta decomposes into **spawn 20:19:30 → the parent coder's OWN `sen
 - **ERROR census (05:14–05:50)**: 24 ERROR lines, all MCP 'plane' Connection-closed; six clusters — the four in-window ones cited by the verdict (05:19:44 @237, 05:26:12 @353, 05:27:12 @411, 05:37:03 @597) plus two earlier boot/first-turn clusters (05:14:40/42 @164–169, 05:16:53/55 @189–194). All retry-and-surrender (`WARNING … after 2 attempt(s)`); MCP lane only, spawn/message lanes unaffected.
 - **f4735227 arc**: 34 log hits; tool call @208 between LLM invocations @207→@209 (05:16:58→05:17:07→05:17:13); **no perm-denial text appears in any logged line** (the only "denied/truncated" token is line 215's unrelated attestation-gate field `denied_count=0 … scanner_window_truncated=True`); no child (`parent=f4735227` absent from all Spawning lines).
 
-### 7.2 Control daemon — `/home/nea/dev-daemon-8079-v0.16.11/logs/daemon-dev-8079.stdout.log`
+### 7.2 Control daemon — `<abs-path>`
 
 Lines 2119–2132 verbatim in §5.1; line 2131 confirmed to contain `routed via enqueue`; block spans 20:19:24→20:19:36 (spawn→own-send→enqueue ≈ 6s).
 
@@ -177,7 +177,7 @@ Lines 2119–2132 verbatim in §5.1; line 2131 confirmed to contain `routed via 
 - **Single verified-up daemon**: one boot in the affected log (05:14:34, restart marker 05:14:13); PID 3392589 occurs exactly once; no second boot, no port/DB switching in-window.
 - **PG rotation ruled out**: role rotation ~11:17Z on 10-03 (~18h prior); writes demonstrably worked throughout the window (three children completed, checkpoints + report injections written, queue/task rows written).
 - **MCP 'plane' errors ruled out**: connection failures confined to the MCP lane (all 24 ERRORs); spawn and message lanes completed successfully around every cluster.
-- **Affected artifact (corrected — corrigendum #2)**: PID 3392589 runs `/home/nea/ens-src-wt-snapshotfix/.venv/bin/python -m daemon` (cmdline, 3 argv entries, nothing credential-shaped), interpreter `/home/nea/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/bin/python3.13` (exe readlink), cwd `/home/nea/ens-src-wt-snapshotfix` (cwd readlink) — **worktree code at boot, not the frozen `releases/v0.16.12/ensemble-prod` binary**. Running code predated 1090f308 (boot 05:14:34 precedes the fix merge; 05:17:07 masquerade is behavioral confirmation). Dev-fencing corroborated: DB = `ensemble_dev` (decode-time assert, §12); `ENSEMBLE_SELF_ENV=dev` per investigator report (environ deliberately not re-read — PB-F1).
+- **Affected artifact (corrected — corrigendum #2)**: PID 3392589 runs `<abs-path> -m daemon` (cmdline, 3 argv entries, nothing credential-shaped), interpreter `<abs-path>` (exe readlink), cwd `<abs-path>` (cwd readlink) — **worktree code at boot, not the frozen `releases/v0.16.12/ensemble-prod` binary**. Running code predated 1090f308 (boot 05:14:34 precedes the fix merge; 05:17:07 masquerade is behavioral confirmation). Dev-fencing corroborated: DB = `ensemble_dev` (decode-time assert, §12); `ENSEMBLE_SELF_ENV=dev` per investigator report (environ deliberately not re-read — PB-F1).
 - **Staged release binary staleness (item C)** remains true as an on-disk hygiene fact (mtime Oct 3 13:30, pre-1090f308) but is NOT what PID 3392589 executed.
 
 ---
@@ -213,17 +213,17 @@ Lines 2119–2132 verbatim in §5.1; line 2131 confirmed to contain `routed via 
 
 ## 12. Optional Decode Results (EXECUTED — read-only formal closure)
 
-Worker 85ce15b1, ~5 min elapsed (0.7s script runtime), zero mutations/writes/installs, zero secret exposure. Method: `daemon/checkpoint_adapter.py` inspected (lifecycle/pruning wrapper — no message-decode API) → sanctioned fallback: direct langgraph decode via `PostgresSaver.list(limit=1)` → `channel_values['messages']`; `setup()` never called; SELECT-only (with `statement_timeout=15s` via conninfo). Python: `/home/nea/ens-src-wt-snapshotfix/.venv/bin/python`. DB: `ensemble_dev` @127.0.0.1:5432, creds sourced in-process from boot.env with assert `POSTGRES_DB == 'ensemble_dev'`.
+Worker 85ce15b1, ~5 min elapsed (0.7s script runtime), zero mutations/writes/installs, zero secret exposure. Method: `daemon/checkpoint_adapter.py` inspected (lifecycle/pruning wrapper — no message-decode API) → sanctioned fallback: direct langgraph decode via `PostgresSaver.list(limit=1)` → `channel_values['messages']`; `setup()` never called; SELECT-only (with `statement_timeout=15s` via conninfo). Python: `<abs-path>`. DB: `ensemble_dev` @`<host>`:`<pg-port>`, creds sourced in-process from boot.env with assert `POSTGRES_DB == 'ensemble_dev'`.
 
-**Spec deviation (recorded)**: the stated boot.env path `/home/nea/dev-daemon-8079-srcfix/boot.env` does not exist; the real file used was `/home/nea/dev-daemon-8079-v0.16.11/boot.env` (names-only listing; values never printed).
+**Spec deviation (recorded)**: the stated boot.env path `<abs-path>` does not exist; the real file used was `<abs-path>` (names-only listing; values never printed).
 
 ### 12.1 Per-parent tool-call census (latest checkpoint, 11 checkpoints / 8 messages each)
 
 | Parent | send/spawn tool_calls | "not found; no message dispatched" in results | First user message |
 |---|---|---|---|
-| a4f940b2-e68c-4d03-b592-3ab3837cfa59 | 1× `spawn_hot_instance` (call_01a1056183967381880f5a34; args: agent_id=worker, instance_name=snapshot-e2e-ready-check, snapshot_id=b7471da1-…, task="Reply with the single word READY and nothing else.") | **NONE** (every tool message scanned) | `[SYSTEM CONTEXT: Related Project]` snapshot-e2e-dev project JSON (identical across parents) |
-| 715c9ef9-f0ee-429f-9eeb-a5f270f3218e | 1× `spawn_hot_instance` (call_0d1c5395fb344177859efc4e; no snapshot_id/instance_name — matches cold default-search) | **NONE** | identical |
-| 655a7fbe-f506-4cb1-988e-fa9cc12e38fd | 1× `spawn_hot_instance` (call_01a1056a8daf76738b4d996b; task + tags=["kind:nonexistent-xyz-20261004"] — matches nonsense-tag cold) | **NONE** | identical |
+| `<uuid>` | 1× `spawn_hot_instance` (call_01a1056183967381880f5a34; args: agent_id=worker, instance_name=snapshot-e2e-ready-check, snapshot_id=b7471da1-…, task="Reply with the single word READY and nothing else.") | **NONE** (every tool message scanned) | `[SYSTEM CONTEXT: Related Project]` snapshot-e2e-dev project JSON (identical across parents) |
+| `<uuid>` | 1× `spawn_hot_instance` (call_0d1c5395fb344177859efc4e; no snapshot_id/instance_name — matches cold default-search) | **NONE** | identical |
+| `<uuid>` | 1× `spawn_hot_instance` (call_01a1056a8daf76738b4d996b; task + tags=["kind:nonexistent-xyz-20261004"] — matches nonsense-tag cold) | **NONE** | identical |
 
 **Zero `send_message` tool calls in any parent's history.** (Caveat: per-message timestamps are not serialized in checkpoint state; nearest proxy = each parent's latest checkpoint ts: 05:34:16 / 05:44:37 / 05:43:32.)
 
@@ -249,9 +249,9 @@ Decoded evidence **confirms** the closed verdict's shape: parents issued `spawn_
 | Final verdict synthesis | Leader instance bb100883 (reproduced verbatim by direction) | leader-synthesized from 3 investigator reports |
 | Proof lines P1/P2/P3, prod taxonomy (386 rows, 55/55), diff-closure, caller-family audit, env-event ruling (11:13Z stop, 11:17Z rotation), artifact/binary-age claim | Commissions cfded28b / da8e4809 investigator reports | investigator-reported (P1 static git evidence; P3 secondhand DB census) |
 | Affected-children inventory + 05:45:08Z enqueue census | Driver-quoted psql (via prod report_injections) | secondhand-but-contemporaneous (census delta recorded, §1.1 #6) |
-| All verbatim log excerpts + line citations + absence grep counts + spawn-endpoint census (both files) | Worker c4d43e59-b2bc-4619-bfbe-cc3842156862 (2 dispatch rounds; read-only sed/grep/wc/readlink) | first-hand, this pass |
+| All verbatim log excerpts + line citations + absence grep counts + spawn-endpoint census (both files) | Worker `<uuid>` (2 dispatch rounds; read-only sed/grep/wc/readlink) | first-hand, this pass |
 | `/proc/3392589` exe/cmdline/cwd strings | Worker c4d43e59 (read-only; environ NOT read — PB-F1) | first-hand, this pass |
-| Checkpoint decode + instances/message_queue/task row queries | Worker 85ce15b1-8445-4952-8d2c-db1b3eae50e9 (read-only langgraph decode; SELECT-only; script /tmp/forensic_decode.py) | first-hand, this pass |
+| Checkpoint decode + instances/message_queue/task row queries | Worker `<uuid>` (read-only langgraph decode; SELECT-only; script `<scratch>`) | first-hand, this pass |
 | Documentation, corrigendum, aggregation | Tester (this instance) | — |
 
-**Files referenced**: `/home/nea/dev-daemon-8079-srcfix/logs/daemon-dev-8079-srcfix.stdout.log` (883 lines) · `/home/nea/dev-daemon-8079-v0.16.11/logs/daemon-dev-8079.stdout.log` · `/home/nea/dev-daemon-8079-v0.16.11/boot.env` (names only) · dev DB `ensemble_dev` (instances / message_queue / task / checkpoints).
+**Files referenced**: `<abs-path>` (883 lines) · `<abs-path>` · `<abs-path>` (names only) · dev DB `ensemble_dev` (instances / message_queue / task / checkpoints).

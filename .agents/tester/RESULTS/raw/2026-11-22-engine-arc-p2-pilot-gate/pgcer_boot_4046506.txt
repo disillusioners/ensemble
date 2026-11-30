@@ -1,8 +1,8 @@
 ============================= test session starts ==============================
-platform linux -- Python 3.14.7, pytest-9.0.2, pluggy-1.6.0 -- /home/nea/ensemble-src-wt-pilot-orphanwatcher/.venv/bin/python
+platform linux -- Python 3.14.7, pytest-9.0.2, pluggy-1.6.0 -- <worktree>/.venv/bin/python
 cachedir: .pytest_cache
 hypothesis profile 'default'
-rootdir: /tmp/pgcer_boot_4046506
+rootdir: <scratch>
 configfile: pyproject.toml
 plugins: anyio-4.12.1, hypothesis-6.165.10, asyncio-1.3.0, mock-3.15.1, xdist-3.8.0, langsmith-0.7.7, timeout-2.4.0
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
@@ -39,8 +39,8 @@ tests/unit/services/engine/test_watchdog_drill.py::TestDirectDbRearmPredicate::t
 tests/unit/services/engine/test_watchdog_drill.py::TestDirectDbRearmPredicate::test_alive_row_is_untouched PASSED [100%]
 
 =============================== warnings summary ===============================
-../../home/nea/ensemble-src-wt-pilot-orphanwatcher/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
-  /home/nea/ensemble-src-wt-pilot-orphanwatcher/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+../..<worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25
+  <worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
     from pydantic.v1.fields import FieldInfo as FieldInfoV1
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

@@ -1,10 +1,10 @@
 # OFFICIAL TEST GATE — Escape-Hatch Hardening (compaction subsystem, round 2)
 
 - **Date:** 2026-10-08 (gate window 07:22–07:49 UTC)
-- **Worktree:** `/home/nea/ensemble-src-wt-compaction-escape-hatches` · branch `feature/compaction-escape-hatches`
+- **Worktree:** `<worktree>` · branch `feature/compaction-escape-hatches`
 - **HEAD under test:** `687cc4096979d661a557687b70eb8c5ba9183ca2` (`687cc4096`, "W2-N1 loud warn + T2-N1 straddle corpus"), tree clean, verified 07:28:19 UTC
 - **Base:** `74b36b478ff9668ffadca7aa2d869fb688da3c3d` · lane: `9a07fb162 → 6a1c71ea4 → aae38e74b → f85370a85 → 687cc4096`
-- **Environment:** per-worktree uv venv, **CPython 3.14.7**, `daemon.__file__` resolves INSIDE the worktree (editable-install trap checked — clean). Historical py3.13 collection rot N/A on 3.14. `uv` requires full path `/home/nea/.local/bin/uv`.
+- **Environment:** per-worktree uv venv, **CPython 3.14.7**, `daemon.__file__` resolves INSIDE the worktree (editable-install trap checked — clean). Historical py3.13 collection rot N/A on 3.14. `uv` requires full path `<abs-path>`.
 - **Commissioner-mandated scope:** 5 checks; backend only; report-only (fixes route to developer).
 
 ## Verdict — **PASS** (all 5 commissioned checks green; 1 important finding routed to developer)
@@ -28,7 +28,7 @@ Target facts (inventory-verified at HEAD): escalation read block = `daemon/graph
 Evidence chain:
 1. **Preflight:** HEAD `687cc4096979d661a557687b70eb8c5ba9183ca2` ✓, tree clean ✓, worktree-local import ✓
 2. **Baseline (clean):** `1 passed in 0.33s` — PASS, exit 0
-3. **Backup:** `/tmp/graph.py.hatch-gate.pristine`, 628,048 bytes, SHA256 `9675dc43d76e23c72fde3aff89987d922d0f0bbf110570a1ca06cb30a428de56` (matches live)
+3. **Backup:** `<scratch>`, 628,048 bytes, SHA256 `9675dc43d76e23c72fde3aff89987d922d0f0bbf110570a1ca06cb30a428de56` (matches live)
 4. **Mutation** (single-line semantic kill at :7514): `if _inst_row is not None and is_proactive_escalation_active(_inst_row):` → `if False and _inst_row is not None and ...:  # GATE MUTATION (official gate)` — git diff captured verbatim (hunk `@@ -7511,7 +7511,7 @@` inside `_maybe_precall_compact_95`)
 5. **Mutated run: FAIL as mandated** (exit 1, 0.36s, not 124). Excerpt:
    ```
@@ -41,7 +41,7 @@ Evidence chain:
 6. **Restore proven byte-identical (5-way):** `cmp` silent ✓ · SHA256 match ✓ · `git diff daemon/graph.py` empty ✓ · `git diff --stat` empty ✓ · `git status --porcelain` empty ✓ — zero residue
 7. **Post-restore:** single pin `1 passed in 0.31s` ✓ · full module `38 passed in 14.52s` ✓ (no residual contamination)
 
-**Phase B — F1 base adjudication:** temp worktree `/tmp/ens-sbx-hatch-base2` @ `74b36b478ff9668ffadca7aa2d869fb688da3c3d` (own venv, import verified inside, SHA confirmed): `test_reactive_compaction_returns_none` → **`1 passed in 1.15s` — PASSES on base**. Cleanup clean (worktree removed plain, list clean, dir gone). **F1 = lane-caused, PROVEN.**
+**Phase B — F1 base adjudication:** temp worktree `<scratch>` @ `74b36b478ff9668ffadca7aa2d869fb688da3c3d` (own venv, import verified inside, SHA confirmed): `test_reactive_compaction_returns_none` → **`1 passed in 1.15s` — PASSES on base**. Cleanup clean (worktree removed plain, list clean, dir gone). **F1 = lane-caused, PROVEN.**
 
 ## Check 2 — Hatch pin suite: ✅ ALL PASS
 
@@ -82,7 +82,7 @@ Evidence chain:
 
 ## Check 4 — Pre-existing-failures adjudication: ✅ IDENTICAL — same-11 CONFIRMED (worker 729eaaf4, 07:39–07:41Z)
 
-- Method: HEAD-side runs in dev worktree vs temp worktree `git worktree add --detach /tmp/ens-sbx-hatch-base 74b36b478` (own uv venv, import verified inside temp worktree, base SHA confirmed), both sides timeout-wrapped, then mandatory `git worktree remove` (succeeded plain, exit 0; worktree list clean; `ls` → No such file or directory).
+- Method: HEAD-side runs in dev worktree vs temp worktree `git worktree add --detach <scratch> 74b36b478` (own uv venv, import verified inside temp worktree, base SHA confirmed), both sides timeout-wrapped, then mandatory `git worktree remove` (succeeded plain, exit 0; worktree list clean; `ls` → No such file or directory).
 - **Failure sets byte-identical** — `diff` exit 0; SHA256 of both normalized lists: `c1e6683ad411484f0d6c6b8c851b17b6fc48eaaaafcd409f6a2614157e8432d4`
 - `tests/services/test_process_message_metrics.py`: 10 failed / 6 passed (2.45s HEAD, 4.23s base) — all 10 in `TestRecordMetricsWiring`, root cause `AttributeError: 'types.SimpleNamespace' object has no attribute 'priority'` at `daemon/services/task_processor.py:552`
 - `tests/services/test_instance_messaging_queue_routing.py`: 1 failed / 15 passed (4.54s both sides) — `test_router_forwards_queue_id_to_enqueue_message_job`, `TypeError: 'MagicMock' object can't be awaited` at `daemon/routers/messages.py:325`

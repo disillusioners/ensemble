@@ -39,7 +39,7 @@ Branch: feature/mcp-kb-tools
 
 ## E2E Tests (4/4 PASS)
 **File**: `tests/e2e/test_mcp_kb_e2e.py`
-**Environment**: `RUN_E2E_TESTS=1 E2E_PROJECT_ID=83da04de-a410-4fb5-9e92-251a99d28a52`
+**Environment**: `RUN_E2E_TESTS=1 E2E_PROJECT_ID=<uuid>`
 **Dev Server**: Started on port 8079, health check passed
 
 | Test | Result | Notes |
@@ -73,8 +73,8 @@ Note: Teardown errors from pytest-asyncio/MCP SDK task groups are cosmetic — t
 After fixes, re-ran unit + integration tests: 20/20 PASS, 0 regressions.
 
 ## MCP Endpoints Verified
-- **StreamableHTTP**: `http://localhost:8079/api/mcp/kb/mcp` ✅
-- **SSE**: `http://localhost:8079/api/mcp/kb/sse` ✅
+- **StreamableHTTP**: `http://<host>:<port>/api/mcp/kb/mcp` ✅
+- **SSE**: `http://<host>:<port>/api/mcp/kb/sse` ✅
 - **Tools**: `ensemble_kb_explore`, `ensemble_kb_experience` ✅
 
 ## Code Changes Summary

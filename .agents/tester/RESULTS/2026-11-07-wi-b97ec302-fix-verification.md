@@ -68,13 +68,13 @@ Identical command sets at both revs, each `timeout 300`, `-q --tb=short -rfE -p 
 
 ## Teardown (confirmed, both workers)
 
-- Boot leg: all 4 boot PIDs gone, ports 18079/18080 free, `ensemble_smoke_wi_b97ec302*` DBs dropped (exists-check `[]`), fence unchanged (MainPID 3422961 / NRestarts 0 before==after), zero writes outside `/tmp/wi-b97ec302-verify-boot/`.
-- Pack leg: mutant clone discarded, both scratch clones clean at the correct revs, no stray processes/DBs, all writes under `/tmp/wi-b97ec302-verify-packs/` (1.0 GB evidence + clones).
+- Boot leg: all 4 boot PIDs gone, ports 18079/18080 free, `ensemble_smoke_wi_b97ec302*` DBs dropped (exists-check `[]`), fence unchanged (MainPID 3422961 / NRestarts 0 before==after), zero writes outside `<scratch>`.
+- Pack leg: mutant clone discarded, both scratch clones clean at the correct revs, no stray processes/DBs, all writes under `<scratch>` (1.0 GB evidence + clones).
 
 ## Artifacts
 
-- `/tmp/wi-b97ec302-verify-boot/evidence/`: `00-ambient-env.txt`, `01-checkouts.txt`, `02-expected-behavior.md` (fix-diff-derived contract), `03-import-shadow-proof.txt`, `g1fix-*`, `g1base-*`, `g2-*`, `g5-*`.
-- `/tmp/wi-b97ec302-verify-packs/evidence/`: `01-checkouts`, `02a-changed-files`, `03-g3a-green.log`, `04a/04b/04c-g3b`, `05-restore-clean.log`, `06-g4-failed-diff.txt`, `g4-{tip,base}-{A,B,C,D,E,SU,SA,pin}.log`.
+- `<scratch>`: `00-ambient-env.txt`, `01-checkouts.txt`, `02-expected-behavior.md` (fix-diff-derived contract), `03-import-shadow-proof.txt`, `g1fix-*`, `g1base-*`, `g2-*`, `g5-*`.
+- `<scratch>`: `01-checkouts`, `02a-changed-files`, `03-g3a-green.log`, `04a/04b/04c-g3b`, `05-restore-clean.log`, `06-g4-failed-diff.txt`, `g4-{tip,base}-{A,B,C,D,E,SU,SA,pin}.log`.
 
 ## Next
 

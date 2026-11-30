@@ -14,7 +14,7 @@
     "G9_on_loop": "the instances/missions shapes issue EVERY round-trip on the loop; the jobs shapes issue NONE",
     "G9_counts": "the BASE census formulas hold EXACTLY (3+limit, 4+levels+rows, 2+holders, 3)"
   },
-  "workdir": "/home/nea/ensemble-src-wt-eventloop-sync-db-hotpaths/.agents/tester/harness/eventloop-phase0/raw/run-1793321784",
+  "workdir": "<worktree>/.agents/tester/harness/eventloop-phase0/raw/run-1793321784",
   "loopinfo": {
     "loop_thread_ident": 158128,
     "default_executor": {
@@ -28,8 +28,8 @@
     "POSTGRES_PORT": "5432",
     "POSTGRES_DB": "evloop_scratch_test_1793321784158128",
     "POSTGRES_USER": "evloop_p0_1793321784158128",
-    "HOME": "/home/nea/ensemble-src-wt-eventloop-sync-db-hotpaths/.agents/tester/harness/eventloop-phase0/raw/run-1793321784/fake-home",
-    "ENSEMBLE_DATA_DIR": "/home/nea/ensemble-src-wt-eventloop-sync-db-hotpaths/.agents/tester/harness/eventloop-phase0/raw/run-1793321784/data",
+    "HOME": "<worktree>/.agents/tester/harness/eventloop-phase0/raw/run-1793321784/fake-home",
+    "ENSEMBLE_DATA_DIR": "<worktree>/.agents/tester/harness/eventloop-phase0/raw/run-1793321784/data",
     "ENSEMBLE_SELF_ENV": "demo",
     "ENSEMBLE_AUTH_ENABLED": "false",
     "MCP_DISABLE_BUILT_IN_CONTEXT7": "true",
@@ -44,7 +44,7 @@
     "ENSEMBLE_WEDGE_CAPTURE_COOLDOWN_S": "10",
     "ENSEMBLE_WEDGE_CAPTURE_MAX_CAPTURES": "8"
   },
-  "capture_root": "/home/nea/ensemble-src-wt-eventloop-sync-db-hotpaths/.agents/tester/harness/eventloop-phase0/raw/run-1793321784/data/wedge-captures",
+  "capture_root": "<worktree>/.agents/tester/harness/eventloop-phase0/raw/run-1793321784/data/wedge-captures",
   "seed": {
     "scale": "full",
     "instances": 3372,
@@ -9055,7 +9055,7 @@
       ],
       "dumps": 30,
       "errors": [],
-      "dump_path": "/home/nea/ensemble-src-wt-eventloop-sync-db-hotpaths/.agents/tester/harness/eventloop-phase0/raw/run-1793321784/raw/faulthandler_jobs_page.txt"
+      "dump_path": "<worktree>/.agents/tester/harness/eventloop-phase0/raw/run-1793321784/raw/faulthandler_jobs_page.txt"
     }
   },
   "executor_busy_summary": {

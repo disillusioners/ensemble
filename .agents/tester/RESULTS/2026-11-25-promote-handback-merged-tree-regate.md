@@ -1,7 +1,7 @@
 # RE-GATE — promote hand-back, MERGED TREE F = 7ab616612
 
 **Date**: 2026-11-25 · **Tester gate** (cold-spawn, operating freeze)
-**Worktree**: `/home/nea/ensemble-src-wt-maintsys-cut2` (branch `latest`)
+**Worktree**: `<worktree>` (branch `latest`)
 **Gated tree**: F = `7ab616612b96373100d54bfe1b3250676ac2fe79` (the fix merge)
 **Final tree**: `8f7d864d824fb12b394f28ae707b50868262aa60` (= F + ONE test-only pin commit).
 This report adds one further DOCS-ONLY commit on top (no production, no test-code change).
@@ -325,7 +325,7 @@ these do NOT fail the requirement. This is the recorded ALTERNATE baseline 94P/5
    POK: `pack-result-line-unreachable-concurrency`.
 
 **Scope note on fence compliance:** a sibling lane (`pok-gate-timeout`, PID 542115) was reading
-`/home/nea/agents-ensemble/releases/state.json` during this gate's window (state.json mtime
+`<abs-path>` during this gate's window (state.json mtime
 14:48:17). **That is not this gate's footprint** — `.launcher-state` (byte-identical before and
 after) and the `current` symlink (-> releases/v0.31.52) are unchanged, and the live daemon
 (PID 2865772) was untouched. Flagged so the fence-compliance claim is read with its correct
@@ -376,7 +376,7 @@ the `por_*` family.
 **Host fact (the part that matters today):** `POSTGRES_DB/HOST/USER/PASSWORD/PORT` and
 `DATABASE_URL` are **ABSENT** from this host's ambient (they live in `.env`; the daemon process
 environ carries none) ⇒ the live-prod contact hazard is **LATENT, not armed**, and becomes armed
-only if a lane sources `/home/nea/agents-ensemble/.env`. `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`
+only if a lane sources `<abs-path>`. `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`
 **IS** present in the ambient here, so the `por_*` boot-sweep loss is currently absorbed by the
 host — fragile and host-dependent.
 
@@ -384,7 +384,7 @@ host — fragile and host-dependent.
 
 ## 11. FENCE COMPLIANCE
 
-- **Never** read / `cd`'d into / ran anything under `/home/nea/ensemble-src` (detached HEAD,
+- **Never** read / `cd`'d into / ran anything under `<abs-path>` (detached HEAD,
   drifts by design). The three forbidden fix worktrees (`…-wt-fix-promote-handback`, `…-wt-hbfix`,
   `…-wt-c1fix`) were never touched.
 - **No push. No promote. No live-install mutation** — the live install's `.launcher-state` mtime
@@ -401,7 +401,7 @@ host — fragile and host-dependent.
 ### Disclosed deviations (all in the safe direction, all reported)
 
 1. **R3 worker's first command** used `source` in a dash shell ⇒ failed before executing;
-   ambient `HOME=/home/nea` and `ENSEMBLE_SELF_ENV=live` were visible at that instant. It was
+   ambient `HOME=<abs-path>` and `ENSEMBLE_SELF_ENV=live` were visible at that instant. It was
    read-only; no mutation, no prod contact. `ENSEMBLE_SELF_ENV` was then added to the fence.
 2. **R5a worker's first continuation-semantics repro** ran a bare `env` (no operand) and
    **dumped the ambient environment to stdout**, placing ambient secrets (incl. the live proxy

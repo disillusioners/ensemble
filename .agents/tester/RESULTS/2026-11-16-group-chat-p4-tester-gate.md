@@ -1,7 +1,7 @@
 # Group-Chat P4 (Nudge Hooks) — Independent Tester Gate
 
 - **Date**: 2026-11-16
-- **Worktree**: `/home/nea/ensemble-src-wt-group-chat-p4` — branch `feature/group-chat-p4` @ `522c6a9ba` (base `adbc7bf21`, the P3 merge)
+- **Worktree**: `<worktree>` — branch `feature/group-chat-p4` @ `522c6a9ba` (base `adbc7bf21`, the P3 merge)
 - **Mode**: validation-only (no fixes, no commits of product/test code, no tree edits)
 - **Verdict**: **PASS-WITH-NOTES** — behavior/product clean; the regression axis carries **2 net-new deterministic TEST-SIDE stale line-number pins** (`test_proactive_compaction_ns_trap_fix.py`, `_CLE_*_LINE` constants) → **one must-fix before merge: the 2-constant re-pin** (house precedent ×2). Strict-letter reading ("net-new must be EMPTY"): **FAIL-pending-re-pin**. The distinction is procedural, not substantive — the pinned guard code is byte-identical base vs head.
 
@@ -79,7 +79,7 @@ Pre-exclusions confirmed OUTSIDE tests/unit: `tests/performance/test_message_api
 
 ### 3.1 Service level (real file-backed SQLite + real services, plain recording-spy manager double)
 
-**8/8 probes PASS, 164 checks** (`/tmp/gc_p4_gate/behavior_service/`):
+**8/8 probes PASS, 164 checks** (`<scratch>`):
 
 | Probe | Result | Evidence |
 |---|---|---|
@@ -94,7 +94,7 @@ Pre-exclusions confirmed OUTSIDE tests/unit: `tests/performance/test_message_api
 
 ### 3.2 Executed-graph level
 
-**8/8 probes PASS** (`/tmp/gc_p4_gate/behavior_graph/`):
+**8/8 probes PASS** (`<scratch>`):
 
 | Probe | Provenance | Evidence |
 |---|---|---|
@@ -151,18 +151,18 @@ Base 223F/37E across 26,662 nodes; head 209F/21E across 26,690. Common red set 2
 ## §8 Process anomalies (filed)
 
 - **A1** `pause_instance` on the wedged regression child (797388cf) crashed/restarted the daemon **3× consecutively** (interleaved `time()` calls succeeded) — anomaly `5b2ffc0a`. `terminate_instance` then succeeded. Suspected: cancel of a graph task wedged inside an unkillable tool call.
-- **A2** **False-hang termination**: child 797388cf's `last_activity_at` froze at 05:55:52 while it was actively running the full gate (junitxml 06:17–07:01); the watchdog fired at 1 h and this gate terminated it at 07:54 — **after** it had completed and written `FINAL_REPORT.txt`. Its evidence chain was independently re-verified authentic (digests recompute byte-exact; junitxml timestamps real; quarantine rows confirmed). Lesson: `last_activity_at` (a message-level timestamp) does not track long-running tool calls — verify via artifacts (`/tmp/.../PROGRESS.txt`, junitxml mtimes) before declaring a hang. Replacement worker 3cb5a1d3 was then terminated as redundant after re-verifying the evidence (it had also wedged on a whole-tree collect — the known collection-wedge class).
+- **A2** **False-hang termination**: child 797388cf's `last_activity_at` froze at 05:55:52 while it was actively running the full gate (junitxml 06:17–07:01); the watchdog fired at 1 h and this gate terminated it at 07:54 — **after** it had completed and written `FINAL_REPORT.txt`. Its evidence chain was independently re-verified authentic (digests recompute byte-exact; junitxml timestamps real; quarantine rows confirmed). Lesson: `last_activity_at` (a message-level timestamp) does not track long-running tool calls — verify via artifacts (`<scratch>`, junitxml mtimes) before declaring a hang. Replacement worker 3cb5a1d3 was then terminated as redundant after re-verifying the evidence (it had also wedged on a whole-tree collect — the known collection-wedge class).
 - **A3** Task-shaped collect wedge: two workers hung on whole-tree collection/long pipelines. Mitigation for future gate briefs: redirect every long command to FILE (`> log 2>&1 </dev/null`) and wrap with `timeout -k` so the bash tool never waits on a pipe held by grandchildren.
 
 ## §9 Evidence paths
 
-- Regression: `/tmp/gc_p4_gate/regression/` (`FINAL_REPORT.txt`, `progress.tsv`, `digest/`, `adjudication/` — 3× ladders with junitxml, `base_leg/`, `head_leg/`, `logs/`)
-- Service behavior: `/tmp/gc_p4_gate/behavior_service/` (P1–P8 scripts + logs)
-- Graph behavior: `/tmp/gc_p4_gate/behavior_graph/` (G1–G8 scripts + `.out` logs + harness)
-- ensure: `/tmp/gc_p4_gate/ensure/SUMMARY.md` + pack logs
-- Packs: `/tmp/gc_p4_gate/pack_pins/log.txt`, `/tmp/gc_p4_gate/pack_composition/log.txt`, `/tmp/gc_p4_gate/langcheck/log.txt`
-- Preflight: `/tmp/gc_p4_gate/preflight/`
-- Deferrals: `/tmp/gc_p4_gate/deferrals/` (incl. D1 probe)
+- Regression: `<scratch>` (`FINAL_REPORT.txt`, `progress.tsv`, `digest/`, `adjudication/` — 3× ladders with junitxml, `base_leg/`, `head_leg/`, `logs/`)
+- Service behavior: `<scratch>` (P1–P8 scripts + logs)
+- Graph behavior: `<scratch>` (G1–G8 scripts + `.out` logs + harness)
+- ensure: `<scratch>` + pack logs
+- Packs: `<scratch>`, `<scratch>`, `<scratch>`
+- Preflight: `<scratch>`
+- Deferrals: `<scratch>` (incl. D1 probe)
 
 ## §10 Disposition
 

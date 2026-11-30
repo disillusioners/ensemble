@@ -10,7 +10,7 @@ cd "$WT"
 
 [ -f "$EV/.drill-tmp" ] || { echo "no .drill-tmp — boot stage missing"; exit 91; }
 DRILL_TMP="$(cat "$EV/.drill-tmp")"
-case "$DRILL_TMP" in /tmp/lvjourney.*) ;; *) echo "FENCE FAIL: $DRILL_TMP"; exit 99;; esac
+case "$DRILL_TMP" in <scratch>*) ;; *) echo "FENCE FAIL: $DRILL_TMP"; exit 99;; esac
 # shellcheck disable=SC1090
 source "$DRILL_TMP/state.env"
 
@@ -141,14 +141,14 @@ if [ -n "$COOKIE_HELLO" ]; then
 else bad 7 "skipped — no grant cookie"; fi
 
 # ══ J8 — tmp-images view: passcode flow → byte-identical sidecar-MIME ════
-snap j8a "$PUB/tmp-images/$IMAGE_ID"
+snap j8a "$PUB<scratch>-images/$IMAGE_ID"
 if [ "$(status j8a)" = "200" ] && grep -q "Enter passcode" "$EV/j8a.body"; then
   snap j8b -X POST --data-urlencode "code=$CODE_IMG" \
-    -H "Origin: $BASE" -H "X-Forwarded-Proto: https" "$PUB/tmp-images/$IMAGE_ID"
+    -H "Origin: $BASE" -H "X-Forwarded-Proto: https" "$PUB<scratch>-images/$IMAGE_ID"
   j8cookie="$(grep -i '^set-cookie:' "$EV/j8b.headers" | head -1 | sed 's/^[Ss]et-[Cc]ookie:[ ]*//' | tr -d '\r')"
   if [ "$(status j8b)" = "303" ]; then
     COOKIE_IMG="view_grant=$(printf '%s' "$j8cookie" | sed 's/^view_grant=//;s/;.*//')"
-    snap j8c -H "Cookie: $COOKIE_IMG" -H "X-Forwarded-Proto: https" "$PUB/tmp-images/$IMAGE_ID"
+    snap j8c -H "Cookie: $COOKIE_IMG" -H "X-Forwarded-Proto: https" "$PUB<scratch>-images/$IMAGE_ID"
     j8sha="$(sha256sum "$EV/j8c.body" | awk '{print $1}')"
     j8ct="$(grep -i '^content-type:' "$EV/j8c.headers" | head -1 | tr -d '\r' | awk '{print $2}')"
     if [ "$(status j8c)" = "200" ] && [ "$j8sha" = "$IMAGE_SHA" ] && [ "$j8ct" = "image/png" ]; then

@@ -52,6 +52,6 @@ Project: agents-ensemble
 - API running on port 8079
 
 ### Test Script
-- Location: `/tmp/e2e_premature_job_completion.py`
+- Location: `<scratch>`
 
 ### Overall Status: ✅ READY

@@ -3,7 +3,7 @@
 - **Date**: 2026-09-05
 - **Task**: Reproduction + payload capture, DIAGNOSIS ONLY (no fix applied, zero repo edits)
 - **Workers**: d88c5917 (recon + R1), 4e0e2bb6 (R2 + R3 API), 07b27d8b (FE e2e)
-- **Artifacts**: `/tmp/stale-repro/` (66+ files, temporary — key excerpts embedded below)
+- **Artifacts**: `<scratch>` (66+ files, temporary — key excerpts embedded below)
 - **Env**: dev BE 8079 (./dev.sh, daemon v0.12.0), FE 4199, dev PG (disposable). Prod 9797 + 8088 untouched.
 
 ## Verdict
@@ -20,15 +20,15 @@
 
 SSE orphan frame (R2, gen4_sse.log; emits BEFORE the user message):
 ```
-EVENT=user_message id=49a48c71-f89d-47a6-bb92-251e26abd165
-message.message_id = "49a48c71-f89d-47a6-bb92-251e26abd165"
+EVENT=user_message id=<uuid>
+message.message_id = "<uuid>"
 message.role = "user"; message.context_kind = "blueprint"; message.injected_message = true
 message.content = "[SYSTEM CONTEXT: Project Blueprint]\n\nMatched Project Blueprints:\n✓ Core Architecture (score: 1.00, source: core)\n\n--- Core Architecture --- ..."
 message.created_at = "2026-09-05T04:05:41.895236+00:00"; checkpoint_id = "user"
 ```
 GET copy, same content, different id (gen4_get.json):
 ```json
-{"message_id": "15105d45-6810-42ef-848a-f0f53bfb9270", "role": "user",
+{"message_id": "<uuid>", "role": "user",
  "context_kind": "blueprint", "injected_message": true,
  "created_at": "2026-09-05T04:08:40.336976+00:00",
  "content": "[SYSTEM CONTEXT: Project Blueprint]\n\nMatched Project Blueprints:..."}
@@ -37,7 +37,7 @@ POST /messages response (revive path, 200) — clean, no messages[]:
 ```json
 {"message_id":"8d43cfe7-...","role":"assistant","content":"","job_id":"a59cc235-...","queued":false,"auto_resumed":false,"resume_info":null}
 ```
-Independent cross-validation (FE round, fresh instance fbccf21d): SSE id `6a7f72c7-2f5c-4987-a168-3aae6b9f0e75` vs GET id `090f513c-6918-4869-ae42-e5c43d4a9ab7`, `idsMismatch_sseVsGet: true` — captured live via EventSource monkey-patch + GET, same turn.
+Independent cross-validation (FE round, fresh instance fbccf21d): SSE id `<uuid>` vs GET id `<uuid>`, `idsMismatch_sseVsGet: true` — captured live via EventSource monkey-patch + GET, same turn.
 
 Emission order (gen4, one 2.008s batch, pre-emit before graph): `project → blueprint → user query` → orphan renders ABOVE the new message, matching the incident's M1 placement.
 
@@ -55,22 +55,22 @@ Emission order (gen4, one 2.008s batch, pre-emit before graph): `project → blu
 
 ## What did NOT reproduce + incident reconciliation
 
-1. **FE "vanishes after reload" did NOT reproduce on current dev.** The FE round showed the blueprint bubble SURVIVES reload: GET also returns the checkpoint copy (under its own id), so the visual slot is refilled after the SSE orphan is dropped. The id mismatch is real but visually masked in the current FE+BE pair. Screenshots: `/tmp/stale-repro/fe/13_before_reload_fresh.png`, `18_after_reload_fresh.png` (not pixel-verified — image reader path-restricted; bubble-list text captures used instead).
+1. **FE "vanishes after reload" did NOT reproduce on current dev.** The FE round showed the blueprint bubble SURVIVES reload: GET also returns the checkpoint copy (under its own id), so the visual slot is refilled after the SSE orphan is dropped. The id mismatch is real but visually masked in the current FE+BE pair. Screenshots: `<scratch>`, `18_after_reload_fresh.png` (not pixel-verified — image reader path-restricted; bubble-list text captures used instead).
 2. **Incident (bee097d3) reconciliation — best-supported theory, partially unproven:** For M1 to VANISH on reload (as reported), the GET checkpoint must NOT contain the blueprint block. Our repro always checkpointed it. The discriminator we could not run: **compaction** (no compact API route exists — 127 openapi paths searched, zero hits; proactive compaction needs long history, out of timebox). Theory: bee097d3 was old/large with proactive compaction newly enabled; compaction dropped the auto_load/blueprint markers (re-arming context assembly → M1 orphan with UNRELATED matched blueprint — matching the report's "unrelated content") and summarized away old real messages (M2/M3) — while the FE kept pre-compaction bubbles in memory. Reload → GET returns the compacted checkpoint → M1–M3 all gone. M2/M3 themselves were never observed re-emitting via any payload in 3 rounds; FE-memory residue across a compaction boundary is the only consistent explanation.
 3. Minor: incident's reported order (M1,M2,M3,M4) vs created_at sort expectation (M2,M3 old → first) — soft evidence, likely approximate recollection or append-order rendering; not chased further.
 
 ## Minimal repro recipe (API only, ~3 min)
 
 ```bash
-REPO=/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble
-PID=$(curl -s -X POST http://localhost:8079/api/projects -H 'Content-Type: application/json' \
+REPO=<abs-path>
+PID=$(curl -s -X POST http://<host>:<port>/api/projects -H 'Content-Type: application/json' \
   -d "{\"name\":\"stale-repro\",\"main_directory\":\"$REPO\"}" | python3 -c "import json,sys;print(json.load(sys.stdin)['project_id'])")
-curl -s -X POST http://localhost:8079/api/projects/$PID/blueprints/initialize
-curl -s -X PUT http://localhost:8079/api/projects/$PID/metadata/blueprint_active -H 'Content-Type: application/json' -d '{"value":true}'
-T=$(curl -s -X POST http://localhost:8079/api/instances -H 'Content-Type: application/json' \
+curl -s -X POST http://<host>:<port>/api/projects/$PID/blueprints/initialize
+curl -s -X PUT http://<host>:<port>/api/projects/$PID/metadata/blueprint_active -H 'Content-Type: application/json' -d '{"value":true}'
+T=$(curl -s -X POST http://<host>:<port>/api/instances -H 'Content-Type: application/json' \
   -d "{\"agent_id\":\"worker\",\"project_id\":\"$PID\"}" | python3 -c "import json,sys;print(json.load(sys.stdin)['instance_id'])")
-curl -N http://localhost:8079/api/instances/$T/events &   # watch SSE
-curl -s -X POST http://localhost:8079/api/instances/$T/messages -H 'Content-Type: application/json' \
+curl -N http://<host>:<port>/api/instances/$T/events &   # watch SSE
+curl -s -X POST http://<host>:<port>/api/instances/$T/messages -H 'Content-Type: application/json' \
   -d '{"content":"Explain the core architecture: how does the daemon assemble the LangGraph state graph and its middleware chain?"}'
 # → SSE shows user_message for "[SYSTEM CONTEXT: Project Blueprint]" with a serialize-time uuid
 # → GET /api/instances/$T/messages shows the same content under a DIFFERENT (checkpoint) uuid

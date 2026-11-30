@@ -1,6 +1,6 @@
 # 2026-11-29 — `.venv`-less worktrees: pack-script exit 127 + the script-vs-pytest provenance trap
 
-Lane: `feature/token-cost-opt-phase0` verification (worktree `/home/nea/ensemble-src-wt-token-cost-opt-phase0`).
+Lane: `feature/token-cost-opt-phase0` verification (worktree `<worktree>`).
 
 ## Symptom 1 — registered pack scripts exit 127 in a worktree without `.venv`
 
@@ -14,11 +14,11 @@ dies instantly with `timeout: failed to run command '.venv/bin/pytest': No such 
 
 1. Do NOT create a `.venv` symlink in someone else's worktree.
 2. Read the script (`sed -n '1,80p'`), extract its exact pytest invocation (file list, flags, internal timeout).
-3. Re-run that invocation verbatim with the canonical binary `/home/nea/ensemble-src/.venv/bin/pytest`
+3. Re-run that invocation verbatim with the canonical binary `<canonical-venv>`
    substituted, keeping BOTH timeout layers (outer `timeout 300`, inner script timeout) and the per-variable
    env scrubs. Report both the intended and the executed command.
-4. **Provenance proof is mandatory**: the canonical venv carries a `.pth` pinning `/home/nea/ensemble-src`.
-   From a worktree CWD, pytest's rootdir insertion wins, so `cd <WT> && /home/nea/ensemble-src/.venv/bin/python -c "import daemon; print(daemon.__file__)"`
+4. **Provenance proof is mandatory**: the canonical venv carries a `.pth` pinning `<abs-path>`.
+   From a worktree CWD, pytest's rootdir insertion wins, so `cd <WT> && <canonical-venv> -c "import daemon; print(daemon.__file__)"`
    must print the WORKTREE path before any result is trusted.
 
 Observed 3× in this lane (P4, P5, P8); every fallback run reproduced the registered scope exactly.

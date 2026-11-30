@@ -1,0 +1,9 @@
+IMPORT|daemon.tools._schema_registry|slim_docstrings_enabled|OK|tree_ok=True|file=<scratch>
+IMPORT|daemon.tools._tail_truncate|bash_compact_enabled|OK|tree_ok=True|file=<scratch>
+IMPORT|daemon.tools.proc_tools|proc_logs_bound_enabled|OK|tree_ok=True|file=<scratch>
+IMPORT|daemon.services.context_messages|blueprint_progressive_enabled|OK|tree_ok=True|file=<scratch>
+IMPORT|daemon.services.context_messages|metadata_absolute_cap_enabled|OK|tree_ok=True|file=<scratch>
+IMPORT|daemon.services.skill_identity_dedupe|turn1_skill_dedup_enabled|OK|tree_ok=True|file=<scratch>
+IMPORT|daemon.services.context_messages|blueprint_scope_trim_enabled|OK|tree_ok=True|file=<scratch>
+CONTEXT_MESSAGES_FILE|<scratch>
+VERDICT|ALL_OK|fail=0

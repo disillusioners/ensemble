@@ -1,19 +1,19 @@
 // RELOAD SMOKE #40 — FE reload-render legs (a), (b), (c) — final pass.
 // Each leg: fresh context (reload semantics), bounded reload-retry to ride the
 // known deep-link mount flake, then scan [data-testid="message-image"].
-import { chromium } from '/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img/frontend/node_modules/playwright/index.mjs';
+import { chromium } from '<abs-path>';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const ROOT = '/Users/nguyenminmhka_ignore';
-const BASE = '/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-clipboard-img';
+const ROOT = '<abs-path>';
+const BASE = '<abs-path>';
 const EV = path.join(BASE, 'data-gate-main', 'scripts', 'evidence', 'reload-smoke');
 await mkdir(EV, { recursive: true });
 
 const LEGS = [
-  { key: 'a', id: '7b011705-4ca0-4f3e-a84a-33d2c6a07e21' },
-  { key: 'b', id: '0621b9f8-cab8-4945-80d6-23e4c7fcd85b' },
-  { key: 'c', id: '10512653-5c45-4104-ad62-3f01f469ed89' },
+  { key: 'a', id: '<uuid>' },
+  { key: 'b', id: '<uuid>' },
+  { key: 'c', id: '<uuid>' },
 ];
 
 const browser = await chromium.launch({ headless: true });
@@ -39,7 +39,7 @@ async function openChat(page) {
 for (const leg of LEGS) {
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
   const page = await context.newPage();
-  page.__url = `http://127.0.0.1:4199/projects/all/instances/${leg.id}`;
+  page.__url = `http://<host>:<port>/projects/all/instances/${leg.id}`;
   const entry = { url: page.__url };
   try {
     const mount = await openChat(page);
@@ -65,8 +65,8 @@ for (const leg of LEGS) {
       };
       return out;
     });
-    entry.has_tmp_images_thumb = entry.scan.images.some(i => i.src.startsWith('/api/tmp_images/'));
-    entry.tmp_thumb_loaded = entry.scan.images.some(i => i.src.startsWith('/api/tmp_images/') && i.naturalWidth > 0);
+    entry.has_tmp_images_thumb = entry.scan.images.some(i => i.src.startsWith('/api<scratch>_images/'));
+    entry.tmp_thumb_loaded = entry.scan.images.some(i => i.src.startsWith('/api<scratch>_images/') && i.naturalWidth > 0);
     entry.has_datauri_img = entry.scan.images.some(i => i.src.startsWith('data:image/'));
     entry.datauri_loaded = entry.scan.images.some(i => i.src.startsWith('data:image/') && i.naturalWidth > 0);
     const shot = `leg-${leg.key}-${leg.id.slice(0, 8)}.png`;

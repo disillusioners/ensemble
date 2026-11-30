@@ -2,7 +2,7 @@
 
 - **Date**: 2026-10-06, completed 21:01 UTC
 - **Commission**: Overnight build — slice ③ independent verification (report-only, no modifications, no boots)
-- **Worktree**: `/home/nea/ensemble-src-wt-plugin-subsystem-03`, branch `feature/plugin-subsystem-03`, HEAD `b76938e3d6a1654033d123e480577dd91bba2067`, base `ea1242201` (10 commits), 47 files +14,660/−97
+- **Worktree**: `<worktree>`, branch `feature/plugin-subsystem-03`, HEAD `b76938e3d6a1654033d123e480577dd91bba2067`, base `ea1242201` (10 commits), 47 files +14,660/−97
 - **Workers**: `slice01-suite-run` (1c19528f) · `slice01-git-state` (7b886250) · `slice01-negcheck-greps` (afa7f0db) — all reused
 - **Overall verdict**: 🔴 **RED — fix-before-merge** — 7/8 checks PASS; **check 7e FAILED**: all 4 divergence-register `pinning_test` pointers dangle (cite tests that were never implemented). One 🟡 doc-code drift companion finding. Everything else, including both of my prior cross-slice findings (HASHES placement; `..` marker), verified closed.
 - Code changes by tester: NONE
@@ -39,4 +39,4 @@
 3. 🟢 Zone-model suggestion: add `tools/vendor/**` explicitly (docstring-only vocab mentions are benign today; make it explicit).
 
 ## Boundary compliance
-No boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `/home/nea/opt/open-design` READ-ONLY (log/diff/show/status only — boundary verified HELD) · no key changes · zero modifications/commits · scratch /tmp/slice03/.
+No boots · no ~/agents-ensemble (9797) / ~/agents-ensemble-demo (7979) / systemd / OD-daemon touches · port 8088 untouched · `<abs-path>` READ-ONLY (log/diff/show/status only — boundary verified HELD) · no key changes · zero modifications/commits · scratch `<scratch>`

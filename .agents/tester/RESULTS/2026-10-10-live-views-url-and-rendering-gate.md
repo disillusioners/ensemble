@@ -2,7 +2,7 @@
 
 **Verdict: ✅ PASS-with-preexisting** — zero branch-caused failures across the whole gate; all reds base-attributed at `0c040e5f8` (node-identical or ledger-exact); user-acceptance live smoke and browser verification fully green.
 
-- **Lane:** worktree `/home/nea/ensemble-src-wt-liveviews-20261010` · branch `feature/live-views-url-and-rendering` · HEAD `8dbbcb6a1` (12 commits) · base `0c040e5f8` · venv 3.14.7 worktree-local (provenance-verified; no editable-install trap)
+- **Lane:** worktree `<worktree>` · branch `feature/live-views-url-and-rendering` · HEAD `8dbbcb6a1` (12 commits) · base `0c040e5f8` · venv 3.14.7 worktree-local (provenance-verified; no editable-install trap)
 - **Commissioner goal A (regression):** full `tests/unit` (15834 collected, 14 gap-free slices + changed-area double-cover) — **0 branch-caused reds**; 72F+21E all pre-existing.
 - **Goal B (live smoke, the user acceptance):** ALL SCENARIOS PASS with verbatim fully-qualified URLs.
 - **Goal C (browser):** PASS on a real headless Chromium run (no fallback needed).
@@ -45,20 +45,20 @@ Diff-reach: 12-file diff × 18 failing test files = **EMPTY**; × their producti
 
 - **Base-confirmed node-identical (67F + 21E):** ag 9 families (full-glob A/B; the 19E/2E vs 17E/4E builtin/context7 split is xdist bookkeeping — totals 21E conserved; standalone runs both sides agree), claim_lane ×6, projmgr ×2, llmprec ×1, tagpin ×1, promptint ×7 (zero id-drift), knowtools ×2, jqproxy ×7, sched ×1, svctool ×1.
 - **Ledger-exact + empty diff-reach (5F):** tz terminal_reason ×1, plugin_subsystem ×4.
-- **Location artifacts (excluded):** 5 filesystem pin reds appear only in the `/tmp` BASE worktree (tests hard-red by design under temp dirs — "loud-fail beats silent-skip"); proven GREEN at base-under-`/home` AND at branch. Neither pre-existing-bug nor branch-caused. **Future A/B base worktrees must live under `/home`, not `/tmp`** (LESSONS 2026-10-10).
+- **Location artifacts (excluded):** 5 filesystem pin reds appear only in the `<scratch>` BASE worktree (tests hard-red by design under temp dirs — "loud-fail beats silent-skip"); proven GREEN at base-under-`/home` AND at branch. Neither pre-existing-bug nor branch-caused. **Future A/B base worktrees must live under `/home`, not `<scratch>`** (LESSONS 2026-10-10).
 - **🟢 Branch-caused: ZERO.**
 
-Known-red registry handling follows the 2026-10-07 PACKS.md "effectively" ledger convention (deterministic base-attributed families annotated at gate headers; no skip-wiring exists for ad-hoc slices). Evidence logs: `/tmp/lvsweep_*.log`, `/tmp/lvbase_*.log`, `/tmp/lvbranch_*.log`.
+Known-red registry handling follows the 2026-10-07 PACKS.md "effectively" ledger convention (deterministic base-attributed families annotated at gate headers; no skip-wiring exists for ad-hoc slices). Evidence logs: `<scratch>*.log`, `<scratch>*.log`, `<scratch>*.log`.
 
 ## 4. Goal B — Live Smoke (user acceptance): ALL PASS (worker e7fbe288, port 18079)
 
-Mint path = REAL service function `LiveViewsService.build_url(root, rel_path)` (`daemon/services/live_views.py:1138`) — the exact delegate of the `view_link` tool. Driver = same uvicorn app on a real socket (mirrors harness wiring; in-process `app.state.host_recorder` read-back). **Zero mocks; divergences: none** (only the WORKTREE-source note: `/tmp` drivers must set `LIVE_VIEWS_SMOKE_WORKTREE` — harness derives the tree from `__file__`).
+Mint path = REAL service function `LiveViewsService.build_url(root, rel_path)` (`daemon/services/live_views.py:1138`) — the exact delegate of the `view_link` tool. Driver = same uvicorn app on a real socket (mirrors harness wiring; in-process `app.state.host_recorder` read-back). **Zero mocks; divergences: none** (only the WORKTREE-source note: `<scratch>` drivers must set `LIVE_VIEWS_SMOKE_WORKTREE` — harness derives the tree from `__file__`).
 
 **Verbatim minted URLs (fixture: `.agents/shared/planning/smoke/sample.md`, untracked):**
 | Scenario | URL | Chain tier exercised |
 |---|---|---|
-| S2 baseline (no Host, no config) | `http://127.0.0.1:18079/views/planning/ens/smoke/sample.md` | bind-derived |
-| S3(a) `Host: 127.0.0.1:18079` | `http://127.0.0.1:18079/views/planning/ens/smoke/sample.md` | Host-capture → fully-qualified |
+| S2 baseline (no Host, no config) | `http://<host>:<port>/views/planning/ens/smoke/sample.md` | bind-derived |
+| S3(a) `Host: <host>:<port>` | `http://<host>:<port>/views/planning/ens/smoke/sample.md` | Host-capture → fully-qualified |
 | S3(b) `Host: liveviews.example.com` + `X-Forwarded-Proto: https` | `https://liveviews.example.com/views/planning/ens/smoke/sample.md` | Host-capture + proto upgrade |
 | S5 config `ENSEMBLE_LIVE_VIEWS_EXTERNAL_BASE_URL=https://views.example.test` (Host still captured) | `https://views.example.test/views/planning/ens/smoke/sample.md` | **config wins over Host** |
 
@@ -68,7 +68,7 @@ Negatives: traversal ×3 variants → uniform 404 `{"error":"view not found"}`, 
 
 ## 5. Goal C — Browser (worker a3fdbab4, port 18080): PASS
 
-Real headless Chromium (playwright 1.60.0 from sibling checkout + `~/.cache/ms-playwright` chromium-1223; CDN live 200). A1 `<h1>` rendered by marked ✅; A2 zero dialogs (alert/onerror inert) ✅; A3 script census = 2 CDN + 1 bootstrap, **0 content-derived** ✅; A4 sanitized `<img onerror>` inert ✅; A5 both CDN 200 (SRI implicitly passed) ✅. Screenshot `/tmp/liveviews-browser.png`.
+Real headless Chromium (playwright 1.60.0 from sibling checkout + `~/.cache/ms-playwright` chromium-1223; CDN live 200). A1 `<h1>` rendered by marked ✅; A2 zero dialogs (alert/onerror inert) ✅; A3 script census = 2 CDN + 1 bootstrap, **0 content-derived** ✅; A4 sanitized `<img onerror>` inert ✅; A5 both CDN 200 (SRI implicitly passed) ✅. Screenshot `<scratch>`.
 
 Documented divergences (not defects): (1) project-scoped URLs require the `<shortname>/` prefix (`/views/planning/ens/...`); (2) DOMPurify **strips** the payload on the success path — escaped text exists only in the fail-closed `<pre>` server source (secure-by-design; the escaped-fallback assertion holds); (3) sanitized `<img src="x">` yields a cosmetic 404 console entry.
 

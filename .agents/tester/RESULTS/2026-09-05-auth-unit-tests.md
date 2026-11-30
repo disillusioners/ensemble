@@ -2,7 +2,7 @@
 
 Date: 2026-09-05T04:16Z (run window)
 Repo: agents-ensemble — branch `latest` @ `5d7a0695abb8a49fae5e51fd903cae0527b4b987`
-Instance IDs: c8612771-b1a7-4103-bce2-ba844668782f (authz pack), 826278e5-f1de-452c-9cb2-d11b4a5a6842 (spawn_team_members pack)
+Instance IDs: `<uuid>` (authz pack), `<uuid>` (spawn_team_members pack)
 
 ## Summary
 - Total: 126 tests | Passed: 126 | Failed: 0 | Errors: 0 | Timeouts: 0

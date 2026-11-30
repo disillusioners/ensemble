@@ -1,6 +1,6 @@
 
-#### cell3-p1 EXPECT-303+grant [carve: peer loopback + exact 127.0.0.1] Host: 127.0.0.1:8083 + Origin: https://127.0.0.1:8083
-$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: 127.0.0.1:8083 -H Origin: https://127.0.0.1:8083 http://127.0.0.1:8083/views/public/cellroot/matrix-a.md
+#### cell3-p1 EXPECT-303+grant [carve: peer loopback + exact 127.0.0.1] Host: <host>:<port> + Origin: https://<host>:<port>
+$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: <host>:<port> -H Origin: https://<host>:<port> http://<host>:<port>/views/public/cellroot/matrix-a.md
 -- status: 303
    HTTP/1.1 303 See Other
    date: Mon, 09 Nov 2026 00:13:07 GMT
@@ -16,8 +16,8 @@ $ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,
 -- body (first 400B):
 
 
-#### cell3-p2 EXPECT-303+grant [carve: exact name localhost] Host: localhost:8083 + Origin: https://localhost:8083
-$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: localhost:8083 -H Origin: https://localhost:8083 http://127.0.0.1:8083/views/public/cellroot/matrix-a.md
+#### cell3-p2 EXPECT-303+grant [carve: exact name localhost] Host: <host>:<port> + Origin: https://<host>:<port>
+$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: <host>:<port> -H Origin: https://<host>:<port> http://<host>:<port>/views/public/cellroot/matrix-a.md
 -- status: 303
    HTTP/1.1 303 See Other
    date: Mon, 09 Nov 2026 00:13:21 GMT
@@ -34,7 +34,7 @@ $ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,
 
 
 #### cell3-p3 EXPECT-403+zero-strikes [lookalike self-match] Host: 127.0.0.1.evil.example + Origin: https://127.0.0.1.evil.example
-$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: 127.0.0.1.evil.example -H Origin: https://127.0.0.1.evil.example http://127.0.0.1:8083/views/public/cellroot/matrix-a.md
+$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: 127.0.0.1.evil.example -H Origin: https://127.0.0.1.evil.example http://<host>:<port>/views/public/cellroot/matrix-a.md
 -- status: 403
    HTTP/1.1 403 Forbidden
    date: Mon, 09 Nov 2026 00:13:35 GMT
@@ -60,7 +60,7 @@ $ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,
    .wrap { max-widt
 
 #### cell3-p4 EXPECT-403+zero-strikes [lookalike] Host: localhost.evil.example + Origin: https://localhost.evil.example
-$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: localhost.evil.example -H Origin: https://localhost.evil.example http://127.0.0.1:8083/views/public/cellroot/matrix-a.md
+$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: localhost.evil.example -H Origin: https://localhost.evil.example http://<host>:<port>/views/public/cellroot/matrix-a.md
 -- status: 403
    HTTP/1.1 403 Forbidden
    date: Mon, 09 Nov 2026 00:13:49 GMT
@@ -86,7 +86,7 @@ $ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,
    .wrap { max-widt
 
 #### cell3-p5 EXPECT-403+zero-strikes [127.x range != canonical name; record actual] Host: 127.0.0.2:8083 + Origin: https://127.0.0.2:8083
-$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: 127.0.0.2:8083 -H Origin: https://127.0.0.2:8083 http://127.0.0.1:8083/views/public/cellroot/matrix-a.md
+$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: 127.0.0.2:8083 -H Origin: https://127.0.0.2:8083 http://<host>:<port>/views/public/cellroot/matrix-a.md
 -- status: 403
    HTTP/1.1 403 Forbidden
    date: Mon, 09 Nov 2026 00:14:03 GMT
@@ -111,8 +111,8 @@ $ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,
    html, body { margin: 0; padding: 0; background: #fafafa; color: #222; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
    .wrap { max-widt
 
-#### cell3-p6 EXPECT-403+zero-strikes [cross-name: vouched Host localhost vs Origin 127.0.0.1] Host: localhost:8083 + Origin: https://127.0.0.1:8083
-$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: localhost:8083 -H Origin: https://127.0.0.1:8083 http://127.0.0.1:8083/views/public/cellroot/matrix-a.md
+#### cell3-p6 EXPECT-403+zero-strikes [cross-name: vouched Host localhost vs Origin 127.0.0.1] Host: <host>:<port> + Origin: https://<host>:<port>
+$ curl -X POST -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https --data-urlencode code=bqe8hq -H Host: <host>:<port> -H Origin: https://<host>:<port> http://<host>:<port>/views/public/cellroot/matrix-a.md
 -- status: 403
    HTTP/1.1 403 Forbidden
    date: Mon, 09 Nov 2026 00:14:17 GMT

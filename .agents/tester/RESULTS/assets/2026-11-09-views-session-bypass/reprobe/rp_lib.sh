@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # reprobe lib — G2.7 FIX RE-PROBE (2026-11-09, tip 6398a29a3).
-# FENCE: one fresh mktemp root /tmp/lvreprobe.*; escape-guarded; FAKE_HOME
+# FENCE: one fresh mktemp root <scratch>*; escape-guarded; FAKE_HOME
 # inside the fence. DB: dev PG ensemble_dev (asserted). KEY: ONE drill
 # Fernet key per fence (generated once in state.env, reused on reboots).
 # PORT: 8082 ONLY (8083 = other worker; 8088 NEVER; 8081/8443 NEVER).
@@ -9,9 +9,9 @@
 # .env source (belt+braces; POK auth-lane-scrub-ensemble-auth-env).
 set -uo pipefail
 
-export WT="/home/nea/ensemble-src-wt-views-session-bypass"
+export WT="<worktree>"
 EV="$WT/.agents/tester/RESULTS/assets/2026-11-09-views-session-bypass/reprobe"
-MIRROR="/tmp/lvreprobe-evidence"
+MIRROR="<scratch>"
 export EV MIRROR
 mkdir -p "$EV" "$MIRROR"
 
@@ -20,11 +20,11 @@ FENCE_FILE="$EV/.fence-path"
 if [ -f "$FENCE_FILE" ]; then
   FENCE="$(cat "$FENCE_FILE")"
 else
-  FENCE="$(mktemp -d /tmp/lvreprobe.XXXXXX)"
-  case "$FENCE" in /tmp/lvreprobe.*) ;; *) echo "FENCE FAIL: $FENCE"; exit 99;; esac
+  FENCE="$(mktemp -d <scratch>)"
+  case "$FENCE" in <scratch>*) ;; *) echo "FENCE FAIL: $FENCE"; exit 99;; esac
   echo "$FENCE" > "$FENCE_FILE"
 fi
-case "$FENCE" in /tmp/lvreprobe.*) ;; *) echo "FENCE GUARD FAIL: $FENCE"; exit 99;; esac
+case "$FENCE" in <scratch>*) ;; *) echo "FENCE GUARD FAIL: $FENCE"; exit 99;; esac
 case "$FENCE" in "$WT"*) echo "FENCE ESCAPE: inside worktree"; exit 99;; esac
 export FENCE
 

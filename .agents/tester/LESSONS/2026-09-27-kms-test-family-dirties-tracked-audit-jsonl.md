@@ -1,6 +1,6 @@
 # KMS test family dirties tracked install-audit.jsonl — porcelain gates in shared worktrees (2026-09-27)
 
-**Context:** whole-tree A/B sweep for the dry-run-projection-v3.2 merge gate (HEAD main checkout vs detached base worktree /tmp/ens-base-v320-1989b3b5). FIVE shard workers independently tripped their pre-flight "porcelain clean" gate on the same file: `.agents/shared/planning/designer-agent/install-audit.jsonl`.
+**Context:** whole-tree A/B sweep for the dry-run-projection-v3.2 merge gate (HEAD main checkout vs detached base worktree `<scratch>`). FIVE shard workers independently tripped their pre-flight "porcelain clean" gate on the same file: `.agents/shared/planning/designer-agent/install-audit.jsonl`.
 
 **Root cause:** the KMS test family — `tests/unit/test_install_audit.py`, `tests/unit/test_builtin_mcp_servers.py`, `tests/unit/services/test_kms_lite.py`, `tests/unit/services/test_kms_raw_row_migration.py`, plus designer-KMS installer mocks inside `tests/integration/*` — APPENDS `kms_issue`/`opendesign` events to that TRACKED file as a normal side effect of pytest execution. Observed batches: +24 lines (12:13–12:14Z, from S5c-BASE integration designer-KMS tests) and +7 lines (12:23:37Z, single <10ms cluster, from S2-BASE's own tests/unit/services KMS tests mid-run).
 

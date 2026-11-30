@@ -1,8 +1,8 @@
 # E2E — auth parity, State-B shape (commission item 5) — live-view passcode
 
-Worktree: `/home/nea/ensemble-src-wt-liveview-passcode` (branch `feature/live-view-passcode` @ 1121f2604)
+Worktree: `<worktree>` (branch `feature/live-view-passcode` @ 1121f2604)
 Executed: 2026-10-18 ~04:49–05:03 UTC · ports 8085 (drill-owned, released) · PG ensemble_dev (asserted) · drill-only Fernet key
-Fencing: mktemp `/tmp/lv-parity-s1.*` / `/tmp/lv-parity-s2.*`, escape-guarded deletion, verified-port kill-own-group only, 8088 untouched. No fence residue, no stray pids, worktree dirt = pre-existing `install-audit.jsonl` + this evidence dir only.
+Fencing: mktemp `<scratch>*` / `<scratch>*`, escape-guarded deletion, verified-port kill-own-group only, 8088 untouched. No fence residue, no stray pids, worktree dirt = pre-existing `install-audit.jsonl` + this evidence dir only.
 
 ## RESULTS
 

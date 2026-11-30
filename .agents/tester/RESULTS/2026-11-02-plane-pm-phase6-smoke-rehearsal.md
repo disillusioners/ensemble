@@ -1,6 +1,6 @@
 # GATE E — Phase-6 staged-smoke REHEARSAL (S3 legs L1–L4, source-run form) — lane `plane-pm-issue-tools`
 
-**Executed:** 2026-11-02 22:38Z → 22:59Z · **Tree:** `eae2059deb1762e7233d0e2357fcfa8d71f7f896` (`test(plane-pm): tier-2 whole-tree gate evidence`), branch `feature/plane-pm-issue-tools`, worktree `/home/nea/ensemble-src-wt-plane-pm` (clean at start; `git status --porcelain` empty).
+**Executed:** 2026-11-02 22:38Z → 22:59Z · **Tree:** `eae2059deb1762e7233d0e2357fcfa8d71f7f896` (`test(plane-pm): tier-2 whole-tree gate evidence`), branch `feature/plane-pm-issue-tools`, worktree `<worktree>` (clean at start; `git status --porcelain` empty).
 **Binding recipe:** `.agents/shared/planning/plane-pm-issue-tools/phase6-plan.md` §3 **G14** (the S1–S4 table, the S3 four-legs table, the vacuity tripwire, the G2-fold NB6 credential-provenance rule, the G2-fold NB9 L4 SAFE FORM, and the absolute Boot-smoke rule).
 **Raw artifacts:** `.agents/tester/EVIDENCE/plane-pm-smoke-2026-11-02/` (45 files — boot logs, per-leg assertion/row/teardown outputs, the env-name censuses, the fence captures, the harness scripts, and the redacted per-leg env files).
 
@@ -115,23 +115,23 @@ select name, is_builtin, is_active, config_schema_version,
 
 | Element | Required (G2-fold NB9) | Observed |
 |---|---|---|
-| **The binary** | copied into the scratch root ⇒ the path-derived root IS the scratch | **SOURCE-RUN FORM (rehearsal deviation — see §7 D-1):** `cd <worktree> && /home/nea/ensemble-src/.venv/bin/python -m daemon`. No frozen binary exists pre-stage. The path-derived root of the source-run is the **worktree**, never the live install root. |
+| **The binary** | copied into the scratch root ⇒ the path-derived root IS the scratch | **SOURCE-RUN FORM (rehearsal deviation — see §7 D-1):** `cd <worktree> && <canonical-venv> -m daemon`. No frozen binary exists pre-stage. The path-derived root of the source-run is the **worktree**, never the live install root. |
 | **The environment** | `ENSEMBLE_SELF_ENV=live` pinned EXPLICITLY | `ENSEMBLE_SELF_ENV=live` in the `env -i` allowlist. **Proven by the resolver's own line:** `Plane workspace resolution: env=live source=explicit-marker slug=nea` — `source=explicit-marker` proves the **marker** classified it, NOT the own-DB arm. |
-| **The scrub** | per-variable env scrub + `mktemp` FAKE_HOME + escape guard | `env -i` (structural — a per-variable scrub is unnecessary when the environment is built from an explicit allowlist); `FAKE_HOME=/tmp/plane-pm-smoke.l4.home.JPXiKV`; **escape guard asserted** — neither the scratch root nor the fake home nor `$FAKE_HOME/agents-ensemble` resolves under `/home/nea/agents-ensemble*` or `/home/nea/ensemble-src*` (`setup_leg.sh`, fail-closed exit 94). |
+| **The scrub** | per-variable env scrub + `mktemp` FAKE_HOME + escape guard | `env -i` (structural — a per-variable scrub is unnecessary when the environment is built from an explicit allowlist); `FAKE_HOME=<scratch>`; **escape guard asserted** — neither the scratch root nor the fake home nor `$FAKE_HOME/agents-ensemble` resolves under `<abs-path>*` or `<abs-path>*` (`setup_leg.sh`, fail-closed exit 94). |
 | **The workspace** | slug `nea` (a header value, not a data write) | slug `nea` ⇒ the row's `x-workspace-slug` header is `nea`. No work item created (§2). |
 | **The credentials** | the dummy | `plane_api_staged_smoke_dummy_l4`. |
-| **The DB** | scratch PG on a throwaway role; `ensemble_prod` never addressed | throwaway role `plane_pm_smoke_l4_*` + DB `ens_smoke_l4_*` on the **LOCAL** cluster `127.0.0.1:5432`; the daemon's engine is built from `POSTGRES_*` (the scratch), and the resolver's own-DB arm is short-circuited by the explicit marker. **`ensemble_prod` was never addressed** — it does not even exist on the local cluster (the prod DB lives on the remote host). |
+| **The DB** | scratch PG on a throwaway role; `ensemble_prod` never addressed | throwaway role `plane_pm_smoke_l4_*` + DB `ens_smoke_l4_*` on the **LOCAL** cluster `<host>:<pg-port>`; the daemon's engine is built from `POSTGRES_*` (the scratch), and the resolver's own-DB arm is short-circuited by the explicit marker. **`ensemble_prod` was never addressed** — it does not even exist on the local cluster (the prod DB lives on the remote host). |
 | **The fence** | live `state.json` sha PRE == MID == POST; live pid + uptime continuous; live `current` symlink unchanged | **HELD** — see §5. |
 | **The port** | neither 9797 nor 7979 | **8951** (scratch). |
 
 **The live promote journal resolved INSIDE the FAKE_HOME — proof:**
 
 ```
-22:56:46 - daemon.services.upgrade_journal_sweep - INFO - UpgradeJournalSweepService started: …, install_dir=/tmp/plane-pm-smoke.l4.home.JPXiKV/agents-ensemble
-22:56:39 - daemon.mcp.init_guard - WARNING - MCP state-transition journal write failed (server=webfetch state=degraded): journal absent at /tmp/plane-pm-smoke.l4.home.JPXiKV/agents-ensemble/releases/state.json
+22:56:46 - daemon.services.upgrade_journal_sweep - INFO - UpgradeJournalSweepService started: …, install_dir=<scratch>
+22:56:39 - daemon.mcp.init_guard - WARNING - MCP state-transition journal write failed (server=webfetch state=degraded): journal absent at <scratch>
 ```
 
-The live install dir is derived purely from `Path.home()` (`daemon/tools/upgrade_tools.py::_install_root_candidates`), so the FAKE_HOME redirects it into the scratch. **The live journal `/home/nea/agents-ensemble/releases/state.json` was never opened for write** — its sha is byte-identical PRE/MID/POST (§5). In the non-live legs (L1–L3) the sweep resolves `install_dir=<none — dev/unresolved>` — no install dir at all.
+The live install dir is derived purely from `Path.home()` (`daemon/tools/upgrade_tools.py::_install_root_candidates`), so the FAKE_HOME redirects it into the scratch. **The live journal `<abs-path>` was never opened for write** — its sha is byte-identical PRE/MID/POST (§5). In the non-live legs (L1–L3) the sweep resolves `install_dir=<none — dev/unresolved>` — no install dir at all.
 
 ### ⚠️ L4 DISCLOSURE (must survive into the staged artifact)
 
@@ -175,11 +175,11 @@ A **fourth, post-commit re-check** (`fence-post-final.txt`, 23:03:27Z) recorded 
 | L3 | `DROP DATABASE` (remaining 0) | `DROP ROLE` (remaining 0) | yes | none | none (see note) | yes |
 | L4 | `DROP DATABASE` (remaining 0) | `DROP ROLE` (remaining 0) | yes | none | none (see note) | yes |
 
-**Final census:** `pgrep -af "python -m daemon"` → **empty**; `ss -ltn | grep :8951` → **free**; `ls -d /tmp/plane-pm-smoke.*` → **none**; `pg_roles where rolname like 'plane_pm_smoke%'` → **none**; `pg_database where datname like 'ens_smoke%'` → **none**.
+**Final census:** `pgrep -af "python -m daemon"` → **empty**; `ss -ltn | grep :8951` → **free**; `ls -d <scratch>*` → **none**; `pg_roles where rolname like 'plane_pm_smoke%'` → **none**; `pg_database where datname like 'ens_smoke%'` → **none**.
 
-**Note on the `npm exec @upstash/context7-mcp` processes observed in the teardown census.** They are **NOT orphans of this rehearsal**: their `cwd` is `/home/nea/agents-ensemble` (the LIVE install) and their cgroup is `/system.slice/ensemble-main.service` (the LIVE systemd unit) — i.e. they are the **live daemon's** context7 stdio children. This rehearsal's own daemon ran with `MCP_DISABLE_BUILT_IN_CONTEXT7=true` (see §7 D-2) and spawned no stdio child at all.
+**Note on the `npm exec @upstash/context7-mcp` processes observed in the teardown census.** They are **NOT orphans of this rehearsal**: their `cwd` is `<abs-path>` (the LIVE install) and their cgroup is `/system.slice/ensemble-main.service` (the LIVE systemd unit) — i.e. they are the **live daemon's** context7 stdio children. This rehearsal's own daemon ran with `MCP_DISABLE_BUILT_IN_CONTEXT7=true` (see §7 D-2) and spawned no stdio child at all.
 
-**Teardown was SIGTERM-only.** Each daemon's `cmdline` (`/home/nea/ensemble-src/.venv/bin/python -m daemon`), `cwd` (the worktree) and **bound port (`127.0.0.1:8951` only)** were inspected **before** the signal (the "never kill a process without inspecting its bound port" rule). Each leg's log ends with `Graceful shutdown complete` / `Application shutdown complete` / `Finished server process [<pid>]`.
+**Teardown was SIGTERM-only.** Each daemon's `cmdline` (`<canonical-venv> -m daemon`), `cwd` (the worktree) and **bound port (`<host>:<port>` only)** were inspected **before** the signal (the "never kill a process without inspecting its bound port" rule). Each leg's log ends with `Graceful shutdown complete` / `Application shutdown complete` / `Finished server process [<pid>]`.
 
 **`.env` invariants (no writes anywhere):**
 
@@ -193,7 +193,7 @@ A **fourth, post-commit re-check** (`fence-post-final.txt`, 23:03:27Z) recorded 
 
 ## 7. DEVIATIONS — reported, not absorbed
 
-**D-1 — L4 used the SOURCE-RUN form, not the binary-copy form.** *Impact:* the staged run must copy the staged binary into the scratch root (G2-fold NB9) — the source-run form cannot, because no frozen binary exists pre-stage. *Assessment:* the source-run form is **strictly weaker** than the binary-copy form on exactly one axis — the path-derived root. Mitigation proven in this rehearsal: the **only** live-root-derived path in the live classification is the install dir, and it is a pure function of `Path.home()`, so the FAKE_HOME redirects it into the scratch (`install_dir=/tmp/…/agents-ensemble`). The staged run re-proves this with the copied binary.
+**D-1 — L4 used the SOURCE-RUN form, not the binary-copy form.** *Impact:* the staged run must copy the staged binary into the scratch root (G2-fold NB9) — the source-run form cannot, because no frozen binary exists pre-stage. *Assessment:* the source-run form is **strictly weaker** than the binary-copy form on exactly one axis — the path-derived root. Mitigation proven in this rehearsal: the **only** live-root-derived path in the live classification is the install dir, and it is a pure function of `Path.home()`, so the FAKE_HOME redirects it into the scratch (`install_dir=<scratch>…/agents-ensemble`). The staged run re-proves this with the copied binary.
 
 **D-2 — `MCP_DISABLE_BUILT_IN_CONTEXT7=true` was set in every leg's env.** *Rationale:* context7 is a **stdio** builtin whose boot spawns `npx -y @upstash/context7-mcp` — an npm **fetch** at boot (network + slow + potential orphan node processes). The plane claims are **independent** of context7, and the disable switch is the documented per-builtin kill-switch. *Impact on the staged run:* **recommend the same** — it keeps the smoke deterministic and orphan-free. *Disclosed:* the staged smoke therefore exercises **one** builtin (webfetch) + plane, not the full builtin set. *Not* a plane-behaviour gap.
 
@@ -207,7 +207,7 @@ A **fourth, post-commit re-check** (`fence-post-final.txt`, 23:03:27Z) recorded 
 
 **D-7 — the scratch `data/ensemble.json` records the auto-detect DEFAULTS** (`db=ensemble`, `user=ensemble`, `password=""`), not the env values. This is the **pre-existing** auto-detect persistence path (`daemon/ensemble_config.py::load_or_create` → `Config(database="postgres")` with default `PostgresConfig`). The **engine** is built from `POSTGRES_*` (the scratch) — proven by the row being found in the scratch DB. *Consequence for the fence:* the file-pin vector (`data/ensemble.json`) was **not** the poison vector here (`database=postgres`, consistent with the env), and the scratch file is inside the scratch. *Not this lane's code; recorded for the reviewer.*
 
-**D-8 — `proc_stop` could not be used for the teardown.** The `exec` chain (shell → `bash` → `env` → `python`) breaks the process-manager's PID-ownership marker, so `proc_stop` **aborted the kill** (it did not signal anything — the safety behaviour is correct). Each daemon was therefore SIGTERMed **directly** after inspecting its `cmdline` + `cwd` + **bound port** (`127.0.0.1:8951` only) — the house rule is satisfied. *For the staged dispatch:* expect the same and use the same procedure (the staged binary is a single process; `proc_stop` may work there).
+**D-8 — `proc_stop` could not be used for the teardown.** The `exec` chain (shell → `bash` → `env` → `python`) breaks the process-manager's PID-ownership marker, so `proc_stop` **aborted the kill** (it did not signal anything — the safety behaviour is correct). Each daemon was therefore SIGTERMed **directly** after inspecting its `cmdline` + `cwd` + **bound port** (`<host>:<port>` only) — the house rule is satisfied. *For the staged dispatch:* expect the same and use the same procedure (the staged binary is a single process; `proc_stop` may work there).
 
 **D-9 — observed, NOT attributed to this lane:** at boot the plane row draws `WARNING - MCP server 'plane' row config invalid for warmup pool: 2 validation errors for McpStdioConfig` (the row is `streamable-http` but the warm pool validates a stdio shape). Pre-existing daemon behaviour, present in L1/L4 (the legs where a row exists). Recorded for the reviewer; **not** a leg failure.
 

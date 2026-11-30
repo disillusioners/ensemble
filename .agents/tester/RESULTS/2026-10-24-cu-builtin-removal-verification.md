@@ -2,7 +2,7 @@
 
 - **Branch:** `feature/remove-cu-builtin` @ `c5b8d42c1` (full `c5b8d42c1b830bf83ff76b8ec1dccbadc263f4bd`), 2 commits over base
 - **Base:** `d4ecdbd3da15149effefd5fe812f2f30208140db` (= origin/latest at worktree creation; verified ancestor via merge-base)
-- **Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-remove-cu-builtin` (giter-managed; KV claim `wt.claim.remove-cu-builtin`)
+- **Worktree:** `<abs-path>` (giter-managed; KV claim `wt.claim.remove-cu-builtin`)
 - **Gate date:** 2026-10-24 (dispatched ~06:35Z, packs ran 07:19–07:25Z)
 - **Gate executor:** Tester agent (test leader) + 15 dispatched worker instances (recon, 10 pack workers w/ `test-pack-execution`, 3 analysis workers, 1 A/B worker)
 - **Code freeze:** held throughout — zero code/test/doc modifications by the gate; the only file written by the tester is this evidence file. No daemon ops, no DB access by the gate, no push, main checkout untouched.
@@ -74,22 +74,22 @@ The other 5 files in the pack: `test_mcps_gateway_docs.py` **55/55** (the develo
 
 ---
 
-## 2. A/B BASE-VS-BRANCH PROOF — **47/47 nodes PRE-EXISTING; BRANCH-CAUSED: none; base-only failures: none** (worker 9538184b, scratch worktree /tmp/ens-base-cu-ab @ d4ecdbd3d, removed after)
+## 2. A/B BASE-VS-BRANCH PROOF — **47/47 nodes PRE-EXISTING; BRANCH-CAUSED: none; base-only failures: none** (worker 9538184b, scratch worktree `<scratch>` @ d4ecdbd3d, removed after)
 
-**Setup evidence:** `git worktree add --detach /tmp/ens-base-cu-ab d4ecdbd3d` → 12880 files, HEAD `d4ecdbd3da15149effefd5fe812f2f30208140db`, porcelain EMPTY; `uv sync --frozen` exit 0; **IMPORT-PROOF** `import daemon.manager` → `/private/tmp/ens-base-cu-ab/daemon/manager.py` (inside base tree — no leaking import root). All invocations via the base worktree's own `./scripts/run_tests_scrubbed.sh`, `timeout 240`, same invocation shape as the branch leg. No `.env` needed (no env-shaped failures).
+**Setup evidence:** `git worktree add --detach <scratch> d4ecdbd3d` → 12880 files, HEAD `d4ecdbd3da15149effefd5fe812f2f30208140db`, porcelain EMPTY; `uv sync --frozen` exit 0; **IMPORT-PROOF** `import daemon.manager` → `/private<scratch>` (inside base tree — no leaking import root). All invocations via the base worktree's own `./scripts/run_tests_scrubbed.sh`, `timeout 240`, same invocation shape as the branch leg. No `.env` needed (no env-shaped failures).
 
 | Group | Files | Base verbatim summary | Branch ledger | Verdict |
 |---|---|---|---|---|
 | 1 | test_builtin_mcp_servers.py + test_context7_builtin.py | `92 passed, 21 errors in 4.91s` | 21 errors | **21/21 PRE-EXISTING** — node-id-for-node-id identical, same signature `AttributeError: Mock object has no attribute 'service_tool'` @ `daemon/manager.py:997` (same line both refs). **21-claim: branch 21 == base 21, set-difference ∅.** Base 92P matches the QUARANTINE 2026-10-16 reference (92P/0F+21E). |
 | 2 | test_configure_builtin_idempotency.py | `15 failed, 2 passed in 2.82s` | 15 failures | **15/15 PRE-EXISTING** — base failing set = exactly the branch's 15 (the documented ×15↔16 batch-ordering swap did NOT materialize; no swap member at either ref). Same family signature (opendesign template 404 → NoneType cascades + 2 audit-file-missing nodes). |
-| 3 | test_maintenancer_end_to_end.py | `6 failed, 13 passed in 0.64s` | 6 failures | **6/6 PRE-EXISTING** — identical `agents/maintenancer/memory.md missing` @ :147 (base path `/private/tmp/ens-base-cu-ab/...` verbatim; file deleted by archive sweep 3c307e8d4, ancestor of base). |
+| 3 | test_maintenancer_end_to_end.py | `6 failed, 13 passed in 0.64s` | 6 failures | **6/6 PRE-EXISTING** — identical `agents/maintenancer/memory.md missing` @ :147 (base path `/private<scratch>` verbatim; file deleted by archive sweep 3c307e8d4, ancestor of base). |
 | 4 | test_project_manager_agent.py | `2 failed, 63 passed in 0.61s` | 2 failures | **2/2 PRE-EXISTING** — byte-identical signatures (`soul.md must cross-reference rule.md` / `workflow.md must reference soul.md for output templates`); standing QUARANTINE row 2026-10-07. |
 | 5 | test_phase8_docs_gate.py | `1 failed, 8 passed in 0.15s` | 1 failure | **1/1 PRE-EXISTING — KEY ADJUDICATION RESOLVED.** Base fails with the IDENTICAL missing-naming signature: `AssertionError: CHANGELOG [Unreleased] section must name the resource-cost-control commission` / `assert 'resource-cost-control' in '## [Unreleased] — 2026-09-22\n\n### Changed…'` @ `tests/test_phase8_docs_gate.py:100`. Forensics: the test slices the FIRST `## [Unreleased]` heading → next `## [` heading; base has THREE [Unreleased] sections (stale 2026-09-22 SELF_ENV entry at :642 is first; the `resource-cost-control` string exists at base only inside released `## [0.26.x]` sections the test never reads). At branch the sliced section is the new cu-removal entry at top — failure MODE identical on both refs ("first [Unreleased] section does not name resource-cost-control"). The branch did NOT break a passing test; this is pre-existing test rot (the gate inspects only the first of N Unreleased sections). Provenance nuance recorded; does not flip the verdict. |
 | 6 | test_agents_api.py | `2 failed, 12 passed in 1.41s` | 2 failures | **2/2 PRE-EXISTING** — identical fixture-isolation rot (39-agent roster enumerated: `assert 39 == 1` / `Left contains 39 more items, first extra agents/approver`, base paths verbatim). The ari/leader meta content edits are irrelevant to these nodes. |
 
 **Cross-check:** base leg 21E + 15F + 6F + 2F + 1F + 2F = 47 nodes = branch leg 26F + 21E = 47. **Set-difference ∅ in BOTH directions** (no base-only failures either — nothing that passed on branch fails at base).
 
-**Cleanup proof (executed in mandated order):** feature HEAD re-verified `c5b8d42c1` → `git worktree remove --force /tmp/ens-base-cu-ab` OK + prune no-op → `git worktree list`: main + 6 pre-existing linked worktrees, no /tmp residue → feature `git status --porcelain`: the 2 known dirty files + the untracked evidence file (this gate's deliverable; the A/B leg itself wrote nothing into the feature worktree).
+**Cleanup proof (executed in mandated order):** feature HEAD re-verified `c5b8d42c1` → `git worktree remove --force <scratch>` OK + prune no-op → `git worktree list`: main + 6 pre-existing linked worktrees, no `<scratch>` residue → feature `git status --porcelain`: the 2 known dirty files + the untracked evidence file (this gate's deliverable; the A/B leg itself wrote nothing into the feature worktree).
 
 ---
 
@@ -221,7 +221,7 @@ All other pack runs left zero delta. HEAD `c5b8d42c1` never moved (verified befo
 1. **D-1** — `daemon/tools/_tool_registry.py:320`: comment still says "count assertion (**16 today**)" — false post-removal (15). Branch-introduced falsification in a region already carrying pre-existing wrong counts under an explicit "do NOT trust this prose" disclaimer. One-line fix (optionally also `:301`/`:319` + `instance.py:6711`).
 2. **D-2** — `docs/mcps-client-remote-hands.md`: the new (true) STATUS UPDATE sits beneath a pre-existing-false banner ("Nothing in this document exists in the codebase today") + Status row ("Proposed / not implemented"), plus 3 body claims this branch itself falsified (`:23` "cu builtin as built today", `:201` "the probe uses today" the deleted D7 guard, `:375` "`computer_use.py` — single source of truth today"). Update banner + Status row + annotate the three "today" lines.
 
-**Worktree handoff to giter (finalize):** 2 dirty tracked files (both test-execution side effects, neither in the branch's 29-file diff — §7: `p0-gate-evidence.md` +182 [giter's call; branch-relevant append-only gate evidence] and `install-audit.jsonl` +2 [recommend restore-to-HEAD]); 1 untracked file = this evidence file (deliverable; commit per finalize flow). HEAD `c5b8d42c1` never moved through the entire gate. No push, no commits, no daemon ops, no DB access, main checkout untouched, no /tmp residue.
+**Worktree handoff to giter (finalize):** 2 dirty tracked files (both test-execution side effects, neither in the branch's 29-file diff — §7: `p0-gate-evidence.md` +182 [giter's call; branch-relevant append-only gate evidence] and `install-audit.jsonl` +2 [recommend restore-to-HEAD]); 1 untracked file = this evidence file (deliverable; commit per finalize flow). HEAD `c5b8d42c1` never moved through the entire gate. No push, no commits, no daemon ops, no DB access, main checkout untouched, no `<scratch>` residue.
 
 ---
 

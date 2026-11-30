@@ -1,13 +1,13 @@
 === BOOT B GATE START 2026-11-22T13:00:12.872470386Z ===
-PID_SUFFIX=4028421  SCRATCH=/tmp/pilot_gate_B_4028421  DBNAME=pilot_gate_b_4028421
-DAEMON_LOG=/tmp/pilot_gate_B_daemon_4028421.txt  EVID=/tmp/pilot_gate_B_evidence_4028421.txt  REPORT=/tmp/pilot_gate_B_report_4028421.txt
+PID_SUFFIX=4028421  SCRATCH=<scratch>  DBNAME=pilot_gate_b_4028421
+DAEMON_LOG=<scratch>  EVID=<scratch>  REPORT=<scratch>
 === PREFLIGHT ===
 whoami=nea uid=1000
 PG_BIN initdb: OK (/usr/lib/postgresql/16/bin/initdb)
 PG_BIN pg_ctl: OK (/usr/lib/postgresql/16/bin/pg_ctl)
 PG_BIN psql: OK (/usr/lib/postgresql/16/bin/psql)
 PG_BIN createdb: OK (/usr/lib/postgresql/16/bin/createdb)
-worktree: OK -> /home/nea/ensemble-src-wt-pilot-orphanwatcher
+worktree: OK -> <worktree>
 venv python: OK
 curl: /usr/bin/curl
 PORT_PRECHECK: 8092 FREE
@@ -20,7 +20,7 @@ AMBIENT ENSEMBLE_ENGINE_ENABLED=<unset> SHADOW=<unset> FLAG=<unset>
 initdb: OK
 waiting for server to start.... done
 server started
-pg_ctl start: OK (port 19702, socket /tmp/pilot_gate_B_4028421/pg/sock)
+pg_ctl start: OK (port 19702, socket <scratch>)
 createdb: OK (pilot_gate_b_4028421)
 ALTER ROLE
 ALTER ROLE password: OK
@@ -47,8 +47,8 @@ READYZ: ok=1 strict_http_code=200  T_READY=1795352439.780444677
 SLO_DELTA: 24.687s vs 120s SLO -> PASS
 SLO_VERDICT: PASS
 === PROVENANCE ===
-proc cwd (/proc/4028563/cwd): /home/nea/ensemble-src-wt-pilot-orphanwatcher
-python child pid: 4028567  cwd: /home/nea/ensemble-src-wt-pilot-orphanwatcher
+proc cwd (/proc/4028563/cwd): <worktree>
+python child pid: 4028567  cwd: <worktree>
 --- banner / posture / tick / legacy-start log lines (with timestamps) ---
 13:00:21 - daemon.api - INFO - Starting Ensemble v0.31.27
 13:00:22 - daemon.api - INFO - Starting Ensemble v0.31.27
@@ -115,7 +115,7 @@ PLANT_STATE_AFTER=CANCELLED (expect CANCELLED)
 BOOT_B_ID=bff98250ffa346b1b3fc850b5602ec9a
 BOOT_A_ID=e9be04f94d1443758adc932c574cfdec
 BOOT_ID_INDEPENDENCE: PASS (B != A)
-=== GREP COUNTS on /tmp/pilot_gate_B_daemon_4028421.txt ===
+=== GREP COUNTS on <scratch> ===
 POS_legacy_started_interval=2 (expect >0)
 ABSENT_legacy_suppressed=0 (expect 0)
 ABSENT_engine_executor_registered=0 (expect 0)
@@ -137,6 +137,6 @@ PG_PORT_CHECK: 19702 STILL BUSY (FAIL)
 waiting for server to shut down.... done
 server stopped
 PG_STOP: pg_ctl -m fast -w rc=0
-SCRATCH_REMOVED: /tmp/pilot_gate_B_4028421
-KEPT_FILES: /tmp/pilot_gate_B_daemon_4028421.txt , /tmp/pilot_gate_B_evidence_4028421.txt , /tmp/pilot_gate_B_report_4028421.txt
+SCRATCH_REMOVED: <scratch>
+KEPT_FILES: <scratch> , <scratch> , <scratch>
 === END 2026-11-22T13:03:57.090201969Z ===

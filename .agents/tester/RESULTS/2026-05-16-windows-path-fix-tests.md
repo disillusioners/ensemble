@@ -31,7 +31,7 @@ Commits: `855ddb3` (source fix), `fcbc43f` (tests)
 | test_dotdot_traversal_blocked | `..` escape blocked | ✅ PASS |
 | test_symlink_pointing_inside_workdir_allowed | Valid symlink | ✅ PASS |
 | test_symlink_pointing_outside_workdir_blocked | Escape symlink to /etc/passwd | ✅ PASS |
-| test_temp_dir_paths_are_valid | /tmp, /private/tmp, /var/tmp | ✅ PASS |
+| test_temp_dir_paths_are_valid | `<scratch>`, /private`<scratch>`, `<abs-path>``<scratch>` | ✅ PASS |
 | test_empty_temp_env_var_does_not_bypass | **CRITICAL FIX** — empty TEMP/TMP | ✅ PASS |
 | test_empty_temp_env_var_still_allows_real_temp_dirs | Real temp dirs still work | ✅ PASS |
 

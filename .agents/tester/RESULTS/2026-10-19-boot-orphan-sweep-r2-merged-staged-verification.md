@@ -3,7 +3,7 @@
 - **Date**: 2026-10-19
 - **Verdict**: 🟢 **PASS-WITH-NOTES — all 4 commissioned items green; zero failures attributable to our fix, qpk's change, or the merge interaction**
 - **Merged HEAD**: `ac1e6454bad68abb3a661d9c8c13598365293e9b` (= a2252c6f1 + fix merge `2098be075` [--no-ff, zero textual conflicts] + bump v0.25.3), branch `latest`
-- **Staged**: `/home/nea/agents-ensemble/releases/v0.25.3`, binary_sha256 `a2edc31ebcdbdbb1aa38335195188577caa6289e3cb356fe78f3603edf4337bb`, NO PROMOTE (`current → releases/v0.25.1` unchanged, live daemon PID 131667 untouched)
+- **Staged**: `<abs-path>`, binary_sha256 `a2edc31ebcdbdbb1aa38335195188577caa6289e3cb356fe78f3603edf4337bb`, NO PROMOTE (`current → releases/v0.25.1` unchanged, live daemon PID 131667 untouched)
 - **Workers**: 4 (`4465e0a6` corpus-reuse · `78198b0c` sim-reuse · `796f0e06` audit · `45abe0f6` staged-integrity). 0 re-dispatches, 0 timeouts, no `TESTER_CANT_OPTIMIZE_TEST_PACK`. Main checkout READ-ONLY (no commits; porcelain byte-identical across every lane).
 - **Round-1 record**: RESULTS/2026-10-19-boot-orphan-sweep-functional-verification.md (branch tip 12f298ba2, PASS-WITH-NOTES)
 

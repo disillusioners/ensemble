@@ -2,7 +2,7 @@
 
 Date: 2026-10-29. Executor: tester leg J5a (sole writer of wt-tdbp-j5a / wt-tdbp-j5a-base scratch).
 BASE = 19fc11c8b52239813fd91327ee0c1961c5b6fc87. HEAD = 4cc63574a3d816a81a00907437aba6562f3ddde1.
-Scratch PG: 16.15 on 127.0.0.1:5441 (role dbpool_g5a, db dbpool_g5a + ensemble_dbpool_scratch_phase0 for t5's hardcoded a5 dsn). TEARDOWN COMPLETE: both dbs dropped, role dropped, cluster stopped, PGDATA removed, port closed.
+Scratch PG: 16.15 on `<host>`:`<port>` (role dbpool_g5a, db dbpool_g5a + ensemble_dbpool_scratch_phase0 for t5's hardcoded a5 dsn). TEARDOWN COMPLETE: both dbs dropped, role dropped, cluster stopped, PGDATA removed, port closed.
 
 ## Files
 

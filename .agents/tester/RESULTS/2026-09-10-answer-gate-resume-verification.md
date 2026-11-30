@@ -25,14 +25,14 @@ Workers: 11 instances (2 infra, 1 authoring, 7 execution, 1 architecture-fix), v
 
 ## 2. Fail-on-Base Verification (task item 2) — ✅ PROVEN, assertion-class
 
-Run in detached base worktree `/private/tmp/answergate-base-e58bbbbf` @ `e58bbbbffff05145e67b2a391b7056a265f2fbfb` (chain file copy-in, removed by EXIT trap, base left clean):
+Run in detached base worktree `/private<scratch>` @ `e58bbbbffff05145e67b2a391b7056a265f2fbfb` (chain file copy-in, removed by EXIT trap, base left clean):
 
 | Node | Class | Evidence |
 |---|---|---|
 | `TestResumeEndpointGateSupersession::test_plain_message_via_resume_while_gated_does_not_consume_handle` (Defect-1 full-chain repro) | **assertion-failure** | `AssertionError: Expected 'resume_processing_job' to not have been called. Called 1 times. Calls: [call('inst-gate-steal', message='actually I just want to ask something else', ...)]` — the gate-steal reproduces verbatim at base (plain message consumed the gate) |
 | `TestScheduleExplicitHandleResumeRealSeamPreservesAwaitingAnswerHandle::test_real_seam_preserves_handle_and_cancels_paused_external` (Defect-2 seam carve-out, real `_schedule_explicit_handle_resume` seam) | **assertion-failure** | `AssertionError: assert 'cancelled' == 'paused'` (chain:707) — at base the real seam CANCELS the awaiting-answer handle instead of preserving it |
 
-Both failures are genuine assertion failures at the exact defect sites (not import/collection artifacts) — the strongest fail-on-base signal. Logs: `/tmp/answergate-gate/logs/pack5_node_{a,b}.log`.
+Both failures are genuine assertion failures at the exact defect sites (not import/collection artifacts) — the strongest fail-on-base signal. Logs: `<scratch>{a,b}.log`.
 
 ## 3. PG-Side Execution (task item 3) — ✅ zero dialect findings
 
@@ -87,7 +87,7 @@ No ensure.md contradictions. No `pytest -x` anywhere.
 ## 8. Verifier-Infra Anomalies & Lessons (0 code-under-test impact)
 
 1. **First skippath-PG run:** pytest-timeout killed pytest mid-teardown — `--override-ini="addopts="` does NOT neutralize pytest-timeout (it reads the `timeout` ini option). Fixed with `--timeout=0`.
-2. **Second run timeout was a HANG, not throughput** (correcting the interim diagnosis): `NullPool` × `asyncio.to_thread(<session-bound-method>)` cross-thread deadlock in the deferred_recovery shadow — verified by minimal repro; fixed by `StaticPool` in that shadow (28/28 in 3.18s, stable ×3). Original combined pack preserved at `/tmp/answergate-gate/packs/answer_gate_skippath_pg_test.sh` for the record.
+2. **Second run timeout was a HANG, not throughput** (correcting the interim diagnosis): `NullPool` × `asyncio.to_thread(<session-bound-method>)` cross-thread deadlock in the deferred_recovery shadow — verified by minimal repro; fixed by `StaticPool` in that shadow (28/28 in 3.18s, stable ×3). Original combined pack preserved at `<scratch>` for the record.
 3. **Star-import shadow gap:** `import *` silently drops underscore fixtures — `_wire_bus_mock` needed an explicit import in the pause_root shadow (the single "1 error" in early runs).
 4. **PG shadow pack sizing:** split at ≤ ~30 tests/pack (49-test combined pack could not be trusted under one 280s budget with per-test schema cycles).
 5. **Protocol deviation (no data risk):** skippath run-1 cleanup verification issued a read-only catalog SELECT against `ensemble_prod` (`pg_tables` count). Instructions now prohibit ANY `ensemble_prod` connection, including read-only; all subsequent runs verified by observing no connection. Full lessons: `LESSONS/2026-09-10-pg-shadow-star-import-staticpool-pytest-timeout.md`.
@@ -115,7 +115,7 @@ No ensure.md contradictions. No `pytest -x` anywhere.
 | 13bbe432 | concurrency pack execution |
 | e24ce1b6 | Test Architecture Fix (pack split + StaticPool + underscore-import) |
 
-Ad-hoc packs (ephemeral, `/tmp/answergate-gate/packs/`): `answer_gate_chain_sqlite_test.sh`, `answer_gate_focused_sqlite_test.sh`, `answer_gate_chain_pg_test.sh`, `answer_gate_skippath_pg_test.sh` (superseded), `answer_gate_skippath_pause_root_pg_test.sh`, `answer_gate_skippath_deferred_recovery_pg_test.sh`, `answer_gate_fail_on_base_test.sh`, `answer_gate_e2e_dismiss_adjudication_test.sh`, + in-repo `test/packs/concurrency_atomic_unit_test.sh`.
+Ad-hoc packs (ephemeral, `<scratch>`): `answer_gate_chain_sqlite_test.sh`, `answer_gate_focused_sqlite_test.sh`, `answer_gate_chain_pg_test.sh`, `answer_gate_skippath_pg_test.sh` (superseded), `answer_gate_skippath_pause_root_pg_test.sh`, `answer_gate_skippath_deferred_recovery_pg_test.sh`, `answer_gate_fail_on_base_test.sh`, `answer_gate_e2e_dismiss_adjudication_test.sh`, + in-repo `test/packs/concurrency_atomic_unit_test.sh`.
 
 ---
 

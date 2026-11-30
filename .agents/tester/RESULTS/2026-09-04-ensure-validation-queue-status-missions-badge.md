@@ -36,7 +36,7 @@ change — it is a scoped API+FE feature.
 ```
 =============================== warnings summary ===============================
 tests/test_report_lane_phase2.py: 44 warnings
-  /Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble/.venv/lib/python3.13/site-packages/sqlalchemy/engine/default.py:952: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+  <abs-path>:952: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
     cursor.execute(statement, parameters)
 98 passed, 74 skipped, 44 warnings in 7.69s
 RESULT: PASS

@@ -1,12 +1,12 @@
 # Tier-1 Blast-Radius Gate — plane-pm-issue-tools (GATE C)
 
-- **Lane worktree**: `/home/nea/ensemble-src-wt-plane-pm` (branch `feature/plane-pm-issue-tools`)
+- **Lane worktree**: `<worktree>` (branch `feature/plane-pm-issue-tools`)
 - **HEAD verified**: `b8d2ece53fcccd3de4b73c9176052c2ac664eb77` (subject: `test(plane-pm): task-3 e2e verification evidence + fc9 verdict`)
   - descends from `964778d48` ✓ (verified `git merge-base --is-ancestor`)
   - descends from BASE `941cb6321` ✓
 - **BASE SHA**: `941cb63215f0fe0948f4d48f93821aec4c169527` (origin/latest at gate time)
-- **Base worktree**: `/home/nea/ensemble-src-wt-plane-pm-base` (throwaway detached, `941cb6321`, CLEAN porcelain before/after)
-- **Interpreter**: `/home/nea/ensemble-src/.venv/bin/python` (Python 3.13.15) with `cd` into the tree (worktrees carry no `.venv`); cwd `sys.path[0]=''` shadows the editable `.pth`
+- **Base worktree**: `<worktree>` (throwaway detached, `941cb6321`, CLEAN porcelain before/after)
+- **Interpreter**: `<canonical-venv>` (Python 3.13.15) with `cd` into the tree (worktrees carry no `.venv`); cwd `sys.path[0]=''` shadows the editable `.pth`
 - **Date**: 2026-11-02
 - **Recipe**: `.agents/tester/skills/blast-radius-leg/` (read per doctrine, never `skill_search`) + `.agents/tester/skills/failed-digest-equality-gate/`
 - **Digest form**: **BARE-ID** — sorted node-id list, `FAILED `/`ERROR ` prefix stripped, one per line, trailing newline. Cross-gate comparisons valid within this form only.
@@ -16,9 +16,9 @@
 
 | Probe | Result |
 |---|---|
-| BASE cwd `/home/nea/ensemble-src-wt-plane-pm-base` | `/home/nea/ensemble-src-wt-plane-pm-base/daemon/__init__.py` ✓ (inside BASE tree) |
-| TIP cwd `/home/nea/ensemble-src-wt-plane-pm` | `/home/nea/ensemble-src-wt-plane-pm/daemon/__init__.py` ✓ (inside TIP tree) |
-| NEUTRAL cwd `/tmp` (shared venv `.pth` target) | `/home/nea/ensemble-src/daemon/__init__.py` (main checkout — disclosed: worktrees carry no `.venv`, so the shared main-checkout venv is used; cwd-shadowing selects the tree under test; the neutral probe proves the `.pth` resolves to a known tree and is not silently wrong) |
+| BASE cwd `<worktree>` | `<worktree>/daemon/__init__.py` ✓ (inside BASE tree) |
+| TIP cwd `<worktree>` | `<worktree>/daemon/__init__.py` ✓ (inside TIP tree) |
+| NEUTRAL cwd `<scratch>` (shared venv `.pth` target) | `<abs-path>/daemon/__init__.py` (main checkout — disclosed: worktrees carry no `.venv`, so the shared main-checkout venv is used; cwd-shadowing selects the tree under test; the neutral probe proves the `.pth` resolves to a known tree and is not silently wrong) |
 
 ## 1. Fence self-test (mandatory)
 
@@ -157,11 +157,11 @@ Registered the 7 Phase-2/3 runtime packs in `.agents/tester/PACKS.md` (new secti
 
 ## 11. Fences verified
 
-- Main checkout `/home/nea/ensemble-src` porcelain sha256 before = `92c853fc…` (recorded); worktree metadata added only (the new worktree is tracked in the main repo's `.git/worktrees/`, which is gitignored state, not working-tree porcelain). The foreign modification `.agents/shared/planning/designer-agent/install-audit.jsonl` (mtime 2026-11-02 19:11:58Z, another lane's file) was left UNTOUCHED — never staged, never `git checkout --`'d, never `git clean`'d.
+- Main checkout `<abs-path>` porcelain sha256 before = `92c853fc…` (recorded); worktree metadata added only (the new worktree is tracked in the main repo's `.git/worktrees/`, which is gitignored state, not working-tree porcelain). The foreign modification `.agents/shared/planning/designer-agent/install-audit.jsonl` (mtime 2026-11-02 19:11:58Z, another lane's file) was left UNTOUCHED — never staged, never `git checkout --`'d, never `git clean`'d.
 - No daemon boots, no DB connections (suites are SQLite/mock), no processes killed, ports 9797/7979/8079 untouched, `ensemble_prod` never addressed (fence held in every leg — `POSTGRES_DB=<unset>` in every log).
 - No merge / push / stage / promote. Branch-side commits only (2 commits: A′ `262dff12c` already present + evidence commit below).
 - `.agents/tester/rules/` not touched.
-- Teardown: base worktree `/home/nea/ensemble-src-wt-plane-pm-base` removed via `git worktree remove --force` + `git worktree prune` (verified `git worktree list | grep plane-pm-base` → 0).
+- Teardown: base worktree `<worktree>` removed via `git worktree remove --force` + `git worktree prune` (verified `git worktree list | grep plane-pm-base` → 0).
 
 ## 12. RESULT
 

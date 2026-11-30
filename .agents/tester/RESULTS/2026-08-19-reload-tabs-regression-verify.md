@@ -24,7 +24,7 @@ Frontend-only change, 2 files, no architecture change → scoped run. Executed: 
 | reload_tabs_e2e (NEW, spec ad35bf68) | ⚠️ functional PASS 4/5 + partial | R-TAB-1 (3 tabs → reload → ALL restored + localStorage intact) ✅; R-TAB-3 (cold deep-link ADDS tab, persisted 3 survive, activeTab switches) ✅; R-TAB-4 (fresh browser → [All] only, stable across reload) ✅; R-TAB-5 (detail→Plan→back: same URL, same activeInstanceId, same DOM node) ✅ all interaction asserts; R-TAB-2 browser-UNEVIDENCED (see Gap) |
 
 ## The environmental noise (affects both e2e packs, NOT the fix)
-Deterministic (2 runs, identical): 2-3× per page load `Framing 'https://plane.ensem.dev/' violates CSP "frame-ancestors ... http://localhost:8079 http://localhost:9797"` — allowlist lacks dev port :4199. Always-mounted Plane iframe (PLANE_BASE_URL set). Serial-mode specs cascade-bail on the hygiene tail → evidence recovered via no-modify --grep runs. Contrast: closure cycle 2026-08-18 recorded PASS 5/5 → environment delta between cycles, not repo code. Root fix (owner): add `http://localhost:4199` to frame-ancestors allowlist (one line, nginx-side) — or extend the spec's console filter.
+Deterministic (2 runs, identical): 2-3× per page load `Framing 'https://plane.ensem.dev/' violates CSP "frame-ancestors ... http://<host>:<port> http://<host>:<port>"` — allowlist lacks dev port :4199. Always-mounted Plane iframe (PLANE_BASE_URL set). Serial-mode specs cascade-bail on the hygiene tail → evidence recovered via no-modify --grep runs. Contrast: closure cycle 2026-08-18 recorded PASS 5/5 → environment delta between cycles, not repo code. Root fix (owner): add `http://<host>:<port>` to frame-ancestors allowlist (one line, nginx-side) — or extend the spec's console filter.
 
 ## Gap
 R-TAB-2 (detail-URL reload no-clobber — the exact original bug path) never ran its clobber asserts in a browser: serial cascade + alone-precondition (needs R-TAB-1's 3-tab state). Compensating evidence: (1) Jest L933 exercises the identical branch (cold detail boot, tabExists-hit → addTab NOT called, persisted [All,A,B,C] survive); (2) L997 CONTROL reproduces the clobber without the fix; (3) R-TAB-3 live-proves the same boot-time mechanism (constructor restoreState → F3) on the tab-miss branch. Unblocking R-TAB-2 requires any of: CSP allowlist + re-run / filter extension / spec relaxation — all file modifications, forbidden by the no-fix brief.
@@ -33,7 +33,7 @@ R-TAB-2 (detail-URL reload no-clobber — the exact original bug path) never ran
 Core Critical #1 (no regressions in changed packs): PASS with annotation — scoped packs green modulo environmental CSP hygiene; Core #3-#4 + Release Gate: N/A (frontend-only change; no job/task/queue files). No contradictions found. QUARANTINE.md: 1 pre-existing unrelated skip.
 
 ## Action needed (leader/user, non-blocking for this verdict)
-- [ ] CSP allowlist: add `http://localhost:4199` to plane.ensem.dev frame-ancestors (restores all console-hygiene gates in dev e2e)
+- [ ] CSP allowlist: add `http://<host>:<port>` to plane.ensem.dev frame-ancestors (restores all console-hygiene gates in dev e2e)
 - [ ] After allowlist lands: re-run `reload_tabs_e2e` as-is → expect 5/5 full evidence incl. R-TAB-2
 - [ ] Commit the fix (tree is uncommitted; spec already committed ad35bf68)
 

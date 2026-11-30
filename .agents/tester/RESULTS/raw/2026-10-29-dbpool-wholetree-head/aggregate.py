@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Aggregate the HEAD-leg chunked corpus run into failed.head.txt + a totals summary.
 
-ATTEMPT 2 (authoritative): /tmp/tdbp-wthead-120 — chunks run with
+ATTEMPT 2 (authoritative): <scratch> — chunks run with
   timeout 1500 env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD
     -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT
     ENSEMBLE_SELF_ENV=dev HOME=$(mktemp -d) python -m pytest <ids> -q --tb=no -rfE --timeout=120
-(method-matched to the BASE leg's /tmp/tdbp-wtbase/driver.sh).
+(method-matched to the BASE leg's <scratch>).
 
 Rules:
   * A chunk's results count ONLY if its log ends with a -q session summary
@@ -22,7 +22,7 @@ import os
 import re
 import subprocess
 
-OUT = "/tmp/tdbp-wthead-120"
+OUT = "<scratch>"
 CAT_RE = re.compile(r"([0-9]+) (failed|passed|errors?|skipped|xfailed|xpassed|warnings?)")
 
 

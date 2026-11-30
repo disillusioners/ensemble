@@ -8,7 +8,7 @@
   tester-visible path; it is NOT the independent verification — that lives in
   `2026-10-23-wedge-capture-independent-verification.md` on the tester's own
   branch, referenced read-only below).
-- **Target**: worktree `/home/nea/ensemble-src-wt-wedge-capture`, branch
+- **Target**: worktree `<worktree>`, branch
   `feature/wedge-capture-watchdog`, HEAD = the commit carrying this file (the
   final harness batch: Lane B env translation, alive-sampled cgroup, skip-text
   correction, SC-2 leg-ii envelope alignment, migration record fix).

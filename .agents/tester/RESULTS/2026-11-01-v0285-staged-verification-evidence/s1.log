@@ -13,7 +13,7 @@ drwxr-xr-x  3 nea nea     4096 Nov  1 20:25 frontend
 -rw-r--r--  1 nea nea   733738 Nov  1 20:27 manifest.json
 drwxr-xr-x  3 nea nea     4096 Nov  1 20:25 plugins
 --- (a) release binary sha256 ---
-a59e09a40958d267fb2942722830ff77673b84d38d212dfb28291f5c2f52a369  /home/nea/agents-ensemble/releases/v0.28.5/ensemble-prod
+a59e09a40958d267fb2942722830ff77673b84d38d212dfb28291f5c2f52a369  <abs-path>
 --- (b) staging worktree dist listing ---
 total 79504
 drwxr-xr-x  2 nea nea     4096 Nov  1 20:25 .
@@ -21,11 +21,11 @@ drwxr-xr-x 25 nea nea     4096 Nov  1 20:23 ..
 -rwxr-xr-x  1 nea nea 81392816 Nov  1 20:25 ensemble-prod
 -rw-r--r--  1 nea nea      332 Nov  1 20:25 ensemble-prod.build-provenance.json
 --- (b) dist binary sha256 ---
-a59e09a40958d267fb2942722830ff77673b84d38d212dfb28291f5c2f52a369  /home/nea/ensemble-src-wt-stage-v0285/dist/ensemble-prod
+a59e09a40958d267fb2942722830ff77673b84d38d212dfb28291f5c2f52a369  <worktree>/dist/ensemble-prod
 --- (d) provenance sidecars under dist (maxdepth 3) ---
-/home/nea/ensemble-src-wt-stage-v0285/dist/ensemble-prod.build-provenance.json
+<worktree>/dist/ensemble-prod.build-provenance.json
 --- (d) sidecar contents ---
-== /home/nea/ensemble-src-wt-stage-v0285/dist/ensemble-prod.build-provenance.json ==
+== <worktree>/dist/ensemble-prod.build-provenance.json ==
 {
   "git_head": "600057a83bacf494e97e473b19bd2e1a0d2fe2f4",
   "git_head_short": "600057a83bac",
@@ -49,32 +49,32 @@ fe_index_sha256 = None
 contains_contract_phase = True
 top-level keys: ['agents_manifest', 'agents_tree_sha256', 'binary_sha256', 'binary_version', 'config_sha256', 'contains_contract_phase', 'frontend_manifest', 'frontend_tree_sha256', 'known_schema_gen', 'launcher_sha256', 'pipeline_scripts_floor_commit', 'plugins_manifest', 'plugins_tree_sha256', 'rollback_safe', 'staged_at', 'version']
 --- sidecar search: whole staging worktree (excluding .git), name '*provenance*' ---
-/home/nea/ensemble-src-wt-stage-v0285/.agents/shared/planning/df4-provenance-closure
-/home/nea/ensemble-src-wt-stage-v0285/.agents/tester/LESSONS/2026-08-21-concurrent-branch-switch-provenance.md
-/home/nea/ensemble-src-wt-stage-v0285/.agents/tester/RESULTS/assets/2026-10-18-liveview-passcode/parity/s1-wrapper-provenance.txt
-/home/nea/ensemble-src-wt-stage-v0285/daemon/migrations/versions/20261025_122730_add_mission_provenance_columns.sql
-/home/nea/ensemble-src-wt-stage-v0285/daemon/tools/provenance.py
-/home/nea/ensemble-src-wt-stage-v0285/dist/ensemble-prod.build-provenance.json
-/home/nea/ensemble-src-wt-stage-v0285/frontend/dist/frontend/browser/index.html.build-provenance.json
-/home/nea/ensemble-src-wt-stage-v0285/plugins/opendesign/copy_freely/design-templates/github-dashboard/references/provenance-example.json
-/home/nea/ensemble-src-wt-stage-v0285/plugins/opendesign/copy_freely/design-templates/live-artifact/examples/stock-portfolio-live/provenance.json
-/home/nea/ensemble-src-wt-stage-v0285/tests/integration/test_chat_source_mixed_provenance.py
-/home/nea/ensemble-src-wt-stage-v0285/tests/postgres/test_df4_provenance_closure.py
+<worktree>/.agents/shared/planning/df4-provenance-closure
+<worktree>/.agents/tester/LESSONS/2026-08-21-concurrent-branch-switch-provenance.md
+<worktree>/.agents/tester/RESULTS/assets/2026-10-18-liveview-passcode/parity/s1-wrapper-provenance.txt
+<worktree>/daemon/migrations/versions/20261025_122730_add_mission_provenance_columns.sql
+<worktree>/daemon/tools/provenance.py
+<worktree>/dist/ensemble-prod.build-provenance.json
+<worktree>/frontend/dist/frontend/browser/index.html.build-provenance.json
+<worktree>/plugins/opendesign/copy_freely/design-templates/github-dashboard/references/provenance-example.json
+<worktree>/plugins/opendesign/copy_freely/design-templates/live-artifact/examples/stock-portfolio-live/provenance.json
+<worktree>/tests/integration/test_chat_source_mixed_provenance.py
+<worktree>/tests/postgres/test_df4_provenance_closure.py
 --- dist/ recursive full listing (maxdepth 4) ---
-/home/nea/ensemble-src-wt-stage-v0285/dist
-/home/nea/ensemble-src-wt-stage-v0285/dist/ensemble-prod
-/home/nea/ensemble-src-wt-stage-v0285/dist/ensemble-prod.build-provenance.json
+<worktree>/dist
+<worktree>/dist/ensemble-prod
+<worktree>/dist/ensemble-prod.build-provenance.json
 --- FE sidecar candidates anywhere in worktree ---
-/home/nea/ensemble-src-wt-stage-v0285/.venv/lib/python3.14/site-packages/setuptools/tests/indexes/test_links_priority/simple/foobar/index.html
-/home/nea/ensemble-src-wt-stage-v0285/frontend/dist/frontend/browser/index.html
-/home/nea/ensemble-src-wt-stage-v0285/frontend/dist/frontend/browser/index.html.build-provenance.json
-/home/nea/ensemble-src-wt-stage-v0285/frontend/node_modules/@schematics/angular/application/files/common-files/src/index.html.template
-/home/nea/ensemble-src-wt-stage-v0285/frontend/node_modules/cytoscape/playwright-page/index.html
-/home/nea/ensemble-src-wt-stage-v0285/frontend/node_modules/katex/contrib/auto-render/index.html
-/home/nea/ensemble-src-wt-stage-v0285/frontend/node_modules/katex/contrib/copy-tex/index.html
-/home/nea/ensemble-src-wt-stage-v0285/frontend/node_modules/playwright-core/lib/vite/dashboard/index.html
-/home/nea/ensemble-src-wt-stage-v0285/frontend/node_modules/playwright-core/lib/vite/htmlReport/index.html
-/home/nea/ensemble-src-wt-stage-v0285/frontend/node_modules/playwright-core/lib/vite/recorder/index.html
+<worktree>/.venv/lib/python3.14/site-packages/setuptools/tests/indexes/test_links_priority/simple/foobar/index.html
+<worktree>/frontend/dist/frontend/browser/index.html
+<worktree>/frontend/dist/frontend/browser/index.html.build-provenance.json
+<worktree>/frontend/node_modules/@schematics/angular/application/files/common-files/src/index.html.template
+<worktree>/frontend/node_modules/cytoscape/playwright-page/index.html
+<worktree>/frontend/node_modules/katex/contrib/auto-render/index.html
+<worktree>/frontend/node_modules/katex/contrib/copy-tex/index.html
+<worktree>/frontend/node_modules/playwright-core/lib/vite/dashboard/index.html
+<worktree>/frontend/node_modules/playwright-core/lib/vite/htmlReport/index.html
+<worktree>/frontend/node_modules/playwright-core/lib/vite/recorder/index.html
 --- manifest: pipeline_scripts_floor_commit + tree hashes + frontend_manifest keys + counts ---
 pipeline_scripts_floor_commit = 953603108fa35d4f59031818c3091eecda8c1663
 agents_tree_sha256   = 45e7be32e8516b64e0e47991940fd97d9125018db90582bd058cbb45aa0f466c
@@ -251,11 +251,11 @@ ZERO TIP AMBIGUITY: HEAD == origin/latest == v0.28.5^{commit} == 600057a83bacf49
 20261031_120002_create_project_skill_usage_records.sql
 
 ## S1 STEP 6 - PAYLOAD SOURCE-LESS (release dir full file listing, maxdepth 2)
-/home/nea/agents-ensemble/releases/v0.28.5/agents/.prompt-artifacts.sha256
-/home/nea/agents-ensemble/releases/v0.28.5/config.yaml
-/home/nea/agents-ensemble/releases/v0.28.5/ensemble-prod
-/home/nea/agents-ensemble/releases/v0.28.5/launcher.sh
-/home/nea/agents-ensemble/releases/v0.28.5/manifest.json
+<abs-path>
+<abs-path>
+<abs-path>
+<abs-path>
+<abs-path>
 --- end listing ---
 --- negative asserts (expect NO output = clean) ---
 [scripts/ inside release dir:]
@@ -299,7 +299,7 @@ scripts/protection/generate_prompt_artifact_baseline.py
 scripts/systemd/ensemble-daemon.service
 scripts/upgrade/ledger_check.py
 --- main venv interpreter exists? ---
-lrwxrwxrwx 1 nea nea 77 Aug 24 16:57 /home/nea/ensemble-src/.venv/bin/python -> /home/nea/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13
+lrwxrwxrwx 1 nea nea 77 Aug 24 16:57 <canonical-venv> -> <abs-path>
 
 ## S1 STEP 8 - PROMPT-BASELINE --check RUN
 --- command: cd staging-wt && env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL -u PORT main-venv-python scripts/protection/generate_prompt_artifact_baseline.py --check ---
@@ -332,8 +332,8 @@ Ceremony: ENSEMBLE_UPGRADE_LIVE=1 VERSION=v0.28.5 bash scripts/upgrade/promote.s
 --- manifest rollback_safe ---
 rollback_safe = True
 --- grep rollback_safe inside release payload (expect none) ---
-/home/nea/agents-ensemble/releases/v0.28.5/manifest.json
-/home/nea/agents-ensemble/releases/v0.28.5/launcher.sh
+<abs-path>
+<abs-path>
 (end grep; no lines above = none inside payload — stage log lives with giter, noted as not-found, not a failure)
 --- launcher.sh rollback_safe occurrence (characterize: house launcher consumes the field) ---
 202:#       rollback itself: previous must be rollback_safe:true (D-FA4.5
@@ -341,13 +341,13 @@ rollback_safe = True
 1008:        #   (c) previous release's manifest rollback_safe is EXPLICITLY
 
 ## S4 STEP 10 - LIVE FENCE BASELINE (read-only)
---- readlink /home/nea/agents-ensemble/releases/current ---
+--- readlink <abs-path> ---
 --- state.json location probe ---
 rc-root=2
--rw-r--r-- 1 nea nea 91130 Nov  1 20:00 /home/nea/agents-ensemble/releases/state.json
+-rw-r--r-- 1 nea nea 91130 Nov  1 20:00 <abs-path>
 rc-releases=0
 --- sha256 of live state.json (PRE fence value for the record) ---
-72be3af75834886614f288d5baff3d38936acbddf931907e4619a97686132273  /home/nea/agents-ensemble/releases/state.json
+72be3af75834886614f288d5baff3d38936acbddf931907e4619a97686132273  <abs-path>
 --- state.json promote fields (read-only python) ---
 top: {'current': 'v0.28.4', 'previous': 'v0.28.3', 'in_flight': None, 'pending_op': None}
 quarantined: []
@@ -370,10 +370,10 @@ drwxrwxr-x  7 nea nea  4096 Nov  1 13:47 data
 drwxrwxr-x  2 nea nea  4096 Oct 12 19:13 docs
 -rwxr-xr-x  1 nea nea 83321 Nov  1 07:56 launcher.sh
 drwxrwxr-x  8 nea nea  4096 Nov  1 20:27 releases
---- readlink /home/nea/agents-ensemble/current ---
+--- readlink <abs-path> ---
 releases/v0.28.4
 --- resolved target dir ---
-/home/nea/agents-ensemble/releases/v0.28.4
+<abs-path>
 
 ## FINAL DEFENSIVE RE-VERIFY (post all reads: worktree must still be pristine)
 --- porcelain (expect EMPTY) ---
@@ -381,9 +381,9 @@ releases/v0.28.4
 --- HEAD unchanged ---
 600057a83bacf494e97e473b19bd2e1a0d2fe2f4
 --- release binary sha unchanged (re-hash) ---
-a59e09a40958d267fb2942722830ff77673b84d38d212dfb28291f5c2f52a369  /home/nea/agents-ensemble/releases/v0.28.5/ensemble-prod
+a59e09a40958d267fb2942722830ff77673b84d38d212dfb28291f5c2f52a369  <abs-path>
 --- live state.json sha UNCHANGED vs PRE (fence held through this lane) ---
-72be3af75834886614f288d5baff3d38936acbddf931907e4619a97686132273  /home/nea/agents-ensemble/releases/state.json
+72be3af75834886614f288d5baff3d38936acbddf931907e4619a97686132273  <abs-path>
 
 ## SUMMARY COMPARISON vs GITER-REPORTED
 PASS release binary

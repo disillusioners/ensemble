@@ -11,7 +11,7 @@
 | **P4** — demo-env WAIT_S edge validation | ✅ PASS | DevOps report §C: all 14 scenarios (a–e, f1, f2, g, h1, h2, i + j1–j4 collapsed to one row ×4 values) + default, expected-vs-actual with verbatim resolution lines, case-for-case match vs unit pack `tests/test_stop_ownership.sh` §7; 3 genuine stops, SINGLE-TERM honored, live pids identical all checkpoints |
 | **P5b** — launcher double-WARN dedupe | ✅ PASS | Fix = exact one-line guard prescription, over-suppression proven impossible (reachability argument); §9 9d/9e are genuine regression locks; 74/74 pack; **mutation-killed**; deployed demo launcher sha-identical to repo tip (line 369) |
 | **P7** — readiness drill green→red→green in demo | ✅ PASS | §B: 5-row timestamped transition (15:36:31 → 15:36:49 → 15:37:27): 200/`reasons:[]` → 503/forced-reason payload + `[Readiness] degraded` log line → 200/`reasons:[]`; `/livez` stayed 200 (independence); one-way fail-safe confirmed; restore-via-restart matches `readiness.py:50-67` contract |
-| **exit-75** — `python -m daemon` live smoke | ✅ PASS | §D: **actual captured exit code 75** (not a claim), wall 1.11s, unreachable-PG simulation (127.0.0.1:54329, throwaway DB never created), sandboxed (port 8377, throwaway data dir), post-conditions verified, live pids unchanged; unit regression 63/63 re-confirmed on this branch |
+| **exit-75** — `python -m daemon` live smoke | ✅ PASS | §D: **actual captured exit code 75** (not a claim), wall 1.11s, unreachable-PG simulation (`<host>`:`<port>`, throwaway DB never created), sandboxed (port 8377, throwaway data dir), post-conditions verified, live pids unchanged; unit regression 63/63 re-confirmed on this branch |
 | **venv/uv-sync** — pytest-timeout drift | ✅ PASS (clean now) | `.venv` re-check: pytest-timeout **2.4.0 present + importable** (`uv pip list`; pip-show empty is uv-manager artifact); Layer-2 functional in the boot_probes run; root cause stays env-hygiene (LESSONS/2026-08-22-venv-dep-drift.md), `uv sync` before e2e gates remains the recommendation |
 
 ## 2. Evidence Audited (DevOps `.agents/devops/RESULTS/2026-08-22-ar-phase1-followups-demo-validation.md`, 157 lines, end-to-end)
@@ -35,7 +35,7 @@ Checklist a–h: **8 PASS / 0 FAIL / 0 UNCLEAR**. Key confirmations:
 |---|---|---|
 | `launcher_supervisor_unit_test` pack | ✅ PASS **74/74** (<1s) | Baseline 72 + exactly 9d/9e (assert-count verified 68+4 → 70+4 across revisions); all 12 sections green |
 | `boot_probes_unit_test` pack (exit-75 unit baseline) | ✅ PASS **63/63** (8.58s) | Baseline exact-match vs pre-merge 2026-08-22; zero drift; Layer-2 timeout functional (pytest-timeout present) |
-| **Mutation check** (pre-fix launcher, /tmp copy) | ✅ **MUTATION-KILLED** | 9d FAIL exit 81 (= two-WARN detection) on guard-less `a24bf643^` launcher; control 9d PASS on fixed copy → guard is the sole cause; repo byte-identical before/after (`git status --porcelain` clean); 9e PASS on pre-fix as expected (flat-only was never the defect) |
+| **Mutation check** (pre-fix launcher, `<scratch>` copy) | ✅ **MUTATION-KILLED** | 9d FAIL exit 81 (= two-WARN detection) on guard-less `a24bf643^` launcher; control 9d PASS on fixed copy → guard is the sole cause; repo byte-identical before/after (`git status --porcelain` clean); 9e PASS on pre-fix as expected (flat-only was never the defect) |
 | Demo read-only probes | ✅ 200 / 200 | `/livez` 200 `{"status":"alive","uptime_seconds":867.7,"version":"0.10.5"}`; `/readyz` 200; listener pid **12245** `ensemble-prod`, cwd/exe under `~/agents-ensemble-demo`, chain 12146→12158→12245 boot 15:39:02 — **exact match to report §E**; NOT live, NOT repo dev.sh |
 
 Commit-level audit: `a24bf643` launcher.sh-only single guard hunk (matches pre-merge prescription verbatim); `e326b731` tests-only (9d/9e + cleanup-list hygiene); `c3cf909c` evidence-doc only (+157 lines, no code); cumulative launcher.sh delta = the one guard hunk.
@@ -50,7 +50,7 @@ Commit-level audit: `a24bf643` launcher.sh-only single guard hunk (matches pre-m
 
 ## 5. Constraint Compliance
 
-Live/prod (`~/agents-ensemble`, :9797, prod DB, `ENSEMBLE_DEPLOY_LIVE`) never touched by tester or any worker. Demo (:7979) GET-probes + read-only inspection only — no restart/redeploy/reconfig; daemon verified running continuously since 15:39:02 (+07). Port 8088 never contacted. All mutations confined to /tmp (cleaned). No pushes.
+Live/prod (`~/agents-ensemble`, :9797, prod DB, `ENSEMBLE_DEPLOY_LIVE`) never touched by tester or any worker. Demo (:7979) GET-probes + read-only inspection only — no restart/redeploy/reconfig; daemon verified running continuously since 15:39:02 (+07). Port 8088 never contacted. All mutations confined to `<scratch>` (cleaned). No pushes.
 
 ## 6. Worker Instances
 

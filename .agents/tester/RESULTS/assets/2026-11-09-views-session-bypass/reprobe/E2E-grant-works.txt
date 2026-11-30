@@ -1,6 +1,6 @@
 
 #### E2E-1 mint grant (Origin null): → EXPECT 303 + grant
-$ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: null --data code=m2enz6 -c /tmp/tmp.wwDRDvsGkl
+$ curl -X POST http://<host>:<port>/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H X-Forwarded-Proto: https -H Origin: null --data code=m2enz6 -c <scratch>
 -- status: 303
    HTTP/1.1 303 See Other
    date: Mon, 09 Nov 2026 00:18:33 GMT
@@ -17,7 +17,7 @@ $ curl -X POST http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: t
 
 
 #### E2E-2 GET with grant cookie: → EXPECT 200 + SECRET-CONTENT-REPROBE-marker
-$ curl http://127.0.0.1:8082/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -b /tmp/tmp.wwDRDvsGkl
+$ curl http://<host>:<port>/views/public/g27fix/reprobe.md -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -b <scratch>
 -- status: 200
    HTTP/1.1 200 OK
    date: Mon, 09 Nov 2026 00:18:47 GMT

@@ -28,7 +28,7 @@ Gate-added commits (all test/docs, per grant): `14187021` (QUARANTINE rows ×2) 
 
 ## §2 Kill-switch matrix (empirical, real load_config) — PASS
 
-Driver: `/tmp/ks_matrix.py` (throwaway, one subprocess per case, fresh env). Resolver: `daemon/config.py:2218-2260`.
+Driver: `<scratch>` (throwaway, one subprocess per case, fresh env). Resolver: `daemon/config.py:2218-2260`.
 
 | Case | load_config | Resolved absorb | Resolved proactive |
 |---|---|---|---|

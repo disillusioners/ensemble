@@ -13,7 +13,7 @@ set -uo pipefail
 
 BRUTE_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # evidence .../brute/
 WT="$(cd "$BRUTE_HERE/../../../../../.." && pwd)"             # worktree root
-BASE_URL="http://127.0.0.1:8083"
+BASE_URL="http://<host>:<port>"
 PORT=8083
 VIEW_ROOT_NAME="bruteroot1"
 PUB="/views/public/${VIEW_ROOT_NAME}/target.md"
@@ -21,22 +21,22 @@ PUB5="/views/public/${VIEW_ROOT_NAME}/target5.md"
 export BRUTE_HERE WT BASE_URL PORT VIEW_ROOT_NAME PUB PUB5
 
 fence_init() {
-  if [ -f /tmp/liveview-brute-fence/state.env ]; then
-    echo "== fence already initialized at /tmp/liveview-brute-fence"
+  if [ -f <scratch> ]; then
+    echo "== fence already initialized at <scratch>"
     return 0
   fi
-  if [ -d /tmp/liveview-brute-fence ]; then
-    echo "ABORT: /tmp/liveview-brute-fence already exists (stale fence) — run teardown first"; exit 98
+  if [ -d <scratch> ]; then
+    echo "ABORT: <scratch> already exists (stale fence) — run teardown first"; exit 98
   fi
   local FENCE
-  FENCE="$(mktemp -d /tmp/liveview-brute.XXXXXX)"
-  case "$FENCE" in /tmp/liveview-brute.*) ;; *) echo "FENCE FAIL: $FENCE"; exit 99;; esac
+  FENCE="$(mktemp -d <scratch>)"
+  case "$FENCE" in <scratch>*) ;; *) echo "FENCE FAIL: $FENCE"; exit 99;; esac
   mkdir -p "$FENCE/views/${VIEW_ROOT_NAME}" "$FENCE/data"
   printf '# Brute drill target\n\nSECRET-CONTENT-marker-target-md\n' > "$FENCE/views/${VIEW_ROOT_NAME}/target.md"
   printf '# Brute drill A5 view\n\nSECRET-CONTENT-marker-target5-md\n' > "$FENCE/views/${VIEW_ROOT_NAME}/target5.md"
-  mv "$FENCE" /tmp/liveview-brute-fence
-  case "/tmp/liveview-brute-fence" in /tmp/liveview-brute*) ;; *) echo "FENCE FAIL"; exit 99;; esac
-  FENCE="/tmp/liveview-brute-fence"
+  mv "$FENCE" <scratch>
+  case "<scratch>" in <scratch>*) ;; *) echo "FENCE FAIL"; exit 99;; esac
+  FENCE="<scratch>"
   KEY="$("$WT/.venv/bin/python" -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
   cat > "$FENCE/state.env" <<EOF
 FENCE="$FENCE"
@@ -48,17 +48,17 @@ EOF
 
 fence_load() {
   # shellcheck disable=SC1091
-  source /tmp/liveview-brute-fence/state.env
+  source <scratch>
   export FENCE FERNET_KEY VIEWS_ROOT DATA_DIR
-  case "$FENCE" in /tmp/liveview-brute*) ;; *) echo "FENCE GUARD FAIL: $FENCE"; exit 99;; esac
+  case "$FENCE" in <scratch>*) ;; *) echo "FENCE GUARD FAIL: $FENCE"; exit 99;; esac
 }
 
 fence_teardown() {
   fence_load
   echo "== fence teardown (escape-guarded): $FENCE"
-  case "$FENCE" in /tmp/liveview-brute-fence) rm -rf "$FENCE";; *) echo "REFUSED (guard)"; exit 99;; esac
-  rm -f /tmp/liveview-brute-fence/state.env 2>/dev/null
-  rmdir /tmp/liveview-brute-fence 2>/dev/null || true
+  case "$FENCE" in <scratch>) rm -rf "$FENCE";; *) echo "REFUSED (guard)"; exit 99;; esac
+  rm -f <scratch> 2>/dev/null
+  rmdir <scratch> 2>/dev/null || true
 }
 
 preboot_asserts() {

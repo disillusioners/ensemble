@@ -2,17 +2,17 @@
 
 Date: 2026-11-28
 Lane: `fix/revive-wedge-terminalization`
-Worktree: `/home/nea/ensemble-src-wt-revive-wedge`
+Worktree: `<worktree>`
 Gate tip under test: `3a04a78b41344b8f3e7986d3b97672edc843d513`
 Base (origin/latest, guard absent): `5cc5912f706fda7cc2793973aaf8521aceec19d1`
 
-Source: independent worker `rw-gate-verify-tip` (instance `cf3059f1-f002-40ea-93fd-5ca0f383cd9f`), read-only.
+Source: independent worker `rw-gate-verify-tip` (instance `<uuid>`), read-only.
 
 ## Verbatim proof block
 
 ```
 #1  PASS  (hard-stop check — HEAD matches expected exactly)
-$ cd /home/nea/ensemble-src-wt-revive-wedge && git rev-parse HEAD
+$ cd <worktree> && git rev-parse HEAD
 3a04a78b41344b8f3e7986d3b97672edc843d513
 
 #2  PASS  (branch matches)
@@ -43,12 +43,12 @@ $ sha256sum daemon/services/child_reports.py
 $ .venv/bin/python -V
 Python 3.14.7
 
-#7  PASS  (daemon + child_reports + exe all resolve under the worktree, NOT /home/nea/ensemble-src)
+#7  PASS  (daemon + child_reports + exe all resolve under the worktree, NOT <abs-path>)
 $ .venv/bin/python -c "import daemon, daemon.services.child_reports as cr, sys; print('daemon_file=', daemon.__file__); print('cr_file=', cr.__file__); print('exe=', sys.executable)"
-daemon_file= /home/nea/ensemble-src-wt-revive-wedge/daemon/__init__.py
-cr_file= /home/nea/ensemble-src-wt-revive-wedge/daemon/services/child_reports.py
-exe= /home/nea/ensemble-src-wt-revive-wedge/.venv/bin/python
-[stderr] /home/nea/ensemble-src-wt-revive-wedge/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+daemon_file= <worktree>/daemon/__init__.py
+cr_file= <worktree>/daemon/services/child_reports.py
+exe= <worktree>/.venv/bin/python
+[stderr] <worktree>/.venv/lib/python3.14/site-packages/langchain_core/_api/deprecation.py:25: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
   from pydantic.v1.fields import FieldInfo as FieldInfoV1
 
 #8  PASS  (empty output — tracked tree clean)
@@ -75,10 +75,10 @@ $ sha256sum uv.lock && git diff --stat -- uv.lock pyproject.toml && git diff --s
 82c785f5de8383eb5968c9ea3f9db088a8f7333b5fe15c6dc460ca0baf912389  uv.lock
 <no diff output>
 
-#13 REPORT  — extra gate worktree ensemble-src-wt-revive-gate-base does NOT yet exist
+#13 REPORT  — extra gate worktree <worktree> does NOT yet exist
 $ git worktree list
-  ... (60 worktrees listed; /home/nea/ensemble-src-wt-revive-wedge 3a04a78b4 [fix/revive-wedge-terminalization];
-       the only gate-base tree present is the unrelated ensemble-src-wt-gate-base-ed8ab508c)
+  ... (60 worktrees listed; <worktree> 3a04a78b4 [fix/revive-wedge-terminalization];
+       the only gate-base tree present is the unrelated <worktree>)
 
 #14 PASS  (origin/latest is an ancestor of HEAD)
 $ git merge-base --is-ancestor 5cc5912f706fda7cc2793973aaf8521aceec19d1 HEAD && echo ANCESTOR_OK
@@ -102,7 +102,7 @@ $ git show --stat --oneline HEAD | head -40
 | Gate tip | `3a04a78b41344b8f3e7986d3b97672edc843d513` | MATCHES commission |
 | Branch | `fix/revive-wedge-terminalization` | MATCHES |
 | `daemon/services/child_reports.py` sha256 | `717c9fc4cf00dbb0801346b30316f71763d7aad08a187288b26ea61b508a22a5` | MATCHES commission |
-| `daemon.__file__` / `child_reports.__file__` | under `/home/nea/ensemble-src-wt-revive-wedge` | NOT the main checkout |
+| `daemon.__file__` / `child_reports.__file__` | under `<worktree>` | NOT the main checkout |
 | Python | 3.14.7 (`.venv/bin/python`) | MATCHES |
 | Tracked tree | clean (`git status --porcelain --untracked-files=no` empty) | CLEAN |
 | Untracked entries | 82 — all under `.agents/tester/RESULTS/2026-11-26-revive-wedge-gate/` | prior gate raw output, UNTOUCHED |

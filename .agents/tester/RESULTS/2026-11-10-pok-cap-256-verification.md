@@ -121,7 +121,7 @@ This satisfies **both** properties at once: the AST source-scan sees `@tool` aga
 |---|---|---|
 | D1 canary | ✅ PASS | frozen-tool file **7/7 green**; D1 node **3/3** (+3 re-verify); AST name set contains `pok_upsert`; live registry cross-check 254 names |
 | POK test files | ✅ PASS | tip **71 passed** (49 + 22); base **69** (48 + 21); FAILED-lists parsed from JUnit XML — **both empty, diff empty** |
-| W-7 discrimination | ✅ PASS | 999-patch node green; spot-verified via a `/tmp` mutant copy (constant → hardcoded `"64"`) → description reads `at 64 active`, contains neither 256 nor 999 ⇒ **the pin would redden**. Repo sha256 before == after |
+| W-7 discrimination | ✅ PASS | 999-patch node green; spot-verified via a `<scratch>` mutant copy (constant → hardcoded `"64"`) → description reads `at 64 active`, contains neither 256 nor 999 ⇒ **the pin would redden**. Repo sha256 before == after |
 | PACKS.md rows | ✅ PASS | `:157` = "49 nodes … AC19 (256-cap …) … PASS 49/49"; `:160` = "22 nodes … PASS 22/22" — both match measured 49/22 |
 | discharge-round-2 | ⚠️ PARTIAL | see §F5 below |
 | cleanliness | ✅ PASS | porcelain empty; canonical md5 unchanged; base worktree venv intact |
@@ -218,7 +218,7 @@ Tool description renders `at 256 active`; `<active_cap>` absent; `64 active entr
 
 ## §LEG B — behavioral acceptance (the gap this commission named)
 
-Real `POKService.upsert` + `POKRepository.insert` against `ensemble_dev` (verified by `current_database()`; `ensemble_prod` never reachable). Harness: `/tmp/pokcap_accept/harness.py`.
+Real `POKService.upsert` + `POKRepository.insert` against `ensemble_dev` (verified by `current_database()`; `ensemble_prod` never reachable). Harness: `<scratch>`.
 
 | Scenario | Result | Observed |
 |---|---|---|
@@ -272,25 +272,25 @@ project holds 65 active POK entries — the 64-cap refuses rather than evicts
 - **Coverage delta in the refusal leg (disclosed, not a defect).** `b25217863` replaces 64 REAL inserted rows with 3 real rows + a monkeypatched `count_active`. The refuse → name-cure → archive → succeed arc still runs against real rows, and the message is now asserted to render FROM the constant. The genuine loss is "real `count_active` SQL at scale". §LEG B closes that gap independently. A cheap middle ground: seed ~20 real rows and monkeypatch only the gap.
 - **`pok_query` cost genuinely moved 64 → 256.** `council-fold-record.md` (A10) records "every `pok_query` pays an up-to-64-row bookkeeping UPDATE + an N+1 lineage walk". Verified in code: `POKRepository.list_entries` has **no LIMIT** → `bump_access()` UPDATEs every returned row + a per-entry `lineage()` walk. The tool lane is now 4× costlier; the INJECTION lane is unaffected (bounded 8/view). `oldest_least_verified_active` also loads+sorts ALL active rows on every at-cap refusal. Re-disclosed at the tip.
 - **Live-daemon surface (promoter follow-up, self-resolving).** Live install is `releases/v0.29.7` and still emits *"the 64-cap refuses rather than evicts (terminal 64-cap lockout is CURABLE: …)"*. Confirmed live during this lane: a `pok_upsert` capture was **refused with `pok_active_cap`** — *"project holds 64 active POK entries — the 64-cap refuses rather than evicts"* — i.e. the live daemon still enforces 64 and this branch is not promoted. (The same refusal blocked this lane's own POK lesson capture: the cap this branch raises is the one blocking its own capture.)
-- **`install-audit.jsonl` discipline (house violation, NOT a code defect in this branch).** Tests in `tests/unit/tools/` resolve the tracked `.agents/shared/planning/designer-agent/install-audit.jsonl` path against the **process CWD** and append to it — violating the house rule at `tests/unit/test_plane_bearer_echo_scrub.py:110` ("Never append to the repo's tracked install-audit file from a test"). Observed three times during this lane: 3 lines at 09:20Z (a foreign whole-directory pytest run with CWD = the worktree), 3 lines at 09:31Z (this gate's own post-quiescence re-run, in the feature worktree), and 27 lines in the pinned tip worktree during the sweep. Each occurrence was backed up to `/tmp` and the file restored to its HEAD blob (`881e133a…`); the canonical tree's copy was never touched (October mtime). **The offending test should be pointed at a tmp dir instead of `<cwd>/.agents/.../install-audit.jsonl`.**
+- **`install-audit.jsonl` discipline (house violation, NOT a code defect in this branch).** Tests in `tests/unit/tools/` resolve the tracked `.agents/shared/planning/designer-agent/install-audit.jsonl` path against the **process CWD** and append to it — violating the house rule at `tests/unit/test_plane_bearer_echo_scrub.py:110` ("Never append to the repo's tracked install-audit file from a test"). Observed three times during this lane: 3 lines at 09:20Z (a foreign whole-directory pytest run with CWD = the worktree), 3 lines at 09:31Z (this gate's own post-quiescence re-run, in the feature worktree), and 27 lines in the pinned tip worktree during the sweep. Each occurrence was backed up to `<scratch>` and the file restored to its HEAD blob (`881e133a…`); the canonical tree's copy was never touched (October mtime). **The offending test should be pointed at a tmp dir instead of `<cwd>/.agents/.../install-audit.jsonl`.**
 - **Worktree claim is advisory only.** `wt.claim.pok-cap-256` (claimed_by `giter`) did not prevent a second agent from running a 9-minute whole-directory pytest inside the claimed worktree. A "worktree busy" advisory visible to the claiming agent would close that.
 
 ---
 
 ## §ARTIFACTS
 
-**Gate 1 (tip):** `/tmp/pokcap_tip_{00..23}.log` · `/tmp/pokcap_tip_collect.log` · `/tmp/pokcap_tip_sweep_console.log` · `/tmp/pokcap_tip_pf_{14,17}_*.log` (per-file recovery) · `/tmp/pokcap_tip_pf_17_recovery.tsv` · base proof digest `c4e1f82c…` (406 ids).
+**Gate 1 (tip):** `<scratch>{00..23}.log` · `<scratch>` · `<scratch>` · `<scratch>{14,17}_*.log` (per-file recovery) · `<scratch>` · base proof digest `c4e1f82c…` (406 ids).
 
-**Gate 2:** `/tmp/pok-lane-f1-f6/` (audit backups incl. `audit_appended_lines.jsonl` and `audit_full_pre_restore.jsonl`; `ast_scan_pok.py`; `pok_hardcoded_copy.py` mutant).
+**Gate 2:** `<scratch>` (audit backups incl. `audit_appended_lines.jsonl` and `audit_full_pre_restore.jsonl`; `ast_scan_pok.py`; `pok_hardcoded_copy.py` mutant).
 
-**Earlier gate (at `b25217863`):** `/tmp/pokcap_head_failed.txt` (408) · `/tmp/pokcap_base_failed.txt` (356) · `/tmp/pokcap_norm_{head,base}.txt` (364 / 312) · `/tmp/pokcap_c3_{head,base}_formmatched.txt` (409 / 406) · `/tmp/pokcap_c3_final.txt` · `/tmp/pokcap_c3_verdict_formmatched/sweep_digest_verdict.log` · 144 re-run logs `/tmp/pokcap_c3_*.log` · `/tmp/pokcap_accept/harness.py` + `run.log` · per-chunk logs `/tmp/pokcap_{head,base}_00..23.log` · `/tmp/pokcap_head_perfile.tsv` · `/tmp/pokcap_base_{14,17}v.log`.
+**Earlier gate (at `b25217863`):** `<scratch>` (408) · `<scratch>` (356) · `<scratch>{head,base}.txt` (364 / 312) · `<scratch>{head,base}_formmatched.txt` (409 / 406) · `<scratch>` · `<scratch>` · 144 re-run logs `<scratch>*.log` · `<scratch>` + `run.log` · per-chunk logs `<scratch>{head,base}_00..23.log` · `<scratch>` · `<scratch>{14,17}v.log`.
 
 **Verification worktrees (all detached, porcelain clean):**
-`/home/nea/ensemble-src-wt-pok-tip-9a23a7eba` (@ `9a23a7eba`) ·
-`/home/nea/ensemble-src-wt-pok-head-b252178` (@ `b25217863`) ·
-`/home/nea/ensemble-src-wt-pok-drift-e6977acf5` (@ `e6977acf5`) ·
-`/home/nea/ensemble-src-wt-pok-base-40e6a842` (@ `40e6a842c`) ·
-plus the branch worktree `/home/nea/ensemble-src-wt-pok-cap-256`.
+`<worktree>` (@ `9a23a7eba`) ·
+`<worktree>` (@ `b25217863`) ·
+`<worktree>` (@ `e6977acf5`) ·
+`<worktree>` (@ `40e6a842c`) ·
+plus the branch worktree `<worktree>`.
 
 ## §HOUSE LESSONS (durable)
 

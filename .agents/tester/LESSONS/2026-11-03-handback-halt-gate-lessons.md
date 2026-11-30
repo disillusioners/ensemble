@@ -2,7 +2,7 @@
 
 ## 1. The `-rEf` message-suffix digest trap (digest-skill candidate)
 
-pytest `-rEf` prints `FAILED <nodeid> - <message>`. The `failed-digest-equality-gate` recipe's prefix-strip (`sed 's/^(FAILED|ERROR) //'`) leaves the message attached, so the SAME node can appear as both net-new and fixed whenever a message embeds a value/timing (observed: shard-01 raw 7/7 diff collapsed to a true 4/4 after correction). Canonical BARE-ID extraction must reduce to the node id alone — longest-known-id-prefix against each shard's own census list is a robust form (`/tmp/phh-t2/redigest.sh`). Recommend the skill body document this.
+pytest `-rEf` prints `FAILED <nodeid> - <message>`. The `failed-digest-equality-gate` recipe's prefix-strip (`sed 's/^(FAILED|ERROR) //'`) leaves the message attached, so the SAME node can appear as both net-new and fixed whenever a message embeds a value/timing (observed: shard-01 raw 7/7 diff collapsed to a true 4/4 after correction). Canonical BARE-ID extraction must reduce to the node id alone — longest-known-id-prefix against each shard's own census list is a robust form (`<scratch>`). Recommend the skill body document this.
 
 ## 2. `rc=124` ≠ dead shard — the death predicate is "no summary line"
 

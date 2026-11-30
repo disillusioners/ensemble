@@ -2,7 +2,7 @@
 
 Date: 2026-10-17
 Commission: functional/runtime verification of a SMALL surgical UI change (static review already APPROVED — 0 critical/warning)
-Worktree: `/home/nea/ensemble-src-wt-persona-menu-icon-removal` (branch `feature/remove-persona-menu-icon`, base latest @ a3e9f1bda)
+Worktree: `<worktree>` (branch `feature/remove-persona-menu-icon`, base latest @ a3e9f1bda)
 Change under test: commit `1c5c9ddba` — single file `frontend/src/app/app.html` (+8/−9): persona nav `<mat-icon>person</mat-icon>` removed; four matBadge attributes (`[matBadge]="personaService.pendingCount()"`, `[matBadgeHidden]="… === 0"`, `matBadgeColor="warn"`, `matBadgeSize="small"`) re-anchored onto the `<a class="nav-link persona-nav-link">` host.
 Test-only commit added: `a117176ed` — new spec `frontend/src/app/app.persona-nav.spec.ts` (168 lines).
 Worker instances: 2a274e00 (unit), 888c3617 (browser), 7130360e (build).
@@ -45,7 +45,7 @@ Full suite NOT warranted: single-file template change (+8/−9), frontend-only, 
 - Port usage: 14987 ONLY (test range). 4199/8079/8088 untouched (verified free before/after).
 - Zero real API egress in browser pack — ALL requests route-intercepted at the Playwright level (persona endpoint stubbed; other `/api/**` benign empty shapes; streams + non-localhost aborted). Live daemon never contacted.
 - Dev server PID 3431901 confirmed dead; port 14987 confirmed free (`ss -ltnp` empty); no orphan processes (`pgrep` on serve pattern → none).
-- Scratch dir `/tmp/persona-verify-3430607/` removed; worktree `git status --short` clean after each worker.
+- Scratch dir `<scratch>` removed; worktree `git status --short` clean after each worker.
 
 ## Gotchas Recorded
 
@@ -64,7 +64,7 @@ Full suite NOT warranted: single-file template change (+8/−9), frontend-only, 
 
 - `app.routes.spec.ts` not run — the primary app-shell spec `app.component.spec.ts` (2127 lines) was the canonical existing pack; the routes spec does not exercise the nav template.
 - Real-backend integration of `pending-count` NOT covered — by design: commission mandates route interception over real data; no live daemon contact permitted.
-- Screenshot `/tmp/persona-badge-count3.png` (77,910 bytes, badge=3 state) is volatile (/tmp) — may vanish on reboot.
+- Screenshot `<scratch>` (77,910 bytes, badge=3 state) is volatile (`<scratch>`) — may vanish on reboot.
 - Existing FE e2e suite and quarantined lanes untouched — out of scope for this change.
 
 ## Code Changes Summary (all committed on branch)

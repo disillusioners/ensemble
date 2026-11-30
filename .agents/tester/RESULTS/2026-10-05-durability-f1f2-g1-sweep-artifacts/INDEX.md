@@ -2,7 +2,7 @@
 
 **Authoritative lane summary tables:** `.agents/tester/RESULTS/2026-10-04-durability-f1f2-merge-gate.md` §2 (G1 Full-Dir Sweep)
 
-## Identity files (verbatim from /tmp/ac-gate/)
+## Identity files (verbatim from `<scratch>`)
 
 | File | Provenance |
 |---|---|
@@ -32,20 +32,20 @@
 
 | File | Source | Compressed bytes |
 |---|---|---:|
-| `g1-A1.log.gz` | /tmp/ac-gate/g1-A1.log (A lane sub-batch 1) | 3282 |
-| `g1-A2.log.gz` | /tmp/ac-gate/g1-A2.log (A lane sub-batch 2) | 5815 |
-| `g1-A3.log.gz` | /tmp/ac-gate/g1-A3.log (A lane sub-batch 3) | 1335 |
-| `g1-B1.log.gz` | /tmp/ac-gate/g1-B1.log (B lane sub-batch 1) | 5958 |
-| `g1-B2.log.gz` | /tmp/ac-gate/g1-B2.log (B lane sub-batch 2) | 5048 |
-| `g1-B3.log.gz` | /tmp/ac-gate/g1-B3.log (B lane sub-batch 3) | 3836 |
-| `g1-C1.log.gz` | /tmp/ac-gate/g1-C1.log (C1 chunk: tests/job_queue, tests/services, tests/repositories, tests/migration) | 9846 |
-| `g1-C2.log.gz` | /tmp/ac-gate/g1-C2.log (C2 chunk — TIMEOUT, 1 hung test identified) | 2387 |
-| `g1-C2b.log.gz` | /tmp/ac-gate/g1-C2b.log (C2b: tests/integration only — TIMEOUT, 1 hung test identified) | 4136 |
-| `g1-C2d.log.gz` | /tmp/ac-gate/g1-C2d.log (C2d: tests/integration --deselect=attestation_hung) | 15256 |
-| `g1-C2e.log.gz` | /tmp/ac-gate/g1-C2e.log (C2e: tests/opencode + e2e --ignore=hybrid + property --deselect=state_machine) | 1092 |
-| `g1-D1.log.gz` | /tmp/ac-gate/g1-D1.log (D1: PG lane for E chunk) | 3793 |
-| `g1-E1.log.gz` | /tmp/ac-gate/g1-E1.log (E lane sub-batch 1) | 9500 |
-| `g1-E2.log.gz` | /tmp/ac-gate/g1-E2.log (E lane sub-batch 2) | 73690 |
+| `g1-A1.log.gz` | `<scratch>` (A lane sub-batch 1) | 3282 |
+| `g1-A2.log.gz` | `<scratch>` (A lane sub-batch 2) | 5815 |
+| `g1-A3.log.gz` | `<scratch>` (A lane sub-batch 3) | 1335 |
+| `g1-B1.log.gz` | `<scratch>` (B lane sub-batch 1) | 5958 |
+| `g1-B2.log.gz` | `<scratch>` (B lane sub-batch 2) | 5048 |
+| `g1-B3.log.gz` | `<scratch>` (B lane sub-batch 3) | 3836 |
+| `g1-C1.log.gz` | `<scratch>` (C1 chunk: tests/job_queue, tests/services, tests/repositories, tests/migration) | 9846 |
+| `g1-C2.log.gz` | `<scratch>` (C2 chunk — TIMEOUT, 1 hung test identified) | 2387 |
+| `g1-C2b.log.gz` | `<scratch>` (C2b: tests/integration only — TIMEOUT, 1 hung test identified) | 4136 |
+| `g1-C2d.log.gz` | `<scratch>` (C2d: tests/integration --deselect=attestation_hung) | 15256 |
+| `g1-C2e.log.gz` | `<scratch>` (C2e: tests/opencode + e2e --ignore=hybrid + property --deselect=state_machine) | 1092 |
+| `g1-D1.log.gz` | `<scratch>` (D1: PG lane for E chunk) | 3793 |
+| `g1-E1.log.gz` | `<scratch>` (E lane sub-batch 1) | 9500 |
+| `g1-E2.log.gz` | `<scratch>` (E lane sub-batch 2) | 73690 |
 | `g1-ab-base-default-batch00.log.gz` | A/B default lane batch00 (24 files) at base | 81661 |
 | `g1-ab-base-default-batch01.log.gz` | A/B default lane batch01 (19 files) at base | 7968 |
 | `g1-ab-base-default-batch02.log.gz` | A/B default lane batch02 (19 files) at base | 8425 |

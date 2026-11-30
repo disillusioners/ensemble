@@ -2,16 +2,16 @@
 
 Date: 2026-11-28
 Base commit: `5cc5912f706fda7cc2793973aaf8521aceec19d1` (origin/latest, the narrow two-arm guard ABSENT)
-Base worktree: `/home/nea/ensemble-src-wt-revive-gate-base` (detached; the ONE extra worktree the commission authorizes)
+Base worktree: `<worktree>` (detached; the ONE extra worktree the commission authorizes)
 Pin under test: `tests/unit/services/test_child_reports.py::TestReviveWedgeDirection1Canonical::test_revive_then_new_anchor_terminalizes_and_persists_report_injection`
-Worker: `fb1b7bc4-4a25-425e-9400-aefc58f6841a`
+Worker: `<uuid>`
 
 ## VERDICT: **RED — genuine assertion failure** (exit code 1)
 
 ## 1. Pre-flight (verbatim)
 
 ```
-$ cd /home/nea/ensemble-src-wt-revive-gate-base && git rev-parse HEAD
+$ cd <worktree> && git rev-parse HEAD
 5cc5912f706fda7cc2793973aaf8521aceec19d1
 
 $ git rev-parse --abbrev-ref HEAD
@@ -20,7 +20,7 @@ HEAD                                    ← detached, as expected
 $ git status --porcelain
                                        ← EMPTY (clean)
 
-$ sha256sum /home/nea/ensemble-src-wt-revive-wedge/tests/unit/services/test_child_reports.py
+$ sha256sum <worktree>/tests/unit/services/test_child_reports.py
 8cdf6af619e01ef26bf8f8e122b44dde1230d8864a7c5416c5fd6d4976db7632
 ```
 
@@ -29,7 +29,7 @@ Overlay source sha256 **MATCHED** the expected `8cdf6af6…` — the bytes did n
 ## 2. Overlay fidelity (sha256 AND blob level)
 
 ```
-$ sha256sum /home/nea/ensemble-src-wt-revive-gate-base/tests/unit/services/test_child_reports.py
+$ sha256sum <worktree>/tests/unit/services/test_child_reports.py
 8cdf6af619e01ef26bf8f8e122b44dde1230d8864a7c5416c5fd6d4976db7632
 ```
 Both sides `8cdf6af6…`. Blob-level: overlay blob `7ce534a728825b47321845c3ffabc0f4b3edc3fa`
@@ -43,19 +43,19 @@ CWD-driven. `-P` / `PYTHONSAFEPATH=1` was NOT used (it would silently resolve `d
 tree and report a false green).
 
 ```
-$ cd /home/nea/ensemble-src-wt-revive-gate-base && PYTHONPATH=/home/nea/ensemble-src-wt-revive-gate-base /home/nea/ensemble-src-wt-revive-wedge/.venv/bin/python -c "import daemon, daemon.services.child_reports as cr; print('daemon_file=', daemon.__file__); print('cr_file=', cr.__file__)"
-daemon_file= /home/nea/ensemble-src-wt-revive-gate-base/daemon/__init__.py
-cr_file= /home/nea/ensemble-src-wt-revive-gate-base/daemon/services/child_reports.py
+$ cd <worktree> && PYTHONPATH=<worktree> <worktree>/.venv/bin/python -c "import daemon, daemon.services.child_reports as cr; print('daemon_file=', daemon.__file__); print('cr_file=', cr.__file__)"
+daemon_file= <worktree>/daemon/__init__.py
+cr_file= <worktree>/daemon/services/child_reports.py
 ```
 
-In-session probe (`-p probe_resolve`, `/tmp/probe_resolve.py`, `PYTHONPATH=/tmp:<base>`) — proving the
+In-session probe (`-p probe_resolve`, `<scratch>`, `PYTHONPATH=<scratch>:<base>`) — proving the
 resolution **held during pytest**, not merely in a separate interpreter:
 
 ```
-[PROBE] daemon.__file__ = /home/nea/ensemble-src-wt-revive-gate-base/daemon/__init__.py
-[PROBE] daemon.__path__ = ['/home/nea/ensemble-src-wt-revive-gate-base/daemon']
-[PROBE] child_reports.__file__ = /home/nea/ensemble-src-wt-revive-gate-base/daemon/services/child_reports.py
-[PROBE] sys.path[0:5] = ['/home/nea/ensemble-src-wt-revive-gate-base', '/tmp', '/home/nea/ensemble-src-wt-revive-gate-base', ...]
+[PROBE] daemon.__file__ = <worktree>/daemon/__init__.py
+[PROBE] daemon.__path__ = ['<worktree>/daemon']
+[PROBE] child_reports.__file__ = <worktree>/daemon/services/child_reports.py
+[PROBE] sys.path[0:5] = ['<worktree>', '<scratch>', '<worktree>', ...]
 ```
 
 ## 4. The Direction-1 node at base — the RED
@@ -119,7 +119,7 @@ gate failure: it is exactly what a pre-fix base should do to a post-fix test fil
 ## 6. Restore proof
 
 ```
-$ cd /home/nea/ensemble-src-wt-revive-gate-base && git checkout -- tests/unit/services/test_child_reports.py
+$ cd <worktree> && git checkout -- tests/unit/services/test_child_reports.py
 $ git status --porcelain
                                        ← EMPTY ✅
 $ git rev-parse HEAD → 5cc5912f706fda7cc2793973aaf8521aceec19d1   (detached)
@@ -139,7 +139,7 @@ version, not the overlay. Worktree **left in place** (a later cleanup leg remove
 ## 8. Corroboration — an independent scratch-extract proof
 
 The Direction-1 author (worker `1b31e057`) had already reached the same result independently, by
-`git archive 5cc5912f7` into `/tmp/rw_vacuum` (a read-only extract — NOT a worktree) with the test file
+`git archive 5cc5912f7` into `<scratch>` (a read-only extract — NOT a worktree) with the test file
 overlaid and `PYTHONPATH` pinned: full node at base **RC=1** on the same (a) assertion, with
 `child_reports.py:4699 … completion report skipped: reason=idempotency_skip` captured, and the isolated
 (d) check failing with `report_injections rows: 1` (the revived lifecycle mints none). Two independent

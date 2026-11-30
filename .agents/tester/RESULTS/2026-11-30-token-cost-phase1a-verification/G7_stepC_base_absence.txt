@@ -1,0 +1,3 @@
+=== Step C1: git show base:tests/unit/test_blueprint_scope.py (must FAIL) ===
+fatal: path 'tests/unit/test_blueprint_scope.py' exists on disk, but not in '10f4a0261'
+exit=128

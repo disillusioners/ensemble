@@ -1,0 +1,205 @@
+G8 — committed blob shas at HEAD
+WT=<worktree>
+HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970
+base=10f4a0261ae36d4c45f89af8c7006846d11a0e49
+object format: sha1
+
+mode   git blob sha                             sha256(content)                                                  path
+100644 f64ba8069c4f47ed33e32bf413c17a5ad6f7a2ad faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748 .agents/shared/planning/token-cost-optimization/phase0_baseline_tokens.json
+100644 b5dbbb4d0c9bfa11a298994b68412b1210a03d41 54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec .agents/shared/planning/token-cost-optimization/phase0_current_tokens.json
+100644 70e0124bf1dfcaebc63d7d5d2c10f3b7d4d1cd0a 5354852cc4cb183416e20f0a667f6df16a4575936a76d730aa6eb9f86c6ecca3 .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json
+100644 df3eeb5d6102624e62ad362a6cccd7f802d7f266 83ec62270dcaf69704e0e5c7d5cbc4fccc97acbf5dec3d5d805dbdda1eedcaa8 .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json
+100644 265c4d1e10aea18b896b63cb7352900c53814932 23c356d27ddc7945a123c07f84713cf75e8fdc6b8e710f5ee53a142d890d1f27 .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json
+100644 24a035bb29afe2086af06b08875ceee13ef6ff75 1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd tests/benchmarks/fixtures/blueprints/real-matched-set.json
+100644 ce148f861a033f4dab699dadeedaa69fe8cf866d 791b164d0143b01381d03fb531dc9409714168a581c0b115a4dcc938209a7282 tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json
+100644 107ef22539e93d1b32ad596bcf1a87d363408a9f 53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60 tests/benchmarks/fixtures/task_texts/manifest.json
+100644 8b150839979b29de3b41acc3069bfad31d32c725 8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc tests/benchmarks/fixtures/task_texts/task-01.txt
+100644 0bae4d43ba80a9fc36a6cb315c74f3ddad3f19c3 86f5df406428b95710bdaac14c77435f39813d5a2038d6c8c09e82e5dec6a72b tests/benchmarks/fixtures/task_texts/task-02.txt
+100644 b31c8078932f75ee8d70b225c3da726d02591e59 49aa1b00c348e4d4b2a53d5a4f9d57dbed64a67adb3375f63b3962c0df631b61 tests/benchmarks/fixtures/task_texts/task-03.txt
+100644 0819ef47c1cda07e1f9ceeb602a237386430507a 1b74a9bcd43f63b72115eaa76829c6003d3c55a10d04b228dedb97023ce13ffa tests/benchmarks/fixtures/task_texts/task-04.txt
+100644 a8fd2bd935bfc0d13a06b6063fe44d93a3100ba4 ac70295244d35e48b92ea74384a3dc88275dc0206e7633005dd2fe9372e0e53c tests/benchmarks/fixtures/task_texts/task-05.txt
+100644 52631f2c711cd485fdbb70712502a36e93902913 ce80618382034593f7defb2458714a45beb937993b24400b488228fd6ed4e6e3 tests/benchmarks/fixtures/task_texts/task-06.txt
+100644 6be56ae3e527f042b8deb92c3976455342bcaa4a 10617ebf397e83cc9458347cf49ebcdf79082eb2ec2c84a490efde1f564ad6ff tests/benchmarks/fixtures/task_texts/task-07.txt
+100644 6858756cacfd2560875760b455addaa82ece94cb 3bb529cf39a502b9f83543268e3ed727bf55195aa556f0f07a83a62c02af9cd6 tests/benchmarks/fixtures/task_texts/task-08.txt
+100644 ea0e9b64035d2e0a60fee378b66c0c066b8ba2c6 c5c0e6e291cd944313625b065aef64e5ed305cf00558d2526162bb2c349946fb tests/benchmarks/fixtures/task_texts/task-09.txt
+100644 636a70b2267c9e10b55d4039afbed9d7cdf12c17 fc9347b4523fc571b86346eea02009e8e433ffaacaf287db8753364eb3fea46f tests/benchmarks/fixtures/task_texts/task-10.txt
+100644 a43bff9a7563ded056e3fcd9bec4a2084c6fb2ae 0c4fb0c6d06a39bda81412e89208e97075f498f929c863179a24de45651de0f2 tests/benchmarks/fixtures/task_texts/task-11.txt
+100644 be95291003b9bcb296f908e48b2b46c486c4d3c9 9f57f8942db87a0c9c5c73aa390afb24b54dca2deb21c6829a917c79b566cac0 tests/benchmarks/fixtures/task_texts/task-12.txt
+100644 ace699af95ca8afdfbbf89becfc0a1f2164aa45e 7fa90abde4531f3b5b398ebeec2474a646bcdc21d389b2a506393be33c8f943a tests/benchmarks/fixtures/task_texts/task-13.txt
+100644 d00608273c9ab3490e188ca1df92410457eaec19 acd1290daa256fe9d0a380a788f41c67bb52b8e2507efeaca708133870f901e4 tests/benchmarks/fixtures/task_texts/task-14.txt
+100644 cd212bce597e84fd28de9c4fc58edea80c11e5eb 67913073db44799c5405f31e259ad3f8290070ba2f4bec6340435b6bb5d7dfb4 tests/benchmarks/fixtures/task_texts/task-15.txt
+100644 ffcae586f61c939ed9de823e8c386bfd10fccd84 bdd7304f2417f8278a515704181d37a8d29dbd47e7434db6aebe3b29eeda0322 tests/benchmarks/fixtures/task_texts/task-16.txt
+100644 dfb38cd342de0293ae34d137a5d796a679263710 1c6e01e97ba241b93a83d98ccb430e4e6a3492b5a81470b9dffb0fefb0dd944e tests/benchmarks/fixtures/task_texts/task-17.txt
+100644 b31bcd5151717ffb74da1456674674cca98fceec 48773a3967168830cfbbfbc80f201aace623fe9512c63b885bd8af6677a84ff8 tests/benchmarks/fixtures/task_texts/task-18.txt
+100644 819f7a5e5cb5b1475ed1d0da967295bbc2a6be42 0878f45437a5413fb4ad938522ec2b72d277da970d987ed9493b9a8813b9bab9 tests/benchmarks/fixtures/task_texts/task-19.txt
+100644 5f5fa0469408732ec9ce0029e706c0241d0af8ea 74af54158859fa443d5bf200021c77bdd6133d37722692ed2b87317d980721a8 tests/benchmarks/fixtures/task_texts/task-20.txt
+100644 7c50f31cf769a9cb307a05b821015ce391196207 ca439bfb76b6be396b342fb9f3624b2a4471d4142eebbc4906b99a6769f17abb tests/benchmarks/fixtures/task_texts/task-21.txt
+100644 46044e184ee31e83de43f2e63eb293fdc047f0dd 60a849bef47db11c9e22497700b67b766ebb6baf356fd6ba98e971aab8cc0f87 tests/benchmarks/fixtures/task_texts/task-22.txt
+100644 2e7ae2028bea18f9bbb28b5792b61eb33abab155 ce6b8edd082632c71fb49ea9269fea0414dc582b69142393b2033543881054ac tests/benchmarks/fixtures/task_texts/task-23.txt
+100644 89cd3bf27087432da1bdca2ff2d2cda7dcf53e04 8b000721e534fde03f88b9bdbd68fec7c4c35b7e75f708234a44292eab50bc9a tests/benchmarks/fixtures/task_texts/task-24.txt
+100644 dcd37ed1f0f7fd12bf6ac37b37ffb7a4e8769d89 2e9e24a138b75d9513a592a3abc2343bd5372ba5236661a59746e82bdece8471 tests/benchmarks/fixtures/task_texts/task-25.txt
+100644 ece48e16fd4017264f77f9334df8e0c1b9767ede bfb1373e3f2e5f470883110d90566847049d95a6944ec1289d605f300847a640 tests/benchmarks/fixtures/task_texts/task-26.txt
+100644 4d9fea0a97b921b87b7e9d10bf43d6159fd3580f d011aea915798e8781fac3c3b073dd42f9e92dcf3745404e534e195a52727281 tests/benchmarks/fixtures/task_texts/task-27.txt
+100644 2ac51a552ca6113d779e322d6e6749fce73094d9 b4540362810b88da795bbb790647a430c29e73f697da5dd6ca7e38433802369f tests/benchmarks/fixtures/task_texts/task-28.txt
+
+total blob shas listed: 36
+SUPPLEMENTARY checks — evidence set (committed blobs)
+  .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json :: port literal :PORT (any) -> 2 hit(s)
+      .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json:3122:     "export_time": "2026-11-30T02:59:58.067219+00:00",
+      .agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json:3156:       "export_pass_note": "the ORIGINAL export-time scrub (2026-11-30T02:59:58Z) found 0 content hits and 1 exempt header digest; the tc-p1a-fixture-s
+  .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json :: port literal :PORT (any) -> 2 hit(s)
+      .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json:3122:     "export_time": "2026-11-30T02:59:58.067219+00:00",
+      .agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json:3156:       "export_pass_note": "the ORIGINAL export-time scrub (2026-11-30T02:59:58Z) found 0 content hits and 1 exempt header digest; the tc-p1a-fixture-s
+  .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json :: port literal :PORT (any) -> 2 hit(s)
+      .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json:3122:     "export_time": "2026-11-30T02:59:58.067219+00:00",
+      .agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json:3156:       "export_pass_note": "the ORIGINAL export-time scrub (2026-11-30T02:59:58Z) found 0 content hits and 1 exempt header digest; the tc-p1a-fixture-s
+  tests/benchmarks/fixtures/blueprints/real-matched-set.json :: port literal :PORT (any) -> 6 hit(s)
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:8:     "export_time": "2026-11-30T02:59:58.067219+00:00",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:109:       "export_pass_note": "the ORIGINAL export-time scrub (2026-11-30T02:59:58Z) found 0 content hits and 1 exempt header digest; the tc-p1a-fixture-s
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:123:       "content": "agents-ensemble is a persistent multi-agent daemon on LangGraph. Agent definitions live under `agents/{name}/`; `meta.json` supplies
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:182:       "content": "**Designer.** Vision lane; team_members [\"worker\",\"sketcher\",\"critic\"]; ZERO od.* tools; pixels/compare via agent-backed \"ima
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:263:       "content": "**Report Delivery Recovery Subsystem (RDRS).** Recovers completed-child reports that failed to deliver (pre-fix paused-parent/zombie
+  tests/benchmarks/fixtures/blueprints/real-matched-set.json :: opendesign / plugin host strings -> 9 hit(s)
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:182:       "content": "**Designer.** Vision lane; team_members [\"worker\",\"sketcher\",\"critic\"]; ZERO od.* tools; pixels/compare via agent-backed \"ima
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:193:         "daemon/plugin_subsystem/opendesign/generate.py",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:194:         "daemon/plugin_subsystem/opendesign/ports.py",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:195:         "daemon/plugin_subsystem/opendesign/lint.py",
+      tests/benchmarks/fixtures/blueprints/real-matched-set.json:196:         "daemon/plugin_subsystem/opendesign/compose_brief.py",
+  tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json :: any absolute posix path -> 1 hit(s)
+      tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json:50:     "why_not_o200k_in_production": "tiktoken would resolve o200k_base by fetching a separate ~3.6 MB BPE file over the network (its default cache, /tm
+  tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json :: port literal :PORT (any) -> 2 hit(s)
+      tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json:3:   "created_at": "2026-11-30T07:37:23+00:00",
+      tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json:6:   "scorer_description": "min-max normalised BM25 per AREA paragraph (Core excluded), mirroring daemon/services/blueprint_matcher.py:342-363; additive 
+
+SUPPLEMENTARY checks — diff vs base (ADDED lines only)
+  b/.agents/approver/token-cost-p1a-tracking.md :: port literal :PORT (any) :: 2. **N2 — empty-allow ⇒ all-tools cite** — `daemon/tools/instance.py:487` is a blank line; corrected to `daemon/tools/instance.py:484-489`.
+  b/.agents/approver/token-cost-p1a-tracking.md :: port literal :PORT (any) :: 3. **N3 — MEMOIR_FALSY_VALUES cite** — corrected to `daemon/config.py:4096`.
+  b/.agents/approver/token-cost-p1a-tracking.md :: port literal :PORT (any) :: 4. **N4 — compact-index row is a LIVE measurement** — 1,671 ch / 512 tok o200k_base / 519 tok cl100k_base is a live figure (VR §5 `:161`) and must be 
+  b/.agents/shared/planning/token-cost-optimization/architecture-recommendation.md :: port literal :PORT (any) :: 2. **Context Injection Bloat:** Uncapped `Project Blueprint` injection (measured, Phase 1a amendment: **6,905 tok o200k_base / 6,864 tok cl100k_base**
+  b/.agents/shared/planning/token-cost-optimization/architecture-recommendation.md :: port literal :PORT (any) :: - **Precondition (Phase 1a amendment):** the pointer is emitted ONLY when the recipient's `tools.allow` grants the `blueprint` category — gate `daemon
+  b/.agents/shared/planning/token-cost-optimization/architecture-recommendation.md :: word 'blueprint_get' (case-insens.) :: - **Precondition (Phase 1a amendment):** the pointer is emitted ONLY when the recipient's `tools.allow` grants the `blueprint` category — gate `daemon
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: # Phase 1a — Blueprint scope-trimming for roles WITHOUT `blueprint_get`
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: any absolute posix path :: - **Worktree:** `<worktree>` · **Branch:** `feature/token-cost-p1a-blueprint-scope` · **Base:** `10f4a0261ae36d4c45f89af8c700684
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: any absolute posix path :: - **Binding evidence:** `<scratch>` §1–§9 (Wanderer, read-only, tree `@10f4a0261`). §10 is Phase 1b, out of scope he
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: **Emperor's design goal.** Roles that do NOT hold `blueprint_get` receive only the blueprint sections relevant to their task — scoped from the task te
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: - **D3 — amend the ratified plan.** Retroactively authorise the existing `_agent_has_blueprint_get` gate; add Phase 1a; correct the baselines; record 
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F1 | Live full-verbatim block, real 5-blueprint set | 27,488 chars / **6,905 tok o200k_base** / **6,864 tok cl100k_base** | VR §5 `:158-162` |
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F2 | Compact index, same set (3 tool-bearing roles) | 1,671 chars / **512 tok o200k_base** / **519 tok cl100k_base** — a **LIVE measurement**: it mu
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F3 | Block decomposition | body 22,685 chars / 5,787 tok (o200k_base); `file_refs` 4,267 chars / 983 tok (o200k_base); structural overhead 536 chars
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F4 | Granularity | **48 paragraphs** across the 5, mean **121 tok/paragraph** (o200k_base), min 33, max 423 | VR §5 `:166` |
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F5 | Population | 55 `agents/*/meta.json` minus 2 `_`-prefixed template dirs minus 2 opt-outs ⇒ **51 receivers**; of those **3 tool-bearing** (explo
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F6 | QW3 is NOT live | running release `v0.31.68` (`07a6fa8a`) predates Phase 0 (`10f4a0261`) by 12h17m ⇒ **today EVERY role pays the full block** |
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F7 | Gate + decision branch | `_agent_has_blueprint_get` `daemon/services/context_messages.py:2299-2318`; branch `:2333` | VR §3 `:79-80` |
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: | F7 | Gate + decision branch | `_agent_has_blueprint_get` `daemon/services/context_messages.py:2299-2318`; branch `:2333` | VR §3 `:79-80` |
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F8 | Seam inputs | `user_query` only; **no path list, no context dict** at the seam (`context_messages.py:2374-2386`, `:2882-2889`) | VR §3 `:95-107
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F9 | Storage granularity | **No section metadata exists** — core has 0 headings, only 2 of 55 have any ⇒ "sections" = paragraphs | VR §6 `:205-211` 
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F10 | `file_refs` signal | near-disjoint across the 5 (Core 3, Designer 2, Pause-Resume 2, Frontend 0, Self-Upgrade 0) | VR §5 `:168` |
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F11 | Env-flag copies | **19 constants / 20 readers = 6 new (Phase 0) + 13 pre-existing** (the VR's 18 counted readers only — leader-verified re-cen
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F12 | Harness limitation | `ROLES` is schema-only; the blueprint leg is single-shot with a hardcoded tool-bearing meta ⇒ the committed 79-token figu
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | F13 | Harness tree trap | the project venv's editable install points at the stale main checkout; `_REPO_ROOT` derives from the SCRIPT's own `__file_
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | c1 | After QW3 only explorer/tester/wanderer get the compact index; tool-less roles still get the full verbatim block | **CONFIRMED** (code-level) *
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | c2 | The full block costs ~4.4k tokens per instance | **REFUTED as stated** — right magnitude, wrong number/basis/unit: **6,905 o200k_base / 6,864 c
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | c3 | The reason tool-less roles still get the full block is that the alternative was a pointer they cannot follow | **CONFIRMED** — verbatim in code
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | c4 | The plan's P3 assumed on-demand pull for every agent | **CONFIRMED** — the shipped gate is a code-level addition the plan never authorised (pla
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | c5 | "Phase 0 follow-up #3 = extract a shared env-flag helper" | **REFUTED — no such item exists** in the plan set or the Phase 0 verification repor
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | c6 | arch §4.1's "≤450 tokens" budget | **REFUTED** — measured **512 tok o200k_base / 519 tok cl100k_base** for the compact index (real 5-set) | VR 
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | c7 | The Emperor's "blueprint section metadata" exists to scope against | **REFUTED as a premise** — no section metadata exists; the granularity is 
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | c8 | "50 tool-less roles are scannable" | **CORRECTED to 47 scannable** (of 48 gate-tool-less) — `watcher` is capability-ambiguous (empty `tools.all
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: - `user_query` only — the first user message; the block is rebuilt once per instance (F6, F8). **Path tokens are inferred from the task text** (regex 
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: **Scorer (named, B2a):** min-max normalised BM25 **mirroring `daemon/services/blueprint_matcher.py:342-363`** (min-max normalisation to [0,1]; span==0
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: 7. the role's capability is **ambiguous**: `tools.allow` is empty or absent (⇒ the runtime grants **every** tool, `daemon/registry.py:124`, `daemon/to
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: 7. the role's capability is **ambiguous**: `tools.allow` is empty or absent (⇒ the runtime grants **every** tool, `daemon/registry.py:124`, `daemon/to
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: - The index never names a blueprint **id** and never contains the string `blueprint_get` (dead pointer — §11).
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: `ENSEMBLE_BLUEPRINT_PROGRESSIVE=0` is a **master restore** of the full verbatim block for every role (its documented meaning at `context_messages.py:2
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: | GR6 | No dead pointer | rendered text for tool-less roles contains **0** occurrences of `blueprint_get` and **0** blueprint ids |
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: - **AC1** — Scoped render for tool-less roles contains **0** occurrences of `blueprint_get`, **0** blueprint ids, **0** fixture-row ids and **0** UUID
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: any absolute posix path :: - **AC11** — Every 1a snapshot figure carries **both** encodings (`cl100k_base` and `o200k_base`) with its basis line, plus the resolved `context_mess
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: Extends the Phase 0 harness along the verification report's 5 points (VR `:388-396` — per-role `tools.allow` source; loop `measure_blueprint_block()` 
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: **(b) REAL 5-blueprint fixture (B1)** — `tests/benchmarks/fixtures/blueprints/real-matched-set.json` is **COMMITTED**, sha256 `1bb0b335a9ca14749594fdf
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: **Mandatory pre-commit scrub (M3) — VALUE-SHAPED patterns only; prose words like "token"/"secret" are NEVER a match criterion:** IPv4 `\b(?:\d{1,3}\.)
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: **(e) New sibling JSON keys + IMMUTABLE receipts (R2)** — `blueprint_per_role`, `blueprint_real_set_per_role`, `blueprint_fallback_rate`; the committe
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: any absolute posix path :: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0 six; the AC15 snapshot is pro
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: **(f) 7th switch** — added to the forced tuple in `main()` so `--baseline` / `--current` toggle it alongside the Phase 0 six; the AC15 snapshot is pro
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: - **Shared leaf helper:** new `daemon/_env_flag.py` — pure `os` import, **no dependencies**, importable from `daemon/tools/` and `daemon/services/` wi
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: - **The six Phase 0 PUBLIC wrapper names MUST REMAIN** as thin wrappers (the Phase 0 tests import them by name): `slim_docstrings_enabled` (`daemon/to
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: - **Tier-1 dual-side NET-NEW = ∅** — reusable definition: `.agents/tester/RESULTS/2026-11-29-token-cost-phase0-verification.md:7` (Tier-1 scoped dual-
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: 1. **Dead pointer** — never emit `blueprint_get` to a tool-less role; a test greps the rendered text (AC1, GR6).
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: 2. **Front-slice** — bodies are kept WHOLE or omitted WHOLE at paragraph granularity; only titles are head-capped (as labels). **Progressive disclosur
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: 8. **Harness tree trap (corrected, M10)** — `_REPO_ROOT` derives from the **SCRIPT's own `__file__`** (`tests/benchmarks/measure_tokens.py:40`), **NOT
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: | S1 | `watcher` has `tools.allow: []` ⇒ the gate says "no `blueprint_get`" while the runtime grants every tool ⇒ it is charged the full block | the g
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: | S2 | `_agent_has_blueprint_get` ignores `deny` and list-shaped tools (tidier `:2298`) | gate rewrite is out of 1a's edit scope |
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: | S2 | `_agent_has_blueprint_get` ignores `deny` and list-shaped tools (tidier `:2298`) | gate rewrite is out of 1a's edit scope |
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: - **R5 — ACCEPTED:** arch `:22` annotated with the measured figures (architecture-recommendation.md only); **investigation.md untouched** (dated evide
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: port literal :PORT (any) :: - **arch `:22` + approach-comparison annotations** (M9) — measured figures annotated in place; `approach-comparison.md` `:4` status updated; nothing e
+  b/.agents/shared/planning/token-cost-optimization/phase1a-plan.md :: word 'blueprint_get' (case-insens.) :: **Reviewer PASS receipts (A9):** all 8 fail-open rules reachable + rule 8 proven to fire (12,004-tok paragraph ⇒ render sha == full sha); 1,428 render
+  b/.agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json :: port literal :PORT (any) ::     "export_time": "2026-11-30T02:59:58.067219+00:00",
+  b/.agents/shared/planning/token-cost-optimization/phase1a_baseline_tokens.json :: port literal :PORT (any) ::       "export_pass_note": "the ORIGINAL export-time scrub (2026-11-30T02:59:58Z) found 0 content hits and 1 exempt header digest; the tc-p1a-fixture-s
+  b/.agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json :: port literal :PORT (any) ::     "export_time": "2026-11-30T02:59:58.067219+00:00",
+  b/.agents/shared/planning/token-cost-optimization/phase1a_current_tokens.json :: port literal :PORT (any) ::       "export_pass_note": "the ORIGINAL export-time scrub (2026-11-30T02:59:58Z) found 0 content hits and 1 exempt header digest; the tc-p1a-fixture-s
+  b/.agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json :: port literal :PORT (any) ::     "export_time": "2026-11-30T02:59:58.067219+00:00",
+  b/.agents/shared/planning/token-cost-optimization/phase1a_progressive_off_tokens.json :: port literal :PORT (any) ::       "export_pass_note": "the ORIGINAL export-time scrub (2026-11-30T02:59:58Z) found 0 content hits and 1 exempt header digest; the tc-p1a-fixture-s
+  b/.agents/shared/planning/token-cost-optimization/plan-overview.md :: word 'blueprint_get' (case-insens.) :: Revision: 3 — Phase 1a amendment (2026-11-30): leader decisions D1–D4 — Phase 1a scope-trimming for roles WITHOUT `blueprint_get`; retroactive authori
+  b/.agents/shared/planning/token-cost-optimization/plan-overview.md :: port literal :PORT (any) :: **Problem.** Ensemble agents carry an inflated, persistent token footprint on every turn: a full uncapped Blueprint block (measured on the live real 5
+  b/.agents/shared/planning/token-cost-optimization/plan-overview.md :: word 'blueprint_get' (case-insens.) :: | 3 | Blueprint progressive disclosure (P3): title + 200-char summary + blueprint_get pointer instead of full ~25k-char block | M | ~5,340 tokens/inst
+  b/.agents/shared/planning/token-cost-optimization/plan-overview.md :: port literal :PORT (any) :: - **What:** Inject title + 200-char summary + `blueprint_get` pointer instead of the full ~25,000-char block. No DB migration. **Precondition — tool p
+  b/.agents/shared/planning/token-cost-optimization/plan-overview.md :: word 'blueprint_get' (case-insens.) :: - **What:** Inject title + 200-char summary + `blueprint_get` pointer instead of the full ~25,000-char block. No DB migration. **Precondition — tool p
+  b/.agents/shared/planning/token-cost-optimization/plan-overview.md :: word 'blueprint_get' (case-insens.) :: - **How:** In `context_messages.py` blueprint injection hook, emit a compact index (title + 200-char summary + pointer) and let the agent pull full co
+  b/.agents/shared/planning/token-cost-optimization/plan-overview.md :: word 'blueprint_get' (case-insens.) :: - **Success criterion (mechanical):** `blueprint_get` resolves 100% of golden blueprint-needed prompts; `blueprint_get` hit-rate is recorded as a base
+  b/.agents/shared/planning/token-cost-optimization/plan-overview.md :: word 'blueprint_get' (case-insens.) :: ### 4.0a Phase 1a — Blueprint scope-trimming for roles WITHOUT `blueprint_get`
+  b/.agents/shared/planning/token-cost-optimization/plan-overview.md :: word 'blueprint_get' (case-insens.) :: - **Objective:** Roles that do not hold `blueprint_get` receive only the blueprint paragraphs relevant to their task — scoped from the task text plus 
+  b/daemon/_env_flag.py :: port literal :PORT (any) ::   circa :344). Falsy spellings: ``{"0", "00", "-0", "0.", "0x0", "false",
+  b/daemon/services/_blueprint_scope.py :: word 'blueprint_get' (case-insens.) :: """Phase 1a — blueprint SCOPE-TRIM for roles WITHOUT ``blueprint_get``.
+  b/daemon/services/_blueprint_scope.py :: word 'blueprint_get' (case-insens.) :: A role that cannot call ``blueprint_get`` receives the whole matched blueprint
+  b/daemon/services/_blueprint_scope.py :: port literal :PORT (any) ::   ``daemon/services/blueprint_matcher.py:342-363``), computed PER PARAGRAPH
+  b/daemon/services/_blueprint_scope.py :: port literal :PORT (any) ::     Mirrors ``daemon/services/skill_search_service.py:201-225`` (``_tokenize``)
+  b/daemon/services/_blueprint_scope.py :: port literal :PORT (any) ::     Mirrors ``daemon/services/skill_search_service.py:228-290`` (``_bm25_score``)
+  b/daemon/services/_blueprint_scope.py :: port literal :PORT (any) ::     Mirrors ``daemon/services/blueprint_matcher.py:342-363``:
+  b/daemon/services/_blueprint_scope.py :: blueprint pointer form 'blueprint(' or 'blueprint_get(' ::     """Extract the trigger-query text of a blueprint (duck-typed).
+  b/daemon/services/_blueprint_scope.py :: port literal :PORT (any) ::     which reads ``getattr(t, "query_text", "")`` at :297-298):
+  b/daemon/services/_blueprint_scope.py :: port literal :PORT (any) ::     (``daemon/registry.py:124``) ⇒ the role may in fact hold
+  b/daemon/services/_blueprint_scope.py :: word 'blueprint_get' (case-insens.) ::     ``blueprint_get`` while the gate says it does not. Such a role is NEVER
+  b/daemon/services/_blueprint_scope.py :: word 'blueprint_get' (case-insens.) ::       ``blueprint_get`` pointer.
+  b/daemon/services/context_messages.py :: word 'blueprint_get' (case-insens.) :: #: WITHOUT ``blueprint_get``.
+  b/daemon/services/context_messages.py :: word 'blueprint_get' (case-insens.) ::     and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
+  b/daemon/services/context_messages.py :: word 'blueprint_get' (case-insens.) ::     agent pulls full content on demand via ``blueprint_get(id)``. Setting
+  b/daemon/services/context_messages.py :: blueprint pointer form 'blueprint(' or 'blueprint_get(' ::     agent pulls full content on demand via ``blueprint_get(id)``. Setting
+  b/daemon/services/context_messages.py :: word 'blueprint_get' (case-insens.) ::     Phase 1a: a role WITHOUT ``blueprint_get`` cannot pull anything on
+  b/daemon/services/context_messages.py :: word 'blueprint_get' (case-insens.) ::     # actually call blueprint_get; otherwise render the full verbatim block
+  b/daemon/services/context_messages.py :: word 'blueprint_get' (case-insens.) ::     has_tool = _agent_has_blueprint_get(agent_meta)
+  b/daemon/services/context_messages.py :: blueprint pointer form 'blueprint(' or 'blueprint_get(' ::     has_tool = _agent_has_blueprint_get(agent_meta)
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: port literal :PORT (any) ::     "export_time": "2026-11-30T02:59:58.067219+00:00",
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: port literal :PORT (any) ::       "export_pass_note": "the ORIGINAL export-time scrub (2026-11-30T02:59:58Z) found 0 content hits and 1 exempt header digest; the tc-p1a-fixture-s
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: port literal :PORT (any) ::       "content": "agents-ensemble is a persistent multi-agent daemon on LangGraph. Agent definitions live under `agents/{name}/`; `meta.json` supplies
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: port literal :PORT (any) ::       "content": "**Designer.** Vision lane; team_members [\"worker\",\"sketcher\",\"critic\"]; ZERO od.* tools; pixels/compare via agent-backed \"ima
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: opendesign / plugin host strings ::       "content": "**Designer.** Vision lane; team_members [\"worker\",\"sketcher\",\"critic\"]; ZERO od.* tools; pixels/compare via agent-backed \"ima
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: opendesign / plugin host strings ::         "daemon/plugin_subsystem/opendesign/generate.py",
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: opendesign / plugin host strings ::         "daemon/plugin_subsystem/opendesign/ports.py",
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: opendesign / plugin host strings ::         "daemon/plugin_subsystem/opendesign/lint.py",
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: opendesign / plugin host strings ::         "daemon/plugin_subsystem/opendesign/compose_brief.py",
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: opendesign / plugin host strings ::         "daemon/plugin_subsystem/opendesign/save.py",
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: opendesign / plugin host strings ::         "plugins/opendesign/MANIFEST.yaml",
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: opendesign / plugin host strings ::         "plugins/opendesign/copy_freely/design-systems/",
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: opendesign / plugin host strings ::           "value": "opendesign"
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: port literal :PORT (any) ::       "content": "**Report Delivery Recovery Subsystem (RDRS).** Recovers completed-child reports that failed to deliver (pre-fix paused-parent/zombie
+  b/tests/benchmarks/fixtures/blueprints/real-matched-set.json :: port literal :PORT (any) ::       "content": "Build/stage/promote/rollback of the bare-PyInstaller `ensemble-prod` binary via `$INSTALL_DIR/releases/<ver>/` + relative `current` 
+  b/tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json :: port literal :PORT (any) ::   "created_at": "2026-11-30T07:37:23+00:00",
+  b/tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json :: port literal :PORT (any) ::   "scorer_description": "min-max normalised BM25 per AREA paragraph (Core excluded), mirroring daemon/services/blueprint_matcher.py:342-363; additive 
+  b/tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json :: any absolute posix path ::     "why_not_o200k_in_production": "tiktoken would resolve o200k_base by fetching a separate ~3.6 MB BPE file over the network (its default cache, /tm
+  b/tests/benchmarks/measure_tokens.py :: any absolute posix path :: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+  b/tests/benchmarks/measure_tokens.py :: any absolute posix path :: #: ``<abs-path>``.
+  b/tests/benchmarks/measure_tokens.py :: any absolute posix path :: STALE_TREE_PREFIXES: tuple[str, ...] = ("<abs-path>",)
+  b/tests/benchmarks/measure_tokens.py :: word 'blueprint_get' (case-insens.) ::     """Classify a role by the ``blueprint_get`` gate (plan §4.5 rule 7).
+  b/tests/benchmarks/measure_tokens.py :: word 'blueprint_get' (case-insens.) ::     ``tool_bearing``     — the gate says the role CAN call ``blueprint_get``.
+  b/tests/benchmarks/measure_tokens.py :: word 'blueprint_get' (case-insens.) ::     if "blueprint" in lowered or "blueprint_get" in lowered:
+  b/tests/unit/test_blueprint_scope.py :: word 'blueprint_get' (case-insens.) :: TOOL_BEARING = _meta(["blueprint", "blueprint_get"])
+  b/tests/unit/test_blueprint_scope.py :: word 'blueprint_get' (case-insens.) ::         "blueprint_get(<id>) for full content:"
+  b/tests/unit/test_blueprint_scope.py :: blueprint pointer form 'blueprint(' or 'blueprint_get(' ::         "blueprint_get(<id>) for full content:"
+  b/tests/unit/test_blueprint_scope.py :: port literal :PORT (any) ::             summary = summary[:200] + "…"
+  b/tests/unit/test_blueprint_scope.py :: word 'blueprint_get' (case-insens.) ::     if "blueprint" in lowered or "blueprint_get" in lowered:
+  b/tests/unit/test_blueprint_scope.py :: word 'blueprint_get' (case-insens.) ::     assert render.count("blueprint_get") == 0
+  b/tests/unit/test_blueprint_scope.py :: word 'blueprint_get' (case-insens.) ::     assert compact.count("blueprint_get") >= 1
+  b/tests/unit/test_blueprint_scope.py :: word 'blueprint_get' (case-insens.) ::     assert scoped.count("blueprint_get") == 0
+  b/tests/unit/test_blueprint_scope.py :: blueprint pointer form 'blueprint(' or 'blueprint_get(' ::     # exactly one ✓ line per OMITTED blueprint (Beta only)
+  b/tests/unit/test_blueprint_scope.py :: blueprint pointer form 'blueprint(' or 'blueprint_get(' ::     # exactly one "- {title}" per omitted paragraph of a RETAINED blueprint (Alpha)
+  b/tests/unit/test_blueprint_scope.py :: port literal :PORT (any) ::     assert omitted[:40] not in content_body, "front-slice of omitted paragraph in content body"
+

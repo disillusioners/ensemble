@@ -35,11 +35,11 @@
 | 17:48 | §0.2/§0.4 | No drift vs DR-0 (same release, same launcher 69871 lstart `Aug 23 05:49:20`, same daemon lineage) → no DR-0 re-run needed. Live baseline captured: **31150/31130**, lstart `Sat Aug 22 10:04:07 2026` — matches DR-0 record |
 | 17:48 | D1.1 | `grep '^DATABASE_URL='` demo `.env` → **empty** (PG config is `POSTGRES_*` parts, lines 34–38); md5 baseline taken |
 | 17:49 | D1.2 | Assert-then-SIGTERM on launcher 69871 (cwd=demo, lstart match, no live-port/live-path opens) → `stop-ensemble.sh` TERM → clean stop, 7979 clear. Closed-port probe: `nc -z 127.0.0.1 39417` → refused |
-| 17:50:52 | D1.2 (as written) | Launch with ambient `DATABASE_URL=postgresql://drill:drill@127.0.0.1:39417/drill_unreachable` |
-| 17:50:55 | D1.2 | Engine line: `Creating PostgreSQL engine: localhost:5432/ensemble_demo` (REAL DB) → override **inert** |
+| 17:50:52 | D1.2 (as written) | Launch with ambient `DATABASE_URL=postgresql://drill:drill@<host>:<port>/drill_unreachable` |
+| 17:50:55 | D1.2 | Engine line: `Creating PostgreSQL engine: <host>:<pg-port>/ensemble_demo` (REAL DB) → override **inert** |
 | 17:51:15 | D1.2 | `/livez` 200 green, `exited 75` count 0 → runbook's documented fallback trigger fires **on observation** |
 | 17:52 | fallback branch | Runbook fallback (edit `DATABASE_URL` in `.env`) is **also inert** — no reader of that key exists (repo-wide grep; deployed launcher grep). NOT executed (dead mutation). **Adapted knob:** ambient `POSTGRES_URL` (documented deviation, see friction log FL-3). Assert+stop #2 (87762/87760) clean |
-| 17:51:58 | drill loop | Relaunch with ambient `POSTGRES_URL='postgresql://drill:drill@127.0.0.1:39417/drill_unreachable'` |
+| 17:51:58 | drill loop | Relaunch with ambient `POSTGRES_URL='postgresql://drill:drill@<host>:<port>/drill_unreachable'` |
 | 17:52:02 | D1.3 | `child exited 3 (crash #1, uptime 4s) — restarting in 10s` — traceback: lifespan → `manager.initialize` → `create_postgres_checkpointer` → `psycopg.OperationalError: connection to server at "127.0.0.1", port 39417 failed: … Connection refused` → `Application startup failed. Exiting.` Same boot's engine line: real `ensemble_demo` (split-brain, F-DR1-2) |
 | 17:52:15 | D1.3 | crash #2 → backoff 20s |
 | 17:52:38 | D1.3 | crash #3 → backoff 40s (`launcher-state-cycle1.txt`: `last_exit=3 crash_count=3 last_backoff=40`) |
@@ -47,10 +47,10 @@
 | 17:53:52 | STOP | Dispatch stop-condition hit (unexpected exit code + budget decrement). No further drill attempts, no patching. Evidence frozen |
 | 17:54 | D1.4 | Assert-then-SIGTERM on 89830/89832 (cwd=demo, lstart `Aug 24 00:51:58` match, no live-port/live-path opens; 89830 identified as the drill's own `/bin/sh -c` nohup wrapper) → `stop-ensemble.sh` TERM both; port free (child was mid-backoff) |
 | 17:54:16 | D1.4 | Restore launch, **zero ambient override** |
-| 17:54:39 | D1.4 | `/livez` 200 + `/readyz` 200 `reasons:[]`; engine back on `localhost:5432/ensemble_demo`; `.launcher-state` retains drill history (`crash_count=4`, no abort marker — window ages out naturally) |
+| 17:54:39 | D1.4 | `/livez` 200 + `/readyz` 200 `reasons:[]`; engine back on `<host>:<pg-port>/ensemble_demo`; `.launcher-state` retains drill history (`crash_count=4`, no abort marker — window ages out naturally) |
 | 17:55 | close | `.env` md5 unchanged; final live checkpoint byte-identical; demo healthy (launcher 93988 → 94003 → 94004) |
 
-Evidence files: `/tmp/dr1-ev/` (status, env md5 before/after, launcher-state pre/cycle1/cycle2/restored, stop transcripts ×3, loop lines, live checkpoints ×4, log offset).
+Evidence files: `<scratch>` (status, env md5 before/after, launcher-state pre/cycle1/cycle2/restored, stop transcripts ×3, loop lines, live checkpoints ×4, log offset).
 
 ---
 
@@ -60,7 +60,7 @@ Evidence files: `/tmp/dr1-ev/` (status, env md5 before/after, launcher-state pre
 `_boot_db_preflight()` (exit-75 site, `daemon/__main__.py:104/:239`) runs only under the `python -m daemon` dev entry. The deployed launcher runs `current/ensemble-prod`, whose PyInstaller entry is `run_app.py` (`ensemble.spec` `Analysis(['run_app.py'])`) — **no preflight call anywhere in run_app.py**. Boot order on deployed installs: uvicorn lifespan → `manager.initialize` → `create_postgres_checkpointer` → psycopg `OperationalError` (refused = immediate, not a timeout budget) → uvicorn `Application startup failed. Exiting.` → **exit code 3** → launcher crash track (10→300s ×2, burst-budget-consuming). Consequence: the launcher's 75-track (implemented, unit-proven 74/74) is **dead code on every frozen-binary install for the PG-unreachability class**. DR-1's premise ("Daemon boot PG-preflight fails → exit 75") holds only for the dev entry. Triage options for the planner: invoke the preflight from `run_app.py` before uvicorn starts (and map uvicorn startup failure to 75 where the cause is DB-unreachable), or re-scope DR-1's trigger class.
 
 **F-DR1-2: split-brain PG resolution in one process — `POSTGRES_URL` honored by the checkpointer, ignored by the repositories engine.**
-`daemon/persistence.py` DSN chain: `POSTGRES_URL` > parts > config. `daemon/repositories/factory.py:189-193`: parts-only (`POSTGRES_HOST/PORT/DB/USER/PASSWORD`) — `POSTGRES_URL` never consulted. Observed live in one boot: engine line `localhost:5432/ensemble_demo` (real) while the checkpointer connected to `127.0.0.1:39417` (drill DSN). Also a doc-drift instance: the project blueprint's "Dev DB selection" note cites `factory.py:189-198` as part of the `POSTGRES_URL` precedence chain, which the code does not implement.
+`daemon/persistence.py` DSN chain: `POSTGRES_URL` > parts > config. `daemon/repositories/factory.py:189-193`: parts-only (`POSTGRES_HOST/PORT/DB/USER/PASSWORD`) — `POSTGRES_URL` never consulted. Observed live in one boot: engine line `<host>:<pg-port>/ensemble_demo` (real) while the checkpointer connected to `<host>:<port>` (drill DSN). Also a doc-drift instance: the project blueprint's "Dev DB selection" note cites `factory.py:189-198` as part of the `POSTGRES_URL` precedence chain, which the code does not implement.
 
 **F-DR1-3: runbook knob `DATABASE_URL` is read by nothing (primary and fallback both dead).**
 Primary (ambient) and fallback (`.env` edit) both reference a key with no consumer in `daemon/`, `scripts/`, or either launcher copy. Working adapted knob used: ambient `POSTGRES_URL` (dominant chain step for the checkpointer). Note `daemon/tools/system.py` tracks `DATABASE_URL_POSTGRES` — a different, similarly-named key — and a `migration_worker.py:487` comment loosely claims "DATABASE_URL/POSTGRES_* overrides still work", perpetuating the confusion.

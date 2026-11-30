@@ -3,7 +3,7 @@
 - **Date**: 2026-09-16 (UTC)
 - **Branch / HEAD**: `feature/disable-skill-capture` @ `54a34199b5533ffab46346319714b2758132f270` (base `c489233e`)
 - **Campaign sibling evidence commits on branch** (test-only, on top of `54a34199`): `197fe230` (independent verification suite), `68a284d0` (pack script)
-- **Instance IDs**: A `12e6dc20-2a22-4376-85ee-b984563202f9` · B1 `ecac5e6b-c49a-43ba-8140-5b092c209f54` · B2 `ef8bd892-b307-456f-82ef-38f274b9a3f5` · B3 `3d279149-7a17-4608-8c27-c5372ff2a668` · B4 `69b423dd-bcef-4f9f-b463-6bbb263d1fd7` · C `3aac4a00-6b28-40f5-9db3-700364c124ca`
+- **Instance IDs**: A `<uuid>` · B1 `<uuid>` · B2 `<uuid>` · B3 `<uuid>` · B4 `<uuid>` · C `<uuid>`
 - **Range reconciliation**: leader context listed 4 files; actual `git diff c489233e..54a34199` = **8 files** — 3 daemon production + 5 test (dev's new suite + 4 ON-pin companions). Production delta is exactly the 3 claimed files, gate-prefix-only (+155/−2 daemon; the −2 are return-type widening `str → str | None` on `enqueue_capture` + a docstring line).
 
 ## Summary

@@ -8,7 +8,7 @@
 #
 # EVERY executed row carries the FULL Class-1 fence (DR-16) — all five
 # parts, no exceptions:
-#   1. cd /home/nea/ensemble-src-wt-dbpool-idletxn   (LOAD-BEARING: from
+#   1. cd <worktree>   (LOAD-BEARING: from
 #      any other cwd the certified interpreter resolves `daemon` to the
 #      SHARED CHECKOUT)
 #   2. per-variable scrub of SIX variables (POSTGRES_DB, POSTGRES_USER,
@@ -16,7 +16,7 @@
 #      `env -u POSTGRES_*` is a SILENT NO-OP (bash does not glob env
 #      names) and is FORBIDDEN
 #   3. HOME="$(mktemp -d)" — never a HOME-derived live install path
-#   4. the certified interpreter /home/nea/ensemble-src/.venv/bin/python
+#   4. the certified interpreter <canonical-venv>
 #      (D-29: NOT uv run — off-PATH; NOT /usr/bin/python3 — no pytest)
 #   5. the collected-count assertion FIRST (D-26/DR-23) — the expected
 #      count is read from the INDEPENDENT artifact expected-collected.md
@@ -44,7 +44,7 @@
 set -uo pipefail
 
 # T-M3: every temp HOME is registered and removed by the EXIT trap —
-# a 17-row --run previously leaked 18+ /tmp/tmp.* dirs per invocation.
+# a 17-row --run previously leaked 18+ <scratch>* dirs per invocation.
 # _new_home sets the NEW_HOME GLOBAL (not an echo-helper: a
 # `HOME="$(_new_home)"` substitution runs in a subshell, the array
 # append would be lost, and the dir would leak anyway).
@@ -56,11 +56,11 @@ _new_home() {
 }
 trap '_rc=$?; for d in "${_TMP_HOMES[@]:-}"; do [ -n "$d" ] && rm -rf "$d"; done; exit $_rc' EXIT
 
-WORKTREE=/home/nea/ensemble-src-wt-tdbp-mut2
-PY=/home/nea/ensemble-src/.venv/bin/python
+WORKTREE=<worktree>
+PY=<canonical-venv>
 PLAN_DIR="$WORKTREE/.agents/shared/planning/db-pool-idle-txn"
 EXPECTED_FILE="$PLAN_DIR/expected-collected.md"
-FENCE="/tmp/tdbp-mut2/leg1/dbpool_collected_fence.sh"
+FENCE="<scratch>"
 
 MODE="${1:-check}"
 ROW_FILTER=""

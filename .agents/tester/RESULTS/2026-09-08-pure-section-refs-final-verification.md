@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-08
 **Verdict:** ✅ **VERIFIED — merge-ready (atomic, whole branch)**
-**Worktree:** /Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-purerefs/ (main checkout untouched by all workers; zero tracked-tree mutations; drift-stable at `23defaa374733f3f9bb965dc80a349ab85d083ea` throughout)
+**Worktree:** `<abs-path>` (main checkout untouched by all workers; zero tracked-tree mutations; drift-stable at `23defaa374733f3f9bb965dc80a349ab85d083ea` throughout)
 
 **Worker instances:**
 - `dce416b0` (pure-refs-suite-run, skill=test-pack-execution) — Check 1

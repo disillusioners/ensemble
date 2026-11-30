@@ -23,7 +23,7 @@ Full FE suite requested AND warranted (baseline 3190/3190 known; suite runs in ~
 |---|---|---|
 | `fe_static_typecheck_build_test` (`EXPECTED_BRANCH=feature/fix-source-edit-agent`) | ✅ PASS | Stage 0 branch bracket matched, no mid-run SHA drift (55de0a16→55de0a16); `npx tsc --noEmit` 0 errors; `ng build` exit 0 in 11.1s (bundle 5.88 MB / 1.26 MB transfer). 10 warnings all pre-existing pattern noise (1× NG8113 unused import, 2× Sass `lighten()` deprecation, 7× budget overruns incl. pre-existing `add-source-modal.scss` 8.32 kB). Runtime ~2.5-3 min. |
 | `fe_unit_full_test` (new ad-hoc pack, `timeout 240` internal / `300` outer) | ✅ PASS | `Tests: 3209 passed, 3209 total` · 91/91 suites · 13.17s. Count reconciles EXACTLY: baseline 3190 + 19 new branch specs (edit-source-modal 16 + add-source-modal 3). Zero failures → no base-comparison needed. |
-| `fe_edit_agent_e2e_test` (new ad-hoc pack; fresh `npm run build` ~13s, bundle grep-verified for `WeakMap`/`EMPTY_SELECT_OPTIONS`; inner `timeout 240`, pack runtime 17s) | ✅ PASS 5/5 | Real-DOM Playwright (as-library, bundled headless Chromium) vs one-origin mock: dist + `/api` mocks on **127.0.0.1:10180** (mock range ✓). Precedent: 2026-09-14 monitoring-followups §A2 pattern. |
+| `fe_edit_agent_e2e_test` (new ad-hoc pack; fresh `npm run build` ~13s, bundle grep-verified for `WeakMap`/`EMPTY_SELECT_OPTIONS`; inner `timeout 240`, pack runtime 17s) | ✅ PASS 5/5 | Real-DOM Playwright (as-library, bundled headless Chromium) vs one-origin mock: dist + `/api` mocks on **`<host>`:`<port>`** (mock range ✓). Precedent: 2026-09-14 monitoring-followups §A2 pattern. |
 
 ## Acceptance Criteria Verdicts
 

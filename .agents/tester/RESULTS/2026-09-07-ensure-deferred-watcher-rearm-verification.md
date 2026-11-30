@@ -41,7 +41,7 @@ Disposable `ensemble_test_ensdefer_e9aac370` (create→verify→drop, trap-guard
 - **LEG C (4/4)**: all three terminal states (INJECTED/TASK_DELIVERED/FAILED) → positive-evidence no-op; fresh pair Y → insert.
 - **LEG D (7/7)**: full incident shape (WAITING_CHILDREN parent + COMPLETED child + AGENT message + ZERO injection rows + CANCELLED/unenqueued watcher) → `_run_no_row_backstop_lane` healed in ONE pass (recovered=1, errors=0; manager re-enter exactly once, source='sweep_no_row_backstop'); pass-2 anti-flap (recovered=0, no candidates); ZERO 'racing delivery won'/'already delivered' logs.
 
-## 5. Edge-case matrix (investigation + /tmp scratch, repo untouched)
+## 5. Edge-case matrix (investigation + `<scratch>` scratch, repo untouched)
 | Edge | Verdict |
 |---|---|
 | Concurrent ensure_deferred + sweep same pair | UNCOVERED by tests → scratch-verified OK 30/30 (Barrier(2), per-iteration fresh DB): 17× ensure-actor-owns + 13× lane-recovered mid-window race; all invariants held — exactly 1 row, reconcile ≤1, no double wake, no crash. Duplicate recovery structurally impossible (partial index + all-states re-read + guarded transitions). |

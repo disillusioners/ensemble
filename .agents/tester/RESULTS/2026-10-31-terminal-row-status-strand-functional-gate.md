@@ -3,7 +3,7 @@
 - **Date:** 2026-10-31
 - **Branch:** `fix/terminal-row-status-strand` @ HEAD `c2484bc16269c104a142fd25b6fb1d88b0b1c449` (prep-reported short form `c248bc16`), clean
 - **Base (A/B):** `61574cc8e3c134690a1a669d4c7b2c00090f4203` (ancestor, rc=0)
-- **Lane worktree:** `/home/nea/ensemble-src-wt-terminal-row-status-strand` (fenced .env: `ENSEMBLE_SELF_ENV=dev`, `POSTGRES_DB=ensemble_dev`, `DAEMON_PORT=8079`; NO `.venv`)
+- **Lane worktree:** `<worktree>` (fenced .env: `ENSEMBLE_SELF_ENV=dev`, `POSTGRES_DB=ensemble_dev`, `DAEMON_PORT=8079`; NO `.venv`)
 - **Gate owner:** tester (test leader); 8 workers (1 prep infra + 7 gates), 0 re-dispatches, 0 losses
 - **Fix under test:** T1 `instance_messaging.py:3852-3889` turn-start terminal→RUNNING via `manager._revive_terminal_instance` (PAUSED-exempt, fail-open+logged, no revive-budget/attestation reset) · T2 `child_reports.py:2958-2995` hold writes WAITING_CHILDREN only on terminal rows (`_TERMINAL_REARM_STATUSES=(COMPLETED,ERROR,FAILED)`, TERMINATED excluded), heal hand-off `posture=None` · T3 `child_reports.py:3277-3353` terminal-aware idempotency-guard exception. Files touched: `daemon/manager.py`, `daemon/services/child_reports.py`, `daemon/services/instance_messaging.py`, `daemon/services/report_integrity_guard.py`.
 
@@ -21,7 +21,7 @@ Harness drives the REAL chain in-process: `MessageProcessingPipeline.execute` �
 | BASE `61574cc8e` | completed | **completed** | **completed** | 1→1 (ZERO writes) | defect REPRODUCES (the hole: still completed mid-turn; pre-stamp hold bare-returns with no positive write) |
 | HEAD `c2484bc16` | completed | **running** | **waiting_children** | 1→2 | defect CLOSED |
 
-Evidence strings stable across all repeats: `TRS_EVIDENCE PRE=completed START=completed POST=completed` (base) vs `PRE=completed START=running POST=waiting_children` (head). Mocked seams (4 groups, nothing status-bearing): fake LangGraph graph; `_has_checkpoint`/`_maybe_compact_context`; `manager._checkpointer=None` (transcript read takes `messages=[]`); manager external sinks only (live-hub SSE, injection slot, question-pause deferral, watchover-terminate, skill-injection, skill-context cache, source dispatcher=None). Leg detection structural (funnel source contains the chokepoint call AND `_TERMINAL_REARM_STATUSES` exists) — never path-based. NOTE: this arc discriminates T1+T2; T3 is not the discriminator on a live tree (pre-stamp hold precedes it) — T3 is covered by Gate B unit pins + mutation M-T3. Evidence: `/tmp/trs-gate/gate-a/` (REPORT.md, master harness, per-leg logs ×4, durable `trs-evidence-{base,fix}.log`).
+Evidence strings stable across all repeats: `TRS_EVIDENCE PRE=completed START=completed POST=completed` (base) vs `PRE=completed START=running POST=waiting_children` (head). Mocked seams (4 groups, nothing status-bearing): fake LangGraph graph; `_has_checkpoint`/`_maybe_compact_context`; `manager._checkpointer=None` (transcript read takes `messages=[]`); manager external sinks only (live-hub SSE, injection slot, question-pause deferral, watchover-terminate, skill-injection, skill-context cache, source dispatcher=None). Leg detection structural (funnel source contains the chokepoint call AND `_TERMINAL_REARM_STATUSES` exists) — never path-based. NOTE: this arc discriminates T1+T2; T3 is not the discriminator on a live tree (pre-stamp hold precedes it) — T3 is covered by Gate B unit pins + mutation M-T3. Evidence: `<scratch>` (REPORT.md, master harness, per-leg logs ×4, durable `trs-evidence-{base,fix}.log`).
 
 ### Gate B — pins + mutation meaningfulness: PASS
 - Green at HEAD: `tests/unit/services/test_terminal_row_status_strand.py` **16P/0F** (3.34s).
@@ -38,7 +38,7 @@ Evidence strings stable across all repeats: `TRS_EVIDENCE PRE=completed START=co
 | M-2 TERMINATED re-added to tuple | **1** | hold_terminated_root_stays_terminated |
 | A-1 fail-open try/except removed | **1** | chokepoint_fail_open… (`RuntimeError: revive-boom` propagated; sentinel regex no longer matched) |
 
-Determinism: T1/T2/T3 RED sets identical across 3 runs each. Zero failed plants. Post-restore sanity 16P/0F @ HEAD sha. Evidence: `/tmp/trs-gate/gate-b/`.
+Determinism: T1/T2/T3 RED sets identical across 3 runs each. Zero failed plants. Post-restore sanity 16P/0F @ HEAD sha. Evidence: `<scratch>`.
 
 ### Gate C — net-new reds across touched + adjacent packs: PASS (all three bundles)
 Identical commands both legs (differing only in worktree); FAILED sets extracted, sorted, diffed; 3× isolation on any red; import guards pasted per leg.
@@ -56,12 +56,12 @@ Identical commands both legs (differing only in worktree); FAILED sets extracted
 | tests/unit/test_resume_router_report_dup.py | 16P/0F | 16P/0F | ∅ |
 | tests/unit/services/test_question_pause_completion_guard.py | 8P/0F | 8P/0F | ∅ |
 
-**Totals: HEAD 251P/3F vs BASE 229P/3F → NET-NEW REDS = 0.** The 3 turn_reconciler failures are the ledgered base-attributed family (rcc 2026-10-19 row), PROVEN base-red here with byte-identical node IDs + signatures, deterministic 18/18 isolated rc=1: `test_missing_task_sets_admission_done_orphan_reason` (:566 `assert 'active' == 'done'`), `test_missing_task_deletes_lock` (:634 `assert 0 >= 1`), `test_hard_deleted_task_watcher_deleted` (:1109). Evidence: `/tmp/trs-gate/c{1,2,3}/`.
+**Totals: HEAD 251P/3F vs BASE 229P/3F → NET-NEW REDS = 0.** The 3 turn_reconciler failures are the ledgered base-attributed family (rcc 2026-10-19 row), PROVEN base-red here with byte-identical node IDs + signatures, deterministic 18/18 isolated rc=1: `test_missing_task_sets_admission_done_orphan_reason` (:566 `assert 'active' == 'done'`), `test_missing_task_deletes_lock` (:634 `assert 0 >= 1`), `test_hard_deleted_task_watcher_deleted` (:1109). Evidence: `<scratch>{1,2,3}/`.
 
 ### Gate D — real PostgreSQL legs: PASS
 PG 16.15, psycopg3 3.3.4, serial, `--override-ini="addopts=" -m postgres`, fresh throwaway DB per leg, throwaway LOGIN role, `PG_TEST_ALLOWED_DBS` fence. Isolation PROVEN per leg (`current_database()` = throwaway, `is_prod=f`; ambient `POSTGRES_HOST=10.44.0.2` present in worker env and scrubbed per-variable on every run). **`ensemble_prod` never addressed**; live daemon untouched; teardown proven (5 DBs + role dropped, catalog counts 0, creds shredded).
-- **Mirror-interplay pins on real PG:** `test_running_root_keeps_jobitem_active` + `test_waiting_children_root_keeps_jobitem_active` (tests/repositories/test_turn_reconciler.py:1327/:1375 — NEW at HEAD, SQLite-bound in-repo) were driven onto real PG by an external driver importing the test module's own seed helpers/read-assertions verbatim (`/tmp/trs-gate/trs_pg_pin_driver.py`): HEAD **3/3 PASS** (running-root→active+NULL; waiting_children-root→active+NULL; control completed-root→done+`completed`); BASE **3/3 PASS** — explained: `_LIVE_INSTANCE_NOT_EXISTS_GUARD` (task/repository.py:338) predates the lane; T1/T2/T3 sit upstream of it. Lane introduces no PG-visible mirror delta.
-- **PG seam subset** (7 files, 108 collected/leg, seam-symbol selected; no dedicated PG reconciler file exists): **72P/8F/26E/2xf IDENTICAL both legs; FAILED sets 39 vs 39, `diff` empty** → zero net-new, zero fixed. All 39 map to ledgered families (TDD-red `_sweep_orphan_watchers` Phase-1 pin; `_MinimalManagerProxy` fixture drift vs `_migrate_overloaded_image_refs_rows` @ manager.py:9003 incl. 24 setup ERRORs; TestLaneKillSwitchesPG lane-map ×2); deterministic in isolation. Runtimes 187s/183s total, each file under its own `timeout 300`. Evidence: `/tmp/trs-gate/d/`.
+- **Mirror-interplay pins on real PG:** `test_running_root_keeps_jobitem_active` + `test_waiting_children_root_keeps_jobitem_active` (tests/repositories/test_turn_reconciler.py:1327/:1375 — NEW at HEAD, SQLite-bound in-repo) were driven onto real PG by an external driver importing the test module's own seed helpers/read-assertions verbatim (`<scratch>`): HEAD **3/3 PASS** (running-root→active+NULL; waiting_children-root→active+NULL; control completed-root→done+`completed`); BASE **3/3 PASS** — explained: `_LIVE_INSTANCE_NOT_EXISTS_GUARD` (task/repository.py:338) predates the lane; T1/T2/T3 sit upstream of it. Lane introduces no PG-visible mirror delta.
+- **PG seam subset** (7 files, 108 collected/leg, seam-symbol selected; no dedicated PG reconciler file exists): **72P/8F/26E/2xf IDENTICAL both legs; FAILED sets 39 vs 39, `diff` empty** → zero net-new, zero fixed. All 39 map to ledgered families (TDD-red `_sweep_orphan_watchers` Phase-1 pin; `_MinimalManagerProxy` fixture drift vs `_migrate_overloaded_image_refs_rows` @ manager.py:9003 incl. 24 setup ERRORs; TestLaneKillSwitchesPG lane-map ×2); deterministic in isolation. Runtimes 187s/183s total, each file under its own `timeout 300`. Evidence: `<scratch>`.
 
 ### Gate E — interaction matrix no-regression: PASS
 19 targeted pins green (runtimes 0.94–2.47s), full 16-pin suite 2.65s. Every row pinned-and-green or UNPINNED-but-code-verified; zero pinned-and-RED.
@@ -74,17 +74,17 @@ PG 16.15, psycopg3 3.3.4, serial, `--override-ini="addopts=" -m postgres`, fresh
 | E4 revive budget + attestation | chokepoint_preserves_attestation_counters · chokepoint_fail_open… | budget increment sole site manager.py:4422 (agent-tool lanes only; awk-grep over full T1 path = ZERO counter calls); write touches status/last_activity/version only :10525-10528; attestation reset lives in the enqueue-time lane :2615-2616 | ✅ attestation pinned; budget UNPINNED-code-verified |
 | E5 TERMINATED stays terminated | hold_terminated_root_stays_terminated · guard_all_terminal_keeps_idempotency_skip | tuple :84-88 (rationale :80-83); claim gate binds status IN (paused,terminated) :3202-3203 ⇒ T1 structurally unreachable for TERMINATED | ✅ pinned |
 
-Evidence: `/tmp/trs-gate/e/` (EVIDENCE.md + E0–E5.log).
+Evidence: `<scratch>` (EVIDENCE.md + E0–E5.log).
 
 ### Gate F — fences/discipline: PASS (enforced per-dispatch, evidenced per-worker)
-- **Import guards pasted per leg by every worker** — `daemon.__file__` resolved inside each leg worktree every time (the `.pth` is a static path to `/home/nea/ensemble-src`; PYTHONPATH prefix is load-bearing).
+- **Import guards pasted per leg by every worker** — `daemon.__file__` resolved inside each leg worktree every time (the `.pth` is a static path to `<abs-path>`; PYTHONPATH prefix is load-bearing).
 - **Per-variable env scrub verbatim everywhere**; `env -u POSTGRES_*` never used. Ambient `POSTGRES_HOST=10.44.0.2` detected in worker env and neutralized on every run (Gate D documented the scrub).
 - **No live contact:** no run touched :9797 or `ensemble_prod`; no daemon started; no dev.sh; :8088 untouched; Gate D isolation proven at catalog level; others in-process/no-daemon.
-- **FAKE_HOME:** Gate A ran under `HOME=/tmp/trs-gate/gate-a/fake-home` both legs.
+- **FAKE_HOME:** Gate A ran under `HOME=<scratch>` both legs.
 - **Tree hygiene:** primary + shared base worktrees 0 porcelain before AND after every worker; all mutations confined to private worktrees with sha256 before/after + `git diff` empty restore proof; **zero commits/merges/stage/tags by any gate worker** (giter owns finalize).
 - **Dual-layer timeout:** every pytest invocation wrapped `timeout 300`; longest observed run 187s (PG leg total, per-file wrapped); no TIMEOUTs.
 - **Paste-execute:** Gate E's greps executed and outputs cited before asserting; one misnamed node invocation corrected in-flight and explicitly excluded from evidence.
-- **Certified-interpreter pattern:** `cd <LEG> && PYTHONPATH=<LEG> /home/nea/ensemble-src/.venv/bin/python` (3.13.15 / pytest 9.0.2) everywhere; never bare `python`, never `uv run`.
+- **Certified-interpreter pattern:** `cd <LEG> && PYTHONPATH=<LEG> <canonical-venv>` (3.13.15 / pytest 9.0.2) everywhere; never bare `python`, never `uv run`.
 
 ## Notes (non-blocking) + follow-ups for the owner lane
 1. **D-method note:** the two mirror-interplay pins are bound to the file-local in-memory SQLite fixture in-repo; real-PG exercise used an external driver importing the module's own seed helpers (verbatim pin bodies on a real-PG engine). Sound and reproducible, but **follow-up: bind the pins to the PG fixture natively** so the postgres shard covers them.
@@ -95,14 +95,14 @@ Evidence: `/tmp/trs-gate/e/` (EVIDENCE.md + E0–E5.log).
 6. **Base-attributed families re-adjudicated at this pair (61574cc8e ↔ c2484bc16):** turn_reconciler ×3 (rcc row — unchanged) and the PG 39-node set (ledgered families; QUARANTINE addendum row added). Zero new members; zero un-quarantine candidates.
 
 ## Scratch inventory (gate-owned, disposable; kept for staged-verification mirroring)
-`/home/nea/ensemble-src-wt-trs-base` (shared base leg, clean) · `-wt-trs-a-head` / `-wt-trs-a-base` (Gate A private, untracked harness only) · `-wt-trs-b` (Gate B private, restored clean @ HEAD sha) · `/tmp/trs-gate/` (RECIPE.md + all gate evidence). None block giter finalize; remove after the staged-verification pass mirrors the commands.
+`<worktree>` (shared base leg, clean) · `-wt-trs-a-head` / `-wt-trs-a-base` (Gate A private, untracked harness only) · `-wt-trs-b` (Gate B private, restored clean @ HEAD sha) · `<scratch>` (RECIPE.md + all gate evidence). None block giter finalize; remove after the staged-verification pass mirrors the commands.
 
 ## Exact commands (for staged-verification mirroring)
-Canonical A/B template (both legs identical except `<LEG>` = HEAD worktree vs base worktree; from `/tmp/trs-gate/RECIPE.md`):
+Canonical A/B template (both legs identical except `<LEG>` = HEAD worktree vs base worktree; from `<scratch>`):
 ```
-cd <LEG> && env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL -u POSTGRES_URL -u ENSEMBLE_SELF_ENV -u ENSEMBLE_UPGRADE_LIVE PYTHONPATH=<LEG> timeout 300 /home/nea/ensemble-src/.venv/bin/python -m pytest <PATHS> -q --tb=short -p no:randomly -p no:cacheprovider
+cd <LEG> && env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POSTGRES_PORT -u DATABASE_URL -u POSTGRES_URL -u ENSEMBLE_SELF_ENV -u ENSEMBLE_UPGRADE_LIVE PYTHONPATH=<LEG> timeout 300 <canonical-venv> -m pytest <PATHS> -q --tb=short -p no:randomly -p no:cacheprovider
 ```
-Import guard per leg: `cd <LEG> && PYTHONPATH=<LEG> /home/nea/ensemble-src/.venv/bin/python -c "import daemon; print(daemon.__file__)"`
+Import guard per leg: `cd <LEG> && PYTHONPATH=<LEG> <canonical-venv> -c "import daemon; print(daemon.__file__)"`
 Integration file variant: append `--override-ini="addopts="` (both legs). PG variant: throwaway role+DB, `PG_TEST_HOST/PORT/DB/USER/PASSWORD` + `PG_TEST_ALLOWED_DBS=<db>`, serial, `--override-ini="addopts=" -m postgres`.
 Gate A harness command (verbatim in §A; adds `HOME=<fake-home>` and `-rP`).
 

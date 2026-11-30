@@ -2,7 +2,7 @@
 
 Adjudicate BASE-only failures in A/B regression runs. Loaded by `.agents/tester/skills/regression-ab-partition-run/` (order-step 9).
 
-> Canonical in-repo version. Supersedes dynamic-skill `08e67030-1c11-498b-a451-04da3e552982` (DB copy retained for searchability; SUPERSEDED preamble requested via `skill_fix`, pending evolution-lane enablement — not yet applied; canonized 2026-10-31, commission tiered-gate-doctrine review fold W1).
+> Canonical in-repo version. Supersedes dynamic-skill `<uuid>` (DB copy retained for searchability; SUPERSEDED preamble requested via `skill_fix`, pending evolution-lane enablement — not yet applied; canonized 2026-10-31, commission tiered-gate-doctrine review fold W1).
 
 Use when a regression A/B partition shows nodes that FAIL/ERROR on the **BASE** leg but PASS on the **TIP** leg. Before reporting them as "fixed by the branch", prove the BASE worktree could actually run them. A BASE-only node is *not* a branch fix when its mechanism is environmental.
 
@@ -11,8 +11,8 @@ Use when a regression A/B partition shows nodes that FAIL/ERROR on the **BASE** 
 **1. Checkout-family name assertion** (deterministic)
 `tests/unit/plugin_subsystem/test_plugin_registry.py::TestLoadRegistry::test_default_plugins_root_is_repo_plugins_dir`
 asserts `re.match(r"^ensemble-src(-wt-[a-z0-9-]+)?$", DEFAULT_PLUGINS_ROOT.parent.name)`.
-A BASE worktree at `/tmp/<other-name>` fails 100% of the time.
-Symptom: `AssertionError: plugins root parent '<name>' does not match the ensemble-src / ensemble-src-wt-* checkout family`.
+A BASE worktree at `<scratch><other-name>` fails 100% of the time.
+Symptom: `AssertionError: plugins root parent '<name>' does not match the ensemble-src / ensemble-src\-wt-* checkout family`.
 
 **2. `<repo_root>/.venv` required by a fixture** (deterministic)
 `tests/unit/plugin_subsystem/test_sync_runner.py::TestPinningTestReferentialIntegrity` uses the
@@ -41,7 +41,7 @@ For each BASE-only node:
 
 ## Worked example (2026-10-21, hard-reboot P4 partition U3)
 
-BASE `4c888fbbb` @ `/tmp/hrr-base-4c888fbb` vs TIP `4641b17d5` @ `…-wt-hard-reboot-recovery`;
+BASE `4c888fbbb` @ `<scratch>` vs TIP `4641b17d5` @ `…-wt-hard-reboot-recovery`;
 66 files / 1605 tests. Net-new at TIP = ∅ (the branch introduced no failures). Six BASE-only nodes:
 
 | node | BASE 3× | TIP 3× | bucket |

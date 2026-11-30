@@ -9,16 +9,16 @@
 
 ### 1.1 Sonic pack (G1 / AC-P2-1/2, A29)
 `timeout 300 bash test/packs/sonic_agent_defs_unit_test.sh` at committed tree → **`RESULT: PASS`, exit 0, inner 12 s** (run twice: identical PASS — second run was the RAM-guard contingency re-run, clean).
-Layers: static **A1–A11 all PASS** · self-test **11 GREEN / 22 RED** (all 22 leg ids hit expected assertion ids; leg list in `/tmp/ensemble-sonic-dryrun/evidence/prepA/pack-run.log` + `/tmp/gate1/pack-head.log`) · real-resolver **PASS** (`A2-real` leader spawns exactly the 4, coder deny-by-default; `A3-real` high-risk spawn negatives denied) · terminology pins **23 passed**.
+Layers: static **A1–A11 all PASS** · self-test **11 GREEN / 22 RED** (all 22 leg ids hit expected assertion ids; leg list in `<scratch>` + `<scratch>`) · real-resolver **PASS** (`A2-real` leader spawns exactly the 4, coder deny-by-default; `A3-real` high-risk spawn negatives denied) · terminology pins **23 passed**.
 PACKS.md registration: `grep -c` = 2; row at `:4869`, heading `:4865` (committed).
 
 ### 1.2 Non-vacuity (counter-mutation) proof — INDEPENDENT
-- Prep (dirty tree, content == `64211ff22`): 5 real-file legs m1–m5 in a /tmp copy → all hit expected ids (`FAIL A4 … llm_model=coding`, `FAIL A6 missing handoff header "## What is UNTESTED"`, `FAIL A8 rule.md plane count=2`, `FAIL A7 blast block drift … (13/14, first diff daemon/routers/** vs scripts/**)`, `FAIL A11 Ari note heading/anchor missing`).
+- Prep (dirty tree, content == `64211ff22`): 5 real-file legs m1–m5 in a `<scratch>` copy → all hit expected ids (`FAIL A4 … llm_model=coding`, `FAIL A6 missing handoff header "## What is UNTESTED"`, `FAIL A8 rule.md plane count=2`, `FAIL A7 blast block drift … (13/14, first diff daemon/routers/** vs scripts/**)`, `FAIL A11 Ari note heading/anchor missing`).
 - Gate (committed bytes, fresh muttree snapshot `750f5f709`): s1 → `FAIL A4 sonic-reviewer.llm_model=coding`; s2 → `FAIL A7 … (13/14 …)` + secondary `FAIL A8 baseline row stale` (cross-proof). Post-restore baseline PASS again.
 - Wiring proof: self-test and repo-run consume the SAME `ASSERTIONS` tuple (`sonic_agent_defs_checks.py:614–626`, resolved at `:899–901`); A11 matcher whitespace-normalizes both sides (`:218–220`, load-bearing for the line-wrapping anchor).
 - **Zero vacuity findings.**
 
-### 1.3 AC legs at HEAD (GATE-2; logs `/tmp/ensemble-sonic-dryrun/evidence/phase2-gate/`)
+### 1.3 AC legs at HEAD (GATE-2; logs `<scratch>`)
 | Leg | Verdict | Evidence |
 |---|---|---|
 | L1 diff scope (A9/A27/A28) | PASS | `daemon/`+`scripts/` = 0; migrations = 0; `agents/` = exactly ari/rule.md + .prompt-artifacts.sha256 + 20 sonic files; no steady-team paths. Full manifest (44 files incl. plan set) all inside {agents/, tests/, test/packs/, .agents/} |
@@ -32,7 +32,7 @@ PACKS.md registration: `grep -c` = 2; row at `:4869`, heading `:4865` (committed
 | L9 porcelain | PASS (external note) | Worktree EMPTY before; after = the concurrent leader docs-commit `e66e34264` (foreign, attributed, content-invariant); canonical fingerprint identical |
 
 ### 1.4 Base-red adjudication artifact (advisory #4 — PINNED; this file is that artifact)
-**Base evidence (independently measured, pristine scratch worktree @ `ac9849bf7`, not trusted from the developer report):** `/tmp/ensemble-sonic-dryrun/base-red-manifest.md` + 3 logs.
+**Base evidence (independently measured, pristine scratch worktree @ `ac9849bf7`, not trusted from the developer report):** `<scratch>` + 3 logs.
 - **A22 family — 5 pre-existing base reds (base-attributed, ride the gate):**
   1. `test_no_bare_md_filename_tokens_in_prompts[workflow.md13]` — agents/developer/workflow.md (2 bare tokens)
   2. `…[workflow.md20]` — agents/developer[v2]/workflow.md (2 bare tokens)
@@ -53,7 +53,7 @@ PACKS.md registration: `grep -c` = 2; row at `:4869`, heading `:4865` (committed
 - **Recipe-load disclosure:** the Tier-1 recipe body (`.agents/tester/skills/blast-radius-leg/`) was not formally loaded; the executed shape matches the tier contract (scoped, dual-side, budget-far-below-cap, fail-loud none needed). Compensating pin for this change's surface: the live Phase-3 dry-run (real runtime, real agents) — stronger than a mock E2E for a prompt-content change.
 
 ## 2. Phase-3 dry-run E2E (single permitted run) — PASS
-Full report: `/tmp/ensemble-sonic-dryrun/evidence/DRYRUN-REPORT.md` (verbatim copy below condensed).
+Full report: `<scratch>` (verbatim copy below condensed).
 - **Run:** 22:29:00Z→22:45:26Z (16m26s of 180-min wall). **V0–V8 ALL PASS; zero F-class failures; single run (no retry — F1 carve-out unused).**
 - V0 lane probe before dispatch (environ count=1, non-echoing; fingerprint in `evidence/redaction-summary.txt` only) · V2 HANDOFF 7/7 exact headers · V3 reviewer `REVIEW: PASS` · V4 sonic-tester scoped run `1 passed` · V5 real giter commit `0b2db327e` on `dryrun/sonic-team-e2e-20261112` (HANDOFF.md +44 / tiny_feature.py a−b→a+b exactly) · V6 dryrun-verify `RESULT: ALL PASS`, live pid 2147839 + demo pid 3547188 unchanged/alive, commission porcelain clean pre+post at `e66e34264` · V7 FD-ISOLATION clean ×3, zero sweep-kill lines, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned · V8 teardown residue-free (SIGTERM exact pid, ports freed, DB dropped count 0, claim removed, worktree+branch removed, scratch-llm.env shredded).
 - **Pipeline audits:** 5 instances exactly (leader + coder/reviewer/tester/giter); **ZERO kb-writer spawns, ZERO `experience()` calls, ZERO `invoke_agent_and_wait`**; **one-wave topology proven** (reviewer 22:37:09.25 + tester 22:37:10.63 — 1.4 s apart); dispatch→commit ≈ 4.5 min vs 78-min p50 model.
@@ -68,6 +68,6 @@ Full report: `/tmp/ensemble-sonic-dryrun/evidence/DRYRUN-REPORT.md` (verbatim co
 5. PACKS.md `:4869` row already carries the committed ✅ PASS status; no further row edit made (keeps the tree clean for staging).
 
 ## 4. Verdict
-**Phase-2 gate PASS + Phase-3 dry-run PASS ⇒ Phase 4 (staging, promote-ready, NO promote) UNBLOCKED** per the plan's stage gate. All evidence under `/tmp/ensemble-sonic-dryrun/` (index: `prep/INDEX.md`; `evidence/` for gate + dry-run artifacts). Committing this file is the giter lane's act.
+**Phase-2 gate PASS + Phase-3 dry-run PASS ⇒ Phase 4 (staging, promote-ready, NO promote) UNBLOCKED** per the plan's stage gate. All evidence under `<scratch>` (index: `prep/INDEX.md`; `evidence/` for gate + dry-run artifacts). Committing this file is the giter lane's act.
 
 — tester (Test Leader), ENSEMBLE-31 gate lane

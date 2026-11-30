@@ -4,7 +4,7 @@ Date: 2026-09-01
 Branch: `feature/compaction-output-structure` @ `7d215e32` (5 commits: a80767b9 engine · c714a6e8 FE · e720e3ce+b7db688f fix pass · 7d215e32 test strengthen)
 Feature under test: every compaction lands ONE SystemMessage (`compaction-global-{iid}-{seq}`) — envelope → GLOBAL OVERVIEW → provenance-labeled SECTION DETAIL (original batch coords, conversation-time provenance) → boundary line — followed by verbatim tail with ORIGINAL ids; sentinel-based ordering; engine-stamped compacted_ids loss guard; fail-open merge ladder; FE fold affordance.
 Round posture: **READ-ONLY verification — 0 code changes, 0 commits.** Worktree left on `feature/compaction-output-structure` @ `7d215e32` throughout (every worker rev-parse-bracketed; zero drift).
-Evidence root: `/tmp/tester-evidence/compaction-output-structure/` (subdirs: suites/ red/ mock/ live/ adjudication/)
+Evidence root: `<scratch>` (subdirs: suites/ red/ mock/ live/ adjudication/)
 
 Worker instances: 8c15cbcf (recon) · 9bb2ae60 (pack + concurrency) · 196a4005 (green + model_config) · 99745ac8 (RED) · 5c452e42 (mock) · a4df066f (dispatcher) · ab67b7dc (executor + fired-watchers) · 53d0b313 (multimodal) · feb59696 (FE jest) · 2f266dfb (live-1) · 1cb2704f (live-2) · cc7d252f (live-3 FE) · e23d7cc2 (adjudication)
 
@@ -27,7 +27,7 @@ Excluded per task: 2 env-coupled pre-existing failures in `tests/unit/test_llm_a
 ### RED check detail (4 legs)
 - **LEG A mechanism**: proof test `TestB3NonContiguousSectionCoords::test_non_contiguous_old_impl_replay_b3_regression` (test_compaction.py:4370–4582) embeds the a80767b9 `_per_batch_section_meta` verbatim (collapsing `s_idx` accumulator) and pins 3 bug signatures (§ 4370); mirror test (:4078–4246) drives real `compact_state` with 10 body→span binding assertions (:4186–4243) incl. the B3 pin `"messages #41–#60" in header_2` (:4204).
 - **LEG B green**: proof test unmodified → 1 passed (0.59s) — OLD replay genuinely violates all 3 pins.
-- **LEG C hardened mutation (the discriminator)**: embedded OLD replay patched to NEW original-coords logic in a /tmp copy → **1 failed (0.52s) on the exact PROOF assertion** (`assert violations` → `assert []` at :4567; failure output shows correct ORIGINAL coords rendered). NOT a tautology.
+- **LEG C hardened mutation (the discriminator)**: embedded OLD replay patched to NEW original-coords logic in a `<scratch>` copy → **1 failed (0.52s) on the exact PROOF assertion** (`assert violations` → `assert []` at :4567; failure output shows correct ORIGINAL coords rendered). NOT a tautology.
 - **LEG D independent replay**: OLD fn extracted from `git show a80767b9:daemon/compaction.py` via AST (not the dev's embedded copy); side-by-side: section-2 survivor OLD=(21,40) vs NEW=(41,60) vs hand-computed original (41,60) — OLD wrong exactly as the strengthened assertion predicts. Driver exit 0.
 
 ### Mock-quality verdicts
@@ -66,7 +66,7 @@ Zero failures, zero skips-beyond-baseline, zero errors across all targets. Execu
 
 ## Scope 3 — LIVE re-compact e2e: ✅ PASS (the payoff check)
 
-Chain: daemon `./dev.sh` (uvicorn PIDs 31765/31767, port 8079) → fresh instance `e0e7a609-80f9-4f0f-8a03-a762c70e5eba` (agent worker) → 57 user+assistant messages over ~60 min conversation time, planted facts T1/T2 early → `/compact` on quiescent instance → verification → comprehension turn → FE fold-card in real browser.
+Chain: daemon `./dev.sh` (uvicorn PIDs 31765/31767, port 8079) → fresh instance `<uuid>` (agent worker) → 57 user+assistant messages over ~60 min conversation time, planted facts T1/T2 early → `/compact` on quiescent instance → verification → comprehension turn → FE fold-card in real browser.
 
 | Check | Result | Evidence (live/) |
 |---|---|---|
@@ -97,7 +97,7 @@ Clause implemented + unit-tested (compaction.py:724-725; tests assert presence :
 Asymmetric injection accounting: 21 injected `[SYSTEM CONTEXT]` messages excluded from `tokens_before` (compaction.py:1705-1707, :1732) but re-attached into `tokens_after` (:1992, :2105). tiktoken reconstruction: +1,292 real savings − 10,755 injected ≈ −9,463 ≈ reported −9,845. Already parked as known N1 (compact_executor.py:1315-1317). Misleading headline stat only; compaction is effective.
 
 ### Live-run operational notes
-- LLM HA failover observed 3× (localhost:4123 → llm.daoduc.org) — benign, added latency.
+- LLM HA failover observed 3× (`<host>`:`<port>` → llm.daoduc.org) — benign, added latency.
 - Empty-assistant placeholders precede real replies — poll `content != ""`, not role presence.
 - Command-state polling: field is `data.command.phase` (not `data.state`).
 - Compaction elapsed_ms=328833 in response ≠ 39s wall (measured from command creation) — reporting quirk, noted.

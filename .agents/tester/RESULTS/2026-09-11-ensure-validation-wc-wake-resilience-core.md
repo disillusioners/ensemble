@@ -77,7 +77,7 @@ Zero pack/test invocations executed for R4. Leader adjudicates from the full-sui
 
 ⚠️ **Contradiction — Release Gate E2E vs mission no-boot constraint**
 
-- **Requirement text**: ensure.md:37 "Daemon running: `./dev.sh` (health at `localhost:8079`)" + Critical release-gate items :46–53 (happy-path / pause-resume / terminate-revive / 3-level cascade E2E).
+- **Requirement text**: ensure.md:37 "Daemon running: `./dev.sh` (health at `<host>:<port>`)" + Critical release-gate items :46–53 (happy-path / pause-resume / terminate-revive / 3-level cascade E2E).
 - **Rule contradicted**: mission safety constraint for this validation — "never boot the daemon/dev.sh". The Release Gate prerequisites structurally require a live daemon; the two cannot both hold.
 - **How validated instead**: not validated — declared out of scope by the mission; NO E2E attempt was made. This notice records the gap so coverage is not silently assumed.
 - **Suggested rewrite** (per ensure.md's own Release Gate preamble, :34: "prefer converting each to a mock-test pack (daemon mocked) so it runs under the 5-min cap without `./dev.sh`"): convert each of the 4 E2E items to daemon-mocked mock-test packs (mock InstanceManager/graph task + stub LLM), e.g. `test/packs/e2e_workflows_mock_test.sh` per scenario, Validation: `timeout 300 bash test/packs/<scenario>_mock_test.sh`; retain the live-daemon variants under a separate operator-run section outside the automated gate.

@@ -14,7 +14,7 @@
 333:            and current_instance_id
 
 #### R5-board GET board WITHOUT session (anonymous posture; observe)
-$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 http://127.0.0.1:8082/views/public/board/index.html
+$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 http://<host>:<port>/views/public/board/index.html
 -- status: 404
    HTTP/1.1 404 Not Found
    date: Sun, 08 Nov 2026 22:43:02 GMT
@@ -38,7 +38,7 @@ $ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.
    .wrap { max-width
 
 #### R5-board GET board WITH valid ensemble_sid (session bypass on board lane; observe)
-$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=hmtKePcP4xltbmhyggYq60U6wtGhfjk5bSwgdr_rtms http://127.0.0.1:8082/views/public/board/index.html
+$ curl -H Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8 -H Cookie: ensemble_sid=hmtKePcP4xltbmhyggYq60U6wtGhfjk5bSwgdr_rtms http://<host>:<port>/views/public/board/index.html
 -- status: 404
    HTTP/1.1 404 Not Found
    date: Sun, 08 Nov 2026 22:43:02 GMT

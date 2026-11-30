@@ -1,10 +1,10 @@
 # prompt-reload — FUNCTIONAL GATE (GO/NO-GO for staging)
 
 - **Date:** 2026-11-07 (gate window 01:28–04:5x UTC)
-- **Tree under gate:** `/home/nea/ensemble-src-wt-prompt-reload` @ `5b34e6857a192af87b1bb80ebedf397b110a7c99` (branch `feature/prompt-reload`, porcelain 0 throughout; verified PRE/POST by independent workers)
+- **Tree under gate:** `<worktree>` @ `5b34e6857a192af87b1bb80ebedf397b110a7c99` (branch `feature/prompt-reload`, porcelain 0 throughout; verified PRE/POST by independent workers)
 - **Contract:** `.agents/shared/planning/prompt-reload/phase4-plan.md` (L1–L9 + M1–M6, AC4.1–4.10) + decisions D19–D27 + council hand-offs (L-d both forms, S10-j live-or-disclose, M6 five pairs)
-- **Harness:** `/home/nea/ensemble-src-wt-prompt-reload-harness` re-pointed `711199c8` → detached `5b34e6857` by PREP (KV was stale by one commit); restore-baseline map `/tmp/pr-gate-harness-agents-baseline.sha256` (379 files)
-- **Worker instances:** PREP `bd272df6` · census `9ba60144` · unitA `31316f2a` · unitB `7cd11dac` · e2e `47a52113` · mut `de07afb3` · tree `96a727de` (logs: `/tmp/pr-gate-*`, e2e scaffolding `/tmp/pr-gate-e2e/`)
+- **Harness:** `<worktree>` re-pointed `711199c8` → detached `5b34e6857` by PREP (KV was stale by one commit); restore-baseline map `<scratch>` (379 files)
+- **Worker instances:** PREP `bd272df6` · census `9ba60144` · unitA `31316f2a` · unitB `7cd11dac` · e2e `47a52113` · mut `de07afb3` · tree `96a727de` (logs: `<scratch>*`, e2e scaffolding `<scratch>`)
 
 ## VERDICT: **GO-WITH-DISCLOSURES** — with ONE named pre-stage condition (2-line test-side pin fold, sites below)
 
@@ -79,7 +79,7 @@ Reload via instance A pops **only A**; sibling B (same agent) does NOT auto-refr
 - Pre-existing reds: 184 nodes / 46 files, byte-identical both legs (largest families: slash_commands_router 26, work_router 17, builtin_mcp_servers 17, configure_builtin_idempotency 15…).
 - Baseline at HEAD: `PROMPT-BASELINE: OK — 181`.
 - Method disclosure: BASE leg reduced (tester-authorized mid-flight) to the 12 partitions with HEAD failures — TOOLS-3 (green on HEAD) contributes nothing to net-new by definition; disclosed, not silent.
-- Gate worktrees KEPT at porcelain 0: `/home/nea/ensemble-src-wt-pr-gate-head`, `/home/nea/ensemble-src-wt-pr-gate-base`.
+- Gate worktrees KEPT at porcelain 0: `<worktree>`, `<worktree>`.
 
 ---
 
@@ -108,4 +108,4 @@ Nothing. All contracted legs + hand-offs executed (S10-j live; L-d both forms li
 - Tier-b D14 render coverage (a live fixture exercising the exact-diff path).
 
 ## Evidence index
-`/tmp/pr-gate-unitA-{1,2}.log` · `/tmp/pr-gate-unitB-{1,2}.log` · `/tmp/pr-gate-mut-*.log` (22) · `/tmp/pr-gate-tree-{head,base}-*.log` (26+74 total pr-gate logs) · `/tmp/pr-gate-e2e/` (stub_llm.py, drv.py, boot.sh, stub-capture.jsonl 38 requests, boot-launcher*.log, per-leg verdict JSONs) · restore map `/tmp/pr-gate-harness-agents-baseline.sha256`.
+`<scratch>{1,2}.log` · `<scratch>{1,2}.log` · `<scratch>*.log` (22) · `<scratch>{head,base}-*.log` (26+74 total pr-gate logs) · `<scratch>` (stub_llm.py, drv.py, boot.sh, stub-capture.jsonl 38 requests, boot-launcher*.log, per-leg verdict JSONs) · restore map `<scratch>`.

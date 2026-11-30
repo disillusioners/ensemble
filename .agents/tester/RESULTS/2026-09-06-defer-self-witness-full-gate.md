@@ -48,7 +48,7 @@ queue leftovers cleaned pre-run, own daemon tree killed, 8079 freed, 8088 untouc
   (branch scaffolding absent) — correctly classified, orthogonal evidence.
 - **Carve-out PG parity: MATRIX-EXECUTED-PASS (4/4 cells on real PG 14.22).** `test_ws1_carveout_pg_sqlite_parity`
   via disposable `ensemble_dsw_parity_gate` (created→dropped FORCE, prod untouched; `PG_TEST_HOST=localhost`
-  — /tmp socket is not a URL host). Every cell `pg_result is expected` + `sq is pg` + bool-typed. 693a4ffc
+  — `<scratch>` socket is not a URL host). Every cell `pg_result is expected` + `sq is pg` + bool-typed. 693a4ffc
   AmbiguousParameter class does not reappear. ⚠️ sibling 2-body baseline node has the known pre-existing
   `_insert_queue` int→bool fixture defect (CHANGELOG-ledgered).
 - **test_27 wiring: DIFFERENTIAL-GENUINE (WIRING-RED).** Actual home: `test_nuclear_cleanup_bucket5.py::
@@ -71,7 +71,7 @@ truth-split copy VERBATIM both sentences + survivor note gated on liveIds (real 
 zombie=6, live=1) + stage-2 armed, final destructive confirm NOT clicked; (2) refusal snackbar with the
 exact server refusal text (`Refused: … live non-defer work …`), real MatSnackBar via ng.getComponent;
 (3) paused-vs-stalled defer notes VERBATIM and zero cross-leak + empty-scenario gates off + mixed-scenario
-composes all branches; (4) will-remain list renders real + arbitrary IDs. Screenshots: /tmp/webauto-shots/
+composes all branches; (4) will-remain list renders real + arbitrary IDs. Screenshots: `<scratch>`
 (11). Teardown: seed project deleted, own PID trees killed, 8079/4199 freed, 8088 untouched, no foreign
 instances touched.
 

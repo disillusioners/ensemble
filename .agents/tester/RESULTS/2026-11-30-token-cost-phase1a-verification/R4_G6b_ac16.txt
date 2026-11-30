@@ -1,0 +1,33 @@
+R4 AC16 — before/after sha of every committed receipt
+FAKE_HOME=<scratch>
+MODE=baseline rc=0 runtime=27s
+    import guard: PASS  module=daemon/services/context_messages.py  sha256=040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb  is_worktree=True
+    synthetic full-verbatim pin: PASS  sha256=6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353 chars=25161  cl100k_base=4464  o200k_base=4463
+    fallback rate:  28/28  = 1.0  (eligible roles=47)
+    scoped tokens (o200k_base):  mean=6903.0 median=6903.0 worst=6903  full_block=6903  band_ceiling=3452
+    no output path requested — nothing was written (use --output / --output-dir / --write-phase1a / --write-phase0)
+  --- receipts AFTER baseline ---
+    phase1a_baseline_tokens.json               6fee5a7eb40e83a2e64124bca1d1b36d9e3dc67aa55d4acae81da858522405a0
+    phase1a_current_tokens.json                c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab
+    phase1a_progressive_off_tokens.json        96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145
+    phase0_baseline_tokens.json                faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748
+    phase0_current_tokens.json                 54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec
+    scope-trim-calibration.json                cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659
+    manifest.json                              ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377
+    real-matched-set.json                      1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd
+MODE=current rc=0 runtime=17s
+    import guard: PASS  module=daemon/services/context_messages.py  sha256=040404891ae8e38bd5484e2d723e95602ff8e09f5feb9af6051093909be548eb  is_worktree=True
+    synthetic full-verbatim pin: PASS  sha256=6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353 chars=25161  cl100k_base=4464  o200k_base=4463
+    fallback rate:  4/28  = 0.14285714285714285  (eligible roles=47)
+    scoped tokens (o200k_base):  mean=3314.464 median=2716.5 worst=6903  full_block=6903  band_ceiling=3452
+    no output path requested — nothing was written (use --output / --output-dir / --write-phase1a / --write-phase0)
+    FC9: PASS
+  --- receipts AFTER current ---
+    phase1a_baseline_tokens.json               6fee5a7eb40e83a2e64124bca1d1b36d9e3dc67aa55d4acae81da858522405a0
+    phase1a_current_tokens.json                c507e99efa8c1c421c9f1bf722825246693895e98cd0b129ef3d4d2b973706ab
+    phase1a_progressive_off_tokens.json        96c605fd68ee8e36ae940122caf4eae2f2ba608f08f6673deb368f9120339145
+    phase0_baseline_tokens.json                faa029a1fe84d0eb6f9cb295c08c5277abc33e808b920a52bb3986be7cabe748
+    phase0_current_tokens.json                 54ca0c071750cc64857bf29eca53b222872aea8b360fa5f97c2675645c9abbec
+    scope-trim-calibration.json                cefdc24d1645efca75c81d6da94ec40d4868133fa931a0a9c338efa8f173f659
+    manifest.json                              ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377
+    real-matched-set.json                      1bb0b335a9ca14749594fdf69901bc1cbe9da7bddf91d743bfbbaa219336d8fd

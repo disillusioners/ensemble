@@ -1,10 +1,10 @@
-## G1-r Re-gate (worktree ensemble-src-wt-durability @ f53a0638 = HEAD)
+## G1-r Re-gate (worktree <worktree> @ f53a0638 = HEAD)
 ## Pin: f53a063859daea304522dc442ef1f3464dc04f29
 ## Branch: feature/durability-f1-f2
 ## Totals: 263P / 8F / 24E / 34S / 2 xfailed / 329 collected (8F+24E+263P+34S)
 ## Wallclock: 266s (4m 26s) under 1500s cap
 ## Diff vs prior g1-E (261P/8F/24E/36S/329C): +2P, -2S (no change in F or E)
-## Prior comparison base: /tmp/ac-gate/g1-E-identity.txt (315 lines)
+## Prior comparison base: <scratch> (315 lines)
 
 [PERSISTING-PRE-EXISTING] FAILED tests/postgres/test_report_deferred_migration_pg.py::TestEnsurePostgresColumnsPath::test_full_hook_tolerates_fixture_schema
     :: E   AttributeError: '_MinimalManagerProxy' object has no attribute '_migrate_overloaded_image_refs_rows'

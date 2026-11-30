@@ -1,7 +1,7 @@
 # Final Acceptance Gate — agent-prompt-immutability commission
 
 **Date:** 2026-10-14T09:15Z
-**Worktree:** `/home/ensemble-worktrees/agent-prompt-immutability` (branch `feature/agent-prompt-immutability`)
+**Worktree:** `<abs-path>` (branch `feature/agent-prompt-immutability`)
 **Tip:** `37d77b6b8` (dispatcher-quoted); reconciled to `a32c5a2cb` after testing (one extra commit `99ca0555c` from a parallel test-fix land + my quick-fix `a32c5a2cb`)
 **Base:** `e9cdc25c66c0b57753adc4da5125795d7e379bf3` (v0.20.2 release tip)
 **Span:** `e9cdc25c6..a32c5a2cb` = 76 commits

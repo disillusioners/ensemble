@@ -2,7 +2,7 @@
 
 Date: 2026-10-20
 Tester lane: independent verification of the Phase-3 capability (not a re-run of the developer's suite)
-Worktree: `/home/nea/ensemble-src-wt-ari-tools` (branch `feature/ari-tools`)
+Worktree: `<worktree>` (branch `feature/ari-tools`)
 Code range under verification: `39cce206a..a2c33c20` (**9 commits** — git-confirmed); HEAD at verification time `f67232a67` = a **docs-only** follow-up (4 planning files, `-- daemon/ agents/ tests/ frontend/ scripts/` EMPTY ⇒ zero code, no scope violation)
 Binding spec: `.agents/shared/planning/ari-tools/phase3-plan.md` + `decisions.md` §C10 (P3-DEV-1/2)
 
@@ -48,7 +48,7 @@ Four lanes in parallel, one skill each, all on the dev fence:
 | L3 `p3-l3-suites` | `test-pack-execution` | phase-3 suites A/B/C, marker-correct 7-pin invocations, live-views regression + board corpus, baseline diff, ensure.md Core |
 
 **Fences (held by every lane, verified in each lane's audit):**
-- DEV fence only: PostgreSQL `ensemble_dev` @ 127.0.0.1:5432 (or unix socket, peer auth); the ambient
+- DEV fence only: PostgreSQL `ensemble_dev` @ `<host>`:`<pg-port>` (or unix socket, peer auth); the ambient
   `POSTGRES_*` (→ `ensemble_prod` @ 10.44.0.2) overridden on every DB-touching command;
   `current_database()` asserted in-probe.
 - Live install `:9797` / `ensemble_prod` — never contacted, signalled, restarted or killed. Port `8088`
@@ -147,11 +147,11 @@ assertions are proven able to fail. Gate-set separation: `VIEW_WRITE_AGENTS == {
 
 ### L2 — flagship board page + CSP + XSS + caps + 404 + mount order + reserved names — ✅ 20/21 PASS, 0 code defects
 
-Harness (`/tmp/rt-p3-l2-WFQ5/`, kept for reproduction): in-process FastAPI + REAL
+Harness (`<scratch>`, kept for reproduction): in-process FastAPI + REAL
 `daemon.routers.live_views.build_router()` + REAL `LiveViewsService` / `ViewPasscodeService` /
 `BoardService` / `ViewPasscodeCipher` / `board_link` tool over **real PG `ensemble_dev`** (local PG16,
 port 5432, unix-socket peer auth; `SELECT current_database()` asserted per run) + real filesystem
-under `mktemp -d`. `data_dir` = `/tmp/rt-p3-l2-WFQ5/data` (never HOME-derived; `rm -rf` prefix-guarded).
+under `mktemp -d`. `data_dir` = `<scratch>` (never HOME-derived; `rm -rf` prefix-guarded).
 
 > Harness disclosure: `import daemon.api` is impossible in-proc (module-level `app = create_app()` reads
 > ambient prod env), so `inject_reports_live_view_root` was **AST-extracted byte-true** from

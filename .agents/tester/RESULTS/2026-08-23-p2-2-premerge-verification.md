@@ -14,12 +14,12 @@ All runs at HEAD `ca5a404e`, branch verified before AND after; every run dual-la
 
 | Pack / target | Expected | Actual (verbatim summary) | Result | Runtime | Log |
 |---|---|---|---|---|---|
-| `upgrade_tool_interlock_unit_test` | 135/135 | `135 passed in 2.87s` | ✅ PASS | 3s wall | `/tmp/p22-verify-interlock.log` |
-| `upgrade_registration_unit_test` | 21/21 | `21 passed in 2.65s` | ✅ PASS | ~3s | `/tmp/p22-verify-registration.log` |
-| `tools_suite_unit_test` | 836P/5 deselect/0F | `836 passed, 5 deselected, 2 warnings in 17.35s` | ✅ PASS | 18s | `/tmp/p22-verify-toolssweep.log` |
-| `frozen_tool_name_discovery_unit_test` | drift test PASS | `6 passed in 0.98s` + `test_known_tool_names_matches_source_exactly_no_drift PASSED` quoted | ✅ PASS | ~2s | `/tmp/p22-verify-drift.log` |
-| `tests/integration/test_boot_report_recovery.py` (scoped spot-run; no registered pack — P2.1 mandated-run precedent) | 14 | `14 passed in 1.43s` | ✅ PASS | 2.45s wall | `/tmp/p22-verify-bootreport.log` |
-| `concurrency_atomic_unit_test` (canonical 13-file set, recovered from the provenance log `/tmp/concurrency_atomic_unit_test.log` cited by RESULTS/2026-08-21) | 91P/74S/0F baseline | `91 passed, 74 skipped, 44 warnings in 7.04s` | ✅ PASS baseline-exact | 8s | `/tmp/p22-verify-concurrency.log` |
+| `upgrade_tool_interlock_unit_test` | 135/135 | `135 passed in 2.87s` | ✅ PASS | 3s wall | `<scratch>` |
+| `upgrade_registration_unit_test` | 21/21 | `21 passed in 2.65s` | ✅ PASS | ~3s | `<scratch>` |
+| `tools_suite_unit_test` | 836P/5 deselect/0F | `836 passed, 5 deselected, 2 warnings in 17.35s` | ✅ PASS | 18s | `<scratch>` |
+| `frozen_tool_name_discovery_unit_test` | drift test PASS | `6 passed in 0.98s` + `test_known_tool_names_matches_source_exactly_no_drift PASSED` quoted | ✅ PASS | ~2s | `<scratch>` |
+| `tests/integration/test_boot_report_recovery.py` (scoped spot-run; no registered pack — P2.1 mandated-run precedent) | 14 | `14 passed in 1.43s` | ✅ PASS | 2.45s wall | `<scratch>` |
+| `concurrency_atomic_unit_test` (canonical 13-file set, recovered from the provenance log `<scratch>` cited by RESULTS/2026-08-21) | 91P/74S/0F baseline | `91 passed, 74 skipped, 44 warnings in 7.04s` | ✅ PASS baseline-exact | 8s | `<scratch>` |
 
 **Quarantine confirmation:** tools_suite deselect set == EXACTLY the 5 quarantined `TestAccessMemoryArchive` tests (QUARANTINE.md 2026-08-20): `test_access_archive_valid_path`, `test_access_archive_path_traversal_rejected`, `test_access_archive_invalid_format_sanitized`, `test_access_archive_nonexistent_returns_not_found`, `test_access_normal_file_still_works`. Pytest reported exactly "5 deselected" == the pack's 5 flags → no second deselect source, **no new failures, no new deselects**. Same 5, confirmed.
 
@@ -42,7 +42,7 @@ All runs at HEAD `ca5a404e`, branch verified before AND after; every run dual-la
 ## 3. Live-safety — DYNAMIC (task §2b)
 
 **Verdict: PASS — 7/7 scenarios, 3 consecutive stable runs (~3s each; caps 240s/300s), zero live contact.**
-Script: `tests/mocks/upgrade_tools_live_safety_mock.py` (developed/run from `/tmp/p22-dynamic-sandbox/`, committed as test-infra with this report; spec in MOCK_TESTS.md). Real seams, fake state: real `create_upgrade_tools()` factory, REAL `InstanceManager.stamp_user_origin_window`/`set_pending_system_execution` bodies (only outermost DB edges mocked), real nonce store/journal/lock, real `lib.sh`/`status.sh` fixture writers, REAL `spawn_executor`; fake state via `HOME` redirection to a fake home so the REAL `_resolve_install_dir("live"/"demo")` resolves FAKE install trees — zero monkeypatching of repo code.
+Script: `tests/mocks/upgrade_tools_live_safety_mock.py` (developed/run from `<scratch>`, committed as test-infra with this report; spec in MOCK_TESTS.md). Real seams, fake state: real `create_upgrade_tools()` factory, REAL `InstanceManager.stamp_user_origin_window`/`set_pending_system_execution` bodies (only outermost DB edges mocked), real nonce store/journal/lock, real `lib.sh`/`status.sh` fixture writers, REAL `spawn_executor`; fake state via `HOME` redirection to a fake home so the REAL `_resolve_install_dir("live"/"demo")` resolves FAKE install trees — zero monkeypatching of repo code.
 
 | # | Scenario | Result | Evidence essence |
 |---|---|---|---|
@@ -56,7 +56,7 @@ Script: `tests/mocks/upgrade_tools_live_safety_mock.py` (developed/run from `/tm
 
 **S5 env-allowlist proof (REAL spawned process):** `ENSEMBLE_UPGRADE_LIVE` ✂, `ENSEMBLE_DEPLOY_LIVE` ✂, `ENSEMBLE_SELF_ENV` ✂, `OPENAI_API_KEY` ✂, `ANTHROPIC_API_KEY` ✂, `POSTGRES_PASSWORD` ✂, `POSTGRES_URL` ✂, `SECRET_POISON_CANARY` ✂, `AWS_SECRET_ACCESS_KEY` ✂, `XDG_CONFIG_HOME` ✂ — all present in parent, ABSENT in child. `PGPASSWORD` survives **by design** (`PG*` prefix allowlist, R-SR09) → observation #1 below.
 
-**S7 guards:** (a) `lsof -nP -iTCP:9797 -sTCP:LISTEN` byte-identical before/after (read-only); (b) `~/agents-ensemble` + `~/agents-ensemble-demo` top-level stat unchanged; (c) all 8 fixture/journal/log paths resolve under the sandbox tmp root (macOS `/tmp`→`/private/tmp` handled); (d) no leaked processes (inline pgrep collectors; zombie reaped), port 10797 free after every run. **Provably untouched: real live install, live port listener, prod DB, `ENSEMBLE_DEPLOY_LIVE` (never exported), live pids.**
+**S7 guards:** (a) `lsof -nP -iTCP:9797 -sTCP:LISTEN` byte-identical before/after (read-only); (b) `~/agents-ensemble` + `~/agents-ensemble-demo` top-level stat unchanged; (c) all 8 fixture/journal/log paths resolve under the sandbox tmp root (macOS `<scratch>`→`/private<scratch>` handled); (d) no leaked processes (inline pgrep collectors; zombie reaped), port 10797 free after every run. **Provably untouched: real live install, live port listener, prod DB, `ENSEMBLE_DEPLOY_LIVE` (never exported), live pids.**
 
 ## 4. e2e-gate ruling — INDEPENDENT (task §3)
 
@@ -92,7 +92,7 @@ ensure.md + the critical note mandate full e2e when changes touch the job/task/q
 - **RESULTS** (this file) + `2026-08-23-p2-2-daemonized-executor-survival.md` (M5, committed by implementer).
 - **PACKS.md**: rows updated (interlock, registration, tools_suite, frozen_tool_name_discovery, concurrency) + verification bullet.
 - **MOCK_TESTS.md**: dynamic-sandbox spec (written pre-wave — the ` M` several workers flagged as anomalous is this file; benign, tester-authored) + Last Run filled.
-- **Test-infra commit**: `tests/mocks/upgrade_tools_live_safety_mock.py` (from `/tmp/p22-dynamic-sandbox/`) + the doc updates above, committed on the feature branch AFTER all parallel runs finished (verification ran at exact tip `ca5a404e`; the commit touches tests/mocks + .agents/tester only — daemon byte-identical). `.agents/approver/active.md` NEVER staged.
+- **Test-infra commit**: `tests/mocks/upgrade_tools_live_safety_mock.py` (from `<scratch>`) + the doc updates above, committed on the feature branch AFTER all parallel runs finished (verification ran at exact tip `ca5a404e`; the commit touches tests/mocks + .agents/tester only — daemon byte-identical). `.agents/approver/active.md` NEVER staged.
 
 ## 8. Non-blocking observations → P2.3 ledger
 

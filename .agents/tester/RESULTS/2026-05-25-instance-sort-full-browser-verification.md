@@ -35,10 +35,10 @@ Sessions: build-check-and-tests, browser-sort-test
 4. **Cleanup**: Both test instances deleted (200 OK)
 
 ### Screenshots
-- `/tmp/screenshot-1-initial.png` — Initial browser load
-- `/tmp/screenshot-2-instances-list.png` — Instance list view
-- `/tmp/screenshot-4-after-refresh.png` — First test instance at top
-- `/tmp/screenshot-5-final-sort-order.png` — Final correct sort order
+- `<scratch>` — Initial browser load
+- `<scratch>` — Instance list view
+- `<scratch>` — First test instance at top
+- `<scratch>` — Final correct sort order
 
 ## ensure.md Validation
 | Check | Result |

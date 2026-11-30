@@ -3,7 +3,7 @@ F                                                                        [100%]
 _ TestWidenedLivenessWalk.test_minted_dormant_idie_child_is_live_the_dogfood_window _
 
 self = <tests.unit.services.test_report_obligation_emission_pins.TestWidenedLivenessWalk object at 0x7c14adf316d0>
-engine = Engine(sqlite:////tmp/pytest-of-nea/pytest-701/test_minted_dormant_idie_child0/obligation-pins.db)
+engine = Engine(sqlite:///<scratch>)
 
     def test_minted_dormant_idie_child_is_live_the_dogfood_window(self, engine):
         """THE pin-(e) in-turn leg: child MINTED (IDLE), NO message /

@@ -1,10 +1,10 @@
 # Dev-Env E2E — designer→sketcher→critic pipeline — FIRST LIVE RUN — v0.19.0
 
 **Date:** 2026-10-11 (UTC) · **Run by:** Tester lane (leader) + 3 workers
-**Code under test:** `/home/nea/ensemble-src` working tree, branch `latest` @ `5cb964187` (v0.19.0 release vehicle), bare-script boot (non-frozen)
+**Code under test:** `<abs-path>` working tree, branch `latest` @ `5cb964187` (v0.19.0 release vehicle), bare-script boot (non-frozen)
 **Prior coverage replaced:** definition-level pytest + single od.generate streaming smoke — this is the first live end-to-end pipeline run.
 **Workers:** `dp-preflight` b9f8a4ff (recon, no skill) · `dp-e2e-boot-drive` c27cf734 (boot fence + drive start; died ×2 on its OWN LLM lane rate limit — sandbox unaffected) · `dp-e2e-recovery` 7c6d088c (high-tier replacement; state recovery, evidence backfill, teardown)
-**Consolidated evidence:** `/tmp/ens-sbx-des-ske-cri-20261011/evidence/RECOVERY-REPORT-20261011.md` + transcripts ×4 + `$SBX/daemon.log` + `$SBX/boot.sh` + `$SBX/leak/` (this file cites; nothing committed — giter handles commits)
+**Consolidated evidence:** `<scratch>` + transcripts ×4 + `$SBX/daemon.log` + `$SBX/boot.sh` + `$SBX/leak/` (this file cites; nothing committed — giter handles commits)
 
 ---
 
@@ -19,16 +19,16 @@ All four hand-offs correct (designer→sketcher, sketcher→critic, critic→des
 | Item | Evidence |
 |---|---|
 | HEAD | `5cb964187c129…` on `latest` (preflight-verified; merge "release/v0.19.0 — version bump v0.19.0") |
-| Daemon | `127.0.0.1:8377`, uvicorn bare-script, banner `07:57:47Z Starting Ensemble v0.19.0`, `/livez`+`/readyz` 200 (4/4 components) |
+| Daemon | `<host>:<port>`, uvicorn bare-script, banner `07:57:47Z Starting Ensemble v0.19.0`, `/livez`+`/readyz` 200 (4/4 components) |
 | Plugin boot-scan | `Plugin registry boot-scan: 1 plugin(s) (opendesign), 2 plugin-skill(s)` — N=1 ✅ (bare-script boot requirement met) |
 | Registry | 39 agents incl. designer (team `[worker, sketcher, critic]`), sketcher, critic |
-| DB | **disposable local PG16 cluster** `127.0.0.1:15442` (`initdb -A trust`, superuser=`ensemble_dev_app`), db `ensemble_sandbox`, 56 tables. **Provisioning deviation (documented):** `ensemble_dev_app` lacks CREATEDB on the shared dev cluster 5432 (`rolcreatedb=f`) → both provisioning paths denied → leader ruling: disposable-cluster fallback (on-host precedents 2026-09-09 W1 lane 15432, snapshots-v2 lane 15532). Shared 5432 **never modified** (preflight SELECTs only). |
-| Env-poison fence | scrub-first (ambient `POSTGRES_*`/`ENSEMBLE_SELF_ENV`/`QUEUE_DISCARD_ON_STARTUP` confirmed present in worker shell → scrubbed) → `set -a source .env` → RE-PIN triple (`POSTGRES_PORT=15442 POSTGRES_DB=ensemble_sandbox`) → `ENSEMBLE_SELF_ENV=sandbox` → `DATA_DIR=$SBX/data` → bind 127.0.0.1:8377, no `--reload`. Reproducible launcher: `$SBX/boot.sh` (no secrets inside — sourced at runtime). |
+| DB | **disposable local PG16 cluster** `<host>:<port>` (`initdb -A trust`, superuser=`ensemble_dev_app`), db `ensemble_sandbox`, 56 tables. **Provisioning deviation (documented):** `ensemble_dev_app` lacks CREATEDB on the shared dev cluster 5432 (`rolcreatedb=f`) → both provisioning paths denied → leader ruling: disposable-cluster fallback (on-host precedents 2026-09-09 W1 lane 15432, snapshots-v2 lane 15532). Shared 5432 **never modified** (preflight SELECTs only). |
+| Env-poison fence | scrub-first (ambient `POSTGRES_*`/`ENSEMBLE_SELF_ENV`/`QUEUE_DISCARD_ON_STARTUP` confirmed present in worker shell → scrubbed) → `set -a source .env` → RE-PIN triple (`POSTGRES_PORT=15442 POSTGRES_DB=ensemble_sandbox`) → `ENSEMBLE_SELF_ENV=sandbox` → `DATA_DIR=$SBX/data` → bind `<host>`:`<port>`, no `--reload`. Reproducible launcher: `$SBX/boot.sh` (no secrets inside — sourced at runtime). |
 | DB ×2 proof | pre-boot `current_database()`=ensemble_sandbox; post-boot `pg_stat_activity` → 8 daemon connections, ALL `datname=ensemble_sandbox` |
 | Boot wall | launch 07:57:38Z → banner +9s → readyz green 07:58:45Z (uptime 60s) |
 | Migrations | fresh-PG runner-skip by design (column-ensure path); 56 tables materialized |
 
-**Boot recipe lineage:** today's od-generate-async-poll RESULTS (freshest LLM-lane expectations) + snapshots-v2 daemon-lane boot (`frontend/scripts/boot-e2e-snapshots-daemon.sh` fence shape) + lib.sh:411-456 sandbox conventions (forced DB name) + dev.sh refusal-guard analysis (dev.sh NOT used — hard-codes 8079/SQLite) + uv-PATH nit (`/home/nea/.local/bin/uv`; PG bins `/usr/lib/postgresql/16/bin`).
+**Boot recipe lineage:** today's od-generate-async-poll RESULTS (freshest LLM-lane expectations) + snapshots-v2 daemon-lane boot (`frontend/scripts/boot-e2e-snapshots-daemon.sh` fence shape) + lib.sh:411-456 sandbox conventions (forced DB name) + dev.sh refusal-guard analysis (dev.sh NOT used — hard-codes 8079/SQLite) + uv-PATH nit (`<abs-path>`; PG bins `/usr/lib/postgresql/16/bin`).
 
 ## The run (Steps 3–4)
 
@@ -74,7 +74,7 @@ Designer revived 08:28 with one status-check message → restated "round count: 
 - **F1 🟠 Unexplained first-era daemon death (~08:05) + log loss.** Cause undetermined — the relaunch truncates `daemon.log` (`>` redirect in boot.sh), so the first-era log survives only as `death_evidence.txt` excerpts. Pipeline self-recovered via checkpoint resume (strong), but an unexplained daemon death on a 25-min-old boot warrants understanding before promote. *Fix: append-mode or timestamped log files on relaunch; pull system logs (OOM?) for the 08:05 window before the ceremony.*
 - **F2 🟡 pinned_spec_sha lifecycle ambiguity.** Critic-verdict-schema declares the field mandatory, but critic emits `null` pre-freeze and the pin lives designer-side until accept/freeze. Works and is reproducible — reconcile the schema/rule docs with the freeze-time semantics (one-paragraph fix).
 - **F3 🟡 od.generate plan-prefix leakage.** The `html` field carries model plan-prefix/trailing prose (DOCTYPE@885); the sketcher prompt compensates by cleaning before lint/save. *Fix: strip or envelope-flag the prefix in the od.generate port so downstream consumers can't be bitten.*
-- **F4 🟠 Sandbox containment: agent file-writes unfenced.** The designer wrote planning artifacts into the MAIN CHECKOUT (`/home/nea/ensemble-src/.agents/shared/planning/landing-hero/`) — cwd-relative writes, DATA_DIR fence does not cover agent filesystem tools. Moved out at teardown (2 files, gate-checked mtimes 08:15:17/08:24:48 inside run window, inventory `$SBX/evidence/landing-hero-leak.txt`). *Fix: sandbox boot should fence agent write roots to ENSEMBLE_DATA_DIR (or a sandbox project root) — matters for any disposable-env scenario.*
+- **F4 🟠 Sandbox containment: agent file-writes unfenced.** The designer wrote planning artifacts into the MAIN CHECKOUT (`<abs-path>/.agents/shared/planning/landing-hero/`) — cwd-relative writes, DATA_DIR fence does not cover agent filesystem tools. Moved out at teardown (2 files, gate-checked mtimes 08:15:17/08:24:48 inside run window, inventory `$SBX/evidence/landing-hero-leak.txt`). *Fix: sandbox boot should fence agent write roots to ENSEMBLE_DATA_DIR (or a sandbox project root) — matters for any disposable-env scenario.*
 - **F5 🟢 Observability gaps:** usage tokens all zero (native lane not instrumented); `/api/instances` omits `agent_id` + returns `model=null`; daemon `[LLM] Tool call:` lines record only the first tool of a parallel block (transcript JSON is authoritative).
 - **F6 🟢 KV transient:** the `round_count=0` state is only visible by polling between init and dispatch — fine, but worth a doc line.
 - **F7 🟢 Ergonomics:** critic spawn filter advertises 264→22 tools vs. the resolved 5-tool set — cosmetic overstatement; the meaningful check is actual calls (which passed).
@@ -91,8 +91,8 @@ Designer revived 08:28 with one status-check message → restated "round count: 
 ## Teardown state (Step 6)
 
 - Daemon: SIGTERM 3094195 (identity-verified: pid+port+cmd+cwd) → exited in 1s, `Graceful shutdown complete`; **8377 FREE**.
-- PG: `pg_ctl stop -m fast` → **15442 FREE**; pgdata retained (71 MB, holds the only copy of `ensemble_sandbox` — disposable by construction, deleted whenever /tmp sweeps or by hand).
-- $SBX `/tmp/ens-sbx-des-ske-cri-20261011` retained (75 MB): `evidence/` 17 files (4 transcripts, RECOVERY-REPORT, leak inventory), `leak/landing-hero/`, `daemon.log` 3.6 MB, `boot.sh`, `pgdata/`.
+- PG: `pg_ctl stop -m fast` → **15442 FREE**; pgdata retained (71 MB, holds the only copy of `ensemble_sandbox` — disposable by construction, deleted whenever `<scratch>` sweeps or by hand).
+- $SBX `<scratch>` retained (75 MB): `evidence/` 17 files (4 transcripts, RECOVERY-REPORT, leak inventory), `leak/landing-hero/`, `daemon.log` 3.6 MB, `boot.sh`, `pgdata/`.
 - Protected lanes untouched throughout: 8079 (dev), 7979 (demo), 9797 (live), 8088 (self-system); shared 5432 never modified. Parallel forensic lane (e8a61da3) never contacted.
 - Main checkout: this mission's net footprint **zero** (leak written during run → moved out at teardown). Porcelain delta vs preflight baseline = +1 untracked dir `.agents/shared/planning/watch-loss-fix-options/` (mtime 08:32:01, **parallel watch-loss lane's work — not ours**; flagged so giter isn't surprised).
 - **Zero commits** (leader handles via giter, per mission).

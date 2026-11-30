@@ -30,7 +30,7 @@ All 3 fail at the SAME step: leader spawned + message sent + job admitted, but w
 
 ### Error
 ```
-ValueError: Message 324ede8c-cab1-42da-94b9-d928852e46ef not found in message_queue for task 146
+ValueError: Message <uuid> not found in message_queue for task 146
 ```
 
 ### Location

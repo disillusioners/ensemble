@@ -1,7 +1,7 @@
 # FE poll-terminal-state fix — FINAL VERIFICATION GATE (2026-09-29)
 
 **Commission:** final gate for the checkpoint-cleanup FE poll fix (leader-approved fix contract: poll budget = min(max(hint×2, 15-min floor), 60-min ceiling); backoff continuation 2s→30s linear ramp; re-entry recovery; verbatim error pass-through; no backend changes).
-**Target under test:** worktree `/home/nea/ensemble-src-fe-poll-fix`, branch `fix/fe-poll-terminal-state`, tip **`0d20480c`** (chain `b56a1a7e` → `10f1b9ab` → `0d20480c`). Reviewer delta verdict was APPROVE 0C/0M with ONE flagged unverified claim: E2E 15/15 was developer-claimed, not executed by reviewer. This gate closed that gap by REAL execution.
+**Target under test:** worktree `<abs-path>-fe-poll-fix`, branch `fix/fe-poll-terminal-state`, tip **`0d20480c`** (chain `b56a1a7e` → `10f1b9ab` → `0d20480c`). Reviewer delta verdict was APPROVE 0C/0M with ONE flagged unverified claim: E2E 15/15 was developer-claimed, not executed by reviewer. This gate closed that gap by REAL execution.
 **Workers:** W1 recon `5e43df7d` (no skill) · W2 jest `deb6b2e2` (`test-pack-execution`) · W3 playwright `f8a49d30` (`test-pack-execution`). Zero source modifications, zero commits (verification-only; merge owned by giter per shared KV).
 
 ## VERDICT: **PASS — GATE GREEN. READY TO MERGE.**
@@ -16,7 +16,7 @@
 
 ## 1. E2E execution detail (W3)
 
-Invocation (worktree `frontend/`, parent-process env: `ENSEMBLE_DB_DSN=postgresql://ensemble@127.0.0.1:15432/ensemble_e2e_maint_disposable`, dummy `OPENAI_API_KEY`, CI unset → retries 0):
+Invocation (worktree `frontend/`, parent-process env: `ENSEMBLE_DB_DSN=postgresql://ensemble@<host>:<port>/ensemble_e2e_maint_disposable`, dummy `OPENAI_API_KEY`, CI unset → retries 0):
 
 ```
 timeout 300 npx playwright test -c playwright.maintenance.config.ts maintenance-checkpoint-cleanup --project maintenance --reporter=list
@@ -32,7 +32,7 @@ Per-test outcomes (all ✓): #1 3.6s · #2 2.8s · #3 2.9s · #4 2.2s · #5 2.3s
 
 Teardown: ports 8099/4299/15432 all free post-run (`ss -ltn` empty for the trio); disposable PG cluster + `data_e2e_maintenance/` removed; **live :9797 untouched, still listening**. `git status --porcelain` EMPTY (zero tracked mods, no untracked leftovers).
 
-**Anomaly (environmental, resolved, not code):** first attempt exit 127 at webServer boot — `initdb`/`pg_ctl`/`pg_isready`/`uv` not on default PATH. Fixed via documented LESSONS pattern (parent-process `PATH="/home/nea/.local/bin:/usr/lib/postgresql/16/bin:$PATH"`), env-only, zero file changes. No flakes: single clean run, retries 0.
+**Anomaly (environmental, resolved, not code):** first attempt exit 127 at webServer boot — `initdb`/`pg_ctl`/`pg_isready`/`uv` not on default PATH. Fixed via documented LESSONS pattern (parent-process `PATH="<abs-path>:/usr/lib/postgresql/16/bin:$PATH"`), env-only, zero file changes. No flakes: single clean run, retries 0.
 
 ## 2. Unit execution detail (W2)
 
@@ -71,7 +71,7 @@ Residual assurance instead: (a) W1 verified the spec **compiles against base** (
 
 ## Environment / trap notes (for the record)
 
-- **Editable-install trap confirmed:** `import daemon` resolves to MAIN checkout (`/home/nea/ensemble-src/daemon`) from both main and worktree venvs. Benign here: daemon is a disposable fixture serving the maintenance API; diff is frontend-only so the API contract is identical. Disposable stack booted from the worktree root on :8099/:4299/:15432.
+- **Editable-install trap confirmed:** `import daemon` resolves to MAIN checkout (`<abs-path>/daemon`) from both main and worktree venvs. Benign here: daemon is a disposable fixture serving the maintenance API; diff is frontend-only so the API contract is identical. Disposable stack booted from the worktree root on :8099/:4299/:15432.
 - E2E needs PATH additions for the PG toolchain + uv (LESSONS 2026-09-28 pattern); `ENSEMBLE_DB_DSN` on the PLAYWRIGHT PARENT (webServer env does not propagate to test workers).
 - Live daemon :9797 — zero requests, zero kills, verified listening throughout.
 

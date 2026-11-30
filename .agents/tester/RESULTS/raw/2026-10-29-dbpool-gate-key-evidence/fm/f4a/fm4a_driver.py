@@ -21,11 +21,11 @@ Three observations:
       ``_max_overflow`` (verifies the shape, not just the behavior).
 
 Run (certified idiom — cd the worktree, main-venv interpreter, fenced env):
-  cd /home/nea/ensemble-src-wt-tdbp-fmf4a && \\
+  cd <worktree> && \\
   env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD \\
       -u POSTGRES_HOST -u POSTGRES_PORT -u DAEMON_PORT \\
       HOME="$(mktemp -d)" ENSEMBLE_SELF_ENV=dev \\
-      /home/nea/ensemble-src/.venv/bin/python /tmp/tdbp-fm3/fm4a_driver.py
+      <canonical-venv> <scratch>
 """
 
 from __future__ import annotations

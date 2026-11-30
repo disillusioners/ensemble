@@ -1,0 +1,22 @@
+=== C1: git show 10f4a0261:tests/unit/test_blueprint_scope.py (must FAIL) ===
+fatal: path 'tests/unit/test_blueprint_scope.py' exists on disk, but not in '10f4a0261'
+exit=128
+=== C1b: base tree file listing check ===
+0
+0 (absent at base)
+=== C2: path-dependency grep (suite + _blueprint_scope.py) ===
+-- suite <abs-path> --
+0
+-- suite ensemble-src-wt --
+0
+-- _blueprint_scope.py <abs-path> --
+0
+-- _blueprint_scope.py ensemble-src-wt --
+0
+-- context_messages.py <abs-path> --
+0
+-- context_messages.py ensemble-src-wt --
+0
+=== C2b: broad path-literal sweep across the 3 gate files ===
+<scratch>:356:    sibling = REPO_ROOT.parent / "ensemble-src"
+(end sweep)

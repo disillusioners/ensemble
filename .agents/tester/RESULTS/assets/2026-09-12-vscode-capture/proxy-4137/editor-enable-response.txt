@@ -1,1 +1,1 @@
-{"editor":"vscode","vscode":{"available":true,"binary_path":"/opt/homebrew/bin/code-server","status":"running","allow_remote":false,"last_error":null,"exit_code":null}}
+{"editor":"vscode","vscode":{"available":true,"binary_path":"<abs-path>","status":"running","allow_remote":false,"last_error":null,"exit_code":null}}

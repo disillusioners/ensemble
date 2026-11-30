@@ -3,7 +3,7 @@
 **Date:** 2026-09-09
 **Branch:** `feature/maintenancer-agent` @ `c24e399d` (W1 integrated: P1 scaffold → P2 ens-db tools + de-scope → P3 KB → FIX-NOW batch)
 **Base:** `a6b0ac0f` (`latest`, v0.12.4)
-**Worktree:** `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-maintenancer-a` (clean, drift-pinned, `daemon.__file__` verified inside worktree on every pack)
+**Worktree:** `<abs-path>` (clean, drift-pinned, `daemon.__file__` verified inside worktree on every pack)
 **Spec:** `.agents/shared/planning/maintenancer-agent/detail-plan.md` (worktree-local)
 **Workers:** 10 (1 discovery `807536bf`, packs `4e6c6b91`/`606bd908`/`601753d0`/`2dcfad83`/`5b684002`/`bbf50b79`/`16dea2a2`/`8c50f8a1`/`fe81b45d`)
 
@@ -71,7 +71,7 @@ Provisioned **disposable** PostgreSQL 14.22 via local binaries (`initdb`/`pg_ctl
 | `test_ens_db_repair_idempotent.py::TestIdempotentAcrossBeginCommit::test_ddl_with_do_block_runs_twice_with_no_net_change` | SKIP | ⚠️ SKIP — dead pin (locus #2) |
 | `test_ens_db_repair_idempotent.py::TestIdempotentInsertOnConflict::test_upsert_idempotent_under_re_run` | SKIP | ⚠️ SKIP — dead pin (locus #2) |
 
-PG run: 20 collected / 18 passed / 2 skipped / 0 failed. Teardown verified (port 15432 free, no stray postgres, `/tmp/w1-pgdata` removed, 8088 untouched).
+PG run: 20 collected / 18 passed / 2 skipped / 0 failed. Teardown verified (port 15432 free, no stray postgres, `<scratch>` removed, 8088 untouched).
 
 ## Attribution Verdicts (base `a6b0ac0f` throwaway worktree, drift-pinned, `daemon.__file__` verified; Step A 4F/4, addendum 2F/2, Step B full files 98P/9F)
 

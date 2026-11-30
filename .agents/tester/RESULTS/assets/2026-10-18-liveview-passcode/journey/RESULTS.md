@@ -1,8 +1,8 @@
 # E2E — ORIGINAL-SCENARIO customer journey + browser spot-check — live-view passcode
-Commission items 1+2 · 2026-10-18 · worktree `/home/nea/ensemble-src-wt-liveview-passcode` @ feature/live-view-passcode (1121f2604, v0.21.0)
+Commission items 1+2 · 2026-10-18 · worktree `<worktree>` @ feature/live-view-passcode (1121f2604, v0.21.0)
 Runtime: **~12.5 min** wall (boot 20s · mint 6s · journey 4s · browser ~40s incl. 2 debug cycles)
 
-**Fence:** mktemp `/tmp/lvjourney.*` (escape-guarded) · dev DB ensemble_dev (pre-boot assert) · drill-only Fernet key · port 8081 (free-check) · local TLS edge 8443 for the browser lane · kill-only-what-I-started (both pids verified by bound port before TERM) · 8088 untouched · zero implementation-code changes.
+**Fence:** mktemp `<scratch>*` (escape-guarded) · dev DB ensemble_dev (pre-boot assert) · drill-only Fernet key · port 8081 (free-check) · local TLS edge 8443 for the browser lane · kill-only-what-I-started (both pids verified by bound port before TERM) · 8088 untouched · zero implementation-code changes.
 
 **Boot corroboration** (journey/boot.log): `[Auth] derived public_path_set (18): [... '/views/livez', '/views/public/assets/mermaid/mermaid.min.js', '/views/public/{root_name}/{rel_path:path}', '/vscode']` + `[LiveViews] passcode substrate ready: strike_ceiling=10 grant_ttl=86400s rate_limit=5/5-per-min`.
 

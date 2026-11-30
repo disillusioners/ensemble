@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # GATE E — per-leg assertions (run under bash; the tool shell may be /bin/sh).
 set -uo pipefail
-RUN=/tmp/plane-pm-smoke-2026-11-02
+RUN=<scratch>
 LEG="$1"
 # shellcheck disable=SC1090
 . "$RUN/leg-${LEG}.env"

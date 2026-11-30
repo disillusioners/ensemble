@@ -2,7 +2,7 @@
 
 Date: 2026-09-14/15
 Branch: `feature/fix-joblock-release-scope` @ `e9fe08c5` (base `b5100215` = joblock-leak merge incl. adopted tester files)
-Worktree: `/Users/nguyenminhkha/All/Code/opensource-projects/agents-ensemble-wt-question-resume-stuck`
+Worktree: `<abs-path>`
 Worker instances: K1 `24e03588` · K2 `84db9240` · K3 prime `e00bcd1e` · K4 `f9e6b9e9` · K5 `45bd29d3` · K6 PG `00c8da36` · K7a-d `c8cc2198`/`0f945be6`/`234718eb`/`c5df8c54` · K9 `225dcfcf` · K8a-d `147922d0`/`b889d378`/`8b19593a`/`69a473d6` · adjudication `06207263` · cleanup `632ce4d3`
 Mode: verification-only — zero commits by tester workers; 1 disclosed untracked test addition; 1 foreign uncommitted doc-only edit found at cleanup (disclosed §8).
 
@@ -11,7 +11,7 @@ Mode: verification-only — zero commits by tester workers; 1 disclosed untracke
 ### Summary
 - **Prime directive: 8/8 pins independently CONFIRMED-FAIL-AT-BASE** (`b5100215`) with the exact over-release shapes — sibling/successor/orphan `assert 0 == 1`; observer `assert 2 == 1` / `assert 2 == 0`. Collection check FIRST passed cleanly (19 collected; R1 lesson satisfied — no rescue variant needed; all 11 daemon imports exist at base).
 - **Acceptance bar met at branch:** over-release dead at all 4 sites (8 pins + 5 re-contracted, both-direction assertions via shared helper — no vacuous pass) AND leak stays dead (prior 26/26 + 6/6 green; job_queue family 94/94 in 4.10s).
-- **Census branch↔base: byte-identical everywhere except two single-node flips, both adjudicated** — 1 branch-introduced STALE-CONTRACT test (`test_pause_resume_root`, passes at base), 1 known-environmental (`test_filesystem_workdir` under /tmp; prior-mission same-commit proof). Net delta = exactly +8 green new pins.
+- **Census branch↔base: byte-identical everywhere except two single-node flips, both adjudicated** — 1 branch-introduced STALE-CONTRACT test (`test_pause_resume_root`, passes at base), 1 known-environmental (`test_filesystem_workdir` under `<scratch>`; prior-mission same-commit proof). Net delta = exactly +8 green new pins.
 - **PG: 28/28 green** (25 existing incl. adopted trio; +3 new disclosed W1-PG sibling-survives tests under PROD-shape triggers). No over-release on PG at any repository site.
 - **Gates:** constitution drift 24/24 PASS; zero new env flags/knobs (config.py untouched).
 - **🔴 The 2 merge conditions:** `tests/test_observer_failed_at_stamp.py` + `tests/unit/test_pause_resume_root.py` each contain ONE test asserting the OLD instance-wide/None-releases doctrine → both fail at branch, passed at base → branch-introduced STALE-CONTRACT TEST ROT (production correct per W1; adjudicated with code quotes). The dev re-contracted the sibling `test_observer_finalize_no_job.py` but missed these two files.
@@ -22,7 +22,7 @@ One fix family (2 commits, 5 files, +1025/−61: repository.py ×3 sites, job_fe
 ---
 
 ### 1. Prime directive — base proofs (K3)
-- Setup: `/tmp/ens-base-b5100215` detached @ `b5100215`; 3 test files copied (2 new + 1 branch version overwriting base's tracked file); no production code copied.
+- Setup: `<scratch>` detached @ `b5100215`; 3 test files copied (2 new + 1 branch version overwriting base's tracked file); no production code copied.
 - **Collection: PASSED cleanly** (19 tests; 5+3+11) — the R1 module-import hazard does NOT apply (static import audit: 11/11 modules exist at base; dynamically verified).
 - **8/8 pins CONFIRMED-FAIL-AT-BASE**, exact expected shapes:
   - `test_sibling_lock_survives_inline_writer_finalize` / `..._backstop_reconcile` — `assert 0 == 1` (over-release deleted sibling)
@@ -49,11 +49,11 @@ One fix family (2 commits, 5 files, +1025/−61: repository.py ×3 sites, job_fe
 |---|---|---|---|
 | A services | 8F/1671P/40s | 8F/1671P/41s | IDENTICAL |
 | B subdirs | 5F/3366P/57s | 5F/3358P/57s | identical failures; +8 = new pins |
-| C root½1 | 30F+21E/2963P | 31F+21E/2962P | 30 identical + 1 known-ENVIRONMENTAL (filesystem_workdir; /tmp symlink mechanism proven prior mission same-commit) |
+| C root½1 | 30F+21E/2963P | 31F+21E/2962P | 30 identical + 1 known-ENVIRONMENTAL (filesystem_workdir; `<scratch>` symlink mechanism proven prior mission same-commit) |
 | D root½2 | 15F+2E/3094P | 14F+2E/3095P | 14 identical + 1 = test_pause_resume_root → adjudicated §6 |
 | **Total** | **58F+23E/11,094P** | **58F+23E/11,086P** | net +8 passes = exactly the new pins; both flips adjudicated |
 
-All other failures map to the documented pre-existing backlog (phase1 ×7, archive ×5 quarantined, messages.py:249 await-rot ×7, find_near ×13, builtin_mcp/context7/webfetch ×23, agent-drift, release-tag pin, api-size [2400 lines both sides — number drift from intervening commits, red both sides], etc.). Base-side hygiene: tracked overwrite restored via checkout; untracked copies quarantined to /tmp/k3-w1-artifacts (preserved).
+All other failures map to the documented pre-existing backlog (phase1 ×7, archive ×5 quarantined, messages.py:249 await-rot ×7, find_near ×13, builtin_mcp/context7/webfetch ×23, agent-drift, release-tag pin, api-size [2400 lines both sides — number drift from intervening commits, red both sides], etc.). Base-side hygiene: tracked overwrite restored via checkout; untracked copies quarantined to `<scratch>` (preserved).
 
 ### 5. PG dialect (K6)
 Disposable PG14 @15432 (initdb -A trust, role ensemble SUPERUSER; torn down; port verified free). Existing 25/25 (trio 2+3+3=8 — dev claim reconciles; orphan_reaper actual 2 — task-note "10" does NOT reconcile; phase2 15). New disclosed `tests/postgres/test_joblock_release_scope_w1_pg.py` (418 ln, PROD-shape trigger DDL): **3/3 green** — sibling survives inline-writer finalize, backstop reconcile (real TaskRepository terminal-Task path), F5-own-only. Combined 6-file 28/28, zero regression. Authoring gotchas documented (FK parents; UNIQUE (project_id, queue_id, lock_slot) → distinct slots). **Observer site-4 on PG = residual** (needs full EventBus+service harness; covered by SQLite suite).
@@ -70,7 +70,7 @@ Constitution drift (`EXPECTED_BRANCH=feature/fix-joblock-release-scope`): **RESU
 ### 8. Disclosures
 - **Disclosed test addition (UNCOMMITTED, kept):** `tests/postgres/test_joblock_release_scope_w1_pg.py` (418 ln, 3 tests) — leader/dev to adopt or discard.
 - **Foreign uncommitted edit found at cleanup (NOT from tester workers):** ` M daemon/services/job_feedback_observer.py` +20/−12, comment/docstring-only (3 hunks ~:218/:740/:884), rewording the job_id=None path docs to match the COMMITTED W1 contract — reads as a post-commit doc-truth touch-up left uncommitted by a concurrent session. Doc-only → zero effect on all verification results (ran against HEAD e9fe08c5). **Leader decision: commit or discard.**
-- Preserved artifacts: `/tmp/k3-w1-artifacts/` (2 quarantined base-copy files).
+- Preserved artifacts: `<scratch>` (2 quarantined base-copy files).
 
 ### 9. Residuals / risks
 - **R0 (🟠 merge gate):** the 2 stale-contract tests (§6) — must re-contract before merge; fix shapes documented.
@@ -81,7 +81,7 @@ Constitution drift (`EXPECTED_BRANCH=feature/fix-joblock-release-scope`): **RESU
 - R5 (🟢): foreign doc-only edit pending owner decision (§8).
 
 ### 10. Worktree end-state
-`/tmp/ens-base-b5100215` removed (worktree list clean of tmp entries); feature worktree @ `e9fe08c5`: tracked diff = the one foreign doc-only edit; staged empty; untracked = the 1 disclosed PG test file; ports 15432/8088 verified free; artifacts preserved.
+`<scratch>` removed (worktree list clean of tmp entries); feature worktree @ `e9fe08c5`: tracked diff = the one foreign doc-only edit; staged empty; untracked = the 1 disclosed PG test file; ports 15432/8088 verified free; artifacts preserved.
 
 ### Documentation Updated
 - [x] RESULTS/2026-09-14-joblock-release-scope-verification.md — this report

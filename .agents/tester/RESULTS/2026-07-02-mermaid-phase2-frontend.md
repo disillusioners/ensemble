@@ -138,7 +138,7 @@ agentColorMap: Record<string, string> = {
 
 ### Dev Server Startup — PASS
 - Compiled successfully in 3.6s
-- HTTP 200 on `http://localhost:4199/`
+- HTTP 200 on `http://<host>:<port>/`
 - Expected ECONNREFUSED errors (backend not running by design)
 
 ### Page Load — PASS
@@ -164,7 +164,7 @@ sequenceDiagram; Alice->>Bob: Hello; Bob-->>Alice: Hi back
 - DOM: `<markdown>` rendered 1 element with `<div class="mermaid" data-processed="true">` containing SVG
 - Dark theme applied: `fill:#ccc`, `font-family:Roboto,"Helvetica Neue",sans-serif` (matches MERMAID_OPTIONS)
 - Body text extracted: `Start, Decision, Process 1, End, Yes, No, Bob, Alice, Hello, Hi back`
-- Screenshots captured in `/tmp/mermaid-test/`
+- Screenshots captured in `<scratch>`
 
 ### Cleanup — PASS
 - Browser session closed, port 4199 freed (verified empty), no leftover processes

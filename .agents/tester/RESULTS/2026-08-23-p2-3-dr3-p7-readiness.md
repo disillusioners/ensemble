@@ -5,7 +5,7 @@
 - **Runbook:** `docs/runbooks/upgrade-drills.md` §0 (prereqs) + §4 (DR-3 procedure), executed as written with the dispatch-mandated extra still-red-after-clear assertion (see friction log FL-5) and one §0.2 authority tension (FL-1)
 - **Verdict line: `DR-3 PASS: 5-row transition captured; restart-restore proven`**
 
-**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `/tmp/dr3-ev/` (redaction applied at capture time, before tee). Demo port 7979 is not restricted.
+**Redaction rule:** the live port is rendered `<live-port>` throughout — zero live-port literals in this file or any evidence file under `<scratch>` (redaction applied at capture time, before tee). Demo port 7979 is not restricted.
 
 ---
 
@@ -67,7 +67,7 @@ Row-3 detail (why this is proof, not a stale cache): the 503 served at 18:15:21 
 | 18:16:27 | P7.5 | **Row 5** green held + close-out proofs: `.env` md5 == baseline, knob rc=1, diff empty; `.launcher-state` post == pre byte-identical (`crash_count=4` unchanged — drill's clean TERM stops added no crash history); last `[Readiness] degraded` line 01:15:36 local — none after restore boot |
 | 18:16:47 | close | Live end-checkpoint byte-identical (§6); `git status --porcelain`: approver line (pre-existing) + dr1/dr2/dr3 RESULTS files |
 
-Evidence files: `/tmp/dr3-ev/` — `p7-transcript.txt` (all rows, timestamped), `status-demo.txt`, `livez/readyz-baseline.txt`, `demo-listener-start.txt`, `demo-tree-start.txt`, `env-md5-before.txt`, `launcher-state-pre.txt` / `launcher-state-post.txt`, `p7.2-stop-assertions.txt` / `p7.2-stop-transcript.txt`, `p7.4-stop-assertions.txt` / `p7.4-stop-transcript.txt`, `live-lsof-start/end.txt`, `live-pid-start/end.txt`, `demo-tree-end.txt`, `uvsync.txt`, `drill-open.txt`.
+Evidence files: `<scratch>` — `p7-transcript.txt` (all rows, timestamped), `status-demo.txt`, `livez/readyz-baseline.txt`, `demo-listener-start.txt`, `demo-tree-start.txt`, `env-md5-before.txt`, `launcher-state-pre.txt` / `launcher-state-post.txt`, `p7.2-stop-assertions.txt` / `p7.2-stop-transcript.txt`, `p7.4-stop-assertions.txt` / `p7.4-stop-transcript.txt`, `live-lsof-start/end.txt`, `live-pid-start/end.txt`, `demo-tree-end.txt`, `uvsync.txt`, `drill-open.txt`.
 
 ---
 
@@ -105,7 +105,7 @@ Listener resolve method (§0.4 as written): port read from the live install's ow
 - **Demo:** mutations exactly the runbook DR-3 set — `.env` backup + one-line knob append (P7.1), knob clear via backup restore (P7.4), two launcher-owned restarts (stop-ensemble.sh + launcher relaunch, P7.2/P7.4). Nothing else: no pipeline/journal op (`status.sh` is read-only), no DB mutation, no release change (`current` untouched at `v0.10.5-p2.1-e2e2`).
 - **PID discipline (DR-0 rules):** every stop preceded by the full assertion battery on the whole family {wrapper, launcher.sh, bootloader, daemon}: exe/cwd under `~/agents-ensemble-demo`, cmdline shape, lstart identity vs the launch this drill recorded, live-port resource count 0, trailing-slash-anchored live-path open count 0 (`~/agents-ensemble/` grep excluding `-demo`, count-only output so no port/path literal could leak). 2 stop batteries, 8/8 pid assertions PASS; stops executed only via `stop-ensemble.sh` (never a bare-pid kill).
 - **Repo:** single artifact written (this file). `git status --porcelain` at close: ` M .agents/approver/active.md` (pre-existing per DR-0 record, untouched) + 3 untracked RESULTS files (dr1, dr2, this).
-- **Port literals:** zero live-port literals in this file and all `/tmp/dr3-ev/` evidence (redaction at capture time; pid-assertion greps emitted counts only).
+- **Port literals:** zero live-port literals in this file and all `<scratch>` evidence (redaction at capture time; pid-assertion greps emitted counts only).
 - **String discipline (§0.6):** live-path greps anchored `~/agents-ensemble/` with demo exclusion; the unanchored form was never used.
 
 ---

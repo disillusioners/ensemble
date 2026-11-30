@@ -1,6 +1,6 @@
 {
   "leg_a": {
-    "url": "http://127.0.0.1:4199/projects/all/instances/7b011705-4ca0-4f3e-a84a-33d2c6a07e21",
+    "url": "http://<host>:<port>/projects/all/instances/<uuid>",
     "mount": {
       "mounted": true,
       "reloads": 0
@@ -20,7 +20,7 @@
     "status": "scanned"
   },
   "leg_b": {
-    "url": "http://127.0.0.1:4199/projects/all/instances/0621b9f8-cab8-4945-80d6-23e4c7fcd85b",
+    "url": "http://<host>:<port>/projects/all/instances/<uuid>",
     "mount": {
       "mounted": true,
       "reloads": 0
@@ -28,7 +28,7 @@
     "scan": {
       "images": [
         {
-          "src": "/api/tmp_images/97a8d81ee32442f4ac0b3380e1b3bf00",
+          "src": "/api<scratch>_images/97a8d81ee32442f4ac0b3380e1b3bf00",
           "naturalWidth": 320,
           "complete": true,
           "failedClass": false,
@@ -48,7 +48,7 @@
     "status": "scanned"
   },
   "leg_c": {
-    "url": "http://127.0.0.1:4199/projects/all/instances/10512653-5c45-4104-ad62-3f01f469ed89",
+    "url": "http://<host>:<port>/projects/all/instances/<uuid>",
     "mount": {
       "mounted": true,
       "reloads": 2

@@ -17,14 +17,14 @@ set -u
 SCRIPT_START=$(date +%s)
 INTERNAL_DEADLINE=$((SCRIPT_START + 270))   # leave cleanup room before outer timeout 300
 
-WORKTREE="/Users/nguyenminhkha/All/Code/opensource-projects/ens-lca-judge"
+WORKTREE="<abs-path>"
 BASE_COMMIT="d6e30d9d"
 DB="ensemble_smoke_lcajudge_d6e30d9d"
 PGHOST="localhost"; PGPORT="5432"; PGUSER="ensemble"
 DSN="postgresql://${PGUSER}@${PGHOST}:${PGPORT}/${DB}"
 SMOKE_DATA="$WORKTREE/data_smoke_lcajudge"
-PIDFILE="/tmp/lca_judge_smoke_pids.txt"
-OUTLOG="/tmp/lca_judge_boot_stdout.log"
+PIDFILE="<scratch>"
+OUTLOG="<scratch>"
 : > "$PIDFILE"
 
 PASS=0; FAIL=0

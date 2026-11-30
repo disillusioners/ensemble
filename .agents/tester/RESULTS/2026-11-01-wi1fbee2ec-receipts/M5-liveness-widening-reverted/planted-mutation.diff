@@ -1,5 +1,5 @@
---- /tmp/wi1fbee2ec-receipts/M5-liveness-widening-reverted/original.manager.py	2026-11-01 16:12:47.403691173 +0000
-+++ /home/nea/ensemble-src-wt-obligation/daemon/manager.py	2026-11-01 16:12:47.464692474 +0000
+--- <scratch>	2026-11-01 16:12:47.403691173 +0000
++++ <worktree>/daemon/manager.py	2026-11-01 16:12:47.464692474 +0000
 @@ -12993,7 +12993,7 @@
                  # not to the gate guessing dormancy). Dormant is
                  # still NEVER busy (no execution happening — the LCA

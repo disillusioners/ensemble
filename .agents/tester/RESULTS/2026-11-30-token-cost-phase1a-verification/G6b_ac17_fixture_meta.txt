@@ -1,0 +1,12 @@
+top keys= ['_provenance', 'blueprints']
+row_count= 5
+export_time: "2026-11-30T02:59:58.067219+00:00"
+source_table: "project_blueprints"
+source_ref: "wanderer-tc-p1a/bp_rows.json"
+source_note: "read-only verification-export scratch (ephemeral; swept per POK tmp-sweep-01). The committed fixture is the DURABLE artifact; regeneration is an optional operator-run, never a gate."
+source_sha256: "3185fcf5de38d6528c80753f97d75ae1203c67b700a224ef320dbcc41272ceda"
+scrub: {"applied_classes": {"(a) absolute worktree path": 0, "(b) any absolute host path": 0, "(c) host:port / bare port / IPv4 literal": 3, "(d) UUID (live project uuid + the 5 blueprint row uuids)": 6, "(e) blueprint row id (a subset of class d)": 5, "(f) blueprint id embedded in text": 0}, "content_hits": 0, "export_pass_note": "the ORIGINAL export-time scrub (2026-11-30T02:59:58Z) found 0 content hits and 1 exempt header digest; the tc-p1a-fixture-scrub-v1 pass (2026-11-30) replaced 9 identifier/port hits (3 in row content, 6 in the header + row id fields). hits / content_hits above are the REMAINING counts (0 / 0).", "export_pass_value_shaped_patterns": ["ipv4", "cred_url", "aws_key", "pem_block", "long_hex", "long_base64_token", "secret_assignment"], "header_digest_hits_exempt": 1, "hits": 0, "pattern_set": "tc-p1a-fixture-scrub-v1", "remaining_hits": 0, "replaced_in_header_and_row_ids": 
+row_count: 5
+selection: None
+scores: [1.0, 0.52, 0.49, 0.48, 0.48]
+content_chars_total= 22691

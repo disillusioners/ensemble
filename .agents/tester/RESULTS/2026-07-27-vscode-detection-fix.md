@@ -16,7 +16,7 @@ Commit: `42dc37ca` — "fix: resolve VS Code editor false 'not installed' error"
 > Full test suite (197 packs) was requested implicitly; **scope reduced** to 3 targeted packs because the change touches only 4 files in a single feature area (VS Code editor detection): 1 backend service method (`_resolve_binary()`), 1 frontend error handler (`saveEditor()`), and 2 test files. No architecture change, no cross-module impact. Full suite not warranted — would burn ~40 min across 197 packs for a localized fix. Skipped: 194 unrelated packs.
 
 ## Change Tested
-1. **Backend** (`daemon/services/vscode_server_manager.py`): `_resolve_binary()` now searches 4 common install locations (`/opt/homebrew/bin/code-server`, `/usr/local/bin/code-server`, `~/.local/bin/code-server`, `/usr/bin/code-server`) as fallback when `shutil.which("code-server")` returns None. Error message now lists searched paths.
+1. **Backend** (`daemon/services/vscode_server_manager.py`): `_resolve_binary()` now searches 4 common install locations (`<abs-path>`, `/usr/local/bin/code-server`, `~/.local/bin/code-server`, `/usr/bin/code-server`) as fallback when `shutil.which("code-server")` returns None. Error message now lists searched paths.
 2. **Frontend** (`frontend/src/app/pages/settings/settings.component.ts`): `saveEditor()` error handler now shows specific messages based on 503 `detail.error` field via a `switch` statement (3 conditions + default fallback).
 
 ## Test Pack Results
@@ -26,7 +26,7 @@ Commit: `42dc37ca` — "fix: resolve VS Code editor false 'not installed' error"
 - **Pack:** `tests/unit/test_vscode_server_manager.py`
 - **Result:** 38 passed / 0 failed in 4.26s
 - **Fix-specific tests confirmed:**
-  - ✅ `test_resolve_binary_uses_fallback_when_not_on_path` — verifies `/opt/homebrew/bin/code-server` found when `shutil.which` returns None
+  - ✅ `test_resolve_binary_uses_fallback_when_not_on_path` — verifies `<abs-path>` found when `shutil.which` returns None
   - ✅ `test_resolve_binary_raises_with_searched_paths_listed` — verifies error message includes all searched locations
   - ✅ `test_start_raises_not_installed_when_binary_missing` — updated; verifies error lists searched paths
 

@@ -8,7 +8,7 @@ Sub-targets:
   (d) the asyncpg explicit-transaction behaviour: can it hold
       idle-in-transaction, and does it have a server-side reap?
 
-Run:  /home/nea/ensemble-src/.venv/bin/python t3_pool_attribution.py
+Run:  <canonical-venv> t3_pool_attribution.py
 """
 
 from __future__ import annotations
@@ -109,7 +109,7 @@ async def main() -> None:
     import re
 
     repo = os.environ.get(
-        "DBPOOL_REPO", "/home/nea/ensemble-src-wt-dbpool-phase0"
+        "DBPOOL_REPO", "<worktree>"
     )
     inventory: list[dict[str, Any]] = []
     patterns = (

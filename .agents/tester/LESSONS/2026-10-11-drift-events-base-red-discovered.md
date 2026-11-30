@@ -2,7 +2,7 @@
 
 ## Context
 REAL-PG gate for `feature/blob-prune-default-on` @ `0a2e78a0a` (base `1bab756c6`), worktree
-`/home/nea/ensemble-src-wt-blobprune-default`. Suite `tests/integration/test_maintenance_checkpoint_cleanup_api.py`
+`<worktree>`. Suite `tests/integration/test_maintenance_checkpoint_cleanup_api.py`
 ran live on disposable PG16 :15435 (env-scrubbed, `PG_TEST_*` wiring, 47 collected under
 `-m "integration and postgres"`): **45P / 1F / 1S** — the 1S is the suite's documented designed skip
 (dual-dialect partial-index render works on SQLite, case 64 covers primary path).
@@ -25,7 +25,7 @@ raised from `daemon/manager.py` `_ensure_postgres_columns` (:7639 @ HEAD).
   near :1016.
 
 ## A/B proof (lane standard: node-for-node base reproduction)
-Temp detached worktree `/tmp/blobprune-base-ab` @ `1bab756c6` (own uv venv, `daemon.__file__` import-proved
+Temp detached worktree `<scratch>` @ `1bab756c6` (own uv venv, `daemon.__file__` import-proved
 inside the temp worktree — the known editable-install trap), disposable PG16 :15440, single-node run:
 **byte-identical failure** (same error class, same relation, same DDL). `1F @ HEAD ≡ 1F @ base`.
 ⇒ Pre-existing base defect, NOT a blobprune regression. Quarantined (QUARANTINE.md Active, 2026-10-11 row).
