@@ -199,6 +199,8 @@ Effort axis follows the ranked table's Effort column (S → Easy, M → Medium) 
 | 10 | Stale blueprint messages accumulate in checkpoints (no supersede) | Medium | Medium | P4a stable IDs (`_stable_id_for`, `daemon/services/context_block.py:92`) + supersede-in-place — supersede only when the underlying blueprint row changes; injection stays once-per-instance in the cached prefix | Phase 1 |
 | 11 | Compaction tail-preserve upgrade misses a path or breaks an intended compaction summary | Low | Medium | Audit all five `daemon/compaction.py` sites (`:1755`, `:1798`, `:1810`, `:1958`, `:1976`); head+tail default with explicit intended-summary carve-out; `ENSEMBLE_COMPACTION_TAIL_PRESERVE` kill switch; golden tests on compaction outputs | Phase 1 |
 | 12 | Blueprint scope-trimming under-injects a tool-less role (a task-relevant paragraph is omitted) | Medium | High | Fail-open — any §4.5 confidence rule renders today's full block (incl. the zero-contribution rule, AC8); whole-paragraph granularity only (never partial truncation); the omitted index carries titles only, NO pointer; own kill switch `ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0`; per-role before/after measurement (phase1a-plan.md §8) | Phase 1a |
+| 13 | **Frozen first-message task drift** — the blueprint block is built ONCE from the turn-1 text; later turns cannot re-scope it | Medium | Medium | Mitigations the rails already give: the §4.5 fallbacks return the full block on low confidence. **What they do NOT cover:** a later turn that is unrelated to the turn-1 text keeps the turn-1 scoped block for the whole instance lifetime — no rail detects it; only the measured corpus catches it | Phase 1a |
+| 14 | **Paraphrase lexical miss** — BM25 overlap misses a relevant paragraph (paraphrase, no shared tokens) | Medium | High | Mitigations the rails already give: the zero-contribution rule (AC8) returns the full block when NOTHING clears `τ`. **What they do NOT cover:** the case where SOME paragraph clears `τ` and the relevant one does not — a partial under-injection no rail catches | Phase 1a |
 
 ## 7. Test Strategy
 
@@ -225,7 +227,7 @@ Effort axis follows the ranked table's Effort column (S → Easy, M → Medium) 
 - Zero pairing violations.
 - Stable blueprint IDs verified (no stale-message accumulation in checkpoint).
 - Compaction paths head+tail (or documented intended-summary carve-out).
-- Phase 1a gate (see phase1a-plan.md §10): the new lever verified in BOTH states; Phase 0 levers re-verified in both states after the env-flag swaps; Tier-1 dual-side NET-NEW = ∅; golden suite unchanged; FC9 unchanged.
+- Phase 1a gate (see phase1a-plan.md §10): Gates green: new lever verified in **both** states; Phase 0 levers re-verified in both states after the swaps; Tier-1 dual-side **NET-NEW = ∅**; golden suite unchanged; FC9 unchanged.
 
 ### Phase 2 gate
 - Two-tier registry observed in shadow mode first (≥7 days telemetry).
