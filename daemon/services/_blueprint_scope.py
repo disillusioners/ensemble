@@ -14,7 +14,9 @@ Contract (``phase1a-plan.md`` §4, §5):
   partially truncated (anti front-slice).
 * **§4.2 relevance inputs** — ``user_query`` ONLY (no path list reaches the
   seam). Path tokens are INFERRED from the task text. Matching surfaces:
-  ``file_refs`` (basename or path-prefix) and paragraph text.
+  ``file_refs`` (basename or path-prefix), paragraph text, and
+  ``trigger_queries`` (per-blueprint +0.30 boost, same shape as the
+  ``file_refs`` boost).
 * **§4.3 scorer** — min-max normalised BM25 (mirroring
   ``daemon/services/blueprint_matcher.py:342-363``), computed PER PARAGRAPH
   over the AREA paragraphs (Core excluded), ADDITIVE with a pinned
@@ -35,8 +37,15 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 from dataclasses import dataclass, field
 from typing import Any
+
+# Phase 1a (tidier B2/B3): neutral leaves.
+from .._token_encoder import (
+    estimate_tokens_conservative,
+    get_encoder,
+)
 
 # ══════════════════════════════════════════════════════════════════════════
 # Frozen constants
@@ -46,16 +55,23 @@ from typing import Any
 #: re-calibration can tell whether the scoring implementation changed.
 SCORER_ID: str = "minmax-bm25-paragraph-v1"
 
+#: The canonical name of the scope-trim kill switch (M7 — single source).
+#: ``daemon/services/context_messages.py`` and the harness import this
+#: instead of re-declaring the string.
+BLUEPRINT_SCOPE_ENV: str = "ENSEMBLE_BLUEPRINT_SCOPE_TRIM"
+
 #: The FROZEN relevance threshold (τ). Calibrated by T3b on the committed
 #: REAL corpus against the committed REAL 5-set fixture; see
 #: ``tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json``.
 #:
-#: τ = 0.70 is a DEVIATION from the plan's 0.40 reference point, taken with
-#: the sweep evidence (plan §4.3 "τ ENVELOPE, not a hard-coded value"): the
-#: committed 28-text corpus falls back on 4 texts (14.3 %, the §4.5 rule-1
-#: floor), so every fallback pays the full 6,905 tok and drags the MEAN up
-#: hard, while the corpus' task texts are this project's OWN architectural
-#: text — the paragraphs that genuinely match ARE the large ones.
+#: τ is a MIN-score threshold: τ 0.40 retains MORE paragraphs (the LESS
+#: aggressive cut) and τ 0.70 retains FEWER (the MORE aggressive cut). Our
+#: 28-text real corpus requires a HIGHER τ than the plan's 0.40, because a
+#: LOWER τ keeps more paragraphs ⇒ a bigger render ⇒ the band is missed. The
+#: rails are intact and the band is met (τ = 0.70 is the LOWEST swept value
+#: that lands the AC13 mean ceiling; see the sweep in the calibration
+#: artifact). §4.3-sanctioned deviation (plan: "τ ENVELOPE, not a
+#: hard-coded value").
 SCOPE_TAU: float = 0.70
 
 #: §4.3 — the pinned ``file_refs`` boost. Applied to PARAGRAPH scores; it
@@ -77,7 +93,7 @@ TITLE_MAX_CHARS: int = 100
 #:
 #: PRODUCTION BASIS = ``cl100k_base`` ONLY — the daemon resolves that encoder
 #: in-process at boot, while o200k_base is a SEPARATE ~3.6 MB tiktoken
-#: download whose cache (/tmp/data-gym-cache) is not durable, so resolving it
+#: download whose cache (the tiktoken cache directory under the OS temp dir) is not durable, so resolving it
 #: here would put a NETWORK FETCH (no timeout) inside the injection path. The
 #: constant below is the cl100k_base equivalent, scaled by the MEASURED
 #: Core-render pair: 2356 × 1087/1096 = 2338.
@@ -235,28 +251,37 @@ def split_paragraphs(content: str) -> list[str]:
 #: computed once per blueprint body and reused across renders (the scoper's
 #: cost budget is 2 ms per render; the tokenisation is the dominant cost).
 _PARAGRAPH_INDEX: dict[str, tuple[tuple[str, tuple[str, ...], dict[str, int]], ...]] = {}
-_PARAGRAPH_INDEX_LIMIT: int = 32
+_PARAGRAPH_INDEX_LOCK = threading.Lock()
+#: Maximum number of distinct blueprint bodies cached by :func:`paragraph_index`.
+#: A small bounded LRU-ish cache (cleared wholesale when full) keeps the
+#: hot path allocation-free without unbounded memory growth.
+_PARAGRAPH_INDEX_MAX_ENTRIES: int = 32
 
 
 def paragraph_index(
     content: str,
 ) -> tuple[tuple[str, tuple[str, ...], dict[str, int]], ...]:
-    """The cached ``(text, tokens, term counts)`` index of a blueprint body."""
+    """The cached ``(text, tokens, term counts)`` index of a blueprint body.
+
+    Thread-safe: publication happens under ``_PARAGRAPH_INDEX_LOCK`` so a
+    concurrent render cannot observe a half-built cache entry.
+    """
     key = str(content or "")
-    cached = _PARAGRAPH_INDEX.get(key)
-    if cached is not None:
-        return cached
-    paragraphs: list[tuple[str, tuple[str, ...], dict[str, int]]] = []
-    for text in split_paragraphs(key):
-        tokens = tuple(_tokenize(text))
-        counts: dict[str, int] = {}
-        for token in tokens:
-            counts[token] = counts.get(token, 0) + 1
-        paragraphs.append((text, tokens, counts))
-    if len(_PARAGRAPH_INDEX) >= _PARAGRAPH_INDEX_LIMIT:
-        _PARAGRAPH_INDEX.clear()
-    _PARAGRAPH_INDEX[key] = tuple(paragraphs)
-    return _PARAGRAPH_INDEX[key]
+    with _PARAGRAPH_INDEX_LOCK:
+        cached = _PARAGRAPH_INDEX.get(key)
+        if cached is not None:
+            return cached
+        paragraphs: list[tuple[str, tuple[str, ...], dict[str, int]]] = []
+        for text in split_paragraphs(key):
+            tokens = tuple(_tokenize(text))
+            counts: dict[str, int] = {}
+            for token in tokens:
+                counts[token] = counts.get(token, 0) + 1
+            paragraphs.append((text, tokens, counts))
+        if len(_PARAGRAPH_INDEX) >= _PARAGRAPH_INDEX_MAX_ENTRIES:
+            _PARAGRAPH_INDEX.clear()
+        _PARAGRAPH_INDEX[key] = tuple(paragraphs)
+        return _PARAGRAPH_INDEX[key]
 
 
 _TITLE_SENTENCE_RE = re.compile(r"^(.+?[.!?])(?:\s+|$)", re.DOTALL)
@@ -366,6 +391,41 @@ def file_refs_match(file_refs: Any, path_tokens: list[str]) -> bool:
 # ══════════════════════════════════════════════════════════════════════════
 
 
+
+
+def _trigger_queries_text(bp: Any) -> str:
+    """Extract the trigger-query text of a blueprint (duck-typed).
+
+    §4.2 — ``trigger_queries`` is a MATCHING SURFACE (the plan lists it
+    alongside ``file_refs`` and paragraph text). The matched row may carry
+    them in two shapes (mirroring ``daemon/services/blueprint_matcher.py``,
+    which reads ``getattr(t, "query_text", "")`` at :297-298):
+
+    * a ``triggers`` sequence of objects exposing ``.query_text``;
+    * a plain ``trigger_queries`` sequence of strings (or a single string).
+
+    ABSENT ⇒ no trigger signal (the committed fixture carries NEITHER field,
+    so on that fixture this boost is a no-op; production rows do carry them).
+    The trigger signal is PER-BLUEPRINT (like the matcher's document
+    composition), so it boosts that blueprint's paragraph scores.
+    """
+    triggers = _blueprint_attr(bp, "triggers", None)
+    if isinstance(triggers, (list, tuple, set, frozenset)):
+        parts = [str(getattr(t, "query_text", "") or "") for t in triggers]
+        text = " ".join(p for p in parts if p.strip()).strip()
+        if text:
+            return text
+    tq = _blueprint_attr(bp, "trigger_queries", None)
+    if isinstance(tq, (list, tuple, set, frozenset)):
+        parts = [str(x) for x in tq if str(x).strip()]
+        text = " ".join(parts).strip()
+        if text:
+            return text
+    if isinstance(tq, str) and tq.strip():
+        return tq.strip()
+    return ""
+
+
 def capability_is_ambiguous(agent_meta: Any) -> bool:
     """Whether the role's capability is AMBIGUOUS (plan §4.5 rule 7).
 
@@ -406,36 +466,22 @@ def clears_task_text_floor(text: str) -> bool:
 # Token measurement (plan §4.5 rule 8)
 # ══════════════════════════════════════════════════════════════════════════
 
-_ENCODERS: dict[str, Any] = {}
-
-
 def _measure_tokens(text: str) -> tuple[int, str]:
     """Measure ``text`` in tokens; returns ``(tokens, encoding_name)``.
 
-    ``cl100k_base`` ONLY — the encoder the daemon already resolves in-process
-    at boot; o200k_base is never resolved here because it is a separate
-    ~3.6 MB tiktoken download (no timeout) that would put a NETWORK FETCH
-    inside the context-assembly path.
-
-    If the encoder cannot be loaded at all, a conservative 3-chars-per-token
-    estimate is used — it OVER-counts, so the budget check trips more
-    readily and the scoper fails OPEN. This function never raises.
+    ``cl100k_base`` ONLY — via ``daemon._token_encoder.get_encoder()``, which
+    NEVER touches ``tiktoken`` and NEVER performs a network fetch. If no
+    encoder has been published yet (the boot warm is unawaited and may not
+    have completed), the conservative byte-basis estimator is used and a
+    ONE-TIME WARNING is emitted. This function never raises.
     """
-    encoder = _ENCODERS.get("cl100k_base")
-    if encoder is None:
-        try:
-            import tiktoken  # noqa: PLC0415 — lazy: keeps this module a leaf
-
-            encoder = tiktoken.get_encoding("cl100k_base")
-        except Exception:  # noqa: BLE001 — any encoder failure degrades
-            encoder = False
-        _ENCODERS["cl100k_base"] = encoder
-    if encoder:
+    encoder = get_encoder()
+    if encoder is not None:
         try:
             return len(encoder.encode(str(text))), "cl100k_base"
-        except Exception:  # noqa: BLE001 — degrade to the estimate
+        except Exception:  # noqa: BLE001 — degrade to the estimator
             pass
-    return (len(str(text)) + 2) // 3, "chars3"
+    return estimate_tokens_conservative(str(text)), "bytes3"
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -475,32 +521,86 @@ def _boosted_scores(
     normalised: list[float],
     path_tokens: list[str],
     offsets: list[int],
+    query_tokens: list[str],
 ) -> list[float]:
-    """Apply the pinned ``file_refs`` boost to the paragraph scores.
+    """Apply the pinned ``file_refs`` (+0.30) and ``trigger_queries`` (+0.30)
+    boosts to the paragraph scores.
 
-    §4.3 — the boost is ADDITIVE (+0.30) and capped at 1.0. It applies to
-    PARAGRAPH scores and **never retains a whole blueprint by itself**: it is
-    only granted to paragraphs that already carry lexical evidence (a raw
-    BM25 > 0). A blueprint whose ``file_refs`` match but whose paragraphs
-    share no term with the task text therefore stays omitted.
+    §4.2 / §4.3 — both boosts are ADDITIVE and capped at 1.0. They apply to
+    PARAGRAPH scores and **never retain a whole blueprint by themselves**: each
+    is only granted to paragraphs that already carry lexical evidence (a raw
+    BM25 > 0). A blueprint whose signal matches but whose paragraphs share no
+    term with the task text therefore stays omitted.
+
+    * ``file_refs`` boost — fires when a blueprint's ``file_refs`` intersect
+      the path tokens inferred from the task text (basename / path-prefix).
+    * ``trigger_queries`` boost — fires when a blueprint's trigger queries
+      share at least one token with the user query (mirroring the matcher's
+      "content + trigger queries" BM25 document composition). Per-blueprint,
+      the same shape as the file_refs boost.
     """
     scores = list(normalised)
+    query_token_set = set(query_tokens)
     for pos, bp in enumerate(area):
+        # --- file_refs boost ---
         refs = _blueprint_attr(bp, "file_refs", [])
-        if not refs:
-            continue
-        if not file_refs_match(refs, path_tokens):
-            continue
-        for offset, _paragraph in enumerate(area_paragraphs[pos]):
-            index = offsets[pos] + offset
-            if raw[index] <= 0:
-                continue
-            scores[index] = min(1.0, scores[index] + FILE_REFS_BOOST)
+        if refs and file_refs_match(refs, path_tokens):
+            for offset, _paragraph in enumerate(area_paragraphs[pos]):
+                index = offsets[pos] + offset
+                if raw[index] <= 0:
+                    continue
+                scores[index] = min(1.0, scores[index] + FILE_REFS_BOOST)
+        # --- trigger_queries boost (per-blueprint, same shape) ---
+        trigger_text = _trigger_queries_text(bp)
+        if trigger_text and (set(_tokenize(trigger_text)) & query_token_set):
+            for offset, _paragraph in enumerate(area_paragraphs[pos]):
+                index = offsets[pos] + offset
+                if raw[index] <= 0:
+                    continue
+                scores[index] = min(1.0, scores[index] + FILE_REFS_BOOST)
     return scores
 
 
+
+def _decide_fail_open(
+    *,
+    flat: list[_Paragraph],
+    scores: list[float],
+    area: list[Any],
+    retained: list[list[_Paragraph]],
+    retained_trimmable: int,
+    threshold: float,
+    full_block_chars: int | None,
+    scoped_text: str,
+) -> str | None:
+    """DECIDE phase (§4.5): which fail-open rule fires, or ``None``.
+
+    Returns the rule identifier that fires, or ``None`` when the render is
+    allowed to proceed. Order matters: rule 2 (scorer side) before rule 6
+    (render side), rule 8 (oversized) before rule 3 (chars).
+    """
+    # rule 2 — the scorer side of the zero-contribution predicate
+    if flat and max(scores) < threshold:
+        return RULE_ZERO_PARAGRAPHS_CLEAR_TAU
+    # rule 6 — the render side of the zero-contribution predicate
+    if area and retained_trimmable == 0:
+        return RULE_ZERO_CONTRIBUTION
+    # rule 8 — a retained paragraph larger than the remaining budget
+    for paragraph in (p for paragraphs in retained for p in paragraphs):
+        if len(paragraph.text.encode("utf-8")) <= BUDGET_TOKENS_CL100K:
+            continue
+        tokens, _encoding = _measure_tokens(paragraph.text)
+        if tokens > BUDGET_TOKENS_CL100K:
+            return RULE_OVERSIZED_RETAINED_PARAGRAPH
+    # rule 3 — scoping bought nothing
+    if full_block_chars is not None and len(scoped_text) >= full_block_chars:
+        return RULE_SCOPED_NOT_SMALLER
+    return None
+
+
+
 def build_scoped_blueprint_block(
-    matched: list,
+    matched: list[Any],
     user_query: str,
     *,
     agent_meta: Any = None,
@@ -587,7 +687,7 @@ def build_scoped_blueprint_block(
 
     path_tokens = infer_path_tokens(user_query)
     scores = _boosted_scores(
-        area, area_paragraphs, raw, normalised, path_tokens, offsets
+        area, area_paragraphs, raw, normalised, path_tokens, offsets, query_tokens
     )
 
     # ── retention (whole paragraphs only) ─────────────────────────────
@@ -600,53 +700,68 @@ def build_scoped_blueprint_block(
     detail["retained_trimmable_paragraphs"] = retained_trimmable
     detail["area_paragraphs"] = len(flat)
 
-    # ── rule 2 — the SCORER side of the zero-contribution predicate ───
-    if flat and max(scores) < threshold:
-        detail["reason"] = "zero paragraphs cleared tau"
-        return ScopeOutcome(None, RULE_ZERO_PARAGRAPHS_CLEAR_TAU, detail)
-
-    # ── rule 6 — the RENDER side of the zero-contribution predicate ───
-    if area and retained_trimmable == 0:
-        detail["reason"] = (
-            "the matcher admitted >= 1 area blueprint and the scoper retained "
-            "zero trimmable paragraphs"
-        )
-        return ScopeOutcome(None, RULE_ZERO_CONTRIBUTION, detail)
-
-    # ── rule 8 — a retained paragraph larger than the remaining budget ─
-    for paragraph in (p for paragraphs in retained for p in paragraphs):
-        # PROVABLE shortcut (cl100k_base basis): a token covers at least one
-        # character, so a body of N characters is at most N tokens. A
-        # paragraph no longer than the budget (2,338 tok cl100k_base) can
-        # therefore never EXCEED it, and needs no measurement. Only a longer
-        # paragraph is measured — and the measurement is cl100k_base only
-        # (never a network fetch; see :func:`_measure_tokens`).
-        if len(paragraph.text) <= BUDGET_TOKENS_CL100K:
-            continue
-        tokens, encoding = _measure_tokens(paragraph.text)
-        if tokens > BUDGET_TOKENS_CL100K:
-            detail["reason"] = (
-                f"a retained paragraph measures {tokens} tok ({encoding}) — larger "
-                f"than the remaining budget ({BUDGET_TOKENS_CL100K})"
-            )
-            detail["oversized_paragraph_tokens"] = tokens
-            detail["oversized_paragraph_encoding"] = encoding
-            return ScopeOutcome(None, RULE_OVERSIZED_RETAINED_PARAGRAPH, detail)
-
-    # ── the render (plan §4.6 — the frozen template) ──────────────────
+    # ── SCORE phase is complete above; DECIDE phase (§4.5) ─────────────
     text = _render_scoped(blueprints, core, area, area_paragraphs, retained)
+    rule = _decide_fail_open(
+        flat=flat,
+        scores=scores,
+        area=area,
+        retained=retained,
+        retained_trimmable=retained_trimmable,
+        threshold=threshold,
+        full_block_chars=full_block_chars,
+        scoped_text=text,
+    )
+    if rule is not None:
+        # Detail for the specific rule that fired.
+        if rule == RULE_ZERO_PARAGRAPHS_CLEAR_TAU:
+            detail["reason"] = "zero paragraphs cleared tau"
+        elif rule == RULE_ZERO_CONTRIBUTION:
+            detail["reason"] = (
+                "the matcher admitted >= 1 area blueprint and the scoper retained "
+                "zero trimmable paragraphs"
+            )
+        elif rule == RULE_OVERSIZED_RETAINED_PARAGRAPH:
+            # Find the offending paragraph for diagnostics.
+            for paragraph in (p for paragraphs in retained for p in paragraphs):
+                if len(paragraph.text.encode("utf-8")) <= BUDGET_TOKENS_CL100K:
+                    continue
+                toks, enc = _measure_tokens(paragraph.text)
+                if toks > BUDGET_TOKENS_CL100K:
+                    detail["reason"] = (
+                        f"a retained paragraph measures {toks} tok ({enc}) — larger "
+                        f"than the remaining budget ({BUDGET_TOKENS_CL100K})"
+                    )
+                    detail["oversized_paragraph_tokens"] = toks
+                    detail["oversized_paragraph_encoding"] = enc
+                    break
+        elif rule == RULE_SCOPED_NOT_SMALLER:
+            detail["reason"] = (
+                f"the scoped block ({len(text)} chars) is not smaller than the full "
+                f"block ({full_block_chars} chars)"
+            )
+        return ScopeOutcome(None, rule, detail)
+
+    # ── RENDER phase (plan §4.6 — the frozen template) ────────────────
     detail["scoped_chars"] = len(text)
-
-    # ── rule 3 — scoping bought nothing ───────────────────────────────
-    if full_block_chars is not None and len(text) >= full_block_chars:
-        detail["reason"] = (
-            f"the scoped block ({len(text)} chars) is not smaller than the full "
-            f"block ({full_block_chars} chars)"
-        )
-        return ScopeOutcome(None, RULE_SCOPED_NOT_SMALLER, detail)
-
     detail["reason"] = "scoped"
     return ScopeOutcome(text, None, detail)
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# §4.6 frozen render template — a SINGLE NAMED CONSTANT set (M8).
+# The SHAPE is FROZEN: the per-receiver sha256 values (scoped
+# 9ab83b80e7993b4c…, compact e6f46df4ab480702…, full 2492177ede62aa4e…)
+# MUST be unchanged by any edit here. Only these constants may be referenced
+# by the renderer; do not inline a parallel f-string.
+# ══════════════════════════════════════════════════════════════════════════
+_SCOPED_HEADER = "Matched Project Blueprints (scoped — {retained} of {total} sections retained):"
+_SCOPED_DIVIDER = "--- {name} ---"
+_SCOPED_FILE_REFS = "For more detail read: {refs}"
+_SCOPED_OMITTED_BLUEPRINT = "\u2713 {name} (score: {score}, source: {source}) \u2014 {k} sections omitted"
+_SCOPED_OMITTED_PARAGRAPH = "- {title}"
+
 
 
 def _render_scoped(
@@ -686,31 +801,30 @@ def _render_scoped(
     area_pos = {id(bp): pos for pos, bp in enumerate(area)}
 
     lines: list[str] = [
-        f"Matched Project Blueprints (scoped — {retained_sections} of "
-        f"{total_sections} sections retained):"
+        _SCOPED_HEADER.format(retained=retained_sections, total=total_sections),
     ]
 
     for bp in blueprints:
         kind = str(_blueprint_attr(bp, "kind", "") or "")
         if kind == "core":
-            lines.append(f"--- {_blueprint_attr(bp, 'name', '')} ---")
+            lines.append(_SCOPED_DIVIDER.format(name=_blueprint_attr(bp, "name", "")))
             lines.append(str(_blueprint_attr(bp, "content", "")))
             refs = _blueprint_attr(bp, "file_refs", [])
             if refs:
-                lines.append(f"For more detail read: {', '.join(str(r) for r in refs)}")
+                lines.append(_SCOPED_FILE_REFS.format(refs=", ".join(str(r) for r in refs)))
             continue
         pos = area_pos[id(bp)]
         kept = retained[pos]
         if not kept:
             continue
-        lines.append(f"--- {_blueprint_attr(bp, 'name', '')} ---")
+        lines.append(_SCOPED_DIVIDER.format(name=_blueprint_attr(bp, "name", "")))
         for index, paragraph in enumerate(kept):
             if index:
                 lines.append("")
             lines.append(paragraph.text)
         refs = _blueprint_attr(bp, "file_refs", [])
         if refs:
-            lines.append(f"For more detail read: {', '.join(str(r) for r in refs)}")
+            lines.append(_SCOPED_FILE_REFS.format(refs=", ".join(str(r) for r in refs)))
 
     # The omitted index — one "✓" line per OMITTED blueprint.
     for pos, bp in enumerate(area):
@@ -719,9 +833,12 @@ def _render_scoped(
         omitted = len(area_paragraphs[pos])
         source = "core" if str(_blueprint_attr(bp, "kind", "") or "") == "core" else "matched"
         lines.append(
-            f"✓ {_blueprint_attr(bp, 'name', '')} "
-            f"(score: {_score_text(_blueprint_attr(bp, 'score', 0.0))}, source: {source}) "
-            f"— {omitted} sections omitted"
+            _SCOPED_OMITTED_BLUEPRINT.format(
+                name=_blueprint_attr(bp, "name", ""),
+                score=_score_text(_blueprint_attr(bp, "score", 0.0)),
+                source=source,
+                k=omitted,
+            )
         )
 
     # One "- {title}" line per omitted paragraph INSIDE a retained blueprint.
@@ -733,13 +850,14 @@ def _render_scoped(
         for paragraph in area_paragraphs[pos]:
             if paragraph.text in kept_texts:
                 continue
-            lines.append(f"- {paragraph_title(paragraph.text)}")
+            lines.append(_SCOPED_OMITTED_PARAGRAPH.format(title=paragraph_title(paragraph.text)))
 
     return "\n".join(lines)
 
 
 __all__ = [
     "ALL_RULES",
+    "BLUEPRINT_SCOPE_ENV",
     "BUDGET_TOKENS_CL100K",
     "FILE_REFS_BOOST",
     "FLOOR_CHARS",
