@@ -322,7 +322,7 @@ The committable corpus draws **only** from the git-resident `.agents/**` trees a
 
 **TIDIER ITERATION 002 = CLEAN.** Carried items:
 
-- **5 MEDIUM:** (1) duplicated seam guard → **one shared helper**; (2) the **speculative result-unwrap** in the harness; (3) the scrub builder's "never writes outside" — **ENFORCED vs DOCSTRING-ONLY is being adjudicated by the tester; record the verdict when it lands**; (4) the **1,487-line harness's size rationale**; (5) the **dead `_Args` class**.
+- **5 MEDIUM:** (1) duplicated seam guard → **one shared helper**; (2) the **speculative result-unwrap** in the harness; (3) the scrub builder's "never writes outside" — **ADJUDICATED DOCSTRING-ONLY, not enforced** (tester commit `138a3dc86`, RESULTS §15: `tests/benchmarks/build_output_corpus.py:13-14` claims it, but `:149` `os.path.join(CORPUS, entry["file"])` → `:153` `open(out, "wb")` has NO normpath / absolute / `..` guard — an escaping name would be WRITTEN, not rejected; safe only by construction: fixed root `:32` + internal manifest names `:133`; 0 tests cover it; **follow-up fix**: normpath + reject absolute/`..` before `open`, plus a test); (4) the **1,487-line harness's size rationale**; (5) the **dead `_Args` class**.
 - **LOWS:** bare `* 2`, blank lines, unused import, ~10 private pins, `assert` as a guard, unclosed handles, dead store, `.txt.txt` doubling.
 - **REVIEWER's 2 🟢:** (1) **no caplog test pins the seam-guard WARNING** — the sole signal on the uncompacted path; (2) **`_keep_pytest_collect` lacks explicit FAILURES/FAILED predicates** — protected positionally, verified **7/7**.
 
