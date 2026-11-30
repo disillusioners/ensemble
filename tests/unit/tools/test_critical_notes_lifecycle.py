@@ -28,6 +28,7 @@ Covers the Phase-1 tool-layer contracts against a REAL SQLite repository
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -41,6 +42,8 @@ from daemon.tools.critical_notes import (
     create_critical_notes_tools,
     install_critical_notes_config,
     _find_near_duplicate_entry,
+    _MAX_ENTRIES,
+    _MAX_EVICTION_CANDIDATES_NAMED,
 )
 from tests.helpers.critical_notes_fixtures import (
     make_note,
@@ -890,3 +893,247 @@ class TestCriticalNoteIdResolutionToolLevel:
         assert "error" in res2
         assert "Near-match(es):" not in res2["error"]
         assert len(repo.list_critical_notes(project_id)) == before_count
+
+
+# =============================================================================
+# Test Class: TestEntryCapCountsActiveRowsOnly — records-capacity Change B
+# =============================================================================
+
+
+class TestEntryCapCountsActiveRowsOnly:
+    """The entry cap counts ACTIVE rows only (records-capacity Change B).
+
+    A superseded tombstone occupies NO slot: the pin cap already counts
+    active-only (``count_pinned_critical_notes`` — the repository
+    precedent), and the entry cap now matches it. A retired note must not
+    block new knowledge forever.
+
+    The LIST surface is deliberately UNCHANGED (B3): it still counts TOTAL
+    rows and renders superseded rows struck-through (R19).
+    """
+
+    @staticmethod
+    def _fill(repo, project_id, count, *, priority="medium"):
+        """Seed ``count`` ACTIVE rows directly (bulk insert — fast path).
+
+        One transaction for the whole fill: the per-row repository write
+        path is exercised by the rows the tests add through the tools; the
+        fill only needs a populated ACTIVE store. Returns the row IDS
+        (plain strings — the ORM rows are detached after the commit).
+        """
+        from sqlmodel import Session
+
+        from daemon.repositories.project.models import CriticalNoteModel
+
+        now = datetime.now(timezone.utc).isoformat()
+        rows = [
+            CriticalNoteModel(
+                project_id=project_id,
+                source_agent="leader",
+                category="pattern",
+                priority=priority,
+                summary=f"Active fill note {i} unique token {i * 7 + 3}",
+                created_at=now,
+                updated_at=now,
+                last_reviewed_at=now,
+            )
+            for i in range(count)
+        ]
+        ids = [row.id for row in rows]
+        with Session(repo.engine) as session:
+            session.add_all(rows)
+            session.commit()
+        return ids
+
+    @staticmethod
+    def _snapshot(repo, project_id):
+        """Field-by-field snapshot of every row (id → row dict)."""
+        return {row.id: row.to_dict() for row in repo.list_critical_notes(project_id)}
+
+    @staticmethod
+    def _active_ids(repo, project_id):
+        return {
+            row.id
+            for row in repo.list_critical_notes(project_id)
+            if row.superseded_by_id is None
+        }
+
+    def test_cap_not_hit_when_a_tombstone_occupies_the_last_slot(
+        self, tools, repo, project_id
+    ):
+        """199 ACTIVE + 1 tombstone (200 TOTAL rows) → the add SUCCEEDS.
+
+        Under the old TOTAL-row count this was refused (200 >= 200): the
+        tombstone used to hold a cap slot forever.
+        """
+        rows = self._fill(repo, project_id, _MAX_ENTRIES)
+        old_id, new_id = rows[0], rows[1]
+        repo.supersede_critical_note(project_id, old_id, new_id)
+
+        # 200 rows exist, but only 199 hold a slot.
+        assert len(repo.list_critical_notes(project_id)) == _MAX_ENTRIES
+        assert len(self._active_ids(repo, project_id)) == _MAX_ENTRIES - 1
+
+        added = make_note(
+            tools,
+            project_id=project_id,
+            summary="Fresh note lands because the tombstone occupies no slot",
+        )
+        assert "error" not in added, added
+
+    def test_refusal_at_cap_names_only_active_rows(self, tools, repo, project_id):
+        """At the cap the add is REFUSED and every named candidate is ACTIVE."""
+        rows = self._fill(repo, project_id, _MAX_ENTRIES)
+        active_ids = set(rows)
+
+        refused = make_note(
+            tools,
+            project_id=project_id,
+            summary="A fresh note that must be refused at the cap",
+        )
+        assert "error" in refused
+        assert f"cap of {_MAX_ENTRIES}" in refused["error"]
+        named = re.findall(r"id=(\S+)", refused["error"])
+        assert named, refused["error"]
+        assert len(named) <= _MAX_EVICTION_CANDIDATES_NAMED
+        assert set(named) <= active_ids
+
+    def test_tombstone_is_never_named_as_eviction_candidate(
+        self, tools, repo, project_id
+    ):
+        """200 ACTIVE + 1 tombstone → the refusal names ACTIVE rows only.
+
+        The refusal must never send the caller to remove a row that
+        occupies no slot. The tombstone is backdated so that it WOULD
+        lead an oldest-first eviction ordering — the test discriminates:
+        a total-row pool names it, an ACTIVE-only pool never does.
+        """
+        from sqlmodel import Session
+
+        self._fill(repo, project_id, _MAX_ENTRIES)
+        retired = repo.add_critical_note(
+            project_id, source_agent="leader", category="pattern",
+            priority="medium", summary="The retired note that occupies no slot",
+        )
+        retired_id = retired.id
+        successor = repo.add_critical_note(
+            project_id, source_agent="leader", category="pattern",
+            priority="medium", summary="The successor of the retired note",
+        )
+        repo.supersede_critical_note(project_id, retired_id, successor.id)
+        # Backdate the tombstone — it predates every other row, so an
+        # oldest-first ordering would name it FIRST.
+        with Session(repo.engine) as session:
+            row = session.get(type(retired), retired_id)
+            row.created_at = "2020-01-01T00:00:00+00:00"
+            session.commit()
+        assert retired_id not in self._active_ids(repo, project_id)
+
+        refused = make_note(
+            tools,
+            project_id=project_id,
+            summary="Another fresh note that must be refused at the cap",
+        )
+        assert "error" in refused
+        named = re.findall(r"id=(\S+)", refused["error"])
+        assert named, refused["error"]
+        assert retired_id not in named, (
+            "a superseded tombstone must never be named as an eviction candidate"
+        )
+        assert set(named) <= self._active_ids(repo, project_id)
+
+    def test_superseded_row_frees_a_cap_slot_and_still_renders_struck_through(
+        self, tools, repo, project_id
+    ):
+        """Full arc: refused at cap → supersede one row → the SAME add lands.
+
+        The tombstone still renders struck-through in the list and the
+        list count stays the TOTAL row count (B3 — unchanged semantics).
+        """
+        rows = self._fill(repo, project_id, _MAX_ENTRIES)
+        old_id, new_id = rows[0], rows[1]
+        summary = "The note that only lands after a tombstone frees a slot"
+
+        refused = make_note(tools, project_id=project_id, summary=summary)
+        assert "error" in refused
+        assert f"cap of {_MAX_ENTRIES}" in refused["error"]
+
+        sup = tools["project_cn_supersede"].invoke(
+            {"project_id": project_id, "old_id": old_id, "new_id": new_id}
+        )
+        assert "error" not in sup, sup
+        assert sup["superseded_by_id"] == new_id
+
+        added = make_note(tools, project_id=project_id, summary=summary)
+        assert "error" not in added, added
+        assert added["id"] not in {old_id, new_id}
+
+        listed = tools["project_cn_list"].invoke({"project_id": project_id})
+        # B3: the list count is the TOTAL row count — superseded rows are
+        # listed (struck-through) by design.
+        assert listed["count"] == _MAX_ENTRIES + 1
+        tombstone = next(e for e in listed["entries"] if e["id"] == old_id)
+        assert tombstone["superseded"] is True
+        assert tombstone["display_summary"].startswith("~~")
+        assert new_id in tombstone["display_summary"]
+
+    def test_open_defect_row_is_never_auto_evicted(
+        self, tools, repo, project_id, monkeypatch
+    ):
+        """At the cap a refused add removes NOTHING — the live defect row included.
+
+        Removal paths, enumerated by reading the code:
+
+        1. ``repo.remove_critical_note`` — explicit ``project_cn_remove`` only.
+        2. ``repo.clear_superseded_by_pointers`` — ``project_cn_remove(cascade=True)`` only.
+        3. ``repo.delete(project_id)`` — the project-deletion cascade
+           (``sql_delete(CriticalNoteModel)``, repository.py:1570).
+
+        None of them may fire implicitly on a refused add (refuse-never-evict).
+        """
+        self._fill(repo, project_id, _MAX_ENTRIES - 1)
+        defect = repo.add_critical_note(
+            project_id, source_agent="leader", category="risk",
+            priority="critical",
+            summary="LIVE open defect: the ledger cap must never evict this row",
+        )
+        before = self._snapshot(repo, project_id)
+        assert len(before) == _MAX_ENTRIES
+
+        calls: list[str] = []
+        repo_type = type(repo)
+        for name in ("remove_critical_note", "clear_superseded_by_pointers", "delete"):
+            original = getattr(repo_type, name)
+
+            def make_spy(_name, _original):
+                def spy(self, *args, **kwargs):
+                    calls.append(_name)
+                    return _original(self, *args, **kwargs)
+                return spy
+
+            monkeypatch.setattr(repo_type, name, make_spy(name, original))
+
+        refused = make_note(
+            tools,
+            project_id=project_id,
+            summary="A note that must be refused at the cap",
+        )
+        assert "error" in refused
+        assert f"cap of {_MAX_ENTRIES}" in refused["error"]
+
+        # No removal path fired on the refused add.
+        assert calls == [], f"a removal path fired on a refused add: {calls}"
+
+        # EVERY row survives — field by field.
+        after = self._snapshot(repo, project_id)
+        assert set(after) == set(before)
+        for row_id, fields in before.items():
+            assert after[row_id] == fields, f"row {row_id} changed on a refused add"
+
+        # The live defect row keeps every field (never auto-evicted).
+        defect_after = repo.get_critical_note(project_id, defect.id)
+        assert defect_after is not None
+        assert defect_after.priority == "critical"
+        assert defect_after.summary == defect.summary
+        assert defect_after.superseded_by_id is None
+        assert defect_after.to_dict() == before[defect.id]
