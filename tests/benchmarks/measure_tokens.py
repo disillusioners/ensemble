@@ -1132,6 +1132,66 @@ def _write(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+# ---------------------------------------------------------------------------
+# M9 — the SINGLE receipt slimming transform (writer AND --slim-existing)
+# ---------------------------------------------------------------------------
+
+
+def _scrub_host_paths(obj: Any) -> Any:
+    """Replace absolute host paths with placeholders — the receipt carries SHAPE.
+
+    Emperor class a/b: the receipt set must contain ZERO absolute host paths.
+    The import guard's runtime assertion (``assert_import_guard``) is the real
+    evidence; the receipt only records the placeholder-shaped result.
+    """
+    if isinstance(obj, str):
+        wt = str(_REPO_ROOT)
+        if obj == wt:
+            return "<worktree>"
+        if obj.startswith(wt + os.sep):
+            return "<worktree>" + obj[len(wt) :]
+        for stale in STALE_TREE_PREFIXES:
+            if obj == stale:
+                return "<stale-tree>"
+            if obj.startswith(stale + os.sep):
+                return "<stale-tree>" + obj[len(stale) :]
+        if obj.startswith("/"):
+            # Any other absolute path (e.g. a scratch worktree from a prior
+            # capture) — collapse generically, never leak a host path.
+            return "<host-path>"
+        return obj
+    if isinstance(obj, dict):
+        return {key: _scrub_host_paths(value) for key, value in obj.items()}
+    if isinstance(obj, list):
+        return [_scrub_host_paths(value) for value in obj]
+    return obj
+
+
+def slim_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """M9 — slim a 1a snapshot. ONE function for the writer and --slim-existing.
+
+    DROP (redundant arrays):
+      * ``blueprint_per_role[*].tools_allow`` and
+        ``blueprint_real_set_per_role[*].tools_allow`` — duplicated per role
+        across both maps; ``capability`` + ``tools_allow_count`` retain the signal.
+      * ``blueprint_fallback_rate.corpus.ids_in_manifest_order`` — the ``entries``
+        count and the pinned manifest sha256 retain the corpus identity.
+
+    RETAIN: basis + provenance + import guard; per-role role/capability/
+    scope_off/scope_on tokens+chars+sha256 for BOTH bases + the delta; the
+    fallback/band aggregates incl. the per-corpus-text aggregates; the
+    fixture/corpus/calibration sha256s; FC9 + the byte-identical phase0 keys.
+    """
+    slim = json.loads(canonical_json(snapshot))  # deep copy via canonical form
+    for key in ("blueprint_per_role", "blueprint_real_set_per_role"):
+        for row in (slim.get(key) or {}).values():
+            row.pop("tools_allow", None)
+    corpus = (slim.get("blueprint_fallback_rate") or {}).get("corpus")
+    if isinstance(corpus, dict):
+        corpus.pop("ids_in_manifest_order", None)
+    return _scrub_host_paths(slim)
+
+
 def _print_summary(snapshot: dict[str, Any], label: str) -> None:
     print(f"=== QW0a {label} ===")
     print("schema tokens per role:")
@@ -1281,6 +1341,12 @@ def main(argv: list[str] | None = None) -> int:
         help="write the snapshot to this exact path (a normal run writes NOTHING)",
     )
     parser.add_argument(
+        "--slim-existing",
+        default=None,
+        metavar="PATH",
+        help="slim an already-committed receipt IN PLACE with the SAME transform the writer uses",
+    )
+    parser.add_argument(
         "--output-dir",
         default=None,
         help="write the snapshot to <dir>/phase1a_{baseline,current}_tokens.json",
@@ -1334,6 +1400,16 @@ def main(argv: list[str] | None = None) -> int:
         help="progressive-disclosure state for the 1a blueprint legs (default 1 = production default)",
     )
     args = parser.parse_args(argv)
+
+    # ---- M9: slim an existing receipt with the SAME writer transform --------
+    if args.slim_existing:
+        target = Path(args.slim_existing).expanduser().resolve()
+        before = target.stat().st_size
+        payload = json.loads(target.read_text(encoding="utf-8"))
+        _write(target, slim_snapshot(payload))
+        after = target.stat().st_size
+        print(f"slimmed {target}: {before} -> {after} bytes")
+        return 0
 
     mode = "baseline" if args.baseline else "current"
 
@@ -1430,7 +1506,10 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 6
-        _write(output_path, payload)
+        # M9: 1a receipts are ALWAYS emitted through the single slim transform.
+        # The phase0 shape stays byte-identical (no arrays/paths to slim).
+        emitted_payload = payload if args.write_phase0 else slim_snapshot(payload)
+        _write(output_path, emitted_payload)
         print(f"snapshot written to {output_path}")
         return 0
 
