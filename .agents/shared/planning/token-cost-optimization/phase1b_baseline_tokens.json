@@ -7,8 +7,8 @@
         "basis": "cl100k_base + o200k_base",
         "estimator": "tiktoken 0.12.0",
         "tokens": {
-          "cl100k_base": 427099,
-          "o200k_base": 431888
+          "cl100k_base": 427149,
+          "o200k_base": 431942
         }
       },
       "files": 62,
@@ -24,8 +24,8 @@
           "basis": "cl100k_base + o200k_base",
           "estimator": "tiktoken 0.12.0",
           "tokens": {
-            "cl100k_base": 55501,
-            "o200k_base": 55209
+            "cl100k_base": 55535,
+            "o200k_base": 55243
           }
         },
         "files": 12,
@@ -36,8 +36,8 @@
             "basis": "cl100k_base + o200k_base",
             "estimator": "tiktoken 0.12.0",
             "tokens": {
-              "cl100k_base": 14844,
-              "o200k_base": 14487
+              "cl100k_base": 14878,
+              "o200k_base": 14521
             }
           },
           "file": "git_diff/027_G5_site_diffs.txt.txt",
@@ -132,8 +132,8 @@
           "basis": "cl100k_base + o200k_base",
           "estimator": "tiktoken 0.12.0",
           "tokens": {
-            "cl100k_base": 98588,
-            "o200k_base": 99323
+            "cl100k_base": 98604,
+            "o200k_base": 99343
           }
         },
         "files": 17,
@@ -188,8 +188,8 @@
         "basis": "cl100k_base + o200k_base",
         "estimator": "tiktoken 0.12.0",
         "tokens": {
-          "cl100k_base": 14844,
-          "o200k_base": 14487
+          "cl100k_base": 14878,
+          "o200k_base": 14521
         }
       },
       "file": "git_diff/027_G5_site_diffs.txt.txt",
@@ -276,7 +276,8 @@
   "compactor": {
     "entrypoint": null,
     "error": null,
-    "note": "baseline mode \u2014 the compactor is deliberately not invoked",
+    "mode": "baseline",
+    "note": "before-side only \u2014 the compactor is not imported in baseline mode",
     "present": false
   },
   "corpus": {
@@ -294,11 +295,11 @@
       "tracked": 62,
       "untracked": []
     },
-    "manifest": "/home/nea/ensemble-src-wt-tc-p1b/tests/benchmarks/fixtures/output_compactor/manifest.json",
-    "manifest_sha256": "c21b4d803ee3ef1769f09703fb1c82a641a79524ddb25709223607a496f6e85d",
+    "manifest": "tests/benchmarks/fixtures/output_compactor/manifest.json",
+    "manifest_sha256": "17f273bab7932c59d2970b45347bcd96091ec078fa14093d225fd58c8835d646",
     "manifest_version": 1,
     "note": "",
-    "path": "/home/nea/ensemble-src-wt-tc-p1b/tests/benchmarks/fixtures/output_compactor",
+    "path": "tests/benchmarks/fixtures/output_compactor",
     "per_family_entry_counts": {
       "git_diff": 12,
       "grep": 11,
@@ -361,12 +362,14 @@
         "locations": []
       },
       "host_port": {
-        "classifier": "P1(host+ext-aware)/P2(word port)/P3(port-context paren)/orphan-host",
-        "filtered_source_line_anchors": 2202,
         "hit_count": 0,
         "locations": []
       },
       "ipv4": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "orphan_host_port": {
         "hit_count": 0,
         "locations": []
       },
@@ -375,6 +378,10 @@
         "locations": []
       },
       "uuid": {
+        "hit_count": 0,
+        "locations": []
+      },
+      "word_form_port": {
         "hit_count": 0,
         "locations": []
       }
@@ -489,17 +496,18 @@
     }
   },
   "tree_resolution": {
-    "expected_prefix": "/home/nea/ensemble-src-wt-tc-p1b",
+    "expected_prefix": ".",
     "modules": {
       "daemon.tools._tail_truncate": {
-        "resolved": "/home/nea/ensemble-src-wt-tc-p1b/daemon/tools/_tail_truncate.py",
+        "resolved": "daemon/tools/_tail_truncate.py",
         "sha256": "89eda48f5bc258a478420f72def5eea0a17825e43b0d96d59cfd82089380a7f9",
         "status": "ok"
       }
     },
     "passed": true,
+    "stale_prefix_count": 1,
     "stale_prefixes": [
-      "/home/nea/ensemble-src"
+      "<stale-tree>"
     ]
   }
 }
