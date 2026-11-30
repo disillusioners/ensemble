@@ -1,0 +1,90 @@
+.....EEEE............................................................... [ 18%]
+.........................s.............................................. [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+...s.................................................................... [ 90%]
+........................................                                 [100%]
+=========================== short test summary info ============================
+ERROR tests/unit/test_context7_builtin.py::TestContext7Bootstrap::test_bootstrap_creates_context7_server
+ERROR tests/unit/test_context7_builtin.py::TestContext7Bootstrap::test_bootstrap_context7_schema_carries_the_env_fields
+ERROR tests/unit/test_context7_builtin.py::TestContext7Bootstrap::test_bootstrap_context7_config_matches_base
+ERROR tests/unit/test_context7_builtin.py::TestContext7Bootstrap::test_schema_drift_refreshes_config
+394 passed, 2 skipped, 4 errors in 43.16s
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
+  warnings.warn(
+<canonical-venv>:96: PytestWarning: (rm_rf) error removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0/data
+<class 'OSError'>: [Errno 39] Directory not empty: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0/data'
+  warnings.warn(
+<canonical-venv>:96: PytestWarning: (rm_rf) error removing <scratch><uuid>/test_an_enabled_boot_leaves_a_0
+<class 'OSError'>: [Errno 39] Directory not empty: '<scratch><uuid>/test_an_enabled_boot_leaves_a_0'
+  warnings.warn(
+<canonical-venv>:96: PytestWarning: (rm_rf) error removing <scratch><uuid>
+<class 'OSError'>: [Errno 39] Directory not empty: '<scratch><uuid>'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data'
+  warnings.warn(
+<canonical-venv>:103: PytestWarning: (rm_rf) unknown function <built-in function scandir> when removing <scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records:
+<class 'PermissionError'>: [Errno 1] Operation not permitted: '<scratch><uuid>/test_the_pinned_sequence_end_t0/data/wedge-captures/boot-records'
+  warnings.warn(

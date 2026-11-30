@@ -1,0 +1,1897 @@
+G8 — S1 per-hit detail for every hit OUTSIDE the pre-existing .agents/ noise
+HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char excerpt
+(the .agents/ pre-existing corpus — historical tracking files + receipts — is covered in full by
+ G8_s1_file_aggregates.txt; those hits are pre-existing and not introduced by this lane)
+
+[C4] .kilo/plans/1780816788036-quick-engine.md:29: context_key: <uuid>
+[C4] .kilo/plans/1780816788036-quick-engine.md:41: context_key: <uuid>
+[C2] CHANGELOG.md:153: - Runbook path defect (R1) — `docs/runbooks/dump-lane-health-probe.md` §1 and §4 pointed at `cd <abs-path>`,
+[C3] CHANGELOG.md:775: - **docs/deployment.md (1048L)** — opens with a one-page quick start (fresh macOS box → launchd-supervised, health-check
+[C4] CHANGELOG.md:1420: - **R3 follow-up ticket (filed-not-closed):** auth does NOT close the forge-source lane — a stolen `jobs:write` bearer c
+[C4] LESSONS/instance-06f500af-stuck-waiting-children-2026-06-26.md:12: Instance `<uuid>` (leader) is stuck in
+[C4] LESSONS/instance-06f500af-stuck-waiting-children-2026-06-26.md:14: watcher** (`<uuid>`) keyed on
+[C4] LESSONS/instance-06f500af-stuck-waiting-children-2026-06-26.md:31: <uuid> | status=waiting_children | version=13
+[C4] LESSONS/instance-06f500af-stuck-waiting-children-2026-06-26.md:51: watch_id        = <uuid>
+[C4] LESSONS/instance-06f500af-stuck-waiting-children-2026-06-26.md:53: target_instance = <uuid>
+[C4] LESSONS/instance-06f500af-stuck-waiting-children-2026-06-26.md:261: WHERE watch_id = '<uuid>';
+[C4] LESSONS/instance-06f500af-stuck-waiting-children-2026-06-26.md:270: WHERE instance_id = '<uuid>';
+[C3] README.md:63: curl http://<host>:<port>/api/health
+[C3] README.md:81: curl http://<host>:<port>/api/agents
+[C3] README.md:84: curl -X POST http://<host>:<port>/api/instances \
+[C3] README.md:89: curl -X POST http://<host>:<port>/api/instances/{instance_id}/messages \
+[C3] README.md:94: curl http://<host>:<port>/api/instances/{instance_id}/messages
+[C3] README.md:97: curl http://<host>:<port>/api/instances/{instance_id}/events
+[C3] README.md:259: **Interactive API docs:** http://<host>:<port>/docs (Swagger UI)
+[C3] README.md:317: > **Start here to deploy:** [docs/deployment.md](docs/deployment.md) opens with a **one-page quick start** that takes a 
+[C1] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:6: **Worktree**: `<worktree>` (branch `feature/selectable-models-default`, tip `94cf54c5`
+[C2] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:6: **Worktree**: `<worktree>` (branch `feature/selectable-models-default`, tip `94cf54c5`
+[C3] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:8: **LLM Guard**: `OPENAI_BASE_URL=http://<host>:<port>` (dead local port — no external LLM call)
+[C3] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:25: OPENAI_BASE_URL=http://<host>:<port>
+[C1] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:31: WORKTREE=<worktree>
+[C2] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:31: WORKTREE=<worktree>
+[C1] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:32: DATA_DIR=<worktree>/data_seldef_b
+[C2] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:32: DATA_DIR=<worktree>/data_seldef_b
+[C1] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:41: | venv isolation | OK | `DAEMON_FILE=<worktree>/daemon/__init__.py` (verified BEFORE a
+[C2] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:41: | venv isolation | OK | `DAEMON_FILE=<worktree>/daemon/__init__.py` (verified BEFORE a
+[C1] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:89: File "<worktree>/daemon/services/instance_lifecycle.py", line 1966, in spawn_instance
+[C2] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:89: File "<worktree>/daemon/services/instance_lifecycle.py", line 1966, in spawn_instance
+[C1] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:91: File "<worktree>/daemon/tools/instance.py", line 5161, in create_instance_tools
+[C2] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:91: File "<worktree>/daemon/tools/instance.py", line 5161, in create_instance_tools
+[C1] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:93: File "<worktree>/daemon/tools/compare_tools.py", line 1203, in create_compare_tools
+[C2] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:93: File "<worktree>/daemon/tools/compare_tools.py", line 1203, in create_compare_tools
+[C1] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:95: File "<worktree>/daemon/tools/compare_tools.py", line 1169, in _verify_vision_allowed
+[C2] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:95: File "<worktree>/daemon/tools/compare_tools.py", line 1169, in _verify_vision_allowed
+[C3] RESULTS/2026-09-27-seldef-boot-b-scenario-strict-no-vision.md:104: - `OPENAI_BASE_URL=http://<host>:<port>` was the active config (proving the LLM guard was in place)
+[C3] SCHEDULER_PLAN.md:220: curl -X POST http://<host>:<port>/sources \
+[C3] SCHEDULER_PLAN.md:236: curl -X POST http://<host>:<port>/sources \
+[C5] agents/blueprinter/tools_note.md:10: | `blueprint_get(blueprint_id?, slug?, project_id?)` | Phase 1 — load the current content and metadata of a blueprint be
+[C5] agents/blueprinter/tools_note.md:26: | `blueprint_get_pending_count(project_id?)` | Scan / trigger logic — read-only count of unprocessed pending records (st
+[C5] agents/blueprinter/tools_note.md:28: I treat the claim/acknowledge tools as part of the write surface — they affect project state — so the rate-limit check a
+[C5] agents/blueprinter/workflow.md:14:    - Call `blueprint_get(blueprint_id)`. If the blueprint is missing, inactive, or doesn't belong to this project → no-o
+[C5] agents/blueprinter/workflow.md:25: 1. **Call `blueprint_get_pending_count(project_id)`**.
+[C3] agents/gaia/workflow.md:98:   center_url: "ws://<host>:<port>/api/mcps-gateway/ws"   # localhost pilot form — path is mandatory
+[C3] agents/gaia/workflow.md:174: curl -fsS http://<host>:<port>/livez
+[C3] agents/gaia/workflow.md:181:      http://<host>:<port>/api/mcps-gateway/ws | head -n 5
+[C1] agents/giter/rule.md:91: - Reconcile sweep = crash backstop ONLY: remove ONLY strays that are merged AND clean; adopt-or-flag anything dirty or u
+[C1] agents/giter/workflow.md:98: Reconcile = CRASH BACKSTOP only, never a routine sweep: list --porcelain; remove ONLY strays that are merged AND clean; 
+[C3] agents/maintenancer/ROLLOUT.md:161: curl -s -X POST http://<host>:<port>/api/instances/<id>/pause
+[C3] agents/maintenancer/ROLLOUT.md:179: docker run -d --name pg-preflight -e POSTGRES_PASSWORD=test -p 55432:<pg-port> postgres:16
+[C3] agents/maintenancer/ROLLOUT.md:192: curl -s -X POST http://<host>:<port>/api/instances/<id>/message \
+[C3] agents/maintenancer/ROLLOUT.md:273: curl -s -X POST http://<host>:<port>/api/instances \
+[C3] agents/maintenancer/ROLLOUT.md:281: curl -s http://<host>:<port>/api/instances/<id>/tools | jq '.resolved | sort'
+[C3] agents/maintenancer/ROLLOUT.md:292: curl -s http://<host>:<port>/api/instances/<id>/messages | jq '.[-1].content'
+[C3] agents/maintenancer/ROLLOUT.md:317: curl -s -X POST http://<host>:<port>/api/instances \
+[C3] agents/maintenancer/ROLLOUT.md:323: curl -s http://<host>:<port>/api/instances/<worker-id>/messages | jq '.[-1].content'
+[C2] agents/maintenancer/skills-template/run-report-writer.md:24: - PRIMARY: shell out to `<canonical-venv>` using the run-identity helper; bare `python3` fails on
+[C2] agents/maintenancer/workflow.md:84: 1. **Parse the trigger; carry the token.** At run start, parse the `trigger:` token from the dispatch message (`trigger:
+[C3] agents/tester/skills-template/test-pack-execution.md:69: - MOCK_ENDPOINT=http://<host>:<port>   # fast local mock, was real service
+[C3] agents/tester/workflow.md:483: - MOCK_ENDPOINT=http://<host>:<port>   # fast local mock, was real service
+[C3] backup/agents/tester/skills-template/test-pack-execution.md:68: - MOCK_ENDPOINT=http://<host>:<port>   # fast local mock, was real service
+[C3] backup/agents/tester/tools_note.md:12: opencode must be running at `http://<host>:<port>`. My entire execution model depends on it.
+[C3] backup/agents/tester/workflow.md:449: - MOCK_ENDPOINT=http://<host>:<port>   # fast local mock, was real service
+[C3] daemon/_redact.py:30: 5. **Bare IPv4:port literals** — ``<ipv4>:<pg-port>`` → ``***:***``
+[C3] daemon/_redact.py:35: ``postgres.internal:<pg-port>``) are NOT masked — indistinguishable from
+[C3] daemon/constants.py:461: # PG16 <host>:<port>, lane HEAD 4cc63574a, 2026-10-29; raw evidence
+[C4] daemon/manager.py:5092:             _SYSTEM_DEFAULT_PID = "<uuid>"
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:11: -- NAMESPACE_DNS = <uuid>
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:12: -- Result: <uuid>
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:14: -- Full queue_id: sys-fifo-<uuid>
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:30:     '<uuid>',
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:58:     'sys-fifo-<uuid>',
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:59:     '<uuid>',
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:75: SET project_id = '<uuid>'
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:81: SET project_id = '<uuid>'
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:87: SET project_id = '<uuid>'
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:95:     (SELECT queue_id FROM job_queues WHERE project_id = '<uuid>' AND queue_name_lower = 's
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:96:     'sys-fifo-<uuid>'
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:98: WHERE project_id = '<uuid>'
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:104:     (SELECT queue_id FROM job_queues WHERE project_id = '<uuid>' AND queue_name_lower = 's
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:105:     'sys-fifo-<uuid>'
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:107: WHERE project_id = '<uuid>'
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:121: WHERE project_id = '<uuid>'
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:123:     (SELECT queue_id FROM job_queues WHERE project_id = '<uuid>' AND queue_name_lower = 's
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:124:     'sys-fifo-<uuid>'
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:129: WHERE project_id = '<uuid>'
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:131:     (SELECT queue_id FROM job_queues WHERE project_id = '<uuid>' AND queue_name_lower = 's
+[C4] daemon/migrations/versions/20260424_000001_backfill_null_project_ids.sql:132:     'sys-fifo-<uuid>'
+[C4] daemon/models/message.py:275:                 "job_id": "<uuid>",
+[C5] daemon/routers/blueprints.py:287:             then fetches the live record via ``blueprint_get``.
+[C5] daemon/routers/blueprints.py:446:                 "Read the blueprint via blueprint_get, explore its area, "
+[C5] daemon/services/_blueprint_scope.py:1: """Phase 1a — blueprint SCOPE-TRIM for roles WITHOUT ``blueprint_get``.
+[C5] daemon/services/_blueprint_scope.py:3: A role that cannot call ``blueprint_get`` receives the whole matched blueprint
+[C5] daemon/services/_blueprint_scope.py:434:     ``blueprint_get`` while the gate says it does not. Such a role is NEVER
+[C5] daemon/services/_blueprint_scope.py:788:       ``blueprint_get`` pointer.
+[C5] daemon/services/blueprint_job_helper.py:68:             ``blueprint_get(blueprint_id)`` to fetch the live record at
+[C5] daemon/services/blueprint_job_helper.py:93:         # fetches the live record via blueprint_get(blueprint_id) at the
+[C4] daemon/services/blueprint_scan_service.py:40: _SYSTEM_DEFAULT_PID = "<uuid>"
+[C5] daemon/services/context_messages.py:147: #: ~200-char summary and a ``blueprint_get`` pointer per matched blueprint.
+[C5] daemon/services/context_messages.py:162: #: WITHOUT ``blueprint_get``.
+[C5] daemon/services/context_messages.py:2314: def _agent_has_blueprint_get(agent_meta: Any) -> bool:
+[C5] daemon/services/context_messages.py:2315:     """QW3 — does the recipient agent expose a ``blueprint_get`` tool?
+[C5] daemon/services/context_messages.py:2318:     via ``blueprint_get``; emitting that pointer to an agent that lacks the
+[C5] daemon/services/context_messages.py:2333:     return "blueprint" in lowered or "blueprint_get" in lowered
+[C5] daemon/services/context_messages.py:2394:         "blueprint_get(<id>) for full content:"
+[C5] daemon/services/context_messages.py:2431:     and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
+[C5] daemon/services/context_messages.py:2432:     agent pulls full content on demand via ``blueprint_get(id)``. Setting
+[C5] daemon/services/context_messages.py:2435:     Phase 1a: a role WITHOUT ``blueprint_get`` cannot pull anything on
+[C5] daemon/services/context_messages.py:2449:     # actually call blueprint_get; otherwise render the full verbatim block
+[C5] daemon/services/context_messages.py:2453:     has_tool = _agent_has_blueprint_get(agent_meta)
+[C4] daemon/services/instance_lifecycle.py:2015:                     "Instance IDs must be valid UUIDs like '<uuid>'"
+[C4] daemon/services/maintenance.py:378: MAINTENANCE_SYSTEM_PROJECT_ID = "<uuid>"
+[C3] daemon/services/port_ownership.py:25: bound to <host>:<port> contend for the same socket), other hosts keep
+[C4] daemon/services/secret_persistence_scrub.py:531:         _marker_template = mint_marker("<uuid>")
+[C4] daemon/services/skill_ab_disposition_manifest.py:244:             "anomaly:<uuid>",
+[C4] daemon/services/skill_ab_disposition_manifest.py:270:             "anomaly:<uuid>",
+[C4] daemon/services/skill_ab_disposition_manifest.py:321:             "anomaly:<uuid>",
+[C4] daemon/services/skill_ab_disposition_manifest.py:322:             "anomaly:<uuid>",
+[C4] daemon/services/skill_ab_disposition_manifest.py:323:             "anomaly:<uuid>",
+[C4] daemon/services/skill_ab_disposition_manifest.py:350:         evidence=("anomaly:<uuid>",),
+[C3] daemon/services/vscode_server_manager.py:164:     # "HTTP server listening on http://<host>:<port>"
+[C5] daemon/tools/_tool_registry.py:1843:     "blueprint_get",
+[C5] daemon/tools/_tool_registry.py:1844:     "blueprint_get_pending_count",
+[C5] daemon/tools/blueprint.py:34: blueprint_get() retrieves a specific blueprint by ID or slug.
+[C5] daemon/tools/blueprint.py:124:     # 2. blueprint_get — retrieve by ID or slug
+[C5] daemon/tools/blueprint.py:129:     async def blueprint_get(
+[C5] daemon/tools/blueprint.py:156:                 logger.warning("blueprint_get by id failed: %s", e, exc_info=True)
+[C5] daemon/tools/blueprint.py:173:                 logger.warning("blueprint_get by slug failed: %s", e, exc_info=True)
+[C5] daemon/tools/blueprint.py:544:     # 9. blueprint_get_pending_count — read-only, available to ALL agents
+[C5] daemon/tools/blueprint.py:549:     async def blueprint_get_pending_count(
+[C5] daemon/tools/blueprint.py:574:             logger.warning("blueprint_get_pending_count failed: %s", e, exc_info=True)
+[C5] daemon/tools/blueprint.py:625:         blueprint_get,
+[C5] daemon/tools/blueprint.py:632:         blueprint_get_pending_count,
+[C3] daemon/tools/system.py:31: (``<cred-url>host:<pg-port>/db`` → ``<cred-url>host:<pg-port>/db``)
+[C3] docker-compose.test.yml:22: #   <cred-url><host>:<pg-port>/ensemble_test
+[C3] docker-compose.test.yml:33:       - "5432:<pg-port>"
+[C3] docs/api-reference.md:8: http://<host>:<port>
+[C3] docs/api-reference.md:18: - Swagger UI: `http://<host>:<port>/docs`
+[C3] docs/api-reference.md:19: - ReDoc: `http://<host>:<port>/redoc`
+[C1] docs/architecture/metrics-fe-charts.md:5: > **Lane:** `feature/central-metrics-v1` (worktree `<worktree>`).
+[C2] docs/architecture/metrics-fe-charts.md:5: > **Lane:** `feature/central-metrics-v1` (worktree `<worktree>`).
+[C1] docs/architecture/metrics-query-api.md:5: > **Lane:** `feature/central-metrics-v1` (worktree `<worktree>`).
+[C2] docs/architecture/metrics-query-api.md:5: > **Lane:** `feature/central-metrics-v1` (worktree `<worktree>`).
+[C3] docs/architecture/metrics-query-api.md:390: | `<host>:<port>/metrics` (the listener) | Prometheus exposition **text** | a Prometheus server scraping loopback |
+[C1] docs/architecture/metrics-query-contract.md:4: Lane: `feature/central-metrics-v1` (worktree `<worktree>`)
+[C2] docs/architecture/metrics-query-contract.md:4: Lane: `feature/central-metrics-v1` (worktree `<worktree>`)
+[C4] docs/bugs/agent-call-wrong-tool-spawn-session.md:5:   "project_id": "<uuid>”
+[C4] docs/bugs/child-completion-report-lost-cross-dispatcher-jobqueue-vs-workerpool.md:15: The parent instance `<uuid>` produced a final response that referenced a child whose compl
+[C4] docs/bugs/child-completion-report-lost-cross-dispatcher-jobqueue-vs-workerpool.md:37: ### Parent instance: `<uuid>`
+[C4] docs/bugs/child-completion-report-lost-cross-dispatcher-jobqueue-vs-workerpool.md:69:  <uuid> | internal_report:70f8d93a:b710056d (GITER)       | completed | completion_report
+[C4] docs/bugs/child-completion-report-lost-cross-dispatcher-jobqueue-vs-workerpool.md:70:  <uuid> | internal_report:215b0bab:48f15410 (DEVELOPER)       | completed | completion_rep
+[C4] docs/bugs/child-completion-report-lost-cross-dispatcher-jobqueue-vs-workerpool.md:75: ### LangGraph checkpoint state — final (step=18, `<uuid>`)
+[C4] docs/bugs/child-completion-report-lost-cross-dispatcher-jobqueue-vs-workerpool.md:106: Many checkpoint blobs exist with `checkpoint_id=<uuid>, step=18, source=loop`. They have w
+[C4] docs/bugs/child-completion-report-lost-under-concurrent-task-processing.md:39: ### Concrete timeline from `<uuid>`
+[C4] docs/bugs/child-completion-report-lost-under-concurrent-task-processing.md:81: - `checkpoint_id=<uuid>`
+[C4] docs/bugs/child-completion-report-lost-under-concurrent-task-processing.md:82: - `task_id=<uuid>`
+[C4] docs/bugs/context-dir-empty-after-rag-call.md:73: The path in question is `<abs-path>
+[C4] docs/bugs/defer-queue-and-job-task-seam-bugs.md:7: **Reproduction:** `logs/dev_run.log` (job `<uuid>`, instance `3a9ddb63-9223-41e6-9efa-42b5
+[C4] docs/bugs/defer-queue-and-job-task-seam-bugs.md:222:   job_id          = <uuid>
+[C4] docs/bugs/defer-queue-and-job-task-seam-bugs.md:223:   instance_id     = <uuid>
+[C4] docs/bugs/defer-queue-and-job-task-seam-bugs.md:228:   work_id      = <uuid>
+[C4] docs/bugs/defer-queue-and-job-task-seam-bugs.md:230:   instance_id  = <uuid>
+[C4] docs/bugs/defer-queue-and-job-task-seam-bugs.md:231:   message_id   = <uuid>
+[C4] docs/bugs/defer-queue-and-job-task-seam-bugs.md:236:   instance_id  = <uuid>
+[C4] docs/bugs/leader-completed-while-tester-child-still-running.md:35: Leader instance `<uuid>` (agent `leader`, project `83da04de-...`, FIFO queue)
+[C4] docs/bugs/leader-completed-while-tester-child-still-running.md:37: `<uuid>` (`test-skill-search-interval`), was still running.
+[C4] docs/bugs/leader-completed-while-tester-child-still-running.md:264: **No.** `<uuid>` (leader, project `…`, parallel queue) ran
+[C4] docs/bugs/leader-completed-while-tester-child-still-running.md:397: WHERE target_instance_id = '<uuid>'
+[C4] docs/bugs/leader-completed-while-tester-child-still-running.md:410: WHERE instance_id IN ('<uuid>',
+[C4] docs/bugs/leader-completed-while-tester-child-still-running.md:411:                       '<uuid>',
+[C4] docs/bugs/leader-completed-while-tester-child-still-running.md:412:                       '<uuid>');
+[C4] docs/bugs/leader-completed-while-tester-child-still-running.md:419: WHERE instance_id = '<uuid>'
+[C4] docs/bugs/parent-stuck-waiting-children-orphan-error-report.md:12: **Discovery:** Production incident 2026-06-25 21:15–04:15 UTC. Root instance `<uuid>` stuc
+[C4] docs/bugs/parent-stuck-waiting-children-orphan-error-report.md:30: Root instance: `<uuid>` (leader, project `<uuid>`)
+[C4] docs/bugs/parent-stuck-waiting-children-orphan-error-report.md:40: | `message_queue` | root queue | 1 row in `ready`: `<uuid>` |
+[C4] docs/bugs/parent-stuck-waiting-children-orphan-error-report.md:302: The orphan `message_queue` row for `<uuid>` (message id `c441c215-7deb-4298-86de-d0607be6d
+[C4] docs/bugs/pause-during-report-turn-orphans-message-jobitem.md:9: **Discovery:** Production incident 2026-08-01 01:09–10:29 UTC. Leader instance `<uuid>` pa
+[C4] docs/bugs/pause-during-report-turn-orphans-message-jobitem.md:33: Root instance: `<uuid>` (leader, project `<uuid>`, FIFO queu
+[C4] docs/bugs/pause-during-report-turn-orphans-message-jobitem.md:276:  WHERE job_id = '<uuid>'
+[C4] docs/bugs/pause-during-report-turn-orphans-message-jobitem.md:279:  WHERE lock_id = '<uuid>';
+[C4] docs/bugs/pause-during-report-turn-orphans-message-jobitem.md:295:  WHERE instance_id = '<uuid>'
+[C4] docs/bugs/pause-during-report-turn-orphans-message-jobitem.md:311:  WHERE instance_id = '<uuid>'
+[C4] docs/bugs<abs-path>-instance-premature-completion-on-pending-message.md:10: **Production job:** `<uuid>`
+[C4] docs/bugs<abs-path>-instance-premature-completion-on-pending-message.md:11: **Production instance:** `<uuid>` (jober, root)
+[C4] docs/bugs<abs-path>-instance-premature-completion-on-pending-message.md:40: 17:28:31 - daemon.services.instance_lifecycle - Spawning instance <uuid> (agent=developer,
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:32: Leader instance `<uuid>` (agent `leader`) and its direct child
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:33: tester `<uuid>` (agent `tester`) are both stuck at
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:264: WHERE instance_id = '<uuid>';
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:269: WHERE instance_id = '<uuid>';  -- returned 0
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:271: WHERE instance_id = '<uuid>';  -- returned 0
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:276: WHERE instance_id = '<uuid>';
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:288:   '<uuid>',
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:289:   '<uuid>'
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:305: WHERE instance_id = '<uuid>';
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:309: WHERE instance_id = '<uuid>';
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:311: WHERE instance_id = '<uuid>';
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:313: WHERE thread_id = '<uuid>';
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:318: WHERE parent_id = '<uuid>'
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:325:   '<uuid>',  -- tester
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:326:   '<uuid>'   -- leader
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:335:     '<uuid>',
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:336:     '<uuid>',
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:337:     '<uuid>'
+[C4] docs/bugs/tester-stuck-waiting-children-orphaned-idle-worker.md:354:     WHERE thread_id = '<uuid>'
+[C3] docs/configuration/rag-configuration.md:9: | `LIGHTRAG_HOST` | Yes | — | LightRAG server URL (e.g., `http://<host>:<port>`) |
+[C3] docs/configuration/rag-configuration.md:37: export LIGHTRAG_HOST=http://<host>:<port>
+[C3] docs/configuration/rag-configuration.md:62: curl http://<host>:<port>/api/health
+[C3] docs/configuration/rag-configuration.md:106: ERROR: Cannot connect to http://<host>:<port>
+[C3] docs/configuration/rag-configuration.md:111: curl http://<host>:<port>/api/health
+[C3] docs/deployment.md:16: **What you get:** the Ensemble daemon under **launchd** (auto-restart on crash, survives logout/reboot), serving the API
+[C3] docs/deployment.md:26: | PostgreSQL | server + client on `<host>:<pg-port>` |
+[C3] docs/deployment.md:97: curl -fsS http://<host>:<port>/livez     # FULL URL — curl 8.4.0 rejects the ':9797/livez' short form
+[C3] docs/deployment.md:98: curl -fsS http://<host>:<port>/readyz
+[C3] docs/deployment.md:189:         daemon1["ensemble-prod · <host>:<port> ONLY · NOT publicly exposed — loopback only"]
+[C3] docs/deployment.md:201:         db2[("k8s psql18 via LB <host>:<pg-port> · ensemble_prod")]
+[C3] docs/deployment.md:203:         daemon3["demo · <host>:<port> · ensemble_demo"]
+[C3] docs/deployment.md:224:         sshtunnel["ssh -L 9797:<host>:<port> -L 7979:<host>:<port> ensemble-local"]
+[C3] docs/deployment.md:241: | **DB (name + location)** | local PG `ensemble_dev` | local PG `ensemble_demo` (⚠️ rehearsal note: the demo-era checkpo
+[C3] docs/deployment.md:258:   ssh -L 9797:<host>:<port> -L 7979:<host>:<port> ensemble-local
+[C3] docs/deployment.md:476: curl -s http://<host>:<port>/livez   # expect version bump
+[C2] docs/deployment.md:485: cd ~/ensemble-src && sudo env ENSEMBLE_INSTALL_LIVE=1 make uninstall INSTALL_DIR='<abs-path>'
+[C3] docs/deployment.md:622: curl -fsS http://<host>:<port>/livez                          # what version is actually serving?
+[C3] docs/deployment.md:650: curl -s http://<host>:<port>/livez; echo
+[C3] docs/deployment.md:651: curl -s http://<host>:<port>/readyz; echo
+[C3] docs/deployment.md:678: **6.7.4 Verify.** `launchctl print gui/$(id -u)/com.ensemble.prod | head -20` (the printed pid is the **launcher's** — t
+[C3] docs/deployment.md:722: - [ ] 1.1 Live daemon healthy: record `launchctl print gui/$(id -u)/com.ensemble.prod | grep -E 'state|pid'` (expect sta
+[C3] docs/deployment.md:796: - [ ] 4.2 `curl -s http://<host>:<port>/livez` → 200. **Era caveat (rehearsal-c F2, proven): version strings COLLIDE ac
+[C3] docs/deployment.md:797: - [ ] 4.3 `curl -s http://<host>:<port>/readyz` → all-green. **Component set:** `database`, `queue_freshness`, `service
+[C3] docs/deployment.md:1058: | 4 | `curl -fsS http://<host>:<port>/livez` | `{"status":"alive", …}` (version string is not a release ID — §10) |
+[C3] docs/deployment.md:1059: | 5 | `curl -fsS http://<host>:<port>/readyz` | `status: ready` — components `database`, `queue_freshness`, `services`,
+[C3] docs/development.md:87: The Angular dev server runs on **port 4199** and proxies API calls to the backend at `<host>:<port>` via `proxy.conf.js
+[C3] docs/development.md:489: Start the server, then visit: http://<host>:<port>/docs
+[C3] docs/development.md:545: Verify `frontend/proxy.conf.json` points to `<host>:<port>` and backend is running.
+[C3] docs/features/IMPLEMENTATION.md:96: curl -X POST http://<host>:<port>/api/tasks \
+[C3] docs/features/IMPLEMENTATION.md:117: curl -X POST http://<host>:<port>/api/tasks \
+[C3] docs/features/IMPLEMENTATION.md:140: curl http://<host>:<port>/api/tasks/task-uuid
+[C3] docs/features/IMPLEMENTATION.md:159: curl "http://<host>:<port>/api/tasks?status=pending&project_id=project-uuid&limit=20"
+[C3] docs/features/IMPLEMENTATION.md:238: curl -X DELETE http://<host>:<port>/api/tasks/task-uuid
+[C3] docs/features/IMPLEMENTATION.md:242: curl -X DELETE http://<host>:<port>/api/tasks/task-uuid
+[C3] docs/features/IMPLEMENTATION.md:251: curl -N http://<host>:<port>/api/tasks/task-uuid/events \
+[C2] docs/guidelines/README.md:110: docs lane; the scratch dir (`<abs-path>`) is
+[C1] docs/guidelines/README.md:159: `<worktree>`) except where marked `UNVERIFIED:` inline.
+[C1] docs/guidelines/guideline-memoir-reflection-lane.md:50: **Status: draft** (2026-11-13); verified against the v0.30.0-era tree (origin/latest @ `ee2b46d3b`, worktree `ensemble-s
+[C4] docs/guidelines/guideline-pok-durable-vs-rolling-state.md:190: draft — authored 2026-11-17 by the pok-cap-curator lane's TASK-3 executor; the v2 write-time bar was folded in 2026-11-2
+[C4] docs/guidelines/guideline-pok-durable-vs-rolling-state.md:210: - Critical note (doctrine): `<uuid>` — "DOCTRINE — POK holds DURABLE operating knowledge o
+[C1] docs/guidelines/guideline-pok-durable-vs-rolling-state.md:212: - Lane commission: tracked via shared_meta_kv claim `wt.claim.pok-cap-curator` (worktree `<worktree>`, bran
+[C2] docs/incidents/2026-09-28-promote-cgroup-teardown.md:9: **Source of truth (READ-ONLY):** `<abs-path>`
+[C2] docs/incidents/2026-09-28-promote-cgroup-teardown.md:130:   `<abs-path>`
+[C4] docs/investigation/queue-retry-bug-2026-04-08.md:31: - **Message ID**: `<uuid>`
+[C4] docs/investigation/queue-retry-bug-2026-04-08.md:32: - **Child Instance**: `<uuid>` (spawned by leader)
+[C1] docs/investigations/2026-10-18-o8-stale-subprocess-sweep-and-killmode-audit.md:4: **Worktree:** `<worktree>` @ `feature/resource-cost-control`.
+[C3] docs/investigations/checkpoint_migration_reference.py:130:     PG_DSN = "<cred-url><host>:<pg-port>/ensemble_test"
+[C4] docs/investigations/phase2-task10-checkpoint-compatibility.md:250: Tested on `thread_id=<uuid>` (40 checkpoints, 72 writes):
+[C3] docs/job-queue.md:93: curl -X POST http://<host>:<port>/api/jobs \
+[C3] docs/job-queue.md:332: curl -X POST http://<host>:<port>/api/projects/my-project/queues \
+[C3] docs/job-queue.md:453: curl -X POST http://<host>:<port>/api/projects/my-project/queues/ensure-system
+[C3] docs/job-queue.md:485: curl "http://<host>:<port>/api/projects/my-project/dlq?limit=20&offset=0"
+[C3] docs/job-queue.md:522: curl "http://<host>:<port>/api/projects/my-project/dlq/dlq-abc123"
+[C3] docs/job-queue.md:554: curl -X DELETE "http://<host>:<port>/api/projects/my-project/dlq/dlq-abc123"
+[C3] docs/job-queue.md:564: curl -X POST http://<host>:<port>/api/projects/my-project/dlq/dlq-abc123/replay
+[C3] docs/job-queue.md:588: curl -X POST "http://<host>:<port>/api/projects/my-project/dlq/replay-all?limit=100"
+[C3] docs/job-queue.md:612: curl -X DELETE "http://<host>:<port>/api/projects/my-project/dlq?max_age_days=30&reason=MAX_RETRIES"
+[C3] docs/job-queue.md:635: curl -X POST http://<host>:<port>/api/sources \
+[C3] docs/job-queue.md:741: curl http://<host>:<port>/api/schedules
+[C3] docs/job-queue.md:747: curl -X PUT http://<host>:<port>/api/schedules/scheduler-123 \
+[C3] docs/job-queue.md:760: curl -X POST http://<host>:<port>/api/schedules/scheduler-123/trigger
+[C3] docs/job-queue.md:767: curl -X POST http://<host>:<port>/api/schedules/scheduler-123/start
+[C3] docs/job-queue.md:770: curl -X POST http://<host>:<port>/api/schedules/scheduler-123/stop
+[C3] docs/job-queue.md:776: curl "http://<host>:<port>/api/schedules/scheduler-123/executions?limit=50&offset=0"
+[C3] docs/job-queue.md:809: curl "http://<host>:<port>/api/jobs?status=pending,processing&project_id=my-project&limit=20"
+[C3] docs/job-queue.md:824: curl -N http://<host>:<port>/api/jobs/job-abc123/events
+[C3] docs/job-queue.md:874: curl -X POST http://<host>:<port>/api/projects/my-project/queues/queue-xyz/stop
+[C3] docs/job-queue.md:877: curl -X POST http://<host>:<port>/api/projects/my-project/queues/queue-xyz/start
+[C3] docs/job-queue.md:883: curl -X DELETE http://<host>:<port>/api/projects/my-project/queues/queue-xyz
+[C3] docs/job-queue.md:923: curl "http://<host>:<port>/api/schedules/scheduler-123/executions?limit=100&offset=0"
+[C3] docs/lightrag-setup.md:186: curl http://<host>:<port>/health
+[C3] docs/lightrag-setup.md:197: LIGHTRAG_HOST=http://<host>:<port>
+[C3] docs/lightrag-setup.md:228: | `LIGHTRAG_HOST` | Yes | - | LightRAG server URL (e.g., `http://<host>:<port>`) |
+[C3] docs/lightrag-setup.md:439: curl http://<host>:<port>/health
+[C3] docs/lightrag-setup.md:514: curl http://<host>:<port>/documents/pipeline_status
+[C3] docs/lightrag-setup.md:517: curl http://<host>:<port>/documents/paginated -X POST -H "Content-Type: application/json" -d '{"page": 1, "page_size": 
+[C3] docs/lightrag-setup.md:568: LIGHTRAG_HOST=http://<host>:<port>
+[C3] docs/mcp-integration.md:115:     "url": "http://<host>:<port>/mcp",
+[C3] docs/mcp-integration.md:132:     "url": "http://<host>:<port>/mcp",
+[C3] docs/mcp-integration.md:372:       "url": "http://<host>:<port>/api/mcp/kb"
+[C3] docs/mcp-integration.md:384:       "url": "http://<host>:<port>/api/mcp/kb/sse"
+[C3] docs/mcp-integration.md:402:       "args": ["-y", "@modelcontextprotocol/client", "streamable-http", "http://<host>:<port>/api/mcp/kb"]
+[C3] docs/mcp-integration.md:415:       "args": ["-y", "@modelcontextprotocol/client", "sse", "http://<host>:<port>/api/mcp/kb/sse"]
+[C3] docs/mcp-integration.md:426: npx -y @modelcontextprotocol/inspector streamable-http http://<host>:<port>/api/mcp/kb
+[C3] docs/mcp-kb-usage.md:22:       "url": "http://<host>:<port>/api/mcp/kb",
+[C3] docs/mcp-kb-usage.md:39:       "url": "http://<host>:<port>/api/mcp/kb",
+[C4] docs/mcp-kb-usage.md:102: ensemble_kb_explore(query="How does authentication work?", project_id="<uuid>")
+[C3] docs/mcp-kb-usage.md:127: MCP_URL = "http://<host>:<port>/api/mcp/kb"
+[C3] docs/mcp-kb-usage.md:143:     MCP_URL = "http://<host>:<port>/api/mcp/kb"
+[C3] docs/mcp-kb-usage.md:288: async with streamable_http_client("http://<host>:<port>/api/mcp/kb") as (...):
+[C3] docs/mcp-kb-usage.md:293: async with sse_client("http://<host>:<port>/api/mcp/kb/sse") as (...):
+[C3] docs/mcps-gateway.md:1437: The dev server proxies `/api` to `http://<host>:<port>`
+[C3] docs/migration-system-design.md:384: curl http://<host>:<port>/api/migrations/status
+[C3] docs/migration-system-design.md:387: curl -X POST http://<host>:<port>/api/migrations/rollback/20250326_130000
+[C3] docs/migration/v1-knowledge-migration.md:71: | `LIGHTRAG_HOST` | Yes | LightRAG server URL (e.g., `http://<host>:<port>`) |
+[C4] docs/optimization/workflow-context-load-optimization.md:248: > **Instance**: `<uuid>` (production PostgreSQL, `.env.prod`)
+[C3] docs/plans/sqlite-to-postgres-migration/00-architecture-overview.md:59:     "url": "<cred-url><host>:<pg-port>/ensemble",
+[C3] docs/plans/sqlite-to-postgres-migration/03-phase-2-driver-checkpoint.md:239:         postgres=PostgresConfig(url="<cred-url><host>:<pg-port>/test_db"),
+[C3] docs/plans/sse-rewrite/phase-8-tests.md:209: curl -N http://<host>:<port>/instances/test/events
+[C3] docs/plans/sse-rewrite/phase-8-tests.md:303: curl -N http://<host>:<port>/instances/test-instance/events
+[C3] docs/plans/sse-rewrite/phase-8-tests.md:306: curl -X POST http://<host>:<port>/instances/test-instance/messages \
+[C3] docs/plans/sse-rewrite/phase-8-tests.md:311: curl http://<host>:<port>/instances/test-instance/messages
+[C4] docs/retry-architecture-review.md:32: SELECT * FROM message_queue WHERE message_id = '<uuid>';
+[C2] docs/runbooks/dump-lane-health-probe.md:22: v0.31.53 or later — NOT `<abs-path>`, which is a detached HEAD at
+[C1] docs/runbooks/dump-lane-health-probe.md:27: WT=<worktree>
+[C2] docs/runbooks/dump-lane-health-probe.md:27: WT=<worktree>
+[C2] docs/runbooks/dump-lane-health-probe.md:36: test -f scripts/audit/dump_lane_staleness.py || { echo 'CONFIG (78): probe not in this checkout — use a checkout at >= v
+[C3] docs/runbooks/dump-lane-health-probe.md:39:     --db-url "postgresql+psycopg://ensemble@<host>:<pg-port>/ensemble_prod"
+[C3] docs/runbooks/dump-lane-health-probe.md:87: (behind the `<host>:<pg-port>` LB).
+[C2] docs/runbooks/dump-lane-health-probe.md:170: tag v0.31.53 or later — NOT `<abs-path>`):
+[C2] docs/runbooks/dump-lane-health-probe.md:173: test -f scripts/audit/dump_lane_staleness.py || { echo 'CONFIG (78): probe not in this checkout — use a checkout at >= v
+[C3] docs/runbooks/dump-lane-health-probe.md:176:     --db-url "postgresql+psycopg://ensemble@<host>:<pg-port>/ensemble_prod"
+[C3] docs/runbooks/dump-lane-health-probe.md:204: | `db_unreachable` | the database could not be opened (host down, auth refused, DNS) | check the LB `<host>:<pg-port>` and
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:1: # Layer 1 ARM RUNBOOK — ownership separation for <abs-path>
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:6: # <abs-path> — kept in sync; this repo copy
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:14: `<abs-path>` (inert candidate).
+[C1] docs/runbooks/install-dir-protection-layer1-arm.md:18: <worktree>, tests/test_journal_splice.sh §2). Immediate root
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:22: `<abs-path>/.agents/shared/protection-plan-install-dir-20261012.md`
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:65: sudo ls -1d <abs-path>* | tail -1
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:76: `HOME=<abs-path>`; daemon-side promote executor (systemd-run
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:79: The demo unit (`ensemble-demo.service`, tree `<abs-path>`,
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:129: silently does NOT arm. The flip sets `HOME=<abs-path>` via the
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:134: test "$(basename <abs-path>)" = "agents-ensemble" \
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:135:   && test -d <abs-path> && ! test -L <abs-path> \
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:142: `<abs-path>` — absent today. The host's only uv
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:143: copy (`<abs-path>`, nea:nea) is not executable by `ensemble`
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:147: provision `<abs-path>` (ensemble-owned, mode
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:151: sudo -u ensemble env HOME=<abs-path> bash -c 'command -v uv && uv --version' \
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:152:   || sudo -u ensemble test -x <abs-path> \
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:168: sudo find <abs-path> -printf '%m %U:%G %p\n' \
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:169:     | sudo tee <abs-path> >/dev/null
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:173: sudo chown -R ensemble:ensemble <abs-path>
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:174: sudo chmod -R go-w <abs-path>
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:175: sudo chmod 600 <abs-path>      # runbook step 1b lands HERE
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:176: sudo chmod 755 <abs-path>           # 775 → 755 top dir
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:189: sudo cp <abs-path> \
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:206: rm -rf <abs-path>   # → Permission denied
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:207: cat <abs-path>                  # → Permission denied
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:208: touch <abs-path>          # → Permission denied
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:234: sudo /usr/local/bin/ensemble-promote <abs-path>/scripts/upgrade/lib.sh
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:236: sudo /usr/local/bin/ensemble-promote <abs-path>/scripts/upgrade/promote.sh
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:256:      <abs-path>/scripts/upgrade/promote.sh <args per upgrade lane>
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:274: sudo chown -R nea:nea <abs-path>
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:278: sudo chmod 775 <abs-path> <abs-path>
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:279: sudo chmod 600 <abs-path>
+[C2] docs/runbooks/install-dir-protection-layer1-arm.md:284: happens: `rsync -aHAX <abs-path><ts>/ <abs-path>`
+[C2] docs/runbooks/live-view-passcode-deployment.md:168: repo (`<abs-path>`, branch
+[C2] docs/runbooks/live-view-passcode-deployment.md:252:    git -C <abs-path> merge --no-ff feature/ensemble-views-public-exemption
+[C1] docs/runbooks/live-view-passcode-deployment.md:425: **Procedure (reproducible):** worktree `<worktree>`
+[C2] docs/runbooks/live-view-passcode-deployment.md:425: **Procedure (reproducible):** worktree `<worktree>`
+[C3] docs/runbooks/live-view-passcode-deployment.md:427: `<host>:<pg-port>`, `DAEMON_PORT=8079`), fresh drill-only `SYSTEM_ENCRYPTION_KEY`
+[C3] docs/runbooks/live-views.md:18:     proxy_pass http://<host>:<port>; # the daemon
+[C3] docs/runbooks/live-views.md:97: curl -s -o /dev/null -w '%{http_code}\n' http://<host>:<port>/views/livez
+[C3] docs/runbooks/live-views.md:155: 2. The Host-capture recorder has never seen a request (the daemon was freshly restarted; the next request after restart 
+[C3] docs/runbooks/oauth2-auth.md:102: tests/e2e/auth_health_probes.sh http://<host>:<port>   # 5/5 probes NOT-401
+[C3] docs/runbooks/oauth2-auth.md:104:     http://<host>:<port>/api/mcp-servers          # 401 AUTH_REQUIRED = gate live
+[C3] docs/runbooks/oauth2-auth.md:119: curl -sS -o /dev/null -w '%{http_code}\n' http://<host>:<port>/livez            # 200
+[C3] docs/runbooks/oauth2-auth.md:120: curl -sS -o /dev/null -w '%{http_code}\n' http://<host>:<port>/api/mcp-servers  # 200 — no 401/302
+[C3] docs/runbooks/oauth2-auth.md:121: curl -sS -o /dev/null -w '%{http_code}\n' http://<host>:<port>/api/auth/login   # 404 — auth routes not even registered
+[C3] docs/runbooks/oauth2-auth.md:195:     http://<host>:<port>/api/mcp-servers
+[C4] docs/runbooks/oauth2-auth.md:455:   <uuid>** (2026-10-11, filed-not-
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:29:  <uuid> | 1287
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:30:  <uuid> |  852
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:31:  <uuid> |  801
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:32:  <uuid> |  744
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:33:  <uuid> |  699
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:36: Representative thread: **`<uuid>`** (most active, 1287 checkpoints). Namespace census for 
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:43: WHERE thread_id = '<uuid>'
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:119: WHERE c.thread_id = '<uuid>'
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:129:  <uuid> | messages                  | 00000000000000000000000000001287.0.7912798232118846 
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:130:  <uuid> | branch:to:agent           | 00000000000000000000000000001287.0.7912798232118846 
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:131:  <uuid> | branch:to:tools           | 00000000000000000000000000001286.0.33930514964864156
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:132:  <uuid> | branch:to:watchover_check | 00000000000000000000000000001285.0.48312014610709064
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:133:  <uuid> | watchover_denial_count    | 00000000000000000000000000000003.0.31374196956650313
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:134:  <uuid> | watchover_turn_id         | 00000000000000000000000000001287.0.7912798232118846 
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:135:  <uuid> | __start__                 | 00000000000000000000000000000002.0.302747013122182  
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:136:  <uuid> | watchover_route           | 00000000000000000000000000001285.0.48312014610709064
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:149: WHERE ck.thread_id = '<uuid>';
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:168: WHERE ck.thread_id = '<uuid>'
+[C4] docs/runbooks/prod-channel-versions-evidence-2026-09-04.md:201: - Exactly **1** checkpoint lacks a `messages` ref (`SELECT count(*) ... AND NOT (checkpoint->'channel_versions') ? 'mess
+[C1] docs/runbooks/promote-handback-serving-green-closer.md:239: * The current pin target (`<worktree>` @ `22fe83317`)
+[C1] docs/runbooks/promote-handback-serving-green-closer.md:333: The pinned-worktree pattern (`<worktree>`, must contain
+[C1] docs/runbooks/prompt-reload.md:257: (`<worktree>`, pre-staged by the
+[C2] docs/runbooks/prompt-reload.md:257: (`<worktree>`, pre-staged by the
+[C3] docs/runbooks/upgrade-drills.md:30: curl -s <host>:<port>/livez   # 200, {"status":"alive", ... "version":"<ver>"}
+[C3] docs/runbooks/upgrade-drills.md:31: curl -s <host>:<port>/readyz  # 200, reasons: []
+[C3] docs/runbooks/upgrade-drills.md:142: curl -s <host>:<port>/livez; curl -s <host>:<port>/readyz      # both 200, reasons: []
+[C3] docs/runbooks/upgrade-drills.md:233: date -u +%FT%TZ; curl -s -w '\n%{http_code}\n' <host>:<port>/readyz | tee <ev>/p7-transcript.txt
+[C3] docs/runbooks/upgrade-drills.md:246: date -u +%FT%TZ; curl -s -w '\n%{http_code}\n' <host>:<port>/readyz   # 503 + forced reason
+[C3] docs/runbooks/upgrade-drills.md:247: date -u +%FT%TZ; curl -s <host>:<port>/livez                          # 200 (independence)
+[C3] docs/runbooks/upgrade-drills.md:253: sleep 25; date -u +%FT%TZ; curl -s -w '\n%{http_code}\n' <host>:<port>/readyz   # STILL 503 + same forced reason
+[C3] docs/runbooks/upgrade-drills.md:258: date -u +%FT%TZ; curl -s -w '\n%{http_code}\n' <host>:<port>/readyz   # 200, reasons: []
+[C3] docs/runbooks/upgrade-drills.md:259: date -u +%FT%TZ; curl -s <host>:<port>/livez                          # 200
+[C3] docs/runbooks/upgrade-overhaul-watch.md:119: curl -X POST http://<host>:<port>/api/instances \
+[C4] docs/runbooks/upgrade-overhaul-watch.md:121:     -d '{"agent_id":"leader", "project_id":"<uuid>"}' \
+[C3] docs/runbooks/upgrade-overhaul-watch.md:126: curl -X POST "http://<host>:<port>/api/instances/${INSTANCE_ID}/messages" \
+[C3] docs/runbooks/upgrade-overhaul-watch.md:132: curl "http://<host>:<port>/api/jobs?instance_id=${INSTANCE_ID}&limit=1" \
+[C2] docs/runbooks/upgrade-overhaul-watch.md:146: journal=<abs-path>
+[C2] docs/runbooks/upgrade-overhaul-watch.md:247: `.env` pins `ENSEMBLE_UPGRADE_SCRIPTS_DIR=<abs-path>/scripts/upgrade`
+[C2] docs/runbooks/v0.19.0-dev-demo-e2e-gate.md:29: cd <abs-path>
+[C3] docs/runbooks/v0.19.0-dev-demo-e2e-gate.md:45: - `curl -sf http://<host>:<port>/livez` → `"status":"alive"`, `"version":"0.19.0"` (`LivezResponse` = `status`/`uptime_
+[C3] docs/runbooks/v0.19.0-dev-demo-e2e-gate.md:46: - `curl -sf http://<host>:<port>/readyz` → `"status":"ready"` (checkpoint component reads via the sentinel probe, not `
+[C2] docs/runbooks/v0.19.0-dev-demo-e2e-gate.md:55: cd <abs-path>/frontend && npx playwright test \
+[C2] docs/runbooks/v0.19.0-dev-demo-e2e-gate.md:103: cd <abs-path>
+[C3] docs/runbooks/v0.19.0-dev-demo-e2e-gate.md:117: **Demo gate checks after promote:** §2 Gate A (pack), Gate B (pipeline smoke + KV re-bind), Gate C (livez/readyz/version
+[C3] docs/runbooks/wedge-capture.md:161: `DAEMON_PORT` → `PORT` → `http://<host>:<port>`. The port is **never**
+[C3] docs/setup.md:85: That's it! The server starts on port **8079**. Access the web UI at `http://<host>:<port>`.
+[C3] docs/setup.md:154: curl http://<host>:<port>/api/health
+[C3] docs/setup.md:219: curl -s http://<host>:<port>/livez
+[C3] docs/setup.md:833: - API proxy to backend at **<host>:<port>**
+[C3] docs/setup.md:837: Open browser: `http://<host>:<port>`
+[C3] docs/setup.md:858:     "target": "http://<host>:<port>",
+[C3] docs/setup.md:862:     "target": "ws://<host>:<port>",
+[C3] docs/setup.md:877: curl http://<host>:<port>/api/health
+[C3] docs/setup.md:893: | Development | `http://<host>:<port>` |
+[C3] docs/setup.md:894: | Production | `http://<host>:<port>` |
+[C3] docs/setup.md:901: http://<host>:<port>/docs
+[C3] docs/setup.md:910: curl -X POST http://<host>:<port>/api/instances \
+[C3] docs/setup.md:915: curl -X POST http://<host>:<port>/api/instances/<instance-id>/messages \
+[C3] docs/sources/discord-setup.md:122: curl -X POST http://<host>:<port>/api/v1/sources \
+[C3] docs/sources/discord-setup.md:190: curl -X POST http://<host>:<port>/api/v1/sources/discord-main/test \
+[C3] docs/sources/discord-setup.md:205: curl http://<host>:<port>/api/v1/sources
+[C3] docs/sources/slack-setup.md:112: curl -X POST http://<host>:<port>/api/v1/sources \
+[C3] docs/sources/slack-setup.md:144: curl -X POST http://<host>:<port>/api/v1/sources/slack-main/test \
+[C3] docs/sources/slack-setup.md:159: curl http://<host>:<port>/api/v1/sources
+[C3] docs/usage.md:5: > **Base URL**: `http://<host>:<port>/api` (development)
+[C4] docs/usage.md:43:   "project_id": "<uuid>",
+[C4] docs/usage.md:44:   "instance_id": "<uuid>"
+[C4] docs/usage.md:58:   "instance_id": "<uuid>",
+[C4] docs/usage.md:68:   "project_id": "<uuid>",
+[C3] docs/usage.md:77: curl -X POST http://<host>:<port>/api/instances \
+[C4] docs/usage.md:81:     "project_id": "<uuid>"
+[C4] docs/usage.md:123:   "message_id": "<uuid>",
+[C3] docs/usage.md:168: curl -X POST http://<host>:<port>/api/instances/<uuid>/messages \
+[C4] docs/usage.md:168: curl -X POST http://<host>:<port>/api/instances/<uuid>/messages \
+[C4] docs/usage.md:183:   "message_id": "<uuid>",
+[C4] docs/usage.md:184:   "instance_id": "<uuid>",
+[C4] docs/usage.md:254:   "instance_id": "<uuid>",
+[C4] docs/usage.md:260:   "children": ["<uuid>"],
+[C4] docs/usage.md:264:   "project_id": "<uuid>",
+[C3] docs/usage.md:319: curl -X POST http://<host>:<port>/api/instances/{paused_id}/messages \
+[C3] docs/usage.md:380: curl -X POST http://<host>:<port>/api/instances/{parent_id}/pause
+[C3] docs/usage.md:383: curl -X DELETE http://<host>:<port>/api/instances/{parent_id}
+[C4] docs/usage.md:503:   project_id="<uuid>",
+[C4] docs/usage.md:520: project_cn_list(project_id="<uuid>")
+[C4] docs/usage.md:527:   project_id="<uuid>",
+[C4] docs/usage.md:543:   project_id="<uuid>",
+[C4] docs/usage.md:553:   project_id="<uuid>",
+[C4] docs/usage.md:563:   project_id="<uuid>",
+[C4] docs/usage.md:594:   "project_id": "<uuid>",
+[C4] docs/usage.md:679:   "project_id": "<uuid>",
+[C3] docs/usage.md:689: curl -X POST http://<host>:<port>/api/projects/{project_id}/pause-queue
+[C4] docs/usage.md:702:   "project_id": "<uuid>",
+[C3] docs/usage.md:712: curl -X POST http://<host>:<port>/api/projects/{project_id}/resume-queue
+[C3] docs/usage.md:846: curl -X POST http://<host>:<port>/api/webhooks/my-webhook-source \
+[C4] docs/usage.md:866:   "project_id": "<uuid>",
+[C3] docs/usage.md:1080: curl -X POST http://<host>:<port>/api/projects/{project_id}/dlq/{dlq_id}/replay
+[C3] docs/usage.md:1257: curl -X POST http://<host>:<port>/api/mcp-servers \
+[C3] docs/usage.md:1396: curl -X POST http://<host>:<port>/api/mcp-servers/{server_id}/reset-builtin
+[C3] docs/usage.md:1440: curl -N http://<host>:<port>/api/instances/{instance_id}/events \
+[C3] docs/usage.md:1499: curl -N http://<host>:<port>/api/jobs/{job_id}/events \
+[C3] docs/usage.md:1540: INSTANCE=$(curl -s -X POST http://<host>:<port>/api/instances \
+[C3] docs/usage.md:1546: curl -X POST http://<host>:<port>/api/instances/$INSTANCE_ID/messages \
+[C3] docs/usage.md:1551: curl -N http://<host>:<port>/api/instances/$INSTANCE_ID/events
+[C3] docs/usage.md:1558: curl -X POST http://<host>:<port>/api/instances/$INSTANCE_ID/pause
+[C3] docs/usage.md:1561: curl -X POST http://<host>:<port>/api/instances/$INSTANCE_ID/resume \
+[C3] docs/usage.md:1569: curl -X POST http://<host>:<port>/api/jobs \
+[C3] frontend/README.md:19: Once the server is running, open your browser and navigate to `http://<host>:<port>/`. The application will automatical
+[C4] frontend/angular.json:6:     "analytics": "<uuid>"
+[C3] frontend/e2e/auto-scroll-to-bottom.spec.ts:18: const FRONTEND_URL = 'http://<host>:<port>';
+[C4] frontend/e2e/auto-scroll-to-bottom.spec.ts:21: const PROJECT_ID = '<uuid>';
+[C4] frontend/e2e/auto-scroll-to-bottom.spec.ts:22: const INSTANCE_ID = '<uuid>';
+[C3] frontend/e2e/fixtures/test-helpers.ts:3: const BASE_URL = 'http://<host>:<port>';
+[C3] frontend/e2e/group-chat-rooms-gate.daemon.spec.ts:34: const TRANSPORT_LEAK = /Http failure response|127\.0\.0\.1|<host>:<port>|Internal Server Error|HttpErrorResponse/i;
+[C3] frontend/e2e/hide-button-symptom.spec.ts:143:     const resp = await fetch(`http://<host>:<port>/api/instances/${instanceId}/messages`, {
+[C3] frontend/e2e/hide-button-symptom.spec.ts:2085:     expect(urlAfter).toBe('http://<host>:<port>/sources');
+[C3] frontend/e2e/instances-state-cache-core.spec.ts:25:  *   - BE daemon running on <host>:<port> (PID 96878 — do not kill).
+[C3] frontend/e2e/instances-state-cache-core.spec.ts:26:  *   - FE dev server on <host>:<port>, auto-started by playwright.config.ts
+[C4] frontend/e2e/instances-state-cache-lazy.spec.ts:25: const NON_EXISTENT_ID = '<uuid>';
+[C3] frontend/e2e/instances-state-cache-lazy.spec.ts:269:   // anchored /^\/instances/ would never match http://<host>:<port>/instances.
+[C3] frontend/e2e/maintenance-checkpoint-cleanup-wizard.spec.ts:90: const BASE_URL = 'http://<host>:<port>';
+[C3] frontend/e2e/maintenance-checkpoint-cleanup.spec.ts:58: const BASE_URL = 'http://<host>:<port>';
+[C3] frontend/e2e/maintenance-vacuum-ungate-zero.spec.ts:75: const BASE_URL = 'http://<host>:<port>';
+[C3] frontend/e2e/queue-selector-regression.spec.ts:21: const FRONTEND_URL = 'http://<host>:<port>';
+[C3] frontend/e2e/queue-selector-regression.spec.ts:22: const API_URL = 'http://<host>:<port>';
+[C4] frontend/e2e/queue-selector-regression.spec.ts:23: const PROJECT_ID = '<uuid>';
+[C3] frontend/e2e/queue-selector-states.spec.ts:23: const FRONTEND_URL = 'http://<host>:<port>';
+[C3] frontend/e2e/queue-selector-states.spec.ts:24: const API_URL = 'http://<host>:<port>';
+[C3] frontend/e2e/reload-tabs-regression.spec.ts:42:  *   - BE daemon running on <host>:<port> (do not kill).
+[C3] frontend/e2e/reload-tabs-regression.spec.ts:43:  *   - FE dev server on <host>:<port>, auto-started by playwright.config.ts
+[C3] frontend/e2e/reload-tabs-regression.spec.ts:423:       await freshPage.goto('http://<host>:<port>/');
+[C3] frontend/e2e/reload-tabs-regression.spec.ts:429:       await freshPage.goto('http://<host>:<port>/instances');
+[C3] frontend/e2e/send-pause-button.spec.ts:20: const BASE_URL = 'http://<host>:<port>';
+[C3] frontend/e2e/send-pause-button.spec.ts:21: const FRONTEND_URL = 'http://<host>:<port>';
+[C3] frontend/e2e/slash-command-compact.spec.ts:27: const FRONTEND_URL = 'http://<host>:<port>';
+[C2] frontend/e2e/snapshots-v2-gate.spec.ts:114:     repo_path: '<abs-path>',
+[C3] frontend/e2e/snapshots.spec.ts:19:  *   - The seed talks to <host>:<port> ONLY and REFUSES to run
+[C4] frontend/e2e/snapshots.spec.ts:103: const PROJECT_ALPHA_ID = '<uuid>';
+[C4] frontend/e2e/snapshots.spec.ts:104: const PROJECT_BETA_ID = '<uuid>';
+[C4] frontend/e2e/snapshots.spec.ts:105: const SNAP_FRESH_CODER_IMPL = '<uuid>';
+[C4] frontend/e2e/snapshots.spec.ts:106: const SNAP_OLD_WATCHER_DESIGN = '<uuid>';
+[C4] frontend/e2e/snapshots.spec.ts:107: const SNAP_CODER_SUPERSEDED = '<uuid>';
+[C4] frontend/e2e/snapshots.spec.ts:108: const SNAP_WATCHER_REVIEW = '<uuid>';
+[C4] frontend/e2e/snapshots.spec.ts:109: const COUNTER_CODER_ID = '<uuid>';
+[C3] frontend/e2e/tab-workspace-sync-bugfix.spec.ts:29: const BACKEND_URL = 'http://<host>:<port>';
+[C3] frontend/e2e/tab-workspace-sync-final.spec.ts:23: const BACKEND_URL = 'http://<host>:<port>';
+[C3] frontend/e2e/tab-workspace-sync.spec.ts:149:     const ctx = await request.newContext({ baseURL: 'http://<host>:<port>' });
+[C3] frontend/e2e/workspace-error-banner.spec.ts:95: const API_BASE = 'http://<host>:<port>';
+[C4] frontend/e2e/workspace-error-banner.spec.ts:96: const SYNTHETIC_PROJECT_ID = '<uuid>';
+[C4] frontend/e2e/workspace-file-tabs.spec.ts:29:  * Uses dev DB project ID: <uuid> (agents-ensemble)
+[C4] frontend/e2e/workspace-file-tabs.spec.ts:36: const PROJECT_ID = '<uuid>';
+[C3] frontend/e2e/workspace-file-tabs.spec.ts:37: const WORKSPACE_URL = `http://<host>:<port>/projects/${PROJECT_ID}/workspace`;
+[C3] frontend/e2e/workspace-file-tabs.spec.ts:571:         `http://<host>:<port>/api/workspace/${PROJECT_ID}/file?path=${encodeURIComponent(FILE_A_TREE_PATH)}`
+[C3] frontend/e2e/workspace-file-tabs.spec.ts:577:         `http://<host>:<port>/api/workspace/${PROJECT_ID}/file`,
+[C3] frontend/e2e/workspace-file-tabs.spec.ts:599:     await page.goto(`http://<host>:<port>/projects/${PROJECT_ID}`);
+[C3] frontend/e2e/workspace-file-tabs.spec.ts:851:         `http://<host>:<port>/api/workspace/${PROJECT_ID}/file?path=${encodeURIComponent(FILE_A_TREE_PATH)}`
+[C3] frontend/e2e/workspace-file-tabs.spec.ts:858:         `http://<host>:<port>/api/workspace/${PROJECT_ID}/file`,
+[C3] frontend/e2e/workspace-file-tabs.spec.ts:997:         `http://<host>:<port>/api/workspace/${PROJECT_ID}/file?path=${encodeURIComponent(FILE_A_TREE_PATH)}`
+[C3] frontend/e2e/workspace-file-tabs.spec.ts:1003:           `http://<host>:<port>/api/workspace/${PROJECT_ID}/file`,
+[C3] frontend/e2e/workspace-file-tabs.spec.ts:1042:     await page.goto(`http://<host>:<port>/projects/${PROJECT_ID}`);
+[C3] frontend/e2e/workspace-state-preserve.spec.ts:28: const BACKEND_URL = 'http://<host>:<port>';
+[C4] frontend/e2e/workspace-toolbar-compact.spec.ts:5:  * Uses dev DB project ID: <uuid> (agents-ensemble)
+[C4] frontend/e2e/workspace-toolbar-compact.spec.ts:8: const PROJECT_ID = '<uuid>';
+[C3] frontend/e2e/workspace-toolbar-compact.spec.ts:9: const WORKSPACE_URL = `http://<host>:<port>/projects/${PROJECT_ID}/workspace`;
+[C3] frontend/playwright.config.ts:12:     baseURL: 'http://<host>:<port>',
+[C3] frontend/playwright.copy-id.config.ts:74:     baseURL: 'http://<host>:<port>',
+[C3] frontend/playwright.maintenance.config.ts:15:  *     createdb on port 15432, distinct from dev :<pg-port>).
+[C3] frontend/playwright.maintenance.config.ts:26:  *     ENSEMBLE_DB_DSN=postgresql://$USER@<host>:<port>/ensemble_e2e_maint_$$
+[C3] frontend/playwright.maintenance.config.ts:60:     baseURL: 'http://<host>:<port>',
+[C3] frontend/playwright.snapshots.config.ts:79:     baseURL: 'http://<host>:<port>',
+[C3] frontend/proxy.conf.e2e.json:3:     "target": "http://<host>:<port>",
+[C3] frontend/proxy.conf.e2e.json:9:     "target": "ws://<host>:<port>",
+[C3] frontend/proxy.conf.json:3:     "target": "http://<host>:<port>",
+[C3] frontend/proxy.conf.json:9:     "target": "ws://<host>:<port>",
+[C3] frontend/proxy.conf.mock.json:3:     "target": "http://<host>:<port>",
+[C3] frontend/proxy.conf.mock.json:9:     "target": "ws://<host>:<port>",
+[C3] frontend/proxy.conf.snapshots.json:3:     "target": "http://<host>:<port>",
+[C3] frontend/proxy.conf.snapshots.json:9:     "target": "ws://<host>:<port>",
+[C3] frontend/proxy.gcfe-e2e.conf.json:4:     "target": "http://<host>:<port>",
+[C3] frontend/proxy.gcfe-e2e.conf.json:10:     "target": "ws://<host>:<port>",
+[C3] frontend/scripts/boot-e2e-auth-daemon.sh:23: #                    snapshots :15532 AND maintenance :15432 AND dev :<pg-port>)
+[C3] frontend/scripts/boot-e2e-maintenance-daemon.sh:13: #   PG_PORT       — local PG port (default 15432 — avoids dev :<pg-port> + 8079)
+[C3] frontend/scripts/boot-e2e-maintenance-daemon.sh:137:   # try the default :<pg-port> Unix socket and mis-parse :15432/DB as the
+[C3] frontend/scripts/boot-e2e-snapshots-daemon.sh:20: #                   maintenance's 15432 AND dev :<pg-port>)
+[C3] frontend/scripts/boot-e2e-snapshots-daemon.sh:149:   # try the default :<pg-port> Unix socket and mis-parse :15532/DB as the
+[C3] frontend/scripts/prod-phase1-observe.cjs:7:  * Targets PROD frontend on http://<host>:<port> (tag v0.10.5).
+[C3] frontend/scripts/<port>:   'http://<host>:<port>/projects/<uuid>/' +
+[C4] frontend/scripts/<port>:   'http://<host>:<port>/projects/<uuid>/' +
+[C4] frontend/scripts/<port>:   'instances/<uuid>';
+[C3] frontend/scripts/prod-phase1-probe-msg.cjs:8:   'http://<host>:<port>/projects/<uuid>/' +
+[C4] frontend/scripts/prod-phase1-probe-msg.cjs:8:   'http://<host>:<port>/projects/<uuid>/' +
+[C4] frontend/scripts/prod-phase1-probe-msg.cjs:9:   'instances/<uuid>';
+[C3] frontend/scripts/prod-phase1-probe-ws.cjs:7:   'http://<host>:<port>/projects/<uuid>/' +
+[C4] frontend/scripts/prod-phase1-probe-ws.cjs:7:   'http://<host>:<port>/projects/<uuid>/' +
+[C4] frontend/scripts/prod-phase1-probe-ws.cjs:8:   'instances/<uuid>';
+[C3] frontend/scripts/<port>: const DEV_BASE = 'http://<host>:<port>';
+[C3] frontend/scripts/<port>: const DEV_API = 'http://<host>:<port>';
+[C4] frontend/scripts/<port>: const PREFERRED_PROJECT_ID = '<uuid>';
+[C4] frontend/src/app/components/instance-id-copy/instance-id-copy.component.spec.ts:13:   readonly id = signal('<uuid>');
+[C4] frontend/src/app/components/instance-id-copy/instance-id-copy.component.spec.ts:24:   const FULL_ID = '<uuid>';
+[C4] frontend/src/app/components/instance-id-copy/instance-id-copy.component.spec.ts:151:     host.id.set('<uuid>');
+[C4] frontend/src/app/components/instance-id-copy/instance-id-copy.component.spec.ts:154:       'Copy full instance ID <uuid>',
+[C3] frontend/src/app/components/mcp-server-dialog/mcp-server-dialog.component.spec.ts:13:     url: 'http://<host>:<port>/sse',
+[C3] frontend/src/app/components/mcp-server-dialog/mcp-server-dialog.component.spec.ts:20:     url: 'http://<host>:<port>/mcp',
+[C3] frontend/src/app/components/mcp-server-dialog/mcp-server-dialog.component.spec.ts:1196:         url: 'http://<host>:<port>/sse',
+[C3] frontend/src/app/components/mcp-server-dialog/mcp-server-dialog.component.spec.ts:1210:         url: 'http://<host>:<port>/mcp',
+[C3] frontend/src/app/components/mcp-server-dialog/mcp-server-dialog.component.spec.ts:1552:         component.configJson.set('{"url": "http://<host>:<port>"}');
+[C3] frontend/src/app/components/mcp-server-dialog/mcp-server-dialog.component.spec.ts:1616:           url: 'http://<host>:<port>/sse',
+[C3] frontend/src/app/components/mcp-server-dialog/mcp-server-dialog.component.ts:26:     url: 'http://<host>:<port>/sse',
+[C3] frontend/src/app/components/mcp-server-dialog/mcp-server-dialog.component.ts:33:     url: 'http://<host>:<port>/mcp',
+[C3] frontend/src/app/constants/live-view-url.spec.ts:85:     { href: 'https://<host>:<port>/views/x/y', reason: 'absolute URL to the local daemon' },
+[C4] frontend/src/app/pages/persona/persona.component.spec.ts:39:     version_id: '<uuid>',
+[C3] frontend/src/app/services/mcp-server.service.spec.ts:549:       const config = { url: 'http://<host>:<port>' };
+[C3] frontend/src/app/services/mcp-server.service.spec.ts:634:         url: 'http://<host>:<port>/sse',
+[C4] frontend/src/app/services/parse-command-ack.spec.ts:30:     command_id: '<uuid>',
+[C4] frontend/src/app/services/parse-command-ack.spec.ts:120:     expect(parsed.ack.command_id).toBe('<uuid>');
+[C4] frontend/src/app/services/persona.service.spec.ts:31:     version_id: '<uuid>',
+[C4] frontend/src/app/services/persona.service.spec.ts:183:       service.getVersion('<uuid>').subscribe({
+[C4] frontend/src/app/services/persona.service.spec.ts:185:           expect(v.version_id).toEqual('<uuid>');
+[C4] frontend/src/app/services/persona.service.spec.ts:193:           r.url === '/api/prompts/versions/<uuid>',
+[C4] frontend/src/app/services/persona.service.spec.ts:195:       req.flush(makeVersion({ version_id: '<uuid>' }));
+[C4] frontend/src/app/services/persona.service.spec.ts:216:       service.diff('<uuid>').subscribe({
+[C4] frontend/src/app/services/persona.service.spec.ts:223:           r.url === '/api/prompts/versions/<uuid>/diff' &&
+[C4] frontend/src/app/services/persona.service.spec.ts:231:         .diff('<uuid>', 'approved')
+[C4] frontend/src/app/services/sse-error-row.spec.ts:48: const INSTANCE_A = '<uuid>';
+[C4] frontend/src/app/services/sse-error-row.spec.ts:49: const INSTANCE_B = '<uuid>';
+[C4] frontend/src/app/services/sse-error-row.spec.ts:62:       message_id: '<uuid>',
+[C4] frontend/src/app/services/sse-error-row.spec.ts:105:     expect(a!.message_id).toContain('<uuid>');
+[C4] frontend/src/app/services/sse-error-row.spec.ts:365:       message_id: '<uuid>',
+[C3] legacy/.agents/shared/planning/opencode-native-tools/phase2-plan.md:75: These tools communicate with an EXTERNAL system (OpenCode at http://<host>:<port>).
+[C3] legacy/.agents/shared/planning/opencode-native-tools/phase4-plan.md:37: 1. **OpenCode running**: The OpenCode service must be running at `http://<host>:<port>`
+[C3] legacy/.agents/shared/planning/opencode-native-tools/phase4-plan.md:39:    - Defaults work out-of-box: `opencode`/`opencode` auth, `http://<host>:<port>`
+[C3] legacy/.agents/shared/planning/opencode-native-tools/phase4-plan.md:191:     "opencode_url": "http://<host>:<port>"
+[C3] legacy/.agents/shared/planning/opencode-native-tools/phase5-plan.md:163:         base_url="http://<host>:<port>",
+[C3] legacy/.agents/shared/planning/opencode-native-tools/phase5-plan.md:373: Requires a running OpenCode instance at <host>:<port>.
+[C3] legacy/.agents/shared/planning/opencode-native-tools/plan-overview.md:25: - **OpenCode HTTP API**: `http://<host>:<port>`, Basic Auth `opencode/opencode`, header `x-opencode-directory`
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/coder/memories/2026-08-24-pause-resume-terminate-tree-fix-p1-t7-t9.md:79: The `<uuid>` work_id was already
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/developer/memories/2026-04-24-phase3-migration-service-cleanup.md:7: 2. **Deterministic UUIDs enable safe SQL migrations**: Because Phase 1 used `uuid.uuid5(NAMESPACE_DNS, "__system_default
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/developer/memories/2026-04-24-phase3-service-layer-cleanup.md:7: 2. **Deterministic UUID in SQL**: Hardcoding `<uuid>` in the migration (computed from `uui
+[C3] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/developer/memories/2026-05-21-mcp-ssrf-localhost-fix.md:6: MCP server config validation blocked localhost/loopback/private IPs by default (`MCP_ALLOW_LOCAL` defaulted to `"false"`
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-08-29-reconciler-wedge-fix-deep-review.md:4: Council: governor `<uuid>`, 2 councilors (models agentic + coding), `code-review` skill. B
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-08-30-wc-wake-phase1-code-review.md:5: Mode: Deep-Review (4 trigger categories). Council: governor `<uuid>`, councilors = worker×
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-08-30-wc-wake-phase2-report-integrity-review.md:4: Council: governor `<uuid>`, 2 councilors (agentic + coding, canonical-model dedup caps at 
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-04-cpv2-final-gate-whole-branch-review.md:6: > Method: 🔴 Deep-Review council — governor `<uuid>` (`cpv2-final-gate-council`) under revi
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-04-cpv2-final-gate-whole-branch-review.md:68: - `<uuid>` (verify-w1-f1-deletionpaths) — F1 + 🔵
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-04-cpv2-final-gate-whole-branch-review.md:69: - `<uuid>` (verify-w2-f2-doctruth) — F2 + runbook §10
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-04-cpv2-final-gate-whole-branch-review.md:70: - `<uuid>` (verify-w3-f3-pin-hygiene) — F3 + hygiene
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-04-pr4-blob-prune-race-fold-re-review.md:23: | Reviewer-instance | `reviewer[v2]` controller, dispatched under tree-root `<uuid>` (Lang
+[C3] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-04-pr4-blob-prune-race-fold-re-review.md:69: - **Disposable-DB identity:** `postgresql://ensemble@<host>:<pg-port>/ensemble_cpv2_test` — PostgreSQL 14.22 (Homebrew, aa
+[C3] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-04-pr4-blob-prune-race-fold-re-review.md:77: POSTGRES_URL=postgresql://ensemble@<host>:<pg-port>/ensemble_cpv2_test POSTGRES_DB=ensemble_cpv2_test \
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-04-pr4-blob-prune-race-fold-re-review.md:127: | Reviewer-instance ID | `reviewer[v2]` controller under tree-root `<uuid>`; council gover
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-04-proactive-compaction-fix-spotverify-cycle3.md:3: Date: 2026-09-04 · Mode: Standard Review, 1 worker × `code-review` (<uuid>) · Verdict: **M
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-19-clipboard-image-plan-review-rejected.md:3: **Target**: `.agents/shared/planning/clipboard-image-chat/` (9 docs). Council: governor `e6609b89-1698-42f3-9dbc-01ff72a
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-19-clipboard-image-plan-review-rejected.md:17: Council `<uuid>`, 2 councilors (agentic + coding), skill `plan-review`. All C1/C2/C3 verif
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-09-27-maintenance-console-phase1-deep-review.md:3: Verdict: NEEDS_CHANGES — 1 blocking critical. Governor `<uuid>`, 2 councilors (agentic + c
+[C1] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-10-05-plan-package-binding-contract-drift.md:3: Review of the snapshot-uiux plan package (6 files, worktree `<worktree>`) surfaced four reusable less
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/reviewer/memories/2026-10-07-upgrade-resilience-integration-review.md:20: - Councilor-level detail: governor instance <uuid>.
+[C4] legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/agents/leader/memory.md:18: - Project: agents-ensemble (<uuid>)
+[C3] legacy/agents/_prompt_system/innate-skills/opencode/skill.md:7: **OpenCode running**: The OpenCode service must be running at `http://<host>:<port>`.
+[C3] legacy/daemon/opencode/constants.py:15: OPENCODE_URL: str = "http://<host>:<port>"  # Go: config.OpenCodeURL
+[C3] legacy/daemon/tools/external_opencode.py:239: These tools communicate with an EXTERNAL system (OpenCode at http://<host>:<port>).
+[C3] legacy/docs/bugs/opencode-session-manager-memory-leak.md:112:     base_url=self.base_url,  # http://<host>:<port>
+[C3] legacy/tests/opencode/test_client.py:51:         base_url="http://<host>:<port>",
+[C3] legacy/tests/opencode/test_client.py:75:         assert client.base_url == "http://<host>:<port>"
+[C3] legacy/tests/opencode/test_client.py:78:         client = OpenCodeClient(working_dir="/x", base_url="http://<host>:<port>/")
+[C3] legacy/tests/opencode/test_client.py:79:         assert client.base_url == "http://<host>:<port>"
+[C3] legacy/tests/opencode/test_integration.py:4: OpenCode HTTP server (default ``http://<host>:<port>``). They are
+[C3] legacy/tests/opencode/test_integration.py:12:   is keyed off a probe to ``<host>:<port>`` — see ``_opencode_reachable``).
+[C2] plugins/opendesign/CURATION.md:21: | Upstream repo | `https://github.com/nexu-io/open-design.git` (local checkout: `<abs-path>`) |
+[C2] plugins/opendesign/CURATION.md:24: | Source path | Local OD checkout at `<abs-path>` (read-only, present since the earlier source-build comm
+[C2] plugins/opendesign/CURATION.md:115:    pinned tag using `git -C <abs-path> ls-tree -r
+[C2] plugins/opendesign/CURATION.md:118: 2. **Read** each blob via `git -C <abs-path> cat-file
+[C2] plugins/opendesign/CURATION.md:267: `<abs-path>` (read-only
+[C2] plugins/opendesign/CURATION.md:337: <abs-path>, plugin_dir=plugins/opendesign, dry_run=False)`
+[C2] plugins/opendesign/MANIFEST.yaml:222:       \ not prompt data; vendored set is the 48 JSON files only; upstream at <abs-path>
+[C3] plugins/opendesign/copy_freely/design-systems/ollama/components.html:615:               <span class="tag">http://<host>:<port></span>
+[C4] plugins/opendesign/copy_freely/design-templates/guizang-ppt/README.en.md:7: ![Magazine Web PPT preview](https://github.com/user-attachments/assets/<uuid>)
+[C4] plugins/opendesign/copy_freely/design-templates/guizang-ppt/README.md:7: ![Magazine Web PPT preview](https://github.com/user-attachments/assets/<uuid>)
+[C4] plugins/opendesign/copy_freely/design-templates/guizang-ppt/README.pt-BR.md:10: ![Demonstração do Magazine Web PPT](https://github.com/user-attachments/assets/<uuid>)
+[C3] plugins/opendesign/copy_freely/design-templates/html-ppt/templates/full-decks/obsidian-claude-gradient/index.html:91:         <span class="cc">"OBSIDIAN_HOST"</span>: <span class="cs">"http://<host>:<port>"</span>
+[C3] plugins/opendesign/copy_freely/design-templates/replit-deck/SKILL.md:207: The design template auto-registers with the daemon on filesystem scan (no manual wiring). Confirmed against a running da
+[C3] plugins/opendesign/copy_freely/design-templates/replit-deck/SKILL.md:210: $ curl -s <host>:<port>/api/design-templates \
+[C3] plugins/opendesign/snapshot_with_drift_alarm/prompts/daemon/media-contract.ts:238: - \`OD_DAEMON_URL\`  — base URL of the local daemon, e.g. \`http://<host>:<port>\`.
+[C2] scripts/audit/borrow_census.py:1: #!<canonical-venv>
+[C3] scripts/audit/dump_lane_staleness.py:7: CronJob (k8s psql18 behind the ``<host>:<pg-port>`` LB; db ``ensemble_prod``,
+[C3] scripts/audit/dump_lane_staleness.py:68:         --db-url "postgresql+psycopg://ensemble@<host>:<pg-port>/ensemble_prod"
+[C2] scripts/bench_boot_warm_startup.py:1079:         default="<abs-path>/.env",
+[C3] scripts/<port>:     liveness : http://<host>:<port>/livez
+[C3] scripts/<port>:     readiness: http://<host>:<port>/readyz
+[C3] scripts/<port>:   Health endpoint: http://<host>:<port>/livez (port resolved from
+[C3] scripts/e2e_pause_resume_test.py:27: BASE_URL = "http://<host>:<port>"
+[C2] scripts/pok/payload_llmproxy.py:70: TARGET_PROJECT_MAIN_DIRECTORY = "<abs-path>"
+[C3] scripts/pok/seed_llmproxy_payload.py:20:     ``ensemble_dev_app@<host>:<pg-port>/ensemble_dev`` BEFORE connect;
+[C1] scripts/pok_librarian_mutations.py:19: REPO = pathlib.Path("<worktree>")
+[C2] scripts/pok_librarian_mutations.py:19: REPO = pathlib.Path("<worktree>")
+[C2] scripts/protection/README.md:3: **Incident note (2026-10-12):** `<abs-path>` was deleted twice
+[C1] scripts/protection/README.md:5: `e312eb09`, worktree `<worktree>`, `tests/test_journal_splice.sh`
+[C2] scripts/protection/README.md:28: | `ensemble-layer1-unit-drop-in.candidate.conf` (INERT candidate) | `<abs-path>
+[C2] scripts/protection/README.md:30: Snapshot data lives at `<abs-path>` (root:root 700 —
+[C2] scripts/protection/README.md:42: host convenience copy at `<abs-path>`).
+[C2] scripts/protection/README.md:49: | 4.2 — tree-loss alert | **ARMED** | drill on throwaway absent path fired journal **CRIT** (`journalctl -t ensemble-tre
+[C2] scripts/protection/README.md:63: sudo auditctl -w <abs-path> -p wa -k ensemble-install
+[C2] scripts/protection/README.md:64: printf -- '-w <abs-path> -p wa -k ensemble-install\n' \
+[C2] scripts/protection/ensemble-install-snapshot.service:9: Documentation=file:<abs-path>/.agents/shared/protection-plan-install-dir-20261012.md
+[C2] scripts/protection/ensemble-install-snapshot.sh:10: # ensemble install tree (<abs-path>).
+[C2] scripts/protection/ensemble-install-snapshot.sh:12: # INCIDENT NOTE (2026-10-12): the install dir <abs-path> was
+[C1] scripts/protection/ensemble-install-snapshot.sh:14: # code (instance e312eb09, worktree <worktree>,
+[C2] scripts/protection/ensemble-install-snapshot.sh:22: # Plan: <abs-path>/.agents/shared/protection-plan-install-dir-20261012.md
+[C2] scripts/protection/ensemble-install-snapshot.sh:34: # Permissions: run as root; snapshot root <abs-path> is
+[C2] scripts/protection/ensemble-install-snapshot.sh:43: #   rsync -aHAX <snap-dir>/ <abs-path>
+[C2] scripts/protection/ensemble-install-snapshot.sh:44: #   chown -R <runtime-user>:<runtime-group> <abs-path>
+[C2] scripts/protection/ensemble-install-snapshot.sh:50: SNAP_ROOT="<abs-path>"
+[C2] scripts/protection/ensemble-install-snapshot.sh:51: SRC="<abs-path>"
+[C2] scripts/protection/ensemble-layer1-unit-drop-in.candidate.conf:2: # Host path: <abs-path>
+[C2] scripts/protection/<port>: # INCIDENT NOTE (2026-10-12): <abs-path> was deleted twice
+[C1] scripts/protection/<port>: # worktree <worktree>, tests/test_journal_splice.sh §2).
+[C2] scripts/protection/<port>: # (Layer 1). Runbook: <abs-path>
+[C2] scripts/protection/<port>: Environment=HOME=<abs-path>
+[C2] scripts/protection/ensemble-promote:43: # <abs-path>, repo copy at
+[C2] scripts/protection/ensemble-promote:46: # INCIDENT NOTE (2026-10-12): <abs-path> was deleted twice in
+[C1] scripts/protection/ensemble-promote:48: # e312eb09, worktree <worktree>, tests/test_journal_splice.sh
+[C2] scripts/protection/ensemble-promote:67: #   <abs-path>/scripts/upgrade/promote.sh    (operator lane today)
+[C2] scripts/protection/ensemble-promote:68: #   <abs-path>/scripts/upgrade/rollback.sh   (operator lane today)
+[C2] scripts/protection/ensemble-promote:69: #   <abs-path>/scripts/upgrade/restart.sh    (operator lane today)
+[C2] scripts/protection/ensemble-promote:70: #   <abs-path><ver>/scripts/upgrade/promote.sh
+[C2] scripts/protection/ensemble-promote:73: #   <abs-path>
+[C2] scripts/protection/ensemble-promote:83: INSTALL_DIR="<abs-path>"
+[C2] scripts/protection/ensemble-promote:84: DEV_LANE="<abs-path>/scripts/upgrade"
+[C2] scripts/protection/ensemble-treecheck.service:9: Documentation=file:<abs-path>/.agents/shared/protection-plan-install-dir-20261012.md
+[C2] scripts/protection/ensemble-treecheck.sh:12: # INCIDENT NOTE (2026-10-12): the install dir <abs-path> was
+[C1] scripts/protection/ensemble-treecheck.sh:14: # code (instance e312eb09, worktree <worktree>,
+[C2] scripts/protection/ensemble-treecheck.sh:41: WATCH="${1:-${ENSEMBLE_TREECHECK_PATH:-<abs-path>}}"
+[C2] scripts/protection/ensemble-treecheck.sh:46:         "TREE LOSS DETECTED: ${WATCH} absent at $(date -u +%Y-%m-%dT%H:%M:%SZ) — install tree <abs-path> 
+[C3] scripts/soak/engine_pilot_orphan_soak.py:91:         --dsn "<cred-url><host>:<pg-port>/ensemble_prod" \
+[C2] scripts/upgrade/lib.sh:861: # `<abs-path>` had 19 lines, none
+[C3] scripts/upgrade/lib.sh:9312: # listens <host>:<port> while :9797 is held by `kubectl port-forward`
+[C2] scripts/upgrade/pointer-alias-repair.sh:10: INSTALL="<abs-path>"
+[C3] scripts/wedge_capture.py:33: ``PORT`` from the environment; else ``http://<host>:<port>``.
+[C3] scripts/wedge_capture.py:54: DEFAULT_BASE_URL = "http://<host>:<port>"
+[C3] scripts/wedge_capture.py:332:             "DAEMON_PORT / PORT, else http://<host>:<port>)"
+[C3] spike/SPIKE_FINDINGS.md:29: **What we did:** Connected a `websockets` client to `ws://<host>:<port>/vscode/ws/`
+[C3] spike/SPIKE_FINDINGS.md:165: | 4 | Add `additional_headers={"Host": "<host>:<port>"}` (or the configured upstream host) | code-server's same-origin 
+[C3] spike/SPIKE_FINDINGS.md:170: | 9 | **NEW**: Add Origin rewriting for HTTP (already in spike) AND for WS (handled automatically by subprotocol accepta
+[C3] spike/validate_spike.py:4: 1. Start a real code-server (no mocks) bound to <host>:<port> with --auth none.
+[C3] spike/validate_spike.py:5: 2. Start the spike proxy (uvicorn programmatic) bound to <host>:<port> (we
+[C3] spike/vscode_ws_spike.py:42: UPSTREAM_HTTP = "http://<host>:<port>"
+[C3] spike/vscode_ws_spike.py:43: UPSTREAM_WS = "ws://<host>:<port>"
+[C3] spike/vscode_ws_spike.py:78:             out[k] = "http://<host>:<port>"
+[C3] spike/vscode_ws_spike.py:196:             additional_headers={"Host": "<host>:<port>"},
+[C3] test-results/bugfix-validation/TEST-REPORT.md:3: **Frontend URL**: http://<host>:<port>
+[C3] test-results/bugfix-validation/TEST-REPORT.md:4: **Backend URL**: http://<host>:<port>
+[C4] test-results/bugfix-validation/TEST-REPORT.md:54: 1. **Job data verified**: Job has valid `session_id: "<uuid>"`
+[C4] test-results/bugfix-validation/TEST-REPORT.md:197:       "job_id": "<uuid>",
+[C4] test-results/bugfix-validation/TEST-REPORT.md:199:       "session_id": "<uuid>"
+[C4] test-results/bugfix-validation/TEST-REPORT.md:202:       "job_id": "<uuid>",
+[C4] test-results/bugfix-validation/TEST-REPORT.md:204:       "session_id": "<uuid>"
+[C3] test/packs-fe-smoke-mock/phase1_mixed.js:15: const BASE_URL = process.env.BASE_URL || 'http://<host>:<port>';
+[C3] test/packs-fe-smoke-mock/phase2_allidle.js:14: const BASE_URL = process.env.BASE_URL || 'http://<host>:<port>';
+[C3] test/packs/ab/snapshot_pg_smoke_integration_test.sh:79: if ss -ltn 2>/dev/null | grep -q ":<pg-port> "; then
+[C3] test/packs/c2_pg_manager_unit_test.sh:14: export DATABASE_URL="<cred-url><host>:<pg-port>/ensemble_test"
+[C2] test/packs/compaction_unit_test.sh:33: export PATH="<abs-path>:$PATH"
+[C2] test/packs/d1_seam_pairing_unit_test.sh:26: export PATH="<abs-path>:$PATH"
+[C3] test/packs/e2e_context_injection_test.sh:5: # Requires: daemon running on <host>:<port>, real LLM API key.
+[C3] test/packs/e2e_existing_ab_test.sh:9: # Prerequisites: daemon must be running on <host>:<port> (./dev.sh)
+[C3] test/packs/e2e_existing_ab_test.sh:20: if ! curl -s -m 5 http://<host>:<port>/api/health >/dev/null 2>&1; then
+[C3] test/packs/e2e_existing_ab_test.sh:21:     echo "SKIP: Daemon not running on <host>:<port> — start with ./dev.sh"
+[C3] test/packs/e2e_existing_c_test.sh:8: # Prerequisites: daemon must be running on <host>:<port> (./dev.sh)
+[C3] test/packs/e2e_existing_c_test.sh:19: if ! curl -s -m 5 http://<host>:<port>/api/health >/dev/null 2>&1; then
+[C3] test/packs/e2e_existing_c_test.sh:20:     echo "SKIP: Daemon not running on <host>:<port> — start with ./dev.sh"
+[C3] test/packs/e2e_full_chain_turn_reconciler_test.sh:6: # against the live daemon (<host>:<port>, started via ./dev.sh).
+[C3] test/packs/e2e_full_chain_turn_reconciler_test.sh:18: # Prerequisites: daemon must be running on <host>:<port> (start with `./dev.sh`).
+[C3] test/packs/e2e_injection_ab_test.sh:9: # Prerequisites: daemon must be running on <host>:<port> (./dev.sh)
+[C3] test/packs/e2e_injection_ab_test.sh:20: if ! curl -s -m 5 http://<host>:<port>/api/health >/dev/null 2>&1; then
+[C3] test/packs/e2e_injection_ab_test.sh:21:     echo "SKIP: Daemon not running on <host>:<port> — start with ./dev.sh"
+[C3] test/packs/e2e_injection_c_test.sh:9: # Prerequisites: daemon must be running on <host>:<port> (./dev.sh)
+[C3] test/packs/e2e_injection_c_test.sh:20: if ! curl -s -m 5 http://<host>:<port>/api/health >/dev/null 2>&1; then
+[C3] test/packs/e2e_injection_c_test.sh:21:     echo "SKIP: Daemon not running on <host>:<port> — start with ./dev.sh"
+[C3] test/packs/e2e_workflows_ensure_test.sh:6: # Release Gate against the live daemon (<host>:<port>, started via ./dev.sh).
+[C3] test/packs/e2e_workflows_ensure_test.sh:15: # Prerequisites: daemon must be running on <host>:<port> (start with `./dev.sh`).
+[C2] test/packs/edit_file_flexibility_unit_test.sh:41:   PYTHON_BIN="<canonical-venv>"
+[C1] test/packs/engine_dormant_posture_test.sh:108: chmod +x <worktree>/test/packs/engine_dormant_posture_test.sh
+[C2] test/packs/engine_dormant_posture_test.sh:108: chmod +x <worktree>/test/packs/engine_dormant_posture_test.sh
+[C3] test/packs/fe_edit_agent_e2e_test/harness.js:4: // against http://<host>:<port>, executes the 5 acceptance scenarios,
+[C3] test/packs/fe_edit_agent_e2e_test/harness.js:24: const BASE_URL = process.env.FE_SMOKE_BASE_URL || 'http://<host>:<port>';
+[C3] test/packs/fe_edit_agent_e2e_test/harness.js:393:   console.log('[harness] starting mock server on <host>:<port> ...');
+[C3] test/packs/frontend_playwright_sweep_a.sh:14: #   - Backend (daemon) running on <host>:<port> (PID 96878 — do NOT kill).
+[C3] test/packs/frontend_playwright_sweep_a.sh:15: #   - Frontend dev server on <host>:<port> auto-started/reused by the
+[C3] test/packs/frontend_playwright_sweep_a.sh:30: if ! curl -s -m 5 http://<host>:<port>/api/health >/dev/null 2>&1; then
+[C3] test/packs/frontend_playwright_sweep_a.sh:31:     echo "SKIP: Daemon not running on <host>:<port> — start with ./dev.sh"
+[C3] test/packs/frontend_playwright_sweep_b.sh:13: #   - Backend (daemon) running on <host>:<port> (PID 96878 — do NOT kill).
+[C3] test/packs/frontend_playwright_sweep_b.sh:14: #   - Frontend dev server on <host>:<port> auto-started/reused by the
+[C3] test/packs/frontend_playwright_sweep_b.sh:29: if ! curl -s -m 5 http://<host>:<port>/api/health >/dev/null 2>&1; then
+[C3] test/packs/frontend_playwright_sweep_b.sh:30:     echo "SKIP: Daemon not running on <host>:<port> — start with ./dev.sh"
+[C2] test/packs/graph_retry_integration_unit_test.sh:26: export PATH="<abs-path>:$PATH"
+[C2] test/packs/hard_reboot_drill_e2e_test.sh:51: #     ensemble-demo.service (:7979), <abs-path>,
+[C2] test/packs/hard_reboot_drill_e2e_test.sh:52: #     <abs-path>, remote PG <ipv4> / ensemble_prod,
+[C3] test/packs/hard_reboot_drill_e2e_test.sh:65: #   * SCRATCH PG: local 16/main on <host>:<pg-port> only; a throwaway role+DB
+[C2] test/packs/hard_reboot_drill_e2e_test.sh:345:     LIVE_LINK_MAIN="$(readlink -f <abs-path> 2>/dev/null)"
+[C2] test/packs/hard_reboot_drill_e2e_test.sh:346:     LIVE_LINK_DEMO="$(readlink -f <abs-path> 2>/dev/null)"
+[C2] test/packs/hard_reboot_drill_e2e_test.sh:1267: LIVE_LINK_MAIN2="$(readlink -f <abs-path> 2>/dev/null)"
+[C2] test/packs/hard_reboot_drill_e2e_test.sh:1313:   "never_touched": ["ensemble-main.service", "ensemble-demo.service", "<abs-path>", "<abs-path>
+[C3] test/packs/hrr_connect_timeout_unit_test.sh:32: #     fake PG config (<host>:<port>/ensemble_test — a clearly-fake
+[C3] test/packs/husk_recovery_pg_integration_test.sh:90:   echo "FATAL: PostgreSQL not listening on <host>:<pg-port>" >&2
+[C2] test/packs/image_gen_lane_a.sh:41: #   - touch <abs-path> or any HOME-derived live install
+[C2] test/packs/image_gen_lane_a.sh:71: PROXY_REPO="<abs-path>"
+[C3] test/packs/image_gen_lane_a.sh:229:     "http://<host>:<port>/fe/api/models?kind=image-gen" 2>/dev/null || true)"
+[C3] test/packs/image_gen_lane_a.sh:244:   tokens_json="$(curl -sS --max-time 10 "http://<host>:<port>/fe/api/tokens" 2>/dev/null || true)"
+[C3] test/packs/image_gen_lane_a.sh:256:     new_tok="$(curl -sS --max-time 10 -X POST "http://<host>:<port>/fe/api/tokens" \
+[C3] test/packs/image_gen_lane_a.sh:268:   livez="$(curl -sS --max-time 5 http://<host>:<port>/healthz 2>/dev/null || curl -sS --max-time 5 http://<host>:<port>
+[C3] test/packs/image_gen_lane_a.sh:269:   version_line="$(curl -sS --max-time 5 http://<host>:<port>/api/version 2>/dev/null || true)"
+[C3] test/packs/image_gen_lane_a.sh:286:     "http://<host>:<port>/api/instances" \
+[C3] test/packs/image_gen_lane_a.sh:297:     "http://<host>:<port>/api/instances/$instance_id/messages" \
+[C3] test/packs/image_gen_lane_a.sh:310:     status="$(curl -sS --max-time 5 "http://<host>:<port>/api/instances/$instance_id" 2>/dev/null \
+[C3] test/packs/image_gen_lane_a.sh:321:     curl -sS --max-time 5 "http://<host>:<port>/api/instances/$instance_id/messages" 2>/dev/null \
+[C3] test/packs/image_gen_lane_a.sh:329:   messages_json="$(curl -sS --max-time 30 "http://<host>:<port>/api/instances/$instance_id/messages" 2>/dev/null || tru
+[C3] test/packs/image_gen_lane_a.sh:355:   local view_url="http://<host>:<port>/views<scratch>-images/$image_id"
+[C3] test/packs/image_gen_lane_a.sh:387:     IMAGE_GEN_BASE_URL="http://<host>:<port>/v1" \
+[C2] test/packs/image_gen_lane_a.sh:422:   local live_env="<abs-path>/.env"
+[C2] test/packs/injection_pairing_unit_test.sh:26: export PATH="<abs-path>:$PATH"
+[C2] test/packs/instance_tools_unit_test.sh:28: export PATH="<abs-path>:$PATH"
+[C3] test/packs/instances_state_e2e_core.sh:10: #   - Backend (daemon) running on <host>:<port> (PID 96878 — do NOT kill).
+[C3] test/packs/instances_state_e2e_core.sh:11: #   - Frontend dev server on <host>:<port> auto-started by playwright.config
+[C3] test/packs/instances_state_e2e_core.sh:27: if ! curl -s -m 5 http://<host>:<port>/api/health >/dev/null 2>&1; then
+[C3] test/packs/instances_state_e2e_core.sh:28:     echo "SKIP: Daemon not running on <host>:<port> — start with ./dev.sh"
+[C3] test/packs/instances_state_e2e_lazy.sh:14: #   - Backend (daemon) running on <host>:<port> (PID 96878 — do NOT kill).
+[C3] test/packs/instances_state_e2e_lazy.sh:15: #   - Frontend dev server on <host>:<port> auto-started/reused by the
+[C3] test/packs/instances_state_e2e_lazy.sh:30: if ! curl -s -m 5 http://<host>:<port>/api/health >/dev/null 2>&1; then
+[C3] test/packs/instances_state_e2e_lazy.sh:31:     echo "SKIP: Daemon not running on <host>:<port> — start with ./dev.sh"
+[C3] test/packs/instances_state_e2e_regression.sh:12: #   - Backend (daemon) running on <host>:<port> (PID 96878 — do NOT kill).
+[C3] test/packs/instances_state_e2e_regression.sh:13: #   - Frontend dev server on <host>:<port> auto-started by playwright.config
+[C3] test/packs/instances_state_e2e_regression.sh:28: if ! curl -s -m 5 http://<host>:<port>/api/health >/dev/null 2>&1; then
+[C3] test/packs/instances_state_e2e_regression.sh:29:     echo "SKIP: Daemon not running on <host>:<port> — start with ./dev.sh"
+[C2] test/packs/job_queue_full_unit_test.sh:24: export PATH="<abs-path>:$PATH"
+[C3] test/packs/ladder_pg_test.sh:31: #   expose LADDER_PG_CONNINFO=postgresql://ensemble@<host>:<port>/ensemble_rl_p1
+[C3] test/packs/lca2_boot_smoke_mock_test.sh:6: # - mock OpenAI-compatible LLM endpoint on <host>:<port> (serves both /v1/chat/completions
+[C3] test/packs/lca2_boot_smoke_mock_test.sh:8: # - disposable PG14 on <host>:<port> (initdb -A trust into tmp dir; createdb lca2_smoke)
+[C3] test/packs/lca2_boot_smoke_mock_test.sh:27: #   - Daemon uvicorn: <host>:<port> (mock band 10000-19999)
+[C3] test/packs/lca2_boot_smoke_mock_test.sh:28: #   - Mock LLM endpoint: <host>:<port>
+[C3] test/packs/lca2_boot_smoke_mock_test.sh:29: #   - Disposable PG14: <host>:<port> (verified free; 15432 occupied by foreign long-lived
+[C3] test/packs/lca2_helpers/mock_llm.py:4: Serves /v1/chat/completions on <host>:<port>.
+[C3] test/packs/lca3_boot_smoke_mock_test.sh:29: #   - Daemon uvicorn: <host>:<port> (mock band 10000-19999)
+[C3] test/packs/lca3_boot_smoke_mock_test.sh:30: #   - Mock LLM endpoint: <host>:<port> (reused stage2 port; helper dir
+[C3] test/packs/lca3_boot_smoke_mock_test.sh:33: #   - Disposable PG14: <host>:<port> (verified free; 15432 occupied by
+[C3] test/packs/lca3_helpers/mock_llm.py:4: Serves /v1/chat/completions on <host>:<port>.
+[C3] test/packs/lcafc_boot_smoke_mock_test.sh:15: #   - daemon boots against DISPOSABLE PG14 on <host>:<port> (NOT 5432).
+[C3] test/packs/lcafc_boot_smoke_mock_test.sh:497: (<host>:<port>). The daemon's HTTP layer is queried at
+[C3] test/packs/lcafc_boot_smoke_mock_test.sh:498: <host>:<port> (also disposable) for the loud-surface render.
+[C3] test/packs/lcafc_boot_smoke_mock_test.sh:518: DAEMON_BASE = "http://<host>:<port>"
+[C3] test/packs/lcafc_boot_smoke_mock_test.sh:631: DAEMON_BASE = "http://<host>:<port>"
+[C3] test/packs/lcafc_pg_lane_test.sh:25: #   - Disposable PG14 on <host>:<port> (verified free; band 10000-19999; 5432 left to
+[C3] test/packs/lcan_boot_smoke_test.sh:25: # - bound to <host>:<port> (custom port via DAEMON_PORT knob + uvicorn --port,
+[C3] test/packs/lcan_boot_smoke_test.sh:27: # - mock OpenAI-compatible LLM endpoint on <host>:<port>
+[C3] test/packs/lcan_boot_smoke_test.sh:30: # - disposable PG14 on <host>:<port> (disposable band; NEVER 5432/15432)
+[C3] test/packs/lcancheck_boot_smoke_test.sh:13: #   - daemon boots against DISPOSABLE PG14 on <host>:<port> (NOT 5432).
+[C3] test/packs/lcancheck_pg_lane_test.sh:19: #   - Disposable PG14 on <host>:<port> (verified free; band 10000-19999; 5432 left to
+[C3] test/packs/lcau_boot_smoke_test.sh:9: # - bound to <host>:<port> via BOTH the config knob (daemon/config.py DaemonConfig,
+[C2] test/packs/llm_error_classifier_unit_test.sh:28: export PATH="<abs-path>:$PATH"
+[C2] test/packs/memoir_boot_smoke_test.sh:55: #          <abs-path> (fenced by ENSEMBLE_CONFIG +
+[C2] test/packs/memoir_boot_smoke_test.sh:109:   echo "  <abs-path> run python -m PyInstaller ensemble.spec"
+[C2] test/packs/memoir_boot_smoke_test.sh:202: LIVE_STATE=<abs-path>
+[C2] test/packs/memoir_boot_smoke_test.sh:203: LIVE_CURRENT=<abs-path>
+[C3] test/packs/memoir_boot_smoke_test.sh:206: PRE_LIVEZ="$(curl -s -m 3 -o /dev/null -w '%{http_code}' http://<host>:<port>/livez 2>/dev/null || true)"
+[C3] test/packs/memoir_boot_smoke_test.sh:514: MID_LIVEZ="$(curl -s -m 3 -o /dev/null -w '%{http_code}' http://<host>:<port>/livez 2>/dev/null || true)"
+[C3] test/packs/memoir_boot_smoke_test.sh:580: POST_LIVEZ="$(curl -s -m 3 -o /dev/null -w '%{http_code}' http://<host>:<port>/livez 2>/dev/null || true)"
+[C3] test/packs/memoir_retrieval_pg_test.sh:22: # (<host>:<pg-port>), ASSERTS THE RESOLVED TARGET before running anything,
+[C2] test/packs/memoir_w8_boot_abort_test.sh:56: #     :9797 /livez monotone; zero writes under <abs-path>;
+[C2] test/packs/memoir_w8_boot_abort_test.sh:141: LIVE_STATE=<abs-path>
+[C2] test/packs/memoir_w8_boot_abort_test.sh:142: LIVE_CURRENT=<abs-path>
+[C3] test/packs/memoir_w8_boot_abort_test.sh:145: PRE_LIVEZ="$(curl -s -m 3 -o /dev/null -w '%{http_code}' http://<host>:<port>/livez 2>/dev/null || true)"
+[C3] test/packs/memoir_w8_boot_abort_test.sh:388: MID_LIVEZ="$(curl -s -m 3 -o /dev/null -w '%{http_code}' http://<host>:<port>/livez 2>/dev/null || true)"
+[C3] test/packs/memoir_w8_boot_abort_test.sh:392: POST_LIVEZ="$(curl -s -m 3 -o /dev/null -w '%{http_code}' http://<host>:<port>/livez 2>/dev/null || true)"
+[C2] test/packs/mission_retire_writer_pg_test.sh:84:     "${PYTHON_BIN:-<canonical-venv>}" -m pytest "$target" \
+[C3] test/packs/nest_ops_shakedown_unit_test.sh:23: #     test server (PG_TEST_HOST/PORT, default <host>:<pg-port>), created
+[C2] test/packs/nest_ops_shakedown_unit_test.sh:55: export PATH="<abs-path>:$PATH"
+[C2] test/packs/notify_user_mutation_legs.sh:58: #     main checkout (<abs-path> — foreign WIP) or the live
+[C2] test/packs/notify_user_mutation_legs.sh:86:   <abs-path>|<abs-path>)
+[C3] test/packs/pairing_heal_boot_smoke_mock_test.sh:30: #   - daemon boots against DISPOSABLE PG16 (<host>:<port>, NOT 5432).
+[C3] test/packs/pairing_heal_boot_smoke_mock_test.sh:31: #   - Mock LLM (<host>:<port>) serves minimal /v1/chat/completions 200
+[C3] test/packs/pause_ttl_cold_resume_e2e_test.py:27: BASE_URL = "http://<host>:<port>/api"
+[C2] test/packs/prompt_reload_compact_note_unit.sh:67: export PATH="<abs-path>:$PATH"
+[C3] test/packs/regression_e2e_test.sh:35: #   That module performs a MODULE-LEVEL `requests.get("http://<host>:<port>")`
+[C3] test/packs/reload_tabs_e2e.sh:11: #   - Backend (daemon) running on <host>:<port> (do NOT kill).
+[C3] test/packs/reload_tabs_e2e.sh:12: #   - Frontend dev server on <host>:<port> auto-started by playwright.config
+[C3] test/packs/reload_tabs_e2e.sh:28: if ! curl -s -m 5 http://<host>:<port>/api/health >/dev/null 2>&1; then
+[C3] test/packs/reload_tabs_e2e.sh:29:     echo "SKIP: Daemon not running on <host>:<port> — start with ./dev.sh"
+[C2] test/packs/skill_id_verbatim_contract_unit_test.sh:116: elif [ -x "${ENSEMBLE_MAIN_VENV:-<canonical-venv>}" ]; then
+[C2] test/packs/skill_id_verbatim_contract_unit_test.sh:117:   PY="${ENSEMBLE_MAIN_VENV:-<canonical-venv>}"
+[C1] test/packs/skill_id_verbatim_contract_unit_test.sh:240: # ``<abs-path>-wt-<slug>`` is a STRING PREFIX extension of
+[C2] test/packs/skill_id_verbatim_contract_unit_test.sh:240: # ``<abs-path>-wt-<slug>`` is a STRING PREFIX extension of
+[C2] test/packs/skill_id_verbatim_contract_unit_test.sh:241: # the shared checkout ``<abs-path>``, so a prefix test
+[C2] test/packs/skill_keeper_confinement_behavioral_unit_test.sh:98: elif [ -x "${ENSEMBLE_MAIN_VENV:-<canonical-venv>}" ]; then
+[C2] test/packs/skill_keeper_confinement_behavioral_unit_test.sh:99:   PY="${ENSEMBLE_MAIN_VENV:-<canonical-venv>}"
+[C2] test/packs/skill_keeper_read_scope_unit_test.sh:81: elif [ -x "${ENSEMBLE_MAIN_VENV:-<canonical-venv>}" ]; then
+[C2] test/packs/skill_keeper_read_scope_unit_test.sh:82:   PY="${ENSEMBLE_MAIN_VENV:-<canonical-venv>}"
+[C2] test/packs/skill_tools_display_hygiene_unit_test.sh:97: elif [ -x "${ENSEMBLE_MAIN_VENV:-<canonical-venv>}" ]; then
+[C2] test/packs/skill_tools_display_hygiene_unit_test.sh:98:   PY="${ENSEMBLE_MAIN_VENV:-<canonical-venv>}"
+[C2] test/packs/sonic_instances_list_anchor_family_unit_test.sh:86: elif [ -x "${ENSEMBLE_MAIN_VENV:-<canonical-venv>}" ]; then
+[C2] test/packs/sonic_instances_list_anchor_family_unit_test.sh:87:   PY="${ENSEMBLE_MAIN_VENV:-<canonical-venv>}"
+[C2] test/packs/sonic_instances_list_anchor_param_unit_test.sh:85: elif [ -x "${ENSEMBLE_MAIN_VENV:-<canonical-venv>}" ]; then
+[C2] test/packs/sonic_instances_list_anchor_param_unit_test.sh:86:   PY="${ENSEMBLE_MAIN_VENV:-<canonical-venv>}"
+[C3] test/packs/stop_resume_spawn_e2e_test.py:24: BASE_URL = "http://<host>:<port>/api"
+[C3] test/packs/terminal_report_wake_pg_smoke_integration_test.sh:50: # <host>:<pg-port>, admin DB = ensemble_test).
+[C2] test/packs/tool_pairing_gate_pins_unit_test.sh:32: export PATH="<abs-path>:$PATH"
+[C4] test/packs/tool_pairing_original_symptom_v2_mock_test.sh:33: #     by uuid TM <uuid>) mid-list in
+[C2] test/packs/tph44_unit_test.sh:30: export PATH="<abs-path>:$PATH"
+[C2] test/packs/tph64_unit_test.sh:35: export PATH="<abs-path>:$PATH"
+[C3] test/packs/u7s15_realseat_acceptance_unit_test.sh:46: #   E2E_BASE_URL=http://<host>:<port> \
+[C3] test/packs/u7s15_realseat_acceptance_unit_test.sh:144: echo "[BOOT-CONTEXT] E2E_BASE_URL=${E2E_BASE_URL:-http://<host>:<port> (default)}"
+[C3] test/packs/vscode_e2e_browser_test.py:47: BASE_URL = "http://<host>:<port>"
+[C3] test/packs/wanderer_completion_pg_test.sh:9: export DATABASE_URL="<cred-url><host>:<pg-port>/ensemble_test"
+[C4] test/packs/workspace_banner_e2e_test.sh:11: #       <uuid> (tree API 400s).
+[C3] test/pg_skill_schema_check.py:13: Connection: <cred-url><host>:<pg-port>/ensemble_test
+[C3] test/pg_skill_schema_check.py:44: PG_URL = "<cred-url><host>:<pg-port>/ensemble_test"
+[C2] test/scenarios/job_watch_replay_incident_scenario.py:119: REPO_ROOT = Path("<abs-path>")
+[C3] test_message_bug.sh:5: BASE_URL="${BASE_URL:-http://<host>:<port>}"
+[C6] tests/benchmarks/fixtures/blueprints/real-matched-set.json:116:       "id": "<blueprint-id-1>",
+[C6] tests/benchmarks/fixtures/blueprints/real-matched-set.json:175:       "id": "<blueprint-id-2>",
+[C6] tests/benchmarks/fixtures/blueprints/real-matched-set.json:256:       "id": "<blueprint-id-3>",
+[C6] tests/benchmarks/fixtures/blueprints/real-matched-set.json:282:       "id": "<blueprint-id-4>",
+[C6] tests/benchmarks/fixtures/blueprints/real-matched-set.json:335:       "id": "<blueprint-id-5>",
+[C1] tests/benchmarks/measure_tokens.py:170: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+[C2] tests/benchmarks/measure_tokens.py:170: #: PATH-COMPONENT aware: ``<worktree>`` is NOT under
+[C2] tests/benchmarks/measure_tokens.py:171: #: ``<abs-path>``.
+[C2] tests/benchmarks/measure_tokens.py:172: STALE_TREE_PREFIXES: tuple[str, ...] = ("<abs-path>",)
+[C4] tests/benchmarks/measure_tokens.py:372: _DUP_SKILL_ID = "<uuid>"
+[C4] tests/benchmarks/measure_tokens.py:373: _OTHER_SKILL_ID = "<uuid>"
+[C5] tests/benchmarks/measure_tokens.py:456:     # blueprint_get; the harness uses an agent meta carrying the category so the
+[C5] tests/benchmarks/measure_tokens.py:459:         tools=SimpleNamespace(allow=["blueprint", "blueprint_get"])
+[C5] tests/benchmarks/measure_tokens.py:507:     """Classify a role by the ``blueprint_get`` gate (plan §4.5 rule 7).
+[C5] tests/benchmarks/measure_tokens.py:509:     ``tool_bearing``     — the gate says the role CAN call ``blueprint_get``.
+[C5] tests/benchmarks/measure_tokens.py:517:     if "blueprint" in lowered or "blueprint_get" in lowered:
+[C4] tests/conftest.py:766:     _DETERMINISTIC_ID = "<uuid>"
+[C3] tests/<port>: const URL = process.env.E2E_URL || 'http://<host>:<port>';
+[C3] tests/e2e/auth_health_probes.sh:21: #   (a) Against an existing daemon at BASE_URL (default: <host>:<port>)
+[C3] tests/e2e/auth_health_probes.sh:30: BASE_URL="${BASE_URL:-http://<host>:<port>}"
+[C3] tests/e2e/mock_source_server.py:380:             ``http://<host>:<port>``).
+[C3] tests/e2e/mock_source_server.py:389:     def __init__(self, daemon_url: str = "http://<host>:<port>") -> None:
+[C3] tests/e2e/test_context_injection_hybrid.py:21:   - Daemon running on <host>:<port>
+[C4] tests/e2e/test_context_injection_hybrid.py:23:   - Project <uuid> exists
+[C3] tests/e2e/test_context_injection_hybrid.py:32: BASE_URL = "http://<host>:<port>"
+[C4] tests/e2e/test_context_injection_hybrid.py:34: _FALLBACK_PROJECT_ID = "<uuid>"
+[C3] tests/e2e/test_e2e_jober_orchestration.py:103:         reason="Daemon not running at <host>:<port> — start with ./dev.sh",
+[C3] tests/e2e/test_e2e_mock_source_jobs.py:102:         reason="Daemon not running at <host>:<port> — start with ./dev.sh",
+[C3] tests/e2e/test_e2e_workflows.py:91: BASE_URL = os.environ.get("E2E_BASE_URL", "http://<host>:<port>")  # Dev server port (override via E2E_BASE_URL)
+[C3] tests/e2e/test_e2e_workflows.py:123: # These tests hit a real running daemon (HTTP API at <host>:<port>) backed by
+[C3] tests/e2e/test_e2e_workflows.py:192:     """Return ``True`` if the daemon is reachable at ``<host>:<port>``.
+[C3] tests/e2e/test_e2e_workflows.py:216:         reason="Daemon not running at <host>:<port> — start with ./dev.sh",
+[C3] tests/e2e/test_mcp_kb_e2e.py:4: Requires a running dev server at http://<host>:<port>.
+[C3] tests/e2e/test_mcp_kb_e2e.py:26:         reason="E2E tests require RUN_E2E_TESTS=1 and a running dev server at http://<host>:<port>"
+[C3] tests/e2e/test_mcp_kb_e2e.py:31: MCP_HTTP_URL = "http://<host>:<port>/api/mcp/kb/mcp"
+[C3] tests/e2e/test_mcp_kb_e2e.py:32: MCP_SSE_URL = "http://<host>:<port>/api/mcp/kb/sse/sse"
+[C3] tests/e2e/test_mcp_kb_e2e.py:47:                 "http://<host>:<port>/api/health",
+[C3] tests/e2e/test_mcp_tools.py:52: BASE_URL = "http://<host>:<port>"  # Dev server port
+[C3] tests/e2e/test_mcp_tools_restore.py:51: BASE_URL = "http://<host>:<port>"  # Dev server port
+[C3] tests/e2e/test_p2_8_list_instances_consumer_pin.py:58: PG_URL = "<cred-url><host>:<pg-port>/ensemble_p2_8_scratch"
+[C3] tests/e2e/test_p2_8_list_instances_consumer_pin.py:107:         "<cred-url><host>:<pg-port>/postgres",
+[C3] tests/e2e/test_result_summary_emission.py:82: BASE_URL = os.environ.get("E2E_BASE_URL", "http://<host>:<port>")
+[C3] tests/e2e/test_result_summary_emission.py:207:         reason="Daemon not running at <host>:<port> — start with ./dev.sh",
+[C3] tests/e2e/test_resume_after_pause_with_children_completing_during_pause.py:65:         reason="Daemon not running at <host>:<port> — start with ./dev.sh",
+[C3] tests/e2e/test_stop_instance_subtree_pause.py:27: when the daemon is not running on ``<host>:<port>``; collection
+[C3] tests/e2e/test_stop_instance_subtree_pause.py:81:         reason="Daemon not running at <host>:<port> — start with ./dev.sh",
+[C3] tests/e2e/test_terminate_mid_tree_with_parent_waiting.py:53:         reason="Daemon not running at <host>:<port> — start with ./dev.sh",
+[C3] tests/e2e/test_u7s15_realseat_acceptance.py:63:     E2E_BASE_URL=http://<host>:<port> \
+[C3] tests/e2e/test_u7s15_realseat_acceptance.py:96: BASE_URL = os.environ.get("E2E_BASE_URL", "http://<host>:<port>")
+[C3] tests/e2e/test_watchover_e2e.py:53: DAEMON_URL = os.environ.get("DAEMON_URL", "http://<host>:<port>")
+[C3] tests/e2e/test_watchover_e2e.py:54: MOCK_URL = os.environ.get("MOCK_LLM_URL", "http://<host>:<port>")
+[C2] tests/fakes/f1_premark_helper.py:12: ``<abs-path>/.agents/tester/RESULTS/2026-10-11-oauth2-p4-verification.md``):
+[C2] tests/fixtures/plane_catalog.json:5:     "env_file": "<abs-path>/.env",
+[C3] tests/helpers/nestops_pg_fixtures.py:9:   ``<host>:<pg-port>``), created per session and DROPPED at teardown with
+[C4] tests/helpers/nestops_pg_fixtures.py:445: HUSK_A_ID = "<uuid>"
+[C4] tests/helpers/nestops_pg_fixtures.py:446: HUSK_B_ID = "<uuid>"
+[C1] tests/helpers/preflight_pack_common.sh:53:     # (<abs-path>-wt-*) is legitimate; the MAIN checkout and the
+[C2] tests/helpers/preflight_pack_common.sh:53:     # (<abs-path>-wt-*) is legitimate; the MAIN checkout and the
+[C2] tests/helpers/preflight_pack_common.sh:57:         <abs-path>|<abs-path>*)
+[C2] tests/helpers/preflight_pack_common.sh:59:         <abs-path>|<abs-path>/*)
+[C2] tests/helpers/preflight_pack_common.sh:96:     if ( pf_assert_not_live <abs-path> >/dev/null 2>&1 ); then
+[C4] tests/helpers/project_skill_source_fixtures.py:30: TEST_PROJECT_ID = "<uuid>"
+[C4] tests/helpers/project_skill_source_fixtures.py:31: OTHER_PROJECT_ID = "<uuid>"
+[C4] tests/helpers/project_skill_source_fixtures.py:193:             "supersedes": {"store": "dynamic-skill", "skill_id": "<uuid>"},
+[C2] tests/helpers/soak_gate_pack_common.sh:47: elif [ -x "<abs-path>" ]; then
+[C2] tests/helpers/soak_gate_pack_common.sh:48:     SOAK_PACK_PYTHON="<abs-path> run python"
+[C3] tests/integration/gate_suites/GATE_SUITES.txt:26: # POSTGRES_DB → postgresql://ensemble@<host>:<pg-port>/ensemble_cpv2_test
+[C4] tests/integration/test_attestation_wakeups_helper.py:45: TEST_INSTANCE = "<uuid>"
+[C4] tests/integration/test_attestation_wakeups_helper.py:46: OTHER_INSTANCE = "<uuid>"
+[C3] tests/integration/test_auth_csrf_origin_policy.py:20:   ``Origin: http://<host>:<port>`` from a non-loopback peer → 403
+[C3] tests/integration/test_auth_csrf_origin_policy.py:246:             headers={"Origin": "http://<host>:<port>"},
+[C3] tests/integration/test_auth_csrf_origin_policy.py:267:             headers={"Origin": "http://<host>:<port>"},
+[C3] tests/integration/test_auth_csrf_origin_policy.py:312:             headers={"Origin": "http://<host>:<port>"},
+[C3] tests/integration/test_boot_report_recovery.py:445:     The fix (manager.py:<pg-port>-5480) schedules the sweep via
+[C3] tests/integration/test_compaction_e2e.py:392:                     "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_compaction_e2e.py:441:                 "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_compaction_e2e.py:456:                     "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_compaction_e2e.py:493:                     "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_compaction_e2e.py:649:                 "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_compaction_e2e.py:672:                     "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_compaction_e2e.py:692:                     "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_compaction_e2e.py:741:                     "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_compaction_e2e.py:834:                     "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_compaction_e2e.py:853:                 "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_compaction_e2e.py:876:                     "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_compaction_e2e.py:921:                     "base_url": "http://<host>:<port>/v1",
+[C3] tests/integration/test_db_pool_idle_in_transaction_guard.py:24: | deferred-report reconcile P2 (``daemon/manager.py``) | ``MANAGER_ENGINE_LEGITIMATE_HOLD_BUDGET_S``     | 0.25 s = wors
+[C1] tests/integration/test_db_pool_idle_in_transaction_guard.py:75:     cd <worktree> && \
+[C2] tests/integration/test_db_pool_idle_in_transaction_guard.py:75:     cd <worktree> && \
+[C2] tests/integration/test_db_pool_idle_in_transaction_guard.py:81:     <canonical-venv> -m pytest \
+[C1] tests/integration/test_dbpool_churn_census.py:60:     cd <worktree> && \
+[C2] tests/integration/test_dbpool_churn_census.py:60:     cd <worktree> && \
+[C2] tests/integration/test_dbpool_churn_census.py:66:     <canonical-venv> -m pytest \
+[C1] tests/integration/test_dbpool_deferred_report_reconcile_pg.py:37:     cd <worktree> && \
+[C2] tests/integration/test_dbpool_deferred_report_reconcile_pg.py:37:     cd <worktree> && \
+[C2] tests/integration/test_dbpool_deferred_report_reconcile_pg.py:43:     <canonical-venv> -m pytest \
+[C1] tests/integration/test_dbpool_probe_bound_pg.py:36:     cd <worktree> && \
+[C2] tests/integration/test_dbpool_probe_bound_pg.py:36:     cd <worktree> && \
+[C2] tests/integration/test_dbpool_probe_bound_pg.py:42:     <canonical-venv> -m pytest \
+[C3] tests/integration/test_husk_recovery_ledger_pg.py:19:   ``<host>:<pg-port>``) and DROPPED at teardown with ``WITH (FORCE)`` plus a
+[C4] tests/integration/test_lca_stale_a_judge_live.py:72: _CHILD_A = "<uuid>"
+[C4] tests/integration/test_lca_stale_a_judge_live.py:73: _CHILD_B = "<uuid>"
+[C4] tests/integration/test_lca_stale_a_judge_live.py:74: _CHILD_C = "<uuid>"
+[C4] tests/integration/test_lcan_childlie_e2e.py:96: CHILD_INSTANCE_ID = "<uuid>"
+[C4] tests/integration/test_lcan_legacy_checkpoint.py:134: LCAN_PARENT_ID = "lcan-parent-<uuid>"
+[C4] tests/integration/test_lcan_legacy_checkpoint.py:135: LCAN_CHILD_ID = "<uuid>"
+[C4] tests/integration/test_lcan_legacy_checkpoint.py:136: LCAN_FRESH_CHILD_ID = "<uuid>"
+[C4] tests/integration/test_lcan_sameturn_window.py:163: LCANW_CHILD_ID_T = "<uuid>"
+[C4] tests/integration/test_lcan_sameturn_window.py:164: LCANW_CHILD_ID_TP1 = "<uuid>"
+[C4] tests/integration/test_lcancheck_b2f4dae9_regression.py:179: CHILD_INSTANCE_ID = "<uuid>"
+[C3] tests/integration/test_maintenance_checkpoint_cleanup_api.py:1419:             ("http://<host>:<port>", 200),    # (iii) FE dev server
+[C3] tests/integration/test_maintenance_checkpoint_cleanup_api.py:1420:             ("http://<host>:<port>", 200),    # (iii) loopback any port
+[C4] tests/integration/test_migration.py:12: System default project UUID: <uuid>
+[C4] tests/integration/test_migration.py:13: System FIFO queue ID:       sys-fifo-<uuid>
+[C4] tests/integration/test_migration.py:33: SYSTEM_DEFAULT_PROJECT_ID = "<uuid>"
+[C4] tests/integration/test_migration.py:34: SYSTEM_FIFO_QUEUE_ID = "sys-fifo-<uuid>"
+[C3] tests/integration/test_nestops_husk_fleet_real_pg.py:36:   (``PG_TEST_HOST/PORT``, default ``<host>:<pg-port>``), DROPPED at
+[C4] tests/integration/test_nestops_husk_fleet_real_pg.py:206:         "<uuid>"
+[C4] tests/integration/test_nestops_ops_real_pg.py:151: SYSTEM_PROJECT_ID = "<uuid>"
+[C4] tests/integration/test_secrets_v1_endtoend.py:719:         unknown = "<uuid>"
+[C3] tests/integration/test_skill_audit_pg_url_rewrite.py:24: ``ensemble_dev`` @ <host>:<pg-port>, per the worktree .env fence) and
+[C3] tests/integration/test_skill_capture_admission_e2e_dev.py:22: DB FENCE: dev database ONLY (``ensemble_dev`` @ <host>:<pg-port> per
+[C4] tests/integration/test_stale_a_gate_live_regressions.py:52: GITER_CHILD_ID = "<uuid>"
+[C4] tests/integration/test_stale_a_gate_live_regressions.py:53: WORKER_CHILD_ID = "<uuid>"
+[C4] tests/integration/test_tool_pairing_original_symptom_v2.py:97:       id="<uuid>")`` (plain uuid,
+[C4] tests/integration/test_tool_pairing_original_symptom_v2.py:138: LIVE_TM_UUID = "<uuid>"
+[C3] tests/integration/test_vscode_lifecycle_integration.py:213:         b"HTTP server listening on http://<host>:<port>\n"
+[C3] tests/integration/test_vscode_proxy.py:199:         assert out["Host"] == "<host>:<port>"
+[C3] tests/integration/test_vscode_proxy.py:200:         assert out["Origin"] == "http://<host>:<port>"
+[C3] tests/integration/test_vscode_proxy.py:219:         headers = {"Host": "<host>:<port>"}
+[C3] tests/integration/test_vscode_proxy.py:221:         assert out["Host"] == "<host>:<port>"
+[C3] tests/integration/test_vscode_proxy.py:238:         assert out["Host"] == "<host>:<port>"
+[C3] tests/integration/test_vscode_proxy.py:239:         assert out["Origin"] == "http://<host>:<port>"
+[C3] tests/integration/test_vscode_proxy.py:1341:                 headers={"Host": "<host>:<port>"},
+[C3] tests/integration/test_vscode_proxy.py:1485:                 headers={"Host": "<host>:<port>"},
+[C3] tests/integration/test_vscode_proxy.py:1551:                 headers={"Host": "<host>:<port>"},
+[C3] tests/integration/test_vscode_proxy.py:1615:                 headers={"Host": "<host>:<port>"},
+[C3] tests/integration/test_vscode_proxy.py:1667:                 headers={"Host": "<host>:<port>"},
+[C3] tests/integration/test_vscode_proxy.py:1723:                 headers={"Host": "<host>:<port>"},
+[C3] tests/integration/test_vscode_proxy.py:1795:                 "http://<host>:<port>/sanity",
+[C3] tests/integration/test_vscode_proxy.py:1825:                 "http://<host>:<port>/vscode/stable-abc/static/out/"
+[C3] tests/integration/test_vscode_proxy.py:1862:                     headers={"Host": "<host>:<port>"},
+[C3] tests/integration/test_vscode_proxy.py:2175:                         "Host": "<host>:<port>",
+[C3] tests/integration/test_vscode_proxy.py:2270:                         "Host": "<host>:<port>",
+[C3] tests/integration/test_vscode_proxy.py:2399:                 headers={"Host": "<host>:<port>"},
+[C3] tests/integration/test_vscode_proxy.py:2480:                 headers={"Host": "<host>:<port>"},
+[C3] tests/integration/test_vscode_routing_e2e.py:13: A fixture probes the live dev server (``http://<host>:<port>``) at startup:
+[C3] tests/integration/test_vscode_routing_e2e.py:42: LIVE_BASE_URL = os.environ.get("ENS_TEST_LIVE_URL", "http://<host>:<port>")
+[C4] tests/job_queue/conftest.py:30: TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C4] tests/job_queue/test_idempotent_enqueue.py:21: TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C4] tests/job_queue/test_in_progress_guard.py:95:     job_id: str = "job-<uuid>",
+[C4] tests/job_queue/test_job_answer_tool.py:101: TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C4] tests/job_queue/test_job_feedback_observer.py:2800:         receipt_task = "<uuid>"
+[C4] tests/job_queue/test_job_feedback_observer.py:2801:         receipt_mirror = "<uuid>"
+[C4] tests/job_queue/test_job_feedback_observer.py:2841:         receipt = "<uuid>"
+[C4] tests/job_queue/test_job_feedback_observer.py:2880:         receipt = "<uuid>"
+[C4] tests/job_queue/test_job_feedback_observer.py:2918:         receipt = "<uuid>"
+[C4] tests/job_queue/test_job_feedback_observer.py:2966:         receipt = "<uuid>"
+[C4] tests/job_queue/test_job_processor_admission_starvation.py:227:         system_default_id = "<uuid>"
+[C4] tests/job_queue/test_job_processor_project_id.py:23: SAMPLE_PROJECT_UUID = "<uuid>"
+[C4] tests/job_queue/test_job_processor_project_id.py:24: TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C4] tests/job_queue/test_job_processor_project_id.py:380:         '<uuid>'
+[C4] tests/job_queue/test_job_repository_phase1.py:31:         instance_uuid = "<uuid>"
+[C4] tests/job_queue/test_job_repository_phase1.py:44:         instance_uuid = "<uuid>"
+[C4] tests/job_queue/test_jober_watch_integration.py:150:         job.job_id = "job-<uuid>"
+[C4] tests/job_queue/test_jober_watch_integration.py:1048:         job.job_id = "job-<uuid>"
+[C4] tests/job_queue/test_jober_watch_integration.py:1179:         job.job_id = "job-<uuid>"
+[C2] tests/job_queue/test_running_zombie_sweep.py:313: # (``<abs-path>/.agents/shared/planning/running-zombie-fix/
+[C4] tests/job_queue/test_system_default_project_backfill.py:43: SYSTEM_DEFAULT_ID = "<uuid>"
+[C4] tests/job_queue/test_task_queue_integration.py:26: TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C4] tests/job_queue/test_work_notifier_defect1b_pin.py:6:   work_id   = <uuid> (T1 task-kind)
+[C4] tests/manual/b7b_rearm_admission_history.md:68:   - ``work_id=<uuid>`` (Round-1 job — root, completed)
+[C4] tests/manual/b7b_rearm_admission_history.md:69:   - ``work_id=<uuid>`` (Round-2 job — root, completed)
+[C4] tests/manual/b7b_rearm_admission_history.md:70:   - ``work_id=<uuid>`` (Round-3 job — root, cancelled)
+[C3] tests/manual/b7b_rearm_admission_history.md:151: **The live PG backend (`ensemble_dev`, `<host>:<pg-port>`) WAS
+[C3] tests/manual/b7b_rearm_admission_history.md:182:     output against `<host>:<pg-port>/ensemble_dev`).
+[C4] tests/manual/b7b_rearm_admission_history.md:218:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:219:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:220:     '<uuid>'
+[C4] tests/manual/b7b_rearm_admission_history.md:244:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:245:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:246:     '<uuid>'
+[C4] tests/manual/b7b_rearm_admission_history.md:276:         '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:277:         '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:278:         '<uuid>'
+[C3] tests/manual/b7b_rearm_admission_history.md:341: (``ensemble_dev`` / ``<host>:<pg-port>``) was reachable during the
+[C3] tests/manual/b7b_rearm_admission_history.md:454: **DB target:** `ensemble_dev` @ `<host>:<pg-port>` (trust auth, no password)
+[C4] tests/manual/b7b_rearm_admission_history.md:476:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:477:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:478:     '<uuid>'
+[C4] tests/manual/b7b_rearm_admission_history.md:510:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:511:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:512:     '<uuid>'
+[C4] tests/manual/b7b_rearm_admission_history.md:533:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:534:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:535:     '<uuid>'
+[C4] tests/manual/b7b_rearm_admission_history.md:559:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:560:     '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:561:     '<uuid>'
+[C4] tests/manual/b7b_rearm_admission_history.md:565: <uuid>|done|2026-08-24T17:05:12.328283+00:00
+[C4] tests/manual/b7b_rearm_admission_history.md:566: <uuid>|done|2026-08-24T17:14:11.127439+00:00
+[C4] tests/manual/b7b_rearm_admission_history.md:567: <uuid>|done|2026-08-24T17:31:20.573077+00:00
+[C4] tests/manual/b7b_rearm_admission_history.md:584:         '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:585:         '<uuid>',
+[C4] tests/manual/b7b_rearm_admission_history.md:586:         '<uuid>'
+[C4] tests/manual/b7b_rearm_admission_history.md:637: work_id=`<uuid>`) — unrelated to the
+[C4] tests/manual/b7b_rearm_admission_history.md:696: WHERE instance_id = '<uuid>'
+[C4] tests/manual/b7b_rearm_admission_history.md:711: `instance_id='<uuid>'`, created on
+[C3] tests/manual/maintenance_console_smoke.sh:108: check 200 "$(J -H "Origin: http://<host>:<port>" "$API/status")" "localhost allowed"
+[C3] tests/manual_test_pg_roundtrip.py:64:     conn = psycopg.connect("<cred-url><host>:<pg-port>/ensemble_test")
+[C3] tests/manual_test_pg_roundtrip.py:118:     conn = psycopg.connect("<cred-url><host>:<pg-port>/ensemble_test")
+[C3] tests/manual_test_pg_roundtrip.py:143:     conn = psycopg.connect("<cred-url><host>:<pg-port>/ensemble_test")
+[C3] tests/measurements/pok_d4_harness.py:207:             "source": "ensemble_dev @ <host>:<pg-port> (READ-ONLY SELECT, fence-asserted)",
+[C2] tests/measurements/pok_d4_payload_fixture.py:283: # RIDER (leader ruling #2, 2026-11-07): the ``<abs-path>``
+[C2] tests/measurements/pok_d4_payload_fixture.py:290: # (9797 / <abs-path> / ensemble_prod are LIVE); the
+[C4] tests/measurements/pok_d4_payload_fixture.py:295:     "project_id": "<uuid>",
+[C2] tests/measurements/pok_d4_payload_fixture.py:299:     "main_directory": "<abs-path>",
+[C2] tests/measurements/pok_d4_payload_fixture.py:301:         "<abs-path>",
+[C2] tests/measurements/pok_d4_payload_fixture.py:302:         "<abs-path>",
+[C2] tests/measurements/pok_d4_payload_fixture.py:303:         "<abs-path>",
+[C4] tests/measurements/pok_d4_payload_fixture.py:309:     "creator_instance_id": "<uuid>",
+[C3] tests/mock_ensure_system_queues.py:8: BASE_URL = "http://<host>:<port>"
+[C4] tests/mock_ensure_system_queues.py:281:             fake_id = "<uuid>"
+[C3] tests/mock_pause_resume.py:5: Tests against live dev server at http://<host>:<port>
+[C3] tests/mock_pause_resume.py:30: BASE_URL = "http://<host>:<port>/api"
+[C3] tests/mock_pause_resume.py:173:         print("ERROR: Dev server is not healthy at http://<host>:<port>")
+[C3] tests/mock_pause_resume.py:337:     print("Target: http://<host>:<port>")
+[C3] tests/mock_project_delete.py:8: BASE_URL = "http://<host>:<port>"
+[C3] tests/mock_terminate_job_cleanup.py:32: BASE_URL = "http://<host>:<port>"
+[C2] tests/packs/dbpool_collected_fence.sh:17: # path below is the certified <canonical-venv>
+[C1] tests/packs/dbpool_collected_fence.sh:41: WORKTREE=<worktree>
+[C2] tests/packs/dbpool_collected_fence.sh:41: WORKTREE=<worktree>
+[C2] tests/packs/dbpool_collected_fence.sh:61:   <canonical-venv> -m pytest "$@" "${ARGS[@]}" --collect-only -q >"$_TMP_OUT" 2>&1
+[C1] tests/packs/dbpool_gate_ladder.sh:11: #   1. cd <worktree>   (LOAD-BEARING: from
+[C2] tests/packs/dbpool_gate_ladder.sh:11: #   1. cd <worktree>   (LOAD-BEARING: from
+[C2] tests/packs/dbpool_gate_ladder.sh:19: #   4. the certified interpreter <canonical-venv>
+[C1] tests/packs/dbpool_gate_ladder.sh:59: WORKTREE=<worktree>
+[C2] tests/packs/dbpool_gate_ladder.sh:59: WORKTREE=<worktree>
+[C2] tests/packs/dbpool_gate_ladder.sh:60: PY=<canonical-venv>
+[C3] tests/packs/e2e/job_queue_indicator_e2e.js:18: const URL = 'http://<host>:<port>';
+[C2] tests/packs/preflight_ceremony_readiness_test.sh:33: # fence and NEVER resolves a live-shaped path. The ONLY <abs-path>** literals
+[C2] tests/packs/preflight_ceremony_readiness_test.sh:70:         <abs-path>|<abs-path>/*)
+[C2] tests/packs/preflight_ceremony_readiness_test.sh:72:         <abs-path>|<abs-path>*)
+[C2] tests/packs/preflight_ceremony_readiness_test.sh:87: if ( pf_assert_not_live_scripts "<abs-path>/scripts/upgrade" >/dev/null 2>&1 ); then
+[C2] tests/packs/preflight_ceremony_readiness_test.sh:92: if ( pf_assert_not_live "<abs-path>" >/dev/null 2>&1 ); then
+[C2] tests/packs/preflight_logging_test.sh:61: PYV=<canonical-venv>
+[C2] tests/packs/preflight_mutation_matrix_test.sh:36: #     <abs-path> or a live install. Run it from a linked worktree.
+[C2] tests/packs/preflight_watchdog_test.sh:384: PYV=<canonical-venv>
+[C2] tests/packs/promote_handback_halt_gate_legs_test.sh:46: #     resolves to the SANDBOX, never to <abs-path>;
+[C2] tests/packs/promote_handback_halt_gate_legs_test.sh:115:     FAKE_HOME="$(mktemp -d "<abs-path>${tag}.XXXXXX")"
+[C2] tests/packs/promote_handback_halt_gate_legs_test.sh:127:         <abs-path>|<abs-path>*) printf 'FATAL: sandbox collided with the live install pat
+[C2] tests/packs/promote_handback_halt_gate_legs_test.sh:509:     D6STUB="$(mktemp -d "<abs-path>")"
+[C2] tests/packs/relcur_eviction_refuses_pointer_target_test.sh:46: case "${TMPDIR:-<scratch>}" in <abs-path>*) echo "REFUSING live-shaped TMPDIR"; exit 2 ;; esac
+[C2] tests/packs/relcur_flip_moves_alias_test.sh:44: case "${TMPDIR:-<scratch>}" in <abs-path>*) echo "REFUSING live-shaped TMPDIR"; exit 2 ;; esac
+[C2] tests/packs/relcur_repair_idempotent_test.sh:37: case "${TMPDIR:-<scratch>}" in <abs-path>*) echo "REFUSING live-shaped TMPDIR"; exit 2 ;; esac
+[C2] tests/packs/release_retention_eviction_pack.sh:75: #     path outside $PACK_ROOT and any path equal to <abs-path>
+[C2] tests/packs/release_retention_eviction_pack.sh:113: LIVE_DIR=<abs-path>
+[C1] tests/packs/run_liveness_truth_legacy_job_queue.sh:4: cd <worktree>
+[C2] tests/packs/run_liveness_truth_legacy_job_queue.sh:4: cd <worktree>
+[C1] tests/packs/run_liveness_truth_legacy_job_queue.sh:10: timeout 240 <worktree>/.venv/bin/pytest \
+[C2] tests/packs/run_liveness_truth_legacy_job_queue.sh:10: timeout 240 <worktree>/.venv/bin/pytest \
+[C1] tests/packs/run_liveness_truth_new_pins.sh:4: cd <worktree>
+[C2] tests/packs/run_liveness_truth_new_pins.sh:4: cd <worktree>
+[C1] tests/packs/run_liveness_truth_new_pins.sh:10: timeout 240 <worktree>/.venv/bin/pytest \
+[C2] tests/packs/run_liveness_truth_new_pins.sh:10: timeout 240 <worktree>/.venv/bin/pytest \
+[C1] tests/packs/run_liveness_truth_scoped_regression.sh:4: cd <worktree>
+[C2] tests/packs/run_liveness_truth_scoped_regression.sh:4: cd <worktree>
+[C1] tests/packs/run_liveness_truth_scoped_regression.sh:10: timeout 240 <worktree>/.venv/bin/pytest \
+[C2] tests/packs/run_liveness_truth_scoped_regression.sh:10: timeout 240 <worktree>/.venv/bin/pytest \
+[C2] tests/packs/soak_gate_mcp_warmup_acceptance.sh:90: elif [ -x "<abs-path>" ]; then
+[C2] tests/packs/soak_gate_mcp_warmup_acceptance.sh:91:     PYTEST_CMD="<abs-path> run python -m pytest"
+[C1] tests/postgres/test_dbpool_mission_mint_pg.py:32:     cd <worktree> && \
+[C2] tests/postgres/test_dbpool_mission_mint_pg.py:32:     cd <worktree> && \
+[C2] tests/postgres/test_dbpool_mission_mint_pg.py:38:     <canonical-venv> -m pytest \
+[C1] tests/postgres/test_dbpool_probe_starvation_pg.py:29:     cd <worktree> && \
+[C2] tests/postgres/test_dbpool_probe_starvation_pg.py:29:     cd <worktree> && \
+[C2] tests/postgres/test_dbpool_probe_starvation_pg.py:35:     <canonical-venv> -m pytest \
+[C1] tests/postgres/test_dbpool_wedge_capture_pg.py:55:     cd <worktree> && \
+[C2] tests/postgres/test_dbpool_wedge_capture_pg.py:55:     cd <worktree> && \
+[C2] tests/postgres/test_dbpool_wedge_capture_pg.py:61:     <canonical-venv> -m pytest \
+[C4] tests/postgres/test_project_skill_fusion_pg.py:211:         twin_id = "<uuid>"
+[C4] tests/postgres/test_project_skill_fusion_pg.py:260:         twin_id = "<uuid>"
+[C4] tests/postgres/test_project_skill_source_pg.py:455:         probe_project = "<uuid>"
+[C4] tests/postgres/test_project_skill_source_pg.py:484:         project = "<uuid>"
+[C4] tests/postgres/test_project_skill_source_pg.py:529:         project = "<uuid>"
+[C3] tests/postgres/test_readiness_pg.py:348:     re-acquires. Requires PG_TEST_HOST env (default <host>:<pg-port>,
+[C3] tests/postgres/test_report_delivery_recovery_pg.py:11: ``<cred-url><host>:<pg-port>/ensemble_test``
+[C3] tests/postgres/test_symptom_repair_ladder_pg.py:16:     LADDER_PG_CONNINFO="postgresql://<host>:<port>/ensemble_ladder_test" \\
+[C3] tests/postgres/test_zombie_active_close_pg.py:7: defaults: <host>:<pg-port>/ensemble_test/ensemble/ensemble_dev — the
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:53:         _seed(engine, "<uuid>")
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:54:         _seed(engine, "<uuid>")
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:55:         _seed(engine, "<uuid>")
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:58:         _seed(engine, "x<uuid>")
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:62:             "<uuid>",
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:63:             "<uuid>",
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:67:         _seed(engine, "<uuid>")
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:68:         _seed(engine, "<uuid>")
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:69:         _seed(engine, "<uuid>")
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:78:         _seed(engine, "<uuid>", status=InstanceStatus.COMPLETED.value)
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:79:         _seed(engine, "<uuid>", status=InstanceStatus.TERMINATED.value)
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:85:         _seed(engine, "<uuid>")
+[C4] tests/repositories/test_instance_id_prefix_lookup.py:89:         _seed(engine, "<uuid>")
+[C3] tests/resume_mock_test.py:5: Tests the redesigned resume endpoint against live dev server at http://<host>:<port>
+[C3] tests/resume_mock_test.py:26: BASE_URL = "http://<host>:<port>/api"
+[C3] tests/resume_mock_test.py:566:         print("ERROR: Dev server is not healthy at http://<host>:<port>")
+[C3] tests/resume_mock_test.py:605:     print("Target: http://<host>:<port>")
+[C3] tests/services/test_blueprint_phase3_hooks.py:98:     monkeypatch.setenv("LIGHTRAG_HOST", "http://<host>:<port>")
+[C3] tests/services/test_blueprint_phase3_hooks.py:147:     monkeypatch.setenv("LIGHTRAG_HOST", "http://<host>:<port>")
+[C3] tests/services/test_blueprint_phase3_hooks.py:180:     monkeypatch.setenv("LIGHTRAG_HOST", "http://<host>:<port>")
+[C3] tests/services/test_blueprint_phase3_hooks.py:228:     monkeypatch.setenv("LIGHTRAG_HOST", "http://<host>:<port>")
+[C4] tests/services/test_blueprint_phase3_hooks.py:237:     default_project_id = "<uuid>"
+[C4] tests/services/test_blueprint_phase3_hooks.py:403:     default_project.project_id = "<uuid>"
+[C3] tests/services/test_blueprint_phase3_hooks.py:478:     monkeypatch.setenv("LIGHTRAG_HOST", "http://<host>:<port>")
+[C3] tests/services/test_blueprint_phase3_hooks.py:519:     monkeypatch.setenv("LIGHTRAG_HOST", "http://<host>:<port>")
+[C4] tests/services/test_blueprint_scan_service.py:711:     p_default.project_id = "<uuid>"
+[C4] tests/services/test_blueprint_scan_service.py:733:     assert "<uuid>" not in claimed_project_ids
+[C4] tests/services/test_blueprint_scan_service.py:737:     assert "<uuid>" not in list_call_ids
+[C4] tests/services/test_blueprint_scan_service.py:739:     assert "<uuid>" not in pending_call_ids
+[C4] tests/services/test_blueprint_scan_service.py:828: _SYSTEM_DEFAULT_PID = "<uuid>"
+[C4] tests/services/test_skill_evolution_service.py:804:         existing_target_id = "<uuid>"
+[C4] tests/services/test_skill_evolution_service.py:850:         existing_id = "<uuid>"
+[C4] tests/services/test_skill_evolution_service.py:1097:         existing_id = "<uuid>"
+[C4] tests/services/test_skill_evolution_service.py:1741:             id="<uuid>",
+[C4] tests/services/test_skill_evolution_service.py:1782:                 id="<uuid>",
+[C4] tests/services/test_skill_evolution_service.py:1787:                 id="<uuid>",
+[C4] tests/services/test_skill_evolution_service.py:1792:                 id="<uuid>",
+[C4] tests/services/test_skill_identity_dedupe.py:44: PROJECT = "<uuid>"
+[C4] tests/services/test_skill_identity_dedupe.py:97:     skill_id="<uuid>",
+[C4] tests/services/test_skill_identity_dedupe.py:107:     skill_id="<uuid>",
+[C4] tests/services/test_skill_identity_dedupe.py:147:     low = make_skill(skill_id="<uuid>", name="x", generation=3)
+[C4] tests/services/test_skill_identity_dedupe.py:148:     high = make_skill(skill_id="<uuid>", name="x", generation=3)
+[C4] tests/services/test_skill_injection_budget.py:42: PROJECT = "<uuid>"
+[C4] tests/services/test_skill_injection_budget.py:86:     skill_id="<uuid>",
+[C4] tests/services/test_skill_injection_budget.py:109:     skill_id="<uuid>",
+[C4] tests/services/test_skill_injection_budget.py:131:     skill_id="<uuid>",
+[C4] tests/services/test_skill_injection_budget.py:148:     skill_id="<uuid>",
+[C4] tests/services/test_skill_injection_budget.py:166:     skill_id="<uuid>",
+[C4] tests/services/test_skill_injection_budget.py:185:     skill_id="<uuid>",
+[C4] tests/services/test_skill_injection_budget.py:203:     skill_id="<uuid>",
+[C4] tests/services/test_skill_injection_budget.py:221:     skill_id="<uuid>",
+[C4] tests/services/test_skill_injection_step0.py:77: TEST_PROJECT_ID = "<uuid>"
+[C4] tests/services/test_skill_injection_step0.py:78: OTHER_PROJECT_ID = "<uuid>"
+[C4] tests/services/test_skill_search_fusion.py:86:     "<uuid>": "whole-tree-base-proven-diff",
+[C4] tests/services/test_skill_search_fusion.py:87:     "<uuid>": "regression-ab-partition-run",
+[C4] tests/services/test_skill_search_fusion.py:88:     "<uuid>": "failed-digest-equality-gate",
+[C4] tests/services/test_skill_search_fusion.py:398:         twin_id = "<uuid>"
+[C4] tests/services/test_skill_search_fusion.py:486:         twin_id = "<uuid>"
+[C4] tests/services/test_skill_search_fusion.py:886:             skill_id="<uuid>",
+[C4] tests/test_api.py:237:             "instance_id": "<uuid>"
+[C4] tests/test_api.py:251:         instance_id="<uuid>",
+[C3] tests/test_chart_image_delivery_e2e.py:43: they skip gracefully when no daemon is at <host>:<port>.
+[C1] tests/test_chart_image_delivery_e2e.py:1326: #     <worktree>, branch
+[C2] tests/test_chart_image_delivery_e2e.py:1326: #     <worktree>, branch
+[C3] tests/test_checkpoint_adapter_resilience.py:1051:             "connection failed: <cred-url><ipv4>:<pg-port>/ensemble"
+[C3] tests/test_checkpoint_adapter_resilience.py:1091:         exc = RuntimeError("connect to <ipv4>:<pg-port> failed immediately")
+[C3] tests/test_checkpoint_adapter_resilience.py:1093:         assert "<ipv4>:<pg-port>" not in out
+[C3] tests/test_db_pool_manager.py:163:         assert dsn == "postgresql://db.example.com:<pg-port>/appdb?sslmode=require"
+[C3] tests/test_db_pool_manager.py:187:         assert dsn == "postgresql://db.example.com:<pg-port>/appdb?sslmode=require"
+[C3] tests/test_db_pool_manager.py:203:         assert dsn == "postgresql://db.example.com:<pg-port>?sslmode=require"
+[C3] tests/test_db_pool_manager.py:211:         assert dsn == "postgresql://db.example.com:<pg-port>/d"
+[C3] tests/test_db_pool_manager.py:255:             "could not connect to <cred-url>host:<pg-port>/db"
+[C3] tests/test_deploy.sh:142: assert_contains "demo dry-run: livez on 7979" "<host>:<port>/livez" "$DRY_DEMO"
+[C3] tests/test_deploy.sh:143: assert_contains "demo dry-run: readyz on 7979" "<host>:<port>/readyz" "$DRY_DEMO"
+[C3] tests/test_deploy.sh:175: assert_contains "live dry-run: livez on 9797" "<host>:<port>/livez" "$LIVE_DRY"
+[C3] tests/test_dev_sh_exit_trap_scope.sh:102:     bash -c 'exec -a "code-server --bind-addr <host>:<port>" sleep 300' &
+[C3] tests/test_graph.py:21:             "base_url": "http://<host>:<port>",
+[C3] tests/test_graph.py:33:         assert cleaned["base_url"] == "http://<host>:<port>"
+[C4] tests/test_injection_graph.py:803:                 "echo_id": "<uuid>",
+[C4] tests/test_injection_graph.py:816:         assert drained.id == "<uuid>"
+[C4] tests/test_injection_graph.py:825:         assert persisted[0].id == "<uuid>"
+[C4] tests/test_injection_graph.py:870:                     "echo_id": "<uuid>",
+[C4] tests/test_injection_graph.py:887:         assert api_hm.id == "<uuid>"
+[C4] tests/test_injection_graph.py:923:         echo_id = "<uuid>"
+[C4] tests/test_injection_sse.py:528:             "echo_id": "<uuid>",
+[C4] tests/test_injection_sse.py:540:         assert drained_hm.id == "<uuid>"
+[C4] tests/test_injection_sse.py:551:         assert user_payload["message_id"] == "<uuid>"
+[C4] tests/test_injection_sse.py:560:         assert persisted[0].id == "<uuid>"
+[C4] tests/test_injection_sse.py:607:                 "echo_id": "<uuid>",
+[C4] tests/test_injection_sse.py:629:         assert first_payload["message_id"] == "<uuid>"
+[C4] tests/test_injection_sse.py:640:         assert second_id != uuid.UUID("<uuid>")
+[C2] tests/test_install_root_layer1.sh:10: # HOME=<abs-path>) while agents stay on the operator user.
+[C2] tests/test_install_root_layer1.sh:13: # (<abs-path>) — breaking the live-target
+[C4] tests/test_job_queue_tools.py:12: TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C4] tests/test_jq_error_reporting.py:58: TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C4] tests/test_manager.py:196:             instance_id, _ = manager.spawn_instance(agent_id="developer", instance_id="550e8400-e29b-41d4-a716-446655440
+[C4] tests/test_manager.py:198:             assert instance_id == "<uuid>"
+[C4] tests/test_manager.py:471:             instance_id, _ = manager.spawn_instance(agent_id="developer", instance_id="550e8400-e29b-41d4-a716-446655440
+[C2] tests/test_opt_o8_stale_subprocess_sweep.py:162:            cmdline="/bin/bash <abs-path>")
+[C2] tests/test_opt_o8_stale_subprocess_sweep.py:164:            cmdline="<abs-path>")
+[C2] tests/test_opt_o8_stale_subprocess_sweep.py:166:            cmdline="<abs-path>")
+[C2] tests/test_opt_o8_stale_subprocess_sweep.py:168:            cmdline="node <abs-path>")
+[C2] tests/test_opt_o8_stale_subprocess_sweep.py:349:                 cmdline="node <abs-path>")
+[C2] tests/test_opt_o8_stale_subprocess_sweep.py:355:                 cmdline="node <abs-path>")
+[C4] tests/test_progressive_dispatch.py:1161:     parent_uuid = "<uuid>"
+[C4] tests/test_progressive_dispatch.py:1162:     child_uuid = "<uuid>"
+[C4] tests/test_progressive_dispatch.py:1618:     parent_uuid = "<uuid>"
+[C4] tests/test_progressive_dispatch.py:1619:     child_uuid = "<uuid>"
+[C4] tests/test_progressive_dispatch.py:1738:     grandparent_uuid = "<uuid>"
+[C4] tests/test_progressive_dispatch.py:1739:     parent_uuid = "<uuid>"
+[C4] tests/test_progressive_dispatch.py:1740:     grandchild_uuid = "<uuid>"
+[C4] tests/test_prompts_router.py:1399:             "instance:<uuid>",
+[C3] tests/test_resource_monitor_storage.py:1009:             "<cred-url><host>:<pg-port>/ens",
+[C3] tests/test_resource_monitor_storage.py:1028:                 "<cred-url><host>:<pg-port>/ens",
+[C3] tests/test_resource_monitor_storage.py:1057:             "<cred-url><host>:<pg-port>/ens"
+[C3] tests/test_resource_monitor_storage.py:1109:             url="<cred-url><host>:<pg-port>/ens"
+[C3] tests/test_resource_monitor_storage.py:1279:             url="<cred-url><host>:<pg-port>/ens"
+[C3] tests/test_resource_monitor_storage.py:1371:             self.url = "<cred-url><host>:<pg-port>/ens"
+[C4] tests/test_resource_pid_registry.py:955:         marker_id = "<uuid>"
+[C4] tests/test_resource_pid_registry.py:978:             "__KMS_REF__KMS_HANDLE_<uuid>__",
+[C4] tests/test_resume_gate.py:337:         fake_work_id = "<uuid>"
+[C4] tests/test_resume_gate.py:551:         work_id = "<uuid>"
+[C4] tests/test_resume_gate.py:617:         orphan_work_id = "<uuid>"
+[C2] tests/test_rollback_target.sh:34: # never touches the live <abs-path> install. Daemon-
+[C3] tests/test_settings_api.py:11: ``<host>:<pg-port>`` by default) so the upsert path through
+[C4] tests/test_settings_api.py:77:     constants.SYSTEM_DEFAULT_PROJECT_ID = "<uuid>"
+[C4] tests/test_settings_api.py:162:     ``<uuid>``. We insert a matching row
+[C2] tests/test_sources_dispatcher.py:2418:         git -C <abs-path> show 8c525315e:daemon/sources/dispatcher.py \\
+[C2] tests/test_sources_dispatcher.py:2420:         git -C <abs-path> show 8c525315e:daemon/sources/base.py \\
+[C4] tests/test_sources_mapper.py:354:         dead_instance_id = "<uuid>"
+[C4] tests/test_sources_mapper.py:375:             return_value="<uuid>"
+[C4] tests/test_sources_mapper.py:389:         assert returned == "<uuid>"
+[C4] tests/test_sources_mapper.py:409:         live_instance_id = "<uuid>"
+[C4] tests/test_sources_mapper.py:457:         db_instance_id = "<uuid>"
+[C2] tests/test_tool_usage_artifacts_payload.sh:550: LIVE_LEAKS="$(printf '%s\n' "$SUITE_SRC" | grep -v 'assert_not_contains' | grep -c '<abs-path>' || true)"
+[C1] tests/tools/test_bash_ram_guard.py:80: # <worktree>, captured with
+[C2] tests/tools/test_bash_ram_guard.py:80: # <worktree>, captured with
+[C4] tests/tools/test_bash_secret_env.py:299:         marker = "__ENS_SECRET__<uuid>__"
+[C4] tests/tools/test_proc_secret_env.py:210:                         "<uuid>__"
+[C4] tests/tools/test_skill_search_fusion_guard.py:25: PROJECT_ID = "<uuid>"
+[C4] tests/tools/test_skill_tools_pf_surface.py:78: PROJECT_ID = "<uuid>"
+[C4] tests/tools/test_skill_tools_pf_surface.py:480:                     "id": "<uuid>",
+[C4] tests/tools/test_skill_tools_pf_surface.py:488:         legacy_line = "- [<uuid>] code-review — workflow — active"
+[C4] tests/tools/test_skill_tools_pf_surface.py:607:             {"skill_id": "<uuid>",
+[C4] tests/tools/test_skill_tools_pf_surface.py:841:     DRIFT_PID = "<uuid>"
+[C3] tests/unit/auth_pg_scratch_helper.py:14:   ``ensemble_test`` on <host>:<pg-port> — the docker-compose.test.yml
+[C2] tests/unit/config/test_live_views_config.py:21: ``<canonical-venv> -m pytest`` from the
+[C3] tests/unit/metrics/test_metrics_capture_lane_read.py:220:         #     http://<host>:<port>/api/metrics/capture-lane \
+[C3] tests/unit/metrics/test_metrics_query_api_wiring.py:214:                 return "<cred-url><host>:<pg-port>/ensemble_dev"
+[C2] tests/unit/plugin_subsystem/test_opendesign_vendoring.py:214:         not Path("<abs-path>").is_dir()
+[C2] tests/unit/plugin_subsystem/test_opendesign_vendoring.py:215:         or not (Path("<abs-path>") / ".git").exists(),
+[C2] tests/unit/plugin_subsystem/test_opendesign_vendoring.py:217:         "<abs-path> for byte-match verification — slice ③ carry-forward 3)",
+[C2] tests/unit/plugin_subsystem/test_opendesign_vendoring.py:221:         # <abs-path>:LICENSE @ open-design-v0.23.0.
+[C2] tests/unit/plugin_subsystem/test_opendesign_vendoring.py:227:         upstream_dir = os.environ.get("OD_UPSTREAM_DIR", "<abs-path>")
+[C1] tests/unit/plugin_subsystem/test_plugin_registry.py:195:         # (``ensemble-src`` main checkout or ``ensemble-src\-wt-*``
+[C1] tests/unit/plugin_subsystem/test_plugin_registry.py:200:         # ③'s original regex ``^ensemble-src\-wt-[a-z0-9-]+$`` matched
+[C2] tests/unit/plugin_subsystem/test_plugin_registry.py:202:         # (``<abs-path>``); widened to the family regex
+[C1] tests/unit/plugin_subsystem/test_plugin_registry.py:211:             f"ensemble-src / ensemble-src\-wt-* checkout family"
+[C2] tests/unit/plugin_subsystem/test_plugin_skill.py:1012:         # <abs-path>
+[C2] tests/unit/plugin_subsystem/test_plugin_skill.py:1019:         upstream_dir = Path("<abs-path>")
+[C2] tests/unit/plugin_subsystem/test_snapshot_class_byte_fidelity.py:31:       ``<abs-path>`` checkout (overridable via
+[C2] tests/unit/plugin_subsystem/test_snapshot_class_byte_fidelity.py:51: UPSTREAM_DIR = Path(os.environ.get("OD_UPSTREAM_DIR", "<abs-path>"))
+[C2] tests/unit/plugin_subsystem/test_snapshot_class_byte_fidelity.py:113:         "<abs-path> for per-register-entry drift assertions "
+[C2] tests/unit/plugin_subsystem/test_sync_runner.py:35: to avoid touching the real <abs-path> repo
+[C2] tests/unit/plugin_subsystem/test_sync_runner.py:981: REAL_UPSTREAM = Path("<abs-path>")
+[C3] tests/unit/rag/conftest.py:16:     os.environ["LIGHTRAG_HOST"] = "http://<host>:<port>"
+[C3] tests/unit/rag/conftest.py:22:         "host": "http://<host>:<port>",
+[C4] tests/unit/rag/test_workspace_scoping.py:24:         result = _sanitize_workspace("<uuid>")
+[C4] tests/unit/rag/test_workspace_scoping.py:181:             await client.insert_text("test", workspace="<uuid>")
+[C4] tests/unit/repositories/test_critical_note_id_resolution.py:57: CANONICAL = "<uuid>"
+[C4] tests/unit/repositories/test_critical_note_id_resolution.py:231:     missing = repo.resolve_critical_note_id(project_id, "<uuid>")
+[C4] tests/unit/repositories/test_critical_note_id_resolution.py:262:     _raw_insert(engine, project_id, "<uuid>")
+[C4] tests/unit/repositories/test_critical_note_id_resolution.py:263:     succ = repo.supersede_critical_note(project_id, CANONICAL, "<uuid>")
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:4: locally-run daemon browsed via ``http://<host>:<port>`` served the
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:260:             ("<host>:<port>", "localhost"),
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:263:             ("<host>:<port>", "<ipv4>"),
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:306:             "<host>:<port>",
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:308:             "<host>:<port>",
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:340:             "http://<host>:<port>",
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:379:             {"Host": "<host>:<port>"}, client=("<ipv4>", 50000)
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:386:             {"Host": "<host>:<port>"}, client=("<ipv4>", 50000)
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:393:             {"Host": "<host>:<port>"}, client=None
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:400:             {"Host": "<host>:<port>"}, client=("::ffff:<ipv4>", 50000)
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:407:             {"Host": "<host>:<port>", "X-Forwarded-Proto": "http"},
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:466:             "<host>:<port>",
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:468:             "<host>:<port>",
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:600:             headers={"Host": "<host>:<port>"},
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:616:         resp = client.get(_VIEW_URL, headers={"Host": "<host>:<port>"})
+[C3] tests/unit/routers/test_live_views_loopback_https_exempt.py:624:         resp = client.get(_VIEW_URL, headers={"Host": "<host>:<port>"})
+[C3] tests/unit/routers/test_live_views_session_bypass.py:2434:                 "Host": "<host>:<port>",
+[C3] tests/unit/routers/test_live_views_session_bypass.py:2435:                 "Origin": "http://<host>:<port>",
+[C3] tests/unit/routers/test_live_views_session_bypass.py:2500:                 "Host": "<host>:<port>",
+[C3] tests/unit/routers/test_live_views_session_bypass.py:2501:                 "Origin": "http://<host>:<port>",
+[C4] tests/unit/routers/test_skills_pf_refusals.py:153:             "/api/skills/<uuid>/fix",
+[C4] tests/unit/services/test_boot_orphan_sweep.py:1626:     Measured shape of instance ``<uuid>``
+[C4] tests/unit/services/test_boot_orphan_sweep.py:1638:     iid = "<uuid>"
+[C3] tests/unit/services/test_invoked_as_tool.py:404:     os.environ["LIGHTRAG_HOST"] = "http://<host>:<port>"
+[C3] tests/unit/services/test_invoked_as_tool.py:410:         "host": "http://<host>:<port>",
+[C3] tests/unit/services/test_kms_raw_row_migration.py:852:                     "<cred-url><host>:<pg-port>/live_db",
+[C3] tests/unit/services/test_kms_raw_row_migration.py:863:         assert "<cred-url><host>:<pg-port>/live_db" in captured.err
+[C3] tests/unit/services/test_kms_raw_row_migration.py:883:                     "<cred-url><host>:<pg-port>/live_db",
+[C3] tests/unit/services/test_kms_raw_row_migration.py:923:                     "<cred-url><host>:<pg-port>/live_db",
+[C4] tests/unit/services/test_lifecycle_room_join.py:55: CALLER = "<uuid>"
+[C4] tests/unit/services/test_lifecycle_room_join.py:56: TREE_ROOT = "<uuid>"
+[C4] tests/unit/services/test_lifecycle_room_join.py:254:         dup_id = "<uuid>"
+[C3] tests/unit/services/test_live_views_base_url.py:64:             "<host>:<port>",
+[C3] tests/unit/services/test_live_views_base_url.py:121:         assert _split_host_port("<host>:<port>") == ("<ipv4>", 8079)
+[C3] tests/unit/services/test_live_views_base_url.py:284:         # Bind would be <host>:<port>; override wins.
+[C3] tests/unit/services/test_live_views_base_url.py:305:         assert resolver.resolve() == "http://<host>:<port>"
+[C3] tests/unit/services/test_live_views_base_url.py:316:         assert resolver.resolve() == "http://<host>:<port>"
+[C3] tests/unit/services/test_live_views_base_url.py:325:         assert resolver.resolve() == "http://<host>:<port>"
+[C3] tests/unit/services/test_live_views_base_url.py:334:         assert resolver.resolve() == "http://<host>:<port>"
+[C3] tests/unit/services/test_live_views_base_url.py:343:         assert resolver.resolve() == "http://<host>:<port>"
+[C3] tests/unit/services/test_live_views_base_url.py:435:         assert resolver.resolve() == "http://<host>:<port>"
+[C3] tests/unit/services/test_live_views_base_url.py:445:         assert resolver.resolve() == "http://<host>:<port>"
+[C3] tests/unit/services/test_live_views_base_url.py:454:         assert resolver.resolve() == "http://<host>:<port>"
+[C3] tests/unit/services/test_live_views_base_url.py:463:         assert resolver.resolve() == "http://<host>:<port>"
+[C3] tests/unit/services/test_live_views_base_url.py:541:             == "http://<host>:<port>/views/docs/foo/bar.html"
+[C3] tests/unit/services/test_live_views_base_url.py:615:             == "http://<host>:<port>/views/docs/foo/bar.html"
+[C3] tests/unit/services/test_live_views_base_url.py:748:             "http://<host>:<port>/views/docs/foo/bar.html"
+[C3] tests/unit/services/test_live_views_base_url.py:752:             "http://<host>:<port>/views/public/docs/foo/bar.html"
+[C4] tests/unit/services/test_long_tool_nudge_secret_typed_args.py:435:         marker = "__ENS_SECRET__<uuid>__"
+[C3] tests/unit/services/test_maintenance_checkpoint_cleanup_service.py:1095:                 headers={"Origin": "http://<host>:<port>"},
+[C3] tests/unit/services/test_maintenance_checkpoint_cleanup_service.py:1329:             ("http://<host>:<port>", True),           # (ii) same-origin
+[C3] tests/unit/services/test_maintenance_checkpoint_cleanup_service.py:1330:             ("http://<host>:<port>", True),           # (iii) FE dev server
+[C3] tests/unit/services/test_maintenance_checkpoint_cleanup_service.py:1331:             ("http://<host>:<port>", True),           # (iii) loopback v4
+[C3] tests/unit/services/test_maintenance_checkpoint_cleanup_service.py:1350:         headers = {"host": "<host>:<port>"}
+[C3] tests/unit/services/test_maintenance_checkpoint_cleanup_service.py:1393:                 headers={"origin": origin, "host": "<host>:<port>"},
+[C3] tests/unit/services/test_maintenance_checkpoint_cleanup_service.py:1511:             "http://<port>", "<host>:<port>",
+[C3] tests/unit/services/test_maintenance_checkpoint_cleanup_service.py:1551:         """Counterpart — ``http://evil@<host>:<port>`` has host
+[C3] tests/unit/services/test_maintenance_checkpoint_cleanup_service.py:1555:             "http://evil@<host>:<port>", "<host>:<port>",
+[C3] tests/unit/services/test_maintenance_checkpoint_cleanup_service.py:1616:                 f"{scheme}://<host>:<port>", "<host>:<port>"
+[C3] tests/unit/services/test_maintenance_checkpoint_cleanup_service.py:1619:                 request, f"{scheme}://<host>:<port>"
+[C3] tests/unit/services/test_metrics_census.py:103:     conn = mc.connect_census("<cred-url><host>:<pg-port>/db")
+[C3] tests/unit/services/test_metrics_census.py:105:     assert captured["dsn"] == "<cred-url><host>:<pg-port>/db"
+[C3] tests/unit/services/test_metrics_census.py:128:         mc._strip_driver("<cred-url>h:<pg-port>/db")
+[C3] tests/unit/services/test_metrics_census.py:129:         == "<cred-url>h:<pg-port>/db"
+[C3] tests/unit/services/test_metrics_census.py:131:     assert mc._strip_driver("<cred-url>h:<pg-port>/db") == (
+[C3] tests/unit/services/test_metrics_census.py:132:         "<cred-url>h:<pg-port>/db"
+[C3] tests/unit/services/test_metrics_listener.py:149:         "http://<host>:<port>",
+[C3] tests/unit/services/test_metrics_listener.py:150:         "http://<host>:<port>",
+[C3] tests/unit/services/test_metrics_listener.py:151:         "http://<host>:<port>",
+[C4] tests/unit/services/test_mission_obligation_parity_pins.py:140: ANCHOR = "<uuid>"
+[C4] tests/unit/services/test_mission_obligation_parity_pins.py:141: ANCHOR_B = "<uuid>"
+[C4] tests/unit/services/test_mission_obligation_parity_pins.py:142: WORKER = "<uuid>"
+[C4] tests/unit/services/test_mission_obligation_parity_pins.py:143: COMMISSIONER = "<uuid>"
+[C4] tests/unit/services/test_mission_obligation_predicate_pins.py:94: ANCHOR = "<uuid>"
+[C4] tests/unit/services/test_mission_obligation_predicate_pins.py:95: WORKER = "<uuid>"
+[C4] tests/unit/services/test_mission_obligation_predicate_pins.py:96: COMMISSIONER = "<uuid>"
+[C4] tests/unit/services/test_mission_obligation_predicate_pins.py:406:     quiet_anchor = "<uuid>"
+[C4] tests/unit/services/test_pok_trust_tier_unit.py:944:         assert "<uuid>" in self.text
+[C3] tests/unit/services/test_proactive_compaction_fix_p1.py:138:             "base_url": "http://<host>:<port>/v1",
+[C4] tests/unit/services/test_report_obligation_emission_pins.py:62: ROOT = "<uuid>"
+[C4] tests/unit/services/test_report_obligation_emission_pins.py:63: CHILD = "<uuid>"
+[C4] tests/unit/services/test_report_obligation_emission_pins.py:64: GRANDCHILD = "<uuid>"
+[C4] tests/unit/services/test_report_obligation_emission_pins.py:65: OUTSIDER = "<uuid>"
+[C4] tests/unit/services/test_report_obligation_emission_pins.py:194:             engine, parent_id=OUTSIDER, child_id="<uuid>",
+[C3] tests/unit/services/test_title_generation_empty_guard.py:73:     cfg.llm.base_url = "http://<host>:<port>/v1"
+[C3] tests/unit/services/test_title_generation_empty_guard.py:74:     cfg.llm.base_url_backup = "http://<host>:<port>/v2"
+[C3] tests/unit/services/test_title_generation_empty_guard.py:220:         cfg.llm.base_url_backup = "http://<host>:<port>/v2"
+[C4] tests/unit/services/test_w5_claim_order_wc_wake.py:872:         echo_id = "<uuid>"
+[C4] tests/unit/services/test_w5_claim_order_wc_wake.py:929:         echo_id = "<uuid>"
+[C4] tests/unit/services/test_wc_orphan_and_suppression_pins.py:43: ROOT = "<uuid>"
+[C4] tests/unit/services/test_wc_orphan_and_suppression_pins.py:44: MID = "<uuid>"
+[C4] tests/unit/services/test_wc_orphan_and_suppression_pins.py:45: WC_CHILD = "<uuid>"
+[C4] tests/unit/services/test_wc_orphan_and_suppression_pins.py:46: WC_GRANDCHILD = "<uuid>"
+[C4] tests/unit/services/test_wc_orphan_and_suppression_pins.py:47: LIVE_ROOT = "<uuid>"
+[C4] tests/unit/services/test_wc_orphan_and_suppression_pins.py:48: LIVE_CHILD = "<uuid>"
+[C3] tests/unit/test_anomaly_report_scrub.py:511:         assert redact_exc_str("<cred-url>h:<pg-port>/db", limit=200) == (
+[C4] tests/unit/test_anomaly_report_tool_registration.py:728:                     report_id="<uuid>",
+[C4] tests/unit/test_answer_gate_resume_chain.py:2: (2026-09-10, instance <uuid>).
+[C4] tests/unit/test_attestation_b_redaction_stage3.py:21:     "<uuid>",
+[C4] tests/unit/test_attestation_b_redaction_stage3.py:22:     "<uuid>",
+[C4] tests/unit/test_attestation_b_redaction_stage3.py:23:     "<uuid>",
+[C4] tests/unit/test_attestation_b_redaction_stage3.py:76:         u = "<uuid>"
+[C4] tests/unit/test_attestation_lca_note_removed.py:144:     child_id = "<uuid>"
+[C4] tests/unit/test_attestation_resolver_activation.py:176:     child_id: str = "<uuid>",
+[C4] tests/unit/test_attestation_resolver_activation.py:208:     "<uuid>"
+[C4] tests/unit/test_attestation_resolver_activation.py:643:         assert ev.child_instance_id == "<uuid>"
+[C4] tests/unit/test_attestation_resolver_activation.py:659:             == "<uuid>"
+[C4] tests/unit/test_attestation_resolver_activation.py:928:         child_b = "<uuid>"
+[C4] tests/unit/test_attestation_resolver_activation.py:1153:                 "instance_id": "<uuid>",
+[C4] tests/unit/test_attestation_resolver_activation.py:1228:         child = "<uuid>"
+[C4] tests/unit/test_attestation_resolver_activation.py:1246:         child = "<uuid>"
+[C4] tests/unit/test_attestation_resolver_activation.py:1487:         fixed_child_uuid = "<uuid>"
+[C4] tests/unit/test_attestation_resolver_activation.py:2089:         child_id = "<uuid>"
+[C4] tests/unit/test_attestation_resolver_user_intent.py:7: ``<uuid>``; the leader's step-297 answer
+[C4] tests/unit/test_attestation_resolver_user_intent.py:81: USER_QUOTED_UUID = "<uuid>"
+[C4] tests/unit/test_attestation_resolver_user_intent.py:806:     child_id: str = "<uuid>",
+[C3] tests/unit/test_auth_config_validation.py:237:         config = self._config("<ipv4>", "http://<host>:<port>")
+[C4] tests/unit/test_blueprint_api.py:137:         project: str = "<uuid>",
+[C4] tests/unit/test_blueprint_api.py:225:     (``<uuid>``):
+[C4] tests/unit/test_blueprint_api.py:252:     benign_project.project_id = "<uuid>"
+[C4] tests/unit/test_blueprint_api.py:284:             "/api/projects/<uuid>/blueprints",
+[C4] tests/unit/test_blueprint_api.py:296:         assert body["project_id"] == "<uuid>"
+[C4] tests/unit/test_blueprint_api.py:311:             "/api/projects/<uuid>/blueprints",
+[C4] tests/unit/test_blueprint_api.py:315:         assert r.json()["project_id"] == "<uuid>"
+[C4] tests/unit/test_blueprint_api.py:319:             "/api/projects/<uuid>/blueprints",
+[C4] tests/unit/test_blueprint_api.py:327:             "/api/projects/<uuid>/blueprints",
+[C4] tests/unit/test_blueprint_api.py:344:                 "/api/projects/<uuid>/blueprints",
+[C4] tests/unit/test_blueprint_api.py:360:         r = client.get(f"/api/projects/<uuid>/blueprints/{bp.id}")
+[C4] tests/unit/test_blueprint_api.py:365:         assert body["project_id"] == "<uuid>"
+[C4] tests/unit/test_blueprint_api.py:368:         r = client.get("/api/projects/<uuid>/blueprints/does-not-exist")
+[C4] tests/unit/test_blueprint_api.py:383:         bp_factory(project="<uuid>", slug="other")  # cross-project: must be excluded
+[C4] tests/unit/test_blueprint_api.py:385:         r = client.get("/api/projects/<uuid>/blueprints")
+[C4] tests/unit/test_blueprint_api.py:396:         r = client.get("/api/projects/<uuid>/blueprints?kind=core")
+[C4] tests/unit/test_blueprint_api.py:408:             project_id="<uuid>",
+[C4] tests/unit/test_blueprint_api.py:416:         r = client.get("/api/projects/<uuid>/blueprints?status=published")
+[C4] tests/unit/test_blueprint_api.py:422:         r = client.get("/api/projects/<uuid>/blueprints?status=draft")
+[C4] tests/unit/test_blueprint_api.py:432:         r = client.get("/api/projects/<uuid>/blueprints")
+[C4] tests/unit/test_blueprint_api.py:449:             f"/api/projects/<uuid>/blueprints/{bp.id}",
+[C4] tests/unit/test_blueprint_api.py:464:             f"/api/projects/<uuid>/blueprints/{bp.id}",
+[C4] tests/unit/test_blueprint_api.py:474:             f"/api/projects/<uuid>/blueprints/{bp.id}", json={}
+[C4] tests/unit/test_blueprint_api.py:480:             "/api/projects/<uuid>/blueprints/missing",
+[C4] tests/unit/test_blueprint_api.py:489:             f"/api/projects/<uuid>/blueprints/{bp.id}",
+[C4] tests/unit/test_blueprint_api.py:527:         r = client.delete(f"/api/projects/<uuid>/blueprints/{bp.id}")
+[C4] tests/unit/test_blueprint_api.py:534:         r = client.delete("/api/projects/<uuid>/blueprints/missing")
+[C4] tests/unit/test_blueprint_api.py:556:         r = client.get(f"/api/projects/<uuid>/blueprints/{bp.id}/revisions")
+[C4] tests/unit/test_blueprint_api.py:567:         r = client.get("/api/projects/<uuid>/blueprints/missing/revisions")
+[C4] tests/unit/test_blueprint_api.py:572:         r = client.get(f"/api/projects/<uuid>/blueprints/{bp.id}/revisions")
+[C4] tests/unit/test_blueprint_api.py:586:         bp = bp_factory(project="<uuid>", slug="x")
+[C4] tests/unit/test_blueprint_api.py:587:         r = client.get(f"/api/projects/<uuid>/blueprints/{bp.id}")
+[C4] tests/unit/test_blueprint_api.py:591:         bp = bp_factory(project="<uuid>", slug="x")
+[C4] tests/unit/test_blueprint_api.py:593:             f"/api/projects/<uuid>/blueprints/{bp.id}",
+[C4] tests/unit/test_blueprint_api.py:600:         bp = bp_factory(project="<uuid>", slug="x")
+[C4] tests/unit/test_blueprint_api.py:601:         r = client.delete(f"/api/projects/<uuid>/blueprints/{bp.id}")
+[C4] tests/unit/test_blueprint_api.py:607:         bp = bp_factory(project="<uuid>", slug="x")
+[C4] tests/unit/test_blueprint_api.py:608:         r = client.get(f"/api/projects/<uuid>/blueprints/{bp.id}/revisions")
+[C4] tests/unit/test_blueprint_api.py:628:             "/api/projects/<uuid>/blueprints/rebuild"
+[C4] tests/unit/test_blueprint_api.py:639:         assert calls[0][0] == "<uuid>"
+[C4] tests/unit/test_blueprint_api.py:651:             "/api/projects/<uuid>/blueprints/rebuild"
+[C4] tests/unit/test_blueprint_api.py:670:             "/api/projects/<uuid>/blueprints/rebuild"
+[C4] tests/unit/test_blueprint_api.py:681:             "/api/projects/<uuid>/blueprints/rebuild"
+[C4] tests/unit/test_blueprint_api.py:700:             "/api/projects/<uuid>/blueprints/rebuild"
+[C4] tests/unit/test_blueprint_api.py:706:         assert ("<uuid>", "c-token-release-me") in releases
+[C4] tests/unit/test_blueprint_api.py:766:             "/api/projects/<uuid>/blueprints/rebuild"
+[C4] tests/unit/test_blueprint_api.py:804:             "/api/projects/<uuid>/blueprints/rebuild"
+[C4] tests/unit/test_blueprint_api.py:815:             call.args[0] == "<uuid>"
+[C4] tests/unit/test_blueprint_api.py:831:             "/api/projects/<uuid>/blueprints/rebuild"
+[C4] tests/unit/test_blueprint_api.py:848:             "/api/projects/<uuid>/blueprints/rebuild"
+[C4] tests/unit/test_blueprint_api.py:862:             "/api/projects/<uuid>/blueprints/rebuild"
+[C4] tests/unit/test_blueprint_api.py:878:             project_id="<uuid>",
+[C4] tests/unit/test_blueprint_api.py:888:             "/api/projects/<uuid>/blueprints/update"
+[C4] tests/unit/test_blueprint_api.py:907:             "/api/projects/<uuid>/blueprints/update"
+[C4] tests/unit/test_blueprint_api.py:913:         assert ("<uuid>", "token-to-release") in releases
+[C4] tests/unit/test_blueprint_api.py:920:             project_id="<uuid>",
+[C4] tests/unit/test_blueprint_api.py:933:             "/api/projects/<uuid>/blueprints/update"
+[C4] tests/unit/test_blueprint_api.py:951:             "/api/projects/<uuid>/blueprints/update"
+[C4] tests/unit/test_blueprint_api.py:967:             project_id="<uuid>",
+[C4] tests/unit/test_blueprint_api.py:977:             "/api/projects/<uuid>/blueprints/update"
+[C4] tests/unit/test_blueprint_api.py:1036:             "/api/projects/<uuid>/blueprints/update"
+[C4] tests/unit/test_blueprint_api.py:1060:             "/api/projects/<uuid>/blueprints/initialize"
+[C4] tests/unit/test_blueprint_api.py:1069:             "/api/projects/<uuid>/blueprints/initialize"
+[C4] tests/unit/test_blueprint_api.py:1083:                 "/api/projects/<uuid>/blueprints/initialize"
+[C4] tests/unit/test_blueprint_api.py:1097:             project_id="<uuid>",
+[C4] tests/unit/test_blueprint_api.py:1104:             "/api/projects/<uuid>/blueprints/initialize"
+[C4] tests/unit/test_blueprint_api.py:1134:         project: str = "<uuid>",
+[C4] tests/unit/test_blueprint_api.py:1155:             f"/api/projects/<uuid>/blueprints/{bp.id}/rebuild"
+[C4] tests/unit/test_blueprint_api.py:1169:         assert calls[0][0] == "<uuid>"
+[C4] tests/unit/test_blueprint_api.py:1177:             "/api/projects/<uuid>/blueprints/does-not-exist/rebuild"
+[C4] tests/unit/test_blueprint_api.py:1191:             project="<uuid>",
+[C4] tests/unit/test_blueprint_api.py:1196:             f"/api/projects/<uuid>/blueprints/{other_bp.id}/rebuild"
+[C4] tests/unit/test_blueprint_api.py:1214:             f"/api/projects/<uuid>/blueprints/{bp.id}/rebuild"
+[C4] tests/unit/test_blueprint_api.py:1233:             f"/api/projects/<uuid>/blueprints/{bp.id}/rebuild"
+[C4] tests/unit/test_blueprint_api.py:1255:             f"/api/projects/<uuid>/blueprints/{bp.id}/rebuild"
+[C4] tests/unit/test_blueprint_api.py:1286:             f"/api/projects/<uuid>/blueprints/{bp.id}/rebuild"
+[C4] tests/unit/test_blueprint_api.py:1308:             f"/api/projects/<uuid>/blueprints/{bp.id}/rebuild"
+[C4] tests/unit/test_blueprint_api.py:1315:             "<uuid>",
+[C5] tests/unit/test_blueprint_api.py:1323:         knows which blueprint to fetch via blueprint_get.
+[C5] tests/unit/test_blueprint_api.py:1327:         blueprint via something other than a live ``blueprint_get``.
+[C4] tests/unit/test_blueprint_api.py:1334:             f"/api/projects/<uuid>/blueprints/{bp.id}/rebuild"
+[C4] tests/unit/test_blueprint_api.py:1359:             f"/api/projects/<uuid>/blueprints/{bp.id}/rebuild"
+[C4] tests/unit/test_blueprint_api.py:1429:             f"/api/projects/<uuid>/blueprints/{bp.id}/rebuild"
+[C5] tests/unit/test_blueprint_scope.py:137: TOOL_BEARING = _meta(["blueprint", "blueprint_get"])
+[C5] tests/unit/test_blueprint_scope.py:210:         "blueprint_get(<id>) for full content:"
+[C5] tests/unit/test_blueprint_scope.py:260:     if "blueprint" in lowered or "blueprint_get" in lowered:
+[C5] tests/unit/test_blueprint_scope.py:401:     assert render.count("blueprint_get") == 0
+[C5] tests/unit/test_blueprint_scope.py:411:     assert compact.count("blueprint_get") >= 1
+[C5] tests/unit/test_blueprint_scope.py:498:     assert scoped.count("blueprint_get") == 0
+[C5] tests/unit/test_blueprint_tools.py:8: * **W1** — ``blueprint_get`` cross-project ownership check: a blueprint
+[C5] tests/unit/test_blueprint_tools.py:287: # ─── W1: blueprint_get ownership check ───────────────────────────────────────
+[C5] tests/unit/test_blueprint_tools.py:291:     """``blueprint_get`` by ID must enforce project ownership."""
+[C5] tests/unit/test_blueprint_tools.py:293:     def test_blueprint_get_cross_project_denied(self) -> None:
+[C5] tests/unit/test_blueprint_tools.py:301:         blueprint_get = tools[1]
+[C5] tests/unit/test_blueprint_tools.py:303:         result = _run(blueprint_get.ainvoke({"blueprint_id": "bp-x"}))
+[C5] tests/unit/test_blueprint_tools.py:306:     def test_blueprint_get_same_project_ok(self) -> None:
+[C5] tests/unit/test_blueprint_tools.py:316:         blueprint_get = tools[1]
+[C5] tests/unit/test_blueprint_tools.py:318:         result = _run(blueprint_get.ainvoke({"blueprint_id": "bp-ok"}))
+[C5] tests/unit/test_blueprint_tools.py:492: # ─── blueprint_get_pending_count ────────────────────────────────────────────
+[C5] tests/unit/test_blueprint_tools.py:496:     """``blueprint_get_pending_count`` returns the active count (all agents)."""
+[C4] tests/unit/test_checkpoint_retention_config_probes.py:143:     newest = "<uuid>"  # lexicographically newest
+[C4] tests/unit/test_coder_developer_migration.py:64: _TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C4] tests/unit/test_coder_developer_migration.py:291:         mock_queue.project_id = "<uuid>"
+[C3] tests/unit/test_compaction.py:1086:             "base_url": "http://<host>:<port>/v1",
+[C3] tests/unit/test_compaction.py:1124:             "base_url": "http://<host>:<port>/v1",
+[C3] tests/unit/test_compaction.py:1300:             "base_url": "http://<host>:<port>/v1",
+[C3] tests/unit/test_compaction.py:1352:             "base_url": "http://<host>:<port>/v1",
+[C3] tests/unit/test_compaction_empty_guard_fallback.py:134:             "base_url": "http://<host>:<port>/v1",
+[C3] tests/unit/test_compaction_model_config.py:98:             "base_url": "http://<host>:<port>/v1",
+[C3] tests/unit/test_compaction_model_config.py:255:             "base_url": "http://<host>:<port>/v1",
+[C3] tests/unit/test_compaction_model_config.py:340:             "base_url": "http://<host>:<port>/v1",
+[C3] tests/unit/test_compaction_never_blocked.py:219:             "base_url": "http://<host>:<port>/v1",
+[C3] tests/unit/test_configure_builtin_idempotency.py:104:         assert body["config"]["env"]["OD_DAEMON_URL"] == "http://<host>:<port>"
+[C3] tests/unit/test_configure_builtin_idempotency.py:148:         resp = _post_configure(http, values={"od_daemon_url": "http://<host>:<port>"})
+[C3] tests/unit/test_configure_builtin_idempotency.py:151:         assert row.config["env"]["OD_DAEMON_URL"] == "http://<host>:<port>"
+[C3] tests/unit/test_configure_builtin_idempotency.py:164:         _post_configure(http, values={"od_daemon_url": "http://<host>:<port>"})
+[C3] tests/unit/test_configure_builtin_idempotency.py:191:         resp = _post_configure(http, values={"od_daemon_url": "http://<host>:<port>"})
+[C3] tests/unit/test_configure_builtin_idempotency.py:207:         resp = _post_configure(http, values={"od_daemon_url": "http://<host>:<port>"})
+[C3] tests/unit/test_configure_builtin_idempotency.py:282:             values={"od_daemon_url": "http://<host>:<port>", "od_api_token": marker},
+[C3] tests/unit/test_connect_timeout.py:144:             "<cred-url><host>:<port>/ensemble_test"
+[C3] tests/unit/test_db_resolution_guard.py:241:         '"host":"<ipv4>","port":<pg-port>,"user":"u","password":"p"}}'
+[C3] tests/unit/test_db_resolution_guard.py:247:         '"host":"<ipv4>","port":<pg-port>,"user":"u","password":"p"}}'
+[C3] tests/unit/test_db_resolution_guard.py:362:         '"host":"<ipv4>","port":<pg-port>,"user":"u","password":"p"}}'
+[C3] tests/unit/test_db_resolution_guard.py:397:         '"host":"<ipv4>","port":<pg-port>,"user":"u","password":"p"}}'
+[C3] tests/unit/test_db_resolution_guard.py:424:         '"host":"<ipv4>","port":<pg-port>,"user":"u","password":"p"}}'
+[C3] tests/unit/test_dump_lane_staleness_probe.py:531:         return f"<cred-url><host>:<pg-port>/ensemble_prod"
+[C3] tests/unit/test_dump_lane_staleness_probe.py:716:                 "postgresql://ensemble@<host>:<pg-port>/ensemble_prod",
+[C3] tests/unit/test_dump_lane_staleness_probe.py:742:             ["--db-url", "postgresql://ensemble@<host>:<pg-port>/ensemble_prod"]
+[C3] tests/unit/test_dump_lane_staleness_probe.py:757:             ["--db-url", "postgresql://ensemble@<host>:<pg-port>/ensemble_prod"]
+[C3] tests/unit/test_dump_lane_staleness_probe.py:780:             ["--db-url", "postgresql://ensemble@<host>:<pg-port>/ensemble_prod"]
+[C3] tests/unit/test_dump_lane_staleness_probe.py:794:             ["--db-url", "postgresql://ensemble@<host>:<pg-port>/ensemble_prod"]
+[C3] tests/unit/test_ensemble_config.py:225:         assert "<host>:<pg-port>" in url
+[C2] tests/unit/test_f1_premark_p5.py:12: Reference: ``<abs-path>/.agents/tester/RESULTS/2026-10-11-oauth2-p4-verification.md``
+[C4] tests/unit/test_find_near_instance.py:210:         stored_id = "<uuid>"
+[C4] tests/unit/test_find_near_instance.py:230:         stored_id = "<uuid>"
+[C4] tests/unit/test_find_near_instance.py:241:         # edit_distance("<uuid>", stored_id) = 7
+[C4] tests/unit/test_find_near_instance.py:242:         search_input = "<uuid>"
+[C4] tests/unit/test_find_near_instance.py:250:         stored_id = "<uuid>"
+[C3] tests/unit/test_gaia_agent.py:431:         assert "ws://<host>:<port>/api/mcps-gateway/ws" in workflow
+[C4] tests/unit/test_gzip_middleware.py:80:         "instance_id": "<uuid>",
+[C4] tests/unit/test_infra_tools.py:353:             {"project_id": project_id, "asset_id": "<uuid>"}
+[C4] tests/unit/test_infra_tools.py:739:                 "asset_id": "<uuid>",
+[C4] tests/unit/test_infra_tools.py:875:                 "asset_id": "<uuid>",
+[C4] tests/unit/test_infra_tools.py:1129:                 "asset_id": "<uuid>",
+[C4] tests/unit/test_instance_ops_delegation_chain.py:147: TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C4] tests/unit/test_instance_read_husk_spawn_stamp.py:13:     <uuid>   (agent ``leader``)
+[C4] tests/unit/test_instance_read_husk_spawn_stamp.py:271:                     "<uuid>",
+[C4] tests/unit/test_instance_read_husk_spawn_stamp.py:277:                     parent_id="<uuid>",
+[C4] tests/unit/test_instance_read_husk_spawn_stamp.py:285:         assert "<uuid>" in self._flagged_ids(payload)
+[C4] tests/unit/test_job_lookup_resolver_divergence.py:35: ``<uuid>`` on live:
+[C4] tests/unit/test_job_lookup_resolver_divergence.py:154: LIVE_INCIDENT_JOB_ID = "<uuid>"
+[C4] tests/unit/test_lcau_caps_redaction.py:110:     uuid1 = "<uuid>"
+[C4] tests/unit/test_lcau_caps_redaction.py:111:     uuid2 = "<uuid>"
+[C4] tests/unit/test_lcau_caps_redaction.py:286:     assert "<uuid>" not in bundle.text
+[C4] tests/unit/test_lcau_caps_redaction.py:287:     assert "<uuid>" not in bundle.text
+[C4] tests/unit/test_lcau_caps_redaction.py:646:         instance_id="<uuid>",
+[C4] tests/unit/test_lifecycle_hooks.py:79:     instance_id: str = "<uuid>",
+[C4] tests/unit/test_lifecycle_hooks.py:407:             instance_id="<uuid>",
+[C2] tests/unit/test_maintenance_acceptance_map.py:69: DAEMON_VENV_PYTHON = "<canonical-venv>"
+[C4] tests/unit/test_maintenance_rearm.py:614:         mock_queue.project_id = "<uuid>"
+[C4] tests/unit/test_maintenance_rearm.py:641:         existing_job.project_id = "<uuid>"
+[C4] tests/unit/test_maintenance_rearm.py:673:                 project_id="<uuid>",
+[C4] tests/unit/test_maintenancer_agent.py:574:             "<uuid>", "a-real-project"
+[C3] tests/unit/test_mcp_config.py:41:         config = {"transport": "sse", "url": "http://<host>:<port>/sse"}
+[C3] tests/unit/test_mcp_config.py:44:         assert result.url == "http://<host>:<port>/sse"
+[C3] tests/unit/test_mcp_config.py:47:         config = {"transport": "sse", "url": "http://<host>:<port>/sse", "headers": {"Authorization": "Bearer token"}}
+[C3] tests/unit/test_mcp_config.py:58:         config = {"transport": "streamable-http", "url": "http://<host>:<port>/mcp"}
+[C3] tests/unit/test_mcp_config.py:73:         result = validate_mcp_server_config({"transport": "sse", "url": "http://<host>:<port>/sse"})
+[C3] tests/unit/test_mcp_config.py:77:         result = validate_mcp_server_config({"transport": "streamable-http", "url": "http://<host>:<port>/mcp"})
+[C3] tests/unit/test_mcp_config.py:100:         config = {"transport": "sse", "url": "http://<host>:<port>/sse"}
+[C3] tests/unit/test_mcp_config.py:102:         assert result.url == "http://<host>:<port>/sse"
+[C3] tests/unit/test_mcp_config.py:131:         config = {"transport": "sse", "url": "http://<host>:<port>/sse"}
+[C3] tests/unit/test_mcp_config.py:166:         config = {"transport": "streamable-http", "url": "http://<host>:<port>/mcp"}
+[C3] tests/unit/test_mcp_config.py:168:         assert result.url == "http://<host>:<port>/mcp"
+[C3] tests/unit/test_mcp_config.py:172:         config = {"transport": "streamable-http", "url": "http://<host>:<port>/mcp"}
+[C3] tests/unit/test_mcp_config.py:174:         assert result.url == "http://<host>:<port>/mcp"
+[C3] tests/unit/test_mcp_config.py:178:         config = {"transport": "streamable-http", "url": "http://<host>:<port>/mcp"}
+[C3] tests/unit/test_mcp_config.py:185:         config = {"transport": "streamable-http", "url": "http://<host>:<port>/mcp"}
+[C3] tests/unit/test_mcp_config.py:187:         assert result.url == "http://<host>:<port>/mcp"
+[C3] tests/unit/test_mcp_kb_server.py:92:     os.environ["LIGHTRAG_HOST"] = "http://<host>:<port>"
+[C4] tests/unit/test_mcp_kb_server.py:697:         full_uuid = "<uuid>"
+[C4] tests/unit/test_mcp_kb_server.py:711:         fuzzy_uuid = "<uuid>"
+[C3] tests/unit/test_mcp_kb_server_context.py:83:     os.environ["LIGHTRAG_HOST"] = "http://<host>:<port>"
+[C3] tests/unit/test_mcp_quote_sanitization.py:78:             {"transport": "streamable-http", "url": "'http://<host>:<port>/mcp'"}
+[C3] tests/unit/test_mcp_quote_sanitization.py:80:         assert validated.url == "http://<host>:<port>/mcp"
+[C3] tests/unit/test_mcp_quote_sanitization.py:85:             "url": "http://<host>:<port>/mcp",
+[C3] tests/unit/test_mcp_quote_sanitization.py:97:                 "url": 'http://<host>:<port>/mcp?q="x"',
+[C3] tests/unit/test_mcp_quote_sanitization.py:101:         assert validated.url == 'http://<host>:<port>/mcp?q="x"'
+[C3] tests/unit/test_mcp_quote_sanitization.py:110:                 "url": "http://<host>:<port>/mcp",
+[C3] tests/unit/test_mcp_quote_sanitization.py:135:             {"transport": "sse", "url": '"http://<host>:<port>/sse"'}
+[C3] tests/unit/test_mcp_quote_sanitization.py:140:         assert validated.url == "http://<host>:<port>/sse"
+[C3] tests/unit/test_mcp_quote_sanitization.py:146:                 "url": "http://<host>:<port>/sse",
+[C3] tests/unit/test_mcp_quote_sanitization.py:186:                     "url": "http://<host>:<port>/mcp",
+[C3] tests/unit/test_mcp_quote_sanitization.py:197:                     "url": "http://<host>:<port>/sse",
+[C3] tests/unit/test_mcp_quote_sanitization.py:205:             {"transport": "streamable-http", "url": "http://<host>:<port>/mcp", "headers": None}
+[C3] tests/unit/test_mcp_quote_sanitization.py:216:                     "url": "http://<host>:<port>/mcp",
+[C3] tests/unit/test_mcp_quote_sanitization.py:234:                     "url": "http://<host>:<port>/mcp",
+[C3] tests/unit/test_mcp_quote_sanitization.py:277:                     "url": '"http://<host>:<port>/x"',
+[C2] tests/unit/test_mcp_server_crud.py:1104:                 "PRIVATE_KEY_PATH": "<abs-path>",
+[C3] tests/unit/test_mcp_stdio_timeout.py:78:         config = McpSseConfig(url="http://<host>:<port>/sse")
+[C3] tests/unit/test_mcp_test_connection.py:179:             result = _validate_url_not_ssrf("http://<host>:<port>")
+[C3] tests/unit/test_mcp_test_connection.py:180:             assert result == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_test_connection.py:213:                     _validate_url_not_ssrf("http://<host>:<port>")
+[C3] tests/unit/test_mcp_test_connection.py:318:         config = McpSseConfig(url="http://<host>:<port>", transport="sse")
+[C3] tests/unit/test_mcp_test_connection.py:319:         assert config.url == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_test_connection.py:335:             McpSseConfig(url="http://<host>:<port>", transport="sse")
+[C3] tests/unit/test_mcp_test_connection.py:356:         config = McpStreamableHttpConfig(url="http://<host>:<port>", transport="streamable-http")
+[C3] tests/unit/test_mcp_test_connection.py:357:         assert config.url == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_test_connection.py:373:             McpStreamableHttpConfig(url="http://<host>:<port>", transport="streamable-http")
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:94:             "env": {"OD_DAEMON_URL": "http://<host>:<port>"},
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:126:         env={"OD_DAEMON_URL": "http://<host>:<port>"},
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:165:                 "OD_DAEMON_URL": "http://<host>:<port>",
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:247:         assert stored.env["OD_DAEMON_URL"] == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:306:         assert forwarded_env.get("OD_DAEMON_URL") == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:355:                 "OD_DAEMON_URL": "http://<host>:<port>",  # default
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:367:         assert config.env.get("OD_DAEMON_URL") == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:394:         assert config.env.get("OD_DAEMON_URL") == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:398:         assert config.env.get("OD_DAEMON_URL") == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:402:         assert config.env.get("OD_DAEMON_URL") == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:414:                 "OD_DAEMON_URL": "http://<host>:<port>",
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:466:         assert forwarded_env["OD_DAEMON_URL"] == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:551:         assert forwarded_env.get("OD_DAEMON_URL") == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:604:             ("opendesign", "http://<host>:<port>"),
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:627:         assert od_env["OD_DAEMON_URL"] == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:669:                 "OD_DAEMON_URL": "http://<host>:<port>",
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:683:         assert stored.env.get("OD_DAEMON_URL") == "http://<host>:<port>"
+[C3] tests/unit/test_mcp_warmup_pool_env_refresh.py:696:         assert stored.env.get("OD_DAEMON_URL") == "http://<host>:<port>"
+[C3] tests/unit/test_mcps_gateway_docs.py:1028:     assert "http://<host>:<port>" in text, (
+[C4] tests/unit/test_mission_record_f2_concurrency.py:47: ANCHOR = "<uuid>"
+[C4] tests/unit/test_mission_record_facade_forwarding.py:40: _MISSION = "<uuid>"
+[C4] tests/unit/test_mission_record_pr2_carries.py:38: ANCHOR = "<uuid>"
+[C4] tests/unit/test_mission_record_pr2_carries.py:39: WORKER = "<uuid>"
+[C4] tests/unit/test_mission_record_pr2_gate_reads.py:57: ANCHOR = "<uuid>"
+[C4] tests/unit/test_mission_record_pr2_gate_reads.py:58: WORKER = "<uuid>"
+[C4] tests/unit/test_mission_record_pr3_cross_epoch_hold.py:67: ANCHOR = "<uuid>"
+[C4] tests/unit/test_mission_record_pr3_cross_epoch_hold.py:68: COMMISSIONER = "<uuid>"
+[C4] tests/unit/test_mission_record_pr3_cross_epoch_hold.py:69: WORKER = "<uuid>"
+[C4] tests/unit/test_mission_record_pr3_cross_epoch_hold.py:70: LIVE_CHILD = "<uuid>"
+[C4] tests/unit/test_mission_record_reads.py:56: ANCHOR = "<uuid>"
+[C4] tests/unit/test_mission_record_reads.py:57: WORKER = "<uuid>"
+[C4] tests/unit/test_mission_record_service.py:127:     _make_instance(engine, "<uuid>")
+[C4] tests/unit/test_mission_record_service.py:128:     _make_instance(engine, "<uuid>")
+[C4] tests/unit/test_mission_record_service.py:130:         "<uuid>",
+[C4] tests/unit/test_mission_record_service.py:131:         "<uuid>",
+[C4] tests/unit/test_mission_record_service.py:758:         other = "<uuid>"
+[C4] tests/unit/test_mission_record_service.py:877:             "<uuid>",
+[C4] tests/unit/test_orjson_parity.py:154:                 project_id=[None, "<uuid>"][i % 2],
+[C5] tests/unit/test_phase0_quick_wins.py:157:     allow = ["blueprint", "blueprint_get"] if with_blueprint else ["bash", "filesystem"]
+[C5] tests/unit/test_phase0_quick_wins.py:166:     assert "blueprint_get" in text
+[C4] tests/unit/test_phase0_quick_wins.py:190: _DUP_ID = "<uuid>"
+[C4] tests/unit/test_phase0_quick_wins.py:191: _OTHER_ID = "<uuid>"
+[C5] tests/unit/test_phase0_quick_wins.py:337: def test_qw3_compact_for_agent_with_blueprint_get(monkeypatch: pytest.MonkeyPatch) -> None:
+[C5] tests/unit/test_phase0_quick_wins.py:343:     assert "blueprint_get" in text
+[C5] tests/unit/test_phase0_quick_wins.py:346: def test_qw3_full_for_agent_without_blueprint_get(monkeypatch: pytest.MonkeyPatch) -> None:
+[C5] tests/unit/test_phase0_quick_wins.py:353:     assert "blueprint_get" not in text
+[C5] tests/unit/test_phase0_quick_wins.py:356: def test_qw3_agent_has_blueprint_get_helper() -> None:
+[C5] tests/unit/test_phase0_quick_wins.py:357:     from daemon.services.context_messages import _agent_has_blueprint_get
+[C5] tests/unit/test_phase0_quick_wins.py:359:     assert _agent_has_blueprint_get(_bp_agent_meta(True)) is True
+[C5] tests/unit/test_phase0_quick_wins.py:360:     assert _agent_has_blueprint_get(_bp_agent_meta(False)) is False
+[C5] tests/unit/test_phase0_quick_wins.py:361:     assert _agent_has_blueprint_get(None) is False
+[C4] tests/unit/test_phase1_ledger_pins.py:107:         _seed(engine, "<uuid>")
+[C4] tests/unit/test_phase1_ledger_pins.py:108:         _seed(engine, "<uuid>")
+[C4] tests/unit/test_phase1_ledger_pins.py:113:         _seed(engine, "<uuid>")
+[C4] tests/unit/test_phase1_ledger_pins.py:123:         _seed(engine, "<uuid>")
+[C2] tests/unit/test_pkill_overlay_guard.py:92:     assert _pkill_overlay_violation("pkill -f <abs-path>") == "agents-ensemble"
+[C2] tests/unit/test_pkill_overlay_pins.py:101:     assert _pkill_overlay_violation("pkill -f <abs-path>") == "agents-ensemble"
+[C2] tests/unit/test_port_ownership.py:245:         "self_install_dir": "<abs-path>",
+[C4] tests/unit/test_project_skill_source_phase4_readiness.py:47:             "project_id": "<uuid>",
+[C4] tests/unit/test_project_skill_source_phase4_readiness.py:67:             "project_id": "<uuid>",
+[C2] tests/unit/test_project_skill_source_phase4_readiness.py:317:             failure=RuntimeError("provider exploded at <abs-path>"),
+[C2] tests/unit/test_project_skill_source_phase4_readiness.py:326:         assert "exploded" not in dumped and "<abs-path>" not in dumped, (
+[C3] tests/unit/test_run_vacuum_full_after_cleanup.py:64:         "<cred-url><host>:<pg-port>/db"
+[C3] tests/unit/test_run_vacuum_full_after_cleanup.py:473:             "<cred-url>db.remote.internal:<pg-port>/db"
+[C1] tests/unit/test_scheduler_deferred_mechanism_probe.py:7: ``<worktree>``).
+[C2] tests/unit/test_scheduler_deferred_mechanism_probe.py:7: ``<worktree>``).
+[C3] tests/unit/test_scheduler_deferred_mechanism_probe.py:75: Real DB rows, on the fenced dev PostgreSQL (``ensemble_dev`` @ <host>:<pg-port>)
+[C4] tests/unit/test_schemas.py:13: VALID_UUID = "<uuid>"
+[C4] tests/unit/test_secret_persistence_scrub.py:363:             "<uuid>"
+[C4] tests/unit/test_secret_persistence_scrub.py:1001:                 "<uuid>"),
+[C4] tests/unit/test_secret_persistence_scrub.py:1227:             value="tkn-<uuid>-end",
+[C4] tests/unit/test_secret_persistence_scrub.py:1238:             f"REAL-R1-VAL tkn-<uuid>-end "
+[C4] tests/unit/test_secret_persistence_scrub.py:1257:             "tkn-<uuid>-end"
+[C4] tests/unit/test_secret_service.py:1859:                 secret_id="<uuid>",
+[C4] tests/unit/test_secret_service.py:1868:                 secret_id="<uuid>",
+[C4] tests/unit/test_secret_service.py:1879:         sid = "<uuid>"
+[C4] tests/unit/test_secret_service.py:1994:         unknown_id = "<uuid>"
+[C4] tests/unit/test_secret_service.py:2009:         unknown_id = "<uuid>"
+[C4] tests/unit/test_secret_service.py:2354:                 secret_id="<uuid>",
+[C4] tests/unit/test_secret_service.py:2359:         assert e.secret_id == "<uuid>"
+[C4] tests/unit/test_secret_service.py:2384:                 secret_id="<uuid>",
+[C4] tests/unit/test_settings_peak_hours.py:41: SYSTEM_DEFAULT_PID = "<uuid>"
+[C4] tests/unit/test_skill_stale_deactivation.py:94: R1_SKILL_A = "<uuid>"
+[C4] tests/unit/test_skill_stale_deactivation.py:95: R1_SKILL_B = "<uuid>"
+[C4] tests/unit/test_skill_stale_deactivation.py:96: R1_GROUP = "<uuid>"
+[C4] tests/unit/test_skill_stale_deactivation.py:97: R1_TEST_ID = "<uuid>"
+[C4] tests/unit/test_skill_stale_deactivation.py:895:             id="<uuid>",
+[C4] tests/unit/test_skill_stale_deactivation.py:918:             id="<uuid>",
+[C4] tests/unit/test_skill_tools_display_hygiene.py:67: PROJECT_ID = "<uuid>"
+[C4] tests/unit/test_skill_tools_display_hygiene.py:72: FULL_SKILL_ID = "<uuid>"
+[C4] tests/unit/test_snapshot_executor.py:366:         marker_text = "__ENS_SECRET__<uuid>__"
+[C3] tests/unit/test_sqlite_guards.py:38:     mock_engine.url = "<cred-url><host>:<pg-port>/test"
+[C3] tests/unit/test_sqlite_guards.py:49:     mock_conn.engine.url = "<cred-url><host>:<pg-port>/test"
+[C4] tests/unit/test_stale_a_independent_regressions.py:66: _GITER_CHILD_ID = "<uuid>"
+[C4] tests/unit/test_stale_a_independent_regressions.py:67: _REVIEWER_CHILD_ID = "<uuid>"
+[C3] tests/unit/test_vscode_server_manager.py:1088:         port_line = b"HTTP server listening on http://<host>:<port>\n"
+[C3] tests/unit/test_vscode_server_manager.py:1137:         port_line = b"HTTP server listening on http://<host>:<port>\n"
+[C3] tests/unit/test_vscode_server_manager.py:1183:         port_line = b"HTTP server listening on http://<host>:<port>\n"
+[C3] tests/unit/test_vscode_server_manager.py:1386:         port_line = b"HTTP server listening on http://<host>:<port>\n"
+[C3] tests/unit/test_vscode_server_manager.py:2305:                 b"HTTP server listening on http://<host>:<port>\n",
+[C4] tests/unit/tool_pairing_history/test_full_history_heal.py:1377:         tm_uuid = "<uuid>"  # plain uuid
+[C4] tests/unit/tool_pairing_history/test_w2_wiring.py:937:         tm_uuid = "<uuid>"
+[C4] tests/unit/tool_pairing_history/test_w2_wiring.py:1077:         tm_uuid = "<uuid>"
+[C4] tests/unit/tools/test_critical_notes.py:1598:     CANON = "<uuid>"
+[C4] tests/unit/tools/test_critical_notes.py:1626:         other = "<uuid>"
+[C4] tests/unit/tools/test_critical_notes_lifecycle.py:886:         far = "<uuid>"
+[C1] tests/unit/tools/test_dbpool_audit_record.py:17:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_audit_record.py:17:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_audit_record.py:21:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_census_families.py:169:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_census_families.py:169:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_census_families.py:173:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_consistency_pin.py:44:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_consistency_pin.py:44:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_consistency_pin.py:48:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_fix_site_static.py:47:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_fix_site_static.py:47:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_fix_site_static.py:51:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_guard_pack_selfcheck.py:28:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_guard_pack_selfcheck.py:28:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_guard_pack_selfcheck.py:32:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_honesty_blocks.py:32:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_honesty_blocks.py:32:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_honesty_blocks.py:36:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_mission_mint.py:34:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_mission_mint.py:34:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_mission_mint.py:38:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_occupancy_static.py:38:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_occupancy_static.py:38:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_occupancy_static.py:42:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_p2_immutability.py:98:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_p2_immutability.py:98:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_p2_immutability.py:102:     <canonical-venv> -m pytest \
+[C3] tests/unit/tools/test_dbpool_p2_immutability.py:324:             "<cred-url><host>:<port>/"
+[C1] tests/unit/tools/test_dbpool_pool_attribution.py:36:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_pool_attribution.py:36:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_pool_attribution.py:40:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_probe_bound.py:43:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_probe_bound.py:43:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_probe_bound.py:47:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_probe_failure_class.py:23:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_probe_failure_class.py:23:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_probe_failure_class.py:27:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_probe_retention_static.py:32:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_probe_retention_static.py:32:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_probe_retention_static.py:36:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_repair_engine_isolation.py:39:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_repair_engine_isolation.py:39:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_repair_engine_isolation.py:43:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_residence_static.py:32:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_residence_static.py:32:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_residence_static.py:36:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_txn_hygiene.py:31:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_txn_hygiene.py:31:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_txn_hygiene.py:35:     <canonical-venv> -m pytest \
+[C1] tests/unit/tools/test_dbpool_wedge_capture_static.py:24:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_wedge_capture_static.py:24:     cd <worktree> && \
+[C2] tests/unit/tools/test_dbpool_wedge_capture_static.py:28:     <canonical-venv> -m pytest \
+[C4] tests/unit/tools/test_ens_db_repair_refuses_non_idempotent.py:196:             f"WHERE id = '<uuid>'"
+[C4] tests/unit/tools/test_job_pause_resume_tools.py:57: TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C4] tests/unit/tools/test_job_visibility_tools.py:49: TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C3] tests/unit/tools/test_kms_attach_env_ref.py:113:                 "OD_DAEMON_URL": "http://<host>:<port>",
+[C3] tests/unit/tools/test_kms_attach_env_ref.py:165:         assert env["OD_DAEMON_URL"] == "http://<host>:<port>"
+[C3] tests/unit/tools/test_kms_attach_env_ref.py:253:         assert env["OD_DAEMON_URL"] == "http://<host>:<port>"
+[C3] tests/unit/tools/test_knowledge_tools.py:36:     os.environ["LIGHTRAG_HOST"] = "http://<host>:<port>"
+[C3] tests/unit/tools/test_knowledge_tools.py:42:         "host": "http://<host>:<port>",
+[C3] tests/unit/tools/test_mcp_set_env_tools.py:100:                 "OD_DAEMON_URL": "http://<host>:<port>",
+[C3] tests/unit/tools/test_mcp_set_env_tools.py:158:         assert env["OD_DAEMON_URL"] == "http://<host>:<port>"
+[C4] tests/unit/tools/test_pause_resume_instance_tools.py:57: TEST_SYSTEM_PROJECT_ID = "<uuid>"
+[C1] tests/unit/tools/test_prompt_reload_compact_note.py:59: # (``<worktree>`` @ 858a85e31) with
+[C2] tests/unit/tools/test_prompt_reload_compact_note.py:59: # (``<worktree>`` @ 858a85e31) with
+[C3] tests/unit/tools/test_rag_tools.py:33:     os.environ["LIGHTRAG_HOST"] = "http://<host>:<port>"
+[C3] tests/unit/tools/test_rag_tools.py:39:         "host": "http://<host>:<port>",
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:103:         manager = _FakeManager(prefix_hits=["<uuid>"])
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:105:         assert resolved == "<uuid>"
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:112:                 "<uuid>",
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:113:                 "<uuid>",
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:121:         assert "<uuid>" in message
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:122:         assert "<uuid>" in message
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:126:         manager = _FakeManager(prefix_hits=[], near=["<uuid>"])
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:131:         assert "<uuid>" in message
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:152:         manager = _FakeManager(prefix_hits=["<uuid>"])
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:154:         assert resolved == "<uuid>"
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:158:         manager = _FakeManager(prefix_hits=["<uuid>"])
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:172:             manager = _FakeManager(prefix_hits=["<uuid>"])
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:180:         full_uuid = "<uuid>"
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:191:         assert _is_uuid_prefix_shape("<uuid>") is False  # 36
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:203:             exact_ids=("<uuid>",),
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:204:             prefix_hits=["<uuid>"],
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:206:         resolved = await _resolve_instance_id(manager, "<uuid>")
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:207:         assert resolved == "<uuid>"
+[C4] tests/unit/tools/test_resolve_instance_id_prefix_lane.py:218:             near=["<uuid>"],
+[C3] tests/unit/tools/test_secrets_registration.py:667:         "<cred-url>host:<pg-port>/db"
+[C4] tests/unit/tools/test_snapshot_v3.py:126: SYSTEM_DEFAULT_PROJECT_ID = "<uuid>"
+[C4] tests/unit/tools/test_spawn_councilor_default_version.py:52:     pid = "<uuid>"
+[C4] tests/unit/tools/test_spawn_instance_default_version.py:49:     pid = "<uuid>"
+[C4] tests/unit/tools/test_spawn_room_join.py:72: CALLER = "<uuid>"
+[C4] tests/unit/tools/test_spawn_room_join.py:73: TREE_ROOT = "<uuid>"
+[C4] tests/unit/tools/test_spawn_room_join.py:74: FOREIGN_ROOT = "<uuid>"
+[C3] tests/unit/tools/test_system_tools.py:242:         url = f"<cred-url><host>:<pg-port>/db"
+[C3] tests/unit/tools/test_system_tools.py:644:         url = "<cred-url>ss@host:<pg-port>/db"
+[C3] tests/unit/tools/test_system_tools.py:811:         url = "<cred-url>host:<pg-port>/db"
+[C3] tests/unit/tools/test_system_tools.py:813:         assert result == "<cred-url>host:<pg-port>/db"
+[C3] tests/unit/tools/test_system_tools.py:840:                 "db_path": "<cred-url>host:<pg-port>/db",
+[C2] tests/unit/tools/test_systemctl_intent_guard.py:356:     "sh <abs-path>/scripts/stop-ensemble.sh",
+[C2] tests/unit/tools/test_systemctl_intent_guard.py:360:     "<abs-path>",
+[C2] tests/unit/tools/test_systemctl_intent_guard.py:364:     "cd <abs-path> && bash scripts/stop-ensemble.sh",
+[C2] tests/unit/tools/test_upgrade_executor_systemd_service.py:253:         env.setdefault("INSTALL_DIR", "<abs-path>")
+[C2] tests/unit/tools/test_upgrade_executor_systemd_service.py:263:         assert "--setenv=INSTALL_DIR=<abs-path>" in argv
+[C2] tests/unit/tools/test_upgrade_install_root_layer1.py:6: ``HOME=<abs-path>``), while agents stay on the operator
+[C2] tests/unit/tools/test_upgrade_install_root_layer1.py:9: (``<abs-path>``) — this pack proves BOTH
+[C1] tests/unit/tools/test_upgrade_preflight_daemon_side.py:38:   cd <worktree> && \
+[C2] tests/unit/tools/test_upgrade_preflight_daemon_side.py:38:   cd <worktree> && \
+[C2] tests/unit/tools/test_upgrade_preflight_daemon_side.py:39:     <canonical-venv> -m pytest \
+[C2] tests/unit/tools/test_upgrade_preflight_daemon_side.py:899: _LIVE_PATH_PATTERNS = ("<abs-path>", "<abs-path>")
+[C2] tools/vendor/od_vendor.py:38:         --source <abs-path> \\
+[C2] tools/vendor/od_vendor.py:47:     OD_VENDOR_SOURCE=<abs-path> \\
+[C2] tools/vendor/od_vendor_snapshot.py:41:         --source <abs-path> \\
+[C2] tools/vendor/od_vendor_snapshot.py:47:     OD_VENDOR_SOURCE=<abs-path> \\
+
+hits emitted: 1890

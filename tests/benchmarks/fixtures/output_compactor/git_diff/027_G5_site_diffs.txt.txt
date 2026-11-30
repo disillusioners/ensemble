@@ -1,0 +1,1302 @@
+########## git diff 10f4a0261ae36d4c45f89af8c7006846d11a0e49..HEAD -- daemon/tools/_schema_registry.py ##########
+diff --git a/daemon/tools/_schema_registry.py b/daemon/tools/_schema_registry.py
+index 69fadf414..88fb7699b 100644
+--- a/daemon/tools/_schema_registry.py
++++ b/daemon/tools/_schema_registry.py
+@@ -74,13 +74,15 @@ payload via :func:`openai_tool_payloads`.
+ from __future__ import annotations
+ 
+ import logging
+-import os
+ import threading
+ from typing import Any, Callable, Sequence
+ 
+ from langchain_core.tools import StructuredTool
+ from langchain_core.tools import tool as _langchain_tool
+ 
++# Phase 1a (tidier B2): policy-as-data helper in the neutral daemon leaf.
++from .._env_flag import env_flag_enabled
++
+ logger = logging.getLogger(__name__)
+ 
+ __all__ = [
+@@ -101,7 +103,6 @@ __all__ = [
+ #: trimmed) disables slimming; every other value — including unset — keeps the
+ #: slim model-facing description. Mirrors the other Phase-0 kill switches.
+ _SLIM_DOCSTRINGS_ENV = "ENSEMBLE_SLIM_TOOL_DOCSTRINGS"
+-_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
+ 
+ 
+ def slim_docstrings_enabled() -> bool:
+@@ -111,7 +112,7 @@ def slim_docstrings_enabled() -> bool:
+     (``_full_doc_``) as the serialized tool description at schema assembly
+     time. This is the QW1 kill switch — a clean revert with no source surgery.
+     """
+-    return os.environ.get(_SLIM_DOCSTRINGS_ENV, "1").strip().lower() not in _DISABLE_VALUES
++    return env_flag_enabled(_SLIM_DOCSTRINGS_ENV)
+ 
+ 
+ #: Only these two tools' docstrings are slimming targets (QW1). Other tools
+
+########## git diff 10f4a0261ae36d4c45f89af8c7006846d11a0e49..HEAD -- daemon/tools/_tail_truncate.py ##########
+diff --git a/daemon/tools/_tail_truncate.py b/daemon/tools/_tail_truncate.py
+index a62829429..a93368eaf 100644
+--- a/daemon/tools/_tail_truncate.py
++++ b/daemon/tools/_tail_truncate.py
+@@ -29,10 +29,12 @@ restores the legacy front-slice, because the front-slice IS the bug.
+ 
+ from __future__ import annotations
+ 
+-import os
+ import re
+ from typing import Any
+ 
++# Phase 1a (tidier B2): policy-as-data helper in the neutral daemon leaf.
++from .._env_flag import env_flag_enabled
++
+ __all__ = [
+     "HEAD_CHARS",
+     "TAIL_CHARS",
+@@ -64,12 +66,11 @@ _OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+ _TWO_BYTE_RE = re.compile(r"\x1b[@-Z\\-_]")
+ 
+ _BASH_COMPACT_ENV = "ENSEMBLE_BASH_COMPACT"
+-_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
+ 
+ 
+ def bash_compact_enabled() -> bool:
+     """Return whether the cosmetic ANSI strip + line cap are active (default ON)."""
+-    return os.environ.get(_BASH_COMPACT_ENV, "1").strip().lower() not in _DISABLE_VALUES
++    return env_flag_enabled(_BASH_COMPACT_ENV)
+ 
+ 
+ def strip_ansi(text: str) -> str:
+
+########## git diff 10f4a0261ae36d4c45f89af8c7006846d11a0e49..HEAD -- daemon/tools/proc_tools.py ##########
+diff --git a/daemon/tools/proc_tools.py b/daemon/tools/proc_tools.py
+index 9afbae904..57e5b57ff 100644
+--- a/daemon/tools/proc_tools.py
++++ b/daemon/tools/proc_tools.py
+@@ -78,6 +78,9 @@ from datetime import datetime, timezone
+ from secrets import token_hex
+ from typing import Any, List, Optional, Union
+ 
++# Phase 1a (tidier B2): policy-as-data helper in the neutral daemon leaf.
++from .._env_flag import env_flag_enabled
++
+ 
+ from ._schema_registry import tool
+ from ._tail_truncate import tail_truncate
+@@ -188,15 +191,11 @@ _DEFAULT_LOG_LINES: int = 50
+ _MAX_LOG_LINES: int = 5000
+ _BOUNDED_LOG_LINES: int = 500
+ _PROC_LOGS_BOUND_ENV = "ENSEMBLE_PROC_LOGS_BOUND"
+-_PROC_LOGS_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
+ 
+ 
+ def proc_logs_bound_enabled() -> bool:
+     """Return whether the QW6 bounded line cap is active (default: True)."""
+-    return (
+-        os.environ.get(_PROC_LOGS_BOUND_ENV, "1").strip().lower()
+-        not in _PROC_LOGS_DISABLE_VALUES
+-    )
++    return env_flag_enabled(_PROC_LOGS_BOUND_ENV)
+ 
+ 
+ def proc_logs_line_cap() -> int:
+
+########## git diff 10f4a0261ae36d4c45f89af8c7006846d11a0e49..HEAD -- daemon/services/context_messages.py ##########
+diff --git a/daemon/services/context_messages.py b/daemon/services/context_messages.py
+index 283f548df..4db13d43d 100644
+--- a/daemon/services/context_messages.py
++++ b/daemon/services/context_messages.py
+@@ -62,6 +62,15 @@ from .skill_identity_dedupe import (
+     turn1_skill_dedup_enabled,
+ )
+ from .skill_metrics_service import REPLACED_SKILLS_METADATA_KEY
++# Phase 1a T3 — the shared env-flag helper (leaf module: ``os`` only) and the
++# blueprint scoper (leaf module: stdlib only). Both are imported here so the
++# Phase 0 kill switches and the Phase 1a scope switch share ONE polarity rule.
++from .._env_flag import env_flag_enabled
++from ._blueprint_scope import (
++    BLUEPRINT_SCOPE_ENV,
++    build_scoped_blueprint_block,
++    RULE_SCOPER_EXCEPTION,
++)
+ 
+ # Phase-2 selector lazy import keeps the module-level surface
+ # small; the orchestrator itself owns imports of the heavier
+@@ -137,31 +146,37 @@ CONTEXT_KIND_SHARED_META_KV = "shared_meta_kv"
+ #: verbatim blueprint dump (kill switch). The compact index emits a title, a
+ #: ~200-char summary and a ``blueprint_get`` pointer per matched blueprint.
+ _BLUEPRINT_PROGRESSIVE_ENV = "ENSEMBLE_BLUEPRINT_PROGRESSIVE"
+-_BLUEPRINT_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
+ _BLUEPRINT_SUMMARY_CHARS = 200
+ 
+ 
+ def blueprint_progressive_enabled() -> bool:
+     """Return whether compact blueprint injection is active (default: True)."""
+-    return (
+-        os.environ.get(_BLUEPRINT_PROGRESSIVE_ENV, "1").strip().lower()
+-        not in _BLUEPRINT_DISABLE_VALUES
+-    )
++    return env_flag_enabled(_BLUEPRINT_PROGRESSIVE_ENV)
++
++
++# ── Phase 1a — blueprint scope-trim (the 7th switch) ────────────────────────
++#: Default ON. ``ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0`` restores today's full
++#: verbatim block for every role. This is a SEPARATE lever from
++#: ``ENSEMBLE_BLUEPRINT_PROGRESSIVE`` (which stays the master restore of the
++#: full block): the scope switch only gates the SCOPED path for roles
++#: WITHOUT ``blueprint_get``.
++# (the canonical name lives in daemon/services/_blueprint_scope.py as BLUEPRINT_SCOPE_ENV)
++
++
++def blueprint_scope_trim_enabled() -> bool:
++    """Return whether the scoped blueprint render is active (default: True)."""
++    return env_flag_enabled(BLUEPRINT_SCOPE_ENV)
+ 
+ 
+ # ── Phase 0 QW5 — metadata absolute-cap supersession ─────────────────────────
+ #: Default ON. ``ENSEMBLE_METADATA_ABSOLUTE_CAP=0`` re-opens the legacy
+ #: ``dropped == len(variable_keys)`` recovery hatch (POK §4.8 AC6/AC15).
+ _METADATA_CAP_ENV = "ENSEMBLE_METADATA_ABSOLUTE_CAP"
+-_METADATA_CAP_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
+ 
+ 
+ def metadata_absolute_cap_enabled() -> bool:
+     """Return whether the absolute 16,384-char metadata cap is active."""
+-    return (
+-        os.environ.get(_METADATA_CAP_ENV, "1").strip().lower()
+-        not in _METADATA_CAP_DISABLE_VALUES
+-    )
++    return env_flag_enabled(_METADATA_CAP_ENV)
+ # Hallucination-recovery ladder phase 1 (A-4/T-11): the durable loop
+ # repair doc ("what was attempted" summary emitted by
+ # ``daemon/services/symptom_repair_engine.py``). Stamping the doc with
+@@ -2318,32 +2333,62 @@ def _agent_has_blueprint_get(agent_meta: Any) -> bool:
+     return "blueprint" in lowered or "blueprint_get" in lowered
+ 
+ 
+-def _build_blueprint_block_text(matched: list, agent_meta: Any = None) -> str:
+-    """Format matched blueprints into injection message text.
+ 
+-    QW3 (Phase 0): by default emit a COMPACT INDEX — title, ~200-char summary
+-    and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
+-    agent pulls full content on demand via ``blueprint_get(id)``. Setting
+-    ``ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`` restores the legacy verbatim block.
++# ── Phase 1a M4 — per-rule fail-open counters (observable) ─────────────────
++#: Module-level per-rule fail-open counters. Incremented whenever a fail-open
++#: rule fires in the scoped path. Exposed via :func:`blueprint_scope_rule_counts`
++#: for measurement (the harness / a future patrol reads them).
++BLUEPRINT_SCOPE_RULE_COUNTS: dict[str, int] = {}
++
++
++def blueprint_scope_rule_counts() -> dict[str, int]:
++    """Return a snapshot of the per-rule fail-open counters (M4)."""
++    return dict(BLUEPRINT_SCOPE_RULE_COUNTS)
++
++
++
++def _build_blueprint_full_block(matched: list[Any]) -> str:
++    """Render the FULL verbatim blueprint block (today's block, unchanged).
++
++    This is the fail-open target of every confidence rule (plan §4.5) and the
++    pre-1a rendering — the bytes are unchanged by Phase 1a (AC14).
++
++    None-safe (M1): a malformed matched row (``score=None``, missing
++    ``content``/``file_refs``/``name``/``kind``) degrades to the empty value
++    instead of raising, so the full block — and therefore the context block —
++    is never dropped by a single bad row. ``score`` becomes ``"0.00"`` on
++    ``None`` or a non-numeric type; ``content`` becomes ``""``; ``file_refs``
++    becomes ``[]``.
+     """
+-    # QW3: compact only when the switch is on AND the recipient can
+-    # actually call blueprint_get; otherwise render the full verbatim block
+-    # so agents without the tool are never deprived of content nor told to
+-    # call a tool they do not possess.
+-    if not (blueprint_progressive_enabled() and _agent_has_blueprint_get(agent_meta)):
+-        lines = ["Matched Project Blueprints:"]
+-        for bp in matched:
+-            source_tag = "core" if bp.kind == "core" else "matched"
+-            lines.append(f"✓ {bp.name} (score: {bp.score:.2f}, source: {source_tag})")
+-        lines.append("")  # blank line
+-        for bp in matched:
+-            lines.append(f"--- {bp.name} ---")
+-            lines.append(bp.content)
+-            if bp.file_refs:
+-                lines.append(f"For more detail read: {', '.join(bp.file_refs)}")
+-            lines.append("")
+-        return "\n".join(lines)
++    rows = matched if isinstance(matched, (list, tuple)) else []
++    lines = ["Matched Project Blueprints:"]
++    for bp in rows:
++        kind = str(getattr(bp, "kind", "") or "")
++        source_tag = "core" if kind == "core" else "matched"
++        name = str(getattr(bp, "name", "") or "")
++        score_raw = getattr(bp, "score", 0.0)
++        try:
++            score_text = f"{float(score_raw):.2f}"
++        except (TypeError, ValueError):
++            score_text = "0.00"
++        lines.append(f"✓ {name} (score: {score_text}, source: {source_tag})")
++    lines.append("")  # blank line
++    for bp in rows:
++        name = str(getattr(bp, "name", "") or "")
++        lines.append(f"--- {name} ---")
++        lines.append(str(getattr(bp, "content", "") or ""))
++        file_refs = getattr(bp, "file_refs", None)
++        if file_refs:
++            lines.append(f"For more detail read: {', '.join(str(r) for r in file_refs)}")
++        lines.append("")
++    return "\n".join(lines)
+ 
++
++def _build_blueprint_compact_index(matched: list[Any]) -> str:
++    """Render the COMPACT INDEX (Phase 0 QW3 — the tool-bearing path).
++
++    The bytes are unchanged by Phase 1a (AC14).
++    """
+     lines = [
+         "Matched Project Blueprints: compact index — call "
+         "blueprint_get(<id>) for full content:"
+@@ -2371,6 +2416,80 @@ def _build_blueprint_block_text(matched: list, agent_meta: Any = None) -> str:
+     return "\n".join(lines)
+ 
+ 
++# SIZE RATIONALE (tidier LOW): this module is ~3,140 lines (> 3,000) because
++# _build_blueprint_block_text and its three extracted helpers (full block /
++# compact index / scoped render) live here alongside the context orchestrator.
++# The growth is tolerated for 1a; the follow-up split (extracting the
++# blueprint renderers into daemon/services/_blueprint_render.py) is tracked
++# as a Phase 1b task. Do not re-inline the renderers here.
++def _build_blueprint_block_text(
++    matched: list[Any], agent_meta: Any = None, user_query: str = ""
++) -> str:
++    """Format matched blueprints into injection message text.
++
++    QW3 (Phase 0): by default emit a COMPACT INDEX — title, ~200-char summary
++    and a ``blueprint_get`` pointer — instead of the full ~25k-char dump. The
++    agent pulls full content on demand via ``blueprint_get(id)``. Setting
++    ``ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`` restores the legacy verbatim block.
++
++    Phase 1a: a role WITHOUT ``blueprint_get`` cannot pull anything on
++    demand, so it keeps the full block today. The scoped branch renders only
++    the paragraphs relevant to the task text (``user_query``) plus an index of
++    what was dropped. ``ENSEMBLE_BLUEPRINT_SCOPE_TRIM=0`` restores today's
++    block; ``ENSEMBLE_BLUEPRINT_PROGRESSIVE=0`` remains the master restore
++    of the full block for every role.
++
++    Branch topology (plan §4.7)::
++
++        if   progressive and has_tool                          -> compact
++        elif progressive and scope and not has_tool            -> scoped
++        else                                                   -> full verbatim
++    """
++    # QW3: compact only when the switch is on AND the recipient can
++    # actually call blueprint_get; otherwise render the full verbatim block
++    # so agents without the tool are never deprived of content nor told to
++    # call a tool they do not possess.
++    progressive = blueprint_progressive_enabled()
++    has_tool = _agent_has_blueprint_get(agent_meta)
++    if progressive and has_tool:
++        return _build_blueprint_compact_index(matched)
++
++    if not (progressive and blueprint_scope_trim_enabled() and not has_tool):
++        return _build_blueprint_full_block(matched)
++
++    # Scoped path: the full block is the fail-open FALLBACK and is built INSIDE
++    # the guard (M1) so a malformed row degrades gracefully instead of dropping
++    # the whole context block. None-safe accessors in _build_blueprint_full_block
++    # mean it will not raise on a bad row; the guard covers the unexpected.
++    try:
++        full_block = _build_blueprint_full_block(matched)
++        outcome = build_scoped_blueprint_block(
++            matched,
++            user_query,
++            agent_meta=agent_meta,
++            full_block_chars=len(full_block),
++        )
++    except Exception as exc:  # noqa: BLE001 — rule 4: fail open, never partial
++        BLUEPRINT_SCOPE_RULE_COUNTS[RULE_SCOPER_EXCEPTION] = (
++            BLUEPRINT_SCOPE_RULE_COUNTS.get(RULE_SCOPER_EXCEPTION, 0) + 1
++        )
++        # Log the exception TYPE only — never the text (it can carry
++        # agent-readable content).
++        logger.warning(
++            "[ContextMessages] Blueprint scope-trim failed (%s), using the full block",
++            type(exc).__name__,
++        )
++        return _build_blueprint_full_block(matched)
++    if outcome.text is not None:
++        return outcome.text
++    # M4 — a fail-open RULE fired (not an exception): count + DEBUG (routine).
++    rule = outcome.rule
++    if rule is not None:
++        BLUEPRINT_SCOPE_RULE_COUNTS[rule] = BLUEPRINT_SCOPE_RULE_COUNTS.get(rule, 0) + 1
++        logger.debug("[ContextMessages] Blueprint scope-trim fail-open: rule=%s", rule)
++    return full_block
++
++
+ async def assemble_context_messages(
+     instance_id: str,
+     user_query: str,
+@@ -2895,7 +3014,9 @@ async def assemble_context_messages(
+                 matched = []
+ 
+             if matched:
+-                blueprint_text = _build_blueprint_block_text(matched, agent_meta=agent_meta)
++                blueprint_text = _build_blueprint_block_text(
++                    matched, agent_meta=agent_meta, user_query=user_query
++                )
+                 persistent_msgs.append(
+                     _make_context_message(
+                         CONTEXT_KIND_BLUEPRINT,
+@@ -3065,6 +3186,11 @@ __all__ = [
+     # Phase 0 quick-win switches
+     "blueprint_progressive_enabled",
+     "metadata_absolute_cap_enabled",
++    # Phase 1a switch
++    "blueprint_scope_trim_enabled",
++    # Phase 1a M4 — per-rule fail-open counters
++    "BLUEPRINT_SCOPE_RULE_COUNTS",
++    "blueprint_scope_rule_counts",
+     # Async orchestrator
+     "assemble_context_messages",
+ ]
+
+########## git diff 10f4a0261ae36d4c45f89af8c7006846d11a0e49..HEAD -- daemon/services/skill_identity_dedupe.py ##########
+diff --git a/daemon/services/skill_identity_dedupe.py b/daemon/services/skill_identity_dedupe.py
+index 6eb427a53..6ff439205 100644
+--- a/daemon/services/skill_identity_dedupe.py
++++ b/daemon/services/skill_identity_dedupe.py
+@@ -43,10 +43,13 @@ resolution sites (:mod:`daemon.services.instance_messaging` and
+ from __future__ import annotations
+ 
+ import logging
+-import os
+ import re
+ from typing import Any, Sequence
+ 
++# Phase 1a T3 — the shared env-flag helper (leaf module: ``os`` only). It owns
++# the kill-switch polarity rule for every Phase 0 switch.
++from .._env_flag import env_flag_enabled
++
+ logger = logging.getLogger(__name__)
+ 
+ __all__ = [
+@@ -339,7 +342,6 @@ async def inject_skills_deduped(
+ # ─────────────────────────────────────────────────────────────
+ 
+ _TURN1_DEDUP_ENV = "ENSEMBLE_SKILL_DEDUP_TURN1"
+-_DISABLE_VALUES = frozenset({"0", "false", "no", "off"})
+ 
+ _SKILL_HEADER_RE = re.compile(r"^📋 \*\*Skill: (?P<name>.*?)\*\* \(id: (?P<id>[^,)]+)")
+ 
+@@ -361,9 +363,9 @@ _SECTION_BOUNDARY_PREFIXES = (
+ 
+ def turn1_skill_dedup_enabled() -> bool:
+     """Return whether turn-1 skill dedup is active (default: True)."""
+-    return (
+-        os.environ.get(_TURN1_DEDUP_ENV, "1").strip().lower() not in _DISABLE_VALUES
+-    )
++    # Phase 1a T3 — the shared helper owns the polarity rule (same package,
++    # so the module-level import is cycle-free).
++    return env_flag_enabled(_TURN1_DEDUP_ENV)
+ 
+ 
+ def strip_duplicate_skill_sections(
+
+########## git diff 10f4a0261ae36d4c45f89af8c7006846d11a0e49..HEAD -- daemon/services/_blueprint_scope.py ##########
+diff --git a/daemon/services/_blueprint_scope.py b/daemon/services/_blueprint_scope.py
+new file mode 100644
+index 000000000..fbd2c4026
+--- /dev/null
++++ b/daemon/services/_blueprint_scope.py
+@@ -0,0 +1,885 @@
++"""Phase 1a — blueprint SCOPE-TRIM for roles WITHOUT ``blueprint_get``.
++
++A role that cannot call ``blueprint_get`` receives the whole matched blueprint
++set verbatim (measured: 6,905 tokens on the live 5-blueprint set) and
++can never pull the rest on demand. This module implements the scoped
++alternative: keep the paragraphs that are relevant to the task text, drop the
++rest, and list what was dropped — WITHOUT ever injecting less than the role
++needs.
++
++Contract (``phase1a-plan.md`` §4, §5):
++
++* **§4.1 scoping unit** — a blueprint PARAGRAPH (``content`` split on blank
++  lines). Retention granularity is WHOLE-paragraph; a paragraph is never
++  partially truncated (anti front-slice).
++* **§4.2 relevance inputs** — ``user_query`` ONLY (no path list reaches the
++  seam). Path tokens are INFERRED from the task text. Matching surfaces:
++  ``file_refs`` (basename or path-prefix), paragraph text, and
++  ``trigger_queries`` (per-blueprint +0.30 boost, same shape as the
++  ``file_refs`` boost).
++* **§4.3 scorer** — min-max normalised BM25 (mirroring
++  ``daemon/services/blueprint_matcher.py:342-363``), computed PER PARAGRAPH
++  over the AREA paragraphs (Core excluded), ADDITIVE with a pinned
++  ``+0.30`` ``file_refs`` boost, capped at 1.0.
++* **§4.4 Core** — ALWAYS ON, whole, never trimmed.
++* **§4.5 fail-open** — eight rules; ANY of them returns today's full
++  verbatim block (never a partial render).
++* **§4.6 template** — the frozen render template (byte-level layout).
++
++This module is a **LEAF**: standard library only, no daemon imports, no DB, no
++network, no side effects at import time. The BM25 + tokenizer are local
++mirrors of the production implementations (see :func:`_tokenize` /
++:func:`_bm25_score`) — mirroring, not re-deriving, so the scoper stays
++importable from anywhere without dragging the service import graph in.
++"""
++
++from __future__ import annotations
++
++import math
++import re
++import threading
++from dataclasses import dataclass, field
++from typing import Any
++
++# Phase 1a (tidier B2/B3): neutral leaves.
++from .._token_encoder import (
++    estimate_tokens_conservative,
++    get_encoder,
++)
++
++# ══════════════════════════════════════════════════════════════════════════
++# Frozen constants
++# ══════════════════════════════════════════════════════════════════════════
++
++#: The scorer identifier — recorded in the T3b calibration artefact so a
++#: re-calibration can tell whether the scoring implementation changed.
++SCORER_ID: str = "minmax-bm25-paragraph-v1"
++
++#: The canonical name of the scope-trim kill switch (M7 — single source).
++#: ``daemon/services/context_messages.py`` and the harness import this
++#: instead of re-declaring the string.
++BLUEPRINT_SCOPE_ENV: str = "ENSEMBLE_BLUEPRINT_SCOPE_TRIM"
++
++#: The FROZEN relevance threshold (τ). Calibrated by T3b on the committed
++#: REAL corpus against the committed REAL 5-set fixture; see
++#: ``tests/benchmarks/fixtures/blueprints/scope-trim-calibration.json``.
++#:
++#: τ is a MIN-score threshold: τ 0.40 retains MORE paragraphs (the LESS
++#: aggressive cut) and τ 0.70 retains FEWER (the MORE aggressive cut). Our
++#: 28-text real corpus requires a HIGHER τ than the plan's 0.40, because a
++#: LOWER τ keeps more paragraphs ⇒ a bigger render ⇒ the band is missed. The
++#: rails are intact and the band is met (τ = 0.70 is the LOWEST swept value
++#: that lands the AC13 mean ceiling; see the sweep in the calibration
++#: artifact). §4.3-sanctioned deviation (plan: "τ ENVELOPE, not a
++#: hard-coded value").
++SCOPE_TAU: float = 0.70
++
++#: §4.3 — the pinned ``file_refs`` boost. Applied to PARAGRAPH scores; it
++#: NEVER retains a whole blueprint by itself (see :func:`_boosted_scores`).
++FILE_REFS_BOOST: float = 0.30
++
++#: §4.5 rule 1 — the task-text floor ("< 6 tokens or < 40 chars").
++FLOOR_TOKENS: int = 6
++FLOOR_CHARS: int = 40
++
++#: §4.6 — the paragraph-title head cap ("100 chars + '…'"), so every title
++#: is at most 101 characters long.
++TITLE_MAX_CHARS: int = 100
++
++#: §4.5 rule 8 — the budget left for TRIMMABLE content once Core is
++#: force-included: the band ceiling (3,452 tok) minus the measured Core render
++#: (1,096 / 1,087 tokens on the two bases). A RETAINED paragraph larger than
++#: this cannot be trimmed ⇒ today's full block.
++#:
++#: PRODUCTION BASIS = ``cl100k_base`` ONLY — the daemon resolves that encoder
++#: in-process at boot, while o200k_base is a SEPARATE ~3.6 MB tiktoken
++#: download whose cache (the tiktoken cache directory under the OS temp dir) is not durable, so resolving it
++#: here would put a NETWORK FETCH (no timeout) inside the injection path. The
++#: constant below is the cl100k_base equivalent, scaled by the MEASURED
++#: Core-render pair: 2356 × 1087/1096 = 2338.
++BUDGET_TOKENS_CL100K: int = 2338
++
++#: The fail-open rule identifiers (plan §4.5). Each rule is individually
++#: reachable — the scoper reports the rule that fired.
++RULE_TASK_TEXT_BELOW_FLOOR: str = "rule1_task_text_below_floor"
++RULE_ZERO_PARAGRAPHS_CLEAR_TAU: str = "rule2_zero_paragraphs_clear_tau"
++RULE_SCOPED_NOT_SMALLER: str = "rule3_scoped_not_smaller_than_full"
++RULE_SCOPER_EXCEPTION: str = "rule4_scoper_exception"
++RULE_SCOPE_SWITCH_OFF: str = "rule5_scope_switch_off"
++RULE_ZERO_CONTRIBUTION: str = "rule6_zero_contribution"
++RULE_AMBIGUOUS_CAPABILITY: str = "rule7_ambiguous_capability"
++RULE_OVERSIZED_RETAINED_PARAGRAPH: str = "rule8_oversized_retained_paragraph"
++
++#: Every rule identifier, in plan order.
++ALL_RULES: tuple[str, ...] = (
++    RULE_TASK_TEXT_BELOW_FLOOR,
++    RULE_ZERO_PARAGRAPHS_CLEAR_TAU,
++    RULE_SCOPED_NOT_SMALLER,
++    RULE_SCOPER_EXCEPTION,
++    RULE_SCOPE_SWITCH_OFF,
++    RULE_ZERO_CONTRIBUTION,
++    RULE_AMBIGUOUS_CAPABILITY,
++    RULE_OVERSIZED_RETAINED_PARAGRAPH,
++)
++
++
++# ══════════════════════════════════════════════════════════════════════════
++# Outcomes
++# ══════════════════════════════════════════════════════════════════════════
++
++
++@dataclass(frozen=True)
++class ScopeOutcome:
++    """The result of one scoping attempt.
++
++    Attributes:
++        text: The scoped block, or ``None`` when a fail-open rule fired (the
++            caller then renders today's full verbatim block).
++        rule: The identifier of the fail-open rule that fired, or ``None``
++            when the render was scoped.
++        detail: Diagnostics (τ, per-blueprint counts, measured sizes).
++    """
++
++    text: str | None
++    rule: str | None = None
++    detail: dict[str, Any] = field(default_factory=dict)
++
++    @property
++    def scoped(self) -> bool:
++        """Whether a scoped block was produced."""
++        return self.text is not None
++
++
++# ══════════════════════════════════════════════════════════════════════════
++# Tokenizer + BM25 — local mirrors of the production implementations
++# ══════════════════════════════════════════════════════════════════════════
++
++
++def _tokenize(text: str) -> list[str]:
++    """Lowercase and split on non-alphanumeric boundaries.
++
++    Mirrors ``daemon/services/skill_search_service.py:201-225`` (``_tokenize``)
++    EXACTLY — the same regex, the same lower-casing, the same empty-token
++    drop — so the paragraph scorer ranks on the same terms the blueprint
++    matcher does.
++    """
++    return [tok for tok in re.split(r"[^a-z0-9]+", str(text).lower()) if tok]
++
++
++def _bm25_score(
++    query_tokens: list[str],
++    doc_tokens: list[str],
++    doc_freqs: dict[str, int],
++    total_docs: int,
++    avg_doc_len: float,
++    k1: float = 1.5,
++    b: float = 0.75,
++    doc_counts: dict[str, int] | None = None,
++) -> float:
++    """Standard BM25 score of one document against the query terms.
++
++    Mirrors ``daemon/services/skill_search_service.py:228-290`` (``_bm25_score``)
++    EXACTLY — the same IDF smoothing, the same length normalisation, the same
++    ``k1``/``b`` defaults.
++
++    ``doc_counts`` is an optional pre-computed term-frequency map (the
++    paragraph index caches it); when omitted it is derived from
++    ``doc_tokens`` exactly as the production implementation does.
++    """
++    doc_len = len(doc_tokens)
++    if doc_len == 0:
++        return 0.0
++    if doc_counts is None:
++        doc_counts = {}
++        for token in doc_tokens:
++            doc_counts[token] = doc_counts.get(token, 0) + 1
++    score = 0.0
++    for term in query_tokens:
++        tf = doc_counts.get(term, 0)
++        if tf == 0:
++            continue
++        df = doc_freqs.get(term, 0)
++        idf = math.log((total_docs - df + 0.5) / (df + 0.5) + 1)
++        length_norm = 1 - b + b * (doc_len / avg_doc_len)
++        score += idf * (tf * (k1 + 1)) / (tf + k1 * length_norm)
++    return score
++
++
++def _min_max_normalise(raw: list[float]) -> list[float]:
++    """Min-max normalise raw BM25 scores into ``[0, 1]``.
++
++    Mirrors ``daemon/services/blueprint_matcher.py:342-363``:
++
++    * ``span > 0`` → ``(raw - min) / span``;
++    * ``span == 0`` and the common value is > 0 → ``1.0`` (the matcher's G6
++      edge: a non-zero score means relevant terms);
++    * ``span == 0`` and the common value is 0 → ``0.0`` (genuinely zero).
++    """
++    if not raw:
++        return []
++    low = min(raw)
++    high = max(raw)
++    span = high - low
++    if span > 0:
++        return [(value - low) / span for value in raw]
++    if high > 0:
++        return [1.0 for _ in raw]
++    return [0.0 for _ in raw]
++
++
++# ══════════════════════════════════════════════════════════════════════════
++# Paragraphs
++# ══════════════════════════════════════════════════════════════════════════
++
++_BLANK_LINE_RE = re.compile(r"\n\s*\n")
++
++
++def split_paragraphs(content: str) -> list[str]:
++    """Split a blueprint body into paragraphs (blank-line separated).
++
++    §4.1 — the scoping unit. The split is on blank lines; each paragraph is
++    stripped (so it stays a verbatim substring of the source content) and
++    empty paragraphs are dropped.
++    """
++    if not content:
++        return []
++    return [chunk.strip() for chunk in _BLANK_LINE_RE.split(str(content)) if chunk.strip()]
++
++
++#: The cached per-blueprint paragraph index: ``content`` → the paragraphs with
++#: their tokens and term counts. The index is QUERY-INDEPENDENT, so it is
++#: computed once per blueprint body and reused across renders (the scoper's
++#: cost budget is 2 ms per render; the tokenisation is the dominant cost).
++_PARAGRAPH_INDEX: dict[str, tuple[tuple[str, tuple[str, ...], dict[str, int]], ...]] = {}
++_PARAGRAPH_INDEX_LOCK = threading.Lock()
++#: Maximum number of distinct blueprint bodies cached by :func:`paragraph_index`.
++#: A small bounded LRU-ish cache (cleared wholesale when full) keeps the
++#: hot path allocation-free without unbounded memory growth.
++_PARAGRAPH_INDEX_MAX_ENTRIES: int = 32
++
++
++def paragraph_index(
++    content: str,
++) -> tuple[tuple[str, tuple[str, ...], dict[str, int]], ...]:
++    """The cached ``(text, tokens, term counts)`` index of a blueprint body.
++
++    Thread-safe: publication happens under ``_PARAGRAPH_INDEX_LOCK`` so a
++    concurrent render cannot observe a half-built cache entry.
++    """
++    key = str(content or "")
++    with _PARAGRAPH_INDEX_LOCK:
++        cached = _PARAGRAPH_INDEX.get(key)
++        if cached is not None:
++            return cached
++        paragraphs: list[tuple[str, tuple[str, ...], dict[str, int]]] = []
++        for text in split_paragraphs(key):
++            tokens = tuple(_tokenize(text))
++            counts: dict[str, int] = {}
++            for token in tokens:
++                counts[token] = counts.get(token, 0) + 1
++            paragraphs.append((text, tokens, counts))
++        if len(_PARAGRAPH_INDEX) >= _PARAGRAPH_INDEX_MAX_ENTRIES:
++            _PARAGRAPH_INDEX.clear()
++        _PARAGRAPH_INDEX[key] = tuple(paragraphs)
++        return _PARAGRAPH_INDEX[key]
++
++
++_TITLE_SENTENCE_RE = re.compile(r"^(.+?[.!?])(?:\s+|$)", re.DOTALL)
++
++
++def paragraph_title(text: str) -> str:
++    """The omitted-index title of a paragraph.
++
++    §4.6 — the FIRST SENTENCE, whitespace-collapsed, head-capped at 100 chars
++    plus "…" (so every title is <= 101 characters).
++    """
++    collapsed = " ".join(str(text or "").split())
++    match = _TITLE_SENTENCE_RE.match(collapsed)
++    title = match.group(1) if match else collapsed
++    if len(title) > TITLE_MAX_CHARS:
++        title = title[:TITLE_MAX_CHARS] + "…"
++    return title
++
++
++# ══════════════════════════════════════════════════════════════════════════
++# Path inference (the only relevance input besides the paragraph text)
++# ══════════════════════════════════════════════════════════════════════════
++
++#: A path-like <secret>
++#: look-ahead keep the match from starting or ending mid-path.
++_PATH_TOKEN_RE = re.compile(
++    r"(?<![\w./-])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+/?)(?![\w./-])"
++)
++
++
++def _looks_like_path(<secret>
++    """Whether an inferred token is path-shaped enough to match a ``file_ref``.
++
++    Keeps ``and/or``-style prose out of the reference set while still
++    admitting directory tokens (``daemon/services/``) and extension-less
++    paths (``daemon/services``).
++    """
++    trimmed = token.rstrip("/")
++    if not trimmed:
++        return False
++    last = trimmed.rsplit("/", 1)[-1]
++    if "." in last:
++        extension = last.rsplit(".", 1)[-1]
++        if extension.isalnum() and 1 <= len(extension) <= 8:
++            return True
++    # A directory-ish <secret>
++    return trimmed.count("/") >= 1 and len(last) >= 2
++
++
++def infer_path_tokens(text: str) -> list[str]:
++    """Infer path-like tokens from the task text.
++
++    §4.2 — no path list reaches the seam, so the paths are INFERRED from the
++    task text: file paths (``daemon/services/context_messages.py``) and
++    directory tokens (``daemon/services/``).
++    """
++    seen: list[str] = []
++    for match in _PATH_TOKEN_RE.finditer(str(text or "")):
++        <secret>
++        if not _looks_like_path(token):
++            continue
++        if token not in seen:
++            seen.append(token)
++    return seen
++
++
++def _basename(path: str) -> str:
++    """The last segment of a path (``""`` for an empty path)."""
++    trimmed = str(path or "").rstrip("/")
++    return trimmed.rsplit("/", 1)[-1] if trimmed else ""
++
++
++def _dirname(path: str) -> str:
++    """The directory prefix of a path (``""`` when there is none)."""
++    trimmed = str(path or "").rstrip("/")
++    if "/" not in trimmed:
++        return ""
++    return trimmed.rsplit("/", 1)[0]
++
++
++def file_refs_match(file_refs: Any, path_tokens: list[str]) -> bool:
++    """Whether a blueprint's ``file_refs`` intersect the inferred path tokens.
++
++    §4.2 — the ``file_refs`` matching surface: **basename** OR
++    **path-prefix** (the reference's directory prefix matches the token's
++    directory prefix) OR the token is a directory prefix of the reference.
++    """
++    refs = [str(ref) for ref in (file_refs or []) if str(ref or "").strip()]
++    if not refs or not path_tokens:
++        return False
++    for ref in refs:
++        ref_base = _basename(ref)
++        ref_dir = _dirname(ref)
++        for token in path_tokens:
++            if ref_base and ref_base == _basename(token):
++                return True
++            if token.endswith("/") and ref.startswith(token):
++                return True
++            token_dir = _dirname(token)
++            if token_dir and ref_dir and token_dir == ref_dir:
++                return True
++    return False
++
++
++# ══════════════════════════════════════════════════════════════════════════
++# Capability (plan §4.5 rule 7)
++# ══════════════════════════════════════════════════════════════════════════
++
++
++
++
++def _trigger_queries_text(bp: Any) -> str:
++    """Extract the trigger-query text of a blueprint (duck-typed).
++
++    §4.2 — ``trigger_queries`` is a MATCHING SURFACE (the plan lists it
++    alongside ``file_refs`` and paragraph text). The matched row may carry
++    them in two shapes (mirroring ``daemon/services/blueprint_matcher.py``,
++    which reads ``getattr(t, "query_text", "")`` at :297-298):
++
++    * a ``triggers`` sequence of objects exposing ``.query_text``;
++    * a plain ``trigger_queries`` sequence of strings (or a single string).
++
++    ABSENT ⇒ no trigger signal (the committed fixture carries NEITHER field,
++    so on that fixture this boost is a no-op; production rows do carry them).
++    The trigger signal is PER-BLUEPRINT (like the matcher's document
++    composition), so it boosts that blueprint's paragraph scores.
++    """
++    triggers = _blueprint_attr(bp, "triggers", None)
++    if isinstance(triggers, (list, tuple, set, frozenset)):
++        parts = [str(getattr(t, "query_text", "") or "") for t in triggers]
++        text = " ".join(p for p in parts if p.strip()).strip()
++        if text:
++            return text
++    tq = _blueprint_attr(bp, "trigger_queries", None)
++    if isinstance(tq, (list, tuple, set, frozenset)):
++        parts = [str(x) for x in tq if str(x).strip()]
++        text = " ".join(parts).strip()
++        if text:
++            return text
++    if isinstance(tq, str) and tq.strip():
++        return tq.strip()
++    return ""
++
++
++def capability_is_ambiguous(agent_meta: Any) -> bool:
++    """Whether the role's capability is AMBIGUOUS (plan §4.5 rule 7).
++
++    ``tools.allow`` empty or absent ⇒ the runtime grants EVERY tool
++    (``daemon/registry.py:124``) ⇒ the role may in fact hold
++    ``blueprint_get`` while the gate says it does not. Such a role is NEVER
++    scoped — the fail-open direction is the safe one.
++
++    A missing ``agent_meta`` is treated as ambiguous (the safe direction).
++    """
++    if agent_meta is None:
++        return True
++    tools = getattr(agent_meta, "tools", None)
++    if isinstance(tools, dict):
++        allow = tools.get("allow")
++    else:
++        allow = getattr(tools, "allow", None)
++    if not isinstance(allow, (list, tuple, set, frozenset)):
++        return True
++    return len(allow) == 0
++
++
++def clears_task_text_floor(text: str) -> bool:
++    """Whether the task text clears the §4.5 rule-1 floor.
++
++    The floor is "< 6 tokens or < 40 chars" — the token count is the
++    whitespace-split count, matching the harness' rule-1 attribution
++    (``tests/benchmarks/measure_tokens.py`` ``RULE1_FLOOR_TOKENS`` /
++    ``RULE1_FLOOR_CHARS``).
++    """
++    cleaned = str(text or "")
++    if len(cleaned) < FLOOR_CHARS:
++        return False
++    return len(cleaned.split()) >= FLOOR_TOKENS
++
++
++# ══════════════════════════════════════════════════════════════════════════
++# Token measurement (plan §4.5 rule 8)
++# ══════════════════════════════════════════════════════════════════════════
++
++def _measure_tokens(text: str) -> tuple[int, str]:
++    """Measure ``text`` in tokens; returns ``(tokens, encoding_name)``.
++
++    ``cl100k_base`` ONLY — via ``daemon._token_encoder.get_encoder()``, which
++    NEVER touches ``tiktoken`` and NEVER performs a network fetch. If no
++    encoder has been published yet (the boot warm is unawaited and may not
++    have completed), the conservative byte-basis estimator is used and a
++    ONE-TIME WARNING is emitted. This function never raises.
++    """
++    encoder = get_encoder()
++    if encoder is not None:
++        try:
++            return len(encoder.encode(str(text))), "cl100k_base"
++        except Exception:  # noqa: BLE001 — degrade to the estimator
++            pass
++    return estimate_tokens_conservative(str(text)), "bytes3"
++
++
++# ══════════════════════════════════════════════════════════════════════════
++# The scoper
++# ══════════════════════════════════════════════════════════════════════════
++
++
++@dataclass(frozen=True, eq=False)
++class _Paragraph:
++    """One paragraph of one AREA blueprint."""
++
++    blueprint_pos: int
++    index: int
++    text: str
++    tokens: tuple[str, ...]
++    counts: dict[str, int]
++
++
++def _blueprint_attr(bp: Any, name: str, default: Any = "") -> Any:
++    """Read a blueprint attribute defensively (duck-typed rows)."""
++    value = getattr(bp, name, default)
++    return default if value is None else value
++
++
++def _score_text(score: Any) -> str:
++    """Format a blueprint score exactly like the full renderer (``{:.2f}``)."""
++    try:
++        return f"{float(score):.2f}"
++    except (TypeError, ValueError):
++        return "0.00"
++
++
++def _boosted_scores(
++    area: list[Any],
++    area_paragraphs: list[list[_Paragraph]],
++    raw: list[float],
++    normalised: list[float],
++    path_tokens: list[str],
++    offsets: list[int],
++    query_tokens: list[str],
++) -> list[float]:
++    """Apply the pinned ``file_refs`` (+0.30) and ``trigger_queries`` (+0.30)
++    boosts to the paragraph scores.
++
++    §4.2 / §4.3 — both boosts are ADDITIVE and capped at 1.0. They apply to
++    PARAGRAPH scores and **never retain a whole blueprint by themselves**: each
++    is only granted to paragraphs that already carry lexical evidence (a raw
++    BM25 > 0). A blueprint whose signal matches but whose paragraphs share no
++    term with the task text therefore stays omitted.
++
++    * ``file_refs`` boost — fires when a blueprint's ``file_refs`` intersect
++      the path tokens inferred from the task text (basename / path-prefix).
++    * ``trigger_queries`` boost — fires when a blueprint's trigger queries
++      share at least one token with the user query (mirroring the matcher's
++      "content + trigger queries" BM25 document composition). Per-blueprint,
++      the same shape as the file_refs boost.
++    """
++    scores = list(normalised)
++    query_token_set = set(query_tokens)
++    for pos, bp in enumerate(area):
++        # --- file_refs boost ---
++        refs = _blueprint_attr(bp, "file_refs", [])
++        if refs and file_refs_match(refs, path_tokens):
++            for offset, _paragraph in enumerate(area_paragraphs[pos]):
++                index = offsets[pos] + offset
++                if raw[index] <= 0:
++                    continue
++                scores[index] = min(1.0, scores[index] + FILE_REFS_BOOST)
++        # --- trigger_queries boost (per-blueprint, same shape) ---
++        trigger_text = _trigger_queries_text(bp)
++        if trigger_text and (set(_tokenize(trigger_text)) & query_token_set):
++            for offset, _paragraph in enumerate(area_paragraphs[pos]):
++                index = offsets[pos] + offset
++                if raw[index] <= 0:
++                    continue
++                scores[index] = min(1.0, scores[index] + FILE_REFS_BOOST)
++    return scores
++
++
++
++def _decide_fail_open(
++    *,
++    flat: list[_Paragraph],
++    scores: list[float],
++    area: list[Any],
++    retained: list[list[_Paragraph]],
++    retained_trimmable: int,
++    threshold: float,
++    full_block_chars: int | None,
++    scoped_text: str,
++) -> str | None:
++    """DECIDE phase (§4.5): which fail-open rule fires, or ``None``.
++
++    Returns the rule identifier that fires, or ``None`` when the render is
++    allowed to proceed. Order matters: rule 2 (scorer side) before rule 6
++    (render side), rule 8 (oversized) before rule 3 (chars).
++    """
++    # rule 2 — the scorer side of the zero-contribution predicate
++    if flat and max(scores) < threshold:
++        return RULE_ZERO_PARAGRAPHS_CLEAR_TAU
++    # rule 6 — the render side of the zero-contribution predicate
++    if area and retained_trimmable == 0:
++        return RULE_ZERO_CONTRIBUTION
++    # rule 8 — a retained paragraph larger than the remaining budget
++    for paragraph in (p for paragraphs in retained for p in paragraphs):
++        if len(paragraph.text.encode("utf-8")) <= BUDGET_TOKENS_CL100K:
++            continue
++        tokens, _encoding = _measure_tokens(paragraph.text)
++        if tokens > BUDGET_TOKENS_CL100K:
++            return RULE_OVERSIZED_RETAINED_PARAGRAPH
++    # rule 3 — scoping bought nothing
++    if full_block_chars is not None and len(scoped_text) >= full_block_chars:
++        return RULE_SCOPED_NOT_SMALLER
++    return None
++
++
++
++def build_scoped_blueprint_block(
++    matched: list[Any],
++    user_query: str,
++    *,
++    agent_meta: Any = None,
++    full_block_chars: int | None = None,
++    tau: float | None = None,
++) -> ScopeOutcome:
++    """Build the scoped blueprint block, or fail open.
++
++    Args:
++        matched: The matcher's rows (duck-typed: ``name``, ``kind``,
++            ``content``, ``file_refs``, ``score``).
++        user_query: The task text — the ONLY relevance input (§4.2).
++        agent_meta: The recipient's agent metadata (rule 7 — capability).
++        full_block_chars: The character length of today's full verbatim
++            block (rule 3 — "scoping bought nothing"). ``None`` skips the
++            check.
++        tau: Override the frozen :data:`SCOPE_TAU` (the T3b calibration
++            sweep only; production never overrides it).
++
++    Returns:
++        A :class:`ScopeOutcome`. ``text`` is ``None`` when a fail-open rule
++        fired — the caller then renders today's full verbatim block.
++    """
++    threshold = SCOPE_TAU if tau is None else float(tau)
++    detail: dict[str, Any] = {"tau": threshold, "scorer": SCORER_ID}
++
++    # ── rule 1 — the task-text floor ──────────────────────────────────
++    if not clears_task_text_floor(user_query):
++        detail["reason"] = "task text below the floor (< 6 tokens or < 40 chars)"
++        return ScopeOutcome(None, RULE_TASK_TEXT_BELOW_FLOOR, detail)
++
++    # ── rule 7 — ambiguous capability ─────────────────────────────────
++    if capability_is_ambiguous(agent_meta):
++        detail["reason"] = "role capability is ambiguous (tools.allow empty/absent)"
++        return ScopeOutcome(None, RULE_AMBIGUOUS_CAPABILITY, detail)
++
++    blueprints = list(matched or [])
++    core: list[Any] = []
++    area: list[Any] = []
++    for bp in blueprints:
++        kind = str(_blueprint_attr(bp, "kind", "") or "")
++        (core if kind == "core" else area).append(bp)
++
++    # ── the AREA paragraphs (Core is excluded from scoring) ───────────
++    area_paragraphs: list[list[_Paragraph]] = []
++    offsets: list[int] = []
++    for pos, bp in enumerate(area):
++        paragraphs: list[_Paragraph] = []
++        index_of = paragraph_index(_blueprint_attr(bp, "content", ""))
++        for index, (text, tokens, counts) in enumerate(index_of):
++            paragraphs.append(_Paragraph(pos, index, text, tokens, counts))
++        area_paragraphs.append(paragraphs)
++    flat = [p for paragraphs in area_paragraphs for p in paragraphs]
++    offsets = []
++    running = 0
++    for paragraphs in area_paragraphs:
++        offsets.append(running)
++        running += len(paragraphs)
++
++    query_tokens = _tokenize(user_query)
++    raw: list[float] = []
++    normalised: list[float] = []
++    if flat:
++        doc_freqs: dict[str, int] = {}
++        for paragraph in flat:
++            for term in query_tokens:
++                if term in paragraph.counts:
++                    doc_freqs[term] = doc_freqs.get(term, 0) + 1
++        total_docs = len(flat)
++        total_tokens = sum(len(p.tokens) for p in flat)
++        avg_doc_len = total_tokens / total_docs if total_docs else 1.0
++        raw = [
++            _bm25_score(
++                query_tokens,
++                list(p.tokens),
++                doc_freqs,
++                total_docs,
++                avg_doc_len,
++                doc_counts=p.counts,
++            )
++            for p in flat
++        ]
++        normalised = _min_max_normalise(raw)
++
++    path_tokens = infer_path_tokens(user_query)
++    scores = _boosted_scores(
++        area, area_paragraphs, raw, normalised, path_tokens, offsets, query_tokens
++    )
++
++    # ── retention (whole paragraphs only) ─────────────────────────────
++    retained: list[list[_Paragraph]] = [[] for _ in area]
++    for index, paragraph in enumerate(flat):
++        if scores[index] >= threshold:
++            retained[paragraph.blueprint_pos].append(paragraph)
++    retained_trimmable = sum(len(paragraphs) for paragraphs in retained)
++    detail["path_tokens"] = path_tokens
++    detail["retained_trimmable_paragraphs"] = retained_trimmable
++    detail["area_paragraphs"] = len(flat)
++
++    # ── SCORE phase is complete above; DECIDE phase (§4.5) ─────────────
++    text = _render_scoped(blueprints, core, area, area_paragraphs, retained)
++    rule = _decide_fail_open(
++        flat=flat,
++        scores=scores,
++        area=area,
++        retained=retained,
++        retained_trimmable=retained_trimmable,
++        threshold=threshold,
++        full_block_chars=full_block_chars,
++        scoped_text=text,
++    )
++    if rule is not None:
++        # Detail for the specific rule that fired.
++        if rule == RULE_ZERO_PARAGRAPHS_CLEAR_TAU:
++            detail["reason"] = "zero paragraphs cleared tau"
++        elif rule == RULE_ZERO_CONTRIBUTION:
++            detail["reason"] = (
++                "the matcher admitted >= 1 area blueprint and the scoper retained "
++                "zero trimmable paragraphs"
++            )
++        elif rule == RULE_OVERSIZED_RETAINED_PARAGRAPH:
++            # Find the offending paragraph for diagnostics.
++            for paragraph in (p for paragraphs in retained for p in paragraphs):
++                if len(paragraph.text.encode("utf-8")) <= BUDGET_TOKENS_CL100K:
++                    continue
++                toks, enc = _measure_tokens(paragraph.text)
++                if toks > BUDGET_TOKENS_CL100K:
++                    detail["reason"] = (
++                        f"a retained paragraph measures {toks} tok ({enc}) — larger "
++                        f"than the remaining budget ({BUDGET_TOKENS_CL100K})"
++                    )
++                    detail["oversized_paragraph_tokens"] = toks
++                    detail["oversized_paragraph_encoding"] = enc
++                    break
++        elif rule == RULE_SCOPED_NOT_SMALLER:
++            detail["reason"] = (
++                f"the scoped block ({len(text)} chars) is not smaller than the full "
++                f"block ({full_block_chars} chars)"
++            )
++        return ScopeOutcome(None, rule, detail)
++
++    # ── RENDER phase (plan §4.6 — the frozen template) ────────────────
++    detail["scoped_chars"] = len(text)
++    detail["reason"] = "scoped"
++    return ScopeOutcome(text, None, detail)
++
++
++
++# ══════════════════════════════════════════════════════════════════════════
++# §4.6 frozen render template — a SINGLE NAMED CONSTANT set (M8).
++# The SHAPE is FROZEN: the per-receiver sha256 values (scoped
++# 9ab83b80e7993b4c…, compact e6f46df4ab480702…, full 2492177ede62aa4e…)
++# MUST be unchanged by any edit here. Only these constants may be referenced
++# by the renderer; do not inline a parallel f-string.
++# ══════════════════════════════════════════════════════════════════════════
++_SCOPED_HEADER = "Matched Project Blueprints (scoped — {retained} of {total} sections retained):"
++_SCOPED_DIVIDER = "--- {name} ---"
++_SCOPED_FILE_REFS = "For more detail read: {refs}"
++_SCOPED_OMITTED_BLUEPRINT = "\u2713 {name} (score: {score}, source: {source}) \u2014 {k} sections omitted"
++_SCOPED_OMITTED_PARAGRAPH = "- {title}"
++
++
++
++def _render_scoped(
++    blueprints: list[Any],
++    core: list[Any],
++    area: list[Any],
++    area_paragraphs: list[list[_Paragraph]],
++    retained: list[list[_Paragraph]],
++) -> str:
++    """Render the scoped block (plan §4.6 — the frozen template).
++
++    ``Matched Project Blueprints (scoped — {retained} of {total} sections retained):``
++    ``--- {name} ---``
++    ``{paragraph text — WHOLE, verbatim}``
++    ``For more detail read: {file_refs}``
++    ``[omitted index]``
++    ``✓ {name} (score: {score:.2f}, source: {source}) — {k} sections omitted``
++    ``- {title}``
++
++    * The Core blueprint is force-included WHOLE (§4.4).
++    * The ``For more detail read:`` line is kept for RETAINED blueprints and
++      omitted for omitted ones.
++    * The index carries titles only — never a blueprint id, never a
++      ``blueprint_get`` pointer.
++    """
++    total_sections = 0
++    for bp in blueprints:
++        total_sections += len(paragraph_index(_blueprint_attr(bp, "content", "")))
++    retained_sections = 0
++    for bp in core:
++        retained_sections += len(paragraph_index(_blueprint_attr(bp, "content", "")))
++    for paragraphs in retained:
++        retained_sections += len(paragraphs)
++
++    # Identity map — two blueprints may compare EQUAL, so positions are keyed
++    # by object identity, never by ``==``.
++    area_pos = {id(bp): pos for pos, bp in enumerate(area)}
++
++    lines: list[str] = [
++        _SCOPED_HEADER.format(retained=retained_sections, total=total_sections),
++    ]
++
++    for bp in blueprints:
++        kind = str(_blueprint_attr(bp, "kind", "") or "")
++        if kind == "core":
++            lines.append(_SCOPED_DIVIDER.format(name=_blueprint_attr(bp, "name", "")))
++            lines.append(str(_blueprint_attr(bp, "content", "")))
++            refs = _blueprint_attr(bp, "file_refs", [])
++            if refs:
++                lines.append(_SCOPED_FILE_REFS.format(refs=", ".join(str(r) for r in refs)))
++            continue
++        pos = area_pos[id(bp)]
++        kept = retained[pos]
++        if not kept:
++            continue
++        lines.append(_SCOPED_DIVIDER.format(name=_blueprint_attr(bp, "name", "")))
++        for index, paragraph in enumerate(kept):
++            if index:
++                lines.append("")
++            lines.append(paragraph.text)
++        refs = _blueprint_attr(bp, "file_refs", [])
++        if refs:
++            lines.append(_SCOPED_FILE_REFS.format(refs=", ".join(str(r) for r in refs)))
++
++    # The omitted index — one "✓" line per OMITTED blueprint.
++    for pos, bp in enumerate(area):
++        if retained[pos]:
++            continue
++        omitted = len(area_paragraphs[pos])
++        source = "core" if str(_blueprint_attr(bp, "kind", "") or "") == "core" else "matched"
++        lines.append(
++            _SCOPED_OMITTED_BLUEPRINT.format(
++                name=_blueprint_attr(bp, "name", ""),
++                score=_score_text(_blueprint_attr(bp, "score", 0.0)),
++                source=source,
++                k=omitted,
++            )
++        )
++
++    # One "- {title}" line per omitted paragraph INSIDE a retained blueprint.
++    for pos, bp in enumerate(area):
++        kept = retained[pos]
++        if not kept:
++            continue
++        kept_texts = {paragraph.text for paragraph in kept}
++        for paragraph in area_paragraphs[pos]:
++            if paragraph.text in kept_texts:
++                continue
++            lines.append(_SCOPED_OMITTED_PARAGRAPH.format(title=paragraph_title(paragraph.text)))
++
++    return "\n".join(lines)
++
++
++__all__ = [
++    "ALL_RULES",
++    "BLUEPRINT_SCOPE_ENV",
++    "BUDGET_TOKENS_CL100K",
++    "FILE_REFS_BOOST",
++    "FLOOR_CHARS",
++    "FLOOR_TOKENS",
++    "RULE_AMBIGUOUS_CAPABILITY",
++    "RULE_OVERSIZED_RETAINED_PARAGRAPH",
++    "RULE_SCOPE_SWITCH_OFF",
++    "RULE_SCOPED_NOT_SMALLER",
++    "RULE_SCOPER_EXCEPTION",
++    "RULE_TASK_TEXT_BELOW_FLOOR",
++    "RULE_ZERO_CONTRIBUTION",
++    "RULE_ZERO_PARAGRAPHS_CLEAR_TAU",
++    "SCOPE_TAU",
++    "SCORER_ID",
++    "ScopeOutcome",
++    "TITLE_MAX_CHARS",
++    "build_scoped_blueprint_block",
++    "capability_is_ambiguous",
++    "clears_task_text_floor",
++    "file_refs_match",
++    "infer_path_tokens",
++    "paragraph_index",
++    "paragraph_title",
++    "split_paragraphs",
++]
+
