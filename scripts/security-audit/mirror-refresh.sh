@@ -110,8 +110,25 @@ echo "trivy DB refresh: $TRIVY_BIN image --download-db-only (cache-dir $TRIVY_DB
 # NOTE: `--download-db-only` is a SCAN-SUBCOMMAND flag in trivy 0.76.2 — the
 # bare global form `trivy --download-db-only` does not parse (verified on
 # this host: "Error: unknown flag"). The subcommand form is the refresh.
+#
+# Credential-store isolation: the trivy DB is a PUBLIC artifact and needs no
+# credentials, but trivy's OCI client consults the host docker credential
+# store (~/.docker/config.json "credsStore"), which on this host points at
+# docker-credential-desktop, a helper that is NOT installed -> the download
+# aborts with "error getting credentials". Scope an EMPTY DOCKER_CONFIG to
+# THIS trivy process only (host config file untouched, other consumers
+# unaffected); the operator may override via SECURITY_AUDIT_DOCKER_CONFIG or
+# DOCKER_CONFIG. Fails loudly (exit 3) if the download genuinely fails.
+if [ -n "${SECURITY_AUDIT_DOCKER_CONFIG:-}" ]; then
+    TRIVY_DOCKER_CONFIG="$SECURITY_AUDIT_DOCKER_CONFIG"
+elif [ -n "${DOCKER_CONFIG:-}" ]; then
+    TRIVY_DOCKER_CONFIG="$DOCKER_CONFIG"
+else
+    TRIVY_DOCKER_CONFIG="$WORK/trivy-docker-config"
+    mkdir -p "$TRIVY_DOCKER_CONFIG"
+fi
 mkdir -p "$TRIVY_DB_DIR"
-if ! "$TRIVY_BIN" image --cache-dir "$TRIVY_DB_DIR" --download-db-only; then
+if ! DOCKER_CONFIG="$TRIVY_DOCKER_CONFIG" "$TRIVY_BIN" image --cache-dir "$TRIVY_DB_DIR" --download-db-only; then
     fail3 "trivy DB refresh failed — no network, or the registry is unreachable. State unchanged; nothing stamped."
 fi
 
