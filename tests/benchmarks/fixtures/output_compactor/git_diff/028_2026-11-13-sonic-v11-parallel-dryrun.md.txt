@@ -75,7 +75,7 @@ Both failures carry a hard-proven **ENVIRONMENT-ONLY** attribution (knowledge la
 
 ## 5. Fence receipts (DB / port / PID / worktree)
 
-- **Scratch daemon:** PID **2718654** (claim `<scratch>`, `install_dir=<worktree>`); boot via `fenced-launch.py` only; `env -i` + `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly; `PORT=8797 HOST=<ipv4>`; `ENSEMBLE_SELF_ENV=dev`; `ENSEMBLE_DB_AMBIENT_ALLOW=1`; throwaway `HOME`/`ENSEMBLE_DATA_DIR`/`DAEMON_LOG_DIR` under `<scratch>` (umask 077; dirs 700).
+- **Scratch daemon:** PID **2718654** (claim `<scratch>`, `install_dir=<worktree>`); boot via `fenced-launch.py` only; `env -i` + `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly; `PORT=<port> HOST=<ipv4>`; `ENSEMBLE_SELF_ENV=dev`; `ENSEMBLE_DB_AMBIENT_ALLOW=1`; throwaway `HOME`/`ENSEMBLE_DATA_DIR`/`DAEMON_LOG_DIR` under `<scratch>` (umask 077; dirs 700).
 - **Readiness:** ~20s (livez/readyz 200, version 0.30.0, all components ok).
 - **Isolation:** pre-boot AND post-run `dryrun-verify.py --worktree-suffix <worktree>` → **RESULT: ALL PASS** both times. Scratch pid appeared on NO live/demo port (FD fence proven).
 - **Neighbors (alive, untouched, point-in-time re-read):** live PID **2579736** (9797/9798), demo PID **3547188** (7979).
@@ -186,7 +186,7 @@ All five registered (`GET /api/agents`): sonic-leader, sonic-developer, sonic-co
 
 ## 11.5 Fence receipts (re-run)
 
-- Scratch PID **2750809** (claim `any-8797.json`, install_dir `…/<worktree>`); boot via `fenced-launch.py` only; `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned; `PORT=8797 HOST=<ipv4>`; `ENSEMBLE_SELF_ENV=dev`; `ENSEMBLE_DB_AMBIENT_ALLOW=1` (fresh data dir ⇒ first boot); scratch tree `<scratch>` (077; dirs 700).
+- Scratch PID **2750809** (claim `any-8797.json`, install_dir `…/<worktree>`); boot via `fenced-launch.py` only; `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned; `PORT=<port> HOST=<ipv4>`; `ENSEMBLE_SELF_ENV=dev`; `ENSEMBLE_DB_AMBIENT_ALLOW=1` (fresh data dir ⇒ first boot); scratch tree `<scratch>` (077; dirs 700).
 - Readiness ~20s; `dryrun-verify.py` ALL PASS pre- and post-run.
 - Neighbors alive/untouched: live 2579736 (9797/9798), demo 3547188 (7979).
 - DB `ensemble_sonic_dryrun` created → dropped (count 0). Claim removed. Scratch worktree `…-wt-sonic-dryrun` + branch `dryrun/sonic-parallel-e2e-20261113-r2` removed (HANDOFF preserved first); `dryrun/*` empty; commission porcelain empty.

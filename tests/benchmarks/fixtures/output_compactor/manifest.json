@@ -8,13 +8,17 @@
     "ipv4",
     "credential_url",
     "secret_assignment",
-    "host_port"
+    "host_port",
+    "word_form_port",
+    "orphan_host_port"
   ],
   "scrub_hits_replaced": {
     "ipv4": 158,
     "credential_url": 50,
     "secret_assignment": 4,
-    "host_port": 19
+    "host_port": 19,
+    "word_form_port": 138,
+    "orphan_host_port": 2
   },
   "hex_base64_triage": {
     "blanket_redacted": false,
@@ -129,9 +133,9 @@
   },
   "stored": {
     "files": 62,
-    "bytes": 1665123,
-    "tokens_o200k_base": 431889,
-    "tokens_cl100k_base": 427100
+    "bytes": 1665269,
+    "tokens_o200k_base": 431888,
+    "tokens_cl100k_base": 427099
   },
   "entries": [
     {
@@ -155,7 +159,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -179,7 +185,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 4
+        "host_port": 4,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -203,7 +211,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -227,7 +237,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -251,7 +263,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -275,7 +289,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -299,7 +315,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -323,7 +341,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -347,7 +367,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -371,7 +393,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -395,7 +419,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -419,7 +445,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -443,7 +471,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -467,7 +497,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -491,7 +523,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -515,7 +549,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -539,7 +575,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -563,7 +601,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -587,7 +627,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -611,7 +653,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -635,7 +679,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -659,7 +705,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -683,7 +731,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -707,7 +757,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -731,7 +783,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -755,7 +809,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -779,7 +835,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 4,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -792,18 +850,20 @@
       "selection_bytes": 35277,
       "selection_tokens_o200k_base": 10774,
       "selection_tokens_cl100k_base": 10784,
-      "stored_bytes": 35271,
+      "stored_bytes": 35275,
       "stored_lines": 303,
       "stored_tokens_o200k_base": 10766,
       "stored_tokens_cl100k_base": 10776,
-      "sha256": "b973f84fb1bda35196d928d69906ee35b4276dae5ecd1a0150067ada63d87e30",
+      "sha256": "3bcb5f125ac2520c0e39b57e6b5ec54e3164b94b27ead283361fabd110f6ab90",
       "failure_bearing": false,
       "truncated": false,
       "scrub_hits": {
         "ipv4": 2,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 2,
+        "orphan_host_port": 0
       }
     },
     {
@@ -827,7 +887,9 @@
         "ipv4": 7,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -851,7 +913,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -875,7 +939,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -899,7 +965,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -923,7 +991,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -947,7 +1017,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -971,7 +1043,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -995,7 +1069,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1019,7 +1095,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1043,7 +1121,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1056,18 +1136,20 @@
       "selection_bytes": 368602,
       "selection_tokens_o200k_base": 96883,
       "selection_tokens_cl100k_base": 95430,
-      "stored_bytes": 368203,
+      "stored_bytes": 368336,
       "stored_lines": 5374,
       "stored_tokens_o200k_base": 96218,
       "stored_tokens_cl100k_base": 94765,
-      "sha256": "aad800e7365aa504eb7a7c3cdb8252866a5efc48d75724dce40ae4d59b78f208",
+      "sha256": "33ac16d2ccbc07f68b539e0351c6e0e2d3d4305fadf337c4a4a8a05ca03767cc",
       "failure_bearing": true,
       "truncated": false,
       "scrub_hits": {
         "ipv4": 133,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 133,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1091,7 +1173,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1104,18 +1188,20 @@
       "selection_bytes": 199570,
       "selection_tokens_o200k_base": 60292,
       "selection_tokens_cl100k_base": 59545,
-      "stored_bytes": 198189,
+      "stored_bytes": 198198,
       "stored_lines": 1898,
-      "stored_tokens_o200k_base": 59756,
-      "stored_tokens_cl100k_base": 59100,
-      "sha256": "14d4767e4b3dbfe9a0c940afbec0bc1651841bae4456fc080553465c3ebbe31f",
+      "stored_tokens_o200k_base": 59755,
+      "stored_tokens_cl100k_base": 59099,
+      "sha256": "f163eccf8700ea271ff3e58555fe5246021f587ef4bb7205741240487af03fd6",
       "failure_bearing": false,
       "truncated": false,
       "scrub_hits": {
         "ipv4": 16,
         "credential_url": 50,
         "secret_assignment": 0,
-        "host_port": 15
+        "host_port": 15,
+        "word_form_port": 3,
+        "orphan_host_port": 2
       }
     },
     {
@@ -1139,7 +1225,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1163,7 +1251,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1187,7 +1277,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1211,7 +1303,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1235,7 +1329,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1259,7 +1355,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1283,7 +1381,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1307,7 +1407,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1331,7 +1433,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1355,7 +1459,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1379,7 +1485,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1403,7 +1511,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1427,7 +1537,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1451,7 +1563,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1475,7 +1589,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1499,7 +1615,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1523,7 +1641,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1547,7 +1667,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1571,7 +1693,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1595,7 +1719,9 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     },
     {
@@ -1619,9 +1745,12 @@
         "ipv4": 0,
         "credential_url": 0,
         "secret_assignment": 0,
-        "host_port": 0
+        "host_port": 0,
+        "word_form_port": 0,
+        "orphan_host_port": 0
       }
     }
   ],
-  "naming_scheme": "<family>/<NNN>_<slug>.txt — NNN = 3-digit global index in deterministic selection order (family in BUD order pytest,pytest_collect,git_diff,grep,ls_find,ls; within family failure-bearing first then token-volume desc); slug = source basename sanitised to [A-Za-z0-9._-], max 60 chars. NNN guarantees collision-freedom; the scheme is recorded here because the harness reads the manifest."
+  "naming_scheme": "<family>/<NNN>_<slug>.txt — NNN = 3-digit global index in deterministic selection order (family in BUD order pytest,pytest_collect,git_diff,grep,ls_find,ls; within family failure-bearing first then token-volume desc); slug = source basename sanitised to [A-Za-z0-9._-], max 60 chars. NNN guarantees collision-freedom; the scheme is recorded here because the harness reads the manifest.",
+  "port_class_note": "P2 word-form port class added: `port <NNNN>` -> `port <port>` (whitespace/case tolerant); separator-tolerant variants (PORT=8797, port **8079**, `port> + 8079`, `port>-5480`) included under the same class. Orphan-host variant restricted to host-like placeholders (<ipv4>/<host>/<pg-host>/<pg-port>/<cred-url>); <canonical-venv>:N / <abs-path>:N source-line anchors and `<host>, 2026-...` date fragments are NOT ports and were left intact. `port\", 200` HTTP-status literals triaged as false positives and retained."
 }

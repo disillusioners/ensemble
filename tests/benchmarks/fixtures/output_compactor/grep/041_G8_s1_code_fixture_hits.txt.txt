@@ -236,7 +236,7 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C3] docs/deployment.md:797: - [ ] 4.3 `curl -s http://<host>:<port>/readyz` → all-green. **Component set:** `database`, `queue_freshness`, `service
 [C3] docs/deployment.md:1058: | 4 | `curl -fsS http://<host>:<port>/livez` | `{"status":"alive", …}` (version string is not a release ID — §10) |
 [C3] docs/deployment.md:1059: | 5 | `curl -fsS http://<host>:<port>/readyz` | `status: ready` — components `database`, `queue_freshness`, `services`,
-[C3] docs/development.md:87: The Angular dev server runs on **port 4199** and proxies API calls to the backend at `<host>:<port>` via `proxy.conf.js
+[C3] docs/development.md:87: The Angular dev server runs on **port <port>** and proxies API calls to the backend at `<host>:<port>` via `proxy.conf.js
 [C3] docs/development.md:489: Start the server, then visit: http://<host>:<port>/docs
 [C3] docs/development.md:545: Verify `frontend/proxy.conf.json` points to `<host>:<port>` and backend is running.
 [C3] docs/features/IMPLEMENTATION.md:96: curl -X POST http://<host>:<port>/api/tasks \
@@ -417,7 +417,7 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C2] docs/runbooks/v0.19.0-dev-demo-e2e-gate.md:103: cd <abs-path>
 [C3] docs/runbooks/v0.19.0-dev-demo-e2e-gate.md:117: **Demo gate checks after promote:** §2 Gate A (pack), Gate B (pipeline smoke + KV re-bind), Gate C (livez/readyz/version
 [C3] docs/runbooks/wedge-capture.md:161: `DAEMON_PORT` → `PORT` → `http://<host>:<port>`. The port is **never**
-[C3] docs/setup.md:85: That's it! The server starts on port **8079**. Access the web UI at `http://<host>:<port>`.
+[C3] docs/setup.md:85: That's it! The server starts on port **<port>**. Access the web UI at `http://<host>:<port>`.
 [C3] docs/setup.md:154: curl http://<host>:<port>/api/health
 [C3] docs/setup.md:219: curl -s http://<host>:<port>/livez
 [C3] docs/setup.md:833: - API proxy to backend at **<host>:<port>**
@@ -537,7 +537,7 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C3] frontend/e2e/workspace-toolbar-compact.spec.ts:9: const WORKSPACE_URL = `http://<host>:<port>/projects/${PROJECT_ID}/workspace`;
 [C3] frontend/playwright.config.ts:12:     baseURL: 'http://<host>:<port>',
 [C3] frontend/playwright.copy-id.config.ts:74:     baseURL: 'http://<host>:<port>',
-[C3] frontend/playwright.maintenance.config.ts:15:  *     createdb on port 15432, distinct from dev :<pg-port>).
+[C3] frontend/playwright.maintenance.config.ts:15:  *     createdb on port <port>, distinct from dev :<pg-port>).
 [C3] frontend/playwright.maintenance.config.ts:26:  *     ENSEMBLE_DB_DSN=postgresql://$USER@<host>:<port>/ensemble_e2e_maint_$$
 [C3] frontend/playwright.maintenance.config.ts:60:     baseURL: 'http://<host>:<port>',
 [C3] frontend/playwright.snapshots.config.ts:79:     baseURL: 'http://<host>:<port>',
@@ -552,7 +552,7 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C3] frontend/proxy.gcfe-e2e.conf.json:4:     "target": "http://<host>:<port>",
 [C3] frontend/proxy.gcfe-e2e.conf.json:10:     "target": "ws://<host>:<port>",
 [C3] frontend/scripts/boot-e2e-auth-daemon.sh:23: #                    snapshots :15532 AND maintenance :15432 AND dev :<pg-port>)
-[C3] frontend/scripts/boot-e2e-maintenance-daemon.sh:13: #   PG_PORT       — local PG port (default 15432 — avoids dev :<pg-port> + 8079)
+[C3] frontend/scripts/boot-e2e-maintenance-daemon.sh:13: #   PG_PORT       — local PG port (default 15432 — avoids dev :<pg-port> + <port>)
 [C3] frontend/scripts/boot-e2e-maintenance-daemon.sh:137:   # try the default :<pg-port> Unix socket and mis-parse :15432/DB as the
 [C3] frontend/scripts/boot-e2e-snapshots-daemon.sh:20: #                   maintenance's 15432 AND dev :<pg-port>)
 [C3] frontend/scripts/boot-e2e-snapshots-daemon.sh:149:   # try the default :<pg-port> Unix socket and mis-parse :15532/DB as the
@@ -959,7 +959,7 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C3] tests/integration/test_auth_csrf_origin_policy.py:246:             headers={"Origin": "http://<host>:<port>"},
 [C3] tests/integration/test_auth_csrf_origin_policy.py:267:             headers={"Origin": "http://<host>:<port>"},
 [C3] tests/integration/test_auth_csrf_origin_policy.py:312:             headers={"Origin": "http://<host>:<port>"},
-[C3] tests/integration/test_boot_report_recovery.py:445:     The fix (manager.py:<pg-port>-5480) schedules the sweep via
+[C3] tests/integration/test_boot_report_recovery.py:445:     The fix (manager.py:<pg-port>-<port>) schedules the sweep via
 [C3] tests/integration/test_compaction_e2e.py:392:                     "base_url": "http://<host>:<port>/v1",
 [C3] tests/integration/test_compaction_e2e.py:441:                 "base_url": "http://<host>:<port>/v1",
 [C3] tests/integration/test_compaction_e2e.py:456:                     "base_url": "http://<host>:<port>/v1",

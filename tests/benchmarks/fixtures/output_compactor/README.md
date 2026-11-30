@@ -1,6 +1,6 @@
 # Output-compactor measurement corpus (Phase 1b, B1) — GIT-RESIDENT ONLY
 
-> **SCRUBBED on 2026-11-30** (`tc-p1b-output-compactor-scrub-v1`). Scrub classes: IPv4, credential URL (`scheme://user:pass@`), secret assignment (`keyword[:=]value`), `host:port`. **Scrubbed, vocabulary retained deliberately as the measurement signal** — internal project vocabulary (family markers, node ids, assertion lines, git headers, domain terms) is kept on purpose, because that vocabulary is exactly what the compactor rules key on. Hex >= 32 / base64 >= 40 were triaged individually and **not** blanket-redacted (they are mostly git-blob SHAs, checksums, node ids and path-embedded hashes; blanket redaction would destroy the SHAs the `git_diff` family depends on).
+> **SCRUBBED on 2026-11-30** (`tc-p1b-output-compactor-scrub-v1`). Scrub classes: IPv4, credential URL (`scheme://user:pass@`), secret assignment (`keyword[:=]value`), `host:port`, P2 word-form port (`port <NNNN>` -> `port <port>`), and orphan-host placeholder port. **Scrubbed, vocabulary retained deliberately as the measurement signal** — internal project vocabulary (family markers, node ids, assertion lines, git headers, domain terms) is kept on purpose, because that vocabulary is exactly what the compactor rules key on. Hex >= 32 / base64 >= 40 were triaged individually and **not** blanket-redacted (they are mostly git-blob SHAs, checksums, node ids and path-embedded hashes; blanket redaction would destroy the SHAs the `git_diff` family depends on).
 
 ## Git-resident only — deviation from the plan §6.1 table (LEADER RE-PIN REQUESTED)
 
@@ -40,16 +40,20 @@ Selection rule (plan §6.2): failure-bearing files first (regex `FAILURES|Traceb
 | pytest_collect | 9 | 399,914 | 94,051 | 91,981 |
 | **TOTAL** | **62** | **1,667,093** | **433,181** | **428,297** |
 
+## P2 port class (correction 2)
+
+The P2 word-form rule (`port <NNNN>` -> `port <port>`, whitespace/case tolerant) is applied to the whole selection: 138 replacements (133 + 2 bare ports plus `PORT=8797` x2 and `port **8079**`). The orphan-host variant — a port following an already-scrubbed host-like placeholder — adds 2 (`<pg-port> + 8079`, `<pg-port>-5480`). `<canonical-venv>:N` / `<abs-path>:N` source-line anchors and `<host>, 2026-...` date fragments are NOT ports and were deliberately left intact; `port", 200` HTTP-status literals were triaged as false positives and retained.
+
 ## Stored vs selection delta (scrub / truncation)
 
-Truncation (§6.2 rule 5) was **not triggered**: the largest selected file is 368,602 B (`.agents/tester/RESULTS/raw/2026-11-22-engine-flipprep-tester-gate/flipgate_b3_42_daemon.txt`) < 1,000,000 B, so every file is stored at full size. The delta is entirely from scrubbing. Scrub hits replaced: {'ipv4': 158, 'credential_url': 50, 'secret_assignment': 4, 'host_port': 19}. The IPv4 class fell from 1,305 in the first (all-sources) build to 158 here — 1,302 of the former were install-root derived; the remaining 158 are all in git-resident files (133 in one `raw/` gate log, 16 in the R4 verification set, 7 + 2 elsewhere).
+Truncation (§6.2 rule 5) was **not triggered**: the largest selected file is 368,602 B (`.agents/tester/RESULTS/raw/2026-11-22-engine-flipprep-tester-gate/flipgate_b3_42_daemon.txt`) < 1,000,000 B, so every file is stored at full size. The delta is entirely from scrubbing. Scrub hits replaced: {'ipv4': 158, 'credential_url': 50, 'secret_assignment': 4, 'host_port': 19, 'word_form_port': 138, 'orphan_host_port': 2}. The IPv4 class fell from 1,305 in the first (all-sources) build to 158 here — 1,302 of the former were install-root derived; the remaining 158 are all in git-resident files (133 in one `raw/` gate log, 16 in the R4 verification set, 7 + 2 elsewhere).
 
 | metric | selection | stored | delta |
 |---|---:|---:|---:|
 | files | 62 | 62 | +0 |
-| bytes | 1,667,093 | 1,665,123 | -1,970 |
-| tok `o200k_base` | 433,181 | 431,889 | -1,292 |
-| tok `cl100k_base` | 428,297 | 427,100 | -1,197 |
+| bytes | 1,667,093 | 1,665,269 | -1,824 |
+| tok `o200k_base` | 433,181 | 431,888 | -1,293 |
+| tok `cl100k_base` | 428,297 | 427,099 | -1,198 |
 
 ## Layout / naming scheme
 
