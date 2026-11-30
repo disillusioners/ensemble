@@ -14,7 +14,8 @@
       "ipv4_literal",
       "uuid",
       "blueprint_row_id",
-      "blueprint_id_in_text"
+      "blueprint_id_in_text",
+      "blueprint_tool_reference"
     ],
     "applied_classes": {
       "(a) absolute worktree path": 0,
@@ -22,15 +23,16 @@
       "(c) host:port / bare port / IPv4 literal": 1,
       "(d) UUID": 0,
       "(e) blueprint row id": 0,
-      "(f) blueprint id embedded in text": 0
+      "(f) blueprint tool reference / blueprint id embedded in text": 1
     },
     "entries_total": 28,
-    "entries_edited": 1,
-    "replaced_total": 1,
+    "entries_edited": 2,
+    "replaced_total": 2,
     "remaining_hits": 0,
     "rationale": "an out-of-tree fixture makes the suite non-reproducible on a plain clone — the same defect class the Reviewer just blocked on (a committed test hardcoding a worktree prefix, failing wholesale outside this box)",
     "excerpt_flag_semantics": "excerpt=true marks an entry whose text was EDITED by the tc-p1a-corpus-scrub-v1 pass (a concrete identifier or port replaced by a placeholder); that entry is NO LONGER a byte-copy of its source. excerpt=false marks an untouched entry that IS a byte-copy of its source.",
-    "scrub_hits_semantics": "per-entry count of tc-p1a-corpus-scrub-v1 replacements applied to that entry's text (0 for untouched entries)."
+    "scrub_hits_semantics": "per-entry count of tc-p1a-corpus-scrub-v1 replacements applied to that entry's text (0 for untouched entries).",
+    "applied_classes_semantics": "applied_classes counts the hits FOUND AND REPLACED by the tc-p1a-corpus-scrub-v1 pass (class f = 1: the single blueprint-tool reference in task-27, replaced by the <blueprint-tool> placeholder). The post-scrub REMAINING count is 0 for every class (see remaining_hits)."
   },
   "entries": [
     {
@@ -298,10 +300,10 @@
       "file": "task-27.txt",
       "source_path": ".agents/shared/planning/token-cost-optimization/phase1a-plan.md",
       "source_kind": "commission-text",
-      "excerpt": false,
-      "chars": 290,
-      "sha256": "5f43a6419c9bf43b6c931c6efe907ca9cb5061ca7947935491c6e9a9936439c4",
-      "scrub_hits": 0
+      "excerpt": true,
+      "chars": 293,
+      "sha256": "d011aea915798e8781fac3c3b073dd42f9e92dcf3745404e534e195a52727281",
+      "scrub_hits": 1
     },
     {
       "id": "task-28",
