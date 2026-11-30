@@ -17,7 +17,10 @@
 #   trivy        present, version == 0.76.2
 #   osv-snapshot dir present with >= 1000 <ID>.json entries
 #   freshness stamp present and age <= SECURITY_AUDIT_MAX_AGE_HOURS (168)
+#                AND tool_versions == the LIVE toolchain (freshness-stamp-tools)
+#                AND trivy_db_next_update in the future (freshness-stamp-expiry)
 #   trivy-db     present AND its NextUpdate is in the future (expiry check)
+#                — the ARTIFACT gate; independent of the stamp's expiry field
 #
 # Output: human report on stdout; `--json` emits one JSON object.
 #
@@ -106,23 +109,21 @@ json_escape() {
 }
 
 # stamp_epoch — freshness stamp -> epoch seconds (empty if undecidable).
-# Prefers the refreshed_at_epoch key the refresher writes; falls back to
-# parsing refreshed_at (GNU date, then BSD date), then to the stamp mtime.
+# v2 schema: reads the verified_at_epoch key the refresher writes; falls
+# back to parsing verified_at (GNU date, then BSD date). NO mtime fallback:
+# a stamp with no verified-fresh time is not a v2 stamp (its refresher
+# predates the verified/downloaded split) — the check must FAIL, not guess.
 stamp_epoch() {
     _se_stamp="$STAMP"
     [ -f "$_se_stamp" ] || return 1
-    _se_e="$(sed -n 's/.*"refreshed_at_epoch":[ ]*\([0-9][0-9]*\).*/\1/p' "$_se_stamp" | head -n 1)"
+    _se_e="$(sed -n 's/.*"verified_at_epoch":[ ]*\([0-9][0-9]*\).*/\1/p' "$_se_stamp" | head -n 1)"
     if [ -n "$_se_e" ]; then
         printf '%s\n' "$_se_e"; return 0
     fi
-    _se_iso="$(sed -n 's/.*"refreshed_at":[ ]*"\([^"]*\)".*/\1/p' "$_se_stamp" | head -n 1)"
+    _se_iso="$(sed -n 's/.*"verified_at":[ ]*"\([^"]*\)".*/\1/p' "$_se_stamp" | head -n 1)"
     if [ -n "$_se_iso" ]; then
         _se_t="$(date -u -d "$_se_iso" +%s 2>/dev/null)" && { printf '%s\n' "$_se_t"; return 0; }
         _se_t="$(date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$_se_iso" +%s 2>/dev/null)" && { printf '%s\n' "$_se_t"; return 0; }
-    fi
-    _se_m="$(stat -f %m "$_se_stamp" 2>/dev/null || stat -c %Y "$_se_stamp" 2>/dev/null)"
-    if [ -n "${_se_m:-}" ]; then
-        printf '%s\n' "$_se_m"; return 0
     fi
     return 1
 }
@@ -228,7 +229,7 @@ check_stamp() {
         return 0
     fi
     _c_epoch="$(stamp_epoch)" || {
-        add_result 0 "freshness-stamp" "$STAMP unreadable (no refreshed_at(_epoch) and no mtime)"
+        add_result 0 "freshness-stamp" "$STAMP unreadable (no verified_at(_epoch) — not a v2 stamp; re-run mirror-refresh.sh on the HOST)"
         return 0
     }
     _c_now="$(date -u +%s)"
@@ -242,6 +243,65 @@ check_stamp() {
     else
         _c_h=$((_c_age / 3600))
         add_result 0 "freshness-stamp" "$STAMP STALE (age ${_c_h}h > ${MAX_AGE_HOURS}h) — re-run mirror-refresh.sh on the HOST"
+    fi
+}
+
+# check_stamp_tools — the stamp's tool_versions must match the LIVE
+# toolchain (parsed with the SAME anchored parsers the refresher uses), NOT
+# the pins: go is a floor upstream, but a stamp is a snapshot of the run
+# that wrote it, so stamp == live for all four. The poisoned live shape
+# this closes: go "64" / govulncheck "10.0" / gitleaks "30.1" / trivy
+# "76.2" (the greedy digit-run parser the pre-v2 refresher used).
+check_stamp_tools() {
+    if [ ! -f "$STAMP" ]; then
+        add_result 0 "freshness-stamp-tools" "missing $STAMP — run mirror-refresh.sh on the HOST (set SECURITY_AUDIT_STAMP)"
+        return 0
+    fi
+    _cst_go="$(sed -n 's/.*"go":[ ]*"\([^"]*\)".*/\1/p' "$STAMP" | head -n 1)"
+    _cst_gv="$(sed -n 's/.*"govulncheck":[ ]*"\([^"]*\)".*/\1/p' "$STAMP" | head -n 1)"
+    _cst_gl="$(sed -n 's/.*"gitleaks":[ ]*"\([^"]*\)".*/\1/p' "$STAMP" | head -n 1)"
+    _cst_tv="$(sed -n 's/.*"trivy":[ ]*"\([^"]*\)".*/\1/p' "$STAMP" | head -n 1)"
+    _cst_go_bin="$(tool_lookup "${SECURITY_AUDIT_GO_BIN:-}" go /usr/local/go/bin/go || true)"
+    _cst_gv_bin="$(tool_lookup "${SECURITY_AUDIT_GOVULNCHECK_BIN:-}" govulncheck "$HOME/go/bin/govulncheck" || true)"
+    _cst_gl_bin="$(tool_lookup "${SECURITY_AUDIT_GITLEAKS_BIN:-}" gitleaks /opt/homebrew/bin/gitleaks || true)"
+    _cst_tv_bin="$(tool_lookup "${SECURITY_AUDIT_TRIVY_BIN:-}" trivy /opt/homebrew/bin/trivy || true)"
+    _cst_live_go="$([ -n "$_cst_go_bin" ] && go_version_of "$_cst_go_bin" || true)"
+    _cst_live_gv="$([ -n "$_cst_gv_bin" ] && govulncheck_version_of "$_cst_gv_bin" || true)"
+    _cst_live_gl="$([ -n "$_cst_gl_bin" ] && gitleaks_version_of "$_cst_gl_bin" || true)"
+    _cst_live_tv="$([ -n "$_cst_tv_bin" ] && trivy_version_of "$_cst_tv_bin" || true)"
+    if [ "${_cst_go:-}" = "${_cst_live_go:-}" ] && [ "${_cst_gv:-}" = "${_cst_live_gv:-}" ] \
+       && [ "${_cst_gl:-}" = "${_cst_live_gl:-}" ] && [ "${_cst_tv:-}" = "${_cst_live_tv:-}" ] \
+       && [ -n "${_cst_go:-}" ] && [ -n "${_cst_gv:-}" ] && [ -n "${_cst_gl:-}" ] && [ -n "${_cst_tv:-}" ]; then
+        add_result 1 "freshness-stamp-tools" "stamp tool_versions == live {go=$_cst_live_go, govulncheck=$_cst_live_gv, gitleaks=$_cst_live_gl, trivy=$_cst_live_tv}"
+    else
+        add_result 0 "freshness-stamp-tools" "stamp tool_versions {go=${_cst_go:-absent}, govulncheck=${_cst_gv:-absent}, gitleaks=${_cst_gl:-absent}, trivy=${_cst_tv:-absent}} != live {go=${_cst_live_go:-absent}, govulncheck=${_cst_live_gv:-absent}, gitleaks=${_cst_live_gl:-absent}, trivy=${_cst_live_tv:-absent}} — re-run mirror-refresh.sh on the HOST"
+    fi
+}
+
+# check_stamp_expiry — the STAMP's trivy_db_next_update must be present,
+# parseable, and in the future. Independent of the ARTIFACT gate
+# (check_trivy_db decides on the artifact's metadata.json, never on the
+# stamp): a stamp that claims an expired artifact is not a v2 stamp.
+check_stamp_expiry() {
+    if [ ! -f "$STAMP" ]; then
+        add_result 0 "freshness-stamp-expiry" "missing $STAMP — run mirror-refresh.sh on the HOST (set SECURITY_AUDIT_STAMP)"
+        return 0
+    fi
+    _cse_next="$(sed -n 's/.*"trivy_db_next_update":[ ]*"\([^"]*\)".*/\1/p' "$STAMP" | head -n 1)"
+    if [ -z "$_cse_next" ]; then
+        add_result 0 "freshness-stamp-expiry" "stamp records trivy_db_next_update=<absent> which is MISSING — re-run mirror-refresh.sh on the HOST"
+        return 0
+    fi
+    _cse_epoch="$(rfc3339_epoch "$_cse_next" || true)"
+    if [ -z "$_cse_epoch" ]; then
+        add_result 0 "freshness-stamp-expiry" "stamp records trivy_db_next_update=$_cse_next which is UNPARSEABLE — re-run mirror-refresh.sh on the HOST"
+        return 0
+    fi
+    _cse_now="$(date -u +%s)"
+    if [ "$_cse_epoch" -le "$_cse_now" ]; then
+        add_result 0 "freshness-stamp-expiry" "stamp records trivy_db_next_update=$_cse_next which is in the PAST — re-run mirror-refresh.sh on the HOST"
+    else
+        add_result 1 "freshness-stamp-expiry" "stamp records trivy_db_next_update=$_cse_next (in the future)"
     fi
 }
 
@@ -275,6 +335,8 @@ check_gitleaks
 check_trivy
 check_osv_snapshot
 check_stamp
+check_stamp_tools
+check_stamp_expiry
 check_trivy_db
 
 # --- report ----------------------------------------------------------------

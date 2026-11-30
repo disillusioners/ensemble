@@ -39,6 +39,15 @@ run_rc() {
     OUT_TXT="$("$@" 2>&1)" || OUT_RC=$?
 }
 
+# fx_sha256 <file> — sha256 of a fixture artifact (portable: sha256sum or shasum).
+fx_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | cut -d' ' -f1
+    else
+        shasum -a 256 "$1" | cut -d' ' -f1
+    fi
+}
+
 FX="$(mktemp -d "${TMPDIR:-/tmp}/sec-audit-pack.XXXXXX")"
 cleanup() { rm -rf "$FX"; }
 trap cleanup EXIT
@@ -60,8 +69,44 @@ make_osv() {
     done
 }
 
-# make_stamp <path> <epoch> — a freshness stamp fixture.
+# PINNED_TOOLS_JSON / POISONED_TOOLS_JSON — the stamp's tool_versions in the
+# two shapes the legs exercise: the pinned LIVE set (what the anchored
+# parsers yield for the fixture shims) and the POISONED live shape the
+# pre-v2 greedy digit-run parser produced (go "64" / govulncheck "10.0" /
+# gitleaks "30.1" / trivy "76.2" — rightmost digit run per line).
+PINNED_TOOLS_JSON='{"go": "1.26.1", "govulncheck": "v1.10.0", "gitleaks": "8.30.1", "trivy": "0.76.2"}'
+POISONED_TOOLS_JSON='{"go": "64", "govulncheck": "10.0", "gitleaks": "30.1", "trivy": "76.2"}'
+
+# make_stamp <path> <epoch> [tools_json] — a freshness stamp fixture,
+# STAMP SCHEMA v2 (verified_at(_epoch); osv/trivy downloaded flags;
+# trivy_db_next_update 2099 = never expires unless a leg overrides it).
 make_stamp() {
+    _ms_path="$1"; _ms_epoch="$2"; _ms_tools="${3:-$PINNED_TOOLS_JSON}"
+    _ms_iso="$(date -u -r "$_ms_epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+        || date -u -d "@$_ms_epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+        || echo "1970-01-01T00:00:00Z")"
+    mkdir -p "$(dirname "$_ms_path")"
+    {
+        printf '{\n'
+        printf '  "schema_version": 2,\n'
+        printf '  "verified_at": "%s",\n' "$_ms_iso"
+        printf '  "verified_at_epoch": %s,\n' "$_ms_epoch"
+        printf '  "osv_source": "fixture",\n'
+        printf '  "osv_sha256": "fixture",\n'
+        printf '  "osv_entry_count": 1001,\n'
+        printf '  "osv_downloaded": true,\n'
+        printf '  "trivy_db_updated_at": "2026-11-30T00:00:00Z",\n'
+        printf '  "trivy_db_downloaded_at": "2026-11-30T00:00:00Z",\n'
+        printf '  "trivy_db_next_update": "2099-01-01T00:00:00Z",\n'
+        printf '  "trivy_db_downloaded": true,\n'
+        printf '  "tool_versions": %s\n' "$_ms_tools"
+        printf '}\n'
+    } > "$_ms_path"
+}
+
+# make_stamp_v1 <path> <epoch> — the PRE-v2 stamp shape (refreshed_at*,
+# no verified_at(_epoch)): what T29 refuses on both consumers.
+make_stamp_v1() {
     _ms_path="$1"; _ms_epoch="$2"
     mkdir -p "$(dirname "$_ms_path")"
     {
@@ -75,6 +120,19 @@ make_stamp() {
         printf '  "tool_versions": {"go": "1.26.1"}\n'
         printf '}\n'
     } > "$_ms_path"
+}
+
+# make_osv_zip <src-dir> <zip-path> — the local OSV bundle a curl shim
+# serves (NO network). Entries are flat <ID>.json at the zip root, the
+# layout the 2026-11-30 live refresh PROVED the default URL ships.
+make_osv_zip() {
+    python3 - "$1" "$2" <<'PYEOF'
+import os, sys, zipfile
+src, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+    for name in sorted(os.listdir(src)):
+        zf.write(os.path.join(src, name), arcname=name)
+PYEOF
 }
 
 # make_trivy_db <dir> — the trivy cache fixture.
@@ -188,6 +246,22 @@ case "${1:-}" in
         printf 'Version: %s\n' "${FX_TV_VER:-0.76.2}"
         exit 0 ;;
     image)
+        # FX_TV_IMG_WRITE_META: when set, the "download" REWRITES the cache's
+        # metadata.json with this exact payload (a real download bumps the
+        # artifact: sha256 changes -> trivy_db_downloaded true). Unset: the
+        # shim touches NOTHING (a fresh-DB no-op: metadata.json stays
+        # byte-identical -> trivy_db_downloaded false).
+        if [ -n "${FX_TV_IMG_WRITE_META:-}" ]; then
+            _cache=""; _prev=""
+            for _a in "$@"; do
+                if [ "$_prev" = "--cache-dir" ]; then _cache="$_a"; fi
+                _prev="$_a"
+            done
+            if [ -n "$_cache" ]; then
+                mkdir -p "$_cache/db"
+                printf '%s\n' "$FX_TV_IMG_WRITE_META" > "$_cache/db/metadata.json"
+            fi
+        fi
         exit "${FX_TV_IMG_RC:-0}" ;;
     fs)
         _out=""
@@ -208,7 +282,27 @@ case "${1:-}" in
         exit 0 ;;
 esac
 EOF
-    chmod +x "$BIN/go" "$BIN/govulncheck" "$BIN/gitleaks" "$BIN/trivy"
+    # curl shim — serves the local OSV zip (NO network). Emulates
+    # 'curl -fSL --max-time N --connect-timeout N -o OUT -w %{http_code} URL'.
+    # FX_CURL_SERVE: the file to serve (default $FX/osv-all.zip).
+    # FX_CURL_HTTP_CODE: the -w status to print (default 200).
+    cat > "$BIN/curl" <<EOF
+#!/bin/bash
+_out=""; _prev=""
+for _a in "\$@"; do
+    case "\$_prev" in
+        -o) _out="\$_a" ;;
+    esac
+    case "\$_a" in
+        -o|--max-time|--connect-timeout|-w) _prev="\$_a" ;;
+        *) _prev="" ;;
+    esac
+done
+if [ -n "\$_out" ]; then cp "\${FX_CURL_SERVE:-$FX/osv-all.zip}" "\$_out"; fi
+printf '%s' "\${FX_CURL_HTTP_CODE:-200}"
+exit 0
+EOF
+    chmod +x "$BIN/go" "$BIN/govulncheck" "$BIN/gitleaks" "$BIN/trivy" "$BIN/curl"
 }
 
 # ---------------------------------------------------------------- T01 syntax --
@@ -267,7 +361,7 @@ if [ "$OUT_RC" -eq 1 ]; then
 else
     fail "T05a expected exit 1, got $OUT_RC: $OUT_TXT"
 fi
-for toolname in go govulncheck gitleaks trivy osv-snapshot freshness-stamp trivy-db; do
+for toolname in go govulncheck gitleaks trivy osv-snapshot freshness-stamp freshness-stamp-tools freshness-stamp-expiry trivy-db; do
     case "$OUT_TXT" in
         *"FAIL"*"$toolname"*) note "names [FAIL] $toolname" ;;
         *) fail "T05b output does not flag '$toolname' as FAIL" ;;
@@ -280,7 +374,7 @@ echo "== T06: precondition READY on a full fixture (+ --json)"
 make_ready_fixture
 run_rc bash "$LANE/precondition.sh"
 if [ "$OUT_RC" -eq 0 ]; then pass "T06a full fixture -> exit 0"; else fail "T06a expected exit 0, got $OUT_RC: $OUT_TXT"; fi
-case "$OUT_TXT" in *"READY (7 checks passed)"*) pass "T06b verdict line present" ;; *) fail "T06b no READY verdict line: $OUT_TXT" ;; esac
+case "$OUT_TXT" in *"READY (9 checks passed)"*) pass "T06b verdict line present (9 checks)" ;; *) fail "T06b no READY (9 checks passed) verdict line: $OUT_TXT" ;; esac
 run_rc bash "$LANE/precondition.sh" --json
 if [ "$OUT_RC" -eq 0 ] && printf '%s' "$OUT_TXT" | grep -q '"ready": true'; then
     pass "T06c --json ready:true + exit 0"
@@ -533,6 +627,12 @@ else
     fail "T19a go below-min not rejected (rc=$OUT_RC)"
 fi
 export FX_GO_VER=1.27.0
+# Under the v2 contract a stamp is a snapshot of the LIVE toolchain: with
+# go bumped past the pin, the fixture stamp must be re-written by the SAME
+# live toolchain (go=1.27.0) — a stale stamp (go=1.26.1) now correctly
+# fails freshness-stamp-tools (that refusal is T27's leg).
+make_stamp "$FX/stamp/freshness.json" "$(date -u +%s)" \
+    '{"go": "1.27.0", "govulncheck": "v1.10.0", "gitleaks": "8.30.1", "trivy": "0.76.2"}'
 run_rc bash "$LANE/precondition.sh"
 if [ "$OUT_RC" -eq 0 ]; then
     pass "T19b go 1.27.0 >= pin accepted (floor, not exact)"
@@ -692,6 +792,258 @@ if [ "$_probe_rc" -eq 1 ] && printf '%s' "$_probe_txt" | grep -q 'not-a-timestam
     pass "T24j unparseable NextUpdate -> probe exit 1 (names value) + scan exit 3 (names mirror-refresh.sh)"
 else
     fail "T24j expected probe rc=1 naming value + scan rc=3 naming mirror-refresh.sh, got probe rc=$_probe_rc: $_probe_txt ; scan rc=$OUT_RC: $OUT_TXT"
+fi
+
+# --------------------------------- T25 successful refresh -> stamp schema v2 --
+#
+# Non-vacuity for the freshness-stamp v2 contract: a SUCCESSFUL hermetic
+# refresh (shimmed curl serves the local zip — the ONLY egress the script
+# ever sees; trivy shim rewrites metadata.json = a real download bumps the
+# artifact) writes a stamp with the ANCHORED tool versions (not the greedy
+# digit-run shape), the three DISTINCT time fields, and the
+# downloaded-vs-verified split.
+
+echo "== T25: successful refresh -> schema-v2 stamp (anchored tool versions, downloaded/verified split)"
+rm -rf "$FX/osv-src" "$FX/osv" "$FX/stamp" "$FX/staging" "$FX/trivy-db" "$FX/osv-all.zip"
+mkdir -p "$FX/osv-src"
+for _i in 1 2 3 4 5; do
+    printf '{"id":"GO-TEST-000%s","modified":"2026-01-01T00:00:00Z"}\n' "$_i" \
+        > "$FX/osv-src/GO-TEST-000$_i.json"
+done
+make_osv_zip "$FX/osv-src" "$FX/osv-all.zip"
+fixture_env
+export SECURITY_AUDIT_MIN_OSV_ENTRIES=5
+export SECURITY_AUDIT_OSV_URL="https://osv.invalid/Go/all.zip"
+export FX_TV_IMG_WRITE_META='{"Version":2,"UpdatedAt":"2026-11-30T00:00:00Z","DownloadedAt":"2026-11-30T12:00:00Z","NextUpdate":"2099-01-01T00:00:00Z"}'
+run_rc env PATH="$BIN:$PATH" bash "$LANE/mirror-refresh.sh"
+unset FX_TV_IMG_WRITE_META SECURITY_AUDIT_OSV_URL
+REFRESH_TXT="$OUT_TXT"; REFRESH_RC="$OUT_RC"
+if [ "$REFRESH_RC" -eq 0 ]; then
+    pass "T25a successful refresh -> exit 0"
+else
+    fail "T25a expected exit 0, got $REFRESH_RC: $REFRESH_TXT"
+fi
+run_rc python3 - "$SECURITY_AUDIT_STAMP" <<'PYEOF'
+import json, sys, time
+d = json.load(open(sys.argv[1]))
+errs = []
+def want(key, val):
+    if d.get(key) != val:
+        errs.append("%s=%r != %r" % (key, d.get(key), val))
+epoch = d.get("verified_at_epoch")
+now = int(time.time())
+if not isinstance(epoch, int) or abs(epoch - now) > 5:
+    errs.append("verified_at_epoch=%r not within 5s of now %d" % (epoch, now))
+want("schema_version", 2)
+want("osv_downloaded", True)
+want("osv_entry_count", 5)
+want("trivy_db_downloaded", True)
+want("trivy_db_updated_at", "2026-11-30T00:00:00Z")
+want("trivy_db_downloaded_at", "2026-11-30T12:00:00Z")
+want("trivy_db_next_update", "2099-01-01T00:00:00Z")
+tv = d.get("tool_versions")
+if not isinstance(tv, dict):
+    errs.append("tool_versions=%r not an object" % (tv,))
+else:
+    for k, v in (("go", "1.26.1"), ("govulncheck", "v1.10.0"), ("gitleaks", "8.30.1"), ("trivy", "0.76.2")):
+        if tv.get(k) != v:
+            errs.append("tool_versions.%s=%r != %r" % (k, tv.get(k), v))
+if errs:
+    print("; ".join(errs)); sys.exit(1)
+print("stamp v2 shape OK")
+PYEOF
+if [ "$OUT_RC" -eq 0 ]; then
+    pass "T25b stamp parses as JSON with the pinned v2 shape ($OUT_TXT)"
+else
+    fail "T25b stamp shape wrong (rc=$OUT_RC): $OUT_TXT"
+fi
+case "$REFRESH_TXT" in
+    *"trivy DB: downloaded"*) pass "T25c trivy leg recorded as DOWNLOADED" ;;
+    *) fail "T25c no 'trivy DB: downloaded' message: $REFRESH_TXT" ;;
+esac
+case "$REFRESH_TXT" in
+    *"OSV: downloaded, swapped"*) pass "T25d OSV leg recorded as DOWNLOADED, swapped" ;;
+    *) fail "T25d no 'OSV: downloaded, swapped' message: $REFRESH_TXT" ;;
+esac
+case "$REFRESH_TXT" in
+    *"freshness stamp:"*"schema_version 2"*) pass "T25e final stamp line names verified_at + schema_version 2" ;;
+    *) fail "T25e no 'freshness stamp: ... schema_version 2' line: $REFRESH_TXT" ;;
+esac
+_osv_n=0
+for _f in "$FX/osv"/*.json; do
+    if [ -e "$_f" ]; then _osv_n=$((_osv_n + 1)); fi
+done
+if [ "$_osv_n" -eq 5 ]; then
+    pass "T25f OSV dir holds the swapped 5-entry snapshot"
+else
+    fail "T25f OSV dir entry count $_osv_n != 5"
+fi
+
+# ---------------------------------------------------- T26 NO-OP refresh (b) --
+#
+# The zip is byte-identical to the previous stamp's osv_sha256 AND the OSV
+# dir is populated AND trivy leaves metadata.json byte-identical (the shim
+# writes nothing) -> "verified, not downloaded" + "verified, unchanged",
+# NEVER "updated"; the stamp still moves verified_at (a fresh verification
+# happened) while the artifact timestamps stay untouched.
+
+echo "== T26: NO-OP refresh -> 'verified, not downloaded' + 'verified, unchanged', artifact byte-identical"
+rm -rf "$FX/osv" "$FX/stamp" "$FX/staging" "$FX/trivy-db"
+mkdir -p "$FX/trivy-db/db" "$FX/osv"
+printf '{"Version":2,"UpdatedAt":"2026-11-30T00:00:00Z","DownloadedAt":"2026-11-30T06:00:00Z","NextUpdate":"2099-01-01T00:00:00Z"}\n' \
+    > "$FX/trivy-db/db/metadata.json"
+cp "$FX/osv-src/"*.json "$FX/osv/"
+ZIP_SHA="$(fx_sha256 "$FX/osv-all.zip")"
+PREV_STAMP="$FX/stamp/freshness.json"
+PREV_EPOCH="$(($(date -u +%s) - 3600))"
+make_stamp "$PREV_STAMP" "$PREV_EPOCH"
+sed "s|\"osv_sha256\": \"fixture\"|\"osv_sha256\": \"$ZIP_SHA\"|" "$PREV_STAMP" > "$PREV_STAMP.t" \
+    && mv "$PREV_STAMP.t" "$PREV_STAMP"
+META_SHA_BEFORE="$(fx_sha256 "$FX/trivy-db/db/metadata.json")"
+export SECURITY_AUDIT_MIN_OSV_ENTRIES=5
+export SECURITY_AUDIT_OSV_URL="https://osv.invalid/Go/all.zip"
+run_rc env PATH="$BIN:$PATH" bash "$LANE/mirror-refresh.sh"
+unset SECURITY_AUDIT_OSV_URL
+if [ "$OUT_RC" -eq 0 ]; then
+    pass "T26a no-op refresh -> exit 0 (a no-op is still a verified-fresh run)"
+else
+    fail "T26a expected exit 0, got $OUT_RC: $OUT_TXT"
+fi
+case "$OUT_TXT" in
+    *"verified, not downloaded"*) pass "T26b trivy leg recorded as VERIFIED, NOT DOWNLOADED" ;;
+    *) fail "T26b no 'verified, not downloaded' message: $OUT_TXT" ;;
+esac
+case "$OUT_TXT" in
+    *"verified, unchanged"*) pass "T26c OSV leg recorded as VERIFIED, UNCHANGED" ;;
+    *) fail "T26c no 'verified, unchanged' message: $OUT_TXT" ;;
+esac
+case "$OUT_TXT" in
+    *"trivy DB: downloaded"*|*"OSV: downloaded, swapped"*) fail "T26d a no-op refresh printed a DOWNLOADED message (the F1 'never updated' contract)" ;;
+    *) pass "T26d no DOWNLOADED message on a no-op refresh" ;;
+esac
+META_SHA_AFTER="$(fx_sha256 "$FX/trivy-db/db/metadata.json")"
+if [ "$META_SHA_BEFORE" = "$META_SHA_AFTER" ]; then
+    pass "T26e metadata.json byte-identical across the refresh (the script never writes the artifact)"
+else
+    fail "T26e metadata.json CHANGED across a no-op refresh ($META_SHA_BEFORE -> $META_SHA_AFTER)"
+fi
+run_rc python3 - "$SECURITY_AUDIT_STAMP" <<'PYEOF'
+import json, sys, time
+d = json.load(open(sys.argv[1]))
+errs = []
+if d.get("trivy_db_downloaded") is not False:
+    errs.append("trivy_db_downloaded=%r != False" % (d.get("trivy_db_downloaded"),))
+if d.get("osv_downloaded") is not False:
+    errs.append("osv_downloaded=%r != False" % (d.get("osv_downloaded"),))
+if d.get("trivy_db_updated_at") != "2026-11-30T00:00:00Z":
+    errs.append("trivy_db_updated_at=%r changed on a no-op" % (d.get("trivy_db_updated_at"),))
+if d.get("trivy_db_downloaded_at") != "2026-11-30T06:00:00Z":
+    errs.append("trivy_db_downloaded_at=%r != the fixture DownloadedAt" % (d.get("trivy_db_downloaded_at"),))
+epoch = d.get("verified_at_epoch")
+if not isinstance(epoch, int) or epoch <= int(time.time()) - 300:
+    errs.append("verified_at_epoch=%r did not MOVE (still ~the previous stamp)" % (epoch,))
+if errs:
+    print("; ".join(errs)); sys.exit(1)
+print("no-op stamp OK")
+PYEOF
+if [ "$OUT_RC" -eq 0 ]; then
+    pass "T26f stamp flags trivy_db_downloaded=false / osv_downloaded=false; verified_at moved ($OUT_TXT)"
+else
+    fail "T26f no-op stamp wrong (rc=$OUT_RC): $OUT_TXT"
+fi
+
+# --------------------------------- T27 WRONG tool_versions stamp (poisoned) --
+#
+# The poisoned LIVE shape the pre-v2 greedy digit-run parser stamped
+# (go "64" / govulncheck "10.0" / gitleaks "30.1" / trivy "76.2") on an
+# otherwise READY fixture: precondition FAILs freshness-stamp-tools naming
+# BOTH sets; scan-offline refuses with exit 3 naming mirror-refresh.sh.
+# Control: the SAME fixture with the CORRECT stamp is READY (T06).
+
+echo "== T27: poisoned tool_versions stamp (go 64) -> [FAIL] freshness-stamp-tools + scan exit 3"
+make_ready_fixture
+make_stamp "$FX/stamp/freshness.json" "$(date -u +%s)" "$POISONED_TOOLS_JSON"
+run_rc bash "$LANE/precondition.sh"
+if [ "$OUT_RC" -eq 1 ] && printf '%s' "$OUT_TXT" | grep -q '\[FAIL\] freshness-stamp-tools'; then
+    pass "T27a poisoned stamp -> probe exit 1 naming freshness-stamp-tools"
+else
+    fail "T27a expected exit 1 naming freshness-stamp-tools, got rc=$OUT_RC: $OUT_TXT"
+fi
+if printf '%s' "$OUT_TXT" | grep -q 'go=64'; then
+    pass "T27b the FAIL names the poisoned value (go=64)"
+else
+    fail "T27b the FAIL does not name go=64: $OUT_TXT"
+fi
+if printf '%s' "$OUT_TXT" | grep -q 'go=1.26.1'; then
+    pass "T27c the FAIL names the LIVE set too (go=1.26.1)"
+else
+    fail "T27c the FAIL does not name the live set: $OUT_TXT"
+fi
+make_module "$FX/mod/t27"
+run_rc bash "$LANE/scan-offline.sh" "$FX/mod/t27" --out "$FX/out/t27"
+if [ "$OUT_RC" -eq 3 ] && printf '%s' "$OUT_TXT" | grep -q 'go=64' \
+   && printf '%s' "$OUT_TXT" | grep -q 'mirror-refresh.sh'; then
+    pass "T27d scan refuses exit 3 naming go=64 + mirror-refresh.sh"
+else
+    fail "T27d expected exit 3 naming go=64 + mirror-refresh.sh, got rc=$OUT_RC: $OUT_TXT"
+fi
+
+# ------------------------------------------- T28 PAST-expiry STAMP (ready DB) --
+#
+# The STAMP claims an expired trivy DB while the ARTIFACT is fresh (its
+# metadata.json still says 2099): the stamp-expiry check FAILS independent
+# of the artifact gate — proving the two checks decide on different inputs.
+
+echo "== T28: past-expiry STAMP on a READY-artifact fixture -> [FAIL] freshness-stamp-expiry + scan exit 3"
+make_ready_fixture
+sed "s|\"trivy_db_next_update\": \"2099-01-01T00:00:00Z\"|\"trivy_db_next_update\": \"2020-01-01T00:00:00Z\"|" \
+    "$FX/stamp/freshness.json" > "$FX/stamp/freshness.json.t" \
+    && mv "$FX/stamp/freshness.json.t" "$FX/stamp/freshness.json"
+run_rc bash "$LANE/precondition.sh"
+if [ "$OUT_RC" -eq 1 ] && printf '%s' "$OUT_TXT" | grep -q '\[FAIL\] freshness-stamp-expiry'; then
+    pass "T28a past-expiry stamp -> probe exit 1 naming freshness-stamp-expiry"
+else
+    fail "T28a expected exit 1 naming freshness-stamp-expiry, got rc=$OUT_RC: $OUT_TXT"
+fi
+if printf '%s' "$OUT_TXT" | grep -q 'in the PAST'; then
+    pass "T28b the FAIL names the stamp expiry as PAST"
+else
+    fail "T28b the FAIL does not say 'in the PAST': $OUT_TXT"
+fi
+if printf '%s' "$OUT_TXT" | grep -q '\[OK\].*trivy-db'; then
+    pass "T28c the ARTIFACT gate (trivy-db, NextUpdate 2099) still passes — the checks are independent"
+else
+    fail "T28c the artifact gate did not stay OK: $OUT_TXT"
+fi
+make_module "$FX/mod/t28"
+run_rc bash "$LANE/scan-offline.sh" "$FX/mod/t28" --out "$FX/out/t28"
+if [ "$OUT_RC" -eq 3 ] && printf '%s' "$OUT_TXT" | grep -q 'trivy_db_next_update' \
+   && printf '%s' "$OUT_TXT" | grep -q 'mirror-refresh.sh'; then
+    pass "T28d scan refuses exit 3 naming the stamp expiry + mirror-refresh.sh"
+else
+    fail "T28d expected exit 3 naming trivy_db_next_update + mirror-refresh.sh, got rc=$OUT_RC: $OUT_TXT"
+fi
+
+# ------------------------------------------------------- T29 PRE-v2 stamp --
+#
+# The OLD shape (refreshed_at(_epoch), no verified_at(_epoch)): NOT a v2
+# stamp — both consumers refuse, naming verified_at (no mtime fallback).
+
+echo "== T29: PRE-v2 stamp (refreshed_at only) -> precondition exit 1 + scan exit 3, naming verified_at"
+make_ready_fixture
+make_stamp_v1 "$FX/stamp/freshness.json" "$(date -u +%s)"
+run_rc bash "$LANE/precondition.sh"
+if [ "$OUT_RC" -eq 1 ] && printf '%s' "$OUT_TXT" | grep -q 'verified_at'; then
+    pass "T29a pre-v2 stamp -> probe exit 1 naming verified_at"
+else
+    fail "T29a expected exit 1 naming verified_at, got rc=$OUT_RC: $OUT_TXT"
+fi
+make_module "$FX/mod/t29"
+run_rc bash "$LANE/scan-offline.sh" "$FX/mod/t29" --out "$FX/out/t29"
+if [ "$OUT_RC" -eq 3 ] && printf '%s' "$OUT_TXT" | grep -q 'verified_at'; then
+    pass "T29b scan refuses exit 3 naming verified_at"
+else
+    fail "T29b expected exit 3 naming verified_at, got rc=$OUT_RC: $OUT_TXT"
 fi
 
 # -------------------------------------------- T22 hermetic env hard-block --
