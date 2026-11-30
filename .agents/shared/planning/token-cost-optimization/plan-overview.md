@@ -6,7 +6,7 @@ Status: plan ready for executive review
 Revision: 3 — Phase 1a amendment (2026-11-30): leader decisions D1–D4 — Phase 1a scope-trimming for roles WITHOUT `blueprint_get`; retroactive authorisation of the `_agent_has_blueprint_get` gate (D3); measured blueprint baselines replacing the ~6,240 ESTIMATE; leader rulings R1–R5 applied 2026-11-30
 Companion plan (Phase 1a): phase1a-plan.md (same directory; SINGLE AUTHORITATIVE COPY for Phase 1a — its tasks, criteria and gates are NOT restated here)
 Companion evidence: investigation.md (same directory; sibling worker)
-Worktree: /home/nea/ensemble-src-wt-token-cost-optimization
+Worktree: <planning-worktree>
 Branch: planning/token-cost-optimization
 Base: 07a6fa8a811355e26524e1aff3e82e86b6ae37a0 (origin/latest)
 

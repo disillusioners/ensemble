@@ -3,7 +3,7 @@
 **Date:** 2026-11-29  
 **Status:** Proposed — Pending Review  
 **Author:** Architect Agent  
-**Worktree:** `/home/nea/ensemble-src-wt-token-cost-optimization`  
+**Worktree:** `<planning-worktree>`  
 **Branch:** `planning/token-cost-optimization`  
 **Base:** `07a6fa8a811355e26524e1aff3e82e86b6ae37a0` (`origin/latest`)  
 **Companion Documents:**
