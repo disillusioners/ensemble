@@ -1,9 +1,15 @@
 # Air-Gapped Security-Audit Lane
 
-Doctrine + tooling for running static security scans of Go modules with **zero
-network access in the scanning lane**. The scanner toolchain and the advisory
-snapshot are provisioned **host-side** (by the human, with egress); the audit
-lane itself runs with the network hard-blocked and reads only local caches.
+Doctrine + tooling for running static security scans of Go modules.
+The scanning lane is **HERMETIC BY THE RUNNER'S SETTINGS** — dead proxies
+`HTTPS_PROXY/HTTP_PROXY/ALL_PROXY=http://127.0.0.1:9`, `GOPROXY=off`,
+`GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local`, `GOWORK=off`, and govulncheck's
+`-db file://…` — and **NO EGRESS IS GRANTED BY DESIGN**. It is **not
+enforced by the environment**: the agent bash tool has no network isolation
+(`daemon/tools/bash.py:1293`, `daemon/services/spawn_env_policy.py:52-69`), so
+the air gap is a discipline the scripts enforce, not an isolation property.
+The scanner toolchain and the advisory snapshot are provisioned **host-side**
+(by the human, with egress); the audit lane reads only local caches.
 
 Scripts (standalone, bash 3.2 compatible, `set -euo pipefail`):
 
@@ -18,8 +24,9 @@ Scripts (standalone, bash 3.2 compatible, `set -euo pipefail`):
 
 > **The offline result is a SUPERSET of the online one.** The local OSV dump
 > carries advisories (notably GHSAs) that the Go vulnerability DB index has
-> not yet ingested; measured on this host: proxy mode 65 findings vs offline
-> 41; layout mode 61 vs 38. **A higher offline count is NOT a broken mirror.**
+> not yet ingested; measured by the operator on this host on 2026-11-30
+> (REPORTED — not reproduced in this lane): proxy-mode offline 65 vs online 41;
+> layout-mode offline 61 vs online 38. **A higher offline count is NOT a broken mirror.**
 > Consumers must never "re-verify" a higher offline count against the network.
 
 Source-level mechanism (golang.org/x/vuln v1.10.0,
@@ -155,7 +162,7 @@ SECURITY_AUDIT_PIN_{GITLEAKS,TRIVY,GOVULNCHECK,GO_MIN}
 ## What runs where
 
 ```
- HOST (human, egress allowed)          DISPATCHER                LANE (no egress, ever)
+ HOST (human, egress allowed)          DISPATCHER                LANE (hermetic BY THE RUNNER's settings — no egress granted BY DESIGN)
  provision.sh install                  precondition.sh           scan-offline.sh <dir>
  provision.sh warm-cache <dir>         (read-only; run BEFORE    artifacts -> --out
  mirror-refresh.sh                      dispatch; exit 1 = do

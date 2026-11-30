@@ -81,7 +81,15 @@ make_stamp() {
 make_trivy_db() {
     _mt="$1"
     mkdir -p "$_mt/db"
-    printf '{"UpdatedAt":"2026-11-30T00:00:00Z"}\n' > "$_mt/db/metadata.json"
+    printf '{"Version":2,"UpdatedAt":"2026-11-30T00:00:00Z","NextUpdate":"2099-01-01T00:00:00Z"}\n' > "$_mt/db/metadata.json"
+    : > "$_mt/db/trivy.db"
+}
+
+# make_trivy_db_expired — a fixture whose NextUpdate is in the PAST.
+make_trivy_db_expired() {
+    _mt="$1"
+    mkdir -p "$_mt/db"
+    printf '{"Version":2,"UpdatedAt":"2020-01-01T00:00:00Z","NextUpdate":"2020-01-01T00:00:00Z"}\n' > "$_mt/db/metadata.json"
     : > "$_mt/db/trivy.db"
 }
 
@@ -148,6 +156,9 @@ printf 'ENV:ALL_PROXY=%s\n' "${ALL_PROXY:-}"
 printf 'ENV:GOFLAGS=%s\n' "${GOFLAGS:-}"
 printf 'ENV:GOTOOLCHAIN=%s\n' "${GOTOOLCHAIN:-}"
 printf 'ENV:GOVULNDB=%s\n' "${GOVULNDB:-}"
+if [ -n "${FX_GV_MARKER:-}" ]; then
+    touch "$FX_GV_MARKER"
+fi
 exit "${FX_GV_SCAN_RC:-0}"
 EOF
     cat > "$BIN/gitleaks" <<'EOF'
@@ -596,6 +607,74 @@ if printf '%s' "$OUT_TXT" | grep -q 'GITLEAKSSECRET'; then
     fail "T23f stdout printed the secret value"
 else
     pass "T23f stdout carries no secret value"
+fi
+
+# ------------------------------------------- T24 expired trivy DB --
+
+echo "== T24: an EXPIRED trivy DB fails the probe (exit 1) AND the scan (exit 3, pre-flight)"
+# T24a: expired fixture DB -> probe exit 1 naming the expiry
+make_ready_fixture
+make_trivy_db_expired "$FX/trivy-db"
+run_rc bash "$LANE/precondition.sh"
+if [ "$OUT_RC" -eq 1 ] && printf '%s' "$OUT_TXT" | grep -qi "EXPIRED"; then
+    pass "T24a expired trivy DB -> probe exit 1 (names EXPIRED)"
+else
+    fail "T24a expected exit 1 + EXPIRED, got rc=$OUT_RC: $OUT_TXT"
+fi
+case "$OUT_TXT" in
+    *"mirror-refresh.sh"*) pass "T24b probe names the cure (mirror-refresh.sh)" ;;
+    *) fail "T24b probe does not name the cure: $OUT_TXT" ;;
+esac
+
+# T24c: a DB whose metadata.json has NO NextUpdate field -> probe exit 1
+make_ready_fixture
+printf '{"Version":2,"UpdatedAt":"2026-11-30T00:00:00Z"}\n' > "$FX/trivy-db/db/metadata.json"
+run_rc bash "$LANE/precondition.sh"
+if [ "$OUT_RC" -eq 1 ] && printf '%s' "$OUT_TXT" | grep -qi "NextUpdate"; then
+    pass "T24c missing NextUpdate field -> probe exit 1 (names NextUpdate)"
+else
+    fail "T24c expected exit 1 naming NextUpdate, got rc=$OUT_RC: $OUT_TXT"
+fi
+
+# T24d: an expired trivy DB -> scan-offline exits 3 in the PRE-FLIGHT
+make_ready_fixture
+make_trivy_db_expired "$FX/trivy-db"
+make_module "$FX/mod/t24"
+export FX_GV_MARKER="$FX/t24-gv-ran.marker"
+rm -f "$FX/t24-gv-ran.marker"
+run_rc bash "$LANE/scan-offline.sh" "$FX/mod/t24" --out "$FX/out/t24"
+unset FX_GV_MARKER
+if [ "$OUT_RC" -eq 3 ]; then
+    pass "T24d expired trivy DB -> scan exit 3 (pre-flight refusal)"
+else
+    fail "T24d expected exit 3, got $OUT_RC: $OUT_TXT"
+fi
+case "$OUT_TXT" in
+    *"EXPIRED"*) pass "T24e scan message names EXPIRED" ;;
+    *) fail "T24e scan message does not name EXPIRED: $OUT_TXT" ;;
+esac
+case "$OUT_TXT" in
+    *"mirror-refresh.sh"*) pass "T24f scan message names the cure (mirror-refresh.sh)" ;;
+    *) fail "T24f scan message does not name the cure: $OUT_TXT" ;;
+esac
+if [ ! -e "$FX/t24-gv-ran.marker" ]; then
+    pass "T24g pre-flight: govulncheck NEVER ran (no marker file) — refusal happened before the scanners"
+else
+    fail "T24g govulncheck RAN despite the expired DB (marker present) — refusal was NOT in the pre-flight"
+fi
+if [ ! -e "$FX/out/t24/govulncheck.txt" ]; then
+    pass "T24h no govulncheck artifact written (refusal before artifacts)"
+else
+    fail "T24h govulncheck.txt exists — the scan ran past the pre-flight"
+fi
+
+# T24i: a FUTURE NextUpdate keeps the probe READY (avoids a vacuous always-fail check).
+make_ready_fixture
+run_rc bash "$LANE/precondition.sh"
+if [ "$OUT_RC" -eq 0 ]; then
+    pass "T24i future NextUpdate -> probe READY (exit 0)"
+else
+    fail "T24i expected exit 0 with a future NextUpdate, got $OUT_RC: $OUT_TXT"
 fi
 
 # -------------------------------------------- T22 hermetic env hard-block --
