@@ -42,7 +42,7 @@ Selection rule (plan §6.2): failure-bearing files first (regex `FAILURES|Traceb
 
 ## P2 port class (correction 2)
 
-The P2 word-form rule (`port <NNNN>` -> `port <port>`, whitespace/case tolerant) is applied to the whole selection: 138 replacements (133 + 2 bare ports plus `PORT=8797` x2 and `port **8079**`). The orphan-host variant — a port following an already-scrubbed host-like placeholder — adds 2 (`<pg-port> + 8079`, `<pg-port>-5480`). `<canonical-venv>:N` / `<abs-path>:N` source-line anchors and `<host>, 2026-...` date fragments are NOT ports and were deliberately left intact; `port", 200` HTTP-status literals were triaged as false positives and retained.
+The P2 word-form rule (`port <NNNN>` -> `port <port>`, whitespace/case tolerant) is applied to the whole selection: 138 replacements (133 + 2 bare ports plus `PORT=<port>` x2 and `port **<port>**`). The orphan-host variant — a port following an already-scrubbed host-like placeholder — adds 2 (`<pg-port> + <port>`, `<pg-port>-<port>`). `<canonical-venv>:N` / `<abs-path>:N` source-line anchors and `<host>, 2026-...` date fragments are NOT ports and were deliberately left intact; `port", <status>` HTTP-status literals were triaged as false positives and retained.
 
 ## Stored vs selection delta (scrub / truncation)
 
