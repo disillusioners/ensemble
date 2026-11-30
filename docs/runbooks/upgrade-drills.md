@@ -391,7 +391,7 @@ systemctl show ensemble-e2e-$TS -p Type,MainPID,SubState   # Type=simple, runnin
 
 # stage a throwaway drill release (rollback-safe override per D-FA4.5), then:
 VERSION=v0.16.4-dr4e ENSEMBLE_ROLLBACK_SAFE=1 bash scripts/upgrade/stage.sh <target>
-ENSEMBLE_RESTART_UNIT=$UNIT bash scripts/upgrade/promote.sh <target>; echo "exit=$?"
+VERSION=v0.16.4-dr4e ENSEMBLE_RESTART_UNIT=$UNIT bash scripts/upgrade/promote.sh <target>; echo "exit=$?"
 ```
 
 Expected: promote exit 0; preflight machine line
@@ -525,7 +525,7 @@ Everything in this section is **designed, documented, rehearsed-on-demo — and 
 ### 8.2 Live promote — U1 (verification U2; rollback U3)
 
 - **Preconditions:** 8.1 done · staged release integrity-verified (`status.sh live --verify` clean) · manifest `rollback_safe` checked by the user against the live DB's real migration state (ADR-020 interim rule: two enforcement layers, one rule; releases that drop columns are NEVER rollback targets — halt-for-human instead).
-- **User-executed command (guard-bearing + SECOND factor — MINOR-4b):** `ENSEMBLE_UPGRADE_LIVE=1 bash scripts/upgrade/promote.sh live VERSION=<v> --f2-verified-closed` (the explicit flag is an **additional** factor on top of the guard; guard stays). **Attestation on the open txn** (lib.sh `journal_mark_f2_verified`, additive fields): `f2_verified_closed:true` + `f2_verified_at` (ISO timestamp) + optional `f2_verified_note` (from `F2_VERIFIED_NOTE` env) — auditable at the enforcement point.
+- **User-executed command (guard-bearing + SECOND factor — MINOR-4b):** `ENSEMBLE_UPGRADE_LIVE=1 VERSION=<v> bash scripts/upgrade/promote.sh live --f2-verified-closed` (the explicit flag is an **additional** factor on top of the guard; guard stays; `VERSION=<v>` must be an environment assignment placed BEFORE `bash` — as a positional word after the target token promote.sh rejects it as an unknown flag and exits 78). **Attestation on the open txn** (lib.sh `journal_mark_f2_verified`, additive fields): `f2_verified_closed:true` + `f2_verified_at` (ISO timestamp) + optional `f2_verified_note` (from `F2_VERIFIED_NOTE` env) — auditable at the enforcement point.
 - **Expected journal events:** `in_flight{kind:promote}` → `flipped:true` → gates (`/livez` ≤60s, `/readyz` ≤120s, version verify, 300s soak) → **`commit`** (current/previous updated, retention) — or on gate failure: auto-**`rollback`** + quarantine + cooldown + counter (cap 3/24h; at cap → `halt` for human).
 - **Verification probes (user-run; any agent involvement is read-only GETs only, explicitly approved per action — U2):** `GET /livez` (200, version == manifest `binary_version` — ADR-027), `GET /readyz` (200, `reasons: []`), `ENSEMBLE_UPGRADE_LIVE=1 bash scripts/upgrade/status.sh live`.
 - **Abort path:** auto-rollback is built-in on gate failure. Manual: `ENSEMBLE_UPGRADE_LIVE=1 bash scripts/upgrade/rollback.sh live` (manifest `rollback_safe` gate; cap + cooldown apply). If the rollback target is itself bad/quarantined → **halt-for-human**; recovery = **ADR-028 flip-forward**: the user picks a known-good version and promotes it through the standard gate (never automatic).
