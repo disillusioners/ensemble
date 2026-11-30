@@ -1,7 +1,7 @@
 # Runbook: Air-Gapped Security-Audit Lane
 
 Operational runbook for the human operator and the dispatching agent.
-Doctrine, script contracts, and the UNVERIFIED markers live in
+Doctrine and script contracts live in
 `scripts/security-audit/README.md`; this document is the step-by-step
 operation. Everything here is scripts + documentation only — no daemon
 change, no sandbox/allowlist change, no scheduler registration, no new tool.
@@ -24,7 +24,7 @@ cd <repo-worktree>
 bash scripts/security-audit/provision.sh probe      # verify-only, offline-safe
 bash scripts/security-audit/provision.sh install    # needs egress; exit 3 offline
 bash scripts/security-audit/provision.sh warm-cache /path/to/go-module
-bash scripts/security-audit/mirror-refresh.sh       # needs egress; UNVERIFIED URL, see below
+bash scripts/security-audit/mirror-refresh.sh       # needs egress; URL + flat layout proven 2026-11-30, see below
 ```
 
 - `install` uses Homebrew for gitleaks + trivy and
@@ -42,26 +42,22 @@ bash scripts/security-audit/mirror-refresh.sh       # needs egress; UNVERIFIED U
   egress, implausible bundle, trivy refresh failure) it exits 3 having
   changed nothing — there is never a half-written snapshot.
 
-**UNVERIFIED (read before first refresh):** the default OSV URL
-`https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip` was
-**measured reachable** on the authoring host (HTTP 200, 2026-11-30) but
-**never downloaded** — the authoring lane ran no network command, so the
-bundle's flat `<ID>.json` CONTENT layout is unconfirmed against the real
-artifact. The refresh validates every entry at runtime and refuses the swap
-(exit 3) on mismatch, so a wrong URL cannot silently poison the mirror.
-Confirm the bundle location, and override if it differs:
+**Proven default (2026-11-30):** the default OSV URL
+`https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip` was downloaded
+on the host under the deployed prod plist PATH: HTTP 200, 13,110,345 B, FLAT
+`<ID>.json` layout, 10,077 entries validated, atomic swap completed (stamp
+written 2026-11-30T12:11:35Z). The override remains an operator OPTION for
+a different bundle location, not a "confirm before first refresh" warning:
 
 ```bash
 SECURITY_AUDIT_OSV_URL=<verified-url> bash scripts/security-audit/mirror-refresh.sh
 ```
 
-**UNTESTED by design:** the mirror download path and the trivy DB refresh
-run only on the HOST with egress and were therefore never executed while
-authoring this lane (the authoring lane ran no network command — and the
-host turned out to HAVE egress, so this was a discipline choice, not an
-environmental limit; see the report). The refusal path, validation, swap,
-and stamp writing ARE covered by the hermetic pack
-(`tests/test_security_audit_scripts.sh`).
+**Executed on the host 2026-11-30:** the mirror download path and the trivy DB
+refresh ran under the deployed PATH (exit 0; trivy DB no-op because the cached
+DB was still inside its `NextUpdate` window). They are covered hermetically by
+T25 (successful refresh) and T26 (no-op refresh). What the pack still cannot
+exercise: real egress and the real trivy binary (both shimmed).
 
 ## Refresh cadence — a HUMAN GATE
 
@@ -78,7 +74,9 @@ This paragraph is DOCUMENTATION ONLY — implementing or registering such a
 schedule was explicitly out of scope for this lane.
 
 Re-run `mirror-refresh.sh` when the precondition reports the stamp STALE
-(default max age: 168 h, `SECURITY_AUDIT_MAX_AGE_HOURS`).
+(default max age: 168 h, `SECURITY_AUDIT_MAX_AGE_HOURS`). The probe also fails
+when the stamp's `tool_versions` or recorded expiry disagree with the live
+state — the cure is the same re-run.
 
 ## Dispatching an audit commission (DISPATCHER)
 
@@ -160,6 +158,16 @@ re-verify it against the network.
 - `govulncheck -version -db file://$HOME/.cache/osv-go-db` (dead proxy) →
   `DB: file:///Users/<you>/.cache/osv-go-db` — the flat OSV dir IS the DB.
 - Hermetic pack: `timeout 600 bash test/packs/security_audit_scripts_test.sh`.
+- **Follow-up (2026-11-30, later run):** the live refresh later succeeded —
+  `mirror-refresh.sh` exit 0 under the deployed prod plist PATH (21.975 s):
+  downloaded `https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip`
+  (zip sha256 `af38a17002c6cab2b3b556a361dfaadfcf8c42251776c56b91a4efb54074bdd7`),
+  unpacked a FLAT `<ID>.json` layout, validated 10,077 entries, atomic swap;
+  stamp written 2026-11-30T12:11:35Z (osv_entry_count 10077). The trivy leg was
+  a no-op (cached DB still inside `NextUpdate`); tool_versions in that stamp are
+  all four wrong (F2) and are corrected by schema v2 (see README "Freshness stamp
+  (schema v2)"). Evidence: `.agents/tester/RESULTS/sonic-pok-frontdoor-audit-lane-results.md:88`/`:119`;
+  `.agents/shared/planning/sonic-team/pok-frontdoor-audit-lane/mirror-refresh-happy-path.md` §5.
 
 ## Fences this runbook restates (do not negotiate)
 
