@@ -138,8 +138,8 @@ Do not file these against the lane; do not "fix" the scanners.
 ## Interpreting offline counts
 
 The offline result is a **superset** of the online one (the OSV dump carries
-GHSAs the Go vuln DB index has not ingested; measured proxy 65 vs offline 41,
-layout 61 vs 38). A higher offline count is NOT a broken mirror — never
+GHSAs the Go vuln DB index has not ingested; measured proxy-mode offline 65 vs online 41,
+layout-mode offline 61 vs online 38). A higher offline count is NOT a broken mirror — never
 re-verify it against the network.
 
 ## Verification transcript (2026-11-30, this host, offline)
