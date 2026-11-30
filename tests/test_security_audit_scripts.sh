@@ -677,6 +677,23 @@ else
     fail "T24i expected exit 0 with a future NextUpdate, got $OUT_RC: $OUT_TXT"
 fi
 
+# T24j: an UNPARSEABLE NextUpdate -> probe exit 1 naming the value AND scan exit 3
+# naming the cure. Regression for the silent-abort defect: rfc3339_epoch returns 1,
+# and the pre-fix unguarded assignment aborts under set -euo pipefail BEFORE the
+# guard can print (probe: empty output, rc=1; scan: rc=1 instead of 3).
+make_ready_fixture
+printf '{"Version":2,"UpdatedAt":"2026-11-30T00:00:00Z","NextUpdate":"not-a-timestamp"}\n' > "$FX/trivy-db/db/metadata.json"
+run_rc bash "$LANE/precondition.sh"
+_probe_rc="$OUT_RC"; _probe_txt="$OUT_TXT"
+make_module "$FX/mod/t24j"
+run_rc bash "$LANE/scan-offline.sh" "$FX/mod/t24j" --out "$FX/out/t24j"
+if [ "$_probe_rc" -eq 1 ] && printf '%s' "$_probe_txt" | grep -q 'not-a-timestamp' \
+   && [ "$OUT_RC" -eq 3 ] && printf '%s' "$OUT_TXT" | grep -q 'mirror-refresh.sh'; then
+    pass "T24j unparseable NextUpdate -> probe exit 1 (names value) + scan exit 3 (names mirror-refresh.sh)"
+else
+    fail "T24j expected probe rc=1 naming value + scan rc=3 naming mirror-refresh.sh, got probe rc=$_probe_rc: $_probe_txt ; scan rc=$OUT_RC: $OUT_TXT"
+fi
+
 # -------------------------------------------- T22 hermetic env hard-block --
 
 echo "== T22: the scanners are handed the hermetic recipe (network hard-block)"
