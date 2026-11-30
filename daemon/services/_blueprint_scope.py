@@ -1,7 +1,7 @@
 """Phase 1a — blueprint SCOPE-TRIM for roles WITHOUT ``blueprint_get``.
 
 A role that cannot call ``blueprint_get`` receives the whole matched blueprint
-set verbatim (measured: 6,905 tok o200k_base on the live 5-blueprint set) and
+set verbatim (measured: 6,905 tokens on the live 5-blueprint set) and
 can never pull the rest on demand. This module implements the scoped
 alternative: keep the paragraphs that are relevant to the task text, drop the
 rest, and list what was dropped — WITHOUT ever injecting less than the role
@@ -71,12 +71,16 @@ FLOOR_CHARS: int = 40
 TITLE_MAX_CHARS: int = 100
 
 #: §4.5 rule 8 — the budget left for TRIMMABLE content once Core is
-#: force-included: the band ceiling (3,452 tok o200k_base) minus the measured
-#: Core render (1,096 tok o200k_base / 1,087 tok cl100k_base). A RETAINED
-#: paragraph larger than this cannot be trimmed ⇒ today's full block.
-BUDGET_TOKENS_O200K: int = 2356
-#: The cl100k_base equivalent, scaled by the MEASURED Core-render pair
-#: (1,096 o200k ↔ 1,087 cl100k): 2356 × 1087/1096 = 2338.
+#: force-included: the band ceiling (3,452 tok) minus the measured Core render
+#: (1,096 / 1,087 tokens on the two bases). A RETAINED paragraph larger than
+#: this cannot be trimmed ⇒ today's full block.
+#:
+#: PRODUCTION BASIS = ``cl100k_base`` ONLY — the daemon resolves that encoder
+#: in-process at boot, while o200k_base is a SEPARATE ~3.6 MB tiktoken
+#: download whose cache (/tmp/data-gym-cache) is not durable, so resolving it
+#: here would put a NETWORK FETCH (no timeout) inside the injection path. The
+#: constant below is the cl100k_base equivalent, scaled by the MEASURED
+#: Core-render pair: 2356 × 1087/1096 = 2338.
 BUDGET_TOKENS_CL100K: int = 2338
 
 #: The fail-open rule identifiers (plan §4.5). Each rule is individually
@@ -408,27 +412,29 @@ _ENCODERS: dict[str, Any] = {}
 def _measure_tokens(text: str) -> tuple[int, str]:
     """Measure ``text`` in tokens; returns ``(tokens, encoding_name)``.
 
-    ``o200k_base`` is preferred (the plan's basis); ``cl100k_base`` is the
-    fallback (the encoding the daemon already warms at boot). If neither
-    encoder can be loaded, a conservative 3-chars-per-token estimate is used
-    (the conservative direction: it over-counts, so the budget check trips
-    more readily and the scoper fails open).
-    """
-    for name in ("o200k_base", "cl100k_base"):
-        encoder = _ENCODERS.get(name)
-        if encoder is None:
-            try:
-                import tiktoken  # noqa: PLC0415 — lazy: keeps this module a leaf
+    ``cl100k_base`` ONLY — the encoder the daemon already resolves in-process
+    at boot; o200k_base is never resolved here because it is a separate
+    ~3.6 MB tiktoken download (no timeout) that would put a NETWORK FETCH
+    inside the context-assembly path.
 
-                encoder = tiktoken.get_encoding(name)
-            except Exception:  # noqa: BLE001 — any encoder failure degrades
-                encoder = False
-            _ENCODERS[name] = encoder
-        if encoder:
-            try:
-                return len(encoder.encode(str(text))), name
-            except Exception:  # noqa: BLE001 — fall through to the next encoder
-                continue
+    If the encoder cannot be loaded at all, a conservative 3-chars-per-token
+    estimate is used — it OVER-counts, so the budget check trips more
+    readily and the scoper fails OPEN. This function never raises.
+    """
+    encoder = _ENCODERS.get("cl100k_base")
+    if encoder is None:
+        try:
+            import tiktoken  # noqa: PLC0415 — lazy: keeps this module a leaf
+
+            encoder = tiktoken.get_encoding("cl100k_base")
+        except Exception:  # noqa: BLE001 — any encoder failure degrades
+            encoder = False
+        _ENCODERS["cl100k_base"] = encoder
+    if encoder:
+        try:
+            return len(encoder.encode(str(text))), "cl100k_base"
+        except Exception:  # noqa: BLE001 — degrade to the estimate
+            pass
     return (len(str(text)) + 2) // 3, "chars3"
 
 
@@ -609,21 +615,19 @@ def build_scoped_blueprint_block(
 
     # ── rule 8 — a retained paragraph larger than the remaining budget ─
     for paragraph in (p for paragraphs in retained for p in paragraphs):
-        # A paragraph no LONGER than the budget cannot exceed it: the budget
-        # is 2,356 tokens, so even a pathological 1-char-per-token body stays
-        # at or below it. Only a longer paragraph needs a real measurement.
-        if len(paragraph.text) <= BUDGET_TOKENS_O200K:
+        # PROVABLE shortcut (cl100k_base basis): a token covers at least one
+        # character, so a body of N characters is at most N tokens. A
+        # paragraph no longer than the budget (2,338 tok cl100k_base) can
+        # therefore never EXCEED it, and needs no measurement. Only a longer
+        # paragraph is measured — and the measurement is cl100k_base only
+        # (never a network fetch; see :func:`_measure_tokens`).
+        if len(paragraph.text) <= BUDGET_TOKENS_CL100K:
             continue
         tokens, encoding = _measure_tokens(paragraph.text)
-        budget = (
-            BUDGET_TOKENS_CL100K
-            if encoding == "cl100k_base"
-            else BUDGET_TOKENS_O200K
-        )
-        if tokens > budget:
+        if tokens > BUDGET_TOKENS_CL100K:
             detail["reason"] = (
                 f"a retained paragraph measures {tokens} tok ({encoding}) — larger "
-                f"than the remaining budget ({budget})"
+                f"than the remaining budget ({BUDGET_TOKENS_CL100K})"
             )
             detail["oversized_paragraph_tokens"] = tokens
             detail["oversized_paragraph_encoding"] = encoding
@@ -737,7 +741,6 @@ def _render_scoped(
 __all__ = [
     "ALL_RULES",
     "BUDGET_TOKENS_CL100K",
-    "BUDGET_TOKENS_O200K",
     "FILE_REFS_BOOST",
     "FLOOR_CHARS",
     "FLOOR_TOKENS",

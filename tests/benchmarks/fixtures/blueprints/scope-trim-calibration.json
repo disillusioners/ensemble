@@ -1,6 +1,6 @@
 {
   "artifact": "blueprint scope-trim calibration (Phase 1a, T3b)",
-  "created_at": "2026-11-30T06:14:01+00:00",
+  "created_at": "2026-11-30T06:32:48+00:00",
   "frozen_tau": 0.7,
   "scorer_id": "minmax-bm25-paragraph-v1",
   "scorer_description": "min-max normalised BM25 per AREA paragraph (Core excluded), mirroring daemon/services/blueprint_matcher.py:342-363; additive +0.30 file_refs boost on paragraphs with lexical evidence; capped at 1.0; tokenizer and BM25 mirror daemon/services/skill_search_service.py:201-290.",
@@ -35,12 +35,20 @@
   "tokenizer_encodings": {
     "o200k_base": {
       "tiktoken_version": "0.12.0",
-      "role": "primary band basis"
+      "role": "measurement basis for the band figures in THIS artefact (harness-side, offline-safe)"
     },
     "cl100k_base": {
       "tiktoken_version": "0.12.0",
-      "role": "secondary (Phase 0 harness basis)"
+      "role": "measurement basis for the band figures in THIS artefact AND the PRODUCTION rule-8 budget"
     }
+  },
+  "production_budget": {
+    "rule": "plan \u00a74.5 rule 8 \u2014 a retained paragraph larger than the remaining budget \u21d2 today's full block",
+    "basis": "cl100k_base",
+    "tokens": 2338,
+    "derivation": "the plan's \u00a74.5 budget is 3,452 \u2212 1,096 = 2,356 on the o200k_base basis; the PRODUCTION scoper measures with cl100k_base ONLY (the encoder the daemon already resolves in-process at boot), so the constant is the scaled equivalent of the MEASURED Core-render pair (1,096 \u2194 1,087): 2356 \u00d7 1087/1096 = 2338.",
+    "why_not_o200k_in_production": "tiktoken would resolve o200k_base by fetching a separate ~3.6 MB BPE file over the network (its default cache, /tmp/data-gym-cache, is not durable) \u2014 inside the context-assembly path, with no timeout. The o200k_base figures in this artefact are harness-measured (offline-safe).",
+    "no_encoder_fallback": "chars/3 estimate (over-counts \u21d2 the check fails OPEN); the scoper never raises into the injection path"
   },
   "full_block_reference": {
     "chars": 27488,
@@ -477,6 +485,7 @@
     "A fallback is a corpus text whose scoped render is byte-identical to the full block (i.e. some section 4.5 rule fired).",
     "The worst case is the full block by construction (the fallback texts).",
     "The band is a MEAN, not a per-entry guarantee: the individual percentage at or below the ceiling is reported per tau.",
-    "Rule 4 (scoper exception), rule 5 (kill switch off), rule 7 (ambiguous capability) and rule 3 (scoping bought nothing) are role/state-driven, not tau-driven; they never fire on this corpus."
+    "Rule 4 (scoper exception), rule 5 (kill switch off), rule 7 (ambiguous capability) and rule 3 (scoping bought nothing) are role/state-driven, not tau-driven; they never fire on this corpus.",
+    "Rule 8 (oversized retained paragraph) measures on the cl100k_base basis only \u2014 see the production_budget block. No paragraph in the committed fixture exceeds the shortcut threshold, so rule 8 never fires on this corpus and the render is basis-independent."
   ]
 }
