@@ -566,12 +566,15 @@ def safe_file_refs(bp: object) -> list[str]:
     PUBLIC (shared with ``context_messages.py`` so the helper exists once).
 
     A missing, ``None`` or wrong-typed ``file_refs`` yields ``[]``; a
-    wrong-typed value is never iterated (that would raise).
+    wrong-typed value is never iterated (that would raise). Non-string
+    elements are FILTERED OUT rather than stringified, so a mixed list like
+    ``["ok", 7]`` yields ``["ok"]`` — a non-string ref must never render as
+    a fake path.
     """
     refs = getattr(bp, "file_refs", None)
     if not isinstance(refs, (list, tuple)):
         return []
-    return [str(ref) for ref in refs]
+    return [ref for ref in refs if isinstance(ref, str)]
 
 
 def _score_text(score: Any) -> str:
