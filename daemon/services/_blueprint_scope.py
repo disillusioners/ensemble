@@ -35,17 +35,21 @@ importable from anywhere without dragging the service import graph in.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import threading
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 # Phase 1a (tidier B2/B3): neutral leaves.
 from .._token_encoder import (
     estimate_tokens_conservative,
     get_encoder,
 )
+
+logger = logging.getLogger(__name__)
+
 
 # ══════════════════════════════════════════════════════════════════════════
 # Frozen constants
@@ -126,6 +130,22 @@ ALL_RULES: tuple[str, ...] = (
 # ══════════════════════════════════════════════════════════════════════════
 # Outcomes
 # ══════════════════════════════════════════════════════════════════════════
+
+
+class BlueprintRowProtocol(Protocol):
+    """The duck-typed shape of a matched blueprint row.
+
+    TYPING ONLY — the runtime access stays ``getattr``-based so
+    ``SimpleNamespace`` rows, dataclasses and mocks all keep working. The
+    optional attributes (``triggers`` / ``trigger_queries``) may be absent.
+    """
+
+    id: str
+    name: str
+    kind: str
+    content: str
+    file_refs: list[str]
+    score: float
 
 
 @dataclass(frozen=True)
@@ -369,7 +389,10 @@ def file_refs_match(file_refs: Any, path_tokens: list[str]) -> bool:
     **path-prefix** (the reference's directory prefix matches the token's
     directory prefix) OR the token is a directory prefix of the reference.
     """
-    refs = [str(ref) for ref in (file_refs or []) if str(ref or "").strip()]
+    # TOTAL: a wrong-typed ``file_refs`` (e.g. an int) must not be iterated.
+    if not isinstance(file_refs, (list, tuple)):
+        return False
+    refs = [str(ref) for ref in file_refs if str(ref or "").strip()]
     if not refs or not path_tokens:
         return False
     for ref in refs:
@@ -391,9 +414,7 @@ def file_refs_match(file_refs: Any, path_tokens: list[str]) -> bool:
 # ══════════════════════════════════════════════════════════════════════════
 
 
-
-
-def _trigger_queries_text(bp: Any) -> str:
+def _trigger_queries_text(bp: BlueprintRowProtocol) -> str:
     """Extract the trigger-query text of a blueprint (duck-typed).
 
     §4.2 — ``trigger_queries`` is a MATCHING SURFACE (the plan lists it
@@ -424,6 +445,26 @@ def _trigger_queries_text(bp: Any) -> str:
     if isinstance(tq, str) and tq.strip():
         return tq.strip()
     return ""
+
+
+def row_is_malformed(bp: Any) -> bool:
+    """Whether a matched row is malformed (None row, or wrong-typed fields).
+
+    A malformed row must DEGRADE, never raise: the scoper's fail-open
+    contract requires that a bad row costs content, not the whole context
+    block. ``None`` rows and wrong-typed ``name``/``kind``/``content``/
+    ``file_refs`` fields are all counted here.
+    """
+    if bp is None:
+        return True
+    for attr in ("name", "kind", "content"):
+        value = getattr(bp, attr, None)
+        if value is not None and not isinstance(value, str):
+            return True
+    refs = getattr(bp, "file_refs", None)
+    if refs is not None and not isinstance(refs, (list, tuple)):
+        return True
+    return False
 
 
 def capability_is_ambiguous(agent_meta: Any) -> bool:
@@ -479,9 +520,15 @@ def _measure_tokens(text: str) -> tuple[int, str]:
     if encoder is not None:
         try:
             return len(encoder.encode(str(text))), "cl100k_base"
-        except Exception:  # noqa: BLE001 — degrade to the estimator
-            pass
-    return estimate_tokens_conservative(str(text)), "bytes3"
+        except Exception as exc:  # noqa: BLE001 — degrade to the estimator
+            # Log the exception TYPE only — never the text (it can carry
+            # agent-readable content).
+            logger.warning(
+                "blueprint_scope: token encoding failed (%s); using the "
+                "conservative byte-basis estimate",
+                type(exc).__name__,
+            )
+    return estimate_tokens_conservative(str(text)), "bytes1"
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -501,9 +548,27 @@ class _Paragraph:
 
 
 def _blueprint_attr(bp: Any, name: str, default: Any = "") -> Any:
-    """Read a blueprint attribute defensively (duck-typed rows)."""
+    """Read a blueprint attribute defensively (duck-typed rows).
+
+    TOTAL: a ``None`` row or a wrong-typed attribute never raises here —
+    the value falls back to ``default``.
+    """
+    if bp is None:
+        return default
     value = getattr(bp, name, default)
     return default if value is None else value
+
+
+def _safe_file_refs(bp: Any) -> list[str]:
+    """The row's ``file_refs`` as a list of strings — TOTAL.
+
+    A missing, ``None`` or wrong-typed ``file_refs`` yields ``[]``; a
+    wrong-typed value is never iterated (that would raise).
+    """
+    refs = getattr(bp, "file_refs", None)
+    if not isinstance(refs, (list, tuple)):
+        return []
+    return [str(ref) for ref in refs]
 
 
 def _score_text(score: Any) -> str:
@@ -515,7 +580,7 @@ def _score_text(score: Any) -> str:
 
 
 def _boosted_scores(
-    area: list[Any],
+    area: list[BlueprintRowProtocol],
     area_paragraphs: list[list[_Paragraph]],
     raw: list[float],
     normalised: list[float],
@@ -561,12 +626,11 @@ def _boosted_scores(
     return scores
 
 
-
 def _decide_fail_open(
     *,
     flat: list[_Paragraph],
     scores: list[float],
-    area: list[Any],
+    area: list[BlueprintRowProtocol],
     retained: list[list[_Paragraph]],
     retained_trimmable: int,
     threshold: float,
@@ -598,9 +662,8 @@ def _decide_fail_open(
     return None
 
 
-
 def build_scoped_blueprint_block(
-    matched: list[Any],
+    matched: list[BlueprintRowProtocol],
     user_query: str,
     *,
     agent_meta: Any = None,
@@ -638,15 +701,26 @@ def build_scoped_blueprint_block(
         return ScopeOutcome(None, RULE_AMBIGUOUS_CAPABILITY, detail)
 
     blueprints = list(matched or [])
-    core: list[Any] = []
-    area: list[Any] = []
+    # Malformed rows DEGRADE (never raise): count them and emit ONE summary
+    # log per call (no per-row spam).
+    malformed_rows = sum(1 for bp in blueprints if row_is_malformed(bp))
+    if malformed_rows:
+        detail["malformed_rows"] = malformed_rows
+        logger.warning(
+            "blueprint_scope: %d malformed matched row(s) degraded safely",
+            malformed_rows,
+        )
+
+    core: list[BlueprintRowProtocol] = []
+    area: list[BlueprintRowProtocol] = []
     for bp in blueprints:
+        if bp is None:
+            continue
         kind = str(_blueprint_attr(bp, "kind", "") or "")
         (core if kind == "core" else area).append(bp)
 
     # ── the AREA paragraphs (Core is excluded from scoring) ───────────
     area_paragraphs: list[list[_Paragraph]] = []
-    offsets: list[int] = []
     for pos, bp in enumerate(area):
         paragraphs: list[_Paragraph] = []
         index_of = paragraph_index(_blueprint_attr(bp, "content", ""))
@@ -748,7 +822,6 @@ def build_scoped_blueprint_block(
     return ScopeOutcome(text, None, detail)
 
 
-
 # ══════════════════════════════════════════════════════════════════════════
 # §4.6 frozen render template — a SINGLE NAMED CONSTANT set (M8).
 # The SHAPE is FROZEN: the per-receiver sha256 values (scoped
@@ -763,11 +836,10 @@ _SCOPED_OMITTED_BLUEPRINT = "\u2713 {name} (score: {score}, source: {source}) \u
 _SCOPED_OMITTED_PARAGRAPH = "- {title}"
 
 
-
 def _render_scoped(
-    blueprints: list[Any],
-    core: list[Any],
-    area: list[Any],
+    blueprints: list[BlueprintRowProtocol],
+    core: list[BlueprintRowProtocol],
+    area: list[BlueprintRowProtocol],
     area_paragraphs: list[list[_Paragraph]],
     retained: list[list[_Paragraph]],
 ) -> str:
@@ -809,9 +881,9 @@ def _render_scoped(
         if kind == "core":
             lines.append(_SCOPED_DIVIDER.format(name=_blueprint_attr(bp, "name", "")))
             lines.append(str(_blueprint_attr(bp, "content", "")))
-            refs = _blueprint_attr(bp, "file_refs", [])
+            refs = _safe_file_refs(bp)
             if refs:
-                lines.append(_SCOPED_FILE_REFS.format(refs=", ".join(str(r) for r in refs)))
+                lines.append(_SCOPED_FILE_REFS.format(refs=", ".join(refs)))
             continue
         pos = area_pos[id(bp)]
         kept = retained[pos]
@@ -822,16 +894,18 @@ def _render_scoped(
             if index:
                 lines.append("")
             lines.append(paragraph.text)
-        refs = _blueprint_attr(bp, "file_refs", [])
+        refs = _safe_file_refs(bp)
         if refs:
-            lines.append(_SCOPED_FILE_REFS.format(refs=", ".join(str(r) for r in refs)))
+            lines.append(_SCOPED_FILE_REFS.format(refs=", ".join(refs)))
 
     # The omitted index — one "✓" line per OMITTED blueprint.
     for pos, bp in enumerate(area):
         if retained[pos]:
             continue
         omitted = len(area_paragraphs[pos])
-        source = "core" if str(_blueprint_attr(bp, "kind", "") or "") == "core" else "matched"
+        # Only AREA blueprints reach the omitted index (Core is force-included
+        # and never omitted), so the source tag is always "matched".
+        source = "matched"
         lines.append(
             _SCOPED_OMITTED_BLUEPRINT.format(
                 name=_blueprint_attr(bp, "name", ""),
