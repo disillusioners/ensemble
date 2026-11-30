@@ -153,6 +153,7 @@ Rules of the lifecycle:
 | `guideline-notify-user-bounds.md` | `notify_user` bounds & doctrine | v0.26.x–v0.27.x era (ari-voice) |
 
 Later additions (not part of the original seed set): `guideline-prompt-reload-compact-note.md` (v0.31.x era, merged upstream of this lane) and `guideline-pok-durable-vs-rolling-state.md` (this lane).
+`guideline-air-gapped-audit-lane.md` (draft, 2026-11-30) — air-gapped audit lane + POK project-scoping doctrine, added by the `pok-frontdoor-audit` commission.
 
 Each is template-shaped and self-contained. All three were verified against
 the v0.30.0-era tree (origin/latest @ `ee2b46d3b` / stage worktree
