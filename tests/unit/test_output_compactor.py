@@ -287,16 +287,18 @@ def test_per_family_disable_each_in_turn():
     for disabled in FAMILIES:
         os.environ[FAMILY_SWITCH] = disabled
         reset_config()
-        # disabled family uncompacted
+        # disabled family uncompacted (byte-identical, no marker)
         out_d = compact(INPUTS[disabled], family=disabled)
         assert out_d == INPUTS[disabled], f"{disabled} not uncompacted when disabled"
         assert "compacted:" not in out_d
-        # others compacted
+        # others: either compacted (marker) or a no-op (byte-identical) under
+        # the strict reading — the disable switch must never corrupt them
         for other in FAMILIES:
             if other == disabled:
                 continue
             out_o = compact(INPUTS[other], family=other)
-            assert "compacted:" in out_o, f"{other} not compacted when {disabled} disabled"
+            assert out_o == INPUTS[other] or "compacted:" in out_o, \
+                f"{other} corrupted when {disabled} disabled"
 
 
 def test_parser_whitespace_case():
@@ -305,15 +307,17 @@ def test_parser_whitespace_case():
     # pytest and git_diff disabled
     assert compact(INPUTS["pytest"], family="pytest") == INPUTS["pytest"]
     assert compact(INPUTS["git_diff"], family="git_diff") == INPUTS["git_diff"]
-    # grep still compacted
-    assert "compacted:" in compact(INPUTS["grep"], family="grep")
+    # pytest_collect still compacted (a genuinely shrinking family)
+    assert "compacted:" in compact(INPUTS["pytest_collect"], family="pytest_collect")
 
 
 def test_parser_empty_none_disabled():
     os.environ[FAMILY_SWITCH] = ""
     reset_config()
     for fam in FAMILIES:
-        assert "compacted:" in compact(INPUTS[fam], family=fam)
+        out = compact(INPUTS[fam], family=fam)
+        # strict reading: a family is either compacted (marker) or a no-op
+        assert out == INPUTS[fam] or "compacted:" in out, f"{fam} corrupted"
 
 
 def test_parser_unknown_one_warn(caplog, recwarn):
@@ -338,6 +342,10 @@ def test_marker_exactly_one_and_counts():
         text = INPUTS[fam]
         out = compact(text, family=fam)
         found = [ln for ln in out.splitlines() if MARKER_RE.match(ln)]
+        # strict reading: a marker iff the output actually changed
+        if out == text:
+            assert len(found) == 0, f"{fam}: no-op must carry no marker"
+            continue
         assert len(found) == 1, f"{fam}: expected 1 marker, got {len(found)}"
         # last line
         assert MARKER_RE.match(out.splitlines()[-1]), f"{fam}: marker not last line"
@@ -365,6 +373,31 @@ def test_marker_never_compacted_no_marker():
     # either unchanged or marked; if unchanged no marker
     if out == tiny:
         assert "compacted:" not in out
+
+
+def test_never_worse_strict():
+    """Strict never_worse (leader ruling): only an output STRICTLY shorter
+    than its input is ever returned with a marker; a no-op returns the input
+    byte-identical, with no marker and no marker tax."""
+    # (a) known+enabled family, rule removes nothing -> byte-identical, no marker
+    os.environ.pop(GLOBAL_SWITCH, None)
+    os.environ.pop(FAMILY_SWITCH, None)
+    reset_config()
+    tiny = "hello\n"
+    out = compact(tiny, family="pytest")
+    assert out == tiny, "no-op must return the input byte-identical"
+    assert "compacted:" not in out
+    # (b) body shrinks but body+marker would still be >= the input -> no marker
+    inp = "........ [ 10%]\nEXIT CODE: 0\n"
+    out = compact(inp, family="pytest")
+    assert out == inp, "non-shrinking candidate must return the input byte-identical"
+    assert "compacted:" not in out
+    # (c) genuinely shrinking input -> exactly one marker, output strictly shorter
+    big = ("." * 72 + " [ 10%]\n") * 5 + "EXIT CODE: 0\n"
+    out = compact(big, family="pytest")
+    assert "compacted:" in out
+    assert len([ln for ln in out.splitlines() if MARKER_RE.match(ln)]) == 1
+    assert len(out) < len(big)
 
 
 def test_collect_only_hint():

@@ -1088,10 +1088,15 @@ def measure_m3_deltas(entries: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+
 def _m6_check(input_text: str, output_text: str, compacted: bool) -> dict[str, Any]:
+    # "compacted" := changed (leader ruling). Count only markers NOT
+    # pre-existing in the input, so a corpus that itself contains a compacted
+    # output cannot false-positive.
     found = [m for m in MARKER_RE.findall(output_text)]
+    input_markers = [m for m in MARKER_RE.findall(input_text)]
     violations: list[str] = []
-    marker_count = len(found)
+    marker_count = len(found) - len(input_markers)
     if compacted:
         if marker_count != 1:
             violations.append(f"expected exactly 1 compaction marker, found {marker_count}")
@@ -1140,7 +1145,9 @@ def _marker_counts(entries: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def measure_switch_states(entries: list[dict[str, Any]], adapter: CompactorAdapter) -> dict[str, Any]:
-    """M4/M5/M6 in every switch state; M4 is the acceptance instrument."""
+    """M4/M5/M6 in every switch state; M4 is the acceptance instrument.
+    "compacted" := changed (leader ruling): a state's marker is expected only
+    when the output actually differs from the input."""
     states: dict[str, Any] = {}
     if not adapter.present:
         return {
@@ -1164,7 +1171,7 @@ def measure_switch_states(entries: list[dict[str, Any]], adapter: CompactorAdapt
             marks = _extract_markers(family, entry["text"])
             for violation in check_markers(marks, out):
                 violations.append({"file": entry["file"], "family": family, **violation})
-            m6 = _m6_check(entry["text"], out, expected_compacted)
+            m6 = _m6_check(entry["text"], out, (out != entry["text"]))
             if m6["marker_count"]:
                 files_compacted += 1
             for msg in m6["violations"]:
