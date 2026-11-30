@@ -28,7 +28,7 @@ The architecture delivers a **four-seam token-budget enforcement pipeline**, ent
 
 | Surface | Baseline (Today) | Projected (End-State) | Reduction | Mechanism |
 |---|---|---|---|---|
-| **Persistent Context** (per agent) | ~19,696 tokens | ~9,260 tokens | **~53%** (~10,436 tok delta) | Progressive disclosure (P3: 6,240 $\to$ 900) + metadata absolute cap (P1: 4,096 $\to$ 1,500) + turn-1 skill dedup (2,500 $\to$ 0) |
+| **Persistent Context** (per agent) | ~19,696 tokens | ~9,260 tokens | **~53%** (~10,436 tok delta) | Progressive disclosure (P3: 6,240 $\to$ 900 — **6,240 is an ESTIMATE**, superseded by the measured 6,905 tok o200k_base / 6,864 tok cl100k_base full block; see phase1a-plan.md) + metadata absolute cap (P1: 4,096 $\to$ 1,500) + turn-1 skill dedup (2,500 $\to$ 0) |
 | **Tool Schemas** (Leader, 105 tools) | 24,093 tokens | ~4,500 tokens | **81.3%** | Two-Tier Tool Registry (Hybrid Seed + 7-Day Telemetry): 12 core tools bound + dynamic dispatcher |
 | **Tool Schemas** (Wanderer + MCP) | ~40,000 tokens | ~4,500 tokens | **~89%** (~80% aggregate; 81.3% on leader, 82.4% on wanderer) | 73+ MCP tools routed via `execute_tool(name, args)` |
 | **Command Output** (Heavy test/build) | ~37,500 tokens (150k chars) | ~5,600–13,100 tokens | **65–85%** | Domain-keyed heuristic state machine + unconditional tail net (`head 15k + tail 12k`) |
@@ -37,7 +37,7 @@ The architecture delivers a **four-seam token-budget enforcement pipeline**, ent
 | **Token Counting CPU Latency** | 637 ms / 150 msgs (845 ms / 510 msgs; 122.9 ms / 75 msgs probe) | Target: < 10 ms | **> 12×** | Message-content blake2b memoization (`ENSEMBLE_TOKEN_COUNT_MEMOIZE`) |
 | **Prompt Cache Hit-Rate** | 0% (un-instrumented) | Target: > 75% multi-turn | **Significant $** | 3 Anthropic `cache_control` breakpoints + Turn Runtime dynamic field isolation |
 
-*Persistent Context Reconciliation:* Baseline = 6,240 (blueprint) + 4,096 (metadata) + 2,500 (turn-1 duplicate) + 6,860 (base context: project, shared context, skills base) = 19,696 tokens. Projected = 900 (blueprint index) + 1,500 (capped metadata) + 0 (deduped skills) + 6,860 (base context) = 9,260 tokens. Net reduction: $(19,696 - 9,260) / 19,696 = 52.99\% \approx 53\%$ (a delta of ~10,436 tokens).
+*Persistent Context Reconciliation:* Baseline = 6,240 (blueprint — **ESTIMATE**, superseded by the measured 6,905 tok o200k_base / 6,864 tok cl100k_base; see phase1a-plan.md) + 4,096 (metadata) + 2,500 (turn-1 duplicate) + 6,860 (base context: project, shared context, skills base) = 19,696 tokens. Projected = 900 (blueprint index) + 1,500 (capped metadata) + 0 (deduped skills) + 6,860 (base context) = 9,260 tokens. Net reduction: $(19,696 - 9,260) / 19,696 = 52.99\% \approx 53\%$ (a delta of ~10,436 tokens).
 
 ```
                               THE FOUR-SEAM TOKEN BUDGET PIPELINE
