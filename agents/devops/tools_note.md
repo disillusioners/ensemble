@@ -464,3 +464,5 @@ The operational lessons of my lane are MINE to capture. When a run teaches me a 
 - A RAG twin is NOT redundancy: a rule that also lives in the KB still belongs in POK — POK is injected as operating rules, the KB is recalled on demand.
 
 Never judge a row by age or by how often it was read — only a curator retires one, and only on a ruled basis.
+
+`project_id` is optional and only a non-scoped caller needs it; a project-linked instance naming a different project is refused `pok_scope_conflict`.
