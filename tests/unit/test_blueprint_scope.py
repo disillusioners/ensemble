@@ -1078,9 +1078,10 @@ def test_blocking1_full_block_raises_once_no_reentry_and_propagates(monkeypatch,
     with caplog.at_level(logging.ERROR, logger=cm.logger.name):
         with pytest.raises(RuntimeError):
             cm._build_blueprint_block_text(SYN_MATCHED, agent_meta=TOOL_LESS, user_query=SYN_QUERY)
+    # The renderer is called ONCE (no re-entry) and the exception propagates
+    # to the outer seam, which owns the single ERROR log (see the seam test).
     assert calls["n"] == 1, f"re-entry detected: {calls['n']} calls"
     msgs = [r.getMessage() for r in caplog.records]
-    assert any("RuntimeError" in m for m in msgs)
     assert all(secret not in m for m in msgs)
 
 
@@ -1320,3 +1321,95 @@ def test_frozen_constants():
     assert bs.TITLE_MAX_CHARS == 100
     assert bs.BUDGET_TOKENS_CL100K == 2338
     assert len(bs.ALL_RULES) == 8 and len(set(bs.ALL_RULES)) == 8
+
+
+# ── ROUND 4 — None-row fix, literal-None capability, O4 refs filter ─────────
+
+
+def test_none_row_dropped_before_scoped_render_no_fallback():
+    """The round-4 blocking fix: a None row must NOT inflate the fallback rate."""
+    before = cm.blueprint_scope_rule_counts()
+    outcome = bs.build_scoped_blueprint_block(
+        [SYN_CORE, None, SYN_ALPHA],
+        SYN_QUERY,
+        agent_meta=TOOL_LESS,
+        full_block_chars=None,
+    )
+    after = cm.blueprint_scope_rule_counts()
+    # No exception / no rule fired — the scoped render proceeds.
+    assert outcome.rule is None
+    assert outcome.text is not None
+    # The dropped None row stays OBSERVABLE.
+    assert outcome.detail["malformed_rows"] == 1
+    # The rule counters are UNCHANGED (no rule-4 exception was swallowed).
+    assert after == before
+    assert after.get(bs.RULE_SCOPER_EXCEPTION, 0) == before.get(bs.RULE_SCOPER_EXCEPTION, 0)
+    # The surviving rows are both rendered.
+    assert SYN_CORE.content in outcome.text
+    retained = bs.split_paragraphs(SYN_ALPHA.content)[0]
+    assert retained in outcome.text
+    # DISCRIMINATING CONTROL: the same call WITHOUT the None row produces the
+    # same scoped text and malformed_rows == 0.
+    control = bs.build_scoped_blueprint_block(
+        [SYN_CORE, SYN_ALPHA],
+        SYN_QUERY,
+        agent_meta=TOOL_LESS,
+        full_block_chars=None,
+    )
+    assert control.rule is None
+    assert control.text == outcome.text
+    assert control.detail.get("malformed_rows", 0) == 0
+
+
+def test_capability_is_ambiguous_for_none_agent_meta():
+    """A None agent_meta is capability-ambiguous (rule 7) — public API."""
+    assert bs.capability_is_ambiguous(None) is True
+    # Control: a tool-less role with an explicit allow-list is NOT ambiguous.
+    assert bs.capability_is_ambiguous(TOOL_LESS) is False
+    # Through the public scoper: None meta fires rule 7.
+    outcome = bs.build_scoped_blueprint_block(
+        SYN_MATCHED, SYN_QUERY, agent_meta=None, full_block_chars=None
+    )
+    assert outcome.rule == bs.RULE_AMBIGUOUS_CAPABILITY
+    assert outcome.text is None
+
+
+def test_o4_non_string_file_refs_are_filtered_not_stringified():
+    """O4: non-string refs are FILTERED (not stringified) in both renderers."""
+    row = SimpleNamespace(
+        id="r", name="MixedRefs", kind="area", score=0.5,
+        content="zebraquark marmalade uniqueness handler detail.",
+        file_refs=["ok", 7], tags=[],
+    )
+    # Full verbatim block.
+    block = cm._build_blueprint_full_block([row])
+    refs_line = next(ln for ln in block.splitlines() if ln.startswith("For more detail read:"))
+    assert refs_line == "For more detail read: ok"
+    assert "7" not in refs_line
+    # Scoped render (the row is retained).
+    outcome = bs.build_scoped_blueprint_block(
+        [SYN_CORE, row], SYN_QUERY, agent_meta=TOOL_LESS, full_block_chars=None
+    )
+    assert outcome.scoped
+    scoped_refs_line = next(
+        ln for ln in outcome.text.splitlines() if ln.startswith("For more detail read:")
+    )
+    assert scoped_refs_line == "For more detail read: ok"
+    assert "7" not in scoped_refs_line
+    # CONTROL: two string refs render BOTH in both renderers.
+    row2 = SimpleNamespace(
+        id="r2", name="MixedRefs2", kind="area", score=0.5,
+        content="zebraquark marmalade uniqueness handler detail.",
+        file_refs=["ok", "two"], tags=[],
+    )
+    block2 = cm._build_blueprint_full_block([row2])
+    refs_line2 = next(ln for ln in block2.splitlines() if ln.startswith("For more detail read:"))
+    assert refs_line2 == "For more detail read: ok, two"
+    outcome2 = bs.build_scoped_blueprint_block(
+        [SYN_CORE, row2], SYN_QUERY, agent_meta=TOOL_LESS, full_block_chars=None
+    )
+    assert outcome2.scoped
+    scoped_refs_line2 = next(
+        ln for ln in outcome2.text.splitlines() if ln.startswith("For more detail read:")
+    )
+    assert scoped_refs_line2 == "For more detail read: ok, two"
