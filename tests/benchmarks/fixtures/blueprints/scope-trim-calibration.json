@@ -1,6 +1,6 @@
 {
   "artifact": "blueprint scope-trim calibration (Phase 1a, T3b)",
-  "created_at": "2026-11-30T07:37:23+00:00",
+  "created_at": "2026-11-30T09:25:15+00:00",
   "frozen_tau": 0.7,
   "scorer_id": "minmax-bm25-paragraph-v1",
   "scorer_description": "min-max normalised BM25 per AREA paragraph (Core excluded), mirroring daemon/services/blueprint_matcher.py:342-363; additive +0.30 file_refs boost on paragraphs with lexical evidence; capped at 1.0; tokenizer and BM25 mirror daemon/services/skill_search_service.py:201-290.",
@@ -13,7 +13,7 @@
   },
   "tuning_set": {
     "corpus_manifest_path": "tests/benchmarks/fixtures/task_texts/manifest.json",
-    "corpus_manifest_sha256": "53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60",
+    "corpus_manifest_sha256": "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377",
     "corpus_entries": 28,
     "corpus_order": "manifest order",
     "fixture_path": "tests/benchmarks/fixtures/blueprints/real-matched-set.json",
@@ -502,7 +502,7 @@
       "blueprint_row_id",
       "blueprint_id_in_text"
     ],
-    "note": "The measurement corpus and fixture this artifact describes are SCRUBBED: identifiers, ports and UUIDs are replaced by placeholders (<project-uuid>, <port>, <worktree>, <blueprint-id>); internal project vocabulary is RETAINED DELIBERATELY because it is the measurement signal the blueprint scoper matches against. The corpus is kept IN-TREE (not moved out-of-tree) because an out-of-tree fixture makes the suite non-reproducible on a plain clone - the same defect class the Reviewer blocked on (a committed test hardcoding a worktree prefix, failing wholesale outside this box).",
+    "note": "The measurement corpus and fixture this artifact describes are SCRUBBED: identifiers, ports and UUIDs are replaced by placeholders (<project-uuid>, <port>, <worktree>, <blueprint-id>); internal project vocabulary is RETAINED DELIBERATELY because it is the measurement signal the blueprint scoper matches against. The corpus is kept IN-TREE (not moved out-of-tree) because an out-of-tree fixture makes the suite non-reproducible on a plain clone - the same defect class the Reviewer blocked on (a committed test hardcoding a worktree prefix, failing wholesale outside this box).  Manifest header re-pin (2026-11-30, Cycle 2a): the manifest gained a top-level `excerpt_semantics` documentation key; all 28 `.txt` texts, their per-entry digests, the frozen tau (0.70) and every sweep/band number are UNCHANGED. Only the manifest file bytes (and therefore its sha256) changed.",
     "rationale_for_in_tree": "Reproducibility on a plain clone: an out-of-tree fixture breaks the suite for every clone that lacks the fixture path."
   }
 }

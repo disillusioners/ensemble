@@ -54,6 +54,7 @@ import json
 import os
 import statistics
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -120,9 +121,14 @@ try:
             f"(FLOOR_TOKENS={RULE1_FLOOR_TOKENS}, FLOOR_CHARS={RULE1_FLOOR_CHARS}, "
             f"BLUEPRINT_SCOPE_ENV={SCOPE_SWITCH!r})"
         )
-except ImportError:
-    # PRE-1a tree: the scoper does not exist. Use the frozen literals; the
-    # self-check is SKIPPED (reported as None), not silently assumed.
+except ModuleNotFoundError as exc:
+    # PRE-1a tree: ONLY the scoper module itself may be absent. A renamed
+    # constant raises ImportError (not caught here) and a broken transitive
+    # dependency raises ModuleNotFoundError with a DIFFERENT name — both must
+    # propagate instead of being conflated with "pre-1a tree".
+    if exc.name not in ("daemon", "daemon.services", "daemon.services._blueprint_scope"):
+        raise
+    # Use the frozen literals; the self-check is SKIPPED (reported as None).
     SCOPE_SWITCH = _FALLBACK_SCOPE_ENV
     RULE1_FLOOR_TOKENS = _FALLBACK_FLOOR_TOKENS
     RULE1_FLOOR_CHARS = _FALLBACK_FLOOR_CHARS
@@ -141,11 +147,13 @@ REAL_SET_FIXTURE_ROWS = 5
 
 #: The COMMITTED task-text corpus manifest (plan §8c). Pinned so the corpus
 #: identity — not just its per-entry digests — is part of every receipt.
-CORPUS_MANIFEST_SHA256 = "53115781cde0c1eedac57442d152ba896c736c8025790bd7261009cf6217fd60"
+#: Cycle 2a: header gained `excerpt_semantics`; all 28 .txt texts unchanged.
+CORPUS_MANIFEST_SHA256 = "ff950bf041717cc7c480cd1700a3fc2a9ffb9f6f6b6169279f2e53610498f377"
 
 #: The COMMITTED τ-calibration artifact (AC13 (i)). Its sha256 rides every
 #: receipt so a calibration drift is visible without re-deriving τ.
-CALIBRATION_SHA256 = "791b164d0143b01381d03fb531dc9409714168a581c0b115a4dcc938209a7282"
+#: Cycle 2a re-pin: its tuning_set.corpus_manifest_sha256 now matches above.
+CALIBRATION_SHA256 = "93bbb235b796e020361c9cb377774cf68ff2c8ed755a34276de0edde006c3451"
 CALIBRATION_PATH = (
     _REPO_ROOT / "tests" / "benchmarks" / "fixtures" / "blueprints" / "scope-trim-calibration.json"
 )
@@ -1096,10 +1104,14 @@ def measure_all(
         "serialization": "json.dumps(sort_keys=True, separators=(',', ':'))",
         "tiktoken_version": tiktoken.__version__,
         "python": sys.version.split()[0],
-        "context_messages_file": context_messages_file,
-        "repo_root": str(_REPO_ROOT),
-        "import_guard_expected_prefix": import_guard_prefix,
-        "import_guard_stale_prefixes": list(stale_prefixes),
+        # AC11 (leader ruling): stamp the REPO-RELATIVE module path + the SHA256
+        # of the ACTUAL resolved file under test + a worktree boolean. No
+        # absolute host path is written; runtime assert_import_guard is the proof.
+        "context_messages_module_path": "daemon/services/context_messages.py",
+        "context_messages_sha256": (
+            sha256_file(Path(context_messages_file)) if context_messages_file else None
+        ),
+        "tree_under_test_is_worktree": (_REPO_ROOT / ".git").is_file(),
         "import_guard_passed": True,
         "mode": mode,
         "blueprint_legs_progressive": blueprint_legs_progressive,
@@ -1128,8 +1140,26 @@ def measure_all(
 
 
 def _write(path: Path, payload: dict[str, Any]) -> None:
+    """Write a receipt ATOMICALLY — a failed write never corrupts a receipt.
+
+    The temp file lives in the target's own directory so ``os.replace`` is a
+    same-filesystem atomic rename (and inherits the directory's permissions).
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -1239,13 +1269,9 @@ def _print_1a_summary(snapshot: dict[str, Any], label: str) -> None:
     print(
         "import guard:",
         "PASS" if basis.get("import_guard_passed") else "FAIL",
-        f" context_messages={basis.get('context_messages_file')}",
-    )
-    print(
-        "expected prefix:",
-        basis.get("import_guard_expected_prefix"),
-        " stale prefixes:",
-        basis.get("import_guard_stale_prefixes"),
+        f" module={basis.get('context_messages_module_path')}",
+        f" sha256={basis.get('context_messages_sha256')}",
+        f" is_worktree={basis.get('tree_under_test_is_worktree')}",
     )
     pin = snapshot.get("blueprint_synthetic_pin", {})
     print(
@@ -1404,9 +1430,27 @@ def main(argv: list[str] | None = None) -> int:
     # ---- M9: slim an existing receipt with the SAME writer transform --------
     if args.slim_existing:
         target = Path(args.slim_existing).expanduser().resolve()
-        before = target.stat().st_size
-        payload = json.loads(target.read_text(encoding="utf-8"))
-        _write(target, slim_snapshot(payload))
+        if target.name in ("phase0_baseline_tokens.json", "phase0_current_tokens.json"):
+            if not args.force:
+                print(
+                    f"REFUSING to slim the IMMUTABLE phase0 receipt {target} — pass --force",
+                    file=sys.stderr,
+                )
+                return 6
+        try:
+            before = target.stat().st_size
+            payload = json.loads(target.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict) or not {
+                "basis",
+                "schema_tokens_per_role",
+            }.issubset(payload):
+                raise ValueError(
+                    "expected a snapshot dict carrying 'basis' and 'schema_tokens_per_role'"
+                )
+            _write(target, slim_snapshot(payload))
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"--slim-existing FAILED: {exc}", file=sys.stderr)
+            return 4
         after = target.stat().st_size
         print(f"slimmed {target}: {before} -> {after} bytes")
         return 0
@@ -1441,18 +1485,20 @@ def main(argv: list[str] | None = None) -> int:
     # The 7th switch (plan §9) joins the forced tuple.
     os.environ[SCOPE_SWITCH] = forced
 
-    # ---- the scope-seam task text -------------------------------------------
+    # ---- the scope-seam task text + measurement -----------------------------
     # Overrides win; the default is the single DEFINED corpus[0] query (M9/R2).
-    if args.scope_query is not None:
-        scope_query = args.scope_query
-        scope_query_source = "--scope-query"
-    elif args.scope_query_file:
-        scope_query = Path(args.scope_query_file).expanduser().read_text(encoding="utf-8")
-        scope_query_source = f"--scope-query-file {args.scope_query_file}"
-    else:
-        scope_query, scope_query_source = _default_scope_query()
-
+    # Resolving the default READS the manifest, so it belongs inside the same
+    # clean-error try as measure_all(): a missing/malformed manifest (or a
+    # CORPUS_MANIFEST_SHA256 mismatch) exits 4 with a message, no traceback.
     try:
+        if args.scope_query is not None:
+            scope_query = args.scope_query
+            scope_query_source = "--scope-query"
+        elif args.scope_query_file:
+            scope_query = Path(args.scope_query_file).expanduser().read_text(encoding="utf-8")
+            scope_query_source = f"--scope-query-file {args.scope_query_file}"
+        else:
+            scope_query, scope_query_source = _default_scope_query()
         snapshot = measure_all(
             scope_query=scope_query,
             scope_query_source=scope_query_source,
@@ -1464,8 +1510,8 @@ def main(argv: list[str] | None = None) -> int:
             mode=mode,
             payload_cache_cleared=_PAYLOAD_CACHE_CLEARED,
         )
-    except FixtureIntegrityError as exc:
-        print(f"FIXTURE INTEGRITY FAILED: {exc}", file=sys.stderr)
+    except (FixtureIntegrityError, ValueError, KeyError, OSError) as exc:
+        print(f"FIXTURE/CORPUS INTEGRITY FAILED: {exc}", file=sys.stderr)
         return 4
 
     pin = snapshot.get("blueprint_synthetic_pin", {})
