@@ -365,8 +365,9 @@ Replaces the monolithic ~25,000-char Blueprint dump with a compact, queryable in
     Full text: blueprint_get(blueprint_id="{blueprint_id}")
   ```
 - **Summary Derivation:** Deterministically derived as `" ".join(bp.content.split())[:200] + "..."`. Zero LLM calls; zero database schema requirements.
-- **Token Budget:** Maximum 5 blueprints matching threshold $\to$ $\le 450$ tokens (well below the 900-token ceiling).
+- **Token Budget:** Maximum 5 blueprints matching threshold $\to$ $\le 450$ tokens (well below the 900-token ceiling). **Measured (Phase 1a amendment, real 5-blueprint set): 512 tok o200k_base / 519 tok cl100k_base** — within the 900-token ceiling.
 - **Tool Pointer:** Points to the existing `blueprint_get(blueprint_id="...")` tool for full on-demand retrieval.
+- **Precondition (Phase 1a amendment):** the pointer is emitted ONLY when the recipient's `tools.allow` grants the `blueprint` category — gate `daemon/services/context_messages.py:2299-2318`, decision branch `:2333`; this gate is **retroactively authorised** by leader decision D3 (it shipped in Phase 0 ahead of this text). Roles WITHOUT `blueprint_get` receive no pointer; they are governed by phase1a-plan.md (task-scoped blueprint paragraphs + a titles-only omitted index). See phase1a-plan.md — the authoritative copy for that contract.
 
 ### 4.2 Blueprint Message ID Architecture (Proposal P4a)
 Current blueprints are injected with `id=None`, causing LangGraph's `add_messages` to assign random UUIDs on each injection, creating stale, duplicate blueprint rows in checkpoint history.
@@ -714,6 +715,9 @@ To guarantee the **Single-Ownership invariant (REJECT-grade)**, every codebase f
   ├── daemon/services/context_messages.py (P3 progressive disclosure text & P1 metadata cap closure)
   ├── daemon/services/skill_identity_dedupe.py (QW4 turn-1 skill dedup pre-exclusion)
   └── daemon/services/skill_search_service.py (adds exclude_ids to search signature)
+
+  Wave 0.5 (Phase 1a: Blueprint scope-trim for tool-less roles)
+  ├── daemon/services/context_messages.py (sequential edit: Phase 1a scope-trim branch wiring — owner Phase 1a; sequential over Phase 0 QW3/QW5)
 
   Wave 1 (Phase 1: Compactor, History & Identity)
   ├── daemon/tools/_compactor_constants.py (new module: shared marker constants)
