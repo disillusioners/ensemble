@@ -96,6 +96,8 @@ How should project blueprints (~25,000 chars / ~6,240 tokens) be surfaced into a
 | **C: Ephemeral Rebuild** | Low (Rebuilt per turn) | Med (Avoids checkpoint accumulation) | Low (Context churn across turns) | Low (Breaks prompt caching if prefix varies) | Med | **Reject:** Churns prompt-cache prefix; violates byte-stability invariant. |
 | **D: Progressive + Stable ID (Winner)** | Med (Deterministic ID + index template) | **High (≤450 tokens index, 85%+ reduction)** | Med-High (Deterministic, clean tool handoff) | Med-High (Observed-ID guard prevents ValueError) | **High (6,240 $\to$ <900 tokens per agent)** | **ADOPT:** Radical token reduction, zero checkpoint bloat, full text available on demand. |
 
+**Row D (P3) — RATIFIED + IMPLEMENTED (Phase 0):** the "≤450 tokens index" / "<900 tokens per agent" cells are **superseded by measurement — 512 tok o200k_base / 519 tok cl100k_base** for the compact index (real 5-set); the tool-presence precondition (pointer only for roles whose `tools.allow` grants `blueprint`) and the tool-less-role path are governed by **phase1a-plan.md** (the authoritative copy).
+
 **Row A — RATIFIED + IMPLEMENTED (Phase 0):** the monolithic cost is the measured **6,905 tok o200k_base / 6,864 tok cl100k_base** full block across **53 of 55 receivers** (persistent — re-paid every turn), replacing the ~6.2k / 55-of-57 estimate. **Row D (P3) — RATIFIED + IMPLEMENTED (Phase 0):** the compact index is emitted **only for roles whose `tools.allow` grants the `blueprint` category** (tool-presence precondition — `context_messages.py:2299-2318`, branch `:2333`); roles without it are governed by Phase 1a (phase1a-plan.md).
 
 ---

@@ -1,0 +1,359 @@
+{
+  "_provenance": {
+    "source_table": "project_blueprints",
+    "source_project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+    "source_file": "/tmp/wanderer-tc-p1a/bp_rows.json",
+    "source_sha256": "3185fcf5de38d6528c80753f97d75ae1203c67b700a224ef320dbcc41272ceda",
+    "export_time": "2026-11-30T02:59:58.067219+00:00",
+    "row_count": 5,
+    "row_selection": [
+      {
+        "name": "Core Architecture",
+        "kind": "core",
+        "matched_score": 1.0,
+        "content_chars": 4067,
+        "file_refs_count": 24
+      },
+      {
+        "name": "Designer Agent & OD Plugin Integration",
+        "kind": "area",
+        "matched_score": 0.52,
+        "content_chars": 6442,
+        "file_refs_count": 34
+      },
+      {
+        "name": "Pause/Resume Report Delivery",
+        "kind": "area",
+        "matched_score": 0.49,
+        "content_chars": 3445,
+        "file_refs_count": 12
+      },
+      {
+        "name": "Frontend Architecture",
+        "kind": "area",
+        "matched_score": 0.48,
+        "content_chars": 3341,
+        "file_refs_count": 17
+      },
+      {
+        "name": "Self-Upgrade Pipeline (Shell Substrate)",
+        "kind": "area",
+        "matched_score": 0.48,
+        "content_chars": 5390,
+        "file_refs_count": 35
+      }
+    ],
+    "scores": [
+      1.0,
+      0.52,
+      0.49,
+      0.48,
+      0.48
+    ],
+    "extraction": "5 matched rows selected by name from the read-only wanderer export; the full 56-row export is NEVER committed (4 non-matched rows carry host/credential strings).",
+    "scrub": {
+      "value_shaped_patterns": [
+        "ipv4",
+        "cred_url",
+        "aws_key",
+        "pem_block",
+        "long_hex",
+        "long_base64_token",
+        "secret_assignment"
+      ],
+      "hits": 0
+    },
+    "fixture_sha256_note": "sha256 of this file is pinned by the 1a plan (AC10/AC11)."
+  },
+  "blueprints": [
+    {
+      "id": "57b11153-5f77-49af-b24e-749fb0d44082",
+      "slug": "core",
+      "name": "Core Architecture",
+      "kind": "core",
+      "version": 9,
+      "is_active": true,
+      "status": "published",
+      "content": "agents-ensemble is a persistent multi-agent daemon on LangGraph. Agent definitions live under `agents/{name}/`; `meta.json` supplies tools, team membership, innate skills, and paths; dynamic-skill agents add `skill-set.yaml`. Agent prompt artifacts (soul, rule, workflow, tools_note, memory, growth) are DB-versioned, not file-written: runtime writes are refused at two `daemon/tools/filesystem.py` sites by `daemon/tools/prompt_artifacts.py` `check_write`; edits run through a DB state machine with a HUMAN-SESSION-ONLY approval lane (contract: `agent-prompt-versioning`).\n\n`daemon/manager.py` coordinates lifecycle, repositories, queues, source adapters, MCP/OpenCode resources, tool construction, and Graph assembly. `daemon/graph.py` builds the execution graph with middleware slots for context injection, report framing, tool throttling, loop repair, and compaction; the loop breaker flags repeated tool-call patterns (threshold three), replacing looping history with a repair summary.\n\nJobs expose a four-value `AdmissionState` — `QUEUED`, `ACTIVE`, `DONE`, `DEAD`. `daemon/services/job_state_machine.py` defines valid transitions: retry, dead-letter, replay, cancel, post-commit re-arm.\n\nPostgreSQL is primary; repositories retain SQLite compatibility. LangGraph checkpoints normalize through `daemon/checkpoint_adapter.py`; retention is bounded by `CHECKPOINT_TTL_HOURS` (168h) and swept every 24h. That window also bounds **Agent Snapshot capture availability**: capture must finish before cleanup erases the checkpoint.\n\n`daemon/migrations/versions/` is the schema-audit trail: ordered, checksummed SQL migrations. **Every new SQLModel table requires its own `*.sql` file** there — the file is the persistent record (the runner is SQLite-only); 119 files, zero exceptions.\n\n`daemon/sources/` implements pluggable external message sources via normalized messages and adapter contracts; circuit breakers and token-bucket rate limiters isolate external failures, and dispatch uses bounded per-user locks. `daemon/tools/` combines per-instance factories with a documentation and category registry; authorization helpers fail closed. Dynamic Skill, Blueprint, RAG, MCP, Governor, Snapshot, and Plane Sync stay modular; Plane sync mirrors projects one-way (E→P), never raising. The Skill Bank is a separate template store, isolated from evolution lineage, embeddings, triggers, and metrics. A tier-2 plugin subsystem has its own `plugin-subsystem` blueprint.\n\n**Pause-First Then Quiesce.** A feature needing a quiescent instance runs `pause_instance_cascade` FIRST (`instance_lifecycle.py`), then quiesce, mutate, resume. Pause cancels the in-flight graph task; LangGraph checkpoints at node boundaries, freezing the turn. Resume is DB-only (`PAUSED → RUNNING`); the next dispatch with `is_retry=True` resumes from checkpoint. Pause-cancelled tasks stay `PROCESSING`, not `FAILED`; `CancellationReason` discriminates pause from shutdown.\n\n**Reuse, Revive, Scoping.** `send_message` to a `COMPLETED`, `TERMINATED`, `ERROR`, or `FAILED` instance revives it — auto-transitioning to `RUNNING` and reusing the checkpoint (`instance_messaging.py:2432` carve-out). Paused instances are exempt; dependency watchers re-arm for the revived child. The send enforces no parent-ownership check; scoping is tool-layer: a team-membership gate (`instance.py:3194` → `_auth.py:89`), while `_validate_subtree_target` (`instance.py:1909`) covers subtree READ tools only. `instances.parent_id` is permanent for the child row; `instance_hierarchy` rows are transient, so lineage survives revive.\n\n**Task-Context Truncation.** The `context` dict passed to `send_message` is truncated at the TOOL layer before injection: `_TASK_CONTEXT_MAX_CHARS = 4000` (`instance.py:116`), enforced by `_format_task_context`, which appends `[... truncated, N chars total]`. The text reaches the recipient as a HumanMessage stamped `injected_message=True` and `context_kind=\"task_context\"` (`instance_messaging.py:5058`). A large artifact cannot be relayed verbatim — stage it to a file, pass the PATH.",
+      "file_refs": [
+        "agents/",
+        "daemon/manager.py",
+        "daemon/graph.py",
+        "daemon/services/job_state_machine.py",
+        "daemon/repositories/job_queue/models.py",
+        "daemon/checkpoint_adapter.py",
+        "daemon/constants.py",
+        "daemon/migrations/versions/",
+        "daemon/sources/",
+        "daemon/tools/",
+        "daemon/tools/filesystem.py",
+        "daemon/tools/prompt_artifacts.py",
+        "daemon/tools/inner_soul.py",
+        "daemon/services/instance_lifecycle.py",
+        "daemon/services/instance_messaging.py",
+        "daemon/tools/instance.py",
+        "daemon/tools/_auth.py",
+        "daemon/cancellation.py",
+        "daemon/repositories/dependency_bus/repository.py",
+        "daemon/repositories/instance/models.py",
+        "daemon/repositories/skill/skill_bank_repository.py",
+        "daemon/services/plane_sync_service.py",
+        "daemon/clients/plane_http_client.py",
+        "daemon/plugin_subsystem/"
+      ],
+      "tags": [
+        {
+          "kind": "layer",
+          "value": "daemon"
+        },
+        {
+          "kind": "layer",
+          "value": "lifecycle"
+        },
+        {
+          "kind": "layer",
+          "value": "persistence"
+        },
+        {
+          "kind": "layer",
+          "value": "migrations"
+        },
+        {
+          "kind": "layer",
+          "value": "prompt-governance"
+        }
+      ],
+      "matched_score": 1.0
+    },
+    {
+      "id": "e0c3235f-de35-480e-bd82-0948f9c2970e",
+      "slug": "designer-agent-od-plugin-integration",
+      "name": "Designer Agent & OD Plugin Integration",
+      "kind": "area",
+      "version": 10,
+      "is_active": true,
+      "status": "published",
+      "content": "**Designer.** Vision lane; team_members [\"worker\",\"sketcher\",\"critic\"]; ZERO od.* tools; pixels/compare via agent-backed \"image\"/\"design\" categories (_auth.py:35-50); spawns gated by team_members; Allow \"view-views\".\n\n**OD Plugin (tier-3).** Path-Model B+C, C-dominant; pin open-design-v0.24.1 (plugins/opendesign/MANIFEST.yaml); GENERIC tier-2 = sibling blueprint. Four ports od.compose_brief/generate/lint/save.v1 via build_default_port_registry() + ADAPTER_CLASS_TABLE (port_registry.py:724), bound as od.* StructuredTools. Wall cap 600.0; OpenDesignMCP builtin + install skill retired. Budget DEFAULT_MAX_TOKENS=200000 at FOUR sites — ports.py:59 canonical, OPERATIVE raw.get fallback generate.py:1444 + clamps :1448-1450; dict args_schema injects NO default. builtin_servers/__init__.py: webfetch/context7/plane; boot sweep deactivates registry-absent is_builtin=True only.\n\n**Gates.** _gate_html (generate.py:535): empty→empty_response; finish_reason≠\"stop\"→truncation_detected; missing </html>/</body>→missing_artifact_marker; \"length\" → ONE re-attempt. od.lint: EOF tag-balance (_parse5_eof_gate) + R3/R7. Ceiling self-termination SILENT; thinking-budget → ZERO HTML; green lint ≠ complete.\n\n**ODSP Closeout.** compose_dict (compose_brief.py:158) → od.generate.inputs_schema.prompt; OPENAI_MODEL_VISION-first (OPENAI_MODEL never read); missing BYOK → byok_not_configured; SSRF/OD_ALLOWED_INTERNAL_HOSTS live OD-daemon-side. Proxy has NO 120s read timer; CF kills buffered responses — fix = consumer-side streaming; async submit→poll PARKED (.agents/shared/planning/od-generate-async-poll/). _consume_chat_stream drains SSE behind fail-closed \"text/event-stream\" gate — ZERO chunks non-SSE; reasoning_content separate; drain to EOF.\n\n**Sketcher Lane (sole generation).** agents/sketcher/meta.json: vision, leaf, allow four od.* + image + dynamic-skill; agents/critic/meta.json: vision, leaf, allow read_file/image/design, deny incl. image_save. Pipeline designer → sketcher → critic; plan .agents/shared/planning/designer-critic-orchestration/. Critical lane = send_message + END-TURN; no invoke_agent_and_wait — synchronous waits need ≥660s (300s default trims; daemon/utils.py:678). Generation stays tool-internal: invoke_raw_with_failover with the RAW llm_config dict (base_url_backup never stripped — stripping kills failover); max_retries=0; factory rereads current_failover_url() per attempt.\n\n**Verdict contract.** Blocks parse ANCHORED `^verdict:\\s*(pass|needs-revision)\\s*$`; parse-fail re-dispatches the CRITIC, never the generator. `pinned_spec_sha` is MANDATORY from the dispatch envelope (agents/critic/workflow.md:41, Amendment 4) — GIT-BLOB SHA-1 of design-spec.md minus status/pin lines (designer pins at freeze); tooling must reproduce git hash-object, NOT plain sha1/sha256 (.agents/tester/RESULTS/2026-10-11-designer-pipeline-dev-e2e.md:56). Severity THREE tiers — [CRITICAL] blocks, [ADVISORY] rides, [BRIEF-LEVEL] → brief inputs; `truncated: true` = generation retry, not quality fault. Round-3 advisory-only (≤3-round cap) → accept-with-disclosure: `[REVIEW-CAVEAT]` on spec + `review_caveat:` on brief entry (agents/designer/rule.md:78, workflow.md:129) — logged, verdict line never suppressed; critical at cap → escalate-only. `round_count` pins per page in shared_meta_kv at first dispatch, RE-BOUND on revival, NEVER reset — resets re-open spent rounds. Conformance: drift fails closed; facade = TOOL_REQUIRED_AGENTS + closure factory + invoke_agent_and_wait + reuse stamp; resources via skill (opendesign.list_systems), not MCP.\n\n**Designer→Developer handoff contract.** Triggered on designer-sourced tasks. The implement-brief carries `design_artifacts` — rows of {`path` (repo-relative canonical `mockups/` path), `kind` html-mockup|text-mockup|render, `ac_refs`, `od_url` (provenance-only), `lint` pass|fail-N|n/a} — plus `mockup_lane: opendesign|text`. Developer (v1 implementer + v2 dispatcher) gates on the spec front-matter `status: approved` AND a matching brief `pinned_spec_sha`: escalate on mismatch; SHA ABSENCE counts as mismatch ONLY on re-conformance (absence on new/amend is not). It implements/relays the pack-mapped ACs (`Validation: pack <name>; static: grep <pattern>`) and honors `token_change_set` / `blast_radius` / `do_not_touch`. Canonical artifacts: `.agents/shared/planning/{feature}/design/design-spec.md`, `design/mockups/`, `frontend/design-tokens/` (contract-designated; ABSENT on the current tree — verified). Return: `design_artifacts_consumed` + §4.2 edge fields (commit_sha, diff_stat, pages_changed, conformance_iter, capture paths). Non-trivial UI (layout shift, new tokens, a11y) flags BACK to leader so the designer re-engages. `pinned_spec_sha` = the same GIT-BLOB SHA-1 as the verdict edge (git hash-object, NOT plain sha1/sha256). Semantics live in THREE files edited atomically: arch §4.5 (`.agents/shared/planning/designer-agent/architecture-recommendation.md`), `agents/developer/workflow.md`, `agents/developer[v2]/workflow.md`. OD HTML is written through to the repo `mockups/` dir AT GENERATION TIME (`od.save`; one inline HTML per call — NO read-back tool among the four od.* ports).\n\n**Foot-guns.** od.save resolves against the DAEMON CWD (no project_root → Path.cwd(), plugin_tool_factory.py:280; save.py:67): sandbox/E2E writes land in the REAL repo .agents/shared/planning/. Envelope `html` = RAW completion: plan-prose may precede DOCTYPE (~885 chars observed), epilogue after; extraction is the SKETCHER's job; `usage` reports 0, never budget from it.\n\n**Visual/artifact.** tmp_images (provenance; normal/protected); view_link /views/<root>/<path> MAX_SERVED_BYTES=32 MiB (live_views.py); tokens = plugin DATA — 154 brands under plugins/opendesign/copy_freely/design-systems/<brand>/; .agents/shared/design/ forbidden.\n\n**KMS-Lite.** LANE-1 __KMS_REF__ handle — transient, drains on restart (kms_lite.py:75); LANE-2 __KMS_ENV__ env-ref restart-durable, resolved at stdio spawn (kms_resolver.py). kms_attach exactly-one-of; mcp_set_env non-secret; ens_env_read = live os.environ (BYOK).\n\n**Corrections & namespaces.** MCP routes: /api/mcp-servers/...; skill bodies agents/{agent}/skills-template/{name}.md (seed_agent keys off skill-set.yaml); capabilities.yaml: CLASS name, get_by_name: SERVER name; KMS regexes are STRINGs — rebuild + .fullmatch(); THREE id strings — port_id \"od.generate\", adapter_id \"opendesign.generate.v1\", tool name \"od.generate\".",
+      "file_refs": [
+        "agents/designer/meta.json",
+        "agents/designer/workflow.md",
+        "agents/designer/rule.md",
+        "agents/designer/skill-set.yaml",
+        "agents/sketcher/meta.json",
+        "agents/critic/meta.json",
+        "agents/critic/workflow.md",
+        "daemon/plugin_subsystem/port_registry.py",
+        "daemon/plugin_subsystem/plugin_tool_factory.py",
+        "daemon/plugin_subsystem/opendesign/generate.py",
+        "daemon/plugin_subsystem/opendesign/ports.py",
+        "daemon/plugin_subsystem/opendesign/lint.py",
+        "daemon/plugin_subsystem/opendesign/compose_brief.py",
+        "daemon/plugin_subsystem/opendesign/save.py",
+        "daemon/tools/_tool_registry.py",
+        "daemon/tools/_auth.py",
+        "daemon/tools/infra.py",
+        "daemon/tools/ens_env_tools.py",
+        "daemon/mcp/builtin_servers/__init__.py",
+        "daemon/manager.py",
+        "daemon/routers/mcp_servers.py",
+        "daemon/api.py",
+        "daemon/services/live_views.py",
+        "daemon/services/kms_lite.py",
+        "daemon/services/kms_resolver.py",
+        "daemon/services/env_key_policy.py",
+        "daemon/services/capability_resolver.py",
+        "daemon/utils.py",
+        "plugins/opendesign/MANIFEST.yaml",
+        "plugins/opendesign/copy_freely/design-systems/",
+        "tests/unit/plugin_subsystem/test_od_generate_streaming.py",
+        ".agents/shared/planning/designer-critic-orchestration/",
+        ".agents/shared/planning/od-generate-async-poll/",
+        ".agents/tester/RESULTS/2026-10-11-designer-pipeline-dev-e2e.md"
+      ],
+      "tags": [
+        {
+          "kind": "domain",
+          "value": "designer-agent"
+        },
+        {
+          "kind": "domain",
+          "value": "od-plugin"
+        },
+        {
+          "kind": "domain",
+          "value": "opendesign"
+        },
+        {
+          "kind": "domain",
+          "value": "sketcher-lane"
+        },
+        {
+          "kind": "domain",
+          "value": "image-generation"
+        },
+        {
+          "kind": "domain",
+          "value": "plugin-subsystem"
+        },
+        {
+          "kind": "domain",
+          "value": "kms-lite"
+        },
+        {
+          "kind": "domain",
+          "value": "handoff-contract"
+        }
+      ],
+      "matched_score": 0.52
+    },
+    {
+      "id": "0331b1d5-d9a6-4b36-a402-c30c1c0ac3a6",
+      "slug": "pause-resume-report-delivery",
+      "name": "Pause/Resume Report Delivery",
+      "kind": "area",
+      "version": 4,
+      "is_active": true,
+      "status": "published",
+      "content": "**Report Delivery Recovery Subsystem (RDRS).** Recovers completed-child reports that failed to deliver (pre-fix paused-parent/zombie-task failure, incident 6c631666, fix 2399da2e). Detection signature `instances.status=running + task COMPLETED + report_injections count=0` is a recovery-lane input, not a fail-state.\n\n**Six-lane sweep** (dependency order; lane dispatch at `daemon/services/report_delivery_recovery.py:720-768`): (1) **deferred** — DEFERRED rows, non-terminal parents. (2) **no_row_backstop** — anchor-less admission for the post-wipe window; sole writer of `deferred_reason='RESUME_ROUTER'` (:946-951, 300s interval); `find_completed_children_without_delivery` at :1380. (3) **pending_age** — PENDING never-stamped (retry=0). (4) **recovery_retry** — PENDING stamped-stale. (5) **orphan** — terminal-parent obligations; revival-first (`instance_messaging.py:1486-1510`), logged, never silent. (6) **stuck_wake** — crash-straddle heal: PENDING marker + ready wake (`mq.status='ready'`) + dead-worker RUNNING wake task, heartbeat stale >90s. Detection `find_stuck_wake_candidates` (`report_injection/repository.py:1974`); heal = `force_cancel_and_schedule_retry` (`task/repository.py:5350`, atomic UPDATE guard) — the retry task carries no `worker_id`, so the per-instance busy guard no longer matches and the worker pool claims it.\n\n**LANE-6 EXCEPTION** (sanctioned `report_delivery_recovery.py:68-82`): `_run_stuck_wake_lane` is the ONE sanctioned direct `manager.enqueue_message(parent, source=\"system:wedge-resolve\", priority=1)` caller from the sweep thread; it auto-resumes WAITING_CHILDREN→RUNNING (`instance_messaging.py:1968`). Rationale: `_process_child_completion_and_notify_parent` short-circuits on the FROZEN idempotency guard (`child_reports.py:2773-2787` → `idempotency_skip` before wake-row mint) — it is an artifact-minting primitive, not a wake mechanism. Sweep→loop bridge: `asyncio.run_coroutine_threadsafe(...).result(timeout=8.0)`.\n\n**ID-semantics split (load-bearing).** `MessageQueue.message_id` ≠ `report_injection.child_message_id` (LangChain BaseMessage.id vs queue id); stuck-wake correlation MUST use colon-anchored `mq.source LIKE 'internal_report:' || child_instance_id || ':%'` (`report_injection/repository.py:2135`), never an id-join.\n\n**Write-once obligation invariant.** Partial unique index `uq_report_injections_oblig_triple` on `(parent_instance_id, child_instance_id, child_message_id)` WHERE state IN ('PENDING','DEFERRED') = exactly-once across concurrent recovery actors. Pre-artifact DEFERRED markers via `_shielded_marker()` (FM-11: `asyncio.shield` wrapped INSIDE `async def _shielded()`). `report_message_id` nullable; SAVEPOINT `begin_nested()` around the racing INSERT only; state enum UPPERCASE TEXT. Manager resume-router only transitions DEFERRED→PENDING (guarded UPDATE, rowcount=0 → skip). INFO `ensure_deferred no-op` = benign concurrent-terminal race.\n\n**Kill-switch.** `ENSEMBLE_REPORT_DELIVERY_RECOVERY_LANE_STUCK_WAKE` (`daemon/config.py:1628-1650`), default ON; OFF restores pre-fix behavior (parent stays wedged until stale-task recovery elapses).\n\n**Open bugs / guards.** Legacy-SQLite migration column-swap (`20260819_000001`); `claim_for_task_delivery(None)` TypeError on NULL-keyed PENDING. Regression guard `tests/integration/test_boot_report_recovery.py::TestBootSmokeRegression` (~25 init-body attrs; py_compile/mock tests cannot catch init-splice regressions).",
+      "file_refs": [
+        "daemon/services/report_delivery_recovery.py",
+        "daemon/services/message_processing_pipeline.py",
+        "daemon/services/child_reports.py",
+        "daemon/services/instance_messaging.py",
+        "daemon/repositories/report_injection/repository.py",
+        "daemon/repositories/task/repository.py",
+        "daemon/routers/recovery.py",
+        "daemon/write_pause_guard.py",
+        "daemon/manager.py",
+        "daemon/config.py",
+        "daemon/migrations/versions/20260819_000001_report_injections_deferred_marker.sql",
+        "tests/integration/test_boot_report_recovery.py"
+      ],
+      "tags": [],
+      "matched_score": 0.49
+    },
+    {
+      "id": "8fa739e3-7665-4295-b39a-c6c3c1b9a4d8",
+      "slug": "frontend-architecture",
+      "name": "Frontend Architecture",
+      "kind": "area",
+      "version": 11,
+      "is_active": true,
+      "status": "published",
+      "content": "Angular 21 standalone app at frontend/src/app/; services own WritableSignal<T>, components read via getters + effect(); routes lazy-load (app.routes.ts); Material/CDK 21; zoneless (single detectChanges() flow).\n\n[Permanent Chat tab] TabStateService seeds non-closable ALL_TAB+CHAT_TAB; activeSpecialTabId sentinel; Chat drives sticky polling (source=chat -> CHAT_SOURCE_TYPES BE-side); getProjectContext() = activeProjectId() ?? activeSpecialTabId() ?? 'all'; special tabs excluded from restoreState/open-menu.\n\n[Shell & z-index] Ladder single-sourced in app.scss (chat=90, workspace=100, plane=1000); WorkspaceOverlayService is in-memory; opaque app-workspace (z=100) covers app-chat (z=90); Alt+Backquote hide bails in app.ts.\n\n[Capture-and-hold & lazy mount] renderedInstance (chat.component.ts) holds through list-wipe/hide, releasing on id-clear/404/A->B; chat root lazy-mounts via VCR dynamic import; VCR hosts lack _ngcontent scoping; host layout/z-index in styles.scss.\n\n[Capture-phase Esc pattern] A component-scoped @HostListener('keydown.escape') can NEVER receive Esc at page-level focus - document-level key events never traverse the component host. Correct pattern: gated document-level Esc listener registered in CAPTURE phase (document.addEventListener('keydown', handler, true) in the constructor), removed via DestroyRef. CAPTURE is load-bearing, not a detail: CDK's overlay Esc handler runs bubble-phase on the overlay pane and closes menus synchronously (menuClosed fires BEFORE any bubble-phase document listener), so a bubble listener reads an already-decremented open-menu count and double-closes the drawer; capture runs first and sees pre-Esc state. Gate = open-menu counter input (from triggers' menuOpened/menuClosed outputs) plus target-inside-host check, so inside-subtree Esc stays owned by the component-scoped HostListener without double-emitting close. Mutation-verified: flipping capture->bubble red-lines exactly the drawer sequencing test.\n\n[Jest/proxy harness] Jest ^30.3.0 (frontend/jest.config.js): testMatch **/*.spec.ts, testPathIgnorePatterns e2e/. angular.json serve (port 4199) wires proxyConfig proxy.conf.json: /api + /ws -> localhost:8079; sibling variants proxy.conf.e2e.json (8099), .mock, .snapshots.\n\n[EventSource sites] Five services hold streams - sse, notification, job-sse, workspace, migration (count @ checkout bf4bfde6e, 2026-11-24); no disconnect(); SnapshotService is plain HTTP.\n\n[/snapshots page] Lazy route, gear-menu only (app.ts); page = pages/snapshots/ + components/snapshot-detail-drawer/; R15 toggle API stays /api/settings/snapshot-create (settings.service.ts).\n\n[FE conventions] mat-drawer over->side drops focus trap/Esc/backdrop/focus restoration - compensate with cdkTrapFocus on DRAWER ROOT, component-scoped Esc handling, focus capture-and-restore; assert a11y BEHAVIOR. Constructor effect() flushes on detectChanges(), not bare tick(). Time-based fixtures rot - use relative dates.\n\n[Workspace viewer & timezone picker] Panes flex:1 1 0; min-height:0; timezone picker API-driven (GET /api/settings/timezones -> SettingsService -> timezone-format.ts), fallback Intl.supportedValuesOf(\"timeZone\").\n\n[Polling/backoff pointer] Budget/backoff ramp + pinGap fake-clock discipline live in checkpoint-cleanup.service.ts and its spec/component specs; recover details there.",
+      "file_refs": [
+        "frontend/src/app/app.routes.ts",
+        "frontend/src/app/app.ts",
+        "frontend/src/app/app.scss",
+        "frontend/src/styles.scss",
+        "frontend/src/app/services/tab-state.service.ts",
+        "frontend/src/app/services/workspace-overlay.service.ts",
+        "frontend/src/app/services/settings.service.ts",
+        "frontend/src/app/components/snapshot-detail-drawer/",
+        "frontend/src/app/pages/chat/chat.component.ts",
+        "frontend/src/app/pages/snapshots/",
+        "frontend/src/app/pages/maintenance/checkpoint-cleanup/checkpoint-cleanup.service.ts",
+        "frontend/src/app/utils/timezone-format.ts",
+        "frontend/jest.config.js",
+        "frontend/package.json",
+        "frontend/angular.json",
+        "frontend/proxy.conf.json",
+        "frontend/proxy.conf.e2e.json"
+      ],
+      "tags": [
+        {
+          "value": "frontend"
+        },
+        {
+          "value": "angular"
+        },
+        {
+          "value": "signals"
+        },
+        {
+          "value": "routing"
+        },
+        {
+          "value": "jest"
+        },
+        {
+          "value": "proxy"
+        },
+        {
+          "value": "cdk-overlay"
+        }
+      ],
+      "matched_score": 0.48
+    },
+    {
+      "id": "8c322e56-f6db-44a3-96d8-87ac3a3cffe8",
+      "slug": "self-upgrade-pipeline",
+      "name": "Self-Upgrade Pipeline (Shell Substrate)",
+      "kind": "area",
+      "version": 17,
+      "is_active": true,
+      "status": "published",
+      "content": "Build/stage/promote/rollback of the bare-PyInstaller `ensemble-prod` binary via `$INSTALL_DIR/releases/<ver>/` + relative `current` symlink. `atomic_flip` (`lib.sh:5135`) uses `uname` dispatch: `mv -h -f` (BSD) / `mv -T -f` (GNU), fail-closed else. Gates: livez→readyz→version-verify→300s soak (−60s audit tail); auto-rollback needs `rollback_safe=true`; retention keep-3.\n\n**Plugin-staleness gate — ADVISORY BY DEFAULT.** PRE-mutation, pre-integrity: 1a→1d→1d-sup→1d-ter→1e→1f (`promote.sh:425-446`). `promote_plugin_staleness_check` (`lib.sh:3662`) calls `promote_staleness.py`; verdicts pin-stale/divergence-unresolved/alarm-owner-escalation/staleness-unknown. Default journals `plugin_staleness_observed`+PROCEED; absent from `ALERT_KIND_BY_EVENT`. OPT-IN `PROMOTE_STRICT_STALENESS=1`/`--block-on-stale`→78; override cannot bypass strict. Unevaluable fails closed 78 unless overridden; `PROMOTE_STALENESS_OVERRIDE=1`/`--allow-stale-plugins` journals `plugin_staleness_override`.\n\n**Stage freshness guard.** L1 tip-identity (`stage.sh:195`): HEAD==origin/latest; non-tip→78 non-tip-tree. L2 provenance (`stage.sh:287`): sidecar stamps git_head/git_dirty/artifact_sha256; stage RE-HASHES, never trusts sidecar sha. Refusals provenance-*/stale-provenance/dirty-build/non-tip-tree→78+journaled; override argv-only `--allow-stale-stage`. FE needs `_build_frontend.sh`; bare `npm run build`→provenance-missing.\n\n**Promote/rollback — N-1 machinery.** Trailing `VERSION=<v>` argv→78. Rollback target TWO-source: `OLD_CUR` captured at flip-prep (`promote.sh:606`), live-run primary; auto-rollback `PREV=\"$OLD_CUR\"` (`promote.sh:853`), NOT `journal.previous` (forward-semantic → N-2 walk after halt→rollback→re-promote). `in_flight.displaced_version` stamped = journal.current at txn-open in `journal_open_txn` (`lib.sh:1968`); daemon sweep resolves `previous`→`displaced_version` (`upgrade_journal_sweep.py:2542-2633`, order current→previous→in_flight-clear); launcher boot_sweep writes `previous`. Old-format txns / JSON-null in_flight → HALT-FOR-HUMAN fail-closed — never guess a rollback target. Quarantine clears ONLY by re-staging (`journal_quarantine_clear` `lib.sh:2152`); manual rollback counts toward 3/24h cap (no cooldown); operator lane ignores TARGET rollback_safe; migrations never in pipeline scripts (PG at boot); Live: `ENSEMBLE_UPGRADE_LIVE=1`+`--f2-verified-closed`, `systemctl stop`.\n\n**Journal I/O O(N); helpers barred from boot path.** `journal_read.py` = single-pass O(N) read/RMW replacing O(N²) bash JSON walk family (25 call sites). `JOURNAL_SIZE_GUARD_BYTES=98304` (`lib.sh:1567`): promote refuses, recovery warns+bounded; byte-parity preserved. `launcher.sh` self-contained BY DESIGN — zero python3, never sources `lib.sh`; python journal helpers must NEVER enter boot-critical path; `ledger_check.py` = stdlib-only template.\n\n**Arm-time scripts-dir provenance guard.** Live promote executes whatever `ENSEMBLE_UPGRADE_SCRIPTS_DIR` names (unpinned checkout); since v0.27.15 verifies pinned checkout vs floor (`PIPELINE_SCRIPTS_FLOOR_COMMIT`): stale/non-floor-descendant REFUSES pre-nonce (rc=1→78); non-git WARN-only; git-probe failures (incl. rc=128) REFUSE.\n\n**`pending_op.owner_heartbeat_at` has ZERO writers — BY DESIGN.** Declared (`upgrade_journal.py:1487-1501`), never written; load-bearing freshness = shell `in_flight.last_heartbeat` epoch via splice, sweep hb-FIRST gate (`journal_owner_heartbeat_fresh` `upgrade_journal.py:285-323`, `OWNER_HEARTBEAT_FRESH_S=60` `:160`): hb-fresh⇒alive regardless of pid slot; cgroup deferred; `owner_heartbeat_at or armed_at` fallback comment-only.\n\n**GNU debt + unpinned-scripts coupling.** Open: `_js_count_rollback` BSD-only `date -jur` (`launcher.sh:1227`); `retention_evict` GNU NO-OP (`lib.sh:7361`). CLOSED: `journal_count_rollback` uname dispatch (`lib.sh:2415`). Live promote rides UNPINNED tree (`.env:107` pins dev checkout; payloads ship no scripts/). Release claims→sibling deployment-release-lifecycle.\n\n**Invariants.** Executor cgroup survivorship: `systemd-run --unit=ensemble-upgrade-<run_id> --wait --collect` SERVICE (`upgrade_journal.py:3652`). `ENSEMBLE_SELF_ENV` read-once (`upgrade_tools.py:246`). Boot-epoch amnesty freezes RUNNING at boot+10min. 60s sentinel boot grace (`lib.sh:346-347`). Adoption: `pipeline_settled` gating, `rollback.lock.d` mutex/TERM drill, `.adoption_in_progress`; settle via `_json_field_quoted` (`lib.sh:1090`, `:2838-2847`). Halt-for-human BY DESIGN. Recovery: ordered `previous` gate; `HEARTBEAT_STALE_S=300` (`lib.sh:389`) beside `SWEEP_STALE_S=600` (`lib.sh:362`). `ENSEMBLE_ROLLBACK_SAFE=1` additive-only legitimacy at stage (`stage.sh:380-403`). Ambient `ENSEMBLE_RESTART_UNIT` suppressed. No convergence claim without fresh `/proc/<pid>/cgroup`. `ensemble-live.service` RETIRED on this host. Ghost-refusal: pending-op + GC-pruned line = stale view, not armed op. Manual recovery: before MANUAL RECOVERY commit entry, check history tail for self-committed entry (TERM to SSH pid kills only `systemd-run --wait` client, not payload); precedents carry MICROSECOND timestamps→bespoke appends, never `journal_history_append`.\n\n**Residuals.** `bump_version.py` `uv sync` AFTER edits (`:116`)—post-edit death=partial state; `dev.sh` EXIT-trap FIXED; `_js_run_bounded` (`launcher.sh:2115`) orphaned-sleep leak residual (fix 7957332e detached watcher via `>/dev/null 2>&1`).",
+      "file_refs": [
+        "scripts/upgrade/lib.sh",
+        "scripts/upgrade/stage.sh",
+        "scripts/upgrade/promote.sh",
+        "scripts/upgrade/rollback.sh",
+        "scripts/upgrade/restart.sh",
+        "scripts/upgrade/status.sh",
+        "scripts/upgrade/adopt-unit.sh",
+        "scripts/upgrade/_build_frontend.sh",
+        "scripts/upgrade/executor_family.sh",
+        "scripts/upgrade/journal_read.py",
+        "scripts/upgrade/journal_splice.py",
+        "scripts/upgrade/ledger_check.py",
+        "scripts/stop-ensemble.sh",
+        "scripts/install-dir-guard.sh",
+        "launcher.sh",
+        "dev.sh",
+        "daemon/tools/upgrade_journal.py",
+        "daemon/tools/upgrade_tools.py",
+        "daemon/services/upgrade_journal_sweep.py",
+        "daemon/services/boot_epoch.py",
+        "daemon/services/readiness.py",
+        "daemon/migrations/runner.py",
+        "daemon/plugin_subsystem/promote_staleness.py",
+        "daemon/plugin_subsystem/config_compat_check.py",
+        "tests/test_atomic_flip.sh",
+        "tests/test_release_journal.sh",
+        "tests/test_stop_ownership.sh",
+        "tests/test_supervision_stop_handback.sh",
+        "tests/test_stage_freshness_guard.sh",
+        "tests/test_dev_sh_exit_trap_scope.sh",
+        ".agents/tester/PACKS.md",
+        "scripts/bump_version.py",
+        "docs/runbooks/upgrade-drills.md",
+        "docs/incidents/2026-09-28-promote-cgroup-teardown.md",
+        "uv.lock"
+      ],
+      "tags": [
+        {
+          "kind": "layer",
+          "value": "self-upgrade"
+        },
+        {
+          "kind": "layer",
+          "value": "promote-pipeline"
+        },
+        {
+          "kind": "layer",
+          "value": "stage-freshness"
+        },
+        {
+          "kind": "layer",
+          "value": "rollback"
+        },
+        {
+          "kind": "layer",
+          "value": "gnu-debt"
+        }
+      ],
+      "matched_score": 0.48
+    }
+  ]
+}
