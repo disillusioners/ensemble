@@ -81,7 +81,7 @@
 | **pytest** | the `=== FAILURES ===` header (62 corpus files); the per-failure `_ Test…` name line; the `file:line: in test_…` location line; the **exact assertion line** (`assert …` / `E   AssertionError: …`); every `FAILED <nodeid>` line in the short summary (174 corpus files); the **final counts line** (`N failed, M passed, … skipped/warnings`); the `short test summary info` banner (158 corpus files); `Traceback (most recent call last):` + the exception line; the warnings summary block; **and the bash tool's own `EXIT CODE:` line** (§2.6) |
 | **pytest `--collect-only`** | the **header**; the **final collected-count line**; **ANY collection ERROR block + its traceback + the error summary** VERBATIM (a collection error IS failure signal). The node-id list MAY be replaced by a per-file count summary + an actionable hint (§3.2) |
 | **git diff** | `diff --git a/… b/…` headers; `index <sha>..<sha> <mode>`; hunk headers `@@ -a,b +c,d @@`; `--- a/` / `+++ b/`; `new file mode` / `deleted file mode` / `rename from` / `rename to`; every `fatal:` / `error:` / `warning:` line (5 corpus files). **The `del` / `add` payload is the diff's CONTENT — it must NOT be dropped** (88.5 % of the family's tokens) |
-| **grep** | `Binary file <path> matches`; `grep: <path>: No such file or directory`; `Permission denied`; any match-count summary |
+| **grep** | the match lines `path:line:content` are **PRESERVED VERBATIM — in 1b NO match line is dropped** (the matches-per-file cap mechanism ships but is **default OFF**, so its value is unmeasured ⇒ measured in B2); PLUS `Binary file <path> matches`; `grep: <path>: No such file or directory`; `Permission denied`; any match-count summary |
 | **ls / find** | `No such file or directory`; `Permission denied`; `ls: …` / `find: …` error lines; the `total <N>` count line (real values: `total 80`, `total 80352`) |
 | **ALL families (universal)** | **the bash tool's own `EXIT CODE: {returncode}` line** (`daemon/tools/bash.py:1798`) — **a non-zero exit code MUST ALWAYS survive**, in every family, without exception |
 
@@ -89,7 +89,7 @@
 - **pytest:** the `platform linux …` / `plugins: …` / `rootdir:` / `configfile:` / `asyncio: mode=…` / `timeout: 30.0s` banner; per-test `PASSED` lines; captured-log blocks containing no assertion; progress dots.
 - **pytest `--collect-only`:** the node-id list itself (replaced by a summary + hint — never silently dropped, always announced by the marker + hint).
 - **git diff:** context lines beyond 3 per hunk (2.5 % of the family's tokens) — the only large droppable class.
-- **grep:** matches beyond a per-file cap (the cap is the lever; grouping alone is a 4 % layout effect).
+- **grep:** matches beyond a per-file cap — **NOT dropped in 1b** (cap mechanism ships, default OFF; value unmeasured ⇒ measured in B2).
 - **ls / find:** redundant directory-prefix repetition (no measured saving claim).
 
 **Never-droppable, universally:** the exit status; the command's own stdout/stderr **structure**; anything the family table above names.
@@ -131,6 +131,8 @@ hint: re-run with a filter to get only the ids you need, e.g.
 |---|---|---|---|
 | `ENSEMBLE_OUTPUT_COMPACTOR` | **global boolean** | **ON** | `0` ⇒ the compactor is bypassed entirely; the output is the raw captured string + Phase 0's `compact_bash_output` (ANSI strip / cosmetic legs) + the unconditional tail net. |
 | `ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES` | **PER-FAMILY disable — list-valued** | *(empty ⇒ no family disabled)* | A comma-separated list of family names to DISABLE, e.g. `pytest_collect,git_diff`. Parsed by a **small dedicated parser**, NOT by `env_flag_enabled` (a boolean helper cannot express a list). |
+
+**The matches-per-file cap is a PARAMETER, not a switch, and its default is unlimited/OFF ⇒ in 1b no grep match line is dropped.** The **only** 1b switches are the global boolean + the per-family disable list above. **Any non-default cap value may be enabled only with measured evidence + leader ratification.**
 
 **Implementation discipline:**
 - The global switch uses the **shared helper** `daemon/_env_flag.py` → `env_flag_enabled("ENSEMBLE_OUTPUT_COMPACTOR")` with the **DEFAULT policy** (`disable_values = {"0","false","no","off"}`, absent/unknown ⇒ ON). **Do NOT add a 20th env-flag copy** — the Phase-0/1a census found **19 constants / 20 readers** already; a new boolean copy is a regression of that consolidation.
@@ -276,7 +278,7 @@ The committable corpus draws **only** from the git-resident `.agents/**` trees a
 ### 7.4 Follow-ups (NOT fixed in 1b)
 
 1. **A production-representative corpus** — the 1b corpus is corpus-relative (§1.5). A later validation pass may use a **scrubbed, byte-budgeted** sample of production bash output; the credential path is the blocker (§1.4) and needs its own owner ruling.
-2. **grep matches-per-file cap** — the only real grep lever (matches are 95.8 % of the family's tokens); the cap's value is unmeasured ⇒ ship the mechanism, leave the default conservative, and measure.
+2. **grep matches-per-file cap** — the only real grep lever (matches are 95.8 % of the family's tokens); the cap's value is unmeasured ⇒ **ship the mechanism, default OFF (no match line dropped in 1b)**; B2 measures it; **any default requires measured evidence + leader ratification**.
 3. **git-diff context budget** — 2.5 % of the family; the rule ships for legibility, not for tokens. Re-measure if the corpus ever contains real diffs rather than inventory reports.
 4. **ls/find dir-prefix collapse** — NO measured basis; the family's volume is a markdown inventory report, not `ls` output. Instrument before claiming any saving.
 5. **A `git status` / `git log` corpus** — zero files today; the rules stay unshipped until a corpus exists.
@@ -289,7 +291,7 @@ The committable corpus draws **only** from the git-resident `.agents/**` trees a
 | # | claim | verdict | receipt |
 |---|---|---|---|
 | **f1** | **The top families are pytest / git diff-status-log / ls-find / grep** | **PARTLY REFUTED — the #1 family is `pytest --collect-only`** (84 files / 6,451,756 tok / **39.0 %** of the corpus, 259,478 lines, **ZERO failure signal**), and it has **no rule** in the Phase-1 Task-1 heuristic list. `git status` + `git log` have **ZERO corpus files** ⇒ **UNMEASURED**. `ls_find`'s volume (23.8 %) is dominated by a **markdown inventory report** (the single largest file is 64 % of the family), **not** `ls` output. | §2 family ranking (packet §2); §1.2 table |
-| **f2** | **The compactor saves 65–85 %** | **PARTLY SUPPORTED (pytest) / REFUTED (git)** — pytest anatomy (77.8 % non-per-test + 16.7 % per-test vs 4.1 % failure lines) supports **~60–85 %**; git-diff measures **~3 %** because the `del` payload is **88.5 %** of the family's tokens and **IS the change itself** (dropping it would drop the content). grep measures **~4 %** without a per-file cap; ls/find has **no measured basis**. **All figures are CORPUS-RELATIVE** (§1.5). | §1.2 anatomy table; §1.5 |
+| **f2** | **The compactor saves 65–85 %** | **PARTLY SUPPORTED (pytest) / REFUTED (git)** — pytest anatomy (77.8 % non-per-test + 16.7 % per-test vs 4.1 % failure lines) supports **~60–85 %**; git-diff measures **~3 %** because the `del` payload is **88.5 %** of the family's tokens and **IS the change itself** (dropping it would drop the content). grep measures **~4 %** without a per-file cap (**no cap is active in 1b** — the cap mechanism ships default OFF); ls/find has **no measured basis**. **All figures are CORPUS-RELATIVE** (§1.5). | §1.2 anatomy table; §1.5 |
 | **f3** | **The capture seam is shared by `bash.py` and `proc_tools.py`** | **CONFIRMED** — bash captures at `daemon/tools/bash.py:1787` (stdout read), joins the full output at `:1799` (the `EXIT CODE:` append is `:1798`), and applies compaction at `:1825`; proc captures at `daemon/tools/proc_tools.py:2761`, truncates at `:2772`, caps at `:2748`. **The commissioned brief's proc_tools numbers were each 2 lines stale** — the corrected values are in §5.2. | §5.2 |
 | **f4** | **The tail net can run first (or the order is free)** | **REFUTED — the ORDER is load-bearing (R4):** `_tail_truncate`'s head+tail net drops ~82 % of a 150k-char output **positionally**, and the pytest `=== FAILURES ===` block sits **mid-output** ⇒ the net swallows it ⇒ violates `plan-overview.md:175`. The order costs **no extra memory** (the full string is already resident at `:1799` / `:2761`). | §5.1 |
 | **f5** | **A production export would give fleet-representative numbers** | **NOT TAKEN (and not taken here)** — the registered prod role `ensemble_prod_ro` **cannot read app tables**; a prod export needs the daemon's own `ensemble` credential from `/proc/<daemon-pid>/environ` — a **credential-handling event** with **3 prior leak incidents** from this class of probing. **Therefore the 1b numbers are CORPUS-RELATIVE BY CONSTRUCTION** and are labelled as such. | §1.4; packet §6 |
