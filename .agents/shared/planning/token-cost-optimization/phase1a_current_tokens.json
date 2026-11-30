@@ -1,0 +1,6688 @@
+{
+  "basis": {
+    "encoding": "cl100k_base",
+    "python": "3.13.15",
+    "serialization": "json.dumps(sort_keys=True, separators=(',', ':'))",
+    "tiktoken_version": "0.12.0"
+  },
+  "basis_1a": {
+    "blueprint_legs_progressive": "1",
+    "context_messages_file": "/home/nea/ensemble-src-wt-tc-p1a/daemon/services/context_messages.py",
+    "encodings": [
+      "cl100k_base",
+      "o200k_base"
+    ],
+    "forced_switches": {
+      "ENSEMBLE_BASH_COMPACT": "1",
+      "ENSEMBLE_BLUEPRINT_PROGRESSIVE": "1",
+      "ENSEMBLE_BLUEPRINT_SCOPE_TRIM": "1",
+      "ENSEMBLE_METADATA_ABSOLUTE_CAP": "1",
+      "ENSEMBLE_PROC_LOGS_BOUND": "1",
+      "ENSEMBLE_SKILL_DEDUP_TURN1": "1",
+      "ENSEMBLE_SLIM_TOOL_DOCSTRINGS": "1"
+    },
+    "import_guard_expected_prefix": "/home/nea/ensemble-src-wt-tc-p1a",
+    "import_guard_passed": true,
+    "import_guard_stale_prefixes": [
+      "/home/nea/ensemble-src"
+    ],
+    "mode": "current",
+    "primary_encoding": "cl100k_base",
+    "python": "3.13.15",
+    "repo_root": "/home/nea/ensemble-src-wt-tc-p1a",
+    "scope_query_chars": 664,
+    "scope_query_sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
+    "scope_query_source": "corpus[0] (task-01)",
+    "scope_switch": "ENSEMBLE_BLUEPRINT_SCOPE_TRIM",
+    "serialization": "json.dumps(sort_keys=True, separators=(',', ':'))",
+    "tiktoken_version": "0.12.0"
+  },
+  "blueprint_fallback_rate": {
+    "aggregate": {
+      "band_ceiling_o200k_base": 3452,
+      "band_denominator_o200k_base": 6905,
+      "band_mean_within_ceiling": true,
+      "corpus_size": 28,
+      "eligible_roles": 47,
+      "fallback_count": 4,
+      "fallback_rate": 0.14285714285714285,
+      "full_block_cl100k_base_tokens": 6864,
+      "full_block_o200k_base_tokens": 6905,
+      "mean_reduction_vs_full_block_pct": 51.858,
+      "roles_identical": true,
+      "rule1_fallback_count": 4,
+      "scoped_tokens_cl100k_base": {
+        "best": 1484,
+        "count": 28,
+        "mean": 3302.786,
+        "median": 2696.0,
+        "worst": 6864
+      },
+      "scoped_tokens_o200k_base": {
+        "best": 1501,
+        "count": 28,
+        "mean": 3324.179,
+        "median": 2716.5,
+        "worst": 6905
+      }
+    },
+    "ambiguous_roles": [
+      "watcher"
+    ],
+    "corpus": {
+      "char_mismatches": [],
+      "digest_mismatches": [],
+      "entries": 28,
+      "ids_in_manifest_order": [
+        "task-01",
+        "task-02",
+        "task-03",
+        "task-04",
+        "task-05",
+        "task-06",
+        "task-07",
+        "task-08",
+        "task-09",
+        "task-10",
+        "task-11",
+        "task-12",
+        "task-13",
+        "task-14",
+        "task-15",
+        "task-16",
+        "task-17",
+        "task-18",
+        "task-19",
+        "task-20",
+        "task-21",
+        "task-22",
+        "task-23",
+        "task-24",
+        "task-25",
+        "task-26",
+        "task-27",
+        "task-28"
+      ],
+      "manifest": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/task_texts/manifest.json",
+      "manifest_version": 1,
+      "missing_files": [],
+      "note": "",
+      "path": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/task_texts",
+      "present": true
+    },
+    "per_role": {
+      "aegis": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "aegis",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "approver": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "approver",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "approver[v2]": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "approver[v2]",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "architect": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "architect",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "ari": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "ari",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "canary": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "canary",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "charter": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "charter",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "coder": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "coder",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "cracker": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "cracker",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "critic": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "critic",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "designer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "designer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "developer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "developer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "developer[v2]": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "developer[v2]",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "devops": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "devops",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "doc-maintainer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "doc-maintainer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "doc-writer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "doc-writer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "experiencer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "experiencer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "explorer": {
+        "capability": "tool_bearing",
+        "corpus_size": 28,
+        "fallback_count": null,
+        "fallback_rate": null,
+        "note": "tool-bearing roles are never scoped (plan \u00a74.7) \u2014 excluded from the fallback denominator",
+        "role": "explorer",
+        "scoped_applicable": false
+      },
+      "gaia": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "gaia",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "giter": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "giter",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "governor": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "governor",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "hacker": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "hacker",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "image-comparator": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "image-comparator",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "image-reader": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "image-reader",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "jober": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "jober",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "kb-importer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "kb-importer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "leader": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "leader",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "maintenancer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "maintenancer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "planner": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "planner",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "planner[v2]": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "planner[v2]",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "project-manager": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "project-manager",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "reviewer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "reviewer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "reviewer[v2]": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "reviewer[v2]",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "sketcher": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "sketcher",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "skill-keeper": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "skill-keeper",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "sonic-coder": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "sonic-coder",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "sonic-developer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "sonic-developer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "sonic-leader": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "sonic-leader",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "sonic-reviewer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "sonic-reviewer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "sonic-tester": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "sonic-tester",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "sweeper": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "sweeper",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "tester": {
+        "capability": "tool_bearing",
+        "corpus_size": 28,
+        "fallback_count": null,
+        "fallback_rate": null,
+        "note": "tool-bearing roles are never scoped (plan \u00a74.7) \u2014 excluded from the fallback denominator",
+        "role": "tester",
+        "scoped_applicable": false
+      },
+      "tidier": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "tidier",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "tidier[v2]": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "tidier[v2]",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "video-capturer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "video-capturer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "video-editor": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "video-editor",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "video-producer": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "video-producer",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "video-verifier": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "video-verifier",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      },
+      "wanderer": {
+        "capability": "tool_bearing",
+        "corpus_size": 28,
+        "fallback_count": null,
+        "fallback_rate": null,
+        "note": "tool-bearing roles are never scoped (plan \u00a74.7) \u2014 excluded from the fallback denominator",
+        "role": "wanderer",
+        "scoped_applicable": false
+      },
+      "watcher": {
+        "capability": "capability_ambiguous",
+        "corpus_size": 28,
+        "fallback_count": 28,
+        "fallback_rate": 1.0,
+        "note": "capability ambiguous (tools.allow empty/absent) \u21d2 plan \u00a74.5 rule 7 \u21d2 never scoped",
+        "role": "watcher",
+        "rule1_fallback_count": 0,
+        "rule7_fallback_count": 28,
+        "scoped_applicable": false
+      },
+      "worker": {
+        "capability": "tool_less",
+        "corpus_size": 28,
+        "fallback_count": 4,
+        "fallback_rate": 0.14285714285714285,
+        "full_block_cl100k_base_tokens": 6864,
+        "full_block_o200k_base_tokens": 6905,
+        "role": "worker",
+        "rule1_fallback_count": 4,
+        "rule7_fallback_count": 0,
+        "scoped_applicable": true,
+        "scoped_tokens_cl100k_base": {
+          "best": 1484,
+          "count": 28,
+          "mean": 3302.786,
+          "median": 2696.0,
+          "worst": 6864
+        },
+        "scoped_tokens_o200k_base": {
+          "best": 1501,
+          "count": 28,
+          "mean": 3324.179,
+          "median": 2716.5,
+          "worst": 6905
+        },
+        "worst_case_is_full_block": true
+      }
+    },
+    "real_set_fixture": {
+      "path": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/blueprints/real-matched-set.json",
+      "row_count": 5,
+      "sha256": "e54732452574cd5fd93a327781f4651380f54904f1150ef3e589a12c655d68ff",
+      "sha256_verified": true
+    },
+    "rule1_floor": {
+      "floor_chars": 40,
+      "floor_tokens": 6,
+      "text_ids_below_floor": [
+        "task-23",
+        "task-24",
+        "task-25",
+        "task-26"
+      ],
+      "texts_below_floor": 4,
+      "tokenizer": "whitespace_split"
+    },
+    "rules_attributed_via_block_identity": [
+      "rule2_zero_paragraphs_over_tau",
+      "rule3_scoped_not_smaller_than_full",
+      "rule4_exception_fail_open",
+      "rule6_zero_contribution",
+      "rule8_oversized_retained_paragraph"
+    ],
+    "rules_evaluated": [
+      "rule1_task_text_floor",
+      "rule7_capability_ambiguous"
+    ]
+  },
+  "blueprint_per_role": {
+    "aegis": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "aegis",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "context",
+        "shared_meta_kv",
+        "knowledge",
+        "mcp",
+        "question",
+        "midflight",
+        "dynamic-skill",
+        "todo",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 17
+    },
+    "approver": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "approver",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "approver[v2]": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "approver[v2]",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "architect": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "architect",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "council",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 17
+    },
+    "ari": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "ari",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "job",
+        "question",
+        "bash",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "image-gen",
+        "context",
+        "shared_meta_kv",
+        "project",
+        "job_messages",
+        "job_tree",
+        "job_progress",
+        "job_inject",
+        "pause_instance",
+        "resume_instance",
+        "system_restart",
+        "system_upgrade",
+        "mission",
+        "service",
+        "scheduling",
+        "view-views",
+        "secrets",
+        "settings",
+        "board",
+        "self-alarm",
+        "view-write",
+        "board-link",
+        "mcp_rpc",
+        "wedge-capture",
+        "notify-user",
+        "pok",
+        "nest-report",
+        "memoir",
+        "prompt-reload",
+        "prompt-assent",
+        "guidelines",
+        "instance_read",
+        "instance_ops",
+        "room"
+      ],
+      "tools_allow_count": 42
+    },
+    "canary": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "canary",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "filesystem",
+        "time",
+        "help",
+        "pok"
+      ],
+      "tools_allow_count": 5
+    },
+    "charter": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "charter",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "image",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 9
+    },
+    "coder": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "coder",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "knowledge",
+        "context",
+        "shared_meta_kv",
+        "instance",
+        "service",
+        "midflight",
+        "snapshot_create",
+        "snapshot_search",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 16
+    },
+    "cracker": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "cracker",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "help",
+        "self",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "critic": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "critic",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "read_file",
+        "image",
+        "design",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 5
+    },
+    "designer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "designer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "instance",
+        "service",
+        "midflight",
+        "dynamic-skill",
+        "design",
+        "view-views",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 19
+    },
+    "developer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "developer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "developer[v2]": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "developer[v2]",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "image-gen",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 17
+    },
+    "devops": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "devops",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "db",
+        "infra",
+        "project",
+        "dynamic-skill",
+        "question",
+        "midflight",
+        "service",
+        "metrics-read",
+        "nest-report-read",
+        "pok",
+        "nest-report",
+        "guidelines",
+        "project_future"
+      ],
+      "tools_allow_count": 24
+    },
+    "doc-maintainer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "doc-maintainer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "doc_write",
+        "comment_edit",
+        "read_file",
+        "list_directory",
+        "glob_files",
+        "grep_files",
+        "skill_search",
+        "shared_meta_kv",
+        "time",
+        "help",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 12
+    },
+    "doc-writer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "doc-writer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "filesystem",
+        "bash",
+        "proc",
+        "time",
+        "help",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 10
+    },
+    "experiencer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "experiencer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "rag",
+        "help",
+        "time",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "nest-report"
+      ],
+      "tools_allow_count": 7
+    },
+    "explorer": {
+      "capability": "tool_bearing",
+      "delta_cl100k_base": 0,
+      "delta_o200k_base": 0,
+      "role": "explorer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 370,
+          "tokens": 79
+        },
+        "o200k_base": {
+          "chars": 370,
+          "tokens": 77
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "52b6b3580f9aad3acd2a8d5305f422e296340afa9483dade371657a59530635d"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 370,
+          "tokens": 79
+        },
+        "o200k_base": {
+          "chars": 370,
+          "tokens": 77
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "52b6b3580f9aad3acd2a8d5305f422e296340afa9483dade371657a59530635d"
+      },
+      "scope_on_equals_scope_off": true,
+      "scoped_applicable": false,
+      "tools_allow": [
+        "rag",
+        "filesystem",
+        "help",
+        "time",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "blueprint",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 10
+    },
+    "gaia": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "gaia",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "help",
+        "system",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 7
+    },
+    "giter": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "giter",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 14
+    },
+    "governor": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "governor",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "council",
+        "instance",
+        "self",
+        "project",
+        "help",
+        "shared_meta_kv",
+        "knowledge",
+        "time",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 10
+    },
+    "hacker": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "hacker",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "help",
+        "self",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "image-comparator": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "image-comparator",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "image-reader": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "image-reader",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "time",
+        "self",
+        "help",
+        "knowledge",
+        "mcp",
+        "context",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "jober": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "jober",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "job",
+        "help",
+        "self",
+        "time",
+        "project",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "mission",
+        "scheduling",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 13
+    },
+    "kb-importer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "kb-importer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "rag",
+        "help",
+        "time",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "leader": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "leader",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "subtree_messages",
+        "subtree_status",
+        "self",
+        "attestation",
+        "project",
+        "help",
+        "image",
+        "image-gen",
+        "knowledge",
+        "mcp",
+        "critical_notes",
+        "project_history",
+        "project_future",
+        "shared_meta_kv",
+        "question",
+        "midflight",
+        "job_pause",
+        "job_resume",
+        "scheduling",
+        "view-views",
+        "secrets",
+        "settings",
+        "mcp_rpc",
+        "wedge-capture",
+        "pok",
+        "nest-report",
+        "guidelines",
+        "room"
+      ],
+      "tools_allow_count": 29
+    },
+    "maintenancer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "maintenancer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "system-log",
+        "ens-db",
+        "knowledge",
+        "system_upgrade",
+        "system_restart",
+        "db",
+        "instance_read",
+        "instance_ops",
+        "wedge-capture",
+        "metrics-read",
+        "nest-report-read",
+        "pok",
+        "nest-report",
+        "spawn_instance",
+        "send_message",
+        "subtree_messages",
+        "subtree_status"
+      ],
+      "tools_allow_count": 17
+    },
+    "planner": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "planner",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "planner[v2]": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "planner[v2]",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "project-manager": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "project-manager",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "explore",
+        "project_get",
+        "project_list",
+        "project_search",
+        "project_get_by_instance",
+        "project_get_by_directory",
+        "project_history_list",
+        "project_history_search",
+        "project_cn_list",
+        "project_create",
+        "project_update",
+        "project_set_status",
+        "project_history_add",
+        "project_cn_add",
+        "project_cn_remove",
+        "project_set_tags",
+        "project_add_tag",
+        "project_remove_tag",
+        "project_set_shortnames",
+        "project_add_shortname",
+        "project_remove_shortname",
+        "project_set_metadata",
+        "project_delete_metadata",
+        "project_link",
+        "project_unlink",
+        "project_add_directory",
+        "project_remove_directory",
+        "filesystem",
+        "todo_view",
+        "chart",
+        "image",
+        "plane_complete_cycle",
+        "plane_count_work_items",
+        "plane_create_cycle",
+        "plane_create_work_item",
+        "plane_create_work_item_comment",
+        "plane_delete_cycle",
+        "plane_delete_work_item",
+        "plane_delete_work_item_comment",
+        "plane_list_cycle_work_items",
+        "plane_list_cycles",
+        "plane_list_projects",
+        "plane_list_states",
+        "plane_list_work_item_comments",
+        "plane_list_work_item_types",
+        "plane_list_work_items",
+        "plane_manage_cycle_archive",
+        "plane_manage_cycle_work_items",
+        "plane_manage_work_item_assignee",
+        "plane_resolve_work_item_type",
+        "plane_retrieve_cycle",
+        "plane_retrieve_work_item",
+        "plane_retrieve_work_item_by_identifier",
+        "plane_retrieve_work_item_comment",
+        "plane_search_work_items",
+        "plane_transfer_cycle_work_items",
+        "plane_update_cycle",
+        "plane_update_work_item",
+        "plane_update_work_item_comment",
+        "instance",
+        "shared_meta_kv",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 63
+    },
+    "reviewer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "reviewer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "council",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "image-gen",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 18
+    },
+    "reviewer[v2]": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "reviewer[v2]",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "council",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 17
+    },
+    "sketcher": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "sketcher",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "od.generate",
+        "od.compose_brief",
+        "od.lint",
+        "od.save",
+        "image",
+        "dynamic-skill",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "skill-keeper": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "skill-keeper",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "read_file",
+        "list_directory",
+        "glob_files",
+        "grep_files",
+        "self",
+        "help",
+        "knowledge",
+        "dynamic-skill",
+        "skill-evolution",
+        "shared_meta_kv",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 12
+    },
+    "sonic-coder": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "sonic-coder",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "context",
+        "shared_meta_kv",
+        "image",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 11
+    },
+    "sonic-developer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "sonic-developer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "knowledge",
+        "bash",
+        "proc",
+        "filesystem",
+        "todo",
+        "shared_meta_kv",
+        "time",
+        "self",
+        "help",
+        "context",
+        "image",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 14
+    },
+    "sonic-leader": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "sonic-leader",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "context",
+        "shared_meta_kv",
+        "midflight",
+        "knowledge",
+        "image",
+        "pok",
+        "nest-report",
+        "guidelines",
+        "room"
+      ],
+      "tools_allow_count": 15
+    },
+    "sonic-reviewer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "sonic-reviewer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "context",
+        "image",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 9
+    },
+    "sonic-tester": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "sonic-tester",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "context",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 9
+    },
+    "sweeper": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "sweeper",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "help",
+        "self",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "tester": {
+      "capability": "tool_bearing",
+      "delta_cl100k_base": 0,
+      "delta_o200k_base": 0,
+      "role": "tester",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 370,
+          "tokens": 79
+        },
+        "o200k_base": {
+          "chars": 370,
+          "tokens": 77
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "52b6b3580f9aad3acd2a8d5305f422e296340afa9483dade371657a59530635d"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 370,
+          "tokens": 79
+        },
+        "o200k_base": {
+          "chars": 370,
+          "tokens": 77
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "52b6b3580f9aad3acd2a8d5305f422e296340afa9483dade371657a59530635d"
+      },
+      "scope_on_equals_scope_off": true,
+      "scoped_applicable": false,
+      "tools_allow": [
+        "instance",
+        "subtree_messages",
+        "subtree_status",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "image-gen",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "db",
+        "blueprint",
+        "service",
+        "midflight",
+        "snapshot_create",
+        "snapshot_search",
+        "secrets",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 25
+    },
+    "tidier": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "tidier",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "tidier[v2]": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "tidier[v2]",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "video-capturer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "video-capturer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "service",
+        "filesystem",
+        "image",
+        "context",
+        "shared_meta_kv",
+        "todo",
+        "time",
+        "help",
+        "midflight",
+        "knowledge",
+        "room",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 15
+    },
+    "video-editor": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "video-editor",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "context",
+        "shared_meta_kv",
+        "todo",
+        "time",
+        "help",
+        "midflight",
+        "image",
+        "view-views",
+        "room",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 14
+    },
+    "video-producer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "video-producer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "subtree_messages",
+        "subtree_status",
+        "question",
+        "filesystem",
+        "context",
+        "shared_meta_kv",
+        "todo",
+        "time",
+        "help",
+        "midflight",
+        "image",
+        "knowledge",
+        "view-views",
+        "room",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 17
+    },
+    "video-verifier": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "video-verifier",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "image",
+        "context",
+        "shared_meta_kv",
+        "todo",
+        "time",
+        "help",
+        "midflight",
+        "knowledge",
+        "room",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 14
+    },
+    "wanderer": {
+      "capability": "tool_bearing",
+      "delta_cl100k_base": 0,
+      "delta_o200k_base": 0,
+      "role": "wanderer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 370,
+          "tokens": 79
+        },
+        "o200k_base": {
+          "chars": 370,
+          "tokens": 77
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "52b6b3580f9aad3acd2a8d5305f422e296340afa9483dade371657a59530635d"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 370,
+          "tokens": 79
+        },
+        "o200k_base": {
+          "chars": 370,
+          "tokens": 77
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "52b6b3580f9aad3acd2a8d5305f422e296340afa9483dade371657a59530635d"
+      },
+      "scope_on_equals_scope_off": true,
+      "scoped_applicable": false,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "explore",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "rag",
+        "instance",
+        "blueprint",
+        "db",
+        "infra",
+        "service",
+        "metrics-read",
+        "nest-report-read",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 20
+    },
+    "watcher": {
+      "capability": "capability_ambiguous",
+      "delta_cl100k_base": 0,
+      "delta_o200k_base": 0,
+      "role": "watcher",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on_equals_scope_off": true,
+      "scoped_applicable": false,
+      "tools_allow": [],
+      "tools_allow_count": 0
+    },
+    "worker": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -7,
+      "delta_o200k_base": -5,
+      "role": "worker",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 25161,
+          "tokens": 4464
+        },
+        "o200k_base": {
+          "chars": 25161,
+          "tokens": 4463
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 25149,
+          "tokens": 4457
+        },
+        "o200k_base": {
+          "chars": 25149,
+          "tokens": 4458
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "713583243934028010298b45ac3aadc5f48e819e39bff9217d4b2c8cfa910966"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "image-gen",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "dynamic-skill",
+        "system-log",
+        "plane_sync",
+        "infra",
+        "service",
+        "ens-env",
+        "snapshot_create",
+        "snapshot_search",
+        "secrets",
+        "pok",
+        "nest-report",
+        "room"
+      ],
+      "tools_allow_count": 24
+    }
+  },
+  "blueprint_real_set_fixture": {
+    "bytes": 34248,
+    "content_chars_total": 22685,
+    "export_time": "2026-11-30T02:59:58.067219+00:00",
+    "kinds": [
+      "core",
+      "area",
+      "area",
+      "area",
+      "area"
+    ],
+    "names": [
+      "Core Architecture",
+      "Designer Agent & OD Plugin Integration",
+      "Pause/Resume Report Delivery",
+      "Frontend Architecture",
+      "Self-Upgrade Pipeline (Shell Substrate)"
+    ],
+    "path": "/home/nea/ensemble-src-wt-tc-p1a/tests/benchmarks/fixtures/blueprints/real-matched-set.json",
+    "row_count": 5,
+    "scores": [
+      1.0,
+      0.52,
+      0.49,
+      0.48,
+      0.48
+    ],
+    "scrub": {
+      "content_hits": 0,
+      "header_digest_hits_exempt": 1,
+      "hits": 0,
+      "scope": "content + file_refs + tags of the 5 selected rows ONLY; _provenance digests are EXEMPT (a header sha256 is a digest, not a secret)",
+      "value_shaped_patterns": [
+        "ipv4",
+        "cred_url",
+        "aws_key",
+        "pem_block",
+        "long_hex",
+        "long_base64_token",
+        "secret_assignment"
+      ]
+    },
+    "sha256": "e54732452574cd5fd93a327781f4651380f54904f1150ef3e589a12c655d68ff",
+    "sha256_expected": "e54732452574cd5fd93a327781f4651380f54904f1150ef3e589a12c655d68ff",
+    "sha256_verified": true,
+    "source_ref": "wanderer-tc-p1a/bp_rows.json"
+  },
+  "blueprint_real_set_per_role": {
+    "aegis": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "aegis",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "context",
+        "shared_meta_kv",
+        "knowledge",
+        "mcp",
+        "question",
+        "midflight",
+        "dynamic-skill",
+        "todo",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 17
+    },
+    "approver": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "approver",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "approver[v2]": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "approver[v2]",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "architect": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "architect",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "council",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 17
+    },
+    "ari": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "ari",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "job",
+        "question",
+        "bash",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "image-gen",
+        "context",
+        "shared_meta_kv",
+        "project",
+        "job_messages",
+        "job_tree",
+        "job_progress",
+        "job_inject",
+        "pause_instance",
+        "resume_instance",
+        "system_restart",
+        "system_upgrade",
+        "mission",
+        "service",
+        "scheduling",
+        "view-views",
+        "secrets",
+        "settings",
+        "board",
+        "self-alarm",
+        "view-write",
+        "board-link",
+        "mcp_rpc",
+        "wedge-capture",
+        "notify-user",
+        "pok",
+        "nest-report",
+        "memoir",
+        "prompt-reload",
+        "prompt-assent",
+        "guidelines",
+        "instance_read",
+        "instance_ops",
+        "room"
+      ],
+      "tools_allow_count": 42
+    },
+    "canary": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "canary",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "filesystem",
+        "time",
+        "help",
+        "pok"
+      ],
+      "tools_allow_count": 5
+    },
+    "charter": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "charter",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "image",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 9
+    },
+    "coder": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "coder",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "knowledge",
+        "context",
+        "shared_meta_kv",
+        "instance",
+        "service",
+        "midflight",
+        "snapshot_create",
+        "snapshot_search",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 16
+    },
+    "cracker": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "cracker",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "help",
+        "self",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "critic": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "critic",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "read_file",
+        "image",
+        "design",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 5
+    },
+    "designer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "designer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "instance",
+        "service",
+        "midflight",
+        "dynamic-skill",
+        "design",
+        "view-views",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 19
+    },
+    "developer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "developer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "developer[v2]": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "developer[v2]",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "image-gen",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 17
+    },
+    "devops": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "devops",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "db",
+        "infra",
+        "project",
+        "dynamic-skill",
+        "question",
+        "midflight",
+        "service",
+        "metrics-read",
+        "nest-report-read",
+        "pok",
+        "nest-report",
+        "guidelines",
+        "project_future"
+      ],
+      "tools_allow_count": 24
+    },
+    "doc-maintainer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "doc-maintainer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "doc_write",
+        "comment_edit",
+        "read_file",
+        "list_directory",
+        "glob_files",
+        "grep_files",
+        "skill_search",
+        "shared_meta_kv",
+        "time",
+        "help",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 12
+    },
+    "doc-writer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "doc-writer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "filesystem",
+        "bash",
+        "proc",
+        "time",
+        "help",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 10
+    },
+    "experiencer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "experiencer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "rag",
+        "help",
+        "time",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "nest-report"
+      ],
+      "tools_allow_count": 7
+    },
+    "explorer": {
+      "capability": "tool_bearing",
+      "delta_cl100k_base": 0,
+      "delta_o200k_base": 0,
+      "role": "explorer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 1671,
+          "tokens": 519
+        },
+        "o200k_base": {
+          "chars": 1671,
+          "tokens": 512
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "e6f46df4ab480702aeaa4d13e7440d13a775e0d724392130943f165cbebcf058"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 1671,
+          "tokens": 519
+        },
+        "o200k_base": {
+          "chars": 1671,
+          "tokens": 512
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "e6f46df4ab480702aeaa4d13e7440d13a775e0d724392130943f165cbebcf058"
+      },
+      "scope_on_equals_scope_off": true,
+      "scoped_applicable": false,
+      "tools_allow": [
+        "rag",
+        "filesystem",
+        "help",
+        "time",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "blueprint",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 10
+    },
+    "gaia": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "gaia",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "help",
+        "system",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 7
+    },
+    "giter": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "giter",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 14
+    },
+    "governor": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "governor",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "council",
+        "instance",
+        "self",
+        "project",
+        "help",
+        "shared_meta_kv",
+        "knowledge",
+        "time",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 10
+    },
+    "hacker": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "hacker",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "help",
+        "self",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "image-comparator": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "image-comparator",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "image-reader": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "image-reader",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "time",
+        "self",
+        "help",
+        "knowledge",
+        "mcp",
+        "context",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "jober": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "jober",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "job",
+        "help",
+        "self",
+        "time",
+        "project",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "mission",
+        "scheduling",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 13
+    },
+    "kb-importer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "kb-importer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "rag",
+        "help",
+        "time",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "leader": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "leader",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "subtree_messages",
+        "subtree_status",
+        "self",
+        "attestation",
+        "project",
+        "help",
+        "image",
+        "image-gen",
+        "knowledge",
+        "mcp",
+        "critical_notes",
+        "project_history",
+        "project_future",
+        "shared_meta_kv",
+        "question",
+        "midflight",
+        "job_pause",
+        "job_resume",
+        "scheduling",
+        "view-views",
+        "secrets",
+        "settings",
+        "mcp_rpc",
+        "wedge-capture",
+        "pok",
+        "nest-report",
+        "guidelines",
+        "room"
+      ],
+      "tools_allow_count": 29
+    },
+    "maintenancer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "maintenancer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "system-log",
+        "ens-db",
+        "knowledge",
+        "system_upgrade",
+        "system_restart",
+        "db",
+        "instance_read",
+        "instance_ops",
+        "wedge-capture",
+        "metrics-read",
+        "nest-report-read",
+        "pok",
+        "nest-report",
+        "spawn_instance",
+        "send_message",
+        "subtree_messages",
+        "subtree_status"
+      ],
+      "tools_allow_count": 17
+    },
+    "planner": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "planner",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "planner[v2]": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "planner[v2]",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "project-manager": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "project-manager",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "explore",
+        "project_get",
+        "project_list",
+        "project_search",
+        "project_get_by_instance",
+        "project_get_by_directory",
+        "project_history_list",
+        "project_history_search",
+        "project_cn_list",
+        "project_create",
+        "project_update",
+        "project_set_status",
+        "project_history_add",
+        "project_cn_add",
+        "project_cn_remove",
+        "project_set_tags",
+        "project_add_tag",
+        "project_remove_tag",
+        "project_set_shortnames",
+        "project_add_shortname",
+        "project_remove_shortname",
+        "project_set_metadata",
+        "project_delete_metadata",
+        "project_link",
+        "project_unlink",
+        "project_add_directory",
+        "project_remove_directory",
+        "filesystem",
+        "todo_view",
+        "chart",
+        "image",
+        "plane_complete_cycle",
+        "plane_count_work_items",
+        "plane_create_cycle",
+        "plane_create_work_item",
+        "plane_create_work_item_comment",
+        "plane_delete_cycle",
+        "plane_delete_work_item",
+        "plane_delete_work_item_comment",
+        "plane_list_cycle_work_items",
+        "plane_list_cycles",
+        "plane_list_projects",
+        "plane_list_states",
+        "plane_list_work_item_comments",
+        "plane_list_work_item_types",
+        "plane_list_work_items",
+        "plane_manage_cycle_archive",
+        "plane_manage_cycle_work_items",
+        "plane_manage_work_item_assignee",
+        "plane_resolve_work_item_type",
+        "plane_retrieve_cycle",
+        "plane_retrieve_work_item",
+        "plane_retrieve_work_item_by_identifier",
+        "plane_retrieve_work_item_comment",
+        "plane_search_work_items",
+        "plane_transfer_cycle_work_items",
+        "plane_update_cycle",
+        "plane_update_work_item",
+        "plane_update_work_item_comment",
+        "instance",
+        "shared_meta_kv",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 63
+    },
+    "reviewer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "reviewer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "council",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "image-gen",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 18
+    },
+    "reviewer[v2]": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "reviewer[v2]",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "council",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 17
+    },
+    "sketcher": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "sketcher",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "od.generate",
+        "od.compose_brief",
+        "od.lint",
+        "od.save",
+        "image",
+        "dynamic-skill",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "skill-keeper": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "skill-keeper",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "read_file",
+        "list_directory",
+        "glob_files",
+        "grep_files",
+        "self",
+        "help",
+        "knowledge",
+        "dynamic-skill",
+        "skill-evolution",
+        "shared_meta_kv",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 12
+    },
+    "sonic-coder": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "sonic-coder",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "context",
+        "shared_meta_kv",
+        "image",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 11
+    },
+    "sonic-developer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "sonic-developer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "knowledge",
+        "bash",
+        "proc",
+        "filesystem",
+        "todo",
+        "shared_meta_kv",
+        "time",
+        "self",
+        "help",
+        "context",
+        "image",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 14
+    },
+    "sonic-leader": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "sonic-leader",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "context",
+        "shared_meta_kv",
+        "midflight",
+        "knowledge",
+        "image",
+        "pok",
+        "nest-report",
+        "guidelines",
+        "room"
+      ],
+      "tools_allow_count": 15
+    },
+    "sonic-reviewer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "sonic-reviewer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "context",
+        "image",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 9
+    },
+    "sonic-tester": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "sonic-tester",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "context",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 9
+    },
+    "sweeper": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "sweeper",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "help",
+        "self",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 8
+    },
+    "tester": {
+      "capability": "tool_bearing",
+      "delta_cl100k_base": 0,
+      "delta_o200k_base": 0,
+      "role": "tester",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 1671,
+          "tokens": 519
+        },
+        "o200k_base": {
+          "chars": 1671,
+          "tokens": 512
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "e6f46df4ab480702aeaa4d13e7440d13a775e0d724392130943f165cbebcf058"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 1671,
+          "tokens": 519
+        },
+        "o200k_base": {
+          "chars": 1671,
+          "tokens": 512
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "e6f46df4ab480702aeaa4d13e7440d13a775e0d724392130943f165cbebcf058"
+      },
+      "scope_on_equals_scope_off": true,
+      "scoped_applicable": false,
+      "tools_allow": [
+        "instance",
+        "subtree_messages",
+        "subtree_status",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "image-gen",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "db",
+        "blueprint",
+        "service",
+        "midflight",
+        "snapshot_create",
+        "snapshot_search",
+        "secrets",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 25
+    },
+    "tidier": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "tidier",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "tidier[v2]": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "tidier[v2]",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "service",
+        "pok",
+        "nest-report",
+        "project_future"
+      ],
+      "tools_allow_count": 16
+    },
+    "video-capturer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "video-capturer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "service",
+        "filesystem",
+        "image",
+        "context",
+        "shared_meta_kv",
+        "todo",
+        "time",
+        "help",
+        "midflight",
+        "knowledge",
+        "room",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 15
+    },
+    "video-editor": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "video-editor",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "context",
+        "shared_meta_kv",
+        "todo",
+        "time",
+        "help",
+        "midflight",
+        "image",
+        "view-views",
+        "room",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 14
+    },
+    "video-producer": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "video-producer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "instance",
+        "subtree_messages",
+        "subtree_status",
+        "question",
+        "filesystem",
+        "context",
+        "shared_meta_kv",
+        "todo",
+        "time",
+        "help",
+        "midflight",
+        "image",
+        "knowledge",
+        "view-views",
+        "room",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 17
+    },
+    "video-verifier": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "video-verifier",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "image",
+        "context",
+        "shared_meta_kv",
+        "todo",
+        "time",
+        "help",
+        "midflight",
+        "knowledge",
+        "room",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 14
+    },
+    "wanderer": {
+      "capability": "tool_bearing",
+      "delta_cl100k_base": 0,
+      "delta_o200k_base": 0,
+      "role": "wanderer",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 1671,
+          "tokens": 519
+        },
+        "o200k_base": {
+          "chars": 1671,
+          "tokens": 512
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "e6f46df4ab480702aeaa4d13e7440d13a775e0d724392130943f165cbebcf058"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 1671,
+          "tokens": 519
+        },
+        "o200k_base": {
+          "chars": 1671,
+          "tokens": 512
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "e6f46df4ab480702aeaa4d13e7440d13a775e0d724392130943f165cbebcf058"
+      },
+      "scope_on_equals_scope_off": true,
+      "scoped_applicable": false,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "explore",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "rag",
+        "instance",
+        "blueprint",
+        "db",
+        "infra",
+        "service",
+        "metrics-read",
+        "nest-report-read",
+        "pok",
+        "nest-report"
+      ],
+      "tools_allow_count": 20
+    },
+    "watcher": {
+      "capability": "capability_ambiguous",
+      "delta_cl100k_base": 0,
+      "delta_o200k_base": 0,
+      "role": "watcher",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on_equals_scope_off": true,
+      "scoped_applicable": false,
+      "tools_allow": [],
+      "tools_allow_count": 0
+    },
+    "worker": {
+      "capability": "tool_less",
+      "delta_cl100k_base": -4651,
+      "delta_o200k_base": -4681,
+      "role": "worker",
+      "scope_off": {
+        "cl100k_base": {
+          "chars": 27488,
+          "tokens": 6864
+        },
+        "o200k_base": {
+          "chars": 27488,
+          "tokens": 6905
+        },
+        "scoped_kwarg_accepted": false,
+        "sha256": "2492177ede62aa4eb70a6853c68a3638ec55ec99f583b4940bcc2b7f93f2e689"
+      },
+      "scope_on": {
+        "cl100k_base": {
+          "chars": 9092,
+          "tokens": 2213
+        },
+        "o200k_base": {
+          "chars": 9092,
+          "tokens": 2224
+        },
+        "scoped_kwarg_accepted": true,
+        "sha256": "9ab83b80e7993b4c78019e7945e3ca3482d1c00c28a01f65444bfd4b162f672b"
+      },
+      "scope_on_equals_scope_off": false,
+      "scoped_applicable": true,
+      "tools_allow": [
+        "bash",
+        "proc",
+        "filesystem",
+        "time",
+        "self",
+        "help",
+        "image",
+        "image-gen",
+        "knowledge",
+        "mcp",
+        "context",
+        "shared_meta_kv",
+        "dynamic-skill",
+        "system-log",
+        "plane_sync",
+        "infra",
+        "service",
+        "ens-env",
+        "snapshot_create",
+        "snapshot_search",
+        "secrets",
+        "pok",
+        "nest-report",
+        "room"
+      ],
+      "tools_allow_count": 24
+    }
+  },
+  "blueprint_receivers": {
+    "capability_ambiguous": 1,
+    "enumeration": "agents/*/meta.json \u2014 directories starting with '_' skipped",
+    "meta_files_on_disk": 55,
+    "non_underscore_roles": 53,
+    "opted_out": [
+      "blueprinter",
+      "kb-writer"
+    ],
+    "receivers": 51,
+    "roles_without_meta": [],
+    "tool_bearing": 3,
+    "tool_less": 47
+  },
+  "blueprint_synthetic_pin": {
+    "actual_chars": 25161,
+    "actual_cl100k_base_tokens": 4464,
+    "actual_o200k_base_tokens": 4463,
+    "actual_sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353",
+    "expected_chars": 25161,
+    "expected_cl100k_base_tokens": 4464,
+    "expected_sha256": "6879cd192a8e7bd583ae001af062eab5c90b9ea9e52f7a7e13139a996cb54353",
+    "passed": true,
+    "render": "full verbatim (ENSEMBLE_BLUEPRINT_PROGRESSIVE=0, scope switch off)"
+  },
+  "context_block_tokens": {
+    "blueprint": {
+      "chars": 370,
+      "tokens": 79
+    },
+    "metadata": {
+      "chars": 13805,
+      "tokens": 2250
+    },
+    "skills_turn1": {
+      "chars": 1147,
+      "tokens": 242
+    }
+  },
+  "docstring_tokens": {
+    "send_message": 104,
+    "spawn_instance": 109
+  },
+  "fc9_per_role": {
+    "developer": {
+      "allowed_growth_tokens": 10000,
+      "baseline_tokens": 19775,
+      "current_tokens": 15391,
+      "growth_pct": -0.221694,
+      "growth_tokens": -4384,
+      "pass": true
+    },
+    "leader": {
+      "allowed_growth_tokens": 10000,
+      "baseline_tokens": 24587,
+      "current_tokens": 20203,
+      "growth_pct": -0.178306,
+      "growth_tokens": -4384,
+      "pass": true
+    },
+    "reviewer": {
+      "allowed_growth_tokens": 10000,
+      "baseline_tokens": 22062,
+      "current_tokens": 17678,
+      "growth_pct": -0.198713,
+      "growth_tokens": -4384,
+      "pass": true
+    },
+    "tester": {
+      "allowed_growth_tokens": 10000,
+      "baseline_tokens": 24213,
+      "current_tokens": 19829,
+      "growth_pct": -0.18106,
+      "growth_tokens": -4384,
+      "pass": true
+    }
+  },
+  "schema_tokens_per_role": {
+    "developer": 15391,
+    "leader": 20203,
+    "reviewer": 17678,
+    "tester": 19829
+  },
+  "target_tool_schema_tokens": {
+    "send_message": 363,
+    "spawn_instance": 1365
+  }
+}
