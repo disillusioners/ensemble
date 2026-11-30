@@ -2,11 +2,12 @@
 
 This is the SINGLE measurement instrument for Phase 1b. It is a NEW sibling of
 ``measure_tokens.py`` (the 1a harness, which is NOT rewritten). It measures the
-committed 55-file output corpus in ``tests/benchmarks/fixtures/output_compactor/``
-against ``daemon.tools._output_compactor`` (a LATER task, B4).
+committed output corpus in ``tests/benchmarks/fixtures/output_compactor/`` (the
+manifest's entries are the count — no hard-coded file count) against
+``daemon.tools._output_compactor`` (a LATER task, B4).
 
 Contract (authoritative spec: phase1b-plan.md):
-  * §6.1  selection table (55 files / 2,064,596 B / 572,229 tok o200k_base)
+  * §6.1  the adjudicated git-resident selection (see ``selection_assertion_target``)
   * §6.3  scrub classes must be ZERO hits in the stored corpus (AC1)
   * §2    the MUST-SURVIVE marker contract (M4 — the acceptance instrument)
   * §3.1  exactly one ``compacted: N lines -> M`` marker per compacted output (M6)
@@ -22,16 +23,17 @@ Use ``--output <path>`` / ``--output-dir <dir>`` for a snapshot, and the explici
 ``--write-phase1b`` for the two committed receipts. The BASELINE receipt is
 IMMUTABLE — overwriting it needs ``--write-phase1b --baseline --force``.
 
-The compactor does NOT exist at baseline time. ``--baseline`` therefore reports
-the BEFORE side + corpus facts only, with an explicit note; ``--current``
-degrades the same way when the module is still absent (never a crash).
+The compactor may be ABSENT at baseline time. ``--baseline`` therefore reports
+the BEFORE side + corpus facts only, with an explicit note. ``--current``
+REFUSES (non-zero) when the compactor cannot be imported — a vacuous green is
+never emitted.
 
 Usage (project venv, from anywhere)::
 
-    /home/nea/ensemble-src/.venv/bin/python \
+    <venv>/bin/python \
         tests/benchmarks/measure_output_tokens.py --baseline \
         --output-dir /tmp/p1b
-    /home/nea/ensemble-src/.venv/bin/python \
+    <venv>/bin/python \
         tests/benchmarks/measure_output_tokens.py --current \
         --output-dir /tmp/p1b --delta-output /tmp/p1b/deltas.json
 """
@@ -55,18 +57,31 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-# Resolve the repo root from THIS file: the harness works from any CWD and the
-# worktree copy is always the tree under test (the venv editable install may
-# point at the stale main checkout — the import guard below refuses that).
-_REPO_ROOT = Path(__file__).resolve().parents[2]
+# Tree root + the shared helpers come from _harness_common (never from env).
+# Insert THIS file's directory first: the unit test loads this harness by path
+# via importlib, so a bare `import _harness_common` would otherwise miss it.
+_HARNESS_DIR = Path(__file__).resolve().parent
+if str(_HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(_HARNESS_DIR))
+from _harness_common import (  # noqa: E402
+    BASES,
+    ESTIMATOR_LABEL,
+    StalePrefixDerivationError,
+    derive_stale_tree_prefixes,
+    estimator_stamp,
+    relativize_path,
+    resolve_tree_root,
+    STALE_TREE_PLACEHOLDER,
+    strip_absolute_paths,
+)
+
+_REPO_ROOT = resolve_tree_root(__file__, levels=2)
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 import tiktoken  # noqa: E402  (import after sys.path setup)
 
-BASES: tuple[str, ...] = ("cl100k_base", "o200k_base")
 _ENCODINGS = {b: tiktoken.get_encoding(b) for b in BASES}
-ESTIMATOR_LABEL = "tiktoken 0.12.0"
 _RUNTIME_TIKTOKEN_VERSION = getattr(tiktoken, "__version__", "unknown")
 
 PLAN_DIR = _REPO_ROOT / ".agents" / "shared" / "planning" / "token-cost-optimization"
@@ -276,27 +291,19 @@ def line_counts(text: str) -> dict[str, int]:
 
 def token_figure(text: str) -> dict[str, Any]:
     """A token figure carrying the estimator + basis on the figure itself."""
-    return {
-        "estimator": ESTIMATOR_LABEL,
-        "basis": "cl100k_base + o200k_base",
-        "tokens": token_counts(text),
-    }
+    return estimator_stamp(tokens=token_counts(text))
 
 
 def ratio_figure(before: dict[str, int], after: dict[str, int]) -> dict[str, Any]:
     saved: dict[str, float] = {}
     for b in BASES:
         saved[b] = round(100.0 * (before[b] - after[b]) / before[b], 4) if before[b] else 0.0
-    return {
-        "estimator": ESTIMATOR_LABEL,
-        "basis": "cl100k_base + o200k_base",
-        "pct_saved": saved,
-    }
+    return estimator_stamp(pct_saved=saved)
 
 
 def figure_obj(**kwargs: Any) -> dict[str, Any]:
-    """Attach the estimator/basis stamp to an arbitrary figure object."""
-    return {"estimator": ESTIMATOR_LABEL, "basis": "cl100k_base + o200k_base", **kwargs}
+    """Attach the ONE estimator/basis stamp to an arbitrary figure object."""
+    return estimator_stamp(**kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -304,40 +311,14 @@ def figure_obj(**kwargs: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _derive_stale_tree_prefixes() -> tuple[str, ...]:
-    """Derive the stale main checkout from THIS worktree's own ``.git`` pointer.
-
-    A worktree's ``.git`` is a FILE containing ``gitdir: <admin path>``; the
-    main checkout is three levels up from that admin path. In a plain clone
-    ``.git`` is a directory and there is no stale sibling — empty tuple.
-    No absolute host literal lives in this file.
-    """
-    marker = _REPO_ROOT / ".git"
-    if not marker.is_file():
-        return ()
-    try:
-        content = marker.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ()
-    if not content.startswith("gitdir:"):
-        return ()
-    target = content.split(":", 1)[1].strip()
-    if not target:
-        return ()
-    gitdir = Path(target)
-    if not gitdir.is_absolute():
-        gitdir = (marker.parent / gitdir).resolve()
-    try:
-        main_checkout = gitdir.parents[2]
-    except IndexError:
-        return ()
-    resolved = str(main_checkout.resolve())
-    if not resolved or resolved == str(_REPO_ROOT):
-        return ()
-    return (resolved,)
-
-
-STALE_TREE_PREFIXES = _derive_stale_tree_prefixes()
+# M3 — fail closed: a derivation error is RECORDED and refused in main(); it
+# never becomes an empty tuple that silently disables the import fence.
+_STALE_DERIVATION_ERROR: str | None = None
+try:
+    STALE_TREE_PREFIXES = derive_stale_tree_prefixes(_REPO_ROOT)
+except StalePrefixDerivationError as exc:
+    STALE_TREE_PREFIXES = ()
+    _STALE_DERIVATION_ERROR = str(exc)
 
 
 def _resolved_module_file(module_name: str) -> tuple[str, Any]:
@@ -654,8 +635,7 @@ def load_corpus() -> tuple[list[dict[str, Any]], dict[str, Any]]:
             "entry_mismatches": entry_mismatches,
             "scrub_hits": scrub_hits,
             "per_family_entry_counts": dict(per_family_counts),
-            "estimator": ESTIMATOR_LABEL,
-            "basis": "cl100k_base + o200k_base",
+            **estimator_stamp(),
         }
     )
     return loaded, facts
@@ -976,8 +956,7 @@ class CompactorAdapter:
 
 def _empty_totals() -> dict[str, Any]:
     return {
-        "estimator": ESTIMATOR_LABEL,
-        "basis": "cl100k_base + o200k_base",
+        **estimator_stamp(),
         "before_tokens": {b: 0 for b in BASES},
         "after_tokens": None,
         "pct_saved": None,
@@ -1009,8 +988,7 @@ def measure_m1_m2(entries: list[dict[str, Any]], adapter: CompactorAdapter) -> d
 
     total_before = {b: sum(e["tokens"][b] for e in entries) for b in BASES}
     result: dict[str, Any] = {
-        "estimator": ESTIMATOR_LABEL,
-        "basis": "cl100k_base + o200k_base",
+        **estimator_stamp(),
         "per_family": per_family,
         "corpus_total": {
             "files": len(entries),
@@ -1078,8 +1056,7 @@ def measure_m3_deltas(entries: list[dict[str, Any]]) -> dict[str, Any]:
             }
         )
     return {
-        "estimator": ESTIMATOR_LABEL,
-        "basis": "cl100k_base + o200k_base",
+        **estimator_stamp(),
         "files": len(per_file),
         "per_file": per_file,
         "full_delta_written": False,
@@ -1151,8 +1128,7 @@ def measure_switch_states(entries: list[dict[str, Any]], adapter: CompactorAdapt
     states: dict[str, Any] = {}
     if not adapter.present:
         return {
-            "estimator": ESTIMATOR_LABEL,
-            "basis": "cl100k_base + o200k_base",
+            **estimator_stamp(),
             "states": states,
             "marker_extraction": _marker_counts(entries),
             "violations": [],
@@ -1211,8 +1187,7 @@ def measure_switch_states(entries: list[dict[str, Any]], adapter: CompactorAdapt
         for v in state["m4_violations"]
     ]
     return {
-        "estimator": ESTIMATOR_LABEL,
-        "basis": "cl100k_base + o200k_base",
+        **estimator_stamp(),
         "states": states,
         "marker_extraction": _marker_counts(entries),
         "violations": all_violations,
@@ -1398,10 +1373,33 @@ def _write_atomic(path: Path, payload: dict[str, Any]) -> None:
             os.unlink(tmp)
 
 
-def _receipt_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
-    """Strip run-local transient detail before writing a committed receipt."""
+def _receipt_snapshot(
+    snapshot: dict[str, Any], *, stale_prefixes: tuple[str, ...] | None = None
+) -> dict[str, Any]:
+    """Strip run-local detail AND every absolute host path (B4 / tidier).
+
+    Known path fields are relativized to the tree root; stale prefixes become
+    fixed labels plus a count; then the whole payload is swept for any residual
+    absolute host path (defence-in-depth).
+    """
     clean = {k: v for k, v in snapshot.items() if not k.startswith("_")}
-    return clean
+    stale = STALE_TREE_PREFIXES if stale_prefixes is None else stale_prefixes
+    corpus = clean.get("corpus")
+    if isinstance(corpus, dict):
+        for key in ("path", "manifest"):
+            if isinstance(corpus.get(key), str):
+                corpus[key] = relativize_path(corpus[key], _REPO_ROOT)
+    tree = clean.get("tree_resolution")
+    if isinstance(tree, dict):
+        if isinstance(tree.get("expected_prefix"), str):
+            tree["expected_prefix"] = relativize_path(tree["expected_prefix"], _REPO_ROOT)
+        if isinstance(tree.get("stale_prefixes"), list):
+            tree["stale_prefix_count"] = len(tree["stale_prefixes"])
+            tree["stale_prefixes"] = [STALE_TREE_PLACEHOLDER for _ in tree["stale_prefixes"]]
+        for info in (tree.get("modules") or {}).values():
+            if isinstance(info, dict) and isinstance(info.get("resolved"), str):
+                info["resolved"] = relativize_path(info["resolved"], _REPO_ROOT)
+    return strip_absolute_paths(clean, _REPO_ROOT, stale_prefixes=stale)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1478,7 +1476,9 @@ def main(argv: list[str] | None = None) -> int:
             return 6
         targets.append(receipt)
 
-    payload = _receipt_snapshot(snapshot)
+    payload = _receipt_snapshot(
+        snapshot, stale_prefixes=tuple(args.stale_prefix or ()) + STALE_TREE_PREFIXES
+    )
     for target in targets:
         _write_atomic(target, payload)
         print(f"snapshot written to {target}")
@@ -1490,7 +1490,7 @@ def main(argv: list[str] | None = None) -> int:
             delta_path,
             {
                 "schema": "phase1b_m3_deltas_v1",
-                "estimator": ESTIMATOR_LABEL,
+                **estimator_stamp(),
                 "corpus_relative_caveat": CAVEAT,
                 "files": len(details),
                 "per_file": details,
