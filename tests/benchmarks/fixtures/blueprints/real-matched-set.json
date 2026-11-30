@@ -1,7 +1,7 @@
 {
   "_provenance": {
     "source_table": "project_blueprints",
-    "source_project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+    "source_project_id": "<project-uuid>",
     "source_ref": "wanderer-tc-p1a/bp_rows.json",
     "source_note": "read-only verification-export scratch (ephemeral; swept per POK tmp-sweep-01). The committed fixture is the DURABLE artifact; regeneration is an optional operator-run, never a gate.",
     "source_sha256": "3185fcf5de38d6528c80753f97d75ae1203c67b700a224ef320dbcc41272ceda",
@@ -52,8 +52,36 @@
       0.48
     ],
     "extraction": "5 matched rows selected by name from the read-only wanderer export; the full 56-row export is NEVER committed (4 non-matched rows carry host/credential strings).",
+    "scrubbed": true,
+    "scrub_statement": "SCRUBBED: absolute host paths, host:port and bare port literals, IPv4 literals, UUIDs and blueprint row ids are replaced by placeholders. Internal project vocabulary (role names, product names, endpoint paths, module names, tool names, file:line anchors, numeric constants) is RETAINED DELIBERATELY because it is the measurement signal the blueprint scoper matches against.",
+    "scrub_pattern_set": "tc-p1a-fixture-scrub-v1",
+    "scrub_pattern_set_classes": [
+      "absolute_worktree_path",
+      "absolute_host_path",
+      "host_port_literal",
+      "bare_port_number",
+      "ipv4_literal",
+      "uuid",
+      "blueprint_row_id",
+      "blueprint_id_in_text"
+    ],
+    "scrub_date": "2026-11-30",
+    "scrub_rationale": "an out-of-tree fixture makes the suite non-reproducible on a plain clone — the same defect class the Reviewer just blocked on (a committed test hardcoding a worktree prefix, failing wholesale outside this box)",
     "scrub": {
+      "scrubbed": true,
+      "scrub_date": "2026-11-30",
+      "pattern_set": "tc-p1a-fixture-scrub-v1",
       "value_shaped_patterns": [
+        "absolute_worktree_path",
+        "absolute_host_path",
+        "host_port_literal",
+        "bare_port_number",
+        "ipv4_literal",
+        "uuid",
+        "blueprint_row_id",
+        "blueprint_id_in_text"
+      ],
+      "export_pass_value_shaped_patterns": [
         "ipv4",
         "cred_url",
         "aws_key",
@@ -62,16 +90,30 @@
         "long_base64_token",
         "secret_assignment"
       ],
+      "applied_classes": {
+        "(a) absolute worktree path": 0,
+        "(b) any absolute host path": 0,
+        "(c) host:port / bare port / IPv4 literal": 3,
+        "(d) UUID (live project uuid + the 5 blueprint row uuids)": 6,
+        "(e) blueprint row id (a subset of class d)": 5,
+        "(f) blueprint id embedded in text": 0
+      },
+      "replaced_total": 9,
+      "replaced_in_row_content": 3,
+      "replaced_in_header_and_row_ids": 6,
       "hits": 0,
-      "scope": "content + file_refs + tags of the 5 selected rows ONLY; _provenance digests are EXEMPT (a header sha256 is a digest, not a secret)",
       "content_hits": 0,
-      "header_digest_hits_exempt": 1
+      "remaining_hits": 0,
+      "scope": "content + file_refs + tags of the 5 selected rows PLUS the _provenance header and the 5 row id fields; DIGEST fields are EXEMPT (a header sha256 is a digest, not a secret)",
+      "header_digest_hits_exempt": 1,
+      "export_pass_note": "the ORIGINAL export-time scrub (2026-11-30T02:59:58Z) found 0 content hits and 1 exempt header digest; the tc-p1a-fixture-scrub-v1 pass (2026-11-30) replaced 9 identifier/port hits (3 in row content, 6 in the header + row id fields). hits / content_hits above are the REMAINING counts (0 / 0)."
     },
-    "fixture_sha256_note": "sha256 of this file is pinned by the 1a plan (AC10/AC11)."
+    "fixture_sha256_note": "sha256 of this file is pinned by the 1a plan (AC10/AC11).",
+    "fixture_sha256_note_status": "the plan (AC17 / §8(b)) pins this file's sha256; that pin was taken on the PRE-SCRUB bytes and is STALE after the tc-p1a-fixture-scrub-v1 pass — a later lane must re-pin it (measure_tokens.py REAL_SET_FIXTURE_SHA256, tests/unit/test_blueprint_scope.py REAL_FIXTURE_SHA256) against the scrubbed fixture. A file cannot contain its own digest, so no self-referencing digest is stored here."
   },
   "blueprints": [
     {
-      "id": "57b11153-5f77-49af-b24e-749fb0d44082",
+      "id": "<blueprint-id-1>",
       "slug": "core",
       "name": "Core Architecture",
       "kind": "core",
@@ -130,7 +172,7 @@
       "matched_score": 1.0
     },
     {
-      "id": "e0c3235f-de35-480e-bd82-0948f9c2970e",
+      "id": "<blueprint-id-2>",
       "slug": "designer-agent-od-plugin-integration",
       "name": "Designer Agent & OD Plugin Integration",
       "kind": "area",
@@ -211,7 +253,7 @@
       "matched_score": 0.52
     },
     {
-      "id": "0331b1d5-d9a6-4b36-a402-c30c1c0ac3a6",
+      "id": "<blueprint-id-3>",
       "slug": "pause-resume-report-delivery",
       "name": "Pause/Resume Report Delivery",
       "kind": "area",
@@ -237,14 +279,14 @@
       "matched_score": 0.49
     },
     {
-      "id": "8fa739e3-7665-4295-b39a-c6c3c1b9a4d8",
+      "id": "<blueprint-id-4>",
       "slug": "frontend-architecture",
       "name": "Frontend Architecture",
       "kind": "area",
       "version": 11,
       "is_active": true,
       "status": "published",
-      "content": "Angular 21 standalone app at frontend/src/app/; services own WritableSignal<T>, components read via getters + effect(); routes lazy-load (app.routes.ts); Material/CDK 21; zoneless (single detectChanges() flow).\n\n[Permanent Chat tab] TabStateService seeds non-closable ALL_TAB+CHAT_TAB; activeSpecialTabId sentinel; Chat drives sticky polling (source=chat -> CHAT_SOURCE_TYPES BE-side); getProjectContext() = activeProjectId() ?? activeSpecialTabId() ?? 'all'; special tabs excluded from restoreState/open-menu.\n\n[Shell & z-index] Ladder single-sourced in app.scss (chat=90, workspace=100, plane=1000); WorkspaceOverlayService is in-memory; opaque app-workspace (z=100) covers app-chat (z=90); Alt+Backquote hide bails in app.ts.\n\n[Capture-and-hold & lazy mount] renderedInstance (chat.component.ts) holds through list-wipe/hide, releasing on id-clear/404/A->B; chat root lazy-mounts via VCR dynamic import; VCR hosts lack _ngcontent scoping; host layout/z-index in styles.scss.\n\n[Capture-phase Esc pattern] A component-scoped @HostListener('keydown.escape') can NEVER receive Esc at page-level focus - document-level key events never traverse the component host. Correct pattern: gated document-level Esc listener registered in CAPTURE phase (document.addEventListener('keydown', handler, true) in the constructor), removed via DestroyRef. CAPTURE is load-bearing, not a detail: CDK's overlay Esc handler runs bubble-phase on the overlay pane and closes menus synchronously (menuClosed fires BEFORE any bubble-phase document listener), so a bubble listener reads an already-decremented open-menu count and double-closes the drawer; capture runs first and sees pre-Esc state. Gate = open-menu counter input (from triggers' menuOpened/menuClosed outputs) plus target-inside-host check, so inside-subtree Esc stays owned by the component-scoped HostListener without double-emitting close. Mutation-verified: flipping capture->bubble red-lines exactly the drawer sequencing test.\n\n[Jest/proxy harness] Jest ^30.3.0 (frontend/jest.config.js): testMatch **/*.spec.ts, testPathIgnorePatterns e2e/. angular.json serve (port 4199) wires proxyConfig proxy.conf.json: /api + /ws -> localhost:8079; sibling variants proxy.conf.e2e.json (8099), .mock, .snapshots.\n\n[EventSource sites] Five services hold streams - sse, notification, job-sse, workspace, migration (count @ checkout bf4bfde6e, 2026-11-24); no disconnect(); SnapshotService is plain HTTP.\n\n[/snapshots page] Lazy route, gear-menu only (app.ts); page = pages/snapshots/ + components/snapshot-detail-drawer/; R15 toggle API stays /api/settings/snapshot-create (settings.service.ts).\n\n[FE conventions] mat-drawer over->side drops focus trap/Esc/backdrop/focus restoration - compensate with cdkTrapFocus on DRAWER ROOT, component-scoped Esc handling, focus capture-and-restore; assert a11y BEHAVIOR. Constructor effect() flushes on detectChanges(), not bare tick(). Time-based fixtures rot - use relative dates.\n\n[Workspace viewer & timezone picker] Panes flex:1 1 0; min-height:0; timezone picker API-driven (GET /api/settings/timezones -> SettingsService -> timezone-format.ts), fallback Intl.supportedValuesOf(\"timeZone\").\n\n[Polling/backoff pointer] Budget/backoff ramp + pinGap fake-clock discipline live in checkpoint-cleanup.service.ts and its spec/component specs; recover details there.",
+      "content": "Angular 21 standalone app at frontend/src/app/; services own WritableSignal<T>, components read via getters + effect(); routes lazy-load (app.routes.ts); Material/CDK 21; zoneless (single detectChanges() flow).\n\n[Permanent Chat tab] TabStateService seeds non-closable ALL_TAB+CHAT_TAB; activeSpecialTabId sentinel; Chat drives sticky polling (source=chat -> CHAT_SOURCE_TYPES BE-side); getProjectContext() = activeProjectId() ?? activeSpecialTabId() ?? 'all'; special tabs excluded from restoreState/open-menu.\n\n[Shell & z-index] Ladder single-sourced in app.scss (chat=90, workspace=100, plane=1000); WorkspaceOverlayService is in-memory; opaque app-workspace (z=100) covers app-chat (z=90); Alt+Backquote hide bails in app.ts.\n\n[Capture-and-hold & lazy mount] renderedInstance (chat.component.ts) holds through list-wipe/hide, releasing on id-clear/404/A->B; chat root lazy-mounts via VCR dynamic import; VCR hosts lack _ngcontent scoping; host layout/z-index in styles.scss.\n\n[Capture-phase Esc pattern] A component-scoped @HostListener('keydown.escape') can NEVER receive Esc at page-level focus - document-level key events never traverse the component host. Correct pattern: gated document-level Esc listener registered in CAPTURE phase (document.addEventListener('keydown', handler, true) in the constructor), removed via DestroyRef. CAPTURE is load-bearing, not a detail: CDK's overlay Esc handler runs bubble-phase on the overlay pane and closes menus synchronously (menuClosed fires BEFORE any bubble-phase document listener), so a bubble listener reads an already-decremented open-menu count and double-closes the drawer; capture runs first and sees pre-Esc state. Gate = open-menu counter input (from triggers' menuOpened/menuClosed outputs) plus target-inside-host check, so inside-subtree Esc stays owned by the component-scoped HostListener without double-emitting close. Mutation-verified: flipping capture->bubble red-lines exactly the drawer sequencing test.\n\n[Jest/proxy harness] Jest ^30.3.0 (frontend/jest.config.js): testMatch **/*.spec.ts, testPathIgnorePatterns e2e/. angular.json serve (port <port>) wires proxyConfig proxy.conf.json: /api + /ws -> localhost:<port>; sibling variants proxy.conf.e2e.json (<port>), .mock, .snapshots.\n\n[EventSource sites] Five services hold streams - sse, notification, job-sse, workspace, migration (count @ checkout bf4bfde6e, 2026-11-24); no disconnect(); SnapshotService is plain HTTP.\n\n[/snapshots page] Lazy route, gear-menu only (app.ts); page = pages/snapshots/ + components/snapshot-detail-drawer/; R15 toggle API stays /api/settings/snapshot-create (settings.service.ts).\n\n[FE conventions] mat-drawer over->side drops focus trap/Esc/backdrop/focus restoration - compensate with cdkTrapFocus on DRAWER ROOT, component-scoped Esc handling, focus capture-and-restore; assert a11y BEHAVIOR. Constructor effect() flushes on detectChanges(), not bare tick(). Time-based fixtures rot - use relative dates.\n\n[Workspace viewer & timezone picker] Panes flex:1 1 0; min-height:0; timezone picker API-driven (GET /api/settings/timezones -> SettingsService -> timezone-format.ts), fallback Intl.supportedValuesOf(\"timeZone\").\n\n[Polling/backoff pointer] Budget/backoff ramp + pinGap fake-clock discipline live in checkpoint-cleanup.service.ts and its spec/component specs; recover details there.",
       "file_refs": [
         "frontend/src/app/app.routes.ts",
         "frontend/src/app/app.ts",
@@ -290,7 +332,7 @@
       "matched_score": 0.48
     },
     {
-      "id": "8c322e56-f6db-44a3-96d8-87ac3a3cffe8",
+      "id": "<blueprint-id-5>",
       "slug": "self-upgrade-pipeline",
       "name": "Self-Upgrade Pipeline (Shell Substrate)",
       "kind": "area",

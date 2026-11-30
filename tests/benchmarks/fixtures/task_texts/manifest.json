@@ -1,11 +1,44 @@
 {
   "version": 1,
+  "note": "scrubbed of identifiers and ports; internal project vocabulary RETAINED because it is the measurement signal",
+  "note_reasoning": "Domain vocabulary (role names, product names, endpoint paths, module names, tool names, file:line anchors) IS the signal the blueprint scoper matches against; stripping it would destroy the measurement (the fallback rate and the AC13 band are computed over these exact texts). Only concrete identifiers were scrubbed: absolute host paths, host:port and bare port literals, IPv4 literals, UUIDs and blueprint row ids. DIGEST fields (per-entry sha256, the fixture's source_sha256) are EXEMPT — a digest is not a secret.",
+  "scrub": {
+    "scrubbed": true,
+    "scrub_date": "2026-11-30",
+    "pattern_set": "tc-p1a-corpus-scrub-v1",
+    "value_shaped_patterns": [
+      "absolute_worktree_path",
+      "absolute_host_path",
+      "host_port_literal",
+      "bare_port_number",
+      "ipv4_literal",
+      "uuid",
+      "blueprint_row_id",
+      "blueprint_id_in_text"
+    ],
+    "applied_classes": {
+      "(a) absolute worktree path": 0,
+      "(b) any absolute host path": 0,
+      "(c) host:port / bare port / IPv4 literal": 1,
+      "(d) UUID": 0,
+      "(e) blueprint row id": 0,
+      "(f) blueprint id embedded in text": 0
+    },
+    "entries_total": 28,
+    "entries_edited": 1,
+    "replaced_total": 1,
+    "remaining_hits": 0,
+    "rationale": "an out-of-tree fixture makes the suite non-reproducible on a plain clone — the same defect class the Reviewer just blocked on (a committed test hardcoding a worktree prefix, failing wholesale outside this box)",
+    "excerpt_flag_semantics": "excerpt=true marks an entry whose text was EDITED by the tc-p1a-corpus-scrub-v1 pass (a concrete identifier or port replaced by a placeholder); that entry is NO LONGER a byte-copy of its source. excerpt=false marks an untouched entry that IS a byte-copy of its source.",
+    "scrub_hits_semantics": "per-entry count of tc-p1a-corpus-scrub-v1 replacements applied to that entry's text (0 for untouched entries)."
+  },
   "entries": [
     {
       "id": "task-01",
       "file": "task-01.txt",
       "source_path": ".agents/shared/planning/architect-agent/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 664,
       "sha256": "8fa0f916d3e0ed7a262d6435374d5078302f0db53174ef843f6558ca208a75dc",
       "scrub_hits": 0
@@ -15,6 +48,7 @@
       "file": "task-02.txt",
       "source_path": ".agents/shared/planning/context-compaction/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 322,
       "sha256": "86f5df406428b95710bdaac14c77435f39813d5a2038d6c8c09e82e5dec6a72b",
       "scrub_hits": 0
@@ -24,6 +58,7 @@
       "file": "task-03.txt",
       "source_path": ".agents/shared/planning/bash-tool-orphan-reaper/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 556,
       "sha256": "49aa1b00c348e4d4b2a53d5a4f9d57dbed64a67adb3375f63b3962c0df631b61",
       "scrub_hits": 0
@@ -33,6 +68,7 @@
       "file": "task-04.txt",
       "source_path": ".agents/shared/planning/clipboard-image-chat/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 773,
       "sha256": "1b74a9bcd43f63b72115eaa76829c6003d3c55a10d04b228dedb97023ce13ffa",
       "scrub_hits": 0
@@ -42,15 +78,17 @@
       "file": "task-05.txt",
       "source_path": ".agents/shared/planning/central-metrics-v1/plan-overview.md",
       "source_kind": "planning-objective",
-      "chars": 614,
-      "sha256": "3cad8585cfeb9397cbd8a752657d086a32733e9080d43edbb9a46e3d3e4d6ca4",
-      "scrub_hits": 0
+      "excerpt": true,
+      "chars": 616,
+      "sha256": "ac70295244d35e48b92ea74384a3dc88275dc0206e7633005dd2fe9372e0e53c",
+      "scrub_hits": 1
     },
     {
       "id": "task-06",
       "file": "task-06.txt",
       "source_path": ".agents/shared/planning/discord-source/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 299,
       "sha256": "ce80618382034593f7defb2458714a45beb937993b24400b488228fd6ed4e6e3",
       "scrub_hits": 0
@@ -60,6 +98,7 @@
       "file": "task-07.txt",
       "source_path": ".agents/shared/planning/db-tools/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 277,
       "sha256": "10617ebf397e83cc9458347cf49ebcdf79082eb2ec2c84a490efde1f564ad6ff",
       "scrub_hits": 0
@@ -69,6 +108,7 @@
       "file": "task-08.txt",
       "source_path": ".agents/shared/planning/general-hallucination-fix/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 384,
       "sha256": "3bb529cf39a502b9f83543268e3ed727bf55195aa556f0f07a83a62c02af9cd6",
       "scrub_hits": 0
@@ -78,6 +118,7 @@
       "file": "task-09.txt",
       "source_path": ".agents/shared/planning/governor-council-manager/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 323,
       "sha256": "c5c0e6e291cd944313625b065aef64e5ed305cf00558d2526162bb2c349946fb",
       "scrub_hits": 0
@@ -87,6 +128,7 @@
       "file": "task-10.txt",
       "source_path": ".agents/shared/planning/guideline-read-tool/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 652,
       "sha256": "fc9347b4523fc571b86346eea02009e8e433ffaacaf287db8753364eb3fea46f",
       "scrub_hits": 0
@@ -96,6 +138,7 @@
       "file": "task-11.txt",
       "source_path": ".agents/shared/planning/image-gen-tool/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 616,
       "sha256": "0c4fb0c6d06a39bda81412e89208e97075f498f929c863179a24de45651de0f2",
       "scrub_hits": 0
@@ -105,6 +148,7 @@
       "file": "task-12.txt",
       "source_path": ".agents/shared/planning/gc-fe-surfaces/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 642,
       "sha256": "9f57f8942db87a0c9c5c73aa390afb24b54dca2deb21c6829a917c79b566cac0",
       "scrub_hits": 0
@@ -114,6 +158,7 @@
       "file": "task-13.txt",
       "source_path": ".agents/shared/planning/auto-continue-running-after-restart/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 437,
       "sha256": "7fa90abde4531f3b5b398ebeec2474a646bcdc21d389b2a506393be33c8f943a",
       "scrub_hits": 0
@@ -123,6 +168,7 @@
       "file": "task-14.txt",
       "source_path": ".agents/shared/planning/inner-soul-reform/plan-overview.md",
       "source_kind": "planning-objective",
+      "excerpt": false,
       "chars": 287,
       "sha256": "acd1290daa256fe9d0a380a788f41c67bb52b8e2507efeaca708133870f901e4",
       "scrub_hits": 0
@@ -132,6 +178,7 @@
       "file": "task-15.txt",
       "source_path": ".agents/approver/aegis-security-family-tracking.md",
       "source_kind": "approver-tracking",
+      "excerpt": false,
       "chars": 462,
       "sha256": "67913073db44799c5405f31e259ad3f8290070ba2f4bec6340435b6bb5d7dfb4",
       "scrub_hits": 0
@@ -141,6 +188,7 @@
       "file": "task-16.txt",
       "source_path": ".agents/approver/aegis-security-family-tracking.md",
       "source_kind": "approver-tracking",
+      "excerpt": false,
       "chars": 544,
       "sha256": "bdd7304f2417f8278a515704181d37a8d29dbd47e7434db6aebe3b29eeda0322",
       "scrub_hits": 0
@@ -150,6 +198,7 @@
       "file": "task-17.txt",
       "source_path": ".agents/approver/designer-critic-orchestration-tracking.md",
       "source_kind": "approver-tracking",
+      "excerpt": false,
       "chars": 190,
       "sha256": "1c6e01e97ba241b93a83d98ccb430e4e6a3492b5a81470b9dffb0fefb0dd944e",
       "scrub_hits": 0
@@ -159,6 +208,7 @@
       "file": "task-18.txt",
       "source_path": ".agents/approver/project-operating-knowledge-tracking.md",
       "source_kind": "approver-tracking",
+      "excerpt": false,
       "chars": 99,
       "sha256": "48773a3967168830cfbbfbc80f201aace623fe9512c63b885bd8af6677a84ff8",
       "scrub_hits": 0
@@ -168,6 +218,7 @@
       "file": "task-19.txt",
       "source_path": ".agents/tester/RESULTS/2025-04-05-config-field-fix.md",
       "source_kind": "tester-results-header",
+      "excerpt": false,
       "chars": 159,
       "sha256": "0878f45437a5413fb4ad938522ec2b72d277da970d987ed9493b9a8813b9bab9",
       "scrub_hits": 0
@@ -177,6 +228,7 @@
       "file": "task-20.txt",
       "source_path": ".agents/tester/RESULTS/2026-04-05-phase2-post-completion-validation.md",
       "source_kind": "tester-results-header",
+      "excerpt": false,
       "chars": 104,
       "sha256": "74af54158859fa443d5bf200021c77bdd6133d37722692ed2b87317d980721a8",
       "scrub_hits": 0
@@ -186,6 +238,7 @@
       "file": "task-21.txt",
       "source_path": ".agents/tester/RESULTS/2026-04-23-phase6-type-consistency-final.md",
       "source_kind": "tester-results-header",
+      "excerpt": false,
       "chars": 182,
       "sha256": "ca439bfb76b6be396b342fb9f3624b2a4471d4142eebbc4906b99a6769f17abb",
       "scrub_hits": 0
@@ -195,6 +248,7 @@
       "file": "task-22.txt",
       "source_path": ".agents/tester/RESULTS/2026-05-15-sidebar-scrolling-fix.md",
       "source_kind": "tester-results-header",
+      "excerpt": false,
       "chars": 99,
       "sha256": "60a849bef47db11c9e22497700b67b766ebb6baf356fd6ba98e971aab8cc0f87",
       "scrub_hits": 0
@@ -204,6 +258,7 @@
       "file": "task-23.txt",
       "source_path": ".agents/tester/RESULTS/2026-04-19-internal-source-log-level.md",
       "source_kind": "tester-results-header",
+      "excerpt": false,
       "chars": 39,
       "sha256": "ce6b8edd082632c71fb49ea9269fea0414dc582b69142393b2033543881054ac",
       "scrub_hits": 0
@@ -213,6 +268,7 @@
       "file": "task-24.txt",
       "source_path": ".agents/tester/RESULTS/2026-05-30-instance-created-sse.md",
       "source_kind": "tester-results-header",
+      "excerpt": false,
       "chars": 29,
       "sha256": "8b000721e534fde03f88b9bdbd68fec7c4c35b7e75f708234a44292eab50bc9a",
       "scrub_hits": 0
@@ -222,6 +278,7 @@
       "file": "task-25.txt",
       "source_path": ".agents/tester/RESULTS/2026-07-22-doc-writer-agent-tests.md",
       "source_kind": "tester-results-header",
+      "excerpt": false,
       "chars": 38,
       "sha256": "2e9e24a138b75d9513a592a3abc2343bd5372ba5236661a59746e82bdece8471",
       "scrub_hits": 0
@@ -231,6 +288,7 @@
       "file": "task-26.txt",
       "source_path": ".agents/tester/RESULTS/2026-06-19-final-merge-gate-verification.md",
       "source_kind": "tester-results-header",
+      "excerpt": false,
       "chars": 25,
       "sha256": "bfb1373e3f2e5f470883110d90566847049d95a6944ec1289d605f300847a640",
       "scrub_hits": 0
@@ -240,6 +298,7 @@
       "file": "task-27.txt",
       "source_path": ".agents/shared/planning/token-cost-optimization/phase1a-plan.md",
       "source_kind": "commission-text",
+      "excerpt": false,
       "chars": 290,
       "sha256": "5f43a6419c9bf43b6c931c6efe907ca9cb5061ca7947935491c6e9a9936439c4",
       "scrub_hits": 0
@@ -249,6 +308,7 @@
       "file": "task-28.txt",
       "source_path": ".agents/shared/planning/token-cost-optimization/phase1a-plan.md",
       "source_kind": "commission-text",
+      "excerpt": false,
       "chars": 253,
       "sha256": "b4540362810b88da795bbb790647a430c29e73f697da5dd6ca7e38433802369f",
       "scrub_hits": 0
