@@ -4972,6 +4972,13 @@ class InstanceManager:
             engine=self._engine,
             runs_repo=self._maintenance_runs_repo,
             run_lock=self._maintenance_run_lock,
+            # records-capacity: the pass derives its soft max against
+            # the EFFECTIVE admission cap (the boot-applied managed
+            # setting) — getattr fallback keeps a stub/partial config
+            # on the module default instead of crashing boot.
+            hard_cap=getattr(
+                self.config.limits, "pok_active_cap_per_project", None
+            ),
         )
         self._pok_librarian_job = pok_librarian_job
         self._maintenance_service.register(

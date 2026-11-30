@@ -119,9 +119,12 @@ class TestRegistrationSurface:
         """The LLM-facing admission prose names the LIVE cap.
 
         The docstring carries a placeholder that the factory
-        substitutes from POK_ACTIVE_CAP_PER_PROJECT before the @tool
-        decoration — so the prose can never go stale against the
-        constant, and no hardcoded limit survives in the description.
+        substitutes from the FACTORY-RESOLVED cap before the @tool
+        decoration — manager config
+        (``limits.pok_active_cap_per_project``, the boot-applied
+        managed setting) first, the module constant as fallback — so
+        the prose can never go stale against the effective value, and
+        no hardcoded limit survives in the description.
         """
         from unittest.mock import patch
 
@@ -137,13 +140,34 @@ class TestRegistrationSurface:
         assert f"at {POK_ACTIVE_CAP_PER_PROJECT} active" in description
         # Negative guards against a BAKED literal — keep every retired
         # value pinned here (64 = pre-2026-11-10, 256 = the pre-512 cap,
-        # 512 = the pre-1024 cap).
+        # 512 = the pre-1024 cap, 1024 = the pre-2048 default).
         assert "64 active entries" not in description
         assert "256 active entries" not in description
         assert "512 active entries" not in description
+        assert "1024 active entries" not in description
 
-        # Discriminating: the description must READ from the constant
-        # at build time, not bake a hardcoded literal.
+        # Discriminating leg 1 — CONFIG INPUT: the description follows
+        # the config value the factory receives (a manager carrying
+        # limits.pok_active_cap_per_project=999 renders 999, even
+        # though the module constant is 2048).
+        configured_manager = _manager(tool_env, "p1", "developer")
+        configured_manager.config = SimpleNamespace(
+            limits=SimpleNamespace(pok_active_cap_per_project=999)
+        )
+        configured_tools = create_pok_tools(
+            configured_manager,
+            current_instance_id="inst-1",
+            agent_id="developer",
+        )
+        configured_description = configured_tools[0].description or ""
+        assert "at 999 active" in configured_description
+        assert f"at {POK_ACTIVE_CAP_PER_PROJECT} active" not in (
+            configured_description
+        )
+
+        # Discriminating leg 2 — MODULE FALLBACK: a manager with NO
+        # config falls back to the module constant read at FACTORY
+        # time, so a patched global is honoured (the legacy shape).
         import daemon.tools.pok as pok_mod
 
         with patch.object(pok_mod, "POK_ACTIVE_CAP_PER_PROJECT", 999):

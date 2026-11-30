@@ -760,6 +760,19 @@ def create_pok_tools(
     """
     engine = getattr(manager, "_engine", None)
     instance_repository = getattr(manager, "_instance_repository", None)
+    # records-capacity: the EFFECTIVE POK active cap (the boot-applied
+    # managed setting ``limits.pok_active_cap_per_project``), resolved
+    # ONCE at factory time and carried into every POKService this
+    # factory builds + the docstring substitution. A missing config
+    # (test/stub managers) falls back to the module constant read HERE,
+    # inside the factory body — never a def-time default, so the
+    # fallback still follows a monkeypatched module global.
+    _config = getattr(manager, "config", None)
+    _limits_cfg = getattr(_config, "limits", None)
+    active_cap = getattr(_limits_cfg, "pok_active_cap_per_project", None)
+    if active_cap is None:
+        active_cap = POK_ACTIVE_CAP_PER_PROJECT
+    active_cap = int(active_cap)
     # Captured agent id (factory param first — the proven in-body
     # pattern; the instance row's agent_id is the fallback so a
     # test/spawn path that omitted the param still attributes
@@ -775,7 +788,7 @@ def create_pok_tools(
     def _service() -> POKService | None:
         if engine is None:
             return None
-        return POKService(engine)
+        return POKService(engine, active_cap=active_cap)
 
     def _scope(
         explicit_project_id: str | None = None,
@@ -1331,7 +1344,7 @@ def create_pok_tools(
         policy = merge_policy_override(engine)
         if policy == "AUTO":
             merged_body = proposal or candidate_body
-            svc = POKService(engine)
+            svc = POKService(engine, active_cap=active_cap)
             try:
                 merged = svc.upsert(
                     project_id=project_id,
@@ -1415,16 +1428,16 @@ def create_pok_tools(
         would otherwise break every instance spawn, since
         ``create_pok_tools`` runs bare in the spawn path).
 
-        Load-bearing: the constant is read from the MODULE GLOBAL
-        inside the body. It must NOT be captured as a default argument
-        — a default binds at ``def`` time and would freeze the value,
-        defeating the discriminating test that patches
-        ``daemon.tools.pok.POK_ACTIVE_CAP_PER_PROJECT``.
+        Load-bearing: the value comes from the FACTORY-RESOLVED
+        ``active_cap`` closure variable (manager config at create time,
+        module-constant fallback also read at create time). It must NOT
+        be captured as a default argument of THIS function — a default
+        binds at ``def`` time and would freeze the value across
+        ``create_pok_tools`` calls, defeating the discriminating tests
+        (config-value leg and the monkeypatched-module-global leg).
         """
         if fn.__doc__:
-            fn.__doc__ = fn.__doc__.replace(
-                "<active_cap>", str(POK_ACTIVE_CAP_PER_PROJECT)
-            )
+            fn.__doc__ = fn.__doc__.replace("<active_cap>", str(active_cap))
         return fn
 
     @register_tool_category(CATEGORY_NAME)

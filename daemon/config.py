@@ -672,6 +672,26 @@ class LimitsConfig(BaseSettings):
             "at boot via managed keys)"
         ),
     )
+    # records-capacity (2026-11-30): the POK per-project ACTIVE cap is an
+    # ordinary limits.* config knob resolved by the SAME 4-tier ladder as
+    # llm_concurrency (DB > os.environ > yaml literal > default), applied
+    # onto this field at boot by the generic apply_db_settings_overrides
+    # machinery. The default mirrors pok_service.POK_ACTIVE_CAP_PER_PROJECT
+    # (the pack-pinned single definition site) — the two MUST stay in
+    # lockstep; tests/test_settings_resolution.py pins the lockstep.
+    # Env name falls out of ``env_prefix="LIMITS_"``:
+    # ``LIMITS_POK_ACTIVE_CAP_PER_PROJECT``. Read once at factory/job
+    # construction (create_pok_tools / POKLibrarianJob), so a change
+    # requires a daemon restart.
+    pok_active_cap_per_project: int = Field(
+        default=2048,
+        ge=1,
+        description=(
+            "POK per-project ACTIVE-entry admission cap — "
+            "refuse-never-evict (boot-applied; DB/env/yaml resolve at "
+            "boot via managed keys)"
+        ),
+    )
     # ── Checkpoint saver pool sizing (soak-gate-mcp-warmup, A4) ─────────
     # Two ordinary limits.* config knobs resolved by the SAME 4-tier ladder
     # as llm_concurrency (DB > os.environ > yaml literal > default). The

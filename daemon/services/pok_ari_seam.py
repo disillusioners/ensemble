@@ -157,7 +157,16 @@ async def maybe_inject_ari_pok_block(
         from .pok_service import POKService  # noqa: PLC0415
 
         def _build() -> str | None:
-            service = POKService(engine)
+            # records-capacity: carry the EFFECTIVE cap (boot-applied
+            # managed setting) even though this READ-ONLY construction
+            # never reaches admission — the service instance stays
+            # config-truthful at every construction site.
+            _config = getattr(manager, "config", None)
+            _limits_cfg = getattr(_config, "limits", None)
+            _active_cap = getattr(
+                _limits_cfg, "pok_active_cap_per_project", None
+            )
+            service = POKService(engine, active_cap=_active_cap)
             rows = service._repo.list_entries(project_id, statuses=("active",))
             if not rows:
                 return None

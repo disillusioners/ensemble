@@ -318,6 +318,38 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "LIMITS_CHAT_WORKER_POOL_SIZE > config.yaml literal > default."
         ),
     ),
+    # ── records-capacity (2026-11-30) — the POK active-entry cap ────────
+    # Per-project refuse-never-evict admission cap for ACTIVE POK rows.
+    # Mirrors LimitsConfig.pok_active_cap_per_project
+    # Field(default=2048, ge=1) (daemon/config.py), which in turn mirrors
+    # pok_service.POK_ACTIVE_CAP_PER_PROJECT (the pack-pinned single
+    # definition site — test/packs/pok_cap_read_budget_independence_test.sh
+    # pins ``POK_ACTIVE_CAP_PER_PROJECT = `` to exactly one occurrence in
+    # pok_service.py, so the constant cannot move to daemon/constants).
+    # The three defaults MUST move together; the lockstep pin lives in
+    # tests/test_settings_resolution.py. Consumers read the value ONCE at
+    # construction (create_pok_tools / POKLibrarianJob), so a change
+    # requires a daemon restart.
+    "limits.pok_active_cap_per_project": ManagedKeySpec(
+        key="limits.pok_active_cap_per_project",
+        config_path="limits.pok_active_cap_per_project",
+        env_var="LIMITS_POK_ACTIVE_CAP_PER_PROJECT",
+        value_type="int",
+        default=2048,
+        ge=1,
+        requires_restart=True,
+        sensitive=False,
+        description=(
+            "Per-project ACTIVE-entry admission cap for the POK store "
+            "(refuse-never-evict: at the cap the write path refuses and "
+            "names the oldest/least-verified ACTIVE row to archive via "
+            "pok_curate — it never evicts). Boot-applied onto "
+            "limits.pok_active_cap_per_project; changes require a daemon "
+            "restart. Precedence: DB override > env var "
+            "LIMITS_POK_ACTIVE_CAP_PER_PROJECT > config.yaml literal > "
+            "default."
+        ),
+    ),
     # ── checkpoint saver pool sizing (soak-gate-mcp-warmup, A4) ───────────
     # psycopg checkpoint-saver pool max connections. Mirrors
     # LimitsConfig.checkpoint_pool_max_size

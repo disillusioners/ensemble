@@ -313,12 +313,39 @@ class TestSoftMaxDerivation:
         assert decision.extra_ask_rounds is True
 
     def test_the_derived_value_stays_below_the_hard_cap(self):
+        # records-capacity: pinned against the EFFECTIVE cap (the
+        # module constant), never a baked literal — the default tier
+        # moved 1024 -> 2048 and this leg must not care.
+        from daemon.services.pok_librarian import POK_ACTIVE_CAP_PER_PROJECT
+
         value, _ = derive_soft_max(active_count=900, working_set=100000)
-        assert value <= 1024
+        assert value <= POK_ACTIVE_CAP_PER_PROJECT
 
     def test_an_explicit_floor_never_lowers_the_derived_floor(self):
         _, inputs = derive_soft_max(active_count=499, working_set=0, floor=10)
         assert inputs["floor"] == 512
+
+
+class TestDerivedSoftMaxRecordsCapacityCap:
+    """records-capacity (2026-11-30): the derivation carries the
+    EFFECTIVE hard cap (default tier 2048) through its inputs, and the
+    tightening decision at the new numbers stays DORMANT."""
+
+    def test_working_set_derivation_at_the_2048_hard_cap(self):
+        """hard_cap=2048 + working_set=815 ⇒ ceil(815/0.5) = 1630 — the
+        capacity term dominates the band floor (1024) and sits below
+        the new cap."""
+        value, inputs = derive_soft_max(
+            active_count=1024, working_set=815, hard_cap=2048
+        )
+        assert value == 1630
+        assert inputs["hard_cap"] == 2048
+
+    def test_no_tightening_below_the_2048_cap_derived_soft_max(self):
+        decision = tightening_decision(active_count=1024, soft_max=1630)
+        assert decision.tight is False
+        assert decision.prefer_merge is False
+        assert decision.extra_ask_rounds is False
 
 
 # ═══════════════════════════════════════════════════════════════════════════
