@@ -105,7 +105,7 @@ copied: versions are pinned in the scripts and verified at probe time.
   in the artifacts — e.g. govulncheck *informational* entries do not change
   the exit) / 1 findings present / 2 usage or tool error / 3 precondition
   unmet / 4 target repo mutated.
-- `mirror-refresh.sh`: 0 refreshed+stamped / 2 usage-env / 3 refused (no
+- `mirror-refresh.sh`: 0 verified+stamped (a no-op refresh — trivy skips the download when the DB is fresh — still exits 0) / 2 usage-env / 3 refused (no
   egress, implausible snapshot, or trivy refresh failed — nothing swapped,
   no stamp written).
 
@@ -119,31 +119,40 @@ SECURITY_AUDIT_TRIVY_BIN        default /opt/homebrew/bin/trivy, then PATH
 SECURITY_AUDIT_OSV_DIR          default $HOME/.cache/osv-go-db
 SECURITY_AUDIT_TRIVY_DB_DIR     default $HOME/.cache/trivy-db
 SECURITY_AUDIT_STAMP            default $HOME/.cache/security-audit/freshness.json
-SECURITY_AUDIT_OSV_URL          default (UNVERIFIED, see below)
+SECURITY_AUDIT_OSV_URL          default https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip (proven 2026-11-30; flat <ID>.json, 10,077 entries)
 SECURITY_AUDIT_STAGING_DIR      default $HOME/.cache/security-audit (refresh staging)
 SECURITY_AUDIT_MIN_OSV_ENTRIES  default 1000
 SECURITY_AUDIT_MAX_AGE_HOURS    default 168
 SECURITY_AUDIT_PIN_{GITLEAKS,TRIVY,GOVULNCHECK,GO_MIN}
 ```
 
-## UNVERIFIED — do not treat as fact
+## Verified on this host (2026-11-30) — formerly UNVERIFIED
 
 - **The default OSV URL
-  `https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip` is an
-  UNVERIFIED ASSUMPTION — about its CONTENT, not its existence.**
-  Measured 2026-11-30 on the authoring host: the URL is REACHABLE
-  (`curl` → HTTP 200), but **the bundle was never downloaded** (the lane
-  runs no network command; the mirror download path is untested by
-  design). So the expectation that it unpacks to a FLAT `<ID>.json` layout
-  is NOT confirmed against the real artifact — only the local snapshot's
-  layout is confirmed. The refresh validates every entry at runtime and
-  refuses the swap (exit 3) on any mismatch, so a wrong URL cannot
-  silently poison the mirror. Override `SECURITY_AUDIT_OSV_URL` if the
-  bundle location differs.
-- **The mirror download path and the trivy DB refresh are UNTESTED** (the
-  authoring lane ran no network command). Everything BEFORE the download
-  (refusal behavior, validation, swap, stamp writing) is covered by the
-  hermetic pack `tests/test_security_audit_scripts.sh`.
+  `https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip` is VERIFIED
+  for content as well as reachability.** Measured 2026-11-30 on the host: the
+  URL is REACHABLE (`curl` → HTTP 200, 13,110,345 B) AND the bundle was
+  downloaded under the deployed prod plist PATH: it unpacks to a FLAT
+  `<ID>.json` layout, 10,077 entries, every entry parsed as JSON, atomic swap
+  completed. Evidence: `.agents/tester/RESULTS/sonic-pok-frontdoor-audit-lane-results.md:88`
+  and `:119`; `.agents/shared/planning/sonic-team/pok-frontdoor-audit-lane/mirror-refresh-happy-path.md` §5.
+  The runtime validation + exit-3 refusal on mismatch STAYS as the safety net
+  for a future URL change (override `SECURITY_AUDIT_OSV_URL` if the bundle
+  location differs).
+- **The mirror download path and the trivy DB refresh WERE executed on the host
+  2026-11-30** and are covered hermetically by the pack's new legs (successful
+  refresh T25, no-op refresh T26). What the pack still cannot exercise: real
+  egress and the real trivy binary (both shimmed).
+
+## Freshness stamp (schema v2)
+
+```json
+{ "schema_version": 2, "verified_at": "<ISO Z>", "verified_at_epoch": <int>, "osv_source": "<url>", "osv_sha256": "<zip sha256>", "osv_entry_count": <int>, "osv_downloaded": true|false, "trivy_db_updated_at": "<ISO>|null", "trivy_db_downloaded_at": "<ISO>|null", "trivy_db_next_update": "<ISO>|null", "trivy_db_downloaded": true|false, "tool_versions": {"go":"1.26.1","govulncheck":"v1.10.0","gitleaks":"8.30.1","trivy":"0.76.2"} }
+```
+
+Three distinct times: (1) `trivy_db_updated_at` = artifact BUILD time (trivy metadata.json UpdatedAt); (2) `trivy_db_downloaded_at` = last successful DOWNLOAD (metadata.json DownloadedAt, trivy-written, null if absent); (3) `verified_at`/`verified_at_epoch` = last VERIFIED-FRESH — the only field the stamp-age gate reads (no mtime fallback). `trivy_db_next_update` = live expiry (metadata.json NextUpdate); the artifact expiry gate decides on the ARTIFACT's NextUpdate, never the stamp; the stamp gate additionally refuses a stamp whose recorded expiry is past, and a stamp whose `tool_versions` differ from the live tools (`freshness-stamp-tools`, `freshness-stamp-expiry` — precondition exit 1, scan-offline exit 3). A no-op refresh (trivy skips the download when the DB is fresh — metadata.json byte-identical) prints `trivy DB: verified, not downloaded` and moves only `verified_at`; `trivy_db_downloaded:false`. OSV half: the zip is always fetched (the egress probe); sha identical to the previous stamp -> `OSV: verified, unchanged` (no swap); sha differs -> `OSV: downloaded, swapped`. `refreshed_at`/`refreshed_at_epoch` are REMOVED (renamed). Exit contract of mirror-refresh.sh is unchanged: 0 verified+stamped (a no-op still exits 0) / 2 usage-env / 3 refused, nothing stamped.
+
+Message phrases: `trivy DB: verified, not downloaded`; `OSV: verified, unchanged`; `OSV: downloaded, swapped`.
 
 ## Known module-load failures (documented, NOT tool bugs)
 

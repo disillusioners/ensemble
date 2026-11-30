@@ -5,6 +5,16 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — air-gapped audit lane freshness stamp (commission audit-stamp-followup)
+
+- Stamp `tool_versions` parsers anchored (were "64"/"10.0"/"30.1"/"76.2"; now "1.26.1"/"v1.10.0"/"8.30.1"/"0.76.2") — the greedy unanchored sed in `mirror-refresh.sh` replaced with the anchored parsers already used by `precondition.sh`.
+- Freshness stamp v2 carries three distinct times (`trivy_db_updated_at` build time, `trivy_db_downloaded_at` download time, `verified_at`/`verified_at_epoch` verified-fresh); `refreshed_at`/`refreshed_at_epoch` removed (renamed).
+- No-op refresh no longer claims "updated": trivy skips the download when the DB is fresh (metadata.json byte-identical) and prints `trivy DB: verified, not downloaded`; only `verified_at` moves; `trivy_db_downloaded:false`.
+- Consumers refuse wrong-tool_versions / expired / pre-v2 stamps; cure is a re-run of `mirror-refresh.sh`.
+- Docs corrected: flat `<ID>.json` layout proven by the 2026-11-30 live refresh (10,077 entries, atomic swap); schema v2 pinned in the guideline §6 and README "Freshness stamp (schema v2)".
+
 ## [v0.31.68] — 2026-11-29
 
 ### Added — liveness instrument truth (commission fix/liveness-instrument-truth, merged onto v0.31.67)
