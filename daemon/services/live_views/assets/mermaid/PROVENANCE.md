@@ -10,7 +10,7 @@ Pinned URL of the upstream npm tarball:
 The vendored artifact is the **single-file IIFE bundle** `dist/mermaid.min.js`,
 copied verbatim from:
 
-    <host-path>
+    /home/nea/.nvm/versions/node/v24.21.0/lib/node_modules/@mermaid-js/mermaid-cli/node_modules/mermaid/dist/mermaid.min.js
 
 This is the package's esbuild `--format=iife` build. When loaded as a plain
 `<script>` tag it sets `globalThis.mermaid = …` at the end of the bundle,

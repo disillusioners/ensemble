@@ -368,8 +368,8 @@ def _read_env_value(env_file: Path, key: str) -> str | None:
 #
 # Canonical install dir names (live/demo). Used by the HOME-shape-tolerant
 # root resolution below so both Layer-1 shapes resolve identically:
-#   legacy      — user ``<user>``, HOME=<host-home> -> roots are
-#                 HOME/<name> (e.g. <install-dir>);
+#   legacy      — user ``nea``, HOME=/home/nea → roots are
+#                 HOME/<name> (e.g. /home/nea/agents-ensemble);
 #   post-Layer-1 — dedicated service user (e.g. ``ensemble``) whose systemd
 #                 unit carries ``Environment=HOME=<install dir>`` → the root
 #                 IS ``HOME`` itself (nesting HOME/<name> would be WRONG).

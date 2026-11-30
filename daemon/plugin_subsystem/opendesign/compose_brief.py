@@ -8,7 +8,7 @@ Pure formatter — assembles ``[form answers — discovery]`` + ``[brand spec]``
 verified 2026-10-06; OQ4 disposition in
 ``.agents/shared/planning/plugin-subsystem/2026-10-06-slice-5-probes.md``).
 The upstream function lives at
-``<host-path>``
+``/home/nea/services/opendesign/node_modules/open-design-mcp/dist/src/tools/compose-brief.js``
 as ``composeBrief(args)`` (96 lines). This Python module is a faithful
 mechanical translation with section ordering preserved verbatim. Per
 Apache-2.0 §4(d), attribution + a statement of changes are kept on this

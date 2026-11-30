@@ -985,7 +985,7 @@ class LocalGitCheckout(UpstreamGit):
     def _resolve_local_source(repo_url: str) -> Path:
         # Slice ③: the only upstream source we support is a local
         # checkout (the slice ② dispatch authorizes
-        # ``<host-path>`` as the working upstream for
+        # ``/home/nea/opt/open-design`` as the working upstream for
         # the dry-run).  A URL-shaped source is refused up-front so a
         # network round-trip is never attempted silently.
         p = Path(repo_url)

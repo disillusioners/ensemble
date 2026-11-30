@@ -59,7 +59,7 @@ new migrations).
 RETENTION ESCAPE — THE MEASURED DIAGNOSIS (SCOPE (c), 2026-11-24)
 ==============================================================
 The churn class is "finished-but-unreaped threads": the prod census
-(read-only, ``ensemble_prod`` @ <host>, 2026-11-24T08:1xZ) found
+(read-only, ``ensemble_prod`` @ 10.44.0.2, 2026-11-24T08:1xZ) found
 1,139 checkpoint threads, 11,273 ``checkpoints`` rows — of which
 **7,829 rows sit on 93 TERMINAL instances** whose newest checkpoint
 was written AFTER the last cleanup cycle ran (the cycle ran

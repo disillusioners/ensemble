@@ -8,7 +8,7 @@ designer re-calls ``od.generate`` with a corrected brief.
 **Attribution.** This is an ``own_outright`` port per the slice-⑤
 MANIFEST (own_outright/lint/ subtree, not vendored). The 16-regex
 family is a re-expression of the lint heuristics in
-``<host-path>`` plus
+``/home/nea/opt/open-design/apps/daemon/src/lint-artifact.ts`` plus
 the parse5 EOF gate (which the upstream linter is explicitly
 non-parsing per ``od-generation-engine.md`` §1 Component C; that gap
 is the load-bearing reason this own_outright port exists).

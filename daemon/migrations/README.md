@@ -30,7 +30,7 @@ touch daemon/migrations/versions/$(date +%Y%m%d_%H%M%S)_add_feature.sql
 ./dev.sh
 
 # 4. Check migration status
-curl http://<host>:<port>/api/migrations/status
+curl http://localhost:8079/api/migrations/status
 ```
 
 ## Migration File Format
@@ -336,7 +336,7 @@ if applied:
 ### Via API
 
 ```bash
-curl http://<host>:<port>/api/migrations/status
+curl http://localhost:8079/api/migrations/status
 ```
 
 Response:
@@ -373,7 +373,7 @@ SELECT * FROM schema_migrations ORDER BY applied_at DESC;
 ### Via API
 
 ```bash
-curl -X POST http://<host>:<port>/api/migrations/rollback/20240101_000001
+curl -X POST http://localhost:8079/api/migrations/rollback/20240101_000001
 ```
 
 ### Via Python
