@@ -53,10 +53,12 @@ ask), and the audit records BOTH the verdict and the execution.
 
 PROJECT SCOPING (server-side): every tool resolves the CALLING
 instance's project from the instance row (the
-``self_alarm._resolve_project_id`` precedent) — there is no
-``project_id`` tool argument, so an agent cannot scope a call at a
-project it is not linked to. The default project is refused with
-typed errors BOTH directions (A-5, AC10).
+``self_alarm._resolve_project_id`` precedent). An OPTIONAL explicit
+``project_id`` tool argument lets a NON-SCOPED caller (the front
+door) target a named, existing, non-default project; a project-linked
+instance naming a DIFFERENT project is refused (pok_scope_conflict).
+The default project is refused with typed errors BOTH directions
+(A-5, AC10).
 
 Recording surface: typed echo + ``[POK]`` logger lines (the daemon
 log is what ``ens_system_log`` reads).
@@ -73,6 +75,8 @@ import logging
 import time
 import uuid
 from typing import Any, Mapping, Sequence
+
+from .. import constants
 
 
 from ._schema_registry import tool
@@ -162,7 +166,9 @@ CATEGORY_DOC = (
     "project (universal read — audience and tier never filter a "
     "read); pok_curate (leader / project-manager only) pins, "
     "disputes, archives, reclassifies audience, or flips the trust "
-    "tier; pok_gate_answer answers a pending write-gate confirmation."
+    "tier; pok_gate_answer answers a pending write-gate confirmation; "
+    "an optional project_id lets a non-scoped caller target a named "
+    "project."
 )
 
 
@@ -771,24 +777,124 @@ def create_pok_tools(
             return None
         return POKService(engine)
 
-    def _scope() -> tuple[str | None, str | None, dict | None]:
-        """(project_id, project_name, refusal-dict-or-None)."""
-        project_id = _resolve_project_id(instance_repository, current_instance_id)
-        if not project_id:
+    def _scope(
+        explicit_project_id: str | None = None,
+    ) -> tuple[str | None, str | None, dict | None]:
+        """(project_id, project_name, refusal-dict-or-None).
+
+        Implements the explicit-scope resolution order (pok-explicit-scope):
+        the implicit path is byte-identical to the pre-existing behaviour;
+        an explicit target is verified against the project repository.
+        """
+        import inspect as _inspect
+
+        implicit_id = _resolve_project_id(instance_repository, current_instance_id)
+        implicit_name = _project_name(manager, implicit_id) if implicit_id else None
+        implicit_usable = bool(implicit_id) and not is_default_project(
+            implicit_id, implicit_name
+        )
+
+        # 2. NO explicit value -> current behaviour verbatim.
+        if explicit_project_id is None or (
+            isinstance(explicit_project_id, str)
+            and not explicit_project_id.strip()
+        ):
+            if not implicit_id:
+                return None, None, _err(
+                    "pok_no_project",
+                    "this instance is not linked to a project — "
+                    "project_operating_knowledge is project-scoped",
+                )
+            name = implicit_name
+            if is_default_project(implicit_id, name):
+                return None, name, _err(
+                    "pok_default_project",
+                    "project_operating_knowledge is scoped to non-default "
+                    "projects — the system-default project accepts no POK "
+                    "calls (AC10)",
+                )
+            return implicit_id, name, None
+
+        explicit = explicit_project_id.strip()
+
+        # 3a. system-default id / name -> pok_default_project (+detail).
+        if explicit == constants.SYSTEM_DEFAULT_PROJECT_ID or explicit == (
+            constants.SYSTEM_DEFAULT_PROJECT_NAME
+        ):
             return None, None, _err(
-                "pok_no_project",
-                "this instance is not linked to a project — "
-                "project_operating_knowledge is project-scoped",
+                "pok_default_project",
+                "project_operating_knowledge is scoped to non-default "
+                "projects — the system-default project accepts no POK "
+                "calls (AC10)",
+                project_id=explicit,
             )
-        name = _project_name(manager, project_id)
-        if is_default_project(project_id, name):
-            return None, name, _err(
+
+        # 3b. resolve via the project repository.
+        project_repo = getattr(manager, "_project_repository", None)
+        if project_repo is None or not hasattr(project_repo, "get"):
+            return None, None, _err(
+                "pok_project_lookup_unavailable",
+                "the project repository is unavailable — the explicit "
+                "target cannot be verified; refusing rather than scoping "
+                "blind",
+            )
+        try:
+            project = project_repo.get(explicit)
+        except Exception:  # noqa: BLE001 — degraded read REFUSES, never scopes blind
+            return None, None, _err(
+                "pok_project_lookup_unavailable",
+                "the project repository is unavailable — the explicit "
+                "target cannot be verified; refusing rather than scoping "
+                "blind",
+            )
+        if project is None:
+            return None, None, _err(
+                "pok_project_not_found",
+                f"no project with id {explicit} — the explicit target "
+                "must be an existing, non-default project",
+            )
+
+        # 3c. default by name.
+        name = getattr(project, "name", None)
+        if is_default_project(explicit, name):
+            return None, None, _err(
                 "pok_default_project",
                 "project_operating_knowledge is scoped to non-default "
                 "projects — the system-default project accepts no POK "
                 "calls (AC10)",
             )
-        return project_id, name, None
+
+        # 3d. scope conflict.
+        if implicit_usable and explicit != implicit_id:
+            return None, None, _err(
+                "pok_scope_conflict",
+                "this instance is linked to another project; the POK "
+                "scope of a project-linked instance is its own project — "
+                "dispatch a lane on the target project instead",
+            )
+
+        # 3e. honour the explicit target.
+        # AUDIT line.
+        try:
+            caller_name = _inspect.stack()[1].function
+        except Exception:  # noqa: BLE001
+            caller_name = "unknown"
+        level = (
+            logging.INFO
+            if caller_name in {"pok_upsert", "pok_curate", "pok_gate_answer"}
+            else logging.DEBUG
+        )
+        logger.log(
+            level,
+            "[POK] scope=explicit tool=%s project_id=%s "
+            "caller_instance=%s caller_project=%s by=%s",
+            caller_name,
+            explicit,
+            current_instance_id,
+            implicit_id,
+            captured_agent_id or "unknown",
+        )
+        return explicit, name, None
 
     # ── the write gate closures (Phase 7/8) ───────────────────────────────
 
@@ -1330,6 +1436,7 @@ def create_pok_tools(
         provenance: str = "observed",
         audience: str = "operation",
         source_tier: str | None = None,
+        project_id: str | None = None,
     ) -> dict:
         """Write one operating-knowledge fact for THIS project.
 
@@ -1373,6 +1480,13 @@ def create_pok_tools(
         - Admission is refuse-never-evict: at <active_cap> active
           entries the call refuses naming the archive cure; a family's
           4th active member refuses (pok_family_full).
+        - ``project_id`` (optional): the TARGET project for a
+          NON-SCOPED caller (the front door) — an existing,
+          non-default project id. Omit it when your instance is
+          project-linked (the scope is then your own project; naming a
+          DIFFERENT project refuses with ``pok_scope_conflict``). The
+          system-default project refuses either way
+          (``pok_default_project``).
         """
         svc = _service()
         if svc is None:
@@ -1381,7 +1495,7 @@ def create_pok_tools(
                 "the POK store is unavailable on this boot — the tool "
                 "refuses rather than writing blind",
             )
-        project_id, project_name, refusal = _scope()
+        project_id, project_name, refusal = _scope(project_id)
         if refusal is not None:
             return refusal
         # Reason (the OPERATIONAL CLAIM) is the gate's primary input.
@@ -1558,7 +1672,7 @@ def create_pok_tools(
 
     @register_tool_category(CATEGORY_NAME)
     @tool
-    def pok_query(query: str = "", domain: str | None = None) -> dict:
+    def pok_query(query: str = "", domain: str | None = None, project_id: str | None = None) -> dict:
         """Read THIS project's operating knowledge (one step).
 
         Use tool_help() for details. UNIVERSAL READ: returns entries
@@ -1576,6 +1690,13 @@ def create_pok_tools(
         - Superseded lineages ride along per entry (``lineage``);
           ``embedding_lag`` names entries ranked BM25-only this call
           (their vector is still minting — never fatal).
+        - ``project_id`` (optional): the TARGET project for a
+          NON-SCOPED caller (the front door) — an existing,
+          non-default project id. Omit it when your instance is
+          project-linked (the scope is then your own project; naming a
+          DIFFERENT project refuses with ``pok_scope_conflict``). The
+          system-default project refuses either way
+          (``pok_default_project``).
         """
         svc = _service()
         if svc is None:
@@ -1584,7 +1705,7 @@ def create_pok_tools(
                 "the POK store is unavailable on this boot — the tool "
                 "refuses rather than reading blind",
             )
-        project_id, project_name, refusal = _scope()
+        project_id, project_name, refusal = _scope(project_id)
         if refusal is not None:
             return refusal
         try:
@@ -1660,7 +1781,7 @@ def create_pok_tools(
 
     @register_tool_category(CATEGORY_NAME)
     @tool
-    def pok_gate_answer(gate_id: str, answer: str) -> dict:
+    def pok_gate_answer(gate_id: str, answer: str, project_id: str | None = None) -> dict:
         """Answer a pending POK write-gate confirmation.
 
         Use tool_help() for details. A write the gate could not settle
@@ -1684,6 +1805,13 @@ def create_pok_tools(
           (``pok_gate_already_answered``).
         - A merge whose target is PINNED or CURATED is routed to a
           curator (leader / project-manager).
+        - ``project_id`` (optional): the TARGET project for a
+          NON-SCOPED caller (the front door) — an existing,
+          non-default project id. Omit it when your instance is
+          project-linked (the scope is then your own project; naming a
+          DIFFERENT project refuses with ``pok_scope_conflict``). The
+          system-default project refuses either way
+          (``pok_default_project``).
         """
         svc = _service()
         if svc is None:
@@ -1692,7 +1820,7 @@ def create_pok_tools(
                 "the POK store is unavailable on this boot — the tool "
                 "refuses rather than writing blind",
             )
-        project_id, project_name, refusal = _scope()
+        project_id, project_name, refusal = _scope(project_id)
         if refusal is not None:
             return refusal
         pending, refusal_code = _PENDING_GATES.resolve(
@@ -1731,6 +1859,14 @@ def create_pok_tools(
                 _ANSWER_REFUSAL_MESSAGES.get(
                     refusal_code, "the pending gate could not be answered"
                 ),
+                gate_id=gate_id,
+            )
+        # pok-explicit-scope: pending gate project pin.
+        if pending.project_id != project_id:
+            return _err(
+                "pok_gate_project_mismatch",
+                "the pending gate was minted on a different project — "
+                "refusing to cross project scope",
                 gate_id=gate_id,
             )
         classification = classify_answer(answer)
@@ -1884,6 +2020,7 @@ def create_pok_tools(
         audience_agents: list[str] | None = None,
         source_tier: str | None = None,
         basis: str | None = None,
+        project_id: str | None = None,
     ) -> dict:
         """Curate THIS project's operating knowledge (leader /
         project-manager ONLY).
@@ -1925,6 +2062,13 @@ def create_pok_tools(
           a missing or unknown basis is REFUSED: consolidation
           happens ONLY under a ruled basis — NEVER on age, NEVER on
           access counts alone.
+        - ``project_id`` (optional): the TARGET project for a
+          NON-SCOPED caller (the front door) — an existing,
+          non-default project id. Omit it when your instance is
+          project-linked (the scope is then your own project; naming a
+          DIFFERENT project refuses with ``pok_scope_conflict``). The
+          system-default project refuses either way
+          (``pok_default_project``).
         """
         svc = _service()
         if svc is None:
@@ -1933,7 +2077,7 @@ def create_pok_tools(
                 "the POK store is unavailable on this boot — the tool "
                 "refuses rather than curating blind",
             )
-        project_id, project_name, refusal = _scope()
+        project_id, project_name, refusal = _scope(project_id)
         if refusal is not None:
             return refusal
         # The in-body role gate is ALSO stated here (the service
@@ -2052,7 +2196,7 @@ def create_pok_tools(
 
     @register_tool_category(CATEGORY_NAME)
     @tool
-    def pok_census() -> dict:
+    def pok_census(project_id: str | None = None) -> dict:
         """Census THIS project's operating knowledge (leader /
         project-manager ONLY).
 
@@ -2072,6 +2216,13 @@ def create_pok_tools(
           admission is currently tightened.
         - The metric legs are labelled per-store (telemetry); the
           per-row metrics live in the ledger, not here.
+        - ``project_id`` (optional): the TARGET project for a
+          NON-SCOPED caller (the front door) — an existing,
+          non-default project id. Omit it when your instance is
+          project-linked (the scope is then your own project; naming a
+          DIFFERENT project refuses with ``pok_scope_conflict``). The
+          system-default project refuses either way
+          (``pok_default_project``).
         """
         svc = _service()
         if svc is None:
@@ -2080,7 +2231,7 @@ def create_pok_tools(
                 "the POK store is unavailable on this boot — the tool "
                 "refuses rather than reading blind",
             )
-        project_id, project_name, refusal = _scope()
+        project_id, project_name, refusal = _scope(project_id)
         if refusal is not None:
             return refusal
         if not is_curator(captured_agent_id):

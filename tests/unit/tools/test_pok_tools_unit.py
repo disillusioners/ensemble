@@ -1,8 +1,9 @@
 """POK tools unit pack (Phase 1 T4 — the tool surface).
 
 Legs: the three tools exist and register under the 'pok' category;
-SERVER-SIDE project scoping (no project_id tool argument — the
-calling instance's row resolves it; an unlinked instance refuses);
+SERVER-SIDE project scoping (optional project_id tool argument for
+non-scoped callers — the calling instance's row resolves it when
+omitted; an unlinked instance refuses);
 the two-layer gate (category grant + in-body factory-captured
 agent_id role gates); AC10 at the tool level (default-project typed
 refusals ×3); the typed echo taxonomy (POKError codes surface as
@@ -174,7 +175,7 @@ class TestServerSideScoping:
         )
         out = tools[0].invoke({"slug": "sc-01-a", "body": "scoped fact", "reason": "unit fixture reason"})
         assert out["action"] == "created"
-        # the row landed on the CALLER's project (no project_id arg exists)
+        # the row landed on the CALLER's project (project_id omitted)
         from daemon.services.pok_service import POKService
 
         rows = POKService(tool_env.engine)._repo.list_entries(

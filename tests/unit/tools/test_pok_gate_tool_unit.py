@@ -1088,4 +1088,4 @@ class TestForkPins:
         """T11 — the G1 shape: the answer carries NO body."""
         tools = _tools(tool_env)
         fields = set(tools[3].args_schema.model_fields)
-        assert fields == {"gate_id", "answer"}
+        assert fields == {"gate_id", "answer", "project_id"}
