@@ -37,7 +37,7 @@ Receipts copied from the verification report; not re-derived here.
 | F10 | `file_refs` signal | near-disjoint across the 5 (Core 3, Designer 2, Pause-Resume 2, Frontend 0, Self-Upgrade 0) | VR §5 `:168` |
 | F11 | Env-flag copies | **18 total = 6 new (Phase 0) + 12 pre-existing**; **no shared helper exists** | VR §7 `:232-266`, `:255` |
 | F12 | Harness limitation | `ROLES` is schema-only; the blueprint leg is single-shot with a hardcoded tool-bearing meta ⇒ the committed 79-token figure is the **BEST CASE** | VR §9 `:355-386` |
-| F13 | Harness tree trap | the project venv's editable install points at the **stale** main checkout; `_REPO_ROOT` wins only when run from **inside** the worktree | VR §9 `:400-401` |
+| F13 | Harness tree trap | the project venv's editable install points at the stale main checkout; `_REPO_ROOT` derives from the SCRIPT's own `__file__` (`measure_tokens.py:40`), NOT from CWD — the trap is invoking the MAIN checkout's copy of the harness; the `sys.path` insert (`:41-42`) then puts the worktree ahead of the venv's editable `.pth` | VR §9 `:400-401` |
 
 **Re-derived arithmetic (o200k_base):** body 5,787 + `file_refs` 983 = 6,770; 6,905 − 6,770 = **135 tok structural overhead**; 5,786 ÷ 48 = **120.5 ≈ 121 tok/paragraph**. Char-level (encoding-independent): 22,685 + 4,267 + 536 = 27,488.
 
