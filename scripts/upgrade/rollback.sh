@@ -142,7 +142,14 @@ if [ -z "$TO_VERSION" ]; then
         resolve\ *)
             TO_VERSION="${_LINE#resolve }"
             TO_VERSION="${TO_VERSION%% *}"
-            _log "target (DEGRADED MODE — the journal is unreadable): resolved $TO_VERSION via the supply path (caller target → sidecar → R-ARCH → R-DISK; source=${_LINE##* })"
+            _SUPPLY_SRC="${_LINE##* }"
+            case "$_SUPPLY_SRC" in
+                sidecar) _SUPPLY="the sidecar $INSTALL_DIR/releases/rollback.facts.json" ;;
+                archive) _SUPPLY="the newest journal-history archive ($INSTALL_DIR/releases/journal-history)" ;;
+                disk)    _SUPPLY="the on-disk release inference ($REL)" ;;
+                *)       _SUPPLY="the in-memory capture (R0)" ;;
+            esac
+            _log "target (DEGRADED MODE — the journal is unreadable): resolved $TO_VERSION from $_SUPPLY (the supply path: caller target → sidecar → R-ARCH → R-DISK)"
             ;;
         *)
             _warn "target resolution halted in DEGRADED MODE (the journal is unreadable): ${_LINE#halt }"

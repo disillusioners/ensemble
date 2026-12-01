@@ -2342,6 +2342,15 @@ journal_mark_captured_previous() {
             return 1
             ;;
     esac
+    # S1+S3 — the sidecar publish (AFTER the journal_read succeeded, BEFORE
+    # the journal_update): the flip-prep capture must exist ON DISK before
+    # the journal records it.  The published value is the CALLER'S capture
+    # (the argument) — the journal's own stamp may still be refused by the
+    # writer-side type guard below, and the sidecar carries the fact the
+    # flip-prep site handed us either way.
+    _CAP_RAW="null"
+    case "$ver" in ''|null) _CAP_RAW="null" ;; *) _CAP_RAW="\"$(_json_escape "$ver")\"" ;; esac
+    journal_sidecar_publish_inflight "$inf" "$json" "$_CAP_RAW" || true
     case "$ver" in
         ''|null) raw="null" ;;
         # WRITER-SIDE TYPE GUARD (leader ruling 2026-11-20, option (b) —
@@ -2415,11 +2424,6 @@ journal_mark_captured_previous() {
     esac
     new_inf="${inf%\}}"
     new_inf="${new_inf},\"captured_previous\":$raw}"
-    # S1+S3 — the flip-prep capture publishes the sidecar AFTER its own
-    # journal_read succeeded and BEFORE its journal_update: the captured
-    # facts must exist ON DISK before the journal records them (the
-    # capture is the R0 fact the whole rollback chain leans on).
-    journal_sidecar_publish_inflight "$new_inf" "$json" || true
     journal_update "in_flight" "$new_inf"
 }
 
@@ -3900,7 +3904,8 @@ journal_sidecar_publish_txn() {
 #     (target / started_at / displaced_version / captured_previous) plus the
 #     journal's current quarantine set.
 journal_sidecar_publish_inflight() {
-    local inf="$1" json="${2:-}" target="" started="" disp="" cap="" q items=""
+    local inf="$1" json="${2:-}" capraw="${3-}"
+    local target="" started="" disp="" cap="" q items=""
     target="$(_json_field_quoted "$inf" '"target":')" || target=""
     started="$(_json_field_quoted "$inf" '"started_at":')" || started=""
     disp="$(_json_field_quoted "$inf" '"displaced_version":')" || disp=""
@@ -3909,6 +3914,16 @@ journal_sidecar_publish_inflight() {
     case "$started" in null) started="" ;; esac
     case "$disp" in null) disp="" ;; esac
     case "$cap" in null) cap="" ;; esac
+    # the CAPTURE OVERRIDE (the caller's capture — the raw JSON value): the
+    # sidecar carries the fact the flip-prep site handed us, even when the
+    # journal's own stamp is refused by the writer-side type guard.
+    if [ -n "$capraw" ]; then
+        case "$capraw" in
+            null) cap="" ;;
+            \"*) cap="${capraw#\"}"; cap="${cap%\"}" ;;
+            *) cap="$capraw" ;;
+        esac
+    fi
     if [ -n "$json" ]; then
         q="$(_json_sub "$json" quarantined 2>/dev/null)" || q=""
         case "$q" in '['*) items="$(_journal_quarantine_items "$q")" ;; esac
@@ -4042,8 +4057,8 @@ journal_archive_facts() {
         detail="$(_json_field_quoted "$full" '"detail":')" || detail=""
         [ -n "$detail" ] || detail=""
         if [ -z "$target" ]; then
-            matched="$(printf '%s' "$detail" | grep -oE 'target (v?[0-9]+(\.[0-9]+)*)' | head -1)"
-            [ -n "$matched" ] && target="${matched#target }"
+            matched="$(printf '%s' "$detail" | grep -oE 'target[[:space:]]+(v[0-9A-Za-z][0-9A-Za-z._-]*|[0-9][0-9.]*)' | head -1)"
+            [ -n "$matched" ] && target="${matched##* }"
         fi
         if [ -z "$run_id" ]; then
             matched="$(printf '%s' "$detail" | grep -oE 'run_id [^ ]+' | head -1)"
@@ -4051,22 +4066,22 @@ journal_archive_facts() {
         fi
         if [ -z "$cap" ]; then
             if [ "$event" = "rollback_requested" ]; then
-                matched="$(printf '%s' "$detail" | grep -oE 'to (v?[0-9]+(\.[0-9]+)*) to_source captured' | head -1)"
-                [ -n "$matched" ] && cap="${matched#to }" && cap="${cap% to_source captured}"
+                matched="$(printf '%s' "$detail" | grep -oE 'to[[:space:]]+(v[0-9A-Za-z][0-9A-Za-z._-]*|[0-9][0-9.]*)[[:space:]]+to_source[[:space:]]+captured' | head -1)"
+                [ -n "$matched" ] && cap="$(printf '%s' "$matched" | sed 's/^to[[:space:]]*//;s/[[:space:]]*to_source[[:space:]]*captured$//')"
             fi
             if [ -z "$cap" ]; then
-                matched="$(printf '%s' "$detail" | grep -oE 'captured_previous[^A-Za-z0-9]*v[0-9][0-9.]*' | head -1)"
+                matched="$(printf '%s' "$detail" | grep -oE 'captured_previous[^A-Za-z0-9]*(v[0-9A-Za-z][0-9A-Za-z._-]*|[0-9][0-9.]*)' | head -1)"
                 [ -n "$matched" ] && cap="$(printf '%s' "$matched" | sed 's/^captured_previous[^A-Za-z0-9]*//')"
             fi
         fi
         if [ -z "$disp" ]; then
             if [ "$event" = "rollback_requested" ]; then
-                matched="$(printf '%s' "$detail" | grep -oE 'to (v?[0-9]+(\.[0-9]+)*) to_source displaced' | head -1)"
-                [ -n "$matched" ] && disp="${matched#to }" && disp="${disp% to_source displaced}"
+                matched="$(printf '%s' "$detail" | grep -oE 'to[[:space:]]+(v[0-9A-Za-z][0-9A-Za-z._-]*|[0-9][0-9.]*)[[:space:]]+to_source[[:space:]]+displaced' | head -1)"
+                [ -n "$matched" ] && disp="$(printf '%s' "$matched" | sed 's/^to[[:space:]]*//;s/[[:space:]]*to_source[[:space:]]*displaced$//')"
             fi
             if [ -z "$disp" ] && [ "$event" = "serving_green_commit" ]; then
-                matched="$(printf '%s' "$detail" | grep -oE 'prev (v?[0-9]+(\.[0-9]+)*)' | head -1)"
-                [ -n "$matched" ] && disp="${matched#prev }"
+                matched="$(printf '%s' "$detail" | grep -oE 'prev[[:space:]]+(v[0-9A-Za-z][0-9A-Za-z._-]*|[0-9][0-9.]*)' | head -1)"
+                [ -n "$matched" ] && disp="${matched##* }"
             fi
         fi
         i=$((i - 1))
