@@ -1795,21 +1795,93 @@ journal_verdict() {
     return 0
 }
 
-# journal_write <json> — ATOMIC: temp file in the same dir + mv -f (D4).
+# journal_write <json> — ATOMIC + DURABLE + VALIDATED (D4 / plan §3.2 + §3.3
+# + §3.4).  THE ORDER IS BINDING (plan §3.3's C1): TRIM → VALIDATE → RENAME.
+#
+# PRIMARY PATH — the splice helper's `write` op (python3, stdlib): the
+# candidate is ROTATED (§3.4 bounded history, archive-first), VALIDATED
+# (§3.3 validate-before-promote) and written with the full durable
+# discipline (tmp → byte-count → fsync(tmp) → rename → fsync(dir)).
+# A refusal (candidate-refused / torn-journal / live-install with the
+# lock held elsewhere) leaves the live journal BYTE-IDENTICAL and fails
+# this function non-zero.
+#
+# FALLBACK PATH — the bash atomic write (§3.2 rows 1-2 + row 9), taken ONLY
+# when (a) the helper is unavailable (no python3 — the ceremony's floor
+# probe normally prevents this) or (b) the helper refuses on the
+# live-install fence because the pipeline lock is NOT yet held (the ONE
+# pre-lock ceremony site: rollback.sh:90 `journal_init || exit 1` runs
+# BEFORE rollback.sh's lock_acquire).  In that case the bash path applies
+# its OWN durability (the fsync-file / fsync-dir durability-only ops of the
+# helper) and byte-count check, and says LOUDLY that the §3.4 rotation and
+# the §3.3 validation are NOT applied on this path (the candidate there is
+# the ceremony's own init document — an empty journal has nothing to
+# rotate and nothing to lose).
 journal_write() {
-    local json="$1" jp tmp
-    jp="$(journal_path)"
-    mkdir -p "$(dirname "$jp")"
-    tmp="$jp.tmp.$$"
+    local json="$1" jp tmp helper py err rc=0 nbytes want have_py=0
+    jp="$(journal_path)" || { _warn "journal write FAILED (cannot resolve journal_path)"; return 1; }
+    if helper="$(_splice_journal_path 2>/dev/null)" && py="$(_splice_python_path 2>/dev/null)" \
+       && [ -n "$helper" ] && [ -n "$py" ]; then
+        have_py=1
+        err="$(printf '%s' "$json" | "$py" "$helper" "$jp" write 2>&1 1>/dev/null)"
+        rc=$?
+        if [ "$rc" -eq 0 ]; then
+            return 0
+        fi
+        if [ "$rc" -eq 78 ] && printf '%s\n' "$err" | grep -q "splice: REFUSED: live-install"; then
+            # the pre-lock ceremony init path — see the block comment
+            _warn "journal write: the splice helper refused on the live-install fence (pipeline lock not yet held — the pre-lock ceremony init path); writing via the bash atomic path (the §3.4 rotation and the §3.3 validation are NOT applied here)"
+        else
+            [ -n "$err" ] && printf '%s\n' "$err" >&2
+            _warn "journal write FAILED via the splice helper (rc=$rc — the journal is left byte-identical)"
+            return 1
+        fi
+    else
+        _warn "journal write: python3/helper unavailable — writing via the bash atomic path (NO fsync, NO rotation, NO validation)"
+    fi
+    # ── the bash atomic path (§3.2 rows 1-2 + row 9) ──
+    mkdir -p "$(dirname "$jp")" || { _warn "journal write FAILED (cannot mkdir $(dirname "$jp"))"; return 1; }
+    # row 9: the tmp name is UNIQUE per writer — "$$" alone collides across
+    # subshells of the same script; $BASHPID + $RANDOM close it (bash
+    # builtins, no new external binary).
+    tmp="$jp.tmp.$$.$BASHPID.$RANDOM"
     if ! printf '%s\n' "$json" > "$tmp" 2>/dev/null; then
         rm -f "$tmp" 2>/dev/null
         _warn "journal write FAILED (cannot create temp in $(dirname "$jp"))"
         return 1
     fi
+    # row 2: the SHORT-WRITE check — the bytes that landed must equal the
+    # intended length (today only the exit status is checked; G14: the
+    # count is measured in BYTES via wc -c, never ${#}).
+    want="$(printf '%s\n' "$json" | wc -c | tr -d '[:space:]')" || want=""
+    nbytes="$(wc -c < "$tmp" 2>/dev/null | tr -d '[:space:]')" || nbytes=""
+    case "$want" in ''|*[!0-9]*) want=0 ;; esac
+    case "$nbytes" in ''|*[!0-9]*) nbytes=0 ;; esac
+    if [ "$nbytes" -ne "$want" ] || [ "$want" -eq 0 ]; then
+        rm -f "$tmp" 2>/dev/null
+        _warn "journal write FAILED (short write: ${nbytes} of ${want} bytes landed in the temp; the journal is left byte-identical)"
+        return 1
+    fi
+    if [ "$have_py" -eq 1 ]; then
+        # rows 1 + 7: fsync(tmp) BEFORE the rename, fsync(dir) AFTER it —
+        # the durability-only ops (they touch no journal content)
+        "$py" "$helper" "$tmp" fsync-file 2>/dev/null || {
+            rm -f "$tmp" 2>/dev/null
+            _warn "journal write FAILED (fsync of the temp did not land; the journal is left byte-identical)"
+            return 1
+        }
+    fi
     if ! mv -f "$tmp" "$jp"; then
         rm -f "$tmp" 2>/dev/null
         _warn "journal write FAILED (mv into place)"
         return 1
+    fi
+    if [ "$have_py" -eq 1 ]; then
+        "$py" "$helper" "$(dirname "$jp")" fsync-dir 2>/dev/null || {
+            # the rename has already landed: the data is written, the
+            # directory entry is not yet durable — loud, non-fatal
+            _warn "journal write: the rename landed but the directory fsync FAILED (the document is written; its directory entry may not be durable)"
+        }
     fi
     return 0
 }
@@ -2717,6 +2789,34 @@ journal_fail_loud() {
     printf '%s[%s]: JOURNAL DIVERGENCE: journal write FAILED at %s — best-effort txn close attempted. The env may be healthy but the journal does not agree with the current symlink; repair %s BEFORE the next launcher start (a surviving open flipped txn makes the sweep roll back a healthy promote)\n' \
         "$LOG_TAG" "${UP_TARGET:-lib}" "$what" "$(journal_path)" >&2
     exit "$rc"
+}
+
+# journal_warn_loud <what> [rc] — the NON-EXITING sibling of
+# journal_fail_loud (plan §3.5.2 C-5 / contract N5).
+#
+# CONTRACT (N5, verbatim):
+#   - logs to stderr AND appends a best-effort history entry (never
+#     raising — every failure inside is swallowed);
+#   - then RETURNS non-zero (default 1) — it NEVER exits.
+#
+# Contrast in one clause: journal_fail_loud (above) EXITS with $rc.  That
+# difference is exactly why this sibling exists: the §3.5.1 degradation at
+# rollback.sh:317-320 (a post-commit divergence must be recorded ON DISK
+# and stay LOUD, but must NOT abort) is unimplementable on an exiting
+# primitive — a call-site change cannot degrade a function that exits.
+# (The call-site change itself is §3.5.1 — NOT this slice; this slice
+# builds only the helper.)
+#
+# PIN: called under `set -e` from a function/subshell, the caller SURVIVES
+# and $? is non-zero.
+journal_warn_loud() {
+    local what="$1" rc="${2:-1}"
+    case "$rc" in ''|*[!0-9]*) rc=1 ;; esac
+    if [ "$rc" -eq 0 ]; then rc=1; fi   # the contract: never a zero return
+    journal_history_append halt "journal write FAILED ($what) — recorded loud, NOT aborting (degraded record: the divergence lives in this history row; repair the journal before the next launcher start)" 2>/dev/null || true
+    printf '%s[%s]: JOURNAL DIVERGENCE (degraded, non-fatal): journal write FAILED at %s — recorded in the journal history; the caller decides whether to continue\n' \
+        "$LOG_TAG" "${UP_TARGET:-lib}" "$what" >&2
+    return "$rc"
 }
 
 # ── Heartbeat liveness fast-path (comp3; r-20260928-005506-f82e) ─────────────
