@@ -338,6 +338,20 @@ MAX_WARNINGS = 50
 EXIT_OK = 0
 EXIT_FAILURE = 2
 
+# ─────────────────────────────────────────────────────────────────────────────
+# LEGACY WINDOW (board note 1112, 2026-12-01T05:52:43.970991Z - vocabulary adoption).
+# The agent clause (maintenancer -> disk) is the LOOSE rule that misfires on
+# read-only maintenancer lanes (e.g. 5e748243 "READ-ONLY fence-readiness
+# commission - deletes nothing, will not sweep").  It applies ONLY to rows
+# created BEFORE this cutoff.  Rows created after it must carry a typed token
+# (or the legacy stem, for leaders) to be a cleanup lane.
+# FIELD COMPARED: job_queue_items.created_at (UTC, as stored - if the driver
+# returns a tz-aware datetime it is used as-is; if naive it is treated as UTC
+# - see _parse_iso).  EXACT comparison, no hysteresis, no fuzzy band.
+# ─────────────────────────────────────────────────────────────────────────────
+LEGACY_AGENT_CLAUSE_UNTIL = datetime(2026, 12, 1, 5, 52, 43, 970991, tzinfo=timezone.utc)
+LEGACY_AGENT_CLAUSE_UNTIL_ISO = "2026-12-01T05:52:43.970991+00:00"
+
 KIND_DISK = "disk"
 KIND_RECLAIM = "reclaim"
 KIND_UNKNOWN = "unknown"
@@ -382,37 +396,39 @@ KIND_TOKEN_DISK = "disk-cleanup"
 #: The typed cleanup kinds that ARE cleanup lanes.  Any other token value is
 #: a typed NON-cleanup lane and is EXCLUDED from the verdict entirely.
 CLEANUP_KIND_TOKENS = frozenset({KIND_TOKEN_RECLAIM, KIND_TOKEN_DISK})
+# The contract's anchor (FINAL non-empty line only):
+#     ^kind=([a-z][a-z-]*)$
+# token is lowercase letters and hyphens ONLY (no digits, no underscores, no
+# dots).  Nothing before it, nothing after it on that line.  Trailing
+# whitespace is accepted (the line is rstrip()-ed).  A token on any line that
+# is NOT the final non-empty line does NOT count.
 KIND_TOKEN_PATTERNS = (
-    # The contract's anchor (per line, anywhere in the text):
-    #     ^kind=([a-z][a-z0-9-]*)$
-    # token is lowercase-only, on its own line, nothing else on that line.
-    # Trailing whitespace is accepted (the line is rstrip()-ed before matching).
-    # A prose mention (e.g. "kind=worktree-reclaim" inside a sentence) does NOT
-    # match because the regex requires end-of-line after the token.  An extra
-    # word on the line, an uppercase letter, or an underscore/dot in the token
-    # also fails.  A token line inside a code fence IS accepted (the line shape
-    # is exact - fenced or not).
-    re.compile(r"(?m)^[ \t]*kind=([a-z][a-z0-9-]*)[ \t]*$"),
+    re.compile(r"^kind=([a-z][a-z-]*)$"),
 )
 
 
 def extract_kind_token(text: str | None) -> str | None:
     """Extract the typed kind token from a dispatch instruction (or None).
 
-    Each line is rstrip()-ed before matching, so trailing whitespace is
-    accepted (the contract documents this).  The token is lowercase-only
-    (uppercase does not match).  A prose mention on a non-standalone line
-    does not match because the anchor requires end-of-line after the token.
-    A token line inside a code fence IS accepted (the line shape is exact).
+    AMENDMENT ROUND 5 (Ari's tightened grammar): the token is recognised
+    ONLY in the FINAL NON-EMPTY LINE of the instruction.  Trailing
+    whitespace and trailing blank lines are stripped first; the final line
+    must match ``^kind=[a-z][a-z-]*$`` EXACTLY - nothing before it, nothing
+    after it.  A ``kind=`` mention anywhere else (mid-message, mid-line, or
+    alone on a line that is NOT the final one) DOES NOT COUNT.  The token
+    is lowercase letters and hyphens ONLY (no digits, no underscores).
     """
     if not text:
         return None
-    for line in text.splitlines():
-        stripped = line.rstrip()
-        for pattern in KIND_TOKEN_PATTERNS:
-            match = pattern.match(stripped)
-            if match:
-                return match.group(1)
+    lines = text.rstrip().splitlines()
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if not lines:
+        return None
+    final = lines[-1].rstrip()
+    match = re.fullmatch(r"kind=([a-z][a-z-]*)", final)
+    if match:
+        return match.group(1)
     return None
 
 
@@ -686,6 +702,8 @@ def classify(
     row: CandidateRow,
     messages: Sequence[Message],
     liveness: LivenessVerdict,
+    *,
+    legacy_cutoff: datetime | None = None,
 ) -> Detection:
     """Apply the KIND precedence to a scoped row.
 
@@ -723,10 +741,12 @@ def classify(
     if not liveness.live:
         return Detection(row.work_id, None, False, liveness.reason, row.agent_id)
 
+    if legacy_cutoff is None:
+        legacy_cutoff = LEGACY_AGENT_CLAUSE_UNTIL
     agent = (row.agent_id or "").strip().lower()
-    if agent == "maintenancer":
-        # Any non-terminal maintenancer job in this project is the disk lane;
-        # matching text is NOT required.
+    created = _parse_iso(row.created_at)
+    in_legacy_window = created is not None and created < legacy_cutoff
+    if agent == "maintenancer" and in_legacy_window:
         return Detection(row.work_id, KIND_DISK, True, liveness.reason, row.agent_id)
 
     readable = [m for m in messages if (m.role or "").strip().lower() == "user"]
@@ -754,7 +774,7 @@ def classify(
 # The lane kind of a row, INDEPENDENT of liveness (reporting only)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def lane_kind(row: CandidateRow) -> str | None:
+def lane_kind(row: CandidateRow, *, legacy_cutoff: datetime | None = None) -> str | None:
     """The row's lane kind, or None when the kind is UNDETERMINABLE.
 
     The same precedence ``classify()`` applies, minus the liveness gate:
@@ -778,8 +798,12 @@ def lane_kind(row: CandidateRow) -> str | None:
         if token == KIND_TOKEN_DISK:
             return KIND_DISK
         return None
+    if legacy_cutoff is None:
+        legacy_cutoff = LEGACY_AGENT_CLAUSE_UNTIL
     agent = (row.agent_id or "").strip().lower()
-    if agent == "maintenancer":
+    created = _parse_iso(row.created_at)
+    in_legacy_window = created is not None and created < legacy_cutoff
+    if agent == "maintenancer" and in_legacy_window:
         return KIND_DISK
     if agent == "leader" and stem_matches(row.job_message):
         return KIND_RECLAIM
@@ -792,6 +816,7 @@ def collect_recent_lanes(
     *,
     now: datetime,
     window_hours: int = RECENT_LANE_WINDOW_HOURS,
+    legacy_cutoff: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """The cleanup lanes CREATED within the last ``window_hours`` (default 24h).
 
@@ -813,7 +838,7 @@ def collect_recent_lanes(
         created = _parse_iso(row.created_at)
         if created is None or created < cutoff:
             continue
-        kind = lane_kind(row)
+        kind = lane_kind(row, legacy_cutoff=legacy_cutoff)
         if kind is None:
             continue
         out.append({"work_id": row.work_id, "kind": kind, "created_at": row.created_at})
@@ -832,34 +857,64 @@ def detect(
     now: datetime,
     idle_grace_s: int = DEFAULT_IDLE_GRACE_S,
     recent: RecentLanes | None = None,
-) -> tuple[list[Detection], list[str]]:
-    """Run the detector.  Returns (detections, warnings).
-
-    ``recent`` is an optional collector for the REPORTING-ONLY
-    ``recent_reclaim_lanes`` field; when it is None the field is not
-    computed at all (the verdict is identical either way).
-    """
+    legacy_cutoff: datetime | None = None,
+) -> tuple[list[Detection], list[str], dict[str, int], list[dict[str, Any]]]:
+    """Run the detector.  Returns (detections, warnings, token_coverage, seam)."""
+    if legacy_cutoff is None:
+        legacy_cutoff = LEGACY_AGENT_CLAUSE_UNTIL
+    seam_window = timedelta(minutes=5)
     warnings: list[str] = []
     detections: list[Detection] = []
+    total_scoped = 0
+    stamped = 0
+    unstamped = 0
+    inside_window = 0
+    outside_window = 0
+    seam: list[dict[str, Any]] = []
     rows = adapter.list_rows(scope)
     if recent is not None:
-        # REPORTING ONLY — computed from the rows ALREADY fetched (no extra
-        # round-trip, no message fetch).  It cannot influence the verdict.
-        recent.lanes = collect_recent_lanes(rows, scope, now=now)
+        recent.lanes = collect_recent_lanes(rows, scope, now=now, legacy_cutoff=legacy_cutoff)
     for row in rows:
-        # DEFENCE IN DEPTH: the scope filter is applied in SQL, and it is
-        # applied AGAIN here.  A non-scoped row must never influence the
-        # verdict in EITHER direction — a leaked row would do exactly that.
         if row.project_id != scope.project_id or row.agent_id not in scope.agents:
             continue
-        liveness = evaluate_liveness(row, now=now, idle_grace_s=idle_grace_s)
-        if liveness.warning:
-            warnings.append(liveness.warning)
+        total_scoped += 1
         token = extract_kind_token(row.job_message)
+        created = _parse_iso(row.created_at)
+        in_window = created is not None and created < legacy_cutoff
+        if in_window:
+            inside_window += 1
+        else:
+            outside_window += 1
+        if token is not None:
+            stamped += 1
+        else:
+            unstamped += 1
+            if not in_window:
+                warnings.append(
+                    f"{row.work_id[:8]}: scoped row created after {legacy_cutoff.isoformat()} "
+                    "carries no typed kind token (not a cleanup lane)"
+                )
+        if created is not None and abs((created - legacy_cutoff).total_seconds()) <= seam_window.total_seconds():
+            side = "before" if created < legacy_cutoff else "after"
+            if token is not None:
+                if token in CLEANUP_KIND_TOKENS:
+                    verdict = token.replace("worktree-reclaim", KIND_RECLAIM).replace("disk-cleanup", KIND_DISK)
+                else:
+                    verdict = None
+            else:
+                if side == "before" and (row.agent_id or "").strip().lower() == "maintenancer":
+                    verdict = KIND_DISK
+                elif stem_matches(row.job_message):
+                    verdict = KIND_RECLAIM
+                else:
+                    verdict = None
+            seam.append({
+                "work_id": row.work_id,
+                "created_at": row.created_at,
+                "side": side,
+                "verdict": verdict,
+            })
         if token is not None and token not in CLEANUP_KIND_TOKENS:
-            # A typed NON-cleanup lane (e.g. kind=skill-authoring): EXCLUDED
-            # from the verdict entirely — neither in flight nor blocking, and
-            # its messages are never read.
             detections.append(
                 Detection(
                     row.work_id, None, False,
@@ -868,26 +923,46 @@ def detect(
                 )
             )
             continue
+        # LEGACY FALLBACK: for rows with NO typed token, determine whether the
+        # row could be a cleanup lane BEFORE fetching its messages.
+        if token is None:
+            agent = (row.agent_id or "").strip().lower()
+            if agent == "maintenancer" and not in_window:
+                detections.append(
+                    Detection(row.work_id, None, False,
+                              "maintenancer outside the legacy window - not a cleanup lane",
+                              row.agent_id)
+                )
+                continue
+        liveness = evaluate_liveness(row, now=now, idle_grace_s=idle_grace_s)
+        if liveness.warning:
+            warnings.append(liveness.warning)
         if not liveness.live:
-            # NOT live -> its messages are NEVER read.
             detections.append(
                 Detection(row.work_id, None, False, liveness.reason, row.agent_id)
             )
             continue
-        messages: list[Message] = []
+        messages = []
         try:
             messages = list(adapter.fetch_messages(row))
-        except Exception as exc:  # noqa: BLE001 - carrier unreadable
+        except Exception as exc:
             warnings.append(
                 f"{row.work_id[:8]}: message carrier unreadable ({type(exc).__name__})"
             )
             messages = []
-        detection = classify(row, messages, liveness)
+        detection = classify(row, messages, liveness, legacy_cutoff=legacy_cutoff)
         if detection.unreadable:
-            warnings.append(f"{row.work_id[:8]}: instruction unreadable — counted as in flight")
+            warnings.append(f"{row.work_id[:8]}: instruction unreadable - counted as in flight")
         detections.append(detection)
-    return detections, warnings
-
+    token_coverage = {
+        "total_scoped": total_scoped,
+        "stamped": stamped,
+        "unstamped": unstamped,
+        "inside_legacy_window": inside_window,
+        "outside_legacy_window": outside_window,
+        "legacy_window_cutoff": legacy_cutoff.isoformat(),
+    }
+    return detections, warnings, token_coverage, seam
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Disk usage + state file
@@ -1644,6 +1719,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="human-relay threshold in %% (default: %(default)s)")
     parser.add_argument("--max-sample-age-s", type=int, default=DEFAULT_MAX_SAMPLE_AGE_S,
                         help="previous sample freshness window in seconds (default: %(default)s)")
+    parser.add_argument("--legacy-agent-clause-until", default=LEGACY_AGENT_CLAUSE_UNTIL_ISO,
+                        help="legacy window cutoff (ISO-8601) for the maintenancer agent clause "
+                             "(default: %s)" % LEGACY_AGENT_CLAUSE_UNTIL_ISO)
     parser.add_argument("--idle-grace-s", type=int, default=DEFAULT_IDLE_GRACE_S,
                         help="engaged-instance grace window in seconds (default: %(default)s)")
     parser.add_argument("--db-url", default=None,
@@ -1689,6 +1767,12 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
     """
     args = build_parser().parse_args(argv)
     now = _parse_iso(args.now) if args.now else datetime.now(timezone.utc)
+    legacy_cutoff = _parse_iso(args.legacy_agent_clause_until)
+    if legacy_cutoff is None:
+        emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
+              "error": f"invalid --legacy-agent-clause-until value: {args.legacy_agent_clause_until!r}",
+              "transport": "unknown"})
+        return EXIT_FAILURE
     if now is None:
         emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
               "error": f"invalid --now value: {args.now!r}"})
@@ -1786,8 +1870,9 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
                       "fixture_rows": len(payload["rows"])})
                 return EXIT_OK
 
-            detections, warnings = detect(
-                scope, adapter, now=now, idle_grace_s=args.idle_grace_s, recent=recent,
+            detections, warnings, token_coverage, seam = detect(
+                scope, adapter, now=now, idle_grace_s=args.idle_grace_s,
+                recent=recent, legacy_cutoff=legacy_cutoff,
             )
     except Exception as exc:  # noqa: BLE001 - the contract is "never a bare traceback"
         log(f"disk_inflight_detector: {type(exc).__name__}: {exc}")
@@ -1829,6 +1914,8 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
     payload: dict[str, Any] = {
         "disk_pct": pct,
         "transport": transport,
+        "token_coverage": token_coverage,
+        "legacy_boundary_seam": seam,
         "sustained_pct": sustained,
         "in_flight": in_flight,
         "action_needed": action_needed,
