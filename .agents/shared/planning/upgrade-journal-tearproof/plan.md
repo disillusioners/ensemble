@@ -2,7 +2,7 @@
 
 - Worktree: `/home/nea/ensemble-src-wt-journal-tearproof` · branch `feature/upgrade-journal-tearproof` @ `2a734280b` (= `origin/latest`)
 - Scope: **Phase A only (D1–D5).** No Phase B content of any kind.
-- Status: **PLAN v4.6 (markdown only, no code implemented)** — v4.5 = iteration-001 reconciliation (one trim number: **383 rotated / `2026-11-26T00:59:14Z` / 108 859 B archive**; FIX 8 ratified; T1–T8; four citations; `journal_warn_loud` in §9). **v4.6 = iteration-002 reconciliation** (index-vs-count at the two COUNT sites; the FIX 1–8 family mapped; `SidecarTorn` derives from `JournalTorn`; the trim audit-row mechanism named; archive-failure aborts the trim; `journal_warn_loud`'s contract stated). v3 → v4 is a **plan amendment**: the forensic lane has since proven the corruption byte-for-byte, so §0/§1 are rewritten, §2 gains a brief-level falsification table, §3 gains the FIX family (**FIX 1–4** already live in §3.1–§3.4; **FIX 5–FIX 8** sit in §3.3b), G9 is re-ruled, and the three binding additions (closing-state, ceiling reconciliation, quarantine consistency) are folded in. Everything v3 already had — the sidecar, rulings C-1…C-6, the reader replacement, T1–T7, F1/F2, the fsync path list, bounded history, the write-time abort, the un-parked recovery paths, the D5 legs, the resolver parity pack, the record-vs-target split, the false-invariant comment fix and the guard rails — is **carried forward**, not rewritten.
+- Status: **PLAN v4.7 (markdown only, no code implemented)** — v4.5 = iteration-001 (one trim number; FIX 8 ratified; T1–T8; four citations; `journal_warn_loud`). v4.6 = iteration-002 (index-vs-count; the FIX 1–8 family mapped; `SidecarTorn` derives from `JournalTorn`; the audit-row mechanism named; archive-failure aborts the trim; `journal_warn_loud`'s contract). **v4.7 = the LEADER'S FINAL RULING (iteration-003, escalated): the trim's audit row is INSIDE the kept set** ⇒ **§3.4.2 now carries a DERIVATION block** (pins + rule + arithmetic) that every pinned number follows from: **candidate 626 → 242 kept history rows + 1 audit row = 243 entries in the file at 65 503 B; 384 rows rotated to a 109 062 B archive; newest entry = the AUDIT ROW**; the **±1 history is explained** (two unpinned axes: candidate basis 625-vs-626 and audit-row placement inside-vs-outside). v3 → v4 is a **plan amendment**: the forensic lane has since proven the corruption byte-for-byte, so §0/§1 are rewritten, §2 gains a brief-level falsification table, §3 gains the FIX family (**FIX 1–4** already live in §3.1–§3.4; **FIX 5–FIX 8** sit in §3.3b), G9 is re-ruled, and the three binding additions (closing-state, ceiling reconciliation, quarantine consistency) are folded in. Everything v3 already had — the sidecar, rulings C-1…C-6, the reader replacement, T1–T7, F1/F2, the fsync path list, bounded history, the write-time abort, the un-parked recovery paths, the D5 legs, the resolver parity pack, the record-vs-target split, the false-invariant comment fix and the guard rails — is **carried forward**, not rewritten.
 - Live install `/home/nea/agents-ensemble`: READ ONLY for this investigation (cat/head/tail/wc/stat/sha256sum/python3 read). No writes, no systemctl, no launcher/promote/rollback invocation from the install.
 
 > **THE ROOT DEFECT IS D0 — a SANCTIONED writer produced the malformed file.** It is not D1 (atomicity) and not D2 (the size guard). See §1 / §2.
@@ -240,7 +240,7 @@ LightRAG POST /query/data 500  +  RAG_IS_REQUIRED=true
 
 ### 1.10 A FALSE INVARIANT in the code that would suppress the next investigation (preserved from v3 §1.7)
 
-`scripts/upgrade/lib.sh:1719-1729` (at `origin/latest` `2a734280b`) claims:
+`scripts/upgrade/lib.sh:1721-1729` (at `origin/latest` `2a734280b`) claims:
 
 > *“…our writers never touch the target in place (temp-file + mv is atomic), so a torn state.json **can only come from an OUT-of-discipline writer** — and it is caught by (a) the empty-file check and (b) the brace/bracket-balance scan below, which rejects truncated JSON.”*
 
@@ -485,8 +485,8 @@ LightRAG POST /query/data 500  +  RAG_IS_REQUIRED=true
 > | --- | --- |
 > | **archive path** | **`releases/journal-history/<UTC-ts>.json`** |
 > | **write discipline** | **the SAME as the journal** — temp + **fsync(temp)** + **rename** + **fsync(dir)** (§3.2 row 10) |
-> | **per-file size (MEASURED, first archive)** | **108 859 B (≈ 106 KiB)** — **measured, not estimated:** the **383** dropped entries serialised as a compact JSON array = sum-of-entries **108 475 B** + **382** separators + **2** brackets |
-> > **(Opt 4) THE "~220 KB" FIGURE IS A LEGACY-WALK *TIME* CLIFF, NOT A BYTE GATE.** `launcher.sh:956` (*"25.2 s measured @ 37 KB, **~31 min extrapolated @ 215 KB**"*) and `lib.sh:1551` (*"the 2026-10-28 preflight called `journal_read` on a **455,783-byte** journal and burned **37 min** of 100 % CPU"*) are **quadratic-time** measurements of the **legacy per-character walk**. **The only BYTE cliff in the system is 98 304 B** (`lib.sh:1587`, `launcher.sh:145`). ⇒ **the legacy-walk cost is the reason the legacy path must GO, not be re-labelled.**
+> | **per-file size (MEASURED, first archive)** | **109 062 B (≈ 106.5 KiB)** — **measured, not estimated:** the **384** rotated entries serialised as a compact JSON array = sum-of-entries **108 677 B** + **383** separators + **2** brackets |
+> > **(Opt 4) THE "~220 KB" FIGURE IS A LEGACY-WALK *TIME* CLIFF, NOT A BYTE GATE — CITED from the source comments, not re-derived by measurement.** `launcher.sh:956` (*"25.2 s measured @ 37 KB, **~31 min extrapolated @ 215 KB**"*) and `lib.sh:1551` (*"the 2026-10-28 preflight called `journal_read` on a **455,783-byte** journal and burned **37 min** of 100 % CPU"*) are **quadratic-time** measurements of the **legacy per-character walk**. **The only BYTE cliff in the system is 98 304 B** (`lib.sh:1587`, `launcher.sh:145`). ⇒ **the legacy-walk cost is the reason the legacy path must GO, not be re-labelled.**
 
 | **per-file size (LATER trims)** | **bounded by the byte ceiling** — each later trim carries **the OVERFLOW past 65 536 B, not the whole journal** ⇒ tens of KB, never 100 KB again at the observed write rate |
 > | **retention default** | **KEEP THEM.** The archives **ARE** the audit trail. **The Emperor may rule otherwise, but the default must not be "discard".** |
@@ -495,7 +495,7 @@ LightRAG POST /query/data 500  +  RAG_IS_REQUIRED=true
 > **THE FOUR CONSEQUENCES (binding, all four stated):**
 >
 > **(a)** the **live ceiling stays at 65 536 B** — **far below the launcher's ~220 KB scan cliff**, which is the **generator's enabling condition** — and the **400-entry ceiling is the SECONDARY guard**, **exactly as measured** (§3.4.1).
-> **(b)** the trim's own **audit row** records the **ARCHIVE PATH**, the **row count**, the **date range** and the **reason** ⇒ **the audit trail records its own ROTATION, not its own truncation.**
+> **(b)** the trim's own **audit row** — **a journal history entry (`history_rotated`) that is INSIDE the kept set**, written last, ts = the trim instant — records the **ARCHIVE PATH**, the **row count**, the **date range** and the **reason** ⇒ **the audit trail records its own ROTATION, not its own truncation.** **The final document (kept rows + the audit row) must be within BOTH ceilings in ONE write** (§3.4.2's derivation).
 > **(c)** the archives are **read-only artifacts with their own retention rule** — **DEFAULT: KEEP THEM** (they ARE the audit trail); the Emperor may rule otherwise, but the default must not be "discard".
 > **(d)** the archive must be **RECOVERABLE BY THE ROLLBACK PATH if the journal is torn** — the rollback resolution may consult the **NEWEST archive** for the `in_flight` facts **as a LAST RUNG AFTER the sidecar, never before it**.
 
@@ -513,13 +513,13 @@ LightRAG POST /query/data 500  +  RAG_IS_REQUIRED=true
 
 | ceiling | kept entries | resulting document size | verdict |
 | --- | --- | --- | --- |
-| **byte ceiling 65 536 B** | **243** | **65 475 B** (+1 newline = 65 476 B) | **BINDS FIRST** |
-| **entry ceiling 400** | 400 | **105 418 B** | **60 % OVER the byte ceiling** ⇒ the entry ceiling can never be reached before the byte ceiling trips |
+| **byte ceiling 65 536 B** | **243 entries in the file** = 242 history + 1 audit | **65 502 B** (+1 newline = 65 503 B) | **BINDS FIRST** |
+| **entry ceiling 400** | 400 history + 1 audit | **105 648 B** | **60 % OVER the byte ceiling** ⇒ the entry ceiling can never be reached before the byte ceiling trips |
 
-> **(Opt 3) THE 98 304 B DEPENDENCY, STATED EXPLICITLY:** at **400 entries** the document is **105 418 B** by the pinned method (**105 569 B** as-written on the raw slice — the ~150 B delta is the same formatting variance as the overhead clause) — i.e. **ABOVE the 98 304 B launcher guard**. **That outcome is avoided ONLY because the byte ceiling binds first.** If the entry ceiling were ever raised, or the byte ceiling lowered, the 400-entry document would **cross the guard** and re-park the launcher's recovery path (G13). **The two ceilings are not independent — the byte ceiling is what keeps the entry ceiling safe.** (This is also the I7 finding.)
+> **(Opt 3) THE 98 304 B DEPENDENCY, STATED EXPLICITLY:** at **400 entries** the document is **105 648 B** by the pinned method (audit row included) (**105 569 B** as-written on the raw slice — the ~150 B delta is the same formatting variance as the overhead clause) — i.e. **ABOVE the 98 304 B launcher guard**. **That outcome is avoided ONLY because the byte ceiling binds first.** If the entry ceiling were ever raised, or the byte ceiling lowered, the 400-entry document would **cross the guard** and re-park the launcher's recovery path (G13). **The two ceilings are not independent — the byte ceiling is what keeps the entry ceiling safe.** (This is also the I7 finding.)
 
 ⇒ **The byte ceiling binds first; the entry ceiling is a SECONDARY guard.** The plan therefore states **one** effective retention, not two numbers implying different retentions:
-**EFFECTIVE RETENTION = the newest entries that fit in 65 536 B — measured at 243 entries for the incident file's entry-size distribution (~216 entries at the mean size; 243 at the actual distribution, because the newest entries are smaller than the mean).**
+**EFFECTIVE RETENTION = the newest entries that fit in 65 536 B **including the trim's own audit row** — measured at **243 entries in the file** = **242 history rows + 1 audit row** for the incident file's entry-size distribution (the audit row's 216 B is reserved before the keep is computed — §3.4.2's derivation).
 **Is that "generous" against observed write volume?** The incident file accumulated **625 entries over 12.963 days** (oldest kept-back row `2026-11-18T04:08:22Z` → newest `2026-12-01T03:15:22Z`) ⇒ **48.2 entries/day**, i.e. **2.01 entries/hour**. A 243-entry window covers **≈ 5.0 days** of observed write volume — i.e. it retains the current + previous ceremonies plus a working week, and **trims roughly every 5 days** at the observed rate. **That is generous against observed volume and bounded against unbounded growth.** *(Entry-count rate is the honest measure here; byte growth is dominated by the `executor_exit` row class, which FIX 8's writer-side marker and the row-class cap (4 096 → 1 024 B) reduce.)*
 
 **THE FIRST-WRITE TRIM MUST BE A VISIBLE, DELIBERATE ACT — AND IT ROTATES.** The trim itself leaves an **audit row** recording:
@@ -532,6 +532,67 @@ LightRAG POST /query/data 500  +  RAG_IS_REQUIRED=true
 
 #### 3.4.2 MEASURED — exactly how much the FIRST write after the fix trims (measured, not estimated)
 
+> ## ⛭ THE DERIVATION — **DERIVE, DO NOT RESTATE.** Every pinned number below is re-derivable from these inputs, this rule and this arithmetic. **An implementer can build from this block without asking.**
+>
+> **THE TWO PINS (both fixed BEFORE the write — this is what makes the audit row non-circular):**
+>
+> | pin | value | why it is fixed before the write |
+> | --- | --- | --- |
+> | **PIN-A — the candidate** | **626 rows** = the 625 existing history rows **+ the row already appended** | the ceremony **APPENDS first, then trims** (one write, one candidate) |
+> | **PIN-B — the audit row's SIZE BUDGET** | **216 B** (worst case: `dropped=` ≤ 3 digits, a full 20-char ts range, the full archive path, the full reason) | the audit row's **size** is reserved before the keep is computed, so the keep never depends on the not-yet-known content |
+>
+> **THE RULE (one write, one candidate):**
+>
+> ```
+> 1. FIX the trim instant T = UTC now  →  archive path = releases/journal-history/<T>.json
+>    (T is the TRIM INSTANT, NOT the write's completion time — else the row is circular)
+> 2. BUILD the candidate          : 626 rows  (PIN-A)
+> 3. RESERVE the audit row         : 216 B + 1 separator  (PIN-B)
+> 4. KEEP newest-first             :  keep e while  doc_bytes([e]+kept) + 1 + 216 <= 65536
+>                                    → KEPT HISTORY ROWS = 242   (candidate idx 384..625)
+>                                    → ROTATED              = 384   (candidate idx 0..383)
+> 5. FILL the audit row            :  ts=T, event=history_rotated,
+>                                    detail="dropped=384; range=<oldest rotated ts>..<newest rotated ts>;
+>                                            archive=releases/journal-history/<T>.json; reason=byte-ceiling(65536)"
+>                                    → size 216 B  ≤ the 216 B reserved  ✔
+> 6. WRITE the archive             :  the 384 ROTATED rows, compact array
+>                                    → 108 677 (rows) + 383 (separators) + 2 (brackets) = 109 062 B
+>                                    → IF THE ARCHIVE WRITE FAILS: ABORT THE TRIM, leave the live
+>                                      document BYTE-IDENTICAL (never remove rows whose archive did not land)
+> 7. WRITE the final document ONCE  :  242 kept history rows + THE AUDIT ROW (written LAST ⇒ it is the
+>                                    newest entry in the file)   → 243 entries in the file
+>                                    → 65 502 B  (+1 newline = 65 503 B)  ≤ 65 536  ✔
+> ```
+>
+> **THE ARITHMETIC, IN ONE LINE EACH:**
+>
+> | quantity | derivation | value |
+> | --- | --- | --- |
+> | kept history rows | step 4 | **242** |
+> | audit rows in the file | step 5 (one, written last) | **1** |
+> | **entries in the final file** | 242 + 1 | **243** |
+> | **ROTATED (archived)** | 626 − 242 | **384** |
+> | **final document bytes** | step 7 | **65 502 B** (+1 = **65 503 B**) |
+> | **archive bytes** | 108 677 + **383** separators + 2 brackets | **109 062 B** |
+> | rotated range | candidate idx 0 → 383 | `2026-11-18T04:08:22Z … 2026-11-26T00:59:14Z` |
+> | oldest KEPT history row | candidate idx 384 | `2026-11-26T00:59:55Z` |
+> | **newest entry in the file** | the **AUDIT ROW** (written last; ts = T) | `history_rotated` @ `2026-12-01T03:16:17Z` |
+> | the ceiling that binds first | 65 503 ≤ 65 536 ✔, while the 400-entry variant is 105 648 B ✘ | **byte ceiling** |
+>
+> ⚠ **SEPARATORS ARE N−1, NOT N.** An array of **384** elements has **383** separators — the Leader's ruling phrasing *"384 rows + 384 separators + 2 brackets"* is **off by one**; the true archive size is **109 062 B** (108 677 + 383 + 2), not 109 063. **Stated rather than adopted** — this is exactly the ±1 class this block exists to kill.
+>
+> **⏱ THE ±1 HISTORY (N7) — why the number moved, so the next reader sees it:**
+>
+> | measurement | candidate basis | audit-row placement | kept history / entries in file / rotated |
+> | --- | --- | --- | --- |
+> | v4.2–v4.6 (this plan's earlier numbers) | **626** (append-then-trim) | **OUTSIDE** the kept set | 243 / 243 / **383** |
+> | the approver's **244/381** | **625** (trim-then-append) | **INSIDE** the kept set | 243 / **244** / 381 |
+> | **v4.7 (this block, ruled)** | **626** (append-then-trim) | **INSIDE** the kept set | **242 / 243 / 384** |
+>
+> ⇒ **the ±1 spread was never arithmetic error — it was TWO unpinned axes: the CANDIDATE BASIS (625 vs 626) and the AUDIT-ROW PLACEMENT (inside vs outside).** v4.7 pins **both**; every number above follows from the pins. **No future pass may change a pinned number without changing a pin here.**
+
+**THE 625-row reference variant (trim-then-append), under the SAME rule — for comparison only:** kept history **243** · entries in file **244** · rotated **382** · document **65 525 B** (+1 = 65 526) · archive **382 rows / 108 680 B** · range `2026-11-18T04:08:22Z … 2026-11-26T00:59:13Z`. **The live path is the 626-row candidate; this row exists only to show the axis that caused the ±1.**
+
 > **(C7) THE METHOD, PINNED IN ONE SENTENCE** — *"entries re-serialised compactly (`separators=(",", ":")`); **overhead = the non-history fields re-serialised COMPACTLY too (8 758 B — the as-written raw slice reads 8 770 B, the 12 B delta being the `"history":` key + space + comma)**; the candidate is built with the new row **ALREADY APPENDED**."* **This is the Emperor's ruling number and it must be reproducible, not approximate.** (Three earlier measurements disagreed by ±1 — 243/382, 244/381, 242/383 — because they mixed the raw slice's `", "` separators (~626 B) with re-serialised entry sizes, and because the first write **APPENDS BEFORE IT TRIMS**: the candidate is **626** rows, not 625.)
 
 Against the **real** pre-write document (**625** entries) **plus the appended row** — the **626-row candidate** — the first write under the new bound produces:
@@ -539,27 +600,29 @@ Against the **real** pre-write document (**625** entries) **plus the appended ro
 | quantity | MEASURED value |
 | --- | --- |
 | **overhead** (non-history fields, as written) | **8 758 B** |
-| **candidate entries** | **626** (625 + the appended row) |
-| entries **kept** | **243** |
-| entries **ROTATED OUT (archived, not discarded)** | **383** → written to `releases/journal-history/<UTC-ts>.json` **before** removal |
-| resulting document size | **65 475 B** (65 476 B with the trailing newline) |
-| **oldest dropped entry** | `2026-11-18T04:08:22Z` |
-| **newest dropped entry** | `2026-11-26T00:59:14Z` (candidate idx **382**) |
-| **oldest kept entry** | `2026-11-26T00:59:14Z` (candidate idx **383**) — *the boundary falls **inside one second**: two rows share `00:59:14Z` and the trim splits them* |
-| **newest kept entry** | the **appended row**, `2026-12-01T03:16:17Z` |
-| *(reference: the 625-row candidate — trim BEFORE append)* | *kept 243 / dropped 382 / **65 295 B** — exactly the ±1 the earlier measurements disagreed over* |
+| **candidate entries** | **626** (PIN-A: 625 + the appended row) |
+| **kept HISTORY rows** | **242** (candidate idx 384..625) |
+| **audit rows in the file** | **1** (PIN-B: 216 B reserved; written LAST ⇒ newest entry) |
+| **entries in the final file** | **243** (242 + 1) |
+| entries **ROTATED OUT (archived, not discarded)** | **384** → written to `releases/journal-history/<UTC-ts>.json` **before** removal |
+| resulting document size | **65 502 B** (65 503 B with the trailing newline) |
+| **oldest rotated entry** | `2026-11-18T04:08:22Z` (candidate idx 0) |
+| **newest rotated entry** | `2026-11-26T00:59:14Z` (candidate idx **383**) |
+| **oldest KEPT history entry** | `2026-11-26T00:59:55Z` (candidate idx **384**) |
+| **newest entry in the file** | **THE AUDIT ROW** — `history_rotated` @ `2026-12-01T03:16:17Z` (the trim instant), written last |
+| *(reference: the 625-row candidate — trim BEFORE append)* | *kept history 243 / entries in file 244 / rotated **382** / **65 525 B** — the OTHER axis of the ±1; see the ±1-history table* |
 | **open-txn protection** (`ts >= in_flight.started_at` = `2026-12-01T03:08:55Z`) | **5** protected entries — **all inside the kept window** ⇒ the protection rule **does not change** this outcome |
-| the **archive file** the trim writes | `releases/journal-history/<UTC-ts>.json` — **383 rows**, **108 859 B (≈ 106 KiB)** measured (compact array: 108 475 B of entries + 382 separators + 2 brackets), written **BEFORE** removal, journal-grade atomicity |
-| the **audit row** the trim leaves | must record: `archive=releases/journal-history/<UTC-ts>.json`, `rotated=383`, `range=2026-11-18T04:08:22Z..2026-11-26T00:59:14Z`, `reason=byte-ceiling(65536)` |
+| the **archive file** the trim writes | `releases/journal-history/<UTC-ts>.json` — **384 rows**, **109 062 B (≈ 106.5 KiB)** measured (compact array: **108 677 B** of rows + **383** separators + **2** brackets), written **BEFORE** removal, journal-grade atomicity |
+| the **audit row** the trim leaves | **INSIDE the kept set** — a journal history entry, event **`history_rotated`**, ts = the **trim instant**, detail = `dropped=384; range=2026-11-18T04:08:22Z..2026-11-26T00:59:14Z; archive=releases/journal-history/<UTC-ts>.json; reason=byte-ceiling(65536)` — written **LAST** in the candidate, so it is the file's newest entry. **(N11) CITED, NOT RE-DERIVED:** the ordinary append path (`journal_history_append`, `lib.sh:1889`) performs **no trim of its own** — the only journal trim in the tree today is `daemon/mcp/init_guard.py:578` (per-server keep-last-N) — and `journal_history_append` touches `quarantined[]` **zero** times (measured by source read). **§3.4's rotation is therefore a NEW behaviour at that site, not a description of existing behaviour.** |
 
-> ⚑ **THIS IS A CHANGE TO THE EMPEROR'S LEDGER — but it is a ROTATION, not a loss: the **383** rows are ARCHIVED to `releases/journal-history/<UTC-ts>.json` before removal, and the archive is the audit trail's durable home.** The live file stays bounded at 65 536 B; nothing is discarded. The number above is measured from the real file and is put forward for the ruling **on the retention default** (KEEP vs prune). (The plan does **not** decide it.)
+> ⚑ **THIS IS A CHANGE TO THE EMPEROR'S LEDGER — but it is a ROTATION, not a loss: the **384** rows are ARCHIVED to `releases/journal-history/<UTC-ts>.json` before removal, and the archive is the audit trail's durable home.** The live file stays bounded at 65 536 B; nothing is discarded. The number above is measured from the real file and is put forward for the ruling **on the retention default** (KEEP vs prune). (The plan does **not** decide it.)
 
 **ROTATION RULE (rotate-oldest-out, archive-first):**
 - entries are rotated **oldest-first** only;
 - **the archive is written and fsynced BEFORE any entry is removed from the live document** — so a crash mid-trim leaves the live file **byte-identical** and the archive **complete** (never the reverse);
 - **entries referenced by an OPEN `in_flight` txn are NEVER rotated out** — i.e. every entry with `ts >= in_flight.started_at`, plus the most recent 50 entries regardless;
 - the cap is enforced **INSIDE the atomic write path** (after the candidate is built, before the rename) — **never an in-place edit**;
-- the write **always proceeds**: a trim failure must never fail the append that already succeeded (mirror `init_guard.py:630-635`), and exceeding the bound is **visible** (the audit row naming the archive) but **never blocking** (recovery is never blocked by hygiene);
+- the write **always proceeds**: a trim failure must never fail the append that already succeeded (mirror `init_guard.py:626-633`), and exceeding the bound is **visible** (the audit row naming the archive) but **never blocking** (recovery is never blocked by hygiene);
 - **(N3) THE AUDIT ROW'S MECHANISM — named, not a possibility:** the trim appends a **journal history entry** via **`journal_history_append`** (shell `lib.sh:1889` / the daemon twin), event **`history_rotated`**, carrying **`dropped=`**, **`range=`**, **`archive=`**, **`reason=`**. That is the mechanism (not "an audit row of some kind").
 - **(N4) ARCHIVE-WRITE FAILURE ABORTS THE TRIM:** if the archive write fails at **any** of temp / fsync(tmp) / rename / fsync(dir), the **trim is ABORTED** and the live document is left **byte-identical** — **never remove rows whose archive did not land.** This is the failure-rule form of *"the archive is written BEFORE removal"*.
 - the trim inherits §3.2 + §3.3 ⇒ **atomic + durable + crash-safe + validated** — and so does the **archive** (same discipline).
@@ -600,7 +663,7 @@ Against the **real** pre-write document (**625** entries) **plus the appended ro
 | `captured_previous` | the flip-prep filesystem capture (`promote.sh:730` `readlink "$INSTALL_DIR/current"`), persisted **before the flip** | 1 version string |
 | `displaced_version` | `in_flight.displaced_version` (`lib.sh:2007-2013`) | 1 version string |
 | `target` | the promote target (`in_flight.target`) | 1 version string |
-| `run_id` | the txn run id (the pipeline lock’s `run_id`, `lib.sh:2957`) | 1 string |
+| `run_id` | the txn run id (the pipeline lock’s `run_id`, `lib.sh:2966`) | 1 string |
 | `started_at` | `in_flight.started_at` | 1 ISO string |
 | `quarantined` | the journal’s quarantine set (`journal_quarantine` → `quarantined[]`, `lib.sh:2471`) — **ruling C-1** | **bounded list of version strings** (cap it, e.g. 64 entries, drop-oldest) |
 
@@ -788,13 +851,13 @@ Against the **real** pre-write document (**625** entries) **plus the appended ro
 
 ### 3.6 The false invariant (comment correction — v4 framing corrected)
 
-**The corrected truth, stated precisely (v4):** the shell lane does **not** "not parse" — **it splices BYTES with a string-naive extent scan.** A mis-computed extent yields **prefix + fragment**, and that malformed document **lands CLEANLY through the atomic rename**: the write **SUCCEEDS** and **the DOCUMENT IS WRONG** — it is **not** "torn" in the crash sense (no partial write, no non-atomic rename). The live launcher comment is the counter-example to the `lib.sh:1719-1729` claim: `launcher.sh:819-823` states the counter's own limitation in the function that did the damage — *"bracket depth counts EVERY `{ } [ ]` — string context is NOT tracked … a brace inside a string value still terminates the extraction — **quirk preserved deliberately, pinned by the tests**; changing it would CHANGE verdicts on existing journals"* — and the awk program at `:904-919` is the blind walk.
+**The corrected truth, stated precisely (v4):** the shell lane does **not** "not parse" — **it splices BYTES with a string-naive extent scan.** A mis-computed extent yields **prefix + fragment**, and that malformed document **lands CLEANLY through the atomic rename**: the write **SUCCEEDS** and **the DOCUMENT IS WRONG** — it is **not** "torn" in the crash sense (no partial write, no non-atomic rename). The live launcher comment is the counter-example to the `lib.sh:1721-1729` claim: `launcher.sh:819-823` states the counter's own limitation in the function that did the damage — *"bracket depth counts EVERY `{ } [ ]` — string context is NOT tracked … a brace inside a string value still terminates the extraction — **quirk preserved deliberately, pinned by the tests**; changing it would CHANGE verdicts on existing journals"* — and the awk program at `:904-919` is the blind walk.
 
-⇒ **Fix (comment-only):** replace the claim at `scripts/upgrade/lib.sh:1719-1729` with the corrected statement — *"the shell lane splices bytes with a string-naive extent scan; a mis-computed extent can land a malformed document through the atomic rename, so a torn `state.json` can come from a **SANCTIONED** writer (counter-example: the 2026-12-01T03:16:18.246Z launcher write, `launcher.sh:2867 → :1189 → :1154-1169 → :804 → :1034-1046`). Torn detection must therefore be a PARSE of the longest valid prefix plus a trailing-bytes report, not a whole-file balance scan."* Cite §1.1–§1.4. **This is a comment correction only — no behavioural change.**
+⇒ **Fix (comment-only):** replace the claim at `scripts/upgrade/lib.sh:1721-1729` with the corrected statement — *"the shell lane splices bytes with a string-naive extent scan; a mis-computed extent can land a malformed document through the atomic rename, so a torn `state.json` can come from a **SANCTIONED** writer (counter-example: the 2026-12-01T03:16:18.246Z launcher write, `launcher.sh:2867 → :1189 → :1154-1169 → :804 → :1034-1046`). Torn detection must therefore be a PARSE of the longest valid prefix plus a trailing-bytes report, not a whole-file balance scan."* Cite §1.1–§1.4. **This is a comment correction only — no behavioural change.**
 
 ⇒ **The class, named (§10):** *a comment asserting "this can never happen" that suppresses the next investigation is itself a defect.*
 
-> **⚖ SCOPE RULING (Ari — applied): the identical false invariant at `lib.sh:3755-3757` is IN SCOPE, comment-only.** The source reads: *"The write is ATOMIC: tmp file in the same dir + mv -f (same discipline as journal_write) — **a torn sidecar can only come from an out-of-discipline writer**, and the verifier's provenance-malformed gate catches that class."* **Same class, same cost (one comment), same standing-instruction hazard on a sibling artifact.** ⇒ **corrected in this lane as `comment-only, NO semantic change`** — it touches **no** promote/flip semantics and is **not** a behavioural edit. *(Without the ruling it would be left in place and would teach the next reader the same wrong lesson about the sidecar we are building.)*
+> **⚖ SCOPE RULING (Ari — applied): the identical false invariant at `lib.sh:3754-3757` is IN SCOPE, comment-only.** The source reads: *"The write is ATOMIC: tmp file in the same dir + mv -f (same discipline as journal_write) — **a torn sidecar can only come from an out-of-discipline writer**, and the verifier's provenance-malformed gate catches that class."* **Same class, same cost (one comment), same standing-instruction hazard on a sibling artifact.** ⇒ **corrected in this lane as `comment-only, NO semantic change`** — it touches **no** promote/flip semantics and is **not** a behavioural edit. *(Without the ruling it would be left in place and would teach the next reader the same wrong lesson about the sidecar we are building.)*
 
 ---
 
@@ -816,12 +879,12 @@ Against the **real** pre-write document (**625** entries) **plus the appended ro
 | **G7** | **Every journal write is atomic + durable + validated** before it is promoted (§3.2 + §3.3). No in-place write, no partial file in the journal’s place, ever. |
 | **G8** | **Launcher purity is preserved (R-08) — stated PRECISELY.** `launcher.sh` gains **NO python dependency** and does **not** source `lib.sh`; the reader/writer changes add **no new external binary**. ⚠ **"pure POSIX shell + awk" was imprecise:** the `$$.$BASHPID.$RANDOM` tmp-name change (§3.2 row 9) uses **bash builtins** — which is fine, because `launcher.sh` runs under **bash** and `$BASHPID` is a bash builtin, **not an external command**. **The actual constraint is: no python, no new external binary, no new process substitution.** **P-31 stays green with NO baseline relaxation** (no `sync`, no `dd`). |
 | **G9** | **The launcher-durability residual — measured, stated exactly, and NOT hidden (re-ruled in v4).** |
-| **G9-a** | **The measured filesystem (this host).** The journal path is **`/dev/sda1` ext4 mounted at `/`**, options **`rw,relatime,discard,errors=remount-ro,commit=30`**. **`data=` is NOT an explicit mount option ⇒ ext4's DEFAULT `data=ordered` applies.** The journal, `releases/`, **every** release dir, the repo checkout and the worktree **all share that ONE filesystem** (no nested mounts, no tmpfs/overlay/nfs) ⇒ the temp file is **same-fs** and **`rename(2)` is atomic**. |
+| **G9-a** | **The measured filesystem (this host) — CITED, not re-derived by this plan's rules** (read via `findmnt`/`stat` on the host; the plan's own arithmetic does not produce them). The journal path is **`/dev/sda1` ext4 mounted at `/`**, options **`rw,relatime,discard,errors=remount-ro,commit=30`**. **`data=` is NOT an explicit mount option ⇒ ext4's DEFAULT `data=ordered` applies.** The journal, `releases/`, **every** release dir, the repo checkout and the worktree **all share that ONE filesystem** (no nested mounts, no tmpfs/overlay/nfs) ⇒ the temp file is **same-fs** and **`rename(2)` is atomic**. |
 | **G9-b** | **The residual, stated exactly.** `commit=30` ⇒ the ordered-mode **data-before-metadata** flush can lag the rename by **up to 30 s**, so the exposure window is **bounded by the fs commit interval, not zero** — and **only because the fs is ext4/ordered**. **Without fsync, after a HOST crash the promoted file's on-disk content is NOT guaranteed to equal the bytes validated before the rename** — the write-time validation gate proves the temp file parsed **AT THE TIME OF THE CHECK** and **CANNOT cover the post-crash window**. On ext4 with `data=ordered` the rename's metadata commit flushes the data first, so the **PRACTICAL exposure is a LOST LAST ROW** (the rename is lost ⇒ the previous, valid, document remains) — but that is a **FILESYSTEM guarantee, not a code guarantee**, and it would **not** hold on `data=writeback` or on a non-ext4 filesystem. **The gate therefore REDUCES but cannot ELIMINATE the window on this path.** |
 | **G9-c** | **The launcher's own write stays fsync-free — for the reasons that actually survive.** **NO `sync`, NO `dd conv=fsync` in `launcher.sh`**: launcher **purity** (R-08; the **P-31** static pin at `tests/packs/promote_handback_halt_serving_green_test.sh:876-912`) **stays green with NO baseline relaxation**; `sync`'s whole-filesystem flush is a **global side effect on a co-tenant host**; and the residual is **already bounded by ext4/ordered** (G9-b). **The durability of the launcher's boot row is delivered by the NEXT FSYNCING WRITER** — the daemon lane performs **one fsyncing whole-document rewrite per boot** (§3.2 row 11). |
 | **G9-d** | **The withdrawn reason (v4).** The **boot-SLO-budget argument is WITHDRAWN** — it was imprecise. The launcher's journal write runs at `launcher.sh:4645`, **before `resolve_binary` (`:4648`)** and **before the daemon process exists**, while `boot_epoch` is captured by the **daemon** (`daemon/api.py:1172-1174`, `daemon/manager.py:1608-1611`) ⇒ **it spends NO budget of the 120 s boot SLO** (`daemon/constants.py:228`, pinned by `tests/unit/services/test_readiness_boot_window.py:100-104`). It spends only the launcher's pre-boot wall clock, which the harness counts solely as an explicitly-labelled **UPPER BOUND** (`scripts/soak/engine_pilot_orphan_soak.py:808-816`). |
 | **G10** | **No open txn may depend on a journal that cannot be parsed** (§3.5.1c). The refusal path must be **closable**: the sidecar carries the quarantined txn facts, the closer's readiness condition is satisfied by that path, **`readyz green` is NOT a second gate on the closer**, the next successful write clears the quarantine, and the fallback when the sidecar is also missing/torn is the **current loud halt-for-human**. |
-| **G11** | **The trim is a visible, deliberate act** (§3.4.1/§3.4.2). The first write under the new bound **rotates out 383 entries** (measured, pinned 626-row basis) covering `2026-11-18T04:08:22Z … 2026-11-26T00:59:14Z`, and **leaves an audit row** recording the count, the date range and the reason. The audit trail must record **its own truncation**. |
+| **G11** | **The trim is a visible, deliberate act** (§3.4.1/§3.4.2). The first write under the new bound **rotates out 384 entries** (derived in §3.4.2 — 626-row candidate, audit row inside the kept set) covering `2026-11-18T04:08:22Z … 2026-11-26T00:59:14Z`, leaving **243 entries in the file** (242 history + 1 audit) at **65 503 B**, and **leaves an audit row** recording the count, the date range and the reason. The audit trail must record **its own truncation**. |
 | **G12** | **A stale sidecar can never resolve a different target than the one it last recorded**, and a stale quarantine marker **expires on the next successful journal write** (§3.5.1d). |
 
 ---
@@ -865,7 +928,7 @@ A generator takes a valid synthetic document + a class and emits the torn bytes:
 2. **Orphan tmp is harmless** — a leftover `state.json.tmp.*` never changes any reader’s verdict and is never mistaken for the journal.
 3. **ONE AGREED VERDICT ACROSS BOTH FAMILIES** — for every generated class (**T1–T8**), the **shell lane** (`lib.sh` + `journal_read.py`) and the **daemon lane** (`upgrade_journal.py` + `journal_splice.py`) **must return the SAME verdict token** from the shared vocabulary (§3.1), and the **launcher lane** must return the structurally equivalent token. **Tolerated with a loud warning** (`ok-with-trailing-bytes`); **never a wrong target**; **never a silent accept**. The test asserts **both families** return it — a family that disagrees is a FAIL, not a skip.
 4. **Validate-before-promote** — a candidate that does not parse (or is structurally worse than the live document) is never promoted; the previous journal stays byte-identical; the refusal is loud and greppable.
-5. **The bound is enforced and testable** — writing past the bound yields a file that **always parses to a complete entry**, within the entry and byte ceilings, with the open-txn entries still present, **and with the trim's audit row present** (count + date range + reason).
+5. **The bound is enforced and testable** — writing past the bound yields a file that **always parses to a complete entry**, with the open-txn entries still present, **and the resulting document — INCLUDING the trim's audit row — is within the entry and byte ceilings, IN A SINGLE WRITE.** The test must assert the ceiling holds **with the audit row present** (it is part of the kept set, not an extra row): for the incident's distribution, **243 entries in the file** (242 history + 1 audit) at **≤ 65 503 B**, with **384** rows rotated to `releases/journal-history/<UTC-ts>.json` and the audit row carrying `dropped=` / `range=` / `archive=` / `reason=`.
 6. **On-disk target rule** — with a torn ledger and an absent sidecar, R-DISK resolves the on-disk candidate; with an empty or ambiguous candidate set it **halts for a human** (G3′).
 7. **Sidecar semantics** — the sidecar is always a complete parseable document; it is **removed on txn close**; it is **discarded as stale** when its `run_id` ≠ the journal’s `in_flight.run_id`; it is **not consulted** while the journal parses; a torn/absent sidecar with an unreadable journal **halts**.
 8. **Launcher purity** — G8: P-31 stays green; the launcher’s reader/writer tests run with **no python on PATH** (assert the launcher path works with python stripped from `PATH`).
@@ -977,14 +1040,14 @@ The maintainancer lane produced an **independent byte read of the same file**; a
 
 1. This plan (markdown only) — **v4 at this amendment**.
 2. Implementation, in this order, each gated on the previous:
+   - **§3.1 the reader — FIRST (N4, reordered)** — python lane: real JSON parse of the longest valid prefix + string-aware fallback; launcher lane: pure-awk string-aware extraction, **no python**, reusing the escape-aware idiom at `launcher.sh:969-973`/`:991-1025` and staying vectorized (the §13f perf gate) — with **one agreed verdict vocabulary** across both families. **WHY FIRST:** §3.3's validation predicates are stated in terms of §3.1's verdict tokens and in terms of the extractor this work produces; landing the gate before the extractor would leave the gate asserting a verdict the code cannot yet produce;
    - **§3.3 validate-before-promote** + the **D0** root-cause fix (string-aware `_js_json_sub` + the `${hist%]}` guard) + **FIX 5/FIX 6** — the change that would have prevented this incident;
    - **FIX 7** — the truncated-mid-string regression fixture (39 bracket-bearing details, first at index 71);
    - **FIX 8 (RATIFIED — see §3.3b)** — closed by **§3.3 predicate 4** (a parse ending inside a string is REFUSED) **+** the string-aware extractor with the EOF-in-string rule. **No data-side migration in this lane; no `detail_truncated` marker required.**;
-   - **§3.1 the reader** (python lane: real JSON parse of the longest valid prefix + string-aware fallback; launcher lane: pure-awk string-aware extraction, **no python**) with **one agreed verdict vocabulary** across both families;
-   - **§3.6 the false-invariant comment correction — PLACED AFTER §3.1** (it asserts a **reader behaviour that only exists after §3.1**; landing it earlier would leave a comment describing behaviour the code does not yet have) **and its `lib.sh:3755-3757` sibling** (scope ruling, comment-only);
+   - **§3.6 the false-invariant comment correction — PLACED AFTER §3.1** (it asserts a **reader behaviour that only exists after §3.1**; landing it earlier would leave a comment describing behaviour the code does not yet have) **and its `lib.sh:3754-3757` sibling** (scope ruling, comment-only);
    - **§3.5.1b the sidecar** + the **C-1…C-6** ruling set (sidecar rung, R-DISK last-rung, the busy gate, the record/target gate split) + **§3.5.1c the closable-state invariant** + **§3.5.1d the quarantine-consistency rules**;
    - **§3.5.1 un-park the recovery paths** — with D3, G3 and G3′ intact — **and the non-exiting `journal_warn_loud` sibling** (required because **`journal_fail_loud` at `lib.sh:2666-2672` EXITS**, so the `rollback.sh:317-320` "degrade" is **unimplementable** without it: the message shape is reused, the `exit` is removed, and the caller decides);
-   - **§3.4 bounded history** (byte ceiling **65 536 B** primary / entry ceiling **400** secondary, drop-oldest only, open-txn evidence never dropped, inside the atomic write path, **with a visible trim audit row** and the **measured** first-write trim of **383 entries** (pinned 626-row basis; a **108 859 B** archive));
+   - **§3.4 bounded history** (byte ceiling **65 536 B** primary / entry ceiling **400** secondary, drop-oldest only, open-txn evidence never dropped, inside the atomic write path, **with a visible trim audit row** and the **derived** first-write trim (**242** kept history rows + **1** audit row = **243** entries in the file at **65 503 B**; **384** rows rotated to a **109 062 B** archive — §3.4.2's derivation block));
    - **§3.2 the fsync path list** (rows 1–4, 7–11) — the launcher's own write stays fsync-free per the re-ruled G9.
 
 ---
@@ -997,7 +1060,7 @@ The maintainancer lane produced an **independent byte read of the same file**; a
 - ❌ The hazard was **NOT** unknown. It was **DOCUMENTED IN THE LAUNCHER'S OWN SOURCE** — live `launcher.sh:819-823`: *"bracket depth counts EVERY `{ } [ ]` — string context is NOT tracked, exactly like the replaced loop (a brace inside a string value still terminates the extraction — **quirk preserved deliberately, pinned by the tests**; changing it would CHANGE verdicts on existing journals)"*; the blind awk program is at `:904-919`.
 - ❌ It was **NOT** recorded in POK.
 - ✅ **The prose was IN THE FUNCTION THAT DID THE DAMAGE, unenforced.** The rule existed in prose in the very code path that violated it.
-- ✅ **The repo simultaneously carried a FALSE INVARIANT** (`lib.sh:1719-1729`) that a torn `state.json` *"can only come from an OUT-of-discipline writer"* (because *"our writers never touch the target in place"*) — which would have **explained the tear away and suppressed the investigation**.
+- ✅ **The repo simultaneously carried a FALSE INVARIANT** (`lib.sh:1721-1729`) that a torn `state.json` *"can only come from an OUT-of-discipline writer"* (because *"our writers never touch the target in place"*) — which would have **explained the tear away and suppressed the investigation**.
 - ⇒ **The write-time validation gate is NOT a new safety net added after the fact — it is the MECHANICAL ENFORCEMENT of a rule the house already held IN ITS OWN SOURCE.**
 - ✅ **THE CLASS, named:** *a comment asserting "this can never happen" that suppresses the next investigation is itself a defect.*
 
@@ -1026,7 +1089,7 @@ The maintainancer lane produced an **independent byte read of the same file**; a
 | 2 | **general lessons for a wider audience** | **the KB** | already recorded via the knowledge base. |
 | 3 | **anything else** | **nothing** | — |
 
-**The POK carrier already holds the PRECISE rule (PROVEN — read back during this pass):** its **ACTIVE** body (`slug` `journal-01-live-append-needs-lock`, active row `5c3d6a92-ee90-4137-a27f-67a7f505f96b`) reads:
+**The POK carrier already holds the PRECISE rule (PROVEN — the BODY was read back during this pass via `pok_query`; its PROVENANCE — the 07:49Z supersede that produced it — is CITED, not independently re-derived):** its **ACTIVE** body (`slug` `journal-01-live-append-needs-lock`, active row `5c3d6a92-ee90-4137-a27f-67a7f505f96b`) reads:
 
 > *"journal_splice.py live appends need the pipeline lock dir. The LAUNCHER's in-shell writer splices bytes string-naively: **an UNCLOSED bracket in a quoted string overruns the extent; the write lands, the doc is WRONG** (2026-12-01)."*
 
@@ -1048,7 +1111,7 @@ The maintainancer lane produced an **independent byte read of the same file**; a
 | --- | --- | --- | --- |
 | **(a)** | **NO pre-incident POK record of the string-naive splice hazard exists** — the knowledge was **NEVER in the operating-knowledge store** | **PROVEN** (by the store's own state and lineage) | the store carries **no** row for the string-naive splice hazard dated before 2026-12-01. The carrier `journal-01-live-append-needs-lock` gained that clause **only in this incident's pass**: the lineage shows the hazard clause first appearing in generation `8b5ee363` → corrected `dec6d19a` → active `5c3d6a92`, while the **original** row `f9fc7836` was about a **different fact** (the pipeline lock dir). |
 | **(b)** | **the hazard WAS documented in the LAUNCHER'S OWN SOURCE COMMENT** — known in the code, **deliberately preserved as a quirk**, and **UNENFORCED** | **PROVEN** | live `launcher.sh:819-823` — *"bracket depth counts EVERY `{ } [ ]` — string context is NOT tracked … a brace inside a string value still terminates the extraction — quirk preserved deliberately, pinned by the tests; changing it would CHANGE verdicts on existing journals"*; the blind awk program at `:904-919`. **Measured:** first landed **`d9274053` — 2026-11-09T14:01:26Z**, **22 days** before the incident; present in **all 5** release trees on disk. |
-| **(c)** | **`lib.sh:1719-1729` simultaneously asserted the FALSE invariant** — *"a torn state.json can only come from an OUT-of-discipline writer"* | **PROVEN** | written **`f2b121b2` — 2026-08-23T03:27:55Z**, **101 days** before; its premise *"our writers never touch the target in place"* dates to the pipeline's **first** commit **`83cd98a1` — 2026-08-22T16:54:15Z**. And the **trigger row itself was dormant only 11 days** (`2026-11-20T16:29:03Z` → `2026-12-01`). |
+| **(c)** | **`lib.sh:1721-1729` simultaneously asserted the FALSE invariant** — *"a torn state.json can only come from an OUT-of-discipline writer"* | **PROVEN** | written **`f2b121b2` — 2026-08-23T03:27:55Z**, **101 days** before; its premise *"our writers never touch the target in place"* dates to the pipeline's **first** commit **`83cd98a1` — 2026-08-22T16:54:15Z**. And the **trigger row itself was dormant only 11 days** (`2026-11-20T16:29:03Z` → `2026-12-01`). |
 
 > **⇒ THEREFORE BOTH FIXES ARE NEEDED AND NEITHER SUBSTITUTES FOR THE OTHER.**
 >
