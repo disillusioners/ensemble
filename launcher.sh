@@ -3647,10 +3647,10 @@ _js_rollback_disk_resolve() {
             1)  best="$ver"; best_epoch="$epoch"; ties=0; continue ;;
             -1) continue ;;
         esac
-        if [ "$ver" \> "$best" ]; then
-            best="$ver"; best_epoch="$epoch"; ties=0; continue
-        fi
-        if [ "$ver" \< "$best" ]; then continue; fi
+        # the version-field comparison says EQUAL (e.g. v1.2 vs v1.02 —
+        # numerically equal at every field) ⇒ the tie is UNBREAKABLE ⇒
+        # halt rollback_target_ambiguous.  (The dir name is the final
+        # ORDERING key only — it NEVER decides an outcome.)
         ties=$((ties + 1))
     done
     if [ -z "$best" ]; then
@@ -3669,28 +3669,28 @@ _js_rollback_disk_resolve() {
     return 0
 }
 
-# _js_rollback_journal_run_id <releases_dir> — the journal's in_flight.run_id
-# (the TXN's own run id — NOT the pipeline lock's; the sidecar carries the
-# LOCK's run id, so the two are DIFFERENT namespaces: the comparison only
-# DECIDES when both are present).  The journal path is derived from the
-# releases dir (the resolver's only install-root anchor).
-_js_rollback_journal_run_id() {
-    local rel="$1" install jp json inf rid
-    install="${rel%/releases}"
-    [ "$install" != "$rel" ] || return 1
-    jp="$install/releases/state.json"
-    [ -f "$jp" ] || return 1
-    json="$(_js_journal_read "$jp")" || return 1
-    inf="$(_js_json_sub "$json" "in_flight")" || return 1
-    [ -n "$inf" ] || return 1
-    rid="$(_js_json_field "$inf" "run_id")" || return 1
-    case "$rid" in ''|null) return 1 ;; esac
-    printf '%s' "$rid"
-    return 0
+# _js_rollback_facts_runid_ok <sidecar_json> <arch_json> — the run_id
+# STALENESS rule (GC rule 3): the sidecar's run_id must not DIFFER from the
+# ARCHIVE's — a mismatch means the sidecar describes a DIFFERENT txn ⇒ it
+# is STALE ⇒ discarded (never a target source, never a halt).
+#
+# WHY THE ARCHIVE and NOT THE JOURNAL: the sidecar carries the PIPELINE
+# LOCK's run id, while the journal's in_flight.run_id is the TXN's own run
+# id — DIFFERENT namespaces (the promote lane never stamps one).  The
+# ARCHIVE's run_id is the comparable ceremony-scoped identity.
+_js_rollback_facts_runid_ok() {
+    local sidecar="$1" arch="$2" s_run a_run
+    s_run="$(_js_rollback_facts_field "$sidecar" run_id)" || s_run=""
+    [ -n "$s_run" ] || return 0
+    [ -n "$arch" ] || return 0
+    a_run="$(_js_rollback_facts_field "$arch" run_id)" || a_run=""
+    [ -n "$a_run" ] || return 0
+    [ "$s_run" = "$a_run" ] && return 0
+    return 1
 }
 
 # _js_rollback_sidecar_consistency <sidecar_json> <target> <capture>
-#   <r3_displaced> <journal_quarantined_csv> <releases_dir>
+#   <r3_displaced> <journal_quarantined_csv> <arch_json>
 #   rc 0 = consistent (the chain continues) | rc 1 = CONFLICT.
 #
 # THE CONSISTENCY CHECK (the readable-journal case) — the sidecar is never a
@@ -3698,12 +3698,10 @@ _js_rollback_journal_run_id() {
 # (ruling C-2): both run_ids present and different ⇒ STALE ⇒ discard with a
 # notice (GC rule 3); any other fact disagreement ⇒ HALT sidecar_conflict.
 _js_rollback_sidecar_consistency() {
-    local sidecar="$1" target="$2" cap="$3" r3="$4" qcsv="$5" rel="$6"
-    local s_run j_run s_t s_c s_d s_q j_q
-    s_run="$(_js_rollback_facts_field "$sidecar" run_id)" || s_run=""
-    j_run="$(_js_rollback_journal_run_id "$rel")" || j_run=""
-    if [ -n "$s_run" ] && [ -n "$j_run" ] && [ "$s_run" != "$j_run" ]; then
-        _log "rollback-target: the rollback sidecar is STALE (run_id '$s_run' ≠ the journal's '$j_run') — DISCARDED (GC rule 3); the journal remains THE RECORD"
+    local sidecar="$1" target="$2" cap="$3" r3="$4" qcsv="$5" arch="$6"
+    local s_t s_c s_d s_q j_q
+    if ! _js_rollback_facts_runid_ok "$sidecar" "$arch"; then
+        _log "rollback-target: the rollback sidecar is STALE (its run_id differs from the archive's) — DISCARDED (GC rule 3); the journal remains THE RECORD"
         return 0
     fi
     s_t="$(_js_rollback_facts_field "$sidecar" target)" || s_t=""
@@ -3734,19 +3732,23 @@ _js_rollback_sidecar_consistency() {
 _js_rollback_sidecar_rungs() {
     local rel="$1" target="$2" live="$3" r0="$4"
     local sidecar="$5" arch="$6" qcsv="$7"
-    local cand
+    local cand side_ok=0
     # ── SIDE ──
+    # THE ORDER (mirrors upgrade_journal.py's sidecar_staleness_reason):
+    # AGE → POINTER IDENTITY → RUN_ID → the SIDE rules.
     if _js_rollback_facts_present "$sidecar"; then
         if ! _js_rollback_facts_fresh "$sidecar"; then
             _log "rollback-target: the rollback sidecar is outside the 24h txn window — DISCARDED (never a target source, never blocking)"
-            sidecar=""
-        fi
-    fi
-    if _js_rollback_facts_present "$sidecar"; then
-        if ! _js_rollback_facts_identity_ok "$sidecar" "$live"; then
+        elif ! _js_rollback_facts_identity_ok "$sidecar" "$live"; then
             printf 'halt sidecar_foreign'
             return 1
+        elif ! _js_rollback_facts_runid_ok "$sidecar" "$arch"; then
+            _log "rollback-target: the rollback sidecar is STALE (its run_id differs from the archive's) — DISCARDED (GC rule 3; never a target source, never blocking)"
+        else
+            side_ok=1
         fi
+    fi
+    if [ "$side_ok" = "1" ]; then
         if ! _js_rollback_facts_has_quarantined "$sidecar"; then
             printf 'halt sidecar_unknown'
             return 1
@@ -3857,7 +3859,7 @@ _js_rollback_target_resolve() {
     # short-circuit is preserved).  The sidecar is never a SOURCE here — it
     # is only CHECKED for disagreement (ruling C-2).
     if _js_rollback_facts_present "$sidecar"; then
-        if ! _js_rollback_sidecar_consistency "$sidecar" "$target" "$cap" "$r3" "$jquar" "$rel"; then
+        if ! _js_rollback_sidecar_consistency "$sidecar" "$target" "$cap" "$r3" "$jquar" "$arch"; then
             printf 'halt sidecar_conflict'
             return 1
         fi
