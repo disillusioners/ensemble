@@ -1214,7 +1214,7 @@ class TestCapBehavior:
         active_ids = {r.id for r in rows if r.superseded_by_id is None}
         named = re.findall(r"id=(\S+)", reject_result["error"])
         assert named, reject_result["error"]
-        assert len(named) <= _MAX_EVICTION_CANDIDATES_NAMED
+        assert len(named) == _MAX_EVICTION_CANDIDATES_NAMED
         assert set(named) <= active_ids
         # No silent eviction: count must NOT have decreased
         list_result = list_tool.invoke({"project_id": "test_project"})
@@ -1272,7 +1272,7 @@ class TestCapBehavior:
         assert f"cap of {_MAX_ENTRIES}" in reject["error"]
         named = re.findall(r"id=(\S+)", reject["error"])
         assert named, reject["error"]
-        assert len(named) <= _MAX_EVICTION_CANDIDATES_NAMED
+        assert len(named) == _MAX_EVICTION_CANDIDATES_NAMED
         assert tombstone_id not in named, (
             "a superseded tombstone must never be named as an eviction candidate"
         )
@@ -1777,7 +1777,13 @@ class TestIdResolutionReviewPins:
             "summary": "brand new distinct summary text",
         })
         assert "error" in result
-        assert f"cap of {_MAX_ENTRIES} (currently {_MAX_ENTRIES})" in result["error"]
+        # M4: the refusal names the cap, the ACTIVE count AND the total
+        # row count — the caller can see that the cap is counted over
+        # ACTIVE rows only.
+        assert (
+            f"cap of {_MAX_ENTRIES} (currently {_MAX_ENTRIES} ACTIVE of "
+            f"{_MAX_ENTRIES} total rows)"
+        ) in result["error"]
 
     def test_near_id_hint_bound_is_three(self):
         """Minor #7: the hint budget is its own constant (3), no longer

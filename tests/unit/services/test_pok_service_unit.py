@@ -26,6 +26,7 @@ from daemon.repositories.pok.models import (
     ProjectOperatingKnowledgeEmbedding,
 )
 from daemon.services.pok_service import (
+    POK_ACTIVE_CAP_PER_PROJECT,
     POKError,
     POKService,
     content_hash,
@@ -598,8 +599,35 @@ class TestEffectiveActiveCapOverride:
             assert "limits.pok_active_cap_per_project" in str(ei.value)
 
         # None and a valid value do not raise and carry the expected cap.
-        assert POKService(object(), active_cap=None)._active_cap == 2048  # type: ignore[arg-type]
-        assert POKService(object(), active_cap=2048)._active_cap == 2048  # type: ignore[arg-type]
+        assert (
+            POKService(object(), active_cap=None)._active_cap  # type: ignore[arg-type]
+            == POK_ACTIVE_CAP_PER_PROJECT
+        )
+        assert (
+            POKService(  # type: ignore[arg-type]
+                object(), active_cap=POK_ACTIVE_CAP_PER_PROJECT
+            )._active_cap
+            == POK_ACTIVE_CAP_PER_PROJECT
+        )
+
+    @pytest.mark.parametrize("bad", [True, 1.5, "abc"])
+    def test_constructor_rejects_non_int_active_cap(self, bad) -> None:
+        """M1 (tidier batch): a non-int cap is REJECTED with the EXPLICIT
+        managed-setting message — never a raw ``int()`` coercion error.
+
+        A coerce-first guard would have SILENTLY accepted both ``True``
+        (``int(True)`` is 1) and ``1.5`` (``int(1.5)`` is 1) and changed
+        the effective cap without a word. ``bool`` is an ``int``
+        subclass, so it needs its own rejection before the range check.
+        """
+        from daemon.services.pok_service import POKService
+
+        with pytest.raises(ValueError) as ei:
+            POKService(object(), active_cap=bad)  # type: ignore[arg-type]
+        message = str(ei.value)
+        assert "limits.pok_active_cap_per_project" in message
+        assert "active_cap must be an int" in message
+        assert repr(bad) in message
 
 
 # ── AC20: escape-aware sizing (post-escape budget) ───────────────────────

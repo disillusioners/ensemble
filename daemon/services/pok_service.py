@@ -371,11 +371,26 @@ class POKService:
     """
 
     def __init__(self, engine: Any, active_cap: int | None = None) -> None:
-        if active_cap is not None and int(active_cap) < 1:
-            raise ValueError(
-                f"active_cap must be >= 1 (got {active_cap!r}); "
-                "managed setting limits.pok_active_cap_per_project"
-            )
+        # VALIDATE BEFORE COERCE: ``int(active_cap)`` would SILENTLY
+        # accept ``True`` (→ 1), ``1.5`` (→ 1) and ``"12"`` (→ 12), so
+        # a mistyped managed-setting value would become a silent cap
+        # change instead of a loud refusal. ``bool`` is rejected too
+        # (it IS an ``int`` subclass, so the type check must precede the
+        # range check). Only then is the range checked, and the guard
+        # stays BEFORE ``POKRepository(engine)`` — an invalid cap never
+        # touches the repository. ``None`` still falls back to the
+        # module constant, read at CONSTRUCTION time.
+        if active_cap is not None:
+            if isinstance(active_cap, bool) or not isinstance(active_cap, int):
+                raise ValueError(
+                    f"active_cap must be an int (got {active_cap!r}); "
+                    "managed setting limits.pok_active_cap_per_project"
+                )
+            if active_cap < 1:
+                raise ValueError(
+                    f"active_cap must be >= 1 (got {active_cap!r}); "
+                    "managed setting limits.pok_active_cap_per_project"
+                )
         self._repo = POKRepository(engine)
         self._active_cap = (
             POK_ACTIVE_CAP_PER_PROJECT if active_cap is None else int(active_cap)
@@ -632,9 +647,8 @@ class POKService:
             raise POKError(
                 "pok_active_cap",
                 f"project holds {active_count} active POK entries — the "
-                f"{self._active_cap}-cap refuses rather than "
-                f"evicts (terminal {self._active_cap}-cap "
-                "lockout is CURABLE: archive the named ACTIVE entry "
+                f"{self._active_cap}-cap refuses rather than evicts "
+                "(the lockout is CURABLE: archive the named ACTIVE entry "
                 f"{cure_slug!r} via pok_curate, by slug — the slug "
                 "resolves to that ACTIVE row)",
                 oldest_least_verified=cure_slug,

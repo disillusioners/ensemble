@@ -26,6 +26,16 @@ Covers the Phase-1 tool-layer contracts against a REAL SQLite repository
   stale_days module state.
 """
 
+# WHY this file stays one 1000+-line module: it is ONE cohesive
+# subsystem's lifecycle suite — the critical-notes TOOL layer end to end
+# (add / pin / supersede / remove / list + the ACTIVE-only cap
+# semantics) against a real file-backed repository. The legs share one
+# fixture shape and one ACTIVE-vs-TOMBSTONE contract, and the cap
+# census they pin (ACTIVE rows hold a slot, a tombstone does not) is
+# only legible when the whole arc sits in one file. Splitting it would
+# scatter that census pin across several modules and make the cap
+# semantics unreadable.
+
 from __future__ import annotations
 
 import re
@@ -995,13 +1005,15 @@ class TestEntryCapCountsActiveRowsOnly:
         assert f"cap of {_MAX_ENTRIES}" in refused["error"]
         named = re.findall(r"id=(\S+)", refused["error"])
         assert named, refused["error"]
-        assert len(named) <= _MAX_EVICTION_CANDIDATES_NAMED
+        assert len(named) == _MAX_EVICTION_CANDIDATES_NAMED
         assert set(named) <= active_ids
 
     def test_tombstone_is_never_named_as_eviction_candidate(
         self, tools, repo, project_id
     ):
-        """200 ACTIVE + 1 tombstone → the refusal names ACTIVE rows only.
+        """``_MAX_ENTRIES`` filled + the retired note + its successor ⇒
+        ``_MAX_ENTRIES + 1`` ACTIVE rows + 1 tombstone (``_MAX_ENTRIES +
+        2`` total rows) → the refusal names ACTIVE rows only.
 
         The refusal must never send the caller to remove a row that
         occupies no slot. The tombstone is backdated so that it WOULD
@@ -1035,6 +1047,16 @@ class TestEntryCapCountsActiveRowsOnly:
             summary="Another fresh note that must be refused at the cap",
         )
         assert "error" in refused
+        # M4: the refusal names the ACTIVE count AND the total row count
+        # — the tombstone is counted in the TOTAL, never in the cap.
+        active_ids = self._active_ids(repo, project_id)
+        total_rows = len(repo.list_critical_notes(project_id))
+        assert len(active_ids) == _MAX_ENTRIES + 1
+        assert total_rows == _MAX_ENTRIES + 2
+        assert "ACTIVE of" in refused["error"]
+        assert (
+            f"{len(active_ids)} ACTIVE of {total_rows} total rows"
+        ) in refused["error"]
         named = re.findall(r"id=(\S+)", refused["error"])
         assert named, refused["error"]
         assert retired_id not in named, (

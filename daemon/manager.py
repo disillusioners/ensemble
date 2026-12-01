@@ -4974,10 +4974,18 @@ class InstanceManager:
             run_lock=self._maintenance_run_lock,
             # records-capacity: the pass derives its soft max against
             # the EFFECTIVE admission cap (the boot-applied managed
-            # setting) — getattr fallback keeps a stub/partial config
-            # on the module default instead of crashing boot.
+            # setting) — the GUARDED 3-deep getattr chain the seams use
+            # (``config`` → ``limits`` → the field): a stub/partial
+            # config (missing ``config``, missing the ``limits``
+            # section, or missing the field) falls back to the module
+            # default instead of crashing boot. The chain is guarded at
+            # EVERY hop — the previous 2-hop form read ``self.config
+            # .limits`` unguarded and would have raised on a config
+            # without the ``limits`` section.
             hard_cap=getattr(
-                self.config.limits, "pok_active_cap_per_project", None
+                getattr(getattr(self, "config", None), "limits", None),
+                "pok_active_cap_per_project",
+                None,
             ),
         )
         self._pok_librarian_job = pok_librarian_job

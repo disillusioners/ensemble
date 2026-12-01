@@ -577,7 +577,8 @@ def create_critical_notes_tools(
             return {
                 "error": (
                     f"Project '{project_id}' is at the cap of {_MAX_ENTRIES} "
-                    f"(currently {active_count}) critical notes. "
+                    f"(currently {active_count} ACTIVE of {len(entries)} total rows) "
+                    f"critical notes. "
                     f"Remove one of the following eviction candidates and re-add, or use "
                     f"project_cn_remove + project_cn_add.\n"
                     + "\n".join(candidate_lines)

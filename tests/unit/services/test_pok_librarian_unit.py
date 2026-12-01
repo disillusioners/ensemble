@@ -348,6 +348,58 @@ class TestDerivedSoftMaxRecordsCapacityCap:
         assert decision.extra_ask_rounds is False
 
 
+class TestLibrarianPassHardCapGuard:
+    """M2 (tidier batch): the pass VALIDATES ``hard_cap`` BEFORE it
+    coerces it — an invalid cap must never reach ``derive_soft_max``.
+
+    A coerce-first guard would have SILENTLY accepted ``True`` (→ 1) and
+    ``1.5`` (→ 1); ``hard_cap=0`` would have persisted ``soft_max=0``.
+    The guard sits BEFORE the pass's per-project try/except, so the
+    ValueError PROPAGATES instead of being swallowed into a report row.
+    """
+
+    def test_a_zero_hard_cap_raises_and_never_derives(self, env, monkeypatch):
+        """``hard_cap=0`` ⇒ ValueError AND ``derive_soft_max`` is NOT
+        called (the derivation is the thing that would persist 0)."""
+        calls: list[dict] = []
+
+        def _spy(**kwargs):
+            calls.append(kwargs)
+            return 128, {"hard_cap": 128}
+
+        monkeypatch.setattr(librarian, "derive_soft_max", _spy)
+
+        with pytest.raises(ValueError) as ei:
+            run_librarian_pass(env.engine, PROJECT_ID, hard_cap=0)
+        message = str(ei.value)
+        assert "limits.pok_active_cap_per_project" in message
+        assert "hard_cap must be >= 1" in message
+        assert calls == [], "derive_soft_max must NOT run for an invalid cap"
+
+    @pytest.mark.parametrize("bad", [True, 1.5, "abc"])
+    def test_a_non_int_hard_cap_raises_and_never_derives(
+        self, env, monkeypatch, bad
+    ):
+        """A non-int (and ``bool``, an ``int`` subclass) is REJECTED with
+        the explicit managed-setting message — never a raw coercion
+        error — and the derivation never runs."""
+        calls: list[dict] = []
+
+        def _spy(**kwargs):
+            calls.append(kwargs)
+            return 128, {"hard_cap": 128}
+
+        monkeypatch.setattr(librarian, "derive_soft_max", _spy)
+
+        with pytest.raises(ValueError) as ei:
+            run_librarian_pass(env.engine, PROJECT_ID, hard_cap=bad)
+        message = str(ei.value)
+        assert "limits.pok_active_cap_per_project" in message
+        assert "hard_cap must be an int" in message
+        assert repr(bad) in message
+        assert calls == [], "derive_soft_max must NOT run for an invalid cap"
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # T10.3 / T11.14 — the I1 placement + the SOFT-MAX fork pin
 # ═══════════════════════════════════════════════════════════════════════════

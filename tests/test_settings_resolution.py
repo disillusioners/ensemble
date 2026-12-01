@@ -32,6 +32,15 @@ goes through an explicit ``monkeypatch.setenv``/``delenv`` — the tier
 under test is never ambient.
 """
 
+# WHY this file stays one 1000+-line module: it is the managed-settings
+# resolver's SINGLE regression home — the 4-tier ladder (DB > env > yaml
+# > default), the boot-apply hook, and the registry census that pins
+# every managed key to its default/env var/type. Those legs are one
+# contract: a ladder leg is only meaningful next to the tier it outranks
+# and next to the census row that keeps the tier's spec honest. Splitting
+# the file would scatter the registry census pin and the ladder legs
+# across modules, and the ladder would stop reading as a ladder.
+
 from __future__ import annotations
 
 import logging
@@ -1062,6 +1071,12 @@ class TestPokActiveCapManagedSetting:
         assert result["source"] == "db"
 
     def test_env_override_resolves_when_no_db_row(self, monkeypatch):
+        """The ENV tier (2nd of 4: DB > env > yaml > default).
+
+        With NO DB row for the key, the env var wins the ladder. This leg
+        proves the env tier is consulted on its own — the db leg above
+        proves the db tier OUTRANKS it.
+        """
         monkeypatch.setenv(POK_CAP_SPEC.env_var, "3000")
         snap = {
             POK_CAP_KEY: {
@@ -1075,6 +1090,11 @@ class TestPokActiveCapManagedSetting:
         assert result["source"] == "env"
 
     def test_default_tier_resolves_to_2048(self, monkeypatch):
+        """The DEFAULT tier (4th and last of 4: DB > env > yaml > default).
+
+        With no DB row, no env var and no yaml literal, the registry
+        default wins — the floor of the ladder.
+        """
         monkeypatch.delenv(POK_CAP_SPEC.env_var, raising=False)
         snap = {
             POK_CAP_KEY: {
