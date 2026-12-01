@@ -298,6 +298,48 @@ contract, and every prompt artifact.
 - **The v0.32.1 tag was cut LIGHTWEIGHT** (unlike v0.32.0/v0.31.68). v0.32.2 was cut annotated;
   v0.32.3 is cut annotated.
 
+
+### Census addendum (2026-12-01, post-stage) — the release-payload ANTI-DRIFT CENSUS red this tree CARRIES
+
+**(a) The red, and why it is NOT lane-caused.** v0.32.3's tree carries a RED in the release-payload
+anti-drift census `tests/test_executor_family_payload.sh` (103 passed / 1 failed at this tip):
+
+```
+✗ no scripts/upgrade/ file is missing from the family list
+  expected: (empty)
+  actual:   scripts/upgrade/boot_smoke.sh scripts/upgrade/pointer-alias-repair.sh
+```
+
+Derived with the test's OWN function + loop: `FAMILY_PATHS` is materialised by
+`executor_family_paths()` (the test's `:92` assignment) and the anti-drift assert at `:148-160`
+walks `ls scripts/upgrade/` against it. At `7f165db8e` the family holds **17 entries, 12 of them
+under `scripts/upgrade/`**, while the directory holds **14 files** ⇒ 2 unlisted:
+`scripts/upgrade/boot_smoke.sh` (added `d3051ad89`, 2026-11-19) and
+`scripts/upgrade/pointer-alias-repair.sh` (added `2e36aaa70`, 2026-11-23). The census's INPUTS —
+the test file, `scripts/upgrade/` and `daemon/tools/upgrade_journal.py` — are **BYTE-IDENTICAL**
+between base `471d1c078` and tip `7f165db8e` (0 diff lines), so the red is pre-existing and
+base-identical, NOT lane-caused. Neither file SHIPS in the payload (the staged v0.32.3 carries
+exactly the 12 family `upgrade/*` files; the manifest's `scripts_manifest` lists neither), and
+this red is NOT part of the lane's 20≡20 `tests/job_queue/` base-red set — it is a shell test
+outside those directories.
+
+**(b) The ceremony does not run it.** `promote.sh`'s gates are HEALTH-ONLY: the health ladder
+(`:21-24` — livez ≤180 s → readyz ≤120 s → version verify → adaptive soak), the live-target F2
+gate (`:132-134`, `--f2-verified-closed`), and the arm-time scripts-dir provenance guard (the
+executor-start stamp echo at `:208`; the daemon-side guard reads `<scripts_dir>/lib.sh` at ARM
+time). `stage.sh`'s stamp-coverage gate (`stage.sh:1026` `executor_family_verify_stamp_coverage`
+→ the refusal at `:1037`) checks the OPPOSITE direction — family ⊆ the scripts-pin commit, not
+`scripts/upgrade/` ⊆ family. A non-comment grep across `promote.sh`, `stage.sh`, `lib.sh`,
+`rollback.sh`, `restart.sh`, `adopt-unit.sh`, `status.sh`, `executor_family.sh`,
+`_build_frontend.sh` and `scripts/stop-ensemble.sh` finds **ZERO** test invocations ⇒ the red
+SHIPS PAST the ceremony; it does not fail closed.
+
+**(c) Ownership — NAMED, NOT FIXED HERE.** A separate lane (`63dbdad1` — disk fence + detector)
+is re-deriving the cause (stale expectation vs real drift). This lane changed no executor script,
+no family list and no test; it only documents the red. (The sha `63dbdad1` does not resolve as an
+object in this repository after a full `git fetch --all --prune` — the lane lives outside this
+tree's refs.)
+
 ---
 
 ## How to verify
