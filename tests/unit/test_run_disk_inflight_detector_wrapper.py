@@ -55,7 +55,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WRAPPER = REPO_ROOT / "scripts" / "maintenance" / "run_disk_inflight_detector.sh"
-PINNED_SHA = "43d4a57a5ad2d9b8bd09cd4805fbc2075befecdc"
+PINNED_SHA = "285632a3d5c45fc0521a528aefa08d0dbb397a82"
 PINNED_BLOB = "47a27be53c5833da3218dbea4bdd3b886d187f2f4b077ebf642677929728bdee"
 ENSEMBLE_PINNED_PATH = "scripts/maintenance/disk_inflight_detector.py"
 
