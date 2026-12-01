@@ -118,11 +118,18 @@ def test_missing_db_name_fails(tmp_path):
 
 
 def test_pinned_constants_are_real_and_verifiable():
-    """The pinned values must match the committed blob (sanity)."""
+    """The pinned values must match the committed detector blob (sanity).
+
+    The pinned commit is the detector commit (HEAD~1), which is an ancestor of
+    HEAD — the wrapper itself landed in the commit AFTER it, without touching
+    the detector blob.
+    """
     import subprocess as sp
-    sha = sp.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=str(REPO_ROOT)).stdout.strip()
-    assert PINNED_SHA == sha
-    blob = sp.run(["git", "show", f"HEAD:scripts/maintenance/disk_inflight_detector.py"],
+    # the pinned commit must be an ancestor of HEAD
+    anc = sp.run(["git", "merge-base", "--is-ancestor", PINNED_SHA, "HEAD"],
+                 capture_output=True, text=True, cwd=str(REPO_ROOT))
+    assert anc.returncode == 0, "the pinned commit is not an ancestor of HEAD"
+    blob = sp.run(["git", "show", f"{PINNED_SHA}:scripts/maintenance/disk_inflight_detector.py"],
                   capture_output=True, text=True, cwd=str(REPO_ROOT)).stdout
     import hashlib
     assert hashlib.sha256(blob.encode()).hexdigest() == PINNED_BLOB

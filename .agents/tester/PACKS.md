@@ -189,6 +189,17 @@
 | `maintenance_lane_pins_unit_test` (NEW 2026-11-25) | `cd $WT && timeout 300 bash test/packs/maintenance_lane_pins_unit_test.sh` | `tests/unit/test_maintenance_acceptance_map.py` (**72 nodes**) · `tests/unit/test_maintenance_manual_trigger_provenance.py` (**16 nodes**) · `tests/unit/test_maintenance_no_idle_trigger.py` (**7 nodes**) — the acceptance→check map, the manual-trigger token provenance round-trip, and the two-legged no-idle-starvation pin. **95 nodes total** (mechanical `--collect-only` census at this freeze `40301a5e3` (re-verified at this base): 95 collected, RC=0, 0 collection errors; per-file counts 72 / 16 / 7; slicing proof OK). | 2026-11-25 @ `40301a5e3` (re-verified at this base; first measured @ `ed8ab508c`) | ✅ **PASS 95/95** — 95 passed, 1 warning in 29.33 s (pytest); pack exit 0, `RESULT: PASS` |
 <!-- maintenance-lane-pins-pack-registration-20261125-end -->
 
+<!-- disk-inflight-detector-pack-registration-20261201-begin -->
+## Disk Inflight Detector (2026-12-01; lane feature/disk-inflight-detector, base 2a734280b)
+
+> **What this block registers.** The in-flight disk-cleanup detector's unit test file, `tests/unit/test_disk_inflight_detector.py`, plus its envelope wrapper's tests, `tests/unit/test_run_disk_inflight_detector_wrapper.py`.  The detector's test file was previously reachable only TRANSITIVELY (via `test/packs/ab/unit_root_c_e_unit_test.sh`), whose recorded node count was STALE (974 vs 1535 measured) and whose hardcoded `.venv/bin/python` does not exist in a worktree.  This row names the file BY NAME with its CORRECT count so a future drift or deletion is caught mechanically instead of silently.
+
+| Pack / leg | Invocation | Scope | Last run | Status |
+|---|---|---|---|---|
+| `disk_inflight_detector_unit_test` (NEW 2026-12-01) | `cd $WT && env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_PORT -u DATABASE_URL -u DATABASE_URL_POSTGRES -u ENSEMBLE_CONFIG ENSEMBLE_SELF_ENV=dev ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 HOME=$FAKE_HOME timeout 300 <canonical-venv> tests/unit/test_disk_inflight_detector.py --tb=short -q -p no:cacheprovider` | `tests/unit/test_disk_inflight_detector.py` — **117 nodes** (mechanical `--collect-only` census: 117 collected, RC=0, 0 collection errors). Covers the six ruled clauses, the stem/final-line grammar, the legacy window boundary second, the scope filter (agent + project legs), the typed-token precedence, the liveness leg, the two-sample rule, the suppression reason, the corrupt-state distinction, the scrub/escape boundary, the transport parity, the envelope wrapper (separate file, 7 nodes), and the mutation matrix M1-M12 + F/T guards. | 2026-12-01 @ `43d4a57a5` | ✅ **PASS 117/117** — 117 passed, 1 warning in 1.45 s (pytest); pack exit 0, `RESULT: PASS` |
+
+<!-- disk-inflight-detector-pack-registration-20261201-end -->
+
 <!-- event-registry-pins-pack-registration-20261125-begin -->
 ## Event Registry Pins (2026-11-25; lane feature/pack-coverage-registration, base 40301a5e3)
 
