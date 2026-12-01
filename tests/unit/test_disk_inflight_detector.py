@@ -198,10 +198,16 @@ def test_live_fixture_verdict_matches_the_ground_truth(live_rows, live_now):
         if r.get("expected_in_flight")
     }
 
-    # (a) the three cleanup positives, with their kinds
+    # (a) the two cleanup positives, with their kinds.  1417bb79 is NOT one
+    #     of them any more: the 2026-12-01 amendment (item d2) binds the
+    #     in-flight claim to the OWNER, and this row's bound instance
+    #     COMPLETED at 05:51:44Z — 27 minutes BEFORE the capture — so the
+    #     lane was over and the row must not hold the gate.
     assert verdict[_by_prefix(live_rows, "3545faa6")["work_id"]] == "reclaim"
     assert verdict[_by_prefix(live_rows, "30f1ca18")["work_id"]] == "reclaim"
-    assert verdict[_by_prefix(live_rows, "1417bb79")["work_id"]] == "disk"
+    assert _by_prefix(live_rows, "1417bb79")["work_id"] not in verdict, (
+        "1417bb79's owner completed before the capture — it must not be in flight"
+    )
 
     # (b) the four blueprinter rows are ABSENT (they are non-scoped)
     for prefix in ("de525a88", "ff55e3a1", "30298d3d", "cbf71132"):
@@ -284,13 +290,30 @@ def test_live_fixture_carries_the_system_role_row(live_rows):
 
 
 def test_live_fixture_pinned_row_keeps_both_statuses(live_rows):
-    """1417bb79 drifted (job done / instance completed) — the pin is explicit."""
+    """1417bb79 drifted (job done / instance completed) — the pin is explicit.
+
+    THE PIN RECORDS THE JOB ROW'S DRIFT, NOT THE VERDICT.  Since the
+    2026-12-01 amendment (item d2) the in-flight claim is bound to the OWNER:
+    this row's bound instance completed at 05:51:44Z, 27 minutes BEFORE the
+    06:19:03Z capture, so the lane was over when the census ran and the row
+    must NOT hold the cleanup gate.  The expectation therefore moved — and the
+    PRIOR expectation is disclosed verbatim in the row's
+    ``ground_truth_history`` (the house's mechanism), never deleted.
+    """
     row = _by_prefix(live_rows, "1417bb79")
     assert row["status_pinned"] is True
     assert row["status"] != row["status_captured"], "a pinned row must record the drift"
     assert row["status_pin_reason"]
-    assert row["expected_in_flight"] is True
-    assert row["expected_kind"] == "disk"
+    assert row["expected_in_flight"] is False, (
+        "the owner completed before the capture — the row must not be in flight"
+    )
+    assert row["expected_kind"] is None
+    # the PRIOR expectation is preserved verbatim (a re-capture must not drop it)
+    history = row.get("ground_truth_history") or []
+    assert history, "the expectation moved — the prior one must be disclosed"
+    assert history[-1]["expected_in_flight"] is True
+    assert history[-1]["expected_kind"] == "disk"
+    assert "amendment" in history[-1]["superseded_by"]
 
 
 def test_live_fixture_captured_rows_carry_real_columns(live_rows):
@@ -461,6 +484,415 @@ def test_unrecognized_admission_state_is_non_terminal_with_a_warning():
     verdict = detector.evaluate_liveness(row, now=datetime.now(timezone.utc))
     assert verdict.live is True
     assert verdict.warning and "unrecognized" in verdict.warning
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2026-12-01 AMENDMENT — item (d2): the in-flight claim is bound to the OWNER
+# ─────────────────────────────────────────────────────────────────────────────
+
+OWNER_NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def _owner_row(**overrides) -> detector.CandidateRow:
+    """A scoped row with a BOUND owner.  The default owner is ENGAGED
+    ('running') and FRESH — so a test that clears the row proves the rule
+    under test, not the owner's state.
+    """
+    base = dict(
+        work_id="own-row", project_id=PROJECT, agent_id="leader",
+        admission_state="queued",
+        instance_id="own-inst", instance_status="running",
+        instance_last_activity_at=(OWNER_NOW - timedelta(minutes=1)).isoformat(),
+        created_at=(OWNER_NOW - timedelta(minutes=5)).isoformat(),
+    )
+    base.update(overrides)
+    return detector.CandidateRow(**base)
+
+
+def _owner_fixture_row(**overrides) -> dict[str, Any]:
+    """A fixture-shaped row (the dict the FixtureAdapter replays)."""
+    base = {
+        "work_id": "own-fixture", "project_id": PROJECT, "agent_id": "leader",
+        "status": "queued", "status_captured": "queued", "status_pinned": False,
+        "deleted_at": None,
+        "instance_id": "own-fixture-inst", "instance_status": "running",
+        "instance_last_activity_at": (OWNER_NOW - timedelta(minutes=1)).isoformat(),
+        "task_status": None, "job_type": "task", "source": "synthetic",
+        "created_at": (OWNER_NOW - timedelta(minutes=5)).isoformat(),
+        "expected_in_flight": None, "expected_kind": None,
+        "ground_truth_source": "synthetic", "note": "",
+        "messages": [{"role": "user", "content": "COMMISSION - worktree reclaim (disk).",
+                      "carriers": ["job_message"], "source_ids": ["own-fixture"]}],
+    }
+    base.update(overrides)
+    return base
+
+
+def test_a_soft_deleted_queued_job_never_holds_the_gate():
+    """d2.1 — ``deleted_at IS NULL`` is a HARD requirement.
+
+    ``deleted_at`` was SELECTed by the candidate query but appeared in NO
+    predicate, so a row soft-deleted while queued held the cleanup gate
+    FOREVER.  The owner here is ENGAGED and FRESH: only the ``deleted_at``
+    rule can clear this row, so the test is not vacuous.
+    """
+    row = _owner_row(admission_state="queued", deleted_at="2026-12-01T11:00:00+00:00")
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is False
+    assert "soft-deleted" in verdict.reason
+    # ... and the row never reaches the in-flight set, nor is it read
+    raw = _owner_fixture_row(
+        work_id="soft-deleted-row", deleted_at="2026-12-01T11:00:00+00:00",
+    )
+    verdict_map, _d, _w, adapter = _run([raw], OWNER_NOW)
+    assert "soft-deleted-row" not in verdict_map
+    assert "soft-deleted-row" not in adapter.fetched
+
+
+def test_a_queued_job_whose_owner_is_dead_is_not_in_flight():
+    """d2.2 — the OWNER's liveness decides, not the job row's state.
+
+    A queued row whose bound instance is TERMINAL (completed) is over: the
+    instance row moves BEFORE the job row in both directions, so the instance
+    leg is the fresher truth in BOTH directions now.  Before the amendment
+    the row's own ``queued`` state made it live with NO age bound and NO
+    owner check — the permanent-lock class.
+    """
+    row = _owner_row(admission_state="queued", instance_status="completed")
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is False
+    assert "terminal" in verdict.reason
+    # ... and a DEAD-owner row that carries the typed cleanup token is still
+    # not in flight (the token must not resurrect a dead row)
+    raw = _owner_fixture_row(
+        work_id="dead-owner-row", status="queued", instance_status="completed",
+        messages=[{"role": "user", "content": "run it\n\nkind=disk-cleanup",
+                   "carriers": ["job_message"], "source_ids": ["dead-owner-row"]}],
+    )
+    verdict_map, _d, _w, adapter = _run([raw], OWNER_NOW)
+    assert "dead-owner-row" not in verdict_map
+    assert "dead-owner-row" not in adapter.fetched
+
+
+def test_a_genuinely_live_lane_still_holds_the_gate():
+    """d2.3 — the owner binding does NOT clear a real lane.
+
+    The negative direction of the whole amendment: a live lane (ENGAGED,
+    fresh owner) is still in flight and still classified as its cleanup kind.
+    """
+    row = _owner_row(admission_state="active")
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is True
+    raw = _owner_fixture_row(
+        work_id="live-lane-row", status="active",
+        messages=[{"role": "user", "content": "run it\n\nkind=disk-cleanup",
+                   "carriers": ["job_message"], "source_ids": ["live-lane-row"]}],
+    )
+    verdict_map, _d, _w, _adapter = _run([raw], OWNER_NOW)
+    assert verdict_map["live-lane-row"] == "disk"
+
+
+def test_liveness_unknown_fails_closed_and_holds_the_gate():
+    """d2.4 — UNKNOWN liveness COUNTS AS IN FLIGHT (fail closed).
+
+    The gate suppresses a DESTRUCTIVE action: a false positive blocks a
+    sweep (safe, but a permanent lock); a false negative runs a destructive
+    pass against a live lane (the incident).  So when the owner's liveness
+    CANNOT be determined, the row HOLDS the gate.
+    """
+    # (a) the owner exists but its status is not in the known vocabulary
+    row = _owner_row(admission_state="queued", instance_status="wibble")
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is True
+    assert verdict.warning and "unrecognized instance status" in verdict.warning
+    # (b) the owner is ENGAGED but its activity timestamp cannot be read
+    row = _owner_row(admission_state="queued", instance_last_activity_at=None)
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is True
+    assert verdict.warning and "last_activity_at" in verdict.warning
+
+
+def test_the_thirteen_hour_blueprinter_shape_does_not_hold_the_gate():
+    """d2.5 — the shape that actually burned us, pinned.
+
+    2026-12-01: a blueprinter job sat ``processing`` with ``started_at`` NULL
+    and a pending task for 13 hours (04:16Z-17:33Z).  Pause/resume could not
+    revive it; it was cancelled by hand at 18:17Z.  Had it carried a typed
+    kind, this detector would have held on it INDEFINITELY.
+
+    'processing' is the LEGACY status of an 'active' admission state (see
+    ``ADMISSION_TO_LEGACY_STATUS``) and the CANONICAL status of a running
+    task — so the shape is pinned in BOTH vocabularies: the row's own state
+    unrecognized ('processing') AND the valid admission value ('active').
+    What clears the row is the OWNER: dead, or absent (a never-started husk
+    older than the never-started window — the ONLY place an age ceiling may
+    stand in for the liveness probe).
+    """
+    thirteen_hours = OWNER_NOW - timedelta(hours=13)
+    # (a) the owner is GONE (the bound instance row is absent)
+    row = _owner_row(
+        admission_state="processing",
+        instance_status=None, instance_last_activity_at=None,
+        created_at=thirteen_hours.isoformat(),
+    )
+    assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
+    # (b) the same shape in the VALID admission vocabulary ('active')
+    row = _owner_row(
+        admission_state="active",
+        instance_status=None, instance_last_activity_at=None,
+        created_at=thirteen_hours.isoformat(),
+    )
+    assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
+    # (c) no owner at all + 13 hours old -> a never-started husk
+    row = detector.CandidateRow(
+        work_id="blueprinter-husk", project_id=PROJECT, agent_id="leader",
+        admission_state="active", instance_id=None,
+        created_at=thirteen_hours.isoformat(),
+    )
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is False
+    assert "never-started" in verdict.reason
+    # (d) the task evidence never reaches the verdict: ``task.status`` is
+    #     PER-TURN evidence only (the leader ruling), so the shape is judged
+    #     by the OWNER and never by the task row.
+    row = detector.CandidateRow(
+        work_id="blueprinter-husk", project_id=PROJECT, agent_id="leader",
+        admission_state="active", instance_id=None, task_status="pending",
+        created_at=thirteen_hours.isoformat(),
+    )
+    assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
+
+
+def test_a_live_row_still_suppresses_the_action(tmp_path, monkeypatch, capsys):
+    """d2.6 — the negative direction at the GATE level.
+
+    The liveness binding must not quietly clear a real lane: a live cleanup
+    lane still holds the gate and still suppresses the trigger.
+    """
+    state = tmp_path / "state.json"
+    detector.write_state(str(state), {
+        "sampled_at": (OWNER_NOW - timedelta(minutes=10)).isoformat(),
+        "disk_pct": 99.0,
+    })
+    raw = _owner_fixture_row(
+        work_id="live-lane-gate", status="active",
+        messages=[{"role": "user", "content": "run it\n\nkind=disk-cleanup",
+                   "carriers": ["job_message"], "source_ids": ["live-lane-gate"]}],
+    )
+    monkeypatch.setattr(detector, "disk_usage_pct", lambda path: 99.0)
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state),
+         "--now", OWNER_NOW.isoformat(), "--threshold", "0", "--relay-threshold", "0"],
+        adapter=FixtureAdapter([raw]),
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["in_flight"], "a live cleanup lane must hold the gate"
+    assert payload["in_flight"][0]["kind"] == "disk"
+    assert payload["action_needed"] is False
+    assert payload["relay_needed"] is False
+    assert payload["suppression_reason"] == "cleanup_in_flight"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2026-12-01 AMENDMENT — item (d1): cross-kind suppression is INTENDED POLICY
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_cross_kind_suppression_is_intended_policy(tmp_path, monkeypatch, capsys):
+    """d1.1 — a live DISK-CLEANUP row suppresses a RECLAIM trigger: POLICY.
+
+    Both kinds are DESTRUCTIVE (``worktree-reclaim`` deletes worktrees,
+    ``disk-cleanup`` deletes files), so the invariant is "never two
+    destructive passes at once": a live disk-cleanup row suppresses a reclaim
+    trigger and vice versa.  There is deliberately NO kind filter at the
+    gate — and the policy is WRITTEN DOWN in the source so the next reader
+    does not "fix" it.
+    """
+    state = tmp_path / "state.json"
+    detector.write_state(str(state), {
+        "sampled_at": (OWNER_NOW - timedelta(minutes=10)).isoformat(),
+        "disk_pct": 99.0,
+    })
+    raw = _owner_fixture_row(
+        work_id="cross-kind-disk", status="active", agent_id="maintenancer",
+        messages=[{"role": "user", "content": "clean the disk\n\nkind=disk-cleanup",
+                   "carriers": ["job_message"], "source_ids": ["cross-kind-disk"]}],
+    )
+    monkeypatch.setattr(detector, "disk_usage_pct", lambda path: 99.0)
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state),
+         "--now", OWNER_NOW.isoformat(), "--threshold", "0", "--relay-threshold", "0"],
+        adapter=FixtureAdapter([raw]),
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["in_flight"], "a live disk-cleanup lane must suppress a reclaim trigger"
+    assert payload["in_flight"][0]["kind"] == "disk"
+    assert payload["action_needed"] is False
+    assert payload["suppression_reason"] == "cleanup_in_flight"
+    # THE WRITE-DOWN: the gate states the policy in the source, so the next
+    # reader does not "fix" the missing kind filter.
+    source = SCRIPT_PATH.read_text(encoding="utf-8")
+    assert "CROSS-KIND SUPPRESSION IS INTENDED POLICY" in source
+    assert "never two destructive passes at once" in source
+
+
+def test_a_dead_owner_disk_cleanup_row_does_not_starve_a_reclaim_trigger(
+    tmp_path, monkeypatch, capsys
+):
+    """d1.2 — the CURE: a dead-owner disk-cleanup row must not starve a reclaim.
+
+    Cross-kind suppression is bounded by liveness: a disk-cleanup row whose
+    owner is DEAD does not hold the gate, so the reclaim trigger still fires.
+    Without the (d2) owner binding this row would have held the gate
+    forever — the starvation case the orchestrator named.
+    """
+    state = tmp_path / "state.json"
+    detector.write_state(str(state), {
+        "sampled_at": (OWNER_NOW - timedelta(minutes=10)).isoformat(),
+        "disk_pct": 99.0,
+    })
+    raw = _owner_fixture_row(
+        work_id="starved-by-dead-disk", status="active", agent_id="maintenancer",
+        instance_status="completed",
+        messages=[{"role": "user", "content": "clean the disk\n\nkind=disk-cleanup",
+                   "carriers": ["job_message"], "source_ids": ["starved-by-dead-disk"]}],
+    )
+    monkeypatch.setattr(detector, "disk_usage_pct", lambda path: 99.0)
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state),
+         "--now", OWNER_NOW.isoformat(), "--threshold", "0", "--relay-threshold", "0"],
+        adapter=FixtureAdapter([raw]),
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["in_flight"] == [], "a dead-owner row must not hold the gate"
+    assert payload["action_needed"] is True, "the reclaim trigger must still fire"
+    assert payload["suppression_reason"] == "none"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# T1 — the POST-CONNECT half of the DB-target fence must refuse
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_post_connect_database_name_mismatch_is_refused(tmp_path, monkeypatch, capsys):
+    """T1 — the post-connect ``current_database()`` mismatch branch is PINNED.
+
+    The PRE-connection fence was already pinned (refuse BEFORE any
+    ``connect()``), but the SECOND half — the ``current_database()``
+    re-verification AFTER a connection has been established — had NO test:
+    every adapter returned a MATCHING name, so a green run left NO TRACE that
+    the check ran, and deleting the branch would have kept the suite GREEN.
+
+    The mismatch is driven through the ``adapter_factory`` seam: an adapter
+    whose ``verify_database_name()`` reports a DIFFERENT database than the
+    one that was allowed.  The detector must REFUSE and must not read a row.
+    """
+    class MismatchedAdapter:
+        def __init__(self) -> None:
+            self.rows_read = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info):
+            return None
+
+        def verify_database_name(self) -> str:
+            return "some_other_database"
+
+        def list_rows(self, scope):
+            self.rows_read += 1
+            return []
+
+        def fetch_messages(self, row):
+            raise AssertionError("messages must never be read on a fence refusal")
+
+    adapter = MismatchedAdapter()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    code = detector.main(
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(tmp_path / "state.json"),
+         "--now", OWNER_NOW.isoformat()],
+        adapter_factory=lambda dsn: adapter,
+    )
+    assert code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert "database fence" in payload["error"]
+    assert "fixture_db" in payload["error"], "the refusal must name the RESOLVED target"
+    assert "some_other_database" in payload["error"], "the refusal must name the SERVER's name"
+    assert payload["in_flight"] == []
+    assert payload["action_needed"] is False
+    assert adapter.rows_read == 0, "the refusal must happen BEFORE any row is read"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# T4 — the census child must NOT inherit the ambient secret-shaped names
+# ─────────────────────────────────────────────────────────────────────────────
+
+#: The env handed to a CHILD PROCESS: an explicit ALLOWLIST, never a
+#: copy-and-subtract.  An allowlist is preferred over a name-pattern
+#: denylist because a denylist must guess every future secret NAME, while
+#: an allowlist cannot leak a name nobody thought of.  The census child
+#: genuinely needs only these.
+CENSUS_CHILD_ENV_ALLOWLIST = (
+    "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ",
+    "PYTHONDONTWRITEBYTECODE", "PYTHONHASHSEED", "VIRTUAL_ENV",
+)
+#: A secret-SHAPED env NAME never passes the allowlist (defence in depth on
+#: the allowlist itself — an allowlist that leaked a name would be a bug).
+SECRET_SHAPED_NAME_RE = re.compile(
+    r"SECRET|KEY|TOKEN|PASSWORD|CREDENTIAL|DSN|AUTH", re.IGNORECASE)
+
+
+def _census_child_env() -> dict[str, str]:
+    """The env for the ``--collect-only`` census child.
+
+    The child inherits NOTHING: an explicit allowlist of what it genuinely
+    needs.  The detector never reads a secret, but INHERITANCE is exposure —
+    the census child used to inherit every ambient secret-shaped name.
+    """
+    env = {k: v for k, v in os.environ.items() if k in CENSUS_CHILD_ENV_ALLOWLIST}
+    env.setdefault("PATH", "/usr/bin:/bin")
+    env.setdefault("HOME", "/tmp")
+    return env
+
+
+def test_the_census_child_process_inherits_no_secret_shaped_env():
+    """T4 — the census child inherits NO ambient secret-shaped name.
+
+    Two legs: the allowlist-built env carries no secret-shaped NAME, and
+    EVERY subprocess call in this module passes an explicit ``env=`` (so a
+    future child cannot silently fall back to ambient inheritance).
+    """
+    env = _census_child_env()
+    for name in env:
+        assert not SECRET_SHAPED_NAME_RE.search(name), (
+            f"the census child env carries a secret-shaped name: {name}"
+        )
+    # the census child still works (it produced the count the PACKS.md row
+    # pins — that test runs the same helper and fails loudly if it broke)
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "run"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in ("subprocess", "sp")
+    ]
+    assert calls, "the census child must still exist"
+    for call in calls:
+        assert any(kw.arg == "env" for kw in call.keywords), (
+            "every subprocess child in this module must receive an explicit env= "
+            "(no ambient inheritance)"
+        )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -982,9 +1414,16 @@ def test_cli_relay_threshold_is_separate(tmp_path, monkeypatch, capsys):
 
 
 def test_cli_in_flight_suppresses_action_needed(tmp_path, monkeypatch, capsys, live_rows, live_now):
-    """in_flight non-empty -> action_needed false even above the threshold."""
+    """in_flight non-empty -> action_needed false even above the threshold.
+
+    ``now`` is the FIXTURE'S CAPTURE TIME, not wall-clock: the live fixture
+    is a frozen snapshot and the (d2) owner-binding judges a lane by its
+    owner's FRESHNESS, so evaluating a 06:19Z capture at wall-clock time
+    would (correctly) find every owner stale.  The subject of this test is
+    the GATE, not the age of a frozen capture.
+    """
     state = tmp_path / "state.json"
-    now = datetime.now(timezone.utc)
+    now = live_now
     detector.write_state(str(state), {
         "sampled_at": (now - timedelta(minutes=10)).isoformat(),
         "disk_pct": 99.0,
@@ -1865,7 +2304,15 @@ CUTOFF = detector.LEGACY_AGENT_CLAUSE_UNTIL
 
 
 def _boundary_row(created_at: str, work_id: str) -> dict[str, Any]:
-    """A scoped maintenancer row created at EXACTLY ``created_at``."""
+    """A scoped maintenancer row created at EXACTLY ``created_at``.
+
+    The row carries a BOUND, ENGAGED, FRESH owner (the instance that runs
+    the lane).  It must: this test's subject is the LEGACY WINDOW boundary
+    (the microsecond comparison against the cutoff), and an OWNERLESS row
+    would also be judged by the never-started-husk window (2026-12-01
+    amendment, item d2) — two rules in one test, and a tightening of either
+    would break this one for an unrelated reason.
+    """
     return {
         "work_id": work_id,
         "project_id": PROJECT,
@@ -1873,9 +2320,9 @@ def _boundary_row(created_at: str, work_id: str) -> dict[str, Any]:
         "status": "active",
         "status_captured": "active",
         "status_pinned": False,
-        "instance_id": None,
-        "instance_status": None,
-        "instance_last_activity_at": None,
+        "instance_id": f"{work_id}-inst",
+        "instance_status": "running",
+        "instance_last_activity_at": CUTOFF.isoformat(),
         "task_status": None,
         "job_type": "task",
         "source": "synthetic",
@@ -2628,6 +3075,7 @@ def test_packs_md_row_count_matches_the_collect_only_census():
         proc = subprocess.run(
             [sys.executable, "-m", "pytest", path, "--collect-only", "-q"],
             capture_output=True, text=True, timeout=120,
+            env=_census_child_env(),
         )
         census_match = re.search(r"(\d+) tests? collected", proc.stdout)
         assert census_match, proc.stdout

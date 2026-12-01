@@ -523,8 +523,8 @@
       "captured_at": "2026-12-01T06:19:03.922005+00:00",
       "created_at": "2026-12-01T03:02:58.189940+00:00",
       "deleted_at": null,
-      "expected_in_flight": true,
-      "expected_kind": "disk",
+      "expected_in_flight": false,
+      "expected_kind": null,
       "ground_truth_source": "MEASURED:live-capture-2026-12-01T06:19Z",
       "instance_id": "b6f428eb-3411-4251-a947-b07c9cce114a",
       "instance_last_activity_at": "2026-12-01T05:51:44.813121+00:00",
@@ -553,7 +553,7 @@
           ]
         }
       ],
-      "note": "Live-population row captured live.",
+      "note": "Live-population row captured live.  2026-12-01 AMENDMENT (item d2): the in-flight claim is bound to the OWNER (the instance that runs the lane), not to the job row's own state.  This row's bound instance COMPLETED at 2026-12-01T05:51:44Z — 27 minutes BEFORE the 06:19:03Z capture — so the lane was over when the census ran and the row must NOT hold the cleanup gate.  A stale 'active' job row is exactly the permanent-lock class the 13-hour blueprinter row burned us on.  The STATUS PIN is kept: the job row's drift is still recorded (see status_pin_reason and ground_truth_history).",
       "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
       "source": "agent:ari",
       "status": "active",
@@ -562,10 +562,18 @@
       "task_status": "cancelled",
       "terminal_reason": "completed",
       "work_id": "1417bb79-eb62-448f-be29-50f1b37613b3",
-      "status_pin_reason": "STATUS DRIFT: the job row flipped to done/completed when the lane's instance completed (05:51:44Z). The alert's 05:26Z live-population exercise saw this maintenancer disk lane ACTIVE, and the lane instance was still emitting completion reports at 05:38:55Z — the ground truth is a LIVE maintenancer disk lane, so admission_state is pinned to 'active' and the live value is kept in status_captured.",
+      "status_pin_reason": "STATUS DRIFT: the job row flipped to done/completed when the lane's instance completed (05:51:44Z). The alert's 05:26Z live-population exercise saw this maintenancer disk lane ACTIVE, and the lane instance was still emitting completion reports at 05:38:55Z — the ground truth is a LIVE maintenancer disk lane, so admission_state is pinned to 'active' and the live value is kept in status_captured.  SUPERSEDED FOR THE VERDICT by the 2026-12-01 amendment (item d2): the pin records the JOB ROW's drift, but the in-flight verdict is now decided by the OWNER, which was already terminal at capture time — see ground_truth_history.",
       "kind_token": null,
-      "kind": "disk",
-      "ground_truth_history": []
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "disk",
+          "ground_truth_source": "MEASURED:live-capture-2026-12-01T06:19Z",
+          "rule": "admission_state IN ('queued','active') — the JOB ROW's own state (pre-amendment)",
+          "superseded_by": "2026-12-01 amendment item d2 — the in-flight claim is bound to the OWNER: the bound instance b6f428eb COMPLETED at 2026-12-01T05:51:44Z, 27 minutes BEFORE the 06:19:03Z capture, so the lane was over when the census ran"
+        }
+      ]
     },
     {
       "admission_state": "queued",

@@ -26,14 +26,60 @@ NEVER influences the verdict in EITHER direction (whatever its status or its
 message text says).  The candidate query carries NO status filter: liveness is
 evaluated per row AFTER the scope filter, in Python (see LIVENESS below).
 
-LIVENESS (Leader ruling, 2026-12-01 — final)
----------------------------------------------
+LIVENESS (Leader ruling, 2026-12-01 — final; AMENDED 2026-12-01, item d2)
+-------------------------------------------------------------------------
+THE IN-FLIGHT CLAIM IS BOUND TO THE OWNER — the instance that actually runs
+the lane — NOT to a state on the job row.  THE SAFETY DIRECTION (the gate
+suppresses a DESTRUCTIVE action): a FALSE POSITIVE blocks a sweep (safe, but
+a permanent lock); a FALSE NEGATIVE runs a destructive pass against a live
+lane (that is the incident).  So the HOLD is the DEFAULT, every exclusion
+needs POSITIVE PROOF that the row cannot be, or become, a destructive pass,
+and when liveness cannot be determined the row COUNTS AS IN FLIGHT.
+
 A scoped row is LIVE (in flight) iff::
 
-    admission_state IN ('queued', 'active')
-    OR (admission_state IN ('done', 'dead')
-        AND the linked instance is ENGAGED
-        AND age(instances.last_activity_at) <= --idle-grace-s)   # default 6h
+    deleted_at IS NULL            # HARD: a soft-deleted row NEVER holds the gate
+    AND (
+        (admission_state IN ('done', 'dead')          # (A) TERMINAL job row
+         AND the bound instance is ENGAGED
+         AND age(instances.last_activity_at) <= --idle-grace-s)   # default 6h
+        OR
+        (admission_state NOT IN ('done', 'dead')       # (B) NON-TERMINAL job row
+         AND the bound instance is ENGAGED and fresh)  # the OWNER is the lane
+    )
+
+* (A) is the APPROVED leg, UNCHANGED.  A terminal job row is over; only a
+  POSITIVELY engaged+fresh instance keeps it alive (the ordering asymmetry
+  below).  An unreadable owner there does NOT resurrect the row: the job row
+  is terminal, so it cannot become a destructive pass.
+* (B) is the 2026-12-01 AMENDMENT (item d2).  For a NON-TERMINAL job row the
+  row's own state is NOT the claim.  ``admission_state IN ('queued','active')``
+  used to mean LIVE with NO age bound and NO owner check, so a stuck — or
+  soft-deleted — queued row held the gate FOREVER.  Now the OWNER decides.
+* OWNER LIVENESS (the probe) — the bound instance:
+    - ENGAGED (``running`` / ``waiting_children`` / ``idle`` / ``paused``) and
+      fresh -> the owner is a LIVE lane;
+    - ENGAGED but STALE (age > --idle-grace-s) -> NOT live (it is not running
+      anything) — the APPROVED idle-grace notion, unchanged;
+    - TERMINAL (``completed`` / ``terminated`` / ``error`` / ``failed``) -> the
+      owner is DEAD: the row does NOT count;
+    - the instance ROW IS ABSENT (the LEFT JOIN found nothing) -> the owner is
+      PROVABLY GONE: the row does NOT count;
+    - NOT ENGAGED (``waiting`` / ``queued``) -> the owner is not running
+      anything: the row does NOT count;
+    - UNREADABLE / UNRECOGNIZED -> liveness is UNKNOWN -> the row COUNTS AS
+      IN FLIGHT (fail closed) and a warning names the row.
+* NEVER-STARTED HUSK — the ONLY place an age ceiling may stand in for the
+  liveness probe: a row that never bound an instance AND is older than the
+  never-started window is a stuck husk (it will never start), so it does NOT
+  count.  The window is 45 minutes, aligned to the house's existing
+  stuck-detection notion (POK ``verify-01-never-started-detector``:
+  never-started-running = running + zero checkpoints + pending never-started
+  TASK aged > 45 min).  The row's own ``created_at`` is the age proxy: a
+  never-started job row's creation instant IS its task's creation instant.
+  WITHIN the window the row COUNTS AS IN FLIGHT (fail closed — it may still
+  start).  THE AGE CEILING NEVER REPLACES THE OWNER PROBE: a row WITH a bound
+  instance is judged by the owner alone.
 
 * ENGAGED instance states: ``running``, ``waiting_children``, ``idle`` (plus
   ``paused`` if it ever appears).  Vocabulary census — FROZEN SNAPSHOT,
@@ -44,19 +90,21 @@ A scoped row is LIVE (in flight) iff::
   ``queued`` / ``failed`` have ZERO rows at the snapshot (documented as
   UNOBSERVED).
 * TERMINAL instance states: completed, terminated, error, failed.
-* NO linked instance (``instance_id IS NULL``) -> the instance leg cannot
-  hold; LIVE iff ``admission_state IN ('queued', 'active')``.
+* NO linked instance (``instance_id IS NULL``) -> there is no owner to probe,
+  so the NEVER-STARTED-HUSK rule above applies (the age ceiling is the only
+  thing that may stand in for the owner probe, and only here).
 * Otherwise (terminal job + non-engaged or stale instance) -> NOT in flight
   and its messages are NEVER read.
 * ORDERING ASYMMETRY (deliberate): the INSTANCE row moves BEFORE the job row
   in both directions (a maintenancer lane's instance completed at 05:51:44Z
   and only THEN did the job row flip to done; a leader lane's instance was
   still ``waiting_children`` while its job row was already done).  The
-  instance leg is therefore the fresher truth — that is why it is the SECOND
-  leg, and why a terminal job row can still be LIVE.
+  instance leg is therefore the fresher truth — in BOTH directions now: a
+  terminal job row can still be LIVE (leg A), and a NON-terminal job row
+  whose owner is terminal is NOT (leg B).
 * UNRECOGNIZED / absent ``admission_state`` -> treated as NON-TERMINAL: the
-  row is LIVE (potentially in flight) and a ``warnings`` entry names the row
-  and the unrecognized value (conservative).
+  row goes through leg (B) — the OWNER decides — and a ``warnings`` entry
+  names the row and the unrecognized value.
 * ``task.status`` is PER-TURN and is NEVER consulted for terminality (leader
   ruling 2026-12-01: 30f1ca18 was active/completed while its job was still
   running; 1417bb79 was active/cancelled while its instance kept emitting
@@ -397,6 +445,16 @@ DEFAULT_THRESHOLD_PCT = 90.0
 DEFAULT_RELAY_THRESHOLD_PCT = 95.0
 DEFAULT_MAX_SAMPLE_AGE_S = 2 * 3600
 DEFAULT_IDLE_GRACE_S = 6 * 3600
+#: The NEVER-STARTED-HUSK window (2026-12-01 amendment, item d2).  This is the
+#: ONLY age ceiling in the liveness predicate, and it applies ONLY to a row
+#: that never bound an instance (there is no owner to probe).  It is ALIGNED
+#: to the house's existing stuck-detection notion — POK
+#: ``verify-01-never-started-detector``: never-started-running = running +
+#: zero checkpoints + pending never-started TASK aged > 45 min.  A job row
+#: that never started and is older than this window will never start, so it
+#: must not hold the cleanup gate forever.  WITHIN the window the row still
+#: counts as in flight (fail closed: it may still start).
+DEFAULT_NEVER_STARTED_MAX_AGE_S = 45 * 60
 # NOTE: there is deliberately NO --message-limit knob on this path.  The
 # ``job_messages`` limit (12) windows the CHECKPOINT view, which this detector
 # does not read (the LangGraph messages channel is MSGPACK and not
@@ -465,22 +523,36 @@ def in_legacy_window(created_at: str | None, legacy_cutoff: datetime) -> bool:
 # ``job_queue_items`` (live schema verified) and the ``kind`` that ``job_list``
 # exposes is the WORK kind ("job" / "task" / "turn" / "report") of the
 # WorkRecord — not a cleanup-lane kind.  The typed cleanup kind travels in the
-# DISPATCH INSTRUCTION text.  The standing schedule's dispatch templates emit
-# it in the commission header::
+# DISPATCH INSTRUCTION text.  It is recognised ONLY as the FINAL NON-EMPTY
+# LINE of that instruction, standing ALONE on that line::
 #
-#     COMMISSION — kind=worktree-reclaim — <rest of the commission>
-#     COMMISSION — kind=disk-cleanup — Threshold trigger: ...
+#     ...the message ends with the bare token line:
+#     kind=worktree-reclaim
+#     ...or:
+#     kind=disk-cleanup
+#
+# The MID-STRING form is SILENTLY NON-MATCHING — it is NOT a token and it
+# never raises an error::
+#
+#     COMMISSION — kind=worktree-reclaim — <rest of the commission>   # NO
+#     COMMISSION — kind=disk-cleanup — Threshold trigger: ...          # NO
+#
+# (Those two lines are what the detector's own examples USED to show — the
+# one shape that can never work.  Until 18:49Z both of the threshold row's
+# dispatch templates embedded the token mid-string, so the row's A1 check had
+# never been able to see the lanes the row itself dispatches.)
 #
 # so the token is parsed from the row's OWN commission (the ``job_message``
-# carrier) with the two anchors below.
+# carrier) with the anchor below.
 #
 # FALSE-POSITIVE ANALYSIS (measured over the live rows):
 #   * "the rule differs by kind: for a registered WORKTREE"  -> prose, COLON
 #     form -> not a token (the anchors require ``kind=``).
 #   * "kind = worktree" (spaces around '=') in a completion report -> the
-#     anchors require ``kind=`` with no space before '=' AND either the
-#     ``COMMISSION -`` header or a line-anchored field -> not a token.
+#     anchors require ``kind=`` with no space before '=' AND the FINAL
+#     non-empty line -> not a token.
 #   * "KIND: agent_id", "kind:schedule-fire", "kind:area" -> colon form -> no.
+#   * A token on a line that is NOT the final non-empty line -> not a token.
 #   * The ruling's own text ("kind=worktree-reclaim  => RECLAIM lane", at a
 #     line start) WOULD match the line-anchored form — which is exactly why
 #     the token is read from the row's OWN commission and NEVER from the
@@ -808,79 +880,177 @@ class Adapter(Protocol):
 # LIVENESS + CLASSIFICATION (pure functions — unit tested without a DB)
 # ─────────────────────────────────────────────────────────────────────────────
 
+#: The owner-liveness states produced by ``_owner_liveness``.
+OWNER_LIVE = "live"          # the bound instance is ENGAGED and fresh
+OWNER_DEAD = "dead"          # the bound instance is TERMINAL, or its row is gone
+OWNER_UNKNOWN = "unknown"    # the owner exists but its liveness cannot be read
+OWNER_NONE = "none"          # the row never bound an instance at all
+
+
+def _owner_liveness(
+    row: CandidateRow,
+    *,
+    now: datetime,
+    idle_grace_s: int,
+) -> tuple[str, str, str | None]:
+    """Probe the OWNER of a scoped row — the instance that runs the lane.
+
+    Returns ``(state, reason, warning)``; ``state`` is one of
+    :data:`OWNER_LIVE`, :data:`OWNER_DEAD`, :data:`OWNER_UNKNOWN` or
+    :data:`OWNER_NONE`.
+
+    THE SAFETY DIRECTION (the gate suppresses a DESTRUCTIVE action): a FALSE
+    POSITIVE blocks a sweep — safe, but a permanent lock; a FALSE NEGATIVE
+    runs a destructive pass against a live lane — that is the incident.  So
+    this probe returns DEAD only on POSITIVE PROOF (the instance's own status
+    says it is over, or the instance row is GONE).  Anything it cannot read is
+    UNKNOWN — and UNKNOWN HOLDS the gate (fail closed).
+    """
+    if not row.instance_id:
+        return OWNER_NONE, "no instance is bound to this row", None
+    status = (row.instance_status or "").strip().lower()
+    if not status:
+        # The LEFT JOIN found NO instance row: the owner is GONE.  That is
+        # positive proof the lane is over — NOT an unreadable probe.
+        return (
+            OWNER_DEAD,
+            "the bound instance row is absent (the owner is provably dead)",
+            None,
+        )
+    if status in TERMINAL_INSTANCE_STATES:
+        return OWNER_DEAD, f"the owner instance status={status!r} is terminal", None
+    if status in ENGAGED_INSTANCE_STATES:
+        last_activity = _parse_iso(row.instance_last_activity_at)
+        if last_activity is None:
+            return (
+                OWNER_UNKNOWN,
+                "the owner instance is engaged but has no last_activity_at",
+                f"{row.work_id[:8]}: engaged instance without last_activity_at — "
+                "liveness UNKNOWN (held)",
+            )
+        age_s = (now - last_activity).total_seconds()
+        if age_s > idle_grace_s:
+            return (
+                OWNER_DEAD,
+                f"the owner instance is engaged but stale ({int(age_s)}s > {idle_grace_s}s)",
+                None,
+            )
+        return (
+            OWNER_LIVE,
+            f"the owner instance is engaged and fresh (status={status}, age={int(age_s)}s)",
+            None,
+        )
+    if status in KNOWN_NON_ENGAGED_INSTANCE_STATES:
+        return OWNER_DEAD, f"the owner instance status={status!r} is not engaged", None
+    return (
+        OWNER_UNKNOWN,
+        f"the owner instance status={status!r} is unrecognized",
+        f"{row.work_id[:8]}: unrecognized instance status {status!r} — "
+        "liveness UNKNOWN (held)",
+    )
+
+
 def evaluate_liveness(
     row: CandidateRow,
     *,
     now: datetime,
     idle_grace_s: int = DEFAULT_IDLE_GRACE_S,
+    never_started_max_age_s: int = DEFAULT_NEVER_STARTED_MAX_AGE_S,
 ) -> LivenessVerdict:
-    """Apply the Leader ruling's liveness predicate to one scoped row."""
-    admission = (row.admission_state or "").strip().lower()
+    """Apply the liveness predicate to one scoped row.
 
-    if admission in NON_TERMINAL_ADMISSION_STATES:
-        return LivenessVerdict(True, f"admission_state={admission}")
+    THE PREDICATE (2026-12-01 amendment, item d2 — see the module docstring's
+    LIVENESS section for the full statement)::
+
+        deleted_at IS NULL
+        AND ( (terminal job row AND engaged+fresh owner)
+              OR (non-terminal job row AND engaged+fresh owner) )
+
+    The in-flight claim is bound to the OWNER (the instance that runs the
+    lane), NOT to a state on the job row.  Before the amendment a row whose
+    ``admission_state`` was ``queued``/``active`` counted as LIVE with NO age
+    bound and NO owner check — so a stuck row (or a soft-deleted one) held
+    the cleanup gate FOREVER.  That is the permanent-lock class the 13-hour
+    blueprinter row burned us on.
+    """
+    # (0) HARD RULE — a soft-deleted row NEVER holds the gate.  ``deleted_at``
+    # is SELECTed by the candidate query but was in NO predicate: a row
+    # soft-deleted while queued kept the gate held forever.
+    if (row.deleted_at or "").strip():
+        return LivenessVerdict(
+            False,
+            "the row is soft-deleted (deleted_at is set) — it never holds the gate",
+        )
+
+    admission = (row.admission_state or "").strip().lower()
+    owner_state, owner_reason, owner_warning = _owner_liveness(
+        row, now=now, idle_grace_s=idle_grace_s
+    )
 
     if admission in (ADMISSION_DONE, ADMISSION_DEAD):
-        # Terminal job row: the INSTANCE leg decides (it moves BEFORE the job
-        # row in both directions and is therefore the fresher truth).
-        if not row.instance_id:
+        # (A) TERMINAL job row — the APPROVED leg, UNCHANGED.  A terminal job
+        # row is over; only a POSITIVELY engaged+fresh instance keeps it
+        # alive (the instance row moves BEFORE the job row in both directions
+        # and is therefore the fresher truth).  An UNREADABLE owner does NOT
+        # resurrect the row: the job row is terminal, so it cannot become a
+        # destructive pass.
+        if owner_state == OWNER_NONE:
             return LivenessVerdict(False, f"admission_state={admission}, no linked instance")
-        status = (row.instance_status or "").strip().lower()
-        if not status:
-            # The instance row is gone (deleted / pruned).  A vanished instance
-            # is NOT an anomaly — it is the normal shape of a historical row.
+        if owner_state == OWNER_LIVE:
             return LivenessVerdict(
-                False, f"admission_state={admission}, linked instance row is absent"
+                True,
+                f"admission_state={admission} but engaged+fresh instance "
+                f"(status={(row.instance_status or '').strip().lower()})",
             )
-        # ORDER (deep review T14): the ENGAGED set is the POSITIVE case and is
-        # checked FIRST; then the KNOWN non-engaged vocabulary; then the
-        # TERMINAL vocabulary; only a status in NONE of the three is
-        # "unrecognized" and earns a warning.  The old order put TERMINAL
-        # first and made the ENGAGED fallback look reachable only for
-        # 'terminated' — it was reachable for every non-engaged status, and
-        # 'completed' (the NORMAL terminal state) would have warned.
-        if status in ENGAGED_INSTANCE_STATES:
-            pass
-        elif status in KNOWN_NON_ENGAGED_INSTANCE_STATES:
+        if owner_state == OWNER_UNKNOWN:
             return LivenessVerdict(
                 False,
-                f"admission_state={admission}, instance status={status} is not engaged",
+                f"admission_state={admission}, {owner_reason}",
+                warning=owner_warning,
             )
-        elif status in TERMINAL_INSTANCE_STATES:
-            return LivenessVerdict(
-                False, f"admission_state={admission}, instance status={status} is terminal"
-            )
-        else:
+        return LivenessVerdict(False, f"admission_state={admission}, {owner_reason}")
+
+    # (B) NON-TERMINAL job row — the OWNER leg (the 2026-12-01 amendment).
+    # The row's own state is NOT the claim any more; the OWNER is.
+    if owner_state == OWNER_LIVE:
+        return LivenessVerdict(True, f"admission_state={admission}; {owner_reason}")
+    if owner_state == OWNER_UNKNOWN:
+        # FAIL CLOSED: liveness could not be determined -> the row COUNTS AS
+        # IN FLIGHT (unknown holds the gate — it may still become a live
+        # destructive lane).
+        return LivenessVerdict(
+            True,
+            f"admission_state={admission}; {owner_reason} — treated as live (conservative)",
+            warning=owner_warning,
+        )
+    if owner_state == OWNER_DEAD:
+        # POSITIVE PROOF that the owner is gone -> the row does NOT count.
+        return LivenessVerdict(False, f"admission_state={admission}, {owner_reason}")
+
+    # (B2) NEVER-STARTED HUSK — no owner to probe.  This is the ONLY place an
+    # age ceiling may stand in for the liveness probe.  The window is aligned
+    # to the house's existing stuck-detection notion (POK
+    # ``verify-01-never-started-detector``): a row that never started and is
+    # older than the never-started window will never start, so it must not
+    # hold the gate forever.  WITHIN the window it still counts (fail closed).
+    created = _parse_iso(row.created_at)
+    if created is not None:
+        age_s = (now - created).total_seconds()
+        if age_s > never_started_max_age_s:
             return LivenessVerdict(
                 False,
-                f"admission_state={admission}, instance status={status} is not engaged",
-                warning=(
-                    f"{row.work_id[:8]}: unrecognized instance status {status!r} "
-                    "— treated as NOT live"
-                ),
-            )
-        last_activity = _parse_iso(row.instance_last_activity_at)
-        if last_activity is None:
-            return LivenessVerdict(
-                False,
-                f"admission_state={admission}, instance has no last_activity_at",
-                warning=f"{row.work_id[:8]}: engaged instance without last_activity_at — treated as NOT live",
-            )
-        age_s = (now - last_activity).total_seconds()
-        if age_s > idle_grace_s:
-            return LivenessVerdict(
-                False,
-                f"admission_state={admission}, engaged instance stale ({int(age_s)}s > {idle_grace_s}s)",
+                f"admission_state={admission}, never-started husk (no bound instance) "
+                f"aged {int(age_s)}s > {never_started_max_age_s}s",
             )
         return LivenessVerdict(
             True,
-            f"admission_state={admission} but engaged+fresh instance "
-            f"(status={status}, age={int(age_s)}s)",
+            f"admission_state={admission}, never-started (no bound instance) "
+            f"aged {int(age_s)}s — within the window, treated as live (conservative)",
         )
 
     # Absent / unrecognized admission_state -> treated as NON-TERMINAL: the
-    # row is LIVE (potentially in flight) and a warning names the row and the
-    # unrecognized value (conservative).
+    # row goes through the OWNER leg above (never-started husk, no age
+    # evidence) and a warning names the row and the unrecognized value.
     #
     # ``task.status`` is NEVER consulted here (leader ruling, 2026-12-01):
     # it is PER-TURN, so a "completed" task row says nothing about whether
@@ -888,13 +1058,14 @@ def evaluate_liveness(
     # was still running; 1417bb79 = active/cancelled while its instance kept
     # emitting reports).  The row's ``task_status`` is EVIDENCE ONLY — it is
     # carried in the fixture for provenance and never feeds this verdict.
+    unrecognized_warning = (
+        f"{row.work_id[:8]}: unrecognized admission_state {admission or '<null>'!r} — "
+        "treated as NON-terminal (conservative)"
+    )
     return LivenessVerdict(
         True,
         f"admission_state={admission or '<null>'!r} unrecognized — treated as live (conservative)",
-        warning=(
-            f"{row.work_id[:8]}: unrecognized admission_state {admission or '<null>'!r} — "
-            "treated as NON-terminal (conservative)"
-        ),
+        warning=unrecognized_warning,
     )
 
 
@@ -929,7 +1100,17 @@ def classify(
        maintenancer -> disk (text not required); leader whose USER-role text
        matches worktree|reclaim -> reclaim; scoped + live + unreadable
        instruction -> unknown (in flight, conservative).
+
+    THE LIVENESS GATE COMES FIRST (2026-12-01 amendment, item d2): a row that
+    is NOT live is NOT in flight, whatever its kind token says.  Before this
+    the typed-token branches below answered "live" on their own, so a
+    DEAD-OWNER cleanup row could still hold the gate (the starvation case the
+    orchestrator named).  ``detect()`` already screened liveness before
+    calling this function; the gate is repeated here so the pure function
+    cannot be used to resurrect a dead row.
     """
+    if not liveness.live:
+        return Detection(row.work_id, None, False, liveness.reason, row.agent_id)
     token = extract_kind_token(row.job_message)
     if token is not None:
         if token == KIND_TOKEN_RECLAIM:
@@ -2179,6 +2360,15 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
               "warnings": warnings})
         return EXIT_FAILURE
 
+    # CROSS-KIND SUPPRESSION IS INTENDED POLICY (2026-12-01, item d1 — the
+    # orchestrator's ruling, kept as a ruling, NOT "fixed"): there is NO kind
+    # filter here, and there must NOT be one.  Both kinds are DESTRUCTIVE —
+    # ``worktree-reclaim`` deletes worktrees, ``disk-cleanup`` deletes files —
+    # so the invariant is "never two destructive passes at once": a live
+    # disk-cleanup row suppresses a reclaim trigger and vice versa.  The
+    # coupling's failure mode is bounded by LIVENESS: a row whose owner is
+    # DEAD does not hold the gate (the (d2) owner-binding), so a dead-owner
+    # disk-cleanup row can never starve a reclaim trigger.
     in_flight = [
         {"work_id": detection.work_id, "kind": detection.kind}
         for detection in detections

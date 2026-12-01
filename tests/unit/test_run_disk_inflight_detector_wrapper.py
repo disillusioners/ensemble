@@ -65,11 +65,21 @@ FAKE_DB = "ensemble_fake"        # what $2 allow-lists
 AMBIENT_DB = "ambient_other_db"  # what the ambient env resolves (MUST differ)
 FAKE_HOST = "127.0.0.1"   # loopback, port 1 below: instant ECONNREFUSED, never a live hop
 
-#: R7 — the subprocess env is ALLOWLIST-BUILT, not copy-and-subtract: a
-#: copy-whole-env inherits every future secret NAME by omission (the lane
-#: requires NO real secret material in any subprocess env).  Only these
-#: keys — plus the ENSEMBLE_* overrides (name-screened below) and the
-#: synthetic POSTGRES_* set — may reach a subprocess.
+#: R7 — THE WRAPPER'S INVOCATION ENV is ALLOWLIST-BUILT, not
+#: copy-and-subtract: a copy-whole-env inherits every future secret NAME by
+#: omission (the lane requires NO real secret material in any subprocess
+#: env).  Only these keys — plus the ENSEMBLE_* overrides (name-screened
+#: below) and the synthetic POSTGRES_* set — may reach the WRAPPER
+#: subprocess.
+#:
+#: NARROWED 2026-12-01 (T4): that claim is about the WRAPPER'S INVOCATION
+#: ENV ONLY.  It is NOT a claim about the whole harness: the CENSUS/GIT
+#: children (the ``--collect-only`` census, and the ``git show`` /
+#: ``git merge-base`` children) are a DIFFERENT set and are scrubbed by
+#: their OWN allowlist (``_git_child_env()`` here, ``_census_child_env()``
+#: in the unit detector file) — see
+#: test_the_git_children_inherit_no_secret_shaped_env.  Do NOT read this
+#: comment as "the harness is scrubbed".
 SUBPROCESS_ENV_ALLOWLIST = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ")
 SUBPROCESS_ENV_ALLOWLIST_PREFIXES = ("ENSEMBLE_",)
 #: R7 — the named real secret keys this guard asserts NEVER appear in a
@@ -99,6 +109,25 @@ CREDENTIAL_ENV_KEYS = (
 )
 
 OPT_IN_URL_VAR = "ENSEMBLE_DETECTOR_E2E_DB_URL"
+
+#: T4 — the env handed to a GIT child (``git show`` / ``git merge-base``): an
+#: explicit ALLOWLIST plus the ``GIT_*`` variables a git child may
+#: legitimately need — never a copy of the ambient environment.  An
+#: allowlist is preferred over a name-pattern DENYLIST because a denylist has
+#: to guess every future secret NAME, while an allowlist cannot leak a name
+#: nobody thought of.
+GIT_CHILD_ENV_ALLOWLIST = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
+
+
+def _git_child_env() -> dict[str, str]:
+    """The env for a ``git`` child — an allowlist, never ambient inheritance."""
+    env = {
+        k: v for k, v in os.environ.items()
+        if k in GIT_CHILD_ENV_ALLOWLIST or k.startswith("GIT_")
+    }
+    env.setdefault("PATH", "/usr/bin:/bin")
+    env.setdefault("HOME", "/tmp")
+    return env
 OPT_IN_NAME_VAR = "ENSEMBLE_DETECTOR_E2E_DB_NAME"
 
 
@@ -548,7 +577,7 @@ def test_pinned_blob_is_the_blob_head_actually_runs():
     # checks (ancestor-of-HEAD, sha256(blob@pinned)) stayed true throughout.
     head_blob = sp.run(
         ["git", "show", f"HEAD:{ENSEMBLE_PINNED_PATH}"],
-        capture_output=True, text=True, cwd=str(REPO_ROOT),
+        capture_output=True, text=True, cwd=str(REPO_ROOT), env=_git_child_env(),
     )
     assert head_blob.returncode == 0, head_blob.stderr
     head_sha = hashlib.sha256(head_blob.stdout.encode()).hexdigest()
@@ -602,7 +631,7 @@ def test_pinned_blob_is_the_blob_head_actually_runs():
     # handoff sections — the docstring IS part of the contract surface.
     executed = sp.run(
         ["git", "show", f"{PINNED_SHA}:{ENSEMBLE_PINNED_PATH}"],
-        capture_output=True, text=True, cwd=str(REPO_ROOT),
+        capture_output=True, text=True, cwd=str(REPO_ROOT), env=_git_child_env(),
     )
     assert executed.returncode == 0, executed.stderr
     for section in ("DEDUPE CORRECTION", "OVER-COUNT DISCLOSURE", "RELAY RULING"):
@@ -624,9 +653,50 @@ def test_pinned_constants_are_real_and_verifiable():
     import subprocess as sp
     # the pinned commit must be an ancestor of HEAD
     anc = sp.run(["git", "merge-base", "--is-ancestor", PINNED_SHA, "HEAD"],
-                 capture_output=True, text=True, cwd=str(REPO_ROOT))
+                 capture_output=True, text=True, cwd=str(REPO_ROOT),
+                 env=_git_child_env())
     assert anc.returncode == 0, "the pinned commit is not an ancestor of HEAD"
     blob = sp.run(["git", "show", f"{PINNED_SHA}:scripts/maintenance/disk_inflight_detector.py"],
-                  capture_output=True, text=True, cwd=str(REPO_ROOT)).stdout
+                  capture_output=True, text=True, cwd=str(REPO_ROOT),
+                  env=_git_child_env()).stdout
     import hashlib
     assert hashlib.sha256(blob.encode()).hexdigest() == PINNED_BLOB
+
+
+def test_the_git_children_inherit_no_secret_shaped_env():
+    """T4 — the git children inherit NO ambient secret-shaped name.
+
+    Two legs: (a) the allowlist-built env carries no secret-shaped NAME —
+    an ALLOWLIST, not a name-pattern denylist, because a denylist has to
+    guess every future secret name while an allowlist cannot leak one; and
+    (b) EVERY subprocess call in this module passes an explicit ``env=``, so
+    a future child cannot silently fall back to ambient inheritance.
+
+    The census child (the ``--collect-only`` child) has its own allowlist in
+    the unit detector file — the R7 comment above is narrowed to the
+    WRAPPER's invocation env, not to "the whole harness".
+    """
+    env = _git_child_env()
+    named = [k for k in R7_NAMED_SECRET_NAMES if k in env]
+    assert not named, f"real secret NAMES reached the git child env: {named}"
+    pattern_hits = [k for k in env if SECRET_NAME_RE.search(k)]
+    assert not pattern_hits, (
+        f"secret-NAME pattern reached the git child env: {pattern_hits}"
+    )
+    # every child in this module gets an explicit env= (no ambient inheritance)
+    src = Path(__file__).resolve().read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "run"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in ("subprocess", "sp")
+    ]
+    assert calls, "the git children must still exist"
+    for call in calls:
+        assert any(kw.arg == "env" for kw in call.keywords), (
+            "every subprocess child in this module must receive an explicit env= "
+            "(no ambient inheritance)"
+        )
