@@ -473,6 +473,7 @@ def scrub_secrets(text: str) -> str:
     if not text:
         return ""
     out = re.sub(r"(?i)(postgres(?:ql)?://[^\s:@/]+):[^\s@/]+@", r"\1:***@", text)
+    out = re.sub(r"(?i)(for\s+user\s+|user\s+)\S+", r"\1<redacted>", out)
     out = re.sub(r"(?i)(password|passwd|pwd|api[_-]?key|secret|token)\s*[=:]\s*\S+",
                  lambda m: f"{m.group(1)}=<redacted>", out)
     out = re.sub(r"(?i)\b(host|port|dbname|user)\s*=\s*[^\s]+", r"\1=<redacted>", out)
@@ -1083,6 +1084,208 @@ def check_fence(target: DbTarget, allowed: Sequence[str]) -> None:
 # PostgreSQL adapter (read-only)
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _is_uuid(value):
+    return bool(value) and bool(re.fullmatch(
+        r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+        str(value)))
+
+
+def _is_uuidish(value):
+    return bool(value) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", str(value)))
+
+
+def _dsn_to_pgenv(dsn):
+    """Parse a DSN into PG* env vars for the psql client (never printed)."""
+    env = {}
+    if "://" in dsn:
+        from urllib.parse import urlsplit
+        u = urlsplit(dsn)
+        if u.hostname:
+            env["PGHOST"] = u.hostname
+        if u.port:
+            env["PGPORT"] = str(u.port)
+        if u.path and u.path.strip("/"):
+            env["PGDATABASE"] = u.path.strip("/").split("/")[0]
+        if u.username:
+            env["PGUSER"] = u.username
+        if u.password:
+            env["PGPASSWORD"] = u.password
+        return env
+    for token in dsn.split():
+        if "=" not in token:
+            continue
+        key, value = token.split("=", 1)
+        key = key.strip().lower()
+        value = value.strip()
+        if key in ("host", "hostname"):
+            env["PGHOST"] = value
+        elif key == "port":
+            env["PGPORT"] = value
+        elif key in ("dbname", "database"):
+            env["PGDATABASE"] = value
+        elif key == "user":
+            env["PGUSER"] = value
+        elif key == "password":
+            env["PGPASSWORD"] = value
+    return env
+
+
+def _psql_query(pgenv, sql, timeout_s, runner=None):
+    """Run one SQL statement through psql and return the parsed JSON."""
+    import subprocess
+    env = dict(os.environ)
+    env.update(pgenv)
+    env["PGOPTIONS"] = "-c default_transaction_read_only=on"
+    run = runner or subprocess.run
+    try:
+        proc = run(
+            ["psql", "-A", "-t", "-q", "-v", "ON_ERROR_STOP=1", "-c", sql],
+            capture_output=True, text=True, timeout=timeout_s, env=env,
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError("psql client not found on PATH") from exc
+    except Exception as exc:
+        if isinstance(exc, __import__("subprocess").TimeoutExpired):
+            raise RuntimeError("psql timed out after %ds" % timeout_s) from exc
+        raise
+    if proc.returncode != 0:
+        raise RuntimeError("psql failed: " + scrub_secrets(proc.stderr.strip()))
+    text = (proc.stdout or "").strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise RuntimeError("psql returned non-JSON output: " + scrub_secrets(text[:200])) from exc
+
+
+class PsqlAdapter:
+    """Read-only psql transport (stdlib-only: shells out to the psql client)."""
+
+    def __init__(self, dsn, *, timeout_s=30, runner=None):
+        self._dsn = dsn
+        self._timeout_s = timeout_s
+        self._pgenv = _dsn_to_pgenv(dsn)
+        self._target_name = _dsn_db_name(dsn)
+        self._runner = runner
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return None
+
+    def verify_database_name(self):
+        import subprocess
+        env = dict(os.environ)
+        env.update(self._pgenv)
+        env["PGOPTIONS"] = "-c default_transaction_read_only=on"
+        run = self._runner or subprocess.run
+        proc = run(
+            ["psql", "-A", "-t", "-q", "-v", "ON_ERROR_STOP=1", "-c", "SELECT current_database();"],
+            capture_output=True, text=True, timeout=self._timeout_s, env=env,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError("psql failed: " + scrub_secrets(proc.stderr.strip()))
+        return (proc.stdout or "").strip()
+
+    def _run(self, sql):
+        return _psql_query(self._pgenv, sql, self._timeout_s, runner=self._runner)
+
+    def list_rows(self, scope):
+        agents_sql = "ARRAY[" + ",".join("'" + a.replace("'", "''") + "'" for a in scope.sql_agents()) + "]"
+        if not _is_uuid(scope.project_id):
+            raise ValueError("refusing to interpolate a non-UUID project_id: %r" % scope.project_id)
+        sql = (
+            "SELECT coalesce(json_agg(t), '[]'::json) FROM ("
+            "SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason, "
+            "j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source, "
+            "i.status AS instance_status, i.last_activity_at AS instance_last_activity_at, "
+            "(SELECT t.status FROM task t WHERE t.work_id = j.job_id "
+            "ORDER BY t.created_at DESC LIMIT 1) AS task_status "
+            "FROM job_queue_items j "
+            "LEFT JOIN instances i ON i.instance_id = j.instance_id "
+            "WHERE j.project_id = '%s' AND j.agent_id = ANY(%s) "
+            "ORDER BY j.created_at, j.job_id) t;" % (scope.project_id, agents_sql)
+        )
+        data = self._run(sql)
+        out = []
+        for row in (data or []):
+            out.append(CandidateRow(
+                work_id=str(row["job_id"]), project_id=row.get("project_id"),
+                agent_id=str(row["agent_id"]), admission_state=row.get("admission_state"),
+                terminal_reason=row.get("terminal_reason"), deleted_at=row.get("deleted_at"),
+                instance_id=row.get("instance_id"), job_message=row.get("message"),
+                created_at=row.get("created_at"), job_type=row.get("job_type"),
+                source=row.get("source"), instance_status=row.get("instance_status"),
+                instance_last_activity_at=row.get("instance_last_activity_at"),
+                task_status=row.get("task_status"),
+            ))
+        return out
+
+    def fetch_messages(self, row):
+        if not row.instance_id or not _is_uuidish(row.instance_id):
+            return []
+        sql = (
+            "SELECT coalesce(json_agg(t), '[]'::json) FROM ("
+            "SELECT e.data::jsonb->>'role' AS role, e.data::jsonb->>'content' AS content, "
+            "e.id AS event_id, e.created_at "
+            "FROM event e "
+            "WHERE e.instance_id = '%s' AND e.kind = 'message_received' "
+            "ORDER BY e.created_at, e.id) t;" % row.instance_id
+        )
+        data = self._run(sql)
+        out = []
+        for r in (data or []):
+            out.append(Message(role=r.get("role") or "unknown",
+                              content=r.get("content") or "",
+                              carriers=("event",),
+                              source_ids=(str(r.get("event_id")),)))
+        if (row.job_message or "").strip():
+            out.insert(0, Message(role="user", content=(row.job_message or "").strip(),
+                                 carriers=("job_message",), source_ids=(row.work_id,)))
+        return out
+
+    def dump_rows(self, scope, *, window_hours=DEFAULT_DUMP_WINDOW_HOURS,
+                  now=None, include_job_ids=()):
+        cutoff = ((now or datetime.now(timezone.utc)) - timedelta(hours=window_hours)).isoformat()
+        agents_sql = "ARRAY[" + ",".join("'" + a.replace("'", "''") + "'" for a in scope.sql_agents()) + "]"
+        if not _is_uuid(scope.project_id):
+            raise ValueError("refusing to interpolate a non-UUID project_id: %r" % scope.project_id)
+        if include_job_ids:
+            job_ids_sql = "ARRAY[" + ",".join("'" + str(j).replace("'", "''") + "'" for j in include_job_ids) + "]"
+        else:
+            job_ids_sql = "ARRAY[]::text[]"
+        sql = (
+            "SELECT coalesce(json_agg(t), '[]'::json) FROM ("
+            "SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason, "
+            "j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source, "
+            "i.status AS instance_status, i.last_activity_at AS instance_last_activity_at, "
+            "(SELECT t.status FROM task t WHERE t.work_id = j.job_id "
+            "ORDER BY t.created_at DESC LIMIT 1) AS task_status "
+            "FROM job_queue_items j "
+            "LEFT JOIN instances i ON i.instance_id = j.instance_id "
+            "WHERE (j.project_id = '%s' "
+            "AND ((j.agent_id = ANY(%s) AND j.created_at >= '%s') "
+            "OR j.admission_state IN ('queued', 'active'))) "
+            "OR j.job_id = ANY(%s) "
+            "ORDER BY j.created_at, j.job_id) t;" % (scope.project_id, agents_sql, cutoff, job_ids_sql)
+        )
+        data = self._run(sql)
+        out = []
+        for row in (data or []):
+            out.append(CandidateRow(
+                work_id=str(row["job_id"]), project_id=row.get("project_id"),
+                agent_id=str(row["agent_id"]), admission_state=row.get("admission_state"),
+                terminal_reason=row.get("terminal_reason"), deleted_at=row.get("deleted_at"),
+                instance_id=row.get("instance_id"), job_message=row.get("message"),
+                created_at=row.get("created_at"), job_type=row.get("job_type"),
+                source=row.get("source"), instance_status=row.get("instance_status"),
+                instance_last_activity_at=row.get("instance_last_activity_at"),
+                task_status=row.get("task_status"),
+            ))
+        return out
+
 class PostgresAdapter:
     """Read-only psycopg adapter.
 
@@ -1440,6 +1643,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--db-env-file", default=None, metavar="PATH",
                         help=("read DATABASE_URL / POSTGRES_* from this env file "
                               "(the daemon's own .env) so no password lands in argv"))
+    parser.add_argument("--transport", choices=("auto", "psycopg", "psql"), default="auto",
+                        help="database transport (default: auto = psycopg if importable else psql)")
     parser.add_argument("--allow-db", action="append", default=[], metavar="NAME",
                         help="database NAME this run may touch (repeatable; default: none)")
     parser.add_argument("--dump-fixture", metavar="PATH", default=None,
@@ -1520,7 +1725,20 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
               "db_target": target.name or None, "warnings": warnings})
         return EXIT_FAILURE
 
-    factory = adapter_factory or (lambda dsn: PostgresAdapter(dsn))
+    if args.transport == "psycopg":
+        factory = adapter_factory or (lambda dsn: PostgresAdapter(dsn))
+        transport = "psycopg"
+    elif args.transport == "psql":
+        factory = adapter_factory or (lambda dsn: PsqlAdapter(dsn))
+        transport = "psql"
+    else:
+        try:
+            import psycopg as _ps  # noqa: F401
+            factory = adapter_factory or (lambda dsn: PostgresAdapter(dsn))
+            transport = "psycopg"
+        except ImportError:
+            factory = adapter_factory or (lambda dsn: PsqlAdapter(dsn))
+            transport = "psql"
     # REPORTING ONLY: the collector for 'recent_reclaim_lanes'.  None means
     # the field is suppressed (--no-recent-lanes) — the verdict is identical.
     recent: RecentLanes | None = None if args.no_recent_lanes else RecentLanes()
@@ -1555,7 +1773,8 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
                 os.chmod(args.dump_fixture, 0o644)
                 log(f"fixture written: {args.dump_fixture} ({len(payload['rows'])} rows)")
                 emit({"disk_pct": pct, "sustained_pct": None, "in_flight": [], "action_needed": False,
-                      "db_target": verified, "fixture": os.path.abspath(args.dump_fixture),
+                      "db_target": verified, "transport": transport,
+                      "fixture": os.path.abspath(args.dump_fixture),
                       "fixture_rows": len(payload["rows"])})
                 return EXIT_OK
 
@@ -1601,6 +1820,7 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
     warnings_dropped = len(warnings) - len(warnings_out)
     payload: dict[str, Any] = {
         "disk_pct": pct,
+        "transport": transport,
         "sustained_pct": sustained,
         "in_flight": in_flight,
         "action_needed": action_needed,

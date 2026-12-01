@@ -915,6 +915,165 @@ def test_check_fence_refuses_an_empty_allow_list():
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# 4b. The psql transport (stdlib-only fallback)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class _FakePsqlRunner:
+    """A fake ``psql`` runner for tests — returns canned JSON by SQL shape."""
+
+    def __init__(self, rows, events=None):
+        # transform fixture-shaped rows into the DB-shaped rows the adapter
+        # expects (job_id, instance_status, instance_last_activity_at, ...)
+        db_rows = []
+        for r in rows:
+            db_rows.append({
+                "job_id": r.get("work_id"),
+                "project_id": r.get("project_id"),
+                "agent_id": r.get("agent_id"),
+                "admission_state": r.get("status", r.get("admission_state")),
+                "terminal_reason": r.get("terminal_reason"),
+                "deleted_at": r.get("deleted_at"),
+                "instance_id": r.get("instance_id"),
+                "message": r.get("job_message") or (r.get("messages", [{}])[0].get("content") if r.get("messages") else None),
+                "created_at": r.get("created_at"),
+                "job_type": r.get("job_type"),
+                "source": r.get("source"),
+                "instance_status": r.get("instance_status"),
+                "instance_last_activity_at": r.get("instance_last_activity_at"),
+                "task_status": r.get("task_status"),
+            })
+        self.rows = db_rows
+        self.events = events or {}
+        self.calls = []
+
+    def __call__(self, cmd, *, capture_output=True, text=True, timeout=None, env=None):
+        import subprocess
+        sql = cmd[cmd.index("-c") + 1]
+        self.calls.append(sql)
+        result = subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        if "current_database" in sql:
+            result.stdout = "fixture_db\n"
+            return result
+        if "job_queue_items" in sql:
+            result.stdout = json.dumps(self.rows) + "\n"
+            return result
+        if "message_received" in sql or "FROM event" in sql:
+            iid = None
+            # extract the instance_id from the SQL
+            import re as _re
+            m = _re.search(r"instance_id = '([^']+)'", sql)
+            if m:
+                iid = m.group(1)
+            result.stdout = json.dumps(self.events.get(iid, [])) + "\n"
+            return result
+        result.stdout = "[]\n"
+        return result
+
+
+def test_psql_transport_list_rows_and_fetch_messages():
+    """The psql transport reads rows + messages through the runner seam."""
+    live = _load(LIVE_FIXTURE)
+    rows = live["rows"]
+    # build canned events per instance
+    events = {}
+    for r in rows:
+        if r.get("instance_id"):
+            events[r["instance_id"]] = [
+                {"role": m["role"], "content": m["content"], "event_id": (m.get("source_ids") or [None])[0],
+                 "created_at": r.get("created_at")}
+                for m in r.get("messages", []) if "event" in (m.get("carriers") or ())
+            ]
+    runner = _FakePsqlRunner(rows, events)
+    adapter = detector.PsqlAdapter("postgresql://u:p@localhost:5432/fixture_db", runner=runner)
+    with adapter:
+        assert adapter.verify_database_name() == "fixture_db"
+        got = adapter.list_rows(SCOPE)
+        assert len(got) > 0
+        # messages for a row with an instance
+        row = next(r for r in got if r.instance_id)
+        msgs = adapter.fetch_messages(row)
+        assert isinstance(msgs, list)
+
+
+def test_psql_transport_scrubs_errors():
+    """A failing psql invocation surfaces a scrubbed RuntimeError, no password."""
+    import subprocess
+
+    def runner(cmd, *, capture_output=True, text=True, timeout=None, env=None):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="psql: FATAL: password authentication failed for user secret123")
+
+    adapter = detector.PsqlAdapter("postgresql://u:secret123@localhost:5432/fixture_db", runner=runner)
+    with adapter:
+        with pytest.raises(RuntimeError) as exc:
+            adapter.verify_database_name()
+        assert "secret123" not in str(exc.value)
+
+
+def test_psql_transport_is_stdlib_only_import_surface():
+    """The script's top-level imports are stdlib only (psycopg is lazy)."""
+    source = SCRIPT_PATH.read_text(encoding="utf-8")
+    # collect top-level import statements (no leading whitespace)
+    imports = []
+    for line in source.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("import ") or stripped.startswith("from "):
+            if not line.startswith((" ", "\t")):
+                imports.append(stripped)
+    forbidden = {"psycopg", "sqlmodel", "fastapi", "langchain", "langgraph", "pydantic"}
+    for imp in imports:
+        for bad in forbidden:
+            assert bad not in imp, f"non-stdlib top-level import: {imp}"
+
+
+def test_identical_json_modulo_transport_with_pinned_now(tmp_path, monkeypatch, capsys, live_rows):
+    """Both transports yield identical JSON modulo transport + sampled_at."""
+    now = datetime(2026, 12, 1, 6, 19, 3, 922005, tzinfo=timezone.utc)
+    state = tmp_path / "state.json"
+
+    # psycopg side: FixtureAdapter (same data as the live fixture)
+    adapter_psycopg = FixtureAdapter(live_rows)
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--transport", "psycopg", "--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state),
+         "--now", now.isoformat(), "--no-state-write"],
+        adapter=adapter_psycopg,
+    )
+    assert code == 0
+    out_psycopg = json.loads(capsys.readouterr().out)
+
+    # psql side: a fake runner returning the same rows
+    events = {}
+    for r in live_rows:
+        if r.get("instance_id"):
+            events[r["instance_id"]] = [
+                {"role": m["role"], "content": m["content"],
+                 "event_id": (m.get("source_ids") or [None])[0],
+                 "created_at": r.get("created_at")}
+                for m in r.get("messages", []) if "event" in (m.get("carriers") or ())
+            ]
+    runner = _FakePsqlRunner(live_rows, events)
+    adapter_psql = detector.PsqlAdapter("postgresql://u:p@localhost:5432/fixture_db", runner=runner)
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--transport", "psql", "--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(tmp_path / "state2.json"),
+         "--now", now.isoformat(), "--no-state-write"],
+        adapter=adapter_psql,
+    )
+    assert code == 0
+    out_psql = json.loads(capsys.readouterr().out)
+
+    assert out_psycopg["transport"] == "psycopg"
+    assert out_psql["transport"] == "psql"
+    for key in out_psycopg:
+        if key in ("transport", "sampled_at", "state_file"):
+            continue
+        assert out_psycopg[key] == out_psql[key], f"mismatch on {key}"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # 5. Static guards — the SQL and the vocabulary
 # ─────────────────────────────────────────────────────────────────────────────
 
