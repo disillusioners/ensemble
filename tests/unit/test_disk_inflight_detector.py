@@ -1160,3 +1160,150 @@ def test_the_event_id_discrepancy_is_recorded_not_fabricated(live_rows, syntheti
     ]
     assert live_event_ids
     assert all(i.isdigit() for i in live_event_ids), "the captured event ids are integers"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 9. ``recent_reclaim_lanes`` — REPORTING ONLY (the 24h "one lane" guard)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _lane_row(work_id, *, agent="leader", message="", created_at=None, project=PROJECT):
+    """A candidate row for the recent-lane window (the own message only)."""
+    return detector.CandidateRow(
+        work_id=work_id,
+        project_id=project,
+        agent_id=agent,
+        admission_state="active",
+        job_message=message,
+        created_at=created_at,
+    )
+
+
+NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def _hours_ago(hours: float) -> str:
+    return (NOW - timedelta(hours=hours)).isoformat()
+
+
+def test_recent_lane_23h_old_appears():
+    """A reclaim lane created 23 h ago is inside the 24 h window."""
+    rows = [_lane_row("aaa-23h", message="COMMISSION - kind=worktree-reclaim - go",
+                      created_at=_hours_ago(23))]
+    lanes = detector.collect_recent_lanes(rows, SCOPE, now=NOW)
+    assert [entry["work_id"] for entry in lanes] == ["aaa-23h"]
+    assert lanes[0]["kind"] == "reclaim"
+    assert lanes[0]["created_at"] == _hours_ago(23)
+
+
+def test_recent_lane_25h_old_does_not_appear():
+    """A reclaim lane created 25 h ago is OUTSIDE the 24 h window."""
+    rows = [_lane_row("bbb-25h", message="COMMISSION - kind=worktree-reclaim - go",
+                      created_at=_hours_ago(25))]
+    assert detector.collect_recent_lanes(rows, SCOPE, now=NOW) == []
+
+
+def test_recent_lane_non_scoped_row_does_not_appear():
+    """A matching row from ANOTHER project is never reported."""
+    rows = [_lane_row("ccc-other-project", message="COMMISSION - kind=worktree-reclaim - go",
+                      created_at=_hours_ago(1), project="00000000-0000-0000-0000-000000000000")]
+    assert detector.collect_recent_lanes(rows, SCOPE, now=NOW) == []
+
+
+def test_recent_lane_other_kind_token_row_does_not_appear():
+    """A typed NON-cleanup lane (kind=skill-authoring) is not a cleanup lane."""
+    rows = [_lane_row("ddd-other-kind", message="COMMISSION - kind=skill-authoring - author",
+                      created_at=_hours_ago(1))]
+    assert detector.collect_recent_lanes(rows, SCOPE, now=NOW) == []
+
+
+def test_recent_lane_undeterminable_kind_is_excluded_not_guessed():
+    """No token, no keyword, empty own message -> EXCLUDED (never guessed)."""
+    rows = [
+        _lane_row("eee-empty", message="", created_at=_hours_ago(1)),
+        _lane_row("fff-nokeyword", message="a commission with no cleanup keyword",
+                  created_at=_hours_ago(1)),
+    ]
+    assert detector.collect_recent_lanes(rows, SCOPE, now=NOW) == []
+
+
+def test_recent_lane_terminal_but_recent_reclaim_row_does_appear():
+    """The guard concerns lanes CREATED, not lanes still running."""
+    row = _lane_row("ggg-terminal", message="COMMISSION - kind=worktree-reclaim - go",
+                    created_at=_hours_ago(2))
+    row.admission_state = "done"
+    row.instance_status = "completed"
+    lanes = detector.collect_recent_lanes([row], SCOPE, now=NOW)
+    assert [entry["work_id"] for entry in lanes] == ["ggg-terminal"]
+    assert lanes[0]["kind"] == "reclaim"
+
+
+def test_recent_lanes_never_influence_the_verdict(tmp_path, monkeypatch, capsys):
+    """The field is REPORTING ONLY: the verdict is identical computed vs suppressed."""
+    state = tmp_path / "state.json"
+    adapter = FixtureAdapter([])
+    common = [
+        "--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+        "--allow-db", "fixture_db", "--state-file", str(state),
+        "--now", NOW.isoformat(), "--no-state-write",
+    ]
+    code = _cli(tmp_path, monkeypatch, common, adapter=adapter)
+    assert code == 0
+    computed = json.loads(capsys.readouterr().out)
+    assert "recent_reclaim_lanes" in computed
+
+    code = _cli(tmp_path, monkeypatch, common + ["--no-recent-lanes"], adapter=adapter)
+    assert code == 0
+    suppressed = json.loads(capsys.readouterr().out)
+    assert "recent_reclaim_lanes" not in suppressed
+
+    # the verdict fields are byte-identical with and without the field
+    for key in ("in_flight", "action_needed", "relay_needed", "disk_pct",
+                "sustained_pct", "detections", "scanned_rows", "warnings"):
+        assert computed[key] == suppressed[key], key
+
+
+def test_recent_lanes_use_only_the_rows_already_selected(tmp_path, monkeypatch, capsys):
+    """No extra round-trip and NO message fetch for a row the detector skips."""
+    fetched: list[str] = []
+
+    class SpyAdapter(FixtureAdapter):
+        def __init__(self, rows):
+            super().__init__(rows)
+            self.list_calls = 0
+
+        def list_rows(self, scope):
+            self.list_calls += 1
+            return super().list_rows(scope)
+
+        def fetch_messages(self, row):
+            fetched.append(row.work_id)
+            return []
+
+    adapter = SpyAdapter([])
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(tmp_path / "state.json"),
+         "--now", NOW.isoformat()],
+        adapter=adapter,
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["recent_reclaim_lanes"] == []
+    assert adapter.list_calls == 1, "the candidate query must run exactly once"
+    assert fetched == [], "no message fetch for a row the detector skips"
+
+
+def test_recent_lane_legacy_fallback_uses_the_row_own_message():
+    """No typed token: maintenancer -> disk, leader + keyword -> reclaim."""
+    rows = [
+        _lane_row("hhh-maintenancer", agent="maintenancer", message="no token here",
+                  created_at=_hours_ago(1)),
+        _lane_row("iii-leader", agent="leader", message="please reclaim the worktree",
+                  created_at=_hours_ago(1)),
+        _lane_row("jjj-leader-nokeyword", agent="leader", message="nothing relevant",
+                  created_at=_hours_ago(1)),
+    ]
+    lanes = detector.collect_recent_lanes(rows, SCOPE, now=NOW)
+    kinds = {entry["work_id"]: entry["kind"] for entry in lanes}
+    assert kinds == {"hhh-maintenancer": "disk", "iii-leader": "reclaim"}

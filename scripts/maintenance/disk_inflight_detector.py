@@ -136,6 +136,21 @@ sample exists AND is fresh (age < ``--max-sample-age-s``, default 2h); else
                      ``in_flight == []`` conjunct as specified — raise it as an
                      open question rather than silently changing it.)
 
+REPORTING-ONLY FIELD (``recent_reclaim_lanes``)
+----------------------------------------------
+``recent_reclaim_lanes`` lists the cleanup lanes (kind ``reclaim`` or
+``disk``) CREATED within the last 24 h.  It is computed from the rows the
+candidate query ALREADY returned — ``created_at`` and the row's own
+``message`` are both on the row — so it costs ZERO new DB round-trips,
+ZERO event fetches and NO fetch for a row the detector currently skips.
+
+It is a REPORT: it NEVER influences ``in_flight``, ``action_needed`` or
+``relay_needed``.  Its purpose is to make the "at most one reclaim lane per
+24h" guard STRUCTURAL (checked against job rows) instead of board-note
+based (defect 1286fc64).  A row whose kind is UNDETERMINABLE (empty own
+message, no typed token, no keyword) is EXCLUDED — never guessed.
+``--no-recent-lanes`` suppresses the field entirely.
+
 DB TARGET FENCE (mandatory)
 ---------------------------
 The script refuses to touch a database it was not told to touch.  The target
@@ -287,6 +302,13 @@ DEFAULT_IDLE_GRACE_S = 6 * 3600
 # SQL-readable).  The SQL carriers are matched on the FULL text: matching a
 # truncated snippet is forbidden (defect 344c71bf).
 DEFAULT_DUMP_WINDOW_HOURS = 72
+#: The ``recent_reclaim_lanes`` window: the cleanup lanes CREATED within the
+#: last 24 h.  The "at most one reclaim lane per 24h" guard is checked
+#: against BOARD NOTES today, which has already failed in the field (defect
+#: 1286fc64: "the 24h limit in (D) checks board notes, which the Code lane's
+#: dispatch did not record").  With typed kinds the fact is DERIVABLE from
+#: the JOB ROWS, so the guard can become structural.
+RECENT_LANE_WINDOW_HOURS = 24
 #: The warnings list is bounded: the detector scans the project's WHOLE scoped
 #: history (no status filter in SQL), so a pruned-instance sweep could emit
 #: thousands of notes.  The first N are kept; the rest are counted.
@@ -474,6 +496,19 @@ class LivenessVerdict:
     live: bool
     reason: str
     warning: str | None = None
+
+
+@dataclass
+class RecentLanes:
+    """Collector for the REPORTING-ONLY ``recent_reclaim_lanes`` field.
+
+    The field is a REPORT: it never influences ``in_flight``,
+    ``action_needed`` or ``relay_needed``.  It exists so the "at most one
+    reclaim lane per 24h" guard can be checked against JOB ROWS (structural)
+    instead of board notes (which the Code lane's dispatch did not record).
+    """
+
+    lanes: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -675,6 +710,77 @@ def classify(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# The lane kind of a row, INDEPENDENT of liveness (reporting only)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def lane_kind(row: CandidateRow) -> str | None:
+    """The row's lane kind, or None when the kind is UNDETERMINABLE.
+
+    The same precedence ``classify()`` applies, minus the liveness gate:
+
+    1. ``kind=worktree-reclaim`` -> ``reclaim``
+    2. ``kind=disk-cleanup``      -> ``disk``
+    3. ANY OTHER typed token       -> None (a different lane kind — e.g.
+       ``kind=skill-authoring`` — is NOT a cleanup lane)
+    4. NO token -> the legacy fallback: ``maintenancer`` -> ``disk``;
+       ``leader`` whose OWN message matches worktree|reclaim -> ``reclaim``
+
+    The token and the keyword are read from the row's OWN commission
+    (``job_queue_items.message``) ONLY — never from the instance-scoped
+    event stream.  An UNDETERMINABLE kind (empty own message, no token, no
+    keyword) is None: it is NEVER guessed.
+    """
+    token = extract_kind_token(row.job_message)
+    if token is not None:
+        if token == KIND_TOKEN_RECLAIM:
+            return KIND_RECLAIM
+        if token == KIND_TOKEN_DISK:
+            return KIND_DISK
+        return None
+    agent = (row.agent_id or "").strip().lower()
+    if agent == "maintenancer":
+        return KIND_DISK
+    if agent == "leader" and KEYWORD_RE.search(row.job_message or ""):
+        return KIND_RECLAIM
+    return None
+
+
+def collect_recent_lanes(
+    rows: Sequence[CandidateRow],
+    scope: Scope,
+    *,
+    now: datetime,
+    window_hours: int = RECENT_LANE_WINDOW_HOURS,
+) -> list[dict[str, Any]]:
+    """The cleanup lanes CREATED within the last ``window_hours`` (default 24h).
+
+    REPORTING ONLY — this NEVER influences ``in_flight``, ``action_needed``
+    or ``relay_needed``.  It is computed from the rows the candidate query
+    ALREADY returned (``created_at`` + the row's own ``message`` are both on
+    the row): ZERO new DB round-trips, ZERO event fetches, and NO fetch for
+    a row the detector currently skips.
+
+    The scope filter is applied AGAIN here (the candidate SQL applies it
+    too): a non-scoped row is never reported.  A row whose kind is
+    UNDETERMINABLE is EXCLUDED — never guessed.
+    """
+    cutoff = now - timedelta(hours=window_hours)
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if row.project_id != scope.project_id or row.agent_id not in scope.agents:
+            continue
+        created = _parse_iso(row.created_at)
+        if created is None or created < cutoff:
+            continue
+        kind = lane_kind(row)
+        if kind is None:
+            continue
+        out.append({"work_id": row.work_id, "kind": kind, "created_at": row.created_at})
+    out.sort(key=lambda entry: (str(entry.get("created_at") or ""), str(entry["work_id"])))
+    return out
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Detector driver
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -684,11 +790,22 @@ def detect(
     *,
     now: datetime,
     idle_grace_s: int = DEFAULT_IDLE_GRACE_S,
+    recent: RecentLanes | None = None,
 ) -> tuple[list[Detection], list[str]]:
-    """Run the detector.  Returns (detections, warnings)."""
+    """Run the detector.  Returns (detections, warnings).
+
+    ``recent`` is an optional collector for the REPORTING-ONLY
+    ``recent_reclaim_lanes`` field; when it is None the field is not
+    computed at all (the verdict is identical either way).
+    """
     warnings: list[str] = []
     detections: list[Detection] = []
-    for row in adapter.list_rows(scope):
+    rows = adapter.list_rows(scope)
+    if recent is not None:
+        # REPORTING ONLY — computed from the rows ALREADY fetched (no extra
+        # round-trip, no message fetch).  It cannot influence the verdict.
+        recent.lanes = collect_recent_lanes(rows, scope, now=now)
+    for row in rows:
         # DEFENCE IN DEPTH: the scope filter is applied in SQL, and it is
         # applied AGAIN here.  A non-scoped row must never influence the
         # verdict in EITHER direction — a leaked row would do exactly that.
@@ -1291,6 +1408,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="also capture this job id (repeatable) — e.g. rows of ANOTHER project")
     parser.add_argument("--now", default=None,
                         help="override the reference time (ISO-8601) — for tests")
+    parser.add_argument("--no-recent-lanes", action="store_true",
+                        help=("suppress the REPORTING-ONLY 'recent_reclaim_lanes' field "
+                              "(the verdict is identical either way)"))
     return parser
 
 
@@ -1359,6 +1479,9 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
         return EXIT_FAILURE
 
     factory = adapter_factory or (lambda dsn: PostgresAdapter(dsn))
+    # REPORTING ONLY: the collector for 'recent_reclaim_lanes'.  None means
+    # the field is suppressed (--no-recent-lanes) — the verdict is identical.
+    recent: RecentLanes | None = None if args.no_recent_lanes else RecentLanes()
     try:
         with factory(target.dsn) as adapter:
             verify = getattr(adapter, "verify_database_name", None)
@@ -1394,7 +1517,9 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
                       "fixture_rows": len(payload["rows"])})
                 return EXIT_OK
 
-            detections, warnings = detect(scope, adapter, now=now, idle_grace_s=args.idle_grace_s)
+            detections, warnings = detect(
+                scope, adapter, now=now, idle_grace_s=args.idle_grace_s, recent=recent,
+            )
     except Exception as exc:  # noqa: BLE001 - the contract is "never a bare traceback"
         log(f"disk_inflight_detector: {type(exc).__name__}: {exc}")
         # The stdout ``error`` field is part of the machine-readable contract:
@@ -1432,7 +1557,7 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
 
     warnings_out = warnings[:MAX_WARNINGS]
     warnings_dropped = len(warnings) - len(warnings_out)
-    emit({
+    payload: dict[str, Any] = {
         "disk_pct": pct,
         "sustained_pct": sustained,
         "in_flight": in_flight,
@@ -1457,7 +1582,13 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
             }
             for d in detections if d.live
         ],
-    })
+    }
+    if recent is not None:
+        # REPORTING ONLY — the cleanup lanes CREATED in the last 24 h.  It is
+        # NOT part of the verdict: in_flight / action_needed / relay_needed
+        # are computed above, from the detections, and never from this field.
+        payload["recent_reclaim_lanes"] = recent.lanes
+    emit(payload)
     return EXIT_OK
 
 
