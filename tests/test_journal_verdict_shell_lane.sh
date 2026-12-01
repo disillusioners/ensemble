@@ -91,5 +91,3 @@ fi
 
 echo "PASS=$pass FAIL=$fail SKIP=$skip"
 [ "$fail" = "0" ]
-SH
-bash /home/nea/ensemble-src-wt-journal-tearproof/tests/test_journal_verdict_shell_lane.sh
