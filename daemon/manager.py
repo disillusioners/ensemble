@@ -12395,6 +12395,7 @@ class InstanceManager:
         dispatch_chain: dict[str, Any] | None = None,
         mission_id: str | None = None,
         audit_sink=None,  # husk-recovery: in-txn act-row sink (default None)
+        work_id: str | None = None,
     ) -> AsyncMessageResult:
         """POC variant of :meth:`enqueue_message` that also creates a JobItem mirror.
 
@@ -12422,6 +12423,18 @@ class InstanceManager:
         delegating instance, never a credential. It rides a KEYWORD and
         NEVER via ``metadata`` (the service seam pops the reserved key
         out of any caller-supplied metadata map).
+
+        ``work_id`` (sched-fire-watch): keyword-only kwarg forwarded to
+        ``InstanceMessagingService.enqueue_message_job`` and used
+        VERBATIM as the shared linkage id on BOTH ``Task.work_id`` and
+        the JobItem's ``job_id``. It lets a caller pre-generate the job
+        UUID and arm a ``job_watchers`` row against it BEFORE the job
+        becomes dispatchable (the dispatch-bus notification fires
+        inside ``JobQueueService.enqueue``, so pre-arming is the only
+        race-free point). Contract: the supplied id MUST be a fresh
+        uuid4 and MUST NOT be reused across jobs — it is neither
+        validated nor re-minted here. None (default) keeps the
+        internal mint; behaviour is byte-identical.
         """
         return await self._messaging_service.enqueue_message_job(
             instance_id=instance_id,
@@ -12440,6 +12453,10 @@ class InstanceManager:
             # (Facade-Forwarding Discipline — see enqueue_message above).
             mission_id=mission_id,
             audit_sink=audit_sink,  # husk-recovery in-txn act-row sink
+            # sched-fire-watch: caller-pre-generated linkage UUID (used
+            # verbatim as BOTH Task.work_id and JobItem.job_id; None =
+            # internal mint, byte-identical behaviour).
+            work_id=work_id,
         )
 
     async def _process_message_with_tracking(

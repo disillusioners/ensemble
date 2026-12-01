@@ -3386,6 +3386,7 @@ class InstanceMessagingService:
         dispatch_chain: dict[str, Any] | None = None,
         mission_id: str | None = None,
         audit_sink: "Callable[[Any], None] | None" = None,
+        work_id: str | None = None,
     ) -> "AsyncMessageResult":
         """Submit a message to the queue as a JobItem (Option B).
 
@@ -3454,6 +3455,22 @@ class InstanceMessagingService:
                 schedules); other callers pass ``None``. Additive kwarg
                 placed AFTER ``metadata`` per ADR-011; existing positional
                 callers are unaffected.
+            work_id: Optional caller-pre-generated linkage UUID. When
+                non-None it is used VERBATIM as the shared id — it
+                lands on BOTH ``Task.work_id`` (via
+                ``_prepare_enqueued_message(work_id=...)``) and the
+                JobItem's ``job_id`` (via
+                ``JobQueueService.enqueue(job_id=...)``) — so a caller
+                may arm a ``job_watchers`` row against it BEFORE this
+                call makes the job dispatchable (the dispatch-bus
+                notification fires inside ``enqueue``, so pre-arming
+                here is the only race-free point; the
+                ``job_watchers.job_id`` FK was deliberately removed to
+                make that ordering legal). Contract: the supplied id
+                MUST be a fresh uuid4 and MUST NOT be reused across
+                jobs — this method does not validate or re-mint it.
+                When None (the default) the linkage UUID is minted
+                here exactly as before; behaviour is byte-identical.
 
         Returns:
             ``AsyncMessageResult`` with the real ``message_id`` (Task
@@ -3602,7 +3619,7 @@ class InstanceMessagingService:
         # --- Step 2: Mint the shared linkage ID and create the Task +
         # MessageQueue rows FIRST. The JobItem must not be visible to the
         # dispatch bus until its authoritative Task already exists.
-        job_id = str(uuid.uuid4())
+        job_id = work_id or str(uuid.uuid4())
 
         # FIX 1 (idle-gate deadlock, 2026-08-10): override
         # ``is_deferred`` / ``is_background`` from the resolved queue's
