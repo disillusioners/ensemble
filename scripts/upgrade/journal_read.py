@@ -18,8 +18,8 @@ helper would re-open a mutation-verified refusal surface for zero incident
 value, so the read path gets its own file, its own policy and its own thin
 path resolver (the shell passes the path in; nothing is derived here).
 
-Three verbs, three DISTINCT algorithms
---------------------------------------
+Three algorithms, four verbs
+----------------------------
 The three bash constructs this file replaces are NOT the same state machine
 and must not be unified (plan phase1 D1-12 / A16 / R-N3):
 
@@ -31,6 +31,12 @@ and must not be unified (plan phase1 D1-12 / A16 / R-N3):
 Sharing the string-aware machine across them CHANGES the extraction set
 (e.g. ``_json_sub`` today *is* redirected by a bracket that sits inside a
 string value -- that is BASE behaviour).
+
+``verdict`` is NEW (plan §3.1, the shared cross-family verdict vocabulary).
+It is not a fourth algorithm: it runs the REAL JSON parse of the longest
+valid prefix (byte-tolerant) and classifies the document into ONE of the
+five shared tokens.  ``verify`` now derives its exit code from that same
+verdict, so the two verbs can never disagree about the same bytes.
 
 The stdout contract: bash command-substitution emulation
 --------------------------------------------------------
@@ -58,6 +64,16 @@ Exit codes
 ``3``  ``update``: the field is absent (BASE's "field not found" warn)
 ``4``  ``update``: the splice produced nothing (BASE's "splice failed" warn)
 
+``verdict`` (plan §3.1): stdout carries EXACTLY one token + "\n" -- ``ok``,
+``ok-with-trailing-bytes``, ``truncated``, ``unbalanced`` or ``unavailable``.
+Its rc is 0 for every CONTENT verdict and 2 for ``unavailable`` (the
+validator could not run => the verdict is UNKNOWN).  ``verify`` maps the
+same verdict onto its own rc vocabulary: 0 for {ok, ok-with-trailing-bytes}
+(the trailing class also emits a LOUD stderr warning), 1 for {truncated,
+unbalanced} and for an absent/empty/unreadable journal, 2 when the helper
+itself is unusable.  THE TOKEN -- not the rc -- is the cross-family parity
+surface.
+
 Python 3.7+ stdlib only, no imports outside the stdlib: the same floor as
 ``journal_splice.py`` (``_splice_python_floor_probe``).  The file is
 deliberately byte-oriented: every character that is semantically significant
@@ -71,10 +87,12 @@ can never be a quote.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
+from typing import Any, Dict, NamedTuple, Optional, Tuple
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 # The bash warning class for a dropped NUL byte (matched on class/prefix --
 # bash's own wording varies by version; this host emits
@@ -184,22 +202,235 @@ def _balance_scan(data: bytes) -> bool:
     return ob == cb and os_ == cs and in_str == 0
 
 
+# ── the shared verdict vocabulary (plan §3.1) ───────────────────────────────
+#
+# FIVE tokens, identical in every family (this helper, the daemon lane, and
+# the launcher lane's structural equivalent).  THE TOKEN — never the exit
+# code — is the cross-family parity surface; the exit code stays a coarse
+# transport (0 = ran + success, 1 = ran + content verdict, 2 = validator
+# unavailable).
+#
+#   ok                      a complete document, no trailing bytes (write OK)
+#   ok-with-trailing-bytes  a complete JSON value was parsed and trailing
+#                            bytes follow -> TOLERATED with a LOUD warning,
+#                            NEVER a write target
+#   truncated               no complete JSON value could be parsed; the content
+#                            ends mid-document (EOF inside a string literal is
+#                            truncated BY RULE — the X1 case lives here)
+#   unbalanced              structural imbalance detected by the string-aware
+#                            counter
+#   unavailable             the validator could not run -> the verdict is
+#                            UNKNOWN; never reported as a content verdict
+#
+VERDICT_OK = "ok"
+VERDICT_OK_TRAILING = "ok-with-trailing-bytes"
+VERDICT_TRUNCATED = "truncated"
+VERDICT_UNBALANCED = "unbalanced"
+VERDICT_UNAVAILABLE = "unavailable"
+
+VERDICT_TOKENS = (
+    VERDICT_OK,
+    VERDICT_OK_TRAILING,
+    VERDICT_TRUNCATED,
+    VERDICT_UNBALANCED,
+    VERDICT_UNAVAILABLE,
+)
+
+# JSON's insignificant whitespace (RFC 8259): space, tab, LF, CR.  The
+# whitespace BEFORE a value is skipped by the parse; the whitespace AFTER a
+# value is insignificant too (see ``verdict_for_bytes``).
+_JSON_WS = " \t\n\r"
+
+
+class VerdictResult(NamedTuple):
+    """One verdict: the token plus its machine-readable detail."""
+
+    token: str
+    detail: Dict[str, Any]
+
+
+def _eof_in_string(data: bytes) -> bool:
+    """True when the document ends WHILE INSIDE A string literal (plan §3.1 P3).
+
+    The escape/quote rules are the SAME ones ``_balance_scan`` implements (a
+    backslash inside a string consumes the next byte; a quote toggles the
+    string state).  This scanner answers only the string-state question, so
+    the brace counting stays in ONE place (``_balance_scan``).  The two loops
+    are deliberately NOT merged: ``_balance_scan``'s body is a pinned
+    construct (the anchor index and the mutation matrix reference it
+    verbatim) and must not be refactored into another state machine.
+    """
+    in_str = 0
+    esc = 0
+    for c in data:
+        if esc:
+            esc = 0
+        elif c == CH_BACKSLASH and in_str:
+            esc = 1
+        elif c == CH_QUOTE:
+            in_str = 1 - in_str
+    return bool(in_str)
+
+
+def _longest_valid_prefix(data: bytes) -> Optional[Tuple[Any, int]]:
+    """Parse the LONGEST VALID PREFIX of ``data`` as a JSON value.
+
+    Returns ``(value, end_offset_in_bytes)`` when a complete JSON value sits
+    at the HEAD of the document, else ``None``.
+
+    * BYTE-TOLERANT: the bytes are decoded with ``surrogateescape`` so an
+      invalid-UTF-8 byte inside a string does not REFUSE the document.  The
+      bash scanner tolerates it (corpus row ``11-invalid-utf8``); a naive
+      ``json.loads`` on the raw bytes would refuse it and break the
+      cross-family parity on the plan's own corpus (plan §5.2 C2/C3).
+    * NO BACKWARDS SCAN: the value must START at the head of the document.
+      Scanning backwards for a nested value would report a trailing-bytes
+      verdict on the ``1`` of ``{"a":1,}`` (corpus row 13) — a torn document
+      would masquerade as a complete one.
+    * A single trailing newline is NOT trailing bytes: the processed-bytes
+      domain already strips trailing newlines (corpus row G5 pins that the
+      verdict domain is the PROCESSED bytes).
+    """
+    text = data.decode("utf-8", "surrogateescape")
+    idx = 0
+    n = len(text)
+    while idx < n and text[idx] in _JSON_WS:
+        idx += 1
+    if idx >= n:
+        return None
+    try:
+        value, end = json.JSONDecoder().raw_decode(text, idx)
+    except (ValueError, RecursionError):
+        # ValueError == json.JSONDecodeError (the document is not a complete
+        # value); RecursionError == a pathologically nested document (treat
+        # it as "no complete parse" instead of unwinding the caller).
+        return None
+    # Translate the character offset back to a byte offset: the
+    # surrogateescape round-trip is exact, so the two agree byte for byte.
+    end_bytes = len(text[:end].encode("utf-8", "surrogateescape"))
+    return value, end_bytes
+
+
+def verdict_for_bytes(data: bytes) -> VerdictResult:
+    """The shared verdict for one document (plan §3.1's precedence).
+
+    P1 AVAILABILITY — the validator could not run             -> unavailable
+    P2 REAL JSON PARSE of the longest valid prefix             -> ok /
+                                                                 ok-with-trailing-bytes
+    P3 no complete parse AND EOF inside a string literal       -> truncated
+    P4 no complete parse AND string-aware structural imbalance -> unbalanced
+    P5 no complete parse, structurally balanced, not a document -> truncated
+
+    The caller owns P1 (a caller that cannot obtain the bytes at all decides
+    ``unavailable``); this function classifies the bytes it was handed.
+    """
+    parsed = _longest_valid_prefix(data)
+    if parsed is not None:
+        _value, end = parsed
+        trailing = data[end:]
+        # Insignificant whitespace AFTER the value is not trailing bytes
+        # (JSON allows it; the processed-bytes domain already removed the
+        # trailing newlines).
+        trimmed = trailing.rstrip(WHITESPACE)
+        if not trimmed:
+            return VerdictResult(VERDICT_OK, {"valid_prefix_bytes": end})
+        return VerdictResult(
+            VERDICT_OK_TRAILING,
+            {
+                "valid_prefix_bytes": end,
+                "trailing_bytes": len(trimmed),
+                "trailing_first": trimmed[0],
+                "trailing_last": trimmed[-1],
+            },
+        )
+    if _eof_in_string(data):
+        return VerdictResult(
+            VERDICT_TRUNCATED,
+            {"reason": "eof-inside-string", "valid_prefix_bytes": 0},
+        )
+    if not _balance_scan(data):
+        return VerdictResult(
+            VERDICT_UNBALANCED,
+            {"reason": "structural-imbalance", "valid_prefix_bytes": 0},
+        )
+    return VerdictResult(
+        VERDICT_TRUNCATED,
+        {"reason": "no-complete-parse", "valid_prefix_bytes": 0},
+    )
+
+
+def verdict_for_path(path: str) -> VerdictResult:
+    """The shared verdict for a journal FILE (P1 is decided here).
+
+    An absent/unreadable file => ``unavailable`` (the validator could not
+    obtain a document => the verdict is UNKNOWN, never a content verdict).
+    """
+    data = _read_processed(path)
+    if data is None:
+        return VerdictResult(VERDICT_UNAVAILABLE, {"reason": "unreadable"})
+    return verdict_for_bytes(data)
+
+
+def _trailing_report(path: str, detail: Dict[str, Any]) -> str:
+    """The LOUD trailing-bytes report (count + first/last trailing bytes)."""
+    count = int(detail.get("trailing_bytes", 0))
+    first = int(detail.get("trailing_first", 0))
+    last = int(detail.get("trailing_last", 0))
+    prefix = int(detail.get("valid_prefix_bytes", 0))
+    return (
+        "journal at %s has TRAILING BYTES after a complete JSON value "
+        "(%d byte(s); first=0x%02x last=0x%02x; valid prefix=%d byte(s)) — "
+        "the journal is TORN (F1 class): tolerated on READ, NEVER a write target"
+        % (path, count, first, last, prefix)
+    )
+
+
 def cmd_verify(path: str) -> int:
     data = _read_processed(path)
     if data is None:
         return 1
     if not data:
-        _warn("journal at %s is EMPTY (torn write?) \u2014 refusing to trust it" % path)
+        _warn("journal at %s is EMPTY (torn write?) — refusing to trust it" % path)
         return 1
-    if not _balance_scan(data):
+    verdict = verdict_for_bytes(data)
+    if verdict.token == VERDICT_OK:
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+        return 0
+    if verdict.token == VERDICT_OK_TRAILING:
+        # TOLERATED on read, LOUDLY: the valid prefix parsed, but bytes
+        # follow it.  The stdout contract is unchanged (the PROCESSED bytes,
+        # byte for byte) so the shell's ``$(journal_read)`` keeps seeing
+        # exactly what is on disk — the tear is reported on stderr.
+        _warn(_trailing_report(path, verdict.detail))
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+        return 0
+    _warn(
+        "journal at %s is MALFORMED (torn write: unbalanced json) — refusing to trust it"
+        % path
+    )
+    return 1
+
+
+def cmd_verdict(path: str) -> int:
+    """``verdict <journal_path>`` — the shared verdict TOKEN surface.
+
+    stdout: EXACTLY one token + "\\n" (nothing else).  rc 0 for any content
+    verdict, rc 2 when the validator could not run (``unavailable``).
+    Diagnostics go to stderr only.
+    """
+    verdict = verdict_for_path(path)
+    if verdict.token == VERDICT_OK_TRAILING:
+        _warn(_trailing_report(path, verdict.detail))
+    elif verdict.token == VERDICT_UNAVAILABLE:
         _warn(
-            "journal at %s is MALFORMED (torn write: unbalanced json) \u2014 refusing to trust it"
-            % path
+            "journal at %s could not be READ — the verdict is UNKNOWN "
+            "(unavailable; never reported as a content verdict)" % path
         )
-        return 1
-    sys.stdout.buffer.write(data)
-    sys.stdout.buffer.flush()
-    return 0
+    sys.stdout.write(verdict.token + "\n")
+    sys.stdout.flush()
+    return 0 if verdict.token != VERDICT_UNAVAILABLE else 2
 
 
 # ── verb 2: sub — string-NAIVE bracket counter (_json_sub) ───────────────────
@@ -334,6 +565,7 @@ def cmd_update(field: str, raw: str) -> int:
 
 _USAGE = (
     "usage: journal_read.py verify <journal_path>\n"
+    "       journal_read.py verdict <journal_path>\n"
     "       journal_read.py sub <key>            < json\n"
     "       journal_read.py update <field> <raw> < json\n"
     "       journal_read.py --probe\n"
@@ -353,6 +585,11 @@ def main(argv: list[str]) -> int:
             sys.stderr.write(_USAGE)
             return 2
         return cmd_verify(argv[1])
+    if op == "verdict":
+        if len(argv) != 2:
+            sys.stderr.write(_USAGE)
+            return 2
+        return cmd_verdict(argv[1])
     if op == "sub":
         if len(argv) != 2:
             sys.stderr.write(_USAGE)

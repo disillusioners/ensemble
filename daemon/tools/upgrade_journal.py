@@ -268,6 +268,221 @@ class JournalTorn(Exception):
     """``releases/state.json`` is empty/unparseable — mutations must refuse."""
 
 
+# ── the shared verdict vocabulary (plan §3.1) ───────────────────────────────
+#
+# MIRROR of ``scripts/upgrade/journal_read.py``'s verdict machinery.  The
+# daemon lane may NOT import that helper (the frozen binary does not carry
+# ``scripts/``), so the algorithm is written twice and the two copies are
+# held together by the cross-family parity pin in
+# ``tests/unit/tools/test_upgrade_journal.py`` (same bytes => same token).
+# EVERY change to one copy MUST be mirrored in the other.
+#
+# FIVE tokens, identical in every family (the shell helper, this daemon lane,
+# and the launcher lane's structural equivalent).  THE TOKEN — never an exit
+# code — is the cross-family parity surface; the exit code stays a coarse
+# transport (0 = ran + success, 1 = ran + content verdict, 2 = validator
+# unavailable).
+#
+#   ok                      a complete document, no trailing bytes (write OK)
+#   ok-with-trailing-bytes  a complete JSON value was parsed and trailing
+#                            bytes follow -> TOLERATED with a LOUD warning,
+#                            NEVER a write target
+#   truncated               no complete JSON value could be parsed; the content
+#                            ends mid-document (EOF inside a string literal is
+#                            truncated BY RULE — the X1 case lives here)
+#   unbalanced              structural imbalance detected by the string-aware
+#                            counter
+#   unavailable             the validator could not run -> the verdict is
+#                            UNKNOWN; never reported as a content verdict
+#
+JOURNAL_VERDICT_OK = "ok"
+JOURNAL_VERDICT_OK_TRAILING = "ok-with-trailing-bytes"
+JOURNAL_VERDICT_TRUNCATED = "truncated"
+JOURNAL_VERDICT_UNBALANCED = "unbalanced"
+JOURNAL_VERDICT_UNAVAILABLE = "unavailable"
+
+JOURNAL_VERDICT_TOKENS = (
+    JOURNAL_VERDICT_OK,
+    JOURNAL_VERDICT_OK_TRAILING,
+    JOURNAL_VERDICT_TRUNCATED,
+    JOURNAL_VERDICT_UNBALANCED,
+    JOURNAL_VERDICT_UNAVAILABLE,
+)
+
+# JSON's insignificant whitespace (RFC 8259): space, tab, LF, CR.
+_JOURNAL_JSON_WS = " \t\n\r"
+
+# The verdict domain is the PROCESSED bytes (the bytes bash would hold after
+# ``json="$(cat "$jp")"``): every NUL byte is DROPPED and every trailing
+# newline is STRIPPED.  This is the domain the shell lane's scanner sees and
+# it is pinned by corpus row G5 (``{"a":"x\<NUL>"}`` — the dropped NUL lets
+# the backslash escape the closing quote, so the string never closes).  The
+# daemon's strict ``journal_read`` keeps its OWN byte domain (unchanged) —
+# only the VERDICT surface is aligned with the shell lane.
+_JOURNAL_VERDICT_WS_BYTES = b" \t\n\v\f\r"
+
+
+class JournalVerdict(NamedTuple):
+    """One verdict: the token plus its machine-readable detail."""
+
+    token: str
+    detail: dict[str, Any]
+
+
+def _journal_processed_bytes(raw: bytes) -> bytes:
+    """The PROCESSED-bytes domain (NUL dropped, trailing newlines stripped)."""
+    return raw.replace(b"\x00", b"").rstrip(b"\n")
+
+
+def _journal_eof_in_string(data: bytes) -> bool:
+    """True when the document ends WHILE INSIDE A string literal (P3).
+
+    Escape/quote rules identical to the shell lane's scanner: a backslash
+    inside a string consumes the next byte; a quote toggles the string state.
+    """
+    in_str = 0
+    esc = 0
+    for c in data:
+        if esc:
+            esc = 0
+            continue
+        if c == 0x5C:            # backslash
+            if in_str:
+                esc = 1
+            continue
+        if c == 0x22:            # quote
+            in_str = 1 - in_str
+            continue
+    return bool(in_str)
+
+
+def _journal_balance_scan(data: bytes) -> bool:
+    """String-AWARE brace/bracket balance (the fallback classifier, P4).
+
+    Mirrors the shell lane's ``_balance_scan``: a backslash inside a string
+    consumes the next byte; a quote toggles the string state; braces and
+    brackets are counted only OUTSIDE a string.  The document is balanced
+    when the counts match AND the string state is closed at EOF.
+    """
+    ob = cb = os_ = cs = 0
+    in_str = 0
+    esc = 0
+    for c in data:
+        if esc:
+            esc = 0
+            continue
+        if c == 0x5C:            # backslash
+            if in_str:
+                esc = 1
+            continue
+        if c == 0x22:            # quote
+            in_str = 1 - in_str
+            continue
+        if in_str:
+            continue
+        if c == 0x7B:            # {
+            ob += 1
+        elif c == 0x7D:          # }
+            cb += 1
+        elif c == 0x5B:          # [
+            os_ += 1
+        elif c == 0x5D:          # ]
+            cs += 1
+    return ob == cb and os_ == cs and in_str == 0
+
+
+def _journal_longest_valid_prefix(data: bytes) -> tuple[Any, int] | None:
+    """Parse the LONGEST VALID PREFIX of ``data`` as a JSON value.
+
+    Returns ``(value, end_offset_in_bytes)`` when a complete JSON value sits
+    at the HEAD of the document, else ``None``.
+
+    * BYTE-TOLERANT: the bytes are decoded with ``surrogateescape`` so an
+      invalid-UTF-8 byte inside a string does not REFUSE the document (the
+      bash scanner tolerates it — corpus row ``11-invalid-utf8``; a naive
+      ``json.loads`` on the raw bytes would refuse it and break the
+      cross-family parity on the plan's own corpus).
+    * NO BACKWARDS SCAN: the value must START at the head of the document
+      (a backwards scan would report a trailing-bytes verdict on the ``1`` of
+      ``{"a":1,}`` — corpus row 13).
+    """
+    text = data.decode("utf-8", "surrogateescape")
+    idx = 0
+    n = len(text)
+    while idx < n and text[idx] in _JOURNAL_JSON_WS:
+        idx += 1
+    if idx >= n:
+        return None
+    try:
+        value, end = json.JSONDecoder().raw_decode(text, idx)
+    except (ValueError, RecursionError):
+        return None
+    end_bytes = len(text[:end].encode("utf-8", "surrogateescape"))
+    return value, end_bytes
+
+
+def journal_verdict_for_bytes(raw: bytes) -> JournalVerdict:
+    """The shared verdict for one document (plan §3.1's precedence).
+
+    P1 AVAILABILITY — the validator could not run             -> unavailable
+    P2 REAL JSON PARSE of the longest valid prefix             -> ok /
+                                                                 ok-with-trailing-bytes
+    P3 no complete parse AND EOF inside a string literal       -> truncated
+    P4 no complete parse AND string-aware structural imbalance -> unbalanced
+    P5 no complete parse, structurally balanced, not a document -> truncated
+
+    The caller owns P1 (a caller that cannot obtain the bytes at all decides
+    ``unavailable``); this function classifies the bytes it was handed.
+    """
+    data = _journal_processed_bytes(raw)
+    parsed = _journal_longest_valid_prefix(data)
+    if parsed is not None:
+        _value, end = parsed
+        trailing = data[end:]
+        # Insignificant whitespace AFTER the value is not trailing bytes.
+        trimmed = trailing.rstrip(_JOURNAL_VERDICT_WS_BYTES)
+        if not trimmed:
+            return JournalVerdict(JOURNAL_VERDICT_OK, {"valid_prefix_bytes": end})
+        return JournalVerdict(
+            JOURNAL_VERDICT_OK_TRAILING,
+            {
+                "valid_prefix_bytes": end,
+                "trailing_bytes": len(trimmed),
+                "trailing_first": trimmed[0],
+                "trailing_last": trimmed[-1],
+            },
+        )
+    if _journal_eof_in_string(data):
+        return JournalVerdict(
+            JOURNAL_VERDICT_TRUNCATED,
+            {"reason": "eof-inside-string", "valid_prefix_bytes": 0},
+        )
+    if not _journal_balance_scan(data):
+        return JournalVerdict(
+            JOURNAL_VERDICT_UNBALANCED,
+            {"reason": "structural-imbalance", "valid_prefix_bytes": 0},
+        )
+    return JournalVerdict(
+        JOURNAL_VERDICT_TRUNCATED,
+        {"reason": "no-complete-parse", "valid_prefix_bytes": 0},
+    )
+
+
+def journal_verdict(install_dir: Path) -> str:
+    """The shared verdict TOKEN for the journal at ``install_dir``.
+
+    Never raises for a content verdict.  An absent/unreadable journal is
+    ``unavailable`` (the validator could not obtain a document => the verdict
+    is UNKNOWN; there is no "absent" token in the shared vocabulary).
+    """
+    jp = journal_path(install_dir)
+    try:
+        raw = jp.read_bytes()
+    except OSError:
+        return JOURNAL_VERDICT_UNAVAILABLE
+    return journal_verdict_for_bytes(raw).token
+
+
 def journal_path(install_dir: Path) -> Path:
     return install_dir / "releases" / "state.json"
 
@@ -275,22 +490,47 @@ def journal_path(install_dir: Path) -> Path:
 def journal_read(install_dir: Path) -> dict[str, Any]:
     """Torn-safe read. Raises :class:`JournalTorn` when the journal is
     empty/unparseable (lib.sh ``journal_read`` exit-1 analogue — callers
-    treat torn as halt-for-human, never trust, never write over it)."""
+    treat torn as halt-for-human, never trust, never write over it).
+
+    The refusal DECISION and the exception TYPE are unchanged (absent /
+    unreadable / empty / unparseable -> ``JournalTorn``; a malformed
+    UTF-8 stream still raises ``UnicodeDecodeError`` exactly as before), so
+    no existing caller moves — including the closer's narrow
+    ``except (uj.JournalTorn, OSError, KeyError)`` clauses in
+    ``daemon/services/upgrade_journal_sweep.py``.
+
+    What DID change is the MESSAGE: it now NAMES the shared verdict
+    (plan §3.1) so an operator can see WHICH class the refusal is
+    (``truncated`` / ``unbalanced`` / ``unavailable``) without re-running a
+    scanner.  The verdict is computed on the PROCESSED bytes (NUL dropped,
+    trailing newlines stripped) so it agrees with the shell lane token for
+    token on the same file.
+    """
     jp = journal_path(install_dir)
     try:
-        raw = jp.read_text(encoding="utf-8")
+        raw = jp.read_bytes()
     except FileNotFoundError:
-        raise JournalTorn(f"journal absent at {jp}")
+        raise JournalTorn(
+            f"journal absent at {jp} (verdict: {JOURNAL_VERDICT_UNAVAILABLE})"
+        )
     except OSError as exc:
-        raise JournalTorn(f"journal unreadable at {jp}: {exc}")
-    if not raw.strip():
-        raise JournalTorn(f"journal at {jp} is EMPTY (torn write?)")
+        raise JournalTorn(
+            f"journal unreadable at {jp}: {exc} "
+            f"(verdict: {JOURNAL_VERDICT_UNAVAILABLE})"
+        )
+    verdict = journal_verdict_for_bytes(raw)
+    token = verdict.token
+    text = raw.decode("utf-8")
+    if not text.strip():
+        raise JournalTorn(f"journal at {jp} is EMPTY (torn write?) (verdict: {token})")
     try:
-        data = json.loads(raw)
+        data = json.loads(text)
     except json.JSONDecodeError:
-        raise JournalTorn(f"journal at {jp} is unparseable (torn write?)")
+        raise JournalTorn(
+            f"journal at {jp} is unparseable (torn write?) (verdict: {token})"
+        )
     if not isinstance(data, dict):
-        raise JournalTorn(f"journal at {jp} is not a JSON object")
+        raise JournalTorn(f"journal at {jp} is not a JSON object (verdict: {token})")
     return data
 
 

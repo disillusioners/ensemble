@@ -3230,3 +3230,421 @@ class TestStopScriptSiblingProbe:
             f"the probe must NOT fire when the sibling is usable: "
             f"{proc.stdout}{proc.stderr}"
         )
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# The shared verdict vocabulary (plan §3.1) — the python lane's token
+# surface: the five tokens, the P1–P5 precedence table, the longest-valid-
+# prefix read and the trailing-bytes class.
+#
+# The TOKEN — not the exit code — is the cross-family parity surface, so the
+# pins below assert TOKEN equality between the shell helper
+# (scripts/upgrade/journal_read.py) and the daemon lane
+# (daemon/tools/upgrade_journal.py) for the SAME bytes.
+# ══════════════════════════════════════════════════════════════════════════
+
+JOURNAL_READ_HELPER = REPO_ROOT / "scripts" / "upgrade" / "journal_read.py"
+JOURNAL_SPLICE_HELPER = REPO_ROOT / "scripts" / "upgrade" / "journal_splice.py"
+JOURNAL_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "journal"
+
+# The five shared tokens (plan §3.1) — exact strings, the cross-family
+# parity surface.
+VERDICT_TOKENS = (
+    "ok",
+    "ok-with-trailing-bytes",
+    "truncated",
+    "unbalanced",
+    "unavailable",
+)
+
+# The tear classes of plan §5.2 — the python family's column.
+#   T1 truncated ............ cut the document at byte N
+#   T2 balanced trailing .... append `, {row}]` after the root close
+#   T3 unbalanced trailing .. append `}` (or `]`) only
+#   T4 head-of-newer ........ append the first M bytes of a newer document
+#   T5 NUL byte ............. inject a NUL at byte N
+#   T6 split UTF-8 ......... cut inside a multi-byte sequence
+#   T7 valid ................ a complete document + a trailing newline
+#   T8 EOF-in-a-string ..... the string's closing quote is removed
+
+
+def _helper_verdict(path: Path) -> tuple[str, int, bytes]:
+    """The helper's ``verdict`` verb -> (token, rc, raw stdout bytes)."""
+    proc = subprocess.run(
+        [sys.executable, str(JOURNAL_READ_HELPER), "verdict", str(path)],
+        capture_output=True,
+        timeout=30,
+    )
+    return proc.stdout.decode("utf-8").strip(), proc.returncode, proc.stdout
+
+
+def _helper_verify(path: Path) -> tuple[int, bytes, str]:
+    """The helper's ``verify`` verb -> (rc, stdout bytes, stderr)."""
+    proc = subprocess.run(
+        [sys.executable, str(JOURNAL_READ_HELPER), "verify", str(path)],
+        capture_output=True,
+        timeout=30,
+    )
+    return proc.returncode, proc.stdout, proc.stderr.decode("utf-8", "replace")
+
+
+def _daemon_verdict(tmp_path: Path, payload: bytes) -> str:
+    """The daemon lane's verdict for the same bytes."""
+    inst = tmp_path / "daemon-install"
+    (inst / "releases").mkdir(parents=True, exist_ok=True)
+    (inst / "releases" / "state.json").write_bytes(payload)
+    return uj.journal_verdict(inst)
+
+
+def _write(tmp_path: Path, name: str, payload: bytes) -> Path:
+    p = tmp_path / name
+    p.write_bytes(payload)
+    return p
+
+
+class TestVerdictVocabulary:
+    """The five tokens, their meanings and their rc mapping."""
+
+    def test_the_five_tokens_are_exactly_the_shared_vocabulary(self) -> None:
+        assert uj.JOURNAL_VERDICT_TOKENS == VERDICT_TOKENS
+        assert set(uj.JOURNAL_VERDICT_TOKENS) == {
+            "ok",
+            "ok-with-trailing-bytes",
+            "truncated",
+            "unbalanced",
+            "unavailable",
+        }
+
+    def test_helper_and_daemon_agree_on_the_vocabulary(self) -> None:
+        """The two python copies of the machinery expose the SAME tokens."""
+        sys.path.insert(0, str(JOURNAL_READ_HELPER.parent))
+        try:
+            import journal_read as helper_mod  # noqa: PLC0415
+        finally:
+            sys.path.pop(0)
+        assert helper_mod.VERDICT_TOKENS == uj.JOURNAL_VERDICT_TOKENS
+
+    def test_precedence_p1_absent_is_unavailable(self, tmp_path: Path) -> None:
+        """P1 — no document could be obtained => the verdict is UNKNOWN."""
+        missing = tmp_path / "nope.json"
+        token, rc, out = _helper_verdict(missing)
+        assert token == "unavailable"
+        assert rc == 2, "unavailable is not a content verdict => rc 2"
+        assert out == b"unavailable\n"
+        # the daemon lane: absent journal => unavailable, NEVER an exception
+        inst = tmp_path / "absent-install"
+        (inst / "releases").mkdir(parents=True)
+        assert uj.journal_verdict(inst) == "unavailable"
+
+    def test_precedence_p2_complete_parse_is_ok(self, tmp_path: Path) -> None:
+        p = _write(tmp_path, "ok.json", b'{"current":null,"history":[]}')
+        token, rc, out = _helper_verdict(p)
+        assert token == "ok"
+        assert rc == 0
+        assert out == b"ok\n"
+        assert _daemon_verdict(tmp_path, b'{"current":null,"history":[]}') == "ok"
+
+    def test_precedence_p2_trailing_bytes_class(self, tmp_path: Path) -> None:
+        """P2 with trailing bytes => ok-with-trailing-bytes (+ a loud report)."""
+        p = _write(tmp_path, "trailing.json", b'{"a":1}}')
+        token, rc, out = _helper_verdict(p)
+        assert token == "ok-with-trailing-bytes"
+        assert rc == 0
+        assert out == b"ok-with-trailing-bytes\n"
+        # R-4: the trailing bytes are REPORTED (count + first/last).
+        _rc, _out, err = _helper_verify(p)
+        assert "TRAILING BYTES" in err
+        assert "1 byte(s)" in err
+        assert "first=0x7d" in err and "last=0x7d" in err
+        assert _daemon_verdict(tmp_path, b'{"a":1}}') == "ok-with-trailing-bytes"
+
+    def test_precedence_p3_eof_inside_a_string_is_truncated(
+        self, tmp_path: Path
+    ) -> None:
+        """P3 — EOF while inside a string literal => truncated, BY RULE."""
+        p = _write(tmp_path, "eof-string.json", b'{"a":"x')
+        token, rc, out = _helper_verdict(p)
+        assert token == "truncated"
+        assert rc == 0, "truncated IS a content verdict (rc 0 on the token surface)"
+        assert out == b"truncated\n"
+        assert _daemon_verdict(tmp_path, b'{"a":"x') == "truncated"
+
+    def test_precedence_p4_structural_imbalance_is_unbalanced(
+        self, tmp_path: Path
+    ) -> None:
+        """P4 — no complete parse + a string-aware imbalance => unbalanced."""
+        p = _write(tmp_path, "unbalanced.json", b'{"a":1')
+        token, _rc, _out = _helper_verdict(p)
+        assert token == "unbalanced"
+        assert _daemon_verdict(tmp_path, b'{"a":1') == "unbalanced"
+
+    def test_precedence_p5_balanced_but_not_a_document_is_truncated(
+        self, tmp_path: Path
+    ) -> None:
+        """P5 — no complete parse, structurally balanced, not a document."""
+        p = _write(tmp_path, "not-a-document.json", b"{'a':1}")
+        token, _rc, _out = _helper_verdict(p)
+        assert token == "truncated"
+        assert _daemon_verdict(tmp_path, b"{'a':1}") == "truncated"
+
+    def test_longest_valid_prefix_never_scans_backwards(self, tmp_path: Path) -> None:
+        """`{"a":1,}` must NOT become a trailing-bytes verdict on the `1`."""
+        p = _write(tmp_path, "trailing-comma.json", b'{"a":1,}')
+        token, _rc, _out = _helper_verdict(p)
+        assert token == "truncated", (
+            "a backwards scan would report the nested `1` as a trailing-bytes "
+            "verdict — a torn document must never masquerade as a complete one"
+        )
+        assert _daemon_verdict(tmp_path, b'{"a":1,}') == "truncated"
+
+    def test_invalid_utf8_is_a_content_verdict_not_a_refusal(
+        self, tmp_path: Path
+    ) -> None:
+        """C2/C3 — the parse is byte-tolerant (corpus row 11-invalid-utf8)."""
+        payload = b'{"a":"\xff\xfe"}'
+        p = _write(tmp_path, "invalid-utf8.json", payload)
+        token, rc, _out = _helper_verdict(p)
+        assert token == "ok", "bash tolerates invalid UTF-8; a naive json.loads would refuse it"
+        assert rc == 0
+        assert _daemon_verdict(tmp_path, payload) == "ok"
+
+    def test_a_single_trailing_newline_is_not_trailing_bytes(
+        self, tmp_path: Path
+    ) -> None:
+        """T7 — the processed-bytes domain strips the trailing newline."""
+        p = _write(tmp_path, "newline.json", b'{"a":1}\n')
+        token, _rc, _out = _helper_verdict(p)
+        assert token == "ok"
+        assert _daemon_verdict(tmp_path, b'{"a":1}\n') == "ok"
+
+
+class TestVerdictRcMapping:
+    """R-3 — the `verify` rc tracks the token; the token is the parity surface."""
+
+    def test_verify_rc_zero_for_ok_and_trailing_bytes(self, tmp_path: Path) -> None:
+        ok = _write(tmp_path, "ok.json", b'{"a":1}')
+        rc, out, err = _helper_verify(ok)
+        assert rc == 0
+        assert out == b'{"a":1}'
+        assert err == ""
+        trailing = _write(tmp_path, "trailing.json", b'{"a":1}}')
+        rc, out, err = _helper_verify(trailing)
+        assert rc == 0
+        assert out == b'{"a":1}}', "the stdout contract is unchanged (the processed bytes)"
+        assert "TRAILING BYTES" in err, "the trailing class is LOUD"
+
+    def test_verify_rc_one_for_truncated_and_unbalanced(
+        self, tmp_path: Path
+    ) -> None:
+        for name, payload in (
+            ("truncated.json", b'{"a":"x'),
+            ("unbalanced.json", b'{"a":1'),
+        ):
+            p = _write(tmp_path, name, payload)
+            rc, out, _err = _helper_verify(p)
+            assert rc == 1, name
+            assert out == b"", name
+
+    def test_verify_rc_one_for_absent_and_empty(self, tmp_path: Path) -> None:
+        missing = tmp_path / "nope.json"
+        rc, out, _err = _helper_verify(missing)
+        assert rc == 1, "absent keeps the pre-existing rc-1 refusal"
+        assert out == b""
+        empty = _write(tmp_path, "empty.json", b"")
+        rc, out, _err = _helper_verify(empty)
+        assert rc == 1
+        assert out == b""
+
+    def test_verdict_verb_stdout_is_exactly_one_token(self, tmp_path: Path) -> None:
+        """The token surface: EXACTLY one token + \\n on stdout, nothing else."""
+        for name, payload in (
+            ("a.json", b'{"a":1}'),
+            ("b.json", b'{"a":1}}'),
+            ("c.json", b'{"a":"x'),
+            ("d.json", b'{"a":1'),
+            ("e.json", b"{'a':1}"),
+        ):
+            p = _write(tmp_path, name, payload)
+            token, _rc, out = _helper_verdict(p)
+            assert out == (token + "\n").encode(), name
+            assert token in VERDICT_TOKENS, name
+
+
+class TestVerdictTearClasses:
+    """The §5.2 T1–T8 table — the python family's column."""
+
+    @staticmethod
+    def _document() -> bytes:
+        return b'{"current":"v0.32.0","history":[{"ts":"2026-12-01T00:00:00Z"}]}'
+
+    def test_t1_truncated_cuts(self, tmp_path: Path) -> None:
+        """T1 — a cut is truncated, EXCEPT when it leaves an unclosed opener
+        outside a string (R-1: P4 wins over P5 there)."""
+        doc = self._document()
+        # cut INSIDE a string value -> EOF inside a string literal -> P3
+        inside = doc[: doc.index(b"v0.32.0") + 2]
+        assert _daemon_verdict(tmp_path, inside) == "truncated"
+        # cut right after the root opener -> an unclosed opener outside a
+        # string -> P4 (unbalanced), NOT P5
+        opener = b'{"current":'
+        assert _daemon_verdict(tmp_path, opener) == "unbalanced"
+
+    def test_t2_balanced_trailing_fragment(self, tmp_path: Path) -> None:
+        payload = self._document() + b', {row}]'
+        assert _daemon_verdict(tmp_path, payload) == "ok-with-trailing-bytes"
+
+    def test_t3_unbalanced_trailing_fragment_is_now_trailing_bytes(
+        self, tmp_path: Path
+    ) -> None:
+        """T3 — CHANGED (was `unbalanced`): the prefix parses, so P2 wins."""
+        payload = self._document() + b"}"
+        assert _daemon_verdict(tmp_path, payload) == "ok-with-trailing-bytes"
+        p = _write(tmp_path, "t3.json", payload)
+        token, rc, _out = _helper_verdict(p)
+        assert token == "ok-with-trailing-bytes"
+        assert rc == 0
+
+    def test_t4_head_of_newer(self, tmp_path: Path) -> None:
+        payload = self._document() + self._document()[:20]
+        assert _daemon_verdict(tmp_path, payload) == "ok-with-trailing-bytes"
+
+    def test_t5_nul_byte_is_dropped_by_the_processed_domain(
+        self, tmp_path: Path
+    ) -> None:
+        """T5 — the verdict domain is the PROCESSED bytes (corpus row G5): a
+        NUL injected into a plain string is dropped, so the document stays
+        complete (`ok`); a NUL that lands on an escape flips it to
+        `truncated` (the G5 shape)."""
+        benign = b'{"a":"xy' + b"\x00" + b'z"}'
+        assert _daemon_verdict(tmp_path, benign) == "ok"
+        escape = b'{"a":"x\\' + b"\x00" + b'y"}'
+        assert _daemon_verdict(tmp_path, escape) == "truncated"
+
+    def test_t6_split_utf8(self, tmp_path: Path) -> None:
+        payload = b'{"a":"caf\xc3'
+        assert _daemon_verdict(tmp_path, payload) == "truncated"
+
+    def test_t7_valid_with_a_trailing_newline(self, tmp_path: Path) -> None:
+        assert _daemon_verdict(tmp_path, self._document() + b"\n") == "ok"
+
+    def test_t8_eof_inside_a_string(self, tmp_path: Path) -> None:
+        payload = b'{"a":"x'
+        assert _daemon_verdict(tmp_path, payload) == "truncated"
+
+
+class TestVerdictCrossFamilyParity:
+    """Pin 3 — ONE AGREED VERDICT ACROSS BOTH FAMILIES (the token, not the rc)."""
+
+    def test_helper_and_daemon_agree_on_the_whole_corpus(
+        self, tmp_path: Path
+    ) -> None:
+        rows = sorted(JOURNAL_FIXTURES.glob("*.json"))
+        assert len(rows) >= 23, "the corpus must be present (22 + G5 at least)"
+        checked = 0
+        for row in rows:
+            payload = row.read_bytes()
+            token, rc, _out = _helper_verdict(row)
+            assert token in VERDICT_TOKENS, row.name
+            assert rc in (0, 2), row.name
+            daemon_token = _daemon_verdict(tmp_path, payload)
+            assert daemon_token == token, (
+                f"{row.name}: helper={token} daemon={daemon_token} — the token is "
+                "the parity surface"
+            )
+            checked += 1
+        assert checked == len(rows)
+        assert checked >= 23, f"only {checked} corpus rows were compared"
+
+
+class TestJournalReadNamesTheVerdict:
+    """The daemon lane's `journal_read` keeps its strict behaviour but NAMES
+    the verdict in the refusal message."""
+
+    def test_strict_refusals_are_unchanged(self, install: Path) -> None:
+        jp = uj.journal_path(install)
+        jp.write_text('{"current":"1.2.2",', encoding="utf-8")
+        with pytest.raises(JournalTorn, match="unparseable"):
+            journal_read(install)
+        jp.write_text("", encoding="utf-8")
+        with pytest.raises(JournalTorn, match="EMPTY"):
+            journal_read(install)
+        jp.write_text("[1,2,3]", encoding="utf-8")
+        with pytest.raises(JournalTorn, match="not a JSON object"):
+            journal_read(install)
+
+    def test_the_refusal_message_names_the_verdict(self, install: Path) -> None:
+        jp = uj.journal_path(install)
+        jp.write_text('{"current":"1.2.2",', encoding="utf-8")
+        with pytest.raises(JournalTorn) as excinfo:
+            journal_read(install)
+        assert "verdict:" in str(excinfo.value)
+        # the cut left an UNCLOSED OPENER outside a string => P4 unbalanced
+        assert "unbalanced" in str(excinfo.value)
+        # a cut INSIDE a string literal => P3 truncated
+        jp.write_text('{"current":"1.2.2', encoding="utf-8")
+        with pytest.raises(JournalTorn) as excinfo:
+            journal_read(install)
+        assert "truncated" in str(excinfo.value)
+
+    def test_the_refusal_type_is_still_journaltorn(self, install: Path) -> None:
+        """The closer's narrow `except (uj.JournalTorn, OSError, KeyError)`
+        clauses must still catch the refusal."""
+        jp = uj.journal_path(install)
+        jp.write_text('{"current":"1.2.2",', encoding="utf-8")
+        try:
+            journal_read(install)
+        except (JournalTorn, OSError, KeyError):
+            caught = True
+        else:
+            caught = False
+        assert caught, "the refusal must stay inside the closer's narrow except"
+
+    def test_journal_verdict_never_raises_for_a_content_verdict(
+        self, install: Path
+    ) -> None:
+        jp = uj.journal_path(install)
+        jp.write_text('{"current":"x"', encoding="utf-8")
+        assert uj.journal_verdict(install) == "unbalanced"
+        jp.write_text('{"current":"x', encoding="utf-8")
+        assert uj.journal_verdict(install) == "truncated"
+        jp.write_text('{"current":"x"}', encoding="utf-8")
+        assert uj.journal_verdict(install) == "ok"
+
+
+class TestSpliceVerdictGate:
+    """The write helper's reader adopts the shared verdict (plan §3.1)."""
+
+    @staticmethod
+    def _splice(jp: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(JOURNAL_SPLICE_HELPER), str(jp), *args],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def test_a_torn_journal_is_refused(self, tmp_path: Path) -> None:
+        jp = tmp_path / "state.json"
+        jp.write_bytes(b'{"current":null,"history":[')
+        rc = self._splice(jp, "append-history", "x", "y")
+        assert rc.returncode == 78
+        assert "torn-journal" in rc.stderr
+        assert jp.read_bytes() == b'{"current":null,"history":['
+
+    def test_trailing_bytes_are_never_a_write_target(self, tmp_path: Path) -> None:
+        jp = tmp_path / "state.json"
+        jp.write_bytes(b'{"current":null,"history":[]}}')
+        rc = self._splice(jp, "append-history", "x", "y")
+        assert rc.returncode == 78
+        assert "torn-journal" in rc.stderr
+        assert "ok-with-trailing-bytes" in rc.stderr, (
+            "the refusal must NAME the verdict class"
+        )
+        assert jp.read_bytes() == b'{"current":null,"history":[]}}'
+
+    def test_a_valid_journal_is_still_writable(self, tmp_path: Path) -> None:
+        jp = tmp_path / "state.json"
+        jp.write_bytes(b'{"current":null,"history":[]}')
+        rc = self._splice(jp, "append-history", "x", "y")
+        assert rc.returncode == 0, rc.stderr
+        assert b'"history"' in jp.read_bytes()

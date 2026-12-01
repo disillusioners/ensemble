@@ -32,6 +32,12 @@
 #         torn journal, schema drift, malformed argv)
 #     2   argparse usage error
 #
+# # Verdict gate (plan §3.1):
+#     the READ half of this helper runs the SHARED verdict machinery
+#     (scripts/upgrade/journal_read.py — a sibling file) and refuses
+#     (exit 78, token `torn-journal`) unless the verdict is `ok`.
+#     `ok-with-trailing-bytes` is NEVER a write target.
+#
 # # stderr shape (one greppable line, token-pinned):
 #     splice: ERROR:  <op> <args>: <reason>
 #     splice: REFUSED: <token>:  <detail>
@@ -80,6 +86,30 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, NoReturn
+
+# ── the shared verdict machinery (plan §3.1) ────────────────────────────────
+#
+# The write helper's READER adopts the SAME verdict vocabulary as the read
+# helper (``journal_read.py`` — a SIBLING file; both ship together in the
+# executor family payload, scripts/upgrade/executor_family.sh).  Only the
+# ``ok`` verdict is ever a WRITE TARGET: ``ok-with-trailing-bytes`` is
+# tolerated on READ but is NEVER a write target (plan §3.1), and every other
+# token (``truncated`` / ``unbalanced`` / ``unavailable``) is a refusal.
+#
+# The import is resolved from THIS FILE's own directory (the helper runs
+# from anywhere; the sibling is next to it) — never from the CWD, never from
+# a repo-relative guess.
+_SIBLING_DIR = str(Path(__file__).resolve().parent)
+if _SIBLING_DIR not in sys.path:
+    sys.path.insert(0, _SIBLING_DIR)
+try:
+    import journal_read as _journal_read_helper
+except ImportError as _journal_read_import_error:  # pragma: no cover
+    # The two files ship together; if the sibling is missing the verdict
+    # machinery is unusable and every write must refuse (fail-closed).
+    _journal_read_helper = None
+else:
+    _journal_read_import_error = None
 
 # ── Constants (single-source-of-truth per arch §3) ─────────────────────────
 LIVE_INSTALL_DIRNAME = "agents-ensemble"  # literal live install root: ~/agents-ensemble
@@ -267,12 +297,42 @@ def _is_under_live(resolved: Path) -> bool:
 
 
 def _read_journal(jp: Path) -> dict[str, Any]:
-    """Parse the entire journal. JSONDecodeError → 78 (refuse to splice a
-    torn journal). File missing → caller treats as fresh-init (writes
-    the journal_init payload). Invalid UTF-8 byte stream → 78 (treat
-    as torn — refusing is the safe answer; lib.sh's brace-walk could
-    tolerate pure-ASCII garbage by accident, but json.loads+utf-8
-    cannot)."""
+    """Parse the entire journal, through the SHARED verdict (plan §3.1).
+
+    The verdict gate is the READ half of "validate-before-promote" for this
+    writer: only the ``ok`` verdict is ever a write target.
+
+    * ``ok``                          -> the document is written back.
+    * ``ok-with-trailing-bytes``      -> REFUSED: a complete JSON value
+      parsed but bytes follow it — tolerated on READ, NEVER a write target
+      (the valid prefix is not silently promoted over the live journal).
+    * ``truncated`` / ``unbalanced``  -> REFUSED (the journal is torn).
+    * ``unavailable``                 -> REFUSED (the validator could not
+      run; the verdict is UNKNOWN).
+
+    The refusal keeps the ``torn-journal`` token (the token the shell
+    wrapper and the test suite grep for) and the exit code 78.
+
+    File missing -> the caller treats it as fresh-init (writes the
+    journal_init payload) — an absent journal is NOT a torn journal and
+    stays on the pre-existing path.
+
+    BYTE-DOMAIN TENSION (resolved explicitly): the VERDICT surface is
+    byte-TOLERANT (an invalid-UTF-8 byte inside a string still parses, so
+    the verdict can be ``ok``), but the WRITE path additionally requires the
+    bytes to be strict UTF-8, because it must be able to round-trip the
+    document through ``json.dumps`` + ``ensure_ascii=False``.  A journal the
+    verdict calls ``ok`` but that is not valid UTF-8 is therefore still
+    REFUSED here (``torn-journal``) — the verdict answers "is this a
+    complete document?", the write path answers "can I serialise it
+    byte-exactly?", and BOTH must be yes.
+    """
+    if _journal_read_helper is None:  # pragma: no cover - the sibling ships with us
+        _die_refused(
+            "python3-floor",
+            "the shared verdict helper (journal_read.py) is unavailable next to "
+            f"journal_splice.py: {_journal_read_import_error}",
+        )
     try:
         if not jp.exists():
             # Treat absent as a fresh-init shape. Caller's `journal_init`
@@ -292,6 +352,13 @@ def _read_journal(jp: Path) -> dict[str, Any]:
         raw = jp.read_bytes()
     except OSError as exc:
         _die_runtime("<read>", [str(jp)], f"cannot read journal: {exc}")
+    verdict = _journal_read_helper.verdict_for_bytes(raw)
+    if verdict.token != _journal_read_helper.VERDICT_OK:
+        _die_refused(
+            "torn-journal",
+            f"journal at {jp} is not a write target (verdict: {verdict.token}; "
+            f"{_verdict_detail(verdict)}): refusing to splice a torn journal",
+        )
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -303,6 +370,23 @@ def _read_journal(jp: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         _die_refused("schema", f"journal root at {jp} is not a JSON object (got {type(data).__name__})")
     return data
+
+
+def _verdict_detail(verdict: Any) -> str:
+    """The one-line detail of a verdict (used in the refusal message)."""
+    detail = getattr(verdict, "detail", {}) or {}
+    if not detail:
+        return "no further detail"
+    if detail.get("reason"):
+        return f"reason: {detail['reason']}"
+    trailing = int(detail.get("trailing_bytes", 0))
+    first = int(detail.get("trailing_first", 0))
+    last = int(detail.get("trailing_last", 0))
+    prefix = int(detail.get("valid_prefix_bytes", 0))
+    return (
+        f"{trailing} trailing byte(s) after a {prefix}-byte valid prefix "
+        f"(first=0x{first:02x} last=0x{last:02x})"
+    )
 
 
 def _ensure_required_top_level(data: dict[str, Any], keys: list[str]) -> None:
