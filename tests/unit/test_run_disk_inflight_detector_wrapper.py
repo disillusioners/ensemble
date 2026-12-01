@@ -48,6 +48,7 @@ import ast
 import collections
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -64,6 +65,29 @@ FAKE_DB = "ensemble_fake"        # what $2 allow-lists
 AMBIENT_DB = "ambient_other_db"  # what the ambient env resolves (MUST differ)
 FAKE_HOST = "127.0.0.1"   # loopback, port 1 below: instant ECONNREFUSED, never a live hop
 
+#: R7 — the subprocess env is ALLOWLIST-BUILT, not copy-and-subtract: a
+#: copy-whole-env inherits every future secret NAME by omission (the lane
+#: requires NO real secret material in any subprocess env).  Only these
+#: keys — plus the ENSEMBLE_* overrides (name-screened below) and the
+#: synthetic POSTGRES_* set — may reach a subprocess.
+SUBPROCESS_ENV_ALLOWLIST = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ")
+SUBPROCESS_ENV_ALLOWLIST_PREFIXES = ("ENSEMBLE_",)
+#: R7 — the named real secret keys this guard asserts NEVER appear in a
+#: subprocess env (module-level so the AST literal guard can skip its own
+#: needles, exactly as it skips _FORBIDDEN_SUBSTRINGS).
+R7_NAMED_SECRET_NAMES = (
+    "OPENAI_API_KEY", "SYSTEM_ENCRYPTION_KEY", "ENSEMBLE_AUTH_CLIENT_SECRET",
+)
+#: secret-NAME pattern sweep (defence in depth on the ENSEMBLE_* prefix):
+#: any key matching this never passes the allowlist, synthetic or not.
+SECRET_NAME_RE = re.compile(
+    r"SECRET|KEY|TOKEN|PASSWORD|CREDENTIAL|DSN|AUTH", re.IGNORECASE)
+#: the synthetic DB keys are the ONE credential-shaped exception — they are
+#: fake values minted in this module (never read from the environment).
+SYNTHETIC_DB_KEYS = (
+    "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+    "POSTGRES_USER", "POSTGRES_PASSWORD",
+)
 #: credential-bearing variables scrubbed ONE BY ONE (bash does not glob env
 #: names — ``env -u POSTGRES_*`` is a silent NO-OP, house convention).
 CREDENTIAL_ENV_KEYS = (
@@ -118,9 +142,26 @@ def _print_environment_receipt():
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _scrub_credentials(base: dict[str, str] | None = None) -> dict[str, str]:
-    env = dict(os.environ if base is None else base)
+    """R7: build the subprocess env from an ALLOWLIST (never copy-whole-env).
+
+    Every key in the returned env is either on the explicit allowlist, an
+    ENSEMBLE_* override whose NAME passes the secret-name sweep, or a
+    synthetic POSTGRES_* key minted in this module.  A future secret name in
+    the ambient env therefore cannot leak into a subprocess by omission.
+    (The per-variable CREDENTIAL_ENV_KEYS subtraction remains as a
+    belt-and-suspenders filter INSIDE the allowlist pass.)
+    """
+    src = dict(os.environ if base is None else base)
     for key in CREDENTIAL_ENV_KEYS:
-        env.pop(key, None)  # per-variable — never a glob idiom
+        src.pop(key, None)  # per-variable — never a glob idiom
+    env: dict[str, str] = {}
+    for key in SUBPROCESS_ENV_ALLOWLIST:
+        if key in src:
+            env[key] = src[key]
+    for prefix in SUBPROCESS_ENV_ALLOWLIST_PREFIXES:
+        for k, v in src.items():
+            if k.startswith(prefix) and not SECRET_NAME_RE.search(k):
+                env[k] = v
     return env
 
 
@@ -397,9 +438,11 @@ def test_no_live_shaped_path_or_prod_name_in_this_module():
     offenders: dict[str, list[str]] = collections.defaultdict(list)
     for node in body:
         if isinstance(node, ast.Assign) and any(
-            getattr(t, "id", None) == "_FORBIDDEN_SUBSTRINGS" for t in node.targets
+            getattr(t, "id", None) in ("_FORBIDDEN_SUBSTRINGS",
+                                       "R7_NAMED_SECRET_NAMES")
+            for t in node.targets
         ):
-            continue  # this guard's own needle list
+            continue  # this guard's own needle lists (R7 + forbidden shapes)
         for sub in ast.walk(node):
             if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
                 for needle in _FORBIDDEN_SUBSTRINGS:
@@ -420,6 +463,49 @@ def test_no_live_shaped_path_or_prod_name_in_this_module():
     assert "POSTGRES_PASSWORD" in CREDENTIAL_ENV_KEYS
     assert "DATABASE_URL" in CREDENTIAL_ENV_KEYS
 
+    # R7 legs — the SUBPROCESS ENV ITSELF carries no real secret material:
+    # built from an allowlist, so no ambient secret NAME can leak by
+    # omission.  RED-FIRST: reverting _scrub_credentials to copy-whole-env
+    # (dict(os.environ) + per-variable subtraction) fails the allowlist leg
+    # on the ambient env's ordinary non-allowlisted keys.
+    scrubbed = _scrub_credentials()
+    named = [k for k in R7_NAMED_SECRET_NAMES if k in scrubbed]
+    assert not named, f"real secret NAMES reached the subprocess env: {named}"
+    pattern_hits = [k for k in scrubbed if SECRET_NAME_RE.search(k)]
+    assert not pattern_hits, (
+        f"secret-NAME pattern reached the subprocess env: {pattern_hits}"
+    )
+    unallowlisted = [
+        k for k in scrubbed
+        if k not in SUBPROCESS_ENV_ALLOWLIST
+        and not k.startswith(SUBPROCESS_ENV_ALLOWLIST_PREFIXES)
+    ]
+    assert not unallowlisted, (
+        f"the subprocess env is NOT allowlist-built; inherited keys outside "
+        f"the allowlist: {unallowlisted[:8]} — copy-whole-env leaks future "
+        "secret names by omission"
+    )
+    # the synthetic env's ONLY credential-shaped keys are the synthetic
+    # POSTGRES_* set (fake values minted here, never read from the ambient
+    # env); it inherits no other secret name either.
+    import tempfile
+    with tempfile.TemporaryDirectory() as _td:
+        synthetic = _synthetic_env(Path(_td))
+    synthetic_secrets = [
+        k for k in synthetic
+        if SECRET_NAME_RE.search(k) and k not in SYNTHETIC_DB_KEYS
+    ]
+    assert not synthetic_secrets, (
+        f"the synthetic env carries credential-shaped names beyond the "
+        f"declared synthetic set: {synthetic_secrets}"
+    )
+    assert set(SYNTHETIC_DB_KEYS) <= set(synthetic), (
+        "the synthetic env lost its synthetic POSTGRES_* set"
+    )
+    assert synthetic["POSTGRES_PASSWORD"] == "fake_password_not_a_secret", (
+        "the synthetic password must be the fake minted here, never real"
+    )
+
 
 def test_pinned_blob_is_the_blob_head_actually_runs():
     """FIX A — the PIN-HONESTY assertion (the durable drift detector).
@@ -436,7 +522,19 @@ def test_pinned_blob_is_the_blob_head_actually_runs():
     test_pinned_constants_are_real_and_verifiable stayed GREEN — that
     contrast IS the finding (the old checks — ancestor-of-HEAD and
     sha256(blob@pinned) — are BOTH blind to a detector that moved past its
-    pin).
+    pin).  R1 proof: re-pointing the WRAPPER's two ``:=`` defaults ALONE
+    (to the stale pair) made the third leg RED while every other leg stayed
+    GREEN — the runtime reads the wrapper's embedded defaults; the tests
+    compared only the TEST FILE's constants.
+
+    WHAT THIS GUARD IS AND IS NOT: it is a CONSISTENCY detector, not an
+    approval gate.  The chain it enforces is
+    wrapper ``:=`` defaults == test constants == sha256(HEAD's detector
+    blob).  A COORDINATED re-pin of all four values (the two wrapper
+    defaults AND the two test constants) to the new blob+commit stays GREEN
+    — that is the sanctioned update path; this guard never approves or
+    denies WHICH blob is pinned, only that the two copies agree and that
+    they name the blob HEAD actually ships.
 
     Also verifies — does not assume — that the THREE docstring sections
     designated as the Phase-2 handoff surface (DEDUPE CORRECTION /
@@ -471,6 +569,34 @@ def test_pinned_blob_is_the_blob_head_actually_runs():
         f"{worktree_sha[:12]}… but the pin is {PINNED_BLOB[:12]}… — re-pin "
         "the blob (+ commit) together with the detector change, or revert "
         "the edit; the wrapper must never execute un-pinned bytes."
+    )
+    # Leg 3 (R1) — the WRAPPER'S EMBEDDED DEFAULTS must equal the test
+    # constants.  The runtime reads the wrapper's ``:=`` defaults; this
+    # file's constants previously formed a SECOND, unbound copy, so
+    # re-pointing the wrapper alone left the whole suite GREEN while the
+    # wrapper executed a pre-close-out detector.  Full chain:
+    # wrapper defaults == test constants == sha256(HEAD's detector blob).
+    wrapper_text = WRAPPER.read_text(encoding="utf-8")
+    m_commit = re.search(
+        r'^: "\$\{ENSEMBLE_PINNED_COMMIT_SHA:=(\w+)\}"$', wrapper_text, re.M)
+    m_blob = re.search(
+        r'^: "\$\{ENSEMBLE_PINNED_BLOB_SHA256:=(\w+)\}"$', wrapper_text, re.M)
+    assert m_commit and m_blob, (
+        "could not parse the wrapper's ``:=`` pin defaults — the pin "
+        "defaults moved; re-anchor this leg"
+    )
+    assert m_commit.group(1) == PINNED_SHA, (
+        f"PIN DRIFT (wrapper commit default {m_commit.group(1)[:12]}… != "
+        f"test constant {PINNED_SHA[:12]}…) — the wrapper would resolve a "
+        "DIFFERENT commit than the tests verify; re-pin BOTH copies "
+        "together (this is a consistency detector, not an approval gate: a "
+        "coordinated four-value re-pin stays green)."
+    )
+    assert m_blob.group(1) == PINNED_BLOB, (
+        f"PIN DRIFT (wrapper blob default {m_blob.group(1)[:12]}… != test "
+        f"constant {PINNED_BLOB[:12]}…) — the wrapper would verify a "
+        "DIFFERENT blob than the tests verify; re-pin BOTH copies together "
+        "(a coordinated four-value re-pin stays green)."
     )
     # the executed blob (at the pinned commit) must carry the Phase-2
     # handoff sections — the docstring IS part of the contract surface.

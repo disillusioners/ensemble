@@ -2518,23 +2518,88 @@ def test_no_duplicate_module_level_test_names_ast_census():
 
 
 def test_live_population_counts_are_frozen_snapshot_stamped():
-    """Fix E guard: every live-population count in the detector source must
-    sit next to a FROZEN-SNAPSHOT stamp (measured 2026-12-01, NOT a
-    commit-anchored fact — the exact present-state-count class the T3 rule
-    bans).  Removing a stamp turns this guard RED."""
+    """Fix E + R2/R3 guard: every live-population count in the detector
+    prose must sit next to a FROZEN-SNAPSHOT stamp (measured 2026-12-01, NOT
+    a commit-anchored fact — the exact present-state-count class the T3
+    rule bans).
+
+    THE GENERAL RULE (R2 — stated scoping, not two hard-coded needles): a
+    STANDALONE decimal number >= 100 (3+ digits, not glued to letters, and
+    not part of a date / time / board-note / defect / sha / port literal)
+    on a line carrying the census vocabulary the docstring itself uses
+    (``rows`` / ``instances`` / ``population``, within a 2-line window) is a
+    live-population count and MUST have a ``FROZEN SNAPSHOT`` stamp within
+    3 lines (3, not 2: sub-counts continue onto the lines BELOW the census
+    lead).  Sub-counts under 100 on the same line ride along.  A THIRD
+    unstamped live count — e.g. ``6102 instances rows (growing)`` — turns
+    this guard RED; a stamped one does not.  The docstring's "every
+    live-population count" claim and this enforcement are the same width.
+
+    THE TWINS (R3): the census is stated TWICE (the module docstring and the
+    ``OBSERVED_INSTANCE_STATES`` comment).  This guard also pins that the
+    two agree — changing one twin alone turns it RED.
+    """
     import re as _re
     src = SCRIPT_PATH.read_text(encoding="utf-8")
     lines = src.splitlines()
-    for needle in ("5886", "7594/7594"):
-        hits = [i for i, ln in enumerate(lines) if needle in ln]
-        assert hits, f"the {needle} census vanished from the detector source"
-        for i in hits:
-            window = "\n".join(lines[max(0, i - 2):i + 3])
-            assert "FROZEN SNAPSHOT" in window, (
-                f"line {i + 1} cites the live-population count {needle!r} "
-                "without a FROZEN-SNAPSHOT stamp within 2 lines (a "
-                "present-state count presented as a fact — the T3 violation)"
-            )
+    census_vocab = _re.compile(r"\brows\b|\binstances\b|\bpopulation\b", _re.IGNORECASE)
+    population_number = _re.compile(r"(?<![\w.\-/:])\d{3,}(?![\w\-])")
+    # identifiers and config literals, NOT populations: board-note refs,
+    # defect/sha tokens, ISO dates, clock times, the legacy-window
+    # microsecond, and port numbers.
+    not_a_population = _re.compile(
+        r"note \d{3,}|defect \w+|[0-9a-f]{7,}|\d{4}-\d{2}-\d{2}"
+        r"|:\d{2}:\d{2}|port \d{3,}|970991"
+    )
+    for i, line in enumerate(lines):
+        numbers = population_number.findall(line)
+        if not numbers or not_a_population.search(line):
+            continue
+        vocab_window = "\n".join(lines[max(0, i - 2):i + 3])
+        if not census_vocab.search(vocab_window):
+            continue
+        stamp_window = "\n".join(lines[max(0, i - 3):i + 4])
+        assert "FROZEN SNAPSHOT" in stamp_window, (
+            f"line {i + 1} cites the live-population count(s) {numbers} "
+            "without a FROZEN-SNAPSHOT stamp within 3 lines (a present-state "
+            "count presented as a fact — the T3 violation class)"
+        )
+
+    # R3 — the twins must AGREE: parse the labelled census sub-counts out of
+    # each twin (completed/terminated/error/running/waiting_children/idle)
+    # and compare.  Anchoring on the LABELS keeps the stamp's own date
+    # numbers out of the comparison.
+    census_shape = _re.compile(
+        r"completed\s+(\d+),\s*terminated\s+(\d+),\s*error\s+(\d+),"
+        r"\s*running\s+(\d+),\s*waiting_children\s+(\d+),\s*idle\s+(\d+)"
+    )
+
+    def _census_subcounts(lead_line_idx):
+        # strip the comment markers so the "#: " prefixes cannot break the
+        # labelled shape across line joins
+        window = " ".join(
+            ln.lstrip("#: ").strip() for ln in lines[lead_line_idx:lead_line_idx + 4]
+        )
+        found = census_shape.search(window)
+        assert found is not None, (
+            f"the census twin at line {lead_line_idx + 1} no longer states "
+            "the labelled sub-counts (completed/…/idle) — the twins must "
+            "both state the census in the pinned shape"
+        )
+        return tuple(int(g) for g in found.groups()), window
+
+    doc_twin = next(i for i, ln in enumerate(lines) if "5886" in ln and "T3 rule" in ln)
+    comment_twin = next(i for i, ln in enumerate(lines) if "#: Vocabulary census — FROZEN SNAPSHOT" in ln)
+    doc_counts, doc_window = _census_subcounts(doc_twin)
+    comment_counts, comment_window = _census_subcounts(comment_twin)
+    assert "5886" in doc_window and "5886" in comment_window, (
+        "one census twin lost the population total (5886)"
+    )
+    assert doc_counts == comment_counts, (
+        f"the census TWINS disagree (docstring {doc_counts} vs "
+        f"OBSERVED_INSTANCE_STATES comment {comment_counts}) — change both "
+        "together or neither"
+    )
 
 
 def test_packs_md_row_count_matches_the_collect_only_census():
