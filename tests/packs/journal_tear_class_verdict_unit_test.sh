@@ -221,8 +221,14 @@ cp "$PF_FIXTURES/G5-processed-bytes-divergence.json" "$VAR/G5-processed-bytes-di
 # caused by the NUL byte and not by the document's shape).
 "$PY" "$GEN" --emit-class T7 --offset 0 > "$VAR/T5-control-no-nul.json"
 
+# The banner reads ONE file (the inventory, $INV): the per-class TSVs
+# ($PF_SB/inv.<cls>.tsv) are EIGHT files, so a glob redirect over them is
+# AMBIGUOUS and bash emits a stderr diagnostic on every run of a registered
+# pack — a diagnostic nobody reads is a skip wearing a costume.  The class
+# count comes from the inventory itself; the variant count is the counted
+# $MATERIALISED, not a re-derivation.
 printf '== journal tear-class verdict: %s classes, %s variants materialised ==\n' \
-    "$(wc -l < "$PF_SB/inv."*.tsv | tail -1 | tr -s ' ' | cut -d' ' -f2)" "$MATERIALISED"
+    "$(cut -f1 "$INV" | sort -u | wc -l | tr -d ' ')" "$MATERIALISED"
 
 # ── 2. run the three lanes ─────────────────────────────────────────────────
 
