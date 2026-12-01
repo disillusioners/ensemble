@@ -871,6 +871,7 @@ def detect(
     inside_window = 0
     outside_window = 0
     seam: list[dict[str, Any]] = []
+    seam_candidates: list[tuple[CandidateRow, datetime]] = []
     rows = adapter.list_rows(scope)
     if recent is not None:
         recent.lanes = collect_recent_lanes(rows, scope, now=now, legacy_cutoff=legacy_cutoff)
@@ -895,25 +896,7 @@ def detect(
                     "carries no typed kind token (not a cleanup lane)"
                 )
         if created is not None and abs((created - legacy_cutoff).total_seconds()) <= seam_window.total_seconds():
-            side = "before" if created < legacy_cutoff else "after"
-            if token is not None:
-                if token in CLEANUP_KIND_TOKENS:
-                    verdict = token.replace("worktree-reclaim", KIND_RECLAIM).replace("disk-cleanup", KIND_DISK)
-                else:
-                    verdict = None
-            else:
-                if side == "before" and (row.agent_id or "").strip().lower() == "maintenancer":
-                    verdict = KIND_DISK
-                elif stem_matches(row.job_message):
-                    verdict = KIND_RECLAIM
-                else:
-                    verdict = None
-            seam.append({
-                "work_id": row.work_id,
-                "created_at": row.created_at,
-                "side": side,
-                "verdict": verdict,
-            })
+            seam_candidates.append((row, created))
         if token is not None and token not in CLEANUP_KIND_TOKENS:
             detections.append(
                 Detection(
@@ -954,6 +937,20 @@ def detect(
         if detection.unreadable:
             warnings.append(f"{row.work_id[:8]}: instruction unreadable - counted as in flight")
         detections.append(detection)
+    # Build the seam report from the SAME verdicts classify() produced, so the
+    # seam never disagrees with the in-flight verdict.  (Consistency fix: the
+    # previous seam builder only inspected row.job_message's stem; classify()
+    # inspects ALL user-role carriers including the event carrier.)
+    for seam_row, seam_created in seam_candidates:
+        side = "before" if seam_created < legacy_cutoff else "after"
+        det = next((d for d in detections if d.work_id == seam_row.work_id), None)
+        seam.append({
+            "work_id": seam_row.work_id,
+            "created_at": seam_row.created_at,
+            "side": side,
+            "verdict": det.kind if det is not None else None,
+        })
+
     token_coverage = {
         "total_scoped": total_scoped,
         "stamped": stamped,
