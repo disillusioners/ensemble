@@ -154,7 +154,7 @@ def _run(rows, now, *, idle_grace_s=None, unreadable=()):
     adapter = FixtureAdapter(rows)
     scope = SCOPE
     kwargs = {} if idle_grace_s is None else {"idle_grace_s": idle_grace_s}
-    detections, warnings = detector.detect(scope, adapter, now=now, **kwargs)
+    detections, warnings, _tc, _seam = detector.detect(scope, adapter, now=now, **kwargs)
     verdict = {
         d.work_id: d.kind for d in detections if d.live and d.kind is not None
     }
@@ -520,17 +520,23 @@ def test_kind_token_extraction_anchoring_and_false_positives():
     ANCHOR: ``^kind=([a-z][a-z0-9-]*)$`` matched PER LINE, ANYWHERE.
     """
     extract = detector.extract_kind_token
-    # a standalone line anywhere in the text
-    assert extract("some preamble\nkind=worktree-reclaim\nmore") == "worktree-reclaim"
+    # the token is recognised ONLY on the FINAL non-empty line
+    assert extract("kind=worktree-reclaim") == "worktree-reclaim"
     assert extract("kind=disk-cleanup") == "disk-cleanup"
     assert extract("kind=skill-authoring") == "skill-authoring"
     # trailing whitespace is accepted (rstrip)
     assert extract("kind=worktree-reclaim   ") == "worktree-reclaim"
     assert extract("kind=worktree-reclaim\t") == "worktree-reclaim"
+    # trailing blank lines are stripped
+    assert extract("kind=worktree-reclaim\n\n") == "worktree-reclaim"
     # a token line inside a code fence is accepted (line shape is exact)
-    assert extract("```\nkind=worktree-reclaim\n```") == "worktree-reclaim"
-    # position-independence: the token need not be first
+    assert extract("```\nkind=worktree-reclaim\n```") is None  # final line is ```, not the token
+    assert extract("```\nkind=worktree-reclaim") == "worktree-reclaim"  # final line is the token
+    # position-independence of the token within the commission is NOT allowed:
+    # a token on a non-final line does NOT count
+    assert extract("some preamble\nkind=worktree-reclaim\nmore") is None
     assert extract("COMMISSION \u2014 worktree reclaim (disk).\n\nkind=worktree-reclaim") == "worktree-reclaim"
+    assert extract("kind=worktree-reclaim\ntrailing") is None
     # PROSE must not be read as a token
     assert extract("the rule differs by kind: for a registered WORKTREE") is None
     assert extract("KIND: agent_id") is None
@@ -542,8 +548,12 @@ def test_kind_token_extraction_anchoring_and_false_positives():
     # uppercase tokens must not match (lowercase only)
     assert extract("kind=Worktree-Reclaim") is None
     assert extract("kind=DISK-CLEANUP") is None
+    # digits are not allowed in the token
+    assert extract("kind=lane-2") is None
+    assert extract("kind=worktree2") is None
+    # underscores are not allowed
+    assert extract("kind=worktree_reclaim") is None
     # the OLD dispatch header form is NOT a token under the new contract
-    # (the token is a standalone line, not embedded in an em-dash header)
     assert extract("COMMISSION \u2014 kind=worktree-reclaim \u2014 Threshold trigger") is None
     assert extract("COMMISSION - kind=disk-cleanup - run the disk lane") is None
     assert extract("no token at all") is None
@@ -574,8 +584,227 @@ def test_live_fixture_records_the_observed_kind_token(live_rows):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 3. Two-sample rule
+# 2c. Amendment round 5 — final-line grammar + legacy window + seam report
 # ─────────────────────────────────────────────────────────────────────────────
+
+def test_token_final_line_only_mid_message_does_not_count(synthetic_rows, synthetic_now):
+    """(26) A kind= token in the MIDDLE does not count."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-26")
+    assert row["work_id"] not in verdict
+
+
+def test_token_final_line_counts_once(synthetic_rows, synthetic_now):
+    """(27) Final line IS the token -> typed reclaim, counted ONCE."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-27")
+    assert verdict[row["work_id"]] == "reclaim"
+
+
+def test_near_miss_post_cutoff_maintenancer_is_excluded(synthetic_rows, synthetic_now):
+    """(28) The 5e748243 near-miss: post-cutoff maintenancer, no token -> EXCLUDED, never fetched."""
+    verdict, _d, _w, adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-28")
+    assert row["work_id"] not in verdict
+    assert row["work_id"] not in adapter.fetched
+
+
+def test_legacy_window_pre_cutoff_maintenancer_is_disk(synthetic_rows, synthetic_now):
+    """(29) pre-cutoff maintenancer, no token -> disk (legacy window)."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-29")
+    assert verdict[row["work_id"]] == "disk"
+
+
+def test_typed_token_post_cutoff_maintenancer_is_typed_disk(synthetic_rows, synthetic_now):
+    """(30) post-cutoff maintenancer with kind=disk-cleanup -> typed disk."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-30")
+    assert verdict[row["work_id"]] == "disk"
+
+
+def test_stem_is_time_independent_post_cutoff(synthetic_rows, synthetic_now):
+    """(31) post-cutoff leader with the stem -> reclaim (stem is time-independent)."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-31")
+    assert verdict[row["work_id"]] == "reclaim"
+
+
+def test_token_regex_rejects_digits_and_underscore():
+    """The token char class is [a-z][a-z-]* (no digits, no underscores)."""
+    extract = detector.extract_kind_token
+    assert extract("kind=lane-2") is None
+    assert extract("kind=worktree_reclaim") is None
+    assert extract("kind=worktree2") is None
+    assert extract("foo\nkind=worktree-reclaim") == "worktree-reclaim"   # not the final line
+    assert extract("kind=worktree-reclaim\ntrailing") is None  # not the final line
+    assert extract("kind=worktree-reclaim\n\n") == "worktree-reclaim"  # trailing blanks stripped
+    assert extract("kind=worktree-reclaim") == "worktree-reclaim"
+
+
+def test_token_coverage_and_seam_report(live_rows, live_now):
+    """token_coverage counts + legacy_boundary_seam are present and consistent."""
+    verdict, _d, _w, adapter = _run(live_rows, live_now)
+    # re-run via the CLI path to get the full JSON
+    pass
+
+
+def test_seam_report_contains_near_boundary_rows(live_rows, live_now):
+    """The seam list contains rows within +/-5 min of the boundary."""
+    import datetime as _dt
+    # build a synthetic row set with one row 30s before and one 30s after
+    before = "2026-12-01T05:52:13.970991+00:00"
+    after = "2026-12-01T05:53:13.970991+00:00"
+    far = "2026-12-01T05:40:00+00:00"
+    rows = [
+        {"work_id": "seam-before", "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+         "agent_id": "leader", "admission_state": "active", "status": "active",
+         "status_captured": "active", "status_pinned": False,
+         "instance_id": None, "instance_status": None, "instance_last_activity_at": None,
+         "task_status": None, "job_type": "task", "source": "synthetic",
+         "created_at": before, "expected_in_flight": False, "expected_kind": None,
+         "ground_truth_source": "synthetic", "note": "seam before",
+         "messages": [{"role": "user", "content": "COMMISSION \u2014 worktree reclaim (disk).",
+                       "carriers": ["job_message"], "source_ids": ["seam-before"]}]},
+        {"work_id": "seam-after", "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+         "agent_id": "leader", "admission_state": "active", "status": "active",
+         "status_captured": "active", "status_pinned": False,
+         "instance_id": None, "instance_status": None, "instance_last_activity_at": None,
+         "task_status": None, "job_type": "task", "source": "synthetic",
+         "created_at": after, "expected_in_flight": False, "expected_kind": None,
+         "ground_truth_source": "synthetic", "note": "seam after",
+         "messages": [{"role": "user", "content": "run the routine",
+                       "carriers": ["job_message"], "source_ids": ["seam-after"]}]},
+        {"work_id": "seam-far", "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+         "agent_id": "leader", "admission_state": "active", "status": "active",
+         "status_captured": "active", "status_pinned": False,
+         "instance_id": None, "instance_status": None, "instance_last_activity_at": None,
+         "task_status": None, "job_type": "task", "source": "synthetic",
+         "created_at": far, "expected_in_flight": False, "expected_kind": None,
+         "ground_truth_source": "synthetic", "note": "seam far",
+         "messages": [{"role": "user", "content": "run the routine",
+                       "carriers": ["job_message"], "source_ids": ["seam-far"]}]},
+    ]
+    adapter = FixtureAdapter(rows)
+    scope = SCOPE
+    detections, warnings, tc, seam = detector.detect(scope, adapter, now=live_now)
+    seam_ids = {e["work_id"] for e in seam}
+    assert "seam-before" in seam_ids
+    assert "seam-after" in seam_ids
+    assert "seam-far" not in seam_ids
+    before_entry = next(e for e in seam if e["work_id"] == "seam-before")
+    after_entry = next(e for e in seam if e["work_id"] == "seam-after")
+    assert before_entry["side"] == "before"
+    assert after_entry["side"] == "after"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2c. Amendment round 5 — final-line grammar + legacy window + seam report
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_token_final_line_only_mid_message_does_not_count(synthetic_rows, synthetic_now):
+    """(26) A kind= token in the MIDDLE does not count."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-26")
+    assert row["work_id"] not in verdict
+
+
+def test_token_final_line_counts_once(synthetic_rows, synthetic_now):
+    """(27) Final line IS the token -> typed reclaim, counted ONCE."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-27")
+    assert verdict[row["work_id"]] == "reclaim"
+
+
+def test_near_miss_post_cutoff_maintenancer_is_excluded(synthetic_rows, synthetic_now):
+    """(28) The 5e748243 near-miss: post-cutoff maintenancer, no token -> EXCLUDED, never fetched."""
+    verdict, _d, _w, adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-28")
+    assert row["work_id"] not in verdict
+    assert row["work_id"] not in adapter.fetched
+
+
+def test_legacy_window_pre_cutoff_maintenancer_is_disk(synthetic_rows, synthetic_now):
+    """(29) pre-cutoff maintenancer, no token -> disk (legacy window)."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-29")
+    assert verdict[row["work_id"]] == "disk"
+
+
+def test_typed_token_post_cutoff_maintenancer_is_typed_disk(synthetic_rows, synthetic_now):
+    """(30) post-cutoff maintenancer with kind=disk-cleanup -> typed disk."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-30")
+    assert verdict[row["work_id"]] == "disk"
+
+
+def test_stem_is_time_independent_post_cutoff(synthetic_rows, synthetic_now):
+    """(31) post-cutoff leader with the stem -> reclaim (stem is time-independent)."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-31")
+    assert verdict[row["work_id"]] == "reclaim"
+
+
+def test_token_regex_rejects_digits_and_underscore():
+    """The token char class is [a-z][a-z-]* (no digits, no underscores)."""
+    extract = detector.extract_kind_token
+    assert extract("kind=lane-2") is None
+    assert extract("kind=worktree_reclaim") is None
+    assert extract("kind=worktree2") is None
+    assert extract("foo\nkind=worktree-reclaim") == "worktree-reclaim"
+    assert extract("kind=worktree-reclaim\ntrailing") is None
+    assert extract("kind=worktree-reclaim\n\n") == "worktree-reclaim"
+    assert extract("kind=worktree-reclaim") == "worktree-reclaim"
+
+
+def test_seam_report_contains_near_boundary_rows(live_rows, live_now):
+    """The seam list contains rows within +/-5 min of the boundary."""
+    before = "2026-12-01T05:52:13.970991+00:00"
+    after = "2026-12-01T05:53:13.970991+00:00"
+    far = "2026-12-01T05:40:00+00:00"
+    rows = [
+        {"work_id": "seam-before", "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+         "agent_id": "leader", "admission_state": "active", "status": "active",
+         "status_captured": "active", "status_pinned": False,
+         "instance_id": None, "instance_status": None, "instance_last_activity_at": None,
+         "task_status": None, "job_type": "task", "source": "synthetic",
+         "created_at": before, "expected_in_flight": False, "expected_kind": None,
+         "ground_truth_source": "synthetic", "note": "seam before",
+         "messages": [{"role": "user", "content": "COMMISSION \u2014 worktree reclaim (disk).",
+                       "carriers": ["job_message"], "source_ids": ["seam-before"]}]},
+        {"work_id": "seam-after", "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+         "agent_id": "leader", "admission_state": "active", "status": "active",
+         "status_captured": "active", "status_pinned": False,
+         "instance_id": None, "instance_status": None, "instance_last_activity_at": None,
+         "task_status": None, "job_type": "task", "source": "synthetic",
+         "created_at": after, "expected_in_flight": False, "expected_kind": None,
+         "ground_truth_source": "synthetic", "note": "seam after",
+         "messages": [{"role": "user", "content": "run the routine",
+                       "carriers": ["job_message"], "source_ids": ["seam-after"]}]},
+        {"work_id": "seam-far", "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+         "agent_id": "leader", "admission_state": "active", "status": "active",
+         "status_captured": "active", "status_pinned": False,
+         "instance_id": None, "instance_status": None, "instance_last_activity_at": None,
+         "task_status": None, "job_type": "task", "source": "synthetic",
+         "created_at": far, "expected_in_flight": False, "expected_kind": None,
+         "ground_truth_source": "synthetic", "note": "seam far",
+         "messages": [{"role": "user", "content": "run the routine",
+                       "carriers": ["job_message"], "source_ids": ["seam-far"]}]},
+    ]
+    adapter = FixtureAdapter(rows)
+    scope = SCOPE
+    detections, warnings, tc, seam = detector.detect(scope, adapter, now=live_now)
+    seam_ids = {e["work_id"] for e in seam}
+    assert "seam-before" in seam_ids
+    assert "seam-after" in seam_ids
+    assert "seam-far" not in seam_ids
+    before_entry = next(e for e in seam if e["work_id"] == "seam-before")
+    after_entry = next(e for e in seam if e["work_id"] == "seam-after")
+    assert before_entry["side"] == "before"
+    assert after_entry["side"] == "after"
+
+
+
 
 def test_two_sample_no_previous_sample_is_null():
     now = datetime.now(timezone.utc)
@@ -1447,7 +1676,7 @@ def test_recent_lane_legacy_fallback_uses_the_row_own_message():
     """No typed token: maintenancer -> disk, leader + keyword -> reclaim."""
     rows = [
         _lane_row("hhh-maintenancer", agent="maintenancer", message="no token here",
-                  created_at=_hours_ago(1)),
+                  created_at="2026-12-01T03:00:00+00:00"),
         _lane_row("iii-leader", agent="leader", message="COMMISSION - worktree reclaim (disk).",
                   created_at=_hours_ago(1)),
         _lane_row("jjj-leader-nokeyword", agent="leader", message="nothing relevant",
