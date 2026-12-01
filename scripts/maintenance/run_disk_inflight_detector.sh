@@ -19,6 +19,13 @@
 # and does NOT depend on $0 or its own directory (it must not: in the
 # envelope form, stdin is the script itself and $0 is "sh").
 #
+# TOPOLOGY REQUIREMENT (stated, not discovered — 2026-12-01 close-out): the
+# pinned-commit guard needs the commit OBJECT, so this wrapper runs only in a
+# FULL-HISTORY clone of the repo.  A `--depth 1` clone has no pinned commit
+# ("pinned commit … is not a commit object" refusal) and a `git archive`
+# export has no .git at all.  "runs in a plain clone" = FULL-HISTORY plain
+# clone.  This is a venue requirement, not a defect.
+#
 # Credentials come from the AMBIENT environment only (POSTGRES_* / DATABASE_URL
 # sourced by the caller).  Never printed, never in argv.  The detector opens a
 # read-only session by construction (PGOPTIONS='-c default_transaction_read_only=on').
@@ -30,7 +37,7 @@
 
 # --- pinned values (re-pin whenever the detector changes) -------------------
 : "${ENSEMBLE_PINNED_COMMIT_SHA:=43d4a57a5ad2d9b8bd09cd4805fbc2075befecdc}"
-: "${ENSEMBLE_PINNED_BLOB_SHA256:=7b7951c03592992f3e2a49202a8f97a373e361e91033b3615b97b9c4b3200f73}"
+: "${ENSEMBLE_PINNED_BLOB_SHA256:=47a27be53c5833da3218dbea4bdd3b886d187f2f4b077ebf642677929728bdee}"
 : "${ENSEMBLE_PINNED_PATH:=scripts/maintenance/disk_inflight_detector.py}"
 
 # --- arguments --------------------------------------------------------------

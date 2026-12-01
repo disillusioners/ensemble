@@ -36,10 +36,13 @@ A scoped row is LIVE (in flight) iff::
         AND age(instances.last_activity_at) <= --idle-grace-s)   # default 6h
 
 * ENGAGED instance states: ``running``, ``waiting_children``, ``idle`` (plus
-  ``paused`` if it ever appears).  Measured vocabulary over 5886 live
-  ``instances`` rows: completed 5769, terminated 88, error 13, running 11,
-  waiting_children 4, idle 1; ``processing`` / ``paused`` / ``waiting`` /
-  ``queued`` / ``failed`` have ZERO rows today (documented as UNOBSERVED).
+  ``paused`` if it ever appears).  Vocabulary census — FROZEN SNAPSHOT,
+  measured 2026-12-01 (a live-population count, NOT a commit-anchored fact;
+  it drifts as rows move — never cite it as present-state, T3 rule): 5886
+  live ``instances`` rows: completed 5769, terminated 88, error 13, running
+  11, waiting_children 4, idle 1; ``processing`` / ``paused`` / ``waiting`` /
+  ``queued`` / ``failed`` have ZERO rows at the snapshot (documented as
+  UNOBSERVED).
 * TERMINAL instance states: completed, terminated, error, failed.
 * NO linked instance (``instance_id IS NULL``) -> the instance leg cannot
   hold; LIVE iff ``admission_state IN ('queued', 'active')``.
@@ -75,9 +78,11 @@ STARTS WITH the stem::
 The carriers (USER-role content only):
 
   (i)   the FULL ``job_queue_items.message`` column — the commission
-        instruction carried on the job row.  Measured: populated for 7594/7594
-        rows across every dispatch path (api, scheduler, auto-scan,
-        agent:ari, discord bots, experience, skill_evolution).
+        instruction carried on the job row.  Populated for 7594/7594 rows
+        across every dispatch path (api, scheduler, auto-scan, agent:ari,
+        discord bots, experience, skill_evolution) — FROZEN SNAPSHOT,
+        measured 2026-12-01 (a live-population count, NOT a commit-anchored
+        fact; it drifts as rows move — never cite it as present-state).
   (ii)  FULL-content ``event`` rows with ``kind='message_received'`` and
         ``data->>'role' = 'user'`` — the role-tagged SQL-readable analogue of
         the tool's user-role message stream.  This carrier holds FOLLOW-UP
@@ -348,9 +353,11 @@ TERMINAL_INSTANCE_STATES = frozenset({"completed", "terminated", "error", "faile
 #: that is waiting for input / holding queued messages.  NOT live, and NOT an
 #: anomaly (so no warning).
 KNOWN_NON_ENGAGED_INSTANCE_STATES = frozenset({"waiting", "queued"})
-#: Measured over 5886 live rows: completed 5769, terminated 88, error 13,
-#: running 11, waiting_children 4, idle 1.  UNOBSERVED (zero rows today):
-#: processing, paused, waiting, queued, failed.
+#: Vocabulary census — FROZEN SNAPSHOT, measured 2026-12-01 (live-population
+#: count, NOT commit-anchored; drifts as rows move): 5886 live rows:
+#: completed 5769, terminated 88, error 13, running 11, waiting_children 4,
+#: idle 1.  UNOBSERVED at the snapshot (zero rows): processing, paused,
+#: waiting, queued, failed.
 OBSERVED_INSTANCE_STATES = frozenset({
     "completed", "terminated", "error", "running", "waiting_children", "idle",
 })
@@ -2187,6 +2194,12 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
     sustained = sustained_pct(previous_state, pct, now=now, max_sample_age_s=args.max_sample_age_s)
     action_needed = bool(sustained is not None and sustained >= args.threshold and not in_flight)
     relay_needed = bool(sustained is not None and sustained >= args.relay_threshold and not in_flight)
+    # LEADER RULING (2026-12-01, recorded) — THIS LINE keeps the
+    # ``not in_flight`` conjunct: ``relay_needed`` is conservative and matches
+    # the ruling; changing it is a semantics change that would need its own
+    # round.  Full ruling: module docstring "RELAY RULING" section + the live
+    # fixture's schema_notes (relay_needed_ruling_2026_12_01) — the Phase-2
+    # skill lane's handoff surfaces.
     # WHY the action was NOT taken (deep review T8).  "action_needed=false" is
     # AMBIGUOUS without it: "no previous sample", "below threshold" and "a
     # lane is already running" are three different worlds and the hourly

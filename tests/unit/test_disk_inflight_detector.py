@@ -2518,9 +2518,11 @@ def test_no_duplicate_module_level_test_names_ast_census():
 
 
 def test_packs_md_row_count_matches_the_collect_only_census():
-    """T10 guard: the PACKS.md row's recorded node count must equal the
-    ``--collect-only`` census of the named file, so the row can never go
-    stale silently again (the exact defect that got this row flagged twice).
+    """T10 guard (extended, Fix C): the PACKS.md row's recorded node counts
+    must equal the ``--collect-only`` census of BOTH named files — the unit
+    file AND the wrapper file.  The row carries TWO counts; pinning only the
+    first left wrapper-count drift invisible (a unique node added to the
+    wrapper file moved its census 12->13 and the suite stayed GREEN).
     """
     import re, subprocess, pathlib
     packs = pathlib.Path(".agents/tester/PACKS.md").read_text(encoding="utf-8")
@@ -2528,20 +2530,24 @@ def test_packs_md_row_count_matches_the_collect_only_census():
         line for line in packs.splitlines()
         if "disk_inflight_detector_unit_test" in line and line.strip().startswith("|")
     )
-    # the recorded count is the bolded number after the file name
-    match = re.search(r"tests/unit/test_disk_inflight_detector\.py` — \*\*(\d+) nodes\*\*", row_line)
-    assert match, "could not parse the recorded node count from the PACKS.md row"
-    recorded = int(match.group(1))
-
-    proc = subprocess.run(
-        [sys.executable, "-m", "pytest",
-         "tests/unit/test_disk_inflight_detector.py", "--collect-only", "-q"],
-        capture_output=True, text=True, timeout=120,
-    )
-    census_match = re.search(r"(\d+) tests? collected", proc.stdout)
-    assert census_match, proc.stdout
-    census = int(census_match.group(1))
-    assert recorded == census, (
-        f"PACKS.md row records {recorded} nodes but the --collect-only census "
-        f"of tests/unit/test_disk_inflight_detector.py is {census}"
-    )
+    pairs = [
+        ("tests/unit/test_disk_inflight_detector.py",
+         r"tests/unit/test_disk_inflight_detector\.py` — \*\*(\d+) nodes\*\*"),
+        ("tests/unit/test_run_disk_inflight_detector_wrapper.py",
+         r"tests/unit/test_run_disk_inflight_detector_wrapper\.py` — \*\*(\d+) nodes\*\*"),
+    ]
+    for path, pattern in pairs:
+        match = re.search(pattern, row_line)
+        assert match, f"could not parse the recorded node count for {path} from the PACKS.md row"
+        recorded = int(match.group(1))
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", path, "--collect-only", "-q"],
+            capture_output=True, text=True, timeout=120,
+        )
+        census_match = re.search(r"(\d+) tests? collected", proc.stdout)
+        assert census_match, proc.stdout
+        census = int(census_match.group(1))
+        assert recorded == census, (
+            f"PACKS.md row records {recorded} nodes but the --collect-only census "
+            f"of {path} is {census}"
+        )

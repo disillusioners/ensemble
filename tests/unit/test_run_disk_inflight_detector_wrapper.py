@@ -33,6 +33,13 @@ material into a subprocess:
 THE RECEIPT: an autouse fixture prints a one-line environment receipt
 (topology / credentials source / DB reached or not) so "green" can never
 again be read as "green against prod".
+
+TOPOLOGY REQUIREMENT (stated, not discovered): the wrapper pins a commit, so
+the wrapper legs need a FULL-HISTORY clone — a ``--depth 1`` clone has no
+pinned commit object and a ``git archive`` export has no ``.git`` at all
+(both refuse at guard (a), a venue reason, not a defect).  "green in a plain
+clone" means a FULL-HISTORY plain clone.  The UNIT detector suite
+(test_disk_inflight_detector.py) has no such requirement.
 """
 
 from __future__ import annotations
@@ -49,10 +56,12 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WRAPPER = REPO_ROOT / "scripts" / "maintenance" / "run_disk_inflight_detector.sh"
 PINNED_SHA = "43d4a57a5ad2d9b8bd09cd4805fbc2075befecdc"
-PINNED_BLOB = "7b7951c03592992f3e2a49202a8f97a373e361e91033b3615b97b9c4b3200f73"
+PINNED_BLOB = "47a27be53c5833da3218dbea4bdd3b886d187f2f4b077ebf642677929728bdee"
+ENSEMBLE_PINNED_PATH = "scripts/maintenance/disk_inflight_detector.py"
 
 # The ONLY db name the default (non-opt-in) suite may name.  It cannot exist.
-FAKE_DB = "ensemble_fake"
+FAKE_DB = "ensemble_fake"        # what $2 allow-lists
+AMBIENT_DB = "ambient_other_db"  # what the ambient env resolves (MUST differ)
 FAKE_HOST = "127.0.0.1"   # loopback, port 1 below: instant ECONNREFUSED, never a live hop
 
 #: credential-bearing variables scrubbed ONE BY ONE (bash does not glob env
@@ -234,7 +243,7 @@ def test_wrong_blob_hash_fails_closed(tmp_path):
     assert "blob sha256 mismatch" in r.stderr
 
 
-def test_no_json_on_stdout_fails(tmp_path):
+def test_empty_stdout_fails_with_its_own_guard_message(tmp_path):
     """Guard (d): an EMPTY stdout must fail with ITS OWN message.
 
     MAJOR 3: the wrapper has 10 ``exit 2`` sites; neutering the empty-stdout
@@ -273,23 +282,32 @@ def test_missing_db_name_fails(tmp_path):
 
 
 def test_fence_refusal_json_is_surfaced_on_stderr(tmp_path):
-    """Minor 2: a non-zero detector exit must SURFACE the refusal JSON.
+    """Minor 2 + Fix B: the wrapper→detector ALLOW-LIST seam, bound at the
+    wrapper layer.
 
-    The fence refuses BEFORE connecting and emits ``{"db_target": ...,
-    "error": ...}`` on stdout; the wrapper used to DISCARD OUT_FILE on a
-    non-zero rc, hiding WHY it refused.  The refusal JSON must reach stderr.
+    The AMBIENT synthetic env resolves a target whose NAME (AMBIENT_DB) is
+    NOT the $2 the wrapper allow-lists (FAKE_DB) — so the detector's fence
+    must REFUSE BEFORE CONNECTING with the ``not in --allow-db`` message.
+    (The previous shape set ambient POSTGRES_DB == $2, so the fence PASSED
+    and any error JSON naming that db satisfied the assertions — a neutered
+    ``check_fence`` left the leg fully GREEN: the seam was untested.)
+    The refusal JSON must then reach stderr (Minor 2: the wrapper used to
+    discard OUT_FILE on a non-zero rc, hiding WHY it refused).
     """
-    # synthetic ambient env resolves a target whose NAME is not the $2 the
-    # wrapper allow-lists -> the fence refuses (before any connection).
     env = _base_invocation_env(_synthetic_env(tmp_path))
+    env["POSTGRES_DB"] = AMBIENT_DB  # != $2 -> the fence MUST refuse
     r = subprocess.run([str(WRAPPER), str(REPO_ROOT), FAKE_DB],
                        capture_output=True, text=True, timeout=60, env=env,
                        cwd=str(REPO_ROOT))
     assert r.returncode == 2
+    # the SPECIFIC fence message — binds THIS leg to the allow-list seam
+    assert "not in --allow-db" in r.stderr, (
+        f"expected the fence's 'not in --allow-db' refusal on stderr, got: {r.stderr!r}"
+    )
     # the refusal JSON is on stderr, with the resolved target named
     assert '"error"' in r.stderr, f"refusal JSON missing from stderr: {r.stderr!r}"
-    assert FAKE_DB in r.stderr
-    assert '"db_target"' in r.stderr
+    assert AMBIENT_DB in r.stderr, "the REFUSED target must be named on stderr"
+    assert FAKE_DB in r.stderr, "the ALLOWED name must appear (the allow-list echo)"
 
 
 def test_trap_cleans_the_staged_script_file(tmp_path):
@@ -401,6 +419,54 @@ def test_no_live_shaped_path_or_prod_name_in_this_module():
     assert CREDENTIAL_ENV_KEYS, "the per-variable credential scrub list is empty"
     assert "POSTGRES_PASSWORD" in CREDENTIAL_ENV_KEYS
     assert "DATABASE_URL" in CREDENTIAL_ENV_KEYS
+
+
+def test_pinned_blob_is_the_blob_head_actually_runs():
+    """FIX A — the PIN-HONESTY assertion (the durable drift detector).
+
+    The old pin test checks only ancestor-of-HEAD and sha256(blob@pinned) —
+    BOTH stay true when the detector moves on and the pin is left behind, so
+    the wrapper silently executes a PRE-close-out detector.  This assertion
+    ties the pin to what HEAD actually ships: sha256(git show
+    HEAD:<detector path>) MUST equal PINNED_BLOB, so the next detector change
+    CANNOT pass silently.
+
+    RED-FIRST PROOF (2026-12-01 close-out, this tree): a ONE-BYTE detector
+    change made THIS test go RED while
+    test_pinned_constants_are_real_and_verifiable stayed GREEN — that
+    contrast IS the finding.
+
+    Also verifies — does not assume — that the THREE docstring sections
+    designated as the Phase-2 handoff surface (DEDUPE CORRECTION /
+    OVER-COUNT DISCLOSURE / RELAY RULING) are present in the blob the
+    wrapper ACTUALLY EXECUTES (blob at the pinned commit).
+    """
+    import hashlib, subprocess as sp
+    head_blob = sp.run(
+        ["git", "show", f"HEAD:{ENSEMBLE_PINNED_PATH}"],
+        capture_output=True, text=True, cwd=str(REPO_ROOT),
+    )
+    assert head_blob.returncode == 0, head_blob.stderr
+    head_sha = hashlib.sha256(head_blob.stdout.encode()).hexdigest()
+    assert head_sha == PINNED_BLOB, (
+        f"PIN DRIFT: the wrapper executes the blob pinned at PINNED_BLOB "
+        f"({PINNED_BLOB[:12]}…) but HEAD's detector blob is {head_sha[:12]}… — "
+        "the wrapper would run a STALE detector. Re-pin "
+        "ENSEMBLE_PINNED_COMMIT_SHA / ENSEMBLE_PINNED_BLOB_SHA256 (wrapper "
+        "+ this file's constants) to the commit that carries the new blob."
+    )
+    # the executed blob (at the pinned commit) must carry the Phase-2
+    # handoff sections — the docstring IS part of the contract surface.
+    executed = sp.run(
+        ["git", "show", f"{PINNED_SHA}:{ENSEMBLE_PINNED_PATH}"],
+        capture_output=True, text=True, cwd=str(REPO_ROOT),
+    )
+    assert executed.returncode == 0, executed.stderr
+    for section in ("DEDUPE CORRECTION", "OVER-COUNT DISCLOSURE", "RELAY RULING"):
+        assert section in executed.stdout, (
+            f"the blob the wrapper executes lacks the {section!r} docstring "
+            "section (a Phase-2 handoff surface)"
+        )
 
 
 def test_pinned_constants_are_real_and_verifiable():
