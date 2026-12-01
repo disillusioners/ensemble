@@ -34,6 +34,71 @@ is a helper defect, never a correction of the fixture.
 | `20-nul-inside-string` | NUL inside a string: `$(cat)` DROPS it (stdout digest is the dropped echo, stderr carries the warning class); ACCEPT |
 | `21-duplicate-key` | duplicate key: read ACCEPT; `sub x` = FIRST occurrence (10); `update x 99` = the exact corrupt bytes {"x":10,"b":2,"x":99,"b":2,"x":20} (BASE-BUG-PRESERVING) |
 | `22-escape-then-multibyte` | escape then multibyte (backslash + U+00E9) inside a value: the journal_update value scan's 2-character escape skip. MEASURED: the verdict is locale-invariant (C / C.UTF-8 / en_US.UTF-8 byte-identical) and the 2-char skip is behaviourally identical to a 2-byte skip (skipped bytes can only be continuation bytes, never a quote). |
+| `23-f2-unclosed-bracket-in-string` | F2-a -- the DEFECT CLASS, and explicitly NOT a 'braces inside string values' case: the history row's `detail` is TRUNCATED MID-STRING and leaves an UNCLOSED `[` inside a quoted string (exactly ONE `[` and ZERO `]` in the detail). MEASURED: the document IS valid JSON (the unclosed bracket lives inside a string literal); the STRING-AWARE extent of the `history` value is 298 B (the array's real `]`); the STRING-BLIND extent is 353 B -- the walk runs past the array's real `]` to EOF and swallows the whole remainder of the document, which IS the corruption. A BALANCED in-string bracket would leave the blind depth balanced and be GREEN against the broken writer -- VACUOUS for this class. Synthetic content only (the run id is deliberately synthetic). |
+| `24-f2-eof-inside-string` | F2-b -- the SAME class as F2-a, and again NOT a 'braces inside string values' case: the detail's CLOSING QUOTE is removed, so the string literal runs to EOF (the X1(b) class). MEASURED: NOT valid JSON (EOF inside a string literal); the string-blind extent is again the whole remainder of the document (352 B). Synthetic content only. |
+
+## The F2 defect class (and why `09` is NOT a substitute)
+
+The two rows `23-f2-unclosed-bracket-in-string` and
+`24-f2-eof-inside-string` carry the class the incident needs: a
+history row persisted **truncated mid-string**, leaving an
+**unclosed `[` inside a quoted string** (F2-a), and the same shape
+with the string's **closing quote removed** so the literal runs to
+EOF (F2-b).  Both rows are SYNTHETIC — no real journal content, no
+real detail string, no real path, no real run id (the run id is
+deliberately synthetic).
+
+**They are NOT "braces inside string values" cases.**  A *balanced*
+in-string bracket leaves the blind depth balanced, so the blind
+counter continues and the extracted document comes out VALID:
+such a fixture is GREEN against the broken writer and therefore
+**VACUOUS for this defect class**.  `09-braces-inside-string` is
+retained **only** as a SEPARATE, NON-SUBSTITUTE regression for
+string-literal awareness (a bracket inside a string must not change
+the depth) — labelled as such here, and NOT a substitute for rows
+23/24.
+
+## The tear-class generator (plan §5.2, T1–T8)
+
+`tests/helpers/journal_fixture_corpus.py` also GENERATES the tear
+classes — the test must CREATE each class, never replay observed
+bytes.  Every class is produced at MULTIPLE offsets, not one.
+
+| class | construction |
+|---|---|
+| `T1` | truncated -- cut the document at byte N |
+| `T2` | balanced trailing fragment -- append `, {row}]` after the root close |
+| `T3` | unbalanced trailing fragment -- append `}` (or `]`) only |
+| `T4` | head-of-newer -- append the first M bytes of a NEWER document |
+| `T5` | NUL byte -- inject a NUL at byte N |
+| `T6` | split UTF-8 -- cut inside a multi-byte sequence |
+| `T7` | valid -- a complete document + a trailing newline |
+| `T8` | EOF-inside-a-string -- a string whose CLOSING QUOTE is removed |
+
+The default base document is `TEAR_BASE_DOC` — a valid,
+journal-shaped SYNTHETIC document that carries multibyte UTF-8 (a
+3-byte U+2192 and a 2-byte U+00E9), because T6 is impossible without
+a multi-byte sequence (the corpus's own `02-live-shaped-journal`
+holds none).
+
+CLI (machine-parsable; stable):
+
+```
+python3 tests/helpers/journal_fixture_corpus.py --emit-class T1 --offset 123
+    # ONE variant: the raw bytes on STDOUT (binary, no framing)
+python3 tests/helpers/journal_fixture_corpus.py --emit-class T1 --all
+    # EVERY variant: one per line, `name<TAB>sha256<TAB>bytes` (TSV)
+python3 tests/helpers/journal_fixture_corpus.py --list-classes
+    # the T1–T8 table
+python3 tests/helpers/journal_fixture_corpus.py --verify-pins
+    # the pinned sha256 of the corpus fixtures; rc 1 on a mismatch
+python3 tests/helpers/journal_fixture_corpus.py --out DIR
+    # regenerate the corpus (the .json fixtures + this file)
+```
+
+`--base PATH` replaces the default base document with the bytes of
+PATH.
+
 
 ## Guard boundary + processed-bytes pin (G1–G5)
 
@@ -47,4 +112,5 @@ is a helper defect, never a correction of the fixture.
 
 G1–G4 are consumed by `tests/packs/preflight_size_guard_test.sh`
 (shell-level guard behaviour); G5 is consumed by the parity
-harness (byte-level verdict). Together: 22 + 5 = 27 fixtures.
+harness (byte-level verdict). Together: 24 + 5 = 29 fixtures (the
+parity pack consumes 25 byte-level rows: the 24 corpus cases + G5).

@@ -85,9 +85,9 @@ for f in "$PF_FIXTURES"/*.json; do
     cmp_verify "$f"
     PF_CORPUS_COUNT=$((PF_CORPUS_COUNT + 1))
 done
-[ "$PF_CORPUS_COUNT" -eq 23 ] \
-    && pf_ok "fixture corpus count is 23 byte-level rows (22 corpus + G5)" \
-    || pf_bad "fixture corpus count is $PF_CORPUS_COUNT, want 23 (22 corpus + G5)"
+[ "$PF_CORPUS_COUNT" -eq 25 ] \
+    && pf_ok "fixture corpus count is 25 byte-level rows (24 corpus + G5)" \
+    || pf_bad "fixture corpus count is $PF_CORPUS_COUNT, want 25 (24 corpus + G5)"
 
 # The 4 guard-boundary fixtures exist at the DEFAULT threshold size.
 for f in "$PF_FIXTURES"/G1-*.json "$PF_FIXTURES"/G2-*.json "$PF_FIXTURES"/G3-*.json "$PF_FIXTURES"/G4-*.json; do
