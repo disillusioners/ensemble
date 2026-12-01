@@ -2247,11 +2247,28 @@ def quarantine_state(install_dir: Path, version: str) -> str:
 #                          journal array, never a history row ⇒ ``None``
 #                          (null = UNKNOWN, never "not quarantined").
 
-_ARCHIVE_TARGET_RE = re.compile(r"target\s+(v?\d+(?:\.\d+)*)")
+#
+# THE VERSION TOKEN: the house shape is "v + digits.dots", but the
+# derivation must ALSO read the synthetic letter-shaped versions the
+# fixtures use ("vT", "vOld", "vA") — a digits-only matcher silently
+# derives NOTHING for them (the pack's archive leg names "vT").  The token
+# is space-delimited in the house detail convention, so the matcher stops
+# at the whitespace; the trailing punctuation of a sentence is stripped.
+_ARCHIVE_VERSION_TOKEN = r"v?[0-9A-Za-z][0-9A-Za-z._+-]*"
+_ARCHIVE_TARGET_RE = re.compile(rf"target\s+({_ARCHIVE_VERSION_TOKEN})")
 _ARCHIVE_RUN_ID_RE = re.compile(r"run_id\s+(\S+)")
-_ARCHIVE_TO_RE = re.compile(r"\bto\s+(v?\d+(?:\.\d+)*)\s+to_source\s+(\w+)")
-_ARCHIVE_PREV_RE = re.compile(r"\bprev\s+(v?\d+(?:\.\d+)*)")
-_ARCHIVE_CAPTURED_RE = re.compile(r"captured_previous[= '\"]*(v?\d+(?:\.\d+)*)")
+_ARCHIVE_TO_RE = re.compile(
+    rf"\bto\s+({_ARCHIVE_VERSION_TOKEN})\s+to_source\s+(\w+)"
+)
+_ARCHIVE_PREV_RE = re.compile(rf"\bprev\s+({_ARCHIVE_VERSION_TOKEN})")
+_ARCHIVE_CAPTURED_RE = re.compile(
+    rf"captured_previous[= '\"]*({_ARCHIVE_VERSION_TOKEN})"
+)
+
+
+def _clean_version_token(token: str) -> str:
+    """The version token without the sentence punctuation around it."""
+    return token.rstrip(".,;:")
 
 _ARCHIVE_ROLLBACK_REQUESTED_EVENT = "rollback_requested"
 _ARCHIVE_SERVING_GREEN_COMMIT_EVENT = "serving_green_commit"
@@ -2280,7 +2297,7 @@ def _derive_archive_facts(rows: list[Any]) -> dict[str, Any]:
         if facts["target"] is None:
             match = _ARCHIVE_TARGET_RE.search(detail)
             if match:
-                facts["target"] = match.group(1)
+                facts["target"] = _clean_version_token(match.group(1))
         if facts["run_id"] is None:
             match = _ARCHIVE_RUN_ID_RE.search(detail)
             if match:
@@ -2289,22 +2306,30 @@ def _derive_archive_facts(rows: list[Any]) -> dict[str, Any]:
             if event == _ARCHIVE_ROLLBACK_REQUESTED_EVENT:
                 match = _ARCHIVE_TO_RE.search(detail)
                 if match and match.group(2) == "captured":
-                    facts["captured_previous"] = match.group(1)
+                    facts["captured_previous"] = _clean_version_token(
+                        match.group(1)
+                    )
             if facts["captured_previous"] is None:
                 match = _ARCHIVE_CAPTURED_RE.search(detail)
                 if match:
-                    facts["captured_previous"] = match.group(1)
+                    facts["captured_previous"] = _clean_version_token(
+                        match.group(1)
+                    )
         if facts["displaced_version"] is None:
             if event == _ARCHIVE_ROLLBACK_REQUESTED_EVENT:
                 match = _ARCHIVE_TO_RE.search(detail)
                 if match and match.group(2) == "displaced":
-                    facts["displaced_version"] = match.group(1)
+                    facts["displaced_version"] = _clean_version_token(
+                        match.group(1)
+                    )
             if facts["displaced_version"] is None and (
                 event == _ARCHIVE_SERVING_GREEN_COMMIT_EVENT
             ):
                 match = _ARCHIVE_PREV_RE.search(detail)
                 if match:
-                    facts["displaced_version"] = match.group(1)
+                    facts["displaced_version"] = _clean_version_token(
+                        match.group(1)
+                    )
     # started_at — the newest row's ts (the age proxy, see the comment)
     for row in newest_first:
         ts = row.get("ts")
