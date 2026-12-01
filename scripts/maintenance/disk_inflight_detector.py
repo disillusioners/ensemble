@@ -286,8 +286,30 @@ UNOBSERVED_INSTANCE_STATES = frozenset({
 })
 
 #: The keyword rule (case-insensitive) that classifies a leader lane.
+# The LEGACY fallback (rule 4, no typed kind token) is a STEM match, not a
+# bare-word match: the mandated stem "COMMISSION — worktree" at the START of
+# the row's own instruction (board note 1112, ruling 1).  The bare-word match
+# classifies any scoped leader whose brief MENTIONS worktree/reclaim as a
+# reclaim lane — measured: 73a6bbdb (journal fix, "NEW worktree"), 63dbdad1
+# (skill lane, brief names the skill WORKTREE-RECLAIM), the four 33af26ef rows.
+# The typed token (KIND_TOKEN_PATTERNS) STILL TAKES PRECEDENCE over this stem.
 KEYWORDS = ("worktree", "reclaim")
-KEYWORD_RE = re.compile("|".join(re.escape(k) for k in KEYWORDS), re.IGNORECASE)
+STEM_RE = re.compile(
+    r"^COMMISSION\s*[\u2014\u2013-]+\s*worktree(?=[\s/]|$)",
+    re.IGNORECASE,
+)
+
+
+def stem_matches(text: str | None) -> bool:
+    """Legacy-fallback STEM match (ruling 1): 'COMMISSION — worktree' at the
+    start of the instruction, after stripping leading whitespace.  Accepts the
+    dash variants the dispatch templates could plausibly emit (em dash, en
+    dash, hyphen(s) with optional spaces) and requires the word boundary after
+    'worktree' (space / '/' / end)."""
+    if not text:
+        return False
+    stripped = text.lstrip()
+    return bool(STEM_RE.match(stripped))
 
 DEFAULT_PROJECT_ID = "83da04de-a410-4fb5-9e92-251a99d28a52"
 DEFAULT_AGENTS = ("leader", "maintenancer")
@@ -362,21 +384,36 @@ KIND_TOKEN_DISK = "disk-cleanup"
 #: a typed NON-cleanup lane and is EXCLUDED from the verdict entirely.
 CLEANUP_KIND_TOKENS = frozenset({KIND_TOKEN_RECLAIM, KIND_TOKEN_DISK})
 KIND_TOKEN_PATTERNS = (
-    # the schedule's dispatch header: "COMMISSION — kind=<token> — ..."
-    re.compile(r"COMMISSION\s*[\u2014\u2013-]\s*kind=([A-Za-z0-9][A-Za-z0-9._-]*)\s*[\u2014\u2013-]"),
-    # a line-anchored field: "kind=<token>"
-    re.compile(r"(?m)^[ \t]*kind=([A-Za-z0-9][A-Za-z0-9._-]*)[ \t]*$"),
+    # The contract's anchor (per line, anywhere in the text):
+    #     ^kind=([a-z][a-z0-9-]*)$
+    # token is lowercase-only, on its own line, nothing else on that line.
+    # Trailing whitespace is accepted (the line is rstrip()-ed before matching).
+    # A prose mention (e.g. "kind=worktree-reclaim" inside a sentence) does NOT
+    # match because the regex requires end-of-line after the token.  An extra
+    # word on the line, an uppercase letter, or an underscore/dot in the token
+    # also fails.  A token line inside a code fence IS accepted (the line shape
+    # is exact - fenced or not).
+    re.compile(r"(?m)^[ \t]*kind=([a-z][a-z0-9-]*)[ \t]*$"),
 )
 
 
 def extract_kind_token(text: str | None) -> str | None:
-    """Extract the typed kind token from a dispatch instruction (or None)."""
+    """Extract the typed kind token from a dispatch instruction (or None).
+
+    Each line is rstrip()-ed before matching, so trailing whitespace is
+    accepted (the contract documents this).  The token is lowercase-only
+    (uppercase does not match).  A prose mention on a non-standalone line
+    does not match because the anchor requires end-of-line after the token.
+    A token line inside a code fence IS accepted (the line shape is exact).
+    """
     if not text:
         return None
-    for pattern in KIND_TOKEN_PATTERNS:
-        match = pattern.search(text)
-        if match:
-            return match.group(1).strip().lower()
+    for line in text.splitlines():
+        stripped = line.rstrip()
+        for pattern in KIND_TOKEN_PATTERNS:
+            match = pattern.match(stripped)
+            if match:
+                return match.group(1)
     return None
 
 
@@ -634,11 +671,13 @@ def evaluate_liveness(
 
 
 def instruction_matches(messages: Sequence[Message]) -> bool:
-    """Keyword rule over USER-role content only, on the FULL text."""
+    """Legacy-fallback STEM rule over USER-role content only, on the FULL
+    text (ruling 1).  A row matches if ANY user-role carrier starts with the
+    stem 'COMMISSION — worktree'."""
     for message in messages:
         if (message.role or "").strip().lower() != "user":
             continue
-        if KEYWORD_RE.search(message.content or ""):
+        if stem_matches(message.content):
             return True
     return False
 
@@ -701,11 +740,13 @@ def classify(
     if instruction_matches(messages):
         return Detection(
             row.work_id, KIND_RECLAIM, True,
-            f"{liveness.reason}; instruction matched {KEYWORDS}", row.agent_id, matched=True,
+            f"{liveness.reason}; instruction matched the legacy stem 'COMMISSION - worktree'",
+            row.agent_id, matched=True,
         )
     return Detection(
         row.work_id, None, False,
-        f"{liveness.reason}; instruction did not match {KEYWORDS}", row.agent_id,
+        f"{liveness.reason}; instruction did not match the legacy stem 'COMMISSION - worktree'",
+        row.agent_id,
     )
 
 
@@ -740,7 +781,7 @@ def lane_kind(row: CandidateRow) -> str | None:
     agent = (row.agent_id or "").strip().lower()
     if agent == "maintenancer":
         return KIND_DISK
-    if agent == "leader" and KEYWORD_RE.search(row.job_message or ""):
+    if agent == "leader" and stem_matches(row.job_message):
         return KIND_RECLAIM
     return None
 
@@ -1335,6 +1376,7 @@ def capture_fixture(
             "ground_truth_source": None,
             "note": None,
             "messages": messages,
+            "captured_at": _iso(captured_at),
         })
     return {
         "schema": "disk_inflight_detector/fixture/v1",

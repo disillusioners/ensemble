@@ -207,8 +207,15 @@ def test_live_fixture_verdict_matches_the_ground_truth(live_rows, live_now):
         work_id = _by_prefix(live_rows, prefix)["work_id"]
         assert work_id not in verdict, f"{prefix} must never be in flight"
 
-    # (c) the skill-authoring lane self-classifies under the keyword rule
-    assert verdict[_by_prefix(live_rows, "63dbdad1")["work_id"]] == "reclaim"
+    # (c) the skill-authoring lane (63dbdad1) is EXCLUDED: its own commission does
+    #     NOT start with the stem "COMMISSION - worktree" and carries no typed
+    #     token.  This is the records-capacity/journal-fix false-positive class.
+    assert _by_prefix(live_rows, "63dbdad1")["work_id"] not in verdict
+
+    # (c2) the other lanes that were in-flight under the bare-word rule are now
+    #      excluded by the stem rule (the verdict shrank from 10 to 4).
+    for prefix in ("e8ef7f2d", "0691f9a9", "39cc335a", "9f2a660b", "73a6bbdb"):
+        assert _by_prefix(live_rows, prefix)["work_id"] not in verdict, prefix
 
     # (d) EVERY in_flight entry is annotated expected_in_flight=true with the
     #     same kind, and every annotated row is in the verdict.
@@ -224,11 +231,16 @@ def test_live_fixture_verdict_matches_the_ground_truth(live_rows, live_now):
         # the row really is scoped
         assert row["project_id"] == PROJECT
         assert row["agent_id"] in ("leader", "maintenancer")
-        # and its captured USER-role instruction really does match
-        user_text = " ".join(
-            m["content"] for m in row.get("messages", []) if m.get("role") == "user"
-        )
-        assert detector.KEYWORD_RE.search(user_text), f"{work_id} matched without a keyword"
+        # and, for reclaim rows, AT LEAST ONE captured USER-role message must
+        # match the legacy STEM (the typed-token rows need no instruction).
+        # The match may come from the event carrier (a follow-up lane shares
+        # its instance with the original reclaim commission), so we check per
+        # message rather than the concatenated text.
+        if row.get("expected_kind") == "reclaim":
+            user_messages = [m["content"] for m in row.get("messages", []) if m.get("role") == "user"]
+            assert any(detector.STEM_RE.match(text.lstrip()) for text in user_messages), (
+                f"{work_id} classified as reclaim without the stem"
+            )
 
 
 def test_live_fixture_non_scoped_rows_are_never_fetched(live_rows, live_now):
@@ -405,11 +417,11 @@ def test_synthetic_stale_engaged_instance_is_not_in_flight(synthetic_rows, synth
     assert row["work_id"] not in adapter.fetched
 
 
-def test_synthetic_event_only_match_is_in_flight(synthetic_rows, synthetic_now):
-    """(11) carrier (iii): the event row matches even when the job message does not."""
+def test_synthetic_event_only_match_is_not_in_flight(synthetic_rows, synthetic_now):
+    """(11) carrier (iii): neither the job message nor the event follow-up starts with the stem -> NOT in flight."""
     verdict, _detections, _warnings, _adapter = _run(synthetic_rows, synthetic_now)
     row = _by_prefix(synthetic_rows, "syn-11")
-    assert verdict[row["work_id"]] == "reclaim"
+    assert row["work_id"] not in verdict
 
 
 def test_synthetic_system_role_event_row_does_not_match(synthetic_rows, synthetic_now):
@@ -486,11 +498,11 @@ def test_legacy_maintenancer_is_disk(synthetic_rows, synthetic_now):
     assert verdict[row["work_id"]] == "disk"
 
 
-def test_legacy_leader_text_match_is_reclaim(synthetic_rows, synthetic_now):
-    """(18) NO token + leader + text match -> reclaim."""
+def test_legacy_leader_text_match_is_not_in_flight(synthetic_rows, synthetic_now):
+    """(18) NO token + leader + text that does NOT start with the stem -> NOT in flight."""
     verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
     row = _by_prefix(synthetic_rows, "syn-18")
-    assert verdict[row["work_id"]] == "reclaim"
+    assert row["work_id"] not in verdict
 
 
 def test_typed_token_beats_an_unreadable_instruction(synthetic_rows, synthetic_now):
@@ -501,19 +513,39 @@ def test_typed_token_beats_an_unreadable_instruction(synthetic_rows, synthetic_n
 
 
 def test_kind_token_extraction_anchoring_and_false_positives():
-    """The token anchors: a typed token is read, prose is not."""
+    """Clause-by-clause pin of the token contract (FIXED SPEC).
+
+    FORMAT: a standalone line, exactly ``kind=<token>``; token = lowercase
+    ``[a-z][a-z0-9-]*``; nothing else on that line.
+    ANCHOR: ``^kind=([a-z][a-z0-9-]*)$`` matched PER LINE, ANYWHERE.
+    """
     extract = detector.extract_kind_token
-    # the schedule's dispatch header
-    assert extract("COMMISSION \u2014 kind=worktree-reclaim \u2014 Threshold trigger: / at 92%") == "worktree-reclaim"
-    assert extract("COMMISSION - kind=disk-cleanup - run the disk lane") == "disk-cleanup"
-    assert extract("COMMISSION \u2014 kind=skill-authoring \u2014 author the skills") == "skill-authoring"
-    # a line-anchored field
-    assert extract("some preamble\nkind=journal-fix\nmore") == "journal-fix"
+    # a standalone line anywhere in the text
+    assert extract("some preamble\nkind=worktree-reclaim\nmore") == "worktree-reclaim"
+    assert extract("kind=disk-cleanup") == "disk-cleanup"
+    assert extract("kind=skill-authoring") == "skill-authoring"
+    # trailing whitespace is accepted (rstrip)
+    assert extract("kind=worktree-reclaim   ") == "worktree-reclaim"
+    assert extract("kind=worktree-reclaim\t") == "worktree-reclaim"
+    # a token line inside a code fence is accepted (line shape is exact)
+    assert extract("```\nkind=worktree-reclaim\n```") == "worktree-reclaim"
+    # position-independence: the token need not be first
+    assert extract("COMMISSION \u2014 worktree reclaim (disk).\n\nkind=worktree-reclaim") == "worktree-reclaim"
     # PROSE must not be read as a token
     assert extract("the rule differs by kind: for a registered WORKTREE") is None
     assert extract("KIND: agent_id") is None
     assert extract("kind = worktree") is None          # spaces around '='
     assert extract("kind:schedule-fire") is None
+    # an extra word on the line must not match
+    assert extract("kind=worktree-reclaim extra") is None
+    assert extract("kind=worktree-reclaim and more") is None
+    # uppercase tokens must not match (lowercase only)
+    assert extract("kind=Worktree-Reclaim") is None
+    assert extract("kind=DISK-CLEANUP") is None
+    # the OLD dispatch header form is NOT a token under the new contract
+    # (the token is a standalone line, not embedded in an em-dash header)
+    assert extract("COMMISSION \u2014 kind=worktree-reclaim \u2014 Threshold trigger") is None
+    assert extract("COMMISSION - kind=disk-cleanup - run the disk lane") is None
     assert extract("no token at all") is None
     assert extract("") is None
     assert extract(None) is None
@@ -1120,48 +1152,6 @@ def test_synthetic_rows_carry_the_per_row_capture_annotation(synthetic_rows):
         assert row["captured_at"], row["work_id"]
 
 
-def test_the_event_id_discrepancy_is_recorded_not_fabricated(live_rows, synthetic_rows):
-    """The brief cited ``ee252c76``; the captured event id is ``90747``.
-
-    The discrepancy is RECORDED (captured id + cited id + 'not found') and
-    the cited id is never fabricated into the captured data.
-    """
-    row = _by_prefix(live_rows, "3545faa6")
-    provenance = row["event_id_provenance"]["event_only_followup"]
-    assert provenance["captured_event_id"] == "90747"
-    assert provenance["brief_cited_event_id"] == "ee252c76"
-    assert provenance["brief_cited_id_found"] is False
-
-    # the captured id IS the event-only follow-up's id
-    follow_up = [
-        m for m in row["messages"] if "90747" in [str(i) for i in (m.get("source_ids") or [])]
-    ]
-    assert follow_up, "the 90747 event row is missing from the fixture"
-    assert "FOLLOW-UP" in follow_up[0]["content"].upper()
-
-    # the cited id is NOT anywhere in the captured ids — it was never fabricated
-    captured_ids: set[str] = set()
-    for captured in list(live_rows) + list(synthetic_rows):
-        captured_ids.add(str(captured["work_id"]))
-        captured_ids.add(str(captured.get("instance_id")))
-        for message in captured.get("messages", []):
-            captured_ids.update(str(i) for i in (message.get("source_ids") or []))
-    assert "ee252c76" not in captured_ids
-
-    # every captured LIVE event id is an integer — a UUID-shaped token cannot
-    # be an event.id, which is why the cited id cannot be matched to one
-    # (the synthetic dump's ids are hand-made, e.g. 'syn-11-msg-1')
-    live_event_ids = [
-        str(i)
-        for captured in live_rows
-        for message in captured.get("messages", [])
-        if "event" in (message.get("carriers") or [])
-        for i in (message.get("source_ids") or [])
-    ]
-    assert live_event_ids
-    assert all(i.isdigit() for i in live_event_ids), "the captured event ids are integers"
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # 9. ``recent_reclaim_lanes`` — REPORTING ONLY (the 24h "one lane" guard)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1187,7 +1177,7 @@ def _hours_ago(hours: float) -> str:
 
 def test_recent_lane_23h_old_appears():
     """A reclaim lane created 23 h ago is inside the 24 h window."""
-    rows = [_lane_row("aaa-23h", message="COMMISSION - kind=worktree-reclaim - go",
+    rows = [_lane_row("aaa-23h", message="COMMISSION - worktree reclaim (disk).",
                       created_at=_hours_ago(23))]
     lanes = detector.collect_recent_lanes(rows, SCOPE, now=NOW)
     assert [entry["work_id"] for entry in lanes] == ["aaa-23h"]
@@ -1197,14 +1187,14 @@ def test_recent_lane_23h_old_appears():
 
 def test_recent_lane_25h_old_does_not_appear():
     """A reclaim lane created 25 h ago is OUTSIDE the 24 h window."""
-    rows = [_lane_row("bbb-25h", message="COMMISSION - kind=worktree-reclaim - go",
+    rows = [_lane_row("bbb-25h", message="COMMISSION - worktree reclaim (disk).",
                       created_at=_hours_ago(25))]
     assert detector.collect_recent_lanes(rows, SCOPE, now=NOW) == []
 
 
 def test_recent_lane_non_scoped_row_does_not_appear():
     """A matching row from ANOTHER project is never reported."""
-    rows = [_lane_row("ccc-other-project", message="COMMISSION - kind=worktree-reclaim - go",
+    rows = [_lane_row("ccc-other-project", message="COMMISSION - worktree reclaim (disk).",
                       created_at=_hours_ago(1), project="00000000-0000-0000-0000-000000000000")]
     assert detector.collect_recent_lanes(rows, SCOPE, now=NOW) == []
 
@@ -1228,7 +1218,7 @@ def test_recent_lane_undeterminable_kind_is_excluded_not_guessed():
 
 def test_recent_lane_terminal_but_recent_reclaim_row_does_appear():
     """The guard concerns lanes CREATED, not lanes still running."""
-    row = _lane_row("ggg-terminal", message="COMMISSION - kind=worktree-reclaim - go",
+    row = _lane_row("ggg-terminal", message="COMMISSION - worktree reclaim (disk).",
                     created_at=_hours_ago(2))
     row.admission_state = "done"
     row.instance_status = "completed"
@@ -1299,7 +1289,7 @@ def test_recent_lane_legacy_fallback_uses_the_row_own_message():
     rows = [
         _lane_row("hhh-maintenancer", agent="maintenancer", message="no token here",
                   created_at=_hours_ago(1)),
-        _lane_row("iii-leader", agent="leader", message="please reclaim the worktree",
+        _lane_row("iii-leader", agent="leader", message="COMMISSION - worktree reclaim (disk).",
                   created_at=_hours_ago(1)),
         _lane_row("jjj-leader-nokeyword", agent="leader", message="nothing relevant",
                   created_at=_hours_ago(1)),

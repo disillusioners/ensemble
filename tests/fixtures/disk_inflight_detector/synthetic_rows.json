@@ -23,7 +23,13 @@
     "syn-16": "typed kind=skill-authoring token AND the text contains worktree+reclaim -> EXCLUDED (not a cleanup lane)",
     "syn-17": "NO token + maintenancer -> disk (legacy fallback)",
     "syn-18": "NO token + leader + text match -> reclaim (legacy fallback)",
-    "syn-19": "typed token + an UNREADABLE instruction -> classified by the token (not 'unknown')"
+    "syn-19": "typed token + an UNREADABLE instruction -> classified by the token (not 'unknown')",
+    "syn-20": "(20) mid-text 'worktree' (no stem) -> not reclaim",
+    "syn-21": "(21) stem with case variants -> reclaim",
+    "syn-22": "(22) hyphen-dash variant -> reclaim",
+    "syn-23": "(23) leading whitespace then stem -> reclaim",
+    "syn-24": "(24) token skill-authoring + stem worktree -> EXCLUDED (token wins)",
+    "syn-25": "(25) maintenancer non-matching -> disk"
   },
   "rows": [
     {
@@ -361,10 +367,10 @@
       "job_type": "task",
       "source": "synthetic",
       "created_at": "2026-12-01T06:10:00+00:00",
-      "expected_in_flight": true,
-      "expected_kind": "reclaim",
+      "expected_in_flight": false,
+      "expected_kind": null,
       "ground_truth_source": "synthetic counter-example",
-      "note": "The job message has NO keyword; only an event.message_received user row does (the follow-up carrier) -> IN FLIGHT.",
+      "note": "(11) event-only follow-up: neither the job message nor the event follow-up starts with the stem 'COMMISSION - worktree' -> NOT in flight under the stem rule.",
       "messages": [
         {
           "role": "user",
@@ -488,7 +494,7 @@
       "messages": [
         {
           "role": "user",
-          "content": "COMMISSION — kind=worktree-reclaim — proceed with the standard board lane",
+          "content": "COMMISSION — worktree reclaim (disk).\n\nkind=worktree-reclaim",
           "carriers": [
             "job_message"
           ],
@@ -522,7 +528,7 @@
       "messages": [
         {
           "role": "user",
-          "content": "COMMISSION — kind=disk-cleanup — run the central disk lane now",
+          "content": "COMMISSION — disk cleanup.\n\nkind=disk-cleanup",
           "carriers": [
             "job_message"
           ],
@@ -556,7 +562,7 @@
       "messages": [
         {
           "role": "user",
-          "content": "COMMISSION — kind=skill-authoring — author the WORKTREE-RECLAIM skills for the board",
+          "content": "COMMISSION — author the skills.\n\nkind=skill-authoring\n\nThe body names worktree and reclaim.",
           "carriers": [
             "job_message"
           ],
@@ -616,10 +622,10 @@
       "job_type": "task",
       "source": "synthetic",
       "created_at": "2026-12-01T06:10:00+00:00",
-      "expected_in_flight": true,
-      "expected_kind": "reclaim",
+      "expected_in_flight": false,
+      "expected_kind": null,
       "ground_truth_source": "board note 1112 typed-kind vocabulary",
-      "note": "NO token + leader + text match -> reclaim (legacy fallback).",
+      "note": "(18) NO token + leader + text that does NOT start with the stem -> NOT in flight (the legacy fallback is a strict prefix match).",
       "fetch_error": false,
       "messages": [
         {
@@ -658,7 +664,7 @@
       "messages": [
         {
           "role": "user",
-          "content": "COMMISSION — kind=worktree-reclaim — the instruction body cannot be read",
+          "content": "COMMISSION — unreadable.\n\nkind=worktree-reclaim",
           "carriers": [
             "job_message"
           ],
@@ -667,6 +673,402 @@
           ]
         }
       ]
+    },
+    {
+      "work_id": "syn-20-0000-0000-0000-000000000020",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "leader",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-20",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(20) Mid-text 'worktree' with NO stem and no token -> NOT a cleanup lane (the legacy stem is a strict prefix).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Some preamble mentioning worktree reclaim, but no stem.",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-20"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
+    },
+    {
+      "work_id": "syn-21-0000-0000-0000-000000000021",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "leader",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-21",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": true,
+      "expected_kind": "reclaim",
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(21) Stem with case variants ('commission - worktree ...') -> reclaim (case-insensitive).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "commission — worktree reclaim (disk).",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-21"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
+    },
+    {
+      "work_id": "syn-22-0000-0000-0000-000000000022",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "leader",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-22",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": true,
+      "expected_kind": "reclaim",
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(22) Hyphen-dash variant 'COMMISSION - worktree' -> reclaim (accepted dash variant).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "COMMISSION - worktree reclaim (disk).",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-22"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
+    },
+    {
+      "work_id": "syn-23-0000-0000-0000-000000000023",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "leader",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-23",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": true,
+      "expected_kind": "reclaim",
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(23) Leading whitespace then the stem -> reclaim (position 0 after lstrip).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "   \n  COMMISSION — worktree reclaim (disk).",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-23"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
+    },
+    {
+      "work_id": "syn-24-0000-0000-0000-000000000024",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "leader",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-24",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(24) Contradictory pair: stem says worktree reclaim BUT token says skill-authoring -> EXCLUDED (token wins over a contradictory stem).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "COMMISSION — worktree reclaim (disk).\n\nkind=skill-authoring",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-24"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
+    },
+    {
+      "work_id": "syn-25-0000-0000-0000-000000000025",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "maintenancer",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-25",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": true,
+      "expected_kind": "disk",
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(25) maintenancer with a non-matching instruction -> disk (agent clause wins, no text needed).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "run the routine",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-25"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
+    },
+    {
+      "work_id": "syn-20-0000-0000-0000-000000000020",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "leader",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-20",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(20) Mid-text 'worktree' with NO stem and no token -> NOT a cleanup lane (the legacy stem is a strict prefix).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Some preamble mentioning worktree reclaim, but no stem.",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-20"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
+    },
+    {
+      "work_id": "syn-21-0000-0000-0000-000000000021",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "leader",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-21",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": true,
+      "expected_kind": "reclaim",
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(21) Stem with case variants ('commission - worktree ...') -> reclaim (case-insensitive).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "commission — worktree reclaim (disk).",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-21"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
+    },
+    {
+      "work_id": "syn-22-0000-0000-0000-000000000022",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "leader",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-22",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": true,
+      "expected_kind": "reclaim",
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(22) Hyphen-dash variant 'COMMISSION - worktree' -> reclaim (accepted dash variant).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "COMMISSION - worktree reclaim (disk).",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-22"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
+    },
+    {
+      "work_id": "syn-23-0000-0000-0000-000000000023",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "leader",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-23",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": true,
+      "expected_kind": "reclaim",
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(23) Leading whitespace then the stem -> reclaim (position 0 after lstrip).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "   \n  COMMISSION — worktree reclaim (disk).",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-23"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
+    },
+    {
+      "work_id": "syn-24-0000-0000-0000-000000000024",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "leader",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-24",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(24) Contradictory pair: stem says worktree reclaim BUT token says skill-authoring -> EXCLUDED (token wins over a contradictory stem).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "COMMISSION — worktree reclaim (disk).\n\nkind=skill-authoring",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-24"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
+    },
+    {
+      "work_id": "syn-25-0000-0000-0000-000000000025",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "agent_id": "maintenancer",
+      "admission_state": "active",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "instance_id": "syn-inst-25",
+      "instance_status": "running",
+      "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+      "task_status": "processing",
+      "job_type": "task",
+      "source": "synthetic",
+      "created_at": "2026-12-01T06:10:00+00:00",
+      "expected_in_flight": true,
+      "expected_kind": "disk",
+      "ground_truth_source": "synthetic counter-example",
+      "note": "(25) maintenancer with a non-matching instruction -> disk (agent clause wins, no text needed).",
+      "messages": [
+        {
+          "role": "user",
+          "content": "run the routine",
+          "carriers": [
+            "job_message"
+          ],
+          "source_ids": [
+            "syn-25"
+          ]
+        }
+      ],
+      "captured_at": "2026-12-01T06:20:00+00:00"
     }
   ]
 }
