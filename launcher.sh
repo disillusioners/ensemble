@@ -697,6 +697,14 @@ _js_json_field() {
 _JS_LAST_AWK_RC=0
 _JS_AWK_RC_TMP=""
 
+# _JS_JSON_SUB_TRUNC_MARK — the INTERNAL marker the extractor prints when
+# it REFUSES a candidate whose value ends inside a string literal (X1(b):
+# EOF inside a string literal => the candidate is TRUNCATED => REFUSE).
+# It is a channel between the awk program and `_js_json_sub` ONLY: the
+# function consumes it, emits its own WARN and returns rc 1 with NO stdout
+# — the marker never reaches a caller.
+_JS_JSON_SUB_TRUNC_MARK="@@JS_JSON_SUB_TRUNCATED@@"
+
 # _js_awk_pass <program> [key] — run ONE awk pass over the caller's input.
 #
 # WHY fd 3: bash assigns /dev/null to an ASYNCHRONOUS command's stdin when
@@ -714,9 +722,10 @@ _JS_AWK_RC_TMP=""
 _js_awk_pass() {
     local prog="$1" key="${2-}"
     if [ -n "$key" ]; then
-        _JS_JSON_SUB_KEY="$key" LC_ALL=C exec awk "$prog" <&3
+        _JS_JSON_SUB_KEY="$key" _JS_JSON_SUB_TRUNC_MARK="$_JS_JSON_SUB_TRUNC_MARK" \
+            LC_ALL=C exec awk "$prog" <&3
     fi
-    LC_ALL=C exec awk "$prog" <&3
+    _JS_JSON_SUB_TRUNC_MARK="$_JS_JSON_SUB_TRUNC_MARK" LC_ALL=C exec awk "$prog" <&3
 }
 
 # _js_awk_bounded <program> [key] — run ONE awk pass under the wall-clock
@@ -789,66 +798,256 @@ _js_awk_rc_end() {
     _JS_AWK_RC_TMP=""
 }
 
+# ── the STRUCTURAL scan — ONE awk program, TWO consumers ───────────────────
+#
+# _JS_STRUCT_SCAN is the launcher's STRING-AWARE structural scan. It is the
+# shared primitive behind:
+#   - `_js_journal_read` — the reader's rc (the balance contract);
+#   - `_js_verdict_of_content` / `_js_journal_verdict` — the verdict TOKEN
+#     (the shared five-token vocabulary: ok / ok-with-trailing-bytes /
+#     truncated / unbalanced / unavailable).
+#
+# REUSE, NOT AUTHOR (plan §3.1, "REUSE, DO NOT AUTHOR (C5)"): the scan
+# REUSES the escape-aware POSIX-awk idiom this file already used in the
+# balance validator — the document is split ONCE on the quote boundaries and
+# each boundary quote is decided by the PARITY of the backslash run
+# immediately before it (odd = escaped ⇒ the literal continues). It is NOT a
+# new per-character state machine.
+#
+# VECTORIZED (the O(n) contract is kept): split() on the quotes + split() on
+# the bracket characters per OUTSIDE segment — the walk visits the BRACKETS,
+# never the bytes. The per-character walk this replaces was O(n²) (the
+# replaced loop rebuilt the value AND stripped the consumed prefix per
+# character) — ~tens of ms at 455 KB is the target and the §13f perf gate
+# (a ~250 KB journal validates well inside 2 s) is the pin.
+#
+# OUTPUT (ONE line, "|"-separated):
+#   <token>|<balance_ok>|<trailing_bytes>|<first_trailing_byte>|<last_trailing_byte>
+#   token           ok | ok-with-trailing-bytes | truncated | unbalanced
+#   balance_ok      1 when the BALANCE contract holds (ob==cb, os==cs, no
+#                   unterminated string) — the reader's rc contract
+#   trailing_bytes  the byte count AFTER the root's closer (trailing
+#                   whitespace stripped) — 0 when the root closes the document
+#   first/last      the first/last trailing byte as a DECIMAL code point (a
+#                   raw byte cannot be printed: it may be a control byte)
+#
+# The EXIT STATUS is the reader's balance verdict (0 = balanced, 1 = not);
+# the verdict TOKEN travels in the OUTPUT, never in the exit status (the
+# token — not the rc — is the cross-family parity surface).
+_JS_STRUCT_SCAN='
+    BEGIN { buf = ""; first = 1 }
+    {
+        if (first == 1) { buf = $0; first = 0 }
+        else buf = buf "\n" $0
+    }
+    END {
+        n = length(buf)
+        ns = split(buf, q, "\"")
+        st = 0
+        qpos = 1
+        depth = 0
+        ob = 0; cb = 0; os = 0; cs = 0
+        root_end = 0
+        for (p = 1; p <= ns; p++) {
+            if (st == 0) {
+                t = q[p]
+                tn = split(t, br, "[]{}[]")
+                pos = length(br[1])
+                for (j = 1; j < tn; j++) {
+                    pos++
+                    c = substr(t, pos, 1)
+                    if (c == "{") { ob++; depth++ }
+                    else if (c == "[") { os++; depth++ }
+                    else {
+                        if (c == "}") cb++; else cs++
+                        if (depth > 0) {
+                            depth--
+                            if (depth == 0 && root_end == 0) root_end = qpos + pos - 1
+                        }
+                    }
+                    pos += length(br[j + 1])
+                }
+            }
+            if (p < ns) {
+                if (st == 1) {
+                    t = q[p]
+                    if (match(t, /\\+$/) > 0 && RLENGTH % 2 == 1) {
+                        ;  # escaped quote — the literal continues
+                    } else {
+                        st = 0
+                    }
+                } else {
+                    st = 1
+                }
+            }
+            qpos += length(q[p]) + 1
+        }
+        tcount = 0; tb1 = 0; tbl = 0
+        if (root_end > 0) {
+            trail = substr(buf, root_end + 1)
+            tl = length(trail)
+            while (tl > 0) {
+                c = substr(trail, tl, 1)
+                if (c == " " || c == "\t" || c == "\n" || c == "\r" \
+                    || c == "\f" || c == "\v") { tl--; continue }
+                break
+            }
+            tcount = tl
+            if (tl > 0) {
+                tb1 = substr(trail, 1, 1) + 0
+                tbl = substr(trail, tl, 1) + 0
+            }
+        }
+        # THE PRECEDENCE (plan §3.1 P1-P5, binding):
+        #   P2 — the root closed ⇒ ok / ok-with-trailing-bytes
+        #   P3 — EOF inside a string literal ⇒ truncated
+        #   P4 — structural imbalance (no root close) ⇒ unbalanced
+        #   P5 — balanced but not a document ⇒ truncated
+        if (root_end > 0) {
+            if (tcount == 0) token = "ok"
+            else token = "ok-with-trailing-bytes"
+        } else if (st == 1) {
+            token = "truncated"
+        } else if (ob != cb || os != cs || depth != 0) {
+            token = "unbalanced"
+        } else {
+            token = "truncated"
+        }
+        bal = 1
+        if (ob != cb || os != cs || st == 1) bal = 0
+        printf "%s|%d|%d|%d|%d\n", token, bal, tcount, tb1, tbl
+        if (bal == 0) exit 1
+        exit 0
+    }
+'
+
+# _js_file_bytes <path> — the file's size in BYTES (0 when unreadable).
+#
+# WHY BYTES (FIX 5 / G14): the size guard's threshold is denominated in
+# BYTES (SWEEP_JOURNAL_SIZE_GUARD_BYTES = 98304). A CHARACTER count
+# (${#var}) compared against a byte threshold under-reports by the
+# byte-minus-char delta — 426 B at the incident's composition (173 562 chars
+# vs a 173 988-byte file) — which makes the effective threshold
+# composition-DEPENDENT under a label that says "B". The byte-correct
+# pattern already exists one file over (scripts/upgrade/lib.sh measures the
+# journal with `wc -c` against the SAME constant).
+_js_file_bytes() {
+    local p="$1" n
+    n="$({ wc -c < "$p"; } 2>/dev/null | tr -d '[:space:]')" || n=""
+    case "$n" in ''|*[!0-9]*) n=0 ;; esac
+    printf '%s' "$n"
+}
+
+# _js_verdict_of_content <json-text> — the launcher's STRUCTURAL verdict TOKEN.
+#
+# STDOUT: EXACTLY one token + "\n" — ok | ok-with-trailing-bytes | truncated
+# | unbalanced | unavailable. RC: 0 (the token IS the verdict; the token —
+# not the rc — is the cross-family parity surface).
+#
+# The token is the launcher lane's structural equivalent of the shared
+# five-token vocabulary (plan §3.1). The launcher has NO python and never
+# will (R-08 / G8): its guarantee is STRUCTURAL (string-aware balance, the
+# root closes, no trailing bytes) and it says so.
+_js_verdict_of_content() {
+    local json="$1" facts rc=0
+    facts="$(_js_awk_bounded "$_JS_STRUCT_SCAN" <<<"$json")" || rc=$?
+    if [ "$rc" -eq 2 ]; then
+        # The scan was UNAVAILABLE (awk missing / wedged): the verdict is
+        # UNKNOWN — it is NEVER reported as a content verdict.
+        printf 'unavailable\n'
+        return 0
+    fi
+    case "$facts" in
+        ok\|*|ok-with-trailing-bytes\|*|truncated\|*|unbalanced\|*)
+            printf '%s\n' "${facts%%|*}"
+            ;;
+        *)
+            # The scan produced no parsable result (a wedged or substituted
+            # interpreter): the verdict is UNKNOWN.
+            printf 'unavailable\n'
+            ;;
+    esac
+    return 0
+}
+
+# _js_journal_verdict <path> — the verdict TOKEN for a journal FILE.
+#
+# STDOUT: EXACTLY one token + "\n" (the same five tokens). RC: 0.
+#
+# The file-level entry point of the token surface. An ABSENT / unreadable
+# document reports `unavailable` (the vocabulary has no "absent" token —
+# plan §3.1 R-2). A document containing NUL bytes also reports
+# `unavailable`: bash DROPS a NUL in a command substitution, so the scan
+# would see a DIFFERENT document ⇒ the verdict would be UNKNOWN, never a
+# content verdict (plan §5.2 row T5 — "P1 if the reader cannot process
+# NULs").
+_js_journal_verdict() {
+    local jp="$1" json nb nn
+    if [ ! -f "$jp" ]; then
+        printf 'unavailable\n'
+        return 0
+    fi
+    nb="$({ wc -c < "$jp"; } 2>/dev/null | tr -d '[:space:]')"
+    nn="$({ tr -d '\000' < "$jp"; } 2>/dev/null | wc -c | tr -d '[:space:]')"
+    case "$nb" in ''|*[!0-9]*) nb=0 ;; esac
+    case "$nn" in ''|*[!0-9]*) nn=0 ;; esac
+    if [ "$nb" != "$nn" ]; then
+        _log "WARN: journal verdict — $jp: the document contains NUL bytes (${nb} bytes, ${nn} without NUL) — the launcher cannot represent them ⇒ the verdict is UNKNOWN"
+        printf 'unavailable\n'
+        return 0
+    fi
+    json="$(_js_run_bounded 3 -- cat "$jp")" || {
+        printf 'unavailable\n'
+        return 0
+    }
+    _js_verdict_of_content "$json"
+    return 0
+}
+
 # _js_json_sub <json> <key> — extract a nested object/array value by
 # bracket counting from `"key":`. Prints the raw {…} / […] text.
 #
 # RC CONTRACT:
 #   0 — the value was extracted and printed
-#   1 — the key is ABSENT (or its value is not an object/array) — a CONTENT
+#   1 — the key is ABSENT (or its value is not an object/array), or the
+#       candidate is TRUNCATED (EOF inside a string literal) — a CONTENT
 #       verdict, not an error
 #   2 — the EXTRACTOR was UNAVAILABLE (awk missing / broken / timed out) —
 #       the verdict is UNKNOWN. Callers MUST NOT read this as "the key is
 #       absent": an empty extraction is indistinguishable from "the field is
 #       gone", and the writers that splice an empty value back into the
 #       journal would then OVERWRITE real history.
+#
+# STRING-AWARE (the 2026-12-01T03:16:18Z fix — plan §3.1 / X1): the walk
+# tracks STRING CONTEXT. A bracket inside a string literal does NOT move the
+# depth, and EOF inside a string literal is a TRUNCATION that is REFUSED
+# (never extended to EOF). The OLD walk counted EVERY { } [ ] (its own
+# source said so: "string context is NOT tracked … quirk preserved
+# deliberately, pinned by the tests"), so a history row whose `detail` held
+# an UNCLOSED `[` inside a quoted string drove a depth that never returned
+# to zero: the extent ran past the history array's real `]` to the
+# document's FINAL `}` — 353 chars on the incident's bytes where the
+# correct extent is 298 — and the appended row landed AFTER the document's
+# closing brace, plus a stray `]`. The deliberate quirk is INVERTED here
+# and its pin is inverted with it (tests/test_launcher.sh §13e).
+#
+# VECTORIZED (the O(n) contract is kept): the document is split ONCE on the
+# quote boundaries; each OUTSIDE segment is split once on the bracket
+# characters; the walk visits the BRACKETS, never the bytes. The escape
+# parity rule is the validator's own idiom (the balance validator below):
+# a boundary quote is escaped iff the backslash run before it has ODD
+# length. The per-character walk this replaces was O(n²).
+#
+# DELIVERY: the here-string delivers the SAME bytes as the old printf (one
+# O(n) write) plus ONE trailing newline; awk drops a final record
+# separator, so the buffer is byte-exact unchanged (§13g/h/i pins hold).
+# The awk program re-assembles stdin VERBATIM: RS="\n" consumes the record
+# separator and the join puts it back, so the buffer is the input bytes
+# MINUS a trailing newline.
 _js_json_sub() {
-    local json="$1" key="$2" rc=0
+    local json="$1" key="$2" rc=0 out=""
     [ -n "$json" ] || return 1
-    # O(n) extraction (launcher-journal-sweep-fix, R2): the replaced loop
-    # built the value with `out="$out$char"` AND stripped the consumed
-    # prefix per character (`rest="${rest:1}"`) — both O(n) per step,
-    # O(n²) overall, on every sweep read. ONE POSIX awk pass owns the
-    # scan now (vectorized: the post-value tail is split into
-    # per-bracket segments once, C-speed; the depth walk then visits
-    # brackets only, by computed position — ~tens of ms @ 455 KB). The
-    # contract is preserved BYTE-FOR-BYTE:
-    #   - the FIRST `"key"` occurrence anchors (≡ bash shortest-`#` strip);
-    #   - skip to the first `:` after it (index(), C-speed), trim
-    #     leading [[:space:]];
-    #   - the value must START with { or [ (else return 1);
-    #   - bracket depth counts EVERY { } [ ] — string context is NOT
-    #     tracked, exactly like the replaced loop (a brace inside a
-    #     string value still terminates the extraction — quirk preserved
-    #     deliberately, pinned by the tests; changing it would CHANGE
-    #     verdicts on existing journals);
-    #   - EOF before depth closes → return 1.
-    # PORTABILITY: POSIX awk — the pass runs UNCHANGED on macOS's onetrue
-    # awk, Debian/Ubuntu's mawk and gawk (the POSIX-only features it uses:
-    # ENVIRON, split() with a regex separator, substr/index/length).
-    # LC_ALL=C pins byte-oriented processing; the key travels via the
-    # environment (not awk -v) so no escape sequences can be mangled.
-    # DELIVERY (round-3 rc-visibility fix): the json rides stdin via a
-    # bash here-string and the wrapper is invoked DIRECTLY — no longer as
-    # a pipeline segment. A pipeline's last segment runs in a SUBSHELL,
-    # so `_JS_LAST_AWK_RC` (set inside `_js_awk_bounded`) never reached
-    # this frame and every unavailable-WARN printed a stale `awk rc=0`
-    # even after a raw 127 (D1, probe-proven). The RAW RC CROSSES THE
-    # OUTER $(...) LAYER TOO via the FD 9 side-channel: callers that
-    # quote the raw status bracket the producer call with
-    # `_js_awk_rc_begin` / `_js_awk_rc_end` (see the rc-vocabulary
-    # block). The here-string delivers the SAME bytes as the old printf
-    # (one O(n) write) plus ONE trailing newline; awk drops a final
-    # record separator, so buf is byte-exact unchanged (§13g/h/i pins
-    # hold).
-    # The awk program re-assembles stdin VERBATIM: RS="\n" consumes the
-    # record separator and the join puts it back, so buf is the input
-    # bytes MINUS a trailing newline (awk's record split drops the final
-    # separator — the here-string's newline IS that final separator; the
-    # callers' json is itself newline-free: `_js_journal_read` prints
-    # with printf '%s' and every `$(...)` capture strips trailing
-    # newlines). The §13g/h/i fixtures pin a byte-exact round-trip,
-    # so this detail is load-bearing.
-    _js_awk_bounded '
+    out="$(_js_awk_bounded '
         BEGIN { buf = ""; first = 1 }
         {
             if (first == 1) { buf = $0; first = 0 }
@@ -876,51 +1075,73 @@ _js_json_sub() {
             if (i > n) exit 1
             c = substr(buf, i, 1)
             if (c != "{" && c != "[") exit 1
-            # vectorized depth walk. `tail` is the value text starting at
-            # the FIRST bracket (the value was just checked to start with
-            # { or [), so split() yields an EMPTY seg[1] — the
-            # initialization `pos = length(seg[1])` is therefore ALWAYS 0.
-            # seg[j] (j>=2) is the text BETWEEN bracket j-1 and bracket j.
-            # At the top of iteration j, pos is the OFFSET (within tail)
-            # of bracket j MINUS 1; `pos++` makes it the exact offset of
-            # bracket j, and `pos += length(seg[j+1])` at the END of
-            # iteration j advances to just before bracket j+1. The emitted
-            # substr(buf, i, pos) uses pos as a LENGTH RELATIVE TO i — it
-            # is the offset of the closing bracket within tail, so the
-            # slice is the value text INCLUDING its closing bracket.
-            # THE LOOP VISITS EXACTLY THE tn-1 REAL BRACKETS: split() yields
-            # one field per segment PLUS a trailing field (the text AFTER
-            # the last bracket), so the bound is `j < tn` — visiting the
-            # trailing field would read a position PAST the last bracket
-            # (the empty string, or trailing text) and count it as a
-            # CLOSING bracket. That phantom decrement let a value which is
-            # missing its LAST closing bracket reach depth 0 and return a
-            # TRUNCATED value with rc 0 — a divergence from the replaced
-            # bash loop (which returns 1 at EOF with the depth still open)
-            # and a violation of the documented contract of this program
-            # ("EOF before depth closes → return 1"). With the bound at
-            # `j < tn` an unbalanced value exits 1 with NO output.
-            tail = substr(buf, i)
-            tn = split(tail, seg, "[]{}[]")
-            pos = length(seg[1])
+            # ── the STRING-AWARE, VECTORIZED depth walk ──
+            # The value text starts at the FIRST bracket (the value was just
+            # checked to start with { or [). The document is split ONCE on
+            # the quote boundaries; the bracket walk visits only the
+            # OUTSIDE-string segments, so a bracket inside a string literal
+            # can never move the depth. Each boundary quote is escaped iff
+            # the backslash run before it has ODD length (the parity idiom of
+            # parity idiom — the same state machine, vectorized).
+            val = substr(buf, i)
+            ns = split(val, q, "\"")
+            st = 0
+            qpos = 1
             depth = 0
-            for (j = 1; j < tn; j++) {
-                pos++
-                c = substr(tail, pos, 1)
-                if (c == "{" || c == "[") depth++
-                else {
-                    depth--
-                    if (depth == 0) {
-                        printf "%s", substr(buf, i, pos)
-                        exit 0
+            endpos = 0
+            done = 0
+            for (p = 1; p <= ns && done == 0; p++) {
+                if (st == 0) {
+                    t = q[p]
+                    tn = split(t, br, "[]{}[]")
+                    pos = length(br[1])
+                    for (j = 1; j < tn; j++) {
+                        pos++
+                        c = substr(t, pos, 1)
+                        if (c == "{" || c == "[") depth++
+                        else {
+                            depth--
+                            if (depth == 0) { endpos = qpos + pos - 1; done = 1; break }
+                        }
+                        pos += length(br[j + 1])
                     }
                 }
-                pos += length(seg[j + 1])
+                if (p < ns) {
+                    if (st == 1) {
+                        t = q[p]
+                        if (match(t, /\\+$/) > 0 && RLENGTH % 2 == 1) {
+                            ;  # escaped quote — the literal continues
+                        } else {
+                            st = 0
+                        }
+                    } else {
+                        st = 1
+                    }
+                }
+                qpos += length(q[p]) + 1
+            }
+            if (endpos > 0) { printf "%s", substr(val, 1, endpos); exit 0 }
+            if (st == 1) {
+                # X1(b): EOF INSIDE A STRING LITERAL ⇒ the candidate is
+                # TRUNCATED ⇒ REFUSE. The extent is NEVER extended to EOF.
+                # The marker is an INTERNAL channel: it is consumed here and
+                # never reaches the caller (the caller sees NO output).
+                printf "%s", ENVIRON["_JS_JSON_SUB_TRUNC_MARK"]
+                exit 1
             }
             exit 1
         }
-    ' "$key" <<<"$json" || rc=$?
-    return "$rc"
+    ' "$key" <<<"$json")" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        case "$out" in
+            "$_JS_JSON_SUB_TRUNC_MARK"*)
+                _log "WARN: launcher journal extractor REFUSED — key '$key': EOF inside a string literal => the candidate is TRUNCATED => REFUSE (X1(b): the extent is NEVER extended to EOF — a value truncated mid-string is never spliced back into the journal)"
+                return 1
+                ;;
+        esac
+        return "$rc"
+    fi
+    printf '%s' "$out"
 }
 
 # _js_journal_read <path> — print journal JSON.
@@ -936,18 +1157,27 @@ _js_json_sub() {
 #       this as "unbalanced": a false "unbalanced" silently DISABLES the
 #       sweep and hides a broken interpreter.
 #
-# WHAT THE CHECK IS: a BRACKET/STRING BALANCE CHECK — NOT a JSON parse.
-# (The daemon's side of the journal requires PARSEABLE JSON — JournalTorn —
-# so the two sides do not agree on what "a valid journal" means. That
-# asymmetry is a known, filed gap; the LAUNCHER half is this function, and
-# every message that reports a refusal names the check that actually ran.)
+# WHAT THE CHECK IS: a STRING-AWARE BRACKET/STRING BALANCE CHECK — NOT a
+# JSON parse. (The daemon's side of the journal requires PARSEABLE JSON —
+# JournalTorn — so the two sides do not agree on what "a valid journal"
+# means. That asymmetry is a known, filed gap; the LAUNCHER half is this
+# function, and every message that reports a refusal names the check that
+# actually ran.)
+#
+# THE TRAILING-BYTES CLASS: the same scan also reports the bytes that
+# FOLLOW the root's closer. A document whose root closes and is followed by
+# bytes is the "ok-with-trailing-bytes" class of the shared verdict
+# vocabulary (plan §3.1): it is TOLERATED here (rc 0) with a LOUD WARN —
+# the valid prefix is used and the trailing bytes are REPORTED (count +
+# first/last byte) — and it is NEVER a write target: the writers refuse it
+# (see `_js_history_append` and `_js_journal_update`).
 #
 # Bounded 3s cat read (fix #4, v0.16.9): if the journal file is on a hung
 # NFS / FIFO / kernel wedge, the previous unbounded `cat` could pin the
 # sweep forever — the 2026-10-01 attempt-1 sweep hang. On timeout: sweep
 # returns nonzero; the txn is left OPEN for the next start.
 _js_journal_read() {
-    local jp="$1" json rc=0
+    local jp="$1" json rc=0 facts
     [ -f "$jp" ] || return 1
     json="$(_js_run_bounded 3 -- cat "$jp")" || return 1
     [ -z "$json" ] && return 1
@@ -956,15 +1186,15 @@ _js_journal_read() {
     # measured @ 37 KB, ~31 min extrapolated @ 215 KB — and ran on EVERY
     # boot via _journal_sweep. ONE POSIX awk pass owns the scan now
     # (vectorized: split each line on quotes, count brackets per
-    # outside-string segment with gsub — all C-speed; ~tens of ms @
-    # 455 KB). LC_ALL=C pins byte-oriented processing, so the verdict is
-    # locale-invariant BY CONSTRUCTION (multibyte UTF-8 bytes can never
-    # collide with the ASCII structural characters).
+    # outside-string segment — all C-speed; ~tens of ms @ 455 KB). LC_ALL=C
+    # pins byte-oriented processing, so the verdict is locale-invariant BY
+    # CONSTRUCTION (multibyte UTF-8 bytes can never collide with the ASCII
+    # structural characters).
     # PORTABILITY: POSIX awk — the pass runs UNCHANGED on macOS's onetrue
     # awk, Debian/Ubuntu's mawk and gawk (the POSIX-only features it uses:
-    # split() with a regex separator, gsub()'s count-returning form,
-    # match()/RLENGTH).
-    # Semantics are UNCHANGED (D4 discipline — callers and pins stay put):
+    # ENVIRON, split() with a regex separator, gsub()'s count-returning
+    # form, match()/RLENGTH).
+    # Semantics (the D4 discipline — callers and pins stay put):
     #   - { } [ ] counted ONLY outside strings;
     #   - strings are escape-aware (an escaped quote toggles nothing, an
     #     escaped backslash consumes the next char, so \\\" can never
@@ -979,50 +1209,20 @@ _js_journal_read() {
     # The pass is BOUNDED (60 s — see _JS_AWK_TIMEOUT_S) and its exit
     # status is MAPPED by _js_awk_bounded: 1 = a content verdict (not
     # trustworthy), 2 = the validator was unavailable (verdict UNKNOWN).
-    # DELIVERY (round-3 rc-visibility fix): the wrapper is invoked via a
-    # here-string in THIS shell — a pipeline segment would run it in a
-    # subshell and `_JS_LAST_AWK_RC` (the raw awk status the WARN sites
-    # quote) would never land in this frame. The raw status ALSO crosses
-    # this function's own `$(...)` capture at the callers via the FD 9
-    # side-channel (`_js_awk_rc_begin`/`_js_awk_rc_end` brackets — see
-    # the rc-vocabulary block). The here-string adds ONE trailing
-    # newline, which awk drops as the final record separator — the pass
-    # sees the same bytes (see _js_json_sub's delivery note).
-    _js_awk_bounded '
-        BEGIN { ob = 0; cb = 0; os = 0; cs = 0; in_str = 0 }
-        {
-            n = split($0, parts, "\"")
-            cur = in_str
-            for (p = 1; p <= n; p++) {
-                if (cur == 0) {
-                    t = parts[p]
-                    ob += gsub(/\{/, "", t)
-                    cb += gsub(/\}/, "", t)
-                    os += gsub(/\[/, "", t)
-                    cs += gsub(/\]/, "", t)
-                }
-                if (p < n) {
-                    if (cur == 1) {
-                        # boundary quote while inside a string: escaped
-                        # iff the backslash run before it has odd length
-                        t = parts[p]
-                        if (match(t, /\\+$/) > 0 && RLENGTH % 2 == 1) {
-                            ;  # escaped quote — the string continues
-                        } else {
-                            cur = 0
-                        }
-                    } else {
-                        cur = 1
-                    }
-                }
-            }
-            in_str = cur
-        }
-        END {
-            if (ob != cb || os != cs || in_str == 1) exit 1
-            exit 0
-        }
-    ' <<<"$json" || rc=$?
+    # DELIVERY: the wrapper is invoked via a here-string in THIS shell — a
+    # pipeline segment would run it in a subshell and `_JS_LAST_AWK_RC`
+    # (the raw awk status the WARN sites quote) would never land in this
+    # frame. The raw status ALSO crosses this function's own `$(...)`
+    # capture at the callers via the FD 9 side-channel
+    # (`_js_awk_rc_begin`/`_js_awk_rc_end` brackets — see the rc-vocabulary
+    # block). The here-string adds ONE trailing newline, which awk drops as
+    # the final record separator — the pass sees the same bytes.
+    facts="$(_js_awk_bounded "$_JS_STRUCT_SCAN" <<<"$json")" || rc=$?
+    case "$facts" in
+        ok-with-trailing-bytes\|*)
+            _log "WARN: journal read — $jp: the document's root closes and BYTES FOLLOW IT — the trailing-bytes class (details: $facts): the valid prefix is used, the trailing bytes are REPORTED, and this content is NEVER a write target"
+            ;;
+    esac
     if [ "$rc" -ne 0 ]; then
         return "$rc"
     fi
@@ -1091,6 +1291,21 @@ _js_journal_update() {
         return 1
     fi
     [ "$rc" -eq 0 ] || return 1
+    # ── the WRITE-side guard: the journal we are about to splice into MUST
+    # be `ok`. A journal whose verdict is `ok-with-trailing-bytes` (the
+    # root closes and bytes follow it), `truncated` or `unbalanced` is
+    # NEVER a write target (plan §3.1's shared vocabulary) — the splice is
+    # REFUSED and the journal is left byte-identical. This is the
+    # whole-document validation leg of the append's conjunction (§3.3 X1);
+    # it sits at the single write choke point so that EVERY splice path
+    # (the history append, the counter, the quarantine, the txn fields)
+    # inherits it.
+    local verdict
+    verdict="$(_js_verdict_of_content "$json")"
+    if [ "$verdict" != "ok" ]; then
+        _log "WARN: journal update refused — $jp: the journal's verdict is '$verdict' (not 'ok') — a journal with trailing bytes, a torn body or an unbalanced body is NEVER a write target; the journal is left untouched"
+        return 1
+    fi
     case "$json" in
         *"$field"*) ;;
         *) return 1 ;;
@@ -1115,6 +1330,18 @@ _js_journal_update() {
     # quote; the composite case walks the bracket depth to the first
     # top-level `,` / `}` / `]`. Both are the replaced loops' rules,
     # byte-for-byte.
+    #
+    # THE COMPOSITE BRANCH IS NOW STRING-AWARE (the 2026-12-01T03:16:18Z
+    # fix — plan §3.1): the old walk counted EVERY bracket, so a `,`/`}`/`]`
+    # inside a string value could terminate the old value's extent early
+    # and a bracket inside a string could move the depth — the extent of
+    # the splice could be mis-computed on exactly the class that produced
+    # the incident. It now splits ONCE on the quote boundaries and visits
+    # only the OUTSIDE-string segments (the validator's escape-parity
+    # idiom), so the terminator is the first top-level `,`/`}`/`]` OUTSIDE
+    # a string literal. EOF inside a string literal ⇒ the old value's
+    # extent is UNKNOWN ⇒ the scan REFUSES (never a truncated extent is
+    # spliced back into the journal).
     _js_awk_rc_begin
     tail="$(_js_awk_bounded '
         BEGIN { buf = ""; first = 1 }
@@ -1146,26 +1373,55 @@ _js_journal_update() {
                 if (found) start = pos + 2    # the closing quote is consumed
                 else start = n + 1            # unterminated: everything consumed
             } else {
-                # COMPOSITE VALUE — VECTORIZED (the _js_json_sub idiom):
-                # split the value ONCE on the structural characters and
-                # visit only those (~3 per history entry, never a
+                # COMPOSITE VALUE — VECTORIZED + STRING-AWARE (the
+                # _js_json_sub idiom): split ONCE on the quote boundaries
+                # and on the structural characters, and visit only the
+                # OUTSIDE-string segments (~3 per history entry, never a
                 # per-byte walk). The terminator is NOT consumed (the
                 # replaced loop broke on it); EOF ⇒ the tail is empty.
-                tn = split(buf, seg, "[],{}[]")
-                pos = length(seg[1])
+                ns = split(buf, q, "\"")
+                st = 0
+                qpos = 1
                 depth = 0
                 start = n + 1
-                for (j = 1; j < tn; j++) {
-                    pos++
-                    c = substr(buf, pos, 1)
-                    if (c == "{" || c == "[") depth++
-                    else if (c == "}" || c == "]") {
-                        if (depth == 0) { start = pos; break }
-                        depth--
-                    } else if (c == ",") {
-                        if (depth == 0) { start = pos; break }
+                done = 0
+                for (p = 1; p <= ns && done == 0; p++) {
+                    if (st == 0) {
+                        t = q[p]
+                        tn = split(t, br, "[],{}[]")
+                        pos = length(br[1])
+                        for (j = 1; j < tn; j++) {
+                            pos++
+                            c = substr(t, pos, 1)
+                            if (c == "{" || c == "[") depth++
+                            else if (c == "}" || c == "]") {
+                                if (depth == 0) { start = qpos + pos - 1; done = 1; break }
+                                depth--
+                            } else if (c == ",") {
+                                if (depth == 0) { start = qpos + pos - 1; done = 1; break }
+                            }
+                            pos += length(br[j + 1])
+                        }
                     }
-                    pos += length(seg[j + 1])
+                    if (p < ns) {
+                        if (st == 1) {
+                            t = q[p]
+                            if (match(t, /\\+$/) > 0 && RLENGTH % 2 == 1) {
+                                ;  # escaped quote — the literal continues
+                            } else {
+                                st = 0
+                            }
+                        } else {
+                            st = 1
+                        }
+                    }
+                    qpos += length(q[p]) + 1
+                }
+                if (st == 1 && done == 0) {
+                    # X1(b): EOF INSIDE A STRING LITERAL ⇒ the extent of
+                    # the old value is UNKNOWN ⇒ the scan REFUSES. Never extend
+                    # the extent to EOF.
+                    exit 1
                 }
             }
             printf "%s", substr(buf, start)
@@ -1173,10 +1429,18 @@ _js_journal_update() {
     ' <<<"$rest")" || arc=$?
     _js_awk_rc_end
     if [ "$arc" -ne 0 ]; then
-        # The SCANNER was UNAVAILABLE (awk missing / wedged): the extent
-        # of the old value is UNKNOWN, so the splice is REFUSED — a wrong
-        # extent would truncate or corrupt the journal.
-        _log "WARN: journal update refused — $jp: the value scanner is UNAVAILABLE (awk rc=$_JS_LAST_AWK_RC); the journal is left untouched"
+        if [ "$arc" -eq 2 ]; then
+            # The SCANNER was UNAVAILABLE (awk missing / wedged): the extent
+            # of the old value is UNKNOWN, so the splice is REFUSED — a
+            # wrong extent would truncate or corrupt the journal.
+            _log "WARN: journal update refused — $jp: the value scanner is UNAVAILABLE (awk rc=$_JS_LAST_AWK_RC); the journal is left untouched"
+        else
+            # The scan ran and returned a CONTENT verdict: the old value's
+            # extent could not be determined (EOF inside a string literal ⇒
+            # the candidate is TRUNCATED ⇒ REFUSE, X1(b)). The journal is
+            # left untouched.
+            _log "WARN: journal update refused — $jp: the old value's extent could NOT be determined (awk rc=$_JS_LAST_AWK_RC — a CONTENT verdict: EOF inside a string literal => the candidate is TRUNCATED => REFUSE, X1(b)); the journal is left untouched"
+        fi
         return 1
     fi
     out="$head: $raw$tail"
@@ -1186,8 +1450,38 @@ _js_journal_update() {
 
 # _js_history_append <path> <event> <detail> — append {ts,event,detail} to
 # history (newest last, D4).
+#
+# THE APPEND IS GUARDED BY A CONJUNCTION (plan §3.3 X1 — the `%]` guard
+# ALONE IS INSUFFICIENT: a prefix+fragment slice may itself end with `]`):
+#   (1) the STRING-AWARE extractor (the extent cannot overrun — the
+#       2026-12-01T03:16:18Z root cause);
+#   (2) the `]` guard (the extracted history ends with `]`);
+#   (3) the whole-document validation (the journal's verdict is exactly
+#       `ok` — `ok-with-trailing-bytes` / `truncated` / `unbalanced` all
+#       REFUSE the append loudly).
+# All three must hold; otherwise NOTHING is written. This is what makes the
+# 2026-12-01T03:16:18Z shape unreachable from the append path.
+#
+# FIX 5 (plan §3.3b): the launcher-side SIZE GUARD covers the APPEND path
+# too (it used to cover only the rollback branch — the exact write it
+# exists to prevent), and it measures BYTES (the unit its threshold is
+# denominated in — G14).
 _js_history_append() {
-    local jp="$1" event="$2" detail="$3" json hist new rc=0
+    local jp="$1" event="$2" detail="$3" json hist new rc=0 verdict hverdict
+    local jbytes jguard
+    # ── FIX 5 — the size guard covers the APPEND path (measured in BYTES) ──
+    jbytes="$(_js_file_bytes "$jp")"
+    jguard="${SWEEP_JOURNAL_SIZE_GUARD_BYTES}"
+    case "$jguard" in
+        ''|*[!0-9]*)
+            _log "WARN: journal history append REFUSED — $jp: SWEEP_JOURNAL_SIZE_GUARD_BYTES='${SWEEP_JOURNAL_SIZE_GUARD_BYTES}' is not a plain integer — substituting the documented default (98304); fix the .env"
+            jguard=98304
+            ;;
+    esac
+    if [ "$jbytes" -ge "$jguard" ]; then
+        _log "WARN: journal history append REFUSED — $jp: journal size=${jbytes}B ≥ guard=${jguard}B (the launcher-side size guard) — the append is REFUSED (a write past the bound is never written; the journal is left byte-identical; in this regime the daemon-side closer is the only automatic writer)"
+        return 1
+    fi
     _js_awk_rc_begin
     json="$(_js_journal_read "$jp")" || rc=$?
     _js_awk_rc_end
@@ -1211,6 +1505,38 @@ _js_history_append() {
         # HISTORY ARRAY with this one row. Refuse: the history is left
         # untouched.
         _log "WARN: journal history append REFUSED — $jp: the extractor is UNAVAILABLE (awk rc=$_JS_LAST_AWK_RC); the history array is left untouched (an empty read would have replaced it)"
+        return 1
+    fi
+    if [ "$rc" -ne 0 ]; then
+        # The extraction returned a CONTENT verdict: the key is absent, the
+        # value is not an array, or the candidate is TRUNCATED mid-string
+        # (X1(b) — the extractor refuses an EOF-inside-a-string value). Any
+        # of them means the history array could NOT be read: an empty
+        # extraction is indistinguishable from "the history is gone", and
+        # the append below would then REPLACE THE WHOLE HISTORY ARRAY with
+        # this one row. Refuse loudly; the history is left untouched.
+        _log "WARN: journal history append REFUSED — $jp: the history array could NOT be extracted (rc=1: the key is absent, the value is not an array, or the candidate is TRUNCATED mid-string — X1(b)); the history array is left untouched (an empty read would have replaced it)"
+        return 1
+    fi
+    # ── (3) the whole-document validation ──
+    verdict="$(_js_verdict_of_content "$json")"
+    if [ "$verdict" != "ok" ]; then
+        _log "WARN: journal history append REFUSED — $jp: the journal's verdict is '$verdict' (not 'ok') — a journal with trailing bytes, a torn body or an unbalanced body is NEVER a write target; the history array is left untouched"
+        return 1
+    fi
+    # ── (2) the `]` guard ──
+    case "$hist" in
+        *"]") : ;;
+        *)
+            _log "WARN: journal history append REFUSED — $jp: the extracted history does NOT end with ']' — the extent is not the history array (this guard ALONE is insufficient: a prefix+fragment slice can itself end with ']' — the guarantee is the CONJUNCTION: string-aware extractor ∧ the ']' guard ∧ the whole-document validation); the history array is left untouched"
+            return 1
+            ;;
+    esac
+    # ── the extracted history must be STRUCTURALLY CLOSED (asserted, not
+    #    assumed — the extractor guarantees it; the writer verifies it) ──
+    hverdict="$(_js_verdict_of_content "$hist")"
+    if [ "$hverdict" != "ok" ]; then
+        _log "WARN: journal history append REFUSED — $jp: the extracted history is not structurally closed (verdict='$hverdict') — the history array is left untouched"
         return 1
     fi
     if [ -z "$hist" ] || [ "$hist" = "[]" ]; then
@@ -3548,7 +3874,15 @@ _js_sweep_flipped_disposition() {
     prev="$(_js_json_field "$json" "previous" 2>/dev/null)" || prev=""
     run_id="$(_js_serving_txn_identity "$inf" "$target")"
     # ── the launcher-side size guard (AM-P2-5) ──
-    jsize="${#json}"
+    # FIX 5 / G14: the threshold is denominated in BYTES, so the size is
+    # measured in BYTES — `wc -c` on the journal FILE. The old
+    # `jsize="${#json}"` was a CHARACTER count compared against a BYTE
+    # threshold: at the incident's composition it under-reported by 426 B
+    # (173 562 chars vs a 173 988-byte file), which made the effective
+    # threshold composition-DEPENDENT under a label that says "B". The
+    # byte-correct pattern already exists one file over (lib.sh measures
+    # the journal with `wc -c` against the SAME constant).
+    jsize="$(_js_file_bytes "$journal")"
     # M1 (cycle-2 tidier, COUNCIL-CORRECTED shape) — validate the knob
     # LOUDLY before the test, and on invalid SUBSTITUTE THE DOCUMENTED
     # DEFAULT (98304), never skip: the pre-fix `[ ... ] 2>/dev/null`
@@ -4131,7 +4465,10 @@ _journal_sweep() {
     #
     # Below the guard the behaviour is BYTE-IDENTICAL to the pre-fix
     # behaviour (the clear still happens, with the same history row).
-    local pjsize="${#json}" pjguard="${SWEEP_JOURNAL_SIZE_GUARD_BYTES}"
+    # FIX 5 / G14: BYTES, not characters — the threshold's unit (the same
+    # correction as the flipped branch above).
+    local pjsize pjguard="${SWEEP_JOURNAL_SIZE_GUARD_BYTES}"
+    pjsize="$(_js_file_bytes "$journal")"
     case "$pjguard" in
         ''|*[!0-9]*)
             _log "WARN: journal sweep: SWEEP_JOURNAL_SIZE_GUARD_BYTES='${SWEEP_JOURNAL_SIZE_GUARD_BYTES}' is not a plain integer — substituting the documented default (98304); fix the .env"

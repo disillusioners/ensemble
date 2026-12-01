@@ -2419,12 +2419,14 @@ assert_contains "13e missing key → rc=1" "rc=1" "$(_jsf_sub '{"a":{}}' nope)"
 assert_contains "13e scalar value → rc=1" "rc=1" "$(_jsf_sub '{"a":1}' a)"
 assert_contains "13e null value → rc=1" "rc=1" "$(_jsf_sub '{"a":null}' a)"
 assert_contains "13e spaced form tolerated" '[1,2]rc=0' "$(_jsf_sub '{"history" :  [1,2]}' history | tr -d '\n')"
-# The string-blind depth walk is PRESERVED DELIBERATELY (the replaced loop
-# never tracked string context either): a brace inside the TARGET's string
-# still terminates the extraction. Pin it — changing it would change
-# verdicts on existing journals.
-assert_eq "13e quirk preserved: brace-in-string terminates walk" \
-    '{"x":"y}rc=0' "$(_jsf_sub '{"a":{"x":"y}z"},"b":1}' a | tr -d '\n')"
+# The string-aware depth walk (the 2026-12-01T03:16:18Z fix — plan §3.1 /
+# X1): a brace inside the TARGET's string does NOT terminate the
+# extraction. The old behaviour was a DELIBERATE quirk ("string context is
+# NOT tracked … pinned by the tests"); it is INVERTED here and its pin is
+# inverted with it. INVERTED, not deleted (a deleted pin is a lost
+# regression; an inverted pin is the F2 regression).
+assert_eq "13e string-aware: a brace inside a string does NOT terminate the walk" \
+    '{"x":"y}z"}rc=0' "$(_jsf_sub '{"a":{"x":"y}z"},"b":1}' a | tr -d '\n')"
 
 # ─── 13f. perf gate: ~250 KB journal validates well inside 2 s (R6c) ───────
 section "js journal read: 250KB perf gate"
@@ -2833,10 +2835,16 @@ JSG_A_SIZE="$(wc -c < "$JSG_A/releases/state.json" | tr -d ' ')"
 JSG_A_LOG="$(_js_run_log "$JSG_A")"
 assert_contains "14a over-threshold: the CONSERVATIVE DEFER WARN fires" \
     "CONSERVATIVE DEFER" "$JSG_A_LOG"
-assert_contains "14a over-threshold: the defer row is journaled (the write-once HOLD)" \
+# FIX 5 (pin 10 of §5.3): the append-path guard REFUSES the append at
+# or over the threshold — the defer row is NOT journaled and the journal
+# stays byte-identical. The write-once hold is trivially satisfied (the
+# row is never written, so it can never be written twice). The defer
+# decision itself (CONSERVATIVE DEFER) is unchanged — the guard refuses
+# the WRITE, not the DISPOSITION (G13).
+assert_not_contains "14a over-threshold: the defer row is NOT journaled (the append-path guard refuses)" \
     '"event":"sweep_deferred"' "$(_js_journal "$JSG_A")"
-assert_contains "14a over-threshold: the defer row carries the size-guard reason" \
-    "journal-size-guard" "$(_js_journal "$JSG_A")"
+assert_eq "14a over-threshold: the journal is BYTE-IDENTICAL (the append is refused)" \
+    "$JSG_A_SIZE" "$(wc -c < "$JSG_A/releases/state.json" | tr -d ' ')"
 assert_contains "14a over-threshold: the txn stays OPEN" \
     '"owner_pid":999999' "$(_js_journal "$JSG_A")"
 assert_eq "14a over-threshold: NO rollback (the current symlink is untouched)" \
@@ -2850,8 +2858,8 @@ assert_eq "14a over-threshold: the cooldown is NOT armed" \
 # rides on — a broken hand-off would double the row (and, at this size,
 # double the boot-path write cost).
 _js_run_log "$JSG_A" >/dev/null 2>&1
-assert_eq "14a over-threshold: the defer row is written ONCE (write-once)" \
-    "1" "$(printf '%s' "$(_js_journal "$JSG_A")" | grep -o '"event":"sweep_deferred"' | wc -l | tr -d ' ')"
+assert_eq "14a over-threshold: the defer row stays at ZERO rows (the append is refused; the write-once hold is trivially satisfied)" \
+    "0" "$(printf '%s' "$(_js_journal "$JSG_A")" | grep -o '"event":"sweep_deferred"' | wc -l | tr -d ' ')"
 
 # ── 14b. over-threshold, FORCED OVERRUN → REFUSE TO ACT (no journal write) ─
 JSG_B="$JS_TEST_DIR/sg-b"; _js_fixture "$JSG_B"; _js_seed_big "$JSG_B" "$STALE_TS" true
@@ -2984,6 +2992,70 @@ if [ "$(_env_strip_value_body "$LAUNCHER")" = "$(_env_strip_value_body "$LP_TEST
 else
     _pass
 fi
+
+# ─── 13z. the F2 defect class + the verdict token surface (2026-12-01 fix) ──
+section "js json sub: the F2 defect class (unclosed bracket inside a quoted string)"
+F2A_DIR="$JSF_TEST_DIR/f2"
+mkdir -p "$F2A_DIR"
+F2A="$F2A_DIR/f2a.json"
+F2B="$F2A_DIR/f2b.json"
+printf '%s' '{"current":"v1","previous":null,"in_flight":null,"quarantined":[],"history":[{"ts":"2026-11-20T16:29:03Z","event":"sweep","detail":"pending_op run_id=r-00000000-0000-0000-0000-000000000000 closed by reconcile: terminal event '"'"'executor_exit'"'"' at 2026-11-20T16:29:03Z (run_id=r-00000000-0000-0000-0000-000000000000 pid=0 exit_code=-1 argv=['"'"'bash'"'"', '"'"'/synthetic/scripts/upgra)"}],"rollback_window_count":{"24h":0,"window_start":null}}' > "$F2A"
+printf '%s' '{"current":"v1","previous":null,"in_flight":null,"quarantined":[],"history":[{"ts":"2026-11-20T16:29:03Z","event":"sweep","detail":"pending_op run_id=r-00000000-0000-0000-0000-000000000000 closed by reconcile: terminal event '"'"'executor_exit'"'"' at 2026-11-20T16:29:03Z (run_id=r-00000000-0000-0000-0000-000000000000 pid=0 exit_code=-1 argv=['"'"'bash'"'"', '"'"'/synthetic/scripts/upgra)}],"rollback_window_count":{"24h":0,"window_start":null}}' > "$F2B"
+assert_eq "F2-a fixture byte count (429)" "429" "$(wc -c < "$F2A" | tr -d ' ')"
+assert_eq "F2-b fixture byte count (428)" "428" "$(wc -c < "$F2B" | tr -d ' ')"
+assert_eq "F2-a fixture sha256" "605da85bedd1adffd7271e10d18dcb89bdae362dcab1a3d0d2de3920ad62363c" "$(shasum -a 256 "$F2A" | awk '{print $1}')"
+assert_eq "F2-b fixture sha256" "247e3e0910d9f0d5d834b13d85c48d3592ba84d203bab4e070f0b3f12d4c2dbc" "$(shasum -a 256 "$F2B" | awk '{print $1}')"
+
+# F2-a: the string-aware extractor returns the CORRECT extent (298 bytes) with rc 0.
+F2A_JSON="$(cat "$F2A")"
+F2A_SUB_OUT="$(_jsf_sub "$F2A_JSON" history)"
+F2A_SUB_RC="$(printf '%s' "$F2A_SUB_OUT" | grep -o 'rc=[0-9]*' | head -1 | cut -d= -f2)"
+assert_eq "F2-a extractor rc=0" "0" "${F2A_SUB_RC:-?}"
+F2A_EXTENT_BYTES="$(printf '%s' "$F2A_SUB_OUT" | sed 's/rc=[0-9]*$//' | wc -c | tr -d ' ')"
+assert_eq "F2-a string-aware extent is 298 bytes (NOT the 353-byte overrun)" "298" "$F2A_EXTENT_BYTES"
+
+# F2-b: the extractor REFUSES (rc 1, EMPTY stdout) — EOF inside a string literal.
+F2B_JSON="$(cat "$F2B")"
+F2B_PROBE_FILE="$F2A_DIR/f2b.out"
+F2B_RC="$(_jsf_sub_probe "$F2B_JSON" history "$F2B_PROBE_FILE")"
+assert_eq "F2-b extractor rc=1 (refused)" "1" "$F2B_RC"
+assert_eq "F2-b extractor EMPTY stdout (no truncated emission)" "0" "$(wc -c < "$F2B_PROBE_FILE" | tr -d ' ')"
+F2B_STDERR="$( ( . "$LAUNCHER"; _js_json_sub "$F2B_JSON" history ) 2>&1 >/dev/null )"
+assert_contains "F2-b extractor emits the distinct X1(b) WARN" "X1(b)" "$F2B_STDERR"
+
+# ─── the verdict token surface (the five tokens) ──────────────────────────
+section "js journal verdict: the five-token surface"
+printf '%s' '{"a":1}' > "$F2A_DIR/v_ok.json"
+assert_eq "verdict token: ok" "ok" "$( ( . "$LAUNCHER"; _js_journal_verdict "$F2A_DIR/v_ok.json" ) )"
+printf '%s' '{"a":1}{"b":2}' > "$F2A_DIR/v_trailing.json"
+assert_eq "verdict token: ok-with-trailing-bytes" "ok-with-trailing-bytes" "$( ( . "$LAUNCHER"; _js_journal_verdict "$F2A_DIR/v_trailing.json" ) )"
+printf '%s' '{"a":"unterminated' > "$F2A_DIR/v_trunc.json"
+assert_eq "verdict token: truncated (EOF in string)" "truncated" "$( ( . "$LAUNCHER"; _js_journal_verdict "$F2A_DIR/v_trunc.json" ) )"
+printf '%s' '{"a":{"b":1' > "$F2A_DIR/v_unbal.json"
+assert_eq "verdict token: unbalanced" "unbalanced" "$( ( . "$LAUNCHER"; _js_journal_verdict "$F2A_DIR/v_unbal.json" ) )"
+printf 'a\000b' > "$F2A_DIR/v_nul.json"
+assert_eq "verdict token: unavailable (NUL bytes)" "unavailable" "$( ( . "$LAUNCHER"; _js_journal_verdict "$F2A_DIR/v_nul.json" ) )"
+assert_eq "verdict token: unavailable (absent file)" "unavailable" "$( ( . "$LAUNCHER"; _js_journal_verdict "$F2A_DIR/does-not-exist.json" ) )"
+
+# ─── the read tolerates the trailing-bytes class (rc 0) with a LOUD WARN ──
+section "js journal read: trailing-bytes class tolerated (rc 0) + WARN"
+TRAIL_RC="$( ( . "$LAUNCHER"; _js_journal_read "$F2A_DIR/v_trailing.json" >/dev/null 2>&1; echo $? ) )"
+assert_eq "read rc=0 on the trailing-bytes class (tolerated)" "0" "$TRAIL_RC"
+TRAIL_STDERR="$( ( . "$LAUNCHER"; _js_journal_read "$F2A_DIR/v_trailing.json" >/dev/null ) 2>&1 )"
+assert_contains "read emits a LOUD WARN on the trailing-bytes class" "ok-with-trailing-bytes" "$TRAIL_STDERR"
+
+# ─── the append-path guard (FIX 5): an append on a non-ok journal is refused ──
+section "js history append: the append-path guard (FIX 5)"
+APPEND_REFUSE_DIR="$JSF_TEST_DIR/apprefuse"; mkdir -p "$APPEND_REFUSE_DIR/releases"
+printf '%s' '{"current":"v1","previous":null,"in_flight":null,"quarantined":[],"history":[],"rollback_window_count":{"24h":0,"window_start":null},"cooldown_until":null}{"x":1}' > "$APPEND_REFUSE_DIR/releases/state.json"
+APPEND_BEFORE="$(shasum -a 256 "$APPEND_REFUSE_DIR/releases/state.json" | awk '{print $1}')"
+APPEND_RC="$( ( . "$LAUNCHER"; _js_history_append "$APPEND_REFUSE_DIR/releases/state.json" evt det 2>&1; echo "rc=$?" ) )"
+assert_contains "append refused on a non-ok journal (rc=1)" "rc=1" "$APPEND_RC"
+APPEND_AFTER="$(shasum -a 256 "$APPEND_REFUSE_DIR/releases/state.json" | awk '{print $1}')"
+assert_eq "append refused: the journal is BYTE-IDENTICAL" "$APPEND_BEFORE" "$APPEND_AFTER"
+
+# cleanup the new fixtures
+rm -rf "$F2A_DIR" "$APPEND_REFUSE_DIR" 2>/dev/null
 
 # ─── cleanup ────────────────────────────────────────────────────────────────
 rm -rf "$ENV_TEST_DIR" "$STATE_TEST_DIR" "$JS_TEST_DIR" \
