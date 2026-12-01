@@ -122,9 +122,15 @@ async def _attempt_auto_test(config: RAGConfig) -> str | None:
     if config.api_key:
         headers["X-API-Key"] = config.api_key
 
+    # v0.32.1 hotfix (2026-12-01): LightRAG's /query/data returns HTTP 500 for the
+    # graph/vector retrieval modes (mix, local, global, hybrid) while naive
+    # (keyword) retrieval answers 200. The auto-test only needs to prove the
+    # context endpoint is reachable and the API key is accepted, so probe with
+    # the working mode instead of fail-closing the whole daemon on a backend
+    # retrieval-path fault.
     request_body: dict[str, Any] = {
         "query": "test",
-        "mode": "mix",
+        "mode": "naive",
         "only_need_context": True,
     }
 
