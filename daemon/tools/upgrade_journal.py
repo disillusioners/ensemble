@@ -1762,13 +1762,19 @@ def journal_quarantined_contains(data: dict[str, Any], version: str) -> bool:
 #
 #   {"captured_previous": "<ver>"|null, "displaced_version": "<ver>"|null,
 #    "target": "<ver>"|null, "run_id": "<str>"|null, "started_at": "<iso>"|null,
-#    "quarantined": ["<ver>", ...],
+#    "quarantined": ["<ver>", ...] | null,
 #    "closure": null | {"closed_at": "<iso>", "actor": "<module.function>",
 #                       "verdict": "green"|"unhealthy"|"unobserved"|"unflipped",
 #                       "resolved_target": "<ver>"|null,
 #                       "requested": "rollback"|"none"}}
 #
-# ``closure`` is OPTIONAL (absent ≡ null).  Every other key is always
+# ``closure`` is OPTIONAL (absent ≡ null).  ``quarantined`` is REQUIRED as
+# a KEY but its value may be ``null``: null means the quarantine state is
+# UNKNOWN (the shell publisher renders UNKNOWN as null), and a written
+# document PRESERVES that null verbatim — coercing it to [] would launder
+# UNKNOWN into "not quarantined", the fail-OPEN direction (Opt 11 /
+# §3.5.1d).  Every reader treats a null exactly as an absent key ⇒
+# "unknown" / halt ``sidecar_unknown``.  All the other keys are always
 # present on a written document (a missing one is normalised to its null
 # default by :func:`write_rollback_facts`).
 #
@@ -1926,14 +1932,16 @@ def _validate_rollback_facts(facts: Any) -> dict[str, Any]:
     """Validate + normalise a facts document (schema-STRICT on write).
 
     REFUSED (ValueError): a non-object root, an UNKNOWN key, a version
-    field that is neither a string nor null, a ``quarantined`` value that
-    is not a list of strings, a malformed closure.
+    field that is neither a string nor null, a MISSING ``quarantined``
+    key, a ``quarantined`` value that is neither a list of strings nor
+    null, a malformed closure.
 
-    NORMALISED (never refused): a MISSING key (filled with its null/empty
-    default) and an empty string (folded to null).  The strictness the
-    plan asks for is on the UNKNOWN key — a missing null field must not
-    make a legitimate close un-writable, and the shell lane's publisher
-    may legitimately omit a null field.
+    NORMALISED (never refused): a missing OPTIONAL key (``closure``) and
+    an empty string in the string fields (folded to null).  The
+    strictness the plan asks for is on the UNKNOWN key and on the
+    quarantine state: ``quarantined`` is REQUIRED, and a PRESENT null is
+    PRESERVED as null — an UNKNOWN quarantine state must never be
+    laundered into "not quarantined" (Opt 11 / §3.5.1d).
     """
     if not isinstance(facts, dict):
         raise ValueError(
@@ -1982,26 +1990,34 @@ def _validate_rollback_facts(facts: Any) -> dict[str, Any]:
         )
     quarantined = facts.get("quarantined")
     if quarantined is None:
-        quarantined = []
-    if not isinstance(quarantined, list):
-        raise ValueError(
-            "rollback facts 'quarantined' must be a list of version "
-            "strings — refused"
-        )
-    clean_q: list[str] = []
-    for item in quarantined:
-        if not isinstance(item, str):
+        # PRESERVED as JSON null — NEVER coerced to [].  Null means the
+        # quarantine state is UNKNOWN (plan Opt 11 / §3.5.1d: UNKNOWN ⇒
+        # HALT, fail closed), and coercing it here would LAUNDER the
+        # unknown state into "not quarantined" — the fail-OPEN direction.
+        # The shell publisher renders UNKNOWN as null, so the two lanes
+        # must agree on this byte form; every reader treats null exactly
+        # as an absent key (⇒ "unknown" / halt sidecar_unknown).
+        out["quarantined"] = None
+    else:
+        if not isinstance(quarantined, list):
             raise ValueError(
-                "rollback facts 'quarantined' must contain only strings — "
-                "refused"
+                "rollback facts 'quarantined' must be a list of version "
+                "strings or null — refused"
             )
-        text = item.strip()
-        if text:
-            clean_q.append(text)
-    # the bounded list: DROP-OLDEST (the newest entries survive)
-    if len(clean_q) > ROLLBACK_FACTS_QUARANTINE_CAP:
-        clean_q = clean_q[-ROLLBACK_FACTS_QUARANTINE_CAP:]
-    out["quarantined"] = clean_q
+        clean_q: list[str] = []
+        for item in quarantined:
+            if not isinstance(item, str):
+                raise ValueError(
+                    "rollback facts 'quarantined' must contain only strings — "
+                    "refused"
+                )
+            text = item.strip()
+            if text:
+                clean_q.append(text)
+        # the bounded list: DROP-OLDEST (the newest entries survive)
+        if len(clean_q) > ROLLBACK_FACTS_QUARANTINE_CAP:
+            clean_q = clean_q[-ROLLBACK_FACTS_QUARANTINE_CAP:]
+        out["quarantined"] = clean_q
     if "closure" in facts:
         closure = facts.get("closure")
         out["closure"] = (
@@ -2555,11 +2571,16 @@ def _sidecar_hook_commit(
         if not isinstance(quarantined, list):
             return
         side_q = facts.get("quarantined")
-        side_list = side_q if isinstance(side_q, list) else []
-        if sorted(str(v) for v in side_list) == sorted(
+        if isinstance(side_q, list) and sorted(str(v) for v in side_q) == sorted(
             str(v) for v in quarantined
         ):
             return  # the sets agree ⇒ nothing to write
+        # A sidecar carrying quarantined:null (UNKNOWN) IS rewritten here:
+        # the journal parse succeeded (this hook only runs on a landed
+        # write), so the journal's quarantined[] IS the record and the
+        # UNKNOWN state can be legitimately resolved to it.  What the hook
+        # must never do is the reverse — write a null/absent quarantine
+        # state over a known one.
         refreshed = dict(facts)
         refreshed["quarantined"] = [str(v) for v in quarantined]
         write_rollback_facts(install_dir, refreshed)
