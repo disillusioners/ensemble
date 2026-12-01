@@ -3,38 +3,158 @@
 The wrapper is the production envelope: it verifies the pinned git object,
 verifies the blob sha256, and only THEN runs the detector.  It must FAIL
 CLOSED on every guard.
+
+CREDENTIAL/DB HAZARD — THE ENVIRONMENT CONTRACT (2026-12-01 amendment)
+----------------------------------------------------------------------
+This suite NEVER reads a live-shaped path and NEVER carries real secret
+material into a subprocess:
+
+* NO test resolves a sibling live-install ``.env`` (a live-shaped path
+  carrying dozens of real credential keys).  Reading it from a unit test is
+  the TOPOLOGY-IS-NOT-IDENTITY defect class: a suite that only passes where
+  the live install exists is not a unit test (the house's 2026-10-12
+  precedent: two live-install deletions came from an unfenced live-shape
+  fixture).  An AST guard below
+  (``test_no_live_shaped_path_or_prod_name_in_this_module``) makes that
+  refusal STRUCTURAL: no string literal in this module may name a live
+  install path, a production db, or a real secret key.
+* The five fail-closed tests run with NO credentials AT ALL — that is the
+  point of a fail-closed test; they inherit nothing.
+* The wrapper's happy-path plumbing is proven with a JSON-printing STUB —
+  no database, no credentials.
+* The DB-touching leg (``test_good_run_against_a_real_db_is_opt_in_and_fenced``)
+  is EXPLICITLY OPT-IN (``ENSEMBLE_DETECTOR_E2E_DB_URL`` +
+  ``ENSEMBLE_DETECTOR_E2E_DB_NAME``) and goes through the detector's OWN
+  fence (refuse-before-connect + ``current_database()`` re-verify), so a
+  target that is not explicitly allowed cannot be reached.  It SKIPS by
+  default; the plain-clone topology (no sibling install) is a SUPPORTED way
+  to run this suite — everything above the opt-in leg is topology-independent.
+
+THE RECEIPT: an autouse fixture prints a one-line environment receipt
+(topology / credentials source / DB reached or not) so "green" can never
+again be read as "green against prod".
 """
 
 from __future__ import annotations
 
+import ast
+import collections
 import json
 import os
-import shutil
 import subprocess
-import tempfile
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WRAPPER = REPO_ROOT / "scripts" / "maintenance" / "run_disk_inflight_detector.sh"
 PINNED_SHA = "43d4a57a5ad2d9b8bd09cd4805fbc2075befecdc"
 PINNED_BLOB = "7b7951c03592992f3e2a49202a8f97a373e361e91033b3615b97b9c4b3200f73"
 
+# The ONLY db name the default (non-opt-in) suite may name.  It cannot exist.
+FAKE_DB = "ensemble_fake"
+FAKE_HOST = "127.0.0.1"   # loopback, port 1 below: instant ECONNREFUSED, never a live hop
 
-def _live_env() -> dict[str, str]:
-    env = dict(os.environ)
-    for line in (REPO_ROOT.parent / "agents-ensemble" / ".env").read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        env[k.strip()] = v.strip().strip('"').strip("'")
+#: credential-bearing variables scrubbed ONE BY ONE (bash does not glob env
+#: names — ``env -u POSTGRES_*`` is a silent NO-OP, house convention).
+CREDENTIAL_ENV_KEYS = (
+    "DATABASE_URL", "DATABASE_URL_POSTGRES",
+    "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+    "POSTGRES_USER", "POSTGRES_PASSWORD",
+    "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGOPTIONS",
+    "PGSSLPASSWORD", "PGPASSFILE", "PGSERVICEFILE",
+)
+
+OPT_IN_URL_VAR = "ENSEMBLE_DETECTOR_E2E_DB_URL"
+OPT_IN_NAME_VAR = "ENSEMBLE_DETECTOR_E2E_DB_NAME"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Environment receipt (amendment (e))
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _environment_receipt() -> dict[str, str]:
+    """Name the environment this suite runs in — target / credentials / DB.
+
+    So "green" can never again be read as "green against prod": the receipt
+    is printed by the autouse fixture below and asserted by the opt-in DB
+    leg BEFORE it runs.
+    """
+    if os.environ.get(OPT_IN_URL_VAR):
+        creds = f"OPT-IN ({OPT_IN_URL_VAR})"
+        db = f"reached, fenced to {os.environ.get(OPT_IN_NAME_VAR, '<unset>')!r}"
+    else:
+        creds = "synthetic-only (no live credential material)"
+        db = "NOT reached (no DB leg ran)"
+    return {
+        "topology": f"in-tree worktree at {REPO_ROOT} (no sibling-install read)",
+        "credentials": creds,
+        "db": db,
+    }
+
+
+@pytest.fixture(autouse=True)
+def _print_environment_receipt():
+    receipt = _environment_receipt()
+    print(
+        "[ENV RECEIPT] topology={topology} | credentials={credentials} | db={db}".format(
+            **receipt
+        )
+    )
+    yield
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Credential environments (amendment (a)+(b))
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _scrub_credentials(base: dict[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ if base is None else base)
+    for key in CREDENTIAL_ENV_KEYS:
+        env.pop(key, None)  # per-variable — never a glob idiom
+    return env
+
+
+def _no_credentials_env() -> dict[str, str]:
+    """(b) the fail-closed legs run with NO credentials at all."""
+    return _scrub_credentials()
+
+
+def _synthetic_env(tmp_path: Path) -> dict[str, str]:
+    """(a) a SYNTHETIC credential environment — fake host, fake db, fake
+    password, FAKE HOME.  No real secret material reaches the subprocess."""
+    env = _scrub_credentials()
+    fake_home = tmp_path / "fake_home"
+    fake_home.mkdir(parents=True, exist_ok=True)
+    env["HOME"] = str(fake_home)
+    env["POSTGRES_HOST"] = FAKE_HOST
+    env["POSTGRES_PORT"] = "1"            # reserved port: connection refused instantly
+    env["POSTGRES_DB"] = FAKE_DB
+    env["POSTGRES_USER"] = "fake_user"
+    env["POSTGRES_PASSWORD"] = "fake_password_not_a_secret"
+    return env
+
+
+def _base_invocation_env(env: dict[str, str]) -> dict[str, str]:
+    """Pin the repo root for the wrapper subprocess; pin the interpreter ONLY
+    when this tree actually has a venv.  A plain clone (no .venv) must run
+    this suite green too — the wrapper then resolves python3 itself (its own
+    fallback chain), so hardcoding a venv path that may not exist would make
+    the suite topology-DEPENDENT again."""
+    env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
+    venv_python = REPO_ROOT / ".venv" / "bin" / "python"
+    if venv_python.exists():
+        env["ENSEMBLE_PYTHON"] = str(venv_python)
+    else:
+        env.pop("ENSEMBLE_PYTHON", None)
     return env
 
 
 def _mutate_wrapper(tmp_path: Path, **replacements: str) -> Path:
     text = WRAPPER.read_text()
     for old, new in replacements.items():
-        assert old in text, f"pattern not found: {old}"
+        changed = old in text
+        assert changed, f"pattern not found: {old}"
         text = text.replace(old, new, 1)
     out = tmp_path / "wrapper.sh"
     out.write_text(text)
@@ -42,14 +162,35 @@ def _mutate_wrapper(tmp_path: Path, **replacements: str) -> Path:
     return out
 
 
+def _run_wrapper(argv: list[str], env: dict[str, str], timeout: int = 60):
+    return subprocess.run(
+        [str(WRAPPER)] + argv, capture_output=True, text=True,
+        timeout=timeout, env=env, cwd=str(REPO_ROOT),
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Happy path — PLUMBING ONLY (stub detector; no DB, no credentials)
+# ─────────────────────────────────────────────────────────────────────────────
+
+_STUB_JSON = ('printf \'{"disk_pct": 1.0, "sustained_pct": null, "in_flight": [], '
+              '"action_needed": false, "idle_grace_s": 21600}\'')
+_DETECTOR_INVOCATION = '"$PYTHON" "$OUT_FILE.script" --allow-db "$DB_NAME" "$@" >"$OUT_FILE"'
+
+
 def test_good_run_exits_zero_and_emits_json(tmp_path):
-    """The happy path: exit 0, valid JSON, shipped grace default."""
-    env = _live_env()
-    env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
-    env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
+    """The happy path: exit 0, valid JSON, shipped grace default.
+
+    The detector invocation is replaced by a JSON-printing STUB so the
+    wrapper's PLUMBING (object verify -> blob verify -> run -> JSON validate
+    -> exit 0 -> cat) is proven with NO database and NO credentials.  The
+    real-DB end-to-end run is the OPT-IN leg below.
+    """
+    w = _mutate_wrapper(tmp_path, **{_DETECTOR_INVOCATION: f"{_STUB_JSON} >\"$OUT_FILE\""})
+    env = _base_invocation_env(_synthetic_env(tmp_path))
     r = subprocess.run(
-        [str(WRAPPER), str(REPO_ROOT), "ensemble_prod", "--no-state-write"],
-        capture_output=True, text=True, timeout=120, env=env, cwd=str(REPO_ROOT),
+        [str(w), str(REPO_ROOT), FAKE_DB, "--no-state-write"],
+        capture_output=True, text=True, timeout=60, env=env, cwd=str(REPO_ROOT),
     )
     assert r.returncode == 0, r.stderr
     payload = json.loads(r.stdout)
@@ -58,13 +199,15 @@ def test_good_run_exits_zero_and_emits_json(tmp_path):
     assert r.stderr == "" or "wrapper:" not in r.stderr
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Fail-closed guards — NO credentials at all (amendment (b))
+# ─────────────────────────────────────────────────────────────────────────────
+
 def test_absent_sha_fails_closed(tmp_path):
     """Guard (a): a non-existent commit SHA must fail closed."""
     w = _mutate_wrapper(tmp_path, **{PINNED_SHA: "0" * 40})
-    env = _live_env()
-    env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
-    env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
-    r = subprocess.run([str(w), str(REPO_ROOT), "ensemble_prod"], capture_output=True, text=True,
+    env = _base_invocation_env(_no_credentials_env())
+    r = subprocess.run([str(w), str(REPO_ROOT), FAKE_DB], capture_output=True, text=True,
                        timeout=60, env=env, cwd=str(REPO_ROOT))
     assert r.returncode == 2
     assert "pinned commit" in r.stderr
@@ -73,10 +216,8 @@ def test_absent_sha_fails_closed(tmp_path):
 def test_absent_path_fails_closed(tmp_path):
     """Guard (a): a missing path must fail closed."""
     w = _mutate_wrapper(tmp_path, **{"PINNED_PATH:=scripts/maintenance/disk_inflight_detector.py": "PINNED_PATH:=scripts/maintenance/does_not_exist.py"})
-    env = _live_env()
-    env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
-    env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
-    r = subprocess.run([str(w), str(REPO_ROOT), "ensemble_prod"], capture_output=True, text=True,
+    env = _base_invocation_env(_no_credentials_env())
+    r = subprocess.run([str(w), str(REPO_ROOT), FAKE_DB], capture_output=True, text=True,
                        timeout=60, env=env, cwd=str(REPO_ROOT))
     assert r.returncode == 2
     assert "pinned path" in r.stderr
@@ -86,35 +227,180 @@ def test_wrong_blob_hash_fails_closed(tmp_path):
     """Guard (b): a wrong blob hash must fail closed."""
     bad = "0" * 64
     w = _mutate_wrapper(tmp_path, **{PINNED_BLOB: bad})
-    env = _live_env()
-    env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
-    env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
-    r = subprocess.run([str(w), str(REPO_ROOT), "ensemble_prod"], capture_output=True, text=True,
+    env = _base_invocation_env(_no_credentials_env())
+    r = subprocess.run([str(w), str(REPO_ROOT), FAKE_DB], capture_output=True, text=True,
                        timeout=60, env=env, cwd=str(REPO_ROOT))
     assert r.returncode == 2
     assert "blob sha256 mismatch" in r.stderr
 
 
 def test_no_json_on_stdout_fails(tmp_path):
-    """Guard (d): if the detector prints nothing, the wrapper fails."""
+    """Guard (d): an EMPTY stdout must fail with ITS OWN message.
+
+    MAJOR 3: the wrapper has 10 ``exit 2`` sites; neutering the empty-stdout
+    guard used to fall through to the JSON-validity guard and stay GREEN.
+    The stderr STRING binds THIS guard to THIS site.
+    """
     # mutate the wrapper so the python runs a no-op that prints nothing
     w = _mutate_wrapper(tmp_path, **{"\"$PYTHON\" \"$OUT_FILE.script\" --allow-db": "true --"})
-    env = _live_env()
-    env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
-    env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
-    r = subprocess.run([str(w), str(REPO_ROOT), "ensemble_prod"], capture_output=True, text=True,
+    env = _base_invocation_env(_no_credentials_env())
+    r = subprocess.run([str(w), str(REPO_ROOT), FAKE_DB], capture_output=True, text=True,
                        timeout=60, env=env, cwd=str(REPO_ROOT))
     assert r.returncode == 2
+    assert "wrapper: detector produced no output on stdout" in r.stderr
+    assert "not valid JSON" not in r.stderr, "the empty-stdout site must not fall through to the JSON guard"
+
+
+def test_non_json_stdout_fails(tmp_path):
+    """Guard (d, distinct site): a NON-JSON stdout must fail with ITS OWN
+    message — the counterpart case that keeps the two ``exit 2`` guards
+    separately bound (neutering either leaves this one RED)."""
+    w = _mutate_wrapper(tmp_path, **{_DETECTOR_INVOCATION: "echo 'not json at all' >\"$OUT_FILE\""})
+    env = _base_invocation_env(_no_credentials_env())
+    r = subprocess.run([str(w), str(REPO_ROOT), FAKE_DB], capture_output=True, text=True,
+                       timeout=60, env=env, cwd=str(REPO_ROOT))
+    assert r.returncode == 2
+    assert "wrapper: detector stdout is not valid JSON" in r.stderr
+    assert "produced no output" not in r.stderr, "the non-JSON site must not fall through to the empty-stdout guard"
 
 
 def test_missing_db_name_fails(tmp_path):
-    env = _live_env()
-    env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
-    env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
+    env = _base_invocation_env(_no_credentials_env())
     r = subprocess.run([str(WRAPPER), str(REPO_ROOT)], capture_output=True, text=True,
                        timeout=60, env=env, cwd=str(REPO_ROOT))
     assert r.returncode == 2
     assert "usage:" in r.stderr
+
+
+def test_fence_refusal_json_is_surfaced_on_stderr(tmp_path):
+    """Minor 2: a non-zero detector exit must SURFACE the refusal JSON.
+
+    The fence refuses BEFORE connecting and emits ``{"db_target": ...,
+    "error": ...}`` on stdout; the wrapper used to DISCARD OUT_FILE on a
+    non-zero rc, hiding WHY it refused.  The refusal JSON must reach stderr.
+    """
+    # synthetic ambient env resolves a target whose NAME is not the $2 the
+    # wrapper allow-lists -> the fence refuses (before any connection).
+    env = _base_invocation_env(_synthetic_env(tmp_path))
+    r = subprocess.run([str(WRAPPER), str(REPO_ROOT), FAKE_DB],
+                       capture_output=True, text=True, timeout=60, env=env,
+                       cwd=str(REPO_ROOT))
+    assert r.returncode == 2
+    # the refusal JSON is on stderr, with the resolved target named
+    assert '"error"' in r.stderr, f"refusal JSON missing from stderr: {r.stderr!r}"
+    assert FAKE_DB in r.stderr
+    assert '"db_target"' in r.stderr
+
+
+def test_trap_cleans_the_staged_script_file(tmp_path):
+    """Minor 1: the trap must clean ``"$OUT_FILE.script"`` too — it leaks to
+    $TMPDIR on HUP/INT/TERM (and after the staged-sha mismatch exit)."""
+    text = WRAPPER.read_text()
+    assert "trap 'rm -f \"$OUT_FILE\"' EXIT HUP INT TERM" in text or \
+        "trap 'rm -f \"$OUT_FILE\" \"$OUT_FILE.script\"' EXIT HUP INT TERM" in text, \
+        "the trap must remove both OUT_FILE and OUT_FILE.script"
+    assert 'trap \'rm -f "$OUT_FILE" "$OUT_FILE.script"\' EXIT HUP INT TERM' in text, (
+        "the trap must remove BOTH files: OUT_FILE and OUT_FILE.script "
+        "(the .script staging copy leaks to $TMPDIR on HUP/INT/TERM otherwise)"
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# OPT-IN DB leg (amendment (c)) — through the detector's OWN fence
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_good_run_against_a_real_db_is_opt_in_and_fenced(tmp_path):
+    """The REAL end-to-end run is EXPLICITLY OPT-IN and env-gated.
+
+    Set BOTH ``ENSEMBLE_DETECTOR_E2E_DB_URL`` (a DSN you are allowed to use)
+    and ``ENSEMBLE_DETECTOR_E2E_DB_NAME`` (the db NAME that DSN resolves to).
+    The wrapper passes ``--allow-db <NAME>`` and the extra ``--db-url``, so
+    the detector's fence refuses before connecting unless the resolved
+    target's NAME is exactly <NAME>, and re-verifies ``current_database()``
+    after connecting.  A target that is not explicitly allowed cannot be
+    reached — not even by accident.
+
+    Skips (with the receipt) when the opt-in vars are unset: the default
+    suite run reaches NO database.
+    """
+    url = os.environ.get(OPT_IN_URL_VAR)
+    name = os.environ.get(OPT_IN_NAME_VAR)
+    if not url or not name:
+        pytest.skip(
+            f"opt-in DB leg: set {OPT_IN_URL_VAR} + {OPT_IN_NAME_VAR} to run "
+            f"(default run reaches no DB). receipt={_environment_receipt()}"
+        )
+    receipt = _environment_receipt()
+    assert name in receipt["db"], "the opt-in target must be the receipt's named target"
+    env = _base_invocation_env(_scrub_credentials())
+    r = subprocess.run(
+        [str(WRAPPER), str(REPO_ROOT), name, "--no-state-write", "--db-url", url],
+        capture_output=True, text=True, timeout=120, env=env, cwd=str(REPO_ROOT),
+    )
+    assert r.returncode == 0, r.stderr
+    payload = json.loads(r.stdout)
+    assert payload["idle_grace_s"] == 21600
+    assert payload.get("db_target") == name, "the fence must report the allowed name"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Structural guards on THIS module (amendment (a)+(d), AST-level)
+# ─────────────────────────────────────────────────────────────────────────────
+
+#: Any string literal containing one of these is a live-shaped path or a
+#: production db name — FORBIDDEN in this module (the 2026-10-12 precedent:
+#: two live-install deletions came from an unfenced live-shape fixture).
+_FORBIDDEN_SUBSTRINGS = (
+    "/home/nea",            # a live-shaped absolute path
+    "agents-ensemble",      # the sibling LIVE INSTALL's directory name
+    "ensemble_prod",        # the production database name
+    "ensemble-demo",        # a live-shaped deployment name
+    "SYSTEM_ENCRYPTION_KEY",
+    "OPENAI_API_KEY",
+    "PLANE_MCP_API_KEY",
+)
+
+
+def test_no_live_shaped_path_or_prod_name_in_this_module():
+    """AST guard: no string literal in THIS test module may name a live
+    install path, a production db, or a real secret KEY.  The suite's
+    green-ness is independent of the tree topology (a plain clone with no
+    sibling install runs it green), and no real credential material can be
+    reintroduced silently."""
+    src = Path(__file__).resolve().read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    body = list(tree.body)
+    # the module docstring DOCUMENTS the hazard (naming the forbidden shapes
+    # in prose) — it is not code and resolves nothing.  Everything else,
+    # including this guard's own needle declaration (skipped separately), is
+    # scanned for live-shaped literals.
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+        body = body[1:]
+    offenders: dict[str, list[str]] = collections.defaultdict(list)
+    for node in body:
+        if isinstance(node, ast.Assign) and any(
+            getattr(t, "id", None) == "_FORBIDDEN_SUBSTRINGS" for t in node.targets
+        ):
+            continue  # this guard's own needle list
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                for needle in _FORBIDDEN_SUBSTRINGS:
+                    if needle in sub.value:
+                        offenders[needle].append(sub.value[:80])
+            elif isinstance(sub, ast.JoinedStr):  # f-string
+                for value in sub.values:
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                        for needle in _FORBIDDEN_SUBSTRINGS:
+                            if needle in value.value:
+                                offenders[needle].append(value.value[:80])
+    assert not offenders, (
+        f"live-shaped path or production name found in test literals: {dict(offenders)} "
+        "— the suite must stay topology-independent and credential-free"
+    )
+    # and the scrub list must be non-empty (the per-variable scrub is real)
+    assert CREDENTIAL_ENV_KEYS, "the per-variable credential scrub list is empty"
+    assert "POSTGRES_PASSWORD" in CREDENTIAL_ENV_KEYS
+    assert "DATABASE_URL" in CREDENTIAL_ENV_KEYS
 
 
 def test_pinned_constants_are_real_and_verifiable():

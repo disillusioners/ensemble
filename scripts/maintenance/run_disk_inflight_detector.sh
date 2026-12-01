@@ -80,7 +80,7 @@ fi
 
 # --- (c)+(d) pipe the script from the object; fail closed --------------------
 OUT_FILE="$(mktemp)"
-trap 'rm -f "$OUT_FILE"' EXIT HUP INT TERM
+trap 'rm -f "$OUT_FILE" "$OUT_FILE.script"' EXIT HUP INT TERM
 
 # Run the pipeline; capture its status without relying on pipefail (which may
 # be unavailable under dash).  We write the python's stdout to OUT_FILE and
@@ -104,6 +104,14 @@ PY_RC=$?
 rm -f "$OUT_FILE.script"
 if [ "$PY_RC" -ne 0 ]; then
     echo "wrapper: detector exited non-zero (rc=$PY_RC)" >&2
+    # SURFACE the refusal JSON (minor 2): the detector already emitted its
+    # machine-readable refusal ({"db_target": ..., "error": ...} — e.g. the
+    # --allow-db fence refusing before connecting) on ITS stdout, which this
+    # envelope captured.  Discarding it hid WHY the run refused.  Re-emit it
+    # on stderr so the operator sees the reason, not just the rc.
+    if [ -s "$OUT_FILE" ]; then
+        cat "$OUT_FILE" >&2
+    fi
     exit 2
 fi
 if [ ! -s "$OUT_FILE" ]; then

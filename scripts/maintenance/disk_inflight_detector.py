@@ -168,9 +168,14 @@ sample exists AND is fresh (age < ``--max-sample-age-s``, default 2h); else
 ``relay_needed``   = the same expression against ``--relay-threshold``.  This
                      is the HUMAN-RELAY gate and it is deliberately SEPARATE
                      from ``action_needed``: a higher bar for paging a human
-                     than for queueing a cleanup task.  (Both keep the
-                     ``in_flight == []`` conjunct as specified — raise it as an
-                     open question rather than silently changing it.)
+                     than for queueing a cleanup task.  LEADER RULING
+                     (2026-12-01, RECORDED): BOTH keep the ``in_flight == []``
+                     conjunct — it is conservative and matches the ruling;
+                     changing it is a semantics change that would need its own
+                     round.  This decision is mirrored in the fixture's
+                     ``schema_notes`` (relay_needed_ruling_2026_12_01) for the
+                     Phase-2 skill lane; the Phase-2 skill FILES are a separate
+                     commission (do not write them from the detector lane).
 
 REPORTING-ONLY FIELD (``recent_reclaim_lanes``)
 ----------------------------------------------
@@ -196,6 +201,38 @@ is resolved from an explicit ``--db-url`` OR the ambient ``DATABASE_URL`` /
 naming the resolved target).  After connecting, the name is VERIFIED against
 the server (``SELECT current_database()``) and the session is pinned
 READ-ONLY.  A fence that cannot verify is not a fence.
+
+DEDUPE CORRECTION (T3, commit-anchored — 2026-12-01)
+-----------------------------------------------------
+The round-5 dedupe commit message 416d8599a claimed '3 tests x2 -> x1'. That
+claim is WRONG. True figures at that commit: 103 test definitions / 95 unique
+names / 8 duplicated names; the dedupe removed 6 duplicate copies, and removed
+NO test name. The earlier claim is recorded here rather than edited out, so
+the wrong claim stays visible next to the right one (precedent: the RAG
+correction posted as a THIRD COMMENT rather than an edit).  Counts are
+HISTORICAL, COMMIT-ANCHORED facts only.  A present-state count is NOT a
+fact: the note once said 2 duplicated pairs REMAINED after the dedupe —
+true at 4b79459d2, false at HEAD, and 0 once the AST duplicate-name census
+guard landed.  Never cite a present-state count as a fact.
+
+OVER-COUNT DISCLOSURE (alarm-silencing direction)
+--------------------------------------------------
+A sibling's stem reaching a SHARED instance can make an UNRELATED row look
+like a cleanup lane — the alarm-SILENCING direction (the inverse of the
+over-count/under-count the docstring already discloses).  The row-only typed
+token wins once the dispatch side stamps it (mitigation).  Live example:
+be373df2.  (The docstring's existing disclosure covers the INVERSE direction
+only; this paragraph closes the gap.)
+
+RELAY RULING (Leader ruling, recorded, NOT changed)
+---------------------------------------------------
+``relay_needed`` KEEPS the ``in_flight == []`` conjunct — it is conservative
+and matches the ruling.  Changing it is a semantics change that would need its
+own round.  The Phase-2 skill lane reads this ruling from the detector
+docstring + the fixture's ``schema_notes``; the Phase-2 skill FILES are a
+separate commission, so this is the handoff surface (do not write the skills
+from this lane).  Both ``action_needed`` and ``relay_needed`` retain the
+``in_flight == []`` conjunct.
 
 EXIT CODES
 ----------
@@ -604,6 +641,13 @@ def redact_dsn_secrets(text: str, dsn: str | None) -> str:
     ("unexpected spaces found in \"a b'c\"d\"").  No shape rule can know
     that the quoted text IS the password, so the only reliable redaction is
     to remove the DSN's own secret LITERALS (deep review T4).
+
+    LIMITATION (documented): the redaction is WHOLE-LITERAL only.  The
+    boundary anchors (``(?<![A-Za-z0-9])`` / ``(?![A-Za-z0-9])``) refuse a
+    replacement INSIDE a longer alphanumeric token, so a driver that echoes
+    the secret as a FRAGMENT of a larger string (e.g. ``xxabcyy`` where
+    ``abc`` is the password) is NOT redacted.  Whole-literal occurrences
+    anywhere in the text ARE.
     """
     if not text or not dsn:
         return text
@@ -967,6 +1011,15 @@ def lane_kind(row: CandidateRow, *, legacy_cutoff: datetime | None = None) -> st
     return None
 
 
+def in_scope(row: CandidateRow, scope: Scope) -> bool:
+    """The scope predicate, stated ONCE (was duplicated at collect_recent_lanes
+    AND detect — one copy drifting is a scope-filter bug class)."""
+    return (
+        row.project_id == scope.project_id
+        and row.agent_id in scope.agents
+    )
+
+
 def collect_recent_lanes(
     rows: Sequence[CandidateRow],
     scope: Scope,
@@ -990,7 +1043,7 @@ def collect_recent_lanes(
     cutoff = now - timedelta(hours=window_hours)
     out: list[dict[str, Any]] = []
     for row in rows:
-        if row.project_id != scope.project_id or row.agent_id not in scope.agents:
+        if not in_scope(row, scope):
             continue
         created = _parse_iso(row.created_at)
         if created is None or created < cutoff:
@@ -1033,7 +1086,7 @@ def detect(
     if recent is not None:
         recent.lanes = collect_recent_lanes(rows, scope, now=now, legacy_cutoff=legacy_cutoff)
     for row in rows:
-        if row.project_id != scope.project_id or row.agent_id not in scope.agents:
+        if not in_scope(row, scope):
             continue
         total_scoped += 1
         token = extract_kind_token(row.job_message)

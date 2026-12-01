@@ -1207,5 +1207,8 @@
     "syn-31": "(31) post-cutoff leader with the stem -> reclaim (stem is time-independent)",
     "syn-32": "THE PROJECT LEG of the scope filter: a leader row of ANOTHER project whose instruction MATCHES the stem -> never fetched, never in the verdict"
   },
-  "dedupe_correction_2026_12_01": "CORRECTION (2026-12-01): the round-5 dedupe commit message 416d8599a claimed '3 tests x2 -> x1'. That claim is WRONG. True figures: 103 test definitions / 95 unique names / 8 duplicated names in that commit; the dedupe removed 6 duplicate copies, LEFT 2 duplicated pairs, and removed NO test name. The earlier claim is recorded here rather than edited out, so the wrong claim stays visible next to the right one (precedent: the RAG correction posted as a THIRD COMMENT rather than an edit)."
+  "dedupe_correction_2026_12_01": "CORRECTION (2026-12-01): the round-5 dedupe commit message 416d8599a claimed '3 tests x2 -> x1'. That claim is WRONG. True figures: 103 test definitions / 95 unique names / 8 duplicated names in that commit; the dedupe removed 6 duplicate copies, and removed NO test name. The earlier claim is recorded here rather than edited out, so the wrong claim stays visible next to the right one (precedent: the RAG correction posted as a THIRD COMMENT rather than an edit).",
+  "schema_notes": {
+    "fixture_freeze_policy": "THE FIXTURE IS FROZEN AT ITS CAPTURE TIMESTAMP (captured_at). A re-capture is a DELIBERATE ACT that requires re-annotating the ground truth (the expected_in_flight / expected_kind columns) — never a blind refresh. This fixture is SYNTHETIC (DERIVED rows only): it does not move with the live population, but the freeze policy still governs any regeneration."
+  }
 }

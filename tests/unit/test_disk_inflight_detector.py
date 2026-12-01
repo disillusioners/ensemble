@@ -19,6 +19,7 @@ import importlib.util
 import inspect
 import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -518,9 +519,9 @@ def test_typed_token_beats_an_unreadable_instruction(synthetic_rows, synthetic_n
 def test_kind_token_extraction_anchoring_and_false_positives():
     """Clause-by-clause pin of the token contract (FIXED SPEC).
 
-    FORMAT: a standalone line, exactly ``kind=<token>``; token = lowercase
-    ``[a-z][a-z0-9-]*``; nothing else on that line.
-    ANCHOR: ``^kind=([a-z][a-z0-9-]*)$`` matched PER LINE, ANYWHERE.
+    FORMAT: a standalone FINAL non-empty line, exactly ``kind=<token>``;
+    token = lowercase ``[a-z][a-z-]*`` (letters and hyphens only, no digits);
+    nothing else on that line.  Matched on the FINAL LINE ONLY, not per line.
     """
     extract = detector.extract_kind_token
     # the token is recognised ONLY on the FINAL non-empty line
@@ -867,6 +868,28 @@ def test_two_sample_stale_previous_is_treated_as_no_previous():
     assert detector.sustained_pct(previous, 96.0, now=now, max_sample_age_s=7200) is None
 
 
+def test_two_sample_boundary_is_exactly_max_sample_age_s():
+    """Pin the 2h boundary at exactly 7200 s: the staleness test is
+    ``age_s >= max_sample_age_s``, so 7199 s is fresh (sustained returns
+    min), 7200 s is ALREADY stale (None), 7201 s stale (None)."""
+    now = datetime.now(timezone.utc)
+    for age_s, expected in ((7199, 96.0), (7200, None), (7201, None)):
+        previous = {
+            "disk_pct": 96.0,
+            "sampled_at": (now - timedelta(seconds=age_s)).isoformat(),
+        }
+        result = detector.sustained_pct(previous, 96.0, now=now, max_sample_age_s=7200)
+        assert result == expected, f"age {age_s}s -> {result!r}, expected {expected!r}"
+
+
+def test_default_idle_grace_s_is_pinned_to_six_hours():
+    """DEFAULT_IDLE_GRACE_S must stay 21600 (6h).  A regression to 300 would
+    ship silently without this pin (the only other assertion was transitively
+    gated by a live-install .env read — removed)."""
+    assert detector.DEFAULT_IDLE_GRACE_S == 21600
+    assert detector.DEFAULT_IDLE_GRACE_S == 6 * 3600
+
+
 def _cli(tmp_path, monkeypatch, argv, adapter=None, env=None, calls=None):
     """Run the CLI with a fake adapter and capture the JSON contract.
 
@@ -932,25 +955,30 @@ def test_cli_two_samples_drive_action_needed(tmp_path, monkeypatch, capsys):
 
 
 def test_cli_relay_threshold_is_separate(tmp_path, monkeypatch, capsys):
-    """relay_needed fires only at >= 95, action_needed at >= 90."""
+    """relay_needed (95) is independent of action_needed (90): sustained=92 -> action True, relay False."""
     state = tmp_path / "state.json"
     now = datetime.now(timezone.utc)
     detector.write_state(str(state), {
         "sampled_at": (now - timedelta(minutes=10)).isoformat(),
-        "disk_pct": 99.0,
+        "disk_pct": 92.0,
     })
+    # pin the CURRENT sample too (the host's real disk is not 92%): with
+    # cur = 100 the sustained value is exactly min(92, 100) = 92 — between
+    # the DEFAULT thresholds 90 and 95, the fixture where the two gates
+    # DIFFER (the amendment's discriminating fixture).
+    monkeypatch.setattr(detector, "disk_usage_pct", lambda path: 100.0)
     code = _cli(
         tmp_path, monkeypatch,
         ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
          "--allow-db", "fixture_db", "--state-file", str(state),
-         "--now", now.isoformat(), "--threshold", "0", "--relay-threshold", "0"],
+         "--now", now.isoformat()],
     )
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["action_needed"] is True
-    assert payload["relay_needed"] is True
-    assert payload["threshold_pct"] == 0.0
-    assert payload["relay_threshold_pct"] == 0.0
+    assert payload["relay_needed"] is False
+    assert payload["threshold_pct"] == 90.0
+    assert payload["relay_threshold_pct"] == 95.0
 
 
 def test_cli_in_flight_suppresses_action_needed(tmp_path, monkeypatch, capsys, live_rows, live_now):
@@ -1182,6 +1210,24 @@ def test_cli_db_env_file_resolves_the_target(tmp_path, monkeypatch, capsys):
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["db_target"] == "fixture_db"
+
+
+def test_cli_db_url_beats_db_env_file(tmp_path, monkeypatch, capsys):
+    """Minor-4 pin: when BOTH --db-url and --db-env-file are given, --db-url
+    wins (PRECEDENCE, deep review F14)."""
+    env_file = tmp_path / ".env"
+    env_file.write_text("POSTGRES_HOST=h\nPOSTGRES_DB=env_file_db\n", encoding="utf-8")
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-env-file", str(env_file),
+         "--db-url", "postgresql://u:p@db.example:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(tmp_path / "state.json")],
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    # the URL's db (fixture_db) won; the env file's db (env_file_db) did NOT
+    assert payload["db_target"] == "fixture_db"
+    assert payload["db_target"] != "env_file_db"
 
 
 def test_cli_db_env_file_without_allow_db_still_refuses(tmp_path, monkeypatch, capsys):
@@ -2247,7 +2293,7 @@ def test_unknown_instance_state_warns():
 
 # --- T13 — the recent-lane collector must actually have rows ------------------
 
-def test_recent_lanes_use_only_the_rows_already_selected(tmp_path, monkeypatch, capsys):
+def test_recent_lanes_collector_is_fed_rows(tmp_path, monkeypatch, capsys):
     """The collector must be fed rows (T13): an empty feed proves nothing."""
     row = {
         "work_id": "recent-1", "project_id": PROJECT, "agent_id": "leader",
@@ -2291,7 +2337,7 @@ def test_recent_lane_collector_filters_by_agent_and_project():
 # --- F9 / T6 / T16 — the synthetic fixture's own shape ------------------------
 
 def test_synthetic_fixture_has_one_row_per_case(synthetic_payload, synthetic_rows):
-    """F9: 37 row entries / 31 distinct ids (6 byte-identical duplicates).
+    """F9: 32 row entries / 32 distinct ids (0 duplicates).
 
     The duplicates inflated ``total_scoped`` by six.  F9 also demands the
     row count and the case count agree and that the prefixes are unique.
@@ -2327,16 +2373,73 @@ def test_ground_truth_source_distinguishes_measured_from_derived(live_rows, synt
     assert "ee252c76" not in fa["note"]
 
 
-def test_dedupe_correction_note_is_present(live_payload):
-    """The T3 correction note lives next to the wrong claim (F16 house precedent)."""
-    assert "dedupe_correction_2026_12_01" in live_payload["schema_notes"]
-    note = live_payload["schema_notes"]["dedupe_correction_2026_12_01"]
-    assert "103 test definitions" in note
-    assert "95 unique names" in note
-    assert "8 duplicated names" in note
-    assert "removed 6" in note
-    assert "LEFT 2 duplicated pairs" in note
-    assert "removed NO test name" in note
+def test_fixture_schema_notes_carry_the_relay_ruling_and_freeze_policy(
+    live_payload, synthetic_payload,
+):
+    """The Phase-2 skill lane's durable surfaces are pinned: the relay
+    ruling (relay_needed KEEPS the ``in_flight == []`` conjunct) lives in
+    the fixture's ``schema_notes`` (and in the detector docstring — the
+    dedupe test pins that surface's section), and the FROZEN-fixture policy
+    lives in BOTH fixtures' ``schema_notes``.  A re-capture is a deliberate
+    act requiring re-annotation — never a blind refresh."""
+    notes = live_payload["schema_notes"]
+    assert "relay_needed_ruling_2026_12_01" in notes
+    ruling = " ".join(notes["relay_needed_ruling_2026_12_01"].split())
+    assert "in_flight == []" in ruling
+    assert "PHASE-2 HANDOFF" in ruling
+    assert "fixture_freeze_policy" in notes
+    freeze = " ".join(notes["fixture_freeze_policy"].split())
+    assert "FROZEN AT ITS CAPTURE TIMESTAMP" in freeze
+    assert "never a blind refresh" in freeze
+    # the restated identity numbers (2026-12-01 round) — the report's
+    # '14/14' claim never existed in the artifact; these are the true ones.
+    assert "16/16 commission bodies" in freeze
+    assert "15/16 fixture-replay" in freeze
+    assert "7/16 live re-capture" in freeze
+    # the synthetic fixture carries the freeze policy too (its own
+    # schema_notes block, same key)
+    syn_notes = synthetic_payload.get("schema_notes") or {}
+    assert "fixture_freeze_policy" in syn_notes
+    assert "FROZEN AT ITS CAPTURE TIMESTAMP" in " ".join(
+        syn_notes["fixture_freeze_policy"].split())
+
+
+def test_dedupe_correction_note_is_present(live_payload, synthetic_payload):
+    """The T3 correction note lives in ALL THREE surfaces (MAJOR 4): the
+    detector's module docstring AND both fixtures — each carries it next to
+    the wrong claim (F16 house precedent).
+
+    THE LEADER'S RULING ON THE NUMBERS: every count in the note must be a
+    HISTORICAL, COMMIT-ANCHORED fact (the 103/95/8 at 416d8599a are
+    immutable).  A PRESENT-STATE count is NOT a fact — "LEFT 2 duplicated
+    pairs" was true at 4b79459d2, false at HEAD, and 0 after the AST census
+    guard — so the note must carry NONE.  The assertions below pin the
+    commit-anchored counts AND the absence of any present-state count.
+    """
+    notes = {
+        "script docstring": SCRIPT_PATH.read_text(encoding="utf-8"),
+        "live fixture": live_payload["schema_notes"]["dedupe_correction_2026_12_01"],
+        "synthetic fixture": synthetic_payload["dedupe_correction_2026_12_01"],
+    }
+    for surface, raw_note in notes.items():
+        # collapse whitespace: the docstring wraps its lines, the fixtures
+        # do not — the CONTENT must agree either way.
+        note = " ".join(raw_note.split())
+        # commit-anchored counts (immutable facts at 416d8599a)
+        assert "103 test definitions" in note, surface
+        assert "95 unique names" in note, surface
+        assert "8 duplicated names" in note, surface
+        assert "removed 6 duplicate copies" in note, surface
+        assert "removed NO test name" in note, surface
+        # the wrong claim stays visible next to the correction
+        assert "416d8599a" in note, surface
+        assert "3 tests x2 -> x1" in note, surface
+        # NO present-state count may appear (the exact way the original
+        # claim misled the round): a "LEFT <digit>" / "REMAINED <digit>"
+        # phrasing is banned ("LEFT JOIN" is SQL, not a count).
+        assert "LEFT 2 duplicated pairs" not in note, surface
+        assert not re.search(r"LEFT \d", note), surface
+        assert not re.search(r"REMAIN(?:ED|S) \d", note), surface
 
 
 def test_token_is_never_read_from_the_event_stream_even_when_it_is_there():
@@ -2379,6 +2482,41 @@ def test_token_is_never_read_from_the_event_stream_even_when_it_is_there():
     assert row["work_id"] not in verdict, "an event-stream token must not make the row a cleanup lane"
 
 
+def test_no_duplicate_module_level_test_names_ast_census():
+    """AST duplicate-name census guard (the structural catch for the shadow
+    class).  Python binds the LATER module-level ``def test_*``; the earlier
+    body is DEAD CODE that never executes, and ``--collect-only`` reports the
+    same count either way — a count can never catch a shadow.  Parse the
+    module's AST and refuse ANY duplicate module-level test name in EITHER
+    test file of this detector (unit + wrapper).
+
+    RED-FIRST PROOF (recorded 2026-12-01, this tree): reintroducing a second
+    ``def test_recent_lanes_use_only_the_rows_already_selected`` made THIS
+    guard go RED (1 duplicated name reported, collection still 121) — the
+    exact defect commit 43d4a57a5 shipped.
+    """
+    import collections
+
+    targets = [
+        Path(__file__).resolve(),
+        REPO_ROOT / "tests" / "unit" / "test_run_disk_inflight_detector_wrapper.py",
+    ]
+    for path in targets:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        names = [
+            node.name
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith("test_")
+        ]
+        duplicated = {n: c for n, c in collections.Counter(names).items() if c > 1}
+        assert not duplicated, (
+            f"{path.name}: duplicate module-level test names {duplicated} — "
+            "Python binds the LATER def; the earlier body is dead code and a "
+            "--collect-only count cannot see it"
+        )
+
+
 def test_packs_md_row_count_matches_the_collect_only_census():
     """T10 guard: the PACKS.md row's recorded node count must equal the
     ``--collect-only`` census of the named file, so the row can never go
@@ -2396,7 +2534,7 @@ def test_packs_md_row_count_matches_the_collect_only_census():
     recorded = int(match.group(1))
 
     proc = subprocess.run(
-        [".venv/bin/python", "-m", "pytest",
+        [sys.executable, "-m", "pytest",
          "tests/unit/test_disk_inflight_detector.py", "--collect-only", "-q"],
         capture_output=True, text=True, timeout=120,
     )
