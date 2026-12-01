@@ -1913,10 +1913,11 @@ _journal_awk_scan() {
 # pre-lock ceremony site: rollback.sh:90 `journal_init || exit 1` runs
 # BEFORE rollback.sh's lock_acquire).  In that case the bash path applies
 # its OWN durability (the fsync-file / fsync-dir durability-only ops of the
-# helper) and byte-count check, and says LOUDLY that the §3.4 rotation and
-# the §3.3 validation are NOT applied on this path (the candidate there is
-# the ceremony's own init document — an empty journal has nothing to
-# rotate and nothing to lose).
+# helper) and byte-count check, and says LOUDLY that the §3.4 rotation
+# and the §3.3 predicate-2 legs are NOT applied on this path — the
+# structural predicates 1/3/4 ARE applied (the gate below enforces them;
+# the candidate there is the ceremony's own init document — an empty
+# journal has nothing to rotate and nothing to lose).
 journal_write() {
     local json="$1" jp tmp helper py err rc=0 nbytes want have_py=0
     jp="$(journal_path)" || { _warn "journal write FAILED (cannot resolve journal_path)"; return 1; }
@@ -1930,7 +1931,7 @@ journal_write() {
         fi
         if [ "$rc" -eq 78 ] && printf '%s\n' "$err" | grep -q "splice: REFUSED: live-install"; then
             # the pre-lock ceremony init path — see the block comment
-            _warn "journal write: the splice helper refused on the live-install fence (pipeline lock not yet held — the pre-lock ceremony init path); writing via the bash atomic path (the §3.4 rotation and the §3.3 validation are NOT applied here)"
+            _warn "journal write: the splice helper refused on the live-install fence (pipeline lock not yet held — the pre-lock ceremony init path); writing via the bash atomic path (the structural gate IS applied — §3.3 predicates 1/3/4; the §3.4 rotation and the §3.3 predicate-2 legs are NOT applied here)"
         else
             [ -n "$err" ] && printf '%s\n' "$err" >&2
             _warn "journal write FAILED via the splice helper (rc=$rc — the journal is left byte-identical)"

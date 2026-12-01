@@ -1754,13 +1754,19 @@ _js_journal_update() {
     _js_journal_write "$jp" "$out" "$json" "$rotated"
 }
 
-# _js_journal_rotate_history <jp> <live_json> <new_hist_value>
+# _js_journal_rotate_history <jp> <live_json> <overhead> <new_hist_value>
 # THE LAUNCHER'S BOUNDED-HISTORY ROTATION (plan §3.4) — drop-oldest ONLY,
 # ARCHIVE-FIRST, inside the write path.
 #
 # INPUT:  <jp> the journal path (the archive lands at
 #         $(dirname jp)/journal-history/<T>.json); <live_json> the document
 #         ALREADY READ by the caller (no extra boot-path read, no TOCTOU);
+#         <overhead> THE CANDIDATE'S OVERHEAD IN BYTES — the caller
+#         measures it from the candidate's OWN post-splice head/tail
+#         (bytes(head) + 2 + bytes(tail)), NEVER from the live document's
+#         raw size (review D3): the splice normalises the separator, so a
+#         live-size estimate can be off by ±1 B and let the ceiling test
+#         run on a size that is NOT the size written;
 #         <new_hist_value> the candidate history array text (the appended
 #         row is ALREADY in it — append first, then trim: ONE write, ONE
 #         candidate).
@@ -1789,12 +1795,9 @@ _js_journal_update() {
 # and is written LAST (Ari's ruling) ⇒ it is the file's newest entry.
 _js_journal_rotate_history() {
     # $1 = journal path · $2 = the live document (for the in_flight floor)
-    # $3 = THE CANDIDATE'S OVERHEAD IN BYTES — the caller measures it from
-    #      the candidate's OWN post-splice head/tail (bytes(head) + 2 +
-    #      bytes(tail); review D3), never from the live doc's raw size: the
-    #      splice normalises the separator, so the live-size estimate can
-    #      be off by ±1 B and let the ceiling test run on a size that is
-    #      NOT the size written.  · $4 = the candidate history value.
+    # $3 = the candidate's overhead in bytes (the header's INPUT block is
+    #      the ONE authoritative statement of its provenance — review D3)
+    # $4 = the candidate history value.
     local jp="$1" live_json="$2" overhead="$3" new_hist="$4"
     local rc=0 floor floor_json final
     case "$overhead" in ''|*[!0-9]*) overhead=0 ;; esac
