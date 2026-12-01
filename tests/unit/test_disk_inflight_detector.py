@@ -761,22 +761,26 @@ def test_the_thirteen_hour_blueprinter_shape_does_not_hold_the_gate():
         created_at=thirteen_hours.isoformat(),
     )
     assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
-    # (c) no owner at all + 13 hours old -> a never-started husk
+    # (c) no owner at all + 13 hours old -> a never-started husk — cleared
+    #     ONLY when the queue is NOT paused (the 2026-12-01 follow-up ruling):
+    #     a paused queue means the row is WAITING, not stuck.
     row = detector.CandidateRow(
         work_id="blueprinter-husk", project_id=PROJECT, agent_id="leader",
-        admission_state="active", instance_id=None,
+        admission_state="active", instance_id=None, queue_paused=False,
         created_at=thirteen_hours.isoformat(),
     )
     verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
     assert verdict.live is False
     assert "never-started" in verdict.reason
+    # (c2) the SAME husk with the queue PAUSED holds the gate — it dispatches
+    #      the moment the queue unpauses (see the dedicated test below).
     # (d) the task evidence never reaches the verdict: ``task.status`` is
     #     PER-TURN evidence only (the leader ruling), so the shape is judged
     #     by the OWNER and never by the task row.
     row = detector.CandidateRow(
         work_id="blueprinter-husk", project_id=PROJECT, agent_id="leader",
         admission_state="active", instance_id=None, task_status="pending",
-        created_at=thirteen_hours.isoformat(),
+        queue_paused=False, created_at=thirteen_hours.isoformat(),
     )
     assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
     # (e) THE SHAPE THAT ACTUALLY OCCURRED: a RUNNING owner whose stamp
@@ -988,6 +992,62 @@ def test_a_paused_owner_past_the_idle_grace_still_holds_the_gate(
     assert payload["in_flight"], "a paused cleanup lane must still hold the gate"
     assert payload["in_flight"][0]["kind"] == "disk"
     assert payload["action_needed"] is False
+
+
+def test_a_never_started_husk_holds_the_gate_while_the_queue_is_paused():
+    """The husk ceiling does NOT clear a row while the project queue is paused.
+
+    The husk ceiling is the ONE place this predicate can clear a row that
+    will still be dispatched, and a PAUSED queue is exactly that case: the
+    row is not a husk, it is WAITING — it dispatches the moment the queue
+    unpauses, and a destructive sweep running then is the "never two
+    destructive passes at once" violation.
+
+    Three legs:
+      * PAUSED    -> ``live is True`` + a warning naming the pause;
+      * RUNNING   -> ``live is False`` (the existing husk behaviour must not
+        regress — this is the contrast leg);
+      * UNREADABLE-> treated as PAUSED => ``live is True`` (fail closed).
+
+    THE DATA SOURCE (established before the predicate, per the ruling):
+    ``projects.job_queue_paused`` — migration
+    ``20240101_000001_add_job_queue_paused.sql:7``; model field
+    ``daemon/repositories/project/models.py:402``; PER-PROJECT (the row's own
+    ``project_id`` decides).  The daemon's own dispatch path reads the same
+    column at ``daemon/services/job_processor.py:1042`` (the Level-1 master
+    pause) and ``daemon/services/job_queue_service.py:4567`` / ``:5519`` (the
+    centralized start-job pause check).
+    """
+    forty_six_minutes = (OWNER_NOW - timedelta(minutes=46)).isoformat()
+
+    def husk(**overrides):
+        base = dict(
+            work_id="paused-husk", project_id=PROJECT, agent_id="leader",
+            admission_state="queued", instance_id=None,
+            created_at=forty_six_minutes,
+        )
+        base.update(overrides)
+        return detector.CandidateRow(**base)
+
+    # (1) PAUSED -> the gate HOLDS, whatever the age.
+    paused = husk(queue_paused=True)
+    verdict = detector.evaluate_liveness(paused, now=OWNER_NOW)
+    assert verdict.live is True, "a paused queue means the row is WAITING, not stuck"
+    assert verdict.warning and "PAUSED" in verdict.warning
+    # (2) RUNNING -> the existing husk behaviour (the contrast leg).
+    running = husk(queue_paused=False)
+    verdict = detector.evaluate_liveness(running, now=OWNER_NOW)
+    assert verdict.live is False
+    assert "never-started husk" in verdict.reason
+    assert verdict.warning is None
+    # (3) UNREADABLE -> treated as PAUSED (fail closed).
+    unknown = husk(queue_paused=None)
+    verdict = detector.evaluate_liveness(unknown, now=OWNER_NOW)
+    assert verdict.live is True, "an unreadable pause state must HOLD (fail closed)"
+    assert verdict.warning and "UNREADABLE" in verdict.warning
+    # (4) within the window the row holds on every leg (unchanged).
+    young = husk(queue_paused=False, created_at=(OWNER_NOW - timedelta(minutes=5)).isoformat())
+    assert detector.evaluate_liveness(young, now=OWNER_NOW).live is True
 
 
 def test_a_running_owner_with_a_frozen_stamp_past_the_grace_is_not_in_flight():
@@ -3112,7 +3172,8 @@ def test_the_two_transports_select_the_same_columns():
     for column in ("j.job_id", "j.project_id", "j.agent_id", "j.admission_state",
                    "j.terminal_reason", "j.deleted_at", "j.instance_id", "j.message",
                    "j.created_at", "j.job_type", "j.source",
-                   "i.status", "i.last_activity_at"):
+                   "i.status", "i.last_activity_at",
+                   "p.job_queue_paused"):
         assert column in psycopg_sql, column
         assert column in psql_sql, column
     assert "task_status" not in psycopg_sql
