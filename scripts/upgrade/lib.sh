@@ -1721,12 +1721,19 @@ _journal_read_fallback() {
 # journal_read — print journal JSON; exit 1 when absent/unreadable/torn.
 # Torn-write detection is CONTENT-based (Batch C doc correction — earlier
 # comments described a ".torn marker sibling" mechanism that never existed
-# in code; there is NO .torn file, and none is needed): our writers never
-# touch the target in place (temp-file + mv is atomic), so a torn state.json
-# can only come from an OUT-of-discipline writer — and it is caught by (a)
-# the empty-file check and (b) the brace/bracket-balance scan below, which
-# rejects truncated JSON. Nothing under releases/ named *.torn is produced
-# or consumed by this pipeline.
+# in code; there is NO .torn file, and none is needed).
+#
+# FALSE INVARIANT CORRECTED (plan §3.6, citing §1.1-§1.4): the shell lane
+# splices BYTES with a string-naive extent scan; a mis-computed extent can
+# land a malformed document through the atomic rename, so a torn state.json
+# can come from a SANCTIONED writer (counter-example: the
+# 2026-12-01T03:16:18.246Z launcher write, launcher.sh:2867 -> :1189 ->
+# :1154-1169 -> :804 -> :1034-1046). Atomicity means the write LANDS, not
+# that the CONTENT is right. Torn detection must therefore be a PARSE of
+# the longest valid prefix plus a trailing-bytes report, not a whole-file
+# balance scan.
+# Nothing under releases/ named *.torn is produced or consumed by this
+# pipeline.
 journal_read() {
     local jp
     jp="$(journal_path)"
@@ -1746,6 +1753,46 @@ journal_read() {
         esac
     fi
     _journal_read_fallback "$jp"
+}
+
+# journal_verdict <journal_path> — ADDITIVE token surface for the shared
+# verdict vocabulary (plan §3.1). stdout = EXACTLY one token + "\n"; rc 0.
+# Delegates to the O(N) helper's `verdict` verb when the helper is usable;
+# when the helper is UNAVAILABLE (absent / unusable / below the interpreter
+# floor) the legacy per-character bash walk cannot classify the vocabulary
+# (it is a balance scan, not a parser), so it retires to `unavailable` with
+# a LOUD warning naming the legacy path — the "fallback retires to
+# unavailable" shape (plan R-5). The EXISTING rc semantics of journal_read /
+# _journal_read_fallback / _journal_read_legacy are UNCHANGED.
+journal_verdict() {
+    local jp="${1:-}"
+    if [ -z "$jp" ]; then
+        jp="$(journal_path 2>/dev/null)" || jp=""
+    fi
+    if [ -z "$jp" ]; then
+        printf 'unavailable\n'
+        _warn "journal_verdict: no journal path given and journal_path() unavailable — reporting 'unavailable'"
+        return 0
+    fi
+    if _journal_read_probe; then
+        local out rc token
+        out="$("$_JR_PY" "$_JR_HELPER" verdict "$jp" 2>/dev/null)"
+        rc=$?
+        # rc 0 or 1 => the helper ran and emitted a content verdict token.
+        # rc 2 => helper unusable (cannot run) => unavailable.
+        if [ "$rc" -ne 2 ] && [ -n "$out" ]; then
+            token="${out%%$'\n'*}"
+            [ -n "$token" ] || token="unavailable"
+            printf '%s\n' "$token"
+            return 0
+        fi
+    fi
+    # Helper unavailable: the legacy per-character bash walk cannot decide
+    # ok vs ok-with-trailing-bytes (it never parses), so retire to
+    # `unavailable` (verdict UNKNOWN, never a content verdict).
+    _warn "journal at $jp: O(N) read helper unavailable — journal_verdict reports 'unavailable' (legacy per-character bash walk at _journal_read_legacy cannot classify the verdict vocabulary; install python3 >= 3.7 for the fast path)"
+    printf 'unavailable\n'
+    return 0
 }
 
 # journal_write <json> — ATOMIC: temp file in the same dir + mv -f (D4).
@@ -3752,9 +3799,12 @@ _provenance_path() {
 # dirty value is NORMALIZED to canonical JSON true/false before writing
 # (accepts true/True/1 and false/False/0 — legacy numeric 0/1 producers
 # keep producing correct sidecars). The write is ATOMIC: tmp file in the
-# same dir + mv -f (same discipline as journal_write) — a torn sidecar
-# can only come from an out-of-discipline writer, and the verifier's
-# provenance-malformed gate catches that class.
+# same dir + mv -f (same discipline as journal_write) — but atomicity
+# means the write LANDS, not that the CONTENT is right: a mis-computed
+# extent can land a malformed document through the rename, so a torn
+# sidecar can come from a SANCTIONED writer (false invariant corrected
+# per plan §3.6, citing §1.1-§1.4); the verifier's provenance-malformed
+# gate catches that class.
 _provenance_write() {
     local art="$1" head="$2" dirty="$3" tool="$4"
     if [ ! -f "$art" ]; then
