@@ -1776,7 +1776,7 @@ journal_verdict() {
     fi
     if _journal_read_probe; then
         local out rc token
-        out="$("$_JR_PY" "$_JR_HELPER" verdict "$jp" 2>/dev/null)"
+        out="$("$_JR_PY" "$_JR_HELPER" verdict "$jp")"
         rc=$?
         # rc 0 or 1 => the helper ran and emitted a content verdict token.
         # rc 2 => helper unusable (cannot run) => unavailable.
