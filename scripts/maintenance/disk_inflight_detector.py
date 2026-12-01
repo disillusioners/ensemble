@@ -1,0 +1,1278 @@
+#!/usr/bin/env python3
+"""In-flight disk-cleanup DETECTOR — is a disk / worktree-reclaim lane already running?
+
+WHY THIS EXISTS
+---------------
+The Emperor's standing order (2026-12-01): "when disk reach 90% cap -> run
+maintenance task for disk right away; check every hour; if threshold match ->
+trigger/create cleanup task (parallel queue)".  The hourly alert rule was
+rewritten THREE times and each rewrite MOVED the failure instead of removing
+it: it kept claiming "work already in flight" because of UNRELATED jobs.  A
+guard written from one example is not a guard.  So the detector is a FUNCTION,
+the counter-examples are TEST FIXTURES, and CI catches the regression instead
+of an hourly alarm.
+
+SCOPE (applied FIRST — before any message is touched)
+------------------------------------------------------
+A candidate row is IN SCOPE iff::
+
+    project_id == <--project-id>  AND  agent_id IN (<--agents>)
+
+Defaults: project ``83da04de-a410-4fb5-9e92-251a99d28a52`` (agents-ensemble),
+agents ``leader`` / ``maintenancer``.
+
+The scope filter is applied in SQL — a NON-SCOPED row is NEVER fetched and
+NEVER influences the verdict in EITHER direction (whatever its status or its
+message text says).  The candidate query carries NO status filter: liveness is
+evaluated per row AFTER the scope filter, in Python (see LIVENESS below).
+
+LIVENESS (Leader ruling, 2026-12-01 — final)
+---------------------------------------------
+A scoped row is LIVE (in flight) iff::
+
+    admission_state IN ('queued', 'active')
+    OR (admission_state IN ('done', 'dead')
+        AND the linked instance is ENGAGED
+        AND age(instances.last_activity_at) <= --idle-grace-s)   # default 6h
+
+* ENGAGED instance states: ``running``, ``waiting_children``, ``idle`` (plus
+  ``paused`` if it ever appears).  Measured vocabulary over 5886 live
+  ``instances`` rows: completed 5769, terminated 88, error 13, running 11,
+  waiting_children 4, idle 1; ``processing`` / ``paused`` / ``waiting`` /
+  ``queued`` / ``failed`` have ZERO rows today (documented as UNOBSERVED).
+* TERMINAL instance states: completed, terminated, error, failed.
+* NO linked instance (``instance_id IS NULL``) -> the instance leg cannot
+  hold; LIVE iff ``admission_state IN ('queued', 'active')``.
+* Otherwise (terminal job + non-engaged or stale instance) -> NOT in flight
+  and its messages are NEVER read.
+* ORDERING ASYMMETRY (deliberate): the INSTANCE row moves BEFORE the job row
+  in both directions (a maintenancer lane's instance completed at 05:51:44Z
+  and only THEN did the job row flip to done; a leader lane's instance was
+  still ``waiting_children`` while its job row was already done).  The
+  instance leg is therefore the fresher truth — that is why it is the SECOND
+  leg, and why a terminal job row can still be LIVE.
+* UNRECOGNIZED / absent ``admission_state`` -> the legacy status layer is
+  consulted (task row status, else the canonical status derived from the
+  instance).  A terminal legacy status -> NOT live; otherwise LIVE with a
+  ``warnings`` entry (conservative).
+* A PAUSED row counts as IN FLIGHT (it holds the claim) — ``paused`` is not a
+  terminal state in the repo's canonical vocabulary
+  (``daemon/services/work_status.py`` ``is_terminal``).
+
+INSTRUCTION MATCHING (only for scoped + LIVE rows)
+----------------------------------------------------
+A row matches when the keyword rule fires in ANY carrier, case-insensitively,
+on ``worktree`` OR ``reclaim``, over USER-role content only:
+
+  (i)   ``job_messages(job_id, limit=12)`` — the checkpoint-derived view of
+        ``daemon/tools/job_queue.py::job_messages``.  This detector does NOT
+        decode the LangGraph ``messages`` channel (it is MSGPACK inside
+        ``checkpoint_blobs`` and is not SQL-readable), so carrier (i) is not
+        available on this path.
+  (ii)  the FULL ``job_queue_items.message`` column — the commission
+        instruction carried on the job row.  Measured: populated for 7594/7594
+        rows across every dispatch path (api, scheduler, auto-scan,
+        agent:ari, discord bots, experience, skill_evolution).
+  (iii) FULL-content ``event`` rows with ``kind='message_received'`` and
+        ``data->>'role' = 'user'`` — the role-tagged SQL-readable analogue of
+        the tool's user-role message stream.  This carrier holds FOLLOW-UP
+        instructions that the ``limit=12`` window drops (the 05:33:19Z
+        "FOLLOW-UP PASS ... Reclaim ..." on the leader lane has NO
+        ``job_queue_items`` counterpart — it is EVENT-ONLY).
+
+Matching is done on the FULL text.  Matching a 200-char truncated snippet is
+FORBIDDEN (defect 344c71bf): the ``job_messages`` view cuts each message to
+200 chars, but a keyword can sit past the cut.
+
+KIND
+----
+* ``agent_id == 'maintenancer'`` -> IN FLIGHT, kind ``disk`` (any non-terminal
+  maintenancer job in this project is the disk lane; matching text is NOT
+  required).
+* ``agent_id == 'leader'`` AND the instruction matches -> IN FLIGHT, kind
+  ``reclaim``.
+* scoped + LIVE + instruction UNREADABLE (no carrier readable — fetch error
+  or zero user-role messages on every carrier) -> IN FLIGHT, kind ``unknown``
+  (conservative).
+
+TWO-SAMPLE RULE
+---------------
+``disk_pct`` is the Use% of the filesystem holding the project home, computed
+with ``os.statvfs`` (df semantics)::
+
+    total = f_blocks * f_frsize
+    used  = (f_blocks - f_bfree) * f_frsize
+    avail = f_bavail * f_frsize
+    pct   = 100 * used / (used + avail)
+
+Each run persists its sample to a state file (atomic tmp + ``os.replace``).
+``sustained_pct`` is ``min(previous_sample, current_sample)`` when a previous
+sample exists AND is fresh (age < ``--max-sample-age-s``, default 2h); else
+``None`` (no sustained evidence).
+
+``action_needed``  = sustained_pct is not None AND sustained_pct >= threshold
+                     AND in_flight == []
+``relay_needed``   = the same expression against ``--relay-threshold``.  This
+                     is the HUMAN-RELAY gate and it is deliberately SEPARATE
+                     from ``action_needed``: a higher bar for paging a human
+                     than for queueing a cleanup task.  (Both keep the
+                     ``in_flight == []`` conjunct as specified — raise it as an
+                     open question rather than silently changing it.)
+
+DB TARGET FENCE (mandatory)
+---------------------------
+The script refuses to touch a database it was not told to touch.  The target
+is resolved from an explicit ``--db-url`` OR the ambient ``DATABASE_URL`` /
+``POSTGRES_*`` env, and the resolved DATABASE NAME must appear in
+``--allow-db`` (repeatable; default empty => REFUSE, exit 2, JSON error
+naming the resolved target).  After connecting, the name is VERIFIED against
+the server (``SELECT current_database()``) and the session is pinned
+READ-ONLY.  A fence that cannot verify is not a fence.
+
+EXIT CODES
+----------
+    0  success (JSON on stdout)
+    2  failure / refusal (JSON on stdout with ``error``; ``action_needed``
+       false).  Never a bare traceback; the exception type + message are
+       logged to stderr with any DSN / password scrubbed.
+
+USAGE
+-----
+    # hourly schedule invocation (see the report for the exact line):
+    python3 scripts/maintenance/disk_inflight_detector.py \
+        --allow-db ensemble_prod --db-url "$DATABASE_URL"
+
+    # dry run (no state write):
+    python3 scripts/maintenance/disk_inflight_detector.py --no-state-write ...
+
+    # re-capture the CI fixture (read-only, fenced):
+    python3 scripts/maintenance/disk_inflight_detector.py \
+        --allow-db ensemble_prod --dump-fixture tests/fixtures/disk_inflight_detector/live_jobs.json
+
+The script is standalone: stdlib + ``psycopg`` only.  It never imports the
+``daemon`` package, so it runs on the release venv's python or on system
+python3 with psycopg installed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any, Iterable, Protocol, Sequence
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Constants DERIVED from the repo's models (do NOT hardcode vocabulary here).
+#   daemon/repositories/job_queue/models.py
+#     :21-46   AdmissionState (queued / active / done / dead)
+#     :59-62   ACTIVE_ADMISSION_STATES
+#     :88-93   _ADMISSION_TO_LEGACY_STATUS
+#     :101-104 _VALID_LEGACY_STATUSES
+#   daemon/services/work_status.py
+#     :67-171  _STATUS_CANONICAL_MAP
+#     :196-205 _TERMINAL_STATUSES
+#   daemon/repositories/instance/models.py (Instance.status vocabulary)
+# The transcription below is pinned by
+# tests/unit/test_disk_inflight_detector.py::test_model_vocabulary_matches_daemon
+# — if the daemon's vocabulary moves, that test goes RED.
+# ─────────────────────────────────────────────────────────────────────────────
+
+ADMISSION_QUEUED = "queued"
+ADMISSION_ACTIVE = "active"
+ADMISSION_DONE = "done"
+ADMISSION_DEAD = "dead"
+
+#: models.py:59-62 (ACTIVE_ADMISSION_STATES) — the non-terminal admission set.
+NON_TERMINAL_ADMISSION_STATES = frozenset({ADMISSION_QUEUED, ADMISSION_ACTIVE})
+#: models.py:21-46 (AdmissionState) — every recognized admission value.
+KNOWN_ADMISSION_STATES = frozenset(
+    {ADMISSION_QUEUED, ADMISSION_ACTIVE, ADMISSION_DONE, ADMISSION_DEAD}
+)
+#: models.py:88-93 (_ADMISSION_TO_LEGACY_STATUS).
+ADMISSION_TO_LEGACY_STATUS = {
+    "queued": "pending",
+    "active": "processing",
+    "done": "completed",   # lossy: completed/failed/cancelled all map here
+    "dead": "dead_letter",
+}
+#: models.py:101-104 (_VALID_LEGACY_STATUSES).
+VALID_LEGACY_STATUSES = frozenset({
+    "pending", "processing", "completed", "settled", "failed",
+    "cancelled", "dead_letter", "paused",
+})
+#: work_status.py:196-205 (_TERMINAL_STATUSES).
+TERMINAL_STATUSES = frozenset({
+    "completed", "settled", "failed", "cancelled", "dead_letter", "orphaned_no_task",
+})
+#: work_status.py:67-171 (_STATUS_CANONICAL_MAP) — the subset this detector
+#: needs (source status -> canonical status).
+CANONICAL_STATUS_MAP = {
+    "pending": "pending",
+    "running": "processing",
+    "paused": "paused",
+    "completed": "completed",
+    "failed": "failed",
+    "cancelled": "cancelled",
+    "idle": "processing",
+    "waiting": "processing",
+    "waiting_children": "processing",
+    "queued": "processing",
+    "error": "failed",
+    "terminated": "cancelled",
+    "task_terminal_mismatch_failed": "failed",
+    "task_terminal_mismatch_cancelled": "cancelled",
+    "dead": "dead_letter",
+    "aborted": "cancelled",
+    "orphan_retired": "cancelled",
+    "orphaned_no_task": "orphaned_no_task",
+}
+
+#: Instance.status vocabulary (daemon/repositories/instance/models.py).  The
+#: ENGAGED set is the Leader ruling; TERMINAL_INSTANCE_STATES are the
+#: terminal counterpart.  ``paused`` is ENGAGED (it holds the claim).
+ENGAGED_INSTANCE_STATES = frozenset({"running", "waiting_children", "idle", "paused"})
+TERMINAL_INSTANCE_STATES = frozenset({"completed", "terminated", "error", "failed"})
+#: In the InstanceStatus enum but neither engaged nor terminal — an idle lane
+#: that is waiting for input / holding queued messages.  NOT live, and NOT an
+#: anomaly (so no warning).
+KNOWN_NON_ENGAGED_INSTANCE_STATES = frozenset({"waiting", "queued"})
+#: Measured over 5886 live rows: completed 5769, terminated 88, error 13,
+#: running 11, waiting_children 4, idle 1.  UNOBSERVED (zero rows today):
+#: processing, paused, waiting, queued, failed.
+OBSERVED_INSTANCE_STATES = frozenset({
+    "completed", "terminated", "error", "running", "waiting_children", "idle",
+})
+UNOBSERVED_INSTANCE_STATES = frozenset({
+    "processing", "paused", "waiting", "queued", "failed",
+})
+
+#: The keyword rule (case-insensitive) that classifies a leader lane.
+KEYWORDS = ("worktree", "reclaim")
+KEYWORD_RE = re.compile("|".join(re.escape(k) for k in KEYWORDS), re.IGNORECASE)
+
+DEFAULT_PROJECT_ID = "83da04de-a410-4fb5-9e92-251a99d28a52"
+DEFAULT_AGENTS = ("leader", "maintenancer")
+DEFAULT_PATH = "/home/nea"
+DEFAULT_THRESHOLD_PCT = 90.0
+DEFAULT_RELAY_THRESHOLD_PCT = 95.0
+DEFAULT_MAX_SAMPLE_AGE_S = 2 * 3600
+DEFAULT_IDLE_GRACE_S = 6 * 3600
+# NOTE: there is deliberately NO --message-limit knob on this path.  The
+# ``job_messages`` limit (12) windows the CHECKPOINT view, which this detector
+# does not read (the LangGraph messages channel is MSGPACK and not
+# SQL-readable).  The SQL carriers are matched on the FULL text: matching a
+# truncated snippet is forbidden (defect 344c71bf).
+DEFAULT_DUMP_WINDOW_HOURS = 72
+#: The warnings list is bounded: the detector scans the project's WHOLE scoped
+#: history (no status filter in SQL), so a pruned-instance sweep could emit
+#: thousands of notes.  The first N are kept; the rest are counted.
+MAX_WARNINGS = 50
+
+EXIT_OK = 0
+EXIT_FAILURE = 2
+
+KIND_DISK = "disk"
+KIND_RECLAIM = "reclaim"
+KIND_UNKNOWN = "unknown"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Small helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+def canonicalize_status(status: str | None) -> str | None:
+    """Mirror ``daemon/services/work_status.py::canonicalize_status``."""
+    if status is None:
+        return None
+    return CANONICAL_STATUS_MAP.get(status, status)
+
+
+def is_terminal_status(status: str | None) -> bool:
+    """Mirror ``daemon/services/work_status.py::is_terminal`` (unknown => False)."""
+    if status is None:
+        return False
+    return status in TERMINAL_STATUSES
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat()
+
+
+def _parse_iso(value: str | datetime | None) -> datetime | None:
+    """Parse an ISO-8601 string (or a DB-native datetime) into an aware UTC datetime."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def scrub_secrets(text: str) -> str:
+    """Remove anything that looks like a credential from a log line."""
+    if not text:
+        return ""
+    out = re.sub(r"(?i)(postgres(?:ql)?://[^\s:@/]+):[^\s@/]+@", r"\1:***@", text)
+    out = re.sub(r"(?i)(password|passwd|pwd|api[_-]?key|secret|token)\s*[=:]\s*\S+",
+                 lambda m: f"{m.group(1)}=<redacted>", out)
+    out = re.sub(r"(?i)\b(host|port|dbname|user)\s*=\s*[^\s]+", r"\1=<redacted>", out)
+    return out
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Data model
+# ─────────────────────────────────────────────────────────────────────────────
+
+@dataclass
+class Message:
+    """One USER-role (or other-role) instruction carrier entry."""
+
+    role: str
+    content: str
+    carriers: tuple[str, ...] = ()
+    source_ids: tuple[str, ...] = ()
+
+
+@dataclass
+class CandidateRow:
+    """A scoped job row plus the joined instance / task evidence."""
+
+    work_id: str
+    project_id: str | None
+    agent_id: str
+    admission_state: str | None
+    terminal_reason: str | None = None
+    deleted_at: str | None = None
+    instance_id: str | None = None
+    job_message: str | None = None
+    instance_status: str | None = None
+    instance_last_activity_at: str | None = None
+    task_status: str | None = None
+    created_at: str | None = None
+    job_type: str | None = None
+    source: str | None = None
+
+
+@dataclass
+class Scope:
+    """The scope filter.  Applied in SQL — non-scoped rows are never fetched."""
+
+    project_id: str
+    agents: tuple[str, ...] = DEFAULT_AGENTS
+
+    def sql_agents(self) -> list[str]:
+        return list(self.agents)
+
+
+@dataclass
+class LivenessVerdict:
+    live: bool
+    reason: str
+    warning: str | None = None
+
+
+@dataclass
+class Detection:
+    """The detector's verdict for one scoped row."""
+
+    work_id: str
+    kind: str | None
+    live: bool
+    reason: str
+    agent_id: str
+    matched: bool = False
+    unreadable: bool = False
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Adapter (injectable — the tests never touch a database)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class Adapter(Protocol):
+    """The data-access seam.  Two calls, both read-only."""
+
+    def list_rows(self, scope: Scope) -> list[CandidateRow]:
+        """Return the SCOPED candidate rows (scope filter applied in SQL)."""
+
+    def fetch_messages(self, row: CandidateRow) -> list[Message]:
+        """Return the instruction carriers for ONE scoped row.
+
+        Raises on an unreadable carrier; an empty list means "no readable
+        user-role instruction" (which the caller treats as UNREADABLE).
+        """
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# LIVENESS + CLASSIFICATION (pure functions — unit tested without a DB)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def evaluate_liveness(
+    row: CandidateRow,
+    *,
+    now: datetime,
+    idle_grace_s: int = DEFAULT_IDLE_GRACE_S,
+) -> LivenessVerdict:
+    """Apply the Leader ruling's liveness predicate to one scoped row."""
+    admission = (row.admission_state or "").strip().lower()
+
+    if admission in NON_TERMINAL_ADMISSION_STATES:
+        return LivenessVerdict(True, f"admission_state={admission}")
+
+    if admission in (ADMISSION_DONE, ADMISSION_DEAD):
+        # Terminal job row: the INSTANCE leg decides (it moves BEFORE the job
+        # row in both directions and is therefore the fresher truth).
+        if not row.instance_id:
+            return LivenessVerdict(False, f"admission_state={admission}, no linked instance")
+        status = (row.instance_status or "").strip().lower()
+        if not status:
+            # The instance row is gone (deleted / pruned).  A vanished instance
+            # is NOT an anomaly — it is the normal shape of a historical row.
+            return LivenessVerdict(
+                False, f"admission_state={admission}, linked instance row is absent"
+            )
+        if status in TERMINAL_INSTANCE_STATES:
+            return LivenessVerdict(
+                False, f"admission_state={admission}, instance status={status} is terminal"
+            )
+        if status in KNOWN_NON_ENGAGED_INSTANCE_STATES:
+            return LivenessVerdict(
+                False,
+                f"admission_state={admission}, instance status={status} is not engaged",
+            )
+        if status not in ENGAGED_INSTANCE_STATES:
+            return LivenessVerdict(
+                False,
+                f"admission_state={admission}, instance status={status} is not engaged",
+                warning=(
+                    f"{row.work_id[:8]}: unrecognized instance status {status!r} "
+                    "— treated as NOT live"
+                ),
+            )
+        last_activity = _parse_iso(row.instance_last_activity_at)
+        if last_activity is None:
+            return LivenessVerdict(
+                False,
+                f"admission_state={admission}, instance has no last_activity_at",
+                warning=f"{row.work_id[:8]}: engaged instance without last_activity_at — treated as NOT live",
+            )
+        age_s = (now - last_activity).total_seconds()
+        if age_s > idle_grace_s:
+            return LivenessVerdict(
+                False,
+                f"admission_state={admission}, engaged instance stale ({int(age_s)}s > {idle_grace_s}s)",
+            )
+        return LivenessVerdict(
+            True,
+            f"admission_state={admission} but engaged+fresh instance "
+            f"(status={status}, age={int(age_s)}s)",
+        )
+
+    # Absent / unrecognized admission_state -> fall back to the legacy status
+    # layer (task row status, else the canonical status of the instance).
+    legacy = (row.task_status or "").strip().lower() or (
+        canonicalize_status((row.instance_status or "").strip().lower()) or ""
+    )
+    if legacy and is_terminal_status(legacy):
+        return LivenessVerdict(
+            False,
+            f"admission_state={admission or '<null>'!r} unrecognized, legacy status={legacy} is terminal",
+            warning=(
+                f"{row.work_id[:8]}: unrecognized admission_state "
+                f"{admission or '<null>'!r} — legacy status {legacy} is terminal"
+            ),
+        )
+    return LivenessVerdict(
+        True,
+        f"admission_state={admission or '<null>'!r} unrecognized — treated as live (conservative)",
+        warning=(
+            f"{row.work_id[:8]}: unrecognized admission_state {admission or '<null>'!r} — "
+            "treated as NON-terminal (conservative)"
+        ),
+    )
+
+
+def instruction_matches(messages: Sequence[Message]) -> bool:
+    """Keyword rule over USER-role content only, on the FULL text."""
+    for message in messages:
+        if (message.role or "").strip().lower() != "user":
+            continue
+        if KEYWORD_RE.search(message.content or ""):
+            return True
+    return False
+
+
+def classify(
+    row: CandidateRow,
+    messages: Sequence[Message],
+    liveness: LivenessVerdict,
+) -> Detection:
+    """Apply the kind rule to a scoped + LIVE row."""
+    if not liveness.live:
+        return Detection(row.work_id, None, False, liveness.reason, row.agent_id)
+
+    agent = (row.agent_id or "").strip().lower()
+    if agent == "maintenancer":
+        # Any non-terminal maintenancer job in this project is the disk lane;
+        # matching text is NOT required.
+        return Detection(row.work_id, KIND_DISK, True, liveness.reason, row.agent_id)
+
+    readable = [m for m in messages if (m.role or "").strip().lower() == "user"]
+    if not readable:
+        # No carrier readable -> UNREADABLE -> conservative IN FLIGHT.
+        return Detection(
+            row.work_id, KIND_UNKNOWN, True,
+            f"{liveness.reason}; instruction unreadable", row.agent_id, unreadable=True,
+        )
+
+    if instruction_matches(messages):
+        return Detection(
+            row.work_id, KIND_RECLAIM, True,
+            f"{liveness.reason}; instruction matched {KEYWORDS}", row.agent_id, matched=True,
+        )
+    return Detection(
+        row.work_id, None, False,
+        f"{liveness.reason}; instruction did not match {KEYWORDS}", row.agent_id,
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Detector driver
+# ─────────────────────────────────────────────────────────────────────────────
+
+def detect(
+    scope: Scope,
+    adapter: Adapter,
+    *,
+    now: datetime,
+    idle_grace_s: int = DEFAULT_IDLE_GRACE_S,
+) -> tuple[list[Detection], list[str]]:
+    """Run the detector.  Returns (detections, warnings)."""
+    warnings: list[str] = []
+    detections: list[Detection] = []
+    for row in adapter.list_rows(scope):
+        # DEFENCE IN DEPTH: the scope filter is applied in SQL, and it is
+        # applied AGAIN here.  A non-scoped row must never influence the
+        # verdict in EITHER direction — a leaked row would do exactly that.
+        if row.project_id != scope.project_id or row.agent_id not in scope.agents:
+            continue
+        liveness = evaluate_liveness(row, now=now, idle_grace_s=idle_grace_s)
+        if liveness.warning:
+            warnings.append(liveness.warning)
+        if not liveness.live:
+            # NOT live -> its messages are NEVER read.
+            detections.append(
+                Detection(row.work_id, None, False, liveness.reason, row.agent_id)
+            )
+            continue
+        messages: list[Message] = []
+        try:
+            messages = list(adapter.fetch_messages(row))
+        except Exception as exc:  # noqa: BLE001 - carrier unreadable
+            warnings.append(
+                f"{row.work_id[:8]}: message carrier unreadable ({type(exc).__name__})"
+            )
+            messages = []
+        detection = classify(row, messages, liveness)
+        if detection.unreadable:
+            warnings.append(f"{row.work_id[:8]}: instruction unreadable — counted as in flight")
+        detections.append(detection)
+    return detections, warnings
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Disk usage + state file
+# ─────────────────────────────────────────────────────────────────────────────
+
+def disk_usage_pct(path: str) -> float:
+    """Use% of the filesystem holding ``path`` (df semantics, statvfs)."""
+    stat = os.statvfs(path)
+    total = stat.f_blocks * stat.f_frsize
+    used = (stat.f_blocks - stat.f_bfree) * stat.f_frsize
+    avail = stat.f_bavail * stat.f_frsize
+    denominator = used + avail
+    if denominator <= 0:
+        raise OSError(f"statvfs on {path!r} reported an empty filesystem")
+    return round(100.0 * used / denominator, 1)
+
+
+def default_state_file() -> str:
+    """``$XDG_STATE_HOME/ensemble/...`` else ``~/.local/state/ensemble/...``."""
+    xdg = os.environ.get("XDG_STATE_HOME")
+    base = xdg if xdg else os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "ensemble", "disk-inflight-state.json")
+
+
+def read_state(path: str) -> dict[str, Any]:
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_state(path: str, payload: dict[str, Any]) -> None:
+    """Atomic write (tmp file in the same directory + ``os.replace``)."""
+    directory = os.path.dirname(os.path.abspath(path)) or "."
+    os.makedirs(directory, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=directory, prefix=".disk-inflight-state.", suffix=".tmp",
+        delete=False,
+    )
+    tmp_path = handle.name
+    try:
+        with handle:
+            json.dump(payload, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def sustained_pct(
+    previous: dict[str, Any],
+    current_pct: float,
+    *,
+    now: datetime,
+    max_sample_age_s: int,
+) -> float | None:
+    """``min(prev, cur)`` when a fresh previous sample exists, else ``None``."""
+    if not previous:
+        return None
+    raw_prev = previous.get("disk_pct")
+    if raw_prev is None:
+        return None
+    try:
+        prev_pct = float(raw_prev)
+    except (TypeError, ValueError):
+        return None
+    prev_at = _parse_iso(previous.get("sampled_at"))
+    if prev_at is None:
+        return None
+    age_s = (now - prev_at).total_seconds()
+    if age_s < 0 or age_s >= max_sample_age_s:
+        return None
+    return round(min(prev_pct, current_pct), 1)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# DB target resolution + fence
+# ─────────────────────────────────────────────────────────────────────────────
+
+@dataclass
+class DbTarget:
+    """A resolved database target.  ``name`` is the DATABASE NAME only."""
+
+    name: str
+    dsn: str
+    origin: str
+
+
+def _dsn_db_name(dsn: str) -> str:
+    """Extract the database name from a postgres DSN/URL (name only, no creds)."""
+    if not dsn:
+        return ""
+    if "://" in dsn:
+        tail = dsn.split("://", 1)[1]
+        tail = tail.split("@", 1)[-1]
+        path = tail.split("?", 1)[0]
+        segments = [seg for seg in path.split("/") if seg]
+        if segments:
+            return segments[-1].split("?", 1)[0]
+        return ""
+    for token in dsn.split():
+        if token.startswith("dbname="):
+            return token.split("=", 1)[1]
+    return ""
+
+
+def resolve_db_target(
+    *,
+    db_url: str | None,
+    env: dict[str, str],
+) -> DbTarget:
+    """Resolve the target from ``--db-url`` or the ambient env (never guess)."""
+    if db_url:
+        name = _dsn_db_name(db_url)
+        return DbTarget(name=name, dsn=db_url, origin="--db-url")
+
+    database_url = env.get("DATABASE_URL")
+    if database_url:
+        name = _dsn_db_name(database_url)
+        return DbTarget(name=name, dsn=database_url, origin="DATABASE_URL")
+
+    host = env.get("POSTGRES_HOST")
+    port = env.get("POSTGRES_PORT", "5432")
+    database = env.get("POSTGRES_DB")
+    user = env.get("POSTGRES_USER")
+    password = env.get("POSTGRES_PASSWORD")
+    if not (host and database):
+        raise DbResolutionError(
+            "no database target: pass --db-url or set DATABASE_URL / POSTGRES_HOST+POSTGRES_DB"
+        )
+    parts = [f"host={host}", f"port={port}", f"dbname={database}"]
+    if user:
+        parts.append(f"user={user}")
+    if password:
+        parts.append(f"password={password}")
+    return DbTarget(name=database, dsn=" ".join(parts), origin="POSTGRES_* env")
+
+
+class DbResolutionError(RuntimeError):
+    """The database target could not be resolved."""
+
+
+class FenceRefused(RuntimeError):
+    """The resolved database name is not in the allow-list."""
+
+
+def check_fence(target: DbTarget, allowed: Sequence[str]) -> None:
+    """Refuse unless the resolved database NAME is explicitly allowed."""
+    if not allowed:
+        raise FenceRefused(
+            f"refusing to touch database {target.name!r}: no --allow-db given "
+            f"(resolved from {target.origin})"
+        )
+    if target.name not in allowed:
+        raise FenceRefused(
+            f"refusing to touch database {target.name!r}: not in --allow-db "
+            f"({', '.join(sorted(allowed))})"
+        )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PostgreSQL adapter (read-only)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class PostgresAdapter:
+    """Read-only psycopg adapter.
+
+    The candidate query carries the SCOPE filter (project + agent) and NO
+    status filter — liveness is evaluated per row after the scope filter.
+    """
+
+    def __init__(self, dsn: str, *, timeout_s: int = 15) -> None:
+        self._dsn = dsn
+        self._timeout_s = timeout_s
+        self._conn = None
+
+    # -- lifecycle ---------------------------------------------------------
+    def __enter__(self) -> "PostgresAdapter":
+        try:
+            import psycopg  # noqa: PLC0415 - optional dependency, imported lazily
+        except ImportError as exc:  # pragma: no cover - environment dependent
+            raise RuntimeError(
+                "psycopg is required for the database path "
+                "(pip install 'psycopg[binary]' or use the repo venv)"
+            ) from exc
+        self._conn = psycopg.connect(self._dsn, autocommit=False, connect_timeout=self._timeout_s)
+        with self._conn.cursor() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            finally:
+                self._conn = None
+
+    # -- helpers -----------------------------------------------------------
+    def verify_database_name(self) -> str:
+        """Return the server's current database name (the fence's second leg)."""
+        assert self._conn is not None, "adapter used outside its context manager"
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT current_database()")
+            row = cur.fetchone()
+        return str(row[0]) if row else ""
+
+    def _fetchall(self, sql: str, params: Sequence[Any]) -> list[tuple]:
+        assert self._conn is not None, "adapter used outside its context manager"
+        with self._conn.cursor() as cur:
+            cur.execute(sql, params)
+            return list(cur.fetchall())
+
+    # -- Adapter protocol --------------------------------------------------
+    def list_rows(self, scope: Scope) -> list[CandidateRow]:
+        """SCOPED candidate rows.  No status filter: liveness is per-row."""
+        sql = """
+            SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
+                   j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
+                   i.status, i.last_activity_at,
+                   (SELECT t.status FROM task t WHERE t.work_id = j.job_id
+                     ORDER BY t.created_at DESC LIMIT 1)
+            FROM job_queue_items j
+            LEFT JOIN instances i ON i.instance_id = j.instance_id
+            WHERE j.project_id = %s AND j.agent_id = ANY(%s)
+            ORDER BY j.created_at, j.job_id
+        """
+        rows = self._fetchall(sql, (scope.project_id, scope.sql_agents()))
+        out: list[CandidateRow] = []
+        for row in rows:
+            out.append(
+                CandidateRow(
+                    work_id=str(row[0]),
+                    project_id=row[1],
+                    agent_id=str(row[2]),
+                    admission_state=row[3],
+                    terminal_reason=row[4],
+                    deleted_at=row[5],
+                    instance_id=row[6],
+                    job_message=row[7],
+                    created_at=row[8],
+                    job_type=row[9],
+                    source=row[10],
+                    instance_status=row[11],
+                    instance_last_activity_at=row[12],
+                    task_status=row[13],
+                )
+            )
+        return out
+
+    def fetch_messages(self, row: CandidateRow) -> list[Message]:
+        """The instruction carriers for ONE scoped row.
+
+        Carrier (ii): the FULL ``job_queue_items.message`` (the commission).
+        Carrier (iii): the role-tagged ``event.message_received`` user rows
+        (the SQL-readable analogue of the tool's user-role message stream).
+
+        The checkpoint-derived ``job_messages`` view (carrier (i)) is NOT
+        available here: the LangGraph ``messages`` channel is MSGPACK inside
+        ``checkpoint_blobs`` and is not SQL-readable.
+        """
+        messages: list[Message] = []
+        job_message = (row.job_message or "").strip()
+        if job_message:
+            messages.append(
+                Message(role="user", content=job_message, carriers=("job_message",),
+                        source_ids=(row.work_id,))
+            )
+        if row.instance_id:
+            for role, content, event_id, created_at in self._fetch_event_messages(row.instance_id):
+                messages.append(
+                    Message(role=role, content=content, carriers=("event",),
+                            source_ids=(str(event_id),))
+                )
+        return messages
+
+    def _fetch_event_messages(self, instance_id: str) -> list[tuple]:
+        sql = """
+            SELECT e.data::jsonb->>'role', e.data::jsonb->>'content', e.id, e.created_at
+            FROM event e
+            WHERE e.instance_id = %s AND e.kind = 'message_received'
+            ORDER BY e.created_at, e.id
+        """
+        return self._fetchall(sql, (instance_id,))
+
+    # -- fixture capture ---------------------------------------------------
+    def dump_rows(self, scope: Scope, *, window_hours: int = DEFAULT_DUMP_WINDOW_HOURS,
+                  now: datetime | None = None,
+                  include_job_ids: Sequence[str] = ()) -> list[CandidateRow]:
+        """BROADER than the scope: the project's LIVE POPULATION.
+
+        The fixture must be broader than the scope so the test proves the
+        SCOPING, not just the keyword matching.  The population is bounded to
+        keep the fixture small and re-capturable:
+
+        * every row created within ``window_hours`` (default 72h), plus
+        * every NON-TERMINAL row (queued/active) regardless of age — that is
+          the set the liveness predicate could ever consider live.
+        """
+        sql = """
+            SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
+                   j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
+                   i.status, i.last_activity_at,
+                   (SELECT t.status FROM task t WHERE t.work_id = j.job_id
+                     ORDER BY t.created_at DESC LIMIT 1)
+            FROM job_queue_items j
+            LEFT JOIN instances i ON i.instance_id = j.instance_id
+            WHERE (
+                    (j.project_id = %s
+                     AND ((j.agent_id = ANY(%s) AND j.created_at >= %s)
+                          OR j.admission_state IN ('queued', 'active')))
+                    OR j.job_id = ANY(%s)   -- explicitly requested rows (any project)
+                  )
+            ORDER BY j.created_at, j.job_id
+        """
+        cutoff = ((now or datetime.now(timezone.utc)) - timedelta(hours=window_hours)).isoformat()
+        rows = self._fetchall(
+            sql,
+            (scope.project_id, scope.sql_agents(), cutoff, list(include_job_ids)),
+        )
+        out: list[CandidateRow] = []
+        for row in rows:
+            out.append(
+                CandidateRow(
+                    work_id=str(row[0]), project_id=row[1], agent_id=str(row[2]),
+                    admission_state=row[3], terminal_reason=row[4], deleted_at=row[5],
+                    instance_id=row[6], job_message=row[7], created_at=row[8],
+                    job_type=row[9], source=row[10], instance_status=row[11],
+                    instance_last_activity_at=row[12], task_status=row[13],
+                )
+            )
+        return out
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Fixture capture (read-only, sanitizing)
+# ─────────────────────────────────────────────────────────────────────────────
+
+#: Annotation keys preserved across a re-capture (the ground truth is hand-set
+#: from the commission brief; a re-capture must not silently drop it).
+PRESERVED_ANNOTATIONS = (
+    # The PINNED status (ground truth) + why it was pinned.
+    "status", "status_pinned", "status_pin_reason",
+    # The hand-set ground truth from the commission brief.
+    "expected_in_flight", "expected_kind", "ground_truth_source", "note",
+)
+# NOTE: ``status_captured`` is NOT preserved — it always carries the value of
+# the LATEST live capture, so a re-capture refreshes it.
+
+
+def _sanitize_text(text: str, limit: int = 4000) -> str:
+    """Sanitize + bound a captured text.  Never cut a keyword occurrence."""
+    scrubbed = scrub_secrets(text or "")
+    if len(scrubbed) <= limit:
+        return scrubbed
+    head = scrubbed[:limit]
+    if KEYWORD_RE.search(scrubbed[limit:]):
+        # A keyword lives past the cut -> keep the whole text (the fixture must
+        # carry the keyword verbatim).
+        return scrubbed
+    return head + f"\n[... truncated {len(scrubbed) - limit} chars]"
+
+
+def _jsonable(value: Any) -> Any:
+    """Coerce DB-native values (datetime/date) into JSON-safe strings."""
+    if isinstance(value, datetime):
+        return _iso(value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def capture_fixture(
+    adapter: PostgresAdapter,
+    scope: Scope,
+    *,
+    captured_at: datetime,
+    db_target_name: str,
+    window_hours: int = DEFAULT_DUMP_WINDOW_HOURS,
+    include_job_ids: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Capture the fixture payload (rows + their carriers + annotations)."""
+    rows = adapter.dump_rows(
+        scope, window_hours=window_hours, now=captured_at, include_job_ids=include_job_ids
+    )
+    existing: dict[str, dict[str, Any]] = {}
+    payload_rows: list[dict[str, Any]] = []
+    for row in rows:
+        messages: list[dict[str, Any]] = []
+        job_message = (row.job_message or "").strip()
+        if job_message:
+            messages.append({
+                "role": "user",
+                "content": _sanitize_text(job_message),
+                "carriers": ["job_message"],
+                "source_ids": [row.work_id],
+            })
+        event_messages: list[dict[str, Any]] = []
+        if row.instance_id:
+            for role, content, event_id, created_at in adapter._fetch_event_messages(row.instance_id):
+                event_messages.append({
+                    "role": role or "unknown",
+                    "content": _sanitize_text(content or ""),
+                    "carriers": ["event"],
+                    "source_ids": [str(event_id)],
+                    "created_at": str(created_at),
+                })
+        # Dedupe identical (role, content) pairs — the commission is carried
+        # by BOTH carriers byte-for-byte.
+        seen: set[tuple[str, str]] = set()
+        for message in event_messages:
+            key = (message["role"], message["content"])
+            if key in seen:
+                for existing_msg in messages:
+                    if existing_msg["role"] == key[0] and existing_msg["content"] == key[1]:
+                        existing_msg["carriers"] = sorted(
+                            set(existing_msg["carriers"]) | set(message["carriers"])
+                        )
+                        existing_msg["source_ids"] = sorted(
+                            set(existing_msg["source_ids"]) | set(message["source_ids"])
+                        )
+                        break
+                continue
+            seen.add(key)
+            messages.append(message)
+
+        payload_rows.append({
+            "work_id": row.work_id,
+            "project_id": row.project_id,
+            "agent_id": row.agent_id,
+            "admission_state": _jsonable(row.admission_state),
+            "terminal_reason": _jsonable(row.terminal_reason),
+            "deleted_at": _jsonable(row.deleted_at),
+            "instance_id": row.instance_id,
+            "instance_status": _jsonable(row.instance_status),
+            "instance_last_activity_at": _jsonable(row.instance_last_activity_at),
+            "task_status": _jsonable(row.task_status),
+            "job_type": row.job_type,
+            "source": row.source,
+            "created_at": _jsonable(row.created_at),
+            "status": _jsonable(row.admission_state),
+            "status_captured": _jsonable(row.admission_state),
+            "status_pinned": False,
+            "expected_in_flight": None,
+            "expected_kind": None,
+            "ground_truth_source": None,
+            "note": None,
+            "messages": messages,
+        })
+        existing[row.work_id] = payload_rows[-1]
+    return {
+        "schema": "disk_inflight_detector/fixture/v1",
+        "captured_at": _iso(captured_at),
+        "db_target": db_target_name,
+        "scope": {"project_id": scope.project_id, "agents": list(scope.agents)},
+        "message_carriers": {
+            "job_message": "job_queue_items.message — the FULL commission instruction",
+            "event": "event(kind='message_received') — role-tagged, FULL content",
+            "not_available": (
+                "job_messages(job_id, limit=12) — checkpoint-derived; the LangGraph "
+                "'messages' channel is MSGPACK in checkpoint_blobs and is not SQL-readable"
+            ),
+        },
+        "rows": payload_rows,
+    }
+
+
+def merge_annotations(payload: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
+    """Carry the hand-set ground-truth annotations across a re-capture."""
+    previous_rows = {r.get("work_id"): r for r in previous.get("rows", []) if isinstance(r, dict)}
+    for row in payload.get("rows", []):
+        old = previous_rows.get(row.get("work_id"))
+        if not old:
+            continue
+        for key in PRESERVED_ANNOTATIONS:
+            if key in old and old[key] is not None:
+                row[key] = old[key]
+    return payload
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CLI
+# ─────────────────────────────────────────────────────────────────────────────
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="disk_inflight_detector",
+        description="Detect in-flight disk-cleanup / worktree-reclaim lanes for a project.",
+    )
+    parser.add_argument("--project-id", default=DEFAULT_PROJECT_ID,
+                        help="project id in scope (default: %(default)s)")
+    parser.add_argument("--agents", default=",".join(DEFAULT_AGENTS),
+                        help="comma separated agent ids in scope (default: %(default)s)")
+    parser.add_argument("--path", default=DEFAULT_PATH,
+                        help="path whose filesystem usage is measured (default: %(default)s)")
+    parser.add_argument("--state-file", default=None,
+                        help="sample state file (default: $XDG_STATE_HOME/ensemble/...)")
+    parser.add_argument("--no-state-write", action="store_true",
+                        help="dry run: do not persist the sample")
+    parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD_PCT,
+                        help="action threshold in %% (default: %(default)s)")
+    parser.add_argument("--relay-threshold", type=float, default=DEFAULT_RELAY_THRESHOLD_PCT,
+                        help="human-relay threshold in %% (default: %(default)s)")
+    parser.add_argument("--max-sample-age-s", type=int, default=DEFAULT_MAX_SAMPLE_AGE_S,
+                        help="previous sample freshness window in seconds (default: %(default)s)")
+    parser.add_argument("--idle-grace-s", type=int, default=DEFAULT_IDLE_GRACE_S,
+                        help="engaged-instance grace window in seconds (default: %(default)s)")
+    parser.add_argument("--db-url", default=None,
+                        help="explicit DSN (overrides the ambient env)")
+    parser.add_argument("--allow-db", action="append", default=[], metavar="NAME",
+                        help="database NAME this run may touch (repeatable; default: none)")
+    parser.add_argument("--dump-fixture", metavar="PATH", default=None,
+                        help="capture the CI fixture (read-only) and exit")
+    parser.add_argument("--dump-window-hours", type=int, default=DEFAULT_DUMP_WINDOW_HOURS,
+                        help="fixture capture window in hours (default: %(default)s)")
+    parser.add_argument("--dump-include-job", action="append", default=[], metavar="JOB_ID",
+                        help="also capture this job id (repeatable) — e.g. rows of ANOTHER project")
+    parser.add_argument("--now", default=None,
+                        help="override the reference time (ISO-8601) — for tests")
+    return parser
+
+
+def emit(payload: dict[str, Any]) -> None:
+    """Print the JSON contract to stdout (logs go to stderr)."""
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False, sort_keys=False) + "\n")
+    sys.stdout.flush()
+
+
+def log(message: str) -> None:
+    sys.stderr.write(scrub_secrets(message) + "\n")
+
+
+def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
+    """Entry point.
+
+    ``adapter_factory`` is the injection seam used by the unit tests: it
+    receives the resolved DSN and must return a context manager exposing the
+    Adapter protocol (``list_rows`` / ``fetch_messages``).  The default
+    factory builds the real read-only PostgreSQL adapter.
+    """
+    args = build_parser().parse_args(argv)
+    now = _parse_iso(args.now) if args.now else datetime.now(timezone.utc)
+    if now is None:
+        emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
+              "error": f"invalid --now value: {args.now!r}"})
+        return EXIT_FAILURE
+
+    scope = Scope(
+        project_id=args.project_id,
+        agents=tuple(a.strip() for a in args.agents.split(",") if a.strip()),
+    )
+
+    # -- resolve + fence BEFORE any connection --------------------------------
+    try:
+        target = resolve_db_target(db_url=args.db_url, env=dict(os.environ))
+    except DbResolutionError as exc:
+        emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
+              "error": str(exc), "db_target": None})
+        return EXIT_FAILURE
+    try:
+        check_fence(target, args.allow_db)
+    except FenceRefused as exc:
+        emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
+              "error": str(exc), "db_target": target.name or None})
+        return EXIT_FAILURE
+
+    state_path = args.state_file or default_state_file()
+    warnings: list[str] = []
+
+    try:
+        pct = disk_usage_pct(args.path)
+    except OSError as exc:
+        emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
+              "error": f"statvfs failed on {args.path!r}: {type(exc).__name__}",
+              "db_target": target.name or None, "warnings": warnings})
+        return EXIT_FAILURE
+
+    factory = adapter_factory or (lambda dsn: PostgresAdapter(dsn))
+    try:
+        with factory(target.dsn) as adapter:
+            verify = getattr(adapter, "verify_database_name", None)
+            verified = verify() if callable(verify) else target.name
+            if verified and target.name and verified != target.name:
+                emit({"disk_pct": pct, "sustained_pct": None, "in_flight": [], "action_needed": False,
+                      "error": (f"database fence: resolved target {target.name!r} but the server "
+                                f"reports {verified!r}"),
+                      "db_target": verified, "warnings": warnings})
+                return EXIT_FAILURE
+
+            if args.dump_fixture:
+                payload = capture_fixture(
+                    adapter, scope, captured_at=now, db_target_name=verified,
+                    window_hours=args.dump_window_hours,
+                    include_job_ids=args.dump_include_job,
+                )
+                previous: dict[str, Any] = {}
+                if os.path.exists(args.dump_fixture):
+                    try:
+                        with open(args.dump_fixture, "r", encoding="utf-8") as handle:
+                            previous = json.load(handle)
+                    except (OSError, ValueError):
+                        previous = {}
+                payload = merge_annotations(payload, previous if isinstance(previous, dict) else {})
+                directory = os.path.dirname(os.path.abspath(args.dump_fixture)) or "."
+                os.makedirs(directory, exist_ok=True)
+                write_state(args.dump_fixture, payload)  # atomic tmp + replace
+                os.chmod(args.dump_fixture, 0o644)
+                log(f"fixture written: {args.dump_fixture} ({len(payload['rows'])} rows)")
+                emit({"disk_pct": pct, "sustained_pct": None, "in_flight": [], "action_needed": False,
+                      "db_target": verified, "fixture": os.path.abspath(args.dump_fixture),
+                      "fixture_rows": len(payload["rows"])})
+                return EXIT_OK
+
+            detections, warnings = detect(scope, adapter, now=now, idle_grace_s=args.idle_grace_s)
+    except Exception as exc:  # noqa: BLE001 - the contract is "never a bare traceback"
+        log(f"disk_inflight_detector: {type(exc).__name__}: {exc}")
+        emit({"disk_pct": pct, "sustained_pct": None, "in_flight": [], "action_needed": False,
+              "error": f"{type(exc).__name__}: {exc}", "db_target": target.name or None,
+              "warnings": warnings})
+        return EXIT_FAILURE
+
+    in_flight = [
+        {"work_id": detection.work_id, "kind": detection.kind}
+        for detection in detections
+        if detection.live and detection.kind
+    ]
+
+    previous_state = read_state(state_path)
+    sustained = sustained_pct(previous_state, pct, now=now, max_sample_age_s=args.max_sample_age_s)
+    action_needed = bool(sustained is not None and sustained >= args.threshold and not in_flight)
+    relay_needed = bool(sustained is not None and sustained >= args.relay_threshold and not in_flight)
+
+    if not args.no_state_write:
+        try:
+            write_state(state_path, {
+                "sampled_at": _iso(now),
+                "disk_pct": pct,
+                "db_target": target.name,
+                "in_flight": in_flight,
+            })
+        except OSError as exc:
+            warnings.append(f"state file write failed: {type(exc).__name__}")
+
+    warnings_out = warnings[:MAX_WARNINGS]
+    warnings_dropped = len(warnings) - len(warnings_out)
+    emit({
+        "disk_pct": pct,
+        "sustained_pct": sustained,
+        "in_flight": in_flight,
+        "action_needed": action_needed,
+        "threshold_pct": args.threshold,
+        "relay_threshold_pct": args.relay_threshold,
+        "relay_needed": relay_needed,
+        "sustained": sustained is not None,
+        "sampled_at": _iso(now),
+        "prev_sample_at": previous_state.get("sampled_at"),
+        "state_file": state_path,
+        "db_target": target.name,
+        "idle_grace_s": args.idle_grace_s,
+        "scope": {"project_id": scope.project_id, "agents": list(scope.agents)},
+        "scanned_rows": len(detections),
+        "warnings": warnings_out,
+        "warnings_dropped": warnings_dropped,
+        "detections": [
+            {
+                "work_id": d.work_id, "agent_id": d.agent_id, "live": d.live,
+                "kind": d.kind, "reason": d.reason,
+            }
+            for d in detections if d.live
+        ],
+    })
+    return EXIT_OK
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())
