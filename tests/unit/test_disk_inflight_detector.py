@@ -1,0 +1,822 @@
+"""Unit tests for ``scripts/maintenance/disk_inflight_detector.py``.
+
+The detector is the CI-guardable half of the disk-cleanup lane: the hourly
+alert kept claiming "work already in flight" because of UNRELATED jobs, and a
+guard written from one example is not a guard.  These tests are the
+counter-examples.
+
+No test touches a database: the adapter seam
+(``list_rows`` / ``fetch_messages``) is injected with fakes, and the state
+file always lives under ``tmp_path``.  The ambient ``DATABASE_URL`` /
+``POSTGRES_*`` env is scrubbed per-variable (bash does not glob env names, so
+``env -u POSTGRES_*`` is a silent NO-OP).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT_PATH = REPO_ROOT / "scripts" / "maintenance" / "disk_inflight_detector.py"
+FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "disk_inflight_detector"
+LIVE_FIXTURE = FIXTURE_DIR / "live_jobs.json"
+SYNTHETIC_FIXTURE = FIXTURE_DIR / "synthetic_rows.json"
+
+
+def _load_detector():
+    spec = importlib.util.spec_from_file_location("disk_inflight_detector_under_test", SCRIPT_PATH)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    # register BEFORE exec: the dataclass decorator resolves cls.__module__
+    # through sys.modules.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+detector = _load_detector()
+
+PROJECT = "83da04de-a410-4fb5-9e92-251a99d28a52"
+SCOPE = detector.Scope(project_id=PROJECT, agents=("leader", "maintenancer"))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _parse(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    text = value.replace("Z", "+00:00")
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _load(path: Path) -> dict[str, Any]:
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _to_row(raw: dict[str, Any]) -> detector.CandidateRow:
+    """Build a CandidateRow from a captured fixture row.
+
+    The EFFECTIVE status is ``status`` (the pinned ground-truth value when a
+    row drifted); ``status_captured`` keeps the live value.
+    """
+    return detector.CandidateRow(
+        work_id=raw["work_id"],
+        project_id=raw.get("project_id"),
+        agent_id=raw["agent_id"],
+        admission_state=raw.get("status", raw.get("admission_state")),
+        terminal_reason=raw.get("terminal_reason"),
+        deleted_at=raw.get("deleted_at"),
+        instance_id=raw.get("instance_id"),
+        job_message=raw.get("job_message"),
+        instance_status=raw.get("instance_status"),
+        instance_last_activity_at=raw.get("instance_last_activity_at"),
+        task_status=raw.get("task_status"),
+        created_at=raw.get("created_at"),
+        job_type=raw.get("job_type"),
+        source=raw.get("source"),
+    )
+
+
+class FixtureAdapter:
+    """Replays captured rows through the detector's adapter seam.
+
+    ``fetched`` is the SPY: it records every work id whose messages were
+    read.  A non-scoped row must never appear in it.
+    """
+
+    def __init__(self, rows: Iterable[dict[str, Any]]) -> None:
+        self.rows = list(rows)
+        self.fetched: list[str] = []
+
+    def __enter__(self) -> "FixtureAdapter":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        return None
+
+    def verify_database_name(self) -> str:
+        return "fixture_db"
+
+    def list_rows(self, scope: detector.Scope) -> list[detector.CandidateRow]:
+        # NAIVE on purpose: the adapter returns EVERY captured row, exactly
+        # like a database that was not asked to filter.  The SCOPE FILTER is
+        # enforced by the detector (and, in production, by the SQL) — so a
+        # broken scope filter turns the fixture test RED instead of hiding
+        # behind the test's own filter.
+        return [_to_row(raw) for raw in self.rows]
+
+    def fetch_messages(self, row: detector.CandidateRow) -> list[detector.Message]:
+        self.fetched.append(row.work_id)
+        raw = next(r for r in self.rows if r["work_id"] == row.work_id)
+        if raw.get("fetch_error"):
+            raise RuntimeError("carrier unreadable")
+        return [
+            detector.Message(
+                role=message.get("role", "unknown"),
+                content=message.get("content", ""),
+                carriers=tuple(message.get("carriers", ())),
+                source_ids=tuple(message.get("source_ids", ())),
+            )
+            for message in raw.get("messages", [])
+        ]
+
+
+class ExplodingAdapter(FixtureAdapter):
+    """An adapter whose every call fails (the adapter-failure contract)."""
+
+    def list_rows(self, scope):  # noqa: D102
+        raise RuntimeError("connection refused (synthetic)")
+
+
+def _run(rows, now, *, idle_grace_s=None, unreadable=()):
+    adapter = FixtureAdapter(rows)
+    scope = SCOPE
+    kwargs = {} if idle_grace_s is None else {"idle_grace_s": idle_grace_s}
+    detections, warnings = detector.detect(scope, adapter, now=now, **kwargs)
+    verdict = {
+        d.work_id: d.kind for d in detections if d.live and d.kind is not None
+    }
+    return verdict, detections, warnings, adapter
+
+
+def _by_prefix(rows, prefix: str) -> dict[str, Any]:
+    matches = [r for r in rows if r["work_id"].startswith(prefix)]
+    assert len(matches) == 1, f"expected exactly one row with prefix {prefix}, got {len(matches)}"
+    return matches[0]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. The live fixture — the regression guard (the heart of the deliverable)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture(scope="module")
+def live_payload() -> dict[str, Any]:
+    return _load(LIVE_FIXTURE)
+
+
+@pytest.fixture(scope="module")
+def live_rows(live_payload) -> list[dict[str, Any]]:
+    return live_payload["rows"]
+
+
+@pytest.fixture(scope="module")
+def live_now(live_payload) -> datetime:
+    return _parse(live_payload["captured_at"])
+
+
+def test_live_fixture_verdict_matches_the_ground_truth(live_rows, live_now):
+    """The captured candidate set yields EXACTLY the annotated expected set."""
+    verdict, detections, _warnings, _adapter = _run(live_rows, live_now)
+
+    annotated = {r["work_id"]: r for r in live_rows}
+    expected = {
+        r["work_id"]: r["expected_kind"]
+        for r in live_rows
+        if r.get("expected_in_flight")
+    }
+
+    # (a) the three cleanup positives, with their kinds
+    assert verdict[_by_prefix(live_rows, "3545faa6")["work_id"]] == "reclaim"
+    assert verdict[_by_prefix(live_rows, "30f1ca18")["work_id"]] == "reclaim"
+    assert verdict[_by_prefix(live_rows, "1417bb79")["work_id"]] == "disk"
+
+    # (b) the four blueprinter rows are ABSENT (they are non-scoped)
+    for prefix in ("de525a88", "ff55e3a1", "30298d3d", "cbf71132"):
+        work_id = _by_prefix(live_rows, prefix)["work_id"]
+        assert work_id not in verdict, f"{prefix} must never be in flight"
+
+    # (c) the skill-authoring lane self-classifies under the keyword rule
+    assert verdict[_by_prefix(live_rows, "63dbdad1")["work_id"]] == "reclaim"
+
+    # (d) EVERY in_flight entry is annotated expected_in_flight=true with the
+    #     same kind, and every annotated row is in the verdict.
+    assert set(verdict) == set(expected), (
+        "the live verdict and the fixture annotations disagree: "
+        f"verdict={sorted(w[:8] for w in verdict)} expected={sorted(w[:8] for w in expected)}"
+    )
+    for work_id, kind in verdict.items():
+        row = annotated[work_id]
+        assert row["expected_in_flight"] is True, work_id
+        assert row["expected_kind"] == kind, work_id
+        assert row["ground_truth_source"], work_id
+        # the row really is scoped
+        assert row["project_id"] == PROJECT
+        assert row["agent_id"] in ("leader", "maintenancer")
+        # and its captured USER-role instruction really does match
+        user_text = " ".join(
+            m["content"] for m in row.get("messages", []) if m.get("role") == "user"
+        )
+        assert detector.KEYWORD_RE.search(user_text), f"{work_id} matched without a keyword"
+
+
+def test_live_fixture_non_scoped_rows_are_never_fetched(live_rows, live_now):
+    """SCOPE FIRST: a non-scoped row is never fetched and never counted."""
+    _verdict, _detections, _warnings, adapter = _run(live_rows, live_now)
+    fetched = set(adapter.fetched)
+    for prefix in ("de525a88", "ff55e3a1", "30298d3d", "cbf71132"):
+        work_id = _by_prefix(live_rows, prefix)["work_id"]
+        assert work_id not in fetched, f"{prefix} was fetched — the scope filter leaked"
+
+
+def test_live_fixture_never_fetches_messages_of_a_dead_lane(live_rows, live_now):
+    """A terminal job + terminal/stale instance is NOT live -> never fetched."""
+    _verdict, _detections, _warnings, adapter = _run(live_rows, live_now)
+    fetched = set(adapter.fetched)
+    for prefix in ("e2bcd8cb", "054f9bd2"):
+        work_id = _by_prefix(live_rows, prefix)["work_id"]
+        assert work_id not in fetched, f"{prefix} is dead — its messages must never be read"
+
+
+def test_live_fixture_carries_the_event_only_follow_up(live_rows):
+    """The 05:33:19Z follow-up exists ONLY in the event carrier — it must be
+    carried by the fixture, else a real instruction is lost."""
+    row = _by_prefix(live_rows, "3545faa6")
+    event_only = [m for m in row["messages"] if "event" in m.get("carriers", [])]
+    assert event_only, "the event carrier rows are missing from the fixture"
+    assert any("RECLAIM" in m["content"].upper() for m in event_only), (
+        "the event-only follow-up instruction is missing from the fixture"
+    )
+
+
+def test_live_fixture_carries_the_system_role_row(live_rows):
+    """The role=system event row must be carried (and must NOT match)."""
+    row = _by_prefix(live_rows, "3545faa6")
+    system_rows = [m for m in row["messages"] if m.get("role") == "system"]
+    assert system_rows, "the role=system event row is missing from the fixture"
+    assert not detector.instruction_matches(
+        [detector.Message(role=m["role"], content=m["content"]) for m in system_rows]
+    )
+
+
+def test_live_fixture_pinned_row_keeps_both_statuses(live_rows):
+    """1417bb79 drifted (job done / instance completed) — the pin is explicit."""
+    row = _by_prefix(live_rows, "1417bb79")
+    assert row["status_pinned"] is True
+    assert row["status"] != row["status_captured"], "a pinned row must record the drift"
+    assert row["status_pin_reason"]
+    assert row["expected_in_flight"] is True
+    assert row["expected_kind"] == "disk"
+
+
+def test_live_fixture_captured_rows_carry_real_columns(live_rows):
+    """The fixture pins the columns that EXIST on job_queue_items."""
+    for row in live_rows:
+        assert row["work_id"]
+        assert row["project_id"]
+        assert row["agent_id"]
+        assert "status" in row and "status_captured" in row
+        assert "admission_state" in row
+        for key in ("expected_in_flight", "expected_kind", "ground_truth_source"):
+            assert key in row, f"{row['work_id']} is missing the {key} annotation"
+        assert row["ground_truth_source"], row["work_id"]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2. Synthetic counter-examples
+# ─────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture(scope="module")
+def synthetic_payload() -> dict[str, Any]:
+    return _load(SYNTHETIC_FIXTURE)
+
+
+@pytest.fixture(scope="module")
+def synthetic_rows(synthetic_payload) -> list[dict[str, Any]]:
+    return synthetic_payload["rows"]
+
+
+@pytest.fixture(scope="module")
+def synthetic_now(synthetic_payload) -> datetime:
+    return _parse(synthetic_payload["reference_now"])
+
+
+def test_synthetic_cases_match_their_annotations(synthetic_rows, synthetic_now):
+    verdict, _detections, _warnings, _adapter = _run(synthetic_rows, synthetic_now)
+    expected = {
+        r["work_id"]: r["expected_kind"]
+        for r in synthetic_rows
+        if r.get("expected_in_flight")
+    }
+    assert verdict == expected
+
+
+def test_synthetic_non_scoped_matching_row_is_ignored(synthetic_rows, synthetic_now):
+    """(1) A NON-SCOPED row whose instruction DOES contain 'worktree'."""
+    verdict, _detections, _warnings, adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-01")
+    assert row["work_id"] not in verdict
+    assert row["work_id"] not in adapter.fetched, "a non-scoped row must never be fetched"
+
+
+def test_synthetic_unreadable_instruction_is_in_flight_unknown(synthetic_rows, synthetic_now):
+    """(2) A scoped leader whose instruction is UNREADABLE -> in flight/unknown."""
+    verdict, _detections, _warnings, _adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-02")
+    assert verdict[row["work_id"]] == "unknown"
+
+
+def test_synthetic_zero_messages_is_in_flight_unknown(synthetic_rows, synthetic_now):
+    """(3) A scoped leader with zero messages -> in flight/unknown."""
+    verdict, _detections, _warnings, _adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-03")
+    assert verdict[row["work_id"]] == "unknown"
+
+
+def test_synthetic_terminal_leader_with_matching_text_is_not_in_flight(
+    synthetic_rows, synthetic_now
+):
+    """(4) A TERMINAL scoped leader whose text matches -> NOT in flight."""
+    verdict, _detections, _warnings, adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-04")
+    assert row["work_id"] not in verdict
+    assert row["work_id"] not in adapter.fetched
+
+
+def test_synthetic_paused_row_is_in_flight(synthetic_rows, synthetic_now):
+    """(5) A PAUSED scoped row -> in flight (it holds the claim)."""
+    verdict, _detections, _warnings, _adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-05")
+    assert verdict[row["work_id"]] == "reclaim"
+
+
+def test_synthetic_case_variants_match(synthetic_rows, synthetic_now):
+    """(6) 'Worktree' / 'RECLAIM' -> case-insensitive match."""
+    verdict, _detections, _warnings, _adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-06")
+    assert verdict[row["work_id"]] == "reclaim"
+
+
+def test_synthetic_non_user_role_match_is_ignored(synthetic_rows, synthetic_now):
+    """(7) The only match is inside a non-user role -> not in flight."""
+    verdict, _detections, _warnings, _adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-07")
+    assert row["work_id"] not in verdict
+
+
+def test_synthetic_terminal_job_with_engaged_fresh_instance_is_in_flight(
+    synthetic_rows, synthetic_now
+):
+    """(8) done job + engaged instance + fresh last_activity -> IN FLIGHT."""
+    verdict, _detections, _warnings, _adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-08")
+    assert verdict[row["work_id"]] == "reclaim"
+
+
+def test_synthetic_terminal_job_with_terminal_instance_is_not_in_flight(
+    synthetic_rows, synthetic_now
+):
+    """(9) done job + terminal instance -> NOT in flight, messages never fetched."""
+    verdict, _detections, _warnings, adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-09")
+    assert row["work_id"] not in verdict
+    assert row["work_id"] not in adapter.fetched
+
+
+def test_synthetic_stale_engaged_instance_is_not_in_flight(synthetic_rows, synthetic_now):
+    """(10) engaged but stale instance -> NOT in flight, messages never fetched."""
+    verdict, _detections, _warnings, adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-10")
+    assert row["work_id"] not in verdict
+    assert row["work_id"] not in adapter.fetched
+
+
+def test_synthetic_event_only_match_is_in_flight(synthetic_rows, synthetic_now):
+    """(11) carrier (iii): the event row matches even when the job message does not."""
+    verdict, _detections, _warnings, _adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-11")
+    assert verdict[row["work_id"]] == "reclaim"
+
+
+def test_synthetic_system_role_event_row_does_not_match(synthetic_rows, synthetic_now):
+    """(12) a role=system event row containing 'worktree' -> NOT in flight."""
+    verdict, _detections, _warnings, _adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-12")
+    assert row["work_id"] not in verdict
+
+
+def test_synthetic_terminal_job_without_instance_is_not_in_flight(
+    synthetic_rows, synthetic_now
+):
+    """(13) done job + NULL instance_id -> NOT in flight."""
+    verdict, _detections, _warnings, _adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-13")
+    assert row["work_id"] not in verdict
+
+
+def test_liveness_leg_respects_the_grace_window(synthetic_rows, synthetic_now):
+    """The grace window is load-bearing: fresh -> live, stale -> not live."""
+    row = _to_row(_by_prefix(synthetic_rows, "syn-08"))
+    assert detector.evaluate_liveness(row, now=synthetic_now).live is True
+    stale = _to_row(_by_prefix(synthetic_rows, "syn-10"))
+    assert detector.evaluate_liveness(stale, now=synthetic_now).live is False
+    # ... and widening the window brings the stale row back
+    assert detector.evaluate_liveness(
+        stale, now=synthetic_now, idle_grace_s=24 * 3600
+    ).live is True
+
+
+def test_unrecognized_admission_state_is_non_terminal_with_a_warning():
+    """An unrecognized admission value -> live + a warning (conservative)."""
+    row = detector.CandidateRow(
+        work_id="x", project_id=PROJECT, agent_id="leader", admission_state="bogus",
+    )
+    verdict = detector.evaluate_liveness(row, now=datetime.now(timezone.utc))
+    assert verdict.live is True
+    assert verdict.warning and "unrecognized" in verdict.warning
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. Two-sample rule
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_two_sample_no_previous_sample_is_null():
+    now = datetime.now(timezone.utc)
+    assert detector.sustained_pct({}, 96.0, now=now, max_sample_age_s=7200) is None
+
+
+def test_two_sample_sustained_is_the_minimum():
+    now = datetime.now(timezone.utc)
+    previous = {"disk_pct": 94.0, "sampled_at": (now - timedelta(minutes=5)).isoformat()}
+    assert detector.sustained_pct(previous, 96.0, now=now, max_sample_age_s=7200) == 94.0
+    previous = {"disk_pct": 97.0, "sampled_at": (now - timedelta(minutes=5)).isoformat()}
+    assert detector.sustained_pct(previous, 96.0, now=now, max_sample_age_s=7200) == 96.0
+
+
+def test_two_sample_stale_previous_is_treated_as_no_previous():
+    now = datetime.now(timezone.utc)
+    previous = {"disk_pct": 96.0, "sampled_at": (now - timedelta(hours=3)).isoformat()}
+    assert detector.sustained_pct(previous, 96.0, now=now, max_sample_age_s=7200) is None
+
+
+def _cli(tmp_path, monkeypatch, argv, adapter=None, env=None):
+    """Run the CLI with a fake adapter and capture the JSON contract."""
+    for key in ("DATABASE_URL", "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+                "POSTGRES_USER", "POSTGRES_PASSWORD"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    for key, value in (env or {}).items():
+        monkeypatch.setenv(key, value)
+    captured: dict[str, Any] = {}
+
+    def factory(dsn):
+        captured["dsn"] = dsn
+        return adapter if adapter is not None else FixtureAdapter([])
+
+    code = detector.main(argv, adapter_factory=factory)
+    return code
+
+
+def test_cli_no_previous_sample_never_acts(tmp_path, monkeypatch, capsys):
+    """No previous sample -> sustained null -> action_needed false even at 96%."""
+    state = tmp_path / "state.json"
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state)],
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["sustained_pct"] is None
+    assert payload["action_needed"] is False
+    assert payload["relay_needed"] is False
+    assert payload["db_target"] == "fixture_db"
+
+
+def test_cli_two_samples_drive_action_needed(tmp_path, monkeypatch, capsys):
+    """prev 96 / cur 96 with nothing in flight -> action_needed true."""
+    state = tmp_path / "state.json"
+    now = datetime.now(timezone.utc)
+    detector.write_state(str(state), {
+        "sampled_at": (now - timedelta(minutes=10)).isoformat(),
+        "disk_pct": 96.0,
+    })
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state),
+         "--now", now.isoformat()],
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    # the real disk is not at 96% -> sustained is min(96, <real>) -> below the
+    # threshold.  The SAMPLE itself is what the rule is about, so assert the
+    # arithmetic instead of the host's disk state.
+    assert payload["sustained_pct"] == min(96.0, payload["disk_pct"])
+    assert payload["action_needed"] is (payload["sustained_pct"] >= 90.0)
+
+
+def test_cli_relay_threshold_is_separate(tmp_path, monkeypatch, capsys):
+    """relay_needed fires only at >= 95, action_needed at >= 90."""
+    state = tmp_path / "state.json"
+    now = datetime.now(timezone.utc)
+    detector.write_state(str(state), {
+        "sampled_at": (now - timedelta(minutes=10)).isoformat(),
+        "disk_pct": 99.0,
+    })
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state),
+         "--now", now.isoformat(), "--threshold", "0", "--relay-threshold", "0"],
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["action_needed"] is True
+    assert payload["relay_needed"] is True
+    assert payload["threshold_pct"] == 0.0
+    assert payload["relay_threshold_pct"] == 0.0
+
+
+def test_cli_in_flight_suppresses_action_needed(tmp_path, monkeypatch, capsys, live_rows, live_now):
+    """in_flight non-empty -> action_needed false even above the threshold."""
+    state = tmp_path / "state.json"
+    now = datetime.now(timezone.utc)
+    detector.write_state(str(state), {
+        "sampled_at": (now - timedelta(minutes=10)).isoformat(),
+        "disk_pct": 99.0,
+    })
+    adapter = FixtureAdapter(live_rows)
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state),
+         "--now", now.isoformat(), "--threshold", "0", "--relay-threshold", "0"],
+        adapter=adapter,
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["in_flight"], "the live fixture must produce in-flight entries"
+    assert payload["action_needed"] is False
+    assert payload["relay_needed"] is False
+
+
+def test_cli_stale_previous_sample_is_no_evidence(tmp_path, monkeypatch, capsys):
+    """A previous sample older than the freshness window is no evidence."""
+    state = tmp_path / "state.json"
+    now = datetime.now(timezone.utc)
+    detector.write_state(str(state), {
+        "sampled_at": (now - timedelta(hours=5)).isoformat(),
+        "disk_pct": 99.0,
+    })
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state),
+         "--now", now.isoformat(), "--threshold", "0"],
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["sustained_pct"] is None
+    assert payload["action_needed"] is False
+
+
+def test_state_file_is_written_atomically_under_the_requested_path(tmp_path, monkeypatch, capsys):
+    state = tmp_path / "nested" / "state.json"
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state)],
+    )
+    assert code == 0
+    capsys.readouterr()
+    assert state.exists()
+    payload = json.loads(state.read_text())
+    assert "disk_pct" in payload and "sampled_at" in payload
+
+
+def test_no_state_write_leaves_no_file(tmp_path, monkeypatch, capsys):
+    state = tmp_path / "state.json"
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state), "--no-state-write"],
+    )
+    assert code == 0
+    capsys.readouterr()
+    assert not state.exists()
+
+
+def test_default_state_file_uses_xdg_state_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("HOME", raising=False)
+    path = detector.default_state_file()
+    assert path.startswith(str(tmp_path / "xdg"))
+    assert path.endswith("ensemble/disk-inflight-state.json")
+
+
+def test_default_state_file_falls_back_to_local_state(tmp_path, monkeypatch):
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    path = detector.default_state_file()
+    assert path.startswith(str(tmp_path / "home" / ".local" / "state"))
+    assert "releases" not in path
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4. Output contract + the DB fence
+# ─────────────────────────────────────────────────────────────────────────────
+
+REQUIRED_KEYS = ("disk_pct", "sustained_pct", "in_flight", "action_needed")
+
+
+def test_cli_output_contract(tmp_path, monkeypatch, capsys):
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(tmp_path / "state.json")],
+    )
+    assert code == 0
+    out = capsys.readouterr().out.strip()
+    payload = json.loads(out)  # valid JSON, nothing else on stdout
+    for key in REQUIRED_KEYS:
+        assert key in payload
+    assert isinstance(payload["disk_pct"], float)
+    assert isinstance(payload["action_needed"], bool)
+    assert isinstance(payload["in_flight"], list)
+    for entry in payload["in_flight"]:
+        assert set(entry) == {"work_id", "kind"}
+        assert entry["kind"] in ("disk", "reclaim", "unknown")
+
+
+def test_cli_adapter_failure_exits_two_with_a_json_error(tmp_path, monkeypatch, capsys):
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(tmp_path / "state.json")],
+        adapter=ExplodingAdapter([]),
+    )
+    assert code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"]
+    assert payload["action_needed"] is False
+
+
+def test_cli_fence_without_allow_db_refuses(tmp_path, monkeypatch, capsys):
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/ensemble_prod",
+         "--state-file", str(tmp_path / "state.json")],
+    )
+    assert code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"]
+    assert "ensemble_prod" in payload["error"], "the refusal must name the resolved target"
+    assert payload["db_target"] == "ensemble_prod"
+    assert payload["action_needed"] is False
+
+
+def test_cli_fence_with_the_wrong_allow_db_refuses(tmp_path, monkeypatch, capsys):
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/ensemble_prod",
+         "--allow-db", "ensemble_dev", "--state-file", str(tmp_path / "state.json")],
+    )
+    assert code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert "ensemble_prod" in payload["error"]
+    assert payload["action_needed"] is False
+
+
+def test_cli_fence_never_leaks_the_dsn(tmp_path, monkeypatch, capsys):
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:sup3rs3cret@localhost:5432/ensemble_prod",
+         "--state-file", str(tmp_path / "state.json")],
+    )
+    assert code == 2
+    out = capsys.readouterr().out
+    assert "sup3rs3cret" not in out
+    assert "sup3rs3cret" not in detector.scrub_secrets(out)
+
+
+def test_resolve_db_target_prefers_the_explicit_url():
+    target = detector.resolve_db_target(
+        db_url="postgresql://u:p@db.example:5432/ensemble_prod",
+        env={"DATABASE_URL": "postgresql://u:p@other:5432/ensemble_dev"},
+    )
+    assert target.name == "ensemble_prod"
+    assert target.origin == "--db-url"
+
+
+def test_resolve_db_target_falls_back_to_the_ambient_env():
+    target = detector.resolve_db_target(
+        db_url=None,
+        env={"POSTGRES_HOST": "h", "POSTGRES_PORT": "5432", "POSTGRES_DB": "ensemble_dev"},
+    )
+    assert target.name == "ensemble_dev"
+    assert target.origin == "POSTGRES_* env"
+
+
+def test_resolve_db_target_without_any_source_raises():
+    with pytest.raises(detector.DbResolutionError):
+        detector.resolve_db_target(db_url=None, env={})
+
+
+def test_check_fence_refuses_an_empty_allow_list():
+    target = detector.DbTarget(name="ensemble_prod", dsn="x", origin="--db-url")
+    with pytest.raises(detector.FenceRefused):
+        detector.check_fence(target, [])
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5. Static guards — the SQL and the vocabulary
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_candidate_sql_carries_the_scope_filter_and_no_status_filter():
+    """The scope filter lives in SQL; liveness is evaluated per row in Python."""
+    source = SCRIPT_PATH.read_text(encoding="utf-8")
+    marker = "def list_rows(self, scope: detector.Scope)"
+    assert marker not in source  # the SQL is built in the adapter, not in a test
+    sql = _candidate_sql()
+    where = sql.split("WHERE", 1)[1]
+    assert "j.project_id = %s" in where
+    assert "j.agent_id = ANY(%s)" in where
+    for forbidden in ("admission_state IN", "admission_state =", "terminal_reason"):
+        assert forbidden not in where, f"the candidate query must not filter on {forbidden}"
+
+
+def _candidate_sql() -> str:
+    """Extract the candidate query from the adapter source."""
+    source = SCRIPT_PATH.read_text(encoding="utf-8")
+    # the ADAPTER's list_rows (the Protocol's is a bare signature)
+    start = source.index("class PostgresAdapter")
+    start = source.index("def list_rows(self, scope: Scope)", start)
+    chunk = source[start:start + 4000]
+    begin = chunk.index('sql = """') + len('sql = """')
+    end = chunk.index('"""', begin)
+    return chunk[begin:end]
+
+
+def test_model_vocabulary_matches_the_daemon():
+    """The detector's vocabulary is DERIVED from the daemon's models.
+
+    If the daemon's status vocabulary moves, this test goes RED — the script
+    must not silently keep a stale copy of the terminal set.
+    """
+    from daemon.repositories.job_queue import models as job_models
+    from daemon.services import work_status
+
+    assert detector.ADMISSION_TO_LEGACY_STATUS == job_models._ADMISSION_TO_LEGACY_STATUS
+    assert detector.VALID_LEGACY_STATUSES == job_models._VALID_LEGACY_STATUSES
+    assert detector.TERMINAL_STATUSES == work_status._TERMINAL_STATUSES
+    assert detector.NON_TERMINAL_ADMISSION_STATES == job_models.ACTIVE_ADMISSION_STATES
+    assert detector.KNOWN_ADMISSION_STATES == {s.value for s in job_models.AdmissionState}
+    for source, canonical in detector.CANONICAL_STATUS_MAP.items():
+        assert work_status._STATUS_CANONICAL_MAP.get(source) == canonical, source
+
+
+def test_instance_status_vocabulary_matches_the_daemon():
+    from daemon.repositories.instance import models as instance_models
+
+    values = {s.value for s in instance_models.InstanceStatus}
+    covered = (
+        detector.ENGAGED_INSTANCE_STATES
+        | detector.TERMINAL_INSTANCE_STATES
+        | detector.KNOWN_NON_ENGAGED_INSTANCE_STATES
+    )
+    assert covered == values, (
+        "every InstanceStatus value must be classified: "
+        f"missing={sorted(values - covered)} extra={sorted(covered - values)}"
+    )
+    assert detector.ENGAGED_INSTANCE_STATES & detector.TERMINAL_INSTANCE_STATES == frozenset()
+
+
+def test_script_does_not_import_the_daemon_package():
+    """The script is standalone: stdlib + psycopg only."""
+    source = SCRIPT_PATH.read_text(encoding="utf-8")
+    assert "from daemon" not in source
+    assert "import daemon" not in source
+
+
+def test_script_never_prints_the_environment():
+    """No `env`, no `printenv`, no `set`, no `cat .env`."""
+    source = SCRIPT_PATH.read_text(encoding="utf-8")
+    for forbidden in ("printenv", "os.environ.copy()", "shutil.which('env')", "\"env\","):
+        assert forbidden not in source
+    # the only env reads are the documented DSN/state-path lookups
+    assert source.count("os.environ") <= 4
+
+
+def test_db_target_is_a_name_not_a_dsn():
+    """db_target carries the NAME only — a URL would carry the password."""
+    target = detector.resolve_db_target(
+        db_url="postgresql://u:secret@db.example:5432/ensemble_prod", env={}
+    )
+    assert target.name == "ensemble_prod"
+    assert "secret" not in target.name
+    assert "@" not in target.name
