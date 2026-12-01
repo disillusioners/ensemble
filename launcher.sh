@@ -1144,6 +1144,95 @@ _js_json_sub() {
     printf '%s' "$out"
 }
 
+# _js_hist_entries <hist-array-text> — the STRING-AWARE per-entry splitter.
+#
+# Prints the history array's ENTRY texts separated by \001 (a byte that
+# cannot appear in a valid JSON document: raw control characters are
+# illegal inside JSON strings, and \001 is not JSON whitespace), with the
+# text before the FIRST genuine marker DISCARDED (the same semantics the
+# replaced blind `split(buf, seg, /\{"ts":/)` had).  Each emitted entry is
+# the chunk that follows its `{"ts":` marker (so the entry's ts VALUE is
+# its first quoted string, and the FULL entry text is `{"ts":` + chunk).
+#
+# WHY STRING-AWARE (the 2026-12-01T03:16:18Z class, plan §3.1/X1): the
+# replaced split matched the LITERAL `{"ts":` ANYWHERE — including INSIDE a
+# string value.  A detail string carrying those bytes created a phantom
+# entry boundary: a per-entry reader would then either MISS a real match
+# (the conjuncts split across two phantom segments — the UNSAFE direction
+# for an authorization reader: a serving release gets rolled back) or
+# FABRICATE one (two real entries' conjuncts merged into one phantom
+# segment — a false "already journaled").  The walk here tracks STRING
+# CONTEXT with the launcher's escape-parity idiom (a boundary quote is
+# escaped iff the backslash run before it has odd length), so only GENUINE
+# markers split.
+#
+# VECTORIZED: the walk jumps between the interesting bytes (quotes,
+# backslashes, `{`) via index() — it visits markers and string boundaries,
+# never the bytes.  LC_ALL=C is pinned at the `_js_awk_pass` seam, so
+# every length() below counts BYTES.
+#
+# RC CONTRACT:
+#   0 — the split ran (stdout carries zero or more \001-separated entries)
+#   2 — the splitter was UNAVAILABLE (awk missing / wedged) — the verdict
+#       is UNKNOWN; the caller MUST NOT read rc 2 as "no entries".
+_js_hist_entries() {
+    local hist="$1" rc=0 out=""
+    [ -n "$hist" ] || return 0
+    out="$(_js_awk_bounded '
+        BEGIN { buf = ""; first = 1 }
+        {
+            if (first == 1) { buf = $0; first = 0 }
+            else buf = buf "\n" $0
+        }
+        END {
+            n = length(buf)
+            out = ""
+            ent = ""
+            seen = 0
+            instr = 0
+            i = 1
+            while (i <= n) {
+                if (instr == 1) {
+                    rest = substr(buf, i)
+                    q = index(rest, "\"")
+                    b = index(rest, "\\")
+                    if (q == 0 && b == 0) { ent = ent rest; i = n + 1; continue }
+                    if (b > 0 && (q == 0 || b < q)) {
+                        ent = ent substr(rest, 1, b + 1); i = i + b + 1; continue
+                    }
+                    ent = ent substr(rest, 1, q); i = i + q; instr = 0; continue
+                }
+                if (substr(buf, i, 6) == "{\"ts\":") {
+                    if (seen == 1) out = out ent "\001"
+                    else seen = 1
+                    ent = ""; i = i + 6; continue
+                }
+                rest = substr(buf, i)
+                q = index(rest, "\"")
+                b = index(rest, "{")
+                if (q == 0 && b == 0) { ent = ent rest; i = n + 1; continue }
+                if (q > 0 && (b == 0 || q < b)) {
+                    ent = ent substr(rest, 1, q); i = i + q; instr = 1; continue
+                }
+                if (substr(buf, i + b - 1, 6) == "{\"ts\":") {
+                    ent = ent substr(rest, 1, b - 1); i = i + b - 1; continue
+                }
+                ent = ent substr(rest, 1, b); i = i + b; continue
+            }
+            if (seen == 1 && ent != "") out = out ent
+            printf "%s", out
+            exit 0
+        }
+    ' <<<"$hist")" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        # rc 1 = a content verdict from the walk (cannot happen: the walk
+        # always exits 0) — treat like rc 2: the verdict is UNKNOWN.
+        return 2
+    fi
+    printf '%s' "$out"
+    return 0
+}
+
 # _js_journal_read <path> — print journal JSON.
 #
 # RC CONTRACT:
@@ -1229,13 +1318,71 @@ _js_journal_read() {
     printf '%s' "$json"
 }
 
-# _js_journal_write <path> <json> — ATOMIC: temp file in the same dir +
-# mv -f (D4 / .launcher-state discipline).
+# _js_journal_write <path> <json> [live_json] [rotated]
+# ATOMIC + VALIDATED (D4 / plan §3.3 + §3.2 rows 5-6 + row 9): temp file in
+# the same dir + mv -f, with VALIDATE-BEFORE-PROMOTE and a pure-shell
+# byte-count check.  ⛔ NO fsync, NO `sync`, NO `dd conv=fsync`, NO python —
+# the binding G9 ruling (launcher purity, R-08 / the P-31 static pin); the
+# launcher's durability residual is closed by the NEXT fsyncing writer
+# (the daemon's once-per-boot whole-document rewrite, §3.2 row 11).
+#
+# THE PREDICATES (plan §3.3, evaluated BEFORE the rename):
+#   1/3/4 — the structural equivalent: the candidate must be a complete,
+#           balanced document whose root closes, with no trailing bytes
+#           and no parse that ends inside a string literal (the shared
+#           token surface decides all four: only `ok` is a write target);
+#   2     — the candidate's history must not be SHORTER than the live
+#           journal's (a size collapse ⇒ a truncated extraction).  THE C1
+#           EXEMPTION: the §3.4 rotation drop is exempt (`rotated=1`) —
+#           without the exemption the launcher would refuse every write
+#           after the first trim.  SKIPPED when there is no live document
+#           (the FIRST write).  The live document is the one the caller
+#           ALREADY read (no extra boot-path read, no TOCTOU).
+#
+# On any refusal the live journal stays BYTE-IDENTICAL and no partial file
+# is left in its place.
 _js_journal_write() {
-    local jp="$1" json="$2" tmp
-    tmp="$jp.tmp.$$"
+    local jp="$1" json="$2" live_json="${3:-}" rotated="${4:-0}"
+    local tmp nbytes want verdict rc=0 hist_new hist_live nb_new nb_live
+    # ── VALIDATE-BEFORE-PROMOTE (§3.3) ──
+    verdict="$(_js_verdict_of_content "$json")"
+    if [ "$verdict" != "ok" ]; then
+        _log "WARN: journal write REFUSED — $jp: the candidate's verdict is '$verdict' (not 'ok') — a torn, trailing-bytes or mid-string-truncated candidate is NEVER promoted (§3.3 predicates 1/3/4); the live journal is left byte-identical"
+        return 1
+    fi
+    if [ "$rotated" != "1" ] && [ -n "$live_json" ]; then
+        # predicate 2, the not-shorter leg — the rotation drop is EXEMPT
+        hist_new="$(_js_json_sub "$json" "history" 2>/dev/null)" || hist_new=""
+        hist_live="$(_js_json_sub "$live_json" "history" 2>/dev/null)" || hist_live=""
+        if [ -n "$hist_new" ] && [ -n "$hist_live" ]; then
+            nb_new="$(printf '%s' "$hist_new" | wc -c | tr -d '[:space:]')" || nb_new=0
+            nb_live="$(printf '%s' "$hist_live" | wc -c | tr -d '[:space:]')" || nb_live=0
+            case "$nb_new" in ''|*[!0-9]*) nb_new=0 ;; esac
+            case "$nb_live" in ''|*[!0-9]*) nb_live=0 ;; esac
+            if [ "$nb_new" -lt "$nb_live" ]; then
+                _log "WARN: journal write REFUSED — $jp: the candidate's history (${nb_new}B) is SHORTER than the live journal's (${nb_live}B) — a size collapse ⇒ a truncated extraction is never promoted (§3.3 predicate 2); the live journal is left byte-identical"
+                return 1
+            fi
+        fi
+    fi
+    # ── the write (rows 5-6 + 9) ──
+    # row 9: the tmp name is UNIQUE per writer — "$$" alone collides across
+    # subshells of the same script; $BASHPID + $RANDOM close it (both bash
+    # builtins — G8: no new external binary).
+    tmp="$jp.tmp.$$.$BASHPID.$RANDOM"
     if ! printf '%s\n' "$json" > "$tmp" 2>/dev/null; then
         rm -f "$tmp" 2>/dev/null
+        return 1
+    fi
+    # row 6: the byte-count check — the bytes that landed must equal the
+    # intended length (measured in BYTES, G14 — never ${#}).
+    want="$(printf '%s\n' "$json" | wc -c | tr -d '[:space:]')" || want=""
+    nbytes="$(wc -c < "$tmp" 2>/dev/null | tr -d '[:space:]')" || nbytes=""
+    case "$want" in ''|*[!0-9]*) want=0 ;; esac
+    case "$nbytes" in ''|*[!0-9]*) nbytes=0 ;; esac
+    if [ "$nbytes" -ne "$want" ] || [ "$want" -eq 0 ]; then
+        rm -f "$tmp" 2>/dev/null
+        _log "WARN: journal write REFUSED — $jp: short write (${nbytes} of ${want} bytes landed in the temp); the live journal is left byte-identical"
         return 1
     fi
     if ! mv -f "$tmp" "$jp" 2>/dev/null; then
@@ -1280,6 +1427,7 @@ _js_journal_write() {
 # locale-invariant BY CONSTRUCTION.
 _js_journal_update() {
     local jp="$1" field="$2" raw="$3" json rest head out="" tail rc=0 arc=0
+    local final_hist rrc=0 rotated=0
     _js_awk_rc_begin
     json="$(_js_journal_read "$jp")" || rc=$?
     _js_awk_rc_end
@@ -1310,6 +1458,34 @@ _js_journal_update() {
         *"$field"*) ;;
         *) return 1 ;;
     esac
+    # ── §3.4 BOUNDED HISTORY: the rotation runs BEFORE the splice, on the
+    # history field only (the only field that can grow the document).  The
+    # candidate is append-first (the new row is already in $raw), then the
+    # trim: ONE write, ONE candidate (plan §3.4.2).  On rc 0 the splice
+    # value becomes the ROTATED array (kept rows + the trim's audit row,
+    # newest last); on rc 1 nothing rotates; on rc 2/3 the write is
+    # REFUSED (an unavailable walk, or the archive did not land — the live
+    # document stays byte-identical, never remove rows whose archive did
+    # not land).
+    if [ "$field" = "history" ]; then
+        rrc=0
+        final_hist="$(_js_journal_rotate_history "$jp" "$json" "$raw")" || rrc=$?
+        case "$rrc" in
+            0)
+                raw="$final_hist"
+                rotated=1
+                ;;
+            1) : ;;   # within both ceilings — nothing to rotate
+            2)
+                _log "WARN: journal update refused — $jp: the rotation machinery is UNAVAILABLE (rc=2); the journal is left untouched"
+                return 1
+                ;;
+            *)
+                _log "WARN: journal update refused — $jp: the rotation's archive did NOT land (rc=$rrc) — the trim is ABORTED and the live document stays byte-identical (never remove rows whose archive did not land)"
+                return 1
+                ;;
+        esac
+    fi
     # Walk the object; replace the value that follows "field".
     rest="$json"
     case "$rest" in
@@ -1445,7 +1621,235 @@ _js_journal_update() {
     fi
     out="$head: $raw$tail"
     [ -n "$out" ] || return 1
-    _js_journal_write "$jp" "$out"
+    _js_journal_write "$jp" "$out" "$json" "$rotated"
+}
+
+# _js_journal_rotate_history <jp> <live_json> <new_hist_value>
+# THE LAUNCHER'S BOUNDED-HISTORY ROTATION (plan §3.4) — drop-oldest ONLY,
+# ARCHIVE-FIRST, inside the write path.
+#
+# INPUT:  <jp> the journal path (the archive lands at
+#         $(dirname jp)/journal-history/<T>.json); <live_json> the document
+#         ALREADY READ by the caller (no extra boot-path read, no TOCTOU);
+#         <new_hist_value> the candidate history array text (the appended
+#         row is ALREADY in it — append first, then trim: ONE write, ONE
+#         candidate).
+#
+# OUTPUT: rc 0 — ROTATED: stdout carries the FINAL history value (the kept
+#               rows + the trim's audit row, newest last), and the rotated
+#               rows are ARCHIVED at journal-history/<T>.json (atomic
+#               tmp + mv — NO fsync, G9: the launcher stays fsync-free;
+#               the daemon's once-per-boot fsyncing rewrite (§3.2 row 11)
+#               is what makes the archive durable).
+#         rc 1 — NO ROTATION NEEDED (the candidate is within both
+#               ceilings); stdout is empty.
+#         rc 2 — the machinery was UNAVAILABLE (awk wedged): the caller
+#               must REFUSE the write (the verdict is UNKNOWN).
+#         rc 3 — THE TRIM IS ABORTED (the archive did not land / the
+#               archive dir is unusable): the caller must REFUSE the write
+#               so the live document stays BYTE-IDENTICAL — never remove
+#               rows whose archive did not land (plan §3.4's N4).
+#
+# THE ARITHMETIC (plan §3.4.2, DERIVED): the keep rule is
+#     keep e while doc_bytes([e] + kept) + 1 + audit_reserve <= 65 536
+# with the audit row's 216 B budget RESERVED before the keep, the entry
+# ceiling 400 as the SECONDARY guard, the newest 50 rows and every row with
+# ts >= in_flight.started_at NEVER dropped.  The audit row (event
+# history_rotated: dropped=/range=/archive=/reason=) is INSIDE the kept set
+# and is written LAST (Ari's ruling) ⇒ it is the file's newest entry.
+_js_journal_rotate_history() {
+    local jp="$1" live_json="$2" new_hist="$3"
+    local doc_bytes hist_old hist_old_bytes overhead rc=0 floor floor_json final
+    doc_bytes="$(printf '%s' "$live_json" | wc -c | tr -d '[:space:]')" || doc_bytes=0
+    case "$doc_bytes" in ''|*[!0-9]*) doc_bytes=0 ;; esac
+    hist_old="$(_js_json_sub "$live_json" "history" 2>/dev/null)" || hist_old=""
+    hist_old_bytes=0
+    if [ -n "$hist_old" ]; then
+        hist_old_bytes="$(printf '%s' "$hist_old" | wc -c | tr -d '[:space:]')" || hist_old_bytes=0
+        case "$hist_old_bytes" in ''|*[!0-9]*) hist_old_bytes=0 ;; esac
+    fi
+    # the candidate document's bytes EXCLUDING the history value (the whole
+    # non-history document, byte for byte — the splice preserves it)
+    overhead=$((doc_bytes - hist_old_bytes))
+    [ "$overhead" -ge 0 ] 2>/dev/null || overhead=0
+    floor_json="$(_js_json_sub "$live_json" "in_flight" 2>/dev/null)" || floor_json=""
+    floor=""
+    if [ -n "$floor_json" ]; then
+        floor="$(_js_json_field "$floor_json" "started_at" 2>/dev/null)"
+    fi
+    case "$floor" in ''|null) floor="" ;; esac
+    local T archdir archpath archtmp
+    # the trim instant T — FIXED BEFORE the candidate is built (the audit
+    # row names the archive it wrote; a completion-time stamp would be
+    # circular)
+    T="$(_js_now_iso)"
+    archdir="$(dirname "$jp")/journal-history"
+    archpath="$archdir/$T.json"
+    archtmp="$archpath.tmp.$$.$BASHPID.$RANDOM"
+    if ! mkdir -p "$archdir" 2>/dev/null; then
+        _log "WARN: journal rotation ABORTED — $archdir is UNUSABLE (mkdir failed): the trim is aborted and the live document stays byte-identical (never remove rows whose archive did not land)"
+        return 3
+    fi
+    : > "$archtmp" 2>/dev/null || {
+        _log "WARN: journal rotation ABORTED — the archive temp $archtmp is unwritable: the trim is aborted and the live document stays byte-identical"
+        return 3
+    }
+    # the audit row's SIZE BUDGET is reserved BEFORE the keep (the keep
+    # must not depend on the not-yet-known audit content): the probe
+    # carries the worst-case detail (a 3-digit dropped count, the full
+    # range, the full archive path) so its size is an UPPER BOUND.
+    local probe audit_reserve
+    # the worst-case instants (20 chars each — the house ISO form) so the
+    # probe's range segment is an upper bound too
+    local TS_FIRST_GUESS="0000-00-00T00:00:00Z" TS_LAST_GUESS="0000-00-00T00:00:00Z"
+    probe="{\"ts\":\"$T\",\"event\":\"history_rotated\",\"detail\":\"dropped=000; range=$TS_FIRST_GUESS..$TS_LAST_GUESS; archive=releases/journal-history/$T.json; reason=byte-ceiling(65536)\"}"
+    audit_reserve="$(printf '%s' "$probe" | wc -c | tr -d '[:space:]')" || audit_reserve=216
+    case "$audit_reserve" in ''|*[!0-9]*) audit_reserve=216 ;; esac
+    if [ "$audit_reserve" -lt 216 ]; then
+        audit_reserve=216
+    fi
+    local _JS_ROT_OVERHEAD="$overhead" _JS_ROT_RESERVE="$audit_reserve" \
+        _JS_ROT_CEILING=65536 _JS_ROT_ENTRY_CAP=400 \
+        _JS_ROT_FLOOR_TS="$floor" _JS_ROT_TS="$T" \
+        _JS_ROT_ARCHIVE_REL="releases/journal-history/$T.json" \
+        _JS_ROT_ARCHIVE_TMP="$archtmp"
+    export _JS_ROT_OVERHEAD _JS_ROT_RESERVE _JS_ROT_CEILING _JS_ROT_ENTRY_CAP \
+        _JS_ROT_FLOOR_TS _JS_ROT_TS _JS_ROT_ARCHIVE_REL _JS_ROT_ARCHIVE_TMP
+    final="$(_js_awk_bounded '
+        function ts_of(chunk,  rest, p) {
+            rest = substr(chunk, 2)
+            p = index(rest, "\"")
+            if (p <= 1) return ""
+            return substr(rest, 1, p - 1)
+        }
+        BEGIN { buf = ""; first = 1 }
+        {
+            if (first == 1) { buf = $0; first = 0 }
+            else buf = buf "\n" $0
+        }
+        END {
+            overhead = ENVIRON["_JS_ROT_OVERHEAD"] + 0
+            reserve = ENVIRON["_JS_ROT_RESERVE"] + 0
+            ceiling = ENVIRON["_JS_ROT_CEILING"] + 0
+            entrycap = ENVIRON["_JS_ROT_ENTRY_CAP"] + 0
+            floor_ts = ENVIRON["_JS_ROT_FLOOR_TS"]
+            T = ENVIRON["_JS_ROT_TS"]
+            archrel = ENVIRON["_JS_ROT_ARCHIVE_REL"]
+            archtmp = ENVIRON["_JS_ROT_ARCHIVE_TMP"]
+            n = length(buf)
+            # ── the string-aware split (the _js_hist_entries walk) ──
+            m = 0
+            ent = ""
+            seen = 0
+            instr = 0
+            i = 1
+            while (i <= n) {
+                if (instr == 1) {
+                    rest = substr(buf, i)
+                    q = index(rest, "\"")
+                    b = index(rest, "\\")
+                    if (q == 0 && b == 0) { ent = ent rest; i = n + 1; continue }
+                    if (b > 0 && (q == 0 || b < q)) {
+                        ent = ent substr(rest, 1, b + 1); i = i + b + 1; continue
+                    }
+                    ent = ent substr(rest, 1, q); i = i + q; instr = 0; continue
+                }
+                if (substr(buf, i, 6) == "{\"ts\":") {
+                    if (seen == 1) { m++; seg[m] = ent }
+                    else seen = 1
+                    ent = ""; i = i + 6; continue
+                }
+                rest = substr(buf, i)
+                q = index(rest, "\"")
+                b = index(rest, "{")
+                if (q == 0 && b == 0) { ent = ent rest; i = n + 1; continue }
+                if (q > 0 && (b == 0 || q < b)) {
+                    ent = ent substr(rest, 1, q); i = i + q; instr = 1; continue
+                }
+                if (substr(buf, i + b - 1, 6) == "{\"ts\":") {
+                    ent = ent substr(rest, 1, b - 1); i = i + b - 1; continue
+                }
+                ent = ent substr(rest, 1, b); i = i + b; continue
+            }
+            if (seen == 1 && ent != "") { m++; seg[m] = ent }
+            if (m == 0) exit 1
+            # CLEAN each chunk: the walk leaves the INTER-ENTRY comma (it
+            # sits between the closing brace of one entry and the opening
+            # brace of the next marker) on every chunk but the last, and
+            # the array close bracket (plus trailing whitespace) on the
+            # last.  Strip them so each seg[] is the entry text proper --
+            # the rebuilds below add their own separators, and the byte
+            # math measures the TRUE compact entry size.
+            for (i = 1; i <= m; i++) sub(/[,\]][ \t\n\r]*$/, "", seg[i])
+            # the entry byte sizes: the full text is `{"ts":` + chunk, so
+            # 6 + length(chunk); LC_ALL=C makes length() a BYTE count.
+            for (i = 1; i <= m; i++) size[i] = 6 + length(seg[i])
+            # ── the keep rule (newest-first) ──
+            k = 0; r = 0; ksum = 0; reason = ""
+            for (i = m; i >= 1; i--) {
+                protected = (i > m - 50)
+                if (!protected && floor_ts != "") {
+                    if (ts_of(seg[i]) >= floor_ts) protected = 1
+                }
+                if (protected) { kept[++k] = i; ksum += size[i]; continue }
+                tr = k + 1
+                trial = overhead + 2 + ksum + size[i] + (tr - 1)
+                if (trial + 1 + reserve <= ceiling && tr <= entrycap) {
+                    kept[++k] = i; ksum += size[i]
+                } else {
+                    rot[++r] = i
+                    if (reason == "") {
+                        reason = (trial + 1 + reserve > ceiling) \
+                            ? "byte-ceiling(65536)" : "entry-ceiling(400)"
+                    }
+                }
+            }
+            if (r == 0) exit 1
+            # ── the audit row (INSIDE the kept set, written LAST) ──
+            oldest = ts_of(seg[rot[r]])
+            newest = ts_of(seg[rot[1]])
+            detail = "dropped=" r "; range=" oldest ".." newest \
+                "; archive=" archrel "; reason=" reason
+            audit = "{\"ts\":\"" T "\",\"event\":\"history_rotated\",\"detail\":\"" detail "\"}"
+            final = "["
+            for (i = k; i >= 1; i--) {
+                final = final "{\"ts\":" seg[kept[i]]
+                if (i > 1) final = final ","
+            }
+            final = final "," audit "]"
+            # ── the ARCHIVE FIRST (never remove rows whose archive did
+            #    not land) ──
+            arch = "["
+            for (i = r; i >= 1; i--) {
+                arch = arch "{\"ts\":" seg[rot[i]]
+                if (i > 1) arch = arch ","
+            }
+            arch = arch "]"
+            printf "%s", arch > archtmp
+            if (close(archtmp) != 0) exit 3
+            printf "%s", final
+            exit 0
+        }
+    ' <<<"$new_hist")" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        if ! mv -f "$archtmp" "$archpath" 2>/dev/null; then
+            rm -f "$archtmp" 2>/dev/null
+            _log "WARN: journal rotation ABORTED — the archive rename into $archpath FAILED: the trim is aborted and the live document stays byte-identical"
+            return 3
+        fi
+        printf '%s' "$final"
+        return 0
+    fi
+    rm -f "$archtmp" 2>/dev/null
+    if [ "$rc" -eq 1 ]; then
+        return 1   # within both ceilings — nothing to rotate
+    fi
+    if [ "$rc" -eq 2 ]; then
+        _log "WARN: journal rotation UNAVAILABLE (awk rc=$_JS_LAST_AWK_RC) — the write is REFUSED (the verdict is UNKNOWN); the journal is left untouched"
+        return 2
+    fi
+    _log "WARN: journal rotation ABORTED (awk rc=$rc — the archive did not land): the trim is aborted and the live document stays byte-identical (never remove rows whose archive did not land)"
+    return 3
 }
 
 # _js_history_append <path> <event> <detail> — append {ts,event,detail} to
@@ -1863,47 +2267,76 @@ _js_serving_txn_identity() {
 _js_history_has_event_for_target() {
     local jp="$1" event="$2" target="$3" run_id="${4:-}"
     local json hist rest entry t_space t_end r_space r_end rc=0
+    local entries="" hrc=0 hverdict="" 
     [ -n "$target" ] || return 1
     json="$(_js_journal_read "$jp")" || rc=$?
-    [ "$rc" -eq 0 ] || return "$rc"
+    if [ "$rc" -ne 0 ]; then
+        # The journal could not be READ at all (rc 1 = the document is NOT
+        # TRUSTWORTHY; rc 2 = the validator was UNAVAILABLE). That is NOT
+        # "not found": the authorization check is UNKNOWN. The rc contract
+        # above says the caller MUST NOT read rc 2 as "not found" — so a
+        # READ failure is reported as rc 2 too (the conservative class,
+        # the same treatment `_js_history_has_defer_reason` gives its own
+        # read failure), never as the rc-1 content verdict. Before this,
+        # a torn journal answered "not found" through THIS reader — the
+        # unsafe direction for an authorization reader.
+        return 2
+    fi
     hist="$(_js_json_sub "$json" "history")" || rc=$?
-    if [ "$rc" -eq 2 ]; then
-        # The EXTRACTOR was UNAVAILABLE — the history could not be read.
-        # Answering "not found" here would be a lie in the UNSAFE
-        # direction: this reader carries the operator-authorization
-        # evidence, and a false "absent" would let the sweep roll a
-        # serving release back. Refuse to answer instead (rc 2).
+    if [ "$rc" -ne 0 ]; then
+        # The extractor refused (rc 1 = a CONTENT verdict on the extent:
+        # the key is absent, the value is not an array, or the candidate
+        # is TRUNCATED mid-string — X1(b)) or was UNAVAILABLE (rc 2). Any
+        # of them means the history could NOT be read: answering "not
+        # found" would be a lie in the UNSAFE direction — this reader
+        # carries the operator-authorization evidence, and a false
+        # "absent" would let the sweep roll a serving release back.
+        # Refuse to answer (rc 2) instead.
         return 2
     fi
     case "$hist" in
         ''|null|\[\]) return 1 ;;
     esac
-    # O(n) SCAN (launcher-journal-sweep-fix, R4): the replaced loop walked
-    # the history ONE ENTRY AT A TIME and each step re-sliced the WHOLE
-    # remainder (`rest="${rest#*'{"ts":'}"` + `entry="${rest%%'{"ts":'*}"`)
-    # — O(n) per ENTRY ⇒ O(n·entries) = quadratic in BYTES (measured
-    # ×3.8–4.1 per doubling; 125 s @ 220 KB under the daemon's UTF-8 env).
-    # ONE POSIX awk pass answers the question for ALL entries: the document
-    # is split ONCE on the entry marker and each entry is matched with
+    # VERDICT-AWARE (the 2026-12-01 15:53Z ruling — the same defect class
+    # as the reader below): a history array whose structural verdict is
+    # not `ok` (a torn body, trailing bytes, or a parse that ends inside a
+    # string literal) is NOT readable — answering from it would be a guess
+    # in the UNSAFE direction (this reader carries operator-authorization
+    # evidence).  Refuse to answer (rc 2) instead.
+    hverdict="$(_js_verdict_of_content "$hist")"
+    if [ "$hverdict" != "ok" ]; then
+        return 2
+    fi
+    # STRING-AWARE per-entry split (_js_hist_entries): only GENUINE
+    # `{"ts":` markers — outside string literals — split entries.  The
+    # replaced split matched the literal ANYWHERE, so a detail string
+    # carrying those bytes created a PHANTOM boundary: a real match could
+    # be missed (the conjuncts split across two phantom segments — the
+    # unsafe direction for an authorization reader) or fabricated (two
+    # real entries merged into one phantom segment).
+    entries="$(_js_hist_entries "$hist")" || hrc=$?
+    if [ "${hrc:-0}" -ne 0 ]; then
+        return 2
+    fi
+    if [ -z "$entries" ]; then
+        return 1
+    fi
+    # O(n) SCAN (launcher-journal-sweep-fix, R4): ONE POSIX awk pass
+    # answers the question for ALL entries; each entry is matched with
     # LITERAL substring searches (index()).
     #
-    # SEMANTICS UNCHANGED (every quirk preserved):
-    #   - the entry boundary is still the LITERAL `{"ts":` marker matched
-    #     ANYWHERE (even inside a string value — a detail carrying that
-    #     byte sequence still splits an entry, exactly as before);
-    #   - the text BEFORE the first marker is still discarded (no marker
-    #     at all ⇒ no entries ⇒ "not found", rc 1);
+    # SEMANTICS UNCHANGED (every quirk preserved, except the one this
+    # slice fixes — the split is now string-aware):
+    #   - the text BEFORE the first genuine marker is still discarded;
     #   - the event-kind literals keep BOTH forms (compact + spaced);
     #   - the target/run_id checks keep BOTH delimiter anchors (the
     #     space form and the closing-quote form);
     #   - run_id is still skipped when empty;
     #   - "first entry that matches all conjuncts wins" — same order.
     # The literal index() searches are byte-exact equivalents of the
-    # replaced `case` globs: every needle in those globs was a quoted
-    # expansion (literal already — no glob metacharacters were active).
-    # The parameters travel via the ENVIRONMENT (never `awk -v` — no
-    # escape sequence can be mangled), under the launcher's single awk
-    # seam, which pins LC_ALL=C (see `_js_awk_pass`).
+    # replaced `case` globs.  The parameters travel via the ENVIRONMENT
+    # (never `awk -v`), under the launcher's single awk seam, which pins
+    # LC_ALL=C (see `_js_awk_pass`).
     local _JS_HIST_EVENT="$event" _JS_HIST_TARGET="$target" _JS_HIST_RUN_ID="$run_id"
     export _JS_HIST_EVENT _JS_HIST_TARGET _JS_HIST_RUN_ID
     rc=0
@@ -1917,8 +2350,8 @@ _js_history_has_event_for_target() {
             ev = ENVIRON["_JS_HIST_EVENT"]
             tg = ENVIRON["_JS_HIST_TARGET"]
             rid = ENVIRON["_JS_HIST_RUN_ID"]
-            n = split(buf, seg, /\{"ts":/)
-            for (i = 2; i <= n; i++) {
+            n = split(buf, seg, "\001")
+            for (i = 1; i <= n; i++) {
                 e = seg[i]
                 if (index(e, "\"event\":\"" ev "\"") == 0 && \
                     index(e, "\"event\": \"" ev "\"") == 0) continue
@@ -1932,7 +2365,7 @@ _js_history_has_event_for_target() {
             }
             exit 1
         }
-    ' <<<"$hist" || rc=$?
+    ' <<<"$entries" || rc=$?
     return "$rc"
 }
 
@@ -1955,6 +2388,7 @@ _js_history_has_event_for_target() {
 _js_history_has_defer_reason() {
     local jp="$1" target="$2" run_id="$3" reason="$4"
     local json hist rest entry t_eq r_eq marker rc=0
+    local entries="" hrc=0 hverdict="" 
     [ -n "$target" ] || return 1
     [ -n "$reason" ] || return 1
     json="$(_js_journal_read "$jp")" || rc=$?
@@ -1979,10 +2413,31 @@ _js_history_has_defer_reason() {
     case "$hist" in
         ''|null|'[]') return 1 ;;
     esac
+    # VERDICT-AWARE (the 2026-12-01 15:53Z ruling — the same defect class
+    # as `_js_history_has_event_for_target`): a history array whose
+    # structural verdict is not `ok` is NOT readable — the write-once
+    # check would be a guess.  Refuse to answer (rc 2) instead of
+    # reporting "not journaled yet" (which would licence a duplicate row).
+    hverdict="$(_js_verdict_of_content "$hist")"
+    if [ "$hverdict" != "ok" ]; then
+        return 2
+    fi
+    # STRING-AWARE per-entry split (_js_hist_entries): only GENUINE
+    # `{"ts":` markers split entries — a detail string carrying those
+    # bytes can no longer create a phantom boundary that merges two real
+    # entries into one (a false "already deferred") or splits one real
+    # entry into two (a missed defer ⇒ a duplicate row).
+    entries="$(_js_hist_entries "$hist")" || hrc=$?
+    if [ "${hrc:-0}" -ne 0 ]; then
+        return 2
+    fi
+    if [ -z "$entries" ]; then
+        return 1
+    fi
     # O(n) SCAN (launcher-journal-sweep-fix, R4): the same single-pass
     # mechanism as `_js_history_has_event_for_target` (see its block
-    # comment) — split ONCE on the `{"ts":` marker, match each entry with
-    # literal index() searches. SEMANTICS UNCHANGED: the entry boundary,
+    # comment) — the entries arrive \001-separated (string-aware), and
+    # each is matched with literal index() searches. SEMANTICS UNCHANGED:
     # the discarded pre-first-marker text, the compact+spaced event
     # forms, the `,`-anchored `target=<ver>,` / `run_id=<id>,` txn
     # anchors, the `DEFERRED (<reason>)` marker (stable across ticks) and
@@ -2005,8 +2460,8 @@ _js_history_has_defer_reason() {
             marker = "DEFERRED (" rs ")"
             t_eq = "target=" tg ","
             r_eq = "run_id=" rid ","
-            n = split(buf, seg, /\{"ts":/)
-            for (i = 2; i <= n; i++) {
+            n = split(buf, seg, "\001")
+            for (i = 1; i <= n; i++) {
                 e = seg[i]
                 if (index(e, "\"event\":\"sweep_deferred\"") == 0 && \
                     index(e, "\"event\": \"sweep_deferred\"") == 0) continue
