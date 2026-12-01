@@ -5,6 +5,18 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.3] — 2026-12-01
+
+### Fixed — scheduled-fire creator watch: masquerade dedup arm + deferred lane (commission sched-fire-watch, revision bounce)
+
+- **Masquerade dedup arm (F1).** On the substrate's idempotency-key *masquerade* (a terminal/TTL fallback re-insert carrying the fire's own mint, which the compensation then cancels), the creator's watch stayed keyed on the cancelled phantom row, and the cancel's `[JOB_EVENT] cancelled` — awaited inside `enqueue_message_job` — could revive a COMPLETED creator for a fire that never happened. Two legs: `JobQueueService.cancel_job` gains a keyword-only `notify_watchers=True` (default byte-identical; the masquerade compensation passes `False` — the ONLY arm that suppresses the notify), and `AsyncMessageResult` reports `dedup_arm` / `dedup_job_cancelled` so the new shared `settle_creator_watch` helper DROPS the row (a genuine dedup still re-points the watch onto the authoritative id). Both scheduler lanes settle through the one helper.
+- **Deferred lane (F2).** `_defer_delivery` now arms the creator watch under the same identity gate (`creator != recipient`), so a `reuse_instance` mapping re-armed onto a different instance keeps its watch exactly when the creator is busy. The deferral's WHEN and the coalescing are byte-unchanged: a coalesced fire (2+) still never enqueues, so it arms nothing — one watch per minted deferred JobItem. Self-alarms arm nothing on both lanes.
+- Pins 15 → 23 (`tests/unit/services/test_schedule_fire_watch.py`); the acceptance pack stays registered. The `tests/job_queue/` base-red count is 20 (identical on base and tip), correcting the v0.32.2 handoff's 19.
+
+### Note — version-site drift at the base of v0.32.2
+
+- The v0.32.2 bump aligned FOUR version sites that had drifted three ways at `471d1c078` (`pyproject.toml` / `uv.lock` at 0.32.0, `daemon/__init__.py` at 0.32.1, the `/health` test literal at 0.32.0); its entry below credited only the test fix. This bump moves all four to 0.32.3 together.
+
 ## [v0.32.2] — 2026-12-01
 
 ### Added — schedules fire WATCHED by their creator instance (commission sched-fire-watch)
