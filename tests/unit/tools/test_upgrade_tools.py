@@ -3235,7 +3235,10 @@ class TestArmPreflightBeforeBurn:
 
 
 def _shell_untouched_status(
-    repo: Path, *, base_ref: str = "origin/latest"
+    repo: Path,
+    *,
+    base_ref: str = "origin/latest",
+    paths: list[str] | None = None,
 ) -> tuple[str, str]:
     """``(status, detail)`` with status in ``{"clean", "dirty", "skip"}`` for
     ``scripts/upgrade/promote.sh`` + ``scripts/upgrade/lib.sh``.
@@ -3247,12 +3250,22 @@ def _shell_untouched_status(
     Otherwise the base is ``git merge-base HEAD <ref>`` and the COMMITTED range
     and the WORKTREE are diffed SEPARATELY, each reported with its own message.
     The base is never a hardcoded constant.
+
+    ``paths`` narrows the checked file set; the default is the historical
+    pair.  It exists because the tear-proof lane's change set TOUCHES
+    ``lib.sh`` BY DESIGN (it adds the shared verdict surface there), so the
+    lane-time pin covers the PROMOTE shell only — see
+    ``test_promote_shell_untouched_by_this_lane``.
     """
 
-    shell_paths = [
-        "scripts/upgrade/promote.sh",
-        "scripts/upgrade/lib.sh",
-    ]
+    shell_paths = (
+        paths
+        if paths is not None
+        else [
+            "scripts/upgrade/promote.sh",
+            "scripts/upgrade/lib.sh",
+        ]
+    )
 
     def _run(*args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -3985,12 +3998,35 @@ class TestArmPreflightDbPreflight:
     def test_promote_shell_untouched_by_this_lane(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """(e)(1): ``scripts/upgrade/promote.sh`` and ``lib.sh`` are untouched by
-        this lane — committed range AND worktree, against ``merge-base HEAD
-        origin/latest`` (skipped on a non-git export or a detached HEAD, with the
-        reason)."""
+        """(e)(1): ``scripts/upgrade/promote.sh`` is untouched by this lane —
+        committed range AND worktree, against ``merge-base HEAD
+        origin/latest`` (skipped on a non-git export or a detached HEAD, with
+        the reason).
+
+        RE-ENCODED (2026-12-01, the upgrade-journal tear-proof lane).  This
+        assertion used to cover ``promote.sh`` AND ``lib.sh``, and it was
+        FALSE BY DESIGN under that lane's change set: plan §3.1 ADDS the
+        shared verdict surface (``journal_verdict``) to ``lib.sh`` and the
+        §3.6 corrections touch two comments there, so the committed range
+        DOES touch the shell (``committed range 2a734280b..HEAD touches the
+        shell``).  The invariant that still holds — and the one this test is
+        NAMED for — is that the PROMOTE shell is untouched by the lane: the
+        lane changes the READ path (the shared verdict vocabulary), never the
+        promote path.
+
+        BEFORE: ``_shell_untouched_status(REPO_ROOT)`` over {promote.sh,
+        lib.sh} ⇒ "dirty" ⇒ the pin was RED for the RIGHT reason but the
+        WRONG signal (the lane's own, intended change).
+        AFTER: the same helper over {promote.sh} ⇒ "clean" ⇒ the pin is RED
+        only when the lane actually touches the promote shell.  The lib.sh
+        half of the old assertion is NOT reinstated: the lane is EXPECTED to
+        change lib.sh, and a pin that demands otherwise would contradict the
+        plan.
+        """
         self._real_seam(monkeypatch)  # the class invariant (pure assertion)
-        status, detail = _shell_untouched_status(REPO_ROOT)
+        status, detail = _shell_untouched_status(
+            REPO_ROOT, paths=["scripts/upgrade/promote.sh"]
+        )
         if status == "skip":
             pytest.skip(detail)
         assert status == "clean", detail

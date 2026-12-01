@@ -20,6 +20,37 @@
 #   single read             structural (one open() in the read path) +
 #                           concurrent atomic-replace race (never a torn view)
 #
+# ── THE C2-b RE-CUT (plan §5.4, C2-b) ───────────────────────────────────────
+#
+# "cmp_verify cannot assert NEW ≡ BASE on rows whose semantics this change
+# deliberately alters.  Leaving it as-is turns the fix red on its own parity
+# pack for the *right* reason and the *wrong* signal."
+#
+# The plan's §3.1 change set replaces the balance-scan reader with a REAL JSON
+# parse of the longest valid prefix (the P2 precedence) and REQUIRES the
+# trailing-bytes class to be reported LOUDLY.  Rows whose semantics that
+# change alters therefore CANNOT satisfy the BASE differential any more.  The
+# pack is re-cut into THREE explicit row classes — the classification was
+# DERIVED EMPIRICALLY (BASE and NEW run over every row; the verdict is
+# whatever the two actually do), not assumed:
+#
+#   class A — BASE-differential, STRICT (unchanged): rc + stdout sha + stderr
+#             class + stderr bytes are all identical.  The pin keeps its full
+#             strength here.
+#   class B — BASE-differential on rc + stdout bytes; the STDERR delta is the
+#             plan's REQUIRED loud trailing-bytes report (the trailing bytes
+#             must now be REPORTED — count + first/last bytes).  The BASE
+#             comparison is narrowed to the unaffected part and the affected
+#             part is pinned separately.
+#   class C — verdict-differential: the BASE comparison NO LONGER applies.
+#             The NEW expectation is pinned EXPLICITLY (the expected verdict
+#             TOKEN + the expected rc + the expected stdout bytes + the
+#             expected stderr class), with the plan's citation per row.
+#
+# THE CLASSIFICATION MUST BE COMPLETE: an unclassified row is a FAIL (a new
+# corpus row forces an explicit adjudication — it is never silently swept
+# into the BASE differential).
+#
 # Usage: bash tests/packs/preflight_journal_parity_test.sh
 
 set -u
@@ -30,6 +61,7 @@ pf_fence_init
 trap pf_fence_cleanup EXIT
 
 HELPER="$PF_REPO_ROOT/scripts/upgrade/journal_read.py"
+SPLICE="$PF_REPO_ROOT/scripts/upgrade/journal_splice.py"
 PY=/usr/bin/python3
 ORACLE="$PF_SB/oracle.sh"
 pf_base_oracle "$ORACLE"
@@ -74,20 +106,205 @@ cmp_verify() {
     fi
 }
 
-# ── phase A: verdict + stdout-byte parity (22 corpus + G5 = 23) --------------
+# ── the C2-b re-cut: three explicit row classes ────────────────────────────
+#
+# new_verdict <fixture> -> sets NV_TOKEN (the helper's `verdict` verb: the
+# shared five-token verdict surface, plan §3.1).  The TOKEN is the parity
+# surface; the rc is a coarse transport.
+new_verdict() {
+    local f="$1"
+    NV_TOKEN="$("$PY" "$HELPER" verdict "$f" 2>/dev/null | head -1)"
+}
 
-printf '\n-- A. verdict + stdout-byte parity (22 corpus cases + G5) --\n'
+# cmp_verify_loud — class B: the BASE differential still holds for rc + stdout
+# bytes; the STDERR delta is the plan's REQUIRED loud trailing-bytes report.
+cmp_verify_loud() {
+    local f="$1" name; name="$(basename "$f" .json)"
+    local want_sub; want_sub="${ROW_SUB[$name]}"
+    base_verify "$f"
+    new_verify "$f"
+    if [ "$BV_RC" != "$NV_RC" ] || [ "$BV_SHA" != "$NV_SHA" ]; then
+        pf_bad "verify parity (loud class): $name — the rc/stdout differential changed (BASE rc=$BV_RC sha=${BV_SHA:0:12} vs NEW rc=$NV_RC sha=${NV_SHA:0:12})"
+        return 0
+    fi
+    if ! grep -qF "$want_sub" "$PF_SB/nv.err" 2>/dev/null; then
+        pf_bad "verify parity (loud class): $name — the NEW lane did NOT report the trailing bytes (stderr: $(head -1 "$PF_SB/nv.err"))"
+        return 0
+    fi
+    if grep -qF "$want_sub" "$PF_SB/bv.err" 2>/dev/null; then
+        pf_bad "verify parity (loud class): $name — the BASE oracle reported the trailing bytes too (the BASE differential is supposed to be silent there)"
+        return 0
+    fi
+    pf_ok "verify parity (loud class): $name (BASE rc=$BV_RC sha=${BV_SHA:0:12} == NEW; NEW reports the trailing bytes LOUDLY)"
+}
+
+# cmp_verify_new — class C: the BASE comparison no longer applies; the NEW
+# expectation is pinned EXPLICITLY (token + rc + stdout bytes + stderr class
+# + the required substring).
+cmp_verify_new() {
+    local f="$1" name; name="$(basename "$f" .json)"
+    local want_tok want_rc want_sha want_cls want_sub
+    want_tok="${ROW_TOKEN[$name]}"; want_rc="${ROW_RC[$name]}"; want_sha="${ROW_SHA[$name]}"
+    want_cls="${ROW_CLS[$name]}"; want_sub="${ROW_SUB[$name]}"
+    new_verify "$f"
+    new_verdict "$f"
+    if [ "$NV_TOKEN" != "$want_tok" ]; then
+        pf_bad "verify verdict (NEW-pinned): $name — the verdict token is '$NV_TOKEN', want '$want_tok' (${ROW_WHY[$name]})"
+        return 0
+    fi
+    if [ "$NV_RC" != "$want_rc" ]; then
+        pf_bad "verify verdict (NEW-pinned): $name — the rc is $NV_RC, want $want_rc (${ROW_WHY[$name]})"
+        return 0
+    fi
+    if [ "$NV_SHA" != "$want_sha" ]; then
+        pf_bad "verify verdict (NEW-pinned): $name — the stdout sha is ${NV_SHA:0:12}, want ${want_sha:0:12} (${ROW_WHY[$name]})"
+        return 0
+    fi
+    case "$want_cls" in
+        *'*') case "$NV_CLASS" in ${want_cls}*) : ;; *)
+                pf_bad "verify verdict (NEW-pinned): $name — the stderr class is '$NV_CLASS', want the prefix '$want_cls' (${ROW_WHY[$name]})"
+                return 0 ;; esac ;;
+        *)   if [ "$NV_CLASS" != "$want_cls" ]; then
+                pf_bad "verify verdict (NEW-pinned): $name — the stderr class is '$NV_CLASS', want '$want_cls' (${ROW_WHY[$name]})"
+                return 0
+            fi ;;
+    esac
+    if [ -n "$want_sub" ] && ! grep -qF "$want_sub" "$PF_SB/nv.err" 2>/dev/null; then
+        pf_bad "verify verdict (NEW-pinned): $name — stderr does not carry '$want_sub' (${ROW_WHY[$name]})"
+        return 0
+    fi
+    pf_ok "verify verdict (NEW-pinned): $name (token=$NV_TOKEN rc=$NV_RC sha=${NV_SHA:0:12} stderr=$NV_CLASS) — ${ROW_WHY[$name]}"
+}
+
+# cmp_row — dispatch one row through its CLASS.  An unclassified row is a
+# FAIL: a new corpus row must be adjudicated explicitly, never silently swept
+# into the BASE differential.
+cmp_row() {
+    local f="$1" name klass; name="$(basename "$f" .json)"
+    klass="${ROW_CLASS[$name]:-}"
+    case "$klass" in
+        A) cmp_verify "$f" ;;
+        B) cmp_verify_loud "$f" ;;
+        C) cmp_verify_new "$f" ;;
+        "") pf_bad "verify parity: $name — the row is UNCLASSIFIED (the C2-b re-cut demands an explicit class: A/B/C)" ;;
+    esac
+}
+
+# ── phase A: verdict + stdout-byte parity (25 byte-level rows) --------------
+#
+# THE ROW CLASSIFICATION (plan §5.4 C2-b) — derived EMPIRICALLY: BASE and NEW
+# were run over every row and the verdict is what the two actually do.  The
+# expected token / rc / stdout bytes of every verdict-differential row are
+# pinned HERE, explicitly, with the plan's citation.
+#
+#   class A — the BASE differential still holds in full (rc + stdout sha +
+#            stderr class + stderr bytes).
+#   class B — the BASE differential still holds for rc + stdout bytes; the
+#            stderr delta is the plan's REQUIRED loud trailing-bytes report.
+#   class C — the BASE comparison no longer applies: the row's semantics
+#            changed, so the NEW expectation is pinned explicitly.
+#
+# fields: class|row|token|rc|stdout_sha|stderr_class(required)|substring|why
+#   stderr_class  "malformed" / "nul-warning" — exact; "other:*" — a prefix
+#                 match (the loud report's first line carries the path).
+
+declare -A ROW_CLASS ROW_TOKEN ROW_RC ROW_SHA ROW_CLS ROW_SUB ROW_WHY
+PF_ROW_A=0; PF_ROW_B=0; PF_ROW_C=0
+
+pf_row() { # <class> <row> <token> <rc> <sha> <cls> <substr> <why>
+    ROW_CLASS["$2"]="$1"
+    ROW_TOKEN["$2"]="$3"; ROW_RC["$2"]="$4"; ROW_SHA["$2"]="$5"
+    ROW_CLS["$2"]="$6";  ROW_SUB["$2"]="$7"; ROW_WHY["$2"]="$8"
+    case "$1" in
+        A) PF_ROW_A=$((PF_ROW_A + 1)) ;;
+        B) PF_ROW_B=$((PF_ROW_B + 1)) ;;
+        C) PF_ROW_C=$((PF_ROW_C + 1)) ;;
+    esac
+}
+
+EMPTY_SHA="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+# ── class A: the BASE differential is UNCHANGED (the pin keeps its strength) ─
+pf_row A 01-canonical-empty-journal      "" "" "" "" "" "a complete journal — unchanged"
+pf_row A 02-live-shaped-journal         "" "" "" "" "" "a complete journal — unchanged"
+pf_row A 03-empty-file                  "" "" "" "" "" "an empty journal — both refuse"
+pf_row A 04-truncated-mid-object         "" "" "" "" "" "torn mid-object — both refuse"
+pf_row A 05-truncated-mid-array          "" "" "" "" "" "torn mid-array — both refuse"
+pf_row A 06-unterminated-string         "" "" "" "" "" "EOF inside a string — both refuse"
+pf_row A 07-escaped-quote-in-string      "" "" "" "" "" "an escaped quote — both accept"
+pf_row A 09-braces-inside-string         "" "" "" "" "" "braces inside a string — both accept"
+pf_row A 10-multibyte-utf8              "" "" "" "" "" "multibyte UTF-8 — both accept"
+pf_row A 11-invalid-utf8                "" "" "" "" "" "invalid UTF-8 (the byte-domain carve-out) — both accept"
+pf_row A 14-top-level-array             "" "" "" "" "" "a top-level array — both accept"
+pf_row A 17-newline-only                "" "" "" "" "" "a newline only — both refuse"
+pf_row A 20-nul-inside-string           "" "" "" "" "" "a NUL inside a string (dropped by the processed domain) — both accept"
+pf_row A 21-duplicate-key               "" "" "" "" "" "duplicate keys — both accept (the BASE-bug-preserving corruption)"
+pf_row A 23-f2-unclosed-bracket-in-string "" "" "" "" "" "F2-a: the bracket is inside a CLOSED string — both accept"
+pf_row A 24-f2-eof-inside-string         "" "" "" "" "" "F2-b: EOF inside a string — both refuse"
+pf_row A G5-processed-bytes-divergence   "" "" "" "" "" "the NUL-on-an-escape shape — both refuse"
+
+# ── class B: the BASE differential on rc + stdout; the loud report pinned ───
+pf_row B 08-trailing-backslash-outside-string ok-with-trailing-bytes 0 \
+    "2970fe58e826e9067b1d043a1745fd4f6330a10fe74637e895eceafc8c42e43d" "other:*" "TRAILING BYTES" \
+    "plan §3.1: ok-with-trailing-bytes is TOLERATED with a LOUD warning — the trailing bytes must be REPORTED (count + first/last); BASE's balance scanner never reported them"
+pf_row B 18-trailing-garbage-bracefree ok-with-trailing-bytes 0 \
+    "8b9da452abec1b94eb56ed133069194cae84b880591ce5b1b76568a424f9dd84" "other:*" "TRAILING BYTES" \
+    "plan §3.1: the F1 trailing-bytes class must be reported LOUDLY (the valid prefix is used, the trailing bytes are reported)"
+
+# ── class C: verdict-differential — the NEW expectation is pinned ──────────
+pf_row C 12-single-quoted-pseudo-json truncated 1 "$EMPTY_SHA" "malformed" "MALFORMED" \
+    "plan §3.1 P2: the REAL JSON parse refuses single-quoted pseudo-JSON (the balance scanner accepted it) — a balanced-but-not-a-document is P5 truncated"
+pf_row C 13-trailing-comma truncated 1 "$EMPTY_SHA" "malformed" "MALFORMED" \
+    "plan §3.1 P2: a trailing comma is not JSON — the real parse refuses it (P5 truncated), the balance scanner accepted it"
+pf_row C 15-binary-garbage-no-braces truncated 1 "$EMPTY_SHA" "nul-warning" "MALFORMED" \
+    "plan §3.1 P2 + §5.2's byte-domain note: the NUL is dropped by the processed domain (the NUL warning is unchanged) but binary garbage is not a document — P5 truncated"
+pf_row C 16-whitespace-only truncated 1 "$EMPTY_SHA" "malformed" "MALFORMED" \
+    "plan §3.1 P2: whitespace is not a JSON value — P5 truncated (the balance scanner accepted it)"
+pf_row C 19-trailing-garbage-with-brace ok-with-trailing-bytes 0 \
+    "74ca86c1049af062d8afa771d25d8789fe4a019cda418e58cf7d7d3c58ac78cb" "other:*" "TRAILING BYTES" \
+    "plan §5.2 T3 CHANGED: the prefix parses, so P2 wins — the stray closer is TRAILING BYTES (was unbalanced). The valid prefix is still printed, loudly"
+pf_row C 22-escape-then-multibyte truncated 1 "$EMPTY_SHA" "malformed" "MALFORMED" \
+    "plan §3.1 P2: a backslash followed by a non-escape byte is an INVALID JSON escape — the real parse refuses it. §5.2's byte-domain note carves out only the invalid-UTF-8 case (row 11), not an invalid escape"
+
+# ── the scratch adjacency rows (the same three classes) ────────────────────
+pf_row B bs-outside ok-with-trailing-bytes 0 \
+    "2970fe58e826e9067b1d043a1745fd4f6330a10fe74637e895eceafc8c42e43d" "other:*" "TRAILING BYTES" \
+    "plan §3.1: a trailing backslash after the root close is the F1 trailing-bytes class — tolerated on read, reported loudly"
+pf_row A bs-inside "" "" "" "" "" "a backslash at EOF inside a string — both refuse"
+pf_row C emoji truncated 1 "$EMPTY_SHA" "malformed" "MALFORMED" \
+    "plan §3.1 P2: a backslash followed by the lead byte of a 4-byte emoji is an INVALID JSON escape — the real parse refuses it"
+pf_row C esc-noparse truncated 1 "$EMPTY_SHA" "malformed" "MALFORMED" \
+    "plan §3.1 P2/P4-P5: the escaped quote keeps the literal open past the brace (the brace is INSIDE the string), so there is no complete parse and no EOF inside a string — the string-aware scan says balanced — P5 truncated. MUTATION-SENSITIVE: the scan's escape skip decides this row"
+pf_row C inv-esc truncated 1 "$EMPTY_SHA" "malformed" "MALFORMED" \
+    "plan §3.1 P2: a backslash followed by an invalid-UTF-8 byte is an INVALID JSON escape — the real parse refuses it (the surrogateescape tolerance covers the ENCODING, not the escape)"
+pf_row A nl "" "" "" "" "" "a document plus a trailing newline — the newline is stripped by the processed domain"
+
+printf '\n-- A. verdict + stdout-byte parity (25 byte-level rows: 24 corpus + G5) --\n'
 PF_CORPUS_COUNT=0
+PF_CORPUS_A=0; PF_CORPUS_B=0; PF_CORPUS_C=0; PF_CORPUS_UNCLASSIFIED=0
 for f in "$PF_FIXTURES"/*.json; do
     case "$(basename "$f")" in
         G1-*|G2-*|G3-*|G4-*) continue ;;   # guard-boundary, consumed by the size-guard pack
     esac
-    cmp_verify "$f"
+    cmp_row "$f"
     PF_CORPUS_COUNT=$((PF_CORPUS_COUNT + 1))
+    case "${ROW_CLASS[$(basename "$f" .json)]:-}" in
+        A) PF_CORPUS_A=$((PF_CORPUS_A + 1)) ;;
+        B) PF_CORPUS_B=$((PF_CORPUS_B + 1)) ;;
+        C) PF_CORPUS_C=$((PF_CORPUS_C + 1)) ;;
+        *) PF_CORPUS_UNCLASSIFIED=$((PF_CORPUS_UNCLASSIFIED + 1)) ;;
+    esac
 done
 [ "$PF_CORPUS_COUNT" -eq 25 ] \
     && pf_ok "fixture corpus count is 25 byte-level rows (24 corpus + G5)" \
     || pf_bad "fixture corpus count is $PF_CORPUS_COUNT, want 25 (24 corpus + G5)"
+# the classification must be COMPLETE: an unclassified corpus row is a FAIL
+[ "$PF_CORPUS_UNCLASSIFIED" -eq 0 ] \
+    && pf_ok "every corpus row is explicitly classified (no row is silently swept into the BASE differential)" \
+    || pf_bad "$PF_CORPUS_UNCLASSIFIED corpus rows are UNCLASSIFIED — the C2-b re-cut demands an explicit class per row"
+[ "$((PF_CORPUS_A + PF_CORPUS_B + PF_CORPUS_C))" -eq 25 ] \
+    && pf_ok "the row classification covers all 25 byte-level rows (A=$PF_CORPUS_A BASE-differential, B=$PF_CORPUS_B loud-report, C=$PF_CORPUS_C verdict-differential)" \
+    || pf_bad "the row classification covers $((PF_CORPUS_A + PF_CORPUS_B + PF_CORPUS_C)) rows, want 25 (A=$PF_CORPUS_A B=$PF_CORPUS_B C=$PF_CORPUS_C)"
 
 # The 4 guard-boundary fixtures exist at the DEFAULT threshold size.
 for f in "$PF_FIXTURES"/G1-*.json "$PF_FIXTURES"/G2-*.json "$PF_FIXTURES"/G3-*.json "$PF_FIXTURES"/G4-*.json; do
@@ -240,17 +457,36 @@ PY
 # D2. backslash at EOF outside a string: accept; inside a string: refuse.
 printf '{"a":1}\\' > "$PF_SB/bs-outside.json"
 printf '{"a":"x\\'  > "$PF_SB/bs-inside.json"
-cmp_verify "$PF_SB/bs-outside.json"
-cmp_verify "$PF_SB/bs-inside.json"
+cmp_row "$PF_SB/bs-outside.json"
+cmp_row "$PF_SB/bs-inside.json"
 
 # D3. 4-byte emoji after an escape inside a string (the ${rest:2} cell).
 printf '{"a":"x\\\360\237\230\200y","b":2}' > "$PF_SB/emoji.json"
-cmp_verify "$PF_SB/emoji.json"
+cmp_row "$PF_SB/emoji.json"
 update_case "$PF_SB/emoji.json" a '"q"'
+
+# D5. the ESCAPE-SENSITIVE no-parse row (the M2 mutation target).
+#
+# The escaped quote keeps the literal open PAST the first brace, so that
+# brace is INSIDE the string: there is no complete JSON value and the
+# document does NOT end inside a string (it ends outside, mid-key), so the
+# verdict is the string-aware scan's call (P5 truncated).  It is
+# MUTATION-SENSITIVE: the scan's escape skip decides the row — drop that
+# skip (mutation M2) and the balance verdict flips to `unbalanced`.
+#
+# It exists because the corpus rows that carry an escaped quote (row 07) are
+# PARSEABLE documents: under the plan's P2 precedence the parse decides first
+# and the string-aware scan is never consulted, so the escape-handling
+# mutants have no discriminating power there.  (A first cut of this leg used
+# `{"a":"x\","b":1}`, which is EOF-inside-a-string — P3 decides BEFORE the
+# scan and the row was mutation-dead; this shape ends outside the string.)
+printf '{"a":"x\\"}y","b":}' > "$PF_SB/esc-noparse.json"
+cmp_row "$PF_SB/esc-noparse.json"
 
 # D4. every real journal ends in exactly one newline: the stdout must drop it.
 printf '%s\n' "$(cat "$PF_FIXTURES/02-live-shaped-journal.json")" > "$PF_SB/nl.json"
 printf '\n' >> "$PF_SB/nl.json"
+cmp_row "$PF_SB/nl.json"
 base_verify "$PF_SB/nl.json"
 new_verify "$PF_SB/nl.json"
 [ "$BV_SHA" = "$NV_SHA" ] && [ "$NV_LEN" = "$(pf_bytes "$PF_FIXTURES/02-live-shaped-journal.json")" ] \
@@ -259,27 +495,47 @@ new_verify "$PF_SB/nl.json"
 
 # ── phase E: locale invariance (case 22 + its invalid-UTF-8 sibling) --------
 
-printf '\n-- E. locale invariance (case 22) --\n'
-for loc in C C.UTF-8 en_US.UTF-8; do
-    if [ "$loc" = "en_US.UTF-8" ] && ! locale -a 2>/dev/null | grep -qx 'en_US.utf8\|en_US.UTF-8'; then
-        pf_note "locale $loc unavailable on this host — skipped (disclosed)"
-        continue
-    fi
-    LC_ALL="$loc" LANG="$loc" base_verify "$PF_FIXTURES/22-escape-then-multibyte.json"
-    LC_ALL="$loc" LANG="$loc" new_verify  "$PF_FIXTURES/22-escape-then-multibyte.json"
-    [ "$BV_SHA" = "$NV_SHA" ] && [ "$BV_RC" = "$NV_RC" ] \
-        && pf_ok "locale $loc: parity (rc=$BV_RC sha=${BV_SHA:0:12})" \
-        || pf_bad "locale $loc: BASE(rc=$BV_RC sha=${BV_SHA:0:12}) NEW(rc=$NV_RC sha=${NV_SHA:0:12})"
-done
-# invalid-UTF-8 + escape (the char-vs-byte cell) under both locales
+printf '\n-- E. locale invariance (case 22 + its invalid-UTF-8 sibling) --\n'
+#
+# RE-CUT (C2-b): the BASE comparison no longer applies to these two rows —
+# their semantics changed (the real JSON parse refuses them: plan §3.1 P2),
+# so a BASE-vs-NEW comparison would turn this leg red for the WRONG signal.
+# The leg keeps pinning what it was DESIGNED to pin — the verdict is
+# LOCALE-INVARIANT — against the NEW lane, and the NEW verdict is checked
+# against the pinned expectation in EVERY locale (a locale that changed the
+# verdict is still caught).
+locale_leg() { # <file> <label> <expected-token> <expected-rc>
+    local f="$1" label="$2" want_tok="$3" want_rc="$4"
+    local loc base_sig="" seen=0
+    for loc in C C.UTF-8 en_US.UTF-8; do
+        if [ "$loc" = "en_US.UTF-8" ] && ! locale -a 2>/dev/null | grep -qx 'en_US.utf8\|en_US.UTF-8'; then
+            pf_note "locale $loc unavailable on this host — skipped (disclosed)"
+            continue
+        fi
+        LC_ALL="$loc" LANG="$loc" new_verify "$f"
+        local tok; tok="$(LC_ALL="$loc" LANG="$loc" "$PY" "$HELPER" verdict "$f" 2>/dev/null | head -1)"
+        local sig="$NV_RC/$NV_SHA/$NV_CLASS/$tok"
+        if [ -z "$base_sig" ]; then
+            base_sig="$sig"
+        elif [ "$sig" != "$base_sig" ]; then
+            pf_bad "locale $loc: $label — the verdict is NOT locale-invariant ($sig != $base_sig)"
+            continue
+        fi
+        if [ "$tok" != "$want_tok" ] || [ "$NV_RC" != "$want_rc" ]; then
+            pf_bad "locale $loc: $label — the NEW verdict is token='$tok' rc=$NV_RC (want '$want_tok' / $want_rc)"
+            continue
+        fi
+        seen=$((seen + 1))
+        pf_ok "locale $loc: $label — verdict invariant (rc=$NV_RC sha=${NV_SHA:0:12} token=$tok) and equal to the pinned expectation"
+    done
+    [ "$seen" -ge 1 ] \
+        && pf_ok "locale leg ran in $seen locale(s) for $label" \
+        || pf_bad "the locale leg for $label ran in NO locale — the leg is vacuous"
+}
+locale_leg "$PF_FIXTURES/22-escape-then-multibyte.json" "22-escape-then-multibyte" truncated 1
+# invalid-UTF-8 + escape (the char-vs-byte cell) under the same locales
 printf '{"a":"x\\\351y","b":2}' > "$PF_SB/inv-esc.json"
-for loc in C C.UTF-8; do
-    LC_ALL="$loc" LANG="$loc" base_verify "$PF_SB/inv-esc.json"
-    LC_ALL="$loc" LANG="$loc" new_verify  "$PF_SB/inv-esc.json"
-    [ "$BV_SHA" = "$NV_SHA" ] && [ "$BV_RC" = "$NV_RC" ] \
-        && pf_ok "locale $loc invalid-UTF-8+escape: parity (rc=$BV_RC sha=${BV_SHA:0:12})" \
-        || pf_bad "locale $loc invalid-UTF-8+escape: BASE(rc=$BV_RC) NEW(rc=$NV_RC)"
-done
+locale_leg "$PF_SB/inv-esc.json" "inv-esc" truncated 1
 
 # ── phase F: single read + no torn view (AC17 / D1-16) ---------------------
 
@@ -323,8 +579,41 @@ printf '\n-- G. placement invariants (D1-13 / AC15) --\n'
 grep -q 'journal_splice' "$HELPER" && ! grep -qE '^(import|from).*journal_splice' "$HELPER" \
     && pf_ok "helper does not import journal_splice (read path is its own file)" \
     || pf_bad "helper imports journal_splice"
-[ -z "$(cd "$PF_REPO_ROOT" && git diff --name-only -- scripts/upgrade/journal_splice.py)" ] \
-    && pf_ok "scripts/upgrade/journal_splice.py is untouched by this lane" \
-    || pf_bad "scripts/upgrade/journal_splice.py was modified"
+
+# ── G2. THE WRITE PATH GATES ON THE SHARED VERDICT (RE-CUT) ────────────────
+#
+# THIS REPLACES AN EXISTING PIN.  The old assertion was:
+#
+#     "scripts/upgrade/journal_splice.py is untouched by this lane"
+#     (a `git diff --name-only` on the WORKING TREE — blind to committed
+#      changes, and FALSE BY DESIGN under the plan: §3.1 REQUIRES the write
+#      helper to adopt the shared verdict, so the plan's own change set
+#      touches it.)
+#
+# THE INVARIANT THAT STILL HOLDS: the READ path is its own file and does not
+# import the write path (asserted above), and the WRITE path adopts that
+# shared verdict — only `ok` is ever a write target.  The gate is asserted
+# BEHAVIOURALLY: a torn journal (verdict `truncated`) is REFUSED with exit 78
+# and the `torn-journal` token, and an `ok` journal is written.
+[ -f "$SPLICE" ] || pf_bad "the write helper is missing: $SPLICE"
+cp "$PF_FIXTURES/24-f2-eof-inside-string.json" "$PF_SB/gate-torn.json"
+cp "$PF_FIXTURES/01-canonical-empty-journal.json" "$PF_SB/gate-good.json"
+"$PY" "$SPLICE" "$PF_SB/gate-torn.json" append-history packtest "the verdict gate" \
+    > "$PF_SB/gate.out" 2> "$PF_SB/gate.err"
+GATE_RC=$?
+if [ "$GATE_RC" -eq 78 ] && grep -q 'REFUSED: torn-journal' "$PF_SB/gate.err" \
+   && grep -q 'verdict: truncated' "$PF_SB/gate.err"; then
+    pf_ok "the write helper gates on the shared verdict: a torn journal (verdict truncated) is REFUSED (rc=78, token torn-journal)"
+else
+    pf_bad "the write helper did not refuse the torn journal (rc=$GATE_RC stderr: $(head -1 "$PF_SB/gate.err"))"
+fi
+"$PY" "$SPLICE" "$PF_SB/gate-good.json" append-history packtest "the verdict gate" \
+    > "$PF_SB/gate2.out" 2> "$PF_SB/gate2.err"
+GATE2_RC=$?
+if [ "$GATE2_RC" -eq 0 ] && grep -q 'packtest' "$PF_SB/gate-good.json"; then
+    pf_ok "the write helper accepts an 'ok' journal (rc=0) and the write landed"
+else
+    pf_bad "the write helper refused an 'ok' journal (rc=$GATE2_RC stderr: $(head -1 "$PF_SB/gate2.err"))"
+fi
 
 pf_summary

@@ -196,10 +196,25 @@ run_pack() { # run_pack <pack-spec> ; prints output, returns rc
 }
 
 # leg | pack | expected-RED substring | extra env (space-separated VAR=VAL)
+#
+# M2/M3 RE-TARGETED (2026-12-01, the upgrade-journal tear-proof lane):
+# both plants live in scripts/upgrade/journal_read.py's `_balance_scan`
+# (byte-identical to BASE by design, so both plants still APPLY).  Before the
+# plan's P2 precedence landed, the legs pointed at corpus rows 07 and 01 —
+# PARSEABLE documents, where the parse decides first and the string-aware
+# scan is never consulted, so the plants were mutation-DEAD (the pack went
+# RED with or without the plant: the pack itself was already RED on those
+# rows; after the re-cut the pack is GREEN without the plant, so the leg's
+# "green_rc=0" now proves the plant CAUSED the red).  The legs now point at
+# rows the string-aware scan actually DECIDES, and the expected substring is
+# the row's own failure line — so the red is attributable to the plant:
+#   M2 (the escape skip dropped)  -> `esc-noparse`   (truncated -> unbalanced)
+#   M3 (the EOF in_str term broken) -> `12-single-quoted-pseudo-json`
+#                                    (truncated -> unbalanced)
 LEGS="
 M1|pack:preflight_journal_scale_test.sh|lib.sh integration failed|JOURNAL_LEGACY_READ_BUDGET_S=5
-M2|pack:preflight_journal_parity_test.sh|07-escaped-quote-in-string|
-M3|pack:preflight_journal_parity_test.sh|01-canonical-empty-journal|
+M2|pack:preflight_journal_parity_test.sh|esc-noparse — the verdict token is 'unbalanced', want 'truncated'|
+M3|pack:preflight_journal_parity_test.sh|12-single-quoted-pseudo-json — the verdict token is 'unbalanced', want 'truncated'|
 M4|pack:preflight_journal_parity_test.sh|03-empty-file|
 M5|pack:preflight_journal_parity_test.sh|update parity:|
 M6|pack:preflight_size_guard_test.sh|G2: rc=|

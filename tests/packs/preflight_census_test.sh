@@ -125,23 +125,71 @@ fi
     && pf_ok "25 distinct journal_read call sites at BASE (17 lib.sh + 8 script sites)" \
     || pf_bad "BASE census total is $BASE_TOTAL, want 25"
 
-# ── 2. HEAD: the call sites are unchanged; the walks are legacy-only ──────
-printf '\n== 2. HEAD census (implementation migrated, call sites not touched) ==\n'
-# BASE = 25 (the pinned incident census). PHASE 3 (promote-preflight-hang)
-# legitimately ADDS one read-only site: `_run_log_retention` reads the
-# journal to learn the in_flight run_id (fence 2 of the retention rule).
-# The invariant is "no BASE site changed", not "no site may ever be added":
-# the BASE-derived table below already proves the 25 are stable; HEAD adds
-# exactly this one, documented site.
+# ── 2. HEAD: the BASE call sites are unchanged; every addition is DOCUMENTED ─
+printf '\n== 2. HEAD census (the BASE call sites are unchanged; every addition is documented) ==\n'
+#
+# RE-ENCODED (2026-12-01, the upgrade-journal tear-proof lane).  The OLD
+# assertion here was a bare TOTAL:
+#
+#     if [ "${HEAD_TOTAL:-0}" = "26" ]; then ... want 26 (25 BASE + _run_log_retention)
+#
+# That number was ALREADY STALE before the lane opened — the census total at
+# the lane's base rev (2a734280b) is 37, not 26 — and it is a brittle pin:
+# any feature that adds a `journal_read` call site breaks it without saying
+# WHY.  The invariant the old comment actually claimed ("no BASE site
+# changed") is now asserted DIRECTLY:
+#
+#   (a) every BASE call site is still present at HEAD (the file+function
+#       context is the identity — the LINE numbers shift with every edit);
+#   (b) the HEAD-only additions are EXACTLY the documented list below — an
+#       undocumented new call site turns this pack RED, and a removed one
+#       turns it RED too;
+#   (c) the measured total is reported (37 = 25 BASE + 12 documented).
+#
+# THE CAUSE (MEASURED, NOT ASSUMED): the 12 additions are NOT the shell
+# lane's `journal_verdict` — that function calls the helper's `verdict` verb
+# and never calls `journal_read` (it contributes 0 census rows; verified by
+# counting the rows inside its own function body).  They landed in the
+# upgrade-journal feature work between the pinned BASE rev (b1183a63) and
+# the lane's base rev (2a734280b): 9 in lib.sh, 3 in promote.sh — every one
+# of them an ancestor of 2a734280b, i.e. PRE-EXISTING at lane open.
 HEAD_TOTAL="$(pf_gen_census "$WS" ws | sed -n 's/^# total=//p')"
-if [ "${HEAD_TOTAL:-0}" = "26" ]; then
-    pf_ok "HEAD carries the 25 BASE call sites + 1 documented phase-3 site (=26)"
+pf_gen_census "$WS" ws | grep -v '^#' | awk -F'\t' '{print $1"|"$3}' | sort > "$PF_SB/head.ctx"
+grep -v '^#' "$CENSUS" | grep -v '^[[:space:]]*$' | awk -F'\t' '{print $1"|"$3}' | sort > "$PF_SB/base.ctx"
+comm -23 "$PF_SB/base.ctx" "$PF_SB/head.ctx" > "$PF_SB/lost.ctx"
+comm -13 "$PF_SB/base.ctx" "$PF_SB/head.ctx" > "$PF_SB/added.ctx"
+if [ -s "$PF_SB/lost.ctx" ]; then
+    pf_bad "BASE journal_read call sites LOST at HEAD:"$'\n'"$(cat "$PF_SB/lost.ctx")"
 else
-    pf_bad "HEAD census total is $HEAD_TOTAL, want 26 (25 BASE + _run_log_retention)"
+    pf_ok "every BASE journal_read call site is still present at HEAD ($(wc -l < "$PF_SB/base.ctx" | tr -d ' ') sites, matched by file+function)"
 fi
+cat > "$PF_SB/documented.ctx" <<'DOC'
+scripts/upgrade/lib.sh|_handback_measured_verify_ceiling_s
+scripts/upgrade/lib.sh|_journal_history_has_event
+scripts/upgrade/lib.sh|_promote_resume_decision
+scripts/upgrade/lib.sh|_rollback_request_to
+scripts/upgrade/lib.sh|_run_log_retention
+scripts/upgrade/lib.sh|_watchdog_rt_main
+scripts/upgrade/lib.sh|adopt_stale_txn
+scripts/upgrade/lib.sh|journal_mark_captured_previous
+scripts/upgrade/lib.sh|journal_resume_txn
+scripts/upgrade/promote.sh|(top level)
+scripts/upgrade/promote.sh|(top level)
+scripts/upgrade/promote.sh|_promote_disarm_launchd
+DOC
+sort "$PF_SB/documented.ctx" > "$PF_SB/documented.sorted"
+ADD_DIFF="$(diff "$PF_SB/documented.sorted" "$PF_SB/added.ctx" || true)"
+if [ -z "$ADD_DIFF" ]; then
+    pf_ok "the HEAD-only additions are EXACTLY the $(wc -l < "$PF_SB/documented.sorted" | tr -d ' ') documented ones (an undocumented new call site turns this pack RED)"
+else
+    pf_bad "the HEAD-only additions drifted from the documented set:"$'\n'"$ADD_DIFF"
+fi
+[ "${HEAD_TOTAL:-0}" = "37" ] \
+    && pf_ok "HEAD census total is 37 (25 BASE + 12 documented additions)" \
+    || pf_bad "HEAD census total is $HEAD_TOTAL, want 37 (25 BASE + 12 documented additions)"
 grep -q 'journal_read 2>/dev/null' <(awk '/^_run_log_retention\(\)/,/^}/' "$WS/scripts/upgrade/lib.sh") \
-    && pf_ok "the added site is the retention read (documented, post-D1 fast path)" \
-    || pf_bad "the +1 HEAD site is not the documented retention read"
+    && pf_ok "the retention read is present (documented, post-D1 fast path)" \
+    || pf_bad "the documented retention read (_run_log_retention) is missing"
 
 # every per-character WALK over the journal string lives in a legacy fallback
 # (or one of the two DOCUMENTED small-input exemptions). A "walk" is a LOOP
