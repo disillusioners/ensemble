@@ -38,24 +38,41 @@ and when liveness cannot be determined the row COUNTS AS IN FLIGHT.
 
 A scoped row is LIVE (in flight) iff::
 
-    deleted_at IS NULL            # HARD: a soft-deleted row NEVER holds the gate
-    AND (
-        (admission_state IN ('done', 'dead')          # (A) TERMINAL job row
-         AND the bound instance is ENGAGED
-         AND age(instances.last_activity_at) <= --idle-grace-s)   # default 6h
-        OR
-        (admission_state NOT IN ('done', 'dead')       # (B) NON-TERMINAL job row
-         AND the bound instance is ENGAGED and fresh)  # the OWNER is the lane
-    )
+    the OWNER probe says LIVE or UNKNOWN        # F1: the OWNER decides FIRST
+    OR ( owner DEAD / ABSENT / NONE
+         AND deleted_at IS NULL                # F1: a tombstone never re-selects
+         AND the leg below holds )
 
+    # (A) TERMINAL job row — the APPROVED leg, UNCHANGED:
+    (admission_state IN ('done', 'dead')
+     AND the bound instance is ENGAGED
+     AND age(instances.last_activity_at) <= --idle-grace-s)   # default 6h
+    # (B) NON-TERMINAL job row — the OWNER leg (2026-12-01 amendment):
+    (admission_state NOT IN ('done', 'dead')
+     AND the bound instance is ENGAGED and fresh)  # the OWNER is the lane
+
+* THE OWNER IS PROBED FIRST (F1 review round).  Deleting the JOB row does
+  NOT stop the INSTANCE: ``job_delete`` has no terminality guard
+  (daemon/tools/job_queue.py:2046) and ``JobRepository.soft_delete`` writes
+  ``deleted_at`` with no admission_state check, so an operator who
+  soft-deletes an ACTIVE cleanup lane's job must NOT release the gate while
+  the lane is still running its pass.  ``deleted_at`` excludes a row ONLY on
+  positive proof that it can neither be running now nor be selected again:
+  EVERY queue selection / recovery query filters ``deleted_at IS NULL``
+  (repository.py:1927, :1949, :2025 for the QUEUED claim path and
+  :1971-1972 for the ACTIVE recovery path) and ``start_job_atomic`` relies
+  on exactly that (repository.py:3738-3741).
 * (A) is the APPROVED leg, UNCHANGED.  A terminal job row is over; only a
   POSITIVELY engaged+fresh instance keeps it alive (the ordering asymmetry
   below).  An unreadable owner there does NOT resurrect the row: the job row
-  is terminal, so it cannot become a destructive pass.
+  is terminal, so it cannot become a destructive pass — and neither does an
+  ABSENT owner, because the daemon's recovery selection is
+  ``admission_state == 'active'`` ONLY (repository.py:1971-1972), so a
+  terminal job is never re-spawned.
 * (B) is the 2026-12-01 AMENDMENT (item d2).  For a NON-TERMINAL job row the
   row's own state is NOT the claim.  ``admission_state IN ('queued','active')``
-  used to mean LIVE with NO age bound and NO owner check, so a stuck — or
-  soft-deleted — queued row held the gate FOREVER.  Now the OWNER decides.
+  used to mean LIVE with NO age bound and NO owner check, so a stuck row held
+  the gate FOREVER.  Now the OWNER decides.
 * OWNER LIVENESS (the probe) — the bound instance:
     - ENGAGED (``running`` / ``waiting_children`` / ``idle`` / ``paused``) and
       fresh -> the owner is a LIVE lane;
@@ -78,12 +95,19 @@ A scoped row is LIVE (in flight) iff::
       UNKNOWN -> the row COUNTS AS IN FLIGHT (fail closed) + a warning;
     - TERMINAL (``completed`` / ``terminated`` / ``error`` / ``failed``) -> the
       owner is DEAD: the row does NOT count;
-    - the instance ROW IS ABSENT (the LEFT JOIN found nothing) -> the owner is
-      PROVABLY GONE: the row does NOT count.  This rests on the candidate
-      query having SUCCEEDED (the owner data comes from the same
-      ``LEFT JOIN instances`` as the job rows, and ``instances.status`` is
-      ``NOT NULL``); a probe ERROR aborts the run instead, and the run then
-      produces NO verdict — the gate holds;
+    - the instance ROW IS ABSENT (a bound ``instance_id`` with no instance
+      row) -> LEG-DEPENDENT (F2 review round): the daemon stamps
+      ``instance_id`` in the same UPDATE that makes the job ACTIVE
+      (repository.py:3727-3744) and creates the instance row only afterwards
+      (job_processor.py:1686), and its recovery path treats the shape as
+      RE-SPAWNABLE (job_processor.py:1290).  So on a NON-TERMINAL job row it
+      HOLDS (the row can still become a destructive pass), and on a TERMINAL
+      job row it is proof of death (never re-spawned).  RESIDUAL, bounded by
+      the daemon's own policy: a non-terminal row whose re-spawn keeps
+      failing holds the gate until the daemon dead-letters the job
+      (``dead`` => leg A => cleared) or an operator cancels / soft-deletes it
+      (a cancellation lands in ``done`` => leg A; a soft-delete is cleared by
+      the tombstone rule on the same queue-filter proof);
     - NOT ENGAGED (``waiting`` / ``queued``) -> the owner is not running
       anything: the row does NOT count;
     - UNREADABLE / UNRECOGNIZED -> liveness is UNKNOWN -> the row COUNTS AS
@@ -906,7 +930,8 @@ class Adapter(Protocol):
 
 #: The owner-liveness states produced by ``_owner_liveness``.
 OWNER_LIVE = "live"          # the bound instance is ENGAGED and fresh
-OWNER_DEAD = "dead"          # the bound instance is TERMINAL, or its row is gone
+OWNER_DEAD = "dead"          # the bound instance is TERMINAL
+OWNER_ABSENT = "absent"      # a bound instance_id with NO instance row (F2)
 OWNER_UNKNOWN = "unknown"    # the owner exists but its liveness cannot be read
 OWNER_NONE = "none"          # the row never bound an instance at all
 
@@ -920,44 +945,51 @@ def _owner_liveness(
     """Probe the OWNER of a scoped row — the instance that runs the lane.
 
     Returns ``(state, reason, warning)``; ``state`` is one of
-    :data:`OWNER_LIVE`, :data:`OWNER_DEAD`, :data:`OWNER_UNKNOWN` or
-    :data:`OWNER_NONE`.
+    :data:`OWNER_LIVE`, :data:`OWNER_DEAD`, :data:`OWNER_ABSENT`,
+    :data:`OWNER_UNKNOWN` or :data:`OWNER_NONE`.
 
     THE SAFETY DIRECTION (the gate suppresses a DESTRUCTIVE action): a FALSE
     POSITIVE blocks a sweep — safe, but a permanent lock; a FALSE NEGATIVE
     runs a destructive pass against a live lane — that is the incident.  So
     this probe returns DEAD only on POSITIVE PROOF, and there are exactly
-    four DEAD reasons:
+    three DEAD reasons:
 
     1. the instance's own status is TERMINAL (completed/terminated/error/
        failed) — the lane is over;
-    2. the bound instance ROW IS ABSENT — the owner is provably gone.  This
-       rests on the candidate query having SUCCEEDED: the owner data comes
-       from the SAME ``LEFT JOIN instances`` as the job rows, so a row with a
-       bound ``instance_id`` and NO status can only mean "no such instance
-       row" (``instances.status`` is ``NOT NULL`` — see the schema-audit
-       trail).  A probe ERROR does not land here: it aborts the run, and the
-       run then produces NO verdict (the gate holds);
-    3. the instance status is a KNOWN NON-ENGAGED state (waiting/queued) —
+    2. the instance status is a KNOWN NON-ENGAGED state (waiting/queued) —
        it is not running anything;
-    4. the instance is ``running`` with a FROZEN stamp (older than the
+    3. the instance is ``running`` with a FROZEN stamp (older than the
        PRE-EXISTING ``--idle-grace-s``) — the house's wedge tell, and the
        13-hour blueprinter's real shape.  This is the ONE staleness-based
        exclusion, and it is a DELIBERATE trade; the other ENGAGED states
        (``paused``, ``waiting_children``, ``idle``) do NOT get it.
 
-    Anything the probe cannot read is UNKNOWN — and UNKNOWN HOLDS the gate
-    (fail closed).
+    A bound ``instance_id`` with NO instance row is its OWN state
+    (:data:`OWNER_ABSENT`) and is NOT a DEAD verdict here: its meaning is
+    LEG-DEPENDENT (see the inline comment below).  Anything the probe cannot
+    read is UNKNOWN — and UNKNOWN HOLDS the gate (fail closed).
     """
     if not row.instance_id:
         return OWNER_NONE, "no instance is bound to this row", None
     status = (row.instance_status or "").strip().lower()
     if not status:
-        # The LEFT JOIN found NO instance row: the owner is GONE.  That is
-        # positive proof the lane is over — NOT an unreadable probe.
+        # The LEFT JOIN found NO instance row for a bound instance_id.  This
+        # is its OWN state (F2 review round) because its meaning is
+        # LEG-DEPENDENT, not absolute: the daemon stamps ``instance_id`` in
+        # the same UPDATE that makes the job ACTIVE
+        # (repository.py:3727-3744) and creates the instance row only
+        # afterwards (job_processor.py:1686), and its recovery path treats
+        # the shape as RE-SPAWNABLE — job_processor.py:1290 "Instance
+        # genuinely crashed or missing — re-spawn".  So on a NON-TERMINAL
+        # job row this is "can become a destructive pass" (HOLD); on a
+        # TERMINAL job row it is proof of death (a terminal job is never
+        # re-spawned — the recovery selection is ``admission_state ==
+        # 'active'`` only, repository.py:1971-1972).  ``evaluate_liveness``
+        # makes that call; this probe does not.
         return (
-            OWNER_DEAD,
-            "the bound instance row is absent (the owner is provably dead)",
+            OWNER_ABSENT,
+            "the bound instance row is absent (the daemon re-spawns this "
+            "shape on a non-terminal job — job_processor.py:1290)",
             None,
         )
     if status in TERMINAL_INSTANCE_STATES:
@@ -1047,33 +1079,57 @@ def evaluate_liveness(
 ) -> LivenessVerdict:
     """Apply the liveness predicate to one scoped row.
 
-    THE PREDICATE (2026-12-01 amendment, item d2 — see the module docstring's
-    LIVENESS section for the full statement)::
+    THE PREDICATE (2026-12-01 amendment, item d2; F1/F2 review round) —
+    see the module docstring's LIVENESS section for the full statement::
 
-        deleted_at IS NULL
-        AND ( (terminal job row AND engaged+fresh owner)
-              OR (non-terminal job row AND engaged+fresh owner) )
+        owner is LIVE or UNKNOWN                       # the OWNER decides FIRST
+        OR (owner is DEAD/ABSENT/NONE AND deleted_at IS NULL AND terminal-leg-holds)
 
     The in-flight claim is bound to the OWNER (the instance that runs the
     lane), NOT to a state on the job row.  Before the amendment a row whose
     ``admission_state`` was ``queued``/``active`` counted as LIVE with NO age
-    bound and NO owner check — so a stuck row (or a soft-deleted one) held
-    the cleanup gate FOREVER.  That is the permanent-lock class the 13-hour
-    blueprinter row burned us on.
+    bound and NO owner check — so a stuck row held the cleanup gate FOREVER.
+    That is the permanent-lock class the 13-hour blueprinter row burned us on.
     """
-    # (0) HARD RULE — a soft-deleted row NEVER holds the gate.  ``deleted_at``
-    # is SELECTed by the candidate query but was in NO predicate: a row
-    # soft-deleted while queued kept the gate held forever.
-    if (row.deleted_at or "").strip():
-        return LivenessVerdict(
-            False,
-            "the row is soft-deleted (deleted_at is set) — it never holds the gate",
-        )
-
     admission = (row.admission_state or "").strip().lower()
     owner_state, owner_reason, owner_warning = _owner_liveness(
         row, now=now, idle_grace_s=idle_grace_s
     )
+
+    # (0) SOFT-DELETED — the OWNER still decides (F1 review round).
+    #     Deleting the JOB row does NOT stop the INSTANCE: an operator who
+    #     soft-deletes an ACTIVE cleanup lane's job (``job_delete`` has no
+    #     terminality guard — daemon/tools/job_queue.py:2046;
+    #     ``JobRepository.soft_delete`` writes ``deleted_at`` with no
+    #     admission_state check) must NOT release the gate while the lane is
+    #     still running its destructive pass.  So ``deleted_at`` may exclude a
+    #     row ONLY on positive proof that the row can neither be running NOW
+    #     nor be selected AGAIN — and the queue gives that proof: EVERY
+    #     selection / recovery query filters ``deleted_at IS NULL``
+    #     (repository.py:1927 and :1949 and :2025 for the QUEUED claim path,
+    #     :1971-1972 for the ACTIVE recovery path), and
+    #     ``start_job_atomic`` relies on exactly that
+    #     (repository.py:3738-3741).  A tombstoned row can therefore never be
+    #     claimed or re-spawned.
+    if (row.deleted_at or "").strip():
+        if owner_state in (OWNER_LIVE, OWNER_UNKNOWN):
+            reason = (
+                "the row is soft-deleted but its owner is still live"
+                if owner_state == OWNER_LIVE
+                else "the row is soft-deleted and its owner's liveness is unknown"
+            )
+            return LivenessVerdict(
+                True,
+                f"{reason} — deleting the job row does not stop the instance",
+                warning=owner_warning,
+            )
+        # OWNER_DEAD / OWNER_ABSENT / OWNER_NONE: positive proof on BOTH legs
+        # (the owner is gone AND the tombstone keeps the queue from ever
+        # selecting the row again).
+        return LivenessVerdict(
+            False,
+            f"the row is soft-deleted (deleted_at is set) — {owner_reason}",
+        )
 
     if admission in (ADMISSION_DONE, ADMISSION_DEAD):
         # (A) TERMINAL job row — the APPROVED leg, UNCHANGED.  A terminal job
@@ -1081,7 +1137,10 @@ def evaluate_liveness(
         # alive (the instance row moves BEFORE the job row in both directions
         # and is therefore the fresher truth).  An UNREADABLE owner does NOT
         # resurrect the row: the job row is terminal, so it cannot become a
-        # destructive pass.
+        # destructive pass.  An ABSENT owner does NOT resurrect it either —
+        # the daemon's recovery selection is ``admission_state == 'active'``
+        # ONLY (repository.py:1971-1972), so a terminal job is never
+        # re-spawned.
         if owner_state == OWNER_NONE:
             return LivenessVerdict(False, f"admission_state={admission}, no linked instance")
         if owner_state == OWNER_LIVE:
@@ -1114,6 +1173,30 @@ def evaluate_liveness(
     if owner_state == OWNER_DEAD:
         # POSITIVE PROOF that the owner is gone -> the row does NOT count.
         return LivenessVerdict(False, f"admission_state={admission}, {owner_reason}")
+    if owner_state == OWNER_ABSENT:
+        # (F2 review round) the bound instance row is ABSENT but the job row
+        # is NON-TERMINAL: ``instance_id`` is stamped in the same UPDATE that
+        # makes the job ACTIVE (repository.py:3727-3744) while the instance
+        # row is created only afterwards (job_processor.py:1686), and the
+        # daemon's own recovery path treats this shape as RE-SPAWNABLE —
+        # job_processor.py:1290 "Instance genuinely crashed or missing —
+        # re-spawn".  So the row CAN become a destructive pass: HOLD.
+        # RESIDUAL (deliberate, bounded by the daemon's own policy): a row
+        # whose re-spawn keeps failing holds the gate until the daemon
+        # dead-letters the job (admission_state -> 'dead' => leg A => absent
+        # => cleared) or an operator cancels / soft-deletes it (a
+        # cancellation lands in 'done' => leg A; a soft-delete is cleared by
+        # the (0) branch on the same queue-filter proof).
+        return LivenessVerdict(
+            True,
+            f"admission_state={admission}; {owner_reason} — treated as live "
+            "(the daemon re-spawns this shape)",
+            warning=(
+                f"{row.work_id[:8]}: bound instance row is ABSENT on a "
+                "non-terminal job — the daemon re-spawns this shape "
+                "(job_processor.py:1290), so the gate is HELD"
+            ),
+        )
 
     # (B2) NEVER-STARTED HUSK — no owner to probe.  This is the ONLY place an
     # age ceiling may stand in for the liveness probe.  The window is aligned

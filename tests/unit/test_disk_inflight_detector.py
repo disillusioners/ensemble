@@ -529,24 +529,87 @@ def _owner_fixture_row(**overrides) -> dict[str, Any]:
 
 
 def test_a_soft_deleted_queued_job_never_holds_the_gate():
-    """d2.1 — ``deleted_at IS NULL`` is a HARD requirement.
+    """d2.1 — a soft-deleted row that can never be selected again.
 
-    ``deleted_at`` was SELECTed by the candidate query but appeared in NO
-    predicate, so a row soft-deleted while queued held the cleanup gate
-    FOREVER.  The owner here is ENGAGED and FRESH: only the ``deleted_at``
-    rule can clear this row, so the test is not vacuous.
+    WHY THIS SHAPE IS PROVABLY DEAD (F1 review round): ``deleted_at`` alone
+    does NOT clear a row — deleting the JOB row does not stop the INSTANCE —
+    so the tombstone excludes a row only on POSITIVE PROOF that it can
+    neither be running now nor be selected again.  This row has NO bound
+    instance (nothing is running it NOW), and EVERY queue selection /
+    recovery query filters ``deleted_at IS NULL``:
+    ``daemon/repositories/job_queue/repository.py:1927`` (list_pending_by_project),
+    ``:1949`` (list_all_pending), ``:2025`` (list_pending_by_queue) and
+    ``:1971-1972`` (find_processing_jobs, the ACTIVE recovery path) — which is
+    exactly the defence ``start_job_atomic`` relies on
+    (``repository.py:3738-3741``).  A tombstoned row can therefore never be
+    claimed or re-spawned.  The LIVE shape (a soft-deleted row whose owner is
+    still running) is pinned by
+    ``test_a_soft_deleted_row_whose_owner_is_still_live_holds_the_gate``.
     """
-    row = _owner_row(admission_state="queued", deleted_at="2026-12-01T11:00:00+00:00")
+    row = _owner_row(
+        admission_state="queued",
+        deleted_at="2026-12-01T11:00:00+00:00",
+        instance_id=None,
+        instance_status=None,
+        instance_last_activity_at=None,
+    )
     verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
     assert verdict.live is False
     assert "soft-deleted" in verdict.reason
     # ... and the row never reaches the in-flight set, nor is it read
     raw = _owner_fixture_row(
         work_id="soft-deleted-row", deleted_at="2026-12-01T11:00:00+00:00",
+        instance_id=None, instance_status=None, instance_last_activity_at=None,
     )
     verdict_map, _d, _w, adapter = _run([raw], OWNER_NOW)
     assert "soft-deleted-row" not in verdict_map
     assert "soft-deleted-row" not in adapter.fetched
+
+
+def test_a_soft_deleted_row_whose_owner_is_still_live_holds_the_gate():
+    """F1(a) — the DISCRIMINATING shape: tombstone + a LIVE owner.
+
+    An operator who soft-deletes an ACTIVE cleanup lane's job does NOT stop
+    the instance: ``job_delete`` has no terminality guard
+    (``daemon/tools/job_queue.py:2046``) and ``JobRepository.soft_delete``
+    (``daemon/repositories/job_queue/repository.py``) writes ``deleted_at``
+    with no admission_state check.  The lane is still running its
+    destructive pass, so the row must HOLD the gate.  The tombstone clears a
+    row only when the owner is DEAD / ABSENT / NONE — and then on the queue's
+    own ``deleted_at IS NULL`` selection proof (see
+    ``test_a_soft_deleted_queued_job_never_holds_the_gate``).
+    """
+    row = _owner_row(
+        admission_state="active",
+        deleted_at="2026-12-01T11:00:00+00:00",
+        instance_status="running",
+        # a FRESH stamp: the owner is running its pass NOW
+        instance_last_activity_at=(OWNER_NOW - timedelta(seconds=30)).isoformat(),
+    )
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is True, (
+        "soft-deleting the job row does not stop the instance — the gate holds"
+    )
+    assert "soft-deleted" in verdict.reason
+    # ... and at the GATE level the lane still suppresses the trigger
+    raw = _owner_fixture_row(
+        work_id="tombstoned-but-live", status="active",
+        deleted_at="2026-12-01T11:00:00+00:00",
+        instance_status="running",
+        instance_last_activity_at=(OWNER_NOW - timedelta(seconds=30)).isoformat(),
+        messages=[{"role": "user", "content": "run it\n\nkind=disk-cleanup",
+                   "carriers": ["job_message"], "source_ids": ["tombstoned-but-live"]}],
+    )
+    verdict_map, _d, _w, _adapter = _run([raw], OWNER_NOW)
+    assert verdict_map["tombstoned-but-live"] == "disk"
+    # THE CONTRAST (the existing queued shape): the same tombstone on a row
+    # with NO owner and nothing running is provably dead.
+    dead = _owner_row(
+        admission_state="queued",
+        deleted_at="2026-12-01T11:00:00+00:00",
+        instance_id=None, instance_status=None, instance_last_activity_at=None,
+    )
+    assert detector.evaluate_liveness(dead, now=OWNER_NOW).live is False
 
 
 def test_a_queued_job_whose_owner_is_dead_is_not_in_flight():
@@ -637,17 +700,13 @@ def test_the_thirteen_hour_blueprinter_shape_does_not_hold_the_gate():
     What clears the row is the OWNER.
     """
     thirteen_hours = OWNER_NOW - timedelta(hours=13)
-    # (a) the owner is GONE (the bound instance row is absent)
+    # (a) the owner row is ABSENT and the job row is TERMINAL: a terminal job
+    #     is NEVER re-spawned (the daemon's recovery selection is
+    #     ``admission_state == 'active'`` only — repository.py:1971-1972), so
+    #     this is proof of death.  The NON-terminal absent shape HOLDS — it is
+    #     pinned by test_an_absent_instance_row_on_a_non_terminal_row_holds_the_gate.
     row = _owner_row(
-        admission_state="processing",
-        instance_status=None,
-        instance_last_activity_at=None,
-        created_at=thirteen_hours.isoformat(),
-    )
-    assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
-    # (b) the same shape in the VALID admission vocabulary ('active')
-    row = _owner_row(
-        admission_state="active",
+        admission_state="done",
         instance_status=None,
         instance_last_activity_at=None,
         created_at=thirteen_hours.isoformat(),
@@ -686,7 +745,18 @@ def test_the_thirteen_hour_blueprinter_shape_does_not_hold_the_gate():
         "non-terminal job row — must not hold the gate"
     )
     assert "frozen stamp" in verdict.reason
-    # (f) ... and the task evidence that came with it changes nothing
+    # (f) the same shape in the LEGACY admission vocabulary ('processing' is
+    #     the legacy status of an 'active' admission) — identical verdict.
+    row = _owner_row(
+        admission_state="processing",
+        instance_status="running",
+        instance_last_activity_at=thirteen_hours.isoformat(),
+        created_at=thirteen_hours.isoformat(),
+    )
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is False
+    assert "frozen stamp" in verdict.reason
+    # (g) ... and the task evidence that came with it changes nothing
     row = _owner_row(
         admission_state="active",
         instance_status="running",
@@ -695,6 +765,74 @@ def test_the_thirteen_hour_blueprinter_shape_does_not_hold_the_gate():
         task_status="pending",
     )
     assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
+
+
+def test_an_absent_instance_row_on_a_non_terminal_row_holds_the_gate():
+    """F2 — an ABSENT owner on a NON-TERMINAL job row HOLDS the gate.
+
+    ``instance_id`` is stamped in the same UPDATE that makes the job ACTIVE
+    (``daemon/repositories/job_queue/repository.py:3727-3744``) while the
+    instance row is created only afterwards
+    (``daemon/services/job_processor.py:1686``), and the daemon's own
+    recovery path treats the shape as RE-SPAWNABLE —
+    ``job_processor.py:1290`` "Instance genuinely crashed or missing —
+    re-spawn".  So the row CAN become a destructive pass: a 5-second-old row
+    with no instance row yet must NOT be cleared.
+
+    THE CONTRAST: the identical absent shape on a TERMINAL (``done``) job row
+    IS cleared — a terminal job is never re-spawned (the recovery selection
+    is ``admission_state == 'active'`` only, repository.py:1971-1972).
+
+    RESIDUAL (deliberate, bounded by the daemon's own policy): a row whose
+    re-spawn keeps failing holds the gate until the daemon dead-letters the
+    job (``dead`` => the terminal leg => cleared) or an operator cancels /
+    soft-deletes it.
+    """
+    five_seconds_ago = (OWNER_NOW - timedelta(seconds=5)).isoformat()
+    # the 5-second shape: active, instance_id bound, no instance row yet
+    row = _owner_row(
+        admission_state="active",
+        instance_status=None,
+        instance_last_activity_at=None,
+        created_at=five_seconds_ago,
+    )
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is True, (
+        "a 5-second-old active row whose instance row does not exist yet "
+        "must HOLD the gate — the daemon will re-spawn it"
+    )
+    assert verdict.warning and "re-spawn" in verdict.warning
+    # ... the same shape at 44 minutes and at 13 hours: STILL holds (the
+    # daemon's recovery path does not expire with age)
+    for hours in (44 / 60, 13):
+        row = _owner_row(
+            admission_state="active",
+            instance_status=None,
+            instance_last_activity_at=None,
+            created_at=(OWNER_NOW - timedelta(hours=hours)).isoformat(),
+        )
+        assert detector.evaluate_liveness(row, now=OWNER_NOW).live is True, hours
+    # ... and it reaches the in-flight set as a cleanup lane
+    raw = _owner_fixture_row(
+        work_id="absent-owner-active", status="active",
+        instance_status=None, instance_last_activity_at=None,
+        created_at=five_seconds_ago,
+        messages=[{"role": "user", "content": "run it\n\nkind=disk-cleanup",
+                   "carriers": ["job_message"], "source_ids": ["absent-owner-active"]}],
+    )
+    verdict_map, _d, _w, _adapter = _run([raw], OWNER_NOW)
+    assert verdict_map["absent-owner-active"] == "disk"
+    # THE CONTRAST: the identical absent shape on a TERMINAL job row is dead.
+    row = _owner_row(
+        admission_state="done",
+        instance_status=None,
+        instance_last_activity_at=None,
+        created_at=five_seconds_ago,
+    )
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is False, (
+        "a terminal job is never re-spawned — the absent owner is proof of death"
+    )
 
 
 def test_a_live_row_still_suppresses_the_action(tmp_path, monkeypatch, capsys):
@@ -904,17 +1042,21 @@ def test_an_owner_probe_error_holds_the_gate_instead_of_clearing_it(
 def test_a_successful_query_that_returns_no_instance_row_is_dead(
     tmp_path, monkeypatch, capsys
 ):
-    """C — the OTHER half of the distinction: a SUCCESSFUL query, no row.
+    """C / F2 — the TERMINAL-leg half: a successful query, no row, `done` job.
 
     The bound ``instance_id`` has NO instance row in a query that SUCCEEDED
-    => the owner is provably gone => the row does NOT count.  This rests on
-    the schema: ``instances.status`` is ``NOT NULL`` (migration
-    20260402_000001_rename_session_to_instance.sql), so an empty status can
-    only mean "no such row" — never "a row whose status could not be read".
-    A PROBE ERROR never reaches this branch (it aborts the run instead).
+    and the JOB ROW IS TERMINAL => the owner is provably gone AND a terminal
+    job is never re-spawned (the daemon's recovery selection is
+    ``admission_state == 'active'`` only — repository.py:1971-1972) => the
+    row does NOT count.  This rests on the schema: ``instances.status`` is
+    ``NOT NULL`` (migration 20260402_000001_rename_session_to_instance.sql),
+    so an empty status can only mean "no such row" — never "a row whose
+    status could not be read".  A PROBE ERROR never reaches this branch (it
+    aborts the run instead).  The NON-terminal half of this shape HOLDS —
+    see test_an_absent_instance_row_on_a_non_terminal_row_holds_the_gate.
     """
     raw = _owner_fixture_row(
-        work_id="absent-owner-row", status="active",
+        work_id="absent-owner-row", status="done",
         instance_id="absent-owner-inst", instance_status=None,
         instance_last_activity_at=None,
         messages=[{"role": "user", "content": "run it\n\nkind=disk-cleanup",
@@ -922,13 +1064,13 @@ def test_a_successful_query_that_returns_no_instance_row_is_dead(
     )
     verdict_map, _d, _w, adapter = _run([raw], OWNER_NOW)
     assert "absent-owner-row" not in verdict_map, (
-        "an owner that is provably gone must not hold the gate"
+        "an owner that is provably gone on a terminal job must not hold the gate"
     )
     assert "absent-owner-row" not in adapter.fetched
     # the CONTRAST: the same row with a live owner IS in flight — so it is the
     # absence of the owner row that cleared it, and nothing else
     live_raw = _owner_fixture_row(
-        work_id="absent-owner-row", status="active",
+        work_id="absent-owner-row", status="done",
         instance_id="absent-owner-inst", instance_status="running",
         instance_last_activity_at=(OWNER_NOW - timedelta(minutes=1)).isoformat(),
         messages=[{"role": "user", "content": "run it\n\nkind=disk-cleanup",
@@ -2950,6 +3092,36 @@ def test_classify_excludes_a_non_cleanup_typed_token_directly():
     assert detection.excluded is True
     assert detection.kind_token == "skill-authoring"
     assert "not a cleanup lane" in detection.reason
+
+
+def test_classify_gate_a_not_live_row_is_never_resurrected_by_its_token():
+    """F3 — the ``classify()`` liveness gate is unit-tested DIRECTLY.
+
+    ``detect()`` screens liveness BEFORE it calls ``classify()`` (a not-live
+    row never reaches it), so deleting the gate inside ``classify()`` left
+    the whole suite GREEN — a pure function that could resurrect a dead row
+    and nobody would know.  This test drives the gate DIRECTLY: a row whose
+    own commission ends in the bare cleanup token ``kind=disk-cleanup`` with
+    a NOT-LIVE verdict must come back ``live=False, kind=None`` — the token
+    must not answer "live" on its own.
+    """
+    row = detector.CandidateRow(
+        work_id="cls-gate-1", project_id=PROJECT, agent_id="leader",
+        admission_state="active", job_message="run it\n\nkind=disk-cleanup",
+        created_at="2026-12-01T06:00:00+00:00",
+    )
+    # NON-VACUOUS: the token really is parsed from this message...
+    assert detector.extract_kind_token(row.job_message) == "disk-cleanup"
+    # ... and with a LIVE verdict the same call yields the disk lane (so the
+    # only thing that changes the verdict below is the gate).
+    live = detector.classify(row, [], detector.LivenessVerdict(True, "live"))
+    assert live.live is True and live.kind == "disk"
+    # THE GATE: the same row with a NOT-LIVE verdict is not resurrected.
+    detection = detector.classify(row, [], detector.LivenessVerdict(False, "dead"))
+    assert detection.live is False
+    assert detection.kind is None
+    assert detection.excluded is False
+    assert detection.kind_token is None
 
 
 # --- T14 — the instance-status vocabulary ordering ---------------------------
