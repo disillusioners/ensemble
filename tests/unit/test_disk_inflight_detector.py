@@ -766,7 +766,8 @@ def test_the_thirteen_hour_blueprinter_shape_does_not_hold_the_gate():
     #     a paused queue means the row is WAITING, not stuck.
     row = detector.CandidateRow(
         work_id="blueprinter-husk", project_id=PROJECT, agent_id="leader",
-        admission_state="active", instance_id=None, queue_paused=False,
+        admission_state="active", instance_id=None, project_paused=False,
+        queue_id="q-husk", queue_paused=False,
         created_at=thirteen_hours.isoformat(),
     )
     verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
@@ -780,7 +781,8 @@ def test_the_thirteen_hour_blueprinter_shape_does_not_hold_the_gate():
     row = detector.CandidateRow(
         work_id="blueprinter-husk", project_id=PROJECT, agent_id="leader",
         admission_state="active", instance_id=None, task_status="pending",
-        queue_paused=False, created_at=thirteen_hours.isoformat(),
+        project_paused=False, queue_id="q-husk", queue_paused=False,
+        created_at=thirteen_hours.isoformat(),
     )
     assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
     # (e) THE SHAPE THAT ACTUALLY OCCURRED: a RUNNING owner whose stamp
@@ -995,28 +997,37 @@ def test_a_paused_owner_past_the_idle_grace_still_holds_the_gate(
 
 
 def test_a_never_started_husk_holds_the_gate_while_the_queue_is_paused():
-    """The husk ceiling does NOT clear a row while the project queue is paused.
+    """The husk ceiling respects BOTH persisted pause levels (project + queue).
 
     The husk ceiling is the ONE place this predicate can clear a row that
-    will still be dispatched, and a PAUSED queue is exactly that case: the
+    will still be dispatched, and a paused queue is exactly that case: the
     row is not a husk, it is WAITING — it dispatches the moment the queue
     unpauses, and a destructive sweep running then is the "never two
     destructive passes at once" violation.
 
-    Three legs:
-      * PAUSED    -> ``live is True`` + a warning naming the pause;
-      * RUNNING   -> ``live is False`` (the existing husk behaviour must not
-        regress — this is the contrast leg);
-      * UNREADABLE-> treated as PAUSED => ``live is True`` (fail closed).
+    THE TWO-LEVEL DATA SOURCE (established before the predicate, per the
+    ruling):
+      * PROJECT level — ``projects.job_queue_paused`` (migration
+        ``20240101_000001_add_job_queue_paused.sql:7``; model
+        ``daemon/repositories/project/models.py:402``), read by the daemon at
+        ``daemon/services/job_processor.py:1042`` and
+        ``daemon/services/job_queue_service.py:4567`` / ``:5519``;
+      * QUEUE level — ``job_queues.is_paused`` (migration
+        ``20260409_000001_add_job_queues_table.sql:22``: ``BOOLEAN NOT NULL
+        DEFAULT 0``; operator-settable via
+        ``daemon/services/job_queue_mgmt_service.py:528``
+        ``update_queue(..., is_paused=True)``), reached through
+        ``job_queue_items.queue_id`` (same migration ``:34``; model
+        ``daemon/repositories/job_queue/models.py:338`` — NULLABLE, "None =
+        skip queue, execute immediately").
+    The daemon honours BOTH identically: ``job_processor.py:1024-1027``
+    (Level 2: "if queue.is_paused: continue") and ``:1029-1057`` (Level 1:
+    the project master pause).
 
-    THE DATA SOURCE (established before the predicate, per the ruling):
-    ``projects.job_queue_paused`` — migration
-    ``20240101_000001_add_job_queue_paused.sql:7``; model field
-    ``daemon/repositories/project/models.py:402``; PER-PROJECT (the row's own
-    ``project_id`` decides).  The daemon's own dispatch path reads the same
-    column at ``daemon/services/job_processor.py:1042`` (the Level-1 master
-    pause) and ``daemon/services/job_queue_service.py:4567`` / ``:5519`` (the
-    centralized start-job pause check).
+    THE TRI-STATE IS THE WHOLE FIX: ``queue_id is None`` means NO QUEUE IS
+    ATTACHED, so the QUEUE LEVEL IS INAPPLICABLE (=> "not paused") — NOT
+    "unreadable".  Reading it as unreadable would make every ownerless row
+    hold forever: the permanent-lock class this amendment removes.
     """
     forty_six_minutes = (OWNER_NOW - timedelta(minutes=46)).isoformat()
 
@@ -1024,30 +1035,114 @@ def test_a_never_started_husk_holds_the_gate_while_the_queue_is_paused():
         base = dict(
             work_id="paused-husk", project_id=PROJECT, agent_id="leader",
             admission_state="queued", instance_id=None,
+            project_paused=False, queue_id=None, queue_paused=None,
             created_at=forty_six_minutes,
         )
         base.update(overrides)
         return detector.CandidateRow(**base)
 
-    # (1) PAUSED -> the gate HOLDS, whatever the age.
-    paused = husk(queue_paused=True)
-    verdict = detector.evaluate_liveness(paused, now=OWNER_NOW)
-    assert verdict.live is True, "a paused queue means the row is WAITING, not stuck"
-    assert verdict.warning and "PAUSED" in verdict.warning
-    # (2) RUNNING -> the existing husk behaviour (the contrast leg).
-    running = husk(queue_paused=False)
-    verdict = detector.evaluate_liveness(running, now=OWNER_NOW)
-    assert verdict.live is False
+    # (1) PROJECT paused -> the gate HOLDS, whatever the age.
+    verdict = detector.evaluate_liveness(husk(project_paused=True), now=OWNER_NOW)
+    assert verdict.live is True, "a paused project queue means the row is WAITING"
+    assert verdict.warning and "PROJECT" in verdict.warning and "PAUSED" in verdict.warning
+
+    # (2) PROJECT unreadable -> treated as PAUSED (fail closed), and it
+    #     DOMINATES the queue state (the queue here is explicitly running).
+    verdict = detector.evaluate_liveness(
+        husk(project_paused=None, queue_id="q-1", queue_paused=False), now=OWNER_NOW)
+    assert verdict.live is True, "an unreadable PROJECT pause state must HOLD"
+    assert verdict.warning and "UNREADABLE" in verdict.warning
+
+    # (3) THE LEG THAT FAILED BEFORE THIS FIX: project NOT paused, the ROW'S
+    #     OWN QUEUE paused -> the gate HOLDS, with a warning naming the QUEUE
+    #     level.
+    verdict = detector.evaluate_liveness(
+        husk(project_paused=False, queue_id="q-1", queue_paused=True), now=OWNER_NOW)
+    assert verdict.live is True, (
+        "a QUEUE-level pause blocks dispatch just as the project level does"
+    )
+    assert verdict.warning and "OWN" in verdict.warning and "PAUSED" in verdict.warning
+    assert "PROJECT" not in verdict.warning, "the warning must name the QUEUE level, not the project level"
+
+    # (4) queue attached but its row is MISSING (is_paused unreadable) ->
+    #     treated as paused -> HOLD.
+    verdict = detector.evaluate_liveness(
+        husk(project_paused=False, queue_id="q-1", queue_paused=None), now=OWNER_NOW)
+    assert verdict.live is True, "an unreadable QUEUE pause state must HOLD"
+    assert verdict.warning and "UNREADABLE" in verdict.warning
+
+    # (5) THE PERMANENT-LOCK GUARD: NO queue attached (queue_id is None) ->
+    #     the queue level is INAPPLICABLE, so the husk ceiling applies.
+    verdict = detector.evaluate_liveness(husk(project_paused=False), now=OWNER_NOW)
+    assert verdict.live is False, (
+        "no queue attached = the queue level is INAPPLICABLE (not unreadable) — "
+        "otherwise every ownerless row would hold forever"
+    )
     assert "never-started husk" in verdict.reason
     assert verdict.warning is None
-    # (3) UNREADABLE -> treated as PAUSED (fail closed).
-    unknown = husk(queue_paused=None)
-    verdict = detector.evaluate_liveness(unknown, now=OWNER_NOW)
-    assert verdict.live is True, "an unreadable pause state must HOLD (fail closed)"
-    assert verdict.warning and "UNREADABLE" in verdict.warning
-    # (4) within the window the row holds on every leg (unchanged).
-    young = husk(queue_paused=False, created_at=(OWNER_NOW - timedelta(minutes=5)).isoformat())
-    assert detector.evaluate_liveness(young, now=OWNER_NOW).live is True
+
+    # (6) both levels readable and running -> cleared (unchanged husk).
+    verdict = detector.evaluate_liveness(
+        husk(project_paused=False, queue_id="q-1", queue_paused=False), now=OWNER_NOW)
+    assert verdict.live is False
+    assert "never-started husk" in verdict.reason
+
+    # (7) within the window the row holds on every leg (unchanged).
+    young = (OWNER_NOW - timedelta(minutes=5)).isoformat()
+    assert detector.evaluate_liveness(
+        husk(project_paused=False, created_at=young), now=OWNER_NOW).live is True
+    assert detector.evaluate_liveness(
+        husk(project_paused=True, created_at=young), now=OWNER_NOW).live is True
+
+
+def test_a_never_started_husk_in_a_queue_level_paused_queue_holds_the_gate():
+    """FIX ROUND 3 (BLOCKING) — the QUEUE level alone holds an aged husk.
+
+    The daemon has TWO persisted, dispatch-blocking pause levels and honours
+    them identically (``daemon/services/job_processor.py:1024-1027`` Level 2
+    "if queue.is_paused: continue", then ``:1029-1057`` Level 1 the project
+    master pause).  Before this fix the detector read only the PROJECT level,
+    so an ownerless, aged cleanup row in a QUEUE-paused queue under an
+    UNPAUSED project cleared after 45 min — the precise false negative the
+    never-started-husk ruling exists to close.
+
+    The queue state lives at ``job_queues.is_paused`` (migration
+    ``20260409_000001_add_job_queues_table.sql:22``: ``BOOLEAN NOT NULL
+    DEFAULT 0``, operator-settable through
+    ``daemon/services/job_queue_mgmt_service.py:528``
+    ``update_queue(..., is_paused=True)``) and is reached from the row via
+    ``job_queue_items.queue_id`` (same migration ``:34``; model
+    ``daemon/repositories/job_queue/models.py:338``).
+
+    The two guard legs are as important as the hold: a row with NO QUEUE
+    ATTACHED must still CLEAR (``queue_id is None`` ⇒ the queue level is
+    INAPPLICABLE, not unreadable — otherwise every ownerless row would hold
+    forever), and so must a row whose queue is running.
+    """
+    thirteen_hours = (OWNER_NOW - timedelta(hours=13)).isoformat()
+
+    def husk(**overrides):
+        base = dict(
+            work_id="queue-level-husk", project_id=PROJECT, agent_id="admin",
+            admission_state="queued", instance_id=None,
+            project_paused=False, queue_id="queue-1", queue_paused=False,
+            created_at=thirteen_hours,
+        )
+        base.update(overrides)
+        return detector.CandidateRow(**base)
+
+    # THE BLOCKING LEG: project running, the row's OWN queue paused.
+    verdict = detector.evaluate_liveness(husk(queue_paused=True), now=OWNER_NOW)
+    assert verdict.live is True, (
+        "a QUEUE-level pause blocks dispatch exactly as the project level does"
+    )
+    assert verdict.warning and "PAUSED" in verdict.warning
+    # guard: the same row in a RUNNING queue clears (the husk behaviour).
+    verdict = detector.evaluate_liveness(husk(queue_paused=False), now=OWNER_NOW)
+    assert verdict.live is False and "never-started husk" in verdict.reason
+    # guard: NO queue attached -> the queue level is INAPPLICABLE -> clears.
+    verdict = detector.evaluate_liveness(husk(queue_id=None, queue_paused=None), now=OWNER_NOW)
+    assert verdict.live is False and "never-started husk" in verdict.reason
 
 
 def test_a_running_owner_with_a_frozen_stamp_past_the_grace_is_not_in_flight():
@@ -3173,7 +3268,7 @@ def test_the_two_transports_select_the_same_columns():
                    "j.terminal_reason", "j.deleted_at", "j.instance_id", "j.message",
                    "j.created_at", "j.job_type", "j.source",
                    "i.status", "i.last_activity_at",
-                   "p.job_queue_paused"):
+                   "p.job_queue_paused", "j.queue_id", "q.is_paused"):
         assert column in psycopg_sql, column
         assert column in psql_sql, column
     assert "task_status" not in psycopg_sql

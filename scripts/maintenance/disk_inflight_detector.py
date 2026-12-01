@@ -115,19 +115,37 @@ A scoped row is LIVE (in flight) iff::
 * NEVER-STARTED HUSK — the ONLY place an age ceiling may stand in for the
   liveness probe: a row that never bound an instance AND is older than the
   never-started window is a stuck husk (it will never start), so it does NOT
-  count — BUT ONLY IF THE QUEUE IS NOT PAUSED.  The ceiling is the one place
-  this predicate can clear a row that will still be dispatched, and a PAUSED
-  queue is exactly that case: the row is not a husk, it is WAITING, and it
-  dispatches the moment the queue unpauses.  So:
-    - queue PAUSED  -> the row COUNTS AS IN FLIGHT (+ a warning naming the
-      pause), whatever its age;
-    - queue pause state UNREADABLE (no project row / NULL column / probe
-      error) -> treated as PAUSED -> the row COUNTS AS IN FLIGHT (+ a
-      warning).  This DELIBERATELY diverges from the daemon's own dispatch
-      path, which fails OPEN on a lookup error (job_processor.py:1046-1052,
-      "treating as unpaused"): the queue must keep making progress, but the
-      gate must not release on an unknown;
-    - queue NOT paused and older than the window -> NOT in flight.
+  count — BUT ONLY IF NEITHER PAUSE LEVEL HOLDS IT.  The ceiling is the one
+  place this predicate can clear a row that will still be dispatched, and a
+  paused queue is exactly that case: the row is not a husk, it is WAITING,
+  and it dispatches the moment the queue unpauses.  THE DAEMON HAS TWO
+  PERSISTED, DISPATCH-BLOCKING LEVELS and honours them identically
+  (job_processor.py:1024-1027 Level 2 "if queue.is_paused: continue", then
+  :1029-1057 Level 1 the project master pause; the two-level design is stated
+  at :66-67 and :952-954), so the gate must too:
+    - the PROJECT queue (``projects.job_queue_paused``) is PAUSED -> the row
+      COUNTS AS IN FLIGHT (+ a warning naming the PROJECT level), whatever
+      its age;
+    - the PROJECT pause state is UNREADABLE -> treated as PAUSED -> the row
+      COUNTS AS IN FLIGHT (+ a warning).  It DOMINATES every queue state, and
+      it DELIBERATELY diverges from the daemon's own dispatch path, which
+      fails OPEN on a lookup error (job_processor.py:1046-1052, "treating as
+      unpaused"): the queue must keep making progress, but the gate must not
+      release on an unknown;
+    - the project is readable and NOT paused, and THE ROW'S OWN QUEUE
+      (``job_queues.is_paused``, reached via ``job_queue_items.queue_id``) is
+      PAUSED -> the row COUNTS AS IN FLIGHT (+ a warning naming the QUEUE
+      level);
+    - the row's own queue is attached but its pause state is UNREADABLE (the
+      join found no ``job_queues`` row) -> treated as PAUSED -> the row
+      COUNTS AS IN FLIGHT (+ a warning);
+    - NO QUEUE IS ATTACHED (``queue_id`` is NULL — the model's own
+      "None = skip queue, execute immediately") -> the QUEUE LEVEL IS
+      INAPPLICABLE, i.e. "not paused".  It is NOT "unreadable": treating it
+      that way would make every ownerless row hold forever — the exact
+      permanent-lock class this amendment set out to remove;
+    - neither level paused (or no queue attached) and older than the window
+      -> NOT in flight.
   The window is 45 minutes, aligned to the house's existing stuck-detection
   notion (POK ``verify-01-never-started-detector``: never-started-running =
   running + zero checkpoints + pending never-started TASK aged > 45 min).
@@ -136,11 +154,11 @@ A scoped row is LIVE (in flight) iff::
   row COUNTS AS IN FLIGHT (fail closed — it may still start).  THE AGE
   CEILING NEVER REPLACES THE OWNER PROBE: a row WITH a bound instance is
   judged by the owner alone.
-  RESIDUAL (named, not fixed): this covers the OPERATOR-PAUSE case only.  A
-  queued row stalled by SCHEDULER-DOWN or by BACKPRESSURE still clears after
-  the window, because age alone is not proof the row will never be
-  dispatched — the blast radius is not fully closed; the window remains a
-  bounded-loss trade, not a proof.
+  RESIDUAL (named, not fixed): this covers the OPERATOR-PAUSE case only (at
+  EITHER level).  A queued row stalled by SCHEDULER-DOWN or by BACKPRESSURE
+  still clears after the window, because age alone is not proof the row will
+  never be dispatched — the blast radius is not fully closed; the window
+  remains a bounded-loss trade, not a proof.
 
 * ENGAGED instance states: ``running``, ``waiting_children``, ``idle`` (plus
   ``paused`` if it ever appears).  Vocabulary census — FROZEN SNAPSHOT,
@@ -866,14 +884,34 @@ class CandidateRow:
     instance_last_activity_at: str | None = None
     #: The PROJECT's job-queue pause state (``projects.job_queue_paused`` —
     #: migration 20240101_000001_add_job_queue_paused.sql:7; the model field
-    #: is daemon/repositories/project/models.py:402).  ``True`` = the queue is
-    #: PAUSED (the row will dispatch on unpause, so it HOLDS the gate);
-    #: ``False`` = the queue is running; ``None`` = UNREADABLE (no project row,
-    #: a NULL column, or a probe error) — and unreadable is treated as PAUSED
-    #: (fail closed).  The daemon's own dispatch path reads the same column:
-    #: daemon/services/job_processor.py:1042 (the Level-1 project master
-    #: pause) and daemon/services/job_queue_service.py:4567 / :5519 (the
-    #: centralized start-job pause check).
+    #: is daemon/repositories/project/models.py:402).  ``True`` = the project
+    #: queue is PAUSED (master override: every queue of the project stops, so
+    #: the row will dispatch on unpause and HOLDS the gate); ``False`` = the
+    #: project is running; ``None`` = UNREADABLE (no project row, a NULL
+    #: column, or a probe error) — treated as PAUSED (fail closed).
+    project_paused: bool | None = None
+    #: The row's OWN queue id (``job_queue_items.queue_id`` — migration
+    #: 20260409_000001_add_job_queues_table.sql:34, model
+    #: daemon/repositories/job_queue/models.py:338).  NULLABLE BY DESIGN and
+    #: unset by default (``create(queue_id=None)`` — repository.py:527; the
+    #: model's comment: "None = skip queue, execute immediately").  THE
+    #: TRI-STATE MATTERS: ``None`` means NO QUEUE IS ATTACHED, so the QUEUE
+    #: level is INAPPLICABLE (i.e. "not paused") — NOT "unreadable".  Reading
+    #: it as unreadable would make every ownerless row hold forever, which is
+    #: the permanent-lock class this whole amendment removes.
+    queue_id: str | None = None
+    #: The row's OWN queue's pause state (``job_queues.is_paused`` —
+    #: migration 20260409_000001_add_job_queues_table.sql:22: ``BOOLEAN NOT
+    #: NULL DEFAULT 0``; operator-settable via
+    #: daemon/services/job_queue_mgmt_service.py:528
+    #: ``update_queue(..., is_paused=True)``).  ``True`` = that queue is
+    #: PAUSED (its rows are not dispatched and WILL be on unpause ⇒ hold);
+    #: ``False`` = running; ``None`` = UNREADABLE (``queue_id`` is set but the
+    #: join found no ``job_queues`` row) ⇒ hold (fail closed).  IGNORED when
+    #: ``queue_id`` is None.  The daemon honours BOTH levels identically:
+    #: daemon/services/job_processor.py:1024-1027 (Level 2: "if
+    #: queue.is_paused: continue") and :1029-1057 (Level 1: the project
+    #: master pause) — the two-level design is stated at :66-67 and :952-954.
     queue_paused: bool | None = None
     #: EVIDENCE ONLY — the latest ``task.status`` of the work item.  It is
     #: PER-TURN and NEVER feeds the liveness verdict (leader ruling,
@@ -1237,42 +1275,87 @@ def evaluate_liveness(
     if created is not None:
         age_s = (now - created).total_seconds()
         if age_s > never_started_max_age_s:
-            # THE QUEUE-PAUSE EXCEPTION (the 2026-12-01 follow-up ruling): the
-            # husk ceiling is the ONE place this predicate can clear a row
-            # that will still be dispatched — and a PAUSED queue is exactly
-            # that case.  The row is not a husk, it is WAITING: it dispatches
-            # the moment the queue unpauses, and a destructive sweep running
-            # then is the "never two destructive passes at once" violation.
-            # So the ceiling applies ONLY when the queue is NOT paused.
-            if row.queue_paused:
+            # THE QUEUE-PAUSE EXCEPTION (the 2026-12-01 follow-up ruling, now
+            # TWO-LEVEL): the husk ceiling is the ONE place this predicate can
+            # clear a row that will still be dispatched — and a paused queue
+            # is exactly that case.  The row is not a husk, it is WAITING: it
+            # dispatches the moment the queue unpauses, and a destructive
+            # sweep running then is the "never two destructive passes at once"
+            # violation.  So the ceiling applies ONLY when NEITHER level is
+            # paused.  The daemon honours BOTH levels identically
+            # (job_processor.py:1024-1027 Level 2 queue pause, :1029-1057
+            # Level 1 project master pause), so the gate must too.
+            if row.project_paused:
                 return LivenessVerdict(
                     True,
                     f"admission_state={admission}, never-started (no bound instance) "
-                    f"aged {int(age_s)}s BUT the project queue is PAUSED — "
+                    f"aged {int(age_s)}s BUT the PROJECT queue is PAUSED — "
                     "the row dispatches on unpause, so it is treated as live (conservative)",
                     warning=(
-                        f"{row.work_id[:8]}: the project job queue is PAUSED — a "
+                        f"{row.work_id[:8]}: the PROJECT job queue is PAUSED — a "
                         "never-started row still dispatches on unpause, so the "
                         "gate is HELD"
                     ),
                 )
-            if row.queue_paused is None:
-                # UNREADABLE pause state (no project row / NULL column / probe
-                # error) -> treated as PAUSED -> HOLD (fail closed).  NOTE the
-                # deliberate DIVERGENCE from the daemon's own dispatch path,
-                # which fails OPEN on a lookup error (job_processor.py:1046-
-                # :1052: "treating as unpaused"): the queue must keep making
-                # progress, but the GATE must not release on an unknown.
+            if row.project_paused is None:
+                # UNREADABLE PROJECT pause state (no project row / NULL column
+                # / probe error) -> treated as PAUSED -> HOLD (fail closed).
+                # It DOMINATES every queue state: if the project level cannot
+                # be read we cannot know whether the whole project is stopped.
+                # NOTE the deliberate DIVERGENCE from the daemon's own
+                # dispatch path, which fails OPEN on a lookup error
+                # (job_processor.py:1046-1052, "treating as unpaused"): the
+                # queue must keep making progress, but the GATE must not
+                # release on an unknown.
                 return LivenessVerdict(
                     True,
                     f"admission_state={admission}, never-started (no bound instance) "
-                    f"aged {int(age_s)}s and the project queue's pause state is "
+                    f"aged {int(age_s)}s and the PROJECT queue's pause state is "
                     "UNREADABLE — treated as paused, so it is treated as live (conservative)",
                     warning=(
-                        f"{row.work_id[:8]}: the project queue's pause state is "
+                        f"{row.work_id[:8]}: the PROJECT queue's pause state is "
                         "UNREADABLE — treated as paused, so the gate is HELD"
                     ),
                 )
+            # The project level is readable and NOT paused.  Now the ROW'S OWN
+            # queue level decides — with the TRI-STATE that is the whole point:
+            #
+            #   queue_id is None  => NO QUEUE IS ATTACHED (the model's own
+            #       "None = skip queue, execute immediately") => the queue
+            #       level is INAPPLICABLE, i.e. "not paused".  It is NOT
+            #       "unreadable": reading it that way would make every
+            #       ownerless row hold forever — the permanent-lock class this
+            #       amendment exists to remove.
+            #   queue_id set, is_paused NULL => the join found no job_queues
+            #       row => UNREADABLE => HOLD (fail closed).
+            #   queue_id set, is_paused True  => that queue is paused => HOLD.
+            if row.queue_id is not None:
+                if row.queue_paused:
+                    return LivenessVerdict(
+                        True,
+                        f"admission_state={admission}, never-started (no bound instance) "
+                        f"aged {int(age_s)}s BUT THE ROW'S OWN QUEUE is PAUSED — "
+                        "the row dispatches on unpause, so it is treated as live (conservative)",
+                        warning=(
+                            f"{row.work_id[:8]}: the row's OWN job queue "
+                            f"{str(row.queue_id)[:8]}... is PAUSED — it still "
+                            "dispatches on unpause, so the gate is HELD"
+                        ),
+                    )
+                if row.queue_paused is None:
+                    return LivenessVerdict(
+                        True,
+                        f"admission_state={admission}, never-started (no bound instance) "
+                        f"aged {int(age_s)}s and the row's own queue's pause state is "
+                        "UNREADABLE — treated as paused, so it is treated as live (conservative)",
+                        warning=(
+                            f"{row.work_id[:8]}: the row's own queue "
+                            f"{str(row.queue_id)[:8]}... has an UNREADABLE pause "
+                            "state — treated as paused, so the gate is HELD"
+                        ),
+                    )
+            # Neither level is paused (or no queue is attached) -> the husk
+            # ceiling applies.
             return LivenessVerdict(
                 False,
                 f"admission_state={admission}, never-started husk (no bound instance) "
@@ -1932,10 +2015,12 @@ class PsqlAdapter:
             "SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason, "
             "j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source, "
             "i.status AS instance_status, i.last_activity_at AS instance_last_activity_at, "
-            "p.job_queue_paused AS job_queue_paused "
+            "p.job_queue_paused AS project_paused, j.queue_id AS queue_id, "
+            "q.is_paused AS queue_paused "
             "FROM job_queue_items j "
             "LEFT JOIN instances i ON i.instance_id = j.instance_id "
             "LEFT JOIN projects p ON p.project_id = j.project_id "
+            "LEFT JOIN job_queues q ON q.queue_id = j.queue_id "
             "WHERE j.project_id = '%s' AND j.agent_id = ANY(%s) "
             "ORDER BY j.created_at, j.job_id) t;" % (scope.project_id, agents_sql)
         )
@@ -1951,7 +2036,9 @@ class PsqlAdapter:
                 source=row.get("source"), instance_status=row.get("instance_status"),
                 instance_last_activity_at=row.get("instance_last_activity_at"),
                 task_status=row.get("task_status"),
-                queue_paused=row.get("job_queue_paused"),
+                project_paused=row.get("project_paused"),
+                queue_id=row.get("queue_id"),
+                queue_paused=row.get("queue_paused"),
             ))
         return out
 
@@ -2078,10 +2165,11 @@ class PostgresAdapter:
             SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
                    j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
                    i.status, i.last_activity_at,
-                   p.job_queue_paused
+                   p.job_queue_paused, j.queue_id, q.is_paused
             FROM job_queue_items j
             LEFT JOIN instances i ON i.instance_id = j.instance_id
             LEFT JOIN projects p ON p.project_id = j.project_id
+            LEFT JOIN job_queues q ON q.queue_id = j.queue_id
             WHERE j.project_id = %s AND j.agent_id = ANY(%s)
             ORDER BY j.created_at, j.job_id
         """
@@ -2103,7 +2191,9 @@ class PostgresAdapter:
                     source=row[10],
                     instance_status=row[11],
                     instance_last_activity_at=row[12],
-                    queue_paused=row[13],
+                    project_paused=row[13],
+                    queue_id=row[14],
+                    queue_paused=row[15],
                 )
             )
         return out
