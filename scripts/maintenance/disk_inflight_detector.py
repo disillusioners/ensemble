@@ -51,10 +51,14 @@ A scoped row is LIVE (in flight) iff::
   still ``waiting_children`` while its job row was already done).  The
   instance leg is therefore the fresher truth — that is why it is the SECOND
   leg, and why a terminal job row can still be LIVE.
-* UNRECOGNIZED / absent ``admission_state`` -> the legacy status layer is
-  consulted (task row status, else the canonical status derived from the
-  instance).  A terminal legacy status -> NOT live; otherwise LIVE with a
-  ``warnings`` entry (conservative).
+* UNRECOGNIZED / absent ``admission_state`` -> treated as NON-TERMINAL: the
+  row is LIVE (potentially in flight) and a ``warnings`` entry names the row
+  and the unrecognized value (conservative).
+* ``task.status`` is PER-TURN and is NEVER consulted for terminality (leader
+  ruling 2026-12-01: 30f1ca18 was active/completed while its job was still
+  running; 1417bb79 was active/cancelled while its instance kept emitting
+  reports).  It is captured as EVIDENCE only — it never feeds the verdict,
+  and the candidate query does not even select it.
 * A PAUSED row counts as IN FLIGHT (it holds the claim) — ``paused`` is not a
   terminal state in the repo's canonical vocabulary
   (``daemon/services/work_status.py`` ``is_terminal``).
@@ -147,7 +151,9 @@ EXIT CODES
     0  success (JSON on stdout)
     2  failure / refusal (JSON on stdout with ``error``; ``action_needed``
        false).  Never a bare traceback; the exception type + message are
-       logged to stderr with any DSN / password scrubbed.
+       logged to stderr with any DSN / password scrubbed — and the SAME
+       string is scrubbed before it lands in the stdout ``error`` field (a
+       credential-shaped exception message must never reach stdout).
 
 USAGE
 -----
@@ -357,14 +363,23 @@ def extract_kind_token(text: str | None) -> str | None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def canonicalize_status(status: str | None) -> str | None:
-    """Mirror ``daemon/services/work_status.py::canonicalize_status``."""
+    """Mirror ``daemon/services/work_status.py::canonicalize_status``.
+
+    VOCABULARY MIRROR ONLY: the legacy-status fallback that used it was
+    removed by the 2026-12-01 ruling (``task.status`` is per-turn and must
+    never decide terminality).  The mirrored constants are still pinned
+    against the daemon by the unit test.
+    """
     if status is None:
         return None
     return CANONICAL_STATUS_MAP.get(status, status)
 
 
 def is_terminal_status(status: str | None) -> bool:
-    """Mirror ``daemon/services/work_status.py::is_terminal`` (unknown => False)."""
+    """Mirror ``daemon/services/work_status.py::is_terminal`` (unknown => False).
+
+    VOCABULARY MIRROR ONLY — see ``canonicalize_status``.
+    """
     if status is None:
         return False
     return status in TERMINAL_STATUSES
@@ -433,6 +448,10 @@ class CandidateRow:
     job_message: str | None = None
     instance_status: str | None = None
     instance_last_activity_at: str | None = None
+    #: EVIDENCE ONLY — the latest ``task.status`` of the work item.  It is
+    #: PER-TURN and NEVER feeds the liveness verdict (leader ruling,
+    #: 2026-12-01); the candidate query does not even select it.  The fixture
+    #: capture keeps it as provenance for the captured population.
     task_status: str | None = None
     created_at: str | None = None
     job_type: str | None = None
@@ -559,20 +578,16 @@ def evaluate_liveness(
             f"(status={status}, age={int(age_s)}s)",
         )
 
-    # Absent / unrecognized admission_state -> fall back to the legacy status
-    # layer (task row status, else the canonical status of the instance).
-    legacy = (row.task_status or "").strip().lower() or (
-        canonicalize_status((row.instance_status or "").strip().lower()) or ""
-    )
-    if legacy and is_terminal_status(legacy):
-        return LivenessVerdict(
-            False,
-            f"admission_state={admission or '<null>'!r} unrecognized, legacy status={legacy} is terminal",
-            warning=(
-                f"{row.work_id[:8]}: unrecognized admission_state "
-                f"{admission or '<null>'!r} — legacy status {legacy} is terminal"
-            ),
-        )
+    # Absent / unrecognized admission_state -> treated as NON-TERMINAL: the
+    # row is LIVE (potentially in flight) and a warning names the row and the
+    # unrecognized value (conservative).
+    #
+    # ``task.status`` is NEVER consulted here (leader ruling, 2026-12-01):
+    # it is PER-TURN, so a "completed" task row says nothing about whether
+    # the JOB is still running (30f1ca18 = active/completed while the job
+    # was still running; 1417bb79 = active/cancelled while its instance kept
+    # emitting reports).  The row's ``task_status`` is EVIDENCE ONLY — it is
+    # carried in the fixture for provenance and never feeds this verdict.
     return LivenessVerdict(
         True,
         f"admission_state={admission or '<null>'!r} unrecognized — treated as live (conservative)",
@@ -960,13 +975,16 @@ class PostgresAdapter:
 
     # -- Adapter protocol --------------------------------------------------
     def list_rows(self, scope: Scope) -> list[CandidateRow]:
-        """SCOPED candidate rows.  No status filter: liveness is per-row."""
+        """SCOPED candidate rows.  No status filter: liveness is per-row.
+
+        The query does NOT select ``task.status``: it is PER-TURN and must
+        never feed the liveness verdict (leader ruling, 2026-12-01).  The
+        fixture capture (``dump_rows``) still reads it, as EVIDENCE only.
+        """
         sql = """
             SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason,
                    j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source,
-                   i.status, i.last_activity_at,
-                   (SELECT t.status FROM task t WHERE t.work_id = j.job_id
-                     ORDER BY t.created_at DESC LIMIT 1)
+                   i.status, i.last_activity_at
             FROM job_queue_items j
             LEFT JOIN instances i ON i.instance_id = j.instance_id
             WHERE j.project_id = %s AND j.agent_id = ANY(%s)
@@ -990,7 +1008,6 @@ class PostgresAdapter:
                     source=row[10],
                     instance_status=row[11],
                     instance_last_activity_at=row[12],
-                    task_status=row[13],
                 )
             )
         return out
@@ -1090,9 +1107,15 @@ PRESERVED_ANNOTATIONS = (
     "status", "status_pinned", "status_pin_reason",
     # The hand-set ground truth from the commission brief.
     "expected_in_flight", "expected_kind", "ground_truth_source", "note",
+    # Hand-set ID provenance (e.g. the event-id discrepancy record).  It is
+    # hand-set evidence, not a captured value, so a re-capture must keep it.
+    "event_id_provenance",
 )
 # NOTE: ``status_captured`` is NOT preserved — it always carries the value of
-# the LATEST live capture, so a re-capture refreshes it.
+# the LATEST live capture, so a re-capture refreshes it.  ``captured_at`` is
+# likewise NOT preserved: every row carries the capture timestamp of the dump
+# it came from (ONE timestamp per dump, applied to every row of that dump —
+# never a per-row fabricated time).
 
 
 def _sanitize_text(text: str, limit: int = 4000) -> str:
@@ -1130,7 +1153,6 @@ def capture_fixture(
     rows = adapter.dump_rows(
         scope, window_hours=window_hours, now=captured_at, include_job_ids=include_job_ids
     )
-    existing: dict[str, dict[str, Any]] = {}
     payload_rows: list[dict[str, Any]] = []
     for row in rows:
         messages: list[dict[str, Any]] = []
@@ -1175,6 +1197,9 @@ def capture_fixture(
             "work_id": row.work_id,
             "project_id": row.project_id,
             "agent_id": row.agent_id,
+            # ONE capture timestamp per dump, applied to EVERY row of that
+            # dump — never a per-row fabricated time.
+            "captured_at": _iso(captured_at),
             "admission_state": _jsonable(row.admission_state),
             "terminal_reason": _jsonable(row.terminal_reason),
             "deleted_at": _jsonable(row.deleted_at),
@@ -1194,7 +1219,6 @@ def capture_fixture(
             "note": None,
             "messages": messages,
         })
-        existing[row.work_id] = payload_rows[-1]
     return {
         "schema": "disk_inflight_detector/fixture/v1",
         "captured_at": _iso(captured_at),
@@ -1373,8 +1397,14 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
             detections, warnings = detect(scope, adapter, now=now, idle_grace_s=args.idle_grace_s)
     except Exception as exc:  # noqa: BLE001 - the contract is "never a bare traceback"
         log(f"disk_inflight_detector: {type(exc).__name__}: {exc}")
+        # The stdout ``error`` field is part of the machine-readable contract:
+        # it is SCRUBBED, so an exception message carrying a password / DSN /
+        # URL-with-credentials can never reach stdout (the stderr log is
+        # scrubbed by ``log()``).  The exception TYPE is kept — the scrubbed
+        # string stays informative.
         emit({"disk_pct": pct, "sustained_pct": None, "in_flight": [], "action_needed": False,
-              "error": f"{type(exc).__name__}: {exc}", "db_target": target.name or None,
+              "error": scrub_secrets(f"{type(exc).__name__}: {exc}"),
+              "db_target": target.name or None,
               "warnings": warnings})
         return EXIT_FAILURE
 

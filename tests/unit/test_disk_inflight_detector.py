@@ -14,7 +14,9 @@ file always lives under ``tmp_path``.  The ambient ``DATABASE_URL`` /
 
 from __future__ import annotations
 
+import ast
 import importlib.util
+import inspect
 import json
 import os
 import sys
@@ -289,6 +291,9 @@ def test_live_fixture_captured_rows_carry_real_columns(live_rows):
         for key in ("expected_in_flight", "expected_kind", "ground_truth_source"):
             assert key in row, f"{row['work_id']} is missing the {key} annotation"
         assert row["ground_truth_source"], row["work_id"]
+        # EVERY row carries the capture timestamp of the dump it came from.
+        assert "captured_at" in row, f"{row['work_id']} is missing the captured_at annotation"
+        assert row["captured_at"], row["work_id"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -964,3 +969,194 @@ def test_db_target_is_a_name_not_a_dsn():
     assert target.name == "ensemble_prod"
     assert "secret" not in target.name
     assert "@" not in target.name
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6. FIX 1 — the adapter's error string is SCRUBBED before it reaches stdout
+# ─────────────────────────────────────────────────────────────────────────────
+
+class CredentialLeakingAdapter(FixtureAdapter):
+    """An adapter whose failure message carries a credential-shaped string."""
+
+    def list_rows(self, scope):  # noqa: D102
+        raise RuntimeError(
+            "could not connect: postgresql://ensemble:s3cr3t@db.internal:5432/ensemble_prod"
+        )
+
+
+def test_cli_adapter_failure_scrubs_a_credential_from_the_error_field(
+    tmp_path, monkeypatch, capsys
+):
+    """The stdout ``error`` field must not carry a credential.
+
+    Root cause: the adapter-failure path built the error as
+    ``f"{type(exc).__name__}: {exc}"`` and emitted it UNSCRUBBED into the
+    machine-readable stdout contract.
+    """
+    secret = "s3cr3t"
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(tmp_path / "state.json")],
+        adapter=CredentialLeakingAdapter([]),
+    )
+    assert code == 2
+    out = capsys.readouterr().out
+    payload = json.loads(out)  # still valid JSON
+    assert secret not in out, "a credential reached stdout"
+    assert secret not in payload["error"]
+    assert payload["action_needed"] is False
+    # the scrubbed form stays INFORMATIVE: the exception TYPE is retained
+    assert "RuntimeError" in payload["error"]
+    assert "postgresql://ensemble:***@" in payload["error"]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7. FIX 2 — ``task.status`` is PER-TURN: it NEVER decides terminality
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_unrecognized_admission_state_ignores_a_terminal_task_status():
+    """An unrecognized admission_state is NON-TERMINAL, whatever task.status says.
+
+    Leader ruling (2026-12-01): ``task.status`` is PER-TURN — 30f1ca18 was
+    active/completed while its job was still running, and 1417bb79 was
+    active/cancelled while its instance kept emitting reports.
+    """
+    row = detector.CandidateRow(
+        work_id="30f1ca18-743e-4e95-a5fc-cc5e265a7a17",
+        project_id=PROJECT,
+        agent_id="leader",
+        admission_state="bogus",
+        task_status="completed",
+    )
+    verdict = detector.evaluate_liveness(row, now=datetime.now(timezone.utc))
+    assert verdict.live is True, "an unrecognized admission_state is NEVER terminal"
+    assert verdict.warning, "an unrecognized admission_state must warn"
+    assert "30f1ca18" in verdict.warning, "the warning must name the row"
+    assert "bogus" in verdict.warning, "the warning must name the unrecognized value"
+
+
+def test_unrecognized_admission_state_is_not_terminal_via_the_legacy_layer():
+    """The legacy-status fallback is gone: no status layer may end the row."""
+    row = detector.CandidateRow(
+        work_id="1417bb79-eb62-448f-be29-50f1b37613b3",
+        project_id=PROJECT,
+        agent_id="maintenancer",
+        admission_state="bogus",
+        task_status="cancelled",
+        instance_status="completed",
+    )
+    verdict = detector.evaluate_liveness(row, now=datetime.now(timezone.utc))
+    assert verdict.live is True
+    assert verdict.warning
+
+
+def test_the_verdict_path_never_consults_task_status():
+    """STATIC GUARD: task.status must not reach the liveness verdict.
+
+    Two independent legs:
+      (a) the liveness function does not READ the field at all (the check is
+          AST-based, so a comment that merely MENTIONS it does not fail the
+          guard — only a real read does);
+      (b) the CANDIDATE query does not even SELECT it — the fixture capture
+          still reads it, as EVIDENCE only (provenance), and that evidence
+          never flows into the verdict.
+    """
+    tree = ast.parse(inspect.getsource(detector.evaluate_liveness))
+    identifiers = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    identifiers |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    assert "task_status" not in identifiers, (
+        "the liveness verdict must not consult task.status"
+    )
+    candidate = _candidate_sql()
+    assert "task" not in candidate.lower(), (
+        "the candidate query must not select/join task.status"
+    )
+    capture = _fixture_capture_sql()
+    assert "task" in capture.lower(), (
+        "the fixture capture must keep task.status as an evidence field"
+    )
+    # the field itself survives as an evidence-only annotation (the fixture
+    # loader still tolerates it)
+    assert "task_status" in detector.CandidateRow.__dataclass_fields__
+
+
+def _fixture_capture_sql() -> str:
+    """Extract the fixture-capture query from the adapter source."""
+    source = SCRIPT_PATH.read_text(encoding="utf-8")
+    start = source.index("class PostgresAdapter")
+    start = source.index("def dump_rows(", start)
+    chunk = source[start:start + 4000]
+    begin = chunk.index('sql = """') + len('sql = """')
+    end = chunk.index('"""', begin)
+    return chunk[begin:end]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 8. FIX 3 — the per-row ``captured_at`` annotation + the id-provenance record
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_every_fixture_row_carries_its_dump_capture_timestamp(
+    live_payload, live_rows, synthetic_payload, synthetic_rows
+):
+    """ONE capture timestamp per dump, applied to EVERY row of that dump.
+
+    Per-row times are never fabricated (a per-row timestamp would be a lie:
+    the row was captured with the rest of the dump).
+    """
+    live_ts = live_payload["captured_at"]
+    assert live_ts
+    assert {row["captured_at"] for row in live_rows} == {live_ts}
+
+    synthetic_ts = synthetic_payload["captured_at"]
+    assert synthetic_ts == synthetic_payload["reference_now"]
+    assert {row["captured_at"] for row in synthetic_rows} == {synthetic_ts}
+
+
+def test_synthetic_rows_carry_the_per_row_capture_annotation(synthetic_rows):
+    """The synthetic dump annotates its rows the same way the live dump does."""
+    for row in synthetic_rows:
+        assert "captured_at" in row, f"{row['work_id']} is missing the captured_at annotation"
+        assert row["captured_at"], row["work_id"]
+
+
+def test_the_event_id_discrepancy_is_recorded_not_fabricated(live_rows, synthetic_rows):
+    """The brief cited ``ee252c76``; the captured event id is ``90747``.
+
+    The discrepancy is RECORDED (captured id + cited id + 'not found') and
+    the cited id is never fabricated into the captured data.
+    """
+    row = _by_prefix(live_rows, "3545faa6")
+    provenance = row["event_id_provenance"]["event_only_followup"]
+    assert provenance["captured_event_id"] == "90747"
+    assert provenance["brief_cited_event_id"] == "ee252c76"
+    assert provenance["brief_cited_id_found"] is False
+
+    # the captured id IS the event-only follow-up's id
+    follow_up = [
+        m for m in row["messages"] if "90747" in [str(i) for i in (m.get("source_ids") or [])]
+    ]
+    assert follow_up, "the 90747 event row is missing from the fixture"
+    assert "FOLLOW-UP" in follow_up[0]["content"].upper()
+
+    # the cited id is NOT anywhere in the captured ids — it was never fabricated
+    captured_ids: set[str] = set()
+    for captured in list(live_rows) + list(synthetic_rows):
+        captured_ids.add(str(captured["work_id"]))
+        captured_ids.add(str(captured.get("instance_id")))
+        for message in captured.get("messages", []):
+            captured_ids.update(str(i) for i in (message.get("source_ids") or []))
+    assert "ee252c76" not in captured_ids
+
+    # every captured LIVE event id is an integer — a UUID-shaped token cannot
+    # be an event.id, which is why the cited id cannot be matched to one
+    # (the synthetic dump's ids are hand-made, e.g. 'syn-11-msg-1')
+    live_event_ids = [
+        str(i)
+        for captured in live_rows
+        for message in captured.get("messages", [])
+        if "event" in (message.get("carriers") or [])
+        for i in (message.get("source_ids") or [])
+    ]
+    assert live_event_ids
+    assert all(i.isdigit() for i in live_event_ids), "the captured event ids are integers"
