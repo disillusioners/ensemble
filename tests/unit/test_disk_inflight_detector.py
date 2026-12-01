@@ -2377,3 +2377,33 @@ def test_token_is_never_read_from_the_event_stream_even_when_it_is_there():
     assert detector.extract_kind_token(own) is None
     verdict, _d, _w, adapter = _run([row], datetime(2026, 12, 1, 6, 20, tzinfo=timezone.utc))
     assert row["work_id"] not in verdict, "an event-stream token must not make the row a cleanup lane"
+
+
+def test_packs_md_row_count_matches_the_collect_only_census():
+    """T10 guard: the PACKS.md row's recorded node count must equal the
+    ``--collect-only`` census of the named file, so the row can never go
+    stale silently again (the exact defect that got this row flagged twice).
+    """
+    import re, subprocess, pathlib
+    packs = pathlib.Path(".agents/tester/PACKS.md").read_text(encoding="utf-8")
+    row_line = next(
+        line for line in packs.splitlines()
+        if "disk_inflight_detector_unit_test" in line and line.strip().startswith("|")
+    )
+    # the recorded count is the bolded number after the file name
+    match = re.search(r"tests/unit/test_disk_inflight_detector\.py` — \*\*(\d+) nodes\*\*", row_line)
+    assert match, "could not parse the recorded node count from the PACKS.md row"
+    recorded = int(match.group(1))
+
+    proc = subprocess.run(
+        [".venv/bin/python", "-m", "pytest",
+         "tests/unit/test_disk_inflight_detector.py", "--collect-only", "-q"],
+        capture_output=True, text=True, timeout=120,
+    )
+    census_match = re.search(r"(\d+) tests? collected", proc.stdout)
+    assert census_match, proc.stdout
+    census = int(census_match.group(1))
+    assert recorded == census, (
+        f"PACKS.md row records {recorded} nodes but the --collect-only census "
+        f"of tests/unit/test_disk_inflight_detector.py is {census}"
+    )
