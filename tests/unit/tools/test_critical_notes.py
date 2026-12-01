@@ -245,9 +245,9 @@ _SEED_BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
 def seed_rows(count: int, *, tombstone: bool = False) -> list[dict]:
     """Seed dicts for ``make_mock_repo`` — deterministic ids + timestamps.
 
-    ``tombstone=True`` marks the LAST row as superseded (it carries a
-    ``superseded_by_id`` pointer at row 0) — the retired shape that must
-    NOT occupy a cap slot.
+    ``tombstone=True`` marks the OLDEST row (row 0) as superseded — it
+    carries a ``superseded_by_id`` pointer at row 1 (its successor) — the
+    retired shape that must NOT occupy a cap slot.
     """
     rows = []
     for i in range(count):

@@ -371,6 +371,11 @@ class POKService:
     """
 
     def __init__(self, engine: Any, active_cap: int | None = None) -> None:
+        if active_cap is not None and int(active_cap) < 1:
+            raise ValueError(
+                f"active_cap must be >= 1 (got {active_cap!r}); "
+                "managed setting limits.pok_active_cap_per_project"
+            )
         self._repo = POKRepository(engine)
         self._active_cap = (
             POK_ACTIVE_CAP_PER_PROJECT if active_cap is None else int(active_cap)

@@ -585,6 +585,22 @@ class TestEffectiveActiveCapOverride:
         # ...and an explicit value wins over the (patched) global.
         assert POKService(engine, active_cap=64)._active_cap == 64
 
+    def test_constructor_rejects_non_positive_active_cap(self) -> None:
+        """MINOR-2 (review polish): active_cap < 1 raises ValueError
+        naming the bad value and the managed setting, before the repo
+        or engine is touched."""
+        from daemon.services.pok_service import POKService
+
+        for bad in (0, -1):
+            with pytest.raises(ValueError) as ei:
+                POKService(object(), active_cap=bad)  # type: ignore[arg-type]
+            assert str(bad) in str(ei.value)
+            assert "limits.pok_active_cap_per_project" in str(ei.value)
+
+        # None and a valid value do not raise and carry the expected cap.
+        assert POKService(object(), active_cap=None)._active_cap == 2048  # type: ignore[arg-type]
+        assert POKService(object(), active_cap=2048)._active_cap == 2048  # type: ignore[arg-type]
+
 
 # ── AC20: escape-aware sizing (post-escape budget) ───────────────────────
 

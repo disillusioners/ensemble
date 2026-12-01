@@ -694,7 +694,40 @@ class TestManagedKeysConsistency:
         # limits.pok_active_cap_per_project (the POK per-project ACTIVE
         # admission cap raised 1024 → 2048 as a managed setting; the
         # worker_pool_size pattern). Plain registry-tracker update.
+        # MINOR-4 (review polish): full key-set pin — the set assertion
+        # below subsumes the count, but the count is retained as a
+        # quick sanity check. Pin is now a full key-set pin (review
+        # MINOR-4), not just a count.
         assert len(MANAGED_KEYS) == 26
+        EXPECTED_MANAGED_KEYS = frozenset({
+            "decision_global_enabled",
+            "decision_seam_snapshot_l3_selection_enabled",
+            "decision_seam_snapshot_l3_selection_stage",
+            "limits.chart_render_concurrency",
+            "limits.chat_worker_pool_size",
+            "limits.checkpoint_pool_max_size",
+            "limits.checkpoint_pool_timeout_s",
+            "limits.instance_cache_max_entries",
+            "limits.instance_cache_ttl_hours",
+            "limits.llm_concurrency",
+            "limits.manager_pool_size",
+            "limits.metrics_cardinality_cap",
+            "limits.metrics_census_interval_s",
+            "limits.metrics_enabled",
+            "limits.metrics_sampler_interval_s",
+            "limits.metrics_scrape_interval_hint_s",
+            "limits.metrics_textfile_dir",
+            "limits.metrics_tool_usage_enabled",
+            "limits.pok_active_cap_per_project",
+            "limits.tool_usage_collection_enabled",
+            "limits.tool_usage_digest_seeding_enabled",
+            "limits.worker_pool_size",
+            "pok_gate.merge_policy",
+            "pok_gate.semantic_enforcement",
+            "pok_gate.softmax_tightening",
+            "wedge_notice_emission_enabled",
+        })
+        assert set(MANAGED_KEYS) == EXPECTED_MANAGED_KEYS
         config = Config()
         for key, spec in MANAGED_KEYS.items():
             if spec.config_path is None:
@@ -982,7 +1015,13 @@ class TestPokActiveCapManagedSetting:
     """``limits.pok_active_cap_per_project`` — the records-capacity
     managed key: registry default, model default and the pack-pinned
     module constant stay in LOCKSTEP; the ladder resolves an override;
-    range/type validation refuses junk."""
+    range/type validation refuses junk.
+
+    This leg exercises ``resolve()`` ONLY — the registry/resolver
+    layer. End-to-end admission wiring (POKService carrying the
+    resolved cap) is covered by
+    ``tests/unit/services/test_pok_service_unit.py``
+    (``TestEffectiveActiveCapOverride``, ~:511+)."""
 
     def test_lockstep_default_is_2048(self):
         """The three default-tier truths agree on 2048: the registry
@@ -1006,7 +1045,10 @@ class TestPokActiveCapManagedSetting:
 
     def test_db_override_resolves_to_1500(self, monkeypatch):
         """A DB override of 1500 wins the ladder (db > env > yaml >
-        default) and is the value the admission wiring receives."""
+        default). This leg calls resolve() only; the value the admission
+        wiring receives end-to-end is verified in
+        tests/unit/services/test_pok_service_unit.py
+        (TestEffectiveActiveCapOverride)."""
         monkeypatch.delenv(POK_CAP_SPEC.env_var, raising=False)
         snap = {
             POK_CAP_KEY: {
@@ -1045,10 +1087,11 @@ class TestPokActiveCapManagedSetting:
         assert result["value"] == 2048
         assert result["source"] == "default"
 
-    @pytest.mark.parametrize("bad", [0, -1, "not-an-int", 1.5, True])
+    @pytest.mark.parametrize("bad", [0, -1, "not-an-int", 1.5, True, None])
     def test_out_of_range_and_type_junk_refused(self, bad):
         """ge=1 + int type validation refuse 0, negatives and non-ints
-        (bool included — it never smuggles through an int tier)."""
+        (bool included — it never smuggles through an int tier); None is
+        refused at parse time (cannot parse NoneType as int)."""
         ok, _value, failure_class, _detail = parse_and_validate(POK_CAP_SPEC, bad)
         assert ok is False
         assert failure_class in ("parse", "validation")
