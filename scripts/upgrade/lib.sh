@@ -1938,7 +1938,7 @@ journal_write() {
             return 1
         fi
     else
-        _warn "journal write: python3/helper unavailable — writing via the bash atomic path (NO fsync, NO rotation, NO validation)"
+        _warn "journal write: python3/helper unavailable — writing via the bash atomic path (the structural gate IS applied — §3.3 predicates 1/3/4; NO fsync, NO rotation, NO predicate-2 legs)"
     fi
     # ── the bash atomic path (§3.2 rows 1-2 + row 9) ──
     # REVIEW D2: this path used to rename with NO validation and NO
