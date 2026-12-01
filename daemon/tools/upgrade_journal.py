@@ -1406,6 +1406,11 @@ def journal_write(
                 exc,
             )
             live = None
+    # ── THE SIDECAR HOOK (plan §3.5.1d (ii) + §3.5.1c (ii)/(iv)) ──
+    # It runs BEFORE the rotation so the byte ceiling still accounts for
+    # the row the closure reconcile may add, and it NEVER raises (a
+    # SidecarTorn is a warning, never a failed write).
+    sidecar_plan = _sidecar_hook_prepare(install_dir, data)
     # ── TRIM (§3.4) — archive-first, inside the write path ──
     data, rotation = _apply_rotation(install_dir, data)
     # ── VALIDATE (§3.3) — the candidate is checked BEFORE the rename ──
@@ -1423,6 +1428,12 @@ def journal_write(
     # both the clock and /dev/urandom. P2.3 caller discipline still
     # serializes journal writes externally; this is the inner ring.
     _write_bytes_durably(jp, payload_bytes)
+    # ── THE SIDECAR HOOK, POST-WRITE ──
+    # The journal now carries the truth: the sidecar's quarantined[] is
+    # refreshed from it (a stale marker expires — G12) and an out-of-band
+    # closure is reconciled into the journal and the sidecar cleared
+    # (§3.5.1c (iv)).  Never raises.
+    _sidecar_hook_commit(install_dir, data, sidecar_plan)
 
 
 def fsync_journal_boot(install_dir: Path) -> str | None:
@@ -1734,6 +1745,784 @@ def journal_quarantined_contains(data: dict[str, Any], version: str) -> bool:
     if not isinstance(quarantined, list):
         return False
     return version in quarantined
+
+
+# ── THE ROLLBACK SIDECAR (plan §3.5.1b — the bounded, atomic facts file) ──
+#
+# FILE: ``$INSTALL_DIR/releases/rollback.facts.json``
+#
+# WHY IT EXISTS (plan §3.5.1b (B) CRITICAL 1): the artefact whose entire
+# raison d'être is *"resolve and close the txn WITHOUT the journal parsing"*
+# MUST be specified where it is USED — the daemon-side closer lives in
+# ``daemon/services/upgrade_journal_sweep.py`` and imports THIS module, so
+# the sidecar API lives HERE, next to the journal API it mirrors.
+#
+# CONTENT (the bounded, fixed schema — the rollback FACTS only, never a
+# journal copy):
+#
+#   {"captured_previous": "<ver>"|null, "displaced_version": "<ver>"|null,
+#    "target": "<ver>"|null, "run_id": "<str>"|null, "started_at": "<iso>"|null,
+#    "quarantined": ["<ver>", ...],
+#    "closure": null | {"closed_at": "<iso>", "actor": "<module.function>",
+#                       "verdict": "green"|"unhealthy"|"unobserved"|"unflipped",
+#                       "resolved_target": "<ver>"|null,
+#                       "requested": "rollback"|"none"}}
+#
+# ``closure`` is OPTIONAL (absent ≡ null).  Every other key is always
+# present on a written document (a missing one is normalised to its null
+# default by :func:`write_rollback_facts`).
+#
+# ATOMICITY (the plan's contract): the sidecar is ALWAYS a complete,
+# parseable JSON document — temp file (same dir) → fsync(tmp) → rename →
+# fsync(dir), the SAME discipline as :func:`_write_bytes_durably` (which
+# this module reuses).  It is NEVER spliced in place and never partially
+# written: a crash leaves the PREVIOUS sidecar intact.
+#
+# AGE WINDOW: 24 h from ``started_at``.  An older sidecar is DISCARDED —
+# never a target source, never blocking (plan §3.5.1d (i): "no marker may
+# persist as a permanent veto").
+
+ROLLBACK_FACTS_NAME = "rollback.facts.json"
+"""The sidecar's file name, inside ``$INSTALL_DIR/releases/``."""
+
+ROLLBACK_FACTS_MAX_AGE_S = 24 * 60 * 60
+"""The sidecar's age window (24 h) — plan §3.5.1d (i) AGE BOUND."""
+
+ROLLBACK_FACTS_QUARANTINE_CAP = 64
+"""The bounded ``quarantined[]`` list — cap 64, DROP-OLDEST on write."""
+
+ROLLBACK_FACTS_VERDICTS = ("green", "unhealthy", "unobserved", "unflipped")
+"""The closure verdicts the daemon closer may record."""
+
+ROLLBACK_FACTS_REQUESTS = ("rollback", "none")
+"""The closure's ``requested`` dispositions (the daemon NEVER repoints)."""
+
+ROLLBACK_FACTS_CLOSURE_KEYS = frozenset(
+    {"closed_at", "actor", "verdict", "resolved_target", "requested"}
+)
+"""The closure block's fixed key set (schema-STRICT on write)."""
+
+ROLLBACK_FACTS_KEYS = frozenset(
+    {
+        "captured_previous",
+        "displaced_version",
+        "target",
+        "run_id",
+        "started_at",
+        "quarantined",
+        "closure",
+    }
+)
+"""Every key a sidecar document may carry — an UNKNOWN key is refused."""
+
+OUT_OF_BAND_CLOSE_EVENT = "out_of_band_close"
+"""The history row the journal-write hook records for an out-of-band close."""
+
+
+class SidecarTorn(JournalTorn):
+    """``releases/rollback.facts.json`` is PRESENT but UNPARSEABLE.
+
+    DERIVES FROM :class:`JournalTorn` ON PURPOSE (plan §3.5.1b (B) N2): the
+    closer's narrow ``except (uj.JournalTorn, OSError, KeyError)`` clauses
+    (``daemon/services/upgrade_journal_sweep.py`` — the commit-close and
+    the unhealthy-verdict arms) CATCH IT, so a torn sidecar degrades to the
+    same ``journal_write_failed`` disposition + the M5 latch instead of
+    crashing the janitor.  A ``SidecarTorn`` raised OUTSIDE those two
+    blocks is the plan's §3.5.1c case (iii): halt-for-human, loud and
+    named.
+    """
+
+
+def rollback_facts_path(install_dir: Path) -> Path:
+    """The sidecar's path — ``$INSTALL_DIR/releases/rollback.facts.json``."""
+    return journal_path(install_dir).parent / ROLLBACK_FACTS_NAME
+
+
+def read_rollback_facts(install_dir: Path) -> dict[str, Any] | None:
+    """Read the sidecar.
+
+    ``None`` when the file is ABSENT (absence is a STATE, not an error —
+    this NEVER raises on absence).  :class:`SidecarTorn` when the file is
+    present but unparseable (an empty file, a truncated write, a
+    non-object root).
+
+    The SCHEMA is NOT validated on read: a sidecar written by another lane
+    (the shell lane's own publisher) may legitimately omit a null field,
+    and every reader here treats a missing field as ABSENT.  The schema is
+    enforced on WRITE (:func:`write_rollback_facts`) — that is where a
+    malformed document must never be promoted.
+    """
+    path = rollback_facts_path(install_dir)
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise SidecarTorn(f"sidecar UNREADABLE at {path}: {exc}") from exc
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SidecarTorn(
+            f"sidecar at {path} is UNPARSEABLE (torn write?): {exc}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise SidecarTorn(
+            f"sidecar at {path} is not a JSON object (its root is a "
+            f"{type(data).__name__})"
+        )
+    return data
+
+
+def _validate_rollback_closure(closure: Any) -> dict[str, Any]:
+    """Validate + normalise the closure block (the fixed shape)."""
+    if not isinstance(closure, dict):
+        raise ValueError(
+            "rollback facts 'closure' must be an object or null — refused"
+        )
+    unknown = sorted(set(closure) - ROLLBACK_FACTS_CLOSURE_KEYS)
+    if unknown:
+        raise ValueError(
+            f"rollback closure carries UNKNOWN key(s) {unknown} — refused"
+        )
+    closed_at = closure.get("closed_at")
+    if closed_at is not None and not isinstance(closed_at, str):
+        raise ValueError(
+            "rollback closure 'closed_at' must be an ISO string or null"
+        )
+    actor = closure.get("actor")
+    if actor is not None and not isinstance(actor, str):
+        raise ValueError(
+            "rollback closure 'actor' must be a '<module.function>' string"
+        )
+    verdict = closure.get("verdict")
+    if verdict not in ROLLBACK_FACTS_VERDICTS:
+        raise ValueError(
+            f"rollback closure 'verdict' must be one of "
+            f"{list(ROLLBACK_FACTS_VERDICTS)} — refused"
+        )
+    resolved_target = closure.get("resolved_target")
+    if resolved_target is not None and not isinstance(resolved_target, str):
+        raise ValueError(
+            "rollback closure 'resolved_target' must be a version string or null"
+        )
+    requested = closure.get("requested")
+    if requested not in ROLLBACK_FACTS_REQUESTS:
+        raise ValueError(
+            f"rollback closure 'requested' must be one of "
+            f"{list(ROLLBACK_FACTS_REQUESTS)} — refused"
+        )
+    return {
+        "closed_at": (closed_at.strip() or None) if closed_at else None,
+        "actor": (actor.strip() or None) if actor else None,
+        "verdict": verdict,
+        "resolved_target": (
+            (resolved_target.strip() or None) if resolved_target else None
+        ),
+        "requested": requested,
+    }
+
+
+def _validate_rollback_facts(facts: Any) -> dict[str, Any]:
+    """Validate + normalise a facts document (schema-STRICT on write).
+
+    REFUSED (ValueError): a non-object root, an UNKNOWN key, a version
+    field that is neither a string nor null, a ``quarantined`` value that
+    is not a list of strings, a malformed closure.
+
+    NORMALISED (never refused): a MISSING key (filled with its null/empty
+    default) and an empty string (folded to null).  The strictness the
+    plan asks for is on the UNKNOWN key — a missing null field must not
+    make a legitimate close un-writable, and the shell lane's publisher
+    may legitimately omit a null field.
+    """
+    if not isinstance(facts, dict):
+        raise ValueError(
+            f"rollback facts must be a JSON object, not a "
+            f"{type(facts).__name__} — refused"
+        )
+    unknown = sorted(set(facts) - ROLLBACK_FACTS_KEYS)
+    if unknown:
+        raise ValueError(
+            f"rollback facts carry UNKNOWN key(s) {unknown} — refused "
+            "(the schema is strict: an unknown key is a writer bug)"
+        )
+    out: dict[str, Any] = {}
+    for key in ("captured_previous", "displaced_version", "target"):
+        value = facts.get(key)
+        if value is None:
+            out[key] = None
+            continue
+        if not isinstance(value, str):
+            raise ValueError(
+                f"rollback facts '{key}' must be a version string or null — "
+                f"refused (got a {type(value).__name__})"
+            )
+        out[key] = value.strip() or None
+    for key in ("run_id", "started_at"):
+        value = facts.get(key)
+        if value is None:
+            out[key] = None
+            continue
+        if not isinstance(value, str):
+            raise ValueError(
+                f"rollback facts '{key}' must be a string or null — refused"
+            )
+        out[key] = value.strip() or None
+    if "quarantined" in facts:
+        # an ABSENT ``quarantined`` key is PRESERVED as absent: the key's
+        # absence means the quarantine state is UNKNOWN (ruling C-1's fail
+        # closed), and a write must never narrow UNKNOWN into "not
+        # quarantined" (the resolver's ``sidecar_unknown`` halt would be
+        # lost).
+        quarantined = facts.get("quarantined")
+        if quarantined is None:
+            quarantined = []
+        if not isinstance(quarantined, list):
+            raise ValueError(
+                "rollback facts 'quarantined' must be a list of version "
+                "strings — refused"
+            )
+        clean_q: list[str] = []
+        for item in quarantined:
+            if not isinstance(item, str):
+                raise ValueError(
+                    "rollback facts 'quarantined' must contain only strings — "
+                    "refused"
+                )
+            text = item.strip()
+            if text:
+                clean_q.append(text)
+        # the bounded list: DROP-OLDEST (the newest entries survive)
+        if len(clean_q) > ROLLBACK_FACTS_QUARANTINE_CAP:
+            clean_q = clean_q[-ROLLBACK_FACTS_QUARANTINE_CAP:]
+        out["quarantined"] = clean_q
+    if "closure" in facts:
+        closure = facts.get("closure")
+        out["closure"] = (
+            None if closure is None else _validate_rollback_closure(closure)
+        )
+    return out
+
+
+def write_rollback_facts(install_dir: Path, facts: dict[str, Any]) -> None:
+    """Publish the sidecar — temp + fsync + rename + fsync(dir).
+
+    The schema is validated BEFORE the replace (a malformed document is
+    never promoted); the durable write itself reuses
+    :func:`_write_bytes_durably` — the same discipline the journal write
+    uses (plan §3.2's one write path).
+
+    Raises ``ValueError`` on a schema violation (the caller decides what a
+    refusal means — the closer treats it as a halt-for-human).
+    """
+    clean = _validate_rollback_facts(facts)
+    path = rollback_facts_path(install_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = (_compact_json(clean) + "\n").encode("utf-8")
+    _write_bytes_durably(path, payload)
+
+
+def clear_rollback_facts(install_dir: Path) -> None:
+    """Remove the sidecar (GC rule 1 — the txn closed).
+
+    IDEMPOTENT: an absent sidecar is SUCCESS (no error, no log).  A real
+    I/O failure is reported (warning) and NOT raised — a lingering sidecar
+    is reconciled by the next successful journal write (the closure
+    reconcile), so it must never break the writer that closed the txn.
+    """
+    path = rollback_facts_path(install_dir)
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning(
+            "upgrade_journal: sidecar clear FAILED at %s (%s) — the sidecar "
+            "lingers; the next successful journal write reconciles it",
+            path,
+            exc,
+        )
+        return
+    try:
+        _fsync_dir(path.parent)
+    except OSError as exc:
+        logger.warning(
+            "upgrade_journal: sidecar dir fsync FAILED at %s (%s) — the "
+            "unlink landed, its durability is not guaranteed",
+            path.parent,
+            exc,
+        )
+
+
+def _sidecar_pointer_set(facts: dict[str, Any]) -> set[str]:
+    """The three versions the sidecar claims the txn touched."""
+    out: set[str] = set()
+    for key in ("target", "captured_previous", "displaced_version"):
+        value = facts.get(key)
+        if isinstance(value, str) and value.strip():
+            out.add(value.strip())
+    return out
+
+
+def sidecar_staleness_reason(
+    facts: dict[str, Any],
+    *,
+    now: datetime | None = None,
+    live_target: str | None = None,
+    journal_run_id: str | None = None,
+) -> str | None:
+    """WHY the sidecar is stale — ``"age"`` | ``"run_id"`` | ``"pointer"`` |
+    ``None`` (fresh).
+
+    The ORDER is the ORDER of the identity strength (plan §3.5.1d (i)):
+
+    1. ``"age"`` — ``started_at`` is older than the 24 h window (or is
+       absent/unparseable: an UNIDENTIFIABLE age is treated as EXPIRED —
+       the age bound must never leave a marker alive forever).  An aged
+       sidecar is DISCARDED (never a target source, never blocking).
+    2. ``"pointer"`` — the ON-DISK pointer rule, the one that survives a
+       TORN journal: the live pointer must be one of the versions the
+       facts claim (``target`` / ``captured_previous`` /
+       ``displaced_version``).  A live pointer OUTSIDE that set means the
+       facts describe a DIFFERENT txn ⇒ the caller HALTS for a human
+       (``sidecar_foreign``) rather than resolving a different target.
+
+       WHY MEMBERSHIP and not ``live == facts.target``: a sidecar written
+       BEFORE the flip points at the pre-flip ``current`` — that is the
+       UNFLIPPED frame, and the plan treats it as describing THIS txn
+       (the closer's out-of-band close resolves it as ``unflipped``).  A
+       strict equality against ``target`` alone would reject it.
+    3. ``"run_id"`` — the sidecar's ``run_id`` differs from the journal's
+       (``journal_run_id``) — only decidable when BOTH are known (the
+       journal must parse ⇒ this rule is inert exactly where it is not
+       needed).
+
+    The caller chooses what to DO with the reason (discard vs halt) —
+    that is why the reason, not a bare bool, is the return value.
+    """
+    if not isinstance(facts, dict):
+        # an unusable document can never be aged nor identified ⇒ EXPIRED
+        return "age"
+    # 1. AGE
+    started_at = facts.get("started_at")
+    started_dt = (
+        parse_iso_utc(started_at) if isinstance(started_at, str) else None
+    )
+    if started_dt is None:
+        return "age"
+    now_dt = now if now is not None else datetime.now(tz=timezone.utc)
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=timezone.utc)
+    if (now_dt - started_dt).total_seconds() > ROLLBACK_FACTS_MAX_AGE_S:
+        return "age"
+    # 2. POINTER (journal-independent)
+    if live_target:
+        if str(live_target).strip() not in _sidecar_pointer_set(facts):
+            return "pointer"
+    # 3. RUN_ID (only when both are known)
+    side_run = str(facts.get("run_id") or "").strip()
+    journal_run = str(journal_run_id or "").strip()
+    if side_run and journal_run and side_run != journal_run:
+        return "run_id"
+    return None
+
+
+def sidecar_is_stale(
+    facts: dict[str, Any],
+    *,
+    now: datetime | None = None,
+    live_target: str | None = None,
+    journal_run_id: str | None = None,
+) -> bool:
+    """True iff ANY identity rule fails (age / pointer / run_id).
+
+    The thin bool wrapper over :func:`sidecar_staleness_reason` — the
+    reason is what a caller needs to choose DISCARD vs HALT.
+    """
+    return (
+        sidecar_staleness_reason(
+            facts,
+            now=now,
+            live_target=live_target,
+            journal_run_id=journal_run_id,
+        )
+        is not None
+    )
+
+
+def quarantine_state(install_dir: Path, version: str) -> str:
+    """The three-state quarantine read — ``"quarantined"`` | ``"not"`` |
+    ``"unknown"``.
+
+    THE PRECEDENCE (plan §3.5.1d): a journal that PARSES is THE RECORD —
+    its ``quarantined[]`` decides, and the sidecar is not consulted.  A
+    journal that does NOT parse falls back to the sidecar's
+    ``quarantined`` key.  If neither can answer — the sidecar is absent,
+    torn, or carries NO ``quarantined`` key — the answer is ``"unknown"``
+    and the caller MUST fail closed (ruling C-1: never roll back into a
+    possibly-quarantined release).
+    """
+    try:
+        data = journal_read(install_dir)
+    except (JournalTorn, OSError):
+        data = None
+    if data is not None:
+        quarantined = data.get("quarantined")
+        if not isinstance(quarantined, list):
+            return "unknown"
+        return "quarantined" if version in quarantined else "not"
+    try:
+        facts = read_rollback_facts(install_dir)
+    except SidecarTorn:
+        return "unknown"
+    if facts is None:
+        return "unknown"
+    quarantined = facts.get("quarantined")
+    if not isinstance(quarantined, list):
+        return "unknown"
+    return "quarantined" if version in quarantined else "not"
+
+
+# ── the ARCHIVE → facts derivation (plan §3.5.2 R-ARCH) ───────────────────
+#
+# WHAT THE ARCHIVE CARRIES (slice 2a's rotation, measured): the archive
+# file (``releases/journal-history/<UTC-trim-instant>.json``) is a JSON
+# ARRAY of HISTORY ROWS — the rows the live document dropped
+# (``_apply_rotation`` → ``_write_archive(path, rotated)``).  It is NOT a
+# journal document: the ``in_flight`` block is a TOP-LEVEL journal field
+# and is NEVER rotated into the archive.
+#
+# ⇒ the archive can therefore supply the facts ONLY to the extent that a
+# HISTORY ROW names them.  The derivation (newest row wins, the archive's
+# rows are oldest-first):
+#
+#   target              ← the newest row naming ``target <ver>``
+#                          (``intent_flip`` / ``rollback_requested`` /
+#                          ``serving_unhealthy`` / ``serving_green_commit``
+#                          all carry it);
+#   run_id              ← the newest row naming ``run_id <id>``;
+#   captured_previous   ← the newest ``rollback_requested`` row whose
+#                          ``to_source`` is ``captured`` (the daemon's OWN
+#                          resolution of the capture — the destination it
+#                          already journaled), else the newest row naming
+#                          ``captured_previous``;
+#   displaced_version   ← the newest ``rollback_requested`` row whose
+#                          ``to_source`` is ``displaced``, else the newest
+#                          ``serving_green_commit`` row's ``prev <ver>``;
+#   started_at          ← the newest row's ``ts`` — a PROXY for the txn's
+#                          start (the real ``started_at`` lives in the
+#                          ``in_flight`` block, which the archive never
+#                          carries).  The age rule therefore bounds the
+#                          archive by its newest activity, not by the
+#                          txn's own start;
+#   quarantined         ← UNDERIVABLE — the quarantine set is a TOP-LEVEL
+#                          journal array, never a history row ⇒ ``None``
+#                          (null = UNKNOWN, never "not quarantined").
+
+_ARCHIVE_TARGET_RE = re.compile(r"target\s+(v?\d+(?:\.\d+)*)")
+_ARCHIVE_RUN_ID_RE = re.compile(r"run_id\s+(\S+)")
+_ARCHIVE_TO_RE = re.compile(r"\bto\s+(v?\d+(?:\.\d+)*)\s+to_source\s+(\w+)")
+_ARCHIVE_PREV_RE = re.compile(r"\bprev\s+(v?\d+(?:\.\d+)*)")
+_ARCHIVE_CAPTURED_RE = re.compile(r"captured_previous[= '\"]*(v?\d+(?:\.\d+)*)")
+
+_ARCHIVE_ROLLBACK_REQUESTED_EVENT = "rollback_requested"
+_ARCHIVE_SERVING_GREEN_COMMIT_EVENT = "serving_green_commit"
+
+
+def _derive_archive_facts(rows: list[Any]) -> dict[str, Any]:
+    """Derive the facts schema from the archive's HISTORY ROWS.
+
+    See the section comment above for the per-field derivation and the
+    underivable ones.  A field that no row names stays ``None``.
+    """
+    facts: dict[str, Any] = {
+        "captured_previous": None,
+        "displaced_version": None,
+        "target": None,
+        "run_id": None,
+        "started_at": None,
+        "quarantined": None,
+    }
+    newest_first = [row for row in reversed(rows) if isinstance(row, dict)]
+    for row in newest_first:
+        detail = row.get("detail")
+        if not isinstance(detail, str):
+            continue
+        event = str(row.get("event") or "")
+        if facts["target"] is None:
+            match = _ARCHIVE_TARGET_RE.search(detail)
+            if match:
+                facts["target"] = match.group(1)
+        if facts["run_id"] is None:
+            match = _ARCHIVE_RUN_ID_RE.search(detail)
+            if match:
+                facts["run_id"] = match.group(1)
+        if facts["captured_previous"] is None:
+            if event == _ARCHIVE_ROLLBACK_REQUESTED_EVENT:
+                match = _ARCHIVE_TO_RE.search(detail)
+                if match and match.group(2) == "captured":
+                    facts["captured_previous"] = match.group(1)
+            if facts["captured_previous"] is None:
+                match = _ARCHIVE_CAPTURED_RE.search(detail)
+                if match:
+                    facts["captured_previous"] = match.group(1)
+        if facts["displaced_version"] is None:
+            if event == _ARCHIVE_ROLLBACK_REQUESTED_EVENT:
+                match = _ARCHIVE_TO_RE.search(detail)
+                if match and match.group(2) == "displaced":
+                    facts["displaced_version"] = match.group(1)
+            if facts["displaced_version"] is None and (
+                event == _ARCHIVE_SERVING_GREEN_COMMIT_EVENT
+            ):
+                match = _ARCHIVE_PREV_RE.search(detail)
+                if match:
+                    facts["displaced_version"] = match.group(1)
+    # started_at — the newest row's ts (the age proxy, see the comment)
+    for row in newest_first:
+        ts = row.get("ts")
+        if isinstance(ts, str) and ts.strip():
+            facts["started_at"] = ts.strip()
+            break
+    return facts
+
+
+def newest_archive_facts(install_dir: Path) -> dict[str, Any] | None:
+    """The facts derived from the NEWEST journal-history archive.
+
+    ``None`` when there is no archive (or it cannot be read/parsed) — the
+    caller then falls through to the next rung.  The derivation from the
+    archive's rows is documented in the section comment above; a field no
+    row names is ``None`` (underivable), never a guess.
+    """
+    arch_dir = journal_path(install_dir).parent / JOURNAL_ARCHIVE_DIRNAME
+    try:
+        names = sorted(p for p in arch_dir.glob("*.json") if p.is_file())
+    except OSError as exc:
+        logger.warning(
+            "upgrade_journal: archive listing FAILED at %s (%s) — no archive "
+            "facts",
+            arch_dir,
+            exc,
+        )
+        return None
+    if not names:
+        return None
+    path = names[-1]  # the name IS the UTC trim instant — lexical order
+    try:
+        rows = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        logger.warning(
+            "upgrade_journal: archive %s is UNREADABLE/UNPARSEABLE (%s) — no "
+            "archive facts (the rung falls through)",
+            path,
+            exc,
+        )
+        return None
+    if not isinstance(rows, list):
+        logger.warning(
+            "upgrade_journal: archive %s is not a JSON array — no archive "
+            "facts",
+            path,
+        )
+        return None
+    return _derive_archive_facts(rows)
+
+
+# ── the journal-write hook (plan §3.5.1d (ii) + §3.5.1c (ii)/(iv)) ────────
+#
+# THE CHOKEPOINT: :func:`journal_write` is the daemon lane's ONLY whole-
+# document writer, and the shell lane's writer (``journal_splice.py``)
+# funnels through it — so a hook HERE covers BOTH lanes.
+#
+# TWO JOBS (both never able to fail a write that would otherwise succeed):
+#
+#   (A) THE REFRESH (plan §3.5.1d (ii)) — on EVERY successful journal
+#       write, an EXISTING sidecar's ``quarantined[]`` is refreshed FROM
+#       the journal's ``quarantined[]``.  Read-compare-write: the sidecar
+#       is touched ONLY when the set differs.  The hook NEVER creates a
+#       sidecar.  A stale quarantine marker therefore EXPIRES on the next
+#       successful journal write (G12).
+#
+#   (B) THE CLOSURE RECONCILE (plan §3.5.1c (ii)/(iv)) — "the next
+#       successful journal write reconciles": if the sidecar carries a
+#       ``closure`` and the candidate document does NOT carry the same
+#       open txn, ONE bounded history row (``out_of_band_close``,
+#       write-once per run_id) is added to the candidate, and AFTER the
+#       successful write the sidecar is CLEARED.  The out-of-band closure
+#       thereby becomes part of the journal — the journal is the record.
+#
+# INVARIANT: NO OPEN TXN MAY DEPEND ON A JOURNAL THAT CANNOT BE PARSED.
+
+
+def _candidate_history_has_event(
+    candidate: dict[str, Any],
+    event: str,
+    target: str | None,
+    run_id: str | None,
+) -> bool:
+    """Write-once check over the CANDIDATE's history rows.
+
+    The SAME per-entry matcher :func:`journal_history_has_event` uses
+    (:func:`history_entry_matches`) — but over the CANDIDATE's rows
+    instead of the on-disk document: the candidate is a SUPERSET of the
+    on-disk rows (it IS the on-disk document plus the caller's mutation),
+    so the check is strictly stronger — and, unlike the on-disk read, it
+    works when the on-disk journal is TORN (the read-side helper returns
+    False there, which would make the row repeat on every write).
+    """
+    history = candidate.get("history")
+    if not isinstance(history, list):
+        return False
+    for entry in history:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("event", "")) != event:
+            continue
+        detail = entry.get("detail")
+        if target and not history_detail_names_target(detail, target):
+            continue
+        if run_id and not history_detail_names_run_id(detail, run_id):
+            continue
+        if not target and not run_id:
+            continue
+        return True
+    return False
+
+
+def _sidecar_hook_prepare(
+    install_dir: Path, candidate: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The PRE-write half of the journal-write hook.
+
+    Returns the hook's plan (``{"facts":…, "reconcile": bool, …}``) or
+    ``None`` when there is nothing to do.  It may AMEND the candidate
+    (the ``out_of_band_close`` history row) — the amendment happens
+    BEFORE the rotation so the byte ceiling still accounts for it.
+
+    NEVER raises: a torn / unreadable sidecar is a WARNING, not a
+    failure (the hook must never make a write fail that would otherwise
+    succeed, and a ``SidecarTorn`` must never escape :func:`journal_write`).
+    """
+    try:
+        facts = read_rollback_facts(install_dir)
+    except SidecarTorn as exc:
+        logger.warning(
+            "upgrade_journal: sidecar hook SKIPPED — %s (the journal write "
+            "proceeds; the sidecar is reconciled by a later write)",
+            exc,
+        )
+        return None
+    except OSError as exc:
+        logger.warning(
+            "upgrade_journal: sidecar hook SKIPPED — the sidecar read failed "
+            "(%s) (the journal write proceeds)",
+            exc,
+        )
+        return None
+    if facts is None:
+        return None  # no sidecar ⇒ never create one
+    plan: dict[str, Any] = {"facts": facts, "reconcile": False}
+    closure = facts.get("closure")
+    if not isinstance(closure, dict):
+        # no out-of-band closure stands ⇒ only the refresh may apply
+        plan["refresh"] = True
+        return plan
+    # ── (B) THE CLOSURE RECONCILE ──
+    in_flight = candidate.get("in_flight")
+    same_txn = False
+    if isinstance(in_flight, dict) and in_flight:
+        cand_run = str(in_flight.get("run_id") or "").strip()
+        side_run = str(facts.get("run_id") or "").strip()
+        if cand_run and side_run:
+            same_txn = cand_run == side_run
+        elif not cand_run and side_run:
+            # the PROMOTE lane's in_flight carries NO run_id; the daemon
+            # closer writes the sidecar's run_id as the txn IDENTITY
+            # (<target>@<started_at>) — so the identity comparison is the
+            # only way to tell "the same txn" from "a different txn".
+            same_txn = txn_identity(in_flight) == side_run
+    if same_txn:
+        # the txn is STILL OPEN ⇒ the closure is for the open txn; the
+        # journal is not reconciled (the closer owns the journal close).
+        plan["refresh"] = True
+        return plan
+    plan["reconcile"] = True
+    plan["refresh"] = False
+    run_id = str(facts.get("run_id") or "").strip() or None
+    target = str(facts.get("target") or "").strip() or None
+    if not _candidate_history_has_event(
+        candidate, OUT_OF_BAND_CLOSE_EVENT, target, run_id
+    ):
+        history = candidate.get("history")
+        if not isinstance(history, list):
+            history = []
+        detail = (
+            f"target {target or 'none'} run_id {run_id or 'none'} — "
+            "out-of-band close reconciled into the journal (the txn was "
+            "closed WITHOUT the journal — the sidecar carried the facts); "
+            "the sidecar is cleared by this write"
+        )
+        history.append(
+            {
+                "ts": now_iso(),
+                "event": OUT_OF_BAND_CLOSE_EVENT,
+                "detail": detail,
+            }
+        )
+        candidate["history"] = history
+    return plan
+
+
+def _sidecar_hook_commit(
+    install_dir: Path, candidate: dict[str, Any], plan: dict[str, Any] | None
+) -> None:
+    """The POST-write half of the journal-write hook.
+
+    Runs ONLY after the journal write LANDED (the sidecar is never
+    updated to a state the journal does not have).  Never raises.
+    """
+    if not plan:
+        return
+    facts = plan.get("facts")
+    if not isinstance(facts, dict):
+        return
+    try:
+        if plan.get("reconcile"):
+            # the closure is now IN the journal ⇒ the sidecar's job is done
+            clear_rollback_facts(install_dir)
+            logger.info(
+                "upgrade_journal: sidecar CLEARED at %s — the out-of-band "
+                "close was reconciled into the journal",
+                rollback_facts_path(install_dir),
+            )
+            return
+        if not plan.get("refresh"):
+            return
+        quarantined = candidate.get("quarantined")
+        if not isinstance(quarantined, list):
+            return
+        side_q = facts.get("quarantined")
+        side_list = side_q if isinstance(side_q, list) else []
+        if sorted(str(v) for v in side_list) == sorted(
+            str(v) for v in quarantined
+        ):
+            return  # the sets agree ⇒ nothing to write
+        refreshed = dict(facts)
+        refreshed["quarantined"] = [str(v) for v in quarantined]
+        write_rollback_facts(install_dir, refreshed)
+        logger.info(
+            "upgrade_journal: sidecar quarantine REFRESHED at %s from the "
+            "journal (a stale marker expires on the next successful write)",
+            rollback_facts_path(install_dir),
+        )
+    except (SidecarTorn, ValueError, OSError) as exc:
+        logger.warning(
+            "upgrade_journal: sidecar hook POST-write step FAILED (%s: %s) — "
+            "the journal write itself SUCCEEDED (the sidecar is reconciled by "
+            "a later write)",
+            type(exc).__name__,
+            exc,
+        )
 
 
 # ── restart_audits + restart_window (agent-restart §6.2 — file-backed,

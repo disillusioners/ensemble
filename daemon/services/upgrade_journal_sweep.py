@@ -2349,6 +2349,270 @@ class UpgradeJournalSweepService:
         elapsed = (now - self._closer_grace_armed_at).total_seconds()
         return elapsed >= float(self._closer_boot_grace_s())
 
+    # ── THE OUT-OF-BAND CLOSE (plan §3.5.1c (ii)/(iv) — slice 2b) ─────────
+    #
+    # INVARIANT: NO OPEN TXN MAY DEPEND ON A JOURNAL THAT CANNOT BE PARSED.
+    #
+    # THE CLOSE PATH IS NOT GATED ON readyz / SERVING-GREEN: a close is a
+    # RECORD, not a VERDICT (plan §3.5.1c's gate split — the incident's
+    # trap was health-unobservable AND journal-unreadable together).
+    #
+    # THE DAEMON NEVER REPOINTS AND NEVER AUTHORS A ROLLBACK ON AN
+    # UNPROVABLE VERDICT (G3 / D5-3): an unobservable health read is
+    # recorded as ``unobserved`` with ``requested="none"``.
+    #
+    # The ORDER (binding): read the sidecar → resolve the target (§3.5.2
+    # SIDE → R-ARCH → R-DISK, through the resolver) → RECORD the closure
+    # OUT-OF-BAND (the sidecar carries it) → ATTEMPT the journal close
+    # ONLY if the journal parses; on ``JournalTorn`` the journal close is
+    # SKIPPED and the next successful journal write reconciles it (the
+    # ``journal_write`` hook's closure reconcile).
+
+    def _closer_health_verdict(self, target: str) -> str:
+        """The in-process health verdict — ``"green"`` | ``"unhealthy"`` |
+        ``"unobserved"``.
+
+        THE SAME READ the closer's verdict path uses (the readiness
+        composite + the version match) — but a CANNOT-TELL is
+        ``unobserved``, never ``unhealthy``: an in-process wiring defect
+        must never become a rollback request (AM-P2-8).  The boot grace is
+        a CANNOT-TELL too (the daemon may not judge itself while it is
+        still booting).
+        """
+        provider = self._readiness_provider
+        if provider is None:
+            return "unobserved"
+        try:
+            composite = provider()
+        except Exception:  # noqa: BLE001 — a CANNOT-TELL, never a verdict
+            return "unobserved"
+        if composite is None:
+            return "unobserved"
+        try:
+            ready = bool(getattr(composite, "ready", False))
+            grace_active = bool(getattr(composite, "grace_active", False))
+        except Exception:  # noqa: BLE001 — an unreadable composite = CANNOT-TELL
+            return "unobserved"
+        if grace_active:
+            return "unobserved"
+        try:
+            from daemon import __version__ as _daemon_version
+        except Exception:  # noqa: BLE001 — CANNOT-TELL, never a verdict
+            return "unobserved"
+        v_target = target[1:] if target.startswith("v") else target
+        if not _daemon_version or _daemon_version != v_target:
+            return "unhealthy"
+        return "green" if ready else "unhealthy"
+
+    def _closer_close_out_of_band(
+        self,
+        install_dir: Path,
+        *,
+        read_err: BaseException | None = None,
+        target: str | None = None,
+        run_id: str | None = None,
+        verdict: str | None = None,
+        lock_held: bool = False,
+    ) -> dict[str, Any]:
+        """CLOSE the txn WITHOUT the journal (plan §3.5.1c (ii)).
+
+        Returns ``{"action": "closed_out_of_band" | "halt_for_human",
+        "reason": <token>, "target": <ver>|None, "run_id": <str>|None}``.
+
+        The ``reason`` token names the STATE the close could not be made
+        from — ``sidecar_missing`` / ``sidecar_torn`` / ``sidecar_foreign``
+        / ``sidecar_stale`` / ``no_previous_release`` (plus
+        ``sidecar_write_failed`` when the out-of-band record itself could
+        not be written).  A successful close returns
+        ``action="closed_out_of_band"`` with ``reason="out_of_band_closed"``.
+
+        ``lock_held`` — the caller already holds the journal lock (the
+        under-lock re-read failure) ⇒ the lock is NOT taken again (the
+        mkdir-lock would report "busy" against ourselves and the journal
+        close would be skipped for the wrong reason).
+        """
+        result: dict[str, Any] = {
+            "action": "halt_for_human",
+            "reason": "sidecar_missing",
+            "target": target,
+            "run_id": run_id,
+        }
+
+        def _halt(reason: str) -> dict[str, Any]:
+            result["action"] = "halt_for_human"
+            result["reason"] = reason
+            # the M5 latch: a WARNING once per episode (the repeats drop
+            # to DEBUG — the A5 noise class).  The message names the
+            # JOURNAL state, the SIDECAR state and the RECOVERY step.
+            self._closer_warn_transition(
+                "closer-out-of-band-halt", True,
+                "UpgradeJournalSweepService: out-of-band close HALTED "
+                "(reason=%s) — the journal is UNREADABLE (%s), the sidecar "
+                "state is %s — RECOVERY: an operator must read the "
+                "sidecar/journal and close the txn by hand (the daemon "
+                "never guesses)",
+                reason,
+                f"{type(read_err).__name__}: {read_err}" if read_err else "-",
+                reason,
+            )
+            return result
+
+        # ── 1. the sidecar ──
+        try:
+            facts = uj.read_rollback_facts(install_dir)
+        except uj.SidecarTorn as exc:
+            return _halt("sidecar_torn")
+        except OSError:
+            return _halt("sidecar_torn")
+        if facts is None:
+            return _halt("sidecar_missing")
+
+        facts_target = str(facts.get("target") or "").strip()
+        facts_run_id = str(facts.get("run_id") or "").strip()
+        eff_target = str(target or facts_target or "").strip()
+        eff_run_id = str(run_id or facts_run_id or "").strip()
+        result["target"] = eff_target or None
+        result["run_id"] = eff_run_id or None
+
+        # ── 2. the live pointer (the ON-DISK truth) ──
+        live = ""
+        try:
+            live = os.readlink(install_dir / "current").rsplit("/", 1)[-1].strip()
+        except OSError:
+            live = ""
+        if not live:
+            # an unreadable symlink degrades to the expected post-flip
+            # frame (live == target) — the house convention (the same one
+            # ``resolve_from_journal`` uses)
+            live = eff_target
+
+        # ── 3. the staleness / identity rules ──
+        stale_reason = uj.sidecar_staleness_reason(
+            facts, live_target=live or None
+        )
+        if stale_reason == "age":
+            # a DISCARDED sidecar names no txn ⇒ there is nothing to close
+            return _halt("sidecar_stale")
+        if stale_reason in ("pointer", "run_id"):
+            # the facts describe a DIFFERENT txn ⇒ a human, never a guess
+            return _halt("sidecar_foreign")
+
+        captured = str(facts.get("captured_previous") or "").strip()
+        displaced = str(facts.get("displaced_version") or "").strip()
+        if not captured and not displaced and live != eff_target:
+            return _halt("no_previous_release")
+
+        # ── 4. the verdict + the requested disposition ──
+        resolved_target: str | None = None
+        requested = "none"
+        if live == facts_target and facts_target:
+            # FLIPPED — the daemon is (or was) running the target
+            verdict_value = str(verdict or "").strip() or self._closer_health_verdict(
+                facts_target
+            )
+            if verdict_value == "unhealthy":
+                requested = "rollback"
+                res = rtc.resolve(
+                    install_dir / "releases",
+                    facts_target,
+                    live,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    journal_readable=False,
+                    sidecar=facts,
+                )
+                if res.kind != "resolve":
+                    return _halt(res.reason or "no_previous_release")
+                resolved_target = res.value
+        elif live in (captured, displaced) and live:
+            # UNFLIPPED — the txn never reached the flip; nothing to undo
+            verdict_value = "unflipped"
+        else:
+            # the pointer rule above already caught this — belt and braces
+            return _halt("sidecar_foreign")
+
+        # ── 5. RECORD THE CLOSURE OUT-OF-BAND (the sidecar carries it) ──
+        closure = {
+            "closed_at": uj.now_iso(),
+            "actor": "upgrade_journal_sweep._closer_close_out_of_band",
+            "verdict": verdict_value,
+            "resolved_target": resolved_target,
+            "requested": requested,
+        }
+        payload = {
+            key: value
+            for key, value in facts.items()
+            if key in uj.ROLLBACK_FACTS_KEYS and key != "closure"
+        }
+        # an ABSENT ``quarantined`` key means the quarantine state is
+        # UNKNOWN (fail closed) — the write MUST NOT narrow it into "not
+        # quarantined", so the key is carried through as it stands.
+        payload["closure"] = closure
+        try:
+            uj.write_rollback_facts(install_dir, payload)
+        except (ValueError, OSError) as exc:
+            logger.warning(
+                "UpgradeJournalSweepService: out-of-band closure write "
+                "FAILED (%s: %s) — the txn stays OPEN (the journal is "
+                "unreadable and the sidecar could not carry the closure)",
+                type(exc).__name__,
+                exc,
+            )
+            return _halt("sidecar_write_failed")
+
+        # ── 6. ATTEMPT the journal close — ONLY if the journal parses ──
+        journal_closed = False
+        try:
+            fresh = uj.journal_read(install_dir)
+        except (uj.JournalTorn, OSError):
+            fresh = None
+        if fresh is not None:
+            acquired = lock_held
+            if not lock_held:
+                acquired, _busy = uj.lock_acquire(
+                    install_dir, eff_run_id or "closer-out-of-band", wait_s=0.0
+                )
+            try:
+                if acquired:
+                    try:
+                        uj.journal_update_field(install_dir, "in_flight", None)
+                        journal_closed = True
+                    except (uj.JournalTorn, OSError, KeyError):
+                        journal_closed = False
+            finally:
+                if not lock_held and acquired:
+                    try:
+                        # the OWNERSHIP-guarded release (the owner file
+                        # carries OUR pid — the run_id form is a different
+                        # helper, ``lock_release_run_id``)
+                        uj.lock_release(install_dir)
+                    except Exception:  # noqa: BLE001 — best effort
+                        pass
+        if journal_closed:
+            # S6 — the txn closed in the journal ⇒ the sidecar's job is done
+            uj.clear_rollback_facts(install_dir)
+
+        result["action"] = "closed_out_of_band"
+        result["reason"] = "out_of_band_closed"
+        self._closer_warn_transition(
+            "closer-out-of-band-close", True,
+            "UpgradeJournalSweepService: out-of-band close RECORDED — the "
+            "journal is UNREADABLE (%s: %s), the sidecar carried the txn "
+            "facts (sidecar state: closure-written), verdict=%s "
+            "requested=%s — the journal close was %s (the closure stands; "
+            "the next successful journal write reconciles it)",
+            type(read_err).__name__ if read_err else "-",
+            read_err if read_err else "-",
+            verdict_value,
+            requested,
+            "PERFORMED" if journal_closed else "SKIPPED (the journal still "
+            "does not parse)",
+        )
+        return result
+
     async def sweep_serving_green_closer(self) -> dict[str, Any]:
         """Phase 2 — the serving-green stale-txn closer (the daemon half of
         the SPLIT closer).
@@ -2413,13 +2677,42 @@ class UpgradeJournalSweepService:
             self._closer_warn_transition(
                 "closer-journal-unreadable", False, ""
             )
+            self._closer_warn_transition(
+                "closer-out-of-band-close", False, ""
+            )
+            self._closer_warn_transition(
+                "closer-out-of-band-halt", False, ""
+            )
         except Exception as read_err:  # noqa: BLE001 — janitor, never gates
-            result["reason"] = "journal_unreadable"
+            # THE OUT-OF-BAND CLOSE (plan §3.5.1c (ii)) — the journal does
+            # NOT parse, so the txn must be closable WITHOUT it (the
+            # sidecar carries the facts).  The close path is NOT gated on
+            # readyz (a close is a RECORD, not a VERDICT) — the incident's
+            # trap was health-unobservable AND journal-unreadable together.
+            # INVARIANT: NO OPEN TXN MAY DEPEND ON A JOURNAL THAT CANNOT BE
+            # PARSED.
+            close = self._closer_close_out_of_band(
+                install_dir, read_err=read_err
+            )
+            result["action"] = close.get("action", "halt_for_human")
+            result["reason"] = (
+                "journal_unreadable_closed_out_of_band"
+                if close.get("action") == "closed_out_of_band"
+                else "journal_unreadable_halt"
+            )
+            result["target"] = close.get("target")
+            result["run_id"] = close.get("run_id")
+            # the DETAIL names the sidecar state (missing | torn | foreign |
+            # stale | no_previous) — the operator must know WHICH state
+            # stopped the close.
+            result["detail"] = close.get("reason")
             self._closer_warn_transition(
                 "closer-journal-unreadable", True,
                 "UpgradeJournalSweepService: serving-green closer journal "
-                "read FAILED (%s: %s) — no action this tick",
+                "read FAILED (%s: %s) — the out-of-band close %s "
+                "(sidecar state: %s)",
                 type(read_err).__name__, read_err,
+                close.get("action"), close.get("reason"),
             )
             return result
         in_flight = data.get("in_flight")
@@ -2619,11 +2912,31 @@ class UpgradeJournalSweepService:
             try:
                 fresh = uj.journal_read(install_dir)
             except Exception as read_err:  # noqa: BLE001
+                # THE OUT-OF-BAND CLOSE (plan §3.5.1c (ii)) — the txn was
+                # ALREADY DECIDED (green) and the journal became unreadable
+                # under the lock ⇒ the decision must still be RECORDED,
+                # out-of-band, without the journal.  INVARIANT: NO OPEN TXN
+                # MAY DEPEND ON A JOURNAL THAT CANNOT BE PARSED.
+                close = self._closer_close_out_of_band(
+                    install_dir,
+                    read_err=read_err,
+                    target=target,
+                    run_id=run_id,
+                    verdict="green",
+                    lock_held=True,
+                )
+                result["action"] = close.get("action", "halt_for_human")
                 result["reason"] = "journal_unreadable_under_lock"
+                result["target"] = close.get("target") or target
+                result["run_id"] = close.get("run_id") or run_id
+                result["detail"] = close.get("reason")
                 logger.warning(
                     "UpgradeJournalSweepService: serving-green closer "
-                    "journal re-read FAILED under the lock (%s) — no action",
+                    "journal re-read FAILED under the lock (%s) — the "
+                    "out-of-band close %s (sidecar state: %s)",
                     type(read_err).__name__,
+                    close.get("action"),
+                    close.get("reason"),
                 )
                 return result
             fresh_in_flight = fresh.get("in_flight")
@@ -2760,7 +3073,15 @@ class UpgradeJournalSweepService:
                     f"committed and continued — NOT rolled back, NOT "
                     f"quarantined, counter NOT incremented, no cooldown",
                 )
+                # THE TXN CLOSES HERE (the journal is the record).
+                # INVARIANT: NO OPEN TXN MAY DEPEND ON A JOURNAL THAT CANNOT
+                # BE PARSED.  S6 — the sidecar is REMOVED with the txn
+                # (GC rule 1): the txn is closed, so the sidecar no longer
+                # describes a live txn.  A clear that fails is a WARNING
+                # (never fatal) — a lingering sidecar is reconciled by the
+                # next successful journal write.
                 uj.journal_update_field(install_dir, "in_flight", None)
+                uj.clear_rollback_facts(install_dir)
                 quarantined = fresh.get("quarantined")
                 if isinstance(quarantined, list) and target in quarantined:
                     uj.journal_update_field(
@@ -2840,11 +3161,31 @@ class UpgradeJournalSweepService:
             try:
                 fresh = uj.journal_read(install_dir)
             except Exception as read_err:  # noqa: BLE001
+                # THE OUT-OF-BAND CLOSE (plan §3.5.1c (ii)) — the txn was
+                # ALREADY DECIDED (unhealthy) and the journal became
+                # unreadable under the lock ⇒ the decision must still be
+                # RECORDED, out-of-band, without the journal.  INVARIANT:
+                # NO OPEN TXN MAY DEPEND ON A JOURNAL THAT CANNOT BE PARSED.
+                close = self._closer_close_out_of_band(
+                    install_dir,
+                    read_err=read_err,
+                    target=target,
+                    run_id=run_id,
+                    verdict="unhealthy",
+                    lock_held=True,
+                )
+                result["action"] = close.get("action", "halt_for_human")
                 result["reason"] = "journal_unreadable_under_lock"
+                result["target"] = close.get("target") or target
+                result["run_id"] = close.get("run_id") or run_id
+                result["detail"] = close.get("reason")
                 logger.warning(
                     "UpgradeJournalSweepService: serving-green closer "
-                    "journal re-read FAILED under the lock (%s) — no action",
+                    "journal re-read FAILED under the lock (%s) — the "
+                    "out-of-band close %s (sidecar state: %s)",
                     type(read_err).__name__,
+                    close.get("action"),
+                    close.get("reason"),
                 )
                 return result
             fresh_in_flight = fresh.get("in_flight")
