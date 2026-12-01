@@ -767,17 +767,17 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--sidecar",
         default="",
-        help="the sidecar's facts as a JSON object ('-' = stdin)",
+        help="the sidecar's facts as a facts-schema JSON object ('-' = absent, '@stdin' = read stdin)",
     )
     parser.add_argument(
         "--arch",
         default="",
-        help="the newest archive's derived facts as a JSON object ('-' = stdin)",
+        help="the newest archive's derived facts as a facts-schema JSON object ('-' = absent, '@stdin' = read stdin)",
     )
     parser.add_argument(
         "--journal-quarantined",
         default="",
-        help="the journal's quarantined[] as a CSV ('-' = stdin)",
+        help="the journal's quarantined[] as a CSV ('-' = absent, '@stdin' = read stdin)",
     )
     parser.add_argument(
         "--json",

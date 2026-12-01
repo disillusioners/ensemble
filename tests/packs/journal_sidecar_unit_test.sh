@@ -535,20 +535,62 @@ try:
     written = True
 except (ValueError, uj.SidecarTorn):
     written = False
-if not written:
-    # the writer refuses a sidecar without quarantined[] ⇒ the unknown
-    # state cannot even be authored ⇒ the closer's unknown path cannot
-    # fire from the sanctioned writer — assert the refusal IS the
-    # fail-closed shape and pass the leg on the writer's refusal.
-    tear_journal(jp_k)
-    svc_k = UpgradeJournalSweepService(install_k, readiness_provider=None)
-    res_k = svc_k._closer_close_out_of_band(install_k, read_err=uj.JournalTorn("torn"))
-    check("py-closer-unknown-quarantine-no-closure-recorded", True, "closure" not in (uj.read_rollback_facts(install_k) or {}))
-else:
-    tear_journal(jp_k)
-    svc_k = UpgradeJournalSweepService(install_k, readiness_provider=None)
-    res_k = svc_k._closer_close_out_of_band(install_k, read_err=uj.JournalTorn("torn"))
-    check("py-closer-unknown-quarantine-halts", "halt_for_human", res_k.get("action"))
+check("py-closer-unknown-quarantine-writer-refuses-absent-key", False, written)
+
+# ── the CLOSER's fail-closed behaviour on an UNKNOWN quarantine state ──────
+# The writer's refusal above CANNOT reach the closer's unknown-quarantine
+# path (the sanctioned writer never authors it) — so the leg that pins the
+# closer MUST author the sidecar RAW: the schema is NOT validated on read
+# (a sidecar written by ANOTHER lane's publisher, or by a hand edit, may
+# omit the key), and the quarantine state is then UNKNOWN.
+def write_sidecar_raw(sc: Path, facts: dict) -> None:
+    """Write the sidecar WITHOUT the sanctioned writer (no schema check)."""
+    sc.write_text(
+        json.dumps(facts, separators=(",", ":")) + "\n", encoding="utf-8"
+    )
+
+
+# (a) the ``quarantined`` key is ABSENT ⇒ the closer HALTS (sidecar_unknown)
+#     and records NO closure (the sidecar stays byte-identical).
+install_k2, jp_k2, sc_k2 = fresh_install()
+os.symlink("releases/vT", install_k2 / "current")
+(install_k2 / "releases" / "vT").mkdir()
+raw_absent = {k: v for k, v in base_facts().items() if k != "quarantined"}
+write_sidecar_raw(sc_k2, raw_absent)
+before_k2 = sc_k2.read_bytes()
+tear_journal(jp_k2)
+svc_k2 = UpgradeJournalSweepService(install_k2, readiness_provider=None)
+res_k2 = svc_k2._closer_close_out_of_band(install_k2, read_err=uj.JournalTorn("torn"))
+check("py-closer-unknown-quarantine-absent-halts", "halt_for_human", res_k2.get("action"))
+check("py-closer-unknown-quarantine-absent-reason", "sidecar_unknown", res_k2.get("reason"))
+check(
+    "py-closer-unknown-quarantine-absent-no-closure-recorded",
+    True,
+    "closure" not in (uj.read_rollback_facts(install_k2) or {}),
+)
+check("py-closer-unknown-quarantine-absent-sidecar-unchanged", True, sc_k2.read_bytes() == before_k2)
+
+# (b) the ``quarantined`` key is PRESENT-BUT-NULL (the shell publisher
+#     renders UNKNOWN as null — the two lanes must agree on this byte
+#     form) ⇒ the SAME halt, and again NO closure.
+install_k3, jp_k3, sc_k3 = fresh_install()
+os.symlink("releases/vT", install_k3 / "current")
+(install_k3 / "releases" / "vT").mkdir()
+null_q3 = base_facts()
+null_q3["quarantined"] = None
+uj.write_rollback_facts(install_k3, null_q3)
+before_k3 = sc_k3.read_bytes()
+tear_journal(jp_k3)
+svc_k3 = UpgradeJournalSweepService(install_k3, readiness_provider=None)
+res_k3 = svc_k3._closer_close_out_of_band(install_k3, read_err=uj.JournalTorn("torn"))
+check("py-closer-unknown-quarantine-null-halts", "halt_for_human", res_k3.get("action"))
+check("py-closer-unknown-quarantine-null-reason", "sidecar_unknown", res_k3.get("reason"))
+check(
+    "py-closer-unknown-quarantine-null-no-closure-recorded",
+    True,
+    "closure" not in (uj.read_rollback_facts(install_k3) or {}),
+)
+check("py-closer-unknown-quarantine-null-sidecar-unchanged", True, sc_k3.read_bytes() == before_k3)
 
 # ── the under-lock re-read failure path (lock_held=True) records the
 # already-decided disposition out-of-band ──
