@@ -101,3 +101,116 @@ def test_shape_scanner_clean():
     assert proc.returncode == 0, (
         f"upgrade_refusal_scan.py exited {proc.returncode}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     )
+
+
+# ── SLICE 2b (upgrade-journal-tearproof): the six NEW halt tokens ──────────
+#
+# PROVENANCE (deliberately a DIFFERENT shape from CENSUS above): these
+# tokens are NOT derived from the self-service-promote architecture
+# recommendation — they are the slice-2b contract's new halt vocabulary,
+# specified by the upgrade-journal-tearproof plan's BINDING RULINGS
+# (.agents/shared/planning/upgrade-journal-tearproof/plan.md).  The plan
+# carries the RULINGS (§3.5.1b READ POLICY, §3.5.1d the pointer rule and
+# the conflict rule, §3.5.2 the conflict-handling block, C-5's Opt-11
+# named variant) but not the token STRINGS — the strings are the
+# slice-2b shared contract's naming of those rulings.  Each row therefore
+# pins:
+#   token        the halt vocabulary token (grep-proven in the carriers);
+#   ruling_line  plan.md's 1-based line carrying THE RULING the token
+#                implements;
+#   ruling_marker a distinctive substring that MUST appear on that line
+#                (the traceability anchor — a plan edit that moves the
+#                ruling re-triangles this census);
+#   carriers     the production files that must carry the token (only
+#                where the implementation ACTUALLY carries it — verified
+#                by grep when the implementation lands).
+CENSUS_JOURNAL_TEARPROOF = [
+    (
+        "sidecar_conflict",
+        815,
+        "Sidecar vs a parseable journal",
+        ["scripts/upgrade/lib.sh", "launcher.sh", "daemon/services/rollback_target_chain.py"],
+    ),
+    (
+        "sidecar_foreign",
+        772,
+        "NOT authoritative",
+        ["scripts/upgrade/lib.sh", "launcher.sh", "daemon/services/rollback_target_chain.py"],
+    ),
+    (
+        "sidecar_unknown",
+        718,
+        "HALT (fail closed)",
+        ["scripts/upgrade/lib.sh", "scripts/upgrade/rollback.sh", "launcher.sh", "daemon/services/rollback_target_chain.py"],
+    ),
+    (
+        "archive_conflict",
+        818,
+        "disagreement ⇒ HALT",
+        ["scripts/upgrade/lib.sh", "launcher.sh", "daemon/services/rollback_target_chain.py"],
+    ),
+    (
+        "archive_foreign",
+        772,
+        "Never resolve a different target silently",
+        ["scripts/upgrade/lib.sh", "launcher.sh", "daemon/services/rollback_target_chain.py"],
+    ),
+    (
+        "quarantine_unknown",
+        848,
+        "journal_is_quarantined_or_unknown",
+        ["scripts/upgrade/lib.sh", "scripts/upgrade/rollback.sh"],
+    ),
+]
+
+TEARPROOF_PLAN = ROOT / ".agents/shared/planning/upgrade-journal-tearproof/plan.md"
+
+
+# the ruling marker must be found NEAR the cited line (the plan is edited
+# as the implementation lands — an EXACT-line coupling made the OLD
+# census's provenance test red on a benign plan edit; the window keeps the
+# provenance honest without the brittleness)
+TEARPROOF_RULING_WINDOW = 25
+
+
+def test_journal_tearproof_tokens_ruling_provenance():
+    """Every tearproof token traces to the plan's binding ruling — the
+    ruling marker must appear within TEARPROOF_RULING_WINDOW lines of the
+    cited line (the plan is the spec; the token is the contract's naming
+    of the ruling)."""
+    assert TEARPROOF_PLAN.is_file(), f"plan missing: {TEARPROOF_PLAN}"
+    plan_lines = TEARPROOF_PLAN.read_text(encoding="utf-8", errors="replace").splitlines()
+    assert CENSUS_JOURNAL_TEARPROOF, "the tearproof census must not be empty"
+    for token, ruling_line, ruling_marker, _carriers in CENSUS_JOURNAL_TEARPROOF:
+        assert isinstance(token, str) and token, f"bad token: {token!r}"
+        assert 1 <= ruling_line <= len(plan_lines), (
+            f"ruling_line out of range for {token!r}: {ruling_line}"
+        )
+        lo = max(0, ruling_line - 1 - TEARPROOF_RULING_WINDOW)
+        hi = min(len(plan_lines), ruling_line - 1 + TEARPROOF_RULING_WINDOW)
+        window = "\n".join(plan_lines[lo:hi])
+        assert ruling_marker in window, (
+            f"the ruling marker for {token!r} is not within "
+            f"±{TEARPROOF_RULING_WINDOW} lines of plan line {ruling_line} "
+            f"(the plan drifted — re-derive the citation)"
+        )
+
+
+def test_journal_tearproof_tokens_present_in_carriers():
+    """Each of the six new halt tokens is PRESENT (substring) in at least
+    one of its designated production source files.  A token that is absent
+    from the implementation is a REAL FINDING (the implementation drifted
+    from the slice-2b contract) — it must NOT be weakened out of the
+    census."""
+    missing = []
+    for token, ruling_line, _marker, carriers in CENSUS_JOURNAL_TEARPROOF:
+        found = False
+        for src in carriers:
+            if token in _read(src):
+                found = True
+                break
+        if not found:
+            missing.append((token, ruling_line, carriers))
+    assert not missing, (
+        "slice-2b halt token absent from its designated carriers: " + repr(missing)
+    )

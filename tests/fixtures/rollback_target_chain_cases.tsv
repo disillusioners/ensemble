@@ -1,29 +1,56 @@
 # tests/fixtures/rollback_target_chain_cases.tsv — the D5 rollback-target
-# chain parity table (AC-D5-12, self-service-promote Wave 3).
+# chain parity table (AC-D5-12, self-service-promote Wave 3) + the SLICE 2b
+# extension (upgrade-journal-tearproof §3.5.2 D3 / C-1…C-6): the sidecar
+# (SIDE), the journal-history archive (R-ARCH) and the on-disk inference
+# (R-DISK) rungs, driven through resolver args 9-12.
 # TAB-separated; `#` lines are comments; `-` = ABSENT (JSON null / field
 # not written). Columns:
-#   name <TAB> target <TAB> live <TAB> capture <TAB> to <TAB> current <TAB> displaced <TAB> previous <TAB> expect_kind <TAB> expect_value <TAB> expect_source
+#   name <TAB> target <TAB> live <TAB> capture <TAB> to <TAB> current <TAB> displaced <TAB> previous <TAB> expect_kind <TAB> expect_value <TAB> expect_source <TAB> journal_readable <TAB> sidecar <TAB> arch <TAB> jquar
 # expect_kind: resolve|halt; expect_value = the version or the halt reason;
 # expect_source = the resolving rung (resolve rows only).
+# Columns 12-15 (the slice-2b extension — the SLICE 2B SHARED CONTRACT):
+#   journal_readable : "1" | "0" — the journal-parseability supply at the seam
+#   sidecar          : a compact facts-schema JSON object (NO tabs/newlines)
+#                      or "-" = absent.  The placeholder @NOW@ inside
+#                      started_at is substituted by the pack with a FRESH
+#                      ISO timestamp (now − 1h) at args-file build time, so
+#                      the row can never age out of the 24h window.
+#   arch             : same grammar as sidecar (the newest journal-history
+#                      archive's facts), "-" = absent.
+#   jquar            : the journal's quarantined set as CSV ("v1,v2") or
+#                      "-" = absent/empty.  R-DISK excludes these versions;
+#                      when the journal is readable the sidecar's
+#                      quarantined[] is checked against this set.
 # Resolved IDENTICALLY by lib.sh (_rollback_target_resolve), launcher.sh
 # (_js_rollback_target_resolve), and the Python resolver
 # (daemon/services/rollback_target_chain.py) — the pack
 # tests/packs/rollback_target_chain_parity_test.sh drives all three.
-# Fixture releases present: vA vB vC vD vE vT. NOT present: vZ.
+# Fixture releases present (with readable manifests; staged_at in the
+# manifest orders R-DISK): vA vB vC vD vE vT vX vG1 vG2 v0.32.9 v0.32.10
+# v1.2 v1.02.  NOT present: vZ.
+#   staged_at: vA=2026-01-01 vB=2026-02-01 vC=2026-03-01 vD=2026-04-01
+#              vE=2026-05-01 vT=2026-06-01 vG2=2026-06-25 vG1=2026-07-01
+#              v0.32.9 == v0.32.10 == 2026-06-10 (a TIE: the numeric
+#              field tie-break must rank v0.32.10 > v0.32.9)
+#              v1.2 == v1.02 == 2026-06-20 (a TIE that is numerically
+#              EQUAL at every field: the unbreakable-tie halt)
+#              vX carries NO staged_at (the dir-mtime fallback row)
+#   rollback_safe: vG1=false (the manifest-gate row — resolved, never
+#              filtered, never slid past); every other release true.
 # r0-wins-over-all: a VALID capture (R0) resolves OVER every conflicting
 # lower rung (clarification (i) — short-circuit; R2/R3/R4 disagreement is
 # a resolved-over stale-field difference, never a halt).
-r0-wins-over-all	vT	vT	vD	-	vC	vB	vA	resolve	vD	captured
+r0-wins-over-all	vT	vT	vD	-	vC	vB	vA	resolve	vD	captured	1	-	-	-
 # lost-capture / new-format-absent: no capture ⇒ the documented fall-
 # through disposition — R2==R3 agree ⇒ resolved at the current rung.
-lost-capture-fall-through	vT	vT	-	-	vB	vB	vB	resolve	vB	current
+lost-capture-fall-through	vT	vT	-	-	vB	vB	vB	resolve	vB	current	1	-	-	-
 # AC-D5-4: no capture + current ≠ displaced (both valid) ⇒ halt, never a
 # wrong rollback; the txn stays OPEN.
-no-capture-conflict-halt	vT	vT	-	-	vC	vB	vA	halt	rollback_target_ambiguous	-
+no-capture-conflict-halt	vT	vT	-	-	vC	vB	vA	halt	rollback_target_ambiguous	-	1	-	-	-
 # F3: present-but-invalid R0 ⇒ HALT capture_invalid — NEVER fall through.
-present-invalid-r0-eq-target	vT	vT	vT	-	vC	vB	vA	halt	capture_invalid	-
-present-invalid-r0-missing-dir	vT	vT	vZ	-	vC	vB	vA	halt	capture_invalid	-
-present-invalid-r0-eq-live-link	vT	vB	vB	-	vC	vB	vA	halt	capture_invalid	-
+present-invalid-r0-eq-target	vT	vT	vT	-	vC	vB	vA	halt	capture_invalid	-	1	-	-	-
+present-invalid-r0-missing-dir	vT	vT	vZ	-	vC	vB	vA	halt	capture_invalid	-	1	-	-	-
+present-invalid-r0-eq-live-link	vT	vB	vB	-	vC	vB	vA	halt	capture_invalid	-	1	-	-	-
 # CYCLE-2 MAJOR-1 (2026-11-20): a NUMERIC or `none` capture token folds
 # ABSENT at ALL THREE resolvers (the ruling's "treated ABSENT by all
 # three" premise — the python _clean non-string fold; the shell seams
@@ -32,24 +59,131 @@ present-invalid-r0-eq-live-link	vT	vB	vB	-	vC	vB	vA	halt	capture_invalid	-
 # to this class (all-text fixtures) while the pre-fix shells HALTED
 # capture_invalid — these rows pin the fold: resolution falls through to
 # the R2 current rung exactly as the python resolver does.
-r0-numeric-capture-folded-absent	vT	vT	123	-	vB	vB	vB	resolve	vB	current
-r0-exponent-capture-folded-absent	vT	vT	1.5e-3	-	vB	vB	vB	resolve	vB	current
-r0-boolean-capture-folded-absent	vT	vT	true	-	vB	vB	vB	resolve	vB	current
-r0-none-capture-folded-absent	vT	vT	none	-	vB	vB	vB	resolve	vB	current
+r0-numeric-capture-folded-absent	vT	vT	123	-	vB	vB	vB	resolve	vB	current	1	-	-	-
+r0-exponent-capture-folded-absent	vT	vT	1.5e-3	-	vB	vB	vB	resolve	vB	current	1	-	-	-
+r0-boolean-capture-folded-absent	vT	vT	true	-	vB	vB	vB	resolve	vB	current	1	-	-	-
+r0-none-capture-folded-absent	vT	vT	none	-	vB	vB	vB	resolve	vB	current	1	-	-	-
 # AC-D5-7 (first half): a VALID to= disagreeing with a VALID R0 ⇒ halt.
-r1-valid-conflicts-r0	vT	vT	vD	vA	vC	vB	vA	halt	rollback_target_ambiguous	-
+r1-valid-conflicts-r0	vT	vT	vD	vA	vC	vB	vA	halt	rollback_target_ambiguous	-	1	-	-	-
 # AC-D5-7 (second half): a to= failing VALID (== target / missing dir) is
 # treated as ABSENT — never a candidate, never a halt (F5).
-r1-eq-target-treated-absent	vT	vT	vD	vT	vC	vB	vA	resolve	vD	captured
-r1-missing-dir-treated-absent	vT	vT	vD	vZ	vC	vB	vA	resolve	vD	captured
+r1-eq-target-treated-absent	vT	vT	vD	vT	vC	vB	vA	resolve	vD	captured	1	-	-	-
+r1-missing-dir-treated-absent	vT	vT	vD	vZ	vC	vB	vA	resolve	vD	captured	1	-	-	-
 # R1 resolves when R0 is absent (the daemon's request nominates a valid
 # destination; the launcher never invents one).
-r1-resolves-when-r0-absent	vT	vT	-	vE	vC	vB	vA	resolve	vE	requested
+r1-resolves-when-r0-absent	vT	vT	-	vE	vC	vB	vA	resolve	vE	requested	1	-	-	-
 # R2 == target (the stale post-flip current) ⇒ INVALID ⇒ falls to R3.
-stale-current-eq-target-falls-to-r3	vT	vT	-	-	vT	vB	vA	resolve	vB	displaced
+stale-current-eq-target-falls-to-r3	vT	vT	-	-	vT	vB	vA	resolve	vB	displaced	1	-	-	-
 # R4 (journal.previous, G1) is the last rung.
-only-previous-remains	vT	vT	-	-	-	-	vA	resolve	vA	previous
+only-previous-remains	vT	vT	-	-	-	-	vA	resolve	vA	previous	1	-	-	-
 # R4 null ⇒ the mapped EXISTING halt ("journal has no previous release").
-no-candidate-no-previous	vT	vT	-	-	-	-	-	halt	no_previous_release	-
+no-candidate-no-previous	vT	vT	-	-	-	-	-	halt	no_previous_release	-	1	-	-	-
 # R4 == target ⇒ the same halt (never roll back onto the failed target).
-r4-eq-target-halts	vT	vT	-	-	-	-	vT	halt	no_previous_release	-
+r4-eq-target-halts	vT	vT	-	-	-	-	vT	halt	no_previous_release	-	1	-	-	-
+# ═══════════════════════════════════════════════════════════════════════
+# SLICE 2b — the SIDE / R-ARCH / R-DISK rungs (plan §3.5.2 C-2 rung order,
+# C-3 R-DISK last-rung, C-5 target-gates survive, §3.5.1d consistency).
+#
+# READABLE + SIDECAR: the sidecar is CONSISTENCY-ONLY (never a source —
+# C-5 "when the journal parses, the supply set is UNCHANGED").
+# sidecar consistent with the R0 capture ⇒ R0 short-circuits as today.
+sidecar-r-consistent-resolves-r0	vT	vT	vD	-	vC	vB	vA	resolve	vD	captured	1	{"run_id":"r-cons","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	-	-
+# sidecar fact (captured_previous) disagreeing with the journal's capture
+# ⇒ HALT sidecar_conflict (§3.5.2 conflict handling, ruling C-2).
+sidecar-r-conflict-halt	vT	vT	vD	-	vC	vB	vA	halt	sidecar_conflict	-	1	{"run_id":"r-c","target":"vT","captured_previous":"vE","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	-	-
+# §3.5.1d: the sidecar's quarantined[] vs the journal's quarantined set —
+# a disagreement ⇒ HALT sidecar_conflict (never "prefer the larger set").
+sidecar-quar-disagreement-halt	vT	vT	vD	-	vC	vB	vA	halt	sidecar_conflict	-	1	{"run_id":"r-q","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":["vA"]}	-	vB
+# run_ids present and DIFFERENT (sidecar vs archive facts) ⇒ the sidecar
+# is STALE ⇒ DISCARDED (stderr notice), never a halt: the journal rungs
+# decide (expectation UNCHANGED — R0 resolves captured).
+sidecar-runid-mismatch-readable-discarded	vT	vT	vD	-	vC	vB	vA	resolve	vD	captured	1	{"run_id":"r1","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	{"run_id":"r2","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	-
+#
+# UNREADABLE + SIDECAR: the SIDE rung (§3.5.2 SIDE — journal UNREADABLE
+# only).  Pointer identity first: live ∈ {facts.target,
+# facts.captured_previous, facts.displaced_version} ⇒ THIS txn.
+# live == target ⇒ FLIPPED; candidate = captured_previous, else displaced.
+sidecar-valid-flipped	vT	vT	-	-	-	-	-	resolve	vB	sidecar	0	{"run_id":"r-side","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-	-
+# live == displaced_version ⇒ UNFLIPPED; candidate = captured_previous
+# (vB, valid) — resolve at the sidecar rung.
+sidecar-unflipped-displaced-candidate	vT	vE	-	-	-	-	-	resolve	vB	sidecar	0	{"run_id":"r-u","target":"vT","captured_previous":"vB","displaced_version":"vE","started_at":"@NOW@","quarantined":[]}	-	-
+# candidate == live (displaced vE IS live) ⇒ INVALID ⇒ halt
+# no_previous_release (never repoint live onto itself).
+sidecar-candidate-eq-live-halt	vT	vE	-	-	-	-	-	halt	no_previous_release	-	0	{"run_id":"r-n","target":"vT","captured_previous":null,"displaced_version":"vE","started_at":"@NOW@","quarantined":[]}	-	-
+# R0 (the in-memory capture) evaluated AS TODAY when unreadable; a VALID
+# R0 ≠ the sidecar candidate ⇒ HALT sidecar_conflict.
+sidecar-vs-r0-conflict	vT	vT	vD	-	-	-	-	halt	sidecar_conflict	-	0	{"run_id":"r-s0","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-	-
+# R0 VALID and == the sidecar candidate ⇒ resolve at the CAPTURED rung
+# (R0 outranks SIDE — the in-memory capture is this run's own evidence).
+sidecar-r0-agrees-resolves-captured	vT	vT	vB	-	-	-	-	resolve	vB	captured	0	{"run_id":"r-s0","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-	-
+# POINTER IDENTITY: live ∉ {target, captured_previous, displaced_version}
+# ⇒ the sidecar describes a DIFFERENT txn ⇒ HALT sidecar_foreign
+# (§3.5.1d on-disk pointer consistency — the rule that survives a torn
+# journal; G12: never resolve a different target silently).
+sidecar-pointer-foreign	vT	vE	-	-	-	-	-	halt	sidecar_foreign	-	0	{"run_id":"r-f","target":"vT","captured_previous":"vB","displaced_version":"vD","started_at":"@NOW@","quarantined":[]}	-	-
+# AGE BOUND: started_at older than 24h ⇒ DISCARD (fall through, never
+# blocking) ⇒ R-ARCH supplies: archive facts valid ⇒ resolve archive.
+sidecar-age-expired-arch-resolves	vT	vT	-	-	-	-	-	resolve	vD	archive	0	{"run_id":"r-old","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"2025-06-01T00:00:00Z","quarantined":[]}	{"run_id":"r-arch","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-
+# the sidecar is present but its `quarantined` key is ABSENT ⇒ the
+# quarantine state is UNKNOWN ⇒ HALT sidecar_unknown (fail closed, C-1).
+sidecar-missing-quarantined-key	vT	vT	-	-	-	-	-	halt	sidecar_unknown	-	0	{"run_id":"r-noq","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@"}	-	-
+# candidate invalid (vZ has no release dir) ⇒ halt no_previous_release
+# (never fall through to inference on the strength of a named-but-gone
+# candidate).
+sidecar-candidate-missing-dir	vT	vT	-	-	-	-	-	halt	no_previous_release	-	0	{"run_id":"r-vz","target":"vT","captured_previous":"vZ","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-	-
+# run_id mismatch while unreadable (sidecar vs archive facts) ⇒ the
+# sidecar is STALE ⇒ discarded ⇒ R-ARCH resolves (G12: a stale sidecar
+# can never resolve a target).
+sidecar-runid-mismatch-unreadable-arch	vT	vT	-	-	-	-	-	resolve	vD	archive	0	{"run_id":"r1","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	{"run_id":"r2","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-
+#
+# R-ARCH (§3.5.2 — journal unreadable AND sidecar absent; AFTER the
+# sidecar, NEVER before it).
+r-arch-valid-resolves	vT	vT	-	-	-	-	-	resolve	vD	archive	0	-	{"run_id":"r-arch","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-
+# R-ARCH facts vs a VALID R0 ⇒ HALT archive_conflict (the R0-vs-source
+# disagreement class).
+r-arch-vs-r0-conflict	vT	vT	vB	-	-	-	-	halt	archive_conflict	-	0	-	{"run_id":"r-arch","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-
+# POINTER IDENTITY for the archive facts: live ∉ the fact set ⇒ HALT
+# archive_foreign.
+r-arch-pointer-foreign	vT	vE	-	-	-	-	-	halt	archive_foreign	-	0	-	{"run_id":"r-af","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-
+#
+# R-DISK (§3.5.2 C-3 — the LAST rung, not a peer: journal unreadable AND
+# sidecar absent AND no usable archive).  The jquar CSV shapes each row's
+# eligible set (the fixture dir is shared); live/target are excluded by
+# identity.  NEVER filtered on rollback_safe; NEVER slid to N-2.
+# exactly one eligible candidate ⇒ resolve disk.
+rdisk-one-candidate	vT	vC	-	-	-	-	-	resolve	vE	disk	0	-	-	vA,vB,vD,vX,vG1,vG2,v1.2,v1.02,v0.32.9,v0.32.10
+# zero eligible candidates ⇒ halt no_previous_release (G3′).
+rdisk-zero-candidates	vT	vC	-	-	-	-	-	halt	no_previous_release	-	0	-	-	vA,vB,vD,vE,vX,vG1,vG2,v1.2,v1.02,v0.32.9,v0.32.10
+# manifest staged_at → epoch DESC ordering: eligible {vD,vB,vA} ⇒ vD
+# (2026-04-01 > 02-01 > 01-01).
+rdisk-newest-by-staged-at	vT	vC	-	-	-	-	-	resolve	vD	disk	0	-	-	vE,vX,vG1,vG2,v1.2,v1.02,v0.32.9,v0.32.10
+# dir-mtime fallback: vX's manifest carries NO staged_at ⇒ its (newer)
+# dir mtime ranks it over vA's 2026-01 staged_at.
+rdisk-dir-mtime-fallback	vT	vC	-	-	-	-	-	resolve	vX	disk	0	-	-	vB,vD,vE,vG1,vG2,v1.2,v1.02,v0.32.9,v0.32.10
+# staged_at TIE + the numeric field tie-break: v0.32.10 > v0.32.9
+# (numeric fields compare numerically — the plan's own example).
+rdisk-numeric-tie-break	vT	vC	-	-	-	-	-	resolve	v0.32.10	disk	0	-	-	vA,vB,vD,vE,vX,vG1,vG2,v1.2,v1.02
+# staged_at TIE + numerically-EQUAL version fields (v1.2 vs v1.02) ⇒ the
+# tie survives the ordering ⇒ HALT rollback_target_ambiguous (G3′).
+rdisk-unbreakable-tie	vT	vC	-	-	-	-	-	halt	rollback_target_ambiguous	-	0	-	-	vA,vB,vD,vE,vX,vG1,vG2,v0.32.9,v0.32.10
+# the resolved candidate is rollback_safe=FALSE (vG1, the newest
+# staged_at): resolution is NOT permissibility — resolve vG1, NEVER a
+# silent slide to vG2/N-2.  The MANIFEST GATE (rollback.sh) owns the
+# refusal (gate leg in the pack).
+rdisk-unsafe-newest-never-slides	vT	vC	-	-	-	-	-	resolve	vG1	disk	0	-	-	vA,vB,vD,vX,v1.2,v1.02,v0.32.9,v0.32.10
+# R0 vs the R-DISK candidate disagreeing ⇒ HALT rollback_target_ambiguous
+# (two independent sources naming different releases — C-2 conflict).
+rdisk-vs-r0-ambiguous	vT	vC	vD	-	-	-	-	halt	rollback_target_ambiguous	-	0	-	-	vD,vE,vX,vG1,vG2,v1.2,v1.02,v0.32.9,v0.32.10
+# the quarantine exclusion actually excludes: eligible would be
+# {vD,vB} but vD is quarantined ⇒ vB resolves.
+rdisk-quarantined-excluded	vT	vC	-	-	-	-	-	resolve	vB	disk	0	-	-	vA,vD,vE,vX,vG1,vG2,v1.2,v1.02,v0.32.9,v0.32.10
+# R4 (`previous` = vA) is NEVER a supply source when the journal is
+# unreadable: vA is quarantined-away from R-DISK's eligible set, so the
+# ONLY way to answer vA would be the forbidden R4 consult.  The correct
+# answer resolves vB disk.  (The M-PY-R4 mutation flips exactly this row.)
+jread0-r4-previous-ignored	vT	vC	-	-	-	-	vA	resolve	vB	disk	0	-	-	vA,vD,vE,vX,vG1,vG2,v1.2,v1.02,v0.32.9,v0.32.10
+# SIDE precedes R-ARCH — NEVER the reverse (§3.5.2 rung order): both
+# present, fresh, agreeing run_ids, DIFFERENT candidates ⇒ the sidecar's
+# candidate wins (vB), not the archive's (vD).  (The M-ARCH mutation
+# flips exactly this row.)
+sidecar-precedes-arch	vT	vT	-	-	-	-	-	resolve	vB	sidecar	0	{"run_id":"r-both","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	{"run_id":"r-both","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-

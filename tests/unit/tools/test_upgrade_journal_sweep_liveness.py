@@ -470,3 +470,199 @@ class TestThreeSignalSweepPredicate:
         finally:
             sleeper.kill()
             sleeper.wait(timeout=5)
+
+
+# ── SLICE 2b — the closable-state invariant (plan §3.5.1c / §4 G10) ────────
+#
+# "NO OPEN TXN MAY DEPEND ON A JOURNAL THAT CANNOT BE PARSED": the closer
+# parked on a TORN ledger must close the txn OUT-OF-BAND from the sidecar
+# (`_closer_close_out_of_band` — the torn branch merges into
+# `journal_unreadable_closed_out_of_band` / `journal_unreadable_halt`).
+# These tests EXTEND the liveness pack; the pre-existing classes above are
+# untouched.
+
+
+class TestCloserClosableOutOfBand:
+    """The closer's out-of-band close path (slice 2b, plan §3.5.1c (ii)).
+
+    FIXTURE: a flipped promote txn whose journal is TORN and whose
+    sidecar (`releases/rollback.facts.json`) carries the txn facts.  The
+    invariant: the close NEVER needs the journal to parse, and the torn
+    journal is left BYTE-UNCHANGED."""
+
+    def _make_flipped_install(self, tmp_path: Path) -> tuple[Path, Path]:
+        import json as _json
+
+        from daemon.tools import upgrade_journal as uj
+
+        install = tmp_path / "install"
+        rel = install / "releases"
+        rel.mkdir(parents=True)
+        for v in ("vB", "vC", "vT"):
+            vdir = rel / v
+            vdir.mkdir()
+            (vdir / "manifest.json").write_text(
+                _json.dumps(
+                    {
+                        "manifest_version": "1.0.0",
+                        "binary_version": v,
+                        "rollback_safe": True,
+                    }
+                ),
+                encoding="utf-8",
+            )
+        # live == target ⇒ the FLIPPED frame
+        os.symlink("releases/vT", install / "current")
+        state = rel / "state.json"
+        state.write_text(
+            _json.dumps(
+                {
+                    "current": "vT",
+                    "previous": "vB",
+                    "in_flight": {
+                        "kind": "promote",
+                        "target": "vT",
+                        "run_id": "r-oob",
+                        "started_at": "2026-12-01T00:00:00Z",
+                        "flipped": True,
+                        "displaced_version": "vC",
+                    },
+                    "rollback_window_count": {"24h": 0, "window_start": None},
+                    "cooldown_until": None,
+                    "quarantined": [],
+                    "history": [],
+                },
+                separators=(",", ":"),
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        uj.write_rollback_facts(
+            install,
+            {
+                "captured_previous": "vB",
+                "displaced_version": "vC",
+                "target": "vT",
+                "run_id": "r-oob",
+                "started_at": uj.now_iso(),
+                "quarantined": [],
+            },
+        )
+        return install, state
+
+    def _tear(self, state: Path) -> bytes:
+        before = state.read_bytes()
+        torn = before[: len(before) // 2]
+        state.write_bytes(torn)
+        return torn
+
+    def test_torn_ledger_valid_sidecar_closes_out_of_band(
+        self, tmp_path: Path
+    ) -> None:
+        """The out-of-band path FIRES: action=closed_out_of_band, the
+        journal bytes are UNCHANGED, the sidecar carries the closure."""
+        import asyncio
+        import json as _json
+
+        from daemon.services import upgrade_journal_sweep as svc
+        from daemon.tools import upgrade_journal as uj
+
+        install, state = self._make_flipped_install(tmp_path)
+        before = self._tear(state)
+        sweep = svc.UpgradeJournalSweepService(
+            install,
+            reconcile_interval_seconds=86400,
+            reaper_timeout_seconds=60,
+            manager=None,
+        )
+        merged = asyncio.run(sweep.sweep_serving_green_closer())
+        assert merged.get("action") == "closed_out_of_band", merged
+        assert (
+            merged.get("reason") == "journal_unreadable_closed_out_of_band"
+        ), merged
+        # the journal is TORN and BYTE-UNCHANGED — the close never needed it
+        assert state.read_bytes() == before
+        # the sidecar now carries the closure (the out-of-band record)
+        facts = uj.read_rollback_facts(install)
+        assert facts is not None
+        closure = facts.get("closure")
+        assert isinstance(closure, dict)
+        assert closure.get("verdict") in uj.ROLLBACK_FACTS_VERDICTS
+        assert closure.get("requested") in uj.ROLLBACK_FACTS_REQUESTS
+        assert closure.get("actor") == (
+            "upgrade_journal_sweep._closer_close_out_of_band"
+        )
+
+    def test_torn_ledger_sidecar_absent_halts_for_human(
+        self, tmp_path: Path
+    ) -> None:
+        """Sidecar ABSENT + a torn journal ⇒ halt_for_human (§3.5.1c (iii))
+        — never a silent "assume no txn"."""
+        import asyncio
+
+        from daemon.services import upgrade_journal_sweep as svc
+
+        install, state = self._make_flipped_install(tmp_path)
+        # remove the sidecar — the case (iii) state
+        (install / "releases" / "rollback.facts.json").unlink()
+        self._tear(state)
+        sweep = svc.UpgradeJournalSweepService(
+            install,
+            reconcile_interval_seconds=86400,
+            reaper_timeout_seconds=60,
+            manager=None,
+        )
+        merged = asyncio.run(sweep.sweep_serving_green_closer())
+        assert merged.get("action") == "halt_for_human", merged
+        assert merged.get("reason") == "journal_unreadable_halt", merged
+        assert merged.get("detail") == "sidecar_missing", merged
+
+    def test_out_of_band_verdict_mapping(self, tmp_path: Path) -> None:
+        """The verdict → requested mapping on the direct seam:
+        unhealthy ⇒ requested=rollback (resolved from the facts); green and
+        unobserved ⇒ requested=none — NEVER an authored rollback on an
+        unprovable verdict."""
+        from daemon.services import upgrade_journal_sweep as svc
+        from daemon.tools import upgrade_journal as uj
+
+        def torn_case(verdict: str | None, live: str = "vT"):
+            install, state = self._make_flipped_install(tmp_path / f"i-{verdict}-{live}")
+            if live != "vT":
+                # re-point the live link for the UNFLIPPED frame
+                (install / "current").unlink()
+                os.symlink(f"releases/{live}", install / "current")
+            self._tear(state)
+            sweep = svc.UpgradeJournalSweepService(
+                install,
+                reconcile_interval_seconds=86400,
+                reaper_timeout_seconds=60,
+                manager=None,
+            )
+            res = sweep._closer_close_out_of_band(
+                install, read_err=uj.JournalTorn("torn"), verdict=verdict
+            )
+            facts = uj.read_rollback_facts(install) or {}
+            return res, facts.get("closure") or {}
+
+        res, closure = torn_case("unhealthy")
+        assert res.get("action") == "closed_out_of_band"
+        assert closure.get("verdict") == "unhealthy"
+        assert closure.get("requested") == "rollback"
+        assert closure.get("resolved_target") == "vB"  # captured_previous
+
+        res, closure = torn_case("green")
+        assert res.get("action") == "closed_out_of_band"
+        assert closure.get("requested") == "none"
+        assert closure.get("verdict") == "green"
+
+        res, closure = torn_case("unobserved")
+        assert res.get("action") == "closed_out_of_band"
+        assert closure.get("requested") == "none"
+        assert closure.get("verdict") == "unobserved"
+
+        # UNFLIPPED: live == captured_previous ⇒ verdict unflipped,
+        # requested none (the txn never flipped — nothing to undo)
+        res, closure = torn_case(None, live="vB")
+        assert res.get("action") == "closed_out_of_band"
+        assert closure.get("verdict") == "unflipped"
+        assert closure.get("requested") == "none"

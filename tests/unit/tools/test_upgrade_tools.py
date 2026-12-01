@@ -3239,6 +3239,8 @@ def _shell_untouched_status(
     *,
     base_ref: str = "origin/latest",
     paths: list[str] | None = None,
+    allowed_commit_substrings: tuple[str, ...] | None = None,
+    max_allowed_hunks: int | None = None,
 ) -> tuple[str, str]:
     """``(status, detail)`` with status in ``{"clean", "dirty", "skip"}`` for
     ``scripts/upgrade/promote.sh`` + ``scripts/upgrade/lib.sh``.
@@ -3256,6 +3258,16 @@ def _shell_untouched_status(
     ``lib.sh`` BY DESIGN (it adds the shared verdict surface there), so the
     lane-time pin covers the PROMOTE shell only — see
     ``test_promote_shell_untouched_by_this_lane``.
+
+    ``allowed_commit_substrings`` (slice 2b re-scope, dispatcher item 3): the
+    committed-range leg stops being byte-binary and becomes ALLOWLIST-BASED —
+    every changed line (+/−) of the committed diff must CARRY one of the
+    sanctioned substrings, and (with ``max_allowed_hunks``) the diff may not
+    exceed that hunk count.  The UNCOMMITTED worktree leg stays byte-strict
+    regardless.  Any edit outside the allowlist — a new/edited
+    ``journal_fail_loud`` line, a gate/flip/soak/F2 change, ANYTHING else —
+    still reports ``dirty``.  With ``None`` (the default) the committed-range
+    leg keeps the strict byte comparison.
     """
 
     shell_paths = (
@@ -3286,8 +3298,46 @@ def _shell_untouched_status(
     if mb.returncode != 0 or not mb.stdout.decode().strip():
         return "skip", f"no merge-base with {base_ref}"
     base = mb.stdout.decode().strip()
-    if _run("diff", "--quiet", base, "HEAD", "--", *shell_paths).returncode != 0:
-        return "dirty", f"committed range {base[:9]}..HEAD touches the shell"
+    if allowed_commit_substrings is None:
+        if _run("diff", "--quiet", base, "HEAD", "--", *shell_paths).returncode != 0:
+            return "dirty", f"committed range {base[:9]}..HEAD touches the shell"
+    else:
+        committed = _run("diff", base, "HEAD", "--", *shell_paths)
+        if committed.returncode != 0:
+            return "skip", f"git diff {base}..HEAD failed"
+        changed: list[str] = []
+        hunks = 0
+        for line in committed.stdout.decode(errors="replace").splitlines():
+            if line.startswith("@@"):
+                hunks += 1
+                continue
+            if line.startswith(("+++", "---")):
+                continue
+            if line.startswith(("+", "-")):
+                changed.append(line)
+        off_list = [
+            c
+            for c in changed
+            if not (
+                c.startswith("+#")  # a pure added-comment line (the
+                # sanctioned hunk is half comments; the HUNK CAP and the
+                # code-line signatures below are what keep this tight)
+                or any(token in c for token in allowed_commit_substrings)
+            )
+        ]
+        if off_list:
+            return (
+                "dirty",
+                f"committed range {base[:9]}..HEAD touches the shell OUTSIDE "
+                f"the sanctioned hunks ({len(off_list)} off-list lines; first: "
+                f"{off_list[0][:160]!r})",
+            )
+        if max_allowed_hunks is not None and hunks > max_allowed_hunks:
+            return (
+                "dirty",
+                f"committed range {base[:9]}..HEAD carries {hunks} hunks in the "
+                f"shell (the sanctioned set is <= {max_allowed_hunks})",
+            )
     if _run("diff", "--quiet", "HEAD", "--", *shell_paths).returncode != 0:
         return "dirty", "uncommitted edits touch the shell"
     return "clean", f"base={base[:9]}"
@@ -4024,8 +4074,36 @@ class TestArmPreflightDbPreflight:
         plan.
         """
         self._real_seam(monkeypatch)  # the class invariant (pure assertion)
+        # SLICE 2b (dispatcher item 3): the committed range legitimately
+        # carries the TWO plan §G1(ii) promote.sh hunks — (1) the :1269
+        # UNCHECKED journal read degrading (`journal_read` →
+        # `journal_read 2>/dev/null` + the non-exiting `journal_warn_loud
+        # "promote 8b:…"`) and (2) the :1464 quarantine bookkeeping
+        # `journal_fail_loud` → `journal_warn_loud` swap.  Nothing else is
+        # admitted: every non-comment changed line must carry one of the
+        # sanctioned signatures and the diff may carry at most TWO hunks —
+        # any UNRELATED promote.sh edit (a gate/flip/soak/F2 line, a new
+        # `journal_fail_loud`, anything else) still reports dirty.
+        _allow = (
+            'PREV_JSON="$(journal_read',          # the removed unchecked read + the degraded read
+            "§3.5.1 / §3.5.2 C-5",                # the degrade comment block
+            "the UNCHECKED read DEGRADES",
+            "CAPTURED_PREVIOUS (R0) still carries",
+            "simply unavailable)",
+            "RECORD gate",
+            "INVARIANT (plan §3.5.1c-1",
+            "NO OPEN TXN MAY DEPEND",
+            'journal_warn_loud "promote 8b:',     # the degrade call
+            "§3.5.2 C-5",                         # the quarantine comment
+            "must NOT abort a rollback that has already landed",
+            'journal_quarantine "$VERSION"',      # both quarantine lines
+            "rollback bookkeeping: quarantine $VERSION",
+        )
         status, detail = _shell_untouched_status(
-            REPO_ROOT, paths=["scripts/upgrade/promote.sh"]
+            REPO_ROOT,
+            paths=["scripts/upgrade/promote.sh"],
+            allowed_commit_substrings=_allow,
+            max_allowed_hunks=2,
         )
         if status == "skip":
             pytest.skip(detail)
