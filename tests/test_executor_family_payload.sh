@@ -149,15 +149,73 @@ fi
 # the list. A new executor script that nobody added to the list would ship
 # OUT of the payload — the exact "the family is what the list says" failure
 # this lane exists to close.
+#
+# The EXCEPTION is an EXPLICIT list of NON_SHIPPED siblings — checkout-side
+# tools that legitimately do NOT travel in the payload. It is enumerated one
+# entry per file (never a wildcard, never a directory glob), each annotated
+# with the commit that introduced it and WHY it does not ship. A new
+# unlisted file is still RED: the census keeps its anti-drift teeth.
+#
+#   scripts/upgrade/boot_smoke.sh
+#     commit d3051ad894 "fix(settings): opt-out DB/env-only
+#       wedge_notice_emission_enabled + fail-soft boot apply + boot-smoke gate"
+#     A PACKAGED-ARTIFACT boot smoke: devops/tester run it by hand against
+#     the staged artifact ("--binary <path>", per its own usage header and
+#     the PACKS.md `boot_smoke_v0319` row). It resolves its own repo root
+#     (SCRIPT_DIR/../..) and needs the checkout's config.yaml/agents, so it
+#     is a CHECKOUT-side tool — the payload carries no artifact to smoke and
+#     nothing in the shipped set sources or invokes it.
+#
+#   scripts/upgrade/pointer-alias-repair.sh
+#     commit 2e36aaa70 "fix(upgrade): relcur-m1 pointer lifecycle — own
+#       releases/current alias + eviction pin + repair CLI"
+#     An OPERATOR repair CLI for the LIVE install dir's releases/current
+#     alias (idempotent, operator-run by hand: it reads the live
+#     releases/state.json and probes the live /livez). The shipped set only
+#     NAMES it inside a warn string (lib.sh:5902, :5907) as the remedy to
+#     run — no shipped file sources or invokes it, and it needs the live
+#     install, not a payload.
+NON_SHIPPED_SIBLINGS="scripts/upgrade/boot_smoke.sh
+scripts/upgrade/pointer-alias-repair.sh"
+
+# (i) every REGULAR FILE in scripts/upgrade/ is in the family list OR in the
+#     explicit NON_SHIPPED allow-list. DIRECTORIES are skipped — an untracked
+#     __pycache__/ is not a shipped member and must not trip the census.
 _unlisted=""
 while IFS= read -r f; do
     [ -n "$f" ] || continue
     rel="scripts/upgrade/$f"
-    printf '%s\n' "$FAMILY_PATHS" | grep -qx "$rel" || _unlisted="$_unlisted $rel"
+    [ -f "$REPO_ROOT/$rel" ] || continue
+    printf '%s\n' "$FAMILY_PATHS" | grep -qx "$rel" && continue
+    printf '%s\n' "$NON_SHIPPED_SIBLINGS" | grep -qx "$rel" && continue
+    _unlisted="$_unlisted $rel"
 done <<EOF
 $(ls "$REPO_ROOT/scripts/upgrade" | sort)
 EOF
 assert_eq "no scripts/upgrade/ file is missing from the family list" "" "$_unlisted"
+
+# (ii) the allow-list CANNOT ROT: every NON_SHIPPED sibling still exists on
+#      disk (a renamed/removed file must fail loudly, not silently pass).
+_missing_nonshipped=""
+while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    [ -f "$REPO_ROOT/$rel" ] || _missing_nonshipped="$_missing_nonshipped $rel"
+done <<EOF
+$NON_SHIPPED_SIBLINGS
+EOF
+assert_eq "every NON_SHIPPED sibling still exists on disk" "" "$_missing_nonshipped"
+
+# (iii) the exclusion is DELIBERATE and PINNED: a NON_SHIPPED sibling must
+#       NOT be in the family list. If one ever starts shipping, this
+#       allow-list is stale and must be corrected — never silently widened.
+_leaked=""
+while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    printf '%s\n' "$FAMILY_PATHS" | grep -qx "$rel" && _leaked="$_leaked $rel"
+done <<EOF
+$NON_SHIPPED_SIBLINGS
+EOF
+assert_eq "no NON_SHIPPED sibling appears in the family list" "" "$_leaked"
 
 # ─── 2. the hermetic PAYLOAD fixture (the real shipping logic) ──────────────
 section "payload fixture (executor_family_install — the stage.sh path)"
