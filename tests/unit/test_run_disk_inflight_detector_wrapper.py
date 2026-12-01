@@ -432,9 +432,11 @@ def test_pinned_blob_is_the_blob_head_actually_runs():
     CANNOT pass silently.
 
     RED-FIRST PROOF (2026-12-01 close-out, this tree): a ONE-BYTE detector
-    change made THIS test go RED while
+    change made THIS test go RED on the working-tree leg while
     test_pinned_constants_are_real_and_verifiable stayed GREEN — that
-    contrast IS the finding.
+    contrast IS the finding (the old checks — ancestor-of-HEAD and
+    sha256(blob@pinned) — are BOTH blind to a detector that moved past its
+    pin).
 
     Also verifies — does not assume — that the THREE docstring sections
     designated as the Phase-2 handoff surface (DEDUPE CORRECTION /
@@ -442,6 +444,10 @@ def test_pinned_blob_is_the_blob_head_actually_runs():
     wrapper ACTUALLY EXECUTES (blob at the pinned commit).
     """
     import hashlib, subprocess as sp
+    detector_path = REPO_ROOT / ENSEMBLE_PINNED_PATH
+    # Leg 1 — COMMITTED drift (the original finding's exact shape): the pin
+    # said 7b7951c0… while HEAD's committed blob was 0c0048f0…; both old pin
+    # checks (ancestor-of-HEAD, sha256(blob@pinned)) stayed true throughout.
     head_blob = sp.run(
         ["git", "show", f"HEAD:{ENSEMBLE_PINNED_PATH}"],
         capture_output=True, text=True, cwd=str(REPO_ROOT),
@@ -449,11 +455,22 @@ def test_pinned_blob_is_the_blob_head_actually_runs():
     assert head_blob.returncode == 0, head_blob.stderr
     head_sha = hashlib.sha256(head_blob.stdout.encode()).hexdigest()
     assert head_sha == PINNED_BLOB, (
-        f"PIN DRIFT: the wrapper executes the blob pinned at PINNED_BLOB "
-        f"({PINNED_BLOB[:12]}…) but HEAD's detector blob is {head_sha[:12]}… — "
-        "the wrapper would run a STALE detector. Re-pin "
+        f"PIN DRIFT (committed): the wrapper executes the blob pinned at "
+        f"PINNED_BLOB ({PINNED_BLOB[:12]}…) but HEAD's detector blob is "
+        f"{head_sha[:12]}… — the wrapper would run a STALE detector. Re-pin "
         "ENSEMBLE_PINNED_COMMIT_SHA / ENSEMBLE_PINNED_BLOB_SHA256 (wrapper "
         "+ this file's constants) to the commit that carries the new blob."
+    )
+    # Leg 2 — IN-FLIGHT drift: the WORKING TREE detector must still be the
+    # pinned blob, so a one-byte detector edit cannot sneak past this guard
+    # before its commit (this is also the red-first leg: a one-byte change
+    # turns the test RED on exactly this assertion).
+    worktree_sha = hashlib.sha256(detector_path.read_bytes()).hexdigest()
+    assert worktree_sha == PINNED_BLOB, (
+        f"PIN DRIFT (working tree): the detector on disk hashes "
+        f"{worktree_sha[:12]}… but the pin is {PINNED_BLOB[:12]}… — re-pin "
+        "the blob (+ commit) together with the detector change, or revert "
+        "the edit; the wrapper must never execute un-pinned bytes."
     )
     # the executed blob (at the pinned commit) must carry the Phase-2
     # handoff sections — the docstring IS part of the contract surface.
