@@ -1,6 +1,7 @@
 """Instance messaging service for sending and processing messages."""
 
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -1252,7 +1253,28 @@ async def compensate_dedup_hit(
     # lost the claim, so there is nothing to cancel.
     if masquerade and cancel_job_fn is not None:
         try:
-            cancelled = await cancel_job_fn(real_job_id)
+            # sched-fire-watch F1 (leader adjudication 2026-12-01 @
+            # 06ea33c33): the fallback row's cancellation is NOT an
+            # outcome — it is the disposal of a phantom re-insert that
+            # carries OUR mint. Notifying its "cancelled" terminal event
+            # would claim the creator's watch row (keyed on that SAME id
+            # — the masquerade re-insert binds the caller's mint) and
+            # revive the creator for a fire that never happened. Suppress
+            # the notify on THIS arm only; the kwarg is passed ONLY when
+            # the callable's signature accepts it, so existing test
+            # doubles (and any other cancel callable) keep working.
+            cancel_kwargs: dict[str, Any] = {}
+            try:
+                if (
+                    "notify_watchers"
+                    in inspect.signature(cancel_job_fn).parameters
+                ):
+                    cancel_kwargs["notify_watchers"] = False
+            except (TypeError, ValueError):
+                # A signature-unreadable callable — keep the callee's
+                # default (True) rather than guessing.
+                cancel_kwargs = {}
+            cancelled = await cancel_job_fn(real_job_id, **cancel_kwargs)
             outcome["job_cancelled"] = bool(cancelled)
             if not cancelled:
                 logger.warning(
@@ -3860,6 +3882,10 @@ class InstanceMessagingService:
                 )
             fallback_masquerade = False
         dedup_hit: bool = genuine_dedup or fallback_masquerade
+        # sched-fire-watch F1 defaults: NO compensation ran ⇒ no arm to
+        # report (the constructor defaults on AsyncMessageResult).
+        result_dedup_arm: str | None = None
+        result_dedup_job_cancelled: bool = False
         if dedup_hit:
             _comp = await compensate_dedup_hit(
                 task_repo=getattr(self._manager, "_task_repo", None),
@@ -3886,6 +3912,22 @@ class InstanceMessagingService:
             # durable-evidence / taskless guards observe the cancelled
             # Task and fail the fire non-consumingly).
             job_id = _comp["job_id"]
+            # sched-fire-watch F1 (leader adjudication 2026-12-01 @
+            # 06ea33c33): REPORT the arm on the result so the scheduler's
+            # watch-settle can DROP the creator's watch on a masquerade
+            # (the fallback row is a phantom that was just cancelled — a
+            # watch left keyed on it revives the creator for a fire that
+            # never happened). Computed AFTER the deferred-path reset
+            # above: the deferred lane's deliberate terminal-bypass
+            # (DEC-18) resets ``fallback_masquerade`` to False and never
+            # compensates ⇒ ``dedup_arm`` stays None ⇒ the caller KEEPS
+            # its row (the fresh row IS the live delivery).
+            result_dedup_arm = (
+                "masquerade" if fallback_masquerade else "genuine"
+            )
+            result_dedup_job_cancelled = bool(
+                _comp.get("job_cancelled", False)
+            )
 
         # Snapshot queue capacity synchronously after the JobItem exists. The
         # newly-created item is still in the ``queued`` admission bucket, so it
@@ -4041,6 +4083,12 @@ class InstanceMessagingService:
             # different axis from the not-queued REASON; the two are
             # independent and must not be conflated.)
             not_queued_reason=ctx.not_queued_reason,
+            # sched-fire-watch F1 — the dedup arm this call's compensation
+            # took (None when none ran: no key, no hit, or the DEFERRED
+            # lane's deliberate terminal-bypass). NEVER a ``queued``
+            # derivative — the two axes are independent.
+            dedup_arm=result_dedup_arm,
+            dedup_job_cancelled=result_dedup_job_cancelled,
         )
 
     async def _amend_mission_anchor_at_delivery(

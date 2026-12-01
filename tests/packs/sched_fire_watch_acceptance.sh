@@ -2,7 +2,8 @@
 # sched-fire-watch acceptance pack (merge gate — NO xfail/skip parking).
 #
 # Runs the discriminating pins for the sched-fire-watch commission:
-#   tests/unit/services/test_schedule_fire_watch.py  (15 nodes)
+#   tests/unit/services/test_schedule_fire_watch.py  (23 nodes)
+#   (15 original + 8 revision-bounce pins F1-a..d / F2-a..d, sfw-fix-f1-f2)
 #
 # EXPECTED RED SEMANTICS (read before treating a red as a defect): the pins
 # target the SIBLING modules of the SAME commission —

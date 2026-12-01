@@ -71,6 +71,7 @@ __all__ = [
     "FireWatchArming",
     "arm_creator_watch",
     "repoint_creator_watch",
+    "settle_creator_watch",
 ]
 
 
@@ -411,3 +412,141 @@ async def repoint_creator_watch(
             exc,
         )
         return False
+
+
+async def settle_creator_watch(
+    manager: Any,
+    *,
+    arming: FireWatchArming | None,
+    enqueue_result: Any,
+) -> str:
+    """Settle the creator's watch against the substrate's enqueue answer.
+
+    The ONE post-enqueue repair BOTH scheduler lanes (direct
+    ``_route_via_job_queue`` AND deferred ``_defer_delivery``) run — they
+    cannot drift. The verdict is decided on the substrate's REPORTED dedup
+    arm (``AsyncMessageResult.dedup_arm``, F1 leader adjudication
+    2026-12-01 @ 06ea33c33), never on ``queued`` (a dispatch-confirmation
+    axis, never a dedup signal):
+
+    * ``"noop"``      — nothing was armed: there is no row and nothing to
+      repair.
+    * ``"repointed"`` — ``dedup_arm == "genuine"`` (or the legacy shape:
+      the returned job id differs from the armed id). The armed id is a
+      zombie on a dedup hit; the watch is RE-POINTED onto the AUTHORITATIVE
+      id via :func:`repoint_creator_watch` (POK job-lookup-01: key
+      follow-ups on the authoritative id, never the caller's).
+    * ``"dropped"``   — ``dedup_arm == "masquerade"``. The returned row was
+      a phantom fallback re-insert carrying OUR mint; the compensation has
+      already cancelled it, and a watch left keyed on that SAME id would
+      revive the creator for a fire that never happened (a spurious
+      ``[JOB_EVENT] cancelled``). The armed row is REMOVED. The drop keys
+      on the ARM — NOT on ``dedup_job_cancelled`` (an uncancellable
+      fallback row is still a phantom).
+    * ``"kept"``      — the armed id IS the live delivery (no dedup, or the
+      DEFERRED lane's deliberate terminal-bypass where ``dedup_arm`` is
+      None, DEC-18): the row stays.
+
+    The two arm verdicts are disjoint BY CONSTRUCTION: on the masquerade
+    arm the compensation rebinds the result's ``job_id`` onto the caller's
+    own mint (``_comp["job_id"] == local_job_id == the armed id``), so a
+    masquerade never takes the ids-differ leg.
+
+    NEVER raises: every step is guarded and a per-verdict counter is
+    bumped (``settle_noop`` / ``settle_kept`` / ``settle_repointed`` /
+    ``settle_dropped`` plus the failure reasons). A settle defect must
+    never flip a fire to FAILED.
+
+    Args:
+        manager: The instance manager (owns ``_watcher_repo``).
+        arming: The :class:`FireWatchArming` the lane armed with (or
+            ``None`` / a not-armed outcome).
+        enqueue_result: The substrate's ``AsyncMessageResult`` (or any
+            attribute-compatible double).
+
+    Returns:
+        Exactly one of ``"noop"`` | ``"kept"`` | ``"repointed"`` |
+        ``"dropped"``. On an internal failure the call downgrades to
+        ``"kept"`` (the armed row is left in place — a stale-but-harmless
+        row beats a mis-drop) and the failure is counted + logged.
+    """
+    creator: str | None = None
+    try:
+        if (
+            arming is None
+            or not getattr(arming, "armed", False)
+            or not getattr(arming, "job_id", None)
+        ):
+            _bump("settle_noop")
+            return "noop"
+
+        raw_creator = getattr(arming, "creator_instance_id", None)
+        creator = str(raw_creator).strip() if raw_creator is not None else None
+        armed_id = str(arming.job_id).strip()
+        raw_result_job_id = getattr(enqueue_result, "job_id", None)
+        result_job_id = (
+            str(raw_result_job_id).strip()
+            if raw_result_job_id is not None
+            else None
+        )
+        dedup_arm = getattr(enqueue_result, "dedup_arm", None)
+
+        # The repoint leg FIRST (the brief's verdict order): a masquerade
+        # hit carries result.job_id == the armed id (disjointness — see the
+        # docstring), so it can never take this leg; a genuine dedup or a
+        # bare ids-differ always means the armed id is a zombie.
+        if dedup_arm == "genuine" or result_job_id != armed_id:
+            await repoint_creator_watch(
+                manager,
+                creator_instance_id=creator,
+                stale_job_id=armed_id,
+                authoritative_job_id=result_job_id,
+            )
+            _bump("settle_repointed")
+            return "repointed"
+
+        if dedup_arm == "masquerade":
+            watcher_repo = getattr(manager, "_watcher_repo", None)
+            if watcher_repo is None:
+                # Fail-open: no repository ⇒ no row to remove (the verdict
+                # still describes the settle decision).
+                _bump("drop_no_watcher_repo")
+                logger.warning(
+                    "schedule_fire_watch: masquerade drop skipped — manager "
+                    "has no _watcher_repo (armed id %s)",
+                    armed_id[:8],
+                )
+            else:
+                try:
+                    await _call_repo(watcher_repo.remove_watch, armed_id, creator)
+                    _bump("settle_dropped")
+                    logger.info(
+                        "schedule_fire_watch: masquerade — dropped the "
+                        "creator's watch on the cancelled phantom fallback "
+                        "(armed id %s, creator %s)",
+                        armed_id[:8],
+                        (creator or "-")[:8],
+                    )
+                except Exception as drop_exc:  # noqa: BLE001 — best-effort
+                    _bump("drop_failed")
+                    logger.warning(
+                        "schedule_fire_watch: masquerade drop failed for "
+                        "armed id %s (best-effort; the row is harmless — "
+                        "its job is terminal): %s",
+                        armed_id[:8],
+                        drop_exc,
+                    )
+            return "dropped"
+
+        _bump("settle_kept")
+        return "kept"
+    except Exception as exc:  # noqa: BLE001 — the fire must never fail on a watch
+        reason = f"settle_exception:{type(exc).__name__}"
+        _bump(reason)
+        logger.warning(
+            "schedule_fire_watch: settle failed (%s) for creator %s: %s",
+            reason,
+            (creator or "-")[:8],
+            exc,
+        )
+        return "kept"

@@ -1884,7 +1884,9 @@ class JobQueueService:
         """
         return await asyncio.to_thread(self._repository.update, job_id, **updates)
     
-    async def cancel_job(self, job_id: str) -> bool:
+    async def cancel_job(
+        self, job_id: str, *, notify_watchers: bool = True
+    ) -> bool:
         """Cancel a job. Works for PENDING, PROCESSING, and FAILED states.
 
         For PROCESSING jobs with an alive instance, this cascades termination
@@ -1911,6 +1913,16 @@ class JobQueueService:
 
         Args:
             job_id: Job identifier.
+            notify_watchers: When True (the default), BOTH terminal
+                ``notify_watchers(job_id, "cancelled")`` sites fire —
+                byte-identical to the pre-flag behaviour for every
+                existing caller. Pass ``False`` ONLY when the cancelled
+                row is a PHANTOM whose cancellation is not an outcome
+                (the sched-fire-watch F1 masquerade compensation: the
+                fallback JobItem re-inserted under the caller's mint is
+                disposed, and notifying its "cancelled" event would claim
+                the creator's watch row and revive the creator for a fire
+                that never happened).
 
         Returns:
             True if cancelled successfully, False if job not found or
@@ -2006,7 +2018,11 @@ class JobQueueService:
                 # DemandState.CANCELLED).
                 await self._instance_manager.terminate_instance(instance_id)
                 # Job is now CANCELLED by instance_lifecycle, notify watchers
-                await self.notify_watchers(job.job_id, "cancelled")
+                # (skipped when the caller suppressed the notify — the F1
+                # masquerade compensation disposes a PHANTOM row whose
+                # cancellation is not an outcome).
+                if notify_watchers:
+                    await self.notify_watchers(job.job_id, "cancelled")
                 return True
             # else: instance already dead/terminal — fall through to atomic
             # repo.cancel_job which will handle PROCESSING -> CANCELLED.
@@ -2042,13 +2058,14 @@ class JobQueueService:
                 await asyncio.to_thread(self._repository.cancel_job, job.job_id)
             except ValueError:
                 return False
-        try:
-            await self.notify_watchers(job.job_id, "cancelled")
-        except Exception as e:
-            logger.warning(
-                "cancel_job: notify_watchers failed for %s: %s",
-                job.job_id[:8], e,
-            )
+        if notify_watchers:
+            try:
+                await self.notify_watchers(job.job_id, "cancelled")
+            except Exception as e:
+                logger.warning(
+                    "cancel_job: notify_watchers failed for %s: %s",
+                    job.job_id[:8], e,
+                )
         return True
 
     async def cleanup_non_terminal_jobs(self) -> dict[str, int]:

@@ -66,6 +66,7 @@ import asyncio
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from typing import Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -1057,3 +1058,539 @@ class TestScheduleFireWatchIdPassthrough:
             job_item = session.get(JobItem, result.job_id)
         assert job_item is not None
         assert job_item.job_id == result.job_id
+
+
+# ── F1/F2 revision bounce (sfw-fix-f1-f2, leader adjudication 2026-12-01) ────
+#
+# Line numbers cited below are at TREE 06ea33c33 (origin/latest b8189cd79 +
+# the docs-only HANDOFF commit) — re-derived for every hunk this file pins.
+
+def _counter_delta(sfw, key: str) -> tuple[int, Callable[[], int]]:
+    """A before/after reader for the module's per-verdict settle counters.
+
+    Returns ``(baseline, read_now)`` so a pin can assert the verdict the
+    call site took without reaching into its return value (the call sites
+    discard the verdict; the counter is its observable)."""
+    baseline = int(sfw._counter_snapshot().get(key, 0))
+
+    def read_now() -> int:
+        return int(sfw._counter_snapshot().get(key, 0)) - baseline
+
+    return baseline, read_now
+
+
+class _MasqueradeEnqueueManager(_FakeManager):
+    """The substrate reports the MASQUERADE arm (F1's defect shape).
+
+    The terminal-fallback re-inserted a fresh row carrying the CALLER's
+    mint (``job_id == work_id`` — the masquerade definition, tree
+    06ea33c33 instance_messaging.py:1134-1136) and the compensation ran
+    (``dedup_arm="masquerade"``) — the post-fix substrate REPORTS this on
+    the result (``AsyncMessageResult.dedup_arm``)."""
+
+    async def _record_enqueue(self, *args, **kwargs):
+        self.enqueue_calls.append(dict(kwargs))
+        work_id = kwargs.get("work_id")
+        return SimpleNamespace(
+            job_id=work_id or str(uuid.uuid4()),
+            message_id=str(uuid.uuid4()),
+            instance_id=kwargs.get("instance_id"),
+            status="queued",
+            dedup_arm="masquerade",
+            dedup_job_cancelled=True,
+        )
+
+
+class _GenuineDedupEnqueueManager(_FakeManager):
+    """The substrate reports a GENUINE dedup hit.
+
+    The atomic claim returned the PRE-EXISTING winner: the returned
+    ``job_id`` is a DIFFERENT (authoritative) id than the caller's mint
+    and ``dedup_arm="genuine"``."""
+
+    async def _record_enqueue(self, *args, **kwargs):
+        self.enqueue_calls.append(dict(kwargs))
+        return SimpleNamespace(
+            # The AUTHORITATIVE pre-existing JobItem — deliberately NOT the
+            # caller's work_id (that is what makes the arm genuine).
+            job_id=str(uuid.uuid4()),
+            message_id=str(uuid.uuid4()),
+            instance_id=kwargs.get("instance_id"),
+            status="queued",
+            dedup_arm="genuine",
+            dedup_job_cancelled=False,
+        )
+
+
+class _NoneArmEnqueueManager(_FakeManager):
+    """The substrate reports NO arm (``dedup_arm=None``).
+
+    The deferred lane's deliberate terminal-bypass shape (DEC-18): the
+    masquerade was observed but NOT compensated, so the fresh row IS the
+    live delivery and the result carries no arm."""
+
+    async def _record_enqueue(self, *args, **kwargs):
+        self.enqueue_calls.append(dict(kwargs))
+        work_id = kwargs.get("work_id")
+        return SimpleNamespace(
+            job_id=work_id or str(uuid.uuid4()),
+            message_id=str(uuid.uuid4()),
+            instance_id=kwargs.get("instance_id"),
+            status="queued",
+            dedup_arm=None,
+            dedup_job_cancelled=False,
+        )
+
+
+def _defer_adapter(
+    manager,
+    *,
+    creator: str | None,
+    source_id: str = "sfw-defer-pin",
+    defer_state: dict | None = None,
+) -> SchedulerAdapter:
+    """A real scheduler adapter wired for a DIRECT ``_defer_delivery`` call.
+
+    ``defer_state=None`` ⇒ the episode carrier reads EMPTY (no marker ⇒
+    the branch-(B) coalescing is skipped and the (C) enqueue runs). A
+    mapping double with ``get_instance_mapping ⇒ None`` is fine: the
+    deferred lane NEVER re-enters the mapper (architect §3.1)."""
+    config_body: dict = {
+        "interval_seconds": 3600,
+        "project_id": "test-project",
+        "agent": "./agents/developer",
+        "message": FIRE_MESSAGE,
+        "instance_mode": "reuse_instance",
+    }
+    if creator is not None:
+        config_body["creator_instance_id"] = creator
+    repo = _source_repo_double()
+    repo.get_source_config = MagicMock(
+        return_value=None if defer_state is None else SimpleNamespace(config=defer_state)
+    )
+    return SchedulerAdapter(
+        make_config(source_id, config_body),
+        AsyncMock(),
+        None,
+        source_repo=repo,
+        manager=manager,
+    )
+
+
+def _seed_job_item(
+    engine: Engine,
+    *,
+    job_id: str,
+    project_id: str,
+    message: str = "the phantom fallback row",
+) -> None:
+    """Seed a QUEUED ``JobItem`` row (the cancellable fallback shape).
+
+    ``admission_state`` defaults to QUEUED (the model default), so
+    ``JobQueueService.cancel_job`` routes through the atomic repo flip and
+    reaches its second ``notify_watchers`` site — the exact site the F1
+    masquerade compensation used to fire."""
+    with Session(engine) as session:
+        session.add(
+            JobItem(
+                job_id=job_id,
+                agent_id="developer",
+                agent_dir="/agents/developer",
+                message=message,
+                source="scheduler",
+                project_id=project_id,
+                job_type="message",
+            )
+        )
+        session.commit()
+
+
+class TestSettleMasqueradeDropsTheWatch:
+    """F1 — the masquerade arm must NOT reach the creator.
+
+    On the masquerade dedup arm the compensation CANCELS the orphan
+    fallback JobItem (which carries the CALLER's mint — the same id the
+    creator's watch is keyed on). Before the fix,
+    ``JobQueueService.cancel_job`` unconditionally notified the
+    "cancelled" terminal event, the claim-first notifier CLAIMED the
+    creator's watch row and delivered a spurious ``[JOB_EVENT]`` that
+    REVIVED a COMPLETED creator for a fire that never happened.
+    """
+
+    async def test_pin_f1_a_call_site_masquerade_drops_the_row(
+        self, watcher_repo, sfw_instances
+    ):
+        """F1-a (call-site): a fire whose substrate reports
+        ``dedup_arm="masquerade"`` leaves NO watch row afterwards.
+
+        Exercised THROUGH the real ``_route_via_job_queue`` call site (the
+        settle replaced the inline re-point block at tree 06ea33c33
+        scheduler.py:3486-3509). The fire's own delivery to the target is
+        UNCHANGED — the drop touches only the creator's subscription."""
+        sfw = _sfw_module()
+        manager = _MasqueradeEnqueueManager(watcher_repo=watcher_repo)
+        _, dropped_before = _counter_delta(sfw, "settle_dropped")
+
+        await _fire(manager, creator=CREATOR)
+
+        # The fire still delivered to the TARGET exactly once (the settle
+        # must not disturb the delivery).
+        deliveries = manager.scheduler_calls()
+        assert len(deliveries) == 1, (
+            f"the fire must still deliver exactly once, got {len(deliveries)}"
+        )
+        assert deliveries[0]["instance_id"] == RECIPIENT
+
+        # THE ACCEPTANCE: no watch row survives a masquerade fire — the
+        # armed row sat on the id of a row the compensation CANCELLED.
+        rows = _all_watch_rows(watcher_repo)
+        assert rows == [], (
+            "a masquerade fire must DROP the creator's watch (the armed id "
+            f"belongs to a cancelled phantom), got {rows}"
+        )
+        # The verdict is observable: the settle counter bumped.
+        assert dropped_before() == 1, (
+            "the call site must take the DROP verdict exactly once "
+            "(settle_dropped counter)"
+        )
+
+    async def test_pin_f1_b_behavioural_no_job_event_reaches_the_creator(
+        self, real_manager, sfw_engine
+    ):
+        """F1-b (the leader's BEHAVIOURAL pin): a REAL masquerade
+        compensation (real ``compensate_dedup_hit`` driving the REAL
+        ``JobQueueService.cancel_job`` over a REAL SQLite job repo) must
+        deliver NO ``[JOB_EVENT]`` to the creator.
+
+        Not a row check: the assertions are on the DELIVERED message (zero
+        ``message_queue`` rows for the creator), the creator's STATUS
+        (still COMPLETED — no revival), and the watch row (still PRESENT —
+        the claim-first notifier never claimed it). Then the settle DROPS
+        the row."""
+        from daemon.repositories.instance.repository import (
+            SQLModelInstanceRepository,
+        )
+        from daemon.repositories.job_queue.repository import JobRepository
+        from daemon.repositories.task.repository import TaskRepository
+        from daemon.services.instance_messaging import compensate_dedup_hit
+        from daemon.services.work_resolver import WorkResolverService
+
+        sfw = _sfw_module()
+        manager, project_id = real_manager
+
+        _seed_instance(
+            sfw_engine,
+            instance_id=CREATOR,
+            project_id=project_id,
+            status=InstanceStatus.COMPLETED.value,
+        )
+
+        arming = await sfw.arm_creator_watch(
+            manager,
+            schedule_config={"creator_instance_id": CREATOR},
+            recipient_instance_id=RECIPIENT,
+        )
+        assert arming.armed is True
+        armed_id = arming.job_id
+
+        # The orphan fallback JobItem: the masquerade re-inserted it bound
+        # to the CALLER's mint — the SAME id the watch is keyed on. QUEUED
+        # ⇒ cancellable ⇒ cancel_job reaches its notify site.
+        _seed_job_item(sfw_engine, job_id=armed_id, project_id=project_id)
+
+        job_service = manager._job_queue_service
+        job_service.set_watcher_repo(manager._watcher_repo)
+        job_service.set_work_resolver(
+            WorkResolverService(
+                TaskRepository(sfw_engine),
+                JobRepository(sfw_engine),
+                SQLModelInstanceRepository(sfw_engine),
+            )
+        )
+
+        outcome = await compensate_dedup_hit(
+            task_repo=None,
+            queue_repository=None,
+            phantom_task_id=None,
+            phantom_message_id=None,
+            real_job_id=armed_id,
+            local_job_id=armed_id,
+            cancel_job_fn=job_service.cancel_job,
+            masquerade=True,
+        )
+        # The cancel actually ran (the pin is non-vacuous: the suppressed
+        # notify is the one THIS compensation would have fired pre-fix).
+        assert outcome["job_cancelled"] is True, (
+            "the real cancel_job must have disposed the fallback row"
+        )
+
+        # (i) NO [JOB_EVENT] reached the creator.
+        assert _message_rows(sfw_engine, CREATOR) == [], (
+            "the spurious 'cancelled' [JOB_EVENT] reached the creator — "
+            "the masquerade compensation must SUPPRESS the watcher notify"
+        )
+        # (ii) the COMPLETED creator was NOT revived.
+        assert _instance_status(sfw_engine, CREATOR) == (
+            InstanceStatus.COMPLETED.value
+        ), (
+            "a phantom 'cancelled' event must NOT revive a COMPLETED creator"
+        )
+        # (iii) the claim-first notifier never CLAIMED the row (a claim is
+        # a DELETE — the row surviving proves no claim happened).
+        rows = _all_watch_rows(manager._watcher_repo)
+        assert [r.job_id for r in rows] == [armed_id], (
+            "the watch row must STILL be present after the compensation "
+            "(no claim, no delivery)"
+        )
+
+        # Then the settle DROPS it (drop on the ARM, not on
+        # dedup_job_cancelled).
+        verdict = await sfw.settle_creator_watch(
+            manager,
+            arming=arming,
+            enqueue_result=SimpleNamespace(
+                job_id=armed_id,
+                dedup_arm="masquerade",
+                dedup_job_cancelled=outcome["job_cancelled"],
+            ),
+        )
+        assert verdict == "dropped"
+        assert _all_watch_rows(manager._watcher_repo) == [], (
+            "after the settle the watch row must be ABSENT"
+        )
+
+    async def test_pin_f1_c_default_cancel_job_still_notifies(
+        self, real_manager, sfw_engine
+    ):
+        """F1-c (negative — against OVER-suppression): ``cancel_job``
+        with the DEFAULT flag still notifies a watcher on a
+        normally-cancelled job.
+
+        The flag is scoped to the masquerade compensation ONLY; every
+        existing caller (operator cancels, cleanup, cascade) keeps the
+        notify byte-identically: the delivered ``[JOB_EVENT]``, the
+        claim and the revival all still happen."""
+        from daemon.repositories.instance.repository import (
+            SQLModelInstanceRepository,
+        )
+        from daemon.repositories.job_queue.repository import JobRepository
+        from daemon.repositories.task.repository import TaskRepository
+        from daemon.services.work_resolver import WorkResolverService
+
+        manager, project_id = real_manager
+
+        _seed_instance(
+            sfw_engine,
+            instance_id=CREATOR,
+            project_id=project_id,
+            status=InstanceStatus.COMPLETED.value,
+        )
+        job_id = str(uuid.uuid4())
+        _seed_job_item(sfw_engine, job_id=job_id, project_id=project_id)
+        manager._watcher_repo.add_watch(job_id, CREATOR)
+
+        job_service = manager._job_queue_service
+        job_service.set_watcher_repo(manager._watcher_repo)
+        job_service.set_work_resolver(
+            WorkResolverService(
+                TaskRepository(sfw_engine),
+                JobRepository(sfw_engine),
+                SQLModelInstanceRepository(sfw_engine),
+            )
+        )
+
+        ok = await job_service.cancel_job(job_id)
+        assert ok is True, "the default cancel must succeed"
+
+        delivered = _message_rows(sfw_engine, CREATOR)
+        assert delivered, (
+            "the DEFAULT cancel_job must still notify a watcher — the flag "
+            "must not over-suppress normal cancellations"
+        )
+        assert "[JOB_EVENT]" in delivered[0].content
+        assert _instance_status(sfw_engine, CREATOR) == (
+            InstanceStatus.RUNNING.value
+        ), "the default cancel still revives the watching creator"
+        assert _all_watch_rows(manager._watcher_repo) == [], (
+            "the default cancel still claims the watch row (terminal event)"
+        )
+
+    async def test_pin_f1_d_deferred_terminal_bypass_keeps_the_row(
+        self, watcher_repo, sfw_instances
+    ):
+        """F1-d (deferred-lane terminal-bypass ⇒ KEPT): ``dedup_arm=None``
+        with ``result.job_id == armed id`` keeps the row.
+
+        The deferred lane's masquerade is deliberately NOT compensated
+        (DEC-18): the fresh row IS the live delivery, so the substrate
+        reports NO arm and the settle must NOT drop the creator's
+        subscription. Exercised through the real ``_defer_delivery``."""
+        sfw = _sfw_module()
+        manager = _NoneArmEnqueueManager(watcher_repo=watcher_repo)
+        _, kept_before = _counter_delta(sfw, "settle_kept")
+        _, dropped_before = _counter_delta(sfw, "settle_dropped")
+
+        adapter = _defer_adapter(manager, creator=CREATOR)
+        await adapter._defer_delivery(
+            "exec-defer-kept", RECIPIENT, "processing", "instance busy"
+        )
+
+        # The deferred enqueue carried the armed work id and reported NO
+        # arm (the _NoneArmEnqueueManager double IS the DEC-18 shape).
+        deliveries = manager.scheduler_calls()
+        assert len(deliveries) == 1
+        armed_work_id = deliveries[0].get("work_id")
+        assert armed_work_id, "the deferred lane must arm and pass work_id"
+
+        rows = _all_watch_rows(watcher_repo)
+        assert [r.job_id for r in rows] == [armed_work_id], (
+            "dedup_arm=None (deferred terminal-bypass) ⇒ the row is KEPT, "
+            f"got {rows}"
+        )
+        assert kept_before() == 1, "the verdict must be KEPT (settle_kept)"
+        assert dropped_before() == 0, (
+            "no drop may happen on the terminal-bypass shape"
+        )
+
+
+class TestDeferredLaneArmsUnderTheIdentityGate:
+    """F2 — the deferred lane arms the creator's watch.
+
+    Before the fix ``_defer_delivery`` passed no ``work_id`` and never
+    armed, so a ``reuse_instance`` mapping re-armed onto a DIFFERENT
+    instance lost its watch exactly when the creator was busy. The arm
+    mirrors the direct lane (:3460-3474 at tree 06ea33c33), placed after
+    the audit row and after the scrub refusal point, immediately before
+    the enqueue; timing and coalescing are byte-unchanged."""
+
+    async def test_pin_f2_a_deferred_fire_arms_one_row_on_the_work_id(
+        self, watcher_repo, sfw_instances
+    ):
+        """F2-a: creator ≠ deferral target, no marker ⇒ ONE row armed,
+        keyed on the work_id the enqueue RECEIVED."""
+        manager = _FakeManager(watcher_repo=watcher_repo)
+
+        adapter = _defer_adapter(manager, creator=CREATOR)
+        await adapter._defer_delivery(
+            "exec-defer-arm", RECIPIENT, "processing", "instance busy"
+        )
+
+        deliveries = manager.scheduler_calls()
+        assert len(deliveries) == 1, (
+            f"the deferred fire must enqueue exactly once, got {len(deliveries)}"
+        )
+        assert deliveries[0]["instance_id"] == RECIPIENT, (
+            "the deferral target must be UNCHANGED"
+        )
+        used_work_id = deliveries[0].get("work_id")
+        assert used_work_id, (
+            "the deferred enqueue MUST receive the armed work_id "
+            "(the id-passthrough seam, F2)"
+        )
+
+        rows = _all_watch_rows(watcher_repo)
+        assert len(rows) == 1, f"EXACTLY ONE watch row expected, got {len(rows)}"
+        assert rows[0].job_id == used_work_id, (
+            "the deferred watch must be keyed on the work_id the enqueue "
+            "received"
+        )
+        assert rows[0].instance_id == CREATOR
+        assert list(rows[0].watch_events) == list(ALL_TERMINAL_STATES)
+
+    async def test_pin_f2_b_self_alarm_deferral_arms_nothing(
+        self, watcher_repo, sfw_instances
+    ):
+        """F2-b (negative): creator == deferral target ⇒ NOTHING armed and
+        the enqueue receives NO work_id (the D2 identity gate, unchanged —
+        a self-echo wake is still a self-echo on the deferred lane)."""
+        manager = _FakeManager(watcher_repo=watcher_repo)
+
+        adapter = _defer_adapter(manager, creator=RECIPIENT)
+        await adapter._defer_delivery(
+            "exec-defer-self", RECIPIENT, "processing", "instance busy"
+        )
+
+        deliveries = manager.scheduler_calls()
+        assert len(deliveries) == 1, "the deferral still delivers to the caller"
+        assert deliveries[0].get("work_id") is None, (
+            "a self-alarm deferral must pass NO work_id (nothing armed)"
+        )
+        assert _all_watch_rows(watcher_repo) == [], (
+            "the D2 gate must keep the deferred self-alarm armless"
+        )
+
+    async def test_pin_f2_c_live_marker_coalesce_still_short_circuits(
+        self, watcher_repo, sfw_instances
+    ):
+        """F2-c (coalescing unchanged): a live marker + COALESCED ⇒ NO
+        enqueue ⇒ NO arm ⇒ NO row.
+
+        Branch (B) returns at tree 06ea33c33 scheduler.py:2469 BEFORE the
+        (C) enqueue — the arm sits AFTER that branch, so a fire 2+ with a
+        live marker can never mint a second watch (one watch per minted
+        deferred JobItem)."""
+        from daemon.sources.adapters.scheduler import _COALESCE_COALESCED
+
+        manager = _FakeManager(watcher_repo=watcher_repo)
+
+        adapter = _defer_adapter(
+            manager,
+            creator=CREATOR,
+            defer_state={
+                "_defer_message_id": "mid-live-marker",
+                "_defer_count": 3,
+                "_defer_gen": 2,
+                "_defer_since": "2026-12-01T00:00:00+00:00",
+            },
+        )
+        # The live-delivery predicate and the coalescing write are the two
+        # seams branch (B) consults — pinned at their TRUE/COALESCED
+        # verdicts (their own contracts are the prior commission's pins).
+        adapter._delivery_task_is_live = MagicMock(return_value=True)
+        adapter._coalesce_into = AsyncMock(return_value=_COALESCE_COALESCED)
+
+        outcome = await adapter._defer_delivery(
+            "exec-defer-coalesce", RECIPIENT, "processing", "instance busy"
+        )
+
+        assert outcome == adapter.FIRE_OUTCOME_DEFERRED_DURABLE, (
+            "the coalesced fire must keep its deferred-durable outcome"
+        )
+        assert manager.enqueue_message_job.await_count == 0, (
+            "a COALESCED fire must NOT enqueue — timing/coalescing unchanged"
+        )
+        assert _all_watch_rows(watcher_repo) == [], (
+            "a coalesced fire arms NOTHING (branch (B) returns before the arm)"
+        )
+
+    async def test_pin_f2_d_deferred_genuine_dedup_repoints(
+        self, watcher_repo, sfw_instances
+    ):
+        """F2-d: a deferred genuine dedup (the marker-miss fallback shape)
+        RE-POINTS the watch onto the authoritative job id."""
+        sfw = _sfw_module()
+        manager = _GenuineDedupEnqueueManager(watcher_repo=watcher_repo)
+        _, repointed_before = _counter_delta(sfw, "settle_repointed")
+
+        adapter = _defer_adapter(manager, creator=CREATOR)
+        await adapter._defer_delivery(
+            "exec-defer-genuine", RECIPIENT, "processing", "instance busy"
+        )
+
+        deliveries = manager.scheduler_calls()
+        assert len(deliveries) == 1
+        assert deliveries[0].get("work_id"), "the lane armed before the enqueue"
+
+        rows = _all_watch_rows(watcher_repo)
+        assert len(rows) == 1, (
+            f"the re-point is a MOVE, not an add: one row expected, got {rows}"
+        )
+        authoritative = deliveries[0]
+        assert rows[0].job_id != authoritative.get("work_id"), (
+            "the surviving row must be on the AUTHORITATIVE id, not the "
+            "stale armed id"
+        )
+        assert rows[0].instance_id == CREATOR
+        assert repointed_before() == 1, (
+            "the verdict must be REPOINTED (settle_repointed)"
+        )

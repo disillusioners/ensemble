@@ -2561,6 +2561,39 @@ Original scheduled task:
                 self.source_id,
             )
             return self._fire_outcome
+        # schedule-fire-watch (F2, leader adjudication 2026-12-01 @
+        # 06ea33c33): arm the CREATOR's terminal-event watch for the
+        # DEFERRED delivery under the SAME D2 identity gate as the direct
+        # lane (:3460-3474 shape) — self-alarm (creator == the deferral
+        # target) ⇒ nothing armed; a reuse_instance mapping re-armed onto
+        # a DIFFERENT instance ⇒ armed (the work runs elsewhere and the
+        # creator must learn the outcome). Placed AFTER the audit row and
+        # AFTER the scrub refusal point, IMMEDIATELY BEFORE the enqueue —
+        # the D7 ordering (the arm precedes the dispatch-bus notify that
+        # fires INSIDE enqueue). BINDING FENCES: the branch-(B) coalescing
+        # above is UNTOUCHED (a fire with a live marker still returns
+        # before this point ⇒ no enqueue ⇒ NO arm, NO row — one watch per
+        # minted deferred JobItem); key generation, metadata, the
+        # audit-row-first ordering, the scrub gate and every guard below
+        # are byte-unchanged; a watch defect must NEVER flip the fire to
+        # FAILED.
+        deferred_arming = None
+        try:
+            deferred_arming = await _schedule_fire_watch_mod.arm_creator_watch(
+                self._manager,
+                schedule_config=getattr(self.config, "config", None),
+                recipient_instance_id=instance_id,
+            )
+        except Exception as arm_exc:
+            logger.warning(
+                f"schedule fire-watch deferred arming skipped (fire "
+                f"continues): deferred_exec_id={deferred_exec_id}, "
+                f"error={arm_exc}"
+            )
+            deferred_arming = None
+        defer_enqueue_kwargs: dict = {}
+        if deferred_arming is not None and deferred_arming.armed:
+            defer_enqueue_kwargs["work_id"] = deferred_arming.job_id
         try:
             result = await self._manager.enqueue_message_job(
                 instance_id=instance_id,
@@ -2569,7 +2602,30 @@ Original scheduled task:
                 priority=self._priority,
                 metadata=metadata,
                 idempotency_key=key,
+                **defer_enqueue_kwargs,
             )
+            # sched-fire-watch (F2): settle the creator's watch against
+            # the substrate's answer through the SHARED helper — the SAME
+            # settle the direct lane runs (genuine dedup ⇒ re-point;
+            # masquerade ⇒ drop; otherwise ⇒ kept; the DEFERRED lane's
+            # deliberate terminal-bypass reports dedup_arm=None ⇒ the
+            # fresh row IS the live delivery ⇒ the row is KEPT). Runs
+            # BEFORE the durable-evidence lookup, in its own try/except,
+            # never-raise — the fire continues regardless.
+            if deferred_arming is not None:
+                try:
+                    await _schedule_fire_watch_mod.settle_creator_watch(
+                        self._manager,
+                        arming=deferred_arming,
+                        enqueue_result=result,
+                    )
+                except Exception as settle_exc:
+                    logger.warning(
+                        f"schedule fire-watch deferred settle skipped (fire "
+                        f"continues): deferred_exec_id={deferred_exec_id}, "
+                        f"armed_job_id={deferred_arming.job_id}, "
+                        f"error={settle_exc}"
+                    )
         except Exception as exc:  # noqa: BLE001 — the failure leg is terminal
             # L-1 consequence (a): the row completes FAILED, the one-shot is
             # NOT consumed, and the intent survives (re-arm).
@@ -3483,29 +3539,32 @@ Original scheduled task:
                 **enqueue_kwargs,
             )
 
-            # sched-fire-watch (D7 dedup arm): on a dedup hit the
-            # AUTHORITATIVE job id != the pre-generated id (F4) — the
-            # watch armed on the pre-generated id would be a zombie, so
-            # re-point it to the authoritative id and drop the stale row
-            # (the same repair job_create(watch=True) performs). One
-            # armed watch per fire; never-raise — the fire continues.
-            if (
-                arming is not None
-                and arming.armed
-                and getattr(result, "job_id", None) != arming.job_id
-            ):
+            # sched-fire-watch (D7 dedup arm — F1 settle): settle the
+            # creator's watch against the substrate's answer through the
+            # SHARED helper (schedule_fire_watch.settle_creator_watch):
+            #   * genuine dedup (authoritative id != armed id) ⇒ the watch
+            #     is re-pointed onto the authoritative id;
+            #   * masquerade (the compensation cancelled the phantom
+            #     fallback re-insert that carries OUR mint) ⇒ the watch is
+            #     DROPPED — a row keyed on the cancelled phantom would
+            #     revive the creator with a spurious [JOB_EVENT] for a
+            #     fire that never happened;
+            #   * otherwise ⇒ kept.
+            # The helper is never-raise; the try/except below is defence in
+            # depth (the fire continues regardless). One armed watch per
+            # fire.
+            if arming is not None:
                 try:
-                    await _schedule_fire_watch_mod.repoint_creator_watch(
+                    await _schedule_fire_watch_mod.settle_creator_watch(
                         self._manager,
-                        creator_instance_id=arming.creator_instance_id,
-                        stale_job_id=arming.job_id,
-                        authoritative_job_id=getattr(result, "job_id", None),
+                        arming=arming,
+                        enqueue_result=result,
                     )
-                except Exception as repoint_exc:
+                except Exception as settle_exc:
                     logger.warning(
-                        f"schedule fire-watch repoint skipped (fire continues): "
-                        f"execution_id={execution_id}, stale_job_id={arming.job_id}, "
-                        f"error={repoint_exc}"
+                        f"schedule fire-watch settle skipped (fire continues): "
+                        f"execution_id={execution_id}, armed_job_id={arming.job_id}, "
+                        f"error={settle_exc}"
                     )
 
             logger.info(
