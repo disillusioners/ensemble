@@ -59,12 +59,31 @@ A scoped row is LIVE (in flight) iff::
 * OWNER LIVENESS (the probe) — the bound instance:
     - ENGAGED (``running`` / ``waiting_children`` / ``idle`` / ``paused``) and
       fresh -> the owner is a LIVE lane;
-    - ENGAGED but STALE (age > --idle-grace-s) -> NOT live (it is not running
-      anything) — the APPROVED idle-grace notion, unchanged;
+    - ``paused`` -> LIVE WHATEVER THE STAMP SAYS: a paused instance's
+      ``last_activity_at`` FREEZES at pause time (no turns run while paused),
+      and the house's pattern is Pause-First-Then-Quiesce — a forgotten pause
+      is a VISIBLE, human-clearable lock (terminate the instance), the safe
+      direction.  Clearing the gate for it would be the false-negative class
+      (the sweep runs, and the paused lane runs its own pass on resume);
+    - ``running`` with a FROZEN stamp (older than ``--idle-grace-s``, the
+      PRE-EXISTING 6 h window — now load-bearing for non-terminal rows too,
+      NOT an invented window) -> DEAD: this is the house's wedge tell and the
+      13-hour blueprinter's REAL shape (POK
+      ``verify-01-never-started-detector``: running + zero checkpoints +
+      pending never-started TASK).  It is the ONE staleness-based exclusion
+      in the DEAD set — a DELIBERATE trade;
+    - ``waiting_children`` / ``idle`` with a stale stamp -> NOT positive
+      proof of death (a waiting_children owner may have children mid-pass; an
+      idle owner with a non-terminal row is a never-started shape) -> liveness
+      UNKNOWN -> the row COUNTS AS IN FLIGHT (fail closed) + a warning;
     - TERMINAL (``completed`` / ``terminated`` / ``error`` / ``failed``) -> the
       owner is DEAD: the row does NOT count;
     - the instance ROW IS ABSENT (the LEFT JOIN found nothing) -> the owner is
-      PROVABLY GONE: the row does NOT count;
+      PROVABLY GONE: the row does NOT count.  This rests on the candidate
+      query having SUCCEEDED (the owner data comes from the same
+      ``LEFT JOIN instances`` as the job rows, and ``instances.status`` is
+      ``NOT NULL``); a probe ERROR aborts the run instead, and the run then
+      produces NO verdict — the gate holds;
     - NOT ENGAGED (``waiting`` / ``queued``) -> the owner is not running
       anything: the row does NOT count;
     - UNREADABLE / UNRECOGNIZED -> liveness is UNKNOWN -> the row COUNTS AS
@@ -396,6 +415,11 @@ CANONICAL_STATUS_MAP = {
 #: ENGAGED set is the Leader ruling; TERMINAL_INSTANCE_STATES are the
 #: terminal counterpart.  ``paused`` is ENGAGED (it holds the claim).
 ENGAGED_INSTANCE_STATES = frozenset({"running", "waiting_children", "idle", "paused"})
+#: The two ENGAGED states the liveness probe treats SPECIALLY (members of
+#: :data:`ENGAGED_INSTANCE_STATES` — named here so the probe reads as prose,
+#: not as string literals; the vocabulary test pins the SET, not these names).
+INSTANCE_STATUS_RUNNING = "running"
+INSTANCE_STATUS_PAUSED = "paused"
 TERMINAL_INSTANCE_STATES = frozenset({"completed", "terminated", "error", "failed"})
 #: In the InstanceStatus enum but neither engaged nor terminal — an idle lane
 #: that is waiting for input / holding queued messages.  NOT live, and NOT an
@@ -902,9 +926,28 @@ def _owner_liveness(
     THE SAFETY DIRECTION (the gate suppresses a DESTRUCTIVE action): a FALSE
     POSITIVE blocks a sweep — safe, but a permanent lock; a FALSE NEGATIVE
     runs a destructive pass against a live lane — that is the incident.  So
-    this probe returns DEAD only on POSITIVE PROOF (the instance's own status
-    says it is over, or the instance row is GONE).  Anything it cannot read is
-    UNKNOWN — and UNKNOWN HOLDS the gate (fail closed).
+    this probe returns DEAD only on POSITIVE PROOF, and there are exactly
+    four DEAD reasons:
+
+    1. the instance's own status is TERMINAL (completed/terminated/error/
+       failed) — the lane is over;
+    2. the bound instance ROW IS ABSENT — the owner is provably gone.  This
+       rests on the candidate query having SUCCEEDED: the owner data comes
+       from the SAME ``LEFT JOIN instances`` as the job rows, so a row with a
+       bound ``instance_id`` and NO status can only mean "no such instance
+       row" (``instances.status`` is ``NOT NULL`` — see the schema-audit
+       trail).  A probe ERROR does not land here: it aborts the run, and the
+       run then produces NO verdict (the gate holds);
+    3. the instance status is a KNOWN NON-ENGAGED state (waiting/queued) —
+       it is not running anything;
+    4. the instance is ``running`` with a FROZEN stamp (older than the
+       PRE-EXISTING ``--idle-grace-s``) — the house's wedge tell, and the
+       13-hour blueprinter's real shape.  This is the ONE staleness-based
+       exclusion, and it is a DELIBERATE trade; the other ENGAGED states
+       (``paused``, ``waiting_children``, ``idle``) do NOT get it.
+
+    Anything the probe cannot read is UNKNOWN — and UNKNOWN HOLDS the gate
+    (fail closed).
     """
     if not row.instance_id:
         return OWNER_NONE, "no instance is bound to this row", None
@@ -920,6 +963,22 @@ def _owner_liveness(
     if status in TERMINAL_INSTANCE_STATES:
         return OWNER_DEAD, f"the owner instance status={status!r} is terminal", None
     if status in ENGAGED_INSTANCE_STATES:
+        # (A1) PAUSED — the owner holds the claim BY DESIGN, whatever its
+        #     stamp says.  A paused instance's ``last_activity_at`` FREEZES at
+        #     pause time (no turns run while paused; the stamp bumps only via
+        #     ActivityCallbackHandler), so a pause longer than the idle grace
+        #     is the NORMAL shape, NOT a dead lane.  The house's own pattern
+        #     is Pause-First-Then-Quiesce: a forgotten pause is a VISIBLE,
+        #     human-clearable lock (terminate the instance) — the safe
+        #     direction.  Clearing the gate for it would be the FALSE
+        #     NEGATIVE class: the sweep runs, and the paused lane runs its
+        #     own pass on resume.
+        if status == INSTANCE_STATUS_PAUSED:
+            return (
+                OWNER_LIVE,
+                "the owner instance is paused (it holds the claim by design)",
+                None,
+            )
         last_activity = _parse_iso(row.instance_last_activity_at)
         if last_activity is None:
             return (
@@ -930,10 +989,39 @@ def _owner_liveness(
             )
         age_s = (now - last_activity).total_seconds()
         if age_s > idle_grace_s:
+            if status == INSTANCE_STATUS_RUNNING:
+                # (A2) RUNNING + a FROZEN stamp -> DEAD.  This is the house's
+                #     wedge tell (a running instance whose stamp never moves)
+                #     and it IS the 13-hour blueprinter's real shape: the
+                #     instance existed, was not terminal, and its stamp had
+                #     not moved for 13 hours (the house's never-started
+                #     detector: "running + zero checkpoints + pending
+                #     never-started TASK" — POK
+                #     ``verify-01-never-started-detector`` /
+                #     ``wedge-detect-01-never-started-running``).
+                #     THE WINDOW IS THE PRE-EXISTING ``--idle-grace-s`` (6 h),
+                #     now load-bearing for NON-TERMINAL rows as well — NOT an
+                #     invented window.  This is the ONE exclusion in the DEAD
+                #     set that rests on staleness rather than on a terminal
+                #     status: it is a DELIBERATE trade, because a running
+                #     instance whose stamp never moves is not executing a
+                #     pass.  The other ENGAGED states do NOT get it (A3).
+                return (
+                    OWNER_DEAD,
+                    f"the owner instance is running with a frozen stamp "
+                    f"({int(age_s)}s > {idle_grace_s}s)",
+                    None,
+                )
+            # (A3) ``waiting_children`` / ``idle`` + a stale stamp is NOT
+            #     positive proof of death: a waiting_children owner may have
+            #     CHILDREN mid-pass, and an idle owner with a non-terminal row
+            #     is a never-started shape, not a dead one.  -> UNKNOWN ->
+            #     HOLD (fail closed) + a warning.
             return (
-                OWNER_DEAD,
-                f"the owner instance is engaged but stale ({int(age_s)}s > {idle_grace_s}s)",
-                None,
+                OWNER_UNKNOWN,
+                f"the owner instance status={status!r} has a stale stamp "
+                f"({int(age_s)}s > {idle_grace_s}s)",
+                f"{row.work_id[:8]}: stale {status!r} owner — liveness UNKNOWN (held)",
             )
         return (
             OWNER_LIVE,
@@ -2354,6 +2442,14 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
         # URL-with-credentials can never reach stdout (the stderr log is
         # scrubbed by ``log()``).  The exception TYPE is kept — the scrubbed
         # string stays informative.
+        # THE GATE HOLDS: a failed query produces NO verdict, so the empty
+        # ``in_flight`` must never be read as "no lane is running" (that
+        # would be the false-negative direction).  Say so explicitly.
+        warnings.append(
+            "the candidate/owner query FAILED — the gate is HELD: no verdict was "
+            "produced (in_flight is empty because nothing was read, NOT because "
+            "no lane is running)"
+        )
         emit({"disk_pct": pct, "sustained_pct": None, "in_flight": [], "action_needed": False,
               "error": safe_diagnostic(f"{type(exc).__name__}: {exc}", target.dsn),
               "db_target": target.name or None,

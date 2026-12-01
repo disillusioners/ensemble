@@ -620,26 +620,36 @@ def test_the_thirteen_hour_blueprinter_shape_does_not_hold_the_gate():
     revive it; it was cancelled by hand at 18:17Z.  Had it carried a typed
     kind, this detector would have held on it INDEFINITELY.
 
+    THE SHAPE THAT ACTUALLY OCCURRED (evidence: the house's own never-started
+    detector — POK ``verify-01-never-started-detector`` /
+    ``wedge-detect-01-never-started-running``: "never-started running row
+    (status=RUNNING, 0 checkpoint rows, a task pending with started_at NULL,
+    age over 45 min)"; plus the orchestrator's repro, where pause/resume was
+    ATTEMPTED, so the instance existed and was not terminal): the owner was a
+    **RUNNING instance with a FROZEN stamp**, not a dead or absent one.
+    Variant (e) below pins THAT shape; the dead/absent variants (a)-(c) are
+    kept because they are the neighbouring shapes the same rule must clear.
+
     'processing' is the LEGACY status of an 'active' admission state (see
     ``ADMISSION_TO_LEGACY_STATUS``) and the CANONICAL status of a running
     task — so the shape is pinned in BOTH vocabularies: the row's own state
     unrecognized ('processing') AND the valid admission value ('active').
-    What clears the row is the OWNER: dead, or absent (a never-started husk
-    older than the never-started window — the ONLY place an age ceiling may
-    stand in for the liveness probe).
+    What clears the row is the OWNER.
     """
     thirteen_hours = OWNER_NOW - timedelta(hours=13)
     # (a) the owner is GONE (the bound instance row is absent)
     row = _owner_row(
         admission_state="processing",
-        instance_status=None, instance_last_activity_at=None,
+        instance_status=None,
+        instance_last_activity_at=None,
         created_at=thirteen_hours.isoformat(),
     )
     assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
     # (b) the same shape in the VALID admission vocabulary ('active')
     row = _owner_row(
         admission_state="active",
-        instance_status=None, instance_last_activity_at=None,
+        instance_status=None,
+        instance_last_activity_at=None,
         created_at=thirteen_hours.isoformat(),
     )
     assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
@@ -659,6 +669,30 @@ def test_the_thirteen_hour_blueprinter_shape_does_not_hold_the_gate():
         work_id="blueprinter-husk", project_id=PROJECT, agent_id="leader",
         admission_state="active", instance_id=None, task_status="pending",
         created_at=thirteen_hours.isoformat(),
+    )
+    assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
+    # (e) THE SHAPE THAT ACTUALLY OCCURRED: a RUNNING owner whose stamp
+    #     never moved (the house's never-started-running wedge tell) with a
+    #     non-terminal job row -> the frozen stamp clears it.
+    row = _owner_row(
+        admission_state="active",
+        instance_status="running",
+        instance_last_activity_at=thirteen_hours.isoformat(),
+        created_at=thirteen_hours.isoformat(),
+    )
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is False, (
+        "the 13-hour shape — a running owner with a frozen stamp and a "
+        "non-terminal job row — must not hold the gate"
+    )
+    assert "frozen stamp" in verdict.reason
+    # (f) ... and the task evidence that came with it changes nothing
+    row = _owner_row(
+        admission_state="active",
+        instance_status="running",
+        instance_last_activity_at=thirteen_hours.isoformat(),
+        created_at=thirteen_hours.isoformat(),
+        task_status="pending",
     )
     assert detector.evaluate_liveness(row, now=OWNER_NOW).live is False
 
@@ -694,6 +728,214 @@ def test_a_live_row_still_suppresses_the_action(tmp_path, monkeypatch, capsys):
     assert payload["action_needed"] is False
     assert payload["relay_needed"] is False
     assert payload["suppression_reason"] == "cleanup_in_flight"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2026-12-01 ADJUDICATION — the DEAD set is narrowed to what carries POSITIVE
+# PROOF.  A stale stamp is proof of death ONLY for a ``running`` owner.
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_a_paused_owner_past_the_idle_grace_still_holds_the_gate(
+    tmp_path, monkeypatch, capsys
+):
+    """A.1 — a PAUSED owner holds the gate whatever its stamp says.
+
+    A paused instance's ``last_activity_at`` FREEZES at pause time (no turns
+    run while paused; the stamp bumps only via ActivityCallbackHandler), so a
+    pause longer than the idle grace is the NORMAL shape, not a dead lane.
+    The house's pattern is Pause-First-Then-Quiesce: a forgotten pause is a
+    VISIBLE, human-clearable lock (terminate the instance) — the safe
+    direction.  Clearing the gate for it would be the FALSE-NEGATIVE class:
+    the sweep runs, and the paused lane runs its own pass on resume.
+    """
+    thirteen_hours = OWNER_NOW - timedelta(hours=13)
+    row = _owner_row(
+        admission_state="active",
+        instance_status="paused",
+        instance_last_activity_at=thirteen_hours.isoformat(),
+        created_at=thirteen_hours.isoformat(),
+    )
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is True, "a paused owner holds the claim by design"
+    assert verdict.warning is None, (
+        "a paused owner is a clean LIVE, not an UNKNOWN hold — it must not "
+        "cry wolf on every hourly run"
+    )
+    # THE DISCRIMINATING LEG: a TERMINAL job row with a long-paused owner
+    # still HOLDS the claim.  (Without the exemption the paused owner would
+    # fall into the stale-UNKNOWN branch, and the terminal-job leg would
+    # read that as "not live" — so this leg is what proves the exemption is
+    # really there and not merely a stale-UNKNOWN hold in disguise.)
+    terminal_row = _owner_row(
+        admission_state="done",
+        instance_status="paused",
+        instance_last_activity_at=thirteen_hours.isoformat(),
+        created_at=thirteen_hours.isoformat(),
+    )
+    assert detector.evaluate_liveness(terminal_row, now=OWNER_NOW).live is True, (
+        "a paused owner holds the claim even after its job row went terminal"
+    )
+    # ... and at the GATE level it still suppresses the trigger
+    state = tmp_path / "state.json"
+    detector.write_state(str(state), {
+        "sampled_at": (OWNER_NOW - timedelta(minutes=10)).isoformat(),
+        "disk_pct": 99.0,
+    })
+    raw = _owner_fixture_row(
+        work_id="paused-owner", status="active", instance_status="paused",
+        instance_last_activity_at=thirteen_hours.isoformat(),
+        created_at=thirteen_hours.isoformat(),
+        messages=[{"role": "user", "content": "run it\n\nkind=disk-cleanup",
+                   "carriers": ["job_message"], "source_ids": ["paused-owner"]}],
+    )
+    monkeypatch.setattr(detector, "disk_usage_pct", lambda path: 99.0)
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state),
+         "--now", OWNER_NOW.isoformat(), "--threshold", "0", "--relay-threshold", "0"],
+        adapter=FixtureAdapter([raw]),
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["in_flight"], "a paused cleanup lane must still hold the gate"
+    assert payload["in_flight"][0]["kind"] == "disk"
+    assert payload["action_needed"] is False
+
+
+def test_a_running_owner_with_a_frozen_stamp_past_the_grace_is_not_in_flight():
+    """A.2 — a RUNNING owner with a FROZEN stamp is DEAD (the wedge tell).
+
+    This is the house's never-started shape — POK
+    ``verify-01-never-started-detector``: running + zero checkpoints + pending
+    never-started TASK aged > 45 min — and the 13-hour blueprinter's REAL
+    shape (the instance existed, was not terminal, and its stamp never
+    moved).  THE WINDOW IS THE PRE-EXISTING ``--idle-grace-s`` (6 h), now
+    load-bearing for NON-TERMINAL rows too — NOT an invented window.
+    """
+    thirteen_hours = OWNER_NOW - timedelta(hours=13)
+    row = _owner_row(
+        admission_state="active",
+        instance_status="running",
+        instance_last_activity_at=thirteen_hours.isoformat(),
+        created_at=thirteen_hours.isoformat(),
+    )
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is False
+    assert "frozen stamp" in verdict.reason
+    # the window is the PRE-EXISTING idle grace, not a new one
+    assert detector.DEFAULT_IDLE_GRACE_S == 6 * 3600
+    # ... and it is the STAMP that decides: a fresh running owner is live
+    fresh = _owner_row(admission_state="active", instance_status="running")
+    assert detector.evaluate_liveness(fresh, now=OWNER_NOW).live is True
+
+
+def test_a_stale_waiting_children_or_idle_owner_holds_the_gate():
+    """A.3 — a stale ``waiting_children`` / ``idle`` owner HOLDS the gate.
+
+    A stale stamp is NOT positive proof of death for these two states: a
+    ``waiting_children`` owner may have CHILDREN mid-pass, and an ``idle``
+    owner with a non-terminal row is a never-started shape, not a dead one.
+    So the liveness is UNKNOWN — and UNKNOWN HOLDS (fail closed), with a
+    warning naming the row.
+    """
+    thirteen_hours = OWNER_NOW - timedelta(hours=13)
+    for status in ("waiting_children", "idle"):
+        row = _owner_row(
+            admission_state="active",
+            instance_status=status,
+            instance_last_activity_at=thirteen_hours.isoformat(),
+            created_at=thirteen_hours.isoformat(),
+        )
+        verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+        assert verdict.live is True, f"a stale {status} owner must hold the gate"
+        assert verdict.warning and "stale" in verdict.warning
+
+
+def test_an_owner_probe_error_holds_the_gate_instead_of_clearing_it(
+    tmp_path, monkeypatch, capsys
+):
+    """C — a PROBE ERROR holds the gate; it never reads as "no lane running".
+
+    The owner data comes from the candidate query itself (ONE
+    ``LEFT JOIN instances``).  When that query ERRORS the detector produces NO
+    verdict: the run exits 2 with ``action_needed=false`` — the destructive
+    action is NOT signalled — and the payload says so in its warning (the
+    empty ``in_flight`` means "nothing was read", NOT "no lane is running").
+
+    NON-VACUOUS: with a WORKING probe the SAME state file, thresholds and
+    reference time ARE actionable, so the error path's ``action_needed=false``
+    is caused by the ERROR and not by an accident of the population.
+    """
+    state = tmp_path / "state.json"
+    detector.write_state(str(state), {
+        "sampled_at": (OWNER_NOW - timedelta(minutes=10)).isoformat(),
+        "disk_pct": 99.0,
+    })
+    monkeypatch.setattr(detector, "disk_usage_pct", lambda path: 99.0)
+    argv = ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+            "--allow-db", "fixture_db", "--state-file", str(state),
+            "--now", OWNER_NOW.isoformat(), "--threshold", "0", "--relay-threshold", "0"]
+
+    # leg 1 — the probe ERRORS
+    code = _cli(tmp_path, monkeypatch, argv, adapter=ExplodingAdapter([]))
+    assert code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"], "the failure must be reported"
+    assert payload["action_needed"] is False, "a probe error must NEVER be actionable"
+    assert any("gate is HELD" in w for w in payload.get("warnings", [])), (
+        "the error path must say the gate is HELD — an empty in_flight must "
+        "never read as 'no lane is running'"
+    )
+
+    # leg 2 — a WORKING probe with nothing in flight IS actionable, so the
+    # error path's ``action_needed=false`` is caused by the ERROR and not by
+    # an accident of the population (the same state file, the same
+    # thresholds, the same reference time).
+    code = _cli(tmp_path, monkeypatch, argv, adapter=FixtureAdapter([]))
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["action_needed"] is True, (
+        "the contrast leg proves the error path (not an empty population) is "
+        "what holds the gate"
+    )
+
+
+def test_a_successful_query_that_returns_no_instance_row_is_dead(
+    tmp_path, monkeypatch, capsys
+):
+    """C — the OTHER half of the distinction: a SUCCESSFUL query, no row.
+
+    The bound ``instance_id`` has NO instance row in a query that SUCCEEDED
+    => the owner is provably gone => the row does NOT count.  This rests on
+    the schema: ``instances.status`` is ``NOT NULL`` (migration
+    20260402_000001_rename_session_to_instance.sql), so an empty status can
+    only mean "no such row" — never "a row whose status could not be read".
+    A PROBE ERROR never reaches this branch (it aborts the run instead).
+    """
+    raw = _owner_fixture_row(
+        work_id="absent-owner-row", status="active",
+        instance_id="absent-owner-inst", instance_status=None,
+        instance_last_activity_at=None,
+        messages=[{"role": "user", "content": "run it\n\nkind=disk-cleanup",
+                   "carriers": ["job_message"], "source_ids": ["absent-owner-row"]}],
+    )
+    verdict_map, _d, _w, adapter = _run([raw], OWNER_NOW)
+    assert "absent-owner-row" not in verdict_map, (
+        "an owner that is provably gone must not hold the gate"
+    )
+    assert "absent-owner-row" not in adapter.fetched
+    # the CONTRAST: the same row with a live owner IS in flight — so it is the
+    # absence of the owner row that cleared it, and nothing else
+    live_raw = _owner_fixture_row(
+        work_id="absent-owner-row", status="active",
+        instance_id="absent-owner-inst", instance_status="running",
+        instance_last_activity_at=(OWNER_NOW - timedelta(minutes=1)).isoformat(),
+        messages=[{"role": "user", "content": "run it\n\nkind=disk-cleanup",
+                   "carriers": ["job_message"], "source_ids": ["absent-owner-row"]}],
+    )
+    verdict_map, _d, _w, _adapter = _run([live_raw], OWNER_NOW)
+    assert verdict_map["absent-owner-row"] == "disk"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
