@@ -566,6 +566,55 @@ def test_a_soft_deleted_queued_job_never_holds_the_gate():
     assert "soft-deleted-row" not in adapter.fetched
 
 
+def test_a_soft_deleted_row_whose_bound_instance_row_is_absent_does_not_hold_the_gate():
+    """N2 — the tombstone + ABSENT cell of rule 0, pinned on its own.
+
+    Rule 0 (the tombstone) has THREE cleared arms — OWNER_DEAD, OWNER_ABSENT
+    and OWNER_NONE — and they share one return statement, so the ABSENT arm
+    was covered only INDIRECTLY (through the NONE arm).  This test pins the
+    ABSENT cell on its own: a soft-deleted row whose bound ``instance_id``
+    has NO instance row.
+
+    It is CLEARED, on positive proof on BOTH legs:
+      * the owner is ABSENT — the daemon's recovery selection is
+        ``admission_state == 'active'`` only (repository.py:1971-1972), so a
+        soft-deleted row is never recovered or re-spawned;
+      * the tombstone keeps the queue from ever selecting the row again —
+        EVERY claim/recovery/retry path filters ``deleted_at IS NULL``
+        (repository.py:1927, :1949, :2025, :1971-1972).
+
+    The NON-TERMINAL admission state is the interesting part: the SAME
+    absent shape on a row that is NOT tombstoned HOLDS (the daemon re-spawns
+    it — job_processor.py:1290), so the tombstone is what clears it here.
+    """
+    five_seconds_ago = (OWNER_NOW - timedelta(seconds=5)).isoformat()
+    row = _owner_row(
+        admission_state="active",
+        deleted_at="2026-12-01T11:00:00+00:00",
+        instance_id="absent-tombstoned-inst",
+        instance_status=None,
+        instance_last_activity_at=None,
+        created_at=five_seconds_ago,
+    )
+    verdict = detector.evaluate_liveness(row, now=OWNER_NOW)
+    assert verdict.live is False, (
+        "a tombstoned row whose owner is ABSENT can never be claimed or "
+        "re-spawned — it must not hold the gate"
+    )
+    assert "soft-deleted" in verdict.reason, "the reason must name the tombstone"
+    # ... and it never reaches the in-flight set
+    raw = _owner_fixture_row(
+        work_id="tombstoned-absent-owner", status="active",
+        deleted_at="2026-12-01T11:00:00+00:00",
+        instance_id="absent-tombstoned-inst", instance_status=None,
+        instance_last_activity_at=None, created_at=five_seconds_ago,
+        messages=[{"role": "user", "content": "run it\n\nkind=disk-cleanup",
+                   "carriers": ["job_message"], "source_ids": ["tombstoned-absent-owner"]}],
+    )
+    verdict_map, _d, _w, _adapter = _run([raw], OWNER_NOW)
+    assert "tombstoned-absent-owner" not in verdict_map
+
+
 def test_a_soft_deleted_row_whose_owner_is_still_live_holds_the_gate():
     """F1(a) — the DISCRIMINATING shape: tombstone + a LIVE owner.
 
