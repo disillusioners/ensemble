@@ -65,28 +65,64 @@ A scoped row is LIVE (in flight) iff::
 
 INSTRUCTION MATCHING (only for scoped + LIVE rows)
 ----------------------------------------------------
-A row matches when the keyword rule fires in ANY carrier, case-insensitively,
-on ``worktree`` OR ``reclaim``, over USER-role content only:
+THE LEGACY FALLBACK IS A STEM MATCH, NOT A BARE-WORD MATCH (ruling 1,
+board note 1112).  A row matches when ANY USER-role carrier's FULL text
+STARTS WITH the stem::
 
-  (i)   ``job_messages(job_id, limit=12)`` — the checkpoint-derived view of
-        ``daemon/tools/job_queue.py::job_messages``.  This detector does NOT
-        decode the LangGraph ``messages`` channel (it is MSGPACK inside
-        ``checkpoint_blobs`` and is not SQL-readable), so carrier (i) is not
-        available on this path.
-  (ii)  the FULL ``job_queue_items.message`` column — the commission
+    COMMISSION — worktree        (em dash / en dash / hyphen; word boundary
+                                  after "worktree": space, "/" or end-of-line)
+
+The carriers (USER-role content only):
+
+  (i)   the FULL ``job_queue_items.message`` column — the commission
         instruction carried on the job row.  Measured: populated for 7594/7594
         rows across every dispatch path (api, scheduler, auto-scan,
         agent:ari, discord bots, experience, skill_evolution).
-  (iii) FULL-content ``event`` rows with ``kind='message_received'`` and
+  (ii)  FULL-content ``event`` rows with ``kind='message_received'`` and
         ``data->>'role' = 'user'`` — the role-tagged SQL-readable analogue of
         the tool's user-role message stream.  This carrier holds FOLLOW-UP
         instructions that the ``limit=12`` window drops (the 05:33:19Z
         "FOLLOW-UP PASS ... Reclaim ..." on the leader lane has NO
         ``job_queue_items`` counterpart — it is EVENT-ONLY).
+  (iii) ``job_messages(job_id, limit=12)`` — the checkpoint-derived view of
+        ``daemon/tools/job_queue.py::job_messages``.  This detector does NOT
+        decode the LangGraph ``messages`` channel (it is MSGPACK inside
+        ``checkpoint_blobs`` and is not SQL-readable), so carrier (iii) is not
+        available on this path.
 
-Matching is done on the FULL text.  Matching a 200-char truncated snippet is
-FORBIDDEN (defect 344c71bf): the ``job_messages`` view cuts each message to
-200 chars, but a keyword can sit past the cut.
+A BARE-WORD match ("the text mentions worktree OR reclaim ANYWHERE") is
+FORBIDDEN: it classified any scoped leader whose brief merely MENTIONS the
+word (measured: 73a6bbdb "NEW worktree", 63dbdad1 "skill WORKTREE-RECLAIM")
+as a reclaim lane.  Matching is done on the FULL text — matching a 200-char
+truncated snippet is FORBIDDEN (defect 344c71bf): the ``job_messages`` view
+cuts each message to 200 chars, but a keyword can sit past the cut.
+
+REPORTING PRECEDENCE (deep review F15)
+--------------------------------------
+LIVENESS IS COMPUTED FIRST, THEN THE LANE KIND.  The two are independent
+questions and the payload answers both:
+
+* a row that is NOT live is reported ``live=False`` — it is neither in flight
+  nor blocking, whatever its text says;
+* a row that IS live but is NOT a cleanup lane (a post-cutoff token-less
+  maintenancer, a non-cleanup typed token) is reported as
+  "not a cleanup lane" — NEVER as dead.  Its liveness is not the claim; the
+  claim is that it does not hold a cleanup claim.
+
+THE TYPED TOKEN IS READ FROM THE ROW'S OWN COMMISSION ONLY (F16 — LEADER
+RULING, KEEP THE CARRIER RESTRICTION)
+-----------------------------------------------------------------------------
+Note 1112 authorises the ``kind=`` token on the DISPATCH TEXT ONLY — the
+row's own commission (``job_queue_items.message``).  It authorises NO other
+carrier.  The detector therefore NEVER parses a token out of the
+instance-scoped event stream.  This is MEASURED, not accidental: the skill
+lane's instance stream contains the RULING'S OWN TEXT ("kind=worktree-reclaim
+=> RECLAIM lane", quoted in the dispatch that briefed this lane), so
+scanning the event stream would make the detector match the very ruling
+that describes it and classify the skill lane as a RECLAIM lane — the
+inverse of the ruling.  The STEM fallback (a DIFFERENT rule, the pre-vocabulary
+one) legitimately reads the event stream, because a follow-up lane's stem
+arrives there (be373df2).
 
 KIND — the TYPED TOKEN WINS OVER WORDING (board note 1112, 2026-12-01)
 --------------------------------------------------------------------
@@ -356,6 +392,23 @@ KIND_DISK = "disk"
 KIND_RECLAIM = "reclaim"
 KIND_UNKNOWN = "unknown"
 
+
+def in_legacy_window(created_at: str | None, legacy_cutoff: datetime) -> bool:
+    """THE legacy-window predicate — ONE copy (deep review F4 / T11).
+
+    A row created BEFORE the vocabulary-adoption cutoff is in the LEGACY
+    window: the coarse "maintenancer -> disk" agent clause still applies to
+    it.  A row created AT or AFTER the cutoff is not: it must carry a typed
+    token (or, for a leader, the legacy stem) to be a cleanup lane.
+
+    EXACT comparison, no hysteresis, no fuzzy band.  This used to be copied
+    into three functions (classify / lane_kind / detect); a copy that drifts
+    is a copy that is silently wrong, so there is now exactly ONE of it and
+    exactly one boundary test.
+    """
+    created = _parse_iso(created_at)
+    return created is not None and created < legacy_cutoff
+
 # ─────────────────────────────────────────────────────────────────────────────
 # The TYPED KIND TOKEN (board note 1112, 2026-12-01 — binding ruling)
 #
@@ -402,9 +455,9 @@ CLEANUP_KIND_TOKENS = frozenset({KIND_TOKEN_RECLAIM, KIND_TOKEN_DISK})
 # dots).  Nothing before it, nothing after it on that line.  Trailing
 # whitespace is accepted (the line is rstrip()-ed).  A token on any line that
 # is NOT the final non-empty line does NOT count.
-KIND_TOKEN_PATTERNS = (
-    re.compile(r"^kind=([a-z][a-z-]*)$"),
-)
+# NOTE: the anchor lives ONCE, in ``extract_kind_token`` below — a second
+# copy of the pattern is a second place for the grammar to drift (deep review
+# F13: the old ``KIND_TOKEN_PATTERNS`` tuple was never referenced).
 
 
 def extract_kind_token(text: str | None) -> str | None:
@@ -483,16 +536,115 @@ def _parse_iso(value: str | datetime | None) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+#: Credential SHAPES only.  The previous rule matched ordinary prose
+#: ("for user " / "user " + ANY word), which turned the sentence
+#: "one notify_user fires" into "one notify_user <redacted>" and made the
+#: committed fixture UNREPRODUCIBLE from its live source (deep review F3).
+#: A scrub rule that eats prose is a scrub rule that lies about what it
+#: captured.  These shapes are CREDENTIALS, never prose:
+#:     for user "someone"      (libpq prose, quoted)
+#:     user=someone             (key=value form)
+#:     password=... passwd=... pwd=... api_key=... secret=... token=...
+#:     postgresql://user:pass@host/db
+_SCRUB_CREDENTIAL_RULES = (
+    # (pattern, replacement) — the DSN rule keeps the userinfo shape.
+    (re.compile(r"(?i)(postgres(?:ql)?://[^\s:@/]+):[^\s@/]+@"), r"\1:***@"),
+    (re.compile(r'(?i)(for\s+user\s+)"[^"]*"'), r'\1"<redacted>"'),
+    (re.compile(r'(?i)(for\s+user\s+)(?!")\S+'), r"\1<redacted>"),
+    (re.compile(r"(?i)\b(user)\s*=\s*\S+"), r"\1=<redacted>"),
+    (re.compile(r"(?i)(password|passwd|pwd|api[_-]?key|secret|token)\s*[=:]\s*\S+"),
+     r"\1=<redacted>"),
+)
+
+#: libpq PROSE that names the endpoint (deep review F6).  Not a secret, but
+#: it reaches the machine-readable contract the hourly rule consumes:
+#:     connection to server at "127.0.0.1", port 5432 failed: ...
+#:     connection to server on "/tmp/.s.PGSQL.5432" failed: ...
+_SCRUB_ENDPOINT_RULES = (
+    (re.compile(r'(?i)(connection to server (?:at|on) )"[^"]*"'), r'\1"<redacted>"'),
+    (re.compile(r"(?i)(connection to server (?:at|on) )[^,\n]*"), r"\1<redacted>"),
+    (re.compile(r'(?i)(socket path )"[^"]*"'), r'\1"<redacted>"'),
+    (re.compile(r"(?i)(,\s*port\s+)\d+"), r"\1<redacted>"),
+)
+
+
 def scrub_secrets(text: str) -> str:
-    """Remove anything that looks like a credential from a log line."""
+    """Remove anything that looks like a CREDENTIAL (or a libpq endpoint)
+    from a log line.  CREDENTIAL SHAPES ONLY — see ``_SCRUB_CREDENTIAL_RULES``."""
     if not text:
         return ""
-    out = re.sub(r"(?i)(postgres(?:ql)?://[^\s:@/]+):[^\s@/]+@", r"\1:***@", text)
-    out = re.sub(r"(?i)(for\s+user\s+|user\s+)\S+", r"\1<redacted>", out)
-    out = re.sub(r"(?i)(password|passwd|pwd|api[_-]?key|secret|token)\s*[=:]\s*\S+",
-                 lambda m: f"{m.group(1)}=<redacted>", out)
-    out = re.sub(r"(?i)\b(host|port|dbname|user)\s*=\s*[^\s]+", r"\1=<redacted>", out)
+    out = text
+    for pattern, replacement in _SCRUB_ENDPOINT_RULES:
+        out = pattern.sub(replacement, out)
+    for pattern, replacement in _SCRUB_CREDENTIAL_RULES:
+        out = pattern.sub(replacement, out)
     return out
+
+
+def _dsn_password(dsn: str | None) -> str:
+    """The PASSWORD literal of a DSN (never printed, only used to redact)."""
+    if not dsn:
+        return ""
+    if "://" in dsn:
+        tail = dsn.split("://", 1)[1]
+        userinfo = tail.split("@", 1)[0]
+        if ":" in userinfo:
+            return userinfo.split(":", 1)[1]
+        return ""
+    for token in dsn.split():
+        if token.lower().startswith("password="):
+            return token.split("=", 1)[1]
+    return ""
+
+
+def redact_dsn_secrets(text: str, dsn: str | None) -> str:
+    """Remove the DSN's OWN credential literal from a diagnostic string.
+
+    A MALFORMED DSN makes the driver echo the offending password fragment
+    ("unexpected spaces found in \"a b'c\"d\"").  No shape rule can know
+    that the quoted text IS the password, so the only reliable redaction is
+    to remove the DSN's own secret LITERALS (deep review T4).
+    """
+    if not text or not dsn:
+        return text
+    for secret in (_dsn_password(dsn), dsn):
+        if not secret:
+            continue
+        # BOUNDARY-ANCHORED literal replacement: a bare ``str.replace`` of a
+        # short secret corrupts unrelated text (a 1-char password turned
+        # "postgresql" into "<redacted>ostgresql").  The secret must stand
+        # ALONE (not inside a longer word) to be replaced.
+        pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(secret) + r"(?![A-Za-z0-9])")
+        text = pattern.sub("<redacted>", text)
+    return text
+
+
+def safe_diagnostic(text: str, dsn: str | None = None) -> str:
+    """Scrub + DSN-redact a diagnostic string (the stdout/stderr boundary)."""
+    return redact_dsn_secrets(scrub_secrets(text or ""), dsn)
+
+
+def escape_log_text(text: str) -> str:
+    """Escape a stderr diagnostic so it stays ONE line and cannot break the
+    surrounding quoted context (deep review T4: stderr was UNESCAPED, so a
+    malformed DSN echoed a raw quote and a raw newline)."""
+    out: list[str] = []
+    for ch in text:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+            out.append("\\x%02x" % ord(ch))
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -629,16 +781,25 @@ def evaluate_liveness(
             return LivenessVerdict(
                 False, f"admission_state={admission}, linked instance row is absent"
             )
-        if status in TERMINAL_INSTANCE_STATES:
-            return LivenessVerdict(
-                False, f"admission_state={admission}, instance status={status} is terminal"
-            )
-        if status in KNOWN_NON_ENGAGED_INSTANCE_STATES:
+        # ORDER (deep review T14): the ENGAGED set is the POSITIVE case and is
+        # checked FIRST; then the KNOWN non-engaged vocabulary; then the
+        # TERMINAL vocabulary; only a status in NONE of the three is
+        # "unrecognized" and earns a warning.  The old order put TERMINAL
+        # first and made the ENGAGED fallback look reachable only for
+        # 'terminated' — it was reachable for every non-engaged status, and
+        # 'completed' (the NORMAL terminal state) would have warned.
+        if status in ENGAGED_INSTANCE_STATES:
+            pass
+        elif status in KNOWN_NON_ENGAGED_INSTANCE_STATES:
             return LivenessVerdict(
                 False,
                 f"admission_state={admission}, instance status={status} is not engaged",
             )
-        if status not in ENGAGED_INSTANCE_STATES:
+        elif status in TERMINAL_INSTANCE_STATES:
+            return LivenessVerdict(
+                False, f"admission_state={admission}, instance status={status} is terminal"
+            )
+        else:
             return LivenessVerdict(
                 False,
                 f"admission_state={admission}, instance status={status} is not engaged",
@@ -744,9 +905,7 @@ def classify(
     if legacy_cutoff is None:
         legacy_cutoff = LEGACY_AGENT_CLAUSE_UNTIL
     agent = (row.agent_id or "").strip().lower()
-    created = _parse_iso(row.created_at)
-    in_legacy_window = created is not None and created < legacy_cutoff
-    if agent == "maintenancer" and in_legacy_window:
+    if agent == "maintenancer" and in_legacy_window(row.created_at, legacy_cutoff):
         return Detection(row.work_id, KIND_DISK, True, liveness.reason, row.agent_id)
 
     readable = [m for m in messages if (m.role or "").strip().lower() == "user"]
@@ -801,9 +960,7 @@ def lane_kind(row: CandidateRow, *, legacy_cutoff: datetime | None = None) -> st
     if legacy_cutoff is None:
         legacy_cutoff = LEGACY_AGENT_CLAUSE_UNTIL
     agent = (row.agent_id or "").strip().lower()
-    created = _parse_iso(row.created_at)
-    in_legacy_window = created is not None and created < legacy_cutoff
-    if agent == "maintenancer" and in_legacy_window:
+    if agent == "maintenancer" and in_legacy_window(row.created_at, legacy_cutoff):
         return KIND_DISK
     if agent == "leader" and stem_matches(row.job_message):
         return KIND_RECLAIM
@@ -881,7 +1038,7 @@ def detect(
         total_scoped += 1
         token = extract_kind_token(row.job_message)
         created = _parse_iso(row.created_at)
-        in_window = created is not None and created < legacy_cutoff
+        in_window = in_legacy_window(row.created_at, legacy_cutoff)
         if in_window:
             inside_window += 1
         else:
@@ -984,13 +1141,34 @@ def default_state_file() -> str:
     return os.path.join(base, "ensemble", "disk-inflight-state.json")
 
 
-def read_state(path: str) -> dict[str, Any]:
+def read_state_status(path: str) -> tuple[dict[str, Any], str]:
+    """Read the sample state file, distinguishing ABSENT from CORRUPT.
+
+    Returns ``(state, status)`` where status is ``"ok"`` | ``"absent"`` |
+    ``"corrupt"``.  The distinction is load-bearing (deep review T9): an
+    ABSENT file means "no evidence yet" (the two-sample rule has not
+    produced a sustained value); a CORRUPT file means "the evidence we
+    would have used is unreadable".  The old code swallowed every OSError
+    and ValueError, so a corrupt state file was INDISTINGUISHABLE from an
+    absent one and the detector failed TOWARD "never alarm" — silently.
+    A corrupt file is now a LOUD warning, never a silent absent.
+    """
     try:
         with open(path, "r", encoding="utf-8") as handle:
             data = json.load(handle)
+    except FileNotFoundError:
+        return {}, "absent"
     except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        return {}, "corrupt"
+    if not isinstance(data, dict):
+        return {}, "corrupt"
+    return data, "ok"
+
+
+def read_state(path: str) -> dict[str, Any]:
+    """The state file's contents (``{}`` when absent OR corrupt)."""
+    state, _status = read_state_status(path)
+    return state
 
 
 def write_state(path: str, payload: dict[str, Any]) -> None:
@@ -1201,7 +1379,7 @@ def _dsn_to_pgenv(dsn):
     return env
 
 
-def _psql_query(pgenv, sql, timeout_s, runner=None):
+def _psql_query(pgenv, sql, timeout_s, runner=None, dsn=None):
     """Run one SQL statement through psql and return the parsed JSON."""
     import subprocess
     env = dict(os.environ)
@@ -1220,14 +1398,14 @@ def _psql_query(pgenv, sql, timeout_s, runner=None):
             raise RuntimeError("psql timed out after %ds" % timeout_s) from exc
         raise
     if proc.returncode != 0:
-        raise RuntimeError("psql failed: " + scrub_secrets(proc.stderr.strip()))
+        raise RuntimeError("psql failed: " + safe_diagnostic(proc.stderr.strip(), dsn))
     text = (proc.stdout or "").strip()
     if not text:
         return None
     try:
         return json.loads(text)
     except (json.JSONDecodeError, ValueError) as exc:
-        raise RuntimeError("psql returned non-JSON output: " + scrub_secrets(text[:200])) from exc
+        raise RuntimeError("psql returned non-JSON output: " + safe_diagnostic(text[:200], dsn)) from exc
 
 
 class PsqlAdapter:
@@ -1257,23 +1435,26 @@ class PsqlAdapter:
             capture_output=True, text=True, timeout=self._timeout_s, env=env,
         )
         if proc.returncode != 0:
-            raise RuntimeError("psql failed: " + scrub_secrets(proc.stderr.strip()))
+            raise RuntimeError("psql failed: " + safe_diagnostic(proc.stderr.strip(), self._dsn))
         return (proc.stdout or "").strip()
 
     def _run(self, sql):
-        return _psql_query(self._pgenv, sql, self._timeout_s, runner=self._runner)
+        return _psql_query(self._pgenv, sql, self._timeout_s, runner=self._runner, dsn=self._dsn)
 
     def list_rows(self, scope):
         agents_sql = "ARRAY[" + ",".join("'" + a.replace("'", "''") + "'" for a in scope.sql_agents()) + "]"
         if not _is_uuid(scope.project_id):
             raise ValueError("refusing to interpolate a non-UUID project_id: %r" % scope.project_id)
+        # TRANSPORT PARITY (deep review F7): this candidate query selects the
+        # SAME columns as the psycopg one — INCLUDING NOT selecting
+        # task.status (it is PER-TURN evidence and must never feed the
+        # liveness verdict).  The fixture capture (``dump_rows``) still reads
+        # it, as EVIDENCE only, on BOTH transports.
         sql = (
             "SELECT coalesce(json_agg(t), '[]'::json) FROM ("
             "SELECT j.job_id, j.project_id, j.agent_id, j.admission_state, j.terminal_reason, "
             "j.deleted_at, j.instance_id, j.message, j.created_at, j.job_type, j.source, "
-            "i.status AS instance_status, i.last_activity_at AS instance_last_activity_at, "
-            "(SELECT t.status FROM task t WHERE t.work_id = j.job_id "
-            "ORDER BY t.created_at DESC LIMIT 1) AS task_status "
+            "i.status AS instance_status, i.last_activity_at AS instance_last_activity_at "
             "FROM job_queue_items j "
             "LEFT JOIN instances i ON i.instance_id = j.instance_id "
             "WHERE j.project_id = '%s' AND j.agent_id = ANY(%s) "
@@ -1542,6 +1723,13 @@ PRESERVED_ANNOTATIONS = (
     # Hand-set ID provenance (e.g. the event-id discrepancy record).  It is
     # hand-set evidence, not a captured value, so a re-capture must keep it.
     "event_id_provenance",
+    # The DISCLOSURE of an expectation flip: the prior expectation, kept
+    # verbatim so a re-capture can never silently drop it (deep review F1 —
+    # the tuple's docstring promised "a re-capture must not silently drop
+    # it" and did NOT deliver).
+    "ground_truth_history",
+    # The typed token / kind the row was annotated with (deep review T5).
+    "kind", "kind_token",
 )
 # NOTE: ``status_captured`` is NOT preserved — it always carries the value of
 # the LATEST live capture, so a re-capture refreshes it.  ``captured_at`` is
@@ -1559,17 +1747,43 @@ PRESERVED_ANNOTATIONS = (
 KEYWORD_RE = re.compile(r"worktree|reclaim", re.IGNORECASE)
 
 
+#: A CREDENTIAL shape in a captured text is reported at capture time (deep
+#: review F3).  The capture itself stores the SOURCE text verbatim — a
+#: scrubbed capture cannot be reproduced from its live source, and a silent
+#: divergence between a committed fixture and the row it was captured from is
+#: the credibility class this commission exists to end.  The scrub happens at
+#: the stdout/stderr boundary instead; a credential-shaped capture is LOUD.
+_CREDENTIAL_SHAPE_RE = re.compile(
+    r"(?i)(for\s+user\s+\S+|\buser\s*=\s*\S+|"
+    r"(?:password|passwd|pwd|api[_-]?key|secret|token)\s*[=:]\s*\S+)"
+)
+
+
+def looks_like_credential(text: str | None) -> bool:
+    """True when a text carries a CREDENTIAL shape (reported, never applied
+    to the captured text)."""
+    if not text:
+        return False
+    return bool(_CREDENTIAL_SHAPE_RE.search(text))
+
+
 def _sanitize_text(text: str, limit: int = 4000) -> str:
-    """Sanitize + bound a captured text.  Never cut a keyword occurrence."""
-    scrubbed = scrub_secrets(text or "")
-    if len(scrubbed) <= limit:
-        return scrubbed
-    head = scrubbed[:limit]
-    if KEYWORD_RE.search(scrubbed[limit:]):
+    """Bound a captured text.  Never cut a keyword occurrence.
+
+    The captured text is the SOURCE text, verbatim (deep review F3): the
+    scrub rule runs at the stdout/stderr boundary, not here, so a captured
+    message always equals its source text and a re-capture is byte-identical
+    to the row it came from.
+    """
+    raw = text or ""
+    if len(raw) <= limit:
+        return raw
+    head = raw[:limit]
+    if KEYWORD_RE.search(raw[limit:]):
         # A keyword lives past the cut -> keep the whole text (the fixture must
         # carry the keyword verbatim).
-        return scrubbed
-    return head + f"\n[... truncated {len(scrubbed) - limit} chars]"
+        return raw
+    return head + f"\n[... truncated {len(raw) - limit} chars]"
 
 
 def _jsonable(value: Any) -> Any:
@@ -1598,6 +1812,12 @@ def capture_fixture(
     for row in rows:
         messages: list[dict[str, Any]] = []
         job_message = (row.job_message or "").strip()
+        if job_message and looks_like_credential(job_message):
+            log(
+                f"capture: row {row.work_id[:8]} carries a CREDENTIAL-SHAPED commission; "
+                "the text is captured VERBATIM (scrubbing happens at the stdout/stderr "
+                "boundary) — review this row before committing the fixture"
+            )
         if job_message:
             messages.append({
                 "role": "user",
@@ -1608,6 +1828,12 @@ def capture_fixture(
         event_messages: list[dict[str, Any]] = []
         if row.instance_id:
             for role, content, event_id, created_at in adapter._fetch_event_messages(row.instance_id):
+                if looks_like_credential(content):
+                    log(
+                        f"capture: row {row.work_id[:8]} carries a CREDENTIAL-SHAPED event "
+                        "message; the text is captured VERBATIM — review this row before "
+                        "committing the fixture"
+                    )
                 event_messages.append({
                     "role": role or "unknown",
                     "content": _sanitize_text(content or ""),
@@ -1638,9 +1864,6 @@ def capture_fixture(
             "work_id": row.work_id,
             "project_id": row.project_id,
             "agent_id": row.agent_id,
-            # ONE capture timestamp per dump, applied to EVERY row of that
-            # dump — never a per-row fabricated time.
-            "captured_at": _iso(captured_at),
             "admission_state": _jsonable(row.admission_state),
             "terminal_reason": _jsonable(row.terminal_reason),
             "deleted_at": _jsonable(row.deleted_at),
@@ -1745,13 +1968,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def emit(payload: dict[str, Any]) -> None:
-    """Print the JSON contract to stdout (logs go to stderr)."""
+    """Print the JSON contract to stdout (logs go to stderr).
+
+    ``suppression_reason`` is ALWAYS present — even on an error path —
+    because the machine-readable contract must never carry a bare
+    ``action_needed=false`` with no reason (deep review T8).
+    """
+    payload.setdefault("suppression_reason", "no_sustained_sample")
     sys.stdout.write(json.dumps(payload, ensure_ascii=False, sort_keys=False) + "\n")
     sys.stdout.flush()
 
 
-def log(message: str) -> None:
-    sys.stderr.write(scrub_secrets(message) + "\n")
+def log(message: str, dsn: str | None = None) -> None:
+    """Write ONE scrubbed + escaped diagnostic line to stderr."""
+    sys.stderr.write(escape_log_text(safe_diagnostic(message, dsn)) + "\n")
 
 
 def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
@@ -1781,10 +2011,15 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
     )
 
     # -- resolve + fence BEFORE any connection --------------------------------
+    # PRECEDENCE (deep review F14):  --db-url  >  --db-env-file  >  ambient
+    # DATABASE_URL  >  ambient POSTGRES_*.  An env file is resolved ALONE —
+    # it is NOT merged key-wise into the ambient env, because a merged env
+    # let an ambient DATABASE_URL win over an env file that defines only
+    # POSTGRES_* (the env file would then be silently ignored).
     env = dict(os.environ)
     if args.db_env_file:
         try:
-            env.update(read_env_file(args.db_env_file))
+            env = read_env_file(args.db_env_file)
         except OSError as exc:
             emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
                   "error": f"cannot read --db-env-file {args.db_env_file!r}: {type(exc).__name__}",
@@ -1872,14 +2107,14 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
                 recent=recent, legacy_cutoff=legacy_cutoff,
             )
     except Exception as exc:  # noqa: BLE001 - the contract is "never a bare traceback"
-        log(f"disk_inflight_detector: {type(exc).__name__}: {exc}")
+        log(f"disk_inflight_detector: {type(exc).__name__}: {exc}", dsn=target.dsn)
         # The stdout ``error`` field is part of the machine-readable contract:
         # it is SCRUBBED, so an exception message carrying a password / DSN /
         # URL-with-credentials can never reach stdout (the stderr log is
         # scrubbed by ``log()``).  The exception TYPE is kept — the scrubbed
         # string stays informative.
         emit({"disk_pct": pct, "sustained_pct": None, "in_flight": [], "action_needed": False,
-              "error": scrub_secrets(f"{type(exc).__name__}: {exc}"),
+              "error": safe_diagnostic(f"{type(exc).__name__}: {exc}", target.dsn),
               "db_target": target.name or None,
               "warnings": warnings})
         return EXIT_FAILURE
@@ -1890,10 +2125,27 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
         if detection.live and detection.kind
     ]
 
-    previous_state = read_state(state_path)
+    previous_state, state_status = read_state_status(state_path)
+    if state_status == "corrupt":
+        warnings.append(
+            f"state file {state_path!r} is CORRUPT — the previous sample could not be "
+            "read (treated as NO evidence; the two-sample rule restarts)"
+        )
     sustained = sustained_pct(previous_state, pct, now=now, max_sample_age_s=args.max_sample_age_s)
     action_needed = bool(sustained is not None and sustained >= args.threshold and not in_flight)
     relay_needed = bool(sustained is not None and sustained >= args.relay_threshold and not in_flight)
+    # WHY the action was NOT taken (deep review T8).  "action_needed=false" is
+    # AMBIGUOUS without it: "no previous sample", "below threshold" and "a
+    # lane is already running" are three different worlds and the hourly
+    # rule consumes exactly this verdict.
+    if in_flight:
+        suppression_reason = "cleanup_in_flight"
+    elif sustained is None:
+        suppression_reason = "no_sustained_sample"
+    elif sustained < args.threshold:
+        suppression_reason = "below_threshold"
+    else:
+        suppression_reason = "none"
 
     if not args.no_state_write:
         try:
@@ -1916,6 +2168,8 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
         "sustained_pct": sustained,
         "in_flight": in_flight,
         "action_needed": action_needed,
+        "suppression_reason": suppression_reason,
+        "state_status": state_status,
         "threshold_pct": args.threshold,
         "relay_threshold_pct": args.relay_threshold,
         "relay_needed": relay_needed,

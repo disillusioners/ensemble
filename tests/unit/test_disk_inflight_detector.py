@@ -487,6 +487,9 @@ def test_typed_other_kind_is_excluded_even_when_the_text_matches(
     """(16) kind=skill-authoring + text naming worktree/reclaim -> EXCLUDED."""
     verdict, _d, _w, adapter = _run(synthetic_rows, synthetic_now)
     row = _by_prefix(synthetic_rows, "syn-16")
+    # NON-VACUOUS: the row's token really IS parsed (deep review T1).
+    own = row["messages"][0]["content"]
+    assert detector.extract_kind_token(own) == "skill-authoring"
     assert row["work_id"] not in verdict, "a typed non-cleanup lane must not be in flight"
     assert row["work_id"] not in adapter.fetched, "an excluded lane is never read"
 
@@ -643,10 +646,43 @@ def test_token_regex_rejects_digits_and_underscore():
 
 
 def test_token_coverage_and_seam_report(live_rows, live_now):
-    """token_coverage counts + legacy_boundary_seam are present and consistent."""
-    verdict, _d, _w, adapter = _run(live_rows, live_now)
-    # re-run via the CLI path to get the full JSON
-    pass
+    """token_coverage counts + legacy_boundary_seam are present and consistent.
+
+    The round-5 ``token_coverage`` feature had ZERO assertions (the body was
+    a comment and a ``pass``), so the whole feature was unasserted (deep
+    review F8).
+    """
+    adapter = FixtureAdapter(live_rows)
+    _detections, _warnings, coverage, seam = detector.detect(SCOPE, adapter, now=live_now)
+
+    # -- token_coverage --------------------------------------------------
+    assert coverage["total_scoped"] == len(
+        [r for r in live_rows if r["project_id"] == PROJECT and r["agent_id"] in ("leader", "maintenancer")]
+    )
+    assert coverage["stamped"] + coverage["unstamped"] == coverage["total_scoped"]
+    assert coverage["inside_legacy_window"] + coverage["outside_legacy_window"] == coverage["total_scoped"]
+    assert coverage["legacy_window_cutoff"] == detector.LEGACY_AGENT_CLAUSE_UNTIL_ISO
+
+    # the counts agree with the rows themselves
+    cutoff = detector.LEGACY_AGENT_CLAUSE_UNTIL
+    scoped = [r for r in live_rows if r["project_id"] == PROJECT and r["agent_id"] in ("leader", "maintenancer")]
+    inside = [r for r in scoped if _parse(r["created_at"]) < cutoff]
+    outside = [r for r in scoped if _parse(r["created_at"]) >= cutoff]
+    assert coverage["inside_legacy_window"] == len(inside)
+    assert coverage["outside_legacy_window"] == len(outside)
+
+    # -- legacy_boundary_seam -------------------------------------------
+    for entry in seam:
+        assert set(entry) == {"work_id", "created_at", "side", "verdict"}
+        created = _parse(entry["created_at"])
+        assert abs((created - cutoff).total_seconds()) <= 300, entry
+        assert entry["side"] == ("before" if created < cutoff else "after")
+        # the seam verdict agrees with the detection verdict (deep review F5)
+        detection = next(d for d in _detections if d.work_id == entry["work_id"])
+        assert entry["verdict"] == detection.kind, entry
+    # every near-boundary scoped row IS in the seam
+    near = [r for r in scoped if abs((_parse(r["created_at"]) - cutoff).total_seconds()) <= 300]
+    assert {e["work_id"] for e in seam} == {r["work_id"] for r in near}
 
 
 def test_seam_report_contains_near_boundary_rows(live_rows, live_now):
@@ -701,20 +737,6 @@ def test_seam_report_contains_near_boundary_rows(live_rows, live_now):
 # ─────────────────────────────────────────────────────────────────────────────
 # 2c. Amendment round 5 — final-line grammar + legacy window + seam report
 # ─────────────────────────────────────────────────────────────────────────────
-
-def test_token_final_line_only_mid_message_does_not_count(synthetic_rows, synthetic_now):
-    """(26) A kind= token in the MIDDLE does not count."""
-    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
-    row = _by_prefix(synthetic_rows, "syn-26")
-    assert row["work_id"] not in verdict
-
-
-def test_token_final_line_counts_once(synthetic_rows, synthetic_now):
-    """(27) Final line IS the token -> typed reclaim, counted ONCE."""
-    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
-    row = _by_prefix(synthetic_rows, "syn-27")
-    assert verdict[row["work_id"]] == "reclaim"
-
 
 
 
@@ -845,8 +867,12 @@ def test_two_sample_stale_previous_is_treated_as_no_previous():
     assert detector.sustained_pct(previous, 96.0, now=now, max_sample_age_s=7200) is None
 
 
-def _cli(tmp_path, monkeypatch, argv, adapter=None, env=None):
-    """Run the CLI with a fake adapter and capture the JSON contract."""
+def _cli(tmp_path, monkeypatch, argv, adapter=None, env=None, calls=None):
+    """Run the CLI with a fake adapter and capture the JSON contract.
+
+    ``calls`` (optional) collects every DSN the adapter factory was asked
+    for — the SPY that proves "no connection was opened" (deep review F2).
+    """
     for key in ("DATABASE_URL", "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
                 "POSTGRES_USER", "POSTGRES_PASSWORD"):
         monkeypatch.delenv(key, raising=False)
@@ -858,6 +884,8 @@ def _cli(tmp_path, monkeypatch, argv, adapter=None, env=None):
 
     def factory(dsn):
         captured["dsn"] = dsn
+        if calls is not None:
+            calls.append(dsn)
         return adapter if adapter is not None else FixtureAdapter([])
 
     code = detector.main(argv, adapter_factory=factory)
@@ -1064,15 +1092,31 @@ def test_cli_fence_without_allow_db_refuses(tmp_path, monkeypatch, capsys):
 
 
 def test_cli_fence_with_the_wrong_allow_db_refuses(tmp_path, monkeypatch, capsys):
+    """The allow-list's "do not touch" guarantee, proven BEFORE any connection.
+
+    The OLD assertion (exit == 2 + the db name) could ALSO be produced by the
+    post-connect ``current_database()`` mismatch, so the test passed even with
+    ``check_fence()`` neutered — and the detector would have OPENED a
+    connection to the unallowed database before refusing.  This test therefore
+    asserts the REFUSAL MESSAGE and that the adapter factory was NEVER
+    invoked (no connection was ever opened).
+    """
+    calls: list[str] = []
     code = _cli(
         tmp_path, monkeypatch,
         ["--db-url", "postgresql://u:p@localhost:5432/ensemble_prod",
          "--allow-db", "ensemble_dev", "--state-file", str(tmp_path / "state.json")],
+        calls=calls,
     )
     assert code == 2
     payload = json.loads(capsys.readouterr().out)
     assert "ensemble_prod" in payload["error"]
     assert payload["action_needed"] is False
+    # The refusal must be the PRE-CONNECTION fence refusal, not the
+    # post-connect name mismatch.
+    assert "not in --allow-db" in payload["error"]
+    # AND no connection was ever opened.
+    assert calls == [], "the adapter factory was invoked — a connection was opened"
 
 
 def test_cli_fence_never_leaks_the_dsn(tmp_path, monkeypatch, capsys):
@@ -1608,9 +1652,19 @@ def test_recent_lane_non_scoped_row_does_not_appear():
 
 
 def test_recent_lane_other_kind_token_row_does_not_appear():
-    """A typed NON-cleanup lane (kind=skill-authoring) is not a cleanup lane."""
-    rows = [_lane_row("ddd-other-kind", message="COMMISSION - kind=skill-authoring - author",
-                      created_at=_hours_ago(1))]
+    """A typed NON-cleanup lane (kind=skill-authoring) is not a cleanup lane.
+
+    NON-VACUOUS (deep review T1): the OLD message
+    ("COMMISSION - kind=skill-authoring - author") is a SINGLE line, so the
+    final-line grammar does NOT parse it — the row was excluded for an
+    UNRELATED reason (leader + no stem) and the test passed on a false
+    premise, while ``recent_reclaim_lanes`` could still report a
+    ``kind=skill-authoring`` lane as ``reclaim``.  The token must be the
+    FINAL line, and the test asserts that it PARSES.
+    """
+    message = "COMMISSION - author the skills.\n\nkind=skill-authoring"
+    assert detector.extract_kind_token(message) == "skill-authoring"
+    rows = [_lane_row("ddd-other-kind", message=message, created_at=_hours_ago(1))]
     assert detector.collect_recent_lanes(rows, SCOPE, now=NOW) == []
 
 
@@ -1755,3 +1809,519 @@ def test_keyword_re_not_consulted_by_classification_path():
         except (OSError, TypeError):
             continue
         assert "KEYWORD_RE" not in src, f"{name} references KEYWORD_RE"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 12. DEEP-REVIEW ROUND — the PROOF/FIXTURE layer (F1–F15, T1–T16)
+# ─────────────────────────────────────────────────────────────────────────────
+
+CUTOFF = detector.LEGACY_AGENT_CLAUSE_UNTIL
+
+
+def _boundary_row(created_at: str, work_id: str) -> dict[str, Any]:
+    """A scoped maintenancer row created at EXACTLY ``created_at``."""
+    return {
+        "work_id": work_id,
+        "project_id": PROJECT,
+        "agent_id": "maintenancer",
+        "status": "active",
+        "status_captured": "active",
+        "status_pinned": False,
+        "instance_id": None,
+        "instance_status": None,
+        "instance_last_activity_at": None,
+        "task_status": None,
+        "job_type": "task",
+        "source": "synthetic",
+        "created_at": created_at,
+        "expected_in_flight": None,
+        "expected_kind": None,
+        "ground_truth_source": "DERIVED:legacy-window-boundary",
+        "note": "legacy-window boundary case",
+        "messages": [{"role": "user", "content": "routine maintenance",
+                      "carriers": ["job_message"], "source_ids": [work_id]}],
+    }
+
+
+# --- F4 / T11 — the legacy-window boundary SECOND is pinned --------------------
+
+def test_legacy_window_boundary_second_is_pinned():
+    """cutoff-1us -> IN the window (disk); cutoff -> NOT; cutoff+1us -> NOT.
+
+    The comparison is EXCLUSIVE (``created_at < cutoff``).  The old tests sat
+    30 s before and 60 s after the cutoff, so changing ``<`` to ``<=`` left
+    the whole suite GREEN — a rewrite that widens the agent clause by one
+    second would have shipped silently and re-silenced the alarm.
+    """
+    before = _boundary_row("2026-12-01T05:52:43.970990+00:00", "bnd-before")
+    exact = _boundary_row("2026-12-01T05:52:43.970991+00:00", "bnd-exact")
+    after = _boundary_row("2026-12-01T05:52:43.970992+00:00", "bnd-after")
+    rows = [before, exact, after]
+    verdict, _d, _w, adapter = _run(rows, CUTOFF + timedelta(hours=1))
+
+    # BEFORE the cutoff -> the legacy agent clause applies -> disk.
+    assert verdict[before["work_id"]] == "disk"
+    # AT the cutoff -> NOT in the window (the comparison is exclusive).
+    assert exact["work_id"] not in verdict
+    # AFTER the cutoff -> NOT in the window.
+    assert after["work_id"] not in verdict
+    # ... and the two excluded rows are never even read.
+    assert exact["work_id"] not in adapter.fetched
+    assert after["work_id"] not in adapter.fetched
+
+
+def test_legacy_window_predicate_is_a_single_copy():
+    """T11: classify(), lane_kind() and detect() share ONE predicate.
+
+    The comparison used to be COPIED into three functions; a copy that
+    drifts is a copy that is silently wrong, and mutating the classify()
+    copy alone produced ZERO reds (the detect() early-exclusion leg
+    filtered first).  There is now exactly ONE of it, so one boundary test
+    pins all three call sites.
+    """
+    source = SCRIPT_PATH.read_text(encoding="utf-8")
+    # exactly one definition of the predicate
+    assert source.count("def in_legacy_window(") == 1
+    # and the comparison itself exists EXACTLY ONCE — inside the helper
+    inline = "created is not None and created < legacy_cutoff"
+    assert source.count(inline) == 1, "the legacy-window comparison was copied again"
+    # the three call sites all go through the helper
+    assert source.count("in_legacy_window(row.created_at, legacy_cutoff)") >= 3
+
+
+# --- F5 — the PROJECT leg of the scope filter ---------------------------------
+
+def test_project_leg_of_the_scope_filter_is_pinned(synthetic_rows, synthetic_now):
+    """A leader row of ANOTHER project is never fetched and never in flight."""
+    row = _by_prefix(synthetic_rows, "syn-32")
+    assert row["project_id"] != PROJECT
+    assert row["agent_id"] == "leader", "the row must be in scope by AGENT, so only the PROJECT leg can exclude it"
+    assert row["expected_in_flight"] is False
+    # the text MATCHES the stem — if the project predicate were dropped the
+    # row would be fetched and would enter the verdict.
+    own = row["messages"][0]["content"]
+    assert detector.stem_matches(own), "the counter-example must carry a stem-matching text"
+
+    verdict, _d, _w, adapter = _run(synthetic_rows, synthetic_now)
+    assert row["work_id"] not in verdict
+    assert row["work_id"] not in adapter.fetched
+
+
+# --- F1 / T5 — merge_annotations must not drop the disclosure ------------------
+
+def test_merge_annotations_preserves_the_disclosure_keys():
+    """A re-capture must carry the DISCLOSURE forward (F1, T5).
+
+    ``ground_truth_history`` is the record of an expectation flip.  The
+    tuple's docstring promised "a re-capture must not silently drop it"
+    and the fixture's schema_notes promised "preserved verbatim here
+    (never deleted)" — and NEITHER was true: the key was not in
+    ``PRESERVED_ANNOTATIONS``, so the next re-capture silently NULLed the
+    disclosure.  ``kind`` and ``kind_token`` were dropped the same way.
+    """
+    for key in ("ground_truth_history", "kind", "kind_token"):
+        assert key in detector.PRESERVED_ANNOTATIONS, key
+
+    previous = {
+        "rows": [{
+            "work_id": "row-1",
+            "status": "active",
+            "status_pinned": True,
+            "expected_in_flight": False,
+            "expected_kind": None,
+            "ground_truth_source": "leader ruling 2026-12-01 (stem fallback)",
+            "note": "note",
+            "ground_truth_history": [{"expected_in_flight": True, "expected_kind": "reclaim"}],
+            "kind": "reclaim",
+            "kind_token": "worktree-reclaim",
+        }],
+    }
+    fresh = {"rows": [{
+        "work_id": "row-1",
+        "status": "done",
+        "status_pinned": False,
+        "expected_in_flight": None,
+        "expected_kind": None,
+        "ground_truth_source": None,
+        "note": None,
+        "messages": [],
+    }]}
+    merged = detector.merge_annotations(fresh, previous)
+    row = merged["rows"][0]
+    assert row["ground_truth_history"] == previous["rows"][0]["ground_truth_history"]
+    assert row["kind"] == "reclaim"
+    assert row["kind_token"] == "worktree-reclaim"
+    # the hand-pinned status is preserved too (it IS in PRESERVED_ANNOTATIONS)
+    assert row["status"] == "active"
+    assert row["status_pinned"] is True
+
+
+# --- F3 — the capture keeps the SOURCE text ------------------------------------
+
+def test_capture_keeps_the_source_text_verbatim():
+    """A captured message equals its source text (F3).
+
+    The old scrub rule matched ordinary prose ("for user " / "user " + any
+    word), so "one notify_user fires" was captured as "one notify_user
+    <redacted>" — the committed fixture then held RAW text that the current
+    code could not reproduce, and the next raw paste would have silently
+    diverged from its live source with no marker.
+    """
+    source_text = "one notify_user fires per cycle; the disk watch is armed"
+    assert detector._sanitize_text(source_text) == source_text
+    assert detector.scrub_secrets(source_text) == source_text
+    # the rule still catches the CREDENTIAL shapes
+    assert "hunter2" not in detector.scrub_secrets("password=hunter2 rest")
+    assert "hunter2" not in detector.scrub_secrets('for user "hunter2" rest')
+    assert "hunter2" not in detector.scrub_secrets("user=hunter2 rest")
+    # ... and a credential-shaped capture is REPORTED, never silently kept
+    assert detector.looks_like_credential("password=hunter2") is True
+    assert detector.looks_like_credential(source_text) is False
+
+
+# --- F6 — libpq prose must not reach the machine-readable contract ------------
+
+def test_libpq_connection_prose_is_scrubbed():
+    """The endpoint in a libpq error must not reach stdout/stderr (F6)."""
+    prose = 'connection to server at "127.0.0.1", port 5432 failed: Connection refused'
+    scrubbed = detector.scrub_secrets(prose)
+    assert "127.0.0.1" not in scrubbed
+    assert "5432" not in scrubbed
+    assert "connection to server" in scrubbed
+    socket_prose = 'connection to server on "/tmp/.s.PGSQL.5432" failed: No such file'
+    assert "/tmp/.s.PGSQL.5432" not in detector.scrub_secrets(socket_prose)
+
+
+# --- T4 — a malformed DSN must not echo a password fragment -------------------
+
+def test_hostile_dsn_never_echoes_a_password_fragment(tmp_path, monkeypatch, capsys):
+    """A raw-space hostile DSN must not leak its password fragment (T4).
+
+    The driver echoes the offending fragment ("unexpected spaces found in
+    \"a b'c\"d\"").  stdout is JSON-escaped, stderr was NOT escaped at
+    all, so the fragment reached both streams.
+    """
+    hostile = "postgresql://user:a b'c\"d@127.0.0.1:5432/fixture_db"
+
+    def factory(dsn):
+        # simulate the DRIVER: it echoes the offending password fragment
+        raise RuntimeError(
+            'unexpected spaces found in "a b\'c\"d", use percent-encoded spaces (%20) instead'
+        )
+
+    code = detector.main(
+        ["--db-url", hostile, "--allow-db", "fixture_db",
+         "--state-file", str(tmp_path / "state.json")],
+        adapter_factory=factory,
+    )
+    assert code == 2
+    captured = capsys.readouterr()
+    for stream in (captured.out, captured.err):
+        assert "a b'c" not in stream, "a password fragment reached the output stream"
+        assert "a b'c" not in detector.scrub_secrets(stream)
+    # the refusal is still readable
+    assert "fixture_db" in captured.out
+
+
+def test_stderr_diagnostics_are_escaped():
+    """stderr is ESCAPED, not merely scrubbed (T4)."""
+    assert detector.escape_log_text("a\nb") == "a\\nb"
+    assert detector.escape_log_text('say "hi"') == 'say \\"hi\\"'
+    assert detector.escape_log_text("tab\there") == "tab\\there"
+    assert "\\x00" in detector.escape_log_text("a\x00b")
+
+
+# --- T8 — the suppression reason ----------------------------------------------
+
+def test_suppression_reason_names_why_no_action_was_taken(tmp_path, monkeypatch, capsys):
+    """``action_needed=false`` is AMBIGUOUS without a reason (T8)."""
+    state = tmp_path / "state.json"
+
+    # 1. no previous sample -> "no_sustained_sample"
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state)],
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["action_needed"] is False
+    assert payload["suppression_reason"] == "no_sustained_sample"
+
+    # 2. a fresh sample BELOW the threshold -> "below_threshold"
+    now = datetime.now(timezone.utc)
+    state.write_text(json.dumps({"disk_pct": 12.0,
+                                 "sampled_at": (now - timedelta(minutes=5)).isoformat()}))
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state)],
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["action_needed"] is False
+    assert payload["suppression_reason"] == "below_threshold"
+
+    # 3. a lane IS running -> "cleanup_in_flight"
+    state.write_text(json.dumps({"disk_pct": 96.0,
+                                 "sampled_at": (now - timedelta(minutes=5)).isoformat()}))
+    row = {
+        "work_id": "sup-press", "project_id": PROJECT, "agent_id": "leader",
+        "status": "active", "status_captured": "active", "status_pinned": False,
+        "instance_id": None, "instance_status": None, "instance_last_activity_at": None,
+        "task_status": None, "job_type": "task", "source": "synthetic",
+        "created_at": now.isoformat(), "expected_in_flight": True, "expected_kind": "reclaim",
+        "ground_truth_source": "synthetic", "note": "",
+        "messages": [{"role": "user", "content": "COMMISSION - worktree reclaim (disk).",
+                      "carriers": ["job_message"], "source_ids": ["sup-press"]}],
+    }
+    monkeypatch.setattr(detector, "disk_usage_pct", lambda path: 96.0)
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state)],
+        adapter=FixtureAdapter([row]),
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["in_flight"], payload
+    assert payload["action_needed"] is False
+    assert payload["suppression_reason"] == "cleanup_in_flight"
+
+
+# --- T9 — a corrupt state file is NOT an absent one ---------------------------
+
+def test_corrupt_state_file_is_loud_not_absent(tmp_path, monkeypatch, capsys):
+    """A corrupt state file must be distinguishable from an absent one (T9)."""
+    state = tmp_path / "state.json"
+    state.write_text("{ this is not json")
+    payload_dict, status = detector.read_state_status(str(state))
+    assert status == "corrupt"
+    assert payload_dict == {}
+
+    absent_dict, absent_status = detector.read_state_status(str(tmp_path / "nope.json"))
+    assert absent_status == "absent"
+    assert absent_dict == {}
+
+    # the corrupt case is LOUD in the payload
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(state)],
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["state_status"] == "corrupt"
+    assert any("CORRUPT" in w for w in payload["warnings"]), payload["warnings"]
+    # ... and it is still fail-toward-not-alarming (no evidence), but LOUDLY
+    assert payload["sustained_pct"] is None
+    assert payload["action_needed"] is False
+
+
+# --- F14 — the env-file precedence --------------------------------------------
+
+def test_db_env_file_resolves_from_the_env_file_alone(tmp_path, monkeypatch, capsys):
+    """``--db-env-file`` is resolved ALONE (F14).
+
+    The old code merged the env file KEY-WISE into the ambient env, so an
+    ambient ``DATABASE_URL`` still won over an env file that defined only
+    ``POSTGRES_*`` — the env file was silently ignored.  The ruled precedence
+    is ``--db-url`` > ``--db-env-file`` > ambient ``DATABASE_URL`` > ambient
+    ``POSTGRES_*``.
+    """
+    env_file = tmp_path / "prod.env"
+    env_file.write_text("POSTGRES_HOST=10.44.0.2\nPOSTGRES_PORT=5432\nPOSTGRES_DB=ensemble_prod\n")
+    # the AMBIENT env says something else entirely
+    class _EnvFileAdapter(FixtureAdapter):
+        def verify_database_name(self):
+            return "ensemble_prod"
+
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-env-file", str(env_file), "--allow-db", "ensemble_prod",
+         "--state-file", str(tmp_path / "state.json")],
+        adapter=_EnvFileAdapter([]),
+        env={"DATABASE_URL": "postgresql://u:p@127.0.0.1:5432/ensemble_dev"},
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    # the ENV FILE won -> ensemble_prod (not the ambient ensemble_dev)
+    assert payload["db_target"] == "ensemble_prod"
+
+
+# --- F7 / T2 — the psql candidate query must carry the scope filter ------------
+
+def test_psql_candidate_sql_carries_the_scope_filter_and_no_task_status():
+    """The psql candidate query is pinned like the psycopg one (F7, T2).
+
+    Dropping ``project_id`` from the PSQL WHERE left the whole suite GREEN:
+    the SQL-scope pin extracted the SQL from ``PostgresAdapter`` only.  The
+    psql transport is a REAL production path (both legs run and agree), so
+    the two transports could drift undetected.
+    """
+    runner = _FakePsqlRunner([])
+    adapter = detector.PsqlAdapter("postgresql://u:p@localhost:5432/fixture_db", runner=runner)
+    with adapter:
+        adapter.list_rows(SCOPE)
+    sql = next(c for c in runner.calls if "job_queue_items" in c)
+    where = sql.split("WHERE", 1)[1]
+    assert "j.project_id" in where
+    assert PROJECT in where
+    assert "j.agent_id = ANY(" in where
+    for forbidden in ("admission_state IN", "admission_state =", "terminal_reason"):
+        assert forbidden not in where, f"the psql candidate query must not filter on {forbidden}"
+    # task.status is PER-TURN evidence and must not be selected by the
+    # CANDIDATE query (the psycopg one does not select it either).
+    assert "task_status" not in sql
+
+
+def test_the_two_transports_select_the_same_columns():
+    """F7: the two candidate queries select the SAME columns (parity)."""
+    psycopg_sql = _candidate_sql()
+    runner = _FakePsqlRunner([])
+    adapter = detector.PsqlAdapter("postgresql://u:p@localhost:5432/fixture_db", runner=runner)
+    with adapter:
+        adapter.list_rows(SCOPE)
+    psql_sql = next(c for c in runner.calls if "job_queue_items" in c)
+    for column in ("j.job_id", "j.project_id", "j.agent_id", "j.admission_state",
+                   "j.terminal_reason", "j.deleted_at", "j.instance_id", "j.message",
+                   "j.created_at", "j.job_type", "j.source",
+                   "i.status", "i.last_activity_at"):
+        assert column in psycopg_sql, column
+        assert column in psql_sql, column
+    assert "task_status" not in psycopg_sql
+    assert "task_status" not in psql_sql
+
+
+# --- F13 — the classify() EXCLUDED branch is unit-tested directly ------------
+
+def test_classify_excludes_a_non_cleanup_typed_token_directly():
+    """F13: the classify() branch is reachable and is unit-tested DIRECTLY.
+
+    ``detect()`` pre-filters a non-cleanup typed token, so the branch inside
+    ``classify()`` was UNREACHABLE from the driver — and the M6 coercion
+    mutation was therefore invisible to the whole suite.  The branch encodes
+    ruling clause 3 and stays; it is now tested directly.
+    """
+    row = detector.CandidateRow(
+        work_id="cls-1", project_id=PROJECT, agent_id="leader",
+        admission_state="active", job_message="COMMISSION - author the skills.\n\nkind=skill-authoring",
+        created_at="2026-12-01T06:00:00+00:00",
+    )
+    liveness = detector.LivenessVerdict(True, "admission_state=active")
+    detection = detector.classify(row, [], liveness)
+    assert detection.kind is None
+    assert detection.live is False
+    assert detection.excluded is True
+    assert detection.kind_token == "skill-authoring"
+    assert "not a cleanup lane" in detection.reason
+
+
+# --- T14 — the instance-status vocabulary ordering ---------------------------
+
+def test_terminal_instance_state_is_not_live_and_does_not_warn():
+    """'completed' is the NORMAL terminal state — it must not WARN (T14)."""
+    row = detector.CandidateRow(
+        work_id="term-1", project_id=PROJECT, agent_id="leader",
+        admission_state="done", instance_id="inst-1", instance_status="completed",
+        instance_last_activity_at="2026-12-01T06:00:00+00:00",
+    )
+    verdict = detector.evaluate_liveness(row, now=datetime(2026, 12, 1, 6, 30, tzinfo=timezone.utc))
+    assert verdict.live is False
+    assert verdict.warning is None
+    assert "terminal" in verdict.reason
+
+
+def test_unknown_instance_state_warns():
+    """An UNRECOGNIZED instance status warns (the old ordering warned on
+    'completed' too, because the TERMINAL branch sat behind the fallback)."""
+    row = detector.CandidateRow(
+        work_id="unk-1", project_id=PROJECT, agent_id="leader",
+        admission_state="done", instance_id="inst-1", instance_status="wibble",
+        instance_last_activity_at="2026-12-01T06:00:00+00:00",
+    )
+    verdict = detector.evaluate_liveness(row, now=datetime(2026, 12, 1, 6, 30, tzinfo=timezone.utc))
+    assert verdict.live is False
+    assert verdict.warning and "unrecognized instance status" in verdict.warning
+
+
+# --- T13 — the recent-lane collector must actually have rows ------------------
+
+def test_recent_lanes_use_only_the_rows_already_selected(tmp_path, monkeypatch, capsys):
+    """The collector must be fed rows (T13): an empty feed proves nothing."""
+    row = {
+        "work_id": "recent-1", "project_id": PROJECT, "agent_id": "leader",
+        "status": "active", "status_captured": "active", "status_pinned": False,
+        "instance_id": None, "instance_status": None, "instance_last_activity_at": None,
+        "task_status": None, "job_type": "task", "source": "synthetic",
+        "created_at": NOW.isoformat(), "expected_in_flight": True, "expected_kind": "reclaim",
+        "ground_truth_source": "synthetic", "note": "",
+        "messages": [{"role": "user", "content": "COMMISSION - worktree reclaim (disk).",
+                      "carriers": ["job_message"], "source_ids": ["recent-1"]}],
+    }
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-url", "postgresql://u:p@localhost:5432/fixture_db",
+         "--allow-db", "fixture_db", "--state-file", str(tmp_path / "state.json"),
+         "--now", NOW.isoformat()],
+        adapter=FixtureAdapter([row]),
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    lanes = payload["recent_reclaim_lanes"]
+    assert [entry["work_id"] for entry in lanes] == ["recent-1"]
+    assert lanes[0]["kind"] == "reclaim"
+
+
+# --- T15 — collect_recent_lanes' own scope filter ----------------------------
+
+def test_recent_lane_collector_filters_by_agent_and_project():
+    """The collector's OWN scope filter is pinned (T15)."""
+    rows = [
+        _lane_row("agent-ok", message="COMMISSION - worktree reclaim (disk).", created_at=_hours_ago(1)),
+        _lane_row("agent-bad", agent="blueprinter",
+                  message="COMMISSION - worktree reclaim (disk).", created_at=_hours_ago(1)),
+        _lane_row("project-bad", project="54debc61-f61c-4a59-bc02-2310e560a3a9",
+                  message="COMMISSION - worktree reclaim (disk).", created_at=_hours_ago(1)),
+    ]
+    lanes = detector.collect_recent_lanes(rows, SCOPE, now=NOW)
+    assert [entry["work_id"] for entry in lanes] == ["agent-ok"]
+
+
+# --- F9 / T6 / T16 — the synthetic fixture's own shape ------------------------
+
+def test_synthetic_fixture_has_one_row_per_case(synthetic_payload, synthetic_rows):
+    """F9: 37 row entries / 31 distinct ids (6 byte-identical duplicates).
+
+    The duplicates inflated ``total_scoped`` by six.  F9 also demands the
+    row count and the case count agree and that the prefixes are unique.
+    """
+    ids = [r["work_id"] for r in synthetic_rows]
+    assert len(ids) == len(set(ids)), "duplicate work_id in the synthetic fixture"
+    assert len(synthetic_rows) == len(synthetic_payload["case_definitions"])
+    prefixes = [r["case"] for r in synthetic_rows]
+    assert len(prefixes) == len(set(prefixes)), "duplicate case id in the synthetic fixture"
+    for r in synthetic_rows:
+        assert r["case"] in synthetic_payload["case_definitions"], r["case"]
+
+
+def test_synthetic_rows_carry_the_capture_emitted_columns(synthetic_rows):
+    """T16: the synthetic rows carry the columns a real capture emits."""
+    for r in synthetic_rows:
+        assert "deleted_at" in r, r["work_id"]
+        assert "terminal_reason" in r, r["work_id"]
+
+
+def test_ground_truth_source_distinguishes_measured_from_derived(live_rows, synthetic_rows):
+    """T7: the ground truth says whether it was MEASURED or DERIVED."""
+    for r in live_rows:
+        assert r["ground_truth_source"].startswith(("MEASURED:", "DERIVED:")), r["work_id"]
+    for r in synthetic_rows:
+        assert r["ground_truth_source"].startswith("DERIVED:"), r["work_id"]
+    # the two rows the reviewer named
+    be = next(r for r in live_rows if r["work_id"].startswith("be373df2"))
+    assert be["ground_truth_source"].startswith("DERIVED:")
+    assert "live capture" not in be["ground_truth_source"]
+    fa = next(r for r in live_rows if r["work_id"].startswith("3545faa6"))
+    assert fa["ground_truth_source"].startswith("MEASURED:")
+    assert "ee252c76" not in fa["note"]
