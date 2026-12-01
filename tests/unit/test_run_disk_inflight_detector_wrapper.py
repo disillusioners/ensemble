@@ -48,7 +48,7 @@ def test_good_run_exits_zero_and_emits_json(tmp_path):
     env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
     env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
     r = subprocess.run(
-        [str(WRAPPER), "ensemble_prod", "--no-state-write"],
+        [str(WRAPPER), str(REPO_ROOT), "ensemble_prod", "--no-state-write"],
         capture_output=True, text=True, timeout=120, env=env, cwd=str(REPO_ROOT),
     )
     assert r.returncode == 0, r.stderr
@@ -64,7 +64,7 @@ def test_absent_sha_fails_closed(tmp_path):
     env = _live_env()
     env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
     env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
-    r = subprocess.run([str(w), "ensemble_prod"], capture_output=True, text=True,
+    r = subprocess.run([str(w), str(REPO_ROOT), "ensemble_prod"], capture_output=True, text=True,
                        timeout=60, env=env, cwd=str(REPO_ROOT))
     assert r.returncode == 2
     assert "pinned commit" in r.stderr
@@ -72,11 +72,11 @@ def test_absent_sha_fails_closed(tmp_path):
 
 def test_absent_path_fails_closed(tmp_path):
     """Guard (a): a missing path must fail closed."""
-    w = _mutate_wrapper(tmp_path, **{"PINNED_PATH=\"scripts/maintenance/disk_inflight_detector.py\"": "PINNED_PATH=\"scripts/maintenance/does_not_exist.py\""})
+    w = _mutate_wrapper(tmp_path, **{"PINNED_PATH:=scripts/maintenance/disk_inflight_detector.py": "PINNED_PATH:=scripts/maintenance/does_not_exist.py"})
     env = _live_env()
     env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
     env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
-    r = subprocess.run([str(w), "ensemble_prod"], capture_output=True, text=True,
+    r = subprocess.run([str(w), str(REPO_ROOT), "ensemble_prod"], capture_output=True, text=True,
                        timeout=60, env=env, cwd=str(REPO_ROOT))
     assert r.returncode == 2
     assert "pinned path" in r.stderr
@@ -89,7 +89,7 @@ def test_wrong_blob_hash_fails_closed(tmp_path):
     env = _live_env()
     env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
     env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
-    r = subprocess.run([str(w), "ensemble_prod"], capture_output=True, text=True,
+    r = subprocess.run([str(w), str(REPO_ROOT), "ensemble_prod"], capture_output=True, text=True,
                        timeout=60, env=env, cwd=str(REPO_ROOT))
     assert r.returncode == 2
     assert "blob sha256 mismatch" in r.stderr
@@ -98,11 +98,11 @@ def test_wrong_blob_hash_fails_closed(tmp_path):
 def test_no_json_on_stdout_fails(tmp_path):
     """Guard (d): if the detector prints nothing, the wrapper fails."""
     # mutate the wrapper so the python runs a no-op that prints nothing
-    w = _mutate_wrapper(tmp_path, **{"\"$PYTHON\" - --allow-db": "true --"})
+    w = _mutate_wrapper(tmp_path, **{"\"$PYTHON\" \"$OUT_FILE.script\" --allow-db": "true --"})
     env = _live_env()
     env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
     env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
-    r = subprocess.run([str(w), "ensemble_prod"], capture_output=True, text=True,
+    r = subprocess.run([str(w), str(REPO_ROOT), "ensemble_prod"], capture_output=True, text=True,
                        timeout=60, env=env, cwd=str(REPO_ROOT))
     assert r.returncode == 2
 
@@ -111,7 +111,7 @@ def test_missing_db_name_fails(tmp_path):
     env = _live_env()
     env["ENSEMBLE_REPO_ROOT"] = str(REPO_ROOT)
     env["ENSEMBLE_PYTHON"] = str(REPO_ROOT / ".venv" / "bin" / "python")
-    r = subprocess.run([str(WRAPPER)], capture_output=True, text=True,
+    r = subprocess.run([str(WRAPPER), str(REPO_ROOT)], capture_output=True, text=True,
                        timeout=60, env=env, cwd=str(REPO_ROOT))
     assert r.returncode == 2
     assert "usage:" in r.stderr

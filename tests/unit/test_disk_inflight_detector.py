@@ -2325,3 +2325,55 @@ def test_ground_truth_source_distinguishes_measured_from_derived(live_rows, synt
     fa = next(r for r in live_rows if r["work_id"].startswith("3545faa6"))
     assert fa["ground_truth_source"].startswith("MEASURED:")
     assert "ee252c76" not in fa["note"]
+
+
+def test_dedupe_correction_note_is_present(live_payload):
+    """The T3 correction note lives next to the wrong claim (F16 house precedent)."""
+    assert "dedupe_correction_2026_12_01" in live_payload["schema_notes"]
+    note = live_payload["schema_notes"]["dedupe_correction_2026_12_01"]
+    assert "103 test definitions" in note
+    assert "95 unique names" in note
+    assert "8 duplicated names" in note
+    assert "removed 6" in note
+    assert "LEFT 2 duplicated pairs" in note
+    assert "removed NO test name" in note
+
+
+def test_token_is_never_read_from_the_event_stream_even_when_it_is_there():
+    """The token NEVER comes from the shared instance event stream (F16).
+
+    Even when an event carrier's text ends with a typed token, the row's
+    own commission is the only place the token is parsed.  This pins the
+    inverse of the ruling: scanning the event stream would make the detector
+    match the ruling that describes it.
+    """
+    row = {
+        "work_id": "token-event-stream",
+        "project_id": PROJECT,
+        "agent_id": "leader",
+        "status": "active",
+        "status_captured": "active",
+        "status_pinned": False,
+        "instance_id": "inst-1",
+        "instance_status": "running",
+        "instance_last_activity_at": "2026-12-01T06:15:00+00:00",
+        "task_status": None,
+        "job_type": "task",
+        "source": "synthetic",
+        "created_at": "2026-12-01T06:10:00+00:00",
+        "expected_in_flight": False,
+        "expected_kind": None,
+        "ground_truth_source": "DERIVED:token-row-only",
+        "note": "",
+        "messages": [
+            {"role": "user", "content": "FOLLOW-UP PASS on the same house reclaim.",
+             "carriers": ["job_message"], "source_ids": ["token-event-stream"]},
+            {"role": "user", "content": "FOLLOW-UP PASS.\n\nkind=worktree-reclaim",
+             "carriers": ["event"], "source_ids": ["token-event-stream"]},
+        ],
+    }
+    # the row's own commission has NO token
+    own = next(m["content"] for m in row["messages"] if "job_message" in (m.get("carriers") or ()))
+    assert detector.extract_kind_token(own) is None
+    verdict, _d, _w, adapter = _run([row], datetime(2026, 12, 1, 6, 20, tzinfo=timezone.utc))
+    assert row["work_id"] not in verdict, "an event-stream token must not make the row a cleanup lane"
