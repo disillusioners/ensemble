@@ -73,6 +73,12 @@ def _to_row(raw: dict[str, Any]) -> detector.CandidateRow:
     The EFFECTIVE status is ``status`` (the pinned ground-truth value when a
     row drifted); ``status_captured`` keeps the live value.
     """
+    # The row's OWN commission (the 'job_message' carrier) — the typed kind
+    # token is parsed from THIS text only (never from the shared event stream).
+    own = "\n".join(
+        m.get("content", "") for m in raw.get("messages", [])
+        if "job_message" in (m.get("carriers") or ())
+    )
     return detector.CandidateRow(
         work_id=raw["work_id"],
         project_id=raw.get("project_id"),
@@ -81,7 +87,7 @@ def _to_row(raw: dict[str, Any]) -> detector.CandidateRow:
         terminal_reason=raw.get("terminal_reason"),
         deleted_at=raw.get("deleted_at"),
         instance_id=raw.get("instance_id"),
-        job_message=raw.get("job_message"),
+        job_message=own or raw.get("job_message"),
         instance_status=raw.get("instance_status"),
         instance_last_activity_at=raw.get("instance_last_activity_at"),
         task_status=raw.get("task_status"),
@@ -437,6 +443,97 @@ def test_unrecognized_admission_state_is_non_terminal_with_a_warning():
     verdict = detector.evaluate_liveness(row, now=datetime.now(timezone.utc))
     assert verdict.live is True
     assert verdict.warning and "unrecognized" in verdict.warning
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2b. The TYPED KIND TOKEN (board note 1112) — a typed token WINS over wording
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_typed_token_worktree_reclaim_wins_over_wording(synthetic_rows, synthetic_now):
+    """(14) kind=worktree-reclaim -> reclaim."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-14")
+    assert verdict[row["work_id"]] == "reclaim"
+
+
+def test_typed_token_disk_cleanup_on_a_leader_is_disk(synthetic_rows, synthetic_now):
+    """(15) kind=disk-cleanup on a LEADER -> disk (the token beats the agent)."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-15")
+    assert row["agent_id"] == "leader"
+    assert verdict[row["work_id"]] == "disk"
+
+
+def test_typed_other_kind_is_excluded_even_when_the_text_matches(
+    synthetic_rows, synthetic_now
+):
+    """(16) kind=skill-authoring + text naming worktree/reclaim -> EXCLUDED."""
+    verdict, _d, _w, adapter = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-16")
+    assert row["work_id"] not in verdict, "a typed non-cleanup lane must not be in flight"
+    assert row["work_id"] not in adapter.fetched, "an excluded lane is never read"
+
+
+def test_legacy_maintenancer_is_disk(synthetic_rows, synthetic_now):
+    """(17) NO token + maintenancer -> disk."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-17")
+    assert verdict[row["work_id"]] == "disk"
+
+
+def test_legacy_leader_text_match_is_reclaim(synthetic_rows, synthetic_now):
+    """(18) NO token + leader + text match -> reclaim."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-18")
+    assert verdict[row["work_id"]] == "reclaim"
+
+
+def test_typed_token_beats_an_unreadable_instruction(synthetic_rows, synthetic_now):
+    """(19) a typed token classifies the row even when the carrier raises."""
+    verdict, _d, _w, _a = _run(synthetic_rows, synthetic_now)
+    row = _by_prefix(synthetic_rows, "syn-19")
+    assert verdict[row["work_id"]] == "reclaim"
+
+
+def test_kind_token_extraction_anchoring_and_false_positives():
+    """The token anchors: a typed token is read, prose is not."""
+    extract = detector.extract_kind_token
+    # the schedule's dispatch header
+    assert extract("COMMISSION \u2014 kind=worktree-reclaim \u2014 Threshold trigger: / at 92%") == "worktree-reclaim"
+    assert extract("COMMISSION - kind=disk-cleanup - run the disk lane") == "disk-cleanup"
+    assert extract("COMMISSION \u2014 kind=skill-authoring \u2014 author the skills") == "skill-authoring"
+    # a line-anchored field
+    assert extract("some preamble\nkind=journal-fix\nmore") == "journal-fix"
+    # PROSE must not be read as a token
+    assert extract("the rule differs by kind: for a registered WORKTREE") is None
+    assert extract("KIND: agent_id") is None
+    assert extract("kind = worktree") is None          # spaces around '='
+    assert extract("kind:schedule-fire") is None
+    assert extract("no token at all") is None
+    assert extract("") is None
+    assert extract(None) is None
+
+
+def test_kind_token_is_read_from_the_row_s_own_commission_only(synthetic_rows, synthetic_now):
+    """The token NEVER comes from the shared instance event stream."""
+    row = _to_row(_by_prefix(synthetic_rows, "syn-16"))
+    assert detector.extract_kind_token(row.job_message) == "skill-authoring"
+    # an event-carried message is NOT part of row.job_message
+    event_only = [
+        m for m in _by_prefix(synthetic_rows, "syn-11")["messages"]
+        if "event" in (m.get("carriers") or ())
+    ]
+    assert event_only and detector.extract_kind_token(event_only[0]["content"]) is None
+
+
+def test_live_fixture_records_the_observed_kind_token(live_rows):
+    """Every live row pins its OBSERVED typed kind token (and the verdict)."""
+    for row in live_rows:
+        assert "kind_token" in row, row["work_id"]
+        assert "kind" in row, row["work_id"]
+        assert row["kind"] == row["expected_kind"], row["work_id"]
+    # measured at capture time: no live row carried a typed token
+    assert [r["work_id"][:8] for r in live_rows if r["kind_token"]] == []
 
 
 # ─────────────────────────────────────────────────────────────────────────────

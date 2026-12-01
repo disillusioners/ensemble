@@ -50,7 +50,9 @@
       "status_pinned": false,
       "task_status": "pending",
       "terminal_reason": null,
-      "work_id": "30298d3d-e16d-426c-bbd6-9d7e9ef6eb10"
+      "work_id": "30298d3d-e16d-426c-bbd6-9d7e9ef6eb10",
+      "kind_token": null,
+      "kind": null
     },
     {
       "admission_state": "done",
@@ -95,7 +97,9 @@
       "status_pinned": false,
       "task_status": null,
       "terminal_reason": "completed",
-      "work_id": "e2bcd8cb-6674-42d5-b0ba-79d7b59bc5b8"
+      "work_id": "e2bcd8cb-6674-42d5-b0ba-79d7b59bc5b8",
+      "kind_token": null,
+      "kind": null
     },
     {
       "admission_state": "done",
@@ -151,7 +155,9 @@
       "status_pinned": false,
       "task_status": null,
       "terminal_reason": "completed",
-      "work_id": "054f9bd2-7825-4255-85b4-8362112975e7"
+      "work_id": "054f9bd2-7825-4255-85b4-8362112975e7",
+      "kind_token": null,
+      "kind": null
     },
     {
       "admission_state": "done",
@@ -240,7 +246,9 @@
       "status_pinned": false,
       "task_status": null,
       "terminal_reason": "completed",
-      "work_id": "e8ef7f2d-3568-4ae2-b7e1-9408748fb0cc"
+      "work_id": "e8ef7f2d-3568-4ae2-b7e1-9408748fb0cc",
+      "kind_token": null,
+      "kind": "reclaim"
     },
     {
       "admission_state": "done",
@@ -329,7 +337,9 @@
       "status_pinned": false,
       "task_status": null,
       "terminal_reason": "completed",
-      "work_id": "0691f9a9-48f2-4a2c-bee7-7f884c05a64d"
+      "work_id": "0691f9a9-48f2-4a2c-bee7-7f884c05a64d",
+      "kind_token": null,
+      "kind": "reclaim"
     },
     {
       "admission_state": "active",
@@ -374,7 +384,9 @@
       "status_pinned": false,
       "task_status": "pending",
       "terminal_reason": null,
-      "work_id": "cbf71132-5d80-4e3d-8b04-ff6044e70b64"
+      "work_id": "cbf71132-5d80-4e3d-8b04-ff6044e70b64",
+      "kind_token": null,
+      "kind": null
     },
     {
       "admission_state": "done",
@@ -463,7 +475,9 @@
       "status_pinned": false,
       "task_status": null,
       "terminal_reason": "completed",
-      "work_id": "39cc335a-53c5-4ca2-9288-e6b26c6f905b"
+      "work_id": "39cc335a-53c5-4ca2-9288-e6b26c6f905b",
+      "kind_token": null,
+      "kind": "reclaim"
     },
     {
       "admission_state": "done",
@@ -509,7 +523,9 @@
       "task_status": "cancelled",
       "terminal_reason": "completed",
       "work_id": "1417bb79-eb62-448f-be29-50f1b37613b3",
-      "status_pin_reason": "STATUS DRIFT: the job row flipped to done/completed when the lane's instance completed (05:51:44Z). The alert's 05:26Z live-population exercise saw this maintenancer disk lane ACTIVE, and the lane instance was still emitting completion reports at 05:38:55Z — the ground truth is a LIVE maintenancer disk lane, so admission_state is pinned to 'active' and the live value is kept in status_captured."
+      "status_pin_reason": "STATUS DRIFT: the job row flipped to done/completed when the lane's instance completed (05:51:44Z). The alert's 05:26Z live-population exercise saw this maintenancer disk lane ACTIVE, and the lane instance was still emitting completion reports at 05:38:55Z — the ground truth is a LIVE maintenancer disk lane, so admission_state is pinned to 'active' and the live value is kept in status_captured.",
+      "kind_token": null,
+      "kind": "disk"
     },
     {
       "admission_state": "queued",
@@ -543,7 +559,9 @@
       "status_pinned": false,
       "task_status": null,
       "terminal_reason": null,
-      "work_id": "ff55e3a1-8200-4af3-a30b-58499ab76099"
+      "work_id": "ff55e3a1-8200-4af3-a30b-58499ab76099",
+      "kind_token": null,
+      "kind": null
     },
     {
       "admission_state": "queued",
@@ -577,7 +595,9 @@
       "status_pinned": false,
       "task_status": null,
       "terminal_reason": null,
-      "work_id": "de525a88-4035-4b1b-96d1-43d91b5d009f"
+      "work_id": "de525a88-4035-4b1b-96d1-43d91b5d009f",
+      "kind_token": null,
+      "kind": null
     },
     {
       "admission_state": "done",
@@ -647,7 +667,7 @@
           ]
         }
       ],
-      "note": "PROOF OF THE LIVENESS LEG: the job row is done/completed, but instance ba2c54de is still running with a fresh last_activity -> the lane is in flight. NOT pinned — the instance leg carries it.",
+      "note": "PROOF OF THE LIVENESS LEG: the job row is done/completed, but instance ba2c54de is still running with a fresh last_activity -> the lane is in flight. NOT pinned — the instance leg carries it. CROSS-CHECK: note 1121 (06:21Z) does NOT list this row -> the schedule appears to be MISSING it.",
       "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
       "source": "agent:ari",
       "status": "done",
@@ -655,7 +675,9 @@
       "status_pinned": false,
       "task_status": "completed",
       "terminal_reason": "completed",
-      "work_id": "3545faa6-bb4b-4939-912f-c829cb1e7a4a"
+      "work_id": "3545faa6-bb4b-4939-912f-c829cb1e7a4a",
+      "kind_token": null,
+      "kind": "reclaim"
     },
     {
       "admission_state": "done",
@@ -744,7 +766,9 @@
       "status_pinned": false,
       "task_status": "completed",
       "terminal_reason": "completed",
-      "work_id": "9f2a660b-9bb5-4610-a126-3c204d9af536"
+      "work_id": "9f2a660b-9bb5-4610-a126-3c204d9af536",
+      "kind_token": null,
+      "kind": "reclaim"
     },
     {
       "admission_state": "active",
@@ -789,7 +813,9 @@
       "status_pinned": false,
       "task_status": "completed",
       "terminal_reason": null,
-      "work_id": "30f1ca18-743e-4e95-a5fc-cc5e265a7a17"
+      "work_id": "30f1ca18-743e-4e95-a5fc-cc5e265a7a17",
+      "kind_token": null,
+      "kind": "reclaim"
     },
     {
       "admission_state": "active",
@@ -837,7 +863,7 @@
           ]
         }
       ],
-      "note": "SELF-CLASSIFICATION (SPEC behaviour, not a bug): the skill-authoring lane's own commission names the skills 'worktree'/'reclaim', so the keyword rule classifies it as reclaim. Do NOT special-case it; a stem-based match is the recommended future refinement.",
+      "note": "TYPED-KIND DISAGREEMENT (see note 1112): this row carries NO kind= token (measured: canon=[] loose=[]), so the LEGACY fallback applies and the keyword rule matches (its commission quotes the rule itself, 16 occurrences of worktree/reclaim) -> reclaim. The standing schedule classifies this skill lane as kind=skill-authoring -> skip. The schedule's kind comes from its own dispatch record; the job row carries no typed kind. NOT reconciled here - reported as a blocking cross-check finding.",
       "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
       "source": "agent:ari",
       "status": "active",
@@ -845,7 +871,9 @@
       "status_pinned": false,
       "task_status": "completed",
       "terminal_reason": null,
-      "work_id": "63dbdad1-110b-496f-a687-e8846075900c"
+      "work_id": "63dbdad1-110b-496f-a687-e8846075900c",
+      "kind_token": null,
+      "kind": "reclaim"
     },
     {
       "admission_state": "done",
@@ -923,7 +951,9 @@
       "status_pinned": false,
       "task_status": "completed",
       "terminal_reason": "completed",
-      "work_id": "be373df2-bd8a-4e8e-9ead-05116dc84426"
+      "work_id": "be373df2-bd8a-4e8e-9ead-05116dc84426",
+      "kind_token": null,
+      "kind": "reclaim"
     },
     {
       "admission_state": "active",
@@ -960,7 +990,7 @@
           ]
         }
       ],
-      "note": "A leader lane created AFTER the brief's 05:26Z population exercise — captured live, in flight by admission_state.",
+      "note": "TYPED-KIND DISAGREEMENT (see note 1112): the journal-fix lane carries NO kind= token (measured) -> the LEGACY fallback applies and its text matches the keyword only INCIDENTALLY ('Work in a NEW worktree under /home/nea') -> reclaim. The schedule classifies it as kind other -> skip. NOT reconciled here - reported as a blocking cross-check finding.",
       "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
       "source": "agent:ari",
       "status": "active",
@@ -968,7 +998,9 @@
       "status_pinned": false,
       "task_status": "running",
       "terminal_reason": null,
-      "work_id": "73a6bbdb-4945-4b29-890d-e5690260d718"
+      "work_id": "73a6bbdb-4945-4b29-890d-e5690260d718",
+      "kind_token": null,
+      "kind": "reclaim"
     }
   ],
   "schema": "disk_inflight_detector/fixture/v1",
@@ -980,6 +1012,8 @@
     "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52"
   },
   "schema_notes": {
+    "kind_token": "the TYPED kind token observed on the row's own commission (null = the lane was dispatched BEFORE the vocabulary existed -> the legacy fallback applies). NO live row carried a token at capture time (measured: canon=[] loose=[]).",
+    "kind": "the lane kind the detector assigns to the row (reclaim | disk | null)",
     "status": "the EFFECTIVE status the detector reads (pinned to the ground truth where the live row drifted)",
     "admission_state": "the raw live job_queue_items.admission_state column",
     "status_captured": "the raw live status at capture time",

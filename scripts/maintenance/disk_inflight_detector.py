@@ -84,16 +84,29 @@ Matching is done on the FULL text.  Matching a 200-char truncated snippet is
 FORBIDDEN (defect 344c71bf): the ``job_messages`` view cuts each message to
 200 chars, but a keyword can sit past the cut.
 
-KIND
-----
-* ``agent_id == 'maintenancer'`` -> IN FLIGHT, kind ``disk`` (any non-terminal
-  maintenancer job in this project is the disk lane; matching text is NOT
-  required).
-* ``agent_id == 'leader'`` AND the instruction matches -> IN FLIGHT, kind
-  ``reclaim``.
-* scoped + LIVE + instruction UNREADABLE (no carrier readable — fetch error
-  or zero user-role messages on every carrier) -> IN FLIGHT, kind ``unknown``
-  (conservative).
+KIND — the TYPED TOKEN WINS OVER WORDING (board note 1112, 2026-12-01)
+--------------------------------------------------------------------
+1. the row's own commission carries ``kind=worktree-reclaim`` -> IN FLIGHT,
+   kind ``reclaim``;
+2. it carries ``kind=disk-cleanup`` -> IN FLIGHT, kind ``disk``;
+3. it carries ANY OTHER typed token (e.g. ``kind=skill-authoring``) -> the
+   row is NOT a cleanup lane: EXCLUDED from the verdict entirely — neither in
+   flight nor blocking, and its messages are never read;
+4. NO typed token -> the LEGACY fallback (lanes dispatched BEFORE the
+   vocabulary existed):
+   * ``agent_id == 'maintenancer'`` -> IN FLIGHT, kind ``disk`` (matching
+     text is NOT required);
+   * ``agent_id == 'leader'`` AND the instruction matches -> IN FLIGHT, kind
+     ``reclaim``;
+   * scoped + LIVE + instruction UNREADABLE (no carrier readable — fetch
+     error or zero user-role messages on every carrier) -> IN FLIGHT, kind
+     ``unknown`` (conservative).
+
+A typed token also beats unreadability: a token-classified row needs no
+instruction.  The token is read from the row's OWN commission (the
+``job_message`` carrier) — never from the instance-scoped event stream, which
+carries other lanes' traffic (measured: the skill lane's instance received
+the ruling's own text, which contains ``kind=worktree-reclaim``).
 
 TWO-SAMPLE RULE
 ---------------
@@ -280,6 +293,64 @@ KIND_DISK = "disk"
 KIND_RECLAIM = "reclaim"
 KIND_UNKNOWN = "unknown"
 
+# ─────────────────────────────────────────────────────────────────────────────
+# The TYPED KIND TOKEN (board note 1112, 2026-12-01 — binding ruling)
+#
+#   "a typed token WINS over wording — kind=worktree-reclaim => reclaim lane;
+#    kind=disk-cleanup => disk lane; ANY OTHER kind (e.g. kind=skill-authoring)
+#    => not a cleanup lane; the legacy stem is only a fallback for lanes
+#    dispatched BEFORE the vocabulary existed."
+#
+# WHERE THE TOKEN LIVES (measured): there is NO ``kind`` column on
+# ``job_queue_items`` (live schema verified) and the ``kind`` that ``job_list``
+# exposes is the WORK kind ("job" / "task" / "turn" / "report") of the
+# WorkRecord — not a cleanup-lane kind.  The typed cleanup kind travels in the
+# DISPATCH INSTRUCTION text.  The standing schedule's dispatch templates emit
+# it in the commission header::
+#
+#     COMMISSION — kind=worktree-reclaim — <rest of the commission>
+#     COMMISSION — kind=disk-cleanup — Threshold trigger: ...
+#
+# so the token is parsed from the row's OWN commission (the ``job_message``
+# carrier) with the two anchors below.
+#
+# FALSE-POSITIVE ANALYSIS (measured over the live rows):
+#   * "the rule differs by kind: for a registered WORKTREE"  -> prose, COLON
+#     form -> not a token (the anchors require ``kind=``).
+#   * "kind = worktree" (spaces around '=') in a completion report -> the
+#     anchors require ``kind=`` with no space before '=' AND either the
+#     ``COMMISSION -`` header or a line-anchored field -> not a token.
+#   * "KIND: agent_id", "kind:schedule-fire", "kind:area" -> colon form -> no.
+#   * The ruling's own text ("kind=worktree-reclaim  => RECLAIM lane", at a
+#     line start) WOULD match the line-anchored form — which is exactly why
+#     the token is read from the row's OWN commission and NEVER from the
+#     instance-scoped event stream (the skill lane's instance received that
+#     text at 06:26:43Z; a token parse over the event stream would classify
+#     the skill lane as a RECLAIM lane — the inverse of the ruling).
+# ─────────────────────────────────────────────────────────────────────────────
+KIND_TOKEN_RECLAIM = "worktree-reclaim"
+KIND_TOKEN_DISK = "disk-cleanup"
+#: The typed cleanup kinds that ARE cleanup lanes.  Any other token value is
+#: a typed NON-cleanup lane and is EXCLUDED from the verdict entirely.
+CLEANUP_KIND_TOKENS = frozenset({KIND_TOKEN_RECLAIM, KIND_TOKEN_DISK})
+KIND_TOKEN_PATTERNS = (
+    # the schedule's dispatch header: "COMMISSION — kind=<token> — ..."
+    re.compile(r"COMMISSION\s*[\u2014\u2013-]\s*kind=([A-Za-z0-9][A-Za-z0-9._-]*)\s*[\u2014\u2013-]"),
+    # a line-anchored field: "kind=<token>"
+    re.compile(r"(?m)^[ \t]*kind=([A-Za-z0-9][A-Za-z0-9._-]*)[ \t]*$"),
+)
+
+
+def extract_kind_token(text: str | None) -> str | None:
+    """Extract the typed kind token from a dispatch instruction (or None)."""
+    if not text:
+        return None
+    for pattern in KIND_TOKEN_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            return match.group(1).strip().lower()
+    return None
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Small helpers
@@ -397,6 +468,12 @@ class Detection:
     agent_id: str
     matched: bool = False
     unreadable: bool = False
+    #: True when the row carries a typed NON-cleanup kind token (e.g.
+    #: ``kind=skill-authoring``): it is EXCLUDED from the verdict entirely —
+    #: neither in flight nor blocking.
+    excluded: bool = False
+    #: The typed kind token observed on the row's own commission (or None).
+    kind_token: str | None = None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -521,7 +598,39 @@ def classify(
     messages: Sequence[Message],
     liveness: LivenessVerdict,
 ) -> Detection:
-    """Apply the kind rule to a scoped + LIVE row."""
+    """Apply the KIND precedence to a scoped row.
+
+    Precedence (board note 1112 — a typed token WINS over wording):
+
+    1. ``kind=worktree-reclaim``  -> reclaim lane (in flight)
+    2. ``kind=disk-cleanup``       -> disk lane (in flight)
+    3. ANY OTHER typed token       -> NOT a cleanup lane -> EXCLUDED (the row
+       is neither in flight nor blocking)
+    4. NO token                    -> the LEGACY fallback:
+       maintenancer -> disk (text not required); leader whose USER-role text
+       matches worktree|reclaim -> reclaim; scoped + live + unreadable
+       instruction -> unknown (in flight, conservative).
+    """
+    token = extract_kind_token(row.job_message)
+    if token is not None:
+        if token == KIND_TOKEN_RECLAIM:
+            return Detection(
+                row.work_id, KIND_RECLAIM, True,
+                f"{liveness.reason}; typed kind token {token!r}",
+                row.agent_id, matched=True, kind_token=token,
+            )
+        if token == KIND_TOKEN_DISK:
+            return Detection(
+                row.work_id, KIND_DISK, True,
+                f"{liveness.reason}; typed kind token {token!r}",
+                row.agent_id, kind_token=token,
+            )
+        return Detection(
+            row.work_id, None, False,
+            f"typed kind token {token!r} is not a cleanup lane -> EXCLUDED",
+            row.agent_id, excluded=True, kind_token=token,
+        )
+
     if not liveness.live:
         return Detection(row.work_id, None, False, liveness.reason, row.agent_id)
 
@@ -573,6 +682,19 @@ def detect(
         liveness = evaluate_liveness(row, now=now, idle_grace_s=idle_grace_s)
         if liveness.warning:
             warnings.append(liveness.warning)
+        token = extract_kind_token(row.job_message)
+        if token is not None and token not in CLEANUP_KIND_TOKENS:
+            # A typed NON-cleanup lane (e.g. kind=skill-authoring): EXCLUDED
+            # from the verdict entirely — neither in flight nor blocking, and
+            # its messages are never read.
+            detections.append(
+                Detection(
+                    row.work_id, None, False,
+                    f"typed kind token {token!r} is not a cleanup lane -> EXCLUDED",
+                    row.agent_id, excluded=True, kind_token=token,
+                )
+            )
+            continue
         if not liveness.live:
             # NOT live -> its messages are NEVER read.
             detections.append(
