@@ -293,7 +293,6 @@ UNOBSERVED_INSTANCE_STATES = frozenset({
 # reclaim lane — measured: 73a6bbdb (journal fix, "NEW worktree"), 63dbdad1
 # (skill lane, brief names the skill WORKTREE-RECLAIM), the four 33af26ef rows.
 # The typed token (KIND_TOKEN_PATTERNS) STILL TAKES PRECEDENCE over this stem.
-KEYWORDS = ("worktree", "reclaim")
 STEM_RE = re.compile(
     r"^COMMISSION\s*[\u2014\u2013-]+\s*worktree(?=[\s/]|$)",
     re.IGNORECASE,
@@ -1477,6 +1476,15 @@ PRESERVED_ANNOTATIONS = (
 # likewise NOT preserved: every row carries the capture timestamp of the dump
 # it came from (ONE timestamp per dump, applied to every row of that dump —
 # never a per-row fabricated time).
+
+
+#: Truncation guard ONLY — decides whether a captured message longer than
+#: ``limit`` must be kept whole so the fixture does not lose a keyword
+#: occurrence.  NOT a classification rule: classification uses the typed
+#: token and the legacy STEM (see KIND_TOKEN_PATTERNS / STEM_RE).  Do NOT
+#: wire this into classify()/detect() — a bare-word match there was the
+#: defect class this commission exists to kill.
+KEYWORD_RE = re.compile(r"worktree|reclaim", re.IGNORECASE)
 
 
 def _sanitize_text(text: str, limit: int = 4000) -> str:

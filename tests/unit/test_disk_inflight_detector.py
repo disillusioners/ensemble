@@ -1456,3 +1456,53 @@ def test_recent_lane_legacy_fallback_uses_the_row_own_message():
     lanes = detector.collect_recent_lanes(rows, SCOPE, now=NOW)
     kinds = {entry["work_id"]: entry["kind"] for entry in lanes}
     assert kinds == {"hhh-maintenancer": "disk", "iii-leader": "reclaim"}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Fixture truncation guard (regression: KEYWORD_RE undefined name)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_sanitize_text_preserves_worktree_keyword_past_cut():
+    text = "A" * 4500 + " worktree " + "B" * 100
+    assert detector._sanitize_text(text) == text
+
+
+def test_sanitize_text_preserves_reclaim_case_variant_past_cut():
+    text = "x" * 4100 + " RECLAIM " + "y" * 100
+    assert detector._sanitize_text(text) == text
+
+
+def test_sanitize_text_truncates_when_no_keyword():
+    text = "z" * 5000
+    result = detector._sanitize_text(text)
+    assert result.startswith("z" * 4000)
+    assert "[... truncated 1000 chars]" in result
+    assert len(result) < len(text)
+
+
+def test_sanitize_text_boundary_at_limit():
+    at_limit = "a" * 4000
+    assert detector._sanitize_text(at_limit) == at_limit
+    over = "a" * 4001
+    result = detector._sanitize_text(over)
+    assert "[... truncated 1 chars]" in result
+
+
+def test_keyword_re_not_consulted_by_classification_path():
+    import inspect
+
+    for fn_name in ("classify", "detect", "lane_kind",
+                    "instruction_matches", "stem_matches", "extract_kind_token"):
+        src = inspect.getsource(getattr(detector, fn_name))
+        assert "KEYWORD_RE" not in src, f"{fn_name} references KEYWORD_RE"
+
+    # No other callable in the module may reference KEYWORD_RE either,
+    # except the truncation guard itself.
+    for name, obj in vars(detector).items():
+        if not callable(obj) or name in ("_sanitize_text",):
+            continue
+        try:
+            src = inspect.getsource(obj)
+        except (OSError, TypeError):
+            continue
+        assert "KEYWORD_RE" not in src, f"{name} references KEYWORD_RE"
