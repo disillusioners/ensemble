@@ -707,6 +707,29 @@ def _dsn_db_name(dsn: str) -> str:
     return ""
 
 
+def read_env_file(path: str) -> dict[str, str]:
+    """Read KEY=VALUE pairs from an env file (docker ``--env-file`` style).
+
+    Used to source the DSN from the daemon's own env file WITHOUT putting a
+    password in argv / in the crontab.  Values are never logged.
+    """
+    values: dict[str, str] = {}
+    with open(path, "r", encoding="utf-8") as handle:
+        for raw in handle:
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            if key.startswith("export "):
+                key = key[len("export "):].strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+            values[key] = value
+    return values
+
+
 def resolve_db_target(
     *,
     db_url: str | None,
@@ -1109,6 +1132,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="engaged-instance grace window in seconds (default: %(default)s)")
     parser.add_argument("--db-url", default=None,
                         help="explicit DSN (overrides the ambient env)")
+    parser.add_argument("--db-env-file", default=None, metavar="PATH",
+                        help=("read DATABASE_URL / POSTGRES_* from this env file "
+                              "(the daemon's own .env) so no password lands in argv"))
     parser.add_argument("--allow-db", action="append", default=[], metavar="NAME",
                         help="database NAME this run may touch (repeatable; default: none)")
     parser.add_argument("--dump-fixture", metavar="PATH", default=None,
@@ -1153,8 +1179,17 @@ def main(argv: Sequence[str] | None = None, adapter_factory=None) -> int:
     )
 
     # -- resolve + fence BEFORE any connection --------------------------------
+    env = dict(os.environ)
+    if args.db_env_file:
+        try:
+            env.update(read_env_file(args.db_env_file))
+        except OSError as exc:
+            emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
+                  "error": f"cannot read --db-env-file {args.db_env_file!r}: {type(exc).__name__}",
+                  "db_target": None})
+            return EXIT_FAILURE
     try:
-        target = resolve_db_target(db_url=args.db_url, env=dict(os.environ))
+        target = resolve_db_target(db_url=args.db_url, env=env)
     except DbResolutionError as exc:
         emit({"disk_pct": 0.0, "sustained_pct": None, "in_flight": [], "action_needed": False,
               "error": str(exc), "db_target": None})

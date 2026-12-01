@@ -722,6 +722,53 @@ def test_resolve_db_target_falls_back_to_the_ambient_env():
     assert target.origin == "POSTGRES_* env"
 
 
+def test_read_env_file_reads_the_dsn_without_logging_it(tmp_path):
+    """--db-env-file keeps the password out of argv / the crontab."""
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "# comment\n"
+        "POSTGRES_HOST=db.example\n"
+        "POSTGRES_PORT=5432\n"
+        "POSTGRES_DB=ensemble_prod\n"
+        "POSTGRES_USER=ensemble\n"
+        "POSTGRES_PASSWORD='sup3rs3cret'\n"
+        "export EXPORTED_KEY=exported\n",
+        encoding="utf-8",
+    )
+    values = detector.read_env_file(str(env_file))
+    assert values["POSTGRES_DB"] == "ensemble_prod"
+    assert values["POSTGRES_PASSWORD"] == "sup3rs3cret"
+    assert values["EXPORTED_KEY"] == "exported"
+    target = detector.resolve_db_target(db_url=None, env=values)
+    assert target.name == "ensemble_prod"
+
+
+def test_cli_db_env_file_resolves_the_target(tmp_path, monkeypatch, capsys):
+    """The env file resolves the target; the fence still binds the NAME."""
+    env_file = tmp_path / ".env"
+    env_file.write_text("POSTGRES_HOST=h\nPOSTGRES_DB=fixture_db\n", encoding="utf-8")
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-env-file", str(env_file), "--allow-db", "fixture_db",
+         "--state-file", str(tmp_path / "state.json")],
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["db_target"] == "fixture_db"
+
+
+def test_cli_db_env_file_without_allow_db_still_refuses(tmp_path, monkeypatch, capsys):
+    env_file = tmp_path / ".env"
+    env_file.write_text("POSTGRES_HOST=h\nPOSTGRES_DB=ensemble_prod\n", encoding="utf-8")
+    code = _cli(
+        tmp_path, monkeypatch,
+        ["--db-env-file", str(env_file), "--state-file", str(tmp_path / "state.json")],
+    )
+    assert code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert "ensemble_prod" in payload["error"]
+
+
 def test_resolve_db_target_without_any_source_raises():
     with pytest.raises(detector.DbResolutionError):
         detector.resolve_db_target(db_url=None, env={})
