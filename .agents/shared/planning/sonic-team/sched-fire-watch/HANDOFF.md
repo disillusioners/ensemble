@@ -5,6 +5,8 @@ lifecycle as `job_create(agent_id, message, watch=True)`, only deferred in time.
 **Base:** `origin/latest@471d1c078` · **Release 1 (v0.32.2):** `b8189cd790e91aa69022a4557effb4ac23c583b9`
 · **Revision-bounce fix merge:** `49476f16a081a27841ac9354684f68d548ea9176` (module `9b7ea0c44`;
 fix diff range `b8189cd79..49476f16a`, code-only +848/−32 over 8 files)
+· **Bump commit:** `5093d6e722904e3e67661d1a7786afea3c678e08` (`! New version 0.32.3`) — the tag sits on
+this file's final commit (the gate-evidence amend), directly above it
 **Branch:** `feature/sched-fire-watch` · **Release 2 slot:** `v0.32.3` (annotated tag; the slot is
 derived LIVE from the remote tags at push time — `v0.32.2` stands as-is and is never re-cut)
 **Complexity self-assessment:** `medium` (last section)
@@ -171,8 +173,10 @@ contract, and every prompt artifact.
   construction; base-discrimination pack FAIL 12F/3P exactly as predicted).
 - **`uv.lock` consistency under a real `uv sync`** — fenced off (network); the `ensemble` entry
   is hand-edited, one line, verified to touch only that entry (both bumps).
-- **`tests/test_api.py`** — only `test_health_check` is a gate; the full file is in the verify
-  recipe and is not asserted here.
+- **`tests/test_api.py` (full file, run at the v0.32.3 gate):** 11 failed / 36 passed on the tip.
+  The 11 are node-for-node IDENTICAL on the base tree `471d1c078` (12 there — the 12th is
+  `test_health_check`, the version-literal red the bump clears; GREEN on the tip). 0 lane-caused;
+  the 11 are a pre-existing client-fixture family (Known risks). Not investigated by this lane.
 
 **Revision-bounce updates:**
 - **The genuine/masquerade dedup interaction with a caller-supplied `work_id`:** F1-b now
@@ -198,10 +202,11 @@ contract, and every prompt artifact.
 - **ACTIVE-branch notify gate unpinned.** `cancel_job`'s ACTIVE-with-alive-instance branch
   (`terminate_instance` → `notify_watchers`) honours `notify_watchers=False`, but only the
   default-True path is regression-covered; no dedicated False-side pin exists on that branch.
-- **M-B isolation interplay (coder-disclosed).** Under the work_id-ignored mutation the named
-  pin `test_pin_work_id_lands_verbatim` is RED in isolation, while the new F-pins go RED only
-  in full-file runs (they pass under the same mutation in isolation). The named pin is the
-  criterion; the interplay is recorded.
+- **M-B isolation interplay (coder-disclosed; did not reproduce on the integration tree).** The
+  coder saw the new F-pins go RED under the work_id-ignored mutation only in full-file runs. On
+  the integration tree's full-file run exactly ONE pin was RED — the named
+  `test_pin_work_id_lands_verbatim_on_task_and_jobitem` (1 failed / 22 passed). The named pin is
+  the criterion; the interplay is recorded, not hidden.
 - **Deferred-lane arm-vs-enqueue residual.** An exception from `enqueue_message_job` after the
   deferred arm leaves a watch row whose work never existed — the same D7 residual as the direct
   lane; the 300 s reconcile sweep retires it. Code-read only.
@@ -275,6 +280,10 @@ contract, and every prompt artifact.
   trees); the identity is re-verified at the v0.32.3 gate.
 - **`tests/test_api.py::test_health_check` was a base-red** (`'0.32.1' == '0.32.0'`) — cleared
   by the v0.32.2 bump and kept aligned by the v0.32.3 bump.
+- **11 further `tests/test_api.py` base-reds** (instance create/get/list filters, project-id
+  roundtrip, send-message success/not-found, global exception handler): identical on base
+  `471d1c078` and tip with the auth fence (`ENSEMBLE_AUTH_ENABLED=false`) applied. Pre-existing;
+  not investigated by this lane.
 - **Three-way version drift at the base (reviewer (e)):** at `471d1c078` `pyproject.toml` and
   `uv.lock` read `0.32.0` while `daemon/__init__.py` read `0.32.1`; the v0.32.2 CHANGELOG
   credited the bump with only the `/health` assertion fix. The v0.32.2 bump aligned all four
@@ -297,6 +306,21 @@ All commands run from the merged tree with the hermetic fence (per-variable env 
 `env -u POSTGRES_*`, bash does not glob env names — a `mktemp` FAKE_HOME for TESTS ONLY, and
 `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned). The worktree has no `.venv`; the pack's
 `daemon.__file__` guard proves the tree under test.
+
+**Gate evidence at the bump commit `5093d6e72` (sonic-developer, 2026-12-01 21:10–21:24Z; from
+the integration worktree unless stated; `daemon.__file__` verified under the tree under test):**
+
+| Gate | Result |
+|---|---|
+| pins `tests/unit/services/test_schedule_fire_watch.py` | **23 passed** (15 original + 8 revision) |
+| acceptance pack `sched_fire_watch_acceptance.sh` | **RESULT: PASS**, rc=0, 23 passed |
+| scheduler neighbourhood (5 files) | **168 passed** |
+| `tests/integration/test_scheduled_tasks_e2e.py` | **8 passed** |
+| `tests/unit/test_scheduler_deferred_delivery_pin.py` SOLO | **31 passed** (195 s) |
+| `tests/job_queue/` FULL dir, tip (detached gate worktree, under `proc`, 681 s) | 20 failed / 2287 passed / 38 skipped / 3 deselected |
+| `tests/job_queue/` — the 10 failing files on BASE `471d1c078` | 20 failed — **node-for-node IDENTICAL to the tip's 20** ⇒ 0 lane-caused |
+| `tests/test_api.py` full, tip vs base | 11 vs 12 — tip = base minus `test_health_check` ⇒ 0 lane-caused |
+| mutations (each reverted with `git checkout -- <file>`; tree clean after each) | M-A arm→never: **12 RED** (F1-a/b/d, F2-a/d + arming pins) · M-B work_id ignored: **1 RED** (the named passthrough pin) · M-F1-drop: **2 RED** (F1-a, F1-b) · M-F1-notify: **1 RED** (F1-b) · M-F2 deferred arm removed: **3 RED** (F2-a, F2-d, F1-d) |
 
 ```bash
 cd /home/nea/ensemble-src-wt-sched-fire-watch
@@ -336,9 +360,12 @@ $FENCE PYTHONPATH=$PWD timeout 900 $V -m pytest tests/job_queue/test_event_drive
 # 5 — the release evidence (read the REMOTE — never rev-parse HEAD from a possibly-stale worktree)
 git fetch origin latest
 git rev-parse origin/latest
-#    EXPECTED: the "! New version 0.32.3" bump commit; its parent is this HANDOFF's commit:
+#    EXPECTED: this file's final commit (the gate-evidence amend); its parent is the
+#              "! New version 0.32.3" bump commit 5093d6e72:
+git log --oneline -4 origin/latest
+#    EXPECTED: docs(handoff) amend · 5093d6e72 ! New version 0.32.3 · 2d259573b docs(handoff) refresh · 49476f16a merge(...)
 git log -1 --format=%H origin/latest -- .agents/shared/planning/sonic-team/sched-fire-watch/HANDOFF.md
-#    EXPECTED: a docs(handoff) commit that IS an ancestor of origin/latest (the file rides latest)
+#    EXPECTED: == origin/latest (this file rides latest at the tip)
 git ls-remote --tags origin refs/tags/v0.32.3 refs/tags/v0.32.3^{}
 #    EXPECTED: BOTH an annotated object AND its peeled ref; the peeled ref == origin/latest
 git ls-remote --tags origin refs/tags/v0.32.2 refs/tags/v0.32.2^{}
