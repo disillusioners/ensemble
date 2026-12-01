@@ -158,6 +158,7 @@ from daemon.services.mission_record_service import (
     scheduler_mint_extension_enabled,
 )
 from daemon.services import schedule_fire_notify as _schedule_fire_notify_mod
+from daemon.services import schedule_fire_watch as _schedule_fire_watch_mod
 
 if TYPE_CHECKING:
     from daemon.manager import InstanceManager
@@ -3444,6 +3445,34 @@ Original scheduled task:
                 if _mission_id:
                     enqueue_kwargs["mission_id"] = _mission_id
 
+            # schedule-fire-watch (sched-fire-watch D7 / I-3): arm the
+            # CREATOR's terminal-event watch BEFORE the job becomes
+            # dispatchable (the dispatch-bus notify fires INSIDE
+            # enqueue), so the watch cannot miss a fast-failing job.
+            # ``arm_creator_watch`` pre-generates the work id and the
+            # ``work_id`` passthrough below binds the SAME id to BOTH
+            # Task.work_id and JobItem.job_id (I-1) — the watch key and
+            # the fire's durable handle are one id. Identity gate lives
+            # in the watch module (D2): no creator ⇒ nothing armed;
+            # creator == recipient (reuse_instance self-alarm) ⇒ nothing
+            # armed. Fail-open: a watch defect must NEVER flip the fire
+            # to FAILED — the fire proceeds exactly as before.
+            arming = None
+            try:
+                arming = await _schedule_fire_watch_mod.arm_creator_watch(
+                    self._manager,
+                    schedule_config=getattr(self.config, "config", None),
+                    recipient_instance_id=instance_id,
+                )
+                if arming.armed:
+                    enqueue_kwargs["work_id"] = arming.job_id
+            except Exception as arm_exc:
+                logger.warning(
+                    f"schedule fire-watch arming skipped (fire continues): "
+                    f"execution_id={execution_id}, error={arm_exc}"
+                )
+                arming = None
+
             result = await self._manager.enqueue_message_job(
                 instance_id=instance_id,
                 message=formatted_message,
@@ -3453,6 +3482,31 @@ Original scheduled task:
                 metadata=metadata,
                 **enqueue_kwargs,
             )
+
+            # sched-fire-watch (D7 dedup arm): on a dedup hit the
+            # AUTHORITATIVE job id != the pre-generated id (F4) — the
+            # watch armed on the pre-generated id would be a zombie, so
+            # re-point it to the authoritative id and drop the stale row
+            # (the same repair job_create(watch=True) performs). One
+            # armed watch per fire; never-raise — the fire continues.
+            if (
+                arming is not None
+                and arming.armed
+                and getattr(result, "job_id", None) != arming.job_id
+            ):
+                try:
+                    await _schedule_fire_watch_mod.repoint_creator_watch(
+                        self._manager,
+                        creator_instance_id=arming.creator_instance_id,
+                        stale_job_id=arming.job_id,
+                        authoritative_job_id=getattr(result, "job_id", None),
+                    )
+                except Exception as repoint_exc:
+                    logger.warning(
+                        f"schedule fire-watch repoint skipped (fire continues): "
+                        f"execution_id={execution_id}, stale_job_id={arming.job_id}, "
+                        f"error={repoint_exc}"
+                    )
 
             logger.info(
                 f"Scheduled job enqueued (inline): source={self.source_id}, "
