@@ -2517,6 +2517,26 @@ def test_no_duplicate_module_level_test_names_ast_census():
         )
 
 
+def test_live_population_counts_are_frozen_snapshot_stamped():
+    """Fix E guard: every live-population count in the detector source must
+    sit next to a FROZEN-SNAPSHOT stamp (measured 2026-12-01, NOT a
+    commit-anchored fact — the exact present-state-count class the T3 rule
+    bans).  Removing a stamp turns this guard RED."""
+    import re as _re
+    src = SCRIPT_PATH.read_text(encoding="utf-8")
+    lines = src.splitlines()
+    for needle in ("5886", "7594/7594"):
+        hits = [i for i, ln in enumerate(lines) if needle in ln]
+        assert hits, f"the {needle} census vanished from the detector source"
+        for i in hits:
+            window = "\n".join(lines[max(0, i - 2):i + 3])
+            assert "FROZEN SNAPSHOT" in window, (
+                f"line {i + 1} cites the live-population count {needle!r} "
+                "without a FROZEN-SNAPSHOT stamp within 2 lines (a "
+                "present-state count presented as a fact — the T3 violation)"
+            )
+
+
 def test_packs_md_row_count_matches_the_collect_only_census():
     """T10 guard (extended, Fix C): the PACKS.md row's recorded node counts
     must equal the ``--collect-only`` census of BOTH named files — the unit
