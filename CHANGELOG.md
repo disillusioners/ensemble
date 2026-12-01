@@ -5,6 +5,18 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.2] — 2026-12-01
+
+### Added — schedules fire WATCHED by their creator instance (commission sched-fire-watch)
+
+- When a schedule fires, the schedule's creator instance now subscribes to the terminal event of the job that fire created and receives the same `[JOB_EVENT]` a `job_create(..., watch=True)` caller receives — including when the creator is idle or terminal at fire time (a completed creator is revived to receive it).
+- The watch is armed per fire on the fire's own work handle and subscribes to terminal events only; it is skipped entirely for a schedule with no creator instance (API-created schedules) and for a `reuse_instance` self-alarm, where the creator is the actor and the event would be self-echo.
+- Unchanged by this release: the firing path's wake timing, the deferral/coalescing lane, the wake-the-caller binding, and the `schedule_executions` receipts.
+
+### Fixed — `/health` version assertion drift (pre-existing base-red)
+
+- `tests/test_api.py::test_health_check` asserted the version reported by `/health` against a stale literal: the v0.32.1 release bumped `daemon/__init__.py` to `0.32.1` without updating the assertion, so the test has been red on origin/latest since v0.32.1. This bump aligns both sides at `0.32.2`.
+
 ## [v0.32.0] — 2026-11-30
 
 ### Added — token-cost Phase 0 + 1a + 1b
