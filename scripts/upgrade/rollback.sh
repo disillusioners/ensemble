@@ -79,6 +79,15 @@ fi
 
 REL="$INSTALL_DIR/releases"
 
+# The LIVE pointer (the on-disk `current`) — the input of the ON-DISK POINTER
+# IDENTITY rule (plan §3.5.1d (i)).  EMPTY on a fresh install (no `current`
+# symlink) — the identity test is then vacuous.
+LIVE_LINK="$(readlink "$INSTALL_DIR/current" 2>/dev/null)" || LIVE_LINK=""
+case "$LIVE_LINK" in releases/*) LIVE_LINK="${LIVE_LINK#releases/}" ;; esac
+# The in-memory capture (R0).  rollback.sh takes no capture of its own — a
+# caller MAY supply one through the environment; empty ⇒ ABSENT.
+CAPTURED_PREVIOUS="${CAPTURED_PREVIOUS:-}"
+
 # ── Target resolution ───────────────────────────────────────────────────────
 # Decision (g) D-P1.3: the caller MUST supply the target explicitly —
 # via --to <ver>, the VERSION= env, or the ROLLBACK_TARGET= env (the
@@ -87,8 +96,14 @@ REL="$INSTALL_DIR/releases"
 # AFTER the flip and BEFORE commit — the N-2 walk bug). The caller's
 # intent is the source of truth; rollback.sh trusts the caller, not
 # the journal's `previous`.
-journal_init || exit 1
-J="$(journal_read)" || { _warn "journal unreadable/TORN — halt-for-human"; exit 78; }
+# ── §3.5.2 C-5 — the RECORD gates DEGRADE; the TARGET gates survive ────────
+# JREAD = 1 while the journal PARSES (it remains THE RECORD) · 0 when it
+# cannot be parsed (DEGRADED MODE: the journal's INTENT is unavailable and
+# the supply set widens to the sidecar → R-ARCH → R-DISK).
+JREAD=1
+J=""
+journal_init || _warn "journal init FAILED — DEGRADED MODE (plan §3.5.2 C-5: an uncreatable journal is 'no record', not an error); the rollback continues"
+J="$(journal_read 2>/dev/null)" || { JREAD=0; J=""; _warn "journal unreadable — DEGRADED MODE per plan §3.5.2 C-5: journal intent unavailable; supply = caller target → sidecar → R-ARCH → R-DISK"; }
 
 # Resolve ROLLBACK_TARGET env as an additional supply mechanism
 # (the caller-captured value, e.g. captured at a flip-prep moment in
@@ -106,13 +121,34 @@ fi
 # VERSION= env, ROLLBACK_TARGET= env.
 
 if [ -z "$TO_VERSION" ]; then
-    # No caller-supplied target. The previous fallback to
-    # `journal.previous` is intentionally REMOVED — that field can be
-    # stale (N-2 walk bug) and the caller's intent must drive the
-    # rollback. Refuse with exit 78 and a clear pointer to the new
-    # contract.
-    _warn "no rollback target supplied — caller MUST pass --to <ver> (or the VERSION= / ROLLBACK_TARGET= env) per the D-P1.3 contract; the journal's previous field is no longer the silent fallback"
-    exit 78
+    if [ "$JREAD" = "1" ]; then
+        # No caller-supplied target. The previous fallback to
+        # `journal.previous` is intentionally REMOVED — that field can be
+        # stale (N-2 walk bug) and the caller's intent must drive the
+        # rollback. Refuse with exit 78 and a clear pointer to the new
+        # contract.  (D-P1.3: `journal.previous` is NEVER a silent
+        # fallback — the refusal above is VERBATIM.)
+        _warn "no rollback target supplied — caller MUST pass --to <ver> (or the VERSION= / ROLLBACK_TARGET= env) per the D-P1.3 contract; the journal's previous field is no longer the silent fallback"
+        exit 78
+    fi
+    # ── DEGRADED MODE (JREAD=0) — the supply set WIDENS ──
+    # (plan §3.5.2 C-5: the widening is CONDITIONED on the journal being
+    # UNREADABLE.  While the journal parses the supply set is UNCHANGED —
+    # no sidecar, no R-DISK, and `journal.previous` is never a silent
+    # fallback.)  The supply path: caller target → sidecar → R-ARCH →
+    # R-DISK.
+    _LINE="$(_rollback_target_resolve "$REL" "" "$LIVE_LINK" "${CAPTURED_PREVIOUS:-null}" null null null null 0 "$(journal_sidecar_read || printf -)" "$(journal_archive_facts || printf -)" null)"
+    case "$_LINE" in
+        resolve\ *)
+            TO_VERSION="${_LINE#resolve }"
+            TO_VERSION="${TO_VERSION%% *}"
+            _log "target (DEGRADED MODE — the journal is unreadable): resolved $TO_VERSION via the supply path (caller target → sidecar → R-ARCH → R-DISK; source=${_LINE##* })"
+            ;;
+        *)
+            _warn "target resolution halted in DEGRADED MODE (the journal is unreadable): ${_LINE#halt }"
+            exit 78
+            ;;
+    esac
 fi
 
 # Gate-entry assertion (D-P1.3): the caller's target is the source of
@@ -123,14 +159,21 @@ fi
 # value (caller knows best; the warning is the audit trail, not a
 # refusal — refusing on drift would re-introduce the halt-for-human
 # failure class on legitimate flows per R-07 / T-AC5c).
-JOURNAL_PREV="$(_json_field_quoted "$J" '"previous":' 2>/dev/null)" || JOURNAL_PREV=""
-[ "$JOURNAL_PREV" = "null" ] && JOURNAL_PREV=""
-if [ -n "$JOURNAL_PREV" ] && [ "$JOURNAL_PREV" != "$TO_VERSION" ]; then
-    journal_history_append warn "rollback target drift: caller target=$TO_VERSION but journal.previous=$JOURNAL_PREV — proceeding with caller target (audit trail)" \
-        || true
-    _log "target drift notice: caller target=$TO_VERSION differs from journal.previous=$JOURNAL_PREV — proceeding with caller target"
+if [ "$JREAD" = "1" ]; then
+    JOURNAL_PREV="$(_json_field_quoted "$J" '"previous":' 2>/dev/null)" || JOURNAL_PREV=""
+    [ "$JOURNAL_PREV" = "null" ] && JOURNAL_PREV=""
+    if [ -n "$JOURNAL_PREV" ] && [ "$JOURNAL_PREV" != "$TO_VERSION" ]; then
+        journal_history_append warn "rollback target drift: caller target=$TO_VERSION but journal.previous=$JOURNAL_PREV — proceeding with caller target (audit trail)" \
+            || true
+        _log "target drift notice: caller target=$TO_VERSION differs from journal.previous=$JOURNAL_PREV — proceeding with caller target"
+    fi
+    _log "target: caller-supplied $TO_VERSION"
+else
+    # DEGRADED MODE: the drift audit reads the journal's `previous` — an
+    # UNREADABLE journal carries NO drift verdict (a torn journal is not a
+    # drift verdict), so the audit is SKIPPED, never failed.
+    _log "target: $TO_VERSION (DEGRADED MODE — the journal is unreadable; the drift audit is SKIPPED: a torn journal is not a drift verdict)"
 fi
-_log "target: caller-supplied $TO_VERSION"
 
 if [ ! -d "$REL/$TO_VERSION" ]; then
     _warn "target release $REL/$TO_VERSION does not exist"
@@ -168,7 +211,15 @@ lock_heartbeat
 supervision_preflight
 
 # Re-read the journal under the lock (state may have moved since).
-J="$(journal_read)" || exit 78
+# §3.5.2 C-5: a torn journal is NOT a drift verdict — a failed re-read
+# DEGRADES (warn + keep the PRE-LOCK facts), it never aborts the rollback.
+_J2="$(journal_read 2>/dev/null)" || _J2=""
+if [ -n "$_J2" ]; then
+    J="$_J2"
+else
+    _warn "the under-lock journal re-read FAILED — a torn journal is not a drift verdict; the pre-lock facts are kept and the rollback continues (DEGRADED MODE per plan §3.5.2 C-5)"
+    JREAD=0
+fi
 
 # ── Manifest gate (ADR-005 M5 / D-FA4.5) ────────────────────────────────────
 SAFE="$(manifest_field "$TO_VERSION" rollback_safe 2>/dev/null)"
@@ -179,15 +230,29 @@ if [ "$SAFE" != "true" ]; then
 fi
 
 # ── Quarantine gate ─────────────────────────────────────────────────────────
-if journal_is_quarantined "$TO_VERSION"; then
-    if [ "$FORCE" = "1" ]; then
-        _warn "FORCING rollback onto QUARANTINED $TO_VERSION (--force) — it failed a gate before; you own what happens next"
-        journal_history_append rollback "manual rollback to quarantined $TO_VERSION FORCED (--force)"
-    else
-        _warn "target $TO_VERSION is QUARANTINED — rollback refused. Re-run with --force if you really mean it."
+# THE THREE-STATE READ (plan §3.5.2 C-5 / ruling C-1): rc 0 = quarantined ·
+# rc 1 = not quarantined · rc 3 = UNKNOWN (the journal is unreadable AND no
+# parseable sidecar carries the quarantined set).  UNKNOWN ⇒ HALT (fail
+# closed): never roll back into a possibly-quarantined release.  (The old
+# journal_is_quarantined reads "not quarantined" on a torn journal — that
+# reading is exactly what made D5-8 unimplementable.)
+QSTATE=1
+journal_is_quarantined_or_unknown "$TO_VERSION" || QSTATE=$?
+case "$QSTATE" in
+    0)
+        if [ "$FORCE" = "1" ]; then
+            _warn "FORCING rollback onto QUARANTINED $TO_VERSION (--force) — it failed a gate before; you own what happens next"
+            journal_history_append rollback "manual rollback to quarantined $TO_VERSION FORCED (--force)"
+        else
+            _warn "target $TO_VERSION is QUARANTINED — rollback refused. Re-run with --force if you really mean it."
+            exit 78
+        fi
+        ;;
+    3)
+        _warn "quarantine_unknown: the quarantine state of $TO_VERSION is UNKNOWN (the journal is unreadable and no parseable sidecar carries the quarantined set) — refusing (fail closed; ruling C-1: never roll back into a possibly-quarantined release)"
         exit 78
-    fi
-fi
+        ;;
+esac
 
 TO_BIN_VERSION="$(manifest_field "$TO_VERSION" binary_version 2>/dev/null)"
 
@@ -213,8 +278,20 @@ fi
 
 # ── Transaction (D4) ────────────────────────────────────────────────────────
 if ! journal_open_txn "rollback" "$TO_VERSION"; then
-    _warn "an in_flight txn is open — pipeline-busy (resolve it or wait for the sweep)"
-    exit 78
+    if [ "$JREAD" = "0" ]; then
+        # §3.5.2 C-4/C-5: an UNREADABLE journal must NOT read as
+        # pipeline-busy — `in_flight` is then UNKNOWN and the absence of
+        # evidence is not evidence of a live txn.  The liveness proof is
+        # the ON-DISK LOCK this script already holds (the lock_acquire
+        # above).  The rollback continues WITHOUT a journal txn; the
+        # sidecar + the loud history rows carry the record.
+        _warn "DEGRADED MODE (plan §3.5.2 C-4/C-5): the rollback txn could not be opened because the journal is UNREADABLE — an unreadable journal must NOT read as pipeline-busy (the on-disk lock this script holds IS the liveness proof); continuing WITHOUT a journal txn (the sidecar + the loud history rows carry the record)"
+        journal_warn_loud "manual rollback to $TO_VERSION: the journal txn could not be opened (the journal is unreadable) — the disposition is carried OUT-OF-BAND on the sidecar" || true
+        journal_sidecar_publish_txn "$TO_VERSION" "" || true
+    else
+        _warn "an in_flight txn is open — pipeline-busy (resolve it or wait for the sweep)"
+        exit 78
+    fi
 fi
 # P1 §5: stamp supervision additively on the open txn (advisory — a stamp
 # failure never aborts the rollback).
@@ -314,10 +391,24 @@ fi
 # back" with the journal diverged from the repointed symlink.
 OLD_CUR="$(_json_field "$J" current)"
 [ "$OLD_CUR" = "null" ] && OLD_CUR=""
-journal_set_current "$TO_VERSION"        || journal_fail_loud "manual rollback: set_current $TO_VERSION"
-journal_set_previous "${OLD_CUR:-null}"  || journal_fail_loud "manual rollback: set_previous ${OLD_CUR:-null}"
-NEW_COUNT="$(journal_count_rollback 0)" || journal_fail_loud "manual rollback: counter (anti-flapping count lost — repair the journal)"
-journal_close_txn                        || journal_fail_loud "manual rollback: close_txn"
+# ── §3.5.2 C-5 — the RECORD gate DEGRADES: after a COMMITTED repoint a
+# journal divergence must stay LOUD but must NOT abort the rollback (loud ≠
+# fatal).  The disposition is recorded OUT-OF-BAND on the sidecar (the
+# closure block) so the txn stays closable without the journal.
+#
+# INVARIANT (plan §3.5.1c-1 — VERBATIM):
+#   NO OPEN TXN MAY DEPEND ON A JOURNAL THAT CANNOT BE PARSED.
+JOURNAL_DEGRADED=0
+journal_set_current "$TO_VERSION"        || { journal_warn_loud "manual rollback: set_current $TO_VERSION"; JOURNAL_DEGRADED=1; }
+journal_set_previous "${OLD_CUR:-null}"  || { journal_warn_loud "manual rollback: set_previous ${OLD_CUR:-null}"; JOURNAL_DEGRADED=1; }
+NEW_COUNT="$(journal_count_rollback 0)" || { journal_warn_loud "manual rollback: counter (anti-flapping count lost — repair the journal)"; JOURNAL_DEGRADED=1; }
+journal_close_txn                        || { journal_warn_loud "manual rollback: close_txn"; JOURNAL_DEGRADED=1; }
+if [ "$JOURNAL_DEGRADED" = "1" ] || [ "$JREAD" = "0" ]; then
+    _CLOSURE_VERDICT="green"
+    [ -n "${REGATE_FAIL:-}" ] && _CLOSURE_VERDICT="unhealthy"
+    journal_sidecar_publish_closure "$_CLOSURE_VERDICT" "$TO_VERSION" "rollback" "rollback.sh.record_closure" \
+        || _warn "the rollback disposition could NOT be recorded on the sidecar (the closure block) — the journal divergence is not recorded out-of-band"
+fi
 
 if [ -n "$REGATE_FAIL" ]; then
     journal_history_append halt "manual rollback to $TO_VERSION landed but re-gate FAILED ($REGATE_FAIL) — halt-for-human (ADR-028)"
