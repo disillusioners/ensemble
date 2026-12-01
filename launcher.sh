@@ -1318,6 +1318,96 @@ _js_journal_read() {
     printf '%s' "$json"
 }
 
+# _js_root_keys <json-text> — the STRING-AWARE depth-0 ROOT-KEY scan.
+#
+# Prints the document's top-level (depth-1, i.e. root-object) KEY names,
+# one per line, each WITHOUT its surrounding quotes.  The scan is
+# string-aware (a `:` or `{` inside a string literal can move nothing) and
+# only a string that CLOSES at depth 1 and is followed by `:` is a key.
+#
+# WHY (plan §3.3 predicate 2's key-set leg — review D1): the candidate's
+# top-level key set must be a SUPERSET of the live journal's; a dropped
+# field is a bad splice.  Both python lanes enforce it
+# (journal_splice.py's _validate_candidate / upgrade_journal.py's twin);
+# this is the launcher's pure-shell equivalent — NO python, no new
+# external binary, no process substitution (G8: it runs inside the
+# launcher's single awk seam, which pins LC_ALL=C).
+#
+# RC CONTRACT: 0 = the scan ran (stdout = the keys); 2 = the scan was
+# UNAVAILABLE (awk wedged) — the caller MUST NOT read rc 2 as "no keys".
+_js_root_keys() {
+    local json="$1" rc=0
+    [ -n "$json" ] || return 0
+    _js_awk_bounded '
+        BEGIN { buf = ""; first = 1 }
+        {
+            if (first == 1) { buf = $0; first = 0 }
+            else buf = buf "\n" $0
+        }
+        END {
+            n = length(buf)
+            ns = split(buf, q, "\"")
+            st = 0
+            depth = 0
+            nkeys = 0
+            cur = ""
+            for (p = 1; p <= ns; p++) {
+                if (st == 0) {
+                    t = q[p]
+                    tn = length(t)
+                    for (j = 1; j <= tn; j++) {
+                        c = substr(t, j, 1)
+                        if (c == "{") depth++
+                        else if (c == "}") depth--
+                    }
+                } else {
+                    # inside a string: ACCUMULATE the content across escaped
+                    # boundaries (a key name carrying an escaped quote is
+                    # one string, not segments)
+                    cur = cur q[p]
+                    cont = 0
+                    if (p < ns && match(q[p], /\\+$/) > 0 && RLENGTH % 2 == 1) cont = 1
+                    # a string that CLOSES at depth 1 (the closing quote is
+                    # not escaped) and whose NEXT outside segment starts
+                    # (after whitespace) with ":" is a KEY
+                    if (!cont && depth == 1) {
+                        nxt = q[p + 1]
+                        k = 1
+                        while (k <= length(nxt)) {
+                            cc = substr(nxt, k, 1)
+                            if (cc == " " || cc == "\t" || cc == "\n" || cc == "\r") { k++; continue }
+                            break
+                        }
+                        if (substr(nxt, k, 1) == ":") {
+                            nkeys++
+                            key[nkeys] = cur
+                        }
+                    }
+                    if (cont) cur = cur "\""
+                }
+                if (p < ns) {
+                    if (st == 1) {
+                        if (match(q[p], /\\+$/) > 0 && RLENGTH % 2 == 1) {
+                            ;  # escaped quote — the literal continues
+                        } else {
+                            st = 0
+                        }
+                    } else {
+                        st = 1
+                        cur = ""
+                    }
+                }
+            }
+            for (i = 1; i <= nkeys; i++) print key[i]
+            exit 0
+        }
+    ' <<<"$json" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        return 2
+    fi
+    return 0
+}
+
 # _js_journal_write <path> <json> [live_json] [rotated]
 # ATOMIC + VALIDATED (D4 / plan §3.3 + §3.2 rows 5-6 + row 9): temp file in
 # the same dir + mv -f, with VALIDATE-BEFORE-PROMOTE and a pure-shell
@@ -1350,8 +1440,37 @@ _js_journal_write() {
         _log "WARN: journal write REFUSED — $jp: the candidate's verdict is '$verdict' (not 'ok') — a torn, trailing-bytes or mid-string-truncated candidate is NEVER promoted (§3.3 predicates 1/3/4); the live journal is left byte-identical"
         return 1
     fi
+    if [ -n "$live_json" ]; then
+        # ── predicate 2, leg ONE: the top-level KEY-SET SUPERSET (review
+        # D1 — mandatory on EVERY writer, and NOT rotation-exempt: a
+        # rotation only drops history ROWS, never a top-level key, so a
+        # rotation can never legitimately trip this).  A dropped field is
+        # a bad splice.
+        local keys_cand keys_live k missing="" cand_nl crc=0 lrc=0
+        keys_cand="$(_js_root_keys "$json")" || crc=$?
+        keys_live="$(_js_root_keys "$live_json")" || lrc=$?
+        if [ "$crc" -ne 0 ] || [ "$lrc" -ne 0 ]; then
+            # the scan was UNAVAILABLE ⇒ the predicate is UNKNOWN ⇒ never
+            # a write target (the file's rc-2 convention)
+            _log "WARN: journal write REFUSED — $jp: the root-key scan is UNAVAILABLE (awk rc=$_JS_LAST_AWK_RC) — the key-set predicate is UNKNOWN; the live journal is left byte-identical"
+            return 1
+        fi
+        cand_nl=$'\n'"$keys_cand"$'\n'
+        while IFS= read -r k; do
+            [ -n "$k" ] || continue
+            case "$cand_nl" in
+                *$'\n'"$k"$'\n'*) : ;;
+                *) missing="$missing '$k'" ;;
+            esac
+        done <<<"$keys_live"
+        if [ -n "$missing" ]; then
+            _log "WARN: journal write REFUSED — $jp: the candidate dropped the top-level key(s)$missing (a dropped field is a bad splice — §3.3 predicate 2); the live journal is left byte-identical"
+            return 1
+        fi
+    fi
     if [ "$rotated" != "1" ] && [ -n "$live_json" ]; then
-        # predicate 2, the not-shorter leg — the rotation drop is EXEMPT
+        # predicate 2, leg TWO: the not-shorter leg — the rotation drop is
+        # EXEMPT (plan §3.3's C1)
         hist_new="$(_js_json_sub "$json" "history" 2>/dev/null)" || hist_new=""
         hist_live="$(_js_json_sub "$live_json" "history" 2>/dev/null)" || hist_live=""
         if [ -n "$hist_new" ] && [ -n "$hist_live" ]; then
@@ -1458,34 +1577,6 @@ _js_journal_update() {
         *"$field"*) ;;
         *) return 1 ;;
     esac
-    # ── §3.4 BOUNDED HISTORY: the rotation runs BEFORE the splice, on the
-    # history field only (the only field that can grow the document).  The
-    # candidate is append-first (the new row is already in $raw), then the
-    # trim: ONE write, ONE candidate (plan §3.4.2).  On rc 0 the splice
-    # value becomes the ROTATED array (kept rows + the trim's audit row,
-    # newest last); on rc 1 nothing rotates; on rc 2/3 the write is
-    # REFUSED (an unavailable walk, or the archive did not land — the live
-    # document stays byte-identical, never remove rows whose archive did
-    # not land).
-    if [ "$field" = "history" ]; then
-        rrc=0
-        final_hist="$(_js_journal_rotate_history "$jp" "$json" "$raw")" || rrc=$?
-        case "$rrc" in
-            0)
-                raw="$final_hist"
-                rotated=1
-                ;;
-            1) : ;;   # within both ceilings — nothing to rotate
-            2)
-                _log "WARN: journal update refused — $jp: the rotation machinery is UNAVAILABLE (rc=2); the journal is left untouched"
-                return 1
-                ;;
-            *)
-                _log "WARN: journal update refused — $jp: the rotation's archive did NOT land (rc=$rrc) — the trim is ABORTED and the live document stays byte-identical (never remove rows whose archive did not land)"
-                return 1
-                ;;
-        esac
-    fi
     # Walk the object; replace the value that follows "field".
     rest="$json"
     case "$rest" in
@@ -1619,6 +1710,45 @@ _js_journal_update() {
         fi
         return 1
     fi
+    # ── §3.4 BOUNDED HISTORY: the rotation runs on the history field only
+    # (the only field that can grow the document), AFTER the splice extent
+    # is known and BEFORE the rename (plan §3.3's C1: TRIM → VALIDATE →
+    # RENAME).  The candidate is append-first (the new row is already in
+    # $raw), then the trim: ONE write, ONE candidate (plan §3.4.2).
+    #
+    # REVIEW D3 — THE OVERHEAD IS THE CANDIDATE'S OWN: the splice assembles
+    # out = head + ": " + raw + tail, so the candidate's byte size (with
+    # the history value at $raw) is bytes(head) + 2 + bytes(raw) +
+    # bytes(tail).  Measuring the LIVE doc instead would be off by the
+    # separator delta (the splice normalises `"field":<value>` to
+    # `"field": <value>`) — up to ±1 B on a compact live doc, which is
+    # exactly enough to let the ceiling test run on a size that is NOT the
+    # size written.
+    if [ "$field" = "history" ]; then
+        local head_b tail_b overhead
+        head_b="$(printf '%s' "$head" | wc -c | tr -d '[:space:]')" || head_b=0
+        tail_b="$(printf '%s' "$tail" | wc -c | tr -d '[:space:]')" || tail_b=0
+        case "$head_b" in ''|*[!0-9]*) head_b=0 ;; esac
+        case "$tail_b" in ''|*[!0-9]*) tail_b=0 ;; esac
+        overhead=$((head_b + 2 + tail_b))
+        rrc=0
+        final_hist="$(_js_journal_rotate_history "$jp" "$json" "$overhead" "$raw")" || rrc=$?
+        case "$rrc" in
+            0)
+                raw="$final_hist"
+                rotated=1
+                ;;
+            1) : ;;   # within both ceilings — nothing to rotate
+            2)
+                _log "WARN: journal update refused — $jp: the rotation machinery is UNAVAILABLE (rc=2); the journal is left untouched"
+                return 1
+                ;;
+            *)
+                _log "WARN: journal update refused — $jp: the rotation's archive did NOT land (rc=$rrc) — the trim is ABORTED and the live document stays byte-identical (never remove rows whose archive did not land)"
+                return 1
+                ;;
+        esac
+    fi
     out="$head: $raw$tail"
     [ -n "$out" ] || return 1
     _js_journal_write "$jp" "$out" "$json" "$rotated"
@@ -1658,20 +1788,16 @@ _js_journal_update() {
 # history_rotated: dropped=/range=/archive=/reason=) is INSIDE the kept set
 # and is written LAST (Ari's ruling) ⇒ it is the file's newest entry.
 _js_journal_rotate_history() {
-    local jp="$1" live_json="$2" new_hist="$3"
-    local doc_bytes hist_old hist_old_bytes overhead rc=0 floor floor_json final
-    doc_bytes="$(printf '%s' "$live_json" | wc -c | tr -d '[:space:]')" || doc_bytes=0
-    case "$doc_bytes" in ''|*[!0-9]*) doc_bytes=0 ;; esac
-    hist_old="$(_js_json_sub "$live_json" "history" 2>/dev/null)" || hist_old=""
-    hist_old_bytes=0
-    if [ -n "$hist_old" ]; then
-        hist_old_bytes="$(printf '%s' "$hist_old" | wc -c | tr -d '[:space:]')" || hist_old_bytes=0
-        case "$hist_old_bytes" in ''|*[!0-9]*) hist_old_bytes=0 ;; esac
-    fi
-    # the candidate document's bytes EXCLUDING the history value (the whole
-    # non-history document, byte for byte — the splice preserves it)
-    overhead=$((doc_bytes - hist_old_bytes))
-    [ "$overhead" -ge 0 ] 2>/dev/null || overhead=0
+    # $1 = journal path · $2 = the live document (for the in_flight floor)
+    # $3 = THE CANDIDATE'S OVERHEAD IN BYTES — the caller measures it from
+    #      the candidate's OWN post-splice head/tail (bytes(head) + 2 +
+    #      bytes(tail); review D3), never from the live doc's raw size: the
+    #      splice normalises the separator, so the live-size estimate can
+    #      be off by ±1 B and let the ceiling test run on a size that is
+    #      NOT the size written.  · $4 = the candidate history value.
+    local jp="$1" live_json="$2" overhead="$3" new_hist="$4"
+    local rc=0 floor floor_json final
+    case "$overhead" in ''|*[!0-9]*) overhead=0 ;; esac
     floor_json="$(_js_json_sub "$live_json" "in_flight" 2>/dev/null)" || floor_json=""
     floor=""
     if [ -n "$floor_json" ]; then
@@ -1694,6 +1820,16 @@ _js_journal_rotate_history() {
         _log "WARN: journal rotation ABORTED — the archive temp $archtmp is unwritable: the trim is aborted and the live document stays byte-identical"
         return 3
     }
+    # THE PROTECTION PREDICATE — exactly what it is (review, disclosure):
+    # a row is never dropped if (a) its ts is >= in_flight.started_at (the
+    # open txn's TIMESTAMP FLOOR — a lexicographic compare over the house
+    # ISO-8601 UTC form), or (b) it is one of the newest 50 rows
+    # (JOURNAL_PROTECTED_NEWEST_ROWS — a blanket, no ts test).  PER-ENTRY
+    # IDENTITY (a run_id match against the txn) is NOT performed: a row
+    # that carries the txn's run_id but an OLDER ts than started_at is
+    # protected only by the newest-50 blanket.  Stated so no reader
+    # assumes txn-id-aware retention.
+    #
     # the audit row's SIZE BUDGET is reserved BEFORE the keep (the keep
     # must not depend on the not-yet-known audit content): the probe
     # carries the worst-case detail (a 3-digit dropped count, the full
@@ -1783,6 +1919,18 @@ _js_journal_rotate_history() {
             for (i = 1; i <= m; i++) sub(/[,\]][ \t\n\r]*$/, "", seg[i])
             # the entry byte sizes: the full text is `{"ts":` + chunk, so
             # 6 + length(chunk); LC_ALL=C makes length() a BYTE count.
+            #
+            # MEASUREMENT DIVERGENCE (review D5 — deliberate, documented):
+            # the python lanes measure each row as a COMPACT
+            # RE-SERIALISATION (json.dumps(row, separators=(comma, colon))),
+            # while this walk measures the RAW text the launcher is about
+            # to write.  On a non-compact live document the two can admit
+            # different keep sets — because each lane enforces the ceiling
+            # over the BYTES IT ACTUALLY WRITES, which is the
+            # operationally correct unit (G14: the threshold is measured in
+            # its own unit).  The plan C7 figures are a PYTHON-LANE
+            # derivation (compact input); the cross-lane parity pin is
+            # scoped to COMPACT input accordingly.
             for (i = 1; i <= m; i++) size[i] = 6 + length(seg[i])
             # ── the keep rule (newest-first) ──
             k = 0; r = 0; ksum = 0; reason = ""

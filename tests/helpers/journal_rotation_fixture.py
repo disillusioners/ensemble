@@ -20,11 +20,22 @@ The fixture's ts values are SYNTHETIC (the same instants the plan quotes,
 so the arithmetic is comparable) and every detail string is synthetic
 noise — no real journal content ever enters the repo.
 
-WHAT IT IS NOT
---------------
+WHAT IT IS NOT — AND THE ENGINEERED BOUNDARY (review D8, disclosure)
+---------------------------------------------------------------------
 It is NOT a copy of the incident file: the row bodies differ, the per-row
 sizes differ, and the byte totals are re-derived by the generator (the
 last row of each band absorbs the rounding so the band sums are EXACT).
+
+THE ONE ENGINEERED NUMBER: ``OVERHEAD_BYTES = 8_768`` is **10 B above the
+plan's incident figure (8_758)** — the plan's "overhead" excludes the
+``"history":`` key members while this fixture's overhead is "the whole
+document minus the history value" (the +10 = the key ``"history":``),
+absorbed by the ``fixture_padding`` field so the pinned 65 502/65 503 B
+document sizes reproduce.  Say it plainly: the fixture's BOUNDARY is
+engineered; the kept/rotated outcomes are NOT — they are DERIVED through
+the real rotation code under test (nothing about kept=242 / rotated=384 is
+hard-coded; the assertions compare the code's output against the plan's
+pinned derivation).
 
 USAGE
 -----

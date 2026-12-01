@@ -409,6 +409,64 @@ def test_pin_g_ceiling_holds_with_audit_row_in_one_write() -> None:
         _rm(install)
 
 
+# ── (D4) predicate 2 applies even when the caller does not thread live= ─────
+
+def test_pin_d4_self_read_applies_predicate_2() -> None:
+    """review D4: journal_write with live=None must READ the live document
+    itself and apply predicate 2 (the key-set + not-shorter legs).  A
+    repair write over an UNREADABLE baseline must still PROCEED (with a
+    warning), never be refused."""
+    install = _mk_install()
+    try:
+        live = dict(uj.JOURNAL_EMPTY)
+        live["history"] = [
+            {"ts": "2026-12-01T00:00:00Z", "event": "sweep", "detail": "d"},
+        ]
+        _write_raw(install, live)
+        # (a) SHRINK with live=None ⇒ REFUSED (predicate 2 via the self-read)
+        shrink = json.loads(json.dumps(live))
+        shrink["history"] = []
+        refused = False
+        try:
+            uj.journal_write(install, shrink)  # NO live=
+        except uj.JournalCandidateRefused:
+            refused = True
+        assert refused, "the shrink was accepted with live=None (predicate 2 not applied)"
+        # (b) DROPPED KEY with live=None ⇒ REFUSED
+        drop = json.loads(json.dumps(live))
+        drop.pop("quarantined", None)
+        refused2 = False
+        try:
+            uj.journal_write(install, drop)  # NO live=
+        except uj.JournalCandidateRefused:
+            refused2 = True
+        assert refused2, "the dropped key was accepted with live=None"
+        # (c) a TORN live baseline ⇒ the write still PROCEEDS (with a
+        # warning) — a repair write is never blocked by an unreadable
+        # baseline
+        jp = install / "releases" / "state.json"
+        jp.write_text('{"current":"v1", "history":[{"ts":"2026-12', encoding="utf-8")
+        warned = []
+        real_warning = uj.logger.warning
+
+        def spy_warning(msg, *a, **kw):
+            warned.append((msg, a))
+            return real_warning(msg, *a, **kw)
+
+        with unittest.mock.patch.object(uj.logger, "warning", spy_warning):
+            proc = dict(uj.JOURNAL_EMPTY)
+            proc["current"] = "v9.9.9"
+            uj.journal_write(install, proc)  # must NOT raise
+        assert any("predicate 2 SKIPPED" in m for m, _ in warned), warned
+        assert json.loads(jp.read_text())["current"] == "v9.9.9"
+        # (d) an ABSENT journal ⇒ predicate 2 skipped, the write creates it
+        jp.unlink()
+        uj.journal_write(install, dict(uj.JOURNAL_EMPTY))
+        assert jp.is_file()
+    finally:
+        _rm(install)
+
+
 # ── (x1) the boot fsyncing rewrite (§3.2 row 11) ────────────────────────────
 
 def test_pin_x1_boot_fsync_rewrite() -> None:
@@ -431,11 +489,61 @@ def test_pin_x1_boot_fsync_rewrite() -> None:
         _rm(install)
 
 
+# ── (D6) the boot rewrite's archive fsync ────────────────────────────────────
+
+def test_pin_d6_boot_rewrite_fsyncs_newest_archive() -> None:
+    """review D6(b) / Q3: fsync_journal_boot must ALSO fsync the newest
+    rotation archive (the launcher writes it fsync-free) — the archive's
+    file AND its directory."""
+    install = _mk_install()
+    try:
+        _write_raw(install, dict(uj.JOURNAL_EMPTY))
+        arch_dir = install / "releases" / "journal-history"
+        arch_dir.mkdir(parents=True, exist_ok=True)
+        arch = arch_dir / "2026-12-01T00:00:00Z.json"
+        arch.write_text('[]')
+        opened: dict[int, str] = {}
+        fsynced: list[str] = []
+        real_open = os.open
+        real_fsync = os.fsync
+        real_close = os.close
+
+        def spy_open(path, flags, *a, **kw):
+            fd = real_open(path, flags, *a, **kw)
+            opened[fd] = str(path)
+            return fd
+
+        def spy_fsync(fd):
+            fsynced.append(opened.get(fd, f"<fd {fd}>"))
+            return real_fsync(fd)
+
+        def spy_close(fd):
+            return real_close(fd)
+
+        with unittest.mock.patch.object(os, "open", spy_open), \
+                unittest.mock.patch.object(os, "fsync", spy_fsync), \
+                unittest.mock.patch.object(os, "close", spy_close):
+            note = uj.fsync_journal_boot(install)
+        assert note is not None and "archive fsynced" in note, note
+        assert any(str(arch) == p for p in fsynced), (fsynced, str(arch))
+        assert any(str(arch_dir) == p for p in fsynced), (fsynced, str(arch_dir))
+    finally:
+        _rm(install)
+
+
 # ── (x2) cross-lane parity ───────────────────────────────────────────────────
 
 def test_pin_x2_cross_lane_parity() -> None:
     """The daemon lane and the splice helper produce the SAME kept/rotated
-    result on the same candidate (the mirror discipline's pin)."""
+    result on the same candidate (the mirror discipline's pin).
+
+    SCOPE (review D5): the parity holds for COMPACT input — the form both
+    python lanes serialise.  The LAUNCHER lane is deliberately OUT of this
+    comparison: it measures each row as the RAW text it writes (the
+    operationally correct unit for its own ceiling), so on a NON-compact
+    live document the two measurement bases can admit different keep sets.
+    The fixture used here is compact, which is exactly the scope.
+    """
     doc, expected = build_candidate()
     install_a = _mk_install()
     install_b = _mk_install()

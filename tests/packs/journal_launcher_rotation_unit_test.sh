@@ -281,6 +281,126 @@ fi
 close_install
 
 # ===========================================================================
+section "(D1) predicate 2's KEY-SET SUPERSET leg (review D1 — MAJOR)"
+
+new_install
+export JP
+# a live doc with four top-level keys; the candidate drops "quarantined"
+printf '{"current":"v0","previous":null,"in_flight":null,"rollback_window_count":{"24h":0,"window_start":null},"cooldown_until":null,"quarantined":[],"history":[{"ts":"2026-12-01T00:00:00Z","event":"sweep","detail":"d"}]}\n' > "$JP"
+before="$(wc -c < "$JP")"
+live_json="$(cat "$JP")"
+# shellcheck disable=SC1090
+. "$LAUNCHER"
+cand='{"current":"v1","previous":null,"in_flight":null,"rollback_window_count":{"24h":0,"window_start":null},"cooldown_until":null,"history":[{"ts":"2026-12-01T00:00:00Z","event":"sweep","detail":"d"}]}'
+_js_journal_write "$JP" "$cand" "$live_json" 0 >/dev/null 2>&1
+rc=$?
+after="$(wc -c < "$JP")"
+leftover="$(ls "$INSTALL_DIR/releases/" 2>/dev/null | grep -c '\.tmp\.' || true)"
+if [ "$rc" -ne 0 ] && [ "$before" = "$after" ] && [ "$leftover" = "0" ]; then
+    _pass
+else
+    _fail "(D1) a candidate that drops a top-level key is REFUSED (target byte-identical, tmp unlinked)" \
+        "rc!=0, size $before, no tmp" "rc=$rc size=$after tmps=$leftover"
+fi
+# the same candidate WITH the key present is accepted (the control)
+cand_ok='{"current":"v1","previous":null,"in_flight":null,"rollback_window_count":{"24h":0,"window_start":null},"cooldown_until":null,"quarantined":[],"history":[{"ts":"2026-12-01T00:00:00Z","event":"sweep","detail":"d"}]}'
+_js_journal_write "$JP" "$cand_ok" "$live_json" 0 >/dev/null 2>&1
+rc2=$?
+now="$(python3 -c "
+import json
+print(json.load(open('$JP'))['current'])
+")"
+if [ "$rc2" -eq 0 ] && [ "$now" = "v1" ]; then
+    _pass
+else
+    _fail "(D1 control) the same candidate WITH every key present is accepted" "rc=0 current=v1" "rc=$rc2 current=$now"
+fi
+close_install
+
+# ===========================================================================
+section "(D3) the rotation overhead is the CANDIDATE's own byte size"
+
+new_install
+export JP
+# the launcher's slice-1 size guard would refuse the append before the
+# rotation could run — raise it for this fenced sandbox (documented knob)
+SWEEP_JOURNAL_SIZE_GUARD_BYTES=983040
+export SWEEP_JOURNAL_SIZE_GUARD_BYTES
+write_fixture 1
+# The OLD accounting measured the LIVE doc (its compact separator is 1 B)
+# while the splice writes ": " (2 B) — so the old estimate is 1 B LOW and
+# the boundary row can land the written file at 65 538 B.  This python
+# setup searches for the appended-row size at which the OLD accounting
+# lands exactly at 65 536, then the launcher appends THAT row.
+TUNED_DETAIL_LEN="$(python3 - "$JP" <<'PYEOF'
+import json, sys
+sys.path.insert(0, ".")
+sys.path.insert(0, "tests/helpers")
+from journal_rotation_fixture import build_candidate
+
+jp = sys.argv[1]
+doc, _ = build_candidate()
+doc["history"] = doc["history"][:-1]
+live = json.dumps(doc, separators=(",", ":"), ensure_ascii=False)
+hist_old = json.dumps(doc["history"], separators=(",", ":"), ensure_ascii=False)
+
+def compact(v):
+    return json.dumps(v, separators=(",", ":"), ensure_ascii=False)
+
+def landing(s):
+    """The OLD accounting's final document size for an appended row of
+    size s (exactly what the pre-fix launcher computed)."""
+    row = {"ts": "2026-12-01T03:16:17Z", "event": "boot_sweep",
+           "detail": "x" * (s - 52 - len("boot_sweep"))}
+    assert len(compact(row).encode()) == s
+    rows = doc["history"] + [row]
+    old_overhead = len(live.encode()) - len(hist_old.encode())
+    reserve = 216
+    kept, kept_sum, rotated = [], 0, []
+    for idx in range(len(rows) - 1, -1, -1):
+        size = len(compact(rows[idx]).encode())
+        protected = idx >= len(rows) - 50
+        if protected:
+            kept.append(idx); kept_sum += size; continue
+        tr = len(kept) + 1
+        trial = old_overhead + 2 + kept_sum + size + (tr - 1)
+        if trial + 1 + reserve <= 65536 and tr <= 400:
+            kept.append(idx); kept_sum += size
+        else:
+            rotated.append(idx)
+    if not rotated:
+        return None
+    return old_overhead + 2 + kept_sum + 216 + len(kept)
+
+for s in range(60, 400):
+    try:
+        got = landing(s)
+    except AssertionError:
+        continue
+    if got == 65536:
+        print(s - 52 - len("boot_sweep"))
+        sys.exit(0)
+sys.exit(1)
+PYEOF
+)"
+if [ -n "$TUNED_DETAIL_LEN" ]; then
+    detail="$(python3 -c "print('x' * $TUNED_DETAIL_LEN)")"
+    _js_history_append "$JP" "boot_sweep" "$detail" >/dev/null 2>&1
+    rc=$?
+    after="$(wc -c < "$JP")"
+    if [ "$rc" -eq 0 ] && [ "$after" -le 65537 ]; then
+        _pass
+    else
+        _fail "(D3) the written document is within the byte ceiling under the ACTUAL accounting" \
+            "rc=0 file<=65537 (doc<=65536)" "rc=$rc file=$after (over the ceiling => the live-size overhead)"
+    fi
+else
+    _fail "(D3) the boundary-sized candidate could not be constructed" \
+        "a tuned detail length" "search failed"
+fi
+close_install
+
+# ===========================================================================
 section "(i) launcher purity — no NEW external-binary tokens"
 
 P31_STRIPPED="$(sed 's/#.*$//' "$REPO_ROOT/launcher.sh")"

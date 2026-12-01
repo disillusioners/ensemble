@@ -1795,6 +1795,106 @@ journal_verdict() {
     return 0
 }
 
+# _journal_candidate_structural_ok <json> — the MINIMAL structural gate for
+# the bash atomic fallback (review D2 / plan §3.3 predicates 1+3+4).
+#
+# The fallback path (taken only when the splice helper is unavailable or
+# refuses on the live-install fence for the pre-lock ceremony init) used to
+# rename with NO validation — its safety rested on an unenforced comment.
+# This gate enforces the SHAVE the helper's python parse would give:
+#   - the bracket depth returns to 0 (a balanced, closed root);
+#   - nothing but JSON whitespace FOLLOWS the root close (no trailing
+#     bytes — the ok-with-trailing-bytes class is never a write target);
+#   - the scan does not END INSIDE A STRING LITERAL (X1(b) truncation).
+# It is STRING-AWARE (escaped quotes and in-string brackets move nothing),
+# runs under LC_ALL=C (byte semantics), and uses ONE awk pass — awk is the
+# fallback's only available scanner (the fallback exists precisely because
+# python3 is missing).
+#
+# RC: 0 = the candidate is structurally clean; 1 = REFUSE (loud, the caller
+# unlinks the tmp and leaves the target byte-identical); 2 = the scanner is
+# UNAVAILABLE (awk missing/wedged) — the verdict is UNKNOWN ⇒ also refuse.
+_journal_candidate_structural_ok() {
+    local json="$1" rc=0
+    [ -n "$json" ] || return 1
+    _journal_awk_scan "$json" || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        *) return "$rc" ;;
+    esac
+}
+
+# _journal_awk_scan <json> — the one awk pass behind the gate above.
+_journal_awk_scan() {
+    local json="$1" out="" rc=0
+    if ! command -v awk >/dev/null 2>&1; then
+        return 2
+    fi
+    out="$(printf '%s' "$json" | LC_ALL=C awk '
+        BEGIN { buf = ""; first = 1 }
+        {
+            if (first == 1) { buf = $0; first = 0 }
+            else buf = buf "\n" $0
+        }
+        function is_ws(c) {
+            return (c == " " || c == "\t" || c == "\n" || c == "\r" \
+                    || c == "\f" || c == "\v")
+        }
+        END {
+            n = length(buf)
+            ns = split(buf, q, "\"")
+            st = 0
+            depth = 0
+            closed = 0
+            bad = 0
+            for (p = 1; p <= ns; p++) {
+                if (st == 0) {
+                    t = q[p]
+                    tn = length(t)
+                    for (j = 1; j <= tn; j++) {
+                        c = substr(t, j, 1)
+                        if (closed == 1) {
+                            # past the root close: only JSON whitespace allowed
+                            if (!is_ws(c)) bad = 1
+                            continue
+                        }
+                        if (c == "{" || c == "[") depth++
+                        else if (c == "}" || c == "]") {
+                            if (depth > 0) {
+                                depth--
+                                if (depth == 0) closed = 1
+                            } else {
+                                bad = 1   # a closer with nothing open
+                            }
+                        }
+                    }
+                } else if (closed == 1) {
+                    bad = 1          # a string literal past the root close
+                }
+                if (p < ns) {
+                    if (st == 1) {
+                        if (match(q[p], /\\+$/) > 0 && RLENGTH % 2 == 1) {
+                            ;  # escaped quote — the literal continues
+                        } else {
+                            st = 0
+                        }
+                    } else {
+                        st = 1
+                    }
+                }
+            }
+            if (st == 1) exit 1          # EOF inside a string (X1(b))
+            if (bad == 1) exit 1         # trailing bytes / stray closer
+            if (closed != 1 || depth != 0) exit 1
+            exit 0
+        }
+    ' 2>/dev/null)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        return 1
+    fi
+    return 0
+}
+
 # journal_write <json> — ATOMIC + DURABLE + VALIDATED (D4 / plan §3.2 + §3.3
 # + §3.4).  THE ORDER IS BINDING (plan §3.3's C1): TRIM → VALIDATE → RENAME.
 #
@@ -1840,7 +1940,21 @@ journal_write() {
         _warn "journal write: python3/helper unavailable — writing via the bash atomic path (NO fsync, NO rotation, NO validation)"
     fi
     # ── the bash atomic path (§3.2 rows 1-2 + row 9) ──
+    # REVIEW D2: this path used to rename with NO validation and NO
+    # rotation — its safety rested on an unenforced comment.  The gate
+    # below ENFORCES the structural shave (balanced closed root, no
+    # trailing bytes, no EOF-inside-a-string) so a bad candidate is
+    # refused here exactly as the helper would refuse it.  What this path
+    # does NOT enforce (and cannot, without the helper): the §3.4
+    # rotation and the full §3.3 predicate-2 legs.  Its only pre-lock
+    # caller is rollback.sh:90 `journal_init` with the FIXED init
+    # document (the empty JOURNAL_EMPTY shape) — the pin proves that
+    # document passes this gate.
     mkdir -p "$(dirname "$jp")" || { _warn "journal write FAILED (cannot mkdir $(dirname "$jp"))"; return 1; }
+    if ! _journal_candidate_structural_ok "$json"; then
+        _warn "journal write FAILED (the candidate is not a structurally clean document — unbalanced, trailing bytes, or EOF inside a string; §3.3 predicates 1/3/4 on the bash fallback) — the journal is left byte-identical"
+        return 1
+    fi
     # row 9: the tmp name is UNIQUE per writer — "$$" alone collides across
     # subshells of the same script; $BASHPID + $RANDOM close it (bash
     # builtins, no new external binary).

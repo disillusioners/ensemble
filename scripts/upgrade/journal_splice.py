@@ -508,6 +508,14 @@ def _plan_rotation(
 
         keep e while doc_bytes([e] + kept) + 1 + audit_reserve <= 65536
 
+    THE PROTECTION PREDICATE — exactly what it is (review, disclosure): a
+    row is never dropped if (a) its ``ts`` is >= ``in_flight.started_at``
+    (the open txn's TIMESTAMP FLOOR — a lexicographic compare over the
+    house ISO-8601 UTC form), or (b) it is one of the newest
+    ``JOURNAL_PROTECTED_NEWEST_ROWS`` (50) rows — a blanket, no ts test.
+    PER-ENTRY IDENTITY (a ``run_id`` match against the txn) is NOT
+    performed.  Stated so no reader assumes txn-id-aware retention.
+
     Returns ``(kept, rotated, reason)`` — both lists oldest-first.
     """
     total = len(rows)
@@ -1000,6 +1008,13 @@ def _op_write(jp: Path, args: list[str]) -> int:
         except SystemExit:
             # a TORN live journal is never a write target: the refusal is
             # already loud (the `torn-journal` token line) — re-raise it.
+            #
+            # DELIBERATE DIVERGENCE from the daemon lane's review-D4
+            # self-read (which WARNS and proceeds): this helper's whole
+            # contract is "a torn input must refuse the write — keep"
+            # (plan §3.3's site table), and its callers are the ceremony's
+            # own write path, not repair paths.  A repair caller uses the
+            # daemon lane.
             raise
     _atomic_write(jp, candidate, live=live)
     return 0

@@ -1061,6 +1061,16 @@ def _plan_rotation(
     the ceiling may then be exceeded, which is VISIBLE (the audit row) but
     never blocking (plan §3.4: recovery is never blocked by hygiene).
 
+    THE PROTECTION PREDICATE — exactly what it is (review, disclosure): a
+    row is never dropped if (a) its ``ts`` is >= ``in_flight.started_at``
+    (the open txn's TIMESTAMP FLOOR — a lexicographic compare over the
+    house ISO-8601 UTC form), or (b) it is one of the newest
+    ``JOURNAL_PROTECTED_NEWEST_ROWS`` (50) rows — a blanket, no ts test.
+    PER-ENTRY IDENTITY (a ``run_id`` match against the txn) is NOT
+    performed: a row carrying the txn's run_id but an OLDER ts than
+    ``started_at`` is protected only by the newest-50 blanket.  Stated so
+    no reader assumes txn-id-aware retention.
+
     Returns ``(kept, rotated, reason)`` — both lists oldest-first.
     """
     total = len(rows)
@@ -1360,6 +1370,13 @@ def journal_write(
     with the durable discipline of plan §3.2 (write tmp → verify the byte
     count → fsync(tmp) → rename → fsync(dir)).
 
+    PREDICATE 2'S BASELINE: ``live`` may be passed by a caller that
+    already holds the pre-mutation document; when it is not, the
+    pre-mutation document is READ HERE (review D4) so the key-set and
+    not-shorter legs apply on every write.  An unreadable/torn/absent
+    baseline skips those legs with a warning (a repair write is never
+    blocked by an unreadable baseline).
+
     ADR-034: the document round-trips STRUCTURALLY — every existing field
     (including unknown/hand-edited extras) is carried through; duplicated
     keys normalize last-wins under ``json.loads``, the same field lib.sh's
@@ -1368,6 +1385,27 @@ def journal_write(
     """
     jp = journal_path(install_dir)
     jp.parent.mkdir(parents=True, exist_ok=True)
+    # ── REVIEW D4: predicate 2 must apply on EVERY write, not only where
+    # the caller happened to thread ``live=`` (most call sites read the
+    # document themselves and never re-passed it).  When ``live`` is None
+    # and the target exists, journal_write READS the live document itself
+    # and validates against it.  A TORN/unreadable/absent baseline is NOT a
+    # refusal: the candidate still passes predicates 1/3/4 + the rotation,
+    # and a repair write must never be blocked because the baseline cannot
+    # be read — it skips predicate 2 with a loud warning instead.
+    if live is None and jp.is_file():
+        try:
+            live = journal_read(install_dir)
+        except JournalTorn as exc:
+            logger.warning(
+                "upgrade_journal: predicate 2 SKIPPED at %s — the live "
+                "baseline is not trustworthy (%s); the candidate is still "
+                "validated (predicates 1/3/4) and rotated, and the repair "
+                "write proceeds",
+                jp,
+                exc,
+            )
+            live = None
     # ── TRIM (§3.4) — archive-first, inside the write path ──
     data, rotation = _apply_rotation(install_dir, data)
     # ── VALIDATE (§3.3) — the candidate is checked BEFORE the rename ──
@@ -1398,6 +1436,22 @@ def fsync_journal_boot(install_dir: Path) -> str | None:
     the launcher's boot row (and everything else in the document) reaches
     the disk before the daemon serves traffic.
 
+    BYTE FORM (review D6(a) — disclosure): the rewrite serialises COMPACTLY
+    (``separators=(",", ":")``).  A hand-edited / externally-written
+    non-compact journal therefore comes back in house compact form on the
+    next boot: the CONTENT round-trips (every field and value preserved)
+    but the byte FORM may change.  That is the same normalisation every
+    python-lane write already applies.
+
+    ARCHIVE DURABILITY (review D6(b) / the operator's Q3 ruling): the
+    launcher's bounded-history rotation archives its dropped rows to
+    ``releases/journal-history/<T>.json`` with an fsync-FREE tmp+mv (G9),
+    while the journal it trimmed IS durable — a power loss after a trim
+    could otherwise lose the audit trail while keeping the trimmed journal.
+    So this pass ALSO fsyncs the NEWEST archive (newest by NAME — the name
+    IS the UTC trim instant) and the archive DIRECTORY.  Absent dir/archive
+    ⇒ skipped; a failure is reported, never raised.
+
     NEVER raises and NEVER aborts boot: a torn journal, an absent journal
     or an unwritable directory is reported and skipped (the journal is not
     ours to repair here — the sweep lane owns the repair).
@@ -1425,7 +1479,37 @@ def fsync_journal_boot(install_dir: Path) -> str | None:
             exc,
         )
         return None
-    return f"boot fsync rewrite of {jp} completed"
+    archive_note = _fsync_newest_archive(jp.parent)
+    return f"boot fsync rewrite of {jp} completed{archive_note}"
+
+
+def _fsync_newest_archive(journal_parent: Path) -> str:
+    """Fsync the NEWEST rotation archive + the archive dir (review D6(b)).
+
+    Never raises: an absent directory/archive is a silent skip (the boot
+    path must not care), a failure is reported in the returned note.
+    """
+    arch_dir = journal_parent / JOURNAL_ARCHIVE_DIRNAME
+    try:
+        archives = sorted(arch_dir.glob("*.json"))
+        if not archives:
+            return ""
+        newest = archives[-1]  # the name IS the UTC trim instant — lexical
+        fd = os.open(str(newest), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        _fsync_dir(arch_dir)
+    except OSError as exc:
+        logger.warning(
+            "upgrade_journal: boot archive fsync FAILED at %s (%s) — the "
+            "boot path continues (the archive keeps its previous durability)",
+            arch_dir,
+            exc,
+        )
+        return f" (archive fsync FAILED: {type(exc).__name__})"
+    return f" + newest archive fsynced ({newest.name})"
 
 
 def journal_update_field(install_dir: Path, field_name: str, value: Any) -> dict[str, Any]:

@@ -117,7 +117,7 @@ fi
 exec $REAL_WC "\$@"
 WCSHIM
 chmod +x "$LINKS/wc"
-for tool in tr mkdir dirname rm grep ls; do
+for tool in tr mkdir dirname rm grep ls awk; do
     ln -s "$(command -v "$tool")" "$LINKS/$tool"
 done
 (
@@ -175,6 +175,50 @@ if [ "$rc" -ne 0 ] && [ "$before" = "$after" ]; then
 else
     _fail "(c-lib) the torn candidate is refused + the journal byte-identical" \
         "rc!=0 and size $before" "rc=$rc size=$after"
+fi
+
+# ===========================================================================
+section "(D2) the bash fallback refuses a structurally dirty candidate"
+
+new_install
+printf '{"current":null,"previous":null,"in_flight":null,"rollback_window_count":{"24h":0,"window_start":null},"cooldown_until":null,"quarantined":[],"history":[]}\n' > "$JP"
+before="$(wc -c < "$JP")"
+# a restricted PATH with NO python3 forces the BASH ATOMIC FALLBACK (the
+# only path where the old code renamed with no validation); the candidate
+# is UNBALANCED (its history array never closes)
+LINKS2="$(mktemp -d -t jwh-links2.XXXXXX)"; _register_fixture "$LINKS2"
+for tool in wc tr mkdir dirname rm grep awk mv; do
+    ln -s "$(command -v "$tool")" "$LINKS2/$tool"
+done
+(
+    PATH="$LINKS2"
+    source_lib="$REPO_ROOT/scripts/upgrade/lib.sh"
+    # shellcheck disable=SC1090
+    . "$source_lib"
+    journal_write '{"current":"v1","previous":null,"in_flight":null,"rollback_window_count":{"24h":0,"window_start":null},"cooldown_until":null,"quarantined":[],"history":[{"ts":"2026-12-01T00:00:00Z","event":"sweep","detail":"unbalanced'
+) >/dev/null 2>&1
+rc=$?
+after="$(wc -c < "$JP")"
+if [ "$rc" -ne 0 ] && [ "$before" = "$after" ]; then
+    _pass
+else
+    _fail "(D2) the bash fallback refuses an unbalanced candidate (target byte-identical)" \
+        "rc!=0 and size $before" "rc=$rc size=$after"
+fi
+# the control: a CLEAN candidate through the SAME fallback LANDS
+(
+    PATH="$LINKS2"
+    source_lib="$REPO_ROOT/scripts/upgrade/lib.sh"
+    # shellcheck disable=SC1090
+    . "$source_lib"
+    journal_write '{"current":"v2","previous":null,"in_flight":null,"rollback_window_count":{"24h":0,"window_start":null},"cooldown_until":null,"quarantined":[],"history":[]}'
+) >/dev/null 2>&1
+rc2=$?
+nowc="$(grep -o '"current":"[^"]*"' "$JP" | head -1 || true)"
+if [ "$rc2" -eq 0 ] && [ "$nowc" = '"current":"v2"' ]; then
+    _pass
+else
+    _fail "(D2 control) a clean candidate through the fallback lands" "rc=0 current=v2" "rc=$rc2 got=$nowc"
 fi
 
 # ===========================================================================
