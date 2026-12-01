@@ -3939,6 +3939,26 @@ async def lifespan(app: FastAPI):
                     "UpgradeJournalSweepService boot reconcile: %s",
                     boot_note,
                 )
+            # upgrade-journal tear-proof §3.2 row 11 — ONE fsyncing
+            # whole-document rewrite per boot.  The LAUNCHER's own journal
+            # write is fsync-free on purpose (G9: launcher purity — no
+            # python, no `sync`, no `dd conv=fsync`), so the boot row it
+            # writes is only as durable as the filesystem's ordering
+            # allows.  This rewrite (file fsync + directory fsync) is the
+            # NEXT fsyncing writer ⇒ it makes that row durable.  It runs
+            # ONCE per boot, right after the boot reconcile, with the
+            # journal already in hand.  Never wedges boot: the helper
+            # reports and skips a torn/absent/unwritable journal.
+            try:
+                fsync_note = _boot_uj.fsync_journal_boot(upgrade_install_dir)
+                if fsync_note:
+                    logger.info("upgrade_journal: %s", fsync_note)
+            except Exception as boot_fsync_exc:  # noqa: BLE001 — never wedge boot
+                logger.warning(
+                    "upgrade_journal: boot fsync rewrite raised %s — the boot "
+                    "path continues",
+                    type(boot_fsync_exc).__name__,
+                )
             # agent-restart §3.3 N5 + rev-5: boot-lane stale restart-arm
             # closure — an abandoned kind=restart op (daemon died between
             # arm and drain) NEVER expires on its own; this closes it as
