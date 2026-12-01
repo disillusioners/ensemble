@@ -2499,6 +2499,12 @@ class UpgradeJournalSweepService:
 
         captured = str(facts.get("captured_previous") or "").strip()
         displaced = str(facts.get("displaced_version") or "").strip()
+        if not isinstance(facts.get("quarantined"), list):
+            # the quarantine state is UNKNOWN (the key is absent) ⇒ FAIL
+            # CLOSED (ruling C-1): the closer never records a closure that
+            # could narrow an unknown quarantine state, and never authors a
+            # rollback onto a possibly-quarantined release.
+            return _halt("sidecar_unknown")
         if not captured and not displaced and live != eff_target:
             return _halt("no_previous_release")
 

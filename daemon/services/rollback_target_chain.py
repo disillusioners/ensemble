@@ -110,7 +110,7 @@ _SOURCE_DISPLACED = "displaced"
 _SOURCE_PREVIOUS = "previous"
 _SOURCE_SIDECAR = "sidecar"
 _SOURCE_ARCHIVE = "archive"
-_SOURCE_DISK = "disk_MUT"
+_SOURCE_DISK = "disk"
 
 SIDECAR_MAX_AGE_S = 24 * 60 * 60
 """The sidecar's age window (24 h) — plan §3.5.1d (i) AGE BOUND."""
@@ -311,6 +311,30 @@ def _disk_candidates(releases: Path, excluded: set[str]) -> list[tuple[float, st
     return out
 
 
+def _facts_runid_mismatch(sidecar: dict[str, Any], arch: dict[str, Any] | None) -> bool:
+    """The run-id STALENESS rule (GC rule 3) — the sidecar vs the ARCHIVE.
+
+    The sidecar carries the PIPELINE LOCK's run id (the contract's S2
+    publish), while the journal's ``in_flight.run_id`` is the TXN's own
+    run id — DIFFERENT namespaces (the promote lane never stamps one).
+    Comparing the two would mark EVERY sidecar stale in the restart lane
+    and silently skip the fact comparison — a safety hole.  The ARCHIVE's
+    run_id is the comparable ceremony-scoped identity, and it is the
+    reference the contract's "both run_ids present and different ⇒ STALE"
+    rule means when the journal cannot be parsed.
+
+    ⇒ a mismatch means the sidecar describes a DIFFERENT txn ⇒ it is
+    STALE ⇒ DISCARDED (never a target source, never a halt).
+    """
+    if not isinstance(sidecar, dict) or not isinstance(arch, dict):
+        return False
+    s_run = _facts_text(sidecar.get("run_id"))
+    a_run = _facts_text(arch.get("run_id"))
+    if not s_run or not a_run:
+        return False
+    return s_run != a_run
+
+
 def _sidecar_journal_conflict(
     sidecar: dict[str, Any],
     *,
@@ -318,7 +342,6 @@ def _sidecar_journal_conflict(
     capture: str,
     displaced: str,
     journal_quarantined: list[str] | None,
-    journal_run_id: str | None,
 ) -> str | None:
     """The sidecar-vs-a-parseable-journal consistency check.
 
@@ -335,10 +358,6 @@ def _sidecar_journal_conflict(
     publish yet).  A fact BOTH sides state, with DIFFERENT values, is a
     genuine divergence (ruling C-2) ⇒ HALT.
     """
-    side_run = _facts_text(sidecar.get("run_id"))
-    journal_run = _facts_text(journal_run_id)
-    if side_run and journal_run and side_run != journal_run:
-        return "stale"
     for key, journal_value in (
         ("target", target),
         ("captured_previous", capture),
@@ -372,7 +391,6 @@ def resolve(
     sidecar: dict[str, Any] | None = None,
     arch: dict[str, Any] | None = None,
     journal_quarantined: list[str] | None = None,
-    journal_run_id: str | None = None,
     now: datetime | None = None,
     notice: Callable[[str], None] | None = None,
 ) -> Resolution:
@@ -393,9 +411,14 @@ def resolve(
     ``sidecar`` / ``arch`` — the facts documents (the sidecar's own
     document, the archive's derived facts).  ``journal_quarantined`` —
     the journal's ``quarantined[]`` (the R-DISK exclusion set).
-    ``journal_run_id`` — the journal's ``in_flight.run_id`` (the
-    consistency check's run-id comparison; absent ⇒ the comparison is
-    skipped, because BOTH run ids must be known).
+
+    THE RUN-ID REFERENCE (the shell lane's ruling, mirrored): the
+    sidecar's ``run_id`` is compared with the ARCHIVE's — NOT with the
+    journal's ``in_flight.run_id`` (a DIFFERENT namespace: the sidecar
+    carries the pipeline LOCK's run id, the journal carries the TXN's own
+    run id; comparing the two would mark EVERY sidecar stale and skip
+    the fact comparison — a safety hole).  A mismatch ⇒ the sidecar is
+    STALE ⇒ discarded with a notice (never a halt).
     """
     releases = Path(releases_dir)
     live = _clean(live_link)
@@ -411,6 +434,12 @@ def resolve(
 
     if journal_readable:
         # ── the sidecar consistency check (C-2) — a CHECK, never a source ──
+        if isinstance(sidecar, dict) and _facts_runid_mismatch(sidecar, arch):
+            _notice(
+                "sidecar discarded (stale): its run_id differs from the "
+                "archive's — the sidecar describes a DIFFERENT txn"
+            )
+            sidecar = None
         if isinstance(sidecar, dict):
             verdict = _sidecar_journal_conflict(
                 sidecar,
@@ -418,7 +447,6 @@ def resolve(
                 capture=cap,
                 displaced=r3,
                 journal_quarantined=journal_quarantined,
-                journal_run_id=journal_run_id,
             )
             if verdict == "stale":
                 _notice(
@@ -489,6 +517,14 @@ def resolve(
 
     # ── SIDE: the sidecar (journal-UNREADABLE only) ──
     side = sidecar if isinstance(sidecar, dict) else None
+    if side is not None and _facts_runid_mismatch(side, arch):
+        # STALE (GC rule 3): the sidecar describes a DIFFERENT txn than the
+        # archive ⇒ DISCARDED (never a target source, never a halt).
+        _notice(
+            "sidecar discarded (stale): its run_id differs from the "
+            "archive's — the sidecar describes a DIFFERENT txn"
+        )
+        side = None
     if side is not None:
         if _facts_age_expired(side, now=now):
             # DISCARD (never blocking) — fall through to R-ARCH
@@ -565,9 +601,12 @@ def resolve(
         if (
             top_epoch == next_epoch
             and _version_desc_key(top_version) == _version_desc_key(next_version)
-            and top_version == next_version
         ):
-            # a tie surviving every tie-break ⇒ ambiguous (C-3 S6)
+            # A tie on (staged_at, version) is UNBREAKABLE — e.g. v1.2 vs
+            # v1.02: numerically equal at every field, two DIFFERENT
+            # release dirs claiming the same version ⇒ an ambiguity a human
+            # must settle (C-3 S6).  The dir name is the final ORDERING
+            # key only — it NEVER decides an outcome.
             return Resolution("halt", reason=HALT_AMBIGUOUS)
     if cand and cand != top_version:
         # R0 vs on-disk disagreement ⇒ HALT (two independent sources)
@@ -741,11 +780,6 @@ def _main(argv: list[str] | None = None) -> int:
         help="the journal's quarantined[] as a CSV ('-' = stdin)",
     )
     parser.add_argument(
-        "--journal-run-id",
-        default="",
-        help="the journal's in_flight.run_id (the sidecar consistency check)",
-    )
-    parser.add_argument(
         "--json",
         dest="json_spec",
         default="",
@@ -776,10 +810,6 @@ def _main(argv: list[str] | None = None) -> int:
     quarantined = spec.get("journal_quarantined", None)
     if quarantined is None and args.journal_quarantined:
         quarantined = _parse_csv_arg(args.journal_quarantined)
-    journal_run_id = spec.get("journal_run_id", None)
-    if journal_run_id is None and args.journal_run_id:
-        journal_run_id = args.journal_run_id
-
     def _notice(message: str) -> None:
         print(f"notice: {message}", file=sys.stderr)
 
@@ -796,7 +826,6 @@ def _main(argv: list[str] | None = None) -> int:
         sidecar=sidecar,
         arch=arch,
         journal_quarantined=quarantined,
-        journal_run_id=journal_run_id,
         notice=_notice,
     )
     print(res.render())

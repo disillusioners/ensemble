@@ -1968,34 +1968,40 @@ def _validate_rollback_facts(facts: Any) -> dict[str, Any]:
                 f"rollback facts '{key}' must be a string or null — refused"
             )
         out[key] = value.strip() or None
-    if "quarantined" in facts:
-        # an ABSENT ``quarantined`` key is PRESERVED as absent: the key's
-        # absence means the quarantine state is UNKNOWN (ruling C-1's fail
-        # closed), and a write must never narrow UNKNOWN into "not
-        # quarantined" (the resolver's ``sidecar_unknown`` halt would be
-        # lost).
-        quarantined = facts.get("quarantined")
-        if quarantined is None:
-            quarantined = []
-        if not isinstance(quarantined, list):
+    if "quarantined" not in facts:
+        # the quarantine set is a REQUIRED key: the key's ABSENCE means the
+        # quarantine state is UNKNOWN (ruling C-1's fail closed), and a
+        # writer that could omit it would author the unknown state by
+        # accident.  A sidecar whose quarantine state is unknown can only
+        # come from another lane's writer or a hand edit — and every
+        # reader then HALTS (sidecar_unknown) rather than assuming "not
+        # quarantined".
+        raise ValueError(
+            "rollback facts 'quarantined' is REQUIRED (its absence means the "
+            "quarantine state is UNKNOWN — refused)"
+        )
+    quarantined = facts.get("quarantined")
+    if quarantined is None:
+        quarantined = []
+    if not isinstance(quarantined, list):
+        raise ValueError(
+            "rollback facts 'quarantined' must be a list of version "
+            "strings — refused"
+        )
+    clean_q: list[str] = []
+    for item in quarantined:
+        if not isinstance(item, str):
             raise ValueError(
-                "rollback facts 'quarantined' must be a list of version "
-                "strings — refused"
+                "rollback facts 'quarantined' must contain only strings — "
+                "refused"
             )
-        clean_q: list[str] = []
-        for item in quarantined:
-            if not isinstance(item, str):
-                raise ValueError(
-                    "rollback facts 'quarantined' must contain only strings — "
-                    "refused"
-                )
-            text = item.strip()
-            if text:
-                clean_q.append(text)
-        # the bounded list: DROP-OLDEST (the newest entries survive)
-        if len(clean_q) > ROLLBACK_FACTS_QUARANTINE_CAP:
-            clean_q = clean_q[-ROLLBACK_FACTS_QUARANTINE_CAP:]
-        out["quarantined"] = clean_q
+        text = item.strip()
+        if text:
+            clean_q.append(text)
+    # the bounded list: DROP-OLDEST (the newest entries survive)
+    if len(clean_q) > ROLLBACK_FACTS_QUARANTINE_CAP:
+        clean_q = clean_q[-ROLLBACK_FACTS_QUARANTINE_CAP:]
+    out["quarantined"] = clean_q
     if "closure" in facts:
         closure = facts.get("closure")
         out["closure"] = (
@@ -2064,6 +2070,30 @@ def _sidecar_pointer_set(facts: dict[str, Any]) -> set[str]:
     return out
 
 
+def _parse_sidecar_iso(ts: Any) -> datetime | None:
+    """Parse the sidecar's ``started_at`` — LENIENT (None on garbage).
+
+    The house journal stamp is ``%Y-%m-%dT%H:%M:%SZ`` (the strict
+    :func:`parse_iso_utc`), but a sidecar is written by SEVERAL lanes —
+    the shell lane's ``date -u`` stamp, a python lane's
+    ``datetime.now(tz=utc).isoformat()`` (``2026-12-01T20:15:30.123456+00:00``)
+    — so the age window must accept every ISO-8601 UTC form.  A stamp
+    that cannot be parsed at all counts as EXPIRED (the caller decides).
+    """
+    if not isinstance(ts, str) or not ts.strip():
+        return None
+    text = ts.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
 def sidecar_staleness_reason(
     facts: dict[str, Any],
     *,
@@ -2105,9 +2135,7 @@ def sidecar_staleness_reason(
         return "age"
     # 1. AGE
     started_at = facts.get("started_at")
-    started_dt = (
-        parse_iso_utc(started_at) if isinstance(started_at, str) else None
-    )
+    started_dt = _parse_sidecar_iso(started_at)
     if started_dt is None:
         return "age"
     now_dt = now if now is not None else datetime.now(tz=timezone.utc)
