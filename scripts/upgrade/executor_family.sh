@@ -125,6 +125,12 @@ EOF
 #   Post-condition: the exec-bit-critical paths are executable at the
 #   destination (a source that lost its exec bit is a packaging defect, not
 #   a runtime condition to discover later).
+#
+# STAGE-ONLY: the payload directory is NOT shipped by a flat `make install` -
+# executor_family.sh --install copies the canonical executor family list only;
+# scripts/maintenance/ is listed in executor_family_payload_dirs and is
+# consumed only by stage.sh's payload-dir staging. A flat install therefore
+# needs the git-object envelope form instead.
 executor_family_install() {
     local src_root="${1:-}" dst_root="${2:-}" rel src dst d
     if [ -z "$src_root" ] || [ -z "$dst_root" ]; then
@@ -159,6 +165,95 @@ EOF
         fi
     done <<EOF
 $(executor_family_exec_paths)
+EOF
+    return 0
+}
+
+# executor_family_payload_dirs
+#   Directories that ship with the release payload but are NOT part of the
+#   executor family (i.e. NOT stamp-covered). These are maintenance/auxiliary
+#   artifacts that may exist on some branches and not on others.
+#
+# WHY A SEPARATE LIST (not executor_family_paths) — see the top-of-file note:
+#   executor_family_paths() is the EXECUTOR family: the set that
+#   PIPELINE_SCRIPTS_REV vouches for and that executor_family_verify_stamp_coverage
+#   walks. Adding a maintenance directory to it would (a) break
+#   executor_family_install's per-FILE fail-closed copy ([ ! -f "$src" ]), and
+#   (b) extend the stamp-coverage gate, which REACHES the promote ceremony
+#   (the stamp would have to be re-pinned to a merge commit containing the
+#   directory). Shipping it as a payload directory keeps the stamp's claim
+#   exactly as it was — "the executor scripts came from commit X" — and does
+#   NOT reach the ceremony. The payload directory's provenance is carried by
+#   manifest.scripts_manifest (per-file sha256 for EVERY file under
+#   $STAGE_TMP/scripts — the walk is already recursive) and by the daemon-side
+#   PIPELINE_SCRIPTS_FLOOR_COMMIT ancestor check.
+#
+# A MISSING source directory IS an error (FAIL-CLOSED): the copy aborts and
+# names the missing path. WHY THIS CHANGED (2026-12-01, deep-review M7b):
+# the old silent skip (`[ -d "$src" ] || continue`) let a release ship with
+# the payload ABSENT while manifest.scripts_manifest + scripts_tree_sha256
+# still RECORDED the payload's coverage — a RECORDED-but-absent payload that
+# nothing announced. The old rationale ("the two lanes merge into latest
+# SEPARATELY, so the shipped set must be self-consistent per branch") does
+# not survive contact with the wiring: the payload-dir LIST and the source
+# tree it names travel TOGETHER (stage.sh sources executor_family.sh from
+# the tree it stages — SCRIPT_DIR/../.. IS REPO_ROOT), so a branch that
+# never carried the directory never lists it. A listed directory that is
+# missing from the tree that lists it means the tree is broken (the dir was
+# moved/renamed/removed without the list) — a packaging defect this file
+# exists to catch, not a branch skew to absorb. A missing file WITHIN an
+# existing directory is not applicable (the copy is recursive) — but the
+# copy FAILS CLOSED on any cp error (non-zero cp => abort with the path).
+#
+# RECORDED, NOT RE-VERIFIED: the payload directory's integrity is RECORDED by
+# the stage manifest (manifest.scripts_manifest per-file sha256 map +
+# manifest.scripts_tree_sha256 aggregate), but it is NOT re-verified at
+# promote - lib.sh's integrity_verify walks agents + frontend only. Adding
+# scripts/ to integrity_verify would widen the promote's integrity gate,
+# which is the Emperor's ceremony surface, and is outside this commission's
+# scope.
+#
+# STAGE-ONLY: the payload directory is NOT shipped by a flat `make install` -
+# executor_family.sh --install copies the canonical executor family list only;
+# scripts/maintenance/ is listed in executor_family_payload_dirs and is
+# consumed only by stage.sh's payload-dir staging. A flat install therefore
+# needs the git-object envelope form instead.
+executor_family_payload_dirs() {
+    cat <<'EOF'
+scripts/maintenance/
+EOF
+}
+
+# executor_family_install_payload_dirs <src_root> <dst_root>
+#   Copy each listed DIRECTORY recursively (cp -rp), preserving modes, creating
+#   the parent dir. FAIL-CLOSED: a missing source directory aborts with the
+#   missing path named — never a silent skip (a payload that ships absent
+#   while the manifest records its coverage is the RECORDED-but-absent
+#   defect). The copy also fails closed on any cp error (non-zero cp =>
+#   abort with the path named).
+executor_family_install_payload_dirs() {
+    local src_root="${1:-}" dst_root="${2:-}" rel src dst d
+    if [ -z "$src_root" ] || [ -z "$dst_root" ]; then
+        printf 'executor_family: usage: install_payload_dirs <src_root> <dst_root>\n' >&2
+        return 2
+    fi
+    if [ ! -d "$src_root" ]; then
+        printf 'executor_family: source root %s does not exist\n' "$src_root" >&2
+        return 1
+    fi
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        src="$src_root/$rel"
+        if [ ! -d "$src" ]; then
+            printf 'executor_family: MISSING source directory %s (the payload-dir list is authoritative — a missing payload directory is a packaging defect, never a silent skip)\n' "$src" >&2
+            return 1
+        fi
+        dst="$dst_root/$rel"
+        d="$(dirname "$dst")"
+        mkdir -p "$d" || { printf 'executor_family: cannot create %s\n' "$d" >&2; return 1; }
+        cp -rp "$src" "$dst" || { printf 'executor_family: copy FAILED %s -> %s\n' "$src" "$dst" >&2; return 1; }
+    done <<EOF
+$(executor_family_payload_dirs)
 EOF
     return 0
 }
@@ -677,6 +772,10 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
             executor_family_install "${1:-}" "${2:-}"
             exit $?
             ;;
+        --install-payload-dirs)
+            executor_family_install_payload_dirs "${1:-}" "${2:-}"
+            exit $?
+            ;;
         --paths)
             executor_family_paths
             exit 0
@@ -690,7 +789,7 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
             exit $?
             ;;
         *)
-            printf 'usage: %s --install <src_root> <dst_root> | --paths | --stamp-coverage <git_root> <stamp>\n' "$0" >&2
+            printf 'usage: %s --install <src_root> <dst_root> | --install-payload-dirs <src_root> <dst_root> | --paths | --stamp-coverage <git_root> <stamp>\n' "$0" >&2
             exit 2
             ;;
     esac

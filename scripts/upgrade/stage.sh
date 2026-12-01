@@ -720,6 +720,35 @@ executor_family_install "$REPO_ROOT" "$STAGE_TMP" || {
     exit 1
 }
 
+# Ship the payload DIRECTORY (scripts/maintenance/) — maintenance/auxiliary
+# artifacts that are NOT part of the stamp-covered executor family. The copy
+# FAILS CLOSED on a missing source directory: a missing payload directory is
+# a packaging error (the payload-dir list is authoritative), never a silent
+# skip — the old silent skip shipped a payload ABSENT while the manifest
+# still RECORDED its coverage. The list and the source tree it names travel
+# TOGETHER (stage.sh sources executor_family.sh from the tree it stages;
+# SCRIPT_DIR/../.. IS REPO_ROOT), so a branch that never carried the
+# directory never lists it. The copy also fails closed on any cp error.
+#
+# RECORDED, NOT RE-VERIFIED: the payload directory's integrity is RECORDED by
+# the stage manifest (manifest.scripts_manifest per-file sha256 map +
+# manifest.scripts_tree_sha256 aggregate), but it is NOT re-verified at
+# promote - lib.sh's integrity_verify walks agents + frontend only. Adding
+# scripts/ to integrity_verify would widen the promote's integrity gate,
+# which is the Emperor's ceremony surface, and is outside this commission's
+# scope.
+#
+# STAGE-ONLY: the payload directory is NOT shipped by a flat `make install` -
+# executor_family.sh --install copies the canonical executor family list only;
+# scripts/maintenance/ is listed in executor_family_payload_dirs and is
+# consumed only by stage.sh's payload-dir staging. A flat install therefore
+# needs the git-object envelope form instead.
+executor_family_install_payload_dirs "$REPO_ROOT" "$STAGE_TMP" || {
+    _warn "payload directory staging FAILED — refusing to stage a payload with a partial maintenance set"
+    rm -rf "$STAGE_TMP"
+    exit 1
+}
+
 # D-2 (ENSEMBLE-32 repair lane, E2E round 1): mint the config-compat
 # CONTRACT into the staged daemon slice — the TARGET tree's real config
 # model key-shape as JSON, consumed by the payload's
@@ -776,8 +805,15 @@ PLUGINS_TREE="$(_tree_hash_of_lines "$PLUGINS_LINES")"
 # with lib.sh's _tree_manifest (same find|sort order, same shasum -a 256
 # output, same two-space separator), so a lib.sh-side verifier computes the
 # identical aggregate for the identical tree — the layout pin test pins that
-# byte-compat. The family tree is small and fixed-size (the canonical list),
-# so it does not need the unbounded-walk budget of the plugins tree.
+# byte-compat.
+# NOT small-and-fixed-size any more: the family walk is a WHOLE-TREE recursive
+# walk over $STAGE_TMP/scripts (executor_family.sh's executor_family_manifest_lines
+# - `find . -type f`), so it now also covers the PAYLOAD directory
+# (scripts/maintenance/) that lands in the same tree. Unlike the
+# agents/frontend/plugins walks above (_stage_tree_walk -> _run_bounded in
+# lib.sh), THIS walk is NOT bounded by _run_bounded / STAGE_TREE_BUDGET_S - it
+# is a KNOWN, RECORDED bound (the payload is two small files), not a bounded
+# one.
 SCRIPTS_LINES="$(executor_family_manifest_lines "$STAGE_TMP/scripts")" || { rm -rf "$STAGE_TMP"; exit 1; }
 SCRIPTS_TREE="$(executor_family_tree_hash "$SCRIPTS_LINES")"
 # Fix #3 (ENSEMBLE-32): the family's daemon/ SLICE gets the same integrity

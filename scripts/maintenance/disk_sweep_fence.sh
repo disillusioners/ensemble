@@ -1,0 +1,1266 @@
+#!/bin/sh
+# ============================================================================
+# disk_sweep_fence.sh — read-only-by-construction registration fence
+# ============================================================================
+# PURPOSE
+#   The ONLY structural defence against a repeat of /tmp/wt-base-c2
+#   (2026-12-01): a REGISTERED, DIRTY worktree that a class rule deleted
+#   because the rule carried NO git-worktree-registration membership check.
+#   This fence runs BEFORE any delete verdict: a candidate it refuses MUST
+#   NOT be deleted, and its refusal MUST appear in the actions/receipt log.
+#
+# READ-ONLY BY CONSTRUCTION
+#   This script NEVER deletes, moves, shortens, rewrites, changes modes,
+#   copies, or otherwise modifies ANY path. It invokes no removal, move,
+#   copy, truncation, mode-change, or worktree-removal command, and no
+#   find deletion or exec action. It creates NO temp files (no temporary-
+#   file helper) and writes NO file:
+#   its only output channels are stdout and stderr. All work uses command
+#   substitution and in-memory shell variables.
+#
+# ASYMMETRY (the fence's contract - put here, per clause):
+#   A REFUSAL IS SAFE (exit 4 => hard stop), but a FALSE CLEAR returns exit 0
+#   and the sweep PROCEEDS - so the fence's contract is ASYMMETRIC, and all
+#   five blockers sit in the DANGEROUS direction.
+#   THE FENCE'S DEFAULT ON ANY DOUBT IS REFUSED, NEVER FENCE_OK.
+#   1. an EMPTY repo set => REFUSED_ENUMERATION_ERROR - never "there was
+#      nothing to refuse";
+#   2. a CENSUS FAILURE must NOT narrow the set SILENTLY - it must REFUSE
+#      every candidate it could not evaluate, because a partial membership
+#      set cannot clear anything;
+#   3. WHITESPACE and CR in a candidate path must NORMALISE or REFUSE - a
+#      path that cannot be parsed is not a clear;
+#   4. a HALF-NORMALISED root lookup must resolve to the REFUSAL path, never
+#      to "ok".
+#
+# FAIL-CLOSED
+#   Any uncertainty REFUSES rather than approving: a missing git binary, an
+#   unreadable/missing root, an unreadable subtree, a repo whose
+#   `git worktree list` fails or times out, or a timed-out discovery — all
+#   REFUSE the affected candidates (REFUSED_ENUMERATION_ERROR). The fence
+#   NEVER silently narrows the repo set; a repo it cannot list is not skipped,
+#   its candidates are refused.
+#
+# BOUNDED DISCOVERY
+#   The discovery scan (`find`) runs under a bounded timeout (default 30s,
+#   overridable DOWNWARD via --discovery-timeout <n> or
+#   DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT). A discovery that exceeds the bound
+#   counts as a FAILED root: its candidates are REFUSED. The bound can only
+#   be made SHORTER, never disabled: a malformed or non-positive value is
+#   refused (CLI) or falls back to the 30s default with a warning (env).
+#
+# VERDICTS (first match wins, in this order) - canonical clause labels:
+#   (0) REFUSED_PROTECTED          - P is (or is under) a protected path, or its
+#                                    basename is system.img / matches *.qcow2.
+#   (1) REFUSED_ENUMERATION_ERROR  - P is under a root/subtree/repo whose
+#                                    discovery or listing failed.
+#   (2) REFUSED_LINKED_WORKTREE     - P/.git is a regular FILE (linked worktree).
+#   (3) REFUSED_REGISTERED_WORKTREE - P equals or is under a registered worktree
+#                                    of some derived repo (defence in depth: a
+#                                    standalone clone still goes through this).
+#   (4) FENCE_OK                   - otherwise.
+#
+# PATH COLUMN AND THE TWO FORMS
+#   The `path` column of a classify row is the candidate AS WRITTEN - the
+#   exact string from the candidate table, echoed verbatim (no normalisation,
+#   no symlink resolution). Every helper normalises into LOCAL variables, so
+#   no helper can overwrite the caller's candidate.
+#   Membership and protection are evaluated against BOTH forms of the
+#   candidate: the as-written form (lexical normalisation only) and the
+#   resolved form (symlinks followed). A candidate is refused if EITHER form
+#   matches - so a symlink that ESCAPES a registered worktree (a candidate
+#   written as "worktree/escape-link") is refused even though its resolved
+#   target lies outside that worktree.
+#
+# NOTE: the prefix check (clause 3) is COMPONENT-WISE (equality OR a
+# path-component descendant), so a registered root also refuses any
+# legitimate lane-scratch tree nested under it (base-extract clones,
+# -base clones). This CHANGES sweep behaviour vs. a class rule alone; it
+# is the safe direction and is consistent with "a class rule is never
+# sufficient on its own". Do NOT weaken it.
+# REPO SET (derived at run time, never hardcoded):
+#   Default roots /home/nea AND /home/nea/Code (both required: /home/nea alone
+#   at depth 3 is slow, and /home/nea/Code at depth 3 is what covers
+#   /home/nea/Code/vkey with its 72 registered worktrees plus the
+#   opensource-projects/* repos). Discovery = <root>/**/.git at depth <= 3.
+#   Env override DISK_SWEEP_FENCE_ROOTS (colon-separated) replaces defaults,
+#   like --root. Plus explicit --repo and --census (KV-census path field).
+#   /home/nea/Code/vkey is NOT in the projects table, so the census alone
+#   would miss it -- the derived roots are what cover it.
+#
+# CENSUS IS A STALE SUPERSET (measured 2026-12-01): the live
+# shared_context_metadata wt.* rows name 261 distinct paths, of which 215 no
+# longer exist on disk (400 rows total). The census is therefore a STALE
+# SUPERSET of the live registration set and is NOT a registration-membership
+# (not a removal receipt). MEMBERSHIP = `git worktree list
+# --porcelain` for a derived repo, and NOTHING ELSE. A candidate is refused
+# under clause 1 ONLY if it appears in a derived repo's worktree list.
+# Never consult the census for membership -- doing so would refuse 215 paths
+# that no longer exist (a fence that cries wolf and gets disabled). The
+# census's ONLY role is to ADD REPOS to consult: for each census-named path,
+# resolve its nearest ancestor containing a .git (directory) and include that repo.
+# A census path that no longer exists still correctly identifies its repo.
+#
+# This artifact is the structural defence against /tmp/wt-base-c2.
+# ============================================================================
+
+set -u
+
+# ---------- helpers ----------
+
+# B4: a CR from a CRLF-encoded argument or candidate file must never ride
+# into a path. $_CR is produced by the printf BUILTIN (no fork).
+_CR=$(printf '\r')
+
+_fence_help() {
+    cat <<'EOF'
+Usage:
+  disk_sweep_fence.sh classify       <candidate-file> [opts]
+  disk_sweep_fence.sh actions-lines  <candidate-file> [opts]
+  disk_sweep_fence.sh repos          [opts]
+  disk_sweep_fence.sh help
+  disk_sweep_fence.sh --classify      --candidates <file> [opts]
+  disk_sweep_fence.sh --actions-lines --candidates <file> [opts]
+  disk_sweep_fence.sh --repos         [opts]
+  disk_sweep_fence.sh --help
+
+The candidate table is BY PATH: the script NEVER reads stdin. (stdin carries
+the script body under `sh -s --`, so consuming stdin would be fatal.)
+
+Column contract (classify): a HEADER row is emitted first, then one row per
+candidate, tab-separated:
+  F4_registration	reason	path
+Allowed values:
+  F4_registration: FENCE_OK | REFUSED_PROTECTED | REFUSED_LINKED_WORKTREE | REFUSED_REGISTERED_WORKTREE | REFUSED_ENUMERATION_ERROR
+  reason:          ok | git_is_file | registered_worktree | enumeration_error (optionally enumeration_error:<detail>)
+  path:            the candidate path, echoed VERBATIM - exactly as it
+                   appears in the candidate table (no normalisation, no
+                   symlink resolution).
+
+DUAL-FORM EVALUATION (membership and protection):
+  Membership (REFUSED_REGISTERED_WORKTREE) and protection
+  (REFUSED_PROTECTED) are evaluated against BOTH forms of the candidate:
+    * the AS-WRITTEN form - lexical normalisation only (trailing slash,
+      "//" and "/./" collapsed, "/../" resolved lexically), NO symlink
+      resolution. This is what the candidate table names and what the
+      receipt must echo.
+    * the RESOLVED form - symlinks followed where the path exists. This is
+      what the filesystem SEES.
+  A candidate is refused if EITHER form matches. Either form means refuse is
+  the safe direction, and it honours the documented clause for a symlink
+  that ESCAPES a registered worktree: a candidate written as
+  "worktree/escape-link" is refused even though its resolved target lies
+  outside that worktree.
+
+Options:
+  --candidates <file>   One absolute candidate path per line - the WHOLE line
+                        is the candidate (no whitespace truncation); a CR from
+                        a CRLF file is stripped.
+  --root <dir>          Discovery root (repeatable). Replaces defaults.
+  --repo <path>         Explicit repo to consult (repeatable).
+  --census <file>       KV-census file whose lines carry a path field (repeatable).
+  --protected <path>    ADDITIVE protected path (repeatable). There is NO
+                        switch that turns the protected set off: the set is
+                        always DEFAULT-PROTECTED (below) plus every --protected
+                        path, and a candidate at or under any of them is
+                        REFUSED_PROTECTED.
+  --max-depth <n>       Discovery depth under each root (default 3).
+  --class <label>       Sweep class label for actions-lines (default "candidate").
+  --discovery-timeout <n>
+                        Seconds the discovery scan may take (1..30, default 30).
+                        Production default is 30s; lowering it only SHORTENS the
+                        wait. A malformed or non-positive value is refused
+                        (usage error) - it never disables the timeout. The env
+                        form DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT behaves the
+                        same way but falls back to the 30s default with a
+                        warning on stderr.
+
+Exit codes:
+  0  EVERY candidate is FENCE_OK  -> cleanup may proceed
+  4  AT LEAST ONE refusal, and NO enumeration error -> HARD STOP, no delete
+     verdict may be issued
+  3  ANY enumeration / global error, even if refusals were also emitted
+     (precedence: 3 wins over 4). Rows ARE printed - classification output is
+     produced; "3" means the caller must treat the WHOLE run as untrusted.
+  2  usage error                -> fail closed
+
+DEFAULT-PROTECTED (enforced in code; --protected ADDS to it, nothing removes it):
+  /home/nea/reclaim-archive
+  /home/nea/opt/android-build/sdk/system-images/android-34/google_apis/x86_64/system.img
+  /home/nea/.android/avd/vkey36.avd/userdata-qemu.img.qcow2
+  /home/nea/opt/vkey-signing
+  plus the name-pattern backstop: basename "system.img" or "*.qcow2"
+
+Reason values (the COMPLETE emitted set - pinned by a test that compares this
+list, as a set, against every reason literal in the script):
+  ok
+  protected_path
+  git_is_file
+  registered_worktree
+  enumeration_error:no_repo_set
+  enumeration_error:census_unreadable
+  enumeration_error:census_unresolved
+  enumeration_error:git_missing
+  enumeration_error:not_root_attributed
+  enumeration_error:enumeration_failed
+  enumeration_error:root_discovery_failed
+
+Envelope pre-checks (run BEFORE piping the script; any failure is a HARD STOP, no classification):
+  git -C /home/nea/ensemble-src cat-file -t <MERGE_SHA>
+      # must print: commit
+  git -C /home/nea/ensemble-src cat-file -e <MERGE_SHA>:scripts/maintenance/disk_sweep_fence.sh
+      # must exit 0
+
+The object will NORMALLY already be present: the finalize merge happens IN that
+repo (the worktrees share its .git), so the merge commit's objects land there
+with NO fetch. cat-file reads OBJECTS, not HEAD -- the stale detached HEAD is
+irrelevant to this check.
+
+THE ALLOWED REPAIR WHEN ABSENT:
+  git -C /home/nea/ensemble-src fetch origin latest
+BY EXPLICIT REFSPEC, NEVER --tags (house rule: local v0.27.5/v0.29.6 diverge
+from origin). It touches remote-tracking refs (refs/remotes/origin/latest) and
+objects ONLY -- no working tree, no local branch, no tag -- and it does NOT
+move the canonical checkout's HEAD, so the boundary and the stale REBASE_HEAD
+marker are untouched.
+
+Envelope integrity check (BEFORE executing):
+  git -C /home/nea/ensemble-src show <MERGE_SHA>:scripts/maintenance/disk_sweep_fence.sh | sha256sum
+  # must equal the pinned expected blob sha256 carried in the envelope receipt
+EOF
+}
+
+_normlex() {
+    # LEXICAL normalisation only - the "as written" form of a path: strip
+    # trailing slashes (keep "/" itself), collapse duplicate slashes, drop
+    # "/./" components, resolve "/../" lexically. NO filesystem access and
+    # NO symlink resolution: a symlink stays the symlink.
+    local _l_in _l_abs
+    _l_in=$1
+    if [ -z "$_l_in" ]; then printf '%s' ""; return 0; fi
+    _l_abs=0
+    case "$_l_in" in /*) _l_abs=1 ;; esac
+    # ONE awk pass over the slash components: empty components collapse the
+    # duplicate slashes, "." is dropped, ".." pops lexically, and a trailing
+    # empty component drops the trailing slash.
+    printf '%s' "$_l_in" | awk -v abs="$_l_abs" '
+        BEGIN { RS="/" }
+        {
+            if ($0 == "" || $0 == ".") next
+            if ($0 == "..") { if (n > 0) n--; next }
+            comp[n++] = $0
+        }
+        END {
+            out = ""
+            for (i = 0; i < n; i++) out = out (i ? "/" : "") comp[i]
+            if (abs) out = "/" out
+            if (out == "") out = "/"
+            printf "%s", out
+        }'
+}
+
+_normpath() {
+    # RESOLVED normalisation - the "what the filesystem SEES" form of a path:
+    # symlinks are followed where the path exists, otherwise the lexical
+    # form is used. Both helpers normalise BOTH SIDES of every comparison.
+    local _n_in _n_out _rp _rl
+    _n_in=$1
+    if [ -z "$_n_in" ]; then printf '%s' ""; return 0; fi
+    if _rp=$(command -v realpath 2>&1) && [ -n "$_rp" ]; then
+        if [ -e "$_n_in" ]; then
+            _n_out=$(realpath "$_n_in" 2>&1) && { printf '%s' "$_n_out"; return 0; }
+        fi
+        _n_out=$(realpath -m "$_n_in" 2>&1) && { printf '%s' "$_n_out"; return 0; }
+    fi
+    if _rl=$(command -v readlink 2>&1) && [ -n "$_rl" ]; then
+        if [ -e "$_n_in" ]; then
+            _n_out=$(readlink -f "$_n_in" 2>&1) && [ -n "$_n_out" ] && { printf '%s' "$_n_out"; return 0; }
+        fi
+    fi
+    _normlex "$_n_in"
+}
+
+
+_most_specific_root() {
+    # echo the longest root that contains $1 (resolved form, component-wise).
+    # NOTE: every helper normalises into LOCAL variables - a helper must
+    # never overwrite the caller's candidate (that global clobber is what
+    # made the path column echo the normalised path instead of the
+    # candidate as written).
+    local _cand _r _best
+    _cand=$(_normpath "$1")
+    _best=""
+    while IFS= read -r _r; do
+        [ -n "$_r" ] || continue
+        _r=$(_normpath "$_r")
+        [ -n "$_r" ] || continue
+        case "$_cand" in
+            "$_r"|"$_r"/*)
+                if [ "${#_r}" -gt "${#_best}" ]; then _best="$_r"; fi
+                ;;
+        esac
+    done <<EOF
+$ROOTS_LIST
+EOF
+    printf '%s' "$_best"
+}
+
+_is_failed_prefix() {
+    local _cand _fp
+    _cand=$(_normpath "$1")
+    while IFS= read -r _fp; do
+        [ -n "$_fp" ] || continue
+        _fp=$(_normpath "$_fp")
+        [ -n "$_fp" ] || continue
+        [ "$_cand" = "$_fp" ] && return 0
+        case "$_cand" in "$_fp"/*) return 0 ;; esac
+    done <<EOF
+$FAILED_PREFIXES
+EOF
+    return 1
+}
+
+_is_registered() {
+    # $1 = candidate path, $2 = form: "lex" (as written) or "res" (resolved),
+    # $3 = optional pre-normalised candidate (the caller may reuse it).
+    # MEMBERSHIP = git worktree list --porcelain ONLY. The KV census is a
+    # STALE SUPERSET and is NEVER consulted here. Normalise BOTH sides with
+    # the SAME function for the requested form (one-sided normalisation is
+    # how B1 happened) and test component-wise: a candidate is refused if it
+    # equals a registered worktree OR is a path-component descendant of one.
+    # A raw string prefix would wrongly refuse /tmp/foobar when /tmp/foo is
+    # registered; the trailing-separator component-wise form prevents that.
+    # BOTH forms are evaluated by the caller: the as-written form is what
+    # the candidate table names, the resolved form is what the filesystem
+    # SEES (an escaping symlink must not slip through).
+    local _cand _wt _set
+    if [ "$2" = "lex" ]; then
+        _set=$REG_WORKTREES_LEX
+        if [ -n "$3" ]; then _cand=$3; else _cand=$(_normlex "$1"); fi
+    else
+        _set=$REG_WORKTREES_RES
+        if [ -n "$3" ]; then _cand=$3; else _cand=$(_normpath "$1"); fi
+    fi
+    [ -n "$_cand" ] || return 1
+    while IFS= read -r _wt; do
+        [ -n "$_wt" ] || continue
+        case "$_cand" in
+            "$_wt"|"$_wt"/*) return 0 ;;
+        esac
+    done <<EOF
+$_set
+EOF
+    return 1
+}
+
+_is_protected() {
+    # $1 = candidate path, $2 = form: "lex" (as written) or "res" (resolved),
+    # $3 = optional pre-normalised candidate (the caller may reuse it).
+    # Protected set: default-protected paths (component-wise, normalised) plus
+    # any --protected entries, plus a name-pattern backstop (basename
+    # system.img or *.qcow2). Returns 0 if protected. BOTH forms are
+    # evaluated by the caller, so a symlink pointing INTO a protected path
+    # is refused.
+    local _cand _pp _base _set
+    if [ "$2" = "lex" ]; then
+        _set=$PROTECTED_LEX
+        if [ -n "$3" ]; then _cand=$3; else _cand=$(_normlex "$1"); fi
+    else
+        _set=$PROTECTED_RES
+        if [ -n "$3" ]; then _cand=$3; else _cand=$(_normpath "$1"); fi
+    fi
+    [ -n "$_cand" ] || return 1
+    # default + extra protected paths
+    while IFS= read -r _pp; do
+        [ -n "$_pp" ] || continue
+        case "$_cand" in
+            "$_pp"|"$_pp"/*) return 0 ;;
+        esac
+    done <<EOF
+$_set
+EOF
+    # name-pattern backstop (catches relocated copies)
+    _base=${_cand##*/}
+    [ "$_base" = "system.img" ] && return 0
+    case "$_base" in *.qcow2) return 0 ;; esac
+    return 1
+}
+
+_root_status() {
+    # B5: the ROOT_STATUS table is keyed by the NORMALISED root, so the
+    # lookup key is normalised too. An UNKNOWN root REFUSES - it never
+    # defaults to "ok" (the asymmetry contract: the default on any doubt is
+    # refused, never a clear).
+    local r st
+    r=$(_normpath "$1")
+    st=$(printf '%s\n' "$ROOT_STATUS" | awk -F'\t' -v root="$r" '$1==root{print $2}')
+    if [ -z "$st" ]; then
+        st="unknown"
+    fi
+    printf '%s' "$st"
+}
+
+# ---------- argument parsing ----------
+
+MODE=""
+CANDIDATES_FILE=""
+MAX_DEPTH=3
+CLASS_LABEL="candidate"
+
+# ---------- discovery timeout (bounded, overridable; default 30s) ----------
+# The discovery `find` is wrapped in `timeout`. The production default is
+# 30s and is UNCHANGED. An operator (or a test) on a slow host may bound the
+# wait further with --discovery-timeout <n> or DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT.
+# A malformed / non-positive / out-of-range value NEVER disables the timeout:
+# the CLI form is refused (usage error) and the env form falls back to the
+# 30s default with a warning on stderr.
+DISCOVERY_TIMEOUT=30
+if [ -n "${DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT:-}" ]; then
+    case "${DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT}" in
+        ''|*[!0-9]*)
+            printf 'disk_sweep_fence: DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT is malformed; using the 30s default\n' >&2
+            ;;
+        *)
+            if [ "${DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT}" -le 0 ] || [ "${DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT}" -gt 30 ]; then
+                printf 'disk_sweep_fence: DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT is out of range (1..30); using the 30s default\n' >&2
+            else
+                DISCOVERY_TIMEOUT="${DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT}"
+            fi
+            ;;
+    esac
+fi
+ROOTS_SET=0
+ROOTS_LIST=""
+REPO_EXTRA=""
+CENSUS_LIST=""
+# DEFAULT-PROTECTED, in code. --protected ADDS to this list; there is NO
+# switch that turns the protected set off (fail-safe).
+#   * /home/nea/reclaim-archive - the archive root: an archive the sweep can
+#     delete is not an archive.
+#   * the Android system.img and the AVD qcow2 - the vkey build environment.
+#   * /home/nea/opt/vkey-signing - the symlink-secret TARGET directory, a HARD
+#     BOUNDARY per agents/giter/skills-template/worktree-reclaim.md RULE 4(b):
+#     "never touched, never counted as reclaimable, never entered by a
+#     removal". It is protected in prose there; this makes it protected in
+#     code. (Deliberate addition, not a review item.)
+PROTECTED_LIST="/home/nea/reclaim-archive
+/home/nea/opt/android-build/sdk/system-images/android-34/google_apis/x86_64/system.img
+/home/nea/.android/avd/vkey36.avd/userdata-qemu.img.qcow2
+/home/nea/opt/vkey-signing
+"
+ROOTS_FROM_ARGS=""
+HAS_ENUM_ERROR=0
+HAS_REFUSAL=0
+
+# ---------- positional mode normalization ----------
+# Accept "classify"/"actions-lines"/"repos"/"help" as a leading positional
+# mode (in addition to the --long forms). For classify/actions-lines, a
+# following non-option token is taken as the candidate file.
+if [ $# -gt 0 ]; then
+    case "$1" in
+        classify|actions-lines|repos|help)
+            # (the former duplicate-mode guard here was DEAD: MODE is always
+            # empty at this point. removed.)
+            MODE="--$1"
+            shift
+            if [ "$MODE" = "--classify" ] || [ "$MODE" = "--actions-lines" ]; then
+                if [ $# -gt 0 ]; then
+                    case "$1" in
+                        -*)
+                            ;;
+                        classify|actions-lines|repos|help)
+                            # a mode keyword is never a candidate file
+                            ;;
+                        *)
+                            CANDIDATES_FILE="$1"
+                            shift
+                            ;;
+                    esac
+                fi
+            fi
+            ;;
+    esac
+fi
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --classify|--actions-lines|--repos|--help)
+            if [ -n "$MODE" ]; then
+                printf 'disk_sweep_fence: duplicate mode %s\n' "$1" >&2
+                exit 2
+            fi
+            MODE="$1"
+            shift
+            ;;
+        --candidates)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --candidates requires a file\n' >&2; exit 2; }
+            CANDIDATES_FILE="$2"
+            shift 2
+            ;;
+        --root)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --root requires a dir\n' >&2; exit 2; }
+            ROOTS_FROM_ARGS="$ROOTS_FROM_ARGS${2%"$_CR"}
+"
+            ROOTS_SET=1
+            shift 2
+            ;;
+        --repo)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --repo requires a path\n' >&2; exit 2; }
+            REPO_EXTRA="$REPO_EXTRA${2%"$_CR"}
+"
+            shift 2
+            ;;
+        --census)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --census requires a file\n' >&2; exit 2; }
+            CENSUS_LIST="$CENSUS_LIST${2%"$_CR"}
+"
+            shift 2
+            ;;
+        --protected)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --protected requires a path\n' >&2; exit 2; }
+            PROTECTED_LIST="$PROTECTED_LIST${2%"$_CR"}
+"
+            shift 2
+            ;;
+        --max-depth)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --max-depth requires a number\n' >&2; exit 2; }
+            case "$2" in
+                ''|*[!0-9]*) printf 'disk_sweep_fence: --max-depth must be a positive integer\n' >&2; exit 2 ;;
+            esac
+            if [ "$2" -le 1 ]; then
+                printf 'disk_sweep_fence: --max-depth must be at least 2 (0 and 1 are refused)\n' >&2; exit 2
+            fi
+            MAX_DEPTH="$2"
+            shift 2
+            ;;
+        --class)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --class requires a label\n' >&2; exit 2; }
+            CLASS_LABEL="$2"
+            shift 2
+            ;;
+        --discovery-timeout)
+            [ $# -ge 2 ] || { printf 'disk_sweep_fence: --discovery-timeout requires a number\n' >&2; exit 2; }
+            case "$2" in
+                ''|*[!0-9]*) printf 'disk_sweep_fence: --discovery-timeout must be a positive integer\n' >&2; exit 2 ;;
+            esac
+            if [ "$2" -le 0 ] || [ "$2" -gt 30 ]; then
+                printf 'disk_sweep_fence: --discovery-timeout must be between 1 and 30\n' >&2; exit 2
+            fi
+            DISCOVERY_TIMEOUT="$2"
+            shift 2
+            ;;
+        *)
+            printf 'disk_sweep_fence: unknown argument: %s\n' "$1" >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ -z "$MODE" ]; then
+    printf 'disk_sweep_fence: a mode is required (--classify, --actions-lines, --repos, --help)\n' >&2
+    exit 2
+fi
+
+if [ "$MODE" = "--help" ]; then
+    _fence_help
+    exit 0
+fi
+
+if [ "$MODE" = "--classify" ] || [ "$MODE" = "--actions-lines" ]; then
+    if [ -z "$CANDIDATES_FILE" ]; then
+        printf 'disk_sweep_fence: --candidates <file> is required for %s\n' "$MODE" >&2
+        exit 2
+    fi
+    if [ ! -f "$CANDIDATES_FILE" ] || [ ! -r "$CANDIDATES_FILE" ]; then
+        printf 'disk_sweep_fence: candidates file missing or unreadable: %s\n' "$CANDIDATES_FILE" >&2
+        exit 3
+    fi
+fi
+
+# ---------- resolve roots ----------
+
+if [ "$ROOTS_SET" -eq 1 ]; then
+    ROOTS_LIST="$ROOTS_FROM_ARGS"
+elif [ -n "${DISK_SWEEP_FENCE_ROOTS:-}" ]; then
+    ROOTS_LIST=$(printf '%s\n' "$DISK_SWEEP_FENCE_ROOTS" | tr ':' '\n')
+else
+    ROOTS_LIST="/home/nea
+/home/nea/Code"
+fi
+
+# dedup roots
+ROOTS_LIST=$(printf '%s\n' "$ROOTS_LIST" | sed '/^$/d' | sort -u)
+
+# ---------- git availability ----------
+
+GIT_MISSING=0
+if _git_path=$(command -v git 2>&1) && [ -n "$_git_path" ]; then
+    GIT_MISSING=0
+else
+    GIT_MISSING=1
+    HAS_ENUM_ERROR=1
+fi
+
+# ---------- discovery + repo set ----------
+
+FAILED_PREFIXES=""
+ROOT_STATUS=""
+REPO_ROOT_MAP=""
+REPOS_LIST=""
+# B2: census failures are tracked SEPARATELY so the refusal reason can name
+# the census clause (a generic failed-prefix reason would mask it).
+CENSUS_UNREADABLE=""
+CENSUS_UNRESOLVED=""
+CENSUS_UNREADABLE_SEEN=0
+CENSUS_UNRESOLVED_ALL=0
+
+# track timeout availability
+TIMEOUT_BIN=""
+if _timeout_path=$(command -v timeout 2>&1) && [ -n "$_timeout_path" ]; then
+    TIMEOUT_BIN="timeout"
+else
+    TIMEOUT_BIN=""
+fi
+
+# process each root
+while IFS= read -r root; do
+    [ -n "$root" ] || continue
+    # resolve the root (symlink-safe) before scanning
+    root=$(_normpath "$root")
+    [ -n "$root" ] || continue
+    if [ ! -d "$root" ] || [ ! -r "$root" ] || [ ! -x "$root" ]; then
+        FAILED_PREFIXES="$FAILED_PREFIXES$root
+"
+        ROOT_STATUS="$ROOT_STATUS$root	failed
+"
+        HAS_ENUM_ERROR=1
+        continue
+    fi
+    # run find, merging stdout+stderr (wrapped in timeout when available)
+    if [ -n "$TIMEOUT_BIN" ]; then
+        find_output=$($TIMEOUT_BIN "$DISCOVERY_TIMEOUT" find "$root" -maxdepth "$MAX_DEPTH" -name .git -prune -print 2>&1)
+        find_rc=$?
+    else
+        # NO timeout binary => the discovery CANNOT be bounded => FAIL CLOSED,
+        # exactly like the git-listing leg (rc=124). An unbounded scan is
+        # never run: the root is marked failed and its candidates are
+        # refused.
+        find_output=""
+        find_rc=124
+    fi
+    find_git_lines=$(printf '%s\n' "$find_output" | grep -v '^find: ')
+    find_err_lines=$(printf '%s\n' "$find_output" | grep '^find: ')
+    if [ "$find_rc" -ne 0 ]; then
+        # classify the errors
+        non_pd=$(printf '%s\n' "$find_err_lines" | grep -v ': Permission denied$' | grep -c .) || non_pd=0
+        [ -n "$non_pd" ] || non_pd=0
+        extracted=""
+        if [ "$non_pd" -eq 0 ]; then
+            extracted=$(printf '%s\n' "$find_err_lines" | sed -n 's/^find: //p' | sed -n 's/: Permission denied$//p' | sed "s/^['‘\"]//;s/['’\"]$//")
+        fi
+        if [ "$non_pd" -gt 0 ] || [ -z "$extracted" ]; then
+            # unattributable -> whole root failed
+            FAILED_PREFIXES="$FAILED_PREFIXES$root
+"
+            ROOT_STATUS="$ROOT_STATUS$root	failed
+"
+            HAS_ENUM_ERROR=1
+        else
+            FAILED_PREFIXES="$FAILED_PREFIXES$extracted
+"
+            ROOT_STATUS="$ROOT_STATUS$root	ok
+"
+        fi
+    else
+        ROOT_STATUS="$ROOT_STATUS$root	ok
+"
+    fi
+    # collect repos from find hits
+    new_entries=$(printf '%s\n' "$find_git_lines" | while IFS= read -r g; do
+        [ -n "$g" ] || continue
+        # CORRECTION 1: only .git DIRECTORIES are repo roots. A .git FILE is a
+        # linked worktree, not a repo root — skip it; its registration is
+        # already covered by the repo it belongs to.
+        [ -d "$g" ] || continue
+        repo=$(dirname "$g")
+        printf '%s\t%s\n' "$root" "$repo"
+    done)
+    REPO_ROOT_MAP="$REPO_ROOT_MAP$new_entries
+"
+done <<EOF
+$ROOTS_LIST
+EOF
+
+# explicit --repo
+while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    REPO_ROOT_MAP="$REPO_ROOT_MAP	$r
+"
+done <<EOF
+$REPO_EXTRA
+EOF
+
+# --census
+while IFS= read -r cfile; do
+    [ -n "$cfile" ] || continue
+    if [ ! -r "$cfile" ]; then
+        # B2: an unreadable census must NOT narrow the repo set silently.
+        # Refuse the affected candidates (HAS_ENUM_ERROR) and leave a note.
+        FAILED_PREFIXES="$FAILED_PREFIXES$cfile
+"
+        CENSUS_UNREADABLE="$CENSUS_UNREADABLE$cfile
+"
+        CENSUS_UNREADABLE_SEEN=1
+        HAS_ENUM_ERROR=1
+        printf 'disk_sweep_fence: census unreadable: %s\n' "$cfile" >&2
+        continue
+    fi
+    paths=$(sed -n 's/.*"path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$cfile")
+    if [ -z "$paths" ]; then
+        paths=$(sed -n 's/.*path[[:space:]]*[:=][[:space:]]*\([^[:space:],}]*\).*/\1/p' "$cfile")
+    fi
+    census_entries=""
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        # M5: a RELATIVE census path has no guaranteed termination (dirname
+        # "." is ".") and no absolute anchor - refuse it.
+        case "$p" in
+            /*) ;;
+            *)
+                FAILED_PREFIXES="$FAILED_PREFIXES$p
+"
+                HAS_ENUM_ERROR=1
+                # a relative path cannot be anchored to any candidate, so it
+                # affects EVERY candidate (the safe direction)
+                CENSUS_UNRESOLVED_ALL=1
+                printf 'disk_sweep_fence: census path is relative: %s\n' "$p" >&2
+                continue
+                ;;
+        esac
+        cur="$p"
+        found_repo=""
+        while [ -n "$cur" ] && [ "$cur" != "/" ]; do
+            _prev="$cur"
+            if [ -d "$cur/.git" ]; then found_repo="$cur"; break; fi
+            # linked worktree: .git is a FILE with a gitdir: line
+            if [ -f "$cur/.git" ]; then
+                # try git -C (read-only, under timeout guard)
+                _cd=""
+                if [ -n "$TIMEOUT_BIN" ]; then
+                    _cd=$($TIMEOUT_BIN 30 git -C "$cur" rev-parse --git-common-dir 2>&1)
+                    _rc=$?
+                else
+                    # no timeout binary: skip the bounded-git attempt; the
+                    # gitdir: file-parse fallback below is a bounded read
+                    _cd=""
+                    _rc=1
+                fi
+                if [ "$_rc" -eq 0 ] && [ -n "$_cd" ]; then
+                    case "$_cd" in /*) ;; *) _cd="$cur/$_cd" ;; esac
+                    _cd=$(_normpath "$_cd")
+                    found_repo=$(dirname "$_cd")
+                    [ -d "$found_repo/.git" ] || found_repo=""
+                    break
+                fi
+                # fallback: parse gitdir: line
+                _gd=$(sed -n 's/^gitdir: *//p' "$cur/.git" 2>&1 | head -n 1)
+                if [ -n "$_gd" ]; then
+                    case "$_gd" in /*) ;; *) _gd="$cur/$_gd" ;; esac
+                    _gd=$(_normpath "$_gd")
+                    # gitdir points at <repo>/.git/worktrees/<name>; repo is 3 levels up
+                    _r1=$(dirname "$_gd")
+                    _r2=$(dirname "$_r1")
+                    _r3=$(dirname "$_r2")
+                    if [ -d "$_r3/.git" ]; then found_repo="$_r3"; break; fi
+                fi
+                # malformed -> refuse to add (fail closed): stop walking
+                break
+            fi
+            cur=$(dirname "$cur")
+            # M5: termination guarantee - dirname("x")=="x" for "." and for a
+            # single-component path whose parent does not exist would loop
+            # forever; break when the parent equals the current path.
+            [ "$cur" = "$_prev" ] && break
+        done
+        if [ -z "$found_repo" ]; then
+            # B2: an unresolvable census path drops a repo from the set -
+            # refuse the affected candidates rather than silently narrowing.
+            FAILED_PREFIXES="$FAILED_PREFIXES$p
+"
+            CENSUS_UNRESOLVED="$CENSUS_UNRESOLVED$p
+"
+            HAS_ENUM_ERROR=1
+            printf 'disk_sweep_fence: census unresolved: %s\n' "$p" >&2
+            continue
+        fi
+        census_entries="$census_entries	$found_repo
+"
+    done <<EOF
+$paths
+EOF
+    REPO_ROOT_MAP="$REPO_ROOT_MAP$census_entries"
+done <<EOF
+$CENSUS_LIST
+EOF
+
+# dedup REPO_ROOT_MAP by repo (second field), keep first
+REPO_ROOT_MAP=$(printf '%s\n' "$REPO_ROOT_MAP" | awk -F'\t' 'NF>=2 && $2!="" { if (!seen[$2]++) print }')
+
+# build REPOS_LIST from REPO_ROOT_MAP
+REPOS_LIST=$(printf '%s\n' "$REPO_ROOT_MAP" | cut -f2)
+
+# ---------- test each repo ----------
+
+REG_WORKTREES=""
+REPO_COUNT_CACHE=""
+
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    root=$(printf '%s' "$line" | cut -f1)
+    repo=$(printf '%s' "$line" | cut -f2)
+    [ -n "$repo" ] || continue
+    # test the repo
+    out=""
+    rc=0
+    if [ "$GIT_MISSING" -eq 1 ]; then
+        rc=1
+    elif [ -z "$TIMEOUT_BIN" ]; then
+        # timeout missing -> fail closed (rc=124), exactly like the discovery
+        # leg: no timeout binary means no bounded execution.
+        out=""
+        rc=124
+    else
+        out=$($TIMEOUT_BIN 30 git -C "$repo" worktree list --porcelain 2>&1)
+        rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        # repo failed
+        if [ -n "$root" ]; then
+            ROOT_STATUS=$(printf '%s\n' "$ROOT_STATUS" | awk -F'\t' -v r="$root" 'BEGIN{OFS="\t"} { if ($1==r) $2="failed"; print }')
+            HAS_ENUM_ERROR=1
+        else
+            FAILED_PREFIXES="$FAILED_PREFIXES$repo
+"
+            HAS_ENUM_ERROR=1
+        fi
+        REPO_COUNT_CACHE="$REPO_COUNT_CACHE$repo	ERROR
+"
+    else
+        # collect worktree paths
+        wt_lines=$(printf '%s\n' "$out" | sed -n 's/^worktree //p')
+        # malformed porcelain (no worktree lines) -> fail closed
+        if [ -z "$wt_lines" ]; then
+            if [ -n "$root" ]; then
+                ROOT_STATUS=$(printf '%s\n' "$ROOT_STATUS" | awk -F'\t' -v r="$root" 'BEGIN{OFS="\t"} { if ($1==r) $2="failed"; print }')
+                HAS_ENUM_ERROR=1
+            else
+                FAILED_PREFIXES="$FAILED_PREFIXES$repo
+"
+                HAS_ENUM_ERROR=1
+            fi
+            REPO_COUNT_CACHE="$REPO_COUNT_CACHE$repo	ERROR
+"
+        else
+            REG_WORKTREES="$REG_WORKTREES$wt_lines
+"
+            cnt=$(printf '%s\n' "$out" | grep -c '^worktree ') || true
+            [ -n "$cnt" ] || cnt=0
+            REPO_COUNT_CACHE="$REPO_COUNT_CACHE$repo	$cnt
+"
+        fi
+    fi
+done <<EOF
+$REPO_ROOT_MAP
+EOF
+
+# dedup REG_WORKTREES
+REG_WORKTREES=$(printf '%s\n' "$REG_WORKTREES" | sed '/^$/d' | sort -u)
+
+# Pre-normalise the membership and protected sets ONCE, in BOTH forms (as
+# written / resolved). The per-candidate path then normalises only the
+# candidate, so the dual-form evaluation stays cheap. --repos classifies no
+# candidates, so it skips this work entirely.
+REG_WORKTREES_LEX=""
+REG_WORKTREES_RES=""
+PROTECTED_LEX=""
+PROTECTED_RES=""
+if [ "$MODE" != "--repos" ]; then
+    while IFS= read -r _nw; do
+        [ -n "$_nw" ] || continue
+        _nl=$(_normlex "$_nw")
+        [ -n "$_nl" ] && REG_WORKTREES_LEX="$REG_WORKTREES_LEX$_nl
+"
+        _nr=$(_normpath "$_nw")
+        [ -n "$_nr" ] && REG_WORKTREES_RES="$REG_WORKTREES_RES$_nr
+"
+    done <<EOF
+$REG_WORKTREES
+EOF
+    while IFS= read -r _nw; do
+        [ -n "$_nw" ] || continue
+        _nl=$(_normlex "$_nw")
+        [ -n "$_nl" ] && PROTECTED_LEX="$PROTECTED_LEX$_nl
+"
+        _nr=$(_normpath "$_nw")
+        [ -n "$_nr" ] && PROTECTED_RES="$PROTECTED_RES$_nr
+"
+    done <<EOF
+$PROTECTED_LIST
+EOF
+fi
+
+# derived counts (CORRECTION 1): repo count + registered worktrees under /tmp
+REPO_COUNT=$(printf '%s\n' "$REPOS_LIST" | sed '/^$/d' | sort -u | grep -c . || true)
+[ -n "$REPO_COUNT" ] || REPO_COUNT=0
+# B1: an EMPTY repo set is unguarded -> refuse EVERY candidate, never "there
+# was nothing to refuse". (exit 3 via HAS_ENUM_ERROR.)
+NO_REPO_SET=0
+if [ "$REPO_COUNT" -eq 0 ]; then
+    NO_REPO_SET=1
+    HAS_ENUM_ERROR=1
+fi
+TMP_COUNT=0
+while IFS= read -r _wt; do
+    [ -n "$_wt" ] || continue
+    _nt=$(_normlex "$_wt")
+    case "$_nt" in /tmp|/tmp/*) TMP_COUNT=$((TMP_COUNT + 1)) ;; esac
+done <<EOF
+$REG_WORKTREES
+EOF
+
+# ---------- emit derived repo set to stderr (for classify/actions-lines) or stdout (repos) ----------
+
+_emit_summary() {
+    printf '# repos: %s\n' "$REPO_COUNT" >&2
+    printf '# registered worktrees under /tmp: %s\n' "$TMP_COUNT" >&2
+    printf '# discovery timeout: %s\n' "$DISCOVERY_TIMEOUT" >&2
+}
+
+_emit_repos() {
+    # prints "<repo>\t<count>" per repo, reusing the cached listing from the
+    # discovery phase (no second git worktree list, no git stderr leak).
+    printf '%s\n' "$REPO_COUNT_CACHE" | awk -F'\t' 'NF>=2 && $1!="" && !seen[$1]++ { print }'
+}
+
+if [ "$MODE" = "--repos" ]; then
+    _emit_repos
+    _emit_summary
+    if [ "$HAS_ENUM_ERROR" -eq 1 ]; then
+        # M6: --repos must not exit 0 when a repo listing failed.
+        exit 3
+    fi
+    exit 0
+fi
+
+# For classify/actions-lines: repo set goes to stderr
+_emit_repos >&2
+_emit_summary >&2
+
+# ---------- classify candidates ----------
+
+# B3/B4: ingest WHOLE LINES (no awk "$1" truncation at whitespace) and strip
+# a CR from CRLF candidate files. A path that cannot be parsed is not a clear.
+CANDIDATES=$(tr -d '\r' < "$CANDIDATES_FILE")
+
+# timestamp
+TS=$(date -u +%Y-%m-%dT%H:%M:%SZ) || TS='1970-01-01T00:00:00Z'
+
+# We'll accumulate stdout output
+if [ "$MODE" = "--classify" ]; then
+    printf 'F4_registration\treason\tpath\n'
+    # receipt counters (one per emitted reason; fork-free, no eval)
+    RC_CANDS=0
+    RC_OK=0
+    RC_REFUSED=0
+    RC_PP=0; RC_GIF=0; RC_REG=0; RC_NRS=0; RC_CU=0; RC_CUR=0
+    RC_GM=0; RC_NRA=0; RC_EF=0; RC_RDF=0
+    while IFS= read -r cand; do
+        [ -n "$cand" ] || continue
+        verdict="FENCE_OK"
+        reason="ok"
+        # the candidate's TWO forms, computed ONCE into distinct variables
+        # (the loop variable `cand` itself is never modified)
+        cand_lex=$(_normlex "$cand")
+        cand_res=$(_normpath "$cand")
+        # 0. protected set (early) - evaluated against BOTH the as-written
+        #    (lexical) and the resolved (symlink-following) form of P, so a
+        #    symlink pointing INTO a protected path is refused.
+        if _is_protected "$cand" lex "$cand_lex" || _is_protected "$cand" res "$cand_res"; then
+            verdict="REFUSED_PROTECTED"
+            reason="protected_path"
+        fi
+        # 1. enumeration error
+        # B1: an EMPTY repo set refuses EVERY candidate (never "there was
+        # nothing to refuse"). Checked AFTER git_missing, which is the more
+        # specific root cause.
+        if [ "$verdict" = "FENCE_OK" ] && [ "$NO_REPO_SET" -eq 1 ] && [ "$GIT_MISSING" -eq 0 ]; then
+            verdict="REFUSED_ENUMERATION_ERROR"
+            reason="enumeration_error:no_repo_set"
+        fi
+        # B2: a census failure refuses the candidates it could not evaluate
+        # (the reason names the census clause; a generic enumeration reason
+        # would mask it). An UNREADABLE census affects EVERY candidate.
+        if [ "$verdict" = "FENCE_OK" ] && [ "$CENSUS_UNREADABLE_SEEN" -eq 1 ]; then
+            verdict="REFUSED_ENUMERATION_ERROR"
+            reason="enumeration_error:census_unreadable"
+        fi
+        if [ "$verdict" = "FENCE_OK" ] && [ "$CENSUS_UNRESOLVED_ALL" -eq 1 ]; then
+            verdict="REFUSED_ENUMERATION_ERROR"
+            reason="enumeration_error:census_unresolved"
+        fi
+        if [ "$verdict" = "FENCE_OK" ]; then
+            while IFS= read -r _cf; do
+                [ -n "$_cf" ] || continue
+                case "$cand_lex" in "$_cf"|"$_cf"/*)
+                    verdict="REFUSED_ENUMERATION_ERROR"
+                    reason="enumeration_error:census_unreadable"
+                    break ;;
+                esac
+            done <<EOF
+$CENSUS_UNREADABLE
+EOF
+        fi
+        if [ "$verdict" = "FENCE_OK" ]; then
+            while IFS= read -r _cf; do
+                [ -n "$_cf" ] || continue
+                case "$cand_lex" in "$_cf"|"$_cf"/*)
+                    verdict="REFUSED_ENUMERATION_ERROR"
+                    reason="enumeration_error:census_unresolved"
+                    break ;;
+                esac
+                case "$cand_res" in "$_cf"|"$_cf"/*)
+                    verdict="REFUSED_ENUMERATION_ERROR"
+                    reason="enumeration_error:census_unresolved"
+                    break ;;
+                esac
+            done <<EOF
+$CENSUS_UNRESOLVED
+EOF
+        fi
+        if [ "$verdict" = "FENCE_OK" ]; then
+            if [ "$GIT_MISSING" -eq 1 ]; then
+                verdict="REFUSED_ENUMERATION_ERROR"
+                reason="enumeration_error:git_missing"
+            else
+                msr=$(_most_specific_root "$cand")
+                if [ -z "$msr" ]; then
+                    verdict="REFUSED_ENUMERATION_ERROR"
+                    reason="enumeration_error:not_root_attributed"
+                else
+                    root_failed=0
+                    st=$(_root_status "$msr")
+                    # B5: an unknown root REFUSES (never defaults to "ok")
+                    if [ "$st" != "ok" ]; then root_failed=1; fi
+                    prefix_failed=0
+                    if _is_failed_prefix "$cand"; then prefix_failed=1; fi
+                    if [ "$root_failed" -eq 1 ] || [ "$prefix_failed" -eq 1 ]; then
+                        verdict="REFUSED_ENUMERATION_ERROR"
+                        if [ "$prefix_failed" -eq 1 ]; then
+                            reason="enumeration_error:enumeration_failed"
+                        else
+                            reason="enumeration_error:root_discovery_failed"
+                        fi
+                    fi
+                fi
+            fi
+        fi
+        # 2. linked worktree (.git is a regular file)
+        if [ "$verdict" = "FENCE_OK" ]; then
+            if [ -f "$cand/.git" ] && [ ! -d "$cand/.git" ]; then
+                verdict="REFUSED_LINKED_WORKTREE"
+                reason="git_is_file"
+            fi
+        fi
+        # 3. registered worktree
+        if [ "$verdict" = "FENCE_OK" ]; then
+            # membership is evaluated against BOTH forms: the as-written
+            # form (what the candidate table names) and the resolved form
+            # (what the filesystem SEES) - an escaping symlink under a
+            # registered worktree must not slip through.
+            if _is_registered "$cand" lex "$cand_lex" || _is_registered "$cand" res "$cand_res"; then
+                verdict="REFUSED_REGISTERED_WORKTREE"
+                reason="registered_worktree"
+            fi
+        fi
+        case "$verdict" in
+            REFUSED_ENUMERATION_ERROR) HAS_ENUM_ERROR=1 ;;
+            REFUSED_PROTECTED|REFUSED_LINKED_WORKTREE|REFUSED_REGISTERED_WORKTREE) HAS_REFUSAL=1 ;;
+        esac
+        RC_CANDS=$((RC_CANDS + 1))
+        if [ "$verdict" = "FENCE_OK" ]; then
+            RC_OK=$((RC_OK + 1))
+        else
+            RC_REFUSED=$((RC_REFUSED + 1))
+        fi
+        case "$reason" in
+            ok) : ;;  # FENCE_OK is already counted above
+            protected_path) RC_PP=$((RC_PP + 1)) ;;
+            git_is_file) RC_GIF=$((RC_GIF + 1)) ;;
+            registered_worktree) RC_REG=$((RC_REG + 1)) ;;
+            enumeration_error:no_repo_set) RC_NRS=$((RC_NRS + 1)) ;;
+            enumeration_error:census_unreadable) RC_CU=$((RC_CU + 1)) ;;
+            enumeration_error:census_unresolved) RC_CUR=$((RC_CUR + 1)) ;;
+            enumeration_error:git_missing) RC_GM=$((RC_GM + 1)) ;;
+            enumeration_error:not_root_attributed) RC_NRA=$((RC_NRA + 1)) ;;
+            enumeration_error:enumeration_failed) RC_EF=$((RC_EF + 1)) ;;
+            enumeration_error:root_discovery_failed) RC_RDF=$((RC_RDF + 1)) ;;
+        esac
+        printf '%s\t%s\t%s\n' "$verdict" "$reason" "$cand"
+    done <<EOF
+$CANDIDATES
+EOF
+    # ---------- self-describing receipt (STDOUT; after the rows) ----------
+    printf '# candidates=%s\n' "$RC_CANDS"
+    printf '# refused=%s\n' "$RC_REFUSED"
+    printf '# refused_by_reason: protected_path=%s git_is_file=%s registered_worktree=%s enumeration_error:no_repo_set=%s enumeration_error:census_unreadable=%s enumeration_error:census_unresolved=%s enumeration_error:git_missing=%s enumeration_error:not_root_attributed=%s enumeration_error:enumeration_failed=%s enumeration_error:root_discovery_failed=%s\n' \
+        "$RC_PP" "$RC_GIF" "$RC_REG" "$RC_NRS" "$RC_CU" "$RC_CUR" "$RC_GM" "$RC_NRA" "$RC_EF" "$RC_RDF"
+    printf '# fence_ok=%s\n' "$RC_OK"
+    printf '# repos=%s\n' "$REPO_COUNT"
+    printf '# discovery-timeout=%s\n' "$DISCOVERY_TIMEOUT"
+    printf '# flags:'
+    while IFS= read -r _r; do
+        [ -n "$_r" ] || continue
+        printf ' --root %s' "$_r"
+    done <<EOF
+$ROOTS_LIST
+EOF
+    printf ' --max-depth %s' "$MAX_DEPTH"
+    while IFS= read -r _pp; do
+        [ -n "$_pp" ] || continue
+        printf ' --protected %s' "$_pp"
+    done <<EOF
+$PROTECTED_LIST
+EOF
+    printf '\n'
+else
+    # --actions-lines: only refusals
+    while IFS= read -r cand; do
+        [ -n "$cand" ] || continue
+        verdict="FENCE_OK"
+        reason="ok"
+        # B1: an empty repo set refuses EVERY candidate (no_repo_set)
+        if [ "$NO_REPO_SET" -eq 1 ]; then
+            verdict="REFUSED_ENUMERATION_ERROR"
+            reason="enumeration_error:no_repo_set"
+        fi
+        # the candidate's TWO forms, computed ONCE into distinct variables
+        # (the loop variable `cand` itself is never modified)
+        cand_lex=$(_normlex "$cand")
+        cand_res=$(_normpath "$cand")
+        # 0. protected set (early) - evaluated against BOTH the as-written
+        #    (lexical) and the resolved (symlink-following) form of P, so a
+        #    symlink pointing INTO a protected path is refused.
+        if _is_protected "$cand" lex "$cand_lex" || _is_protected "$cand" res "$cand_res"; then
+            verdict="REFUSED_PROTECTED"
+            reason="protected_path"
+        fi
+        # B1: an EMPTY repo set refuses EVERY candidate (never "there was
+        # nothing to refuse"). Checked AFTER git_missing, which is the more
+        # specific root cause.
+        if [ "$verdict" = "FENCE_OK" ] && [ "$NO_REPO_SET" -eq 1 ] && [ "$GIT_MISSING" -eq 0 ]; then
+            verdict="REFUSED_ENUMERATION_ERROR"
+            reason="enumeration_error:no_repo_set"
+        fi
+        # B2: a census failure refuses the candidates it could not evaluate
+        # (the reason names the census clause; a generic enumeration reason
+        # would mask it). An UNREADABLE census affects EVERY candidate.
+        if [ "$verdict" = "FENCE_OK" ] && [ "$CENSUS_UNREADABLE_SEEN" -eq 1 ]; then
+            verdict="REFUSED_ENUMERATION_ERROR"
+            reason="enumeration_error:census_unreadable"
+        fi
+        if [ "$verdict" = "FENCE_OK" ] && [ "$CENSUS_UNRESOLVED_ALL" -eq 1 ]; then
+            verdict="REFUSED_ENUMERATION_ERROR"
+            reason="enumeration_error:census_unresolved"
+        fi
+        if [ "$verdict" = "FENCE_OK" ]; then
+            while IFS= read -r _cf; do
+                [ -n "$_cf" ] || continue
+                case "$cand_lex" in "$_cf"|"$_cf"/*)
+                    verdict="REFUSED_ENUMERATION_ERROR"
+                    reason="enumeration_error:census_unreadable"
+                    break ;;
+                esac
+            done <<EOF
+$CENSUS_UNREADABLE
+EOF
+        fi
+        if [ "$verdict" = "FENCE_OK" ]; then
+            while IFS= read -r _cf; do
+                [ -n "$_cf" ] || continue
+                case "$cand_lex" in "$_cf"|"$_cf"/*)
+                    verdict="REFUSED_ENUMERATION_ERROR"
+                    reason="enumeration_error:census_unresolved"
+                    break ;;
+                esac
+                case "$cand_res" in "$_cf"|"$_cf"/*)
+                    verdict="REFUSED_ENUMERATION_ERROR"
+                    reason="enumeration_error:census_unresolved"
+                    break ;;
+                esac
+            done <<EOF
+$CENSUS_UNRESOLVED
+EOF
+        fi
+        if [ "$verdict" = "FENCE_OK" ]; then
+            if [ "$GIT_MISSING" -eq 1 ]; then
+                verdict="REFUSED_ENUMERATION_ERROR"
+                reason="enumeration_error:git_missing"
+            else
+                msr=$(_most_specific_root "$cand")
+                if [ -z "$msr" ]; then
+                    verdict="REFUSED_ENUMERATION_ERROR"
+                    reason="enumeration_error:not_root_attributed"
+                else
+                    root_failed=0
+                    st=$(_root_status "$msr")
+                    # B5: an unknown root REFUSES (never defaults to "ok")
+                    if [ "$st" != "ok" ]; then root_failed=1; fi
+                    prefix_failed=0
+                    if _is_failed_prefix "$cand"; then prefix_failed=1; fi
+                    if [ "$root_failed" -eq 1 ] || [ "$prefix_failed" -eq 1 ]; then
+                        verdict="REFUSED_ENUMERATION_ERROR"
+                        if [ "$prefix_failed" -eq 1 ]; then
+                            reason="enumeration_error:enumeration_failed"
+                        else
+                            reason="enumeration_error:root_discovery_failed"
+                        fi
+                    fi
+                fi
+            fi
+        fi
+        if [ "$verdict" = "FENCE_OK" ]; then
+            if [ -f "$cand/.git" ] && [ ! -d "$cand/.git" ]; then
+                verdict="REFUSED_LINKED_WORKTREE"
+                reason="git_is_file"
+            fi
+        fi
+        if [ "$verdict" = "FENCE_OK" ]; then
+            # membership is evaluated against BOTH forms: the as-written
+            # form (what the candidate table names) and the resolved form
+            # (what the filesystem SEES) - an escaping symlink under a
+            # registered worktree must not slip through.
+            if _is_registered "$cand" lex "$cand_lex" || _is_registered "$cand" res "$cand_res"; then
+                verdict="REFUSED_REGISTERED_WORKTREE"
+                reason="registered_worktree"
+            fi
+        fi
+        # only refusals
+        if [ "$verdict" != "FENCE_OK" ]; then
+            case "$verdict" in
+                REFUSED_ENUMERATION_ERROR) HAS_ENUM_ERROR=1 ;;
+                REFUSED_PROTECTED|REFUSED_LINKED_WORKTREE|REFUSED_REGISTERED_WORKTREE) HAS_REFUSAL=1 ;;
+            esac
+            printf '%s FENCE class=%s path=%s verdict=%s reason=%s\n' "$TS" "$CLASS_LABEL" "$cand" "$verdict" "$reason"
+        fi
+    done <<EOF
+$CANDIDATES
+EOF
+fi
+
+if [ "$HAS_ENUM_ERROR" -eq 1 ]; then
+    exit 3
+elif [ "$HAS_REFUSAL" -eq 1 ]; then
+    exit 4
+else
+    exit 0
+fi

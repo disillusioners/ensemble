@@ -36,10 +36,10 @@ skills:
     category: maintenance
     description: "MaintenanceJob registry + StaleTaskRecovery sweep; read-only diagnostic"
   - name: lane-disk-sweep
-    version: "1.0.0"
+    version: "1.1.0"
     auto_load: false
     category: maintenance
-    description: "Bounded bash scratch sweep with an open-by-process deletion fence"
+    description: "Bounded bash scratch sweep with an open-by-process deletion fence and a registration fence — a registered worktree is never removable by a class rule"
   - name: lane-pok-sweep
     version: "1.0.0"
     auto_load: false

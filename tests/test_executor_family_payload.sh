@@ -159,6 +159,138 @@ $(ls "$REPO_ROOT/scripts/upgrade" | sort)
 EOF
 assert_eq "no scripts/upgrade/ file is missing from the family list" "" "$_unlisted"
 
+# ─── 1b. the payload-DIRECTORY list (maintenance/auxiliary, NOT stamp-covered) ─
+section "payload directory list"
+PAYLOAD_DIRS="$(executor_family_payload_dirs)"
+PAYLOAD_DIR_COUNT="$(printf '%s\n' "$PAYLOAD_DIRS" | grep -c . || true)"
+assert_eq "payload-dir list is non-empty" "yes" "$([ "$PAYLOAD_DIR_COUNT" -gt 0 ] && echo yes || echo no)"
+# the payload dir is deliberately OUTSIDE the stamp-covered executor family
+assert_not_contains "payload dir is not in the stamp-covered family list" \
+    "scripts/maintenance" "$(executor_family_paths)"
+# (a) THE PROPERTY, asserted against a set that CAN hold a payload path.
+#     The ceremony is NOT reached: the stamp-coverage gate must not be
+#     extended by the payload directory.
+#
+#     WHAT THIS LEG OBSERVES: the gate's COVERED SET — the set of paths
+#     executor_family_verify_stamp_coverage checks at the stamp. That gate
+#     prints every COVERED path that is ABSENT at the stamp, so against a
+#     synthetic repo with an EMPTY tree the printed set IS the complete
+#     covered set (every covered path is absent at an empty stamp). The
+#     assertion below therefore reads the gate's own output: a payload path
+#     inside the covered set appears in that output and REDs the assertion.
+COVERED_REPO="$FIXTURE/covered-repo"
+mkdir -p "$COVERED_REPO"
+(
+    cd "$COVERED_REPO" || exit 1
+    git init -q .
+    git config user.email "family@test.invalid"
+    git config user.name "family pin"
+    git commit -q --allow-empty -m "empty stamp" >/dev/null 2>&1
+) >/dev/null 2>&1
+COVERED_STAMP="$(git -C "$COVERED_REPO" rev-parse HEAD 2>/dev/null || true)"
+COVERED_SET="$(executor_family_verify_stamp_coverage "$COVERED_REPO" "$COVERED_STAMP" 2>&1 || true)"
+_cov_viol=""
+if [ -z "$COVERED_SET" ]; then
+    # an EMPTY observation would make the payload check below vacuous again
+    _cov_viol="EMPTY-COVERED-SET"
+else
+    # the observation must be COMPLETE — a partial one could hide a payload path
+    _cov_n="$(printf '%s\n' "$COVERED_SET" | grep -c . || true)"
+    _fam_n="$(printf '%s\n' "$FAMILY_PATHS" | grep -c . || true)"
+    [ "$_cov_n" = "$_fam_n" ] || _cov_viol="INCOMPLETE-COVERED-SET"
+    # the payload dirs must NOT be reached by the stamp-coverage gate
+    while IFS= read -r _pd; do
+        [ -n "$_pd" ] || continue
+        _pd="${_pd%/}"
+        while IFS= read -r _cp; do
+            [ -n "$_cp" ] || continue
+            case "$_cp" in
+                "$_pd"|"$_pd"/*) _cov_viol="PAYLOAD-PATH-REACHED:$_cp" ;;
+            esac
+        done <<EOF
+$COVERED_SET
+EOF
+    done <<EOF
+$PAYLOAD_DIRS
+EOF
+fi
+assert_eq "the stamp-coverage gate's covered set reaches NO payload-dir path" "" "$_cov_viol"
+
+# ─── 1c. the DISCLOSURE pins (M10a / M10b / M10c) ───────────────────────────
+# A disclosure that lives only in a commit message is not a rule — it can be
+# deleted silently. Each block below is asserted PRESENT (and, for M10c, the
+# stale claim asserted ABSENT), so removing one REDs this suite.
+section "disclosure + rationale pins"
+
+# the canonical texts (verbatim) — the .sh copies carry them as "# "-prefixed
+# comment lines, so the comparison runs against a comment-stripped copy.
+DISCLOSURE_RECORDED="$(cat <<'EOF'
+RECORDED, NOT RE-VERIFIED: the payload directory's integrity is RECORDED by
+the stage manifest (manifest.scripts_manifest per-file sha256 map +
+manifest.scripts_tree_sha256 aggregate), but it is NOT re-verified at
+promote - lib.sh's integrity_verify walks agents + frontend only. Adding
+scripts/ to integrity_verify would widen the promote's integrity gate,
+which is the Emperor's ceremony surface, and is outside this commission's
+scope.
+EOF
+)"
+DISCLOSURE_STAGE_ONLY="$(cat <<'EOF'
+STAGE-ONLY: the payload directory is NOT shipped by a flat `make install` -
+executor_family.sh --install copies the canonical executor family list only;
+scripts/maintenance/ is listed in executor_family_payload_dirs and is
+consumed only by stage.sh's payload-dir staging. A flat install therefore
+needs the git-object envelope form instead.
+EOF
+)"
+RATIONALE_WALK="$(cat <<'EOF'
+NOT small-and-fixed-size any more: the family walk is a WHOLE-TREE recursive
+walk over $STAGE_TMP/scripts (executor_family.sh's executor_family_manifest_lines
+- `find . -type f`), so it now also covers the PAYLOAD directory
+(scripts/maintenance/) that lands in the same tree. Unlike the
+agents/frontend/plugins walks above (_stage_tree_walk -> _run_bounded in
+lib.sh), THIS walk is NOT bounded by _run_bounded / STAGE_TREE_BUDGET_S - it
+is a KNOWN, RECORDED bound (the payload is two small files), not a bounded
+one.
+EOF
+)"
+
+# comment-stripped copies (a leading "#" plus at most one space is removed)
+_NORM_EXEC="$FIXTURE/norm-executor_family.sh"
+_NORM_STAGE="$FIXTURE/norm-stage.sh"
+sed -e 's/^#[[:space:]]\{0,1\}//' "$REPO_ROOT/scripts/upgrade/executor_family.sh" > "$_NORM_EXEC"
+sed -e 's/^#[[:space:]]\{0,1\}//' "$REPO_ROOT/scripts/upgrade/stage.sh" > "$_NORM_STAGE"
+
+# _has_block <file> <expected-text> — literal (non-glob) containment
+_has_block() {
+    local file="$1" expected="$2" hay
+    hay="$(cat "$file")"
+    case "$hay" in
+        *"$expected"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# M10a — the RECORDED / NOT RE-VERIFIED disclosure, in BOTH lane artifacts
+_m10a_missing=""
+_has_block "$_NORM_EXEC" "$DISCLOSURE_RECORDED" || _m10a_missing="$_m10a_missing scripts/upgrade/executor_family.sh"
+_has_block "$_NORM_STAGE" "$DISCLOSURE_RECORDED" || _m10a_missing="$_m10a_missing scripts/upgrade/stage.sh"
+assert_eq "the RECORDED/NOT RE-VERIFIED disclosure is present in executor_family.sh AND stage.sh" "" "$_m10a_missing"
+
+# M10b — the STAGE-ONLY note (a flat install ships NO payload), in BOTH files
+_m10b_missing=""
+_has_block "$_NORM_EXEC" "$DISCLOSURE_STAGE_ONLY" || _m10b_missing="$_m10b_missing scripts/upgrade/executor_family.sh"
+_has_block "$_NORM_STAGE" "$DISCLOSURE_STAGE_ONLY" || _m10b_missing="$_m10b_missing scripts/upgrade/stage.sh"
+assert_eq "the STAGE-ONLY (a flat install ships NO payload) note is present in executor_family.sh AND stage.sh" "" "$_m10b_missing"
+
+# M10c — the corrected family-walk rationale is present, and the stale
+#       "small and fixed-size" claim is GONE
+_m10c_viol=""
+_has_block "$_NORM_STAGE" "$RATIONALE_WALK" || _m10c_viol="corrected-rationale-absent"
+case "$(cat "$REPO_ROOT/scripts/upgrade/stage.sh")" in
+    *"small and fixed-size (the canonical list)"*) _m10c_viol="stale-rationale-still-present" ;;
+esac
+assert_eq "stage.sh's family-walk rationale states the whole-tree/unbounded truth (and the stale claim is gone)" "" "$_m10c_viol"
+
 # ─── 2. the hermetic PAYLOAD fixture (the real shipping logic) ──────────────
 section "payload fixture (executor_family_install — the stage.sh path)"
 PAYLOAD="$FIXTURE/releases/v-test"
@@ -174,6 +306,60 @@ fi
 [ -x "$PAYLOAD/scripts/stop-ensemble.sh" ] && _pass || _fail "payload: scripts/stop-ensemble.sh present AND executable"
 [ -f "$PAYLOAD/scripts/install-dir-guard.sh" ] && _pass || _fail "payload: scripts/install-dir-guard.sh present"
 [ -x "$PAYLOAD/scripts/install-dir-guard.sh" ] && _pass || _fail "payload: scripts/install-dir-guard.sh executable"
+
+# 2g. payload DIRECTORY installs recursively (cp -rp): a fake scripts/maintenance/
+#     with two files lands BOTH files at the destination.
+PAYLOAD2="$FIXTURE/releases/v-payload-dir"
+mkdir -p "$PAYLOAD2"
+# build a fake maintenance dir inside a temp source tree (never the live repo)
+SRC2="$FIXTURE/payload-src"
+mkdir -p "$SRC2/scripts/maintenance"
+printf 'file-one\n' > "$SRC2/scripts/maintenance/one.txt"
+printf 'file-two\n' > "$SRC2/scripts/maintenance/two.txt"
+# 2g. the copy SUCCEEDS on a present source dir and FAILS CLOSED on a missing
+#     one (M7b: the old `[ -d "$src" ] || continue` skipped a missing source
+#     dir SILENTLY — a release that ships without the payload while the
+#     manifest records its coverage). ONE assertion, TWO legs: the dispatch
+#     pinned this suite's pass count, and both legs are the same property
+#     surface (the payload-dir copy's fail-closed contract).
+PD_SRC_MISSING="$FIXTURE/payload-src-missing"
+mkdir -p "$PD_SRC_MISSING/scripts"        # scripts/ WITHOUT maintenance/
+PAYLOAD3="$FIXTURE/releases/v-payload-dir-missing"
+PD_RC=0
+PD_OUT="$(executor_family_install_payload_dirs "$SRC2" "$PAYLOAD2" 2>&1)" || PD_RC=$?
+PD_MISS_RC=0
+PD_MISS_OUT="$(executor_family_install_payload_dirs "$PD_SRC_MISSING" "$PAYLOAD3" 2>&1)" || PD_MISS_RC=$?
+PD_VERDICT="ok"
+if [ "$PD_RC" -ne 0 ]; then
+    PD_VERDICT="success-leg-rc=$PD_RC"
+elif [ "$PD_MISS_RC" -eq 0 ]; then
+    PD_VERDICT="missing-src-leg-rc=0"
+else
+    case "$PD_MISS_OUT" in
+        *"MISSING source directory"*) : ;;
+        *) PD_VERDICT="missing-src-leg-message-is-not-loud" ;;
+    esac
+    if [ "$PD_VERDICT" = "ok" ]; then
+        case "$PD_MISS_OUT" in
+            *"$PD_SRC_MISSING/scripts/maintenance"*) : ;;
+            *) PD_VERDICT="missing-src-leg-message-does-not-name-the-path" ;;
+        esac
+    fi
+fi
+assert_eq "the payload-dir copy succeeds on a present source dir and FAILS CLOSED on a missing one" "ok" "$PD_VERDICT"
+# the refused copy must leave NO destination behind (a fail-closed copy that
+# had already created the destination tree would leave a half-built payload
+# behind — a second defect shape the fail-closed leg must not have)
+if [ -e "$PAYLOAD3" ]; then
+    _fail "the fail-closed payload copy creates NO destination" "no destination" "$PAYLOAD3 exists"
+else
+    _pass
+fi
+[ -f "$PAYLOAD2/scripts/maintenance/one.txt" ] && _pass || _fail "payload dir: one.txt installed recursively"
+[ -f "$PAYLOAD2/scripts/maintenance/two.txt" ] && _pass || _fail "payload dir: two.txt installed recursively"
+# no-plist property holds for the new directory too
+_PLISTS2="$(find "$PAYLOAD2" -name '*.plist' 2>/dev/null | tr '\n' ' ')"
+assert_eq "no *.plist anywhere in the payload (incl. maintenance/)" "" "$_PLISTS2"
 
 # 2b. THE SIBLING PATH — computed exactly as the promote stop step resolves it
 #     (lib.sh:4849: dirname(BASH_SOURCE[1] of the calling script) + "/../").
@@ -380,6 +566,7 @@ section "stage.sh wiring"
 STAGE_SRC="$(cat "$REPO_ROOT/scripts/upgrade/stage.sh")"
 assert_contains "stage.sh sources the family library" ". \"\$SCRIPT_DIR/executor_family.sh\"" "$STAGE_SRC"
 assert_contains "stage.sh installs the family into the payload root" 'executor_family_install "$REPO_ROOT" "$STAGE_TMP"' "$STAGE_SRC"
+assert_contains "stage.sh installs the payload directory into the payload root" 'executor_family_install_payload_dirs "$REPO_ROOT" "$STAGE_TMP"' "$STAGE_SRC"
 assert_contains "stage.sh records the scripts tree aggregate" '"scripts_tree_sha256"' "$STAGE_SRC"
 assert_contains "stage.sh records the scripts per-file map" '"scripts_manifest"' "$STAGE_SRC"
 assert_contains "stage.sh records the shipped stamp" '"pipeline_scripts_rev"' "$STAGE_SRC"
