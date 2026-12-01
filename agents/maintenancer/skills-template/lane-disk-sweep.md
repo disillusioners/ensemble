@@ -41,8 +41,14 @@ The refusal class is EXACTLY, in the code's terms. CANONICAL CLAUSE SCHEME (zero
 
 Per-clause rules (the fence implements these; the lane that runs the fence carries them): an EMPTY repo set => REFUSED_ENUMERATION_ERROR — never "there was nothing to refuse"; a CENSUS FAILURE must NOT narrow the set SILENTLY — it must REFUSE every candidate it could not evaluate, because a partial membership set cannot clear anything; WHITESPACE and CR in a candidate path must normalise or REFUSE — a path that cannot be parsed is not a clear; a HALF-NORMALISED root lookup must resolve to the refusal path, never to "ok".
 
+The receipt's `# flags:` and `# sources:` lines record what was actually consulted — if a `--census` was passed, its contribution is visible there, so "the census contributed nothing" can be SEEN rather than inferred.
+
 > if the start-check says a path is a registered member and the fence says `FENCE_OK`, that is a DIVERGENCE => HARD STOP.
 > Two implementations disagreeing is the signal; one implementation agreeing with itself is not evidence.
+
+> **THE FENCE'S REFUSAL SET IS BOUNDED BY ITS DISCOVERY.** A worktree of a repo the fence never discovered cannot be matched against the registry. The guard that walks up for a `.git` DIRECTORY is discovery-independent and closes the "inside a repo working tree" case; but the registry-membership check is only as complete as the derived repo set. The completeness guarantee therefore comes from the operator's **independent enumeration** — the envelope's ground-truth leg — not from the fence. That is a disclosure, not a defect.
+
+> **THE DEPTH IS PART OF THE CONTRACT.** The fence's default `--max-depth` is **4** — it was 3, and 3 was a false-clear configuration: on this host it derived 12 roots and missed 19 registered worktrees including 7 main checkouts. A nesting deeper than 4 requires an explicit `--max-depth`; the envelope pins `--max-depth 4` explicitly and never relies on the default. `/home/nea/Code` is a load-bearing root — never drop it.
 
 Note that clause (2) refuses a `.git`-file path even if its registration has since been pruned — that is why the rule is "refuse iff", not "skip registered worktrees".
 
@@ -104,6 +110,14 @@ The ported 1.0.0 body still carries, in the `### Fence recipe (all four fences a
 > 4. **Worktree disposition — REPORT ONLY** — a worktree qualifies as a removal candidate only when its HEAD is an ancestor of the current upstream tip AND its porcelain is clean AND nothing running holds a path inside it AND it is not part of a live commission. Dirt means sidecar-rescue (a durable copy with a sha manifest) or keep+flag. I never delete a worktree from this lane; I report the drift and route it.
 
 That sentence is hereby marked **VOID for worktree qualification**: it no longer authorises anything. A registered worktree NEVER qualifies as a removal candidate, regardless of HEAD ancestry, cleanliness, or commission status. The shell fence (`scripts/maintenance/disk_sweep_fence.sh`) is the authority: if this prose and the fence's behaviour ever disagree, the code wins and the prose is the defect to fix.
+
+## DISPATCH GRAMMAR - the commission text ends with the token
+
+The in-flight detector recognises the typed token ONLY as the FINAL NON-EMPTY LINE of the commission text, matching `^kind=[a-z][a-z-]*$` exactly - nothing before it, nothing after it on that line. When this lane is dispatched, end the commission text with this as the FINAL non-empty line - nothing after it:
+
+    kind=disk-cleanup
+
+**The counter-example, so the failure is recognisable:** a mid-string form - `COMMISSION — kind=disk-cleanup — …` - returns `None` and is INVISIBLE to the detector FOREVER for a post-boundary row, because the legacy fallback is gated to rows created before `2026-12-01T05:52:43.970991Z` ONLY. Trailing text after the token, the colon form (`kind: disk-cleanup`), uppercase, underscores, or digits are all `None` too.
 
 <!-- END ADDED 2026-12-01 BY THE DISK-CLEANUP SKILLS LANE -->
 ## Contract

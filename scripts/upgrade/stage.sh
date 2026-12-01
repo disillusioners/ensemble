@@ -812,8 +812,8 @@ PLUGINS_TREE="$(_tree_hash_of_lines "$PLUGINS_LINES")"
 # (scripts/maintenance/) that lands in the same tree. Unlike the
 # agents/frontend/plugins walks above (_stage_tree_walk -> _run_bounded in
 # lib.sh), THIS walk is NOT bounded by _run_bounded / STAGE_TREE_BUDGET_S - it
-# is a KNOWN, RECORDED bound (the payload is two small files), not a bounded
-# one.
+# is a KNOWN, RECORDED bound (this branch: the payload directory holds one
+# file, scripts/maintenance/disk_sweep_fence.sh), not a bounded one.
 SCRIPTS_LINES="$(executor_family_manifest_lines "$STAGE_TMP/scripts")" || { rm -rf "$STAGE_TMP"; exit 1; }
 SCRIPTS_TREE="$(executor_family_tree_hash "$SCRIPTS_LINES")"
 # Fix #3 (ENSEMBLE-32): the family's daemon/ SLICE gets the same integrity

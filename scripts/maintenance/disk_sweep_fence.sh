@@ -57,8 +57,46 @@
 #   (2) REFUSED_LINKED_WORKTREE     - P/.git is a regular FILE (linked worktree).
 #   (3) REFUSED_REGISTERED_WORKTREE - P equals or is under a registered worktree
 #                                    of some derived repo (defence in depth: a
-#                                    standalone clone still goes through this).
+#                                    standalone clone still goes through this),
+#                                    OR P is inside a repo working tree found by
+#                                    the discovery-independent `.git`-DIRECTORY
+#                                    walk (reason `repo_working_tree`, below).
 #   (4) FENCE_OK                   - otherwise.
+#
+# D1 - INSIDE A REPO WORKING TREE (DISCOVERY-INDEPENDENT)
+#   The fence must NEVER clear a candidate that is, or is inside, a
+#   repository's WORKING TREE: walk UP from the candidate and if any ancestor
+#   directory - INCLUDING the candidate itself - contains a `.git` DIRECTORY,
+#   refuse (reason `repo_working_tree`, verdict REFUSED_REGISTERED_WORKTREE).
+#   A repo root is by definition a registered worktree (that repo's main
+#   worktree), so refusing it is correct, not conservative. This guard
+#   consults the FILESYSTEM ONLY - never the derived repo set - so it fires
+#   precisely when discovery MISSED the repo, which is the whole point: a
+#   partial membership set cannot clear anything. A linked worktree's `.git`
+#   is a FILE, so a worktree candidate is NOT swept up by this guard, and the
+#   `.git`-as-FILE refusal (REFUSED_LINKED_WORKTREE) is unchanged.
+#
+# DISCOVERY DEPTH CONTRACT
+#   The discovery must REACH a repo's worktree set. MEASURED on this host:
+#   with `--root /home/nea` at --max-depth 3 the discovery derives 12 roots
+#   and MISSES 19 registered worktrees, INCLUDING 7 MAIN CHECKOUTS
+#   (/home/nea/Code/opensource-projects/{Hy-Memory,LightRAG,MemoryScope,
+#   ReMe,TokenEconomizer,llm-supervisor-proxy,tencentdb-agent-memory}); at
+#   --max-depth 4 the same root derives 19 roots and misses none. Under the
+#   asymmetry rule a doubt is a refusal, so a default that can silently miss
+#   worktrees is a FALSE-CLEAR DEFAULT: the default is therefore 4. A deeper
+#   nesting than 4 requires an explicit --max-depth. The envelope pins
+#   --max-depth 4 explicitly and NEVER relies on the default. /home/nea/Code
+#   stays in the default root list - it is load-bearing.
+#
+# THE FENCE'S REFUSAL SET IS BOUNDED BY ITS DISCOVERY.
+#   A worktree of a repo the fence never discovered cannot be matched against
+#   the registry. The guard that walks up for a `.git` DIRECTORY is
+#   discovery-independent and closes the "inside a repo working tree" case;
+#   but the registry-membership check is only as complete as the derived repo
+#   set. The completeness guarantee therefore comes from the operator's
+#   INDEPENDENT ENUMERATION - the envelope's ground-truth leg - not from the
+#   fence. That is a disclosure, not a defect.
 #
 # PATH COLUMN AND THE TWO FORMS
 #   The `path` column of a classify row is the candidate AS WRITTEN - the
@@ -80,9 +118,11 @@
 # sufficient on its own". Do NOT weaken it.
 # REPO SET (derived at run time, never hardcoded):
 #   Default roots /home/nea AND /home/nea/Code (both required: /home/nea alone
-#   at depth 3 is slow, and /home/nea/Code at depth 3 is what covers
-#   /home/nea/Code/vkey with its 72 registered worktrees plus the
-#   opensource-projects/* repos). Discovery = <root>/**/.git at depth <= 3.
+#   is slow, and /home/nea/Code is what covers /home/nea/Code/vkey with its
+#   registered worktrees plus the opensource-projects/* repos - it is
+#   LOAD-BEARING and is NOT dropped). Discovery = <root>/**/.git at depth <= 4
+#   (see DISCOVERY DEPTH CONTRACT above: the default was a false-clear
+#   configuration at depth 3).
 #   Env override DISK_SWEEP_FENCE_ROOTS (colon-separated) replaces defaults,
 #   like --root. Plus explicit --repo and --census (KV-census path field).
 #   /home/nea/Code/vkey is NOT in the projects table, so the census alone
@@ -111,6 +151,12 @@ set -u
 # B4: a CR from a CRLF-encoded argument or candidate file must never ride
 # into a path. $_CR is produced by the printf BUILTIN (no fork).
 _CR=$(printf '\r')
+# hoisted binary lookups (one fork each at startup; per-path calls then stay
+# off the fork path)
+RP_BIN=""
+_rp_probe=$(command -v realpath 2>&1) && RP_BIN=$_rp_probe
+RL_BIN=""
+_rl_probe=$(command -v readlink 2>&1) && RL_BIN=$_rl_probe
 
 _fence_help() {
     cat <<'EOF'
@@ -132,7 +178,9 @@ candidate, tab-separated:
   F4_registration	reason	path
 Allowed values:
   F4_registration: FENCE_OK | REFUSED_PROTECTED | REFUSED_LINKED_WORKTREE | REFUSED_REGISTERED_WORKTREE | REFUSED_ENUMERATION_ERROR
-  reason:          ok | git_is_file | registered_worktree | enumeration_error (optionally enumeration_error:<detail>)
+  reason:          see "Reason values" below - the COMPLETE emitted set (not a
+                   partial list: `protected_path` and every enumeration_error
+                   sub-reason are documented there)
   path:            the candidate path, echoed VERBATIM - exactly as it
                    appears in the candidate table (no normalisation, no
                    symlink resolution).
@@ -164,7 +212,11 @@ Options:
                         always DEFAULT-PROTECTED (below) plus every --protected
                         path, and a candidate at or under any of them is
                         REFUSED_PROTECTED.
-  --max-depth <n>       Discovery depth under each root (default 3).
+  --max-depth <n>       Discovery depth under each root (default 4; the depth
+                        the discovery needs to REACH a repo's worktree set -
+                        at depth 3 a repo one level too deep is MISSED and
+                        its worktrees false-clear). The envelope pins 4
+                        explicitly and never relies on the default.
   --class <label>       Sweep class label for actions-lines (default "candidate").
   --discovery-timeout <n>
                         Seconds the discovery scan may take (1..30, default 30).
@@ -174,6 +226,14 @@ Options:
                         form DISK_SWEEP_FENCE_DISCOVERY_TIMEOUT behaves the
                         same way but falls back to the 30s default with a
                         warning on stderr.
+
+THE FENCE'S REFUSAL SET IS BOUNDED BY ITS DISCOVERY. A worktree of a repo the
+fence never discovered cannot be matched against the registry; the guard that
+walks up for a `.git` DIRECTORY is discovery-independent and closes the "inside
+a repo working tree" case, but the registry-membership check is only as
+complete as the derived repo set. The completeness guarantee comes from the
+operator's INDEPENDENT ENUMERATION, not from the fence. That is a disclosure,
+not a defect.
 
 Exit codes:
   0  EVERY candidate is FENCE_OK  -> cleanup may proceed
@@ -197,6 +257,7 @@ list, as a set, against every reason literal in the script):
   protected_path
   git_is_file
   registered_worktree
+  repo_working_tree
   enumeration_error:no_repo_set
   enumeration_error:census_unreadable
   enumeration_error:census_unresolved
@@ -263,18 +324,18 @@ _normpath() {
     # RESOLVED normalisation - the "what the filesystem SEES" form of a path:
     # symlinks are followed where the path exists, otherwise the lexical
     # form is used. Both helpers normalise BOTH SIDES of every comparison.
-    local _n_in _n_out _rp _rl
+    local _n_in _n_out
     _n_in=$1
     if [ -z "$_n_in" ]; then printf '%s' ""; return 0; fi
-    if _rp=$(command -v realpath 2>&1) && [ -n "$_rp" ]; then
+    if [ -n "$RP_BIN" ]; then
         if [ -e "$_n_in" ]; then
-            _n_out=$(realpath "$_n_in" 2>&1) && { printf '%s' "$_n_out"; return 0; }
+            _n_out=$($RP_BIN "$_n_in" 2>&1) && { printf '%s' "$_n_out"; return 0; }
         fi
-        _n_out=$(realpath -m "$_n_in" 2>&1) && { printf '%s' "$_n_out"; return 0; }
+        _n_out=$($RP_BIN -m "$_n_in" 2>&1) && { printf '%s' "$_n_out"; return 0; }
     fi
-    if _rl=$(command -v readlink 2>&1) && [ -n "$_rl" ]; then
+    if [ -n "$RL_BIN" ]; then
         if [ -e "$_n_in" ]; then
-            _n_out=$(readlink -f "$_n_in" 2>&1) && [ -n "$_n_out" ] && { printf '%s' "$_n_out"; return 0; }
+            _n_out=$($RL_BIN -f "$_n_in" 2>&1) && [ -n "$_n_out" ] && { printf '%s' "$_n_out"; return 0; }
         fi
     fi
     _normlex "$_n_in"
@@ -386,6 +447,34 @@ EOF
     return 1
 }
 
+_inside_repo_worktree() {
+    # D1: the DISCOVERY-INDEPENDENT guard. Walk UP from the candidate; if ANY
+    # ancestor directory (INCLUDING the candidate itself) contains a `.git`
+    # DIRECTORY, the candidate is - or is inside - a repository's WORKING
+    # TREE, and MUST NOT be cleared. A repo root is by definition a registered
+    # worktree (that repo's main worktree), so refusing it is correct, not
+    # conservative. A linked worktree's `.git` is a FILE, so a worktree
+    # candidate is NOT swept up by this guard.
+    #
+    # This guard consults the FILESYSTEM only - never the derived repo set -
+    # so it fires precisely when discovery MISSED the repo.
+    local _w_cand _w_dir
+    for _w_cand in "$@"; do
+        [ -n "$_w_cand" ] || continue
+        _w_dir=$_w_cand
+        while [ -n "$_w_dir" ] && [ "$_w_dir" != "/" ]; do
+            if [ -d "$_w_dir/.git" ]; then return 0; fi
+            # fork-free dirname
+            case "$_w_dir" in
+                */*) _w_dir=${_w_dir%/*} ;;
+                *)   _w_dir="" ;;
+            esac
+        done
+        if [ -d "/.git" ]; then return 0; fi
+    done
+    return 1
+}
+
 _root_status() {
     # B5: the ROOT_STATUS table is keyed by the NORMALISED root, so the
     # lookup key is normalised too. An UNKNOWN root REFUSES - it never
@@ -404,7 +493,7 @@ _root_status() {
 
 MODE=""
 CANDIDATES_FILE=""
-MAX_DEPTH=3
+MAX_DEPTH=4
 CLASS_LABEL="candidate"
 
 # ---------- discovery timeout (bounded, overridable; default 30s) ----------
@@ -577,6 +666,14 @@ if [ "$MODE" = "--classify" ] || [ "$MODE" = "--actions-lines" ]; then
     fi
 fi
 
+# D4: per-source contribution counters (what each source ADDED to the run).
+SRC_ROOTS=0
+SRC_CENSUS_FILES=0
+SRC_CENSUS_PATHS=0
+SRC_CENSUS_REPOS=0
+SRC_REPO_ARGS=0
+SRC_REPO_ARGS_REPOS=0
+
 # ---------- resolve roots ----------
 
 if [ "$ROOTS_SET" -eq 1 ]; then
@@ -590,6 +687,8 @@ fi
 
 # dedup roots
 ROOTS_LIST=$(printf '%s\n' "$ROOTS_LIST" | sed '/^$/d' | sort -u)
+SRC_ROOTS=$(printf '%s\n' "$ROOTS_LIST" | sed '/^$/d' | grep -c . || true)
+[ -n "$SRC_ROOTS" ] || SRC_ROOTS=0
 
 # ---------- git availability ----------
 
@@ -694,6 +793,8 @@ EOF
 # explicit --repo
 while IFS= read -r r; do
     [ -n "$r" ] || continue
+    SRC_REPO_ARGS=$((SRC_REPO_ARGS + 1))
+    SRC_REPO_ARGS_REPOS=$((SRC_REPO_ARGS_REPOS + 1))
     REPO_ROOT_MAP="$REPO_ROOT_MAP	$r
 "
 done <<EOF
@@ -717,11 +818,27 @@ while IFS= read -r cfile; do
     fi
     paths=$(sed -n 's/.*"path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$cfile")
     if [ -z "$paths" ]; then
-        paths=$(sed -n 's/.*path[[:space:]]*[:=][[:space:]]*\([^[:space:],}]*\).*/\1/p' "$cfile")
+        paths=$(sed -n 's/.*path[[:space:]]*[:=][[:space:]]*\([^[:space],}]*\).*/\1/p' "$cfile")
     fi
+    # D3: a census file that is NON-EMPTY but yields ZERO parseable paths is
+    # STRUCTURALLY INERT (e.g. a bare path list) - it cannot be evaluated, so
+    # it must NOT silently narrow the repo set. Refuse the candidates it
+    # could not evaluate. An ABSENT or EMPTY census stays the no-census case.
+    if [ -s "$cfile" ] && [ -z "$paths" ]; then
+        FAILED_PREFIXES="$FAILED_PREFIXES$cfile
+"
+        CENSUS_UNRESOLVED="$CENSUS_UNRESOLVED$cfile
+"
+        CENSUS_UNRESOLVED_ALL=1
+        HAS_ENUM_ERROR=1
+        printf 'disk_sweep_fence: census yields no parseable paths: %s\n' "$cfile" >&2
+        continue
+    fi
+    SRC_CENSUS_FILES=$((SRC_CENSUS_FILES + 1))
     census_entries=""
     while IFS= read -r p; do
         [ -n "$p" ] || continue
+        SRC_CENSUS_PATHS=$((SRC_CENSUS_PATHS + 1))
         # M5: a RELATIVE census path has no guaranteed termination (dirname
         # "." is ".") and no absolute anchor - refuse it.
         case "$p" in
@@ -793,6 +910,7 @@ while IFS= read -r cfile; do
             printf 'disk_sweep_fence: census unresolved: %s\n' "$p" >&2
             continue
         fi
+        SRC_CENSUS_REPOS=$((SRC_CENSUS_REPOS + 1))
         census_entries="$census_entries	$found_repo
 "
     done <<EOF
@@ -972,7 +1090,7 @@ if [ "$MODE" = "--classify" ]; then
     RC_CANDS=0
     RC_OK=0
     RC_REFUSED=0
-    RC_PP=0; RC_GIF=0; RC_REG=0; RC_NRS=0; RC_CU=0; RC_CUR=0
+    RC_PP=0; RC_GIF=0; RC_REG=0; RC_RWT=0; RC_NRS=0; RC_CU=0; RC_CUR=0
     RC_GM=0; RC_NRA=0; RC_EF=0; RC_RDF=0
     while IFS= read -r cand; do
         [ -n "$cand" ] || continue
@@ -1082,6 +1200,21 @@ EOF
                 reason="registered_worktree"
             fi
         fi
+        # 3b. D1: inside a repo working tree (DISCOVERY-INDEPENDENT). A `.git`
+        #    DIRECTORY in any ancestor (including the candidate itself) means
+        #    the candidate is at or under a repository's MAIN worktree - and a
+        #    repo's main worktree IS a registered worktree of that repo. It
+        #    MUST NOT be cleared, whether or not discovery derived that repo.
+        #    Evaluated AFTER the linked-worktree clause (a worktree's `.git`
+        #    is a FILE, so a worktree stays a worktree) and AFTER the
+        #    registry clause (a repo the fence DID derive keeps the more
+        #    specific `registered_worktree` reason).
+        if [ "$verdict" = "FENCE_OK" ]; then
+            if _inside_repo_worktree "$cand_lex" "$cand_res"; then
+                verdict="REFUSED_REGISTERED_WORKTREE"
+                reason="repo_working_tree"
+            fi
+        fi
         case "$verdict" in
             REFUSED_ENUMERATION_ERROR) HAS_ENUM_ERROR=1 ;;
             REFUSED_PROTECTED|REFUSED_LINKED_WORKTREE|REFUSED_REGISTERED_WORKTREE) HAS_REFUSAL=1 ;;
@@ -1097,6 +1230,7 @@ EOF
             protected_path) RC_PP=$((RC_PP + 1)) ;;
             git_is_file) RC_GIF=$((RC_GIF + 1)) ;;
             registered_worktree) RC_REG=$((RC_REG + 1)) ;;
+            repo_working_tree) RC_RWT=$((RC_RWT + 1)) ;;
             enumeration_error:no_repo_set) RC_NRS=$((RC_NRS + 1)) ;;
             enumeration_error:census_unreadable) RC_CU=$((RC_CU + 1)) ;;
             enumeration_error:census_unresolved) RC_CUR=$((RC_CUR + 1)) ;;
@@ -1112,10 +1246,12 @@ EOF
     # ---------- self-describing receipt (STDOUT; after the rows) ----------
     printf '# candidates=%s\n' "$RC_CANDS"
     printf '# refused=%s\n' "$RC_REFUSED"
-    printf '# refused_by_reason: protected_path=%s git_is_file=%s registered_worktree=%s enumeration_error:no_repo_set=%s enumeration_error:census_unreadable=%s enumeration_error:census_unresolved=%s enumeration_error:git_missing=%s enumeration_error:not_root_attributed=%s enumeration_error:enumeration_failed=%s enumeration_error:root_discovery_failed=%s\n' \
-        "$RC_PP" "$RC_GIF" "$RC_REG" "$RC_NRS" "$RC_CU" "$RC_CUR" "$RC_GM" "$RC_NRA" "$RC_EF" "$RC_RDF"
+    printf '# refused_by_reason: protected_path=%s git_is_file=%s registered_worktree=%s repo_working_tree=%s enumeration_error:no_repo_set=%s enumeration_error:census_unreadable=%s enumeration_error:census_unresolved=%s enumeration_error:git_missing=%s enumeration_error:not_root_attributed=%s enumeration_error:enumeration_failed=%s enumeration_error:root_discovery_failed=%s\n' \
+        "$RC_PP" "$RC_GIF" "$RC_REG" "$RC_RWT" "$RC_NRS" "$RC_CU" "$RC_CUR" "$RC_GM" "$RC_NRA" "$RC_EF" "$RC_RDF"
     printf '# fence_ok=%s\n' "$RC_OK"
     printf '# repos=%s\n' "$REPO_COUNT"
+    printf '# sources: roots=%s census_files=%s census_paths=%s census_repos=%s repo_args=%s repo_args_repos=%s\n' \
+        "$SRC_ROOTS" "$SRC_CENSUS_FILES" "$SRC_CENSUS_PATHS" "$SRC_CENSUS_REPOS" "$SRC_REPO_ARGS" "$SRC_REPO_ARGS_REPOS"
     printf '# discovery-timeout=%s\n' "$DISCOVERY_TIMEOUT"
     printf '# flags:'
     while IFS= read -r _r; do
@@ -1125,6 +1261,18 @@ EOF
 $ROOTS_LIST
 EOF
     printf ' --max-depth %s' "$MAX_DEPTH"
+    while IFS= read -r _cf; do
+        [ -n "$_cf" ] || continue
+        printf ' --census %s' "$_cf"
+    done <<EOF
+$CENSUS_LIST
+EOF
+    while IFS= read -r _ra; do
+        [ -n "$_ra" ] || continue
+        printf ' --repo %s' "$_ra"
+    done <<EOF
+$REPO_EXTRA
+EOF
     while IFS= read -r _pp; do
         [ -n "$_pp" ] || continue
         printf ' --protected %s' "$_pp"
@@ -1242,6 +1390,13 @@ EOF
             if _is_registered "$cand" lex "$cand_lex" || _is_registered "$cand" res "$cand_res"; then
                 verdict="REFUSED_REGISTERED_WORKTREE"
                 reason="registered_worktree"
+            fi
+        fi
+        # D1: inside a repo working tree (DISCOVERY-INDEPENDENT)
+        if [ "$verdict" = "FENCE_OK" ]; then
+            if _inside_repo_worktree "$cand_lex" "$cand_res"; then
+                verdict="REFUSED_REGISTERED_WORKTREE"
+                reason="repo_working_tree"
             fi
         fi
         # only refusals

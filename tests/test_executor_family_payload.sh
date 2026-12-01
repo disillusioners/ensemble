@@ -249,8 +249,8 @@ walk over $STAGE_TMP/scripts (executor_family.sh's executor_family_manifest_line
 (scripts/maintenance/) that lands in the same tree. Unlike the
 agents/frontend/plugins walks above (_stage_tree_walk -> _run_bounded in
 lib.sh), THIS walk is NOT bounded by _run_bounded / STAGE_TREE_BUDGET_S - it
-is a KNOWN, RECORDED bound (the payload is two small files), not a bounded
-one.
+is a KNOWN, RECORDED bound (this branch: the payload directory holds one
+file, scripts/maintenance/disk_sweep_fence.sh), not a bounded one.
 EOF
 )"
 

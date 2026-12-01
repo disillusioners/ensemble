@@ -94,10 +94,10 @@ def fx(tmp_path: Path):
 def make_repo(root: Path, name="repo") -> Path:
     repo = root / name
     repo.mkdir(parents=True, exist_ok=True)
-    git("init", "-q", str(repo))
-    git("-C", str(repo), "config", "user.email", "t@t")
-    git("-C", str(repo), "config", "user.name", "t")
-    git("-C", str(repo), "commit", "-q", "--allow-empty", "-m", "x")
+    git("init", "-q", "--template=", str(repo))
+    # one subprocess instead of three (config via -c)
+    git("-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-q", "--allow-empty", "-m", "x")
     return repo
 
 
@@ -201,10 +201,9 @@ def test_repo_set_includes_vkey(fx):
     # fixture root <tmp>/Code/vkey (a real git init repo)
     vkey = root / "Code" / "vkey"
     vkey.mkdir(parents=True)
-    git("init", "-q", str(vkey))
-    git("-C", str(vkey), "config", "user.email", "t@t")
-    git("-C", str(vkey), "config", "user.name", "t")
-    git("-C", str(vkey), "commit", "-q", "--allow-empty", "-m", "x")
+    git("init", "-q", "--template=", str(vkey))
+    git("-C", str(vkey), "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-q", "--allow-empty", "-m", "x")
     r = run_fence(["--repos", "--root", str(root), "--max-depth", "3"], home)
     assert r.returncode == 0, r.stderr
     assert str(vkey) in r.stdout, r.stdout
@@ -1491,3 +1490,209 @@ def test_req2_stdout_receipt_summary_matches_rows(fx):
               "/home/nea/opt/vkey-signing",
               str(extra_prot)):
         assert "--protected %s" % p in flags[0], (p, flags[0])
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FOURTH BRIEF — D1 (inside a repo working tree), D2 (depth contract),
+# D3 (census yields no paths), D4 (per-source receipt)
+# ══════════════════════════════════════════════════════════════════════════
+
+def _repo_at(root: Path, parts) -> Path:
+    """A real git repo nested at root/<parts...> (a .git DIRECTORY)."""
+    repo = root.joinpath(*parts)
+    repo.mkdir(parents=True, exist_ok=True)
+    git("init", "-q", "--template=", str(repo))
+    # one subprocess instead of three (config via -c)
+    git("-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-q", "--allow-empty", "-m", "x")
+    return repo
+
+
+def test_d1_candidate_inside_a_missed_repo_is_refused(fx):
+    """D1: a candidate inside a repo working tree that DISCOVERY MISSED must
+    be REFUSED (never cleared), and the guard must not depend on discovery."""
+    tmp, home, root = fx
+    # a DISCOVERED repo, so the repo set is non-empty and the empty-set
+    # refusal cannot mask the D1 clause
+    _repo_at(root, ["visible-repo"])
+    # a repo the discovery MISSES (its .git is deeper than --max-depth 2)
+    hidden = _repo_at(root, ["l1", "l2", "hidden-repo"])
+    inside = hidden / "sub"
+    inside.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(inside) + "\n")
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--max-depth", "2"],
+        home,
+    )
+    assert r.returncode != 0, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_REGISTERED_WORKTREE", parts
+    assert parts[1] == "repo_working_tree", parts
+    assert "# fence_ok=0" in r.stdout, r.stdout
+
+
+def test_d1_repo_root_itself_is_refused(fx):
+    """D1: the candidate IS the repo root (its .git is a DIRECTORY)."""
+    tmp, home, root = fx
+    repo = _repo_at(root, ["repo"])
+    cands = root / "cands.txt"
+    cands.write_text(str(repo) + "\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+    assert r.returncode == 4, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_REGISTERED_WORKTREE", parts
+
+
+def test_d1_linked_worktree_stays_a_worktree(fx):
+    """D1 must NOT sweep up a linked worktree (its .git is a FILE): the
+    existing .git-as-FILE refusal stays exactly as it is."""
+    tmp, home, root = fx
+    repo = _repo_at(root, ["repo"])
+    wt = root / "wt_linked"
+    git("-C", str(repo), "worktree", "add", "-q", str(wt))
+    cands = root / "cands.txt"
+    cands.write_text(str(wt) + "\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+    assert r.returncode == 4, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_LINKED_WORKTREE", parts
+    assert parts[1] == "git_is_file", parts
+
+
+def test_d2_default_max_depth_is_four(fx):
+    """D2: the default depth is 4 (at depth 3 the discovery misses repos)."""
+    tmp, home, root = fx
+    # a repo whose .git is at depth 4 from the root: found at depth 4, missed
+    # at depth 3
+    repo = _repo_at(root, ["a", "b", "repo"])
+    cands = root / "cands.txt"
+    cands.write_text(str(repo) + "\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+    assert "--max-depth 4" in r.stdout, r.stdout
+    # the repo was DISCOVERED at the default depth (so the derived repo set
+    # is non-empty and the candidate is refused as a registered worktree)
+    assert "# repos=1" in r.stdout, r.stdout
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_REGISTERED_WORKTREE", parts
+    assert parts[1] == "registered_worktree", parts
+
+
+def test_d2_depth_three_misses_a_deep_repo(fx):
+    """D2: at depth 3 the same repo is MISSED (the false-clear shape)."""
+    tmp, home, root = fx
+    repo = _repo_at(root, ["a", "b", "repo"])
+    cands = root / "cands.txt"
+    cands.write_text(str(repo) + "\n")
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--max-depth", "3"],
+        home,
+    )
+    assert "# repos=0" in r.stdout, r.stdout
+
+
+def test_d3_nonempty_census_with_no_parseable_paths_refuses(fx):
+    """D3: a census file that is NON-EMPTY but yields ZERO parseable paths is
+    structurally inert - it must refuse, never narrow the set silently."""
+    tmp, home, root = fx
+    _repo_at(root, ["repo"])
+    scratch = root / "scratch"
+    scratch.mkdir()
+    census = root / "census.txt"
+    census.write_text("%s\n" % str(scratch))   # a bare path list: zero parsed paths
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--census", str(census)],
+        home,
+    )
+    assert r.returncode == 3, r.stderr
+    assert "census yields no parseable paths" in r.stderr, r.stderr
+    assert str(census) in r.stderr, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_ENUMERATION_ERROR", parts
+    assert "# fence_ok=0" in r.stdout, r.stdout
+
+
+def test_d3_empty_census_is_the_no_census_case(fx):
+    """D3: an EMPTY census file stays the no-census case (discovery only)."""
+    tmp, home, root = fx
+    _repo_at(root, ["repo"])
+    scratch = root / "scratch"
+    scratch.mkdir()
+    census = root / "census.txt"
+    census.write_text("")
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--census", str(census)],
+        home,
+    )
+    assert r.returncode == 0, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "FENCE_OK", parts
+
+
+def test_d4_receipt_records_census_and_repo_sources(fx):
+    """D4: the receipt must show what each source contributed, and name the
+    --census/--repo flags in effect."""
+    tmp, home, root = fx
+    repo = _repo_at(root, ["repo"])
+    scratch = root / "scratch"
+    scratch.mkdir()
+    census = root / "census.txt"
+    census.write_text('{"path": "%s"}\n' % str(repo))
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--census", str(census), "--repo", str(repo)],
+        home,
+    )
+    assert r.returncode == 0, r.stderr
+    flags = [l for l in r.stdout.split("\n") if l.startswith("# flags:")]
+    assert len(flags) == 1, r.stdout
+    assert "--census %s" % census in flags[0], flags[0]
+    assert "--repo %s" % repo in flags[0], flags[0]
+    sources = [l for l in r.stdout.split("\n") if l.startswith("# sources:")]
+    assert len(sources) == 1, r.stdout
+    assert "roots=1" in sources[0], sources[0]
+    assert "census_files=1" in sources[0], sources[0]
+    assert "census_paths=1" in sources[0], sources[0]
+    assert "census_repos=1" in sources[0], sources[0]
+    assert "repo_args=1" in sources[0], sources[0]
+
+
+def test_d4_census_contributing_nothing_is_visible(fx):
+    """D4: a reader must SEE "the census contributed nothing" - not infer it."""
+    tmp, home, root = fx
+    _repo_at(root, ["repo"])
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    # no --census at all: every census counter is visibly 0
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+    sources = [l for l in r.stdout.split("\n") if l.startswith("# sources:")]
+    assert len(sources) == 1, r.stdout
+    assert "census_files=0" in sources[0], sources[0]
+    assert "census_paths=0" in sources[0], sources[0]
+    assert "census_repos=0" in sources[0], sources[0]
+    assert "repo_args=0" in sources[0], sources[0]
+    # and a census that DOES contribute shows non-zero counts
+    census = root / "census.txt"
+    census.write_text('{"path": "%s"}\n' % str(root / "repo"))
+    r2 = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--census", str(census)],
+        home,
+    )
+    sources2 = [l for l in r2.stdout.split("\n") if l.startswith("# sources:")]
+    assert len(sources2) == 1, r2.stdout
+    assert "census_files=1" in sources2[0], sources2[0]
+    assert "census_paths=1" in sources2[0], sources2[0]
+    assert "census_repos=1" in sources2[0], sources2[0]

@@ -35,6 +35,14 @@ A **leader/giter lane**. Never the maintenancer's weekly lane: by contract that 
 
 **A known gap in that other lane, reported not fixed here.** The Emperor's ruling states: *"The maintenancer's weekly lane carries the same gap and must be fixed before its next run."* The gap is the registration fence below. That lane's contract belongs to another lane — this skill does not edit it. Until it is fixed there, this skill's fence is the only place the rule is written down in a reviewable form.
 
+## Dispatch grammar — end the commission text with the token
+
+The in-flight detector recognises the typed token ONLY as the FINAL NON-EMPTY LINE of the commission text, matching `^kind=[a-z][a-z-]*$` exactly — nothing before it, nothing after it on that line. When this lane is dispatched, end the commission text with this as the FINAL non-empty line — nothing after it:
+
+    kind=worktree-reclaim
+
+**The counter-example, so the failure is recognisable:** a mid-string form — `COMMISSION — kind=worktree-reclaim — …` — returns `None` and is INVISIBLE to the detector FOREVER for a post-boundary row, because the legacy fallback is gated to rows created before `2026-12-01T05:52:43.970991Z` ONLY. Trailing text after the token, the colon form (`kind: worktree-reclaim`), uppercase, underscores, or digits are all `None` too.
+
 ## House doctrine — the two lines that govern this skill
 
 > if prose and code disagree, the code wins and the prose is the defect
@@ -66,6 +74,10 @@ Before removing ANY path:
 > Two implementations disagreeing is the signal; one implementation agreeing with itself is not evidence.
 
 This is a binding check for whoever runs a destructive pass by hand: the fence's membership comes from `git worktree list --porcelain`; the start-check's is Python-derived. They are independent derivations of the same fact, so their agreement is evidence and their disagreement is a hard stop.
+
+> **THE FENCE'S REFUSAL SET IS BOUNDED BY ITS DISCOVERY.** A worktree of a repo the fence never discovered cannot be matched against the registry. The guard that walks up for a `.git` DIRECTORY is discovery-independent and closes the "inside a repo working tree" case; but the registry-membership check is only as complete as the derived repo set. The completeness guarantee therefore comes from the operator's **independent enumeration** — the envelope's ground-truth leg — not from the fence. That is a disclosure, not a defect.
+
+> **THE DEPTH IS PART OF THE CONTRACT.** The fence's default `--max-depth` is **4** — it was 3, and 3 was a false-clear configuration: on this host it derived 12 roots and missed 19 registered worktrees including 7 main checkouts. A nesting deeper than 4 requires an explicit `--max-depth`; the envelope pins `--max-depth 4` explicitly and never relies on the default. `/home/nea/Code` is a load-bearing root — never drop it.
 
 Post-B1 (implemented this round, with receipt): "never removable" above now covers the registered root AND its descendants — equality or component-wise descendant — not exact match alone. The fence also refuses legitimate lane-scratch trees nested UNDER a registered worktree (base-extract clones, `-base` clones) — that is the SAFE direction and is now the IMPLEMENTED behaviour, a CHANGE in sweep behaviour. The accepted consequence stands: lane-scratch trees nested under a registered worktree are refused even when they are disposable.
 
