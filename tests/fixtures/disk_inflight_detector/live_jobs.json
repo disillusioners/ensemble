@@ -53,7 +53,8 @@
       "terminal_reason": null,
       "work_id": "30298d3d-e16d-426c-bbd6-9d7e9ef6eb10",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": []
     },
     {
       "admission_state": "done",
@@ -101,7 +102,8 @@
       "terminal_reason": "completed",
       "work_id": "e2bcd8cb-6674-42d5-b0ba-79d7b59bc5b8",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": []
     },
     {
       "admission_state": "done",
@@ -160,7 +162,8 @@
       "terminal_reason": "completed",
       "work_id": "054f9bd2-7825-4255-85b4-8362112975e7",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": []
     },
     {
       "admission_state": "done",
@@ -170,7 +173,7 @@
       "deleted_at": null,
       "expected_in_flight": false,
       "expected_kind": null,
-      "ground_truth_source": "live capture 2026-12-01T06:19Z",
+      "ground_truth_source": "leader ruling 2026-12-01 (stem fallback)",
       "instance_id": "33af26ef-00b5-412c-95eb-d5744d847b8a",
       "instance_last_activity_at": "2026-12-01T06:14:32.906695+00:00",
       "instance_status": "waiting_children",
@@ -252,7 +255,16 @@
       "terminal_reason": "completed",
       "work_id": "e8ef7f2d-3568-4ae2-b7e1-9408748fb0cc",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "live capture 2026-12-01T06:19Z",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
     },
     {
       "admission_state": "done",
@@ -262,7 +274,7 @@
       "deleted_at": null,
       "expected_in_flight": false,
       "expected_kind": null,
-      "ground_truth_source": "live capture 2026-12-01T06:19Z",
+      "ground_truth_source": "leader ruling 2026-12-01 (stem fallback)",
       "instance_id": "33af26ef-00b5-412c-95eb-d5744d847b8a",
       "instance_last_activity_at": "2026-12-01T06:14:32.906695+00:00",
       "instance_status": "waiting_children",
@@ -344,7 +356,16 @@
       "terminal_reason": "completed",
       "work_id": "0691f9a9-48f2-4a2c-bee7-7f884c05a64d",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "live capture 2026-12-01T06:19Z",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
     },
     {
       "admission_state": "active",
@@ -392,7 +413,8 @@
       "terminal_reason": null,
       "work_id": "cbf71132-5d80-4e3d-8b04-ff6044e70b64",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": []
     },
     {
       "admission_state": "done",
@@ -402,7 +424,7 @@
       "deleted_at": null,
       "expected_in_flight": false,
       "expected_kind": null,
-      "ground_truth_source": "live capture 2026-12-01T06:19Z",
+      "ground_truth_source": "leader ruling 2026-12-01 (stem fallback)",
       "instance_id": "33af26ef-00b5-412c-95eb-d5744d847b8a",
       "instance_last_activity_at": "2026-12-01T06:14:32.906695+00:00",
       "instance_status": "waiting_children",
@@ -484,7 +506,16 @@
       "terminal_reason": "completed",
       "work_id": "39cc335a-53c5-4ca2-9288-e6b26c6f905b",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "live capture 2026-12-01T06:19Z",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
     },
     {
       "admission_state": "done",
@@ -533,7 +564,8 @@
       "work_id": "1417bb79-eb62-448f-be29-50f1b37613b3",
       "status_pin_reason": "STATUS DRIFT: the job row flipped to done/completed when the lane's instance completed (05:51:44Z). The alert's 05:26Z live-population exercise saw this maintenancer disk lane ACTIVE, and the lane instance was still emitting completion reports at 05:38:55Z — the ground truth is a LIVE maintenancer disk lane, so admission_state is pinned to 'active' and the live value is kept in status_captured.",
       "kind_token": null,
-      "kind": "disk"
+      "kind": "disk",
+      "ground_truth_history": []
     },
     {
       "admission_state": "queued",
@@ -570,7 +602,8 @@
       "terminal_reason": null,
       "work_id": "ff55e3a1-8200-4af3-a30b-58499ab76099",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": []
     },
     {
       "admission_state": "queued",
@@ -607,7 +640,8 @@
       "terminal_reason": null,
       "work_id": "de525a88-4035-4b1b-96d1-43d91b5d009f",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": []
     },
     {
       "admission_state": "done",
@@ -699,7 +733,8 @@
       "terminal_reason": "completed",
       "work_id": "3545faa6-bb4b-4939-912f-c829cb1e7a4a",
       "kind_token": null,
-      "kind": "reclaim"
+      "kind": "reclaim",
+      "ground_truth_history": []
     },
     {
       "admission_state": "done",
@@ -709,7 +744,7 @@
       "deleted_at": null,
       "expected_in_flight": false,
       "expected_kind": null,
-      "ground_truth_source": "live capture 2026-12-01T06:19Z",
+      "ground_truth_source": "leader ruling 2026-12-01 (stem fallback)",
       "instance_id": "33af26ef-00b5-412c-95eb-d5744d847b8a",
       "instance_last_activity_at": "2026-12-01T06:14:32.906695+00:00",
       "instance_status": "waiting_children",
@@ -791,7 +826,16 @@
       "terminal_reason": "completed",
       "work_id": "9f2a660b-9bb5-4610-a126-3c204d9af536",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "live capture 2026-12-01T06:19Z",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
     },
     {
       "admission_state": "active",
@@ -839,7 +883,8 @@
       "terminal_reason": null,
       "work_id": "30f1ca18-743e-4e95-a5fc-cc5e265a7a17",
       "kind_token": null,
-      "kind": "reclaim"
+      "kind": "reclaim",
+      "ground_truth_history": []
     },
     {
       "admission_state": "active",
@@ -849,7 +894,7 @@
       "deleted_at": null,
       "expected_in_flight": false,
       "expected_kind": null,
-      "ground_truth_source": "commission brief 2026-12-01",
+      "ground_truth_source": "leader ruling 2026-12-01 (stem fallback)",
       "instance_id": "1e8830ca-d89b-4433-a07b-6bb7d85d4d7e",
       "instance_last_activity_at": "2026-12-01T06:18:48.033028+00:00",
       "instance_status": "running",
@@ -898,7 +943,16 @@
       "terminal_reason": null,
       "work_id": "63dbdad1-110b-496f-a687-e8846075900c",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "commission brief 2026-12-01",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
     },
     {
       "admission_state": "done",
@@ -979,7 +1033,8 @@
       "terminal_reason": "completed",
       "work_id": "be373df2-bd8a-4e8e-9ead-05116dc84426",
       "kind_token": null,
-      "kind": "reclaim"
+      "kind": "reclaim",
+      "ground_truth_history": []
     },
     {
       "admission_state": "active",
@@ -989,7 +1044,7 @@
       "deleted_at": null,
       "expected_in_flight": false,
       "expected_kind": null,
-      "ground_truth_source": "live capture 2026-12-01T06:19Z",
+      "ground_truth_source": "leader ruling 2026-12-01 (stem fallback)",
       "instance_id": "c81da5c0-65a5-4d9d-9a00-7ee3cdea1eb9",
       "instance_last_activity_at": "2026-12-01T06:17:19.046493+00:00",
       "instance_status": "running",
@@ -1027,7 +1082,16 @@
       "terminal_reason": null,
       "work_id": "73a6bbdb-4945-4b29-890d-e5690260d718",
       "kind_token": null,
-      "kind": null
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "live capture 2026-12-01T06:19Z",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
     }
   ],
   "schema": "disk_inflight_detector/fixture/v1",
@@ -1045,6 +1109,7 @@
     "admission_state": "the raw live job_queue_items.admission_state column",
     "status_captured": "the raw live status at capture time",
     "status_pinned": "true when status != status_captured (the pin is hand-set from the commission brief)",
-    "messages[].carriers": "job_message = job_queue_items.message; event = event(kind='message_received')"
+    "messages[].carriers": "job_message = job_queue_items.message; event = event(kind='message_received')",
+    "ground_truth_history": "For rows whose expectation MOVED between rulings, the previous expectation is preserved verbatim here (never deleted).  The active expectation is expected_in_flight / expected_kind."
   }
 }
