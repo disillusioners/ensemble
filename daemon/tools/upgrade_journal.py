@@ -111,6 +111,7 @@ tool surface would force every contract change to touch two modules.
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import logging
@@ -266,6 +267,29 @@ def nonce_in_content(stored_nonce: str, content: str | None) -> bool:
 
 class JournalTorn(Exception):
     """``releases/state.json`` is empty/unparseable — mutations must refuse."""
+
+
+class JournalCandidateRefused(JournalTorn):
+    """A candidate journal document FAILED validation and was NOT promoted.
+
+    DERIVES FROM ``JournalTorn`` ON PURPOSE (plan §3.3 C1): the serving-green
+    closer catches ``except (uj.JournalTorn, OSError, KeyError)`` —
+    ``daemon/services/upgrade_journal_sweep.py:2771`` and ``:2909`` — and a
+    refusal raised as a bare ``Exception`` (or as an unrelated class) would
+    ESCAPE both handlers ⇒ the ``journal_write_failed`` disposition and the
+    M5 latch would be lost, and the closer would crash instead of deferring.
+    The narrower class is therefore a ``JournalTorn`` SUBCLASS, and the
+    closer's ``except`` lines stay untouched.
+    """
+
+
+class JournalArchiveFailed(JournalTorn):
+    """The rotation ARCHIVE could not be written ⇒ the trim is ABORTED.
+
+    Also a ``JournalTorn`` subclass (same reason as
+    :class:`JournalCandidateRefused`): the closer's narrow handlers must
+    catch it and DEFER, never crash.
+    """
 
 
 # ── the shared verdict vocabulary (plan §3.1) ───────────────────────────────
@@ -932,10 +956,409 @@ def journal_init(install_dir: Path) -> None:
     journal_write(install_dir, dict(JOURNAL_EMPTY))
 
 
-def journal_write(install_dir: Path, data: dict[str, Any]) -> None:
+# ── the bounded-history rotation (plan §3.4) ─────────────────────────────────
+#
+# THE TWO CEILINGS (the BYTE ceiling binds FIRST — §3.4.1):
+#   JOURNAL_BYTE_CEILING_BYTES  65 536  PRIMARY   — the WHOLE document
+#   JOURNAL_ENTRY_CEILING           400  SECONDARY — the history rows
+#
+# THE ROTATION (drop-oldest ONLY, ARCHIVE-FIRST):
+#   1. the trim instant T is FIXED BEFORE the candidate is built (the audit
+#      row must not be circular: it names the archive it wrote);
+#   2. the CANDIDATE is the document as it will be written (append first,
+#      then trim — one write, one candidate);
+#   3. the audit row's SIZE BUDGET is reserved BEFORE the keep is computed
+#      (the keep must not depend on the not-yet-known audit content);
+#   4. the keep runs NEWEST-FIRST while the ceiling holds;
+#   5. the AUDIT ROW is INSIDE the kept set (Ari's ruling on the plan) and
+#      is written LAST ⇒ it is the file's newest entry;
+#   6. the ARCHIVE (the rotated rows) is written and fsynced BEFORE any row
+#      leaves the live document — if the archive write fails the trim is
+#      ABORTED and the live document is left byte-identical (never remove
+#      rows whose archive did not land);
+#   7. the final document (kept rows + the audit row) is written ONCE and is
+#      within BOTH ceilings in that ONE write.
+#
+# ROWS AN OPEN TXN STILL REFERENCES ARE NEVER DROPPED: every row with
+# ``ts >= in_flight.started_at`` plus the newest JOURNAL_PROTECTED_NEWEST_ROWS
+# rows are protected (plan §3.4's rotation rule).
+#
+# MIRROR: ``scripts/upgrade/journal_splice.py`` carries the SAME algorithm
+# (the daemon lane may NOT import ``scripts/`` — the frozen binary does not
+# carry it).  The two copies are held together by the cross-family parity
+# pin in ``tests/unit/tools/test_upgrade_journal_write_hardening.py``.
+JOURNAL_BYTE_CEILING_BYTES = 65_536
+JOURNAL_ENTRY_CEILING = 400
+JOURNAL_AUDIT_RESERVE_BYTES = 216
+JOURNAL_PROTECTED_NEWEST_ROWS = 50
+JOURNAL_ROTATED_EVENT = "history_rotated"
+JOURNAL_ARCHIVE_DIRNAME = "journal-history"
+
+
+def _compact_json(value: Any) -> str:
+    """The house compact form (``separators=(",", ":")``) — the byte shape
+    every journal write uses."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def _compact_bytes(value: Any) -> int:
+    """The BYTE length of the compact form (never a character count — the
+    G14 lesson: a size threshold must be measured in the unit it is
+    denominated in)."""
+    return len(_compact_json(value).encode("utf-8"))
+
+
+def _history_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The candidate's history rows (the dict rows only — a non-dict row is
+    not a row the rotation can account for)."""
+    history = data.get("history")
+    if not isinstance(history, list):
+        return []
+    return [row for row in history if isinstance(row, dict)]
+
+
+def _rotation_audit_row(
+    *,
+    ts: str,
+    dropped: int,
+    oldest: str,
+    newest: str,
+    archive_rel: str,
+    reason: str,
+) -> dict[str, Any]:
+    """The trim's audit row — a journal history entry, event
+    ``history_rotated`` (plan §3.4's N3 mechanism)."""
+    return {
+        "ts": ts,
+        "event": JOURNAL_ROTATED_EVENT,
+        "detail": (
+            f"dropped={dropped}; range={oldest}..{newest}; "
+            f"archive={archive_rel}; reason={reason}"
+        ),
+    }
+
+
+def _plan_rotation(
+    rows: list[dict[str, Any]],
+    *,
+    overhead_bytes: int,
+    audit_reserve: int,
+    protect_floor_ts: str | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    """The keep/rotate split (the plan §3.4.2 arithmetic, DERIVED).
+
+    ``overhead_bytes`` — the candidate document's bytes EXCLUDING the history
+    value (everything else in the document, byte for byte).
+
+    The keep rule (one write, one candidate)::
+
+        keep e while doc_bytes([e] + kept) + 1 + audit_reserve <= 65536
+
+    where ``doc_bytes`` is the whole document (the history value included)
+    and ``+ 1 + audit_reserve`` is the separator plus the audit row that
+    follows the kept set.  A row that an OPEN txn still references (or one
+    of the newest ``JOURNAL_PROTECTED_NEWEST_ROWS``) is NEVER dropped —
+    the ceiling may then be exceeded, which is VISIBLE (the audit row) but
+    never blocking (plan §3.4: recovery is never blocked by hygiene).
+
+    Returns ``(kept, rotated, reason)`` — both lists oldest-first.
+    """
+    total = len(rows)
+    kept: list[dict[str, Any]] = []
+    kept_bytes = 0
+    rotated: list[dict[str, Any]] = []
+    reason = ""
+    for idx in range(total - 1, -1, -1):
+        row = rows[idx]
+        size = _compact_bytes(row)
+        row_ts = str(row.get("ts") or "")
+        protected = idx >= total - JOURNAL_PROTECTED_NEWEST_ROWS or (
+            protect_floor_ts is not None and row_ts >= protect_floor_ts
+        )
+        if protected:
+            kept.append(row)
+            kept_bytes += size
+            continue
+        trial_rows = len(kept) + 1
+        # the history value's bytes with this row added:
+        #   "[" + rows + "," * (rows - 1) + "]"      (compact separators)
+        trial_bytes = overhead_bytes + 2 + kept_bytes + size + (trial_rows - 1)
+        if (
+            trial_bytes + 1 + audit_reserve <= JOURNAL_BYTE_CEILING_BYTES
+            and trial_rows <= JOURNAL_ENTRY_CEILING
+        ):
+            kept.append(row)
+            kept_bytes += size
+            continue
+        rotated.append(row)
+        if not reason:
+            reason = (
+                "byte-ceiling(65536)"
+                if trial_bytes + 1 + audit_reserve > JOURNAL_BYTE_CEILING_BYTES
+                else "entry-ceiling(400)"
+            )
+    kept.reverse()
+    rotated.reverse()
+    return kept, rotated, reason
+
+
+def _fsync_dir(directory: Path) -> None:
+    """fsync a DIRECTORY so a rename into it is durable (plan §3.2 row 7).
+
+    The rename has ALREADY happened when this runs: a failure here means the
+    data is written but its DIRECTORY entry is not yet durable — it is
+    reported to the caller, it does NOT un-write the file.
+    """
+    fd = os.open(str(directory), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _write_bytes_durably(path: Path, payload: bytes) -> None:
+    """THE JOURNAL-GRADE WRITE (plan §3.2's rule, one place):
+
+        write tmp → verify byte count → fsync(tmp) → rename → fsync(dir)
+
+    On any failure BEFORE the rename: the tmp is unlinked and the target is
+    left BYTE-IDENTICAL.  The function raises; the caller decides what a
+    failure means (the journal write path refuses, the archive path aborts
+    the trim).
+    """
+    tmp = path.with_name(
+        f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}."
+        f"{uuid.uuid4().hex[:8]}.{int(time.time() * 1000)}"
+    )
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            written = fh.tell()
+            if written != len(payload):
+                raise OSError(
+                    f"short write: {written} of {len(payload)} bytes landed "
+                    f"in {tmp}"
+                )
+            os.fsync(fh.fileno())
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    try:
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    _fsync_dir(path.parent)
+
+
+def _write_archive(path: Path, rows: list[dict[str, Any]]) -> int:
+    """Write the ROTATED rows to the archive (plan §3.4).
+
+    The archive carries the SAME discipline as the journal (temp + fsync +
+    rename + fsync(dir)) and is written BEFORE any row leaves the live
+    document.  Returns the archive's byte size.
+
+    NO trailing newline: the archive is the compact JSON array, byte for
+    byte (the plan's pinned 109 062 B = rows + separators + brackets).
+    """
+    payload = _compact_json(rows).encode("utf-8")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise JournalArchiveFailed(
+            f"journal rotation archive directory UNUSABLE at {path.parent}: "
+            f"{exc} — the trim is ABORTED and the live document is left "
+            "byte-identical"
+        ) from exc
+    try:
+        _write_bytes_durably(path, payload)
+    except OSError as exc:
+        raise JournalArchiveFailed(
+            f"journal rotation archive write FAILED at {path}: {exc} — the "
+            "trim is ABORTED and the live document is left byte-identical"
+        ) from exc
+    return len(payload)
+
+
+def _apply_rotation(
+    install_dir: Path, data: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """THE TRIM STEP (plan §3.4) — archive-first, INSIDE the write path.
+
+    Returns ``(data, info)`` where ``info`` is ``None`` when no rotation
+    happened (the document is within both ceilings) — the caller uses that
+    to decide whether the "candidate not shorter than the live" predicate
+    applies (plan §3.3's C1 exemption: a rotation drop is exempt).
+    """
+    rows = _history_rows(data)
+    if not rows:
+        return data, None
+    doc_bytes = _compact_bytes(data)
+    hist_bytes = _compact_bytes(data.get("history"))
+    overhead = doc_bytes - hist_bytes
+    if (
+        doc_bytes <= JOURNAL_BYTE_CEILING_BYTES
+        and len(rows) <= JOURNAL_ENTRY_CEILING
+    ):
+        return data, None
+    # the trim instant T — FIXED BEFORE the candidate is built (the audit
+    # row names the archive, so a completion-time stamp would be circular)
+    trim_ts = now_iso()
+    archive_rel = f"releases/{JOURNAL_ARCHIVE_DIRNAME}/{trim_ts}.json"
+    archive_path = (
+        journal_path(install_dir).parent / JOURNAL_ARCHIVE_DIRNAME / f"{trim_ts}.json"
+    )
+    in_flight = data.get("in_flight")
+    protect_floor = None
+    if isinstance(in_flight, dict):
+        floor = str(in_flight.get("started_at") or "").strip()
+        protect_floor = floor or None
+    # the audit row's SIZE BUDGET is reserved BEFORE the keep is computed
+    probe = _rotation_audit_row(
+        ts=trim_ts,
+        dropped=len(rows),
+        oldest=str(rows[0].get("ts") or ""),
+        newest=str(rows[-1].get("ts") or ""),
+        archive_rel=archive_rel,
+        reason="byte-ceiling(65536)",
+    )
+    audit_reserve = max(
+        JOURNAL_AUDIT_RESERVE_BYTES, _compact_bytes(probe)
+    )
+    kept, rotated, reason = _plan_rotation(
+        rows,
+        overhead_bytes=overhead,
+        audit_reserve=audit_reserve,
+        protect_floor_ts=protect_floor,
+    )
+    if not rotated:
+        return data, None
+    oldest_rotated = str(rotated[0].get("ts") or "")
+    newest_rotated = str(rotated[-1].get("ts") or "")
+    audit_row = _rotation_audit_row(
+        ts=trim_ts,
+        dropped=len(rotated),
+        oldest=oldest_rotated,
+        newest=newest_rotated,
+        archive_rel=archive_rel,
+        reason=reason or "byte-ceiling(65536)",
+    )
+    # THE ARCHIVE FIRST — if it does not land, the trim is ABORTED and the
+    # live document is left byte-identical (never remove rows whose archive
+    # did not land).
+    archive_bytes = _write_archive(archive_path, rotated)
+    new_data = dict(data)
+    new_data["history"] = kept + [audit_row]
+    info = {
+        "rotated": len(rotated),
+        "kept": len(kept),
+        "archive": archive_rel,
+        "archive_bytes": archive_bytes,
+        "reason": reason or "byte-ceiling(65536)",
+        "oldest_rotated": oldest_rotated,
+        "newest_rotated": newest_rotated,
+        "audit": audit_row,
+        "trim_ts": trim_ts,
+    }
+    return new_data, info
+
+
+def _validate_candidate(
+    payload: str,
+    *,
+    live: dict[str, Any] | None,
+    rotation: dict[str, Any] | None,
+) -> None:
+    """VALIDATE-BEFORE-PROMOTE (plan §3.3), the write half.
+
+    The candidate is checked BEFORE it is promoted over the live journal; a
+    candidate that fails leaves the previous good journal untouched and
+    produces NO partial file in its place.  The refusal is a
+    :class:`JournalCandidateRefused` (a ``JournalTorn`` subclass ⇒ the
+    closer's narrow ``except`` clauses catch it).
+
+    THE PREDICATES:
+      1. the candidate parses as JSON (a parse that ENDS INSIDE A STRING
+         literal fails here — ``json.loads`` refuses an unterminated
+         string, which is plan §3.3's predicate 4);
+      2. the candidate is not structurally worse than the live one: its
+         top-level key set is a SUPERSET of the live journal's (a dropped
+         field ⇒ a bad splice), and its history value is not SHORTER than
+         the live journal's (a size collapse ⇒ a truncated extraction) —
+         the ROTATION drop is EXEMPT (plan §3.3's C1: without the
+         exemption every write after the first trim would be refused);
+      3. the D0 signature: the history value is an ARRAY (a non-array
+         history is never a write target).
+
+    SCOPE NOTE (predicate 2's "not shorter"): the check is applied to the
+    HISTORY VALUE, not to the whole document.  The whole-document form
+    would refuse LEGITIMATE writes — the launcher and the daemon both CLEAR
+    ``in_flight`` (``"in_flight": null``), which makes the document shorter
+    — and a refusal there would break the ceremony.  The history value is
+    the field the defective extractor damaged, so that is where the size
+    collapse is detected.
+    """
+    try:
+        candidate = json.loads(payload)
+    except json.JSONDecodeError as exc:
+        raise JournalCandidateRefused(
+            f"journal candidate REFUSED — it is not valid JSON ({exc}); the "
+            "live journal is left byte-identical"
+        ) from exc
+    if not isinstance(candidate, dict):
+        raise JournalCandidateRefused(
+            f"journal candidate REFUSED — its root is a "
+            f"{type(candidate).__name__}, not an object; the live journal is "
+            "left byte-identical"
+        )
+    history = candidate.get("history")
+    if history is not None and not isinstance(history, list):
+        raise JournalCandidateRefused(
+            "journal candidate REFUSED — its history is not an array; the "
+            "live journal is left byte-identical"
+        )
+    if live is None:
+        return
+    missing = sorted(set(live.keys()) - set(candidate.keys()))
+    if missing:
+        raise JournalCandidateRefused(
+            f"journal candidate REFUSED — it dropped the top-level key(s) "
+            f"{missing} (a dropped field is a bad splice); the live journal "
+            "is left byte-identical"
+        )
+    if rotation is not None:
+        # the rotation drop is EXEMPT from the "not shorter" predicate
+        return
+    live_history = live.get("history")
+    if isinstance(live_history, list) and isinstance(history, list):
+        if _compact_bytes(history) < _compact_bytes(live_history):
+            raise JournalCandidateRefused(
+                "journal candidate REFUSED — its history is SHORTER than the "
+                "live journal's (a size collapse ⇒ a truncated extraction); "
+                "the live journal is left byte-identical"
+            )
+
+
+def journal_write(
+    install_dir: Path,
+    data: dict[str, Any],
+    *,
+    live: dict[str, Any] | None = None,
+) -> None:
     """ATOMIC whole-document write: temp file in the same dir + fsync +
     ``os.replace`` (rename(2) semantics ≡ lib.sh temp + ``mv -f``). A crash
     mid-write leaves the temp and the previous journal intact.
+
+    THE ORDER IS BINDING (plan §3.3's C1): **TRIM → VALIDATE → RENAME**,
+    with the durable discipline of plan §3.2 (write tmp → verify the byte
+    count → fsync(tmp) → rename → fsync(dir)).
 
     ADR-034: the document round-trips STRUCTURALLY — every existing field
     (including unknown/hand-edited extras) is carried through; duplicated
@@ -945,6 +1368,12 @@ def journal_write(install_dir: Path, data: dict[str, Any]) -> None:
     """
     jp = journal_path(install_dir)
     jp.parent.mkdir(parents=True, exist_ok=True)
+    # ── TRIM (§3.4) — archive-first, inside the write path ──
+    data, rotation = _apply_rotation(install_dir, data)
+    # ── VALIDATE (§3.3) — the candidate is checked BEFORE the rename ──
+    payload = _compact_json(data)
+    _validate_candidate(payload, live=live, rotation=rotation)
+    payload_bytes = payload.encode("utf-8") + b"\n"
     # F-1 (P2.3 review cycle 2, MINOR — defense-in-depth): the tmp filename
     # is pid-based, so two threads in the SAME process collide. The seam is
     # currently unreachable (single-threaded callers today) but B6.5's sink
@@ -955,24 +1384,48 @@ def journal_write(install_dir: Path, data: dict[str, Any]) -> None:
     # which is astronomically unlikely without the attacker controlling
     # both the clock and /dev/urandom. P2.3 caller discipline still
     # serializes journal writes externally; this is the inner ring.
-    tmp = jp.with_name(
-        f"{jp.name}.tmp.{os.getpid()}.{threading.get_ident()}."
-        f"{uuid.uuid4().hex[:8]}.{int(time.time() * 1000)}"
-    )
-    payload = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+    _write_bytes_durably(jp, payload_bytes)
+
+
+def fsync_journal_boot(install_dir: Path) -> str | None:
+    """ONE fsyncing whole-document rewrite PER BOOT (plan §3.2 row 11).
+
+    The launcher's own journal write is fsync-FREE on purpose (G9: launcher
+    purity — no python, no ``sync``, no ``dd conv=fsync``), so the boot row
+    it writes is only as durable as the filesystem's ordering allows.  The
+    NEXT fsyncing writer makes it durable: this function re-writes the
+    journal WHOLE-DOCUMENT with the file fsync AND the directory fsync, so
+    the launcher's boot row (and everything else in the document) reaches
+    the disk before the daemon serves traffic.
+
+    NEVER raises and NEVER aborts boot: a torn journal, an absent journal
+    or an unwritable directory is reported and skipped (the journal is not
+    ours to repair here — the sweep lane owns the repair).
+    """
+    jp = journal_path(install_dir)
+    if not jp.is_file():
+        return None
     try:
-        with tmp.open("w", encoding="utf-8") as fh:
-            fh.write(payload)
-            fh.write("\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, jp)
-    except OSError as exc:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise OSError(f"journal write FAILED at {jp}: {exc}") from exc
+        data = journal_read(install_dir)
+    except JournalTorn as exc:
+        logger.warning(
+            "upgrade_journal: boot fsync rewrite SKIPPED — the journal at %s "
+            "is not trustworthy (%s); the boot path continues",
+            jp,
+            exc,
+        )
+        return None
+    try:
+        journal_write(install_dir, data, live=data)
+    except (JournalTorn, OSError) as exc:
+        logger.warning(
+            "upgrade_journal: boot fsync rewrite FAILED at %s (%s) — the boot "
+            "path continues (the journal keeps its previous durability)",
+            jp,
+            exc,
+        )
+        return None
+    return f"boot fsync rewrite of {jp} completed"
 
 
 def journal_update_field(install_dir: Path, field_name: str, value: Any) -> dict[str, Any]:
@@ -987,8 +1440,13 @@ def journal_update_field(install_dir: Path, field_name: str, value: Any) -> dict
             f"journal_update_field: '{field_name}' not found (schema drift?) — "
             "new fields must be introduced via ensure_extensions"
         )
+    # the PRE-MUTATION document is the live document the candidate is
+    # validated against (plan §3.3 predicate 2: the candidate must not drop
+    # a top-level key nor shrink the history — a size collapse is a
+    # truncated extraction)
+    live = copy.deepcopy(data)
     data[field_name] = value
-    journal_write(install_dir, data)
+    journal_write(install_dir, data, live=live)
     return data
 
 
@@ -1000,13 +1458,14 @@ def journal_history_append(install_dir: Path, event: str, detail: str) -> None:
     never-raises, sink absent = silent no-op (see the emission section
     below)."""
     data = journal_read(install_dir)
+    live = copy.deepcopy(data)
     history = data.get("history")
     if not isinstance(history, list):
         history = []
     ts = now_iso()
     history.append({"ts": ts, "event": event, "detail": detail})
     data["history"] = history
-    journal_write(install_dir, data)
+    journal_write(install_dir, data, live=live)
     _emit_terminal_class_alert(data, event, detail, ts)
 
 

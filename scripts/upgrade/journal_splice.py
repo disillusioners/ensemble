@@ -16,6 +16,10 @@
 #     unset-field       <top-level-field>
 #     clear-in-flight
 #     set-previous      <quoted-version | "null">
+#     write             (candidate on STDIN — the durable whole-document
+#                        writer lib.sh `journal_write` delegates to: the
+#                        candidate is ROTATED (§3.4), VALIDATED (§3.3)
+#                        and written with the full fsync discipline (§3.2))
 #
 # # Never in helper (decision (a) fenced-out list):
 #     - set-current         (bash `journal_set_current`, lib.sh:826)
@@ -29,7 +33,9 @@
 #     0   success
 #     1   runtime error (logged; caller treats as halt)
 #     78  refusal (interpreter missing/below floor, live install path,
-#         torn journal, schema drift, malformed argv)
+#         torn journal, schema drift, malformed argv, CANDIDATE REFUSED
+#         by validate-before-promote, or a FAILED rotation archive —
+#         both leave the live journal byte-identical)
 #     2   argparse usage error
 #
 # # Verdict gate (plan §3.1):
@@ -42,11 +48,22 @@
 #     splice: ERROR:  <op> <args>: <reason>
 #     splice: REFUSED: <token>:  <detail>
 #
-# # Atomic write (matches ledger_check/journal_write):
-#     tmp = jp.with_name(f"{name}.tmp.{pid}.{uuid4hex}.{msecs}")
-#     open(tmp,'w',encoding='utf-8'); write; flush; NO fsync
-#     os.replace(tmp, jp)
-#     best-effort tmp unlink on OSError
+# # Durable write (plan §3.2 — the v4 contract REPLACES the old
+#     "NO fsync" shape this block used to describe):
+#     tmp = <parent>/f"{name}.tmp.{pid}.{uuid4hex}.{msecs}"
+#     write tmp; VERIFY the byte count; fsync(tmp); os.replace(tmp, jp);
+#     fsync(dir)
+#     on any failure BEFORE the rename: tmp unlinked, target byte-identical
+#
+# # Rotation (plan §3.4 — INSIDE the write path, archive-first):
+#     the byte ceiling (65 536, PRIMARY) and the entry ceiling (400,
+#     SECONDARY) are enforced by DROP-OLDEST rotation; the dropped rows
+#     are ARCHIVED to releases/journal-history/<UTC-ts>.json (the SAME
+#     durable discipline) BEFORE they leave the live document; the trim's
+#     own audit row (event history_rotated) is INSIDE the kept set and is
+#     written LAST.  If the archive write fails the trim is ABORTED and
+#     the live document is left byte-identical.
+
 #
 # # Serialization (C-6 reframe; matches the bash writer's byte shape under
 #     load→dump):
@@ -78,6 +95,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import logging
 import os
@@ -400,35 +418,381 @@ def _ensure_required_top_level(data: dict[str, Any], keys: list[str]) -> None:
             _die_refused("schema-drift", f"required top-level key '{k}' missing from journal")
 
 
-def _atomic_write(jp: Path, payload: dict[str, Any]) -> None:
-    """Temp-file + os.replace in the SAME dir. No fsync. Mirrors the
-    ledger_check / journal_write atomicity contract."""
-    name = jp.name
-    parent = jp.parent
-    parent.mkdir(parents=True, exist_ok=True)
+# ── the bounded-history rotation (plan §3.4) ─────────────────────────────────
+#
+# MIRROR of ``daemon/tools/upgrade_journal.py``'s rotation block.  The two
+# lanes may NOT share one implementation (the daemon lane may not import
+# ``scripts/`` — the frozen binary does not carry it), so the algorithm is
+# written twice and the two copies are held together by the cross-family
+# parity pin in ``tests/unit/tools/test_upgrade_journal_write_hardening.py``.
+#
+# THE TWO CEILINGS (the BYTE ceiling binds FIRST — §3.4.1):
+#   JOURNAL_BYTE_CEILING_BYTES  65 536  PRIMARY   — the WHOLE document
+#   JOURNAL_ENTRY_CEILING           400  SECONDARY — the history rows
+#
+# THE ROTATION (drop-oldest ONLY, ARCHIVE-FIRST):
+#   1. the trim instant T is FIXED BEFORE the candidate is built;
+#   2. the CANDIDATE is the document as it will be written;
+#   3. the audit row's SIZE BUDGET is reserved BEFORE the keep is computed;
+#   4. the keep runs NEWEST-FIRST while the ceiling holds;
+#   5. the AUDIT ROW is INSIDE the kept set and is written LAST;
+#   6. the ARCHIVE is written and fsynced BEFORE any row leaves the live
+#      document — if the archive write fails the trim is ABORTED and the
+#      live document is left byte-identical;
+#   7. the final document (kept rows + the audit row) is written ONCE.
+#
+# ROWS AN OPEN TXN STILL REFERENCES ARE NEVER DROPPED (every row with
+# ``ts >= in_flight.started_at`` plus the newest 50 rows).
+JOURNAL_BYTE_CEILING_BYTES = 65_536
+JOURNAL_ENTRY_CEILING = 400
+JOURNAL_AUDIT_RESERVE_BYTES = 216
+JOURNAL_PROTECTED_NEWEST_ROWS = 50
+JOURNAL_ROTATED_EVENT = "history_rotated"
+JOURNAL_ARCHIVE_DIRNAME = "journal-history"
+
+
+def _now_iso() -> str:
+    """UTC ISO-8601 seconds — the house stamp (the daemon lane's
+    ``now_iso`` twin)."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _compact_json(value: Any) -> str:
+    """The house compact form (``separators=(",", ":")``)."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def _compact_bytes(value: Any) -> int:
+    """The BYTE length of the compact form (never a character count — the
+    G14 lesson)."""
+    return len(_compact_json(value).encode("utf-8"))
+
+
+def _history_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
+    history = data.get("history")
+    if not isinstance(history, list):
+        return []
+    return [row for row in history if isinstance(row, dict)]
+
+
+def _rotation_audit_row(
+    *,
+    ts: str,
+    dropped: int,
+    oldest: str,
+    newest: str,
+    archive_rel: str,
+    reason: str,
+) -> dict[str, Any]:
+    """The trim's audit row — event ``history_rotated``."""
+    return {
+        "ts": ts,
+        "event": JOURNAL_ROTATED_EVENT,
+        "detail": (
+            f"dropped={dropped}; range={oldest}..{newest}; "
+            f"archive={archive_rel}; reason={reason}"
+        ),
+    }
+
+
+def _plan_rotation(
+    rows: list[dict[str, Any]],
+    *,
+    overhead_bytes: int,
+    audit_reserve: int,
+    protect_floor_ts: str | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    """The keep/rotate split — the plan §3.4.2 arithmetic, DERIVED.
+
+    The keep rule::
+
+        keep e while doc_bytes([e] + kept) + 1 + audit_reserve <= 65536
+
+    Returns ``(kept, rotated, reason)`` — both lists oldest-first.
+    """
+    total = len(rows)
+    kept: list[dict[str, Any]] = []
+    kept_bytes = 0
+    rotated: list[dict[str, Any]] = []
+    reason = ""
+    for idx in range(total - 1, -1, -1):
+        row = rows[idx]
+        size = _compact_bytes(row)
+        row_ts = str(row.get("ts") or "")
+        protected = idx >= total - JOURNAL_PROTECTED_NEWEST_ROWS or (
+            protect_floor_ts is not None and row_ts >= protect_floor_ts
+        )
+        if protected:
+            kept.append(row)
+            kept_bytes += size
+            continue
+        trial_rows = len(kept) + 1
+        trial_bytes = overhead_bytes + 2 + kept_bytes + size + (trial_rows - 1)
+        if (
+            trial_bytes + 1 + audit_reserve <= JOURNAL_BYTE_CEILING_BYTES
+            and trial_rows <= JOURNAL_ENTRY_CEILING
+        ):
+            kept.append(row)
+            kept_bytes += size
+            continue
+        rotated.append(row)
+        if not reason:
+            reason = (
+                "byte-ceiling(65536)"
+                if trial_bytes + 1 + audit_reserve > JOURNAL_BYTE_CEILING_BYTES
+                else "entry-ceiling(400)"
+            )
+    kept.reverse()
+    rotated.reverse()
+    return kept, rotated, reason
+
+
+def _fsync_dir(directory: Path) -> None:
+    """fsync a DIRECTORY so a rename into it is durable (plan §3.2 row 7).
+
+    The rename has ALREADY happened when this runs: a failure here means the
+    data is written but its DIRECTORY entry is not yet durable.
+    """
+    fd = os.open(str(directory), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _write_bytes_durably(path: Path, payload: bytes) -> None:
+    """THE JOURNAL-GRADE WRITE (plan §3.2's rule, one place)::
+
+        write tmp → verify byte count → fsync(tmp) → rename → fsync(dir)
+
+    On any failure BEFORE the rename the tmp is unlinked and the target is
+    left BYTE-IDENTICAL.
+    """
+    name = path.name
+    parent = path.parent
     pid = os.getpid()
     uuid4hex = uuid.uuid4().hex[:8]
     msecs = int(time.time() * 1000)
     tmp = parent / f"{name}.tmp.{pid}.{uuid4hex}.{msecs}"
-    serialized = json.dumps(payload, separators=(",", ":"), ensure_ascii=False) + "\n"
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(serialized)
-            f.flush()
+        with open(tmp, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            written = fh.tell()
+            if written != len(payload):
+                raise OSError(
+                    f"short write: {written} of {len(payload)} bytes landed "
+                    f"in {tmp}"
+                )
+            os.fsync(fh.fileno())
     except OSError as exc:
         try:
             tmp.unlink(missing_ok=True)
         except OSError:
             pass
-        _die_runtime("<write>", [str(jp)], f"cannot write tmp {tmp}: {exc}")
+        _die_runtime("<write>", [str(path)], f"cannot write tmp {tmp}: {exc}")
     try:
-        os.replace(tmp, jp)
+        os.replace(tmp, path)
     except OSError as exc:
         try:
             tmp.unlink(missing_ok=True)
         except OSError:
             pass
-        _die_runtime("<write>", [str(jp)], f"os.replace failed: {exc}")
+        _die_runtime("<write>", [str(path)], f"os.replace failed: {exc}")
+    try:
+        _fsync_dir(parent)
+    except OSError as exc:
+        _die_runtime(
+            "<write>",
+            [str(path)],
+            f"the rename landed but the directory fsync failed ({exc}) — the "
+            "document is written but its directory entry is not yet durable",
+        )
+
+
+def _write_archive(path: Path, rows: list[dict[str, Any]]) -> int:
+    """Write the ROTATED rows to the archive (plan §3.4) — the SAME
+    discipline as the journal, and BEFORE any row leaves the live document.
+
+    NO trailing newline: the archive is the compact JSON array, byte for
+    byte (the plan's pinned 109 062 B = rows + separators + brackets).
+    """
+    payload = _compact_json(rows).encode("utf-8")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        _die_refused(
+            "archive-unusable",
+            f"the journal rotation archive directory is UNUSABLE at "
+            f"{path.parent}: {exc} — the trim is ABORTED and the live "
+            "document is left byte-identical",
+        )
+    try:
+        _write_bytes_durably(path, payload)
+    except SystemExit:
+        raise
+    except OSError as exc:  # pragma: no cover — _write_bytes_durably exits
+        _die_refused(
+            "archive-unusable",
+            f"the journal rotation archive write FAILED at {path}: {exc} — "
+            "the trim is ABORTED and the live document is left byte-identical",
+        )
+    return len(payload)
+
+
+def _apply_rotation(
+    jp: Path, data: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """THE TRIM STEP (plan §3.4) — archive-first, INSIDE the write path."""
+    rows = _history_rows(data)
+    if not rows:
+        return data, None
+    doc_bytes = _compact_bytes(data)
+    hist_bytes = _compact_bytes(data.get("history"))
+    overhead = doc_bytes - hist_bytes
+    if (
+        doc_bytes <= JOURNAL_BYTE_CEILING_BYTES
+        and len(rows) <= JOURNAL_ENTRY_CEILING
+    ):
+        return data, None
+    trim_ts = _now_iso()
+    archive_rel = f"releases/{JOURNAL_ARCHIVE_DIRNAME}/{trim_ts}.json"
+    archive_path = jp.parent / JOURNAL_ARCHIVE_DIRNAME / f"{trim_ts}.json"
+    in_flight = data.get("in_flight")
+    protect_floor = None
+    if isinstance(in_flight, dict):
+        floor = str(in_flight.get("started_at") or "").strip()
+        protect_floor = floor or None
+    probe = _rotation_audit_row(
+        ts=trim_ts,
+        dropped=len(rows),
+        oldest=str(rows[0].get("ts") or ""),
+        newest=str(rows[-1].get("ts") or ""),
+        archive_rel=archive_rel,
+        reason="byte-ceiling(65536)",
+    )
+    audit_reserve = max(JOURNAL_AUDIT_RESERVE_BYTES, _compact_bytes(probe))
+    kept, rotated, reason = _plan_rotation(
+        rows,
+        overhead_bytes=overhead,
+        audit_reserve=audit_reserve,
+        protect_floor_ts=protect_floor,
+    )
+    if not rotated:
+        return data, None
+    oldest_rotated = str(rotated[0].get("ts") or "")
+    newest_rotated = str(rotated[-1].get("ts") or "")
+    audit_row = _rotation_audit_row(
+        ts=trim_ts,
+        dropped=len(rotated),
+        oldest=oldest_rotated,
+        newest=newest_rotated,
+        archive_rel=archive_rel,
+        reason=reason or "byte-ceiling(65536)",
+    )
+    archive_bytes = _write_archive(archive_path, rotated)
+    new_data = dict(data)
+    new_data["history"] = kept + [audit_row]
+    info = {
+        "rotated": len(rotated),
+        "kept": len(kept),
+        "archive": archive_rel,
+        "archive_bytes": archive_bytes,
+        "reason": reason or "byte-ceiling(65536)",
+        "oldest_rotated": oldest_rotated,
+        "newest_rotated": newest_rotated,
+        "audit": audit_row,
+        "trim_ts": trim_ts,
+    }
+    return new_data, info
+
+
+def _validate_candidate(
+    payload: str,
+    *,
+    live: dict[str, Any] | None,
+    rotation: dict[str, Any] | None,
+) -> None:
+    """VALIDATE-BEFORE-PROMOTE (plan §3.3), the write half.
+
+    A candidate that fails leaves the previous good journal untouched and
+    produces NO partial file in its place; the refusal is LOUD and
+    greppable (the ``splice: REFUSED:`` token line).
+
+    THE PREDICATES:
+      1. the candidate parses as JSON (a parse that ENDS INSIDE A STRING
+         literal fails here — plan §3.3's predicate 4);
+      2. the candidate is not structurally worse than the live one: its
+         top-level key set is a SUPERSET of the live journal's, and its
+         history value is not SHORTER than the live journal's — the
+         ROTATION drop is EXEMPT (plan §3.3's C1);
+      3. the D0 signature: the history value is an ARRAY.
+    """
+    try:
+        candidate = json.loads(payload)
+    except json.JSONDecodeError as exc:
+        _die_refused(
+            "candidate-refused",
+            f"the journal candidate is not valid JSON ({exc}) — the live "
+            "journal is left byte-identical",
+        )
+    if not isinstance(candidate, dict):
+        _die_refused(
+            "candidate-refused",
+            f"the journal candidate's root is a "
+            f"{type(candidate).__name__}, not an object — the live journal "
+            "is left byte-identical",
+        )
+    history = candidate.get("history")
+    if history is not None and not isinstance(history, list):
+        _die_refused(
+            "candidate-refused",
+            "the journal candidate's history is not an array — the live "
+            "journal is left byte-identical",
+        )
+    if live is None:
+        return
+    missing = sorted(set(live.keys()) - set(candidate.keys()))
+    if missing:
+        _die_refused(
+            "candidate-refused",
+            f"the journal candidate dropped the top-level key(s) {missing} "
+            "(a dropped field is a bad splice) — the live journal is left "
+            "byte-identical",
+        )
+    if rotation is not None:
+        # the rotation drop is EXEMPT from the "not shorter" predicate
+        return
+    live_history = live.get("history")
+    if isinstance(live_history, list) and isinstance(history, list):
+        if _compact_bytes(history) < _compact_bytes(live_history):
+            _die_refused(
+                "candidate-refused",
+                "the journal candidate's history is SHORTER than the live "
+                "journal's (a size collapse ⇒ a truncated extraction) — the "
+                "live journal is left byte-identical",
+            )
+def _atomic_write(jp: Path, payload: dict[str, Any], *, live: dict[str, Any] | None = None) -> None:
+    """TRIM → VALIDATE → RENAME, with the durable discipline (plan §3.2/§3.3).
+
+    The candidate is checked BEFORE it is promoted over the live journal; a
+    candidate that fails leaves the previous good journal untouched and
+    produces NO partial file in its place.  The refusal is LOUD and greppable
+    (the ``splice: REFUSED:`` token line).
+
+    When ``live`` is ``None`` the predicate-2 comparison (the candidate must
+    not drop a top-level key nor shrink the history) is skipped — the
+    rotation's archive-first step and the parse gate still apply.
+    """
+    jp.parent.mkdir(parents=True, exist_ok=True)
+    # ── TRIM (§3.4) — archive-first, inside the write path ──
+    payload, rotation = _apply_rotation(jp, payload)
+    # ── VALIDATE (§3.3) — the candidate is checked BEFORE the rename ──
+    serialized = _compact_json(payload) + "\n"
+    _validate_candidate(serialized, live=live, rotation=rotation)
+    payload_bytes = serialized.encode("utf-8")
+    # ── RENAME (§3.2) — tmp → byte-count → fsync(tmp) → rename → fsync(dir) ──
+    _write_bytes_durably(jp, payload_bytes)
 
 
 # ── Op handlers (single point of truth per op) ──────────────────────────────
@@ -452,9 +816,10 @@ def _op_append_history(jp: Path, args: list[str]) -> int:
     # writer's escape table is conservative — the helper takes the
     # structured path, which is strictly more robust).
     new_entry = {"ts": now_iso, "event": event, "detail": detail}
+    live = copy.deepcopy(data)
     history.append(new_entry)
     data["history"] = history
-    _atomic_write(jp, data)
+    _atomic_write(jp, data, live=live)
     return 0
 
 
@@ -498,8 +863,9 @@ def _op_set_field(jp: Path, args: list[str]) -> int:
         _die_refused("argv", f"set-field: raw-json-literal not valid JSON ({exc})")
     data = _read_journal(jp)
     _ensure_required_top_level(data, [field])
+    live = copy.deepcopy(data)
     data[field] = parsed_raw
-    _atomic_write(jp, data)
+    _atomic_write(jp, data, live=live)
     return 0
 
 
@@ -530,8 +896,9 @@ def _op_set_in_flight_field(jp: Path, args: list[str]) -> int:
     elif not isinstance(inf, dict):
         _die_refused("schema-drift", f"in_flight is not a JSON object (got {type(inf).__name__})")
     inf[key] = parsed_raw
+    live = copy.deepcopy(data)
     data["in_flight"] = inf
-    _atomic_write(jp, data)
+    _atomic_write(jp, data, live=live)
     return 0
 
 
@@ -555,8 +922,9 @@ def _op_unset_field(jp: Path, args: list[str]) -> int:
         )
     data = _read_journal(jp)
     _ensure_required_top_level(data, [field])
+    live = copy.deepcopy(data)
     data[field] = None
-    _atomic_write(jp, data)
+    _atomic_write(jp, data, live=live)
     return 0
 
 
@@ -565,8 +933,9 @@ def _op_clear_in_flight(jp: Path, args: list[str]) -> int:
         _die_refused("argv", f"clear-in-flight takes no args; got {len(args)}")
     data = _read_journal(jp)
     _ensure_required_top_level(data, ["in_flight"])
+    live = copy.deepcopy(data)
     data["in_flight"] = None
-    _atomic_write(jp, data)
+    _atomic_write(jp, data, live=live)
     return 0
 
 
@@ -586,8 +955,85 @@ def _op_set_previous(jp: Path, args: list[str]) -> int:
         parsed = raw
     data = _read_journal(jp)
     _ensure_required_top_level(data, ["previous"])
+    live = copy.deepcopy(data)
     data["previous"] = parsed
-    _atomic_write(jp, data)
+    _atomic_write(jp, data, live=live)
+    return 0
+
+
+def _op_write(jp: Path, args: list[str]) -> int:
+    """`write` — the durable WHOLE-DOCUMENT writer (the shell lane's
+    ``journal_write`` delegates here).
+
+    The candidate arrives on STDIN as one JSON document.  The order is
+    BINDING (plan §3.3's C1): the candidate PARSES (predicate 1 — the trim
+    operates on the parsed candidate, so the parse gate is necessarily
+    first) → TRIM (§3.4, archive-first) → VALIDATE (§3.3, the remaining
+    predicates on the FINAL document) → RENAME (§3.2's durable write).
+
+    Unlike the splice ops, an ABSENT journal is legal here: the first
+    write creates it (``journal_init``).
+    """
+    if args:
+        _die_refused("argv", f"write takes no args (the candidate is on STDIN); got {len(args)}")
+    raw = sys.stdin.read()
+    if not raw.strip():
+        _die_refused("argv", "write: the candidate on STDIN is empty — refusing")
+    try:
+        candidate = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        _die_refused(
+            "candidate-refused",
+            f"the journal candidate is not valid JSON ({exc}) — the live "
+            "journal is left byte-identical",
+        )
+    if not isinstance(candidate, dict):
+        _die_refused(
+            "candidate-refused",
+            f"the journal candidate's root is a {type(candidate).__name__}, "
+            "not an object — the live journal is left byte-identical",
+        )
+    live: dict[str, Any] | None = None
+    if jp.exists():
+        try:
+            live = _read_journal(jp)
+        except SystemExit:
+            # a TORN live journal is never a write target: the refusal is
+            # already loud (the `torn-journal` token line) — re-raise it.
+            raise
+    _atomic_write(jp, candidate, live=live)
+    return 0
+
+
+def _op_fsync_file(jp: Path, args: list[str]) -> int:
+    """`fsync-file <path>` — the DURABILITY-ONLY op (plan §3.2): fsync one
+    FILE.  The bash atomic fallback path (``lib.sh journal_write``'s
+    pre-lock ceremony init) uses it after its own rename.  Touches no
+    journal content ⇒ it is NOT a journal mutation."""
+    if args:
+        _die_refused("argv", "fsync-file takes no args")
+    try:
+        fd = os.open(str(jp), os.O_RDONLY)
+    except OSError as exc:
+        _die_runtime("<fsync-file>", [str(jp)], f"cannot open for fsync: {exc}")
+    try:
+        os.fsync(fd)
+    except OSError as exc:
+        _die_runtime("<fsync-file>", [str(jp)], f"fsync failed: {exc}")
+    finally:
+        os.close(fd)
+    return 0
+
+
+def _op_fsync_dir(jp: Path, args: list[str]) -> int:
+    """`fsync-dir <dir>` — the DURABILITY-ONLY op (plan §3.2 row 1): fsync
+    a DIRECTORY so a rename into it is durable."""
+    if args:
+        _die_refused("argv", "fsync-dir takes no args")
+    try:
+        _fsync_dir(jp)
+    except OSError as exc:
+        _die_runtime("<fsync-dir>", [str(jp)], f"dir fsync failed: {exc}")
     return 0
 
 
@@ -601,6 +1047,9 @@ _OPS = {
     "unset-field": _op_unset_field,
     "clear-in-flight": _op_clear_in_flight,
     "set-previous": _op_set_previous,
+    "write": _op_write,
+    "fsync-file": _op_fsync_file,
+    "fsync-dir": _op_fsync_dir,
 }
 
 
@@ -630,6 +1079,16 @@ def main(argv: list[str]) -> int:
     # to its own journal and is allowed through. Any other caller (or
     # a crashed-owner stale lock dir) is refused exactly as before —
     # fail-closed for out-of-pipeline writes.
+    # DURABILITY-ONLY ops (fsync-file / fsync-dir) touch no journal
+    # content, so they run BEFORE the live-install fence: the bash atomic
+    # fallback path (lib.sh journal_write's pre-lock ceremony init) uses
+    # them on paths inside the live install.  A fsync is not a mutation.
+    if op in ("fsync-file", "fsync-dir"):
+        try:
+            target = Path(raw_jp).expanduser().resolve(strict=False)
+        except RuntimeError as exc:
+            _die_refused("argv", f"cannot expand path '{raw_jp}': {exc}")
+        return _OPS[op](target, argv[3:])
     try:
         jp = Path(raw_jp).expanduser().resolve(strict=False)
     except RuntimeError as exc:
@@ -644,8 +1103,10 @@ def main(argv: list[str]) -> int:
         )
     # Path must exist for the writer to have something to splice on top
     # of (the bash journal_init creates it; we expect the caller's
-    # journal_init to have run before any splice call).
-    if not jp.exists():
+    # journal_init to have run before any splice call).  EXCEPTION: the
+    # `write` op is the first-write-capable durable writer (it creates the
+    # journal) — an absent journal is legal there.
+    if not jp.exists() and op != "write":
         _die_refused(
             "missing-journal",
             f"journal at {jp} does not exist; caller must run journal_init first",

@@ -540,7 +540,13 @@ EXPECTED_RWC = {"24h": 0, "window_start": None}
 EXPECTED_COOLDOWN = None
 EXPECTED_QUARANTINED = []
 EXPECTED_PREV = "v9.9.7-after-splice"   # post-mutation; written by set-previous
-EXPECTED_HISTORY_LEN = 500
+# (upgrade-journal tear-proof slice 2a — plan §3.4): a 100 KB / 500-entry
+# journal is OVER the bounded-history byte ceiling (65 536, PRIMARY), so
+# the FIRST splice now ROTATES it (drop-oldest, the audit row last).  The
+# pin therefore asserts the NEW invariant — the non-TARGET fields stay
+# byte-identical (this pin's original intent, unchanged) AND the history
+# is within both ceilings with the audit row last — instead of the
+# pre-rotation literal 500.
 fail = []
 if list(post.keys()) != EXPECTED_KEYS:
     fail.append(f"key order mismatch: {list(post.keys())}")
@@ -556,8 +562,14 @@ if post.get("cooldown_until") != EXPECTED_COOLDOWN:
     fail.append(f"cooldown mismatch: {post.get('cooldown_until')!r}")
 if post.get("quarantined") != EXPECTED_QUARANTINED:
     fail.append(f"quarantined mismatch: {post.get('quarantined')!r}")
-if len(post.get("history", [])) != EXPECTED_HISTORY_LEN:
-    fail.append(f"history len mismatch: {len(post.get('history', []))}")
+import os as _os
+_hist = post.get("history", [])
+if not (0 < len(_hist) <= 400):
+    fail.append(f"history len outside the bounded-history contract: {len(_hist)}")
+elif not isinstance(_hist[-1], dict) or _hist[-1].get("event") != "history_rotated":
+    fail.append(f"the last history row is not the trim's audit row: {_hist[-1]!r}")
+elif _os.path.getsize(post_path) > 65536 + 1:
+    fail.append(f"the document exceeds the byte ceiling: {_os.path.getsize(post_path)}")
 if fail:
     print("MISMATCH:", "; ".join(fail))
     sys.exit(1)
