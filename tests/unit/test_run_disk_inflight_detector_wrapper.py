@@ -489,9 +489,11 @@ def test_pinned_blob_is_the_blob_head_actually_runs():
 def test_pinned_constants_are_real_and_verifiable():
     """The pinned values must match the committed detector blob (sanity).
 
-    The pinned commit is the detector commit (HEAD~1), which is an ancestor of
-    HEAD — the wrapper itself landed in the commit AFTER it, without touching
-    the detector blob.
+    The pinned commit (285632a3d) is the blob-carrying LANDING commit — an
+    ancestor of HEAD; the follow-up commit re-pointed the COMMIT pin to it
+    (a sha cannot name the commit that carries it) without touching the
+    detector blob.  The drift guard is
+    test_pinned_blob_is_the_blob_head_actually_runs (blob@HEAD == pin).
     """
     import subprocess as sp
     # the pinned commit must be an ancestor of HEAD
