@@ -56,7 +56,12 @@ KEPT_SUM_BYTES = 56_274       # ⇒ the final document is 65 502 B
 OVERHEAD_BYTES = 8_768        # the document's bytes EXCLUDING the history
 BYTE_CEILING = 65_536
 ENTRY_CEILING = 400
-AUDIT_RESERVE = 216
+# The audit row's SIZE BUDGET.  It is the probe's real size: the audit
+# row's detail names the archive it wrote, and the archive name carries
+# the 6-digit sequence (review FIX 1) ⇒ the name is 7 bytes longer than
+# the old `<ts>.json` ⇒ the probe is 223 B, not 216 B.  The reserve is
+# what the ceiling accounting subtracts, so it MUST track the probe.
+AUDIT_RESERVE = 223
 
 # the plan's instants (the span the fixture reproduces)
 TS_FIRST = "2026-11-18T04:08:22Z"
@@ -234,7 +239,7 @@ EXPECTED = {
     "rotated_bytes": ROTATED_SUM_BYTES,
     "kept_bytes": KEPT_SUM_BYTES,
     "overhead_bytes": OVERHEAD_BYTES,
-    "final_document_bytes": 65_502,
+    "final_document_bytes": 65_509,
     "archive_bytes": 109_062,
     "byte_ceiling": BYTE_CEILING,
     "entry_ceiling": ENTRY_CEILING,

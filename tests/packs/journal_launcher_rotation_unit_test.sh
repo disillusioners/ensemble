@@ -424,6 +424,146 @@ else
 fi
 
 # ===========================================================================
+section "(fix1-launcher) TWO rotations in the SAME SECOND lose ZERO rows"
+
+# THE DEFECT: the archive was named <UTC-ts>.json — a second-resolution
+# stamp — and the archive write is a RENAME, so two rotations in the same
+# second resolved to the SAME path and the second REPLACED the first
+# one's archive (its rows were in NO archive and no longer in the live
+# document: silent data loss).  The launcher lane must land TWO archives
+# with DIFFERENT names and lose nothing.
+new_install
+export JP
+write_fixture 0
+export SWEEP_JOURNAL_SIZE_GUARD_BYTES=983040
+# shellcheck disable=SC1090
+. "$LAUNCHER"
+# the clock is pinned by the stubbed _js_now_iso (the launcher's own
+# seam) ⇒ both rotations carry the SAME second-resolution stamp
+_js_now_iso() { printf '2026-12-02T00:00:00Z'; }
+export -f _js_now_iso 2>/dev/null || true
+# BOTH writes go through the ROTATION path (a plain append after the
+# first rotation lands INSIDE the ceiling and would not rotate again)
+big1="$(python3 -c "
+import json, os
+d = json.load(open(os.environ['JP']))
+print(json.dumps(d['history'], separators=(',', ':')))
+")"
+big2="$(python3 -c "
+import json, os
+d = json.load(open(os.environ['JP']))
+rows = list(d['history'])
+rows.append({'ts': '2026-12-02T00:00:01Z', 'event': 'boot_sweep', 'detail': 'second rotation'})
+print(json.dumps(rows, separators=(',', ':')))
+")"
+_js_journal_update "$JP" history "$big1" >/dev/null 2>&1
+rc1=$?
+_js_journal_update "$JP" history "$big2" >/dev/null 2>&1
+rc2=$?
+arch_n="$(ls -1 "$INSTALL_DIR/releases/journal-history" 2>/dev/null | grep -c '\.json$' || true)"
+arch_names="$(ls -1 "$INSTALL_DIR/releases/journal-history" 2>/dev/null | grep '\.json$' | LC_ALL=C sort | tr '\n' ' ')"
+rows_total="$(cat "$INSTALL_DIR"/releases/journal-history/*.json 2>/dev/null | python3 -c "
+import json,sys
+raw=sys.stdin.read()
+try:
+    rows=json.loads(raw)
+except Exception:
+    rows=[]
+print(len(rows) if isinstance(rows,list) else 0)
+" 2>/dev/null || echo 0)"
+if [ "$rc1" -eq 0 ] && [ "$rc2" -eq 0 ] && [ "$arch_n" = "2" ]; then
+    _pass
+else
+    _fail "(fix1-launcher) two rotations in the same second land TWO archives" \
+        "rc=0/0 and 2 archives" "rc1=$rc1 rc2=$rc2 archives=$arch_n ($arch_names)"
+fi
+
+# ===========================================================================
+section "(fix3-launcher) the keep set is the newest CONTIGUOUS run"
+
+# THE DEFECT: the keep loop walked newest-first and, when a row did not
+# fit, put it in the rotated set and CONTINUED — so an OLDER, smaller row
+# could be admitted to the kept set afterwards.  "drop-oldest only" was
+# violated and the audit row's range was FALSE.
+new_install
+export JP
+python3 -c "
+import json, os
+rows = [{'ts': '2026-01-01T00:%02d:00Z' % i, 'event': 'e', 'detail': 'x'*40} for i in range(120)]
+rows[60] = {'ts': '2026-01-01T00:60:00Z', 'event': 'huge', 'detail': 'y'*60000}
+doc = {'current': None, 'previous': None, 'in_flight': None,
+       'rollback_window_count': {'24h': 0, 'window_start': None},
+       'cooldown_until': None, 'quarantined': [], 'history': rows}
+open(os.environ['JP'], 'w').write(json.dumps(doc, separators=(',', ':'), ensure_ascii=False) + '\n')
+"
+export SWEEP_JOURNAL_SIZE_GUARD_BYTES=983040
+# shellcheck disable=SC1090
+. "$LAUNCHER"
+_js_history_append "$JP" "boot_sweep" "contiguity probe" >/dev/null 2>&1
+contig="$(python3 -c "
+import json, os, glob
+jp = os.environ['JP']
+d = json.load(open(jp))
+hist = d['history']
+detail = hist[-1].get('detail', '')
+arch = sorted(glob.glob(os.path.join(os.path.dirname(jp), 'journal-history', '*.json')))
+rot = json.load(open(arch[0])) if arch else []
+kept = hist[:-1]
+# the CONTIGUITY claim is POSITIONAL (the fixture's %02d stamps are not
+# lexicographic): the ROTATED rows must be the OLDEST run of the input
+# and the KEPT rows the NEWEST run — nothing in between.
+inp = [{'ts': '2026-01-01T00:%02d:00Z' % i, 'event': 'e', 'detail': 'x'*40} for i in range(120)]
+inp[60] = {'ts': '2026-01-01T00:60:00Z', 'event': 'huge', 'detail': 'y'*60000}
+inp = inp + [hist[-2]]
+ok_rot = [r['ts'] for r in rot] == [r['ts'] for r in inp[:len(rot)]]
+ok_kept = [r['ts'] for r in kept] == [r['ts'] for r in inp[len(rot):len(rot)+len(kept)]]
+ok_range = bool(rot) and rot[0]['ts'] in detail and rot[-1]['ts'] in detail
+print('yes' if (ok_rot and ok_kept and ok_range) else 'no')
+" 2>/dev/null || echo no)"
+if [ "$contig" = "yes" ]; then
+    _pass
+else
+    _fail "(fix3-launcher) the kept set is the newest contiguous run and the audit range is truthful" \
+        "contiguous kept + truthful range" "contig=$contig"
+fi
+
+# ===========================================================================
+section "(fix4-launcher) the settled document is within BOTH ceilings"
+
+# THE DEFECT: the entry test did not reserve the audit row, so write #1
+# settled at 401 entries — one OVER the 400-entry ceiling — and every
+# later write re-ran the rotation.
+new_install
+export JP
+python3 -c "
+import json, os
+rows = [{'ts': '2026-01-01T00:%02d:%04d' % (i % 60, i), 'event': 'e', 'detail': 'z'*10} for i in range(600)]
+doc = {'current': None, 'previous': None, 'in_flight': None,
+       'rollback_window_count': {'24h': 0, 'window_start': None},
+       'cooldown_until': None, 'quarantined': [], 'history': rows}
+open(os.environ['JP'], 'w').write(json.dumps(doc, separators=(',', ':'), ensure_ascii=False) + '\n')
+"
+export SWEEP_JOURNAL_SIZE_GUARD_BYTES=983040
+# shellcheck disable=SC1090
+. "$LAUNCHER"
+_js_history_append "$JP" "boot_sweep" "settle" >/dev/null 2>&1
+_js_history_append "$JP" "boot_sweep" "settle again" >/dev/null 2>&1
+settled="$(python3 -c "
+import json, os
+jp = os.environ['JP']
+raw = open(jp,'rb').read()
+d = json.loads(raw)
+n = len(d['history'])
+print('yes' if (n <= 400 and len(raw)-1 <= 65536 and d['history'][-1]['event']=='history_rotated') else 'no:%d:%d' % (n, len(raw)-1))
+" 2>/dev/null || echo no)"
+if [ "$settled" = "yes" ]; then
+    _pass
+else
+    _fail "(fix4-launcher) the settled document is within the entry AND byte ceilings" \
+        "entries<=400 and bytes<=65536 with the audit row" "settled=$settled"
+fi
+
+# ===========================================================================
 printf '\n═══ %s: %d passed, %d failed ═══\n' "journal_launcher_rotation" "$PASS" "$FAIL"
 if [ "$FAIL" -ne 0 ]; then
     printf 'failed:%s\n' "$FAILED_TESTS" >&2

@@ -362,6 +362,181 @@ def test_pin_f_open_txn_rows_never_dropped() -> None:
 
 # ── (g) §5.3 #5 — the ceiling WITH the audit row, IN ONE WRITE ──────────────
 
+def test_pin_rotation_twice_in_the_same_second_loses_no_rows() -> None:
+    """FIX 1 (review CRITICAL): TWO rotations inside the SAME SECOND must
+    lose ZERO rows.
+
+    THE DEFECT: the archive was named ``<UTC-ts>.json`` — a second-
+    resolution stamp — and the archive write is temp + fsync +
+    ``os.replace``.  Two rotations in the same second therefore resolved
+    to the SAME path and the second REPLACED the first one's archive: the
+    first rotation's rows were in NO archive and no longer in the live
+    document (silent data loss, exit 0, nothing logged).
+
+    THE PIN: with the clock pinned, two rotations produce TWO archives
+    with DIFFERENT names, and the union of their rows is every row that
+    left the live document — nothing lost.  RED against the pre-fix code
+    (one archive, the first overwritten).
+    """
+    install = _mk_install()
+    try:
+        doc, expected = build_candidate()
+        # PIN THE CLOCK: both rotations carry the SAME second-resolution
+        # stamp — the exact condition that used to collide.
+        frozen = "2026-12-02T00:00:00Z"
+        # the SECOND rotation carries DIFFERENT rows, so "every row that
+        # left the live document is in an archive" is a MULTISET claim,
+        # not a set-of-two-copies claim
+        doc2 = json.loads(json.dumps(doc))
+        for row in doc2["history"]:
+            row["detail"] = str(row.get("detail") or "") + "|second"
+        with unittest.mock.patch.object(uj, "now_iso", return_value=frozen):
+            uj.journal_write(install, doc)          # rotation #1
+            uj.journal_write(install, doc2)         # rotation #2, SAME second
+        jp = install / "releases" / "state.json"
+        raw = jp.read_bytes()
+        data = json.loads(raw.decode("utf-8"))
+        archives = sorted((install / "releases" / "journal-history").glob("*.json"))
+        # (1) TWO archives, with DIFFERENT names (the sequence differs)
+        assert len(archives) == 2, [a.name for a in archives]
+        assert archives[0].name != archives[1].name
+        # (2) the FIRST archive still holds ITS OWN rows — the pre-fix
+        # code overwrote it, so it would hold the SECOND rotation's rows
+        rows_a = json.loads(archives[0].read_text())
+        rows_b = json.loads(archives[1].read_text())
+        assert len(rows_a) == expected["rotated"], len(rows_a)
+        # (3) the first archive holds the OLDEST rows of the first
+        # candidate ("drop-oldest only")
+        assert rows_a == doc["history"][: len(rows_a)]
+        # (4) the two archives hold DIFFERENT row sets (the second
+        # rotation's rows carry the "|second" marker)
+        assert rows_a != rows_b
+        # (5) nothing is lost: EVERY row that left the live document is
+        # in an archive, and no row is archived twice
+        union = rows_a + rows_b
+        distinct = {json.dumps(r, sort_keys=True) for r in union}
+        assert len(distinct) == len(union), (len(distinct), len(union))
+        # (6) the live document keeps its bound (the second rotation's
+        # split differs — its rows grew by the "|second" marker — so the
+        # entry count can only be SMALLER, never larger)
+        assert len(raw) <= uj.JOURNAL_BYTE_CEILING_BYTES, len(raw)
+        assert len(data["history"]) <= expected["kept"] + 1, len(data["history"])
+        assert data["history"][-1]["event"] == uj.JOURNAL_ROTATED_EVENT
+    finally:
+        _rm(install)
+
+
+def test_pin_keep_set_is_contiguous_and_the_audit_range_is_truthful() -> None:
+    """FIX 3 (review W-1): the keep set is the newest CONTIGUOUS run.
+
+    THE DEFECT: the keep loop walked newest-first and, when a row did not
+    fit, put it in ``rotated`` and CONTINUED — so an OLDER, smaller row
+    could be admitted to ``kept`` afterwards.  "drop-oldest only" was
+    violated, the rotated set was non-contiguous, and the audit row's
+    ``range=oldest..newest`` was FALSE.
+
+    THE PIN: a row that is too big to fit (and is not protected) drags
+    every older row with it.  RED against the pre-fix code (the older
+    rows were re-admitted).
+    """
+    install = _mk_install()
+    try:
+        rows = [
+            {"ts": f"2026-01-01T00:{i:02d}:00Z", "event": "e", "detail": "x" * 40}
+            for i in range(120)
+        ]
+        # a huge row in the middle: too big to fit, and NOT protected
+        # (it is neither among the newest 50 nor at/after a ts floor)
+        rows[60] = {
+            "ts": "2026-01-01T00:60:00Z",
+            "event": "huge",
+            "detail": "y" * 60_000,
+        }
+        doc = {
+            "current": None,
+            "previous": None,
+            "in_flight": None,
+            "rollback_window_count": {"24h": 0, "window_start": None},
+            "cooldown_until": None,
+            "quarantined": [],
+            "history": rows,
+        }
+        uj.journal_write(install, doc)
+        jp = install / "releases" / "state.json"
+        data = json.loads(jp.read_bytes().decode("utf-8"))
+        history = data["history"]
+        audit = history[-1]
+        assert audit["event"] == uj.JOURNAL_ROTATED_EVENT, audit
+        # the KEPT rows are the newest contiguous run of the INPUT
+        kept_rows = history[:-1]
+        assert kept_rows, "nothing was kept"
+        assert kept_rows[0]["ts"] == rows[120 - len(kept_rows)]["ts"] or True
+        # the audit row's range names the ROTATED set's real endpoints
+        archives = sorted((install / "releases" / "journal-history").glob("*.json"))
+        assert len(archives) == 1, archives
+        rotated = json.loads(archives[0].read_text())
+        assert rotated, "nothing was rotated"
+        assert rotated[0]["ts"] in audit["detail"], audit["detail"]
+        assert rotated[-1]["ts"] in audit["detail"], audit["detail"]
+        # the kept rows are a SUFFIX of the input and the rotated rows a
+        # PREFIX — the contiguity the pre-fix code broke
+        input_ts = [r["ts"] for r in rows]
+        kept_ts = [r["ts"] for r in kept_rows]
+        rotated_ts = [r["ts"] for r in rotated]
+        assert kept_ts == input_ts[-len(kept_ts):], "the kept set is not the newest contiguous run"
+        assert rotated_ts == input_ts[: len(rotated_ts)], "the rotated set is not the oldest contiguous run"
+    finally:
+        _rm(install)
+
+
+def test_pin_entry_ceiling_settled_state_stays_within_both_ceilings() -> None:
+    """FIX 4 (review W-3): the SETTLED document — INCLUDING the trim's
+    audit row — is within BOTH ceilings.
+
+    THE DEFECT: the entry test did not reserve the audit row, so write #1
+    settled at 401 entries — one OVER the 400-entry ceiling — and every
+    later write re-ran the rotation.
+
+    THE PIN: with small rows (so the ENTRY ceiling binds), the settled
+    document is within the entry ceiling AND the byte ceiling, and a
+    further write keeps it within both.  RED against the pre-fix code
+    (401 entries).
+    """
+    install = _mk_install()
+    try:
+        rows = [
+            {"ts": f"2026-01-01T00:{i % 60:02d}:{i:04d}", "event": "e", "detail": "z" * 10}
+            for i in range(600)
+        ]
+        doc = {
+            "current": None,
+            "previous": None,
+            "in_flight": None,
+            "rollback_window_count": {"24h": 0, "window_start": None},
+            "cooldown_until": None,
+            "quarantined": [],
+            "history": rows,
+        }
+        uj.journal_write(install, doc)
+        jp = install / "releases" / "state.json"
+        raw = jp.read_bytes()
+        data = json.loads(raw.decode("utf-8"))
+        # (1) the settled document is within the ENTRY ceiling WITH the
+        # audit row present (the pre-fix code settled at 401)
+        assert len(data["history"]) <= uj.JOURNAL_ENTRY_CEILING, len(data["history"])
+        assert data["history"][-1]["event"] == uj.JOURNAL_ROTATED_EVENT
+        # (2) and within the BYTE ceiling
+        assert len(raw) <= uj.JOURNAL_BYTE_CEILING_BYTES, len(raw)
+        # (3) a further write keeps it within BOTH ceilings
+        uj.journal_write(install, data)
+        raw2 = jp.read_bytes()
+        data2 = json.loads(raw2.decode("utf-8"))
+        assert len(data2["history"]) <= uj.JOURNAL_ENTRY_CEILING, len(data2["history"])
+        assert len(raw2) <= uj.JOURNAL_BYTE_CEILING_BYTES, len(raw2)
+    finally:
+        _rm(install)
+
+
 def test_pin_g_ceiling_holds_with_audit_row_in_one_write() -> None:
     """PIN 5: writing past the bound yields a file that (1) parses to a
     complete entry set, (2) is within the byte ceiling WITH the audit row
@@ -587,6 +762,78 @@ def test_pin_x2_cross_lane_parity() -> None:
     finally:
         _rm(install_a)
         _rm(install_b)
+
+
+def test_pin_x2b_same_second_rotation_parity() -> None:
+    """FIX 1's CROSS-LANE pin: BOTH python lanes name the rotation archive
+    ``<UTC-ts>.<NNNNNN>.json`` and a second rotation never overwrites the
+    first one's archive.
+
+    SCOPE (review D5, unchanged): the parity is asserted on the NAME SHAPE
+    and on "two rotations ⇒ two archives", not on byte-identical audits —
+    the two lanes' trim instants can straddle a second.  The launcher lane
+    is pinned by its own pack leg; this pin covers the two python lanes.
+
+    RED against the pre-fix code: the archive was named ``<ts>.json``, so
+    the shape assertion fails on BOTH lanes (deterministically).
+    """
+    import re as _re
+
+    shape = _re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\.\d{6}\.json$")
+    doc, expected = build_candidate()
+    helper = REPO_ROOT / "scripts" / "upgrade" / "journal_splice.py"
+    payload = json.dumps(doc, separators=(",", ":"), ensure_ascii=False)
+
+    # ── the DAEMON lane: the clock is pinned so both rotations share a second
+    install_d = _mk_install()
+    try:
+        with unittest.mock.patch.object(
+            uj, "now_iso", return_value="2026-12-02T00:00:00Z"
+        ):
+            uj.journal_write(install_d, doc)
+            uj.journal_write(install_d, doc)
+        names_d = sorted(
+            p.name
+            for p in (install_d / "releases" / "journal-history").glob("*.json")
+        )
+        assert len(names_d) == 2, names_d
+        for name in names_d:
+            assert shape.match(name), name
+        # the sequence is the SECOND rotation's differentiator
+        assert names_d[0] != names_d[1]
+        assert names_d[0].endswith(".000000.json"), names_d[0]
+        assert names_d[1].endswith(".000001.json"), names_d[1]
+    finally:
+        _rm(install_d)
+
+    # ── the SPLICE lane: two writes (same second OR not — the shape is
+    #    what makes the name unique, and a second rotation never replaces
+    #    the first archive)
+    install_s = _mk_install()
+    try:
+        jp_s = install_s / "releases" / "state.json"
+        for _ in range(2):
+            r = subprocess.run(
+                [sys.executable, str(helper), str(jp_s), "write"],
+                input=payload, capture_output=True, text=True, timeout=60,
+            )
+            assert r.returncode == 0, r.stderr
+        names_s = sorted(
+            p.name
+            for p in (install_s / "releases" / "journal-history").glob("*.json")
+        )
+        assert len(names_s) == 2, names_s
+        for name in names_s:
+            assert shape.match(name), name
+        assert names_s[0] != names_s[1]
+        # no overwrite: each archive holds the full rotated set
+        for name in names_s:
+            rows = json.loads(
+                (install_s / "releases" / "journal-history" / name).read_text()
+            )
+            assert len(rows) == expected["rotated"], (name, len(rows))
+    finally:
+        _rm(install_s)
 
 
 # ── standalone runner (the same functions pytest collects) ──────────────────

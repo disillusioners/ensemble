@@ -449,6 +449,51 @@ JOURNAL_AUDIT_RESERVE_BYTES = 216
 JOURNAL_PROTECTED_NEWEST_ROWS = 50
 JOURNAL_ROTATED_EVENT = "history_rotated"
 JOURNAL_ARCHIVE_DIRNAME = "journal-history"
+# The archive SEQUENCE bound (review FIX 1) — the daemon lane's twin.
+JOURNAL_ARCHIVE_SEQ_MAX = 1000
+
+
+def _reserve_archive_path(arch_dir: Path, ts: str) -> Path:
+    """RESERVE a UNIQUE archive path for this rotation (review FIX 1).
+
+    THE DEFECT THIS FIXES: the archive was named ``<UTC-ts>.json`` — a
+    SECOND-resolution stamp.  Two rotations inside the same second
+    resolved to the SAME path, and the archive write is temp + fsync +
+    ``os.replace`` ⇒ the second rotation REPLACED the first one's
+    archive (silent data loss: those rows were in no archive and no
+    longer in the live document).
+
+    THE SHAPE: ``<UTC-ts>.<NNNNNN>.json`` — the second-resolution stamp
+    (UNCHANGED) plus a fixed-width zero-padded sequence, so the
+    "newest by name" selectors (pure lexical sorts) keep ordering the
+    archives by rotation time.
+
+    THE RESERVATION: the name is claimed with an EXCLUSIVE create
+    (``O_CREAT | O_EXCL``) — two lanes rotating in the same second
+    cannot claim the same name; the loser takes the next sequence.
+    """
+    for seq in range(JOURNAL_ARCHIVE_SEQ_MAX):
+        candidate = arch_dir / f"{ts}.{seq:06d}.json"
+        try:
+            fd = os.open(
+                str(candidate), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
+            )
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            raise _ArchiveFailed(
+                f"journal rotation archive directory UNUSABLE at {arch_dir}: "
+                f"{exc} — the trim is ABORTED and the live document is left "
+                "byte-identical"
+            ) from exc
+        else:
+            os.close(fd)
+            return candidate
+    raise _ArchiveFailed(
+        f"journal rotation could not claim a unique archive name under "
+        f"{arch_dir} for {ts} (tried {JOURNAL_ARCHIVE_SEQ_MAX} sequences) — "
+        "the trim is ABORTED and the live document is left byte-identical"
+    )
 
 
 def _now_iso() -> str:
@@ -523,6 +568,9 @@ def _plan_rotation(
     kept_bytes = 0
     rotated: list[dict[str, Any]] = []
     reason = ""
+    # THE ROTATING FLAG (review W-1) — once set, every OLDER row is
+    # rotated (the keep set stays the newest contiguous run).
+    rotating = False
     for idx in range(total - 1, -1, -1):
         row = rows[idx]
         size = _compact_bytes(row)
@@ -534,16 +582,32 @@ def _plan_rotation(
             kept.append(row)
             kept_bytes += size
             continue
+        if rotating:
+            # THE ROTATING FLAG (review W-1): once a row is rotated, EVERY
+            # older row is rotated too.  The keep set is therefore the
+            # newest CONTIGUOUS run that fits — "drop-oldest only" holds,
+            # the rotated set is contiguous, and the audit row's
+            # range=oldest..newest is TRUE.
+            rotated.append(row)
+            continue
         trial_rows = len(kept) + 1
         trial_bytes = overhead_bytes + 2 + kept_bytes + size + (trial_rows - 1)
         if (
             trial_bytes + 1 + audit_reserve <= JOURNAL_BYTE_CEILING_BYTES
-            and trial_rows <= JOURNAL_ENTRY_CEILING
+            # the AUDIT ROW is reserved in the entry test (review W-3):
+            # the settled document is kept+1 entries, so the trial must
+            # leave room for the audit row it is about to append.  Without
+            # the reservation the settled state lands at 401 entries and
+            # EVERY later write re-runs the rotation (rotating one row per
+            # write — the churn that is also the archive-name collision
+            # mechanism).
+            and trial_rows + 1 <= JOURNAL_ENTRY_CEILING
         ):
             kept.append(row)
             kept_bytes += size
             continue
         rotated.append(row)
+        rotating = True
         if not reason:
             reason = (
                 "byte-ceiling(65536)"
@@ -618,6 +682,27 @@ def _write_bytes_durably(path: Path, payload: bytes) -> None:
         )
 
 
+class _ArchiveFailed(RuntimeError):
+    """The rotation archive could not be written ⇒ the trim is ABORTED
+    and the live document is left byte-identical (the daemon lane's twin
+    is ``JournalArchiveFailed``)."""
+
+
+def _release_archive_reservation(rotation: dict[str, Any] | None) -> None:
+    """Drop the archive this rotation reserved (or wrote) when the write
+    did NOT land (review FIX 5) — the rows are still live, so an archive
+    claiming they were rotated would mislead the R-ARCH rung."""
+    if not rotation:
+        return
+    path = rotation.get("archive_path")
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _write_archive(path: Path, rows: list[dict[str, Any]]) -> int:
     """Write the ROTATED rows to the archive (plan §3.4) — the SAME
     discipline as the journal, and BEFORE any row leaves the live document.
@@ -664,8 +749,21 @@ def _apply_rotation(
     ):
         return data, None
     trim_ts = _now_iso()
-    archive_rel = f"releases/{JOURNAL_ARCHIVE_DIRNAME}/{trim_ts}.json"
-    archive_path = jp.parent / JOURNAL_ARCHIVE_DIRNAME / f"{trim_ts}.json"
+    # THE ARCHIVE NAME IS RESERVED (review FIX 1) — unique per rotation,
+    # so two rotations in the same second never overwrite each other's
+    # archive.  The name is part of the audit row, so it must be settled
+    # BEFORE the candidate is built.
+    arch_dir = jp.parent / JOURNAL_ARCHIVE_DIRNAME
+    try:
+        arch_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise _ArchiveFailed(
+            f"journal rotation archive directory UNUSABLE at {arch_dir}: "
+            f"{exc} — the trim is ABORTED and the live document is left "
+            "byte-identical"
+        ) from exc
+    archive_path = _reserve_archive_path(arch_dir, trim_ts)
+    archive_rel = f"releases/{JOURNAL_ARCHIVE_DIRNAME}/{archive_path.name}"
     in_flight = data.get("in_flight")
     protect_floor = None
     if isinstance(in_flight, dict):
@@ -698,14 +796,20 @@ def _apply_rotation(
         archive_rel=archive_rel,
         reason=reason or "byte-ceiling(65536)",
     )
-    archive_bytes = _write_archive(archive_path, rotated)
+    # THE ARCHIVE IS WRITTEN LATER — by the caller, AFTER the candidate is
+    # VALIDATED and BEFORE the rename (review FIX 5 / W-12).  Writing it
+    # here would leave an ORPHAN archive whenever the candidate is
+    # refused: a later reader would believe those rows were rotated while
+    # they are still live.
     new_data = dict(data)
     new_data["history"] = kept + [audit_row]
     info = {
         "rotated": len(rotated),
         "kept": len(kept),
         "archive": archive_rel,
-        "archive_bytes": archive_bytes,
+        "archive_bytes": None,
+        "archive_path": archive_path,
+        "archive_rows": rotated,
         "reason": reason or "byte-ceiling(65536)",
         "oldest_rotated": oldest_rotated,
         "newest_rotated": newest_rotated,
@@ -795,12 +899,28 @@ def _atomic_write(jp: Path, payload: dict[str, Any], *, live: dict[str, Any] | N
     jp.parent.mkdir(parents=True, exist_ok=True)
     # ── TRIM (§3.4) — archive-first, inside the write path ──
     payload, rotation = _apply_rotation(jp, payload)
-    # ── VALIDATE (§3.3) — the candidate is checked BEFORE the rename ──
-    serialized = _compact_json(payload) + "\n"
-    _validate_candidate(serialized, live=live, rotation=rotation)
+    try:
+        # ── VALIDATE (§3.3) — the candidate is checked BEFORE the rename ──
+        serialized = _compact_json(payload) + "\n"
+        _validate_candidate(serialized, live=live, rotation=rotation)
+        # ── THE ARCHIVE (review FIX 5 / W-12) — AFTER the validation,
+        # BEFORE the rename.  A refusal above never lands an archive (no
+        # orphan archive whose rows are still live); an archive failure
+        # here leaves the live document BYTE-IDENTICAL.
+        if rotation is not None:
+            _write_archive(rotation["archive_path"], rotation["archive_rows"])
+    except BaseException:
+        _release_archive_reservation(rotation)
+        raise
     payload_bytes = serialized.encode("utf-8")
     # ── RENAME (§3.2) — tmp → byte-count → fsync(tmp) → rename → fsync(dir) ──
-    _write_bytes_durably(jp, payload_bytes)
+    try:
+        _write_bytes_durably(jp, payload_bytes)
+    except BaseException:
+        # the archive landed but the JOURNAL did not ⇒ those rows are
+        # still live ⇒ the archive must not claim they were rotated.
+        _release_archive_reservation(rotation)
+        raise
 
 
 # ── Op handlers (single point of truth per op) ──────────────────────────────

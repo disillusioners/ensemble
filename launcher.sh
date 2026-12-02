@@ -1408,7 +1408,7 @@ _js_root_keys() {
     return 0
 }
 
-# _js_journal_write <path> <json> [live_json] [rotated]
+# _js_journal_write <path> <json> [live_json] [rotated] [archive_tmp] [archive_path]
 # ATOMIC + VALIDATED (D4 / plan §3.3 + §3.2 rows 5-6 + row 9): temp file in
 # the same dir + mv -f, with VALIDATE-BEFORE-PROMOTE and a pure-shell
 # byte-count check.  ⛔ NO fsync, NO `sync`, NO `dd conv=fsync`, NO python —
@@ -1433,10 +1433,22 @@ _js_root_keys() {
 # is left in its place.
 _js_journal_write() {
     local jp="$1" json="$2" live_json="${3:-}" rotated="${4:-0}"
+    local arch_tmp="${5:-}" arch_path="${6:-}"
     local tmp nbytes want verdict rc=0 hist_new hist_live nb_new nb_live
+    # THE ARCHIVE RENAME IS DEFERRED (review FIX 5 / W-12): the archive
+    # tmp is renamed into place only AFTER the candidate is validated and
+    # BEFORE the journal's rename.  On any refusal both the archive tmp
+    # and the reserved (empty) archive path are removed — the rows are
+    # still live, so no archive may claim they were rotated.
+    _js_archive_drop() {
+        [ -n "$arch_tmp" ] && rm -f "$arch_tmp" 2>/dev/null
+        [ -n "$arch_path" ] && rm -f "$arch_path" 2>/dev/null
+        return 0
+    }
     # ── VALIDATE-BEFORE-PROMOTE (§3.3) ──
     verdict="$(_js_verdict_of_content "$json")"
     if [ "$verdict" != "ok" ]; then
+        _js_archive_drop
         _log "WARN: journal write REFUSED — $jp: the candidate's verdict is '$verdict' (not 'ok') — a torn, trailing-bytes or mid-string-truncated candidate is NEVER promoted (§3.3 predicates 1/3/4); the live journal is left byte-identical"
         return 1
     fi
@@ -1452,6 +1464,7 @@ _js_journal_write() {
         if [ "$crc" -ne 0 ] || [ "$lrc" -ne 0 ]; then
             # the scan was UNAVAILABLE ⇒ the predicate is UNKNOWN ⇒ never
             # a write target (the file's rc-2 convention)
+            _js_archive_drop
             _log "WARN: journal write REFUSED — $jp: the root-key scan is UNAVAILABLE (awk rc=$_JS_LAST_AWK_RC) — the key-set predicate is UNKNOWN; the live journal is left byte-identical"
             return 1
         fi
@@ -1464,6 +1477,7 @@ _js_journal_write() {
             esac
         done <<<"$keys_live"
         if [ -n "$missing" ]; then
+            _js_archive_drop
             _log "WARN: journal write REFUSED — $jp: the candidate dropped the top-level key(s)$missing (a dropped field is a bad splice — §3.3 predicate 2); the live journal is left byte-identical"
             return 1
         fi
@@ -1479,6 +1493,7 @@ _js_journal_write() {
             case "$nb_new" in ''|*[!0-9]*) nb_new=0 ;; esac
             case "$nb_live" in ''|*[!0-9]*) nb_live=0 ;; esac
             if [ "$nb_new" -lt "$nb_live" ]; then
+                _js_archive_drop
                 _log "WARN: journal write REFUSED — $jp: the candidate's history (${nb_new}B) is SHORTER than the live journal's (${nb_live}B) — a size collapse ⇒ a truncated extraction is never promoted (§3.3 predicate 2); the live journal is left byte-identical"
                 return 1
             fi
@@ -1491,6 +1506,7 @@ _js_journal_write() {
     tmp="$jp.tmp.$$.$BASHPID.$RANDOM"
     if ! printf '%s\n' "$json" > "$tmp" 2>/dev/null; then
         rm -f "$tmp" 2>/dev/null
+        _js_archive_drop
         return 1
     fi
     # row 6: the byte-count check — the bytes that landed must equal the
@@ -1501,11 +1517,30 @@ _js_journal_write() {
     case "$nbytes" in ''|*[!0-9]*) nbytes=0 ;; esac
     if [ "$nbytes" -ne "$want" ] || [ "$want" -eq 0 ]; then
         rm -f "$tmp" 2>/dev/null
+        _js_archive_drop
         _log "WARN: journal write REFUSED — $jp: short write (${nbytes} of ${want} bytes landed in the temp); the live journal is left byte-identical"
         return 1
     fi
+    # ── THE ARCHIVE, THEN THE JOURNAL (review FIX 5 / W-12) ──
+    # The archive is renamed into place AFTER the validation and BEFORE
+    # the journal's own rename: the archive is written before any row
+    # leaves the live document, and a refusal above never lands one.  If
+    # the archive rename FAILS the journal is NOT renamed ⇒ the live
+    # document stays byte-identical.
+    if [ -n "$arch_tmp" ] && [ -n "$arch_path" ]; then
+        if ! mv -f "$arch_tmp" "$arch_path" 2>/dev/null; then
+            rm -f "$arch_tmp" 2>/dev/null
+            rm -f "$tmp" 2>/dev/null
+            rm -f "$arch_path" 2>/dev/null
+            _log "WARN: journal write REFUSED — $jp: the rotation archive rename into $arch_path FAILED — the trim is ABORTED and the live document stays byte-identical"
+            return 1
+        fi
+    fi
     if ! mv -f "$tmp" "$jp" 2>/dev/null; then
         rm -f "$tmp" 2>/dev/null
+        # the archive landed but the JOURNAL did not ⇒ those rows are
+        # still live ⇒ the archive must not claim they were rotated.
+        rm -f "$arch_path" 2>/dev/null
         return 1
     fi
     return 0
@@ -1547,6 +1582,12 @@ _js_journal_write() {
 _js_journal_update() {
     local jp="$1" field="$2" raw="$3" json rest head out="" tail rc=0 arc=0
     local final_hist rrc=0 rotated=0
+    # THE ROTATION'S ARCHIVE IDENTITY (review FIX 1 + FIX 5): the trim
+    # instant and a UNIQUELY named archive, reserved here (the caller —
+    # the rotate function runs in a command substitution, so it cannot
+    # hand a name back) and renamed into place only AFTER the candidate
+    # is validated.
+    local rot_T="" rot_archdir="" rot_archpath="" rot_archtmp="" rot_seq=0 rot_seq_s=""
     _js_awk_rc_begin
     json="$(_js_journal_read "$jp")" || rc=$?
     _js_awk_rc_end
@@ -1731,19 +1772,47 @@ _js_journal_update() {
         case "$head_b" in ''|*[!0-9]*) head_b=0 ;; esac
         case "$tail_b" in ''|*[!0-9]*) tail_b=0 ;; esac
         overhead=$((head_b + 2 + tail_b))
+        # ── THE UNIQUE ARCHIVE NAME (review FIX 1) ──
+        # The name is <UTC-ts>.<NNNNNN>.json: the second-resolution stamp
+        # (UNCHANGED) plus a fixed-width zero-padded sequence, so two
+        # rotations in the SAME SECOND never share a path — the archive
+        # write is a RENAME, so a shared path would REPLACE the earlier
+        # archive (its rows would be in NO archive and no longer in the
+        # live document: SILENT DATA LOSS).  The name is claimed with an
+        # EXCLUSIVE create (noclobber) so two lanes cannot claim it.
+        rot_T="$(_js_now_iso)"
+        rot_archdir="$(dirname "$jp")/journal-history"
+        if ! mkdir -p "$rot_archdir" 2>/dev/null; then
+            _log "WARN: journal update refused — $jp: the rotation archive directory $rot_archdir is UNUSABLE (mkdir failed): the trim is aborted and the live document stays byte-identical"
+            return 1
+        fi
+        rot_seq=0
+        while :; do
+            rot_seq_s="$(printf '%06d' "$rot_seq")"
+            rot_archpath="$rot_archdir/$rot_T.$rot_seq_s.json"
+            if ( set -C; : > "$rot_archpath" ) 2>/dev/null; then break; fi
+            rot_seq=$((rot_seq + 1))
+            if [ "$rot_seq" -ge 1000 ]; then
+                _log "WARN: journal update refused — $jp: no unique archive name for $rot_T under $rot_archdir: the trim is aborted and the live document stays byte-identical"
+                return 1
+            fi
+        done
+        rot_archtmp="$rot_archpath.tmp.$$.$BASHPID.$RANDOM"
         rrc=0
-        final_hist="$(_js_journal_rotate_history "$jp" "$json" "$overhead" "$raw")" || rrc=$?
+        final_hist="$(_js_journal_rotate_history "$jp" "$json" "$overhead" "$raw" "$rot_T" "$rot_archpath" "$rot_archtmp")" || rrc=$?
         case "$rrc" in
             0)
                 raw="$final_hist"
                 rotated=1
                 ;;
-            1) : ;;   # within both ceilings — nothing to rotate
+            1) rm -f "$rot_archpath" 2>/dev/null ;;   # within both ceilings — nothing to rotate
             2)
+                rm -f "$rot_archpath" "$rot_archtmp" 2>/dev/null
                 _log "WARN: journal update refused — $jp: the rotation machinery is UNAVAILABLE (rc=2); the journal is left untouched"
                 return 1
                 ;;
             *)
+                rm -f "$rot_archpath" "$rot_archtmp" 2>/dev/null
                 _log "WARN: journal update refused — $jp: the rotation's archive did NOT land (rc=$rrc) — the trim is ABORTED and the live document stays byte-identical (never remove rows whose archive did not land)"
                 return 1
                 ;;
@@ -1751,7 +1820,17 @@ _js_journal_update() {
     fi
     out="$head: $raw$tail"
     [ -n "$out" ] || return 1
-    _js_journal_write "$jp" "$out" "$json" "$rotated"
+    # The archive tmp+path ride along ONLY when a rotation actually
+    # happened: the write renames the archive into place AFTER the
+    # candidate is validated and BEFORE the journal's own rename (review
+    # FIX 5 / W-12).  With no rotation there is no archive to rename —
+    # passing an empty pair would make the write refuse (the tmp does
+    # not exist), so the pair is cleared here.
+    if [ "$rotated" != "1" ]; then
+        rot_archtmp=""
+        rot_archpath=""
+    fi
+    _js_journal_write "$jp" "$out" "$json" "$rotated" "$rot_archtmp" "$rot_archpath"
 }
 
 # _js_journal_rotate_history <jp> <live_json> <overhead> <new_hist_value>
@@ -1798,7 +1877,18 @@ _js_journal_rotate_history() {
     # $3 = the candidate's overhead in bytes (the header's INPUT block is
     #      the ONE authoritative statement of its provenance — review D3)
     # $4 = the candidate history value.
+    # $5 = the trim instant T  ·  $6 = the RESERVED archive path
+    # $7 = the archive temp path.
+    # WHY THE CALLER PASSES THEM (review FIX 1 + FIX 5): the archive NAME
+    # must be unique per rotation (a second-resolution stamp alone lets
+    # two rotations in the same second share a path ⇒ the archive write
+    # REPLACES the earlier archive ⇒ silent data loss), and the archive
+    # RENAME must happen AFTER the candidate is validated (review W-12:
+    # renaming it here would leave an ORPHAN archive whenever the
+    # candidate is refused — a later reader would believe those rows were
+    # rotated while they are still live).  The caller owns both.
     local jp="$1" live_json="$2" overhead="$3" new_hist="$4"
+    local T="$5" archpath="$6" archtmp="$7"
     local rc=0 floor floor_json final
     case "$overhead" in ''|*[!0-9]*) overhead=0 ;; esac
     floor_json="$(_js_json_sub "$live_json" "in_flight" 2>/dev/null)" || floor_json=""
@@ -1807,14 +1897,8 @@ _js_journal_rotate_history() {
         floor="$(_js_json_field "$floor_json" "started_at" 2>/dev/null)"
     fi
     case "$floor" in ''|null) floor="" ;; esac
-    local T archdir archpath archtmp
-    # the trim instant T — FIXED BEFORE the candidate is built (the audit
-    # row names the archive it wrote; a completion-time stamp would be
-    # circular)
-    T="$(_js_now_iso)"
-    archdir="$(dirname "$jp")/journal-history"
-    archpath="$archdir/$T.json"
-    archtmp="$archpath.tmp.$$.$BASHPID.$RANDOM"
+    local archdir
+    archdir="$(dirname "$archpath")"
     if ! mkdir -p "$archdir" 2>/dev/null; then
         _log "WARN: journal rotation ABORTED — $archdir is UNUSABLE (mkdir failed): the trim is aborted and the live document stays byte-identical (never remove rows whose archive did not land)"
         return 3
@@ -1841,7 +1925,9 @@ _js_journal_rotate_history() {
     # the worst-case instants (20 chars each — the house ISO form) so the
     # probe's range segment is an upper bound too
     local TS_FIRST_GUESS="0000-00-00T00:00:00Z" TS_LAST_GUESS="0000-00-00T00:00:00Z"
-    probe="{\"ts\":\"$T\",\"event\":\"history_rotated\",\"detail\":\"dropped=000; range=$TS_FIRST_GUESS..$TS_LAST_GUESS; archive=releases/journal-history/$T.json; reason=byte-ceiling(65536)\"}"
+    # the probe names the ARCHIVE it wrote (the sequence-suffixed name) —
+    # the reserve must cover the audit row as it is actually written
+    probe="{\"ts\":\"$T\",\"event\":\"history_rotated\",\"detail\":\"dropped=000; range=$TS_FIRST_GUESS..$TS_LAST_GUESS; archive=releases/journal-history/$(basename "$archpath"); reason=byte-ceiling(65536)\"}"
     audit_reserve="$(printf '%s' "$probe" | wc -c | tr -d '[:space:]')" || audit_reserve=216
     case "$audit_reserve" in ''|*[!0-9]*) audit_reserve=216 ;; esac
     if [ "$audit_reserve" -lt 216 ]; then
@@ -1850,7 +1936,7 @@ _js_journal_rotate_history() {
     local _JS_ROT_OVERHEAD="$overhead" _JS_ROT_RESERVE="$audit_reserve" \
         _JS_ROT_CEILING=65536 _JS_ROT_ENTRY_CAP=400 \
         _JS_ROT_FLOOR_TS="$floor" _JS_ROT_TS="$T" \
-        _JS_ROT_ARCHIVE_REL="releases/journal-history/$T.json" \
+        _JS_ROT_ARCHIVE_REL="releases/journal-history/$(basename "$archpath")" \
         _JS_ROT_ARCHIVE_TMP="$archtmp"
     export _JS_ROT_OVERHEAD _JS_ROT_RESERVE _JS_ROT_CEILING _JS_ROT_ENTRY_CAP \
         _JS_ROT_FLOOR_TS _JS_ROT_TS _JS_ROT_ARCHIVE_REL _JS_ROT_ARCHIVE_TMP
@@ -1875,6 +1961,9 @@ _js_journal_rotate_history() {
             T = ENVIRON["_JS_ROT_TS"]
             archrel = ENVIRON["_JS_ROT_ARCHIVE_REL"]
             archtmp = ENVIRON["_JS_ROT_ARCHIVE_TMP"]
+            # THE ROTATING FLAG (review W-1) — once set, every OLDER row
+            # is rotated (the keep set stays the newest contiguous run).
+            rotating = 0
             n = length(buf)
             # ── the string-aware split (the _js_hist_entries walk) ──
             m = 0
@@ -1943,12 +2032,24 @@ _js_journal_rotate_history() {
                     if (ts_of(seg[i]) >= floor_ts) protected = 1
                 }
                 if (protected) { kept[++k] = i; ksum += size[i]; continue }
+                if (rotating == 1) {
+                    # THE ROTATING FLAG (review W-1): once a row is
+                    # rotated, EVERY older row is rotated too — the keep
+                    # set is therefore the newest CONTIGUOUS run that
+                    # fits ("drop-oldest only" holds, the rotated set is
+                    # contiguous, and the range=oldest..newest claim in
+                    # the audit row is TRUE).
+                    rot[++r] = i
+                    continue
+                }
                 tr = k + 1
                 trial = overhead + 2 + ksum + size[i] + (tr - 1)
-                if (trial + 1 + reserve <= ceiling && tr <= entrycap) {
+                if (trial + 1 + reserve <= ceiling \
+                    && tr + 1 <= entrycap) {
                     kept[++k] = i; ksum += size[i]
                 } else {
                     rot[++r] = i
+                    rotating = 1
                     if (reason == "") {
                         reason = (trial + 1 + reserve > ceiling) \
                             ? "byte-ceiling(65536)" : "entry-ceiling(400)"
@@ -1983,11 +2084,12 @@ _js_journal_rotate_history() {
         }
     ' <<<"$new_hist")" || rc=$?
     if [ "$rc" -eq 0 ]; then
-        if ! mv -f "$archtmp" "$archpath" 2>/dev/null; then
-            rm -f "$archtmp" 2>/dev/null
-            _log "WARN: journal rotation ABORTED — the archive rename into $archpath FAILED: the trim is aborted and the live document stays byte-identical"
-            return 3
-        fi
+        # THE ARCHIVE RENAME IS DEFERRED (review FIX 5 / W-12): the archive
+        # is renamed into place by the WRITE, AFTER the candidate is
+        # VALIDATED and BEFORE the journal's own rename.  Renaming it here
+        # would leave an ORPHAN archive whenever the candidate is refused
+        # (a later reader would believe those rows were rotated while they
+        # are still live).  The archive's CONTENT is in $archtmp already.
         printf '%s' "$final"
         return 0
     fi
