@@ -860,6 +860,103 @@ def test_pin_x2b_same_second_rotation_parity() -> None:
 
 # ── standalone runner (the same functions pytest collects) ──────────────────
 
+# ── (N-1) no rotation ⇒ the archive reservation is RELEASED (round 4) ──────
+
+def test_pin_n1_no_rotation_releases_the_archive_reservation() -> None:
+    """N-1 (round 4): when NOTHING rotates, the archive NAME reserved before
+    the plan must be RELEASED — in BOTH python lanes.
+
+    THE DEFECT: `_apply_rotation` reserved the archive path (an EXCLUSIVE
+    0-byte create) BEFORE planning; on `if not rotated` it returned
+    `data, None` WITHOUT releasing it, so a 0-byte, unparseable archive
+    stayed behind.  newest_archive_facts selects NEWEST BY NAME, so the
+    leaked file MASKED every older real archive and the R-ARCH rung fell
+    through to R-DISK — a rung defeated with no log.  (The launcher twin
+    never leaked: it removes both paths on its no-rotation path.)
+
+    THE TRIGGER (measured): 40 rows × 4000 B — over the 65 536 B ceiling
+    but ≤ JOURNAL_PROTECTED_NEWEST_ROWS (50), so EVERY row is protected and
+    nothing rotates.
+
+    Both lanes are driven on an install that ALREADY carries a REAL older
+    archive; after the write the archive dir must hold ONLY that archive
+    and newest_archive_facts must return ITS facts.  RED against the
+    pre-fix code: a 0-byte archive remains and newest_archive_facts returns
+    None (the real archive masked).
+    """
+    rows = [
+        {"ts": f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}Z", "event": "note",
+         "detail": "x" * 4000}
+        for i in range(40)
+    ]
+    doc = {
+        "current": None, "previous": None, "in_flight": None,
+        "rollback_window_count": {"24h": 0, "window_start": None},
+        "cooldown_until": None, "quarantined": [], "history": rows,
+    }
+    real_rows = [{"ts": "2020-01-01T00:00:00Z", "event": "rollback_requested",
+                  "detail": "target vOld to vPrev to_source captured"}]
+
+    def _seed_real_archive(install: Path) -> Path:
+        arch_dir = install / "releases" / "journal-history"
+        arch_dir.mkdir(parents=True, exist_ok=True)
+        real = arch_dir / "2020-01-01T000000Z.json"
+        real.write_text(json.dumps(real_rows, separators=(",", ":")) + "\n",
+                        encoding="utf-8")
+        return real
+
+    def _assert_no_leak(lane: str, install: Path, real: Path) -> None:
+        arch_dir = install / "releases" / "journal-history"
+        files = sorted(p for p in arch_dir.glob("*.json"))
+        zero = [p.name for p in files if p.stat().st_size == 0]
+        assert not zero, (
+            f"{lane}: a 0-byte archive LEAKED (the reservation was not "
+            f"released): {zero}"
+        )
+        assert files == [real], (
+            f"{lane}: unexpected archive set: {[p.name for p in files]}"
+        )
+        facts = uj.newest_archive_facts(install)
+        assert facts is not None, (
+            f"{lane}: newest_archive_facts returned None — the real archive "
+            f"is MASKED (the R-ARCH rung would fall through to R-DISK)"
+        )
+        assert facts["target"] == "vOld" and facts["captured_previous"] == "vPrev", (
+            lane, facts,
+        )
+
+    # ── the daemon lane ──
+    install_a = _mk_install()
+    try:
+        real_a = _seed_real_archive(install_a)
+        uj.journal_write(install_a, doc)
+        data = uj.journal_read(install_a)
+        assert len(data["history"]) == 40, (
+            "the 40 protected rows must ALL survive (nothing rotates): "
+            f"{len(data['history'])}"
+        )
+        _assert_no_leak("daemon", install_a, real_a)
+    finally:
+        _rm(install_a)
+
+    # ── the splice lane ──
+    install_b = _mk_install()
+    try:
+        real_b = _seed_real_archive(install_b)
+        jp_b = install_b / "releases" / "state.json"
+        helper = REPO_ROOT / "scripts" / "upgrade" / "journal_splice.py"
+        payload = json.dumps(doc, separators=(",", ":"), ensure_ascii=False)
+        r = subprocess.run(
+            [sys.executable, str(helper), str(jp_b), "write"],
+            input=payload, capture_output=True, text=True, timeout=60,
+        )
+        assert r.returncode == 0, r.stderr
+        assert len(json.loads(jp_b.read_text())["history"]) == 40
+        _assert_no_leak("splice", install_b, real_b)
+    finally:
+        _rm(install_b)
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

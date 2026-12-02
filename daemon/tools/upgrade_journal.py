@@ -1360,6 +1360,15 @@ def _apply_rotation(
         protect_floor_ts=protect_floor,
     )
     if not rotated:
+        # Nothing rotates (EVERY row is protected — e.g. a wide-but-short
+        # document: over the byte ceiling, at or under the 50-row protection
+        # floor) — but the archive NAME was reserved as a 0-byte file BEFORE
+        # the plan.  RELEASE it (round-4 N-1): a leaked 0-byte archive is
+        # NEWEST BY NAME, so newest_archive_facts would select it, fail to
+        # parse it and return None — every older REAL archive masked, the
+        # R-ARCH rung silently defeated.  The launcher twin already removes
+        # both paths on its no-rotation path; this mirrors it.
+        _release_archive_reservation({"archive_path": archive_path})
         return data, None
     oldest_rotated = str(rotated[0].get("ts") or "")
     newest_rotated = str(rotated[-1].get("ts") or "")
