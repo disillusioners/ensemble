@@ -180,10 +180,17 @@ remedy_probe() {
                 ;;
         esac
         if [ -n "${resolved:-}" ]; then
+            # a doubled 'scripts/upgrade/scripts/upgrade' segment is the
+            # characteristic defect of an absolute path built from the lib
+            # dir instead of the tree root — name it in the diagnostic.
+            local doubled=""
+            case "$resolved" in
+                */scripts/upgrade/scripts/upgrade/*) doubled=" (the named path DOUBLES the scripts/upgrade segment — an absolute remedy path must be built from the TREE ROOT, not from the emitting lib.sh's dir)" ;;
+            esac
             if [ -f "$resolved" ]; then
                 c3="ok"; r3=""
             else
-                r3="resolved path '$resolved' is not an existing regular file"
+                r3="resolved path '$resolved' is not an existing regular file$doubled"
             fi
             expected="$checkout/scripts/upgrade/pointer-alias-repair.sh"
             if [ "$(readlink -f "$resolved" 2>/dev/null || echo '')" \
