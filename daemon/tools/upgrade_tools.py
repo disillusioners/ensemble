@@ -4921,7 +4921,7 @@ go/rollback).
 # match a definition instead of the call site and be vacuous. Relocate
 # only downwards.
 
-PIPELINE_SCRIPTS_FLOOR_COMMIT = "50921ed65222764492fff60055b3f1ceda1c6ed5"
+PIPELINE_SCRIPTS_FLOOR_COMMIT = "efff8d1179bd54cc74f9d0666f75efe2d0bdf15d"
 """The Q1 floor (D6-10, leader ruling FINAL): the commit that introduced
 the preflight-hang fix, compared against a pinned scripts dir's HEAD by
 git ancestry at arm time.
