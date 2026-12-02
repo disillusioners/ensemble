@@ -2,8 +2,10 @@
 
 Sub-systems covered: language/timezone/editor preferences, VS Code
 server control, default agent versions, blueprint peak hours, Plane
-config, agent-snapshot toggle/metrics, and the DB-backed daemon
-runtime settings section (``/settings/daemon``, db-backed-settings).
+config, agent-snapshot toggle/metrics, the DB-backed daemon
+runtime settings section (``/settings/daemon``, db-backed-settings),
+and the env-gated read-only Ari-managing-Empyrea capability flag
+(``/settings/ari-managing-empyrea`` — GET-only, no managed key).
 Grows by one ``# ==================== <Surface> ====================``
 divider block per new surface; sync DB/repository work in handlers
 stays behind ``asyncio.to_thread`` (file-wide idiom — see the
@@ -24,6 +26,7 @@ from zoneinfo import available_timezones
 from daemon.auth.decorators import scope_required
 from daemon.repositories import SQLModelProjectRepository
 from daemon.registry import get_registry
+from daemon.services.ari_managing_empyrea import is_ari_managing_empyrea_enabled
 from daemon.services.language_utils import get_language_preference, LANGUAGE_METADATA_KEY, DEFAULT_LANGUAGE
 from daemon.services.user_timezone_utils import (
     current_utc_offset,
@@ -65,6 +68,7 @@ from .schemas import (
     SnapshotCreatePreferenceResponse,
     SnapshotCreatePreferenceUpdate,
     SnapshotUsageMetricsResponse,
+    AriManagingEmpyreaResponse,
     DaemonSettingEntry,
     DaemonSettingsResponse,
     DaemonSettingUpdate,
@@ -1046,3 +1050,27 @@ async def delete_daemon_setting(key: str, request: Request):
         subject or "auth-off",
     )
     return _daemon_entry_for(key, await asyncio.to_thread(service.get_overrides))
+
+
+# ==================== Ari Managing Empyrea — env-gated capability gate (read-only) ====================
+
+
+@router.get(
+    "/ari-managing-empyrea",
+    response_model=AriManagingEmpyreaResponse,
+    dependencies=[scope_required("settings:read")],
+    response_model_exclude_none=True,
+)
+async def get_ari_managing_empyrea():
+    """Report the "Ari is managing Empyrea" capability flag.
+
+    ENV-ONLY, DEFAULT OFF, read-only: the truth is
+    ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED``, re-read PER REQUEST by
+    ``daemon/services.ari_managing_empyrea`` (never boot-cached, never
+    TTL-cached) — a flip takes effect on the next request with NO
+    daemon restart. GET-ONLY by design: there is NO put/post/delete
+    for this path, and the flag is deliberately NOT a managed key (a
+    managed key would carry a DB-override write path, making the flag
+    flippable over the API — forbidden).
+    """
+    return AriManagingEmpyreaResponse(enabled=is_ari_managing_empyrea_enabled())
