@@ -1065,7 +1065,7 @@ async def get_ari_managing_empyrea():
     """Report the "Ari is managing Empyrea" capability flag.
 
     ENV-ONLY, DEFAULT OFF, read-only: the truth is
-    ``ENSEMBLE_ARI_MANAGING_EMPYREA``, re-read PER REQUEST by
+    ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED``, re-read PER REQUEST by
     ``daemon/services.ari_managing_empyrea`` (never boot-cached, never
     TTL-cached) — a flip takes effect on the next request with NO
     daemon restart. GET-ONLY by design: there is NO put/post/delete

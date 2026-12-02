@@ -1,4 +1,4 @@
-"""Ari-managing-Empyrea capability gate — ``ENSEMBLE_ARI_MANAGING_EMPYREA``.
+"""Ari-managing-Empyrea capability gate — ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED``.
 
 DEFAULT OFF. This module is the ENTIRE server-side truth of the
 "Ari is managing Empyrea" surface: an ENV-ONLY, read-only capability
@@ -35,10 +35,10 @@ from __future__ import annotations
 
 import os
 
-#: The capability-gate env var (leader-ruled name — the BARE form, no
-#: trailing suffix; the token change supersedes the earlier
-#: capability-flag naming rationale that carried a suffix).
-ENV_VAR = "ENSEMBLE_ARI_MANAGING_EMPYREA"
+#: The capability-gate env var (leader-ruled name; follows the house's
+#: settled capability-flag shape ``ENSEMBLE_<X>_ENABLED`` — 25/25
+#: census over daemon/, config.yaml, .env.example).
+ENV_VAR = "ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED"
 
 #: The ONLY values that mean ON (matched after ``strip().lower()``).
 #: Mirrors ``daemon/services/metrics_gate.py``'s ``TRUTHY_VALUES`` —
@@ -61,7 +61,7 @@ def is_ari_managing_empyrea_enabled() -> bool:
       CLOSED to off, never on.
 
     NEVER raises, NEVER caches, NEVER consults a module-level
-    snapshot: flipping ``ENSEMBLE_ARI_MANAGING_EMPYREA``
+    snapshot: flipping ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED``
     takes effect on the next request with NO daemon restart.
     """
     raw = os.environ.get(ENV_VAR)
