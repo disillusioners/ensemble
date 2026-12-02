@@ -2362,7 +2362,12 @@ class UpgradeJournalSweepService:
     # recorded as ``unobserved`` with ``requested="none"``.
     #
     # The ORDER (binding): read the sidecar → resolve the target (§3.5.2
-    # SIDE → R-ARCH → R-DISK, through the resolver) → RECORD the closure
+    # SIDE → R-DISK, through the resolver — the archive rung, R-ARCH, is
+    # NOT wired in the daemon closer: the only ``rtc.resolve(`` call below
+    # passes NO ``arch`` (it defaults to None); the archive-facts producer
+    # ``_derive_archive_facts`` is the REFERENCE ORACLE on no production
+    # path, and the shell lane's ``journal_archive_facts`` is the live
+    # derivation) → RECORD the closure
     # OUT-OF-BAND (the sidecar carries it) → ATTEMPT the journal close
     # ONLY if the journal parses; on ``JournalTorn`` the journal close is
     # SKIPPED and the next successful journal write reconciles it (the

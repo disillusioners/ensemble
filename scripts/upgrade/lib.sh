@@ -3992,7 +3992,6 @@ _journal_sidecar_refresh_quarantined() {
 }
 
 # journal_is_quarantined_or_unknown <ver> — the THREE-state quarantine read
-# journal_is_quarantined_or_unknown <ver> — the THREE-state quarantine read
 # (plan §3.5.2 C-5 / ruling C-1; the shell twin of
 # upgrade_journal.py's quarantine_state).
 #   rc 0 = QUARANTINED
