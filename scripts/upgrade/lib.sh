@@ -3490,7 +3490,7 @@ journal_sidecar_field() {
     return 0
 }
 
-# _jf_raw_value <json> <key> — the RAW value text after `"key":` (the value
+# _jf_raw_value <json> <key> — the RAW value text after '"key":' (the value
 # is NOT unquoted — the caller sees whether it is a string, null, an array
 # or an object).  The extent is scanned to the VALUE's own end: a quoted
 # string to its closing quote (escape-aware), an array/object to its
@@ -3504,8 +3504,8 @@ _jf_raw_value() {
     esac
     rest="${json#*"\"$key\":"}"
     rest="${rest#"${rest%%[![:space:]]*}"}"
-    # the first character selects the value's shape.  (The `[` pattern
-    # carries a trailing `*` on purpose: a BARE `[` is an unterminated
+    # the first character selects the value's shape.  (The '[' pattern
+    # carries a trailing '*' on purpose: a BARE '[' is an unterminated
     # bracket expression in a case pattern and never matches.)
     local first="${rest:0:1}"
     case "$first" in
@@ -3666,7 +3666,7 @@ _journal_facts_reset() {
     # publisher is that it has NOT learned the quarantine set.  The two
     # paths that DO know it set the flag back: a LOADED sidecar whose
     # document carries the key (_journal_facts_load) and an explicit
-    # `quarantined` argument (_journal_facts_set_quarantined).  A
+    # 'quarantined' argument (_journal_facts_set_quarantined).  A
     # publisher that learned neither renders JSON null — it NEVER
     # launders "unknown" into "not quarantined".
     _JF_QUARANTINED_KNOWN=0
@@ -3674,7 +3674,7 @@ _journal_facts_reset() {
 }
 
 # _journal_facts_load <facts-json> — populate the state from a facts
-# document.  A missing key ⇒ that field's default (absent); a `quarantined`
+# document.  A missing key ⇒ that field's default (absent); a 'quarantined'
 # key that is present but NOT a list ⇒ the quarantine state is UNKNOWN.
 _journal_facts_load() {
     local json="$1" key raw q
