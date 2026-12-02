@@ -5,6 +5,16 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.7] — 2026-12-02
+
+### Added — read-only "Ari is managing Empyrea" setting (commission ari-managing-empyrea)
+
+- **The read-only row (DEFAULT OFF).** The settings page now carries a read-only "Ari is managing Empyrea" row. While the flag is off the whole section is ABSENT from the DOM — no heading, no row, no greyed-out placeholder; while it is on the row renders as text + value with NO toggle, NO input, NO button and NO save affordance. The literal is a static template text node (`frontend/src/app/pages/settings/settings.component.html:362`) — one rendering, no parameterisation, no i18n, no config.
+- **The read surface (GET-only, scope-gated).** `GET /api/settings/ari-managing-empyrea` (scope `settings:read`) returns `{ "enabled": bool }`. It is GET-only by design — there is no PUT/POST/DELETE for this path — and the flag is deliberately NOT a managed key, therefore it is NOT settable through ANY API. The env truth is re-read PER REQUEST (never boot-cached, never TTL-cached), so an operator flip is visible on the next load with NO daemon restart.
+- **The flag.** `ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED` — absent ⇒ off (the shipped default; the `.env.example` entry stays COMMENTED out), and any value other than `1` / `true` / `yes` (trimmed, case-insensitive) FAILS CLOSED to off. No DB tier, no yaml block, no boot-time decision behind it.
+- **The pins.** Backend 40 nodes (`tests/unit/routers/test_ari_managing_empyrea.py`); the lane fence 12 (`tests/unit/test_frontend_lane_agents_fence.py` — the `agents/`-path pin, the house prompt-baseline check and the armed-ness leg); the token-purity gate 12 (`tests/unit/test_ari_managing_empyrea_token_purity.py` — the bare token form has ZERO hits across the lane's files, the `_ENABLED` form has exactly 8); the FE pins 6 + 3 (component + service).
+- **The acceptance pack.** `test/packs/ari_managing_empyrea_unit_test.sh` (`ari_managing_empyrea_unit_test`) is the lane's registered gate — leg-a the backend pins 40/40, leg-b the lane fence 12/12 with the armed-ness leg RUNNING (not skipped), leg-b2 the token-purity gate 12/12, leg-c the six FE jest specs. Measured on the merged tree (2026-12-02, tip `57dd466ec`): the pack RESULT is **FAIL** on 2 pre-existing DATE-DEPENDENT FE failures (the hardcoded `America/New_York (UTC-04:00)` timezone expectation; December is UTC-05:00), reproduced identically at the lane base ⇒ 0 lane-caused failures. Evidence: `.agents/tester/RESULTS/2026-12-02-ari-managing-empyrea.md`.
+
 ## [v0.32.3] — 2026-12-01
 
 ### Fixed — scheduled-fire creator watch: masquerade dedup arm + deferred lane (commission sched-fire-watch, revision bounce)
