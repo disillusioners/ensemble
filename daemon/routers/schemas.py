@@ -2334,7 +2334,7 @@ class AriManagingEmpyreaResponse(BaseModel):
     """Response for ``GET /api/settings/ari-managing-empyrea``.
 
     ENV-ONLY, read-only capability gate — the server-side truth lives
-    entirely in ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED``
+    entirely in ``ENSEMBLE_ARI_MANAGING_EMPYREA``
     (``daemon/services/ari_managing_empyrea.py``), re-read PER REQUEST
     (no managed key, no DB tier, no cache — a flip needs no daemon
     restart). DEFAULT OFF; absent = off; an invalid/garbage value
@@ -2348,7 +2348,7 @@ class AriManagingEmpyreaResponse(BaseModel):
         ...,
         description=(
             "Whether the Ari-managing-Empyrea surface is enabled. "
-            "``true`` only when ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED`` is "
+            "``true`` only when ``ENSEMBLE_ARI_MANAGING_EMPYREA`` is "
             "explicitly set to 1/true/yes (case-insensitive, whitespace-trimmed); "
             "absent, empty, or any other value ⇒ ``false`` (default OFF, fail-closed)."
         ),
