@@ -196,21 +196,65 @@ def test_journal_tearproof_tokens_ruling_provenance():
         )
 
 
+# KNOWN CARRIER GAPS (round-3 B4 — MEASURED on the tree, DISCLOSED, not
+# absorbed): two designated carriers do not literally carry their token.
+# They stay designated — the census is spec-derived and a carrier is never
+# dropped to make the test pass — and are exempted BY NAME until the plan
+# author either closes the gap (name the token in the carrier) or corrects
+# the designation.  The exemption is SELF-CLEANING: the test also asserts
+# each exempted pair is STILL a gap, so once the token appears in the
+# carrier the test goes RED and asks for the exception to be removed.
+KNOWN_CARRIER_GAPS = {
+    # rollback.sh consumes the resolver's `halt <token>` line generically
+    # (it relays the token, it never names it).  Runtime emission:
+    # lib.sh / launcher.sh / the python resolver — all three carry it.
+    ("sidecar_unknown", "scripts/upgrade/rollback.sh"),
+    # lib.sh implements the THREE-state read (rc 3) but the CALLER names the
+    # halt: rollback.sh's quarantine gate prints `quarantine_unknown` and the
+    # python engine carries HALT_QUARANTINE_UNKNOWN.  lib.sh carries the
+    # function, not the token.
+    ("quarantine_unknown", "scripts/upgrade/lib.sh"),
+}
+
+
+def _read_existing(path: str) -> str:
+    """Like ``_read`` but a MISSING carrier is an assertion failure, never a
+    silent empty read — ``_read`` returns "" for a file that does not exist,
+    so a missing carrier used to satisfy nothing quietly (round-3 B4)."""
+    p = ROOT / path
+    assert p.is_file(), f"designated carrier is not an existing file: {path}"
+    return p.read_text(encoding="utf-8", errors="replace")
+
+
 def test_journal_tearproof_tokens_present_in_carriers():
-    """Each of the six new halt tokens is PRESENT (substring) in at least
-    one of its designated production source files.  A token that is absent
-    from the implementation is a REAL FINDING (the implementation drifted
-    from the slice-2b contract) — it must NOT be weakened out of the
-    census."""
+    """Each of the six new halt tokens is PRESENT (substring) in EVERY one of
+    its designated production source files — not merely in at least one.
+
+    ROUND-3 B4: the inherited any-carrier loop (``if token in _read(src):
+    found = True; break``) credited a token that only ONE carrier had, and
+    ``_read`` returns "" for a missing file, so a carrier that did not exist
+    satisfied nothing silently.  Now every designated carrier is asserted to
+    be an EXISTING file before it is read, and the token must be in each of
+    them.  A token absent from ANY designated carrier is a REAL FINDING (the
+    implementation drifted from the slice-2b contract) — it must NOT be
+    weakened out of the census; the two gaps that exist today are DISCLOSED
+    by name in KNOWN_CARRIER_GAPS, and that list may not outlive them."""
     missing = []
+    still_gaps = set()
     for token, ruling_line, _marker, carriers in CENSUS_JOURNAL_TEARPROOF:
-        found = False
         for src in carriers:
-            if token in _read(src):
-                found = True
-                break
-        if not found:
-            missing.append((token, ruling_line, carriers))
+            if token in _read_existing(src):  # asserts the carrier EXISTS
+                continue
+            if (token, src) in KNOWN_CARRIER_GAPS:
+                still_gaps.add((token, src))
+            else:
+                missing.append((token, ruling_line, src))
     assert not missing, (
-        "slice-2b halt token absent from its designated carriers: " + repr(missing)
+        "slice-2b halt token absent from a designated carrier (EVERY carrier "
+        "must carry it): " + repr(missing)
+    )
+    stale = KNOWN_CARRIER_GAPS - still_gaps
+    assert not stale, (
+        "a KNOWN_CARRIER_GAP was CLOSED — the token now appears in its "
+        "carrier; remove the exception: " + repr(sorted(stale))
     )
