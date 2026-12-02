@@ -86,6 +86,28 @@ Cites follow the durable-cite convention (`plan-overview.md` §3). No merge comm
 
 ---
 
+## R14 — The reclaim receipt's figures are UNVERIFIED, and the 2026-11-18 artifact counts a DIFFERENT unit
+
+**Residual.** The 2026-12-01 emergency-maintenance receipt quoted by the reclaim skill (11,251 PATHS / 49.88 GB du / 54 bounded batches / `df` 13.53 GB → 81.88 GB free / inodes 7.48M → 4.98M) has **NO reachable artifact**. A digit-aware search of the install evidence store returns ZERO standalone occurrences of 11,251, 49.88, 13.53, 81.88, 7.48, 4.98, 26.56 or 5,733 — every textual hit for those strings is a NANOSECOND TIMESTAMP FRAGMENT inside a mtime (e.g. `2026-11-11+18:30:05.1125150740`), never a count. The skill therefore carries those figures as UNVERIFIED, and this section is their durable home.
+
+**The unit mismatch — the real finding.** The 2026-11-18 artifact counts **/tmp TOP-LEVEL ENTRIES** (26,654 scanned, 20,197 deleted); the 2026-12-01 evidence counts **TREES**. A path count and a tree count are not the same measure, so the two runs' numbers cannot be compared or swapped — and a reader who swaps them reads an 11-18 entry count into a 12-01 slot.
+
+**The three corroborating surfaces for 2026-12-01 (the dispatch record):**
+
+1. **POK row** `wt-reclaim-01-worktree-membership-check` (id `5bf97f53-84a6-4b0e-b089-347f330b23ef`, leader-written, last verified `2026-12-01T07:08:23.854832+00:00`), body verbatim: "Any deletion lane must assert `git worktree list --porcelain` membership per path: a registered worktree can match a class rule and be destroyed whole (2026-12-01: /tmp/wt-base-c2 deleted as a clone)." — **this slug is the STABLE, RESOLVABLE cite**: it travels with the repo and resolves in any clone.
+2. **A memoir episode of 2026-12-01 05:07Z** recording the reclaim commission in flight, ~2 GB/min under 96% disk — **CORROBORATION ONLY**. An episode id does not travel with the repo, so it is NOT a cite and appears in no artifact.
+3. **The live tree-count series** (unit: TREES + GB at four timestamps): 17G/71 trees @05:10 · 20G/68 @05:11 · 21G/65 @05:12 · 25G/58 @05:14 — a RATE series, not a total.
+
+**What is NOT in the record.** The 2026-12-01 **TOTALS**. Only the rate series above exists, and a rate series cannot become a total without the run's duration — **no total was manufactured**, and the skill states the totals as not in the record. If a total is wanted, the source is the reclaim commission's own report (a dispatch-scoped document), not this file.
+
+**The artifact reading that settles the unit question** (read 2026-12-02; `/home/nea/agents-ensemble/data/evidence/giter-disk-round2-20261118T1430Z/`, install evidence store, OUTSIDE the repo): `README.md` sha256 `bc9e392c0ec11b7662a682db5b9ead4fc3bc940f3f41225b75d18ac77cb066ed` · `delete-log.txt` sha256 `f4382df519d105744dfd549d144b8146fbd0417f5717bf1e175174f4c92264ef` · `delete-list3.tsv` sha256 `f895c8049b928c397fc5a16848126f98244f5c83c213514c6d03e3b63364e47b` · `classified-all.tsv` sha256 `ed7f274fb4709819f029696c93076878a0854de5dbd740574b67952e4e912c73` · `tmp-toplevel.raw` sha256 `61405ed99d9ae3ddb54fc600f0d293011a590246f732bce454b430ceb3e05d29`. Verbatim: "giter disk-cleanup round 2 — 2026-11-18T14:27Z-14:55Z" · "deleted: 20197 /tmp top-level entries (fenced: 48h-idle + not-open + not-evidence-refed) + 3 ancient pytest roots" · "worktrees: 34 -> 21 (13 reclaimed; sidecars in wt-sidecars-20261118T1435Z)" · "baks: 13 -> 9 (rule: 3-newest-per-kind + current-era)" · "df: 162G->102G used; inodes 6.24M->3.92M" · and from `delete-log.txt` the terminal line "DONE deleted=20197 failed=1 skipped=0". The artifact carries **NEITHER 11,251 NOR 49.88**; 26,654 lines in `tmp-toplevel.raw` and in `classified-all.tsv` = the top-level ENTRIES scanned (derived by line count, not quoted). **This 2026-11-18 run is RE-CITED, as its own run in its own unit — it is not the 2026-12-01 receipt, and it is not dropped.**
+
+**Citation form.** PRIMARY = the branch tip `a21c6e2b00e2e72d661a4bf1648ef6fba26ad338` (a COMMITTED branch tip, still UNMERGED — `git merge-base --is-ancestor a21c6e2b0 origin/latest` → rc=1), ARTIFACT-LEVEL = the artifact's sha256 (or, where no artifact exists, the plain statement that none does), POINTER = this file. The POK slug `wt-reclaim-01-worktree-membership-check` is stable and resolvable; the memoir episode is corroboration only and is cited nowhere; the 2026-12-01 Code-area evidence stays labelled by its ABSOLUTE path (`/home/nea/agents-ensemble/data/evidence/code-reclaim-20261201/README.txt`), because it lives outside the repo.
+
+**Blast radius.** A reader who takes the 2026-12-01 receipt's figures as measured will size a future reclaim against a total no artifact supports, and a reader who swaps the 11-18 entry count into the 12-01 slot will believe a tree count is a path count — the dangerous direction, because the number is used to authorise a destructive pass.
+
+---
+
 ## Rulings that look like residuals but are not
 
 - **Cross-kind suppression** (a live disk lane blocks a reclaim trigger and vice versa) is INTENDED POLICY — ruling D2 in `decisions.md`, bounded by liveness. It is not an over-count to be filtered away.
