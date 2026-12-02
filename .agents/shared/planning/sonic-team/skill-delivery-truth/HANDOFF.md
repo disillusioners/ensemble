@@ -11,24 +11,25 @@
 HANDOFF_PATH_ABS = /home/nea/ensemble-src-wt-skill-delivery-truth/.agents/shared/planning/sonic-team/skill-delivery-truth/HANDOFF.md
 HANDOFF_PATH     = .agents/shared/planning/sonic-team/skill-delivery-truth/HANDOFF.md
 INTEGRATION_BRANCH = feature/skill-delivery-truth
-INTEGRATION_TIP    = 4313e232a284d2b7942b7ae48d4b355fb3a7d9d1
+INTEGRATION_TIP    = e67ed93d84080da802fd1621247e44f6de5809db   (REVISION #1 — release v0.32.7)
 BASE               = 6b79cc9008947acd3bae85838c81ed70082e6241   (origin/latest at lane open, = tag v0.32.4^{})
-DIFF_RANGE         = 6b79cc9008947acd3bae85838c81ed70082e6241..4313e232a284d2b7942b7ae48d4b355fb3a7d9d1
-ORIGIN_LATEST_AT_SYNC = 4250b3849507acc3dc5bf0beeafdf58a10a37bdc  (merged into the integration branch — see §5)
+LANE_DIFF_RANGE     = 6b79cc9008947acd3bae85838c81ed70082e6241..e67ed93d84080da802fd1621247e44f6de5809db
+REVISION_DIFF_RANGE = d6f00f7364de5bf422635502fc5cba7ebdb28af7..e67ed93d84080da802fd1621247e44f6de5809db   (merge-base with origin/latest..tip)
+ORIGIN_LATEST_AT_SYNC = 8ee6ce1b4fd46cb719c57fe3577b88a8e0500097  (merged into the integration branch; the earlier in-lane sync was 4250b3849 — see §5)
 ```
 
 **Module branches (all cut from BASE `6b79cc900`, all `merge --no-ff` into the integration branch):**
 
 | slot | module | branch | tip sha (full) | verdict |
 |---|---|---|---|---|
-| 1 | s1-injection-servable | `sonic/skill-delivery-truth-s1` | `4e111b4b49f1e45811f51cc1fb75c1b18b918ac1` | DONE — code + counter + discriminating tests |
+| 1 | s1-injection-servable | `sonic/skill-delivery-truth-s1` | `a689dde80adb39d8124225a8ffe7f56f4f83a369` | DONE — REVISION #1 (F1/F2/F3/F4/F7) |
 | 2 | s2-both-paths | `sonic/skill-delivery-truth-s2` | `c79a166638e7b51651c9e1b94ccc3d540735b3a7` | DONE — doc, both paths prepared, neither applied |
-| 3 | s3-curation-candidates | `sonic/skill-delivery-truth-s3` | `8f3b2406555537f257d720193604059780f8d13a` | DONE — 136 candidates + ruled basis + csv |
-| 4 | s4-family-counts | `sonic/skill-delivery-truth-s4` | `18a2b4e359ffb529544aecfa1099d673d7b98eeb` | DONE — per-family capture/use + csv |
+| 3 | s3-curation-candidates | `sonic/skill-delivery-truth-s3` | `a6ac8f037e68c515454b95d0fbe160c7a5622e50` | DONE — 136 candidates + ruled basis + csv (REVISION #1: F5) |
+| 4 | s4-family-counts | `sonic/skill-delivery-truth-s4` | `2d6193d77cfc90be413e74bcc6e9984fb922abc0` | DONE — per-family capture/use + csv (REVISION #1: F9) |
 | 5 | probes | `sonic/skill-delivery-truth-probes` | `0eaf18e8c45d3c28b4394efa8b0b8419e712c1d8` | DONE — P1 DEFECT / P2 NO |
 | 6 | s5-defect-diagnosis | `sonic/skill-delivery-truth-s5` | `5d7b1956e9c7cab371dc7daeaaaffb0a0c260504` | DONE — D1 + D2 diagnosed, prepare-only |
 
-**Release identity (this file is committed BEFORE the tag by construction — the staged 4-way sha is therefore recorded in the developer's FINAL REPORT, not here):** version `v0.32.6` (next free slot, re-derived at cut time), tag `v0.32.6` at the post-tip BUMP commit, pushed `origin <integration>:latest` FIRST then the tag by explicit refspec, staged detached at the tag. `v0.32.4` is BURNED (staged-then-evicted by the 07:19:39Z retention sweep) and `v0.32.5` is taken (`9077373194`); neither is re-cut.
+**Release identity (this file is committed BEFORE the tag by construction — the staged 4-way sha is therefore recorded in the developer's FINAL REPORT, not here):** REVISION #1 release **`v0.32.7`** (next free slot, re-derived at cut time), tag `v0.32.7` at the post-tip BUMP commit, pushed `origin <integration>:latest` FIRST then the tag by explicit refspec, staged detached at the tag. **`v0.32.6` is NEVER moved or re-cut** — it stays staged and unflipped as the honest record of the pre-revision tree. **Slot-state precision (F8 / tester G5):** tag `v0.32.4` AND its peeled ref **EXIST** on origin (peeling to `6b79cc900`, this lane's base); the BURN is the **evicted staged directory `releases/v0.32.4`** (07:19:39Z retention sweep) — the slot is consumed and never re-cut. `v0.32.5` is taken (`9077373194`).
 
 ## 1. Files touched across modules (union, per-module grouping preserved)
 
@@ -56,7 +57,8 @@ All artifact absolute paths are `/home/nea/ensemble-src-wt-skill-delivery-truth/
 
 **Counters (house style — module-level lock-guarded totals + one structured log line + optional `attach_sink`; `daemon/constants.py` is sealed and untouched):**
 - `skill_injection_deactivated_served_total` — the **tripwire**, armed at the serve/render boundary (`_format_injection` `:1738`, body refused fail-closed). Post-fix it MUST read 0.
-- `skill_injection_deactivated_refused_total` — the near-miss counter at every refusing path (expected ~40/24h on the live corpus after promote).
+- `skill_injection_deactivated_refused_total` — the near-miss counter, RECORDED AT THE LIVE SITES (REVISION #1 / F1): the **clone service owns the explicit path's refusal** (`skill_clone_service.py:266` `sibling_substituted`, `:288` `clone_on_miss_non_servable`; the auto-load sweep adds `:489`/`:507` behind `count_refusals`), because `daemon/manager.py:3012` wires `set_clone_service` and the clone service meets the retired row FIRST — the injection gate's own refusal branch (`skill_injection_service.py:1069-1084`) fires only when the clone service is absent (pre-Phase-4 wiring/fixtures). ONE count per event; the explicit-path count is therefore owned by the CLONE SERVICE, not the injection gate. **Live expectation: NON-ZERO (~40/24h, the explicit-path rows), NOT 0.** Post-fix `served=0 ∧ refused>0` is the healthy signature.
+- `skill_injection_declaration_excluded_total` — REVISION #1 / F3: an excluded-but-ACTIVE row is counted here (reason `explicit_excluded_by_declaration`), NEVER as "deactivated".
 
 **S2** prepares BOTH fixes as unapplied text: the GRANT path (a1 `skill-keeper`, a2 the dev/expert population) and the TRUTH path (every assertion of the opposite-of-shipped claim, with honest replacements). **S3** delivers 136 curate-or-delete candidates with a ruled basis and zero mutations. **S4** delivers per-family capture/use counts and 10 published metric-spine series names. **probes** settles P1 (DEFECT) and P2 (NO). **S5** diagnoses D1 and D2 with named owners and prepare-only patches.
 
@@ -65,9 +67,9 @@ All artifact absolute paths are `/home/nea/ensemble-src-wt-skill-delivery-truth/
 **Every module's own untested, plus the integration seams:**
 1. **No live/frozen-binary run of the S1 fix** (STAGED only, per fence). The tripwire reading 0 is proven only in unit pins; a live production read requires a promote (the Emperor's ceremony).
 2. **No post-fix DB observation.** The "sibling chosen" table is a SELECT census *prediction*, not an observed post-fix run. No DB write was made anywhere in this lane.
-3. **`skill_injection_deactivated_refused_total` live value is unobserved** (~40/24h is a prediction from the census, not a measurement).
+3. **`skill_injection_deactivated_refused_total` live value is unobserved** — the ~40/24h expectation is a census prediction, and after F1 it rides the CLONE SERVICE's sites (non-zero is expected), not the injection gate's (which reads 0 when the clone service is wired).
 4. **S2 has no runtime test** (doc-only). The live effective `ab_sample_size` (code default 20 vs `config.yaml` 10) is **UNREAD** — the auth-gated API returned 302, so the diffs say "configured". The traffic projection if the dev teams were granted the flag is a named hypothesis, not a measurement.
-5. **S3's `now-false = 0` is UNPROVEN BY DESIGN** — content falsity needs a curator body read against live code; read-only SELECT cannot supply it. Carried as an explicit UNKNOWN, never as a clean zero.
+5. **S3's `now-false` is `0 asserted / UNKNOWN` — UNPROVEN BY DESIGN** — content falsity needs a curator body read against live code; read-only SELECT cannot supply it. Carried as an explicit UNKNOWN, never as a clean zero (F5).
 6. **S4's counts are a live snapshot**, not a time series; the blank-`task_message` cause is inferred, not observed (no refusal record exists); G2/G4/G5 counts are DB proxies (per-instance, upper bound, include tool-driven rows); capture attribution to a *gate path* is unknowable (no seam column).
 7. **probes P1's proposed render guard is UNVERIFIED as an implementation**; no langgraph-side reader cross-check of the msgpack decode; no live daemon call or agent re-run — the double render is proven from checkpointed bytes + DB rows only; the 146 figure counts project-clones that render twice, NOT observed deliveries per instance.
 8. **S5 is diagnosis + prepare-only:** no live daemon run, no live capture end-to-end, no promote; the 2026-09-01→2026-11-10 stop cause is UNKNOWN (observability born 2026-11-09 — probe named: read-only grep of the rotated daemon logs); the post-fix capturable population is UNKNOWN (needs the new counter); the historical 26 `project_skill_usage_records` rows are not backfilled (would need a DB write).
@@ -80,7 +82,7 @@ All artifact absolute paths are `/home/nea/ensemble-src-wt-skill-delivery-truth/
 - **S1 behaviour change:** a retired row whose only siblings are unresolved same-name A/B arms is now served via the deterministic A/B router on the explicit path (the R1 shadow rule is deliberately NOT applied there — applying it would starve 26 live A/B groups of explicit traffic). `fe-ship-gate-tsc-vitest-vite` (`54debc61`) now resolves to arm `d9fa03fb` instead of the retired gen0 body.
 - **S1:** a retired row with NO servable sibling now injects NOTHING (previously the dead body). 0 of the 5 live affected names hit this.
 - **S1:** the auto-load prompt block path is closed too (clone service) — latent today (0 `auto_load=true` retired rows), so no expected production change; if a curator deactivates an auto-load skill with no live sibling it will now silently disappear from the block (logged WARNING).
-- **S1 ADJACENT LEAK, NOT FIXED (out of brief, no FILES entry):** `skill_view` (`skill_store_service.view_skill`) returns the full body of a deactivated row by primary key. **Named for a follow-up lane.**
+- **S1 ADJACENT LEAKS, NOT FIXED (out of brief; NAMED for the follow-up lane):** (i) `skill_view` (`skill_store_service.view_skill`) returns the full body of a deactivated row by primary key; (ii) **`skill_search` / `search_bm25` carry no lifecycle filter** — `skill_tools.py:858-907` returns `Skill.to_dict()` including `content`, and `repository.py:908-911` / `SkillSearchService` apply no `is_active`/`status` predicate, so deactivated bodies are delivered on the TOOL surface (a different surface from injection). **Named, not fixed here (F6).**
 - **P1 is a THIRD duplication axis** beyond the 27 active-row families: `skill_bank` holds two `auto_load=true` `dev-strategy` templates for `agent_id=developer` (`2d2a6562`, `77d334d6`, identical content sha256 `4b1f79be`); `get_auto_load_by_agent` returns both and `_clone_missing_templates_sync` resolves each via `get_by_name(project_id,name,generation=0)`, which ignores `source_skill_bank_id` → the same row rendered twice. **Blast radius 9 (agent,skill) families × 2 templates = 73 project-clones = 146 duplicate renders**, reproduced on a second live instance. **Named separate owner: a sonic-lane follow-up** (the dedupe-by-id guard in `_clone_missing_templates_sync` is a 3-line change and is NOT taken here).
 - **S3:** R4's "21 served to both variants" does **NOT** reproduce (best of six definitions = 18); "27 stranded pairs" is 26 real + 1 empty-string phantom cluster; two live serving hazards are FLAGGED, not quieted — `test-pack-execution b878a8a2` (`is_active=true`, 89 usage rows, live tip of the 3-gen `54debc61` family) and `pinned-clone f1f81682` (the store's single `(is_active=false, status='active')` desync row); a name-scoped basis silently UNDER-detects (`e487158e` is covered only via a name-crossing lineage edge).
 - **S5:** D1-a/b supply the task's DISPATCH text, not the original user turn for a child instance (stated in the patch); the twin seam's blank-message gate must NOT be relaxed (`7ae063c4` junk-skill class); D2-c (selection-time + completion-time writers for `pf-` ids) is a cross-lane commission, not a patch.
@@ -96,14 +98,14 @@ All artifact absolute paths are `/home/nea/ensemble-src-wt-skill-delivery-truth/
 
 ```bash
 cd /home/nea/ensemble-src-wt-skill-delivery-truth
-git rev-parse HEAD                      # 4313e232a284d2b7942b7ae48d4b355fb3a7d9d1
-git log --oneline 6b79cc900..HEAD       # 6 module merges + the origin/latest sync
+git rev-parse HEAD                      # e67ed93d84080da802fd1621247e44f6de5809db
+git log --oneline 6b79cc900..HEAD       # 6 module merges + 3 revision merges + 2 origin/latest syncs (see §0 identity)
 
 # the S1 discriminating tests (the module's own gate)
 /home/nea/ensemble-src/.venv/bin/python -m pytest \
   tests/unit/services/test_skill_injection_servable_predicate.py \
   tests/unit/services/test_skill_injection_metrics.py -q
-# -> 39 passed
+# -> 47 passed (34 predicate + 13 metrics; the committed counter-free probe adds 7 -> 54)
 
 # the developer's integration gate (run on the SYNCED merged tree, 2026-12-02)
 /home/nea/ensemble-src/.venv/bin/python -m pytest \
@@ -115,14 +117,17 @@ git log --oneline 6b79cc900..HEAD       # 6 module merges + the origin/latest sy
   tests/services/test_instance_messaging_skill_injection.py \
   tests/services/test_skill_search_interval_messaging.py \
   tests/unit/test_project_skill_source_phase4_wiring.py -q
-# -> 144 passed
+# -> 159 passed (the 8-file set + the committed probe)
 /home/nea/ensemble-src/.venv/bin/python -m pytest \
   tests/repositories/test_skill_repository.py tests/unit/test_skill_clone_service.py \
   tests/unit/test_skill_bank_repository.py -q
-# -> 196 passed     (TOTAL integration gate: 340 passed)
+# -> 196 passed
+/home/nea/ensemble-src/.venv/bin/python -m pytest \
+  tests/unit/services/test_context_messages*.py tests/services/test_instance_messaging_skill_injection.py -q
+# -> 41 passed   (TOTAL integration gate on the REVISED tree: 159 + 196 + 41 = 396 passed)
 ```
 
-**Red-on-pre-fix proof (S1, from the coder, run on a detached `6b79cc900` worktree):** PRE-FIX **4 failed / 1 passed** — the explicit path rendered the `DEACTIVATED-BODY-MARKER`, served the dead body instead of the live sibling, ignored `status`, and advertised a dead name; the clone probe **2 failed** (returned the retired row). POST-FIX **5/5 and 2/2 passed**. MUTATION (`is_servable_skill → return True`) → **14 committed nodes red**; restored, sha verified, **37 green**. Probe files deleted, scratch worktree removed.
+**Red-on-pre-fix proof (S1) — NOW REPRODUCIBLE FROM THE TREE (F7):** the counter-free probe is COMMITTED as `tests/unit/services/test_skill_injection_prefix_probe.py`. Recipe: `git worktree add --detach /tmp/sdt-prefix 6b79cc900` + copy that ONE file + `pytest` -> **6 failed / 1 passed (RED), zero collection errors**; on the revised tip -> **7 passed**. (The original deleted-probe recipe that copied the two counter-bearing test files onto base is UNSATISFIABLE — they import the new metrics module and yield 2 collection errors; do not use it.) **MUTATION (`is_servable_skill → return True`) counts, exact:** pre-revision pack (tip `4e111b4b4`, 29 nodes) **16 failed / 13 passed**; post-revision pack (34 nodes) **19 failed / 15 passed**; all three new packs (54 nodes) **26 failed / 28 passed**; probe alone (7 nodes) **7 failed**. The earlier "14" understated the suite; restore is sha-verified and 39 green on the pre-revision pack.
 
 **Baseline noise audit:** the 41 failures in the coder's `-k skill` sweep reproduce **identically on the clean base commit** (identical FAILED sets, diff empty) — pre-existing (migration-on-SQLite, MagicMock config, roster drift), not this lane's.
 
@@ -144,9 +149,9 @@ git log --oneline 6b79cc900..HEAD       # 6 module merges + the origin/latest sy
 - **S1 affected usage rows:** **40 rows/24h** on `(is_active=false, status='inactive')` — 5 skills, all `agent_id='worker'` (the explicit `<meta>` path). The wider `status<>'active'` filter gives **59** (= 58 worker + 1 maintenancer), which also counts 13 `is_active=true,status='ab_testing'` rows the predicate correctly keeps servable. Narrow worker-only predicate: 42/42 now, 45/45 baseline, 2,909/2,934 all-time.
 - **S1 selection path (file:line):** `instance_messaging.py:5061` → `skill_injection_service.inject_explicit_skill` → `skill_clone_service.clone_on_miss_sync:180` → `SkillRepository.get_by_name(project, name, generation=0)` (lifecycle-blind).
 - **Store census (live PG `ensemble_prod`, 2026-12-02):** 947–948 rows; 81 `is_active=false`; 133 `status<>'active'`; union 134; crosstab (t,active) 813 · (t,ab_testing) 53 · (f,inactive) 79 · (f,ab_testing) 1 · (f,active) 1.
-- **S3:** 136 candidates; basis **duplicate 4 / covered-by-surviving-row 53 / relocated-to-routed-home 5 / now-false 0 / none-of-the-four 74**; **RECLAIM UNION 62** (naive sum 69, 7 duplicate slots collapsed); reclaimable NOW **57**, DS-44-blocked **5**.
+- **S3:** 136 candidates; basis **duplicate 4 / covered-by-surviving-row 53 / relocated-to-routed-home 5 / now-false 0 asserted / UNKNOWN / none-of-the-four 74**; **RECLAIM UNION 62** (naive sum 69, 7 duplicate slots collapsed); reclaimable NOW **57**, DS-44-blocked **5**.
 - **S3 stamp finding:** **NO verification column exists anywhere in the skill subsystem** (`information_schema` over 9 skill tables); `SkillUsageRecord.applied` mirrors `feedback_applied` (`repository.py:1478-1487`); `skills.total_applied` is gated on the same mirror (`skill_metrics_service.py:1455-1481`); no evolution/resolution writer stamps a skill row (`resolve_atomic` `repository.py:2391-2509` stamps the TEST row). **`verification_proven`: no 129 / no-stamp-exists 7 / yes 0 (yes is UNREACHABLE).**
-- **S4:** capture **dead 92 days** (25 `skill_capture` jobs ever, last `2026-09-01T21:45:19Z`; 0 in 30d/7d/24h; 6 captured skills, 0 active, 0 uses) while the **evolution lane is alive** (26 jobs / 24 evolved skills in 7d). USE 14,428 rows / 21 families; 4,336 (30.1 %) auto_load; 1,226 (8.5 %) zero-shape; 3,029 (21.0 %) on flag≠true families ⇒ **a usage row is not an injection receipt**.
+- **S4:** capture **dead 92 days** (25 `skill_capture` jobs ever, last `2026-09-01T21:45:19Z`; 0 in 30d/7d/24h; 6 captured skills, 0 active, 0 uses) while the **evolution lane is alive** (26 jobs / 24 evolved skills in 7d). USE 14,428 rows @ 2026-12-02T07:43:35Z / 21 families (MOVING COUNT — the read history is 14,428 @ 07:43:35Z → 14,448 @ ~10:40Z (tester) → 14,464 @ 2026-12-02T13:16:56.663183Z (module re-read); +36 over 5 h 33 min, expected, never a contradiction — F9); 4,336 (30.1 %) auto_load; 1,226 (8.5 %) zero-shape; 3,029 (21.0 %) on flag≠true families ⇒ **a usage row is not an injection receipt**.
 - **S4 structural vs behavioural zero:** CAPTURE **39 structural / 12 behavioural / 6 n/a**; USE — **every zero is behavioural** (36 of 57 families have zero usage rows = no exposure, not refusal).
 - **S4 published series names:** `skill.family_capture.count{family,skill_injection,zero_class}` (+`.count_30d`, `.count_7d`, `.last_at`) · `skill.family_use.count{family,skill_injection,lane,zero_class}` (+`.applied_count`, `.feedback_count`) · `skill.family_capture.admission.count{family,skill_injection,cause,observable}` · `skill.family_capture.eligible.count{family,skill_injection,window,source}` · `skill.family.flag{skill_injection}`.
 - **Flag census (57 live dirs):** **15 true / 19 false / 21 absent / 2 no-meta**; `custom_agent_configs = 0` ⇒ meta.json is the only live source. 15-vs-rest line (S2 §2.2): *"Of the 55 agent dirs carrying a meta.json, exactly 15 declare `skill_injection: true` — 11 distinct logical agents … — and 40 do not … the entire development and delivery population … and the skill-keeper itself are flag-off."*
@@ -162,10 +167,10 @@ git log --oneline 6b79cc900..HEAD       # 6 module merges + the origin/latest sy
 1. **"flag=false ⇒ can neither USE nor CAPTURE" is FALSE for USE.** The `auto_load` lane is explicitly **flag-independent** (`daemon/services/context_messages.py:2963-2969`); flag≠true families carry **3,029** usage rows (coder 1,188/1,193 auto_load; developer 731/736). TRUE for CAPTURE only (G3 refuses). So the structural-zero label applies to **capture only**.
 2. **"21 served to both variants" does NOT reproduce — best of six definitions is 18.**
 3. **"27 stranded pairs" is 26 real + 1 empty-string phantom cluster.**
-4. **`now-false = 0` is UNPROVEN BY DESIGN** — carried as an explicit UNKNOWN, never as a clean zero.
+4. **`now-false` = 0 asserted / UNKNOWN — UNPROVEN BY DESIGN** — carried as an explicit UNKNOWN, never as a clean zero.
 
 **THE UNKNOWN LIST (a reader never has to ask which numbers are settled):**
-- `now-false = 0` — unprovable read-only; needs a curator body read against live code.
+- `now-false` = 0 asserted / UNKNOWN — unprovable read-only; needs a curator body read against live code.
 - the "21 → 18" variant-count correction — the R4 figure does not reproduce under any of six definitions.
 - the "27 = 26 + 1 phantom" correction — one cluster is an empty-string artefact.
 - the flag-vs-USE correction — `auto_load` is flag-independent (`context_messages.py:2963-2969`).

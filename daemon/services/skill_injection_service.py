@@ -158,6 +158,7 @@ from daemon.services.skill_deactivation_manifest import (
 from daemon.services.skill_injection_metrics import (
     record_deactivated_refused,
     record_deactivated_served,
+    record_declaration_excluded,
 )
 
 logger = logging.getLogger(__name__)
@@ -1027,12 +1028,29 @@ class SkillInjectionService:
         Resolution order:
 
         1. the resolved row IS servable → serve it (unchanged path);
-        2. the resolved row is NOT servable → look for a SERVABLE
-           sibling of the same name (the live generation) and serve
-           that — the caller asked for the skill BY NAME, so it
-           still gets the skill, just not a retired body;
-        3. no servable sibling → REFUSE (no text, no ids) and count
+        2. the resolved row is NOT servable (deactivated, or carrying a
+           non-serving status) → look for a SERVABLE sibling of the
+           same name (the live generation) and serve that — the caller
+           asked for the skill BY NAME, so it still gets the skill,
+           just not a retired body;
+        3. the resolved row carries a DECLARED DISPOSITION (the
+           plan-verifier tooling artifact) → refuse it. This is NOT a
+           deactivation: the row can be perfectly ACTIVE, so it is
+           counted in its own counter
+           (``skill_injection_declaration_excluded_total``) — never
+           as "deactivated";
+        4. no servable sibling → REFUSE (no text, no ids) and count
            the refusal.
+
+        COUNT OWNERSHIP: on the LIVE explicit path the retired row is
+        met FIRST inside :meth:`SkillCloneService.clone_on_miss_sync`
+        (the clone service is wired into this service at
+        ``manager.py:3012``), and THAT site owns the count — it either
+        substitutes a servable sibling or returns ``None``. The gate
+        below therefore sees either a servable row or ``None`` on the
+        live path, and its own count only fires when the clone service
+        is ABSENT (pre-Phase-4 wiring, test fixtures) or when it is
+        the one refusing. Exactly ONE count per event.
 
         The sibling search deliberately does NOT apply the R1
         same-name-shadow rule: the explicit path's selection is
@@ -1041,39 +1059,75 @@ class SkillInjectionService:
         here would starve the live A/B tests of their explicit
         traffic — the auto-search path is where R1 belongs.
         """
-        if is_servable_skill(skill) and not is_excluded_from_injection(skill):
-            return skill
-        logger.info(
-            "[SkillInjection] refusing a non-servable explicit skill: "
-            "name=%s id=%s is_active=%s status=%s",
-            skill_name,
-            getattr(skill, "id", None),
-            getattr(skill, "is_active", None),
-            getattr(skill, "status", None),
-        )
-        record_deactivated_refused(
-            skill_id=getattr(skill, "id", None),
-            skill_name=skill_name,
-            reason="explicit_non_servable",
-        )
-        replacement = await self._resolve_servable_sibling(
-            skill_name, project_id
-        )
-        if replacement is not None:
+        if not is_servable_skill(skill):
+            # A RETIRED row — deactivated, or carrying a non-serving
+            # status. Never served.
             logger.info(
-                "[SkillInjection] serving the servable sibling of a "
-                "non-servable explicit skill: name=%s id=%s",
+                "[SkillInjection] refusing a non-servable explicit skill: "
+                "name=%s id=%s is_active=%s status=%s",
                 skill_name,
-                getattr(replacement, "id", None),
+                getattr(skill, "id", None),
+                getattr(skill, "is_active", None),
+                getattr(skill, "status", None),
             )
-            return replacement
-        logger.warning(
-            "[SkillInjection] REFUSING the explicit injection of '%s' — "
-            "no servable row carries this name (the resolved row is "
-            "retired).",
-            skill_name,
-        )
-        return None
+            record_deactivated_refused(
+                skill_id=getattr(skill, "id", None),
+                skill_name=skill_name,
+                reason="explicit_non_servable",
+            )
+            replacement = await self._resolve_servable_sibling(
+                skill_name, project_id
+            )
+            if replacement is not None:
+                logger.info(
+                    "[SkillInjection] serving the servable sibling of a "
+                    "non-servable explicit skill: name=%s id=%s",
+                    skill_name,
+                    getattr(replacement, "id", None),
+                )
+                return replacement
+            logger.warning(
+                "[SkillInjection] REFUSING the explicit injection of '%s' — "
+                "no servable row carries this name (the resolved row is "
+                "retired).",
+                skill_name,
+            )
+            return None
+        if is_excluded_from_injection(skill):
+            # A DECLARED DISPOSITION — the row may be ACTIVE; it is
+            # simply not a skill. Its own counter, never the
+            # "deactivated" one (F3: never label an active row as
+            # deactivated).
+            logger.info(
+                "[SkillInjection] refusing an explicit skill carrying a "
+                "declared disposition: name=%s id=%s",
+                skill_name,
+                getattr(skill, "id", None),
+            )
+            record_declaration_excluded(
+                skill_id=getattr(skill, "id", None),
+                skill_name=skill_name,
+                reason="explicit_excluded_by_declaration",
+            )
+            replacement = await self._resolve_servable_sibling(
+                skill_name, project_id
+            )
+            if replacement is not None:
+                logger.info(
+                    "[SkillInjection] serving the servable sibling of a "
+                    "declared-disposition skill: name=%s id=%s",
+                    skill_name,
+                    getattr(replacement, "id", None),
+                )
+                return replacement
+            logger.warning(
+                "[SkillInjection] REFUSING the explicit injection of '%s' — "
+                "the row carries a declared disposition and no servable "
+                "sibling exists.",
+                skill_name,
+            )
+            return None
+        return skill
 
     async def _resolve_servable_sibling(
         self, name: str, project_id: str | None

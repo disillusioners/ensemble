@@ -186,9 +186,14 @@ def is_servable_skill(candidate: Any) -> bool:
     * ``is_active`` explicitly falsy (``False`` / ``0``) → NOT
       servable. This is the deactivated-row case (a retired A/B
       loser, an E4-deactivated stale copy).
-    * ``status`` present and NOT in :data:`SERVING_STATUSES` → NOT
-      servable — REGARDLESS of ``is_active``. ``status='inactive'``
-      is never served; neither is any other non-serving status.
+    * ``status`` present, a STRING, and NOT in :data:`SERVING_STATUSES`
+      → NOT servable — REGARDLESS of ``is_active``.
+      ``status='inactive'`` is never served; neither is any other
+      non-serving status. A NON-STRING status (a mock/fixture that
+      auto-creates the attribute) is NOT a column value the predicate
+      can read ⇒ it is treated as UNKNOWN (servable), exactly like a
+      missing attribute: the check must never silence a corpus it
+      cannot see.
     * ``is_active=True`` + ``status='ab_testing'`` → SERVABLE (an A/B
       ARM — it must stay servable).
     * A duck-typed candidate that carries NO ``is_active`` attribute
@@ -215,9 +220,11 @@ def is_servable_skill(candidate: Any) -> bool:
         # "unknown" (a duck-typed candidate) and is NOT deactivated.
         return False
     status = getattr(candidate, "status", None)
-    if status is not None and str(status) not in SERVING_STATUSES:
+    if isinstance(status, str) and status not in SERVING_STATUSES:
         # A non-serving status ('inactive', 'archived', ...) — never
-        # served, whatever ``is_active`` says.
+        # served, whatever ``is_active`` says. A NON-STRING status is
+        # not a column value this predicate can read ⇒ UNKNOWN
+        # (servable), exactly like a missing attribute.
         return False
     return True
 

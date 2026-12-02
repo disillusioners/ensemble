@@ -27,6 +27,7 @@ from daemon.services import skill_injection_metrics as metrics
 from daemon.services.skill_injection_metrics import (
     SKILL_INJECTION_DEACTIVATED_REFUSED_TOTAL,
     SKILL_INJECTION_DEACTIVATED_SERVED_TOTAL,
+    SKILL_INJECTION_DECLARATION_EXCLUDED_TOTAL,
 )
 
 
@@ -35,10 +36,12 @@ def _reset_counters():
     """Zero the module-level counters around every test."""
     metrics.reset_deactivated_served_total()
     metrics.reset_deactivated_refused_total()
+    metrics.reset_declaration_excluded_total()
     metrics.attach_sink(None)
     yield
     metrics.reset_deactivated_served_total()
     metrics.reset_deactivated_refused_total()
+    metrics.reset_declaration_excluded_total()
     metrics.attach_sink(None)
 
 
@@ -60,6 +63,12 @@ class TestCounterNames:
         assert (
             SKILL_INJECTION_DEACTIVATED_REFUSED_TOTAL
             == "skill_injection_deactivated_refused_total"
+        )
+
+    def test_the_declaration_exclusion_name_is_exact(self):
+        assert (
+            SKILL_INJECTION_DECLARATION_EXCLUDED_TOTAL
+            == "skill_injection_declaration_excluded_total"
         )
 
 
@@ -89,6 +98,20 @@ class TestCounters:
         metrics.record_deactivated_refused(skill_id="a", skill_name="x")
         assert metrics.get_deactivated_served_total() == 1
         assert metrics.get_deactivated_refused_total() == 1
+
+    def test_the_declaration_exclusion_counter_is_independent(self):
+        """An ACTIVE row excluded by DECLARATION is never "deactivated"."""
+        metrics.record_declaration_excluded(
+            skill_id="c0c427a0", skill_name="x", reason="explicit_excluded"
+        )
+        assert metrics.get_declaration_excluded_total() == 1
+        assert metrics.get_deactivated_refused_total() == 0
+        assert metrics.get_deactivated_served_total() == 0
+
+    def test_the_declaration_exclusion_counter_resets(self):
+        metrics.record_declaration_excluded(skill_id="a", skill_name="x")
+        metrics.reset_declaration_excluded_total()
+        assert metrics.get_declaration_excluded_total() == 0
 
     def test_one_structured_log_line_per_increment(self, caplog):
         with caplog.at_level(logging.INFO, logger=metrics.logger.name):

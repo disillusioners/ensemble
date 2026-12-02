@@ -23,9 +23,11 @@ byte-identical duplicate *and* covered by a higher generation is counted **once*
 (`duplicate`, the stronger claim) so the reclaim union is honest. The precedence is
 `duplicate > covered-by-surviving-row > relocated-to-routed-home`.
 
-**`now-false` is asserted on ZERO rows.** Content-falsity cannot be established by a read-only
-SELECT — it requires reading a skill *body* and judging it against current code. Inventing it
-would be the cardinal sin of this module, so §5 says exactly that and names what would settle it.
+**`now-false` is `0 asserted / UNKNOWN` — never a clean zero.** Content-falsity cannot be
+established by a read-only SELECT — it requires reading a skill *body* and judging it against
+current code. So the honest statement is *zero asserted, population UNKNOWN*, not *zero exist*.
+Inventing a zero-verdict would be the cardinal sin of this module, so §5 says exactly that and
+names what would settle it.
 
 ---
 
@@ -117,9 +119,14 @@ verified by byte-exact content equality (`sha256` of the body, 16-hex prefix rec
 | `duplicate` | **4** | a **surviving** same-key (`name`,`project_id`) active row is **byte-identical** to this one | safe retire, zero information loss |
 | `covered-by-surviving-row` | **53** | a **surviving** (non-candidate) active row exists at a **higher `generation`**: **52 name-scoped** + **1 lineage-scoped** | retire, subject to §4 caveat |
 | `relocated-to-routed-home` | **5** | the body is **byte-identical** in a different store: `skill_bank` and/or `project_skill_files` | retire from `skills`; the fact survives in the routed home |
-| `now-false` | **0** | — (not establishable read-only; §5) | — |
+| `now-false` | **0 asserted / UNKNOWN** | — **UNPROVEN BY DESIGN**: content falsity needs a curator's body read against live code; a read-only SELECT cannot supply it (§5) | — (a non-zero count here would be an invented claim) |
 | **none-of-the-four** | **74** | no surviving higher-generation row (name- **or** lineage-scoped), no byte-identical home, no falsity evidence | **NOT a reclaim candidate** — needs another ruling |
-| **Total** | **136** | | |
+| **Total** | **136** | = 4 + 53 + 5 + 74; **`now-false` contributes 0 rows to this total** because none was adjudicated (it is UNKNOWN, not zero-false) | |
+
+> **Reading the `now-false` row.** `0 asserted / UNKNOWN` is a *status*, not a row count, and it is
+> deliberately excluded from the Total arithmetic above. Rendering it as a bare `0` would read as
+> "we checked and none are false" — which is precisely the claim this module must never make from a
+> read-only pass.
 
 **The `+1` in `covered` is a real finding, not a rounding fix.** My first pass scoped "surviving
 row" by `(name, project_id)`. **Lineage coverage crosses name changes** — a lineage edge can point
@@ -249,7 +256,7 @@ the merged row is created.** I do not upgrade `covered-by-surviving-row` to a ve
 
 ---
 
-## 5. `now-false` — asserted on zero rows, and here is the reason
+## 5. `now-false` — `0 asserted / UNKNOWN`, and here is the reason
 
 House rule (POK archive bases, Ari ruling 2026-11-23): `now-false` is legitimate **only** when
 falsity is **source-disproven or fixed in live code**, verified by a curator against live code,
@@ -261,9 +268,16 @@ and the citations reviewed. A read-only SELECT can show:
 
 It **cannot** show that the body's *claims* are wrong. Establishing `now-false` requires reading
 the skill body and adjudicating it against the current code — a curator act with review, exactly as
-`now-false` is defined. **Zero rows are marked `now-false`.** The 11 rows with no surviving sibling,
-no descendant and no identical home (§6) are the natural `now-false` *worklist*; they are not
-findings.
+`now-false` is defined. **Zero rows are asserted `now-false`, and the population is UNKNOWN — not
+zero.** (A measured `0` here means *nothing was adjudicated*, never *nothing is false*.)
+
+**The `now-false` worklist, stated by predicate rather than by a headline count** (a bare number
+here is itself a clean-zero trap): every candidate with **no surviving higher-generation row
+(name- or lineage-scoped), no active lineage descendant at any depth, and no byte-identical copy in
+`skill_bank` / `project_skill_files`** satisfies it — **42 of the 136** (2026-12-02). That set is a
+*worklist for a curator's body read*, never a defect list: it includes every live unresolved A/B arm
+(whose content no one has asked a question about yet) as well as the 16 unguarded residue of §6.
+**None of the 42 is a finding.**
 
 ---
 
@@ -507,8 +521,8 @@ identity: `left(encode(sha256(convert_to(content,'UTF8')),'hex'),16)`; `ab_test_
    `54debc61` family**), and `test-pack-execution` g2 (`7491409a`, that family's inactive tip).
 5. **48 rows** that are live A/B arms with no basis (22 of which are E-6-conditional as well) —
    **the E-6 winner decision's material**, not a curation target.
-6. **0 rows** marked `now-false`, and the reason why that is the only honest answer from a
-   read-only pass.
+6. **`now-false`: 0 asserted / UNKNOWN** — the only honest answer from a read-only pass, because
+   the falsity of a body cannot be measured without a curator's read against live code.
 7. **The stamp finding**: the skill subsystem has **no verification column at all**, so every
    evolution-born row's "verified" is decoration — the exact POK-on-merge lesson, one layer down,
    with **21 of 74 resolved tests crowning a winner that is no longer an active skill row** as the
