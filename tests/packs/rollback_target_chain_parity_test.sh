@@ -340,7 +340,12 @@ awk -F'\t' '
     }
 ' "$TSV"
 N_ROWS="$(wc -l < "$ARGS" | tr -d ' ')"
-[ "$N_ROWS" -ge 20 ] || { echo "FATAL: TSV produced $N_ROWS rows (need >= 20)"; exit 1; }
+# THE FLOOR (round-3 fix): the TSV committed 50 case rows — 48 after slice
+# 2b + the 2 quarantine-contract rows (acc90e320) — so the floor is THAT
+# number: a TSV that lost even ONE row refuses to run (the old `-ge 20`
+# passed on a mere fraction).  Rows may GROW (the floor is >=); they may
+# never shrink silently.
+[ "$N_ROWS" -ge 50 ] || { echo "FATAL: TSV produced $N_ROWS rows (need >= 50 — the committed case-row count; a TSV that lost even one row refuses to run)"; exit 1; }
 
 # ── engine 1: lib.sh (args 9-12 appended) ─────────────────────────────────
 # $1 = the lib.sh PATH to source — the REAL tracked file for the main

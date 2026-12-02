@@ -1408,6 +1408,23 @@ _js_root_keys() {
     return 0
 }
 
+# _js_archive_drop <archive-tmp> <archive-path> — RELEASE the DEFERRED
+# archive rename's reservations (review FIX 5 / W-12): on ANY refusal the
+# archive tmp and the reserved (empty) archive path are removed — the rows
+# are still live, so no archive may claim they were rotated.
+#
+# TOP-LEVEL BY DESIGN (round-3 fix): it used to be defined INSIDE
+# _js_journal_write — a GLOBAL REDEFINITION on every call (a namespace
+# leak) that leaned on dynamic scoping to see arch_tmp/arch_path.  It now
+# takes the two paths EXPLICITLY, mirroring the python twin's module-level
+# _release_archive_reservation.  Either path may be empty (no archive was
+# reserved) — then nothing is removed.  Never fails the caller.
+_js_archive_drop() {
+    [ -n "$1" ] && rm -f "$1" 2>/dev/null
+    [ -n "$2" ] && rm -f "$2" 2>/dev/null
+    return 0
+}
+
 # _js_journal_write <path> <json> [live_json] [rotated] [archive_tmp] [archive_path]
 # ATOMIC + VALIDATED (D4 / plan §3.3 + §3.2 rows 5-6 + row 9): temp file in
 # the same dir + mv -f, with VALIDATE-BEFORE-PROMOTE and a pure-shell
@@ -1440,15 +1457,11 @@ _js_journal_write() {
     # BEFORE the journal's rename.  On any refusal both the archive tmp
     # and the reserved (empty) archive path are removed — the rows are
     # still live, so no archive may claim they were rotated.
-    _js_archive_drop() {
-        [ -n "$arch_tmp" ] && rm -f "$arch_tmp" 2>/dev/null
-        [ -n "$arch_path" ] && rm -f "$arch_path" 2>/dev/null
-        return 0
-    }
+    # (the release helper is the TOP-LEVEL _js_archive_drop — defined above; it takes the two paths explicitly)
     # ── VALIDATE-BEFORE-PROMOTE (§3.3) ──
     verdict="$(_js_verdict_of_content "$json")"
     if [ "$verdict" != "ok" ]; then
-        _js_archive_drop
+        _js_archive_drop "$arch_tmp" "$arch_path"
         _log "WARN: journal write REFUSED — $jp: the candidate's verdict is '$verdict' (not 'ok') — a torn, trailing-bytes or mid-string-truncated candidate is NEVER promoted (§3.3 predicates 1/3/4); the live journal is left byte-identical"
         return 1
     fi
@@ -1464,7 +1477,7 @@ _js_journal_write() {
         if [ "$crc" -ne 0 ] || [ "$lrc" -ne 0 ]; then
             # the scan was UNAVAILABLE ⇒ the predicate is UNKNOWN ⇒ never
             # a write target (the file's rc-2 convention)
-            _js_archive_drop
+            _js_archive_drop "$arch_tmp" "$arch_path"
             _log "WARN: journal write REFUSED — $jp: the root-key scan is UNAVAILABLE (awk rc=$_JS_LAST_AWK_RC) — the key-set predicate is UNKNOWN; the live journal is left byte-identical"
             return 1
         fi
@@ -1477,7 +1490,7 @@ _js_journal_write() {
             esac
         done <<<"$keys_live"
         if [ -n "$missing" ]; then
-            _js_archive_drop
+            _js_archive_drop "$arch_tmp" "$arch_path"
             _log "WARN: journal write REFUSED — $jp: the candidate dropped the top-level key(s)$missing (a dropped field is a bad splice — §3.3 predicate 2); the live journal is left byte-identical"
             return 1
         fi
@@ -1493,7 +1506,7 @@ _js_journal_write() {
             case "$nb_new" in ''|*[!0-9]*) nb_new=0 ;; esac
             case "$nb_live" in ''|*[!0-9]*) nb_live=0 ;; esac
             if [ "$nb_new" -lt "$nb_live" ]; then
-                _js_archive_drop
+                _js_archive_drop "$arch_tmp" "$arch_path"
                 _log "WARN: journal write REFUSED — $jp: the candidate's history (${nb_new}B) is SHORTER than the live journal's (${nb_live}B) — a size collapse ⇒ a truncated extraction is never promoted (§3.3 predicate 2); the live journal is left byte-identical"
                 return 1
             fi
@@ -1506,7 +1519,7 @@ _js_journal_write() {
     tmp="$jp.tmp.$$.$BASHPID.$RANDOM"
     if ! printf '%s\n' "$json" > "$tmp" 2>/dev/null; then
         rm -f "$tmp" 2>/dev/null
-        _js_archive_drop
+        _js_archive_drop "$arch_tmp" "$arch_path"
         return 1
     fi
     # row 6: the byte-count check — the bytes that landed must equal the
@@ -1517,7 +1530,7 @@ _js_journal_write() {
     case "$nbytes" in ''|*[!0-9]*) nbytes=0 ;; esac
     if [ "$nbytes" -ne "$want" ] || [ "$want" -eq 0 ]; then
         rm -f "$tmp" 2>/dev/null
-        _js_archive_drop
+        _js_archive_drop "$arch_tmp" "$arch_path"
         _log "WARN: journal write REFUSED — $jp: short write (${nbytes} of ${want} bytes landed in the temp); the live journal is left byte-identical"
         return 1
     fi
