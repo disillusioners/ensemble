@@ -3459,6 +3459,8 @@ EXECUTOR_FAMILY_PATHS: tuple[str, ...] = (
     "scripts/stop-ensemble.sh",
     "scripts/install-dir-guard.sh",
     "scripts/maintenance/disk_sweep_fence.sh",
+    "scripts/maintenance/disk_inflight_detector.py",
+    "scripts/maintenance/run_disk_inflight_detector.sh",
     "daemon/plugin_subsystem/promote_staleness.py",
     "daemon/plugin_subsystem/config_compat_check.py",
     "daemon/plugin_subsystem/config_compat_contract.py",
