@@ -3381,8 +3381,14 @@ journal_fail_loud() {
 # (The call-site change itself is §3.5.1 — NOT this slice; this slice
 # builds only the helper.)
 #
-# PIN: called under `set -e` from a function/subshell, the caller SURVIVES
-# and $? is non-zero.
+# PIN: journal_warn_loud RETURNS non-zero BY CONTRACT (never a zero return;
+# $? is non-zero after every call).  Under `set -e` the caller SURVIVES ONLY
+# when it HANDLES that rc — `|| true`, an `if`, or a `$(…)` capture.  A plain
+# call, or an `|| { …; journal_warn_loud …; }` fallback whose LAST command is
+# this helper, is an EXIT under `set -e` (measured: `set -e; x="$(false)" ||
+# { x=""; f; }` with f→1 exits).  Today's callers are `set -u`-only scripts;
+# promote.sh's two fallbacks carry `|| true` so the shape stays harmless if
+# `set -e` ever arrives (W-9).
 journal_warn_loud() {
     local what="$1" rc="${2:-1}"
     case "$rc" in ''|*[!0-9]*) rc=1 ;; esac

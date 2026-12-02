@@ -1273,7 +1273,7 @@ _log "GATE FAILED: $gate_fail_reason — auto-rollback initiating (ADR-005)"
 #
 # INVARIANT (plan §3.5.1c-1 — VERBATIM):
 #   NO OPEN TXN MAY DEPEND ON A JOURNAL THAT CANNOT BE PARSED.
-PREV_JSON="$(journal_read 2>/dev/null)" || { PREV_JSON=""; journal_warn_loud "promote 8b: the journal read FAILED — DEGRADED MODE (the in-ceremony rollback continues on the in-memory CAPTURED_PREVIOUS; the journal's intent is unavailable)"; }
+PREV_JSON="$(journal_read 2>/dev/null)" || { PREV_JSON=""; journal_warn_loud "promote 8b: the journal read FAILED — DEGRADED MODE (the in-ceremony rollback continues on the in-memory CAPTURED_PREVIOUS; the journal's intent is unavailable)" || true; }
 PREV_INF="$(_json_sub "$PREV_JSON" in_flight 2>/dev/null)" || PREV_INF=""
 PREV_LIVE="$(readlink "$INSTALL_DIR/current" 2>/dev/null)" || PREV_LIVE=""
 case "$PREV_LIVE" in releases/*) PREV_LIVE="${PREV_LIVE#releases/}" ;; esac
@@ -1470,7 +1470,7 @@ fi
 # record for the new current when it is still VALID.
 # §3.5.2 C-5 — the quarantine write is a RECORD gate: it stays LOUD but it
 # must NOT abort a rollback that has already landed (the repoint happened).
-journal_quarantine "$VERSION"              || journal_warn_loud "rollback bookkeeping: quarantine $VERSION (it stays promotable — operator must quarantine manually or re-stage)"
+journal_quarantine "$VERSION"              || journal_warn_loud "rollback bookkeeping: quarantine $VERSION (it stays promotable — operator must quarantine manually or re-stage)" || true
 journal_set_current "$PREV"                || journal_fail_loud "rollback bookkeeping: set_current $PREV"
 RB_JSON="$(journal_read 2>/dev/null)" || RB_JSON=""
 RB_CUR_NOW="$(_json_field_quoted "$RB_JSON" '"current":' 2>/dev/null)" || RB_CUR_NOW=""

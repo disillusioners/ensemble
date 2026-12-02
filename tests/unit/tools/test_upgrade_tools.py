@@ -3247,11 +3247,19 @@ _FORBIDDEN_ADDED_TOKENS: tuple[str, ...] = ("journal_fail_loud",)
 _PROMOTE_SHELL_BASE = "2a734280b1867a138863760a51577856f2f0d99b"
 # The EXACT sanctioned change: (sign, full line text) for every non-comment
 # changed line of `git diff -U0 _PROMOTE_SHELL_BASE HEAD -- promote.sh`.
+# RE-PINNED (round-4 W-9, documented): the two sanctioned `+` lines gained a
+# trailing `|| true` after their `journal_warn_loud` call — the SAME two hunks
+# for the SAME sanctioned purpose (plan §G1(ii)'s two RECORD-gate loudness
+# hunks), NO new hunk (the two-hunk count vs the base is re-measured = 2).
+# Why: under `set -e` an `|| { …; journal_warn_loud …; }` fallback whose LAST
+# command is the helper EXITS (the helper returns non-zero by contract);
+# harmless today (promote.sh is `set -u` only), fatal the moment `set -e`
+# arrives.  The pin stays EXACT-FORM: these are the new exact lines.
 _PROMOTE_SHELL_ALLOWED_LINES: tuple[tuple[str, str], ...] = (
     ('-', 'PREV_JSON="$(journal_read)"'),
-    ('+', 'PREV_JSON="$(journal_read 2>/dev/null)" || { PREV_JSON=""; journal_warn_loud "promote 8b: the journal read FAILED — DEGRADED MODE (the in-ceremony rollback continues on the in-memory CAPTURED_PREVIOUS; the journal\'s intent is unavailable)"; }'),
+    ('+', 'PREV_JSON="$(journal_read 2>/dev/null)" || { PREV_JSON=""; journal_warn_loud "promote 8b: the journal read FAILED — DEGRADED MODE (the in-ceremony rollback continues on the in-memory CAPTURED_PREVIOUS; the journal\'s intent is unavailable)" || true; }'),
     ('-', 'journal_quarantine "$VERSION"              || journal_fail_loud "rollback bookkeeping: quarantine $VERSION (it stays promotable — operator must quarantine manually or re-stage)"'),
-    ('+', 'journal_quarantine "$VERSION"              || journal_warn_loud "rollback bookkeeping: quarantine $VERSION (it stays promotable — operator must quarantine manually or re-stage)"'),
+    ('+', 'journal_quarantine "$VERSION"              || journal_warn_loud "rollback bookkeeping: quarantine $VERSION (it stays promotable — operator must quarantine manually or re-stage)" || true'),
 )
 
 
