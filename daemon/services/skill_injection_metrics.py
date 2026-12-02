@@ -13,23 +13,44 @@ WHAT THE TWO COUNTERS MEAN
 -------------------------
 
 ``skill_injection_deactivated_refused_total``
-    A NON-SERVABLE candidate was REFUSED at a serving path (the
-    auto-search filter, the explicit ``<meta>``-skill path, or the
-    low-match name advertiser). The body was never rendered. This is
+    A NON-SERVABLE (deactivated / non-serving-status) candidate was
+    REFUSED at a serving path. The body was never rendered. This is
     the "we caught it" counter — it is expected to be NON-ZERO on a
     live corpus that carries deactivated rows.
 
-``skill_injection_deactivated_served_total``
-    THE TRIPWIRE. A non-servable candidate REACHED the serve/render
-    boundary — the single choke point where a skill body becomes
-    text. The boundary refuses the body (fail-closed), so the body is
-    never delivered to the agent; the counter exists so an UPSTREAM
-    filter regression is LOUD instead of silent. **Post-fix this MUST
-    read 0** — the upstream serving paths drop every non-servable
-    candidate before it can reach the boundary.
+    COUNT OWNERSHIP (one event, one count). The LIVE explicit path
+    (``instance_messaging`` → ``inject_explicit_skill`` →
+    ``SkillCloneService.clone_on_miss_sync``, wired at
+    ``manager.py:3012``) is counted in the CLONE SERVICE — it sees the
+    retired row FIRST and either substitutes a servable sibling
+    (``sibling_substituted``) or refuses (``clone_on_miss_non_servable``).
+    The injection service's own gate only counts when the clone
+    service is absent (pre-Phase-4 / fixtures) or when it is the one
+    that refuses (``explicit_non_servable``); it never re-counts a
+    refusal the clone service already recorded, because the clone
+    service never hands it a retired row.
 
-The two counters are deliberately distinct: a refusal proves the
-filter fired; the tripwire proves the filter did NOT fire. A non-zero
+``skill_injection_deactivated_served_total``
+    THE TRIPWIRE. A non-servable candidate REACHED a serve/render
+    boundary — one of the single choke points where a skill body
+    becomes text the agent reads (``_format_injection`` in the
+    injection service; the auto-load block renderer in
+    ``context_messages._build_auto_load_block``). The boundary refuses
+    the body (fail-closed), so the body is never delivered to the
+    agent; the counter exists so an UPSTREAM filter regression is LOUD
+    instead of silent. **Post-fix this MUST read 0** — the upstream
+    serving paths drop every non-servable candidate before it can
+    reach a boundary.
+
+``skill_injection_declaration_excluded_total``
+    A candidate was refused because it carries a DECLARED DISPOSITION
+    (the plan-verifier tooling artifact — ``skill_deactivation_manifest``),
+    not because it is deactivated. Such a row can be perfectly ACTIVE;
+    counting it as "deactivated" would mislabel it, so it gets its own
+    counter and its own reason token.
+
+The counters are deliberately distinct: a refusal proves the filter
+fired; the tripwire proves the filter did NOT fire. A non-zero
 tripwire with a zero refusal is the signature of a filter that was
 bypassed (or removed).
 
@@ -58,8 +79,16 @@ SKILL_INJECTION_DEACTIVATED_REFUSED_TOTAL: str = (
     "skill_injection_deactivated_refused_total"
 )
 
+#: A candidate was refused for carrying a DECLARED DISPOSITION (a
+#: tooling artifact) — it may be perfectly ACTIVE, so it is never
+#: counted as "deactivated".
+SKILL_INJECTION_DECLARATION_EXCLUDED_TOTAL: str = (
+    "skill_injection_declaration_excluded_total"
+)
+
 _total_served: int = 0
 _total_refused: int = 0
+_total_declaration_excluded: int = 0
 _lock = threading.Lock()
 
 _sink: Callable[[dict[str, Any]], None] | None = None
@@ -85,12 +114,15 @@ def _record(
     :func:`record_deactivated_refused`. Whole-body guarded —
     observability must never break the injection path.
     """
-    global _total_served, _total_refused
+    global _total_served, _total_refused, _total_declaration_excluded
     try:
         with _lock:
             if metric_name == SKILL_INJECTION_DEACTIVATED_SERVED_TOTAL:
                 _total_served += 1
                 new_total = _total_served
+            elif metric_name == SKILL_INJECTION_DECLARATION_EXCLUDED_TOTAL:
+                _total_declaration_excluded += 1
+                new_total = _total_declaration_excluded
             else:
                 _total_refused += 1
                 new_total = _total_refused
@@ -159,6 +191,26 @@ def record_deactivated_refused(
     )
 
 
+def record_declaration_excluded(
+    *,
+    skill_id: str | None = None,
+    skill_name: str | None = None,
+    reason: str | None = None,
+) -> None:
+    """Record one declared-disposition exclusion (NOT a deactivation).
+
+    Separate counter and separate reason token on purpose: the excluded
+    row can be ACTIVE, so counting it as "deactivated" would mislabel a
+    healthy row as a retired one. Never raises.
+    """
+    _record(
+        SKILL_INJECTION_DECLARATION_EXCLUDED_TOTAL,
+        skill_id=skill_id,
+        skill_name=skill_name,
+        reason=reason,
+    )
+
+
 def get_deactivated_served_total() -> int:
     """Current tripwire total (test/observability read)."""
     with _lock:
@@ -183,3 +235,16 @@ def reset_deactivated_refused_total() -> None:
     global _total_refused
     with _lock:
         _total_refused = 0
+
+
+def get_declaration_excluded_total() -> int:
+    """Current declared-disposition exclusion total (test/observability read)."""
+    with _lock:
+        return _total_declaration_excluded
+
+
+def reset_declaration_excluded_total() -> None:
+    """Zero the declaration-excluded counter. Test-scoped helper."""
+    global _total_declaration_excluded
+    with _lock:
+        _total_declaration_excluded = 0

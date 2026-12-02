@@ -63,6 +63,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from sqlalchemy.exc import IntegrityError
 
 from ..repositories.skill.repository import is_servable_skill
+from .skill_injection_metrics import record_deactivated_refused
 
 if TYPE_CHECKING:
     from ..repositories.skill.models import Skill, SkillBankItem
@@ -238,6 +239,18 @@ class SkillCloneService:
                     )
                 return existing
             # NOT servable — never hand a retired row to the caller.
+            #
+            # COUNT OWNERSHIP: this site OWNS the refusal count for the
+            # LIVE explicit path (``manager.py:3012`` wires this service
+            # into the injection service, so ``clone_on_miss_sync`` is
+            # where the retired row is actually met). The injection
+            # service's own gate never sees a retired row on this
+            # path — it only sees the row the clone service RETURNED
+            # (a servable sibling, or ``None``) — so there is exactly
+            # ONE count per event. Reason tokens:
+            # ``clone_on_miss_non_servable`` = the retired row was
+            # refused outright; ``sibling_substituted`` = a servable
+            # sibling took its place.
             replacement = self._servable_sibling_sync(project_id, name)
             if replacement is not None:
                 logger.info(
@@ -249,6 +262,11 @@ class SkillCloneService:
                     getattr(existing, "is_active", None),
                     getattr(existing, "status", None),
                     getattr(replacement, "id", None),
+                )
+                record_deactivated_refused(
+                    skill_id=getattr(existing, "id", None),
+                    skill_name=name,
+                    reason="sibling_substituted",
                 )
                 # The template refresh is NOT applied here on purpose:
                 # it belongs to the canonical ``generation=0`` clone
@@ -266,6 +284,11 @@ class SkillCloneService:
                 getattr(existing, "id", None),
                 getattr(existing, "is_active", None),
                 getattr(existing, "status", None),
+            )
+            record_deactivated_refused(
+                skill_id=getattr(existing, "id", None),
+                skill_name=name,
+                reason="clone_on_miss_non_servable",
             )
             return None
 
@@ -346,7 +369,13 @@ class SkillCloneService:
             templates exist for the agent.
         """
         templates = self._skill_bank_repo.get_auto_load_by_agent(agent_id)
-        return self._clone_missing_templates_sync(templates, project_id)
+        # ``count_refusals=True`` — this path SERVES: the rows it
+        # returns are rendered into the ``[SYSTEM CONTEXT: Auto-Load
+        # Skills]`` block, so a retired row it refuses is a real
+        # refusal and must be counted.
+        return self._clone_missing_templates_sync(
+            templates, project_id, count_refusals=True
+        )
 
     def ensure_all_skills_sync(
         self,
@@ -379,12 +408,20 @@ class SkillCloneService:
             query order.
         """
         templates = self._skill_bank_repo.list_by_agent(agent_id)
-        return self._clone_missing_templates_sync(templates, project_id)
+        # ``count_refusals=False`` — this path MATERIALIZES (the rows
+        # it returns are discarded by the caller; the search reads the
+        # ``skills`` table directly). Nothing is SERVED here, and this
+        # call runs on every message — counting here would inflate the
+        # refusal counter with a non-event per message.
+        return self._clone_missing_templates_sync(
+            templates, project_id, count_refusals=False
+        )
 
     def _clone_missing_templates_sync(
         self,
         templates: list[SkillBankItem],
         project_id: str,
+        count_refusals: bool = True,
     ) -> list[Skill]:
         """Clone or refresh templates into project-scoped skills.
 
@@ -410,6 +447,13 @@ class SkillCloneService:
                 scope (already filtered by the caller — e.g.
                 auto-load only, or all).
             project_id: Owning project for the cloned skills.
+            count_refusals: Count a retired row's refusal in
+                ``skill_injection_deactivated_refused_total``. ``True``
+                on a SERVING path (the auto-load block renders the
+                returned rows); ``False`` on a MATERIALIZATION-only
+                path (``ensure_all_skills_sync`` — its rows are
+                discarded and the call runs per message, so counting
+                there would inflate the counter with non-events).
 
         Returns:
             List of :class:`Skill` instances — either existing
@@ -441,6 +485,12 @@ class SkillCloneService:
                             getattr(existing, "status", None),
                             getattr(replacement, "id", None),
                         )
+                        if count_refusals:
+                            record_deactivated_refused(
+                                skill_id=getattr(existing, "id", None),
+                                skill_name=template.name,
+                                reason="sibling_substituted",
+                            )
                         results.append(replacement)
                         continue
                     logger.warning(
@@ -453,6 +503,12 @@ class SkillCloneService:
                         getattr(existing, "is_active", None),
                         getattr(existing, "status", None),
                     )
+                    if count_refusals:
+                        record_deactivated_refused(
+                            skill_id=getattr(existing, "id", None),
+                            skill_name=template.name,
+                            reason="auto_load_non_servable_skipped",
+                        )
                     continue
                 # Refresh path — propagate bank updates into the
                 # already-cloned project skill. Returns the
