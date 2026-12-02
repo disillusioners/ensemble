@@ -35,6 +35,7 @@ The refusal class is EXACTLY, in the code's terms. CANONICAL CLAUSE SCHEME (zero
 (1) REFUSED_ENUMERATION_ERROR — discovery or listing failed for the candidate's root (exit code 3).
 (2) REFUSED_LINKED_WORKTREE — the candidate's `.git` is a regular FILE (linked worktree).
 (3) REFUSED_REGISTERED_WORKTREE — the candidate is EQUAL TO or a COMPONENT-WISE DESCENDANT of a path in `git worktree list --porcelain` for ANY derived repo; refuse if either the as-written or the resolved form matches.
+**The CONTAINER of a registered worktree is refused too.** A candidate that is a COMPONENT-WISE ANCESTOR of a registered worktree (the registered path starts with `cand + "/"`) is REFUSED with reason `registered_worktree_ancestor` (verdict `REFUSED_REGISTERED_WORKTREE`) — a sweep of the container destroys what the container holds. Live example (2026-12-01): `/home/nea/Code` is REFUSED because the registered worktrees sit DIRECTLY UNDER it, and `/home/nea/Code/opensource-projects` is REFUSED for the same reason. The comparison is component-wise, so a raw string prefix never matches (`/tmp/foobar` is not an ancestor of the registered `/tmp/foo`).
 (4) FENCE_OK — the candidate cleared every clause above; it clears none of them silently.
 
 > A REFUSAL IS SAFE (exit 4 => hard stop), but a FALSE CLEAR returns exit 0 and the sweep PROCEEDS — so the fence's contract is ASYMMETRIC, and all five blockers sit in the DANGEROUS direction. **THE FENCE'S DEFAULT ON ANY DOUBT IS REFUSED, NEVER `FENCE_OK`.**
@@ -113,11 +114,13 @@ That sentence is hereby marked **VOID for worktree qualification**: it no longer
 
 ## DISPATCH GRAMMAR - the commission text ends with the token
 
-The in-flight detector recognises the typed token ONLY as the FINAL NON-EMPTY LINE of the commission text, matching `^kind=[a-z][a-z-]*$` exactly - nothing before it, nothing after it on that line. When this lane is dispatched, end the commission text with this as the FINAL non-empty line - nothing after it:
+The in-flight detector recognises the typed token ONLY as the FINAL NON-EMPTY LINE of the commission text, matching `^kind=[a-z][a-z-]*$` exactly - nothing before it, nothing after it on that line, and **NO LEADING WHITESPACE** (the parser does `lines[-1].rstrip()` and NO `lstrip`, so an indented token is a miss). When this lane is dispatched, end the commission text with this as the FINAL non-empty line:
 
-    kind=disk-cleanup
+```text
+kind=disk-cleanup
+```
 
-**The counter-example, so the failure is recognisable:** a mid-string form - `COMMISSION — kind=disk-cleanup — …` - returns `None` and is INVISIBLE to the detector FOREVER for a post-boundary row, because the legacy fallback is gated to rows created before `2026-12-01T05:52:43.970991Z` ONLY. Trailing text after the token, the colon form (`kind: disk-cleanup`), uppercase, underscores, or digits are all `None` too.
+**The counter-examples, so the failure is recognisable:** a mid-string form (`COMMISSION — kind=disk-cleanup — …`) and an INDENTED form (four leading spaces before `kind=disk-cleanup`) both return `None` - an indented token is as invisible as a mid-string one. Either way the row is INVISIBLE to the detector FOREVER if it was created after `2026-12-01T05:52:43.970991Z`, because the legacy fallback is gated to rows created BEFORE that boundary ONLY. Trailing text after the token, the colon form (`kind: disk-cleanup`), uppercase, underscores, or digits are all `None` too.
 
 <!-- END ADDED 2026-12-01 BY THE DISK-CLEANUP SKILLS LANE -->
 ## Contract

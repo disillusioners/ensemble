@@ -53,28 +53,73 @@
 #   (0) REFUSED_PROTECTED          - P is (or is under) a protected path, or its
 #                                    basename is system.img / matches *.qcow2.
 #   (1) REFUSED_ENUMERATION_ERROR  - P is under a root/subtree/repo whose
-#                                    discovery or listing failed.
+#                                    discovery or listing failed, OR the
+#                                    candidate set was EMPTY (nothing was
+#                                    checked - never "everything is clear").
 #   (2) REFUSED_LINKED_WORKTREE     - P/.git is a regular FILE (linked worktree).
 #   (3) REFUSED_REGISTERED_WORKTREE - P equals or is under a registered worktree
 #                                    of some derived repo (defence in depth: a
 #                                    standalone clone still goes through this),
+#                                    OR P is an ANCESTOR of a registered
+#                                    worktree (reason
+#                                    `registered_worktree_ancestor`, below),
 #                                    OR P is inside a repo working tree found by
-#                                    the discovery-independent `.git`-DIRECTORY
+#                                    the discovery-independent `.git`-ENTRY
 #                                    walk (reason `repo_working_tree`, below).
 #   (4) FENCE_OK                   - otherwise.
+#
+# M1 - THE CONTAINER OF A WORKING TREE IS REFUSED
+#   A fence whose contract is "refuse anything that is, or is inside, a
+#   working tree" must ALSO refuse the CONTAINER of a working tree: a sweep
+#   of the container destroys what the container holds. So a candidate that
+#   is a COMPONENT-WISE ANCESTOR of a registered worktree path (the
+#   registered path starts with `cand + "/"`) is REFUSED with the reason
+#   `registered_worktree_ancestor`. Live shape (2026-12-01):
+#   /home/nea/Code/opensource-projects holds 7 registered MAIN checkouts -
+#   a sweep fed that parent would have deleted all seven, and the clause
+#   list below said nothing about it. The comparison is component-wise, so
+#   a raw string prefix never matches (/tmp/foobar is not an ancestor of the
+#   registered /tmp/foo). The rule is the SAFE direction: it can refuse a
+#   path that a sweep would have left alone, never the reverse.
+#   CONSEQUENCE (stated, not hidden): a candidate that CONTAINS a registered
+#   worktree is refused even when the sweep would have deleted only the
+#   container's own files. That is the intended trade - a refusal stops the
+#   sweep, a false clear destroys a worktree.
+#
+# READING THE STDERR REPOS TABLE
+#   stderr carries the derived repo set, one "<repo>\t<status>" row per repo.
+#   <status> is the number of registered worktrees, or the VERDICT TOKEN
+#   `REFUSED_ENUMERATION_ERROR` when that repo's listing failed. The token is
+#   the SAME vocabulary as the per-candidate verdicts, so ONE grep finds
+#   every enumeration failure wherever it is reported:
+#       grep -c 'REFUSED_ENUMERATION_ERROR' >&2
+#   A bare "ERROR" is deliberately NOT used as the marker: it is not in the
+#   verdict vocabulary, so an operator following this header and grepping
+#   for the documented token would have found nothing.
+#
+# THE EMPTY CANDIDATE SET
+#   A candidate file with no candidate in it means NOTHING WAS CHECKED. It is
+#   an enumeration error (exit 3), never exit 0: "no candidates" and "all
+#   candidates are clear" are different statements, and only one of them may
+#   let a sweep proceed.
 #
 # D1 - INSIDE A REPO WORKING TREE (DISCOVERY-INDEPENDENT)
 #   The fence must NEVER clear a candidate that is, or is inside, a
 #   repository's WORKING TREE: walk UP from the candidate and if any ancestor
-#   directory - INCLUDING the candidate itself - contains a `.git` DIRECTORY,
-#   refuse (reason `repo_working_tree`, verdict REFUSED_REGISTERED_WORKTREE).
+#   directory - INCLUDING the candidate itself - contains a `.git` ENTRY, refuse
+#   (reason `repo_working_tree`, verdict REFUSED_REGISTERED_WORKTREE).
+#   A `.git` ENTRY is a DIRECTORY (a repo's main worktree) OR a FILE (a
+#   LINKED worktree): the walk must stop at BOTH, because a candidate INSIDE
+#   a linked worktree is inside a working tree too. The walk tests
+#   EXISTENCE (`-e`), not "is a directory" - a `-d` test walked straight
+#   THROUGH a linked worktree root and cleared its interior (B1).
 #   A repo root is by definition a registered worktree (that repo's main
 #   worktree), so refusing it is correct, not conservative. This guard
 #   consults the FILESYSTEM ONLY - never the derived repo set - so it fires
 #   precisely when discovery MISSED the repo, which is the whole point: a
-#   partial membership set cannot clear anything. A linked worktree's `.git`
-#   is a FILE, so a worktree candidate is NOT swept up by this guard, and the
-#   `.git`-as-FILE refusal (REFUSED_LINKED_WORKTREE) is unchanged.
+#   partial membership set cannot clear anything. The worktree ROOT itself
+#   keeps the more specific `.git`-as-FILE refusal (REFUSED_LINKED_WORKTREE),
+#   because that clause is evaluated first.
 #
 # DISCOVERY DEPTH CONTRACT
 #   The discovery must REACH a repo's worktree set. MEASURED on this host:
@@ -185,6 +230,42 @@ Allowed values:
                    appears in the candidate table (no normalisation, no
                    symlink resolution).
 
+Receipt (classify, STDOUT, after the rows - one "# key=value" line each):
+  # candidates=<n>            rows emitted
+  # refused=<n>               rows whose verdict is a REFUSED_*
+  # refused_by_reason: ...    one counter per reason (the emitted set)
+  # fence_ok=<n>              rows cleared
+  # repos=<n>                 repos in the derived set
+  # timestamp=<ISO8601Z>      when this receipt was produced
+  # candidates-file=<path>    the candidate file this receipt is about
+  # candidate-set-digest=<s>  sha256 over the candidate SET (as-written lines,
+                              CR stripped, empty lines dropped, sorted and
+                              de-duplicated) - a reader recomputes it from the
+                              candidate file and PROVES the fence saw exactly
+                              that set. This is what makes "BOUND vs PRESENT"
+                              checkable at the reader layer. "unavailable" when
+                              sha256sum is not on PATH.
+  # sources: ...              what each source contributed (roots, census
+                              files/paths/repos, repo args)
+  # discovery-timeout=<n>     the effective bound
+  # flags: ...                the effective flags (roots, depth, census, repo,
+                              protected)
+  # enumeration_error=empty_candidate_set
+                              present only when the candidate file held NO
+                              candidate: nothing was checked, so the run is an
+                              enumeration error (exit 3), never a clear.
+
+REFUSAL SHAPES (why a candidate was refused):
+  protected_path                - P is at or under a protected path
+  git_is_file                   - P/.git is a regular FILE (a LINKED worktree)
+  registered_worktree           - P equals or is under a registered worktree
+  registered_worktree_ancestor  - P CONTAINS a registered worktree: a sweep of
+                                  the container destroys what it contains, so
+                                  the container is refused (component-wise)
+  repo_working_tree             - P is at or under a working tree whose repo
+                                  the discovery missed
+  enumeration_error:<clause>    - the candidate could not be evaluated
+
 DUAL-FORM EVALUATION (membership and protection):
   Membership (REFUSED_REGISTERED_WORKTREE) and protection
   (REFUSED_PROTECTED) are evaluated against BOTH forms of the candidate:
@@ -242,6 +323,8 @@ Exit codes:
   3  ANY enumeration / global error, even if refusals were also emitted
      (precedence: 3 wins over 4). Rows ARE printed - classification output is
      produced; "3" means the caller must treat the WHOLE run as untrusted.
+     An EMPTY candidate file is an enumeration error too: nothing was
+     checked, so the run must not be read as "everything is clear".
   2  usage error                -> fail closed
 
 DEFAULT-PROTECTED (enforced in code; --protected ADDS to it, nothing removes it):
@@ -257,6 +340,7 @@ list, as a set, against every reason literal in the script):
   protected_path
   git_is_file
   registered_worktree
+  registered_worktree_ancestor
   repo_working_tree
   enumeration_error:no_repo_set
   enumeration_error:census_unreadable
@@ -414,6 +498,39 @@ EOF
     return 1
 }
 
+_is_ancestor_of_registered() {
+    # $1 = candidate path, $2 = form: "lex" (as written) or "res" (resolved),
+    # $3 = optional pre-normalised candidate (the caller may reuse it).
+    # M1: the REVERSE of _is_registered. A candidate that is a COMPONENT-WISE
+    # ANCESTOR of a registered worktree path CONTAINS that worktree: a sweep
+    # of the container destroys what the container holds, so the container is
+    # REFUSED (reason `registered_worktree_ancestor`). Live shape:
+    # /home/nea/Code/opensource-projects holds 7 registered MAIN checkouts -
+    # a sweep fed that parent would delete all seven.
+    # The comparison is component-wise (the registered path starts with
+    # `cand + "/"`), so a raw string prefix never matches: /tmp/foobar is not
+    # an ancestor of the registered /tmp/foo.
+    # BOTH forms are evaluated by the caller (as-written and resolved).
+    local _cand _wt _set
+    if [ "$2" = "lex" ]; then
+        _set=$REG_WORKTREES_LEX
+        if [ -n "$3" ]; then _cand=$3; else _cand=$(_normlex "$1"); fi
+    else
+        _set=$REG_WORKTREES_RES
+        if [ -n "$3" ]; then _cand=$3; else _cand=$(_normpath "$1"); fi
+    fi
+    [ -n "$_cand" ] || return 1
+    while IFS= read -r _wt; do
+        [ -n "$_wt" ] || continue
+        case "$_wt" in
+            "$_cand"/*) return 0 ;;
+        esac
+    done <<EOF
+$_set
+EOF
+    return 1
+}
+
 _is_protected() {
     # $1 = candidate path, $2 = form: "lex" (as written) or "res" (resolved),
     # $3 = optional pre-normalised candidate (the caller may reuse it).
@@ -450,11 +567,13 @@ EOF
 _inside_repo_worktree() {
     # D1: the DISCOVERY-INDEPENDENT guard. Walk UP from the candidate; if ANY
     # ancestor directory (INCLUDING the candidate itself) contains a `.git`
-    # DIRECTORY, the candidate is - or is inside - a repository's WORKING
+    # ENTRY - a DIRECTORY (a repo's main worktree) or a FILE (a LINKED
+    # worktree) - the candidate is - or is inside - a repository's WORKING
     # TREE, and MUST NOT be cleared. A repo root is by definition a registered
     # worktree (that repo's main worktree), so refusing it is correct, not
-    # conservative. A linked worktree's `.git` is a FILE, so a worktree
-    # candidate is NOT swept up by this guard.
+    # conservative. A linked worktree's `.git` is a FILE, so the walk must
+    # stop there too: a candidate INSIDE a linked worktree is inside a
+    # working tree as well (B1).
     #
     # This guard consults the FILESYSTEM only - never the derived repo set -
     # so it fires precisely when discovery MISSED the repo.
@@ -463,14 +582,17 @@ _inside_repo_worktree() {
         [ -n "$_w_cand" ] || continue
         _w_dir=$_w_cand
         while [ -n "$_w_dir" ] && [ "$_w_dir" != "/" ]; do
-            if [ -d "$_w_dir/.git" ]; then return 0; fi
+            # B1: `-e` (EXISTS), not `-d` (DIRECTORY): a LINKED worktree's
+            # `.git` is a FILE, and a walk that ignored it ran straight
+            # through the worktree root and cleared its interior.
+            if [ -e "$_w_dir/.git" ]; then return 0; fi
             # fork-free dirname
             case "$_w_dir" in
                 */*) _w_dir=${_w_dir%/*} ;;
                 *)   _w_dir="" ;;
             esac
         done
-        if [ -d "/.git" ]; then return 0; fi
+        if [ -e "/.git" ]; then return 0; fi
     done
     return 1
 }
@@ -816,10 +938,24 @@ while IFS= read -r cfile; do
         printf 'disk_sweep_fence: census unreadable: %s\n' "$cfile" >&2
         continue
     fi
-    paths=$(sed -n 's/.*"path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$cfile")
-    if [ -z "$paths" ]; then
-        paths=$(sed -n 's/.*path[[:space:]]*[:=][[:space:]]*\([^[:space],}]*\).*/\1/p' "$cfile")
-    fi
+    # Census path extraction: ALL paths, from BOTH forms.
+    # The JSON pass used to be GREEDY (one match per line - the LAST "path"
+    # key on that line), so a census carrying two objects on one line yielded
+    # ONE path and the other was silently dropped. `grep -o` emits EVERY
+    # occurrence, one per line.
+    # The KV pass is a SECOND FORM, not a fallback: a census that mixes JSON
+    # rows and KV rows must contribute BOTH (first-form-wins dropped the KV
+    # rows entirely). The two forms are disjoint by construction: the JSON
+    # key is QUOTED ("path"), the KV key is not (path= / path:).
+    # M2: the KV bracket expression must be [^[:space:],}] - a dropped comma
+    # left it UNTERMINATED, GNU sed then failed with an "unterminated 's'
+    # command" error, yielded NOTHING, and every non-JSON census degraded
+    # to zero paths (=> rc 3).
+    json_paths=$(grep -o '"path"[[:space:]]*:[[:space:]]*"[^"]*"' "$cfile" \
+        | sed 's/^.*"\([^"]*\)"$/\1/')
+    kv_paths=$(grep -o 'path[[:space:]]*[:=][[:space:]]*[^[:space:],}]*' "$cfile" \
+        | sed 's/^[^:=]*[:=][[:space:]]*//; s/^"//; s/"$//')
+    paths=$(printf '%s\n%s\n' "$json_paths" "$kv_paths" | sed '/^$/d' | sort -u)
     # D3: a census file that is NON-EMPTY but yields ZERO parseable paths is
     # STRUCTURALLY INERT (e.g. a bare path list) - it cannot be evaluated, so
     # it must NOT silently narrow the repo set. Refuse the candidates it
@@ -961,7 +1097,7 @@ while IFS= read -r line; do
 "
             HAS_ENUM_ERROR=1
         fi
-        REPO_COUNT_CACHE="$REPO_COUNT_CACHE$repo	ERROR
+        REPO_COUNT_CACHE="$REPO_COUNT_CACHE$repo	REFUSED_ENUMERATION_ERROR
 "
     else
         # collect worktree paths
@@ -976,7 +1112,7 @@ while IFS= read -r line; do
 "
                 HAS_ENUM_ERROR=1
             fi
-            REPO_COUNT_CACHE="$REPO_COUNT_CACHE$repo	ERROR
+            REPO_COUNT_CACHE="$REPO_COUNT_CACHE$repo	REFUSED_ENUMERATION_ERROR
 "
         else
             REG_WORKTREES="$REG_WORKTREES$wt_lines
@@ -1080,6 +1216,20 @@ _emit_summary >&2
 # a CR from CRLF candidate files. A path that cannot be parsed is not a clear.
 CANDIDATES=$(tr -d '\r' < "$CANDIDATES_FILE")
 
+# MINOR 4: the CANDIDATE-SET DIGEST. A reader recomputes it from the
+# candidate file and proves the fence saw exactly that set - that is what
+# makes "BOUND vs PRESENT" checkable at the reader layer. It is the digest
+# of the AS-WRITTEN lines (CR stripped, empty lines dropped), sorted and
+# de-duplicated, so it does not depend on the order of the file. Computed
+# through a pipe - the fence creates NO temp file.
+CAND_SET_DIGEST="unavailable"
+if _sha_path=$(command -v sha256sum 2>&1) && [ -n "$_sha_path" ]; then
+    _cand_digest=$(printf '%s\n' "$CANDIDATES" | sed '/^$/d' | sort -u | sha256sum)
+    case "$_cand_digest" in
+        [0-9a-f][0-9a-f]*) CAND_SET_DIGEST="sha256:${_cand_digest%% *}" ;;
+    esac
+fi
+
 # timestamp
 TS=$(date -u +%Y-%m-%dT%H:%M:%SZ) || TS='1970-01-01T00:00:00Z'
 
@@ -1090,7 +1240,7 @@ if [ "$MODE" = "--classify" ]; then
     RC_CANDS=0
     RC_OK=0
     RC_REFUSED=0
-    RC_PP=0; RC_GIF=0; RC_REG=0; RC_RWT=0; RC_NRS=0; RC_CU=0; RC_CUR=0
+    RC_PP=0; RC_GIF=0; RC_REG=0; RC_RWT=0; RC_RWA=0; RC_NRS=0; RC_CU=0; RC_CUR=0
     RC_GM=0; RC_NRA=0; RC_EF=0; RC_RDF=0
     while IFS= read -r cand; do
         [ -n "$cand" ] || continue
@@ -1200,14 +1350,28 @@ EOF
                 reason="registered_worktree"
             fi
         fi
+        # 3a. M1: the candidate is an ANCESTOR of a registered worktree - it
+        #     CONTAINS that worktree, so a sweep of the container destroys
+        #     what it contains. Live shape: /home/nea/Code/opensource-projects
+        #     holds 7 registered MAIN checkouts. The comparison is
+        #     component-wise (the registered path starts with `cand + "/"`),
+        #     so a raw string prefix never matches.
+        if [ "$verdict" = "FENCE_OK" ]; then
+            if _is_ancestor_of_registered "$cand" lex "$cand_lex" \
+               || _is_ancestor_of_registered "$cand" res "$cand_res"; then
+                verdict="REFUSED_REGISTERED_WORKTREE"
+                reason="registered_worktree_ancestor"
+            fi
+        fi
         # 3b. D1: inside a repo working tree (DISCOVERY-INDEPENDENT). A `.git`
-        #    DIRECTORY in any ancestor (including the candidate itself) means
-        #    the candidate is at or under a repository's MAIN worktree - and a
+        #    ENTRY (a DIRECTORY for a main worktree, a FILE for a LINKED
+        #    worktree) in any ancestor (including the candidate itself) means
+        #    the candidate is at or under a repository's WORKING TREE - and a
         #    repo's main worktree IS a registered worktree of that repo. It
         #    MUST NOT be cleared, whether or not discovery derived that repo.
-        #    Evaluated AFTER the linked-worktree clause (a worktree's `.git`
-        #    is a FILE, so a worktree stays a worktree) and AFTER the
-        #    registry clause (a repo the fence DID derive keeps the more
+        #    Evaluated AFTER the linked-worktree clause (the worktree ROOT
+        #    keeps the more specific `git_is_file` reason) and AFTER the
+        #    registry clauses (a repo the fence DID derive keeps the more
         #    specific `registered_worktree` reason).
         if [ "$verdict" = "FENCE_OK" ]; then
             if _inside_repo_worktree "$cand_lex" "$cand_res"; then
@@ -1230,6 +1394,7 @@ EOF
             protected_path) RC_PP=$((RC_PP + 1)) ;;
             git_is_file) RC_GIF=$((RC_GIF + 1)) ;;
             registered_worktree) RC_REG=$((RC_REG + 1)) ;;
+            registered_worktree_ancestor) RC_RWA=$((RC_RWA + 1)) ;;
             repo_working_tree) RC_RWT=$((RC_RWT + 1)) ;;
             enumeration_error:no_repo_set) RC_NRS=$((RC_NRS + 1)) ;;
             enumeration_error:census_unreadable) RC_CU=$((RC_CU + 1)) ;;
@@ -1243,13 +1408,29 @@ EOF
     done <<EOF
 $CANDIDATES
 EOF
+    # MINOR 1: an EMPTY candidate set is "NOTHING WAS CHECKED", never
+    # "everything is clear". The fence exits 3 (an enumeration error) and
+    # says so LOUDLY on stderr and in the receipt - a silent exit 0 with
+    # "# candidates=0" is false-clear-adjacent.
+    if [ "$RC_CANDS" -eq 0 ]; then
+        HAS_ENUM_ERROR=1
+        printf 'disk_sweep_fence: candidates file is EMPTY - nothing was checked (refusing)\n' >&2
+        printf '# enumeration_error=empty_candidate_set\n'
+    fi
     # ---------- self-describing receipt (STDOUT; after the rows) ----------
     printf '# candidates=%s\n' "$RC_CANDS"
     printf '# refused=%s\n' "$RC_REFUSED"
-    printf '# refused_by_reason: protected_path=%s git_is_file=%s registered_worktree=%s repo_working_tree=%s enumeration_error:no_repo_set=%s enumeration_error:census_unreadable=%s enumeration_error:census_unresolved=%s enumeration_error:git_missing=%s enumeration_error:not_root_attributed=%s enumeration_error:enumeration_failed=%s enumeration_error:root_discovery_failed=%s\n' \
-        "$RC_PP" "$RC_GIF" "$RC_REG" "$RC_RWT" "$RC_NRS" "$RC_CU" "$RC_CUR" "$RC_GM" "$RC_NRA" "$RC_EF" "$RC_RDF"
+    printf '# refused_by_reason: protected_path=%s git_is_file=%s registered_worktree=%s registered_worktree_ancestor=%s repo_working_tree=%s enumeration_error:no_repo_set=%s enumeration_error:census_unreadable=%s enumeration_error:census_unresolved=%s enumeration_error:git_missing=%s enumeration_error:not_root_attributed=%s enumeration_error:enumeration_failed=%s enumeration_error:root_discovery_failed=%s\n' \
+        "$RC_PP" "$RC_GIF" "$RC_REG" "$RC_RWA" "$RC_RWT" "$RC_NRS" "$RC_CU" "$RC_CUR" "$RC_GM" "$RC_NRA" "$RC_EF" "$RC_RDF"
     printf '# fence_ok=%s\n' "$RC_OK"
     printf '# repos=%s\n' "$REPO_COUNT"
+    # MINOR 4: the receipt carries the TIMESTAMP, the CANDIDATES-FILE path and
+    # the CANDIDATE-SET DIGEST - the digest is what makes "BOUND vs PRESENT"
+    # provable AT THE READER LAYER: a reader recomputes it from the candidate
+    # file and proves the fence saw exactly that set.
+    printf '# timestamp=%s\n' "$TS"
+    printf '# candidates-file=%s\n' "$CANDIDATES_FILE"
+    printf '# candidate-set-digest=%s\n' "$CAND_SET_DIGEST"
     printf '# sources: roots=%s census_files=%s census_paths=%s census_repos=%s repo_args=%s repo_args_repos=%s\n' \
         "$SRC_ROOTS" "$SRC_CENSUS_FILES" "$SRC_CENSUS_PATHS" "$SRC_CENSUS_REPOS" "$SRC_REPO_ARGS" "$SRC_REPO_ARGS_REPOS"
     printf '# discovery-timeout=%s\n' "$DISCOVERY_TIMEOUT"
@@ -1282,8 +1463,10 @@ EOF
     printf '\n'
 else
     # --actions-lines: only refusals
+    AC_CANDS=0
     while IFS= read -r cand; do
         [ -n "$cand" ] || continue
+        AC_CANDS=$((AC_CANDS + 1))
         verdict="FENCE_OK"
         reason="ok"
         # B1: an empty repo set refuses EVERY candidate (no_repo_set)
@@ -1392,6 +1575,16 @@ EOF
                 reason="registered_worktree"
             fi
         fi
+        # 3a. M1: the candidate is an ANCESTOR of a registered worktree - it
+        #     CONTAINS that worktree, so a sweep of the container destroys
+        #     what it contains.
+        if [ "$verdict" = "FENCE_OK" ]; then
+            if _is_ancestor_of_registered "$cand" lex "$cand_lex" \
+               || _is_ancestor_of_registered "$cand" res "$cand_res"; then
+                verdict="REFUSED_REGISTERED_WORKTREE"
+                reason="registered_worktree_ancestor"
+            fi
+        fi
         # D1: inside a repo working tree (DISCOVERY-INDEPENDENT)
         if [ "$verdict" = "FENCE_OK" ]; then
             if _inside_repo_worktree "$cand_lex" "$cand_res"; then
@@ -1410,6 +1603,13 @@ EOF
     done <<EOF
 $CANDIDATES
 EOF
+    # MINOR 1: an EMPTY candidate set is "NOTHING WAS CHECKED", never
+    # "everything is clear" - the actions-lines mode refuses the same way
+    # (exit 3 + a loud stderr line).
+    if [ "$AC_CANDS" -eq 0 ]; then
+        HAS_ENUM_ERROR=1
+        printf 'disk_sweep_fence: candidates file is EMPTY - nothing was checked (refusing)\n' >&2
+    fi
 fi
 
 if [ "$HAS_ENUM_ERROR" -eq 1 ]; then

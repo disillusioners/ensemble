@@ -1,5 +1,5 @@
 ---
-version: 1.0.0
+version: 1.1.0
 category: maintenance
 auto_load: true
 ---
@@ -12,12 +12,17 @@ Standing order (2026-12-01): 90% disk cap -> run disk maintenance now; hourly ch
 
 ## Dispatch grammar
 
-END the commission with the bare token as the FINAL non-empty line - nothing after it:
+END the commission with the ONE token for the lane you dispatch, as the FINAL non-empty line - nothing after it, NO LEADING WHITESPACE (the parser does no lstrip):
 
-    kind=disk-cleanup
-    kind=worktree-reclaim
+```text
+kind=disk-cleanup
+```
 
-Mid-string returns `None` - invisible FOREVER post-boundary (legacy fallback pre-`2026-12-01T05:52:43.970991Z`; full counter-example: `worktree-reclaim`).
+```text
+kind=worktree-reclaim
+```
+
+Mid-string or indented forms return `None` - invisible FOREVER post-boundary (legacy fallback pre-`2026-12-01T05:52:43.970991Z`; counter-example: `worktree-reclaim`).
 
 ## Measure
 
@@ -29,9 +34,9 @@ Mid-string returns `None` - invisible FOREVER post-boundary (legacy fallback pre
 
 ### Legacy-row rule
 
-Legacy rows keep the loose clause; post-adoption rows must carry a typed token or the legacy stem. Boundary is EXACT: **2026-12-01T05:52:43.970991Z** (board note 1112), vs the job row's `created_at` (UTC). Rows within minutes are listed in a seam report; a boundary error misclassifies at most one visible row.
+Legacy rows keep the loose clause; post-adoption rows carry a typed token or the legacy stem. Boundary is EXACT: **2026-12-01T05:52:43.970991Z** (board note 1112), vs the job row's `created_at` (UTC). Rows within minutes are listed in a seam report; a boundary error misclassifies at most one visible row.
 
-An unstamped post-boundary dispatch is EXCLUDED from cleanup in-flight but COUNTED in `token_coverage` — visible, not merely absent.
+An unstamped post-boundary dispatch is EXCLUDED from cleanup in-flight but COUNTED in `token_coverage` — visible, not absent.
 
 ## The decision rules
 
@@ -63,15 +68,13 @@ No class rule or threshold may select these — excluded at class level, BEFORE 
 
 > PASSWORDLESS SUDO for the daemon user: KEEP — 'our system need it to self manage'. The standing security flag is CLOSED.
 
-Use it READ-ONLY and ALLOW-LISTED (`du`, `find`, `stat`, `ls`, `lsof`, `journalctl --disk-usage`); never flag it as an anomaly, never write with it, never touch the database.
+Use it READ-ONLY and ALLOW-LISTED (`du`, `find`, `stat`, `ls`, `lsof`, `journalctl --disk-usage`); never flag it as an anomaly, never write with it, never touch the DB.
 
 ## Feedback — the RIGHT id only
 
-Call `skill_feedback` with the id AS RENDERED IN YOUR INJECTED SKILL BLOCK (the project-scoped clone uuid); a NAME/BANK id is silently wrong — the lesson is dropped.
-
-    skill_feedback(skill_id="<uuid as rendered in the injected skill block>", applied=True, usefulness=1-10, note="<what happened this run>", improvement_note="<what the next run should change>")
+The `skill_feedback` id must be the one AS RENDERED IN YOUR INJECTED SKILL BLOCK (the project-scoped clone uuid); a NAME/BANK id is silently wrong — the lesson is dropped. That tool rides the dynamic-skill category: this agent's `tools.allow` must carry it for the call to exist.
 
 ## Pointers
 
-- `worktree-reclaim` — deletion authority (registration fence, protected set, 14-day policy, `git -C` trap, symlink rules).
+- `worktree-reclaim` — deletion authority (fence, protected set, 14-day policy, `git -C` trap, symlinks).
 - `lane-disk-sweep` — deletes scratch; the fence is the authority.

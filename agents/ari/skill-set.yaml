@@ -1,7 +1,7 @@
 agent_id: ari
 skills:
   - name: resource-threshold-response
-    version: "1.0.0"
+    version: "1.1.0"
     auto_load: true
     category: maintenance
-    description: "Decision policy for a resource crossing its cap (disk >= 90%): measure with the in-flight detector, two-sample rule, scope-then-match, relay only at >= 95% with nothing in flight, one reclaim lane per 24h, one relay per 6h, one deep clean per run; protected paths (Android system.img, AVD qcow2, /home/nea/reclaim-archive) and the registration fence; passwordless sudo read-only and allow-listed; the feedback-UUID rule"
+    description: "Decision policy for a resource crossing its cap (disk >= 90%): measure with the in-flight detector, two-sample rule, scope-then-match, relay only at >= 95% with nothing in flight, one reclaim lane per 24h, one relay per 6h, one deep clean per run; protected paths (Android system.img, AVD qcow2, /home/nea/reclaim-archive) and the registration fence; passwordless sudo read-only and allow-listed; the feedback-id rule; the dispatch grammar (end the commission with the bare kind= token, no leading whitespace)"

@@ -1,27 +1,36 @@
-"""D6 — the dispatch-grammar contract for the Phase-2 cleanup skills.
+"""D6/M4 — the dispatch-grammar contract for the Phase-2 cleanup skills.
 
 The in-flight detector recognises the typed token ONLY as the FINAL
 NON-EMPTY LINE of a commission text, matching ``^kind=[a-z][a-z-]*$``
-exactly. A mid-string mention (``COMMISSION — kind=disk-cleanup — …``)
-returns ``None`` — and for a row created after the legacy boundary
-``2026-12-01T05:52:43.970991Z`` a ``None`` classification is invisible to
-the detector FOREVER, because the legacy fallback is gated to pre-boundary
-rows only. The skills are what teach every future writer, so the skill
-text itself is pinned here.
+exactly. Two forms therefore MISS:
+
+* a mid-string mention (``COMMISSION — kind=disk-cleanup — …``), and
+* an INDENTED line (leading whitespace) — the parser does
+  ``lines[-1].rstrip()`` and NO ``lstrip``.
+
+Either miss returns ``None`` — and for a row created after the legacy
+boundary ``2026-12-01T05:52:43.970991Z`` a ``None`` classification is
+invisible to the detector FOREVER, because the legacy fallback is gated
+to pre-boundary rows only. The skills are what teach every future
+writer, so the skill text itself is pinned here.
 
 TWO PARTS, and the split matters:
 
 * **Part 1 — ALWAYS RUNS, NON-VACUOUS ON THIS BRANCH.** The documented
-  ``kind=`` example is extracted FROM THE SKILL FILE and asserted to be a
-  bare line matching ``^kind=[a-z][a-z-]*$`` — nothing before or after it
-  on that line. A text-presence grep would only prove the string exists;
-  this proves the documented example IS the shape the grammar accepts.
+  ``kind=`` example is extracted FROM THE SKILL FILE **AS IT APPEARS** —
+  RAW lines, NOT stripped — and asserted to be a bare line matching
+  ``^kind=[a-z][a-z-]*$`` with **no leading whitespace**, and that no
+  whitespace-indented ``kind=`` form exists anywhere in the skill. A
+  text-presence grep would only prove the string exists; this proves the
+  documented example IS the shape the grammar accepts, in the exact form
+  a writer copies.
 
 * **Part 2 — RUNS WHEN THE REAL PARSER IS IMPORTABLE.** The REAL
   ``disk_inflight_detector.extract_kind_token`` is imported via
   ``pytest.importorskip`` (loud reason naming the missing module) and the
-  extracted example is fed to it, asserting a match; the mid-string
-  counter-example is fed too, asserting ``None``. On THIS branch the
+  extracted example is fed to it **RAW** — as the final line of a
+  commission text — asserting a match; the mid-string and indented
+  counter-examples are fed too, asserting ``None``. On THIS branch the
   detector is NOT importable (``importlib.util.find_spec(
   "disk_inflight_detector")`` is ``None``; ``scripts/maintenance/``
   carries only ``disk_sweep_fence.sh``), so Part 2 SKIPS here with that
@@ -68,23 +77,39 @@ LEGACY_BOUNDARY = "2026-12-01T05:52:43.970991Z"
 #: The instruction phrase every dispatching skill must carry.
 INSTRUCTION_PHRASE = "FINAL non-empty line"
 
+#: The leading-whitespace rule the skills must carry (the parser does not lstrip).
+WHITESPACE_PHRASE = "NO LEADING WHITESPACE"
+
 
 def _skill(skill: str) -> Path:
     return REPO_ROOT / skill
 
 
-def _bare_kind_lines(path: Path) -> list[str]:
-    """Stripped lines that ARE a bare ``kind=<token>`` (nothing else on the line).
+def _skill_lines(path: Path) -> list[str]:
+    return path.read_text(encoding="utf-8", errors="replace").splitlines()
 
-    A line qualifies only when its STRIPPED content full-matches the
-    detector grammar; a mid-string mention shares its line with other text
-    and therefore never qualifies.
+
+def _rendered_kind_lines(path: Path) -> list[str]:
+    """The RAW lines of the skill file that ARE a bare ``kind=<token>``.
+
+    NO stripping: the parser does ``lines[-1].rstrip()`` and NO ``lstrip``,
+    so leading whitespace makes the token a MISS. A line qualifies only when
+    its RAW content full-matches ``^kind=[a-z][a-z-]*$``.
+    """
+    return [line for line in _skill_lines(path) if GRAMMAR.fullmatch(line)]
+
+
+def _indented_kind_lines(path: Path) -> list[str]:
+    """Lines whose STRIPPED content is a bare ``kind=`` token but whose RAW content is not.
+
+    Each of these is a form the parser REJECTS (leading whitespace) — the
+    M4 defect class. Their presence in a skill is a FAILURE, not a hint.
     """
     out: list[str] = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in _skill_lines(path):
         stripped = line.strip()
-        if GRAMMAR.fullmatch(stripped):
-            out.append(stripped)
+        if GRAMMAR.fullmatch(stripped) and not GRAMMAR.fullmatch(line):
+            out.append(line)
     return out
 
 
@@ -99,18 +124,20 @@ def test_part1_documented_kind_example_is_a_bare_grammar_valid_line(
 ) -> None:
     """Part 1 — ALWAYS RUNS, non-vacuous on this branch.
 
-    Extracts the documented ``kind=`` example FROM THE SKILL FILE and
-    asserts each extracted line is BARE (nothing before or after the token
-    on that line) and matches the detector grammar ``^kind=[a-z][a-z-]*$``
+    Extracts the documented ``kind=`` example FROM THE SKILL FILE **as it
+    appears** (RAW lines, not stripped) and asserts each extracted line is
+    BARE — nothing before or after the token on that line, and NO leading
+    whitespace — matches the detector grammar ``^kind=[a-z][a-z-]*$``
     exactly, and that every token the skill may dispatch is documented as
-    such a bare line.
+    such a line. It also asserts that no whitespace-indented ``kind=`` form
+    survives anywhere in the skill.
     """
     path = _skill(skill)
     assert path.is_file(), f"dispatching skill missing: {skill}"
-    lines = _bare_kind_lines(path)
+    lines = _rendered_kind_lines(path)
     assert lines, (
         f"{skill}: no bare documented kind= line found — the example is "
-        "mid-string, carries trailing text, or is absent"
+        "mid-string, indented, carries trailing text, or is absent"
     )
     found = {GRAMMAR.fullmatch(line).group(1) for line in lines}
     missing = expected - found
@@ -118,18 +145,26 @@ def test_part1_documented_kind_example_is_a_bare_grammar_valid_line(
         f"{skill}: documented bare kind= lines {sorted(found)} do not cover "
         f"the tokens this skill dispatches: {sorted(missing)}"
     )
+    indented = _indented_kind_lines(path)
+    assert not indented, (
+        f"{skill}: whitespace-indented kind= forms survive — the parser does "
+        f"lines[-1].rstrip() and NO lstrip, so an indented token is a MISS: "
+        f"{indented}"
+    )
 
 
 def test_part2_documented_kind_example_matches_the_real_parser() -> None:
     """Part 2 — DECISIVE ON THE MERGED TREE; SKIPS on this branch.
 
     Feeds the extracted documented example to the REAL
-    ``disk_inflight_detector.extract_kind_token`` and asserts a match,
-    then feeds the mid-string / colon-form counter-examples and asserts
-    ``None``. On this branch the detector is NOT importable
-    (``importlib.util.find_spec("disk_inflight_detector")`` is ``None``;
-    ``scripts/maintenance/`` carries only ``disk_sweep_fence.sh``), so the
-    skip below fires with that reason. NEVER faked with a copied parser.
+    ``disk_inflight_detector.extract_kind_token`` **RAW** — as the final
+    line of a commission text, exactly as the skill renders it — and
+    asserts a match, then feeds the mid-string and the indented
+    counter-examples and asserts ``None``. On this branch the detector is
+    NOT importable (``importlib.util.find_spec("disk_inflight_detector")``
+    is ``None``; ``scripts/maintenance/`` carries only
+    ``disk_sweep_fence.sh``), so the skip below fires with that reason.
+    NEVER faked with a copied parser.
     """
     detector_dir = REPO_ROOT / "scripts" / "maintenance"
     if not (detector_dir / "disk_inflight_detector.py").is_file():
@@ -152,16 +187,19 @@ def test_part2_documented_kind_example_matches_the_real_parser() -> None:
     extract = getattr(real, "extract_kind_token", None)
     assert extract is not None, "disk_inflight_detector.extract_kind_token is missing"
     for skill in DISPATCHING_SKILLS:
-        for line in _bare_kind_lines(_skill(skill)):
-            expected_token = line.split("=", 1)[1]
-            assert extract(line) == expected_token, (
-                f"{skill}: the documented example {line!r} does NOT match the "
-                "real extract_kind_token grammar"
+        for raw_line in _rendered_kind_lines(_skill(skill)):
+            expected_token = raw_line.split("=", 1)[1]
+            # The RAW rendered line, as the final line of a commission.
+            assert extract("Run the cleanup now.\n" + raw_line) == expected_token, (
+                f"{skill}: the rendered example {raw_line!r} does NOT match "
+                "the real extract_kind_token grammar"
             )
     # The counter-example shapes must stay failures in the real grammar.
     assert extract("COMMISSION — kind=disk-cleanup — …") is None
     assert extract("kind: disk-cleanup") is None
     assert extract("kind=Disk-Cleanup") is None
+    # The INDENTED form is a miss too — the parser does no lstrip.
+    assert extract("    kind=disk-cleanup") is None
 
 
 # ---------------------------------------------------------------------------
@@ -173,13 +211,18 @@ def test_part2_documented_kind_example_matches_the_real_parser() -> None:
 def test_dispatching_skill_carries_the_kind_instruction(skill: str) -> None:
     """Test B — every cleanup-dispatching skill carries the instruction.
 
-    Asserts the FINAL-non-empty-line instruction phrase, the counter-example
-    failure mode (``None``), and the legacy boundary that makes a mid-string
-    form fatal for a post-boundary row.
+    Asserts the FINAL-non-empty-line instruction phrase, the
+    leading-whitespace rule, the counter-example failure mode (``None``),
+    and the legacy boundary that makes a mid-string or indented form fatal
+    for a post-boundary row.
     """
     text = _skill(skill).read_text(encoding="utf-8", errors="replace")
     assert INSTRUCTION_PHRASE in text, (
         f"{skill}: the '{INSTRUCTION_PHRASE}' instruction is absent"
+    )
+    assert WHITESPACE_PHRASE in text, (
+        f"{skill}: the '{WHITESPACE_PHRASE}' rule is absent — the parser does "
+        "lines[-1].rstrip() and NO lstrip"
     )
     assert "None" in text, f"{skill}: the counter-example failure mode (None) is absent"
     assert LEGACY_BOUNDARY in text, (

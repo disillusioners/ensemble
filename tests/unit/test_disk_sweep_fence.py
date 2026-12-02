@@ -53,6 +53,24 @@ def run_fence(args, home, extra_env=None, timeout=60):
     )
 
 
+def without_timestamp(stdout):
+    """Drop the ONE wall-clock line of the receipt.
+
+    The receipt carries `# timestamp=` (MINOR 4): two invocations a second
+    apart MUST differ THERE. Everything else - every row, every counter,
+    every flag - must stay byte-identical, so the identity pins compare
+    this projection. Accepts bytes or str (the identity pins capture
+    bytes; the receipt tests read text).
+    """
+    if isinstance(stdout, bytes):
+        out = stdout.decode("utf-8", "replace")
+    else:
+        out = stdout
+    return "\n".join(
+        ln for ln in out.split("\n") if not ln.startswith("# timestamp=")
+    )
+
+
 def rows(stdout: str) -> list[str]:
     """Classify/actions DATA rows: skip '#' summary lines and the header row."""
     out = []
@@ -409,7 +427,9 @@ def test_stdin_invocation_identical_to_file_invocation(fx):
             stdin=fh, env=env, capture_output=True, timeout=60,
         )
     assert p_file.returncode == p_stdin.returncode, (p_file.returncode, p_stdin.returncode)
-    assert p_file.stdout == p_stdin.stdout, (p_file.stdout, p_stdin.stdout)
+    # the ONLY difference allowed is the receipt's wall-clock timestamp
+    assert without_timestamp(p_file.stdout) == without_timestamp(p_stdin.stdout), (
+        p_file.stdout, p_stdin.stdout)
     assert p_file.stderr == p_stdin.stderr, (p_file.stderr, p_stdin.stderr)
 
 
@@ -486,7 +506,7 @@ def test_positional_and_flag_forms_agree(fx):
         env=env, capture_output=True, timeout=60,
     )
     assert p_pos.returncode == p_flag.returncode
-    assert p_pos.stdout == p_flag.stdout
+    assert without_timestamp(p_pos.stdout) == without_timestamp(p_flag.stdout)
     assert p_pos.stderr == p_flag.stderr
 
 
@@ -520,7 +540,9 @@ def test_script_never_reads_stdin(fx):
             stdin=fh, env=env, capture_output=True, timeout=60,
         )
     assert pa.returncode == pb.returncode == pc.returncode
-    assert pa.stdout == pb.stdout == pc.stdout
+    # the ONLY difference allowed is the receipt's wall-clock timestamp
+    assert without_timestamp(pa.stdout) == without_timestamp(pb.stdout) \
+        == without_timestamp(pc.stdout)
     assert pa.stderr == pb.stderr == pc.stderr
     text = FENCE.read_text()
     assert text.count("cat -") == 0
@@ -591,21 +613,37 @@ def test_b1_case3_descendant_refused(fx):
     assert r.returncode == 4, r.stderr
     parts = rows(r.stdout)[0].split("\t")
     assert parts[0] == "REFUSED_REGISTERED_WORKTREE", parts
+    # M2': the REASON is pinned, not only the verdict - a membership check
+    # mutated to equality-only (the descendant no longer matches) must go
+    # RED here, not stay green on the verdict alone.
+    assert parts[1] == "registered_worktree", parts
     # column 3 is the candidate AS WRITTEN
     assert parts[2] == str(root / "foo" / "bar"), parts
 
 
 def test_b1_case1r_prefix_of_registered(fx):
+    """CASE-1R: a RAW STRING PREFIX of a registered path is not membership.
+
+    The candidate is `<root>/fo` and the registered worktree is `<root>/foo`:
+    the registered path starts with the candidate's STRING, but NOT with
+    `cand + "/"` - so the component-wise check must not match. This is the
+    false-positive guard for a naive string-prefix comparison.
+
+    (The fixture changed with the M1 ruling: `<root>` - a COMPONENT-WISE
+    ANCESTOR of the registered `<root>/foo` - is now refused by the
+    ancestor clause, so it no longer belongs to this test. The ancestor
+    shape is pinned by test_m1_ancestor_of_registered_worktree_is_refused.)
+    """
     tmp, home, root = fx
     repo = make_repo(root, "foo")
     cands = root / "cands.txt"
-    cands.write_text(str(root) + "\n")
+    cands.write_text(str(root / "fo") + "\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
     assert r.returncode == 0, r.stderr
     parts = rows(r.stdout)[0].split("\t")
     assert parts[0] == "FENCE_OK", parts
     # column 3 is the candidate AS WRITTEN
-    assert parts[2] == str(root), parts
+    assert parts[2] == str(root / "fo"), parts
 
 
 # ─── M1: unattributable candidate refused (verdict column) ───────────────────
@@ -1352,15 +1390,34 @@ def test_registry_sweep_hermetic_every_registered_path_refused(fx):
             if ln.startswith("worktree "):
                 candidates.append(ln[len("worktree "):])
     assert len(candidates) >= 6, candidates
+    # INTERIOR cases: a path INSIDE a registered worktree (the DESCENDANT
+    # shape). Built from the SAME independent git enumeration, so the fence's
+    # own discovery cannot shrink the population - and the interior really
+    # exists on disk, so it is a real descendant, not a name.
+    interiors = []
+    for wt in sorted(set(candidates)):
+        interior = os.path.join(wt, "interior_dir")
+        os.makedirs(interior, exist_ok=True)
+        interiors.append(interior)
+    population = sorted(set(candidates) | set(interiors))
+    assert len(population) == len(set(candidates)) + len(interiors)
     cands = root / "registry_cands.txt"
-    cands.write_text("\n".join(sorted(set(candidates))) + "\n")
+    cands.write_text("\n".join(population) + "\n")
     r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
     data = rows(r.stdout)
-    assert len(data) == len(set(candidates)), (len(data), len(set(candidates)))
+    assert len(data) == len(population), (len(data), len(population))
     ok = [ln for ln in data if ln.split("\t")[0] == "FENCE_OK"]
     assert ok == [], ok
     for ln in data:
         assert ln.split("\t")[0].startswith("REFUSED_"), ln
+    # every INTERIOR case is refused as a descendant of a registered
+    # worktree - never cleared
+    by_path = {ln.split("\t")[2]: ln.split("\t") for ln in data}
+    for interior in interiors:
+        parts = by_path[interior]
+        assert parts[0] == "REFUSED_REGISTERED_WORKTREE", parts
+        assert parts[1] == "registered_worktree", parts
+    assert "# fence_ok=0" in r.stdout, r.stdout
     assert r.returncode == 4, r.stderr
 
 
@@ -1696,3 +1753,252 @@ def test_d4_census_contributing_nothing_is_visible(fx):
     assert "census_files=1" in sources2[0], sources2[0]
     assert "census_paths=1" in sources2[0], sources2[0]
     assert "census_repos=1" in sources2[0], sources2[0]
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FINAL GATE ROUND — CLUSTER A (the fence): B1, M1, M2, M2' and the four
+# minors. Every test below pins ONE shape by name.
+# ══════════════════════════════════════════════════════════════════════════
+
+# ─── B1: a candidate INSIDE a LINKED WORKTREE whose repo discovery MISSED ────
+def test_b1_candidate_inside_a_linked_worktree_is_refused(fx):
+    """B1: the interior of a LINKED worktree must be refused.
+
+    The D1 walk tested `-d "$dir/.git"` - a DIRECTORY only. A linked
+    worktree's `.git` is a FILE, so the walk ran straight THROUGH the
+    worktree root and cleared its interior (FENCE_OK, exit 0) whenever the
+    discovery missed the owning repo. The walk must stop at a `.git` ENTRY
+    (directory OR file).
+    """
+    tmp, home, root = fx
+    # a DISCOVERED repo, so the repo set is non-empty and the empty-set
+    # refusal cannot mask the D1 clause
+    _repo_at(root, ["visible-repo"])
+    # the repo the discovery MISSES (its .git is deeper than --max-depth 2)
+    hidden = _repo_at(root, ["l1", "l2", "hidden-repo"])
+    # a LINKED worktree of the missed repo, at a depth the discovery reaches:
+    # the find hit is a `.git` FILE, so it is never a repo root - and the
+    # owning repo stays undiscovered.
+    wt = root / "wt_linked"
+    git("-C", str(hidden), "worktree", "add", "-q", str(wt))
+    interior = wt / "interior"
+    interior.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(interior) + "\n")
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--max-depth", "2"],
+        home,
+    )
+    assert r.returncode != 0, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_REGISTERED_WORKTREE", parts
+    assert parts[1] == "repo_working_tree", parts
+    assert "# fence_ok=0" in r.stdout, r.stdout
+
+
+# ─── M1: an ANCESTOR of a registered worktree is refused ─────────────────────
+def test_m1_ancestor_of_registered_worktree_is_refused(fx):
+    """M1: the CONTAINER of a working tree is refused.
+
+    Live shape: /home/nea/Code/opensource-projects holds 7 registered MAIN
+    checkouts - a sweep fed that parent would delete all seven. A fence
+    whose contract is "refuse anything that is, or is inside, a working
+    tree" must refuse the container too.
+    """
+    tmp, home, root = fx
+    # the registered worktree is <root>/repo (a repo's main worktree)
+    _repo_at(root, ["repo"])
+    container = root          # the ANCESTOR of <root>/repo
+    cands = root / "cands.txt"
+    cands.write_text(str(container) + "\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+    assert r.returncode == 4, r.stderr
+    parts = rows(r.stdout)[0].split("\t")
+    assert parts[0] == "REFUSED_REGISTERED_WORKTREE", parts
+    assert parts[1] == "registered_worktree_ancestor", parts
+    assert "# fence_ok=0" in r.stdout, r.stdout
+    # the check is COMPONENT-WISE: a raw string prefix of the registered
+    # path is not an ancestor and stays clear (CASE-1R's shape).
+    cands2 = root / "cands2.txt"
+    cands2.write_text(str(root / "rep") + "\n")
+    r2 = run_fence(["--classify", "--candidates", str(cands2), "--root", str(root)], home)
+    assert r2.returncode == 0, r2.stderr
+    assert rows(r2.stdout)[0].split("\t")[0] == "FENCE_OK", r2.stdout
+
+
+# ─── M2: the KV census form must PARSE ──────────────────────────────────────
+def test_m2_kv_census_form_yields_paths(fx):
+    """M2: the KV census form must yield paths.
+
+    The bracket expression in the KV sed was [^[:space],}] - the comma was
+    dropped, so the bracket was UNTERMINATED: GNU sed failed with an
+    "unterminated 's' command" error and yielded NOTHING, and every
+    non-JSON census degraded to zero paths (=> rc 3).
+    """
+    tmp, home, root = fx
+    repo = _repo_at(root, ["repo"])
+    census = root / "census.txt"
+    census.write_text("wt.claim.demo.path=%s\n" % str(repo))
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--census", str(census)],
+        home,
+    )
+    sources = [l for l in r.stdout.split("\n") if l.startswith("# sources:")]
+    assert len(sources) == 1, r.stdout
+    assert "census_paths=1" in sources[0], sources[0]
+    # the gate's form: census_paths >= 1 (self-verifying - it confirms or
+    # refutes the broken-bracket defect in ONE run)
+    n_paths = int(re.search(r"census_paths=(\d+)", sources[0]).group(1))
+    assert n_paths >= 1, sources[0]
+    assert "census_repos=1" in sources[0], sources[0]
+    assert "census yields no parseable paths" not in r.stderr, r.stderr
+    assert r.returncode == 0, r.stderr
+
+
+# ─── MINOR 1: an EMPTY candidate file is an enumeration error ────────────────
+def test_minor1_empty_candidate_file_is_an_enumeration_error(fx):
+    """An EMPTY candidate file means NOTHING WAS CHECKED - never "all clear"."""
+    tmp, home, root = fx
+    _repo_at(root, ["repo"])
+    cands = root / "cands.txt"
+    cands.write_text("")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+    assert r.returncode == 3, r.stderr
+    assert "EMPTY" in r.stderr, r.stderr
+    assert "# enumeration_error=empty_candidate_set" in r.stdout, r.stdout
+    assert "# candidates=0" in r.stdout, r.stdout
+    assert "# fence_ok=0" in r.stdout, r.stdout
+    # the actions-lines mode refuses the same way
+    r2 = run_fence(["--actions-lines", "--candidates", str(cands), "--root", str(root)], home)
+    assert r2.returncode == 3, r2.stderr
+
+
+# ─── MINOR 2: ALL paths, from BOTH census forms ──────────────────────────────
+def test_minor2_two_json_objects_on_one_line_yield_both_paths(fx):
+    """A census with two JSON objects on ONE line must yield BOTH paths.
+
+    The JSON sed was GREEDY (one match per line - the LAST "path" key), so
+    one of the two paths was silently dropped.
+    """
+    tmp, home, root = fx
+    repo_a = _repo_at(root, ["a"])
+    repo_b = _repo_at(root, ["b"])
+    census = root / "census.txt"
+    census.write_text('{"path": "%s"} {"path": "%s"}\n' % (repo_a, repo_b))
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--census", str(census)],
+        home,
+    )
+    sources = [l for l in r.stdout.split("\n") if l.startswith("# sources:")]
+    assert len(sources) == 1, r.stdout
+    assert "census_paths=2" in sources[0], sources[0]
+    assert "census_repos=2" in sources[0], sources[0]
+    assert r.returncode == 0, r.stderr
+
+
+def test_minor2_mixed_json_and_kv_census_yields_both_paths(fx):
+    """A census that MIXES the JSON form and the KV form must yield BOTH.
+
+    The KV form was a FALLBACK ("first-form-wins"), so a mixed census
+    dropped every KV row.
+    """
+    tmp, home, root = fx
+    repo_a = _repo_at(root, ["a"])
+    repo_b = _repo_at(root, ["b"])
+    census = root / "census.txt"
+    census.write_text('{"path": "%s"}\npath=%s\n' % (repo_a, repo_b))
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root),
+         "--census", str(census)],
+        home,
+    )
+    sources = [l for l in r.stdout.split("\n") if l.startswith("# sources:")]
+    assert len(sources) == 1, r.stdout
+    assert "census_paths=2" in sources[0], sources[0]
+    assert r.returncode == 0, r.stderr
+
+
+# ─── MINOR 3: the stderr failure marker is the DOCUMENTED verdict token ──────
+def test_minor3_stderr_repo_failure_uses_the_documented_verdict_token(fx):
+    """The reader's documented grep must find the failed repo.
+
+    The stderr repos table marked a failed listing with a bare "ERROR" -
+    a token that is NOT in the verdict vocabulary, so an operator grepping
+    stderr for the documented token found nothing.
+    """
+    tmp, home, root = fx
+    make_repo(root, "repo")
+    bindir = root / "bin"
+    bindir.mkdir()
+    for c in ("sh", "dash", "find", "sort", "sed", "awk", "printf", "cut",
+              "dirname", "timeout", "date", "grep", "git", "realpath", "readlink",
+              "tr"):
+        src = shutil.which(c)
+        if src:
+            (bindir / c).write_bytes(Path(src).read_bytes())
+            os.chmod(bindir / c, 0o755)
+    (bindir / "git").write_text(
+        '#!/bin/sh\ncase "$*" in *"worktree"*"list"*"porcelain"*) '
+        'printf "garbage without worktree prefix\\n"; exit 0 ;; esac\n'
+        'exec /usr/bin/git "$@"\n'
+    )
+    os.chmod(bindir / "git", 0o755)
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    r = run_fence(
+        ["--classify", "--candidates", str(cands), "--root", str(root)],
+        home,
+        extra_env={"PATH": str(bindir)},
+    )
+    assert r.returncode == 3, r.stderr
+    # the documented reader recipe: grep -c 'REFUSED_ENUMERATION_ERROR' >&2
+    assert "REFUSED_ENUMERATION_ERROR" in r.stderr, r.stderr
+    repo_rows = [ln for ln in r.stderr.split("\n") if ln.startswith(str(root))]
+    assert repo_rows, r.stderr
+    for ln in repo_rows:
+        assert ln.split("\t")[1] == "REFUSED_ENUMERATION_ERROR", ln
+    # the bare marker is gone
+    assert not re.search(r"\tERROR$", r.stderr, re.M), r.stderr
+
+
+# ─── MINOR 4: the receipt carries the file, the digest and the timestamp ─────
+def test_minor4_receipt_carries_candidates_file_digest_and_timestamp(fx):
+    """The receipt must let a reader PROVE which set was checked.
+
+    The set digest is what makes "BOUND vs PRESENT" checkable at the
+    reader layer: the reader recomputes it from the candidate file.
+    """
+    tmp, home, root = fx
+    _repo_at(root, ["repo"])
+    scratch = root / "scratch"
+    scratch.mkdir()
+    cands = root / "cands.txt"
+    cands.write_text(str(scratch) + "\n")
+    r = run_fence(["--classify", "--candidates", str(cands), "--root", str(root)], home)
+    assert r.returncode == 0, r.stderr
+    # the candidates-file path
+    assert "# candidates-file=%s" % cands in r.stdout, r.stdout
+    # the timestamp
+    ts = [l for l in r.stdout.split("\n") if l.startswith("# timestamp=")]
+    assert len(ts) == 1, r.stdout
+    assert re.fullmatch(r"# timestamp=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", ts[0]), ts
+    # the set digest, recomputed by the reader from the candidate file
+    expected = hashlib.sha256((str(scratch) + "\n").encode()).hexdigest()
+    assert "# candidate-set-digest=sha256:%s" % expected in r.stdout, r.stdout

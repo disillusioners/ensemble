@@ -1,5 +1,5 @@
 ---
-version: 1.0.0
+version: 1.1.0
 category: maintenance
 auto_load: false
 ---
@@ -14,9 +14,9 @@ This skill is extracted from three real cleanup commissions, plus the Emperor's 
 
 | Source | Reference | What it measured or ruled |
 |---|---|---|
-| house worktree reclaim | job `3545faa6` | 76 registrations → 33 removed, 23,996 MiB, 0 branches touched |
-| Code-area reclaim | job `30f1ca18` | 89 entries / ~20G → 21 REMOVE / 55 KEEP over 76 registered worktrees, 0 standalone clones; the `git -C` cwd trap and the ignored-file/symlink-secret facts |
-| emergency maintenance run | job `1417bb79` | 11,251 paths; 49.88 GB du; df 13.53 GB → 81.88 GB free; inodes 7.48M → 4.98M |
+| house worktree reclaim | BRANCH TIP `193fa1cc63048fd574f0fe7645b3ea19a2493bf6` (branch tip, unmerged — the merge sha does not exist yet) + ARTIFACT-LEVEL: none — this run left NO durable artifact of its own; its numbers live only in this skill file (uncommitted working-tree content; re-derive with `sha256sum agents/giter/skills-template/worktree-reclaim.md` at commit time) + POINTER `.agents/shared/planning/disk-safety/` → `plan-overview.md` §3 “The durable-cite convention (verbatim)” (= `decisions.md` D9 — the directory records NO per-run entry for this run; it records no dispatch ids by design) | 76 registrations → 33 removed, 23,996 MiB, 0 branches touched |
+| Code-area reclaim | BRANCH TIP `193fa1cc63048fd574f0fe7645b3ea19a2493bf6` (branch tip, unmerged — the merge sha does not exist yet) + ARTIFACT-LEVEL sha256 `1d93c5a087ebec73d9df6ce874796391cd18fd1579319782d259614946f4b6c7` (= the run’s evidence index `/home/nea/agents-ensemble/data/evidence/code-reclaim-20261201/README.txt` — the INSTALL evidence store, OUTSIDE the repo; it records “21 REMOVE / 55 KEEP” over 76 registered worktrees) + POINTER `.agents/shared/planning/disk-safety/` → `plan-overview.md` §3 “The durable-cite convention (verbatim)” (= `decisions.md` D9 — the directory records NO per-run entry for this run; it records no dispatch ids by design) | 89 entries / ~20G → 21 REMOVE / 55 KEEP over 76 registered worktrees, 0 standalone clones; the `git -C` cwd trap and the ignored-file/symlink-secret facts |
+| emergency maintenance run | BRANCH TIP `193fa1cc63048fd574f0fe7645b3ea19a2493bf6` (branch tip, unmerged — the merge sha does not exist yet) + ARTIFACT-LEVEL: none identified — the only run-scoped artifact in the install evidence store that carries these numbers (`giter-disk-round2-20261118T1430Z`) is a DIFFERENT run (20,197 entries deleted, not 11,251); its numbers live only in this skill file (uncommitted; re-derive `sha256sum agents/giter/skills-template/worktree-reclaim.md` at commit time) + POINTER `.agents/shared/planning/disk-safety/` → `plan-overview.md` §3 “The durable-cite convention (verbatim)” (= `decisions.md` D9 — the directory records NO per-run entry for this run; it records no dispatch ids by design) | 11,251 paths; 49.88 GB du; df 13.53 GB → 81.88 GB free; inodes 7.48M → 4.98M |
 | board ruling — protected set | `wi-45796753` note 1115 (05:57:18Z) | Android system.img + AVD qcow2 are never reclaimable |
 | board ruling — registration fence | `wi-45796753` note 1113 (05:54:58Z) | never remove a registered worktree; class rules are never sufficient alone; root cause + root-owned inventory |
 | board ruling — dirty-worktree policy | `wi-45796753` note 1118 (4) (06:17:18Z) | the 14-day policy for dirty trees of unknown owner |
@@ -25,7 +25,7 @@ This skill is extracted from three real cleanup commissions, plus the Emperor's 
 
 The full instruction texts of the three commissions live on TWO carriers — `job_queue_items.message` and `event.message_received` (`data->>'content'`, role=user) — and for all three the two carriers are BYTE-FOR-BYTE identical (lengths 3015 / 3360 / 3347, LF-only newlines).
 
-**This skill was authored from VERBATIM EXCERPTS of those texts, not from the full texts.** The authoring lane's access path was fenced: its worktree `.env` is fenced to `ensemble_dev`, live job rows were deliberately not read, and the environment was never printed. That is a limitation of this skill, not of the commissions.
+**This skill was authored from VERBATIM EXCERPTS of those texts, not from the full texts.** The authoring lane's access path was fenced: its worktree `.env` is fenced to `ensemble_dev`, live QUEUE rows were deliberately not read, and the environment was never printed. That is a limitation of this skill, not of the commissions.
 
 **Author as if the full text governs.** Where an excerpt here and the full commission text could differ, the full text wins — correct this skill, never the commission.
 
@@ -37,11 +37,13 @@ A **leader/giter lane**. Never the maintenancer's weekly lane: by contract that 
 
 ## Dispatch grammar — end the commission text with the token
 
-The in-flight detector recognises the typed token ONLY as the FINAL NON-EMPTY LINE of the commission text, matching `^kind=[a-z][a-z-]*$` exactly — nothing before it, nothing after it on that line. When this lane is dispatched, end the commission text with this as the FINAL non-empty line — nothing after it:
+The in-flight detector recognises the typed token ONLY as the FINAL NON-EMPTY LINE of the commission text, matching `^kind=[a-z][a-z-]*$` exactly — nothing before it, nothing after it on that line, and **NO LEADING WHITESPACE** (the parser does `lines[-1].rstrip()` and NO `lstrip`, so an indented token is a miss). When this lane is dispatched, end the commission text with this as the FINAL non-empty line:
 
-    kind=worktree-reclaim
+```text
+kind=worktree-reclaim
+```
 
-**The counter-example, so the failure is recognisable:** a mid-string form — `COMMISSION — kind=worktree-reclaim — …` — returns `None` and is INVISIBLE to the detector FOREVER for a post-boundary row, because the legacy fallback is gated to rows created before `2026-12-01T05:52:43.970991Z` ONLY. Trailing text after the token, the colon form (`kind: worktree-reclaim`), uppercase, underscores, or digits are all `None` too.
+**The counter-examples, so the failure is recognisable:** a mid-string form (`COMMISSION — kind=worktree-reclaim — …`) and an INDENTED form (four leading spaces before `kind=worktree-reclaim`) both return `None` — an indented token is as invisible as a mid-string one. Either way the row is INVISIBLE to the detector FOREVER if it was created after `2026-12-01T05:52:43.970991Z`, because the legacy fallback is gated to rows created BEFORE that boundary ONLY. Trailing text after the token, the colon form (`kind: worktree-reclaim`), uppercase, underscores, or digits are all `None` too.
 
 ## House doctrine — the two lines that govern this skill
 
@@ -121,11 +123,11 @@ Applied in this order:
 
 #### Live precedent for the policy
 
-The 14-day policy was APPLIED AT 06:19Z by the house reclaim follow-up lane (instance `ba2c54de`) to the 5 KEEP(dirty) trees — `revive-wedge`, `retention-evict`, `pok-family-strict`, `durability`, `ari-stop-int` — with **"under-14-day activity = kept"**. That is the current, correct handling of those five trees.
+The 14-day policy was APPLIED AT 06:19Z by the house reclaim follow-up lane (instance `ba2c54de` (a LIVE-SESSION INSTANCE id, NOT a commit — `git cat-file -e ba2c54de` does not resolve it, and an instance id evaporates with its session)) to the 5 KEEP(dirty) trees — `revive-wedge`, `retention-evict`, `pok-family-strict`, `durability`, `ari-stop-int` — with **"under-14-day activity = kept"**. That is the current, correct handling of those five trees.
 
 ### RULE 4 — THE IGNORED-FILE AND SYMLINK-SECRET CHECK (before ANY removal)
 
-Two measured facts from the Code-area lane, `30f1ca18`:
+Two measured facts from the Code-area lane (BRANCH TIP `193fa1cc63048fd574f0fe7645b3ea19a2493bf6` (branch tip, unmerged — the merge sha does not exist yet) + ARTIFACT-LEVEL sha256 `1d93c5a087ebec73d9df6ce874796391cd18fd1579319782d259614946f4b6c7` (= `/home/nea/agents-ensemble/data/evidence/code-reclaim-20261201/README.txt`, the INSTALL evidence store, OUTSIDE the repo) + POINTER `.agents/shared/planning/disk-safety/` (`plan-overview.md` §3; `decisions.md` D9)):
 
 **(a) `git worktree remove` deletes IGNORED files SILENTLY.** The Code pass carries **35,568 ignored build-cache entries** (0 secrets, 0 config, 0 uncommitted work). Nothing warns you; the removal simply takes them with it. So before ANY removal you must:
 
@@ -332,7 +334,7 @@ The lesson from a run reaches the next run only if it is recorded as **feedback 
 
 The uuid exists only after this skill has been cloned into the project scope. The dispatching lane reads it from the injected block at dispatch time.
 
-## The measured sweep receipt (2026-12-01, job 1417bb79)
+## The measured sweep receipt (2026-12-01 — BRANCH TIP `193fa1cc63048fd574f0fe7645b3ea19a2493bf6` (branch tip, unmerged — the merge sha does not exist yet) + ARTIFACT-LEVEL: none identified — the install-store artifact carrying these numbers is a DIFFERENT run (20,197 deleted, not 11,251); its numbers live only in this skill file (uncommitted) + POINTER `.agents/shared/planning/disk-safety/` (`plan-overview.md` §3; `decisions.md` D9))
 
 **11,251 paths / 49.88 GB du / 54 bounded batches / 0 rm errors / 0 aborts / 0 sudo deletions.**
 
@@ -427,11 +429,11 @@ This EXTENDS the RULE 3 (d) form — do not drop any element. Directory form: `/
 
 ## Reference runs
 
-**House (2026-12-01, job 3545faa6).** 76 registrations / 58,310 MiB → 33 abandoned worktrees removed, 23,996 MiB by `du`, **0 branches touched**, 43 kept with reasons, `df` 95% → 67% (81.9 GB free), independent post-state verification 10/10 PASS. Executor giter `02afe988`; independent verifier wanderer `72402551`.
+**House (2026-12-01 — BRANCH TIP `193fa1cc63048fd574f0fe7645b3ea19a2493bf6` (branch tip, unmerged — the merge sha does not exist yet) + ARTIFACT-LEVEL: none — no durable artifact of this run (its numbers live only in this skill file; uncommitted) + POINTER `.agents/shared/planning/disk-safety/` (`plan-overview.md` §3; `decisions.md` D9)).** 76 registrations / 58,310 MiB → 33 abandoned worktrees removed, 23,996 MiB by `du`, **0 branches touched**, 43 kept with reasons, `df` 95% → 67% (81.9 GB free), independent post-state verification 10/10 PASS. Executor giter `02afe988`; independent verifier wanderer `72402551` — both are AGENT/INSTANCE ids, NOT commits (`git cat-file -e` resolves neither; they evaporate with their sessions).
 
-**House follow-up (2026-12-01, 06:19Z, instance `ba2c54de`).** Applied RULE 3 to the 5 KEEP(dirty) trees — `revive-wedge`, `retention-evict`, `pok-family-strict`, `durability`, `ari-stop-int` — all **kept on "under-14-day activity"**.
+**House follow-up (2026-12-01, 06:19Z, instance `ba2c54de` (a LIVE-SESSION INSTANCE id, NOT a commit — `git cat-file -e ba2c54de` does not resolve it, and an instance id evaporates with its session)).** Applied RULE 3 to the 5 KEEP(dirty) trees — `revive-wedge`, `retention-evict`, `pok-family-strict`, `durability`, `ari-stop-int` — all **kept on "under-14-day activity"**.
 
-**Code area (job `30f1ca18`, `/home/nea/Code` — the user's OWN project area, NOT ensemble source) — THE POSITIVE REFERENCE RUN, and the strongest one in this skill.** 89 entries, ~20G. In the window **[07:02:45Z, 07:10:27Z]** (the **07:02:45Z-07:10:27Z REMOVAL SET**, evidenced by the per-path audit log `50-phase2-removal-log.txt` plus a results TSV) this lane removed **54 `vkey-wt-*` trees plus 3 `data-center-scripts` trees — 57 removals** — and it did it RIGHT: every removal via `git worktree remove` **WITHOUT `--force`** (rc=0), path gone + registry entry gone + **branch retained**; a **per-path audit log** (`50-phase2-removal-log.txt`) plus a results TSV; an **INDEPENDENT Tester re-derivation** — registries vkey 18 / dcs 2 / mcps 2, admin dirs 17 / 1 / 1 with **NO ORPHANS**, **ALL 57 tips reachable** (`cat-file -t=commit` AND `for-each-ref --contains`, NOT a sample), all 53 attached branches still at their exact tips, branch-set diffs vs BEFORE empty (95 / 38 / 2), `fsck --connectivity-only` rc=0; plus an independent directory count at 07:16Z (**71 → 17**).
+**Code area (BRANCH TIP `193fa1cc63048fd574f0fe7645b3ea19a2493bf6` (branch tip, unmerged — the merge sha does not exist yet) + ARTIFACT-LEVEL sha256 `1d93c5a087ebec73d9df6ce874796391cd18fd1579319782d259614946f4b6c7` (= `/home/nea/agents-ensemble/data/evidence/code-reclaim-20261201/README.txt`, the INSTALL evidence store, OUTSIDE the repo) + POINTER `.agents/shared/planning/disk-safety/` (`plan-overview.md` §3; `decisions.md` D9), `/home/nea/Code` — the user's OWN project area, NOT ensemble source) — THE POSITIVE REFERENCE RUN, and the strongest one in this skill.** 89 entries, ~20G. In the window **[07:02:45Z, 07:10:27Z]** (the **07:02:45Z-07:10:27Z REMOVAL SET**, evidenced by the per-path audit log `50-phase2-removal-log.txt` plus a results TSV) this lane removed **54 `vkey-wt-*` trees plus 3 `data-center-scripts` trees — 57 removals** — and it did it RIGHT: every removal via `git worktree remove` **WITHOUT `--force`** (rc=0), path gone + registry entry gone + **branch retained**; a **per-path audit log** (`50-phase2-removal-log.txt`) plus a results TSV; an **INDEPENDENT Tester re-derivation** — registries vkey 18 / dcs 2 / mcps 2, admin dirs 17 / 1 / 1 with **NO ORPHANS**, **ALL 57 tips reachable** (`cat-file -t=commit` AND `for-each-ref --contains`, NOT a sample), all 53 attached branches still at their exact tips, branch-set diffs vs BEFORE empty (95 / 38 / 2), `fsck --connectivity-only` rc=0; plus an independent directory count at 07:16Z (**71 → 17**).
 
 That is what a CORRECT reclaim looks like: no `--force`, branches retained, tip reachability proven for ALL tips rather than a sample, independent verification, no orphans. It is the positive counterweight to the sweep's class-rule failure in RULE 1, and it is the standard this skill is held to.
 
@@ -443,7 +445,7 @@ That is what a CORRECT reclaim looks like: no `--force`, branches retained, tip 
 
 ## Never register a worktree under /tmp
 
-`/tmp` scratch IS one of the approved regenerable classes, so a `/tmp` cleaner can legally take a registered worktree. Measured incident: `/tmp/wt-base-c2` was a REGISTERED worktree, `-base`-named and DIRTY (3 uncommitted tester RESULTS edits, **UNRECOVERABLE**; no commits lost) and it **VANISHED between 05:06Z and 05:18Z** to the **maintainer's own phase-2 sweep** (RULE 1's cause), not to an outside actor — anomaly `47c32a0b`. A `/tmp` tree must be treated as regenerable by everyone, including you — so **do not touch anything under `/tmp` from this skill**, and treat a `/tmp` path as suspect even when it is registered. The registration fence (RULE 1) is the primary rule; this exclusion is one instance of it.
+`/tmp` scratch IS one of the approved regenerable classes, so a `/tmp` cleaner can legally take a registered worktree. Measured incident: `/tmp/wt-base-c2` was a REGISTERED worktree, `-base`-named and DIRTY (3 uncommitted tester RESULTS edits, **UNRECOVERABLE**; no commits lost) and it **VANISHED between 05:06Z and 05:18Z** to the **maintainer's own phase-2 sweep** (RULE 1's cause), not to an outside actor — anomaly `47c32a0b` (a NEST-REPORT ANOMALY id, NOT a commit — `git cat-file -e 47c32a0b` does not resolve it; anomaly rows live in the daemon’s own store). A `/tmp` tree must be treated as regenerable by everyone, including you — so **do not touch anything under `/tmp` from this skill**, and treat a `/tmp` path as suspect even when it is registered. The registration fence (RULE 1) is the primary rule; this exclusion is one instance of it.
 
 ## Detector invocation (moved from `resource-threshold-response`)
 

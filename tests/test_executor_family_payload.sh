@@ -117,7 +117,8 @@ for required in \
     scripts/upgrade/journal_splice.py \
     scripts/upgrade/_build_frontend.sh \
     scripts/stop-ensemble.sh \
-    scripts/install-dir-guard.sh
+    scripts/install-dir-guard.sh \
+    scripts/maintenance/disk_sweep_fence.sh
 do
     if printf '%s\n' "$FAMILY_PATHS" | grep -qx "$required"; then _pass; else
         _fail "family list contains $required" "listed" "absent"
@@ -145,39 +146,35 @@ else
     _pass
 fi
 
-# ANTI-DRIFT: every file that currently lives in scripts/upgrade/ must be in
-# the list. A new executor script that nobody added to the list would ship
-# OUT of the payload — the exact "the family is what the list says" failure
-# this lane exists to close.
-_unlisted=""
-while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    rel="scripts/upgrade/$f"
-    printf '%s\n' "$FAMILY_PATHS" | grep -qx "$rel" || _unlisted="$_unlisted $rel"
-done <<EOF
-$(ls "$REPO_ROOT/scripts/upgrade" | sort)
-EOF
-assert_eq "no scripts/upgrade/ file is missing from the family list" "" "$_unlisted"
-
-# ─── 1b. the payload-DIRECTORY list (maintenance/auxiliary, NOT stamp-covered) ─
-section "payload directory list"
-PAYLOAD_DIRS="$(executor_family_payload_dirs)"
-PAYLOAD_DIR_COUNT="$(printf '%s\n' "$PAYLOAD_DIRS" | grep -c . || true)"
-assert_eq "payload-dir list is non-empty" "yes" "$([ "$PAYLOAD_DIR_COUNT" -gt 0 ] && echo yes || echo no)"
-# the payload dir is deliberately OUTSIDE the stamp-covered executor family
-assert_not_contains "payload dir is not in the stamp-covered family list" \
-    "scripts/maintenance" "$(executor_family_paths)"
-# (a) THE PROPERTY, asserted against a set that CAN hold a payload path.
-#     The ceremony is NOT reached: the stamp-coverage gate must not be
-#     extended by the payload directory.
+# ─── 1b. the maintenance/ member — DECLARED, not side-listed ────────────────
+# ONE TRANSPORT, ONE LIST (2026-12-01): the executor family ships through
+# the LIST only. There is NO directory-shaped second transport — a directory
+# copy is fail-OPEN (it ships every file under the directory, including
+# files nobody declared or stamped), while the list-iterating transport is
+# fail-CLOSED (an undeclared file simply does not ship, and a declared file
+# that is missing aborts with the path named).
+section "the maintenance/ member is a declared family member"
+FENCE_PATH="scripts/maintenance/disk_sweep_fence.sh"
+if printf '%s\n' "$FAMILY_PATHS" | grep -qx "$FENCE_PATH"; then _pass; else
+    _fail "family list carries the maintenance/ fence ($FENCE_PATH)" "listed" "absent"
+fi
+# the family list is the WHOLE shipped set: it declares FILE paths, never a
+# directory (a directory entry would be a shape the per-file transport
+# cannot copy — and a directory copy is the fail-OPEN shape this lane
+# removed).
+_fam_dirs="$(printf '%s\n' "$FAMILY_PATHS" | grep -c '/$' || true)"
+assert_eq "the family list declares NO directory-shaped entry" "0" "$_fam_dirs"
+# (a) THE PROPERTY, asserted against a set that CAN hold the payload path.
+#     The stamp-coverage gate REACHES the maintenance member: the shipped
+#     set IS the covered set (the old side-list deliberately kept it out).
 #
 #     WHAT THIS LEG OBSERVES: the gate's COVERED SET — the set of paths
 #     executor_family_verify_stamp_coverage checks at the stamp. That gate
 #     prints every COVERED path that is ABSENT at the stamp, so against a
 #     synthetic repo with an EMPTY tree the printed set IS the complete
 #     covered set (every covered path is absent at an empty stamp). The
-#     assertion below therefore reads the gate's own output: a payload path
-#     inside the covered set appears in that output and REDs the assertion.
+#     assertion below therefore reads the gate's own output: the
+#     maintenance path MUST appear in that output.
 COVERED_REPO="$FIXTURE/covered-repo"
 mkdir -p "$COVERED_REPO"
 (
@@ -191,30 +188,74 @@ COVERED_STAMP="$(git -C "$COVERED_REPO" rev-parse HEAD 2>/dev/null || true)"
 COVERED_SET="$(executor_family_verify_stamp_coverage "$COVERED_REPO" "$COVERED_STAMP" 2>&1 || true)"
 _cov_viol=""
 if [ -z "$COVERED_SET" ]; then
-    # an EMPTY observation would make the payload check below vacuous again
+    # an EMPTY observation would make the coverage check below vacuous again
     _cov_viol="EMPTY-COVERED-SET"
 else
     # the observation must be COMPLETE — a partial one could hide a payload path
     _cov_n="$(printf '%s\n' "$COVERED_SET" | grep -c . || true)"
     _fam_n="$(printf '%s\n' "$FAMILY_PATHS" | grep -c . || true)"
     [ "$_cov_n" = "$_fam_n" ] || _cov_viol="INCOMPLETE-COVERED-SET"
-    # the payload dirs must NOT be reached by the stamp-coverage gate
-    while IFS= read -r _pd; do
-        [ -n "$_pd" ] || continue
-        _pd="${_pd%/}"
-        while IFS= read -r _cp; do
-            [ -n "$_cp" ] || continue
-            case "$_cp" in
-                "$_pd"|"$_pd"/*) _cov_viol="PAYLOAD-PATH-REACHED:$_cp" ;;
-            esac
-        done <<EOF
-$COVERED_SET
-EOF
-    done <<EOF
-$PAYLOAD_DIRS
-EOF
+    # the maintenance member MUST be reached by the stamp-coverage gate
+    printf '%s\n' "$COVERED_SET" | grep -qx "$FENCE_PATH" \
+        || _cov_viol="MAINTENANCE-MEMBER-NOT-COVERED"
 fi
-assert_eq "the stamp-coverage gate's covered set reaches NO payload-dir path" "" "$_cov_viol"
+assert_eq "the stamp-coverage gate's covered set REACHES the maintenance/ member (the shipped set == the list)" "" "$_cov_viol"
+
+# ─── 1b-bis. the scripts/maintenance/ census (STRICT — no non-shipped
+#              exception for this directory) ────────────────────────────────
+# Every REGULAR file under scripts/maintenance/ (recursive, skipping
+# __pycache__/ directories) MUST be a declared family member. There is NO
+# NON_SHIPPED exception for this directory — deliberately STRICT, unlike
+# scripts/upgrade/ (whose checkout-side tools the upstream census commit
+# 77f40fd11 enumerates explicitly): the point of declaring the fence in the
+# list is that the shipped set and the list are ONE set, and a file nobody
+# declared must not ship. A new unlisted file here is RED.
+#
+# NOTE (2026-12-01, merge hygiene): the upstream census commit (77f40fd11)
+# rewrites the scripts/upgrade/ ANTI-DRIFT block above to add an explicit
+# NON_SHIPPED-siblings allow-list for the checkout-side tools that
+# legitimately do not ship (scripts/upgrade/boot_smoke.sh,
+# scripts/upgrade/pointer-alias-repair.sh). That region is DELIBERATELY NOT
+# TOUCHED by this lane — the giter's merge takes the upstream block
+# verbatim; this lane's own census extension stands HERE, in its own
+# self-contained block, in a region the upstream does not touch.
+#
+# The allow-list below exists ONLY to make that STRICTNESS PINNED rather
+# than merely documented: it is EMPTY by construction and must stay EMPTY
+# (an entry here would be a silent exemption — the exact shape the ruling
+# removed). The assertion right below pins that emptiness.
+MAINTENANCE_NON_SHIPPED=""
+_maint_files=""
+if [ -d "$REPO_ROOT/scripts/maintenance" ]; then
+    _maint_files="$(cd "$REPO_ROOT/scripts/maintenance" && find . -type f -not -path '*/__pycache__/*' 2>/dev/null | sed 's|^\./||' | sort)"
+fi
+_maint_unlisted=""
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    rel="scripts/maintenance/$f"
+    printf '%s\n' "$FAMILY_PATHS" | grep -qx "$rel" && continue
+    printf '%s\n' "$MAINTENANCE_NON_SHIPPED" | grep -qx "$rel" && continue
+    _maint_unlisted="$_maint_unlisted $rel"
+done <<EOF
+$_maint_files
+EOF
+assert_eq "no scripts/maintenance/ file is missing from the family list" "" "$_maint_unlisted"
+
+# the STRICTNESS is PINNED: the maintenance/ allow-list carries NO entry
+# (a non-empty list would be a silent exemption — the census there has NO
+# exception, and the DIRECTORY itself may never be an entry: it is a
+# directory, and the walk skips directories by design, so such an entry
+# would be a vacuous exemption).
+_maint_nonshipped=""
+while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    case "$rel" in
+        scripts/maintenance|scripts/maintenance/*) _maint_nonshipped="$_maint_nonshipped $rel" ;;
+    esac
+done <<EOF
+$MAINTENANCE_NON_SHIPPED
+EOF
+assert_eq "no scripts/maintenance/ path is exempted from the census (that census is STRICT)" "" "$_maint_nonshipped"
 
 # ─── 1c. the DISCLOSURE pins (M10a / M10b / M10c) ───────────────────────────
 # A disclosure that lives only in a commit message is not a rule — it can be
@@ -225,8 +266,8 @@ section "disclosure + rationale pins"
 # the canonical texts (verbatim) — the .sh copies carry them as "# "-prefixed
 # comment lines, so the comparison runs against a comment-stripped copy.
 DISCLOSURE_RECORDED="$(cat <<'EOF'
-RECORDED, NOT RE-VERIFIED: the payload directory's integrity is RECORDED by
-the stage manifest (manifest.scripts_manifest per-file sha256 map +
+RECORDED, NOT RE-VERIFIED: the maintenance/ member's integrity is RECORDED
+by the stage manifest (manifest.scripts_manifest per-file sha256 map +
 manifest.scripts_tree_sha256 aggregate), but it is NOT re-verified at
 promote - lib.sh's integrity_verify walks agents + frontend only. Adding
 scripts/ to integrity_verify would widen the promote's integrity gate,
@@ -234,22 +275,27 @@ which is the Emperor's ceremony surface, and is outside this commission's
 scope.
 EOF
 )"
-DISCLOSURE_STAGE_ONLY="$(cat <<'EOF'
-STAGE-ONLY: the payload directory is NOT shipped by a flat `make install` -
-executor_family.sh --install copies the canonical executor family list only;
-scripts/maintenance/ is listed in executor_family_payload_dirs and is
-consumed only by stage.sh's payload-dir staging. A flat install therefore
-needs the git-object envelope form instead.
+DISCLOSURE_ONE_TRANSPORT="$(cat <<'EOF'
+ONE TRANSPORT, ONE LIST: the executor family ships through the LIST only -
+executor_family_install iterates executor_family_paths and copies each
+member to its payload-relative path. There is NO directory-shaped second
+transport: a directory copy is fail-OPEN (it ships every file under the
+directory, including files nobody declared or stamped), while the
+list-iterating transport is fail-CLOSED (an undeclared file simply does not
+ship, and a declared file that is missing aborts with the path named).
+scripts/maintenance/disk_sweep_fence.sh therefore travels in BOTH the
+staged payload AND the flat install - it is a declared family member, and
+the stamp covers it.
 EOF
 )"
 RATIONALE_WALK="$(cat <<'EOF'
 NOT small-and-fixed-size any more: the family walk is a WHOLE-TREE recursive
 walk over $STAGE_TMP/scripts (executor_family.sh's executor_family_manifest_lines
-- `find . -type f`), so it now also covers the PAYLOAD directory
-(scripts/maintenance/) that lands in the same tree. Unlike the
+- `find . -type f`), so it now also covers the maintenance/ member
+(scripts/maintenance/disk_sweep_fence.sh) that lands in the same tree. Unlike the
 agents/frontend/plugins walks above (_stage_tree_walk -> _run_bounded in
 lib.sh), THIS walk is NOT bounded by _run_bounded / STAGE_TREE_BUDGET_S - it
-is a KNOWN, RECORDED bound (this branch: the payload directory holds one
+is a KNOWN, RECORDED bound (this branch: scripts/maintenance/ holds one
 file, scripts/maintenance/disk_sweep_fence.sh), not a bounded one.
 EOF
 )"
@@ -276,11 +322,21 @@ _has_block "$_NORM_EXEC" "$DISCLOSURE_RECORDED" || _m10a_missing="$_m10a_missing
 _has_block "$_NORM_STAGE" "$DISCLOSURE_RECORDED" || _m10a_missing="$_m10a_missing scripts/upgrade/stage.sh"
 assert_eq "the RECORDED/NOT RE-VERIFIED disclosure is present in executor_family.sh AND stage.sh" "" "$_m10a_missing"
 
-# M10b — the STAGE-ONLY note (a flat install ships NO payload), in BOTH files
+# M10b — the ONE TRANSPORT / ONE LIST note (the only shipping transport is
+#        the LIST; the fence ships in BOTH carriers), in BOTH files
 _m10b_missing=""
-_has_block "$_NORM_EXEC" "$DISCLOSURE_STAGE_ONLY" || _m10b_missing="$_m10b_missing scripts/upgrade/executor_family.sh"
-_has_block "$_NORM_STAGE" "$DISCLOSURE_STAGE_ONLY" || _m10b_missing="$_m10b_missing scripts/upgrade/stage.sh"
-assert_eq "the STAGE-ONLY (a flat install ships NO payload) note is present in executor_family.sh AND stage.sh" "" "$_m10b_missing"
+_has_block "$_NORM_EXEC" "$DISCLOSURE_ONE_TRANSPORT" || _m10b_missing="$_m10b_missing scripts/upgrade/executor_family.sh"
+_has_block "$_NORM_STAGE" "$DISCLOSURE_ONE_TRANSPORT" || _m10b_missing="$_m10b_missing scripts/upgrade/stage.sh"
+assert_eq "the ONE TRANSPORT/ONE LIST note is present in executor_family.sh AND stage.sh" "" "$_m10b_missing"
+
+# M10b-bis — the REMOVED side transport is gone from both artifacts (the
+#            disclosure is not enough: the mechanism must be ABSENT)
+_m10b2_leaked=""
+_has_block "$_NORM_EXEC" "executor_family_payload_dirs" && _m10b2_leaked="$_m10b2_leaked executor_family.sh"
+_has_block "$_NORM_STAGE" "executor_family_payload_dirs" && _m10b2_leaked="$_m10b2_leaked stage.sh"
+_has_block "$_NORM_EXEC" "executor_family_install_payload_dirs" && _m10b2_leaked="$_m10b2_leaked executor_family.sh"
+_has_block "$_NORM_STAGE" "executor_family_install_payload_dirs" && _m10b2_leaked="$_m10b2_leaked stage.sh"
+assert_eq "the removed directory-copy transport appears in NEITHER executor_family.sh NOR stage.sh" "" "$_m10b2_leaked"
 
 # M10c — the corrected family-walk rationale is present, and the stale
 #       "small and fixed-size" claim is GONE
@@ -290,6 +346,20 @@ case "$(cat "$REPO_ROOT/scripts/upgrade/stage.sh")" in
     *"small and fixed-size (the canonical list)"*) _m10c_viol="stale-rationale-still-present" ;;
 esac
 assert_eq "stage.sh's family-walk rationale states the whole-tree/unbounded truth (and the stale claim is gone)" "" "$_m10c_viol"
+
+# ANTI-DRIFT: every file that currently lives in scripts/upgrade/ must be in
+# the list. A new executor script that nobody added to the list would ship
+# OUT of the payload — the exact "the family is what the list says" failure
+# this lane exists to close.
+_unlisted=""
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    rel="scripts/upgrade/$f"
+    printf '%s\n' "$FAMILY_PATHS" | grep -qx "$rel" || _unlisted="$_unlisted $rel"
+done <<EOF
+$(ls "$REPO_ROOT/scripts/upgrade" | sort)
+EOF
+assert_eq "no scripts/upgrade/ file is missing from the family list" "" "$_unlisted"
 
 # ─── 2. the hermetic PAYLOAD fixture (the real shipping logic) ──────────────
 section "payload fixture (executor_family_install — the stage.sh path)"
@@ -307,59 +377,61 @@ fi
 [ -f "$PAYLOAD/scripts/install-dir-guard.sh" ] && _pass || _fail "payload: scripts/install-dir-guard.sh present"
 [ -x "$PAYLOAD/scripts/install-dir-guard.sh" ] && _pass || _fail "payload: scripts/install-dir-guard.sh executable"
 
-# 2g. payload DIRECTORY installs recursively (cp -rp): a fake scripts/maintenance/
-#     with two files lands BOTH files at the destination.
-PAYLOAD2="$FIXTURE/releases/v-payload-dir"
-mkdir -p "$PAYLOAD2"
-# build a fake maintenance dir inside a temp source tree (never the live repo)
-SRC2="$FIXTURE/payload-src"
-mkdir -p "$SRC2/scripts/maintenance"
-printf 'file-one\n' > "$SRC2/scripts/maintenance/one.txt"
-printf 'file-two\n' > "$SRC2/scripts/maintenance/two.txt"
-# 2g. the copy SUCCEEDS on a present source dir and FAILS CLOSED on a missing
-#     one (M7b: the old `[ -d "$src" ] || continue` skipped a missing source
-#     dir SILENTLY — a release that ships without the payload while the
-#     manifest records its coverage). ONE assertion, TWO legs: the dispatch
-#     pinned this suite's pass count, and both legs are the same property
-#     surface (the payload-dir copy's fail-closed contract).
-PD_SRC_MISSING="$FIXTURE/payload-src-missing"
-mkdir -p "$PD_SRC_MISSING/scripts"        # scripts/ WITHOUT maintenance/
-PAYLOAD3="$FIXTURE/releases/v-payload-dir-missing"
-PD_RC=0
-PD_OUT="$(executor_family_install_payload_dirs "$SRC2" "$PAYLOAD2" 2>&1)" || PD_RC=$?
-PD_MISS_RC=0
-PD_MISS_OUT="$(executor_family_install_payload_dirs "$PD_SRC_MISSING" "$PAYLOAD3" 2>&1)" || PD_MISS_RC=$?
-PD_VERDICT="ok"
-if [ "$PD_RC" -ne 0 ]; then
-    PD_VERDICT="success-leg-rc=$PD_RC"
-elif [ "$PD_MISS_RC" -eq 0 ]; then
-    PD_VERDICT="missing-src-leg-rc=0"
+# 2g. the maintenance/ member travels THROUGH THE LIST: the family install
+#     copies it to its payload-relative path, and the exec-bit
+#     post-condition keeps it executable (it is an executable .sh the
+#     maintenance lane runs DIRECTLY).
+[ -f "$PAYLOAD/scripts/maintenance/disk_sweep_fence.sh" ] && _pass \
+    || _fail "payload: scripts/maintenance/disk_sweep_fence.sh present (a declared family member)"
+[ -x "$PAYLOAD/scripts/maintenance/disk_sweep_fence.sh" ] && _pass \
+    || _fail "payload: scripts/maintenance/disk_sweep_fence.sh executable (the exec-bit post-condition)"
+
+# 2g-bis. FAIL-CLOSED (the property the remaining transport keeps): a
+#        DECLARED member that is missing from the source root aborts the
+#        install with the path named — the list is authoritative; a missing
+#        member is a packaging defect, never a silent skip. (The removed
+#        directory-copy transport had the same fail-closed contract; this
+#        leg is the surviving one.)
+FC_SRC="$FIXTURE/failclosed-src"
+mkdir -p "$FC_SRC"
+while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    mkdir -p "$FC_SRC/$(dirname "$p")"
+    cp "$REPO_ROOT/$p" "$FC_SRC/$p"
+done <<EOF
+$FAMILY_PATHS
+EOF
+rm -f "$FC_SRC/scripts/maintenance/disk_sweep_fence.sh"
+FC_DST="$FIXTURE/releases/v-failclosed"
+FC_RC=0
+FC_OUT="$(executor_family_install "$FC_SRC" "$FC_DST" 2>&1)" || FC_RC=$?
+FC_VERDICT="ok"
+if [ "$FC_RC" -eq 0 ]; then
+    FC_VERDICT="missing-member-rc=0"
+elif ! printf '%s' "$FC_OUT" | grep -q "MISSING source"; then
+    FC_VERDICT="missing-member-refusal-is-not-loud"
 else
-    case "$PD_MISS_OUT" in
-        *"MISSING source directory"*) : ;;
-        *) PD_VERDICT="missing-src-leg-message-is-not-loud" ;;
+    case "$FC_OUT" in
+        *"scripts/maintenance/disk_sweep_fence.sh"*) : ;;
+        *) FC_VERDICT="missing-member-refusal-does-not-name-the-path" ;;
     esac
-    if [ "$PD_VERDICT" = "ok" ]; then
-        case "$PD_MISS_OUT" in
-            *"$PD_SRC_MISSING/scripts/maintenance"*) : ;;
-            *) PD_VERDICT="missing-src-leg-message-does-not-name-the-path" ;;
-        esac
-    fi
 fi
-assert_eq "the payload-dir copy succeeds on a present source dir and FAILS CLOSED on a missing one" "ok" "$PD_VERDICT"
-# the refused copy must leave NO destination behind (a fail-closed copy that
-# had already created the destination tree would leave a half-built payload
-# behind — a second defect shape the fail-closed leg must not have)
-if [ -e "$PAYLOAD3" ]; then
-    _fail "the fail-closed payload copy creates NO destination" "no destination" "$PAYLOAD3 exists"
-else
-    _pass
-fi
-[ -f "$PAYLOAD2/scripts/maintenance/one.txt" ] && _pass || _fail "payload dir: one.txt installed recursively"
-[ -f "$PAYLOAD2/scripts/maintenance/two.txt" ] && _pass || _fail "payload dir: two.txt installed recursively"
-# no-plist property holds for the new directory too
-_PLISTS2="$(find "$PAYLOAD2" -name '*.plist' 2>/dev/null | tr '\n' ' ')"
-assert_eq "no *.plist anywhere in the payload (incl. maintenance/)" "" "$_PLISTS2"
+assert_eq "the family install FAILS CLOSED on a missing declared member (naming the path)" "ok" "$FC_VERDICT"
+
+# 2g-ter. PAYLOAD HYGIENE (byte-code exclusion) — REMOVED WITH THE
+#        MECHANISM IT TESTED. The assertion that used to stand here pinned
+#        the directory-copy transport's __pycache__/ + *.pyc exclusion: a
+#        property of a recursive DIRECTORY copy, which could sweep a
+#        neighbouring byte-code file into the payload. Under the single
+#        list-iterating transport (one declared path = ONE file copied)
+#        byte-code hygiene is STRUCTURAL — copying
+#        scripts/maintenance/disk_sweep_fence.sh cannot carry a
+#        neighbouring __pycache__/ or *.pyc. A dangling assertion for a
+#        removed mechanism would be a VACUOUS pin (it could only ever
+#        observe a copy that no longer exists), so it is REMOVED — this
+#        comment names the removal and its reason.
+#        (The census's own __pycache__/ skip lives in §1b-bis, where the
+#        maintenance/ walk skips __pycache__/ DIRECTORIES by design.)
 
 # 2b. THE SIBLING PATH — computed exactly as the promote stop step resolves it
 #     (lib.sh:4849: dirname(BASH_SOURCE[1] of the calling script) + "/../").
@@ -566,7 +638,12 @@ section "stage.sh wiring"
 STAGE_SRC="$(cat "$REPO_ROOT/scripts/upgrade/stage.sh")"
 assert_contains "stage.sh sources the family library" ". \"\$SCRIPT_DIR/executor_family.sh\"" "$STAGE_SRC"
 assert_contains "stage.sh installs the family into the payload root" 'executor_family_install "$REPO_ROOT" "$STAGE_TMP"' "$STAGE_SRC"
-assert_contains "stage.sh installs the payload directory into the payload root" 'executor_family_install_payload_dirs "$REPO_ROOT" "$STAGE_TMP"' "$STAGE_SRC"
+# the SECOND transport is GONE: a directory-shaped copy would ship files
+# nobody declared or stamped (fail-open). The list is the only transport.
+assert_not_contains "stage.sh does NOT use the removed directory-copy transport" \
+    "executor_family_install_payload_dirs" "$STAGE_SRC"
+assert_not_contains "stage.sh declares NO payload-dir side list" \
+    "executor_family_payload_dirs" "$STAGE_SRC"
 assert_contains "stage.sh records the scripts tree aggregate" '"scripts_tree_sha256"' "$STAGE_SRC"
 assert_contains "stage.sh records the scripts per-file map" '"scripts_manifest"' "$STAGE_SRC"
 assert_contains "stage.sh records the shipped stamp" '"pipeline_scripts_rev"' "$STAGE_SRC"

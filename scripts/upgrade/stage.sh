@@ -710,7 +710,8 @@ chmod +x "$STAGE_TMP/launcher.sh"
 # DELETED). A missing sibling aborts mid-stop ⇒ bash: No such file or
 # directory ⇒ rc=127 ⇒ the promote aborts before the flip (the v0.29.16
 # halt class). The family lands at PAYLOAD-RELATIVE paths
-# (scripts/upgrade/* + scripts/stop-ensemble.sh + scripts/install-dir-guard.sh)
+# (scripts/upgrade/* + scripts/stop-ensemble.sh + scripts/install-dir-guard.sh
+# + scripts/maintenance/disk_sweep_fence.sh)
 # so the sibling relation the stop step resolves holds INSIDE the payload
 # as well as inside a flat install (docs/deployment.md:800 anticipates
 # exactly releases/<ver>/scripts/upgrade/promote.sh).
@@ -720,34 +721,28 @@ executor_family_install "$REPO_ROOT" "$STAGE_TMP" || {
     exit 1
 }
 
-# Ship the payload DIRECTORY (scripts/maintenance/) — maintenance/auxiliary
-# artifacts that are NOT part of the stamp-covered executor family. The copy
-# FAILS CLOSED on a missing source directory: a missing payload directory is
-# a packaging error (the payload-dir list is authoritative), never a silent
-# skip — the old silent skip shipped a payload ABSENT while the manifest
-# still RECORDED its coverage. The list and the source tree it names travel
-# TOGETHER (stage.sh sources executor_family.sh from the tree it stages;
-# SCRIPT_DIR/../.. IS REPO_ROOT), so a branch that never carried the
-# directory never lists it. The copy also fails closed on any cp error.
+# The maintenance/ member (scripts/maintenance/disk_sweep_fence.sh) ships
+# THROUGH THE FAMILY LIST: executor_family_install above already copied it
+# to its payload-relative path (<payload>/scripts/maintenance/disk_sweep_fence.sh).
 #
-# RECORDED, NOT RE-VERIFIED: the payload directory's integrity is RECORDED by
-# the stage manifest (manifest.scripts_manifest per-file sha256 map +
+# ONE TRANSPORT, ONE LIST: the executor family ships through the LIST only -
+# executor_family_install iterates executor_family_paths and copies each
+# member to its payload-relative path. There is NO directory-shaped second
+# transport: a directory copy is fail-OPEN (it ships every file under the
+# directory, including files nobody declared or stamped), while the
+# list-iterating transport is fail-CLOSED (an undeclared file simply does not
+# ship, and a declared file that is missing aborts with the path named).
+# scripts/maintenance/disk_sweep_fence.sh therefore travels in BOTH the
+# staged payload AND the flat install - it is a declared family member, and
+# the stamp covers it.
+#
+# RECORDED, NOT RE-VERIFIED: the maintenance/ member's integrity is RECORDED
+# by the stage manifest (manifest.scripts_manifest per-file sha256 map +
 # manifest.scripts_tree_sha256 aggregate), but it is NOT re-verified at
 # promote - lib.sh's integrity_verify walks agents + frontend only. Adding
 # scripts/ to integrity_verify would widen the promote's integrity gate,
 # which is the Emperor's ceremony surface, and is outside this commission's
 # scope.
-#
-# STAGE-ONLY: the payload directory is NOT shipped by a flat `make install` -
-# executor_family.sh --install copies the canonical executor family list only;
-# scripts/maintenance/ is listed in executor_family_payload_dirs and is
-# consumed only by stage.sh's payload-dir staging. A flat install therefore
-# needs the git-object envelope form instead.
-executor_family_install_payload_dirs "$REPO_ROOT" "$STAGE_TMP" || {
-    _warn "payload directory staging FAILED — refusing to stage a payload with a partial maintenance set"
-    rm -rf "$STAGE_TMP"
-    exit 1
-}
 
 # D-2 (ENSEMBLE-32 repair lane, E2E round 1): mint the config-compat
 # CONTRACT into the staged daemon slice — the TARGET tree's real config
@@ -808,11 +803,11 @@ PLUGINS_TREE="$(_tree_hash_of_lines "$PLUGINS_LINES")"
 # byte-compat.
 # NOT small-and-fixed-size any more: the family walk is a WHOLE-TREE recursive
 # walk over $STAGE_TMP/scripts (executor_family.sh's executor_family_manifest_lines
-# - `find . -type f`), so it now also covers the PAYLOAD directory
-# (scripts/maintenance/) that lands in the same tree. Unlike the
+# - `find . -type f`), so it now also covers the maintenance/ member
+# (scripts/maintenance/disk_sweep_fence.sh) that lands in the same tree. Unlike the
 # agents/frontend/plugins walks above (_stage_tree_walk -> _run_bounded in
 # lib.sh), THIS walk is NOT bounded by _run_bounded / STAGE_TREE_BUDGET_S - it
-# is a KNOWN, RECORDED bound (this branch: the payload directory holds one
+# is a KNOWN, RECORDED bound (this branch: scripts/maintenance/ holds one
 # file, scripts/maintenance/disk_sweep_fence.sh), not a bounded one.
 SCRIPTS_LINES="$(executor_family_manifest_lines "$STAGE_TMP/scripts")" || { rm -rf "$STAGE_TMP"; exit 1; }
 SCRIPTS_TREE="$(executor_family_tree_hash "$SCRIPTS_LINES")"

@@ -25,6 +25,10 @@
 #   <root>/scripts/upgrade/<family>   the executor scripts themselves
 #   <root>/scripts/stop-ensemble.sh   the promote stop step's SIBLING
 #   <root>/scripts/install-dir-guard.sh  the install-dir guard
+#   <root>/scripts/maintenance/disk_sweep_fence.sh  the disk-sweep
+#       registration fence (an executable .sh the maintenance lane runs
+#       DIRECTLY — it ships with the release payload AND with every flat
+#       install, and the release stamp covers it like every other member)
 #   <root>/daemon/plugin_subsystem/promote_staleness.py  the plugin-staleness
 #       predicate module (D3 payload-completeness slice — ENSEMBLE-32 Fix #3)
 #   where <root> is the staged release dir (releases/<ver>/) for the payload
@@ -75,6 +79,23 @@ set -u
 # Every path is relative to a SOURCE ROOT that contains scripts/upgrade/ and
 # scripts/stop-ensemble.sh + scripts/install-dir-guard.sh — the repo root,
 # a staged release dir, or an install dir.
+#
+# THE LIST IS THE SHIPPED SET — DECLARING == SHIPPING (2026-12-01, the
+# one-transport ruling). executor_family_install iterates THIS list and
+# copies each member to its payload-relative path; there is NO second,
+# directory-shaped transport. A DIRECTORY copy is fail-OPEN: it ships every
+# file under the directory, so a file nobody declared (and nobody stamped)
+# rides along in the payload — the "the shipped set != the list" defect
+# this census exists to close. The per-FILE list is fail-CLOSED: an
+# undeclared file simply does not ship, and a declared file that is missing
+# aborts the install with the path named. Byte-code hygiene is therefore
+# STRUCTURAL under the list transport (a per-path copy of ONE file cannot
+# carry a neighbouring __pycache__/ or *.pyc).
+#
+# The maintenance/ member (scripts/maintenance/disk_sweep_fence.sh) is
+# declared HERE, not in a side list: it ships in BOTH the staged payload
+# and the flat install, and the stamp covers it (the stamp must vouch for
+# everything that ships).
 executor_family_paths() {
     cat <<'EOF'
 scripts/upgrade/_build_frontend.sh
@@ -91,6 +112,7 @@ scripts/upgrade/stage.sh
 scripts/upgrade/status.sh
 scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
+scripts/maintenance/disk_sweep_fence.sh
 daemon/plugin_subsystem/promote_staleness.py
 daemon/plugin_subsystem/config_compat_check.py
 daemon/plugin_subsystem/config_compat_contract.py
@@ -103,6 +125,13 @@ EOF
 # list stays the ONE definition of what ships; the scripts/ tree coverage
 # (executor_family_manifest_lines over <payload>/scripts) plus this
 # subset together cover the whole family.
+#
+# THE maintenance/ MEMBER IS NOT IN THIS SLICE: the fence lives under
+# scripts/ (scripts/maintenance/disk_sweep_fence.sh), so the `grep -v
+# '^scripts/'` filter excludes it — it travels with the scripts/ tree, and
+# the recursive scripts/ manifest walk (executor_family_manifest_lines
+# over <payload>/scripts) covers it exactly like every other scripts/ file.
+# The slice stays "the daemon/ members" and nothing else.
 executor_family_daemon_slice_paths() {
     executor_family_paths | grep -v '^scripts/'
 }
@@ -110,10 +139,16 @@ executor_family_daemon_slice_paths() {
 # The paths whose EXEC BIT is load-bearing (PR1's arm gate tests
 # os.access(X_OK) on the stop-script sibling; the guard is invoked as an
 # executable by the Makefile lanes).
+#
+# The maintenance/ fence is here for the same reason: it is an executable
+# .sh that the disk-sweep lane runs DIRECTLY, so a copy that dropped its
+# exec bit would arrive unusable (a non-executable fence is a broken
+# fence — the installer refuses rather than shipping it).
 executor_family_exec_paths() {
     cat <<'EOF'
 scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
+scripts/maintenance/disk_sweep_fence.sh
 EOF
 }
 
@@ -126,11 +161,24 @@ EOF
 #   destination (a source that lost its exec bit is a packaging defect, not
 #   a runtime condition to discover later).
 #
-# STAGE-ONLY: the payload directory is NOT shipped by a flat `make install` -
-# executor_family.sh --install copies the canonical executor family list only;
-# scripts/maintenance/ is listed in executor_family_payload_dirs and is
-# consumed only by stage.sh's payload-dir staging. A flat install therefore
-# needs the git-object envelope form instead.
+# ONE TRANSPORT, ONE LIST: the executor family ships through the LIST only -
+# executor_family_install iterates executor_family_paths and copies each
+# member to its payload-relative path. There is NO directory-shaped second
+# transport: a directory copy is fail-OPEN (it ships every file under the
+# directory, including files nobody declared or stamped), while the
+# list-iterating transport is fail-CLOSED (an undeclared file simply does not
+# ship, and a declared file that is missing aborts with the path named).
+# scripts/maintenance/disk_sweep_fence.sh therefore travels in BOTH the
+# staged payload AND the flat install - it is a declared family member, and
+# the stamp covers it.
+#
+# RECORDED, NOT RE-VERIFIED: the maintenance/ member's integrity is RECORDED
+# by the stage manifest (manifest.scripts_manifest per-file sha256 map +
+# manifest.scripts_tree_sha256 aggregate), but it is NOT re-verified at
+# promote - lib.sh's integrity_verify walks agents + frontend only. Adding
+# scripts/ to integrity_verify would widen the promote's integrity gate,
+# which is the Emperor's ceremony surface, and is outside this commission's
+# scope.
 executor_family_install() {
     local src_root="${1:-}" dst_root="${2:-}" rel src dst d
     if [ -z "$src_root" ] || [ -z "$dst_root" ]; then
@@ -160,100 +208,11 @@ EOF
         [ -n "$rel" ] || continue
         dst="$dst_root/$rel"
         if [ ! -x "$dst" ]; then
-            printf 'executor_family: %s landed WITHOUT the exec bit (source mode was not executable) — the promote arm gate requires an executable stop-script sibling\n' "$dst" >&2
+            printf 'executor_family: %s landed WITHOUT the exec bit (source mode was not executable) — the promote arm gate requires an executable stop-script sibling, and the maintenance/ fence must stay executable\n' "$dst" >&2
             return 1
         fi
     done <<EOF
 $(executor_family_exec_paths)
-EOF
-    return 0
-}
-
-# executor_family_payload_dirs
-#   Directories that ship with the release payload but are NOT part of the
-#   executor family (i.e. NOT stamp-covered). These are maintenance/auxiliary
-#   artifacts that may exist on some branches and not on others.
-#
-# WHY A SEPARATE LIST (not executor_family_paths) — see the top-of-file note:
-#   executor_family_paths() is the EXECUTOR family: the set that
-#   PIPELINE_SCRIPTS_REV vouches for and that executor_family_verify_stamp_coverage
-#   walks. Adding a maintenance directory to it would (a) break
-#   executor_family_install's per-FILE fail-closed copy ([ ! -f "$src" ]), and
-#   (b) extend the stamp-coverage gate, which REACHES the promote ceremony
-#   (the stamp would have to be re-pinned to a merge commit containing the
-#   directory). Shipping it as a payload directory keeps the stamp's claim
-#   exactly as it was — "the executor scripts came from commit X" — and does
-#   NOT reach the ceremony. The payload directory's provenance is carried by
-#   manifest.scripts_manifest (per-file sha256 for EVERY file under
-#   $STAGE_TMP/scripts — the walk is already recursive) and by the daemon-side
-#   PIPELINE_SCRIPTS_FLOOR_COMMIT ancestor check.
-#
-# A MISSING source directory IS an error (FAIL-CLOSED): the copy aborts and
-# names the missing path. WHY THIS CHANGED (2026-12-01, deep-review M7b):
-# the old silent skip (`[ -d "$src" ] || continue`) let a release ship with
-# the payload ABSENT while manifest.scripts_manifest + scripts_tree_sha256
-# still RECORDED the payload's coverage — a RECORDED-but-absent payload that
-# nothing announced. The old rationale ("the two lanes merge into latest
-# SEPARATELY, so the shipped set must be self-consistent per branch") does
-# not survive contact with the wiring: the payload-dir LIST and the source
-# tree it names travel TOGETHER (stage.sh sources executor_family.sh from
-# the tree it stages — SCRIPT_DIR/../.. IS REPO_ROOT), so a branch that
-# never carried the directory never lists it. A listed directory that is
-# missing from the tree that lists it means the tree is broken (the dir was
-# moved/renamed/removed without the list) — a packaging defect this file
-# exists to catch, not a branch skew to absorb. A missing file WITHIN an
-# existing directory is not applicable (the copy is recursive) — but the
-# copy FAILS CLOSED on any cp error (non-zero cp => abort with the path).
-#
-# RECORDED, NOT RE-VERIFIED: the payload directory's integrity is RECORDED by
-# the stage manifest (manifest.scripts_manifest per-file sha256 map +
-# manifest.scripts_tree_sha256 aggregate), but it is NOT re-verified at
-# promote - lib.sh's integrity_verify walks agents + frontend only. Adding
-# scripts/ to integrity_verify would widen the promote's integrity gate,
-# which is the Emperor's ceremony surface, and is outside this commission's
-# scope.
-#
-# STAGE-ONLY: the payload directory is NOT shipped by a flat `make install` -
-# executor_family.sh --install copies the canonical executor family list only;
-# scripts/maintenance/ is listed in executor_family_payload_dirs and is
-# consumed only by stage.sh's payload-dir staging. A flat install therefore
-# needs the git-object envelope form instead.
-executor_family_payload_dirs() {
-    cat <<'EOF'
-scripts/maintenance/
-EOF
-}
-
-# executor_family_install_payload_dirs <src_root> <dst_root>
-#   Copy each listed DIRECTORY recursively (cp -rp), preserving modes, creating
-#   the parent dir. FAIL-CLOSED: a missing source directory aborts with the
-#   missing path named — never a silent skip (a payload that ships absent
-#   while the manifest records its coverage is the RECORDED-but-absent
-#   defect). The copy also fails closed on any cp error (non-zero cp =>
-#   abort with the path named).
-executor_family_install_payload_dirs() {
-    local src_root="${1:-}" dst_root="${2:-}" rel src dst d
-    if [ -z "$src_root" ] || [ -z "$dst_root" ]; then
-        printf 'executor_family: usage: install_payload_dirs <src_root> <dst_root>\n' >&2
-        return 2
-    fi
-    if [ ! -d "$src_root" ]; then
-        printf 'executor_family: source root %s does not exist\n' "$src_root" >&2
-        return 1
-    fi
-    while IFS= read -r rel; do
-        [ -n "$rel" ] || continue
-        src="$src_root/$rel"
-        if [ ! -d "$src" ]; then
-            printf 'executor_family: MISSING source directory %s (the payload-dir list is authoritative — a missing payload directory is a packaging defect, never a silent skip)\n' "$src" >&2
-            return 1
-        fi
-        dst="$dst_root/$rel"
-        d="$(dirname "$dst")"
-        mkdir -p "$d" || { printf 'executor_family: cannot create %s\n' "$d" >&2; return 1; }
-        cp -rp "$src" "$dst" || { printf 'executor_family: copy FAILED %s -> %s\n' "$src" "$dst" >&2; return 1; }
-    done <<EOF
-$(executor_family_payload_dirs)
 EOF
     return 0
 }
@@ -608,7 +567,7 @@ _stage_advance_lock_acquire() {
 
 # stage_scripts_pin_advance <pin_scripts_upgrade_dir> <source_commit> <floor_commit> <staging_repo_root>
 #   The guarded advance: `git -C <pin_root> checkout --detach T` after
-#   verifying (1) T present locally, (2) floor ⊆ T, (3) the 17-path
+#   verifying (1) T present locally, (2) floor ⊆ T, (3) the whole-family
 #   executor-family stamp coverage at T EMPTY, (4) the pin is NOT the
 #   staging tree itself, (5) the mkdir lock acquired. On SUCCESS prints
 #   "T_old=<short> T_new=<full>" and returns 0 with pin HEAD == T. On
@@ -772,10 +731,6 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
             executor_family_install "${1:-}" "${2:-}"
             exit $?
             ;;
-        --install-payload-dirs)
-            executor_family_install_payload_dirs "${1:-}" "${2:-}"
-            exit $?
-            ;;
         --paths)
             executor_family_paths
             exit 0
@@ -789,7 +744,7 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
             exit $?
             ;;
         *)
-            printf 'usage: %s --install <src_root> <dst_root> | --install-payload-dirs <src_root> <dst_root> | --paths | --stamp-coverage <git_root> <stamp>\n' "$0" >&2
+            printf 'usage: %s --install <src_root> <dst_root> | --paths | --stamp-coverage <git_root> <stamp>\n' "$0" >&2
             exit 2
             ;;
     esac

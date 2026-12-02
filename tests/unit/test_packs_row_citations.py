@@ -43,6 +43,11 @@ PACKS_MD = REPO_ROOT / ".agents" / "tester" / "PACKS.md"
 FENCE_TEST_FILE = REPO_ROOT / "tests" / "unit" / "test_disk_sweep_fence.py"
 GRAMMAR_TEST_FILE = REPO_ROOT / "tests" / "unit" / "test_skill_dispatch_grammar.py"
 
+#: THIS guard's own test file. Its registration row cites node names (this
+#: file's three nodes), and a row whose citations are never checked is a row
+#: nobody can trust - so the guard covers its own row too.
+CITATIONS_TEST_FILE = REPO_ROOT / "tests" / "unit" / "test_packs_row_citations.py"
+
 #: The auto-load budget for agents/ari/skills-template/resource-threshold-response.md
 #: (o200k tokens, full file INCLUDING front-matter - the house harness basis).
 #: The cap was prose-only until this constant: it was defined NOWHERE in the
@@ -59,23 +64,32 @@ _PY_PATH_RE = re.compile(r"`([A-Za-z0-9_./-]+\.py)`")
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 
-def _fence_rows() -> list[str]:
-    """The PACKS.md TABLE ROW(S) that register the fence pack.
+def _registered_rows() -> list[str]:
+    """The PACKS.md TABLE ROW(S) that register a CITATION-GUARDED pack.
 
     Scoped by CONTENT, not by line number: a table row (a line starting with
-    ``|``) that names the fence test file. The prose preamble above the table
-    also names the file but cites no node names, so it is excluded on purpose.
+    ``|``) that names one of the guarded test files. The prose preamble above
+    the table also names the file but cites no node names, so it is excluded on
+    purpose.
+
+    TWO files are guarded: the fence pack's own file and THIS guard's file.
+    The guard's own registration row cites node names, and a row whose
+    citations are never checked is a row nobody can trust - so the guard
+    covers its own row too (self-coverage is the point: the guard must not
+    depend on PACKS.md being right).
     """
     text = PACKS_MD.read_text()
+    guarded = (FENCE_TEST_FILE, CITATIONS_TEST_FILE)
     rows = [
         line
         for line in text.splitlines()
-        if line.startswith("|") and FENCE_TEST_FILE.name in line
+        if line.startswith("|") and any(f.name in line for f in guarded)
     ]
-    assert rows, (
-        "no PACKS.md table row names %s - the fence row is missing or renamed"
-        % FENCE_TEST_FILE.name
-    )
+    for f in guarded:
+        assert any(f.name in r for r in rows), (
+            "no PACKS.md table row names %s - its registration row is missing "
+            "or renamed" % f.name
+        )
     return rows
 
 
@@ -181,12 +195,12 @@ def _load_token_harness():
 
 
 def test_packs_fence_row_cites_only_existing_nodes():
-    """Every node name the PACKS fence row cites must EXIST in the census.
+    """Every node name a CITATION-GUARDED PACKS row cites must EXIST in the census.
 
-    Scoped to the fence row only. Reports the extracted count and asserts
+    Scoped to the guarded rows only. Reports the extracted count and asserts
     ``missing == 0`` with a message naming every missing node.
     """
-    rows = _fence_rows()
+    rows = _registered_rows()
     row = "\n".join(rows)
 
     named = _named_files(row)
