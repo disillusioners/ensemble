@@ -291,13 +291,31 @@ def _pp1_zero_watcher_should_warn(work_id: str | None) -> bool:
 # enqueued, another failed and was compensated) is NOT a delivery — the
 # remaining watcher is still owed the report, so the genuine PP1 WARN
 # stays visible (and names the undelivered-watcher count) instead of
-# being re-labelled a duplicate.
+# being re-labelled a duplicate. The WARN is announced AFTER a
+# carrier's own delivery attempt, and only when a gap that existed at
+# that carrier's ENTRY still holds at least one of the SAME watcher
+# ids (sfw-rail-fix-src) — a gap the carrier closes by delivering is
+# never announced.
 #
 # INVARIANTS:
 #   * ``claimed`` is recorded ONLY from the CAS claim result (the rows
 #     this process won). The read-only (``matching_readonly``) rows are
 #     NOT claimed — their row survives, so a failed delivery there is
-#     not a lost report and is not recorded.
+#     not a lost report.
+#   * ASYMMETRY (FINDING 4, 2026-12-02, sfw-rail-fix-src — DOCUMENTED,
+#     recording behaviour unchanged): ``delivered`` records a
+#     successful TERMINAL enqueue for EVERY ``notify_list`` row —
+#     INCLUDING ``matching_readonly`` rows, which never enter
+#     ``claimed``. ``claimed`` therefore only ever holds CAS winners,
+#     while ``delivered`` may hold ids that were never claimed. The
+#     delivery criterion (``claimed ⊆ delivered`` with ``claimed``
+#     NON-EMPTY) is CLAIM-SIDED: a read-only-ONLY delivery (ids
+#     present in ``delivered``, ``claimed`` empty) is NEVER recognised
+#     as "delivered". That is BY DESIGN — the read-only row SURVIVES
+#     in the DB and the mission-finalize carrier still owns the work's
+#     verdict; recognising the read-only delivery as a terminal
+#     verdict would MASK the genuine delivery gap the mission-terminal
+#     fire still owns.
 #   * ``delivered`` is recorded ONLY on the SUCCESSFUL-ENQUEUE path
 #     (inside the notify loop, right after ``enqueue_message`` returned
 #     without raising) and ONLY for TERMINAL deliveries. A failed
@@ -400,6 +418,16 @@ def was_work_delivered(work_id: str | None) -> bool:
     compensated) is NOT "delivered" — the remaining watcher is still
     owed the report, so the genuine gap stays visible.
 
+    ASYMMETRY (FINDING 4, 2026-12-02, sfw-rail-fix-src): a successful
+    TERMINAL enqueue is recorded in ``delivered`` for EVERY
+    notify-list row — INCLUDING ``matching_readonly`` rows that were
+    NEVER claimed. The criterion stays CLAIM-SIDED: ids recorded in
+    ``delivered`` without a matching ``claimed`` entry never make this
+    True (a read-only-ONLY delivery is not a delivery verdict — the
+    read-only row survives in the DB and the mission-finalize carrier
+    still owns the work), and recording them does not change
+    :func:`undelivered_watcher_count` either.
+
     A ``None``/empty ``work_id`` is never "delivered" — there is no
     key to look up, so the honest answer (no evidence of a delivery)
     stands and the PP1 WARN keeps its genuine-case behaviour.
@@ -436,6 +464,45 @@ def undelivered_watcher_count(work_id: str | None) -> int:
             # The exact count is unknowable after an overflow — report
             # the conservative lower bound (at least one owed watcher).
             return max(outstanding, 1)
+        return outstanding
+
+
+# Sentinel id returned by :func:`_outstanding_watchers` ONLY when the
+# ledger has OVERFLOWED and the exact outstanding watcher ids are no
+# longer knowable. It keeps the CONSERVATIVE direction (an overflowed
+# ledger still reads "a gap is outstanding", mirroring
+# :func:`undelivered_watcher_count`'s lower-bound-of-one) without
+# inventing a real instance id — the marker cannot collide with one
+# (instance ids are UUIDs).
+_LEDGER_OVERFLOW_SENTINEL = "<ledger-overflow>"
+
+
+def _outstanding_watchers(work_id: str | None) -> set[str]:
+    """Return the CLAIMED-but-never-DELIVERED watcher ids of
+    ``work_id`` — the watcher-ID view of
+    :func:`undelivered_watcher_count` (same ``claimed - delivered``
+    arithmetic, read-only, under the registry lock).
+
+    The RAIL's entry capture uses this: the set a terminal carrier
+    ENTERS with is the gap left open by an EARLIER carrier, and the
+    set it is compared against after its own delivery attempt decides
+    whether the gap is announced.
+
+    On a ledger OVERFLOW the exact set is unknowable, so the
+    CONSERVATIVE direction holds — the gap is treated as outstanding
+    (a non-empty set is returned, exactly as
+    :func:`undelivered_watcher_count` reports the lower bound of one
+    owed watcher).
+    """
+    if not work_id:
+        return set()
+    with _WORK_DELIVERED_REGISTRY_LOCK:
+        ledger = _WORK_DELIVERED_REGISTRY.get(work_id)
+        if ledger is None:
+            return set()
+        outstanding = set(ledger.claimed - ledger.delivered)
+        if ledger.overflowed and not outstanding:
+            return {_LEDGER_OVERFLOW_SENTINEL}
         return outstanding
 
 
@@ -484,6 +551,18 @@ def _warn_on_outstanding_gap(work_id: str | None, status: str) -> None:
     row back, or the compensation itself failed and the row is gone).
     The work is therefore NOT delivered — the owed watcher(s) still
     miss the report.
+
+    CALL SITE (moved 2026-12-02, sfw-rail-fix-src): the announcement
+    runs AFTER this carrier's notify loop and S15 compensation — and
+    only when a gap that already existed at this carrier's ENTRY (the
+    ``_outstanding_watchers`` capture taken BEFORE this carrier's own
+    claim) still holds at least one of the SAME watcher ids. A gap
+    this carrier closed by DELIVERING is never announced: the OLD
+    pre-loop position warned at ENTRY, so a carrier about to deliver
+    successfully announced a gap it closed moments later in the very
+    same call — a FALSE "NOT being delivered" verdict for a delivered
+    work, which also burned the once-per-work_id slot and stamped the
+    verdict "warned" (silencing the observer twin).
 
     The gap is announced HERE — at the NEXT terminal carrier — so a
     partial delivery can never be re-labelled a duplicate (which would
@@ -805,17 +884,23 @@ async def notify_work_watchers(
         watchers = await asyncio.to_thread(
             watcher_repo.get_watchers_for_job, work_id
         )
+        # THE RAIL — ENTRY CAPTURE (2026-12-02, sfw-rail-fix-src;
+        # OBSERVABILITY ONLY): the announce itself moved to AFTER this
+        # carrier's delivery attempt (the emit site right before
+        # ``return notified``). HERE — before this carrier's own claim
+        # at the CAS chokepoint below — we only CAPTURE the
+        # outstanding watcher-id set this carrier ENTERED with: the
+        # gap left open by an EARLIER carrier (claimed rows whose
+        # enqueue failed and were compensated, or whose compensation
+        # itself failed and the row is gone). The WARN at the emit
+        # site fires only when at least one of THESE SAME ids is
+        # STILL outstanding after this carrier's attempt — so a gap
+        # THIS carrier closes by delivering is never announced as
+        # outstanding (the false PP1 WARN blocker), while a genuinely
+        # persistent gap stays visible.
+        _rail_entry_outstanding: set[str] = set()
         if _is_terminal(status):
-            # THE RAIL (2026-12-02, M1 zero-watcher verdict lane —
-            # OBSERVABILITY ONLY): a gap left open by an EARLIER
-            # carrier must stay visible at THIS carrier. When a
-            # previous carrier CLAIMED watcher rows but could not
-            # deliver them (enqueue failure → S15 compensation), the
-            # work is NOT delivered — the remaining watcher is still
-            # owed the report. Announce it HERE (the next terminal
-            # carrier), naming the undelivered-watcher count, so the
-            # gap can never be silently re-labelled a duplicate.
-            _warn_on_outstanding_gap(work_id, status)
+            _rail_entry_outstanding = _outstanding_watchers(work_id)
         if not watchers:
             # PP1 (2026-10-03, report-delivery-bug-family) — on a
             # TERMINAL event with ZERO watchers, the early return is
@@ -1595,6 +1680,26 @@ async def notify_work_watchers(
                 _compensated,
                 _lost,
             )
+
+        # THE RAIL (2026-12-02, M1 zero-watcher verdict lane —
+        # OBSERVABILITY ONLY; MOVED HERE by sfw-rail-fix-src): a gap
+        # left open by an EARLIER carrier must stay visible at THIS
+        # carrier, but the announcement must describe the work's state
+        # AFTER this carrier's own delivery attempt — not its state at
+        # ENTRY. Warn ONLY when a watcher that was already outstanding
+        # at ENTRY (``_rail_entry_outstanding``, captured before the
+        # claim) is STILL outstanding now — i.e. this carrier claimed
+        # it and failed again (the S15 compensation restored the row,
+        # so a future carrier owns it), or never reached it. A watcher
+        # this carrier DELIVERED left the outstanding set, so the
+        # compensated-retry-that-delivers shape is silent: that was
+        # the false PP1 WARN (a DELIVERED work announced as a gap,
+        # which also burned the once-per-work_id slot and stamped
+        # verdict="warned" over a delivered work).
+        if _is_terminal(status) and _rail_entry_outstanding:
+            _rail_still_outstanding = _outstanding_watchers(work_id)
+            if _rail_entry_outstanding & _rail_still_outstanding:
+                _warn_on_outstanding_gap(work_id, status)
 
         return notified
 
