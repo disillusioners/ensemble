@@ -3647,7 +3647,12 @@ _JF_TARGET=""
 _JF_RUN_ID=""
 _JF_STARTED_AT=""
 _JF_QUARANTINED=""
-_JF_QUARANTINED_KNOWN=1
+# THE DEFAULT IS "UNKNOWN", NOT "KNOWN-EMPTY" (review FIX 2 / the
+# fail-open fix): a publisher that never learned the quarantine set must
+# render it as JSON null (UNKNOWN) — NEVER as [] ("not quarantined").
+# An empty set would let the closer roll back ONTO a release whose
+# quarantine status is unknown: the fail-OPEN direction.
+_JF_QUARANTINED_KNOWN=0
 _JF_CLOSURE=""
 
 _journal_facts_reset() {
@@ -3657,7 +3662,14 @@ _journal_facts_reset() {
     _JF_RUN_ID=""
     _JF_STARTED_AT=""
     _JF_QUARANTINED=""
-    _JF_QUARANTINED_KNOWN=1
+    # THE RESET IS "UNKNOWN" (review FIX 2): the DEFAULT state of a
+    # publisher is that it has NOT learned the quarantine set.  The two
+    # paths that DO know it set the flag back: a LOADED sidecar whose
+    # document carries the key (_journal_facts_load) and an explicit
+    # `quarantined` argument (_journal_facts_set_quarantined).  A
+    # publisher that learned neither renders JSON null — it NEVER
+    # launders "unknown" into "not quarantined".
+    _JF_QUARANTINED_KNOWN=0
     _JF_CLOSURE=""
 }
 

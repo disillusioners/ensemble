@@ -755,6 +755,57 @@ assert_eq "journal_sidecar_read absent ⇒ rc 1 · publish ⇒ 0 · read ⇒ 0 �
     "1 0 0 2 1" "$SH1"
 
 # ===========================================================================
+section "(fix2-sh) a publisher that never learned the quarantine set renders null"
+
+# THE DEFECT (review FIX 2 — the fail-open): _journal_facts_reset
+# defaulted _JF_QUARANTINED_KNOWN to 1 ("known, and empty"), so a
+# publisher with NO prior sidecar and no explicit `quarantined` argument
+# rendered "quarantined":[] — KNOWING the release was not quarantined
+# when it had never learned the set.  The closer saw a LIST, did NOT
+# halt sidecar_unknown, and could author a rollback onto a release whose
+# quarantine status is unknown: the fail-OPEN direction.
+#
+# THE PIN: the publisher renders JSON null (UNKNOWN), and the daemon's
+# closer REFUSES that shape (the closer's own pin is the
+# "py-closer-unknown-quarantine-null-halts" leg in the driver below —
+# the two together are the end-to-end contract).
+new_install
+guard_install
+# a TORN journal and NO prior sidecar: the publisher can learn nothing
+printf '{"current":"vC","previous":"vB","in_flight":null,"history":[]' > "$JP"
+(
+    export INSTALL_DIR
+    # shellcheck disable=SC1090
+    . "$LIBSH" >/dev/null 2>&1
+    journal_sidecar_publish_update target '"vT"' run_id '"r-fix2"' \
+        started_at '"2026-12-01T00:00:00Z"' >/dev/null 2>&1
+    echo "RESULT $(cat "$INSTALL_DIR/releases/rollback.facts.json" 2>/dev/null)"
+) > "$FAKE_HOME/sh-fix2.out" 2>/dev/null
+SH_FIX2="$(grep '^RESULT ' "$FAKE_HOME/sh-fix2.out" | cut -d' ' -f2-)"
+case "$SH_FIX2" in
+    *'"quarantined":null'*) _pass ;;
+    *) _fail "(fix2-sh) a publisher that never learned the quarantine set renders null (UNKNOWN), never []" \
+        '"quarantined":null' "$SH_FIX2" ;;
+esac
+# the explicit argument MUST still render the KNOWN set (the normal path
+# is unchanged)
+new_install
+guard_install
+(
+    export INSTALL_DIR
+    # shellcheck disable=SC1090
+    . "$LIBSH" >/dev/null 2>&1
+    journal_sidecar_publish_update quarantined "vQ1" target '"vT"' >/dev/null 2>&1
+    echo "RESULT $(cat "$INSTALL_DIR/releases/rollback.facts.json" 2>/dev/null)"
+) > "$FAKE_HOME/sh-fix2b.out" 2>/dev/null
+SH_FIX2B="$(grep '^RESULT ' "$FAKE_HOME/sh-fix2b.out" | cut -d' ' -f2-)"
+case "$SH_FIX2B" in
+    *'"quarantined":["vQ1"]'*) _pass ;;
+    *) _fail "(fix2-sh) the explicit quarantined argument still renders the KNOWN set" \
+        '"quarantined":["vQ1"]' "$SH_FIX2B" ;;
+esac
+
+# ===========================================================================
 section "(sh) journal_sidecar_field + the space-joined quarantined list"
 
 new_install
