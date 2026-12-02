@@ -176,6 +176,113 @@ def _resolve_finalize_status(
     return default_status, default_error
 
 
+# ── Observer-outbox zero-watcher verdict (PP1 twin) ──────────────────────
+# PP1 (2026-10-03, report-delivery-bug-family) — observer outbox fire
+# site: a terminal event with zero watchers notified is a DELIVERY GAP
+# and the operator needs a log line to correlate it. The WARN carries
+# the work_id, the status and a pointer to the durable
+# ``job_completed`` event row (the ``_db_event`` produced upstream —
+# see the ``_emit_terminal_via_bus`` / bus producer site) where the
+# ``result_summary`` / ``error`` lives.
+#
+# TRUTHFUL-VERDICT GATE (2026-12-02, feature/sched-fire-watch-settle-fix
+# — M1 zero-watcher verdict lane — OBSERVABILITY ONLY): the WARN text
+# asserts "the terminal report is NOT being delivered". That assertion
+# is FALSE when an EARLIER terminal carrier already delivered this
+# work_id in this process: the exactly-once watcher claim consumed the
+# row, so THIS carrier legitimately sees ZERO watchers while the report
+# is already delivered. LIVE PROOF — agents-ensemble v0.32.3, job
+# 6642780f, 2026-12-02T01:14:28Z: the schedule-fire creator watch
+# ARMED and DELIVERED correctly (``child_reports.py:7093`` fired
+# ``notify_watchers(work_id, "completed", …)`` at 01:14:28.33, the
+# armed row was CAS-claimed, the ``[JOB_EVENT]`` reached the creator
+# — events row 93016, message c05a46f8); ~200ms LATER this observer
+# outbox fired the SAME work with the mirror token "settled"
+# (``per_kind_status_for``) and BOTH PP1 sites emitted a FALSE
+# "not being delivered" verdict.
+#
+# The twin therefore consults the SAME process-local verdict the
+# notifier maintains (``daemon.services.work_notifier``):
+#
+#   * the notifier OWNS the verdict (SINGLE-WITNESS RULE): when it has
+#     already spoken for that work_id — a genuine PP1 WARN
+#     (``"warned"``) or a delivered-duplicate INFO (``"duplicate"``) —
+#     the twin emits NOTHING, so ONE carrier event never produces TWO
+#     PP1 WARNs across the two sites;
+#   * the twin keeps its WARN as the FALLBACK for the case where
+#     ``notify_watchers`` returned 0 WITHOUT a verdict (e.g. the
+#     missing-dependency early return in ``work_notifier.py``, which
+#     emits no verdict at all). It then takes the SAME once-per-work_id
+#     dedupe slot, so a genuinely undelivered work warns EXACTLY ONCE
+#     across both sites.
+#
+# The import is LAZY (inside the function) to keep the module-load
+# graph acyclic: ``work_notifier`` is imported by this module's
+# dependency chain (``job_queue_service``) and a top-level import
+# here would harden that ordering into a load-time cycle risk.
+def _log_zero_watcher_terminal_verdict(
+    *,
+    work_id: str | None,
+    status: str,
+    terminal_status: str | None = None,
+) -> None:
+    """Emit the observer-outbox zero-watcher verdict for a terminal fire.
+
+    Emits NOTHING when the notifier already produced a verdict for this
+    work_id (SINGLE-WITNESS RULE — the notifier owns the verdict).
+    Otherwise — the FALLBACK case, where ``notify_watchers`` returned 0
+    without a verdict — it emits the pinned PP1 WARN, taking the same
+    once-per-work_id dedupe slot, so a genuinely undelivered work warns
+    EXACTLY ONCE across both sites.
+    """
+    from daemon.services.work_notifier import (
+        take_zero_watcher_warn_slot,
+        undelivered_watcher_count,
+        work_verdict,
+    )
+
+    if work_verdict(work_id) is not None:
+        # The notifier already produced a verdict for this work_id
+        # ("warned" — a genuine gap was announced, or "duplicate" — the
+        # report was already delivered). Emit NOTHING: one authority,
+        # one line.
+        return
+
+    if not take_zero_watcher_warn_slot(work_id):
+        # The once-per-work_id PP1 dedupe already fired for this work
+        # (the notifier warned) — do not warn twice.
+        return
+
+    # m3 (2026-10-03, report-delivery-bug-family) — soften the
+    # wording to not claim a specific event-row id has been verified
+    # at this layer. The observer outbox fires the JOB_COMPLETED
+    # event row publish AFTER the notify path returns (the Item-3b
+    # publish at ``job_feedback_observer.py:~2375`` runs in the same
+    # ``_finalize_job_db_sync`` scope but is a separate sibling
+    # publish gated on ``not db_result.skip and ctx.job_id is not
+    # None``); the event id is not in scope at the WARN site. The
+    # WARN is the delivery-gap signal; the operator correlates via
+    # the producer-side log or the events table by instance_id.
+    logger.warning(
+        "PP1 zero-watcher terminal fire (observer outbox): work_id=%s "
+        "status=%s terminal_status=%s undelivered_watchers=%d — "
+        "notify_watchers returned 0 and the notifier produced NO "
+        "verdict for this work_id (no delivery was observed in this "
+        "process), the terminal report is NOT being delivered. The "
+        "producer-side log carries the JOB_COMPLETED event id once "
+        "it is published (the publish runs as a sibling step after "
+        "this WARN site). The durable event row carries the "
+        "result_summary / error payload and can be re-fired from the "
+        "events table for recovery. NOTE: re-delivery is NOT "
+        "auto-compensated (duplicate-delivery risk) — follow-up "
+        "commission owns re-arm.",
+        work_id[:8] if work_id else "<none>",
+        status,
+        terminal_status,
+        undelivered_watcher_count(work_id),
+    )
+
+
 # Bounded defer counter for the bus gate's exception fallback
 # (F1 fix, 2026-06-20). When the gate keeps raising exceptions (e.g.,
 # persistent DB connectivity issues, replica failover, deadlock storms),
@@ -2284,44 +2391,28 @@ class JobFeedbackObserver:
                     # NOT implemented here (duplicate-delivery risk
                     # needs its own review) — the WARN is the
                     # observability arm.
+                    #
+                    # TRUTHFUL-VERDICT GATE (2026-12-02, M1 zero-watcher
+                    # verdict lane — OBSERVABILITY ONLY): the verdict
+                    # is emitted by
+                    # ``_log_zero_watcher_terminal_verdict`` (see the
+                    # module-level helper above), which consults the
+                    # process-local delivered-work registry the
+                    # notifier maintains. A DUPLICATE terminal carrier
+                    # (an earlier carrier already delivered this
+                    # work_id — the exactly-once claim consumed the
+                    # watcher row) takes the DISTINCT path: a separate
+                    # INFO record whose literal does NOT contain the
+                    # pinned ``PP1 zero-watcher terminal fire`` phrase.
+                    # A genuine gap still warns exactly as before.
                     if _notified_count == 0 and _per_kind_status in (
                         "completed", "settled", "failed", "cancelled",
                         "dead_letter", "orphaned_no_task",
                     ):
-                        # m3 (2026-10-03, report-delivery-bug-family) —
-                        # soften the wording to not claim a specific
-                        # event-row id has been verified at this
-                        # layer. The observer outbox fires the
-                        # JOB_COMPLETED event row publish AFTER the
-                        # notify path returns (the Item-3b publish
-                        # at ``job_feedback_observer.py:~2375``
-                        # runs in the same ``_finalize_job_db_sync``
-                        # scope but is a separate sibling publish
-                        # gated on ``not db_result.skip and
-                        # ctx.job_id is not None``); the event id
-                        # is not in scope at the WARN site. The WARN
-                        # is the delivery-gap signal; the operator
-                        # correlates via the producer-side log or
-                        # the events table by instance_id.
-                        logger.warning(
-                            "PP1 zero-watcher terminal fire (observer "
-                            "outbox): work_id=%s status=%s "
-                            "terminal_status=%s — notify_watchers "
-                            "returned 0, the terminal report is NOT "
-                            "being delivered. The producer-side log "
-                            "carries the JOB_COMPLETED event id once "
-                            "it is published (the publish runs as a "
-                            "sibling step after this WARN site). The "
-                            "durable event row carries the "
-                            "result_summary / error payload and can "
-                            "be re-fired from the events table for "
-                            "recovery. NOTE: re-delivery is NOT "
-                            "auto-compensated (duplicate-delivery "
-                            "risk) — follow-up commission owns "
-                            "re-arm.",
-                            _work_id[:8] if _work_id else "<none>",
-                            _per_kind_status,
-                            db_result.terminal_status,
+                        _log_zero_watcher_terminal_verdict(
+                            work_id=_work_id,
+                            status=_per_kind_status,
+                            terminal_status=db_result.terminal_status,
                         )
                 except Exception as e:
                     logger.warning(

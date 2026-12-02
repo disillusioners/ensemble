@@ -10,6 +10,15 @@ item 7, design-amendments-v2 §9)::
      management job... keep a reasonable max (soft/smart max) per
      project. Hard cap is 1024."
 
+(RULING QUOTED VERBATIM — do not edit the block above. CAP ANNOTATION,
+records-capacity 2026-11-30: the "1024" the ruling names was the cap
+at ruling time; the cap is now the boot-applied managed setting
+``limits.pok_active_cap_per_project`` whose DEFAULT tier is 2048
+(``pok_service.POK_ACTIVE_CAP_PER_PROJECT``, raised 1024 → 2048). The
+live pass passes the effective value down as ``hard_cap``; the
+``derive_soft_max`` default is the module constant, kept for legacy
+callers.)
+
 Binding picks (design-amendments-v2 §13.2):
 
 * **I1** — the soft max lives in ``project_metadata_records`` under the
@@ -20,7 +29,10 @@ Binding picks (design-amendments-v2 §13.2):
 * **H3** — the periodic pass is ONE global MaintenanceService job
   (UN_GATED, in ``JOB_MAINTENANCE_SECTIONS``) that loops the project
   ids internally; the on-write bound-check is SUBSUMED (the upsert
-  already loads ``active_count`` for the 1024 hard cap).
+  already loads ``active_count`` for the active hard cap — the
+  boot-applied managed setting ``limits.pok_active_cap_per_project``,
+  default 2048 since the records-capacity commission; the pass reads
+  the effective value via its ``hard_cap`` parameter).
 * **J** — the trusted-vs-ignored metric set, CONFIRMED §9 + 3
   amendments (ledger retrieval counts supersede ``access_count``;
   timestamps corroborate, never trigger; per-row vs per-store metrics
@@ -428,7 +440,7 @@ def derive_soft_max(
     working_set: int = 0,
     floor: int | None = None,
     target_utilization: float = TARGET_UTILIZATION,
-    hard_cap: int = POK_ACTIVE_CAP_PER_PROJECT,
+    hard_cap: int | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Derive the per-project soft max — ``derived = max(floor, f(util))``.
 
@@ -446,15 +458,27 @@ def derive_soft_max(
 
     Returns ``(value, inputs)`` — the inputs are the provenance of the
     number (they ride the stored payload).
+
+    ``hard_cap`` defaults to the module constant at CALL time — the
+    documented fallback. The def-time default is GONE: an import-time
+    binding would freeze the cap for the whole process lifetime, so
+    the fallback is resolved in the body, on every call. The LIVE pass
+    (``run_librarian_pass``) always passes the effective value
+    explicitly (the boot-applied managed setting
+    ``limits.pok_active_cap_per_project``), so the fallback never
+    serves the admission-cap truth on a live path.
     """
     target = target_utilization if target_utilization > 0 else TARGET_UTILIZATION
+    effective_hard_cap = (
+        POK_ACTIVE_CAP_PER_PROJECT if hard_cap is None else int(hard_cap)
+    )
     derived_floor = band_floor(active_count)
     effective_floor = derived_floor
     if floor is not None and int(floor) > effective_floor:
         effective_floor = int(floor)
     capacity = int(math.ceil(working_set / target)) if working_set > 0 else 0
     value = max(effective_floor, capacity)
-    value = min(value, int(hard_cap))
+    value = min(value, effective_hard_cap)
     inputs = {
         "active_count": int(active_count),
         "working_set": int(working_set),
@@ -462,7 +486,7 @@ def derive_soft_max(
         "band_floor": derived_floor,
         "floor": effective_floor,
         "capacity_from_utilization": capacity,
-        "hard_cap": int(hard_cap),
+        "hard_cap": effective_hard_cap,
         "utilization_source": "live-measurement" if working_set > 0 else "cold-start",
     }
     return value, inputs
@@ -1318,11 +1342,17 @@ class POKLibrarianJob:
         runs_repo: Any | None = None,
         run_lock: Any | None = None,
         floor: int | None = None,
+        hard_cap: int | None = None,
     ) -> None:
         self._engine = engine
         self._runs_repo = runs_repo
         self._run_lock = run_lock
         self._floor = floor
+        # The EFFECTIVE admission cap (the boot-applied managed setting
+        # ``limits.pok_active_cap_per_project``), resolved by the
+        # manager at registration; ``None`` → the module default at
+        # pass time (run_librarian_pass's call-time fallback).
+        self._hard_cap = hard_cap
 
     def project_ids(self) -> list[str]:
         """The projects the pass walks (the system default is skipped).
@@ -1374,6 +1404,7 @@ class POKLibrarianJob:
                         self._engine,
                         project_id,
                         floor=self._floor,
+                        hard_cap=self._hard_cap,
                     )
                 except Exception as exc:  # noqa: BLE001 — belt and braces
                     logger.warning(
@@ -1454,12 +1485,20 @@ def run_librarian_pass(
     *,
     floor: int | None = None,
     write: bool = True,
+    hard_cap: int | None = None,
 ) -> LibrarianPassReport:
     """Run ONE project's librarian pass (T10.4/T10.5/T10.9/T10.10).
 
     Per-project, never-raising: a failure is captured in the report
     (``error``) and the pass moves on to the next project (the H3
     requirement: per-project try/except).
+
+    ``hard_cap`` — the EFFECTIVE admission cap (the boot-applied
+    managed setting ``limits.pok_active_cap_per_project``). ``None``
+    falls back to the module default ``POK_ACTIVE_CAP_PER_PROJECT``,
+    read at CALL time (never a def-time default): the boot-side caller
+    (``POKLibrarianJob``, wired from manager config) passes the
+    resolved value explicitly.
 
     The pass does four things, in order:
 
@@ -1470,6 +1509,30 @@ def run_librarian_pass(
     4. propose the consolidations + R-RET candidates under the RULED
        BASES ONLY (T10.7/T10.9/T10.12) — it never archives.
     """
+    # VALIDATE BEFORE COERCE (the SAME guard as the ``POKService``
+    # constructor): ``int(hard_cap)`` would SILENTLY accept ``True``
+    # (→ 1) and ``1.5`` (→ 1), so a mistyped managed-setting value
+    # would become a silent cap change instead of a loud refusal.
+    # ``bool`` is rejected too (it IS an ``int`` subclass, so the type
+    # check must precede the range check). The range check comes
+    # SECOND: ``hard_cap=0`` must NEVER reach ``derive_soft_max`` — it
+    # would persist ``soft_max=0``. The guard sits BEFORE the
+    # per-project try/except so the ValueError PROPAGATES to the
+    # caller instead of being swallowed into a report row.
+    if hard_cap is not None:
+        if isinstance(hard_cap, bool) or not isinstance(hard_cap, int):
+            raise ValueError(
+                f"hard_cap must be an int (got {hard_cap!r}); "
+                "managed setting limits.pok_active_cap_per_project"
+            )
+        if hard_cap < 1:
+            raise ValueError(
+                f"hard_cap must be >= 1 (got {hard_cap!r}); "
+                "managed setting limits.pok_active_cap_per_project"
+            )
+    effective_hard_cap = (
+        POK_ACTIVE_CAP_PER_PROJECT if hard_cap is None else int(hard_cap)
+    )
     try:
         repo = POKRepository(engine)
         store = read_store_metrics(repo, project_id)
@@ -1478,6 +1541,7 @@ def run_librarian_pass(
             active_count=store.active_count,
             working_set=store.working_set,
             floor=floor,
+            hard_cap=effective_hard_cap,
         )
         drift = compute_drift(previous, value, inputs)
         state = SoftMaxState(

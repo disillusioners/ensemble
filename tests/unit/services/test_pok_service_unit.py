@@ -26,6 +26,7 @@ from daemon.repositories.pok.models import (
     ProjectOperatingKnowledgeEmbedding,
 )
 from daemon.services.pok_service import (
+    POK_ACTIVE_CAP_PER_PROJECT,
     POKError,
     POKService,
     content_hash,
@@ -293,16 +294,20 @@ class TestAc16DisputeAndArchive:
 
 
 class TestAc19TerminalityCured:
-    def test_active_cap_constant_is_1024(self) -> None:
-        """The shipped active-entry cap is PINNED.
+    def test_active_cap_constant_is_2048(self) -> None:
+        """The shipped active-entry cap DEFAULT is PINNED.
 
         The refusal leg below seeds the active counter (it never
         inserts hundreds of real rows), so this leg is the named guard
-        against a regression of the cap to an older value.
+        against a regression of the default to an older value. 2048 =
+        the records-capacity default (2026-11-30); the EFFECTIVE value
+        rides the boot-applied managed setting
+        ``limits.pok_active_cap_per_project`` via ``POKService(
+        active_cap=...)``.
         """
         from daemon.services.pok_service import POK_ACTIVE_CAP_PER_PROJECT
 
-        assert POK_ACTIVE_CAP_PER_PROJECT == 1024
+        assert POK_ACTIVE_CAP_PER_PROJECT == 2048
 
     def test_active_cap_refuse_then_archive_cure_then_succeed(
         self, svc: POKService, monkeypatch: pytest.MonkeyPatch
@@ -321,7 +326,7 @@ class TestAc19TerminalityCured:
         # The refusal mechanics below are cap-agnostic (the counter is
         # seeded), so THIS pin is what makes the refusal leg itself
         # red when the cap regresses to an older value.
-        assert cap == 1024
+        assert cap == 2048
 
         seeded = 3
         for i in range(seeded):
@@ -501,6 +506,128 @@ class TestAc19TerminalityCured:
         assert ei.value.code == "pok_pin_cap"
         assert "pa" in ei.value.message and "pb" in ei.value.message
         assert POK_PIN_CAP_PER_PROJECT == 2  # per project, not per audience
+
+
+# ── records-capacity (2026-11-30): the EFFECTIVE cap rides the service ──
+
+
+class TestEffectiveActiveCapOverride:
+    """The boot-applied managed setting
+    ``limits.pok_active_cap_per_project`` flows to admission through
+    ``POKService(active_cap=...)`` — the constructor-carried value, not
+    the module global, governs the refusal and its prose."""
+
+    def test_override_refuses_at_the_carried_cap_and_names_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = create_engine("sqlite://")
+        SQLModel.metadata.create_all(
+            engine,
+            tables=[
+                ProjectOperatingKnowledge.__table__,
+                ProjectOperatingKnowledgeEmbedding.__table__,
+                POKWriteGateLedger.__table__,
+            ],
+        )
+        # A DB/env override of 1500 resolves at boot and is carried into
+        # the service at construction (the wiring under test: the value
+        # is the CONSTRUCTOR's, not the module constant's 2048).
+        svc = POKService(engine, active_cap=1500)
+
+        seeded = 3
+        for i in range(seeded):
+            svc.upsert(
+                project_id="p-override",
+                slug=f"ov{i:02d}-a-x",
+                body=f"override filler fact {i} unique content here",
+                agent_id="developer",
+            )
+        real_count = svc._repo.count_active
+        monkeypatch.setattr(
+            svc._repo,
+            "count_active",
+            lambda pid: real_count(pid) + (1500 - seeded),
+        )
+        assert svc._repo.count_active("p-override") == 1500
+
+        with pytest.raises(POKError) as ei:
+            svc.upsert(
+                project_id="p-override",
+                slug="one-over-override",
+                body="the next active fact under the override cap",
+                agent_id="developer",
+            )
+        assert ei.value.code == "pok_active_cap"
+        # The refusal prose names the EFFECTIVE (override) cap — a
+        # service still reading the module global would say 2048.
+        assert "1500-cap refuses rather than evicts" in ei.value.message
+        assert "2048" not in ei.value.message
+
+    def test_default_construction_still_uses_the_module_default(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``active_cap=None`` falls back to the module constant read at
+        CONSTRUCTION time — a monkeypatch BEFORE construction is
+        honoured (the injection-pack monkeypatch shape)."""
+        from daemon.services import pok_service as pok_mod
+
+        monkeypatch.setattr(pok_mod, "POK_ACTIVE_CAP_PER_PROJECT", 777)
+        engine = create_engine("sqlite://")
+        SQLModel.metadata.create_all(
+            engine,
+            tables=[
+                ProjectOperatingKnowledge.__table__,
+                ProjectOperatingKnowledgeEmbedding.__table__,
+                POKWriteGateLedger.__table__,
+            ],
+        )
+        svc = POKService(engine)
+        assert svc._active_cap == 777
+        # ...and an explicit value wins over the (patched) global.
+        assert POKService(engine, active_cap=64)._active_cap == 64
+
+    def test_constructor_rejects_non_positive_active_cap(self) -> None:
+        """MINOR-2 (review polish): active_cap < 1 raises ValueError
+        naming the bad value and the managed setting, before the repo
+        or engine is touched."""
+        from daemon.services.pok_service import POKService
+
+        for bad in (0, -1):
+            with pytest.raises(ValueError) as ei:
+                POKService(object(), active_cap=bad)  # type: ignore[arg-type]
+            assert str(bad) in str(ei.value)
+            assert "limits.pok_active_cap_per_project" in str(ei.value)
+
+        # None and a valid value do not raise and carry the expected cap.
+        assert (
+            POKService(object(), active_cap=None)._active_cap  # type: ignore[arg-type]
+            == POK_ACTIVE_CAP_PER_PROJECT
+        )
+        assert (
+            POKService(  # type: ignore[arg-type]
+                object(), active_cap=POK_ACTIVE_CAP_PER_PROJECT
+            )._active_cap
+            == POK_ACTIVE_CAP_PER_PROJECT
+        )
+
+    @pytest.mark.parametrize("bad", [True, 1.5, "abc"])
+    def test_constructor_rejects_non_int_active_cap(self, bad) -> None:
+        """M1 (tidier batch): a non-int cap is REJECTED with the EXPLICIT
+        managed-setting message — never a raw ``int()`` coercion error.
+
+        A coerce-first guard would have SILENTLY accepted both ``True``
+        (``int(True)`` is 1) and ``1.5`` (``int(1.5)`` is 1) and changed
+        the effective cap without a word. ``bool`` is an ``int``
+        subclass, so it needs its own rejection before the range check.
+        """
+        from daemon.services.pok_service import POKService
+
+        with pytest.raises(ValueError) as ei:
+            POKService(object(), active_cap=bad)  # type: ignore[arg-type]
+        message = str(ei.value)
+        assert "limits.pok_active_cap_per_project" in message
+        assert "active_cap must be an int" in message
+        assert repr(bad) in message
 
 
 # ── AC20: escape-aware sizing (post-escape budget) ───────────────────────

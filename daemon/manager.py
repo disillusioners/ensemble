@@ -4972,6 +4972,21 @@ class InstanceManager:
             engine=self._engine,
             runs_repo=self._maintenance_runs_repo,
             run_lock=self._maintenance_run_lock,
+            # records-capacity: the pass derives its soft max against
+            # the EFFECTIVE admission cap (the boot-applied managed
+            # setting) — the GUARDED 3-deep getattr chain the seams use
+            # (``config`` → ``limits`` → the field): a stub/partial
+            # config (missing ``config``, missing the ``limits``
+            # section, or missing the field) falls back to the module
+            # default instead of crashing boot. The chain is guarded at
+            # EVERY hop — the previous 2-hop form read ``self.config
+            # .limits`` unguarded and would have raised on a config
+            # without the ``limits`` section.
+            hard_cap=getattr(
+                getattr(getattr(self, "config", None), "limits", None),
+                "pok_active_cap_per_project",
+                None,
+            ),
         )
         self._pok_librarian_job = pok_librarian_job
         self._maintenance_service.register(
@@ -12380,6 +12395,7 @@ class InstanceManager:
         dispatch_chain: dict[str, Any] | None = None,
         mission_id: str | None = None,
         audit_sink=None,  # husk-recovery: in-txn act-row sink (default None)
+        work_id: str | None = None,
     ) -> AsyncMessageResult:
         """POC variant of :meth:`enqueue_message` that also creates a JobItem mirror.
 
@@ -12407,6 +12423,18 @@ class InstanceManager:
         delegating instance, never a credential. It rides a KEYWORD and
         NEVER via ``metadata`` (the service seam pops the reserved key
         out of any caller-supplied metadata map).
+
+        ``work_id`` (sched-fire-watch): keyword-only kwarg forwarded to
+        ``InstanceMessagingService.enqueue_message_job`` and used
+        VERBATIM as the shared linkage id on BOTH ``Task.work_id`` and
+        the JobItem's ``job_id``. It lets a caller pre-generate the job
+        UUID and arm a ``job_watchers`` row against it BEFORE the job
+        becomes dispatchable (the dispatch-bus notification fires
+        inside ``JobQueueService.enqueue``, so pre-arming is the only
+        race-free point). Contract: the supplied id MUST be a fresh
+        uuid4 and MUST NOT be reused across jobs — it is neither
+        validated nor re-minted here. None (default) keeps the
+        internal mint; behaviour is byte-identical.
         """
         return await self._messaging_service.enqueue_message_job(
             instance_id=instance_id,
@@ -12425,6 +12453,10 @@ class InstanceManager:
             # (Facade-Forwarding Discipline — see enqueue_message above).
             mission_id=mission_id,
             audit_sink=audit_sink,  # husk-recovery in-txn act-row sink
+            # sched-fire-watch: caller-pre-generated linkage UUID (used
+            # verbatim as BOTH Task.work_id and JobItem.job_id; None =
+            # internal mint, byte-identical behaviour).
+            work_id=work_id,
         )
 
     async def _process_message_with_tracking(

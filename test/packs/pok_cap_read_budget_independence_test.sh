@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Test Pack: pok_cap_read_budget_independence
 #
-# WHAT THIS PACK PROVES (commission wi-1921ba17 — the explicit demand):
+# WHAT THIS PACK PROVES (commission wi-1921ba17 — the explicit demand;
+# cap raised again to 2048 by records-capacity 2026-11-30, where the
+# storage cap became the boot-applied managed setting
+# ``limits.pok_active_cap_per_project``):
 #   The POK READ-SIDE injection budget (8 entries / 2,900 chars per view)
 #   is a FIXED HOUSE BUDGET and is INDEPENDENT of the per-project
 #   STORAGE cap (``POK_ACTIVE_CAP_PER_PROJECT``, raised 512 -> 1024 by
-#   this commission).  Raising or lowering the storage cap must never
-#   silently change what one view renders.
+#   wi-1921ba17 and 1024 -> 2048 by records-capacity). Raising or
+#   lowering the storage cap must never silently change what one view
+#   renders.
 #
 # LEGS (each is independently FAILING on a defect — no vacuous leg):
 #   L1 CONSTANTS      — the three shipped constants are pinned by value:
-#                       POK_ACTIVE_CAP_PER_PROJECT == 1024,
+#                       POK_ACTIVE_CAP_PER_PROJECT == 2048,
 #                       POK_BLOCK_MAX_ENTRIES == 8, POK_BLOCK_MAX_CHARS == 2_900.
 #   L2 STRUCTURAL     — the READ path (``daemon/services/pok_injection.py``)
 #                       CANNOT see the storage cap: it must contain NO
@@ -28,10 +32,12 @@
 #                       with the read budget deliberately widened
 #                       in-process the harness MUST report a violation.
 #   L5 RETIRED GUARDS — the shipped admission prose names the LIVE cap
-#                       ("at 1024 active") and bakes NONE of the
-#                       retired values (64 / 256 / 512); no "<active_cap>"
-#                       placeholder survives; no retired literal is baked
-#                       into the shipped cap constant site.
+#                       ("at <active_cap> active", the module
+#                       constant's live value — 2048 today) and
+#                       bakes NONE of the retired values
+#                       (64 / 256 / 512 / 1024); no "<active_cap>"
+#                       placeholder survives; no retired literal is
+#                       baked into the shipped cap constant site.
 #   L6 COMMITTED PINS — the repository's own committed pins for this
 #                       contract (tests/unit/services/test_pok_injection_unit.py
 #                       ::TestCapIndependenceReadBudget) are green.
@@ -102,8 +108,8 @@ def check(label, ok, detail=""):
 
 # ── L1 — the shipped constants ───────────────────────────────────────────
 from daemon.services import pok_service as ps
-check("L1 POK_ACTIVE_CAP_PER_PROJECT == 1024",
-      ps.POK_ACTIVE_CAP_PER_PROJECT == 1024, f"got {ps.POK_ACTIVE_CAP_PER_PROJECT}")
+check("L1 POK_ACTIVE_CAP_PER_PROJECT == 2048",
+      ps.POK_ACTIVE_CAP_PER_PROJECT == 2048, f"got {ps.POK_ACTIVE_CAP_PER_PROJECT}")
 check("L1 POK_BLOCK_MAX_ENTRIES == 8",
       ps.POK_BLOCK_MAX_ENTRIES == 8, f"got {ps.POK_BLOCK_MAX_ENTRIES}")
 check("L1 POK_BLOCK_MAX_CHARS == 2_900",
@@ -251,13 +257,18 @@ else:
     check("L5 prose names the LIVE cap",
           f"at {ps.POK_ACTIVE_CAP_PER_PROJECT} active" in desc,
           f"'at {ps.POK_ACTIVE_CAP_PER_PROJECT} active'")
-    for retired in ("64 active entries", "256 active entries", "512 active entries"):
+    for retired in (
+        "64 active entries",
+        "256 active entries",
+        "512 active entries",
+        "1024 active entries",
+    ):
         check(f"L5 retired value absent from prose: {retired!r}",
               retired not in desc)
     check("L5 no '<active_cap>' placeholder survives",
           "<active_cap>" not in desc)
 
-for retired_lit in ("= 512", "= 256", "= 64"):
+for retired_lit in ("= 512", "= 256", "= 64", "= 1024"):
     check(f"L5 no retired literal {retired_lit!r} baked into the shipped cap site",
           f"POK_ACTIVE_CAP_PER_PROJECT {retired_lit}" not in svc_src)
 

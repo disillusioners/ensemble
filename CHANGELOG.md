@@ -5,6 +5,46 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.4] — 2026-12-02
+
+### Fixed — the PP1 zero-watcher verdict is now truthful (commission sched-fire-watch-settle-fix)
+
+- The v0.32.3 schedule-fire creator watch armed, committed and DELIVERED correctly; the alarm that reported it missing was FALSE. Live proof on the v0.32.3 daemon (jobs `6642780f` armed 01:07:01, `3cbccaeb` armed 02:07:07, `9f37a5a9` armed 03:07:08): all THREE armed watches were CLAIMED and delivered their terminal `[JOB_EVENT]` to the creator (the 01:07 delivery is events row 93016; the creator's task 54385 consumed it), while BOTH carrier sites logged "PP1 zero-watcher terminal fire … the terminal report is NOT being delivered" for the SAME work — the SECOND terminal carrier for a work (the observer's JobItem finalize, mirror token `settled`) finds zero watchers because the exactly-once watcher claim already consumed the row. Three of three: a liar, not a hole.
+- The zero-watcher verdict is now truthful. A per-work ledger records the watcher rows the CAS claim returned (CLAIMED) against the watchers whose enqueue actually succeeded (DELIVERED); "delivered" means `claimed ⊆ delivered`. A work with a PARTIAL delivery is NOT delivered, so the owed watcher's gap stays visible — the genuine WARN fires at the next terminal carrier and names `undelivered_watchers=N` (failure visibility is never reduced). The notifier owns the verdict and the observer-outbox twin consults it, so a genuinely undelivered work warns EXACTLY ONCE across both sites and the two sites agree by construction; the twin's WARN survives only as the fallback for a `notify_watchers` that returned 0 without a verdict. A delivered work now logs a distinct `duplicate terminal carrier after delivery` record instead of a false gap.
+- The genuine delivery-gap WARN is unchanged: same literal, same once-per-work_id dedupe and cap, same `work_id[:8]` / `status=` / `job_completed` recovery pointer, same non-terminal carve-out. Nothing about WHEN or WHAT is delivered changed — no arm/settle change, no fire-path change, no deferral/coalescing change, no wake-the-caller change.
+
+### Added — real-PostgreSQL coverage for the schedule-fire creator watch (the v0.32.3 lane's open residual)
+
+- New real-PG suite (`tests/e2e/test_sched_fire_watch_pg_out_of_tree.py`, 4 nodes; registered pack `sched_fire_watch_pg_acceptance`) closes the v0.32.3 handoff's open residual "The PostgreSQL dialect of the `add_watch` upsert — SQLite only": the two legs run in SEPARATE PG sessions/transactions, the upsert is one statement (`INSERT … ON CONFLICT (job_id, instance_id) DO UPDATE`) and a second call updates the same row, the settle lookup is keyed on the fire's own work id with NO instance-tree filter (so an out-of-tree creator is found), and the terminal fire CAS-claims the row and enqueues the `[JOB_EVENT]` to that creator while the second terminal carrier then finds zero rows.
+
+### Note — the blast radius of the fixed verdict is the whole nest, not the fire path
+
+- The fixed code is the shared settle path (`work_notifier.notify_work_watchers` + the observer-outbox twin), fed by every terminal carrier of every work. Measured on the live daemon over 00:00–04:00Z: 152 PP1 lines across 73 distinct work_ids (86 of them from the observer twin). Only ~3 of those work_ids were armed schedule-fire watches; the rest are works with no watch row, where a loud warning is correct behaviour. The fix does not silence those: the verdict is suppressed only when the ledger proves an actual delivery, so a `failed` terminal report that was never delivered keeps its warning (verified: the three `status=failed` work_ids `709a1e0b`, `c931dac9`, `e28200c4` had no delivered `[JOB_EVENT]` and no watcher rows).
+
+## [v0.32.3] — 2026-12-01
+
+### Fixed — scheduled-fire creator watch: masquerade dedup arm + deferred lane (commission sched-fire-watch, revision bounce)
+
+- **Masquerade dedup arm (F1).** On the substrate's idempotency-key *masquerade* (a terminal/TTL fallback re-insert carrying the fire's own mint, which the compensation then cancels), the creator's watch stayed keyed on the cancelled phantom row, and the cancel's `[JOB_EVENT] cancelled` — awaited inside `enqueue_message_job` — could revive a COMPLETED creator for a fire that never happened. Two legs: `JobQueueService.cancel_job` gains a keyword-only `notify_watchers=True` (default byte-identical; the masquerade compensation passes `False` — the ONLY arm that suppresses the notify), and `AsyncMessageResult` reports `dedup_arm` / `dedup_job_cancelled` so the new shared `settle_creator_watch` helper DROPS the row (a genuine dedup still re-points the watch onto the authoritative id). Both scheduler lanes settle through the one helper.
+- **Deferred lane (F2).** `_defer_delivery` now arms the creator watch under the same identity gate (`creator != recipient`), so a `reuse_instance` mapping re-armed onto a different instance keeps its watch exactly when the creator is busy. The deferral's WHEN and the coalescing are byte-unchanged: a coalesced fire (2+) still never enqueues, so it arms nothing — one watch per minted deferred JobItem. Self-alarms arm nothing on both lanes.
+- Pins 15 → 23 (`tests/unit/services/test_schedule_fire_watch.py`); the acceptance pack stays registered. The `tests/job_queue/` base-red count is 20 (identical on base and tip), correcting the v0.32.2 handoff's 19.
+
+### Note — version-site drift at the base of v0.32.2
+
+- The v0.32.2 bump aligned FOUR version sites that had drifted three ways at `471d1c078` (`pyproject.toml` / `uv.lock` at 0.32.0, `daemon/__init__.py` at 0.32.1, the `/health` test literal at 0.32.0); its entry below credited only the test fix. This bump moves all four to 0.32.3 together.
+
+## [v0.32.2] — 2026-12-01
+
+### Added — schedules fire WATCHED by their creator instance (commission sched-fire-watch)
+
+- When a schedule fires, the schedule's creator instance now subscribes to the terminal event of the job that fire created and receives the same `[JOB_EVENT]` a `job_create(..., watch=True)` caller receives — including when the creator is idle or terminal at fire time (a completed creator is revived to receive it).
+- The watch is armed per fire on the fire's own work handle and subscribes to terminal events only; it is skipped entirely for a schedule with no creator instance (API-created schedules) and for a `reuse_instance` self-alarm, where the creator is the actor and the event would be self-echo.
+- Unchanged by this release: the firing path's wake timing, the deferral/coalescing lane, the wake-the-caller binding, and the `schedule_executions` receipts.
+
+### Fixed — `/health` version assertion drift (pre-existing base-red)
+
+- `tests/test_api.py::test_health_check` asserted the version reported by `/health` against a stale literal: the v0.32.1 release bumped `daemon/__init__.py` to `0.32.1` without updating the assertion, so the test has been red on origin/latest since v0.32.1. This bump aligns both sides at `0.32.2`.
+
 ## [v0.32.0] — 2026-11-30
 
 ### Added — token-cost Phase 0 + 1a + 1b

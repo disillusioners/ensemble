@@ -149,15 +149,129 @@ fi
 # the list. A new executor script that nobody added to the list would ship
 # OUT of the payload — the exact "the family is what the list says" failure
 # this lane exists to close.
+#
+# The EXCEPTION is an EXPLICIT list of NON_SHIPPED siblings. The criterion
+# is "DOES IT SHIP" — a stable property of the file: ABSENT from
+# executor_family_paths() means executor_family_install never places it, so
+# it is NOT a payload member. The invocation observation is recorded as
+# SECONDARY corroboration, never as the criterion. One entry per file (never
+# a wildcard, never a directory glob), each annotated with its commit + why.
+# A new unlisted file is still RED: the census keeps its anti-drift teeth.
+#
+#   scripts/upgrade/boot_smoke.sh
+#     DOES NOT SHIP: ABSENT from executor_family_paths(), so
+#     executor_family_install never places it in a payload — NOT a payload
+#     member. (Secondary corroboration: nothing in the shipped set sources
+#     or invokes it.)
+#     commit d3051ad894 "fix(settings): opt-out DB/env-only
+#       wedge_notice_emission_enabled + fail-soft boot apply + boot-smoke gate"
+#     A PACKAGED-ARTIFACT boot smoke: devops/tester run it by hand against
+#     the staged artifact ("--binary <path>", per its own usage header and
+#     the PACKS.md `boot_smoke_v0319` row). It resolves its own repo root
+#     (SCRIPT_DIR/../..) and needs the checkout's config.yaml/agents, so it
+#     is a CHECKOUT-side tool — the payload carries no artifact to smoke.
+#
+#   scripts/upgrade/pointer-alias-repair.sh
+#     DOES NOT SHIP: ABSENT from executor_family_paths(), so
+#     executor_family_install never places it in a payload — NOT a payload
+#     member. (Secondary corroboration: the shipped set only NAMES it inside
+#     a warn string (lib.sh:5902, :5907); nothing sources or invokes it.)
+#     commit 2e36aaa70 "fix(upgrade): relcur-m1 pointer lifecycle — own
+#       releases/current alias + eviction pin + repair CLI"
+#     An OPERATOR repair CLI for the LIVE install dir's releases/current
+#     alias (idempotent, operator-run by hand: it reads the live
+#     releases/state.json and probes the live /livez) — it needs the live
+#     install, not a payload.
+#
+# SCOPE: this census walks scripts/upgrade/ FILES only. A payload DIRECTORY
+# member (e.g. scripts/maintenance/) is not enumerated here and needs no
+# NON_SHIPPED entry. PARKED: if a directory ever reaches THIS enumeration,
+# per-file exclusion must be re-derived — a file inside a shipped directory
+# cannot be excluded (the directory ships wholesale).
+NON_SHIPPED_SIBLINGS="scripts/upgrade/boot_smoke.sh
+scripts/upgrade/pointer-alias-repair.sh"
+
+# (i) every REGULAR FILE in scripts/upgrade/ is in the family list OR in the
+#     explicit NON_SHIPPED allow-list. DIRECTORIES are skipped — an untracked
+#     __pycache__/ is not a shipped member and must not trip the census.
 _unlisted=""
 while IFS= read -r f; do
     [ -n "$f" ] || continue
     rel="scripts/upgrade/$f"
-    printf '%s\n' "$FAMILY_PATHS" | grep -qx "$rel" || _unlisted="$_unlisted $rel"
+    [ -f "$REPO_ROOT/$rel" ] || continue
+    printf '%s\n' "$FAMILY_PATHS" | grep -Fqx "$rel" && continue
+    printf '%s\n' "$NON_SHIPPED_SIBLINGS" | grep -Fqx "$rel" && continue
+    _unlisted="$_unlisted $rel"
 done <<EOF
 $(ls "$REPO_ROOT/scripts/upgrade" | sort)
 EOF
 assert_eq "no scripts/upgrade/ file is missing from the family list" "" "$_unlisted"
+
+# (ii) the allow-list CANNOT ROT: every NON_SHIPPED sibling still exists on
+#      disk (a renamed/removed file must fail loudly, not silently pass).
+_missing_nonshipped=""
+while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    [ -f "$REPO_ROOT/$rel" ] || _missing_nonshipped="$_missing_nonshipped $rel"
+done <<EOF
+$NON_SHIPPED_SIBLINGS
+EOF
+assert_eq "every NON_SHIPPED sibling still exists on disk" "" "$_missing_nonshipped"
+
+# (iii) the exclusion is DELIBERATE and PINNED: a NON_SHIPPED sibling must
+#       NOT be in the family list. If one ever starts shipping, this
+#       allow-list is stale and must be corrected — never silently widened.
+_leaked=""
+while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    printf '%s\n' "$FAMILY_PATHS" | grep -qx "$rel" && _leaked="$_leaked $rel"
+done <<EOF
+$NON_SHIPPED_SIBLINGS
+EOF
+assert_eq "no NON_SHIPPED sibling appears in the family list" "" "$_leaked"
+
+# (iv) NO SHIPPED SCRIPT MAY INVOKE a NON_SHIPPED sibling. The exclusion is
+#      only honest while the upgrade/promote path never RUNS the excluded
+#      file: an invocation would make the payload lack a script the ceremony
+#      needs (the v0.29.16 rc=127 promote-halt class) or a silent skip (the
+#      lib.sh:5902 warn site returns 0). Pinned over invocation SHAPES on the
+#      EXCLUDED basenames only, so the advisory _warn MENTION (a double-
+#      quoted tail: no dir-var prefix, no `bash` token in command position,
+#      no `.`/`source`/`exec` before the path) does NOT trip it, and the
+#      family's own cross-invocations of DECLARED members (`bash
+#      scripts/stop-ensemble.sh`, `executor_family.sh --install`,
+#      `. "$SCRIPT_DIR/lib.sh"`) are unaffected.
+_invocations=""
+for _excl in $NON_SHIPPED_SIBLINGS; do
+    [ -n "$_excl" ] || continue
+    _base="${_excl##*/}"
+    # escape ERE metacharacters so the basename can only ever match itself
+    # (two passes: backslash first, then the ERE-active set — the class keeps
+    #  `[` off the `.`/`:` positions so POSIX `[[.` collating parsing cannot
+    #  swallow the expression)
+    _bre="$(printf '%s' "$_base" | sed -e 's#\\#\\\\#g' -e 's#[].*/:+?^$(){}|[]#\\&#g')"
+    # dir-var-prefixed path (covers `"$SCRIPT_DIR/x"`, `"$self_dir/x"`, and
+    # the `.` / `source` / `exec` forms of the same)
+    _inv_re="\\\$?(SCRIPT_DIR|SELF_DIR|self_dir|_self_dir)/${_bre}"
+    # `bash`/`sh` in command position with any path form
+    _inv_re="${_inv_re}|(^|[[:space:];&|(])(ba)?sh[[:space:]]+[^[:space:]]*/?${_bre}"
+    # `.`-source and `source` of a relative path (no dir var)
+    _inv_re="${_inv_re}|(^|[[:space:];&|(])\.[[:space:]]+[^[:space:]]*/?${_bre}"
+    _inv_re="${_inv_re}|(^|[[:space:];&|(])source[[:space:]]+[^[:space:]]*/?${_bre}"
+    # `exec` of a relative path (no dir var)
+    _inv_re="${_inv_re}|(^|[[:space:];&|(])exec[[:space:]]+[^[:space:]]*/?${_bre}"
+    for _shipped in $FAMILY_PATHS; do
+        [ -n "$_shipped" ] || continue
+        [ -f "$REPO_ROOT/$_shipped" ] || continue
+        while IFS= read -r _hit; do
+            [ -n "$_hit" ] || continue
+            _invocations="$_invocations ${_base}@${_shipped}:${_hit%%:*}"
+        done <<EOFHITS
+$(grep -En -- "$_inv_re" "$REPO_ROOT/$_shipped" 2>/dev/null || true)
+EOFHITS
+    done
+done
+assert_eq "no shipped script invokes a NON_SHIPPED sibling" "" "$_invocations"
 
 # ─── 2. the hermetic PAYLOAD fixture (the real shipping logic) ──────────────
 section "payload fixture (executor_family_install — the stage.sh path)"

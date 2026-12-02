@@ -14,6 +14,8 @@ Test scope (post-fix, 2026-09-10):
 
 import time
 import pytest
+import re
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 from daemon.tools.critical_notes import (
@@ -21,6 +23,7 @@ from daemon.tools.critical_notes import (
     _find_near_duplicate_entry,
     _normalize_summary,
     _MAX_ENTRIES,
+    _MAX_EVICTION_CANDIDATES_NAMED,
     _MAX_SUMMARY_LEN,
 )
 from daemon.repositories.project.models import (
@@ -232,6 +235,36 @@ def unique_summary(index: int) -> str:
         base = index * 3
         return f"{word_sets[base]} {word_sets[base + 1]} {word_sets[base + 2]}"
     return f"distinct test summary {index}"
+
+
+# ── Seeded-store helper (records-capacity Change B) ──────────────────────────
+
+_SEED_BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def seed_rows(count: int, *, tombstone: bool = False) -> list[dict]:
+    """Seed dicts for ``make_mock_repo`` — deterministic ids + timestamps.
+
+    ``tombstone=True`` marks the OLDEST row (row 0) as superseded — it
+    carries a ``superseded_by_id`` pointer at row 1 (its successor) — the
+    retired shape that must NOT occupy a cap slot.
+    """
+    rows = []
+    for i in range(count):
+        rows.append({
+            "id": f"{i:08x}-0000-4000-8000-000000000000",
+            "project_id": "test_project",
+            "category": "convention",
+            "priority": "medium",
+            "summary": f"seeded row {i} unique token {i * 7 + 3}",
+            "created_at": (_SEED_BASE + timedelta(seconds=i)).isoformat(),
+        })
+    if tombstone:
+        # The tombstone is the OLDEST row (row 0) and points at row 1 —
+        # a retired note predates its successor, and an oldest-first
+        # eviction ordering would LEAD with it under a total-row pool.
+        rows[0]["superseded_by_id"] = rows[1]["id"]
+    return rows
 
 
 # =============================================================================
@@ -1175,11 +1208,75 @@ class TestCapBehavior:
         # Error must name eviction candidates so the caller can act
         assert "eviction candidates" in reject_result["error"]
         assert "summary=" in reject_result["error"]
+        # Every named candidate must be an ACTIVE row — it holds a cap slot
+        # (a superseded tombstone must never be named here).
+        rows = mock_repo.list_critical_notes.side_effect("test_project")
+        active_ids = {r.id for r in rows if r.superseded_by_id is None}
+        named = re.findall(r"id=(\S+)", reject_result["error"])
+        assert named, reject_result["error"]
+        assert len(named) == _MAX_EVICTION_CANDIDATES_NAMED
+        assert set(named) <= active_ids
         # No silent eviction: count must NOT have decreased
         list_result = list_tool.invoke({"project_id": "test_project"})
         assert list_result["count"] == _MAX_ENTRIES, (
             "Silent eviction detected — entries were removed without error"
         )
+
+    def test_cap_counts_active_rows_only_tombstone_frees_a_slot(self):
+        """199 ACTIVE + 1 tombstone (200 TOTAL rows) → the add SUCCEEDS.
+
+        Under the old TOTAL-row count this was refused (200 >= 200): the
+        retired row held a cap slot forever.
+        """
+        repo = make_mock_repo(seed_rows(_MAX_ENTRIES, tombstone=True))
+        tools = create_critical_notes_tools(repo, agent_id="test_agent")
+        add_tool = next(t for t in tools if t.name == "project_cn_add")
+        list_tool = next(t for t in tools if t.name == "project_cn_list")
+
+        # 200 rows exist, but only 199 hold a slot. The list count stays
+        # the TOTAL row count (B3 — unchanged).
+        assert list_tool.invoke({"project_id": "test_project"})["count"] == _MAX_ENTRIES
+
+        result = add_tool.invoke({
+            "project_id": "test_project",
+            "category": "convention",
+            "priority": "medium",
+            "summary": "fresh note lands because the tombstone occupies no slot",
+        })
+        assert "error" not in result, result
+        assert list_tool.invoke({"project_id": "test_project"})["count"] == _MAX_ENTRIES + 1
+
+    def test_eviction_candidates_exclude_superseded_rows(self):
+        """200 ACTIVE + 1 tombstone → the refusal names ACTIVE rows only.
+
+        The refusal must never send the caller to remove a row that
+        occupies no slot.
+        """
+        repo = make_mock_repo(seed_rows(_MAX_ENTRIES + 1, tombstone=True))
+        tools = create_critical_notes_tools(repo, agent_id="test_agent")
+        add_tool = next(t for t in tools if t.name == "project_cn_add")
+
+        rows = repo.list_critical_notes.side_effect("test_project")
+        tombstone_id = rows[0].id
+        active_ids = {r.id for r in rows if r.superseded_by_id is None}
+        assert len(active_ids) == _MAX_ENTRIES
+        assert tombstone_id not in active_ids
+
+        reject = add_tool.invoke({
+            "project_id": "test_project",
+            "category": "convention",
+            "priority": "medium",
+            "summary": "brand new distinct summary text for the active-only cap",
+        })
+        assert "error" in reject
+        assert f"cap of {_MAX_ENTRIES}" in reject["error"]
+        named = re.findall(r"id=(\S+)", reject["error"])
+        assert named, reject["error"]
+        assert len(named) == _MAX_EVICTION_CANDIDATES_NAMED
+        assert tombstone_id not in named, (
+            "a superseded tombstone must never be named as an eviction candidate"
+        )
+        assert set(named) <= active_ids
 
     def test_add_above_old_30_threshold_still_succeeds(self, mock_repo):
         """Live-store behavior: with the current cap=200, entry #31 (which
@@ -1680,7 +1777,13 @@ class TestIdResolutionReviewPins:
             "summary": "brand new distinct summary text",
         })
         assert "error" in result
-        assert f"cap of {_MAX_ENTRIES} (currently {_MAX_ENTRIES})" in result["error"]
+        # M4: the refusal names the cap, the ACTIVE count AND the total
+        # row count — the caller can see that the cap is counted over
+        # ACTIVE rows only.
+        assert (
+            f"cap of {_MAX_ENTRIES} (currently {_MAX_ENTRIES} ACTIVE of "
+            f"{_MAX_ENTRIES} total rows)"
+        ) in result["error"]
 
     def test_near_id_hint_bound_is_three(self):
         """Minor #7: the hint budget is its own constant (3), no longer

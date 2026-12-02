@@ -127,8 +127,15 @@ POK_SLUG_MAX_CHARS = 44
 POK_ENTRY_RENDER_MAX_CHARS = 332
 #: refuse-never-evict active cap — PER PROJECT, not per audience.
 #: Raised to 1024 by the 2026-11-23 board commission wi-1921ba17
-#: (sonic lane).
-POK_ACTIVE_CAP_PER_PROJECT = 1024
+#: (sonic lane); raised to 2048 by the 2026-11-30 records-capacity
+#: commission. As of that commission this is ALSO the default tier of
+#: the boot-applied managed setting ``limits.pok_active_cap_per_project``
+#: (registry + ``LimitsConfig`` field mirror it; DB > env
+#: ``LIMITS_POK_ACTIVE_CAP_PER_PROJECT`` > yaml > this default). The
+#: live admission value is carried per-service via ``POKService(
+#: active_cap=...)`` — this module global is the DEFAULT the
+#: constructor falls back to, never a live re-read.
+POK_ACTIVE_CAP_PER_PROJECT = 2048
 #: pin admission cap — PER PROJECT (pins render in every audience view
 #: that can see the entry).
 POK_PIN_CAP_PER_PROJECT = 2
@@ -352,10 +359,42 @@ def _is_slug_unique_violation(exc: BaseException) -> bool:
 
 
 class POKService:
-    """Write/query/curate policy over one engine-passed repository."""
+    """Write/query/curate policy over one engine-passed repository.
 
-    def __init__(self, engine: Any) -> None:
+    ``active_cap`` — the EFFECTIVE per-project ACTIVE-entry admission
+    cap (the boot-applied managed setting
+    ``limits.pok_active_cap_per_project``). ``None`` (every legacy
+    construction site) falls back to the module default
+    ``POK_ACTIVE_CAP_PER_PROJECT``, read at CONSTRUCTION time — never
+    as a def-time default — so a test (or the injection pack) may
+    monkeypatch the module global and construct afterwards.
+    """
+
+    def __init__(self, engine: Any, active_cap: int | None = None) -> None:
+        # VALIDATE BEFORE COERCE: ``int(active_cap)`` would SILENTLY
+        # accept ``True`` (→ 1), ``1.5`` (→ 1) and ``"12"`` (→ 12), so
+        # a mistyped managed-setting value would become a silent cap
+        # change instead of a loud refusal. ``bool`` is rejected too
+        # (it IS an ``int`` subclass, so the type check must precede the
+        # range check). Only then is the range checked, and the guard
+        # stays BEFORE ``POKRepository(engine)`` — an invalid cap never
+        # touches the repository. ``None`` still falls back to the
+        # module constant, read at CONSTRUCTION time.
+        if active_cap is not None:
+            if isinstance(active_cap, bool) or not isinstance(active_cap, int):
+                raise ValueError(
+                    f"active_cap must be an int (got {active_cap!r}); "
+                    "managed setting limits.pok_active_cap_per_project"
+                )
+            if active_cap < 1:
+                raise ValueError(
+                    f"active_cap must be >= 1 (got {active_cap!r}); "
+                    "managed setting limits.pok_active_cap_per_project"
+                )
         self._repo = POKRepository(engine)
+        self._active_cap = (
+            POK_ACTIVE_CAP_PER_PROJECT if active_cap is None else int(active_cap)
+        )
 
     # ── pok_upsert (§4.2) ────────────────────────────────────────────────
 
@@ -596,16 +635,20 @@ class POKService:
                 disputed_slug=laundered.slug,
             )
         # 7. admission — active-entry refuse-never-evict (per PROJECT).
+        # The cap is the CONSTRUCTION-TIME effective value
+        # (``self._active_cap`` — the boot-applied managed setting),
+        # not the module global: a DB/env override applies at factory
+        # time and the refusal prose must name the value actually
+        # enforced.
         active_count = self._repo.count_active(project_id)
-        if active_count >= POK_ACTIVE_CAP_PER_PROJECT:
+        if active_count >= self._active_cap:
             cure = self._repo.oldest_least_verified_active(project_id)
             cure_slug = cure.slug if cure is not None else None
             raise POKError(
                 "pok_active_cap",
                 f"project holds {active_count} active POK entries — the "
-                f"{POK_ACTIVE_CAP_PER_PROJECT}-cap refuses rather than "
-                f"evicts (terminal {POK_ACTIVE_CAP_PER_PROJECT}-cap "
-                "lockout is CURABLE: archive the named ACTIVE entry "
+                f"{self._active_cap}-cap refuses rather than evicts "
+                "(the lockout is CURABLE: archive the named ACTIVE entry "
                 f"{cure_slug!r} via pok_curate, by slug — the slug "
                 "resolves to that ACTIVE row)",
                 oldest_least_verified=cure_slug,

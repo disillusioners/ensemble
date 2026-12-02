@@ -32,6 +32,15 @@ goes through an explicit ``monkeypatch.setenv``/``delenv`` — the tier
 under test is never ambient.
 """
 
+# WHY this file stays one 1000+-line module: it is the managed-settings
+# resolver's SINGLE regression home — the 4-tier ladder (DB > env > yaml
+# > default), the boot-apply hook, and the registry census that pins
+# every managed key to its default/env var/type. Those legs are one
+# contract: a ladder leg is only meaningful next to the tier it outranks
+# and next to the census row that keeps the tier's spec honest. Splitting
+# the file would scatter the registry census pin and the ladder legs
+# across modules, and the ladder would stop reading as a ladder.
+
 from __future__ import annotations
 
 import logging
@@ -689,7 +698,45 @@ class TestManagedKeysConsistency:
         # switch family, settings_service.py). The consistency pin is a
         # registry tracker and follows the registry; this is a plain pin
         # update in its own revertable commit.
-        assert len(MANAGED_KEYS) == 25
+        # RE-BASELINED 25 → 26 (records-capacity, 2026-11-30): ONE new
+        # config-backed ManagedKeySpec —
+        # limits.pok_active_cap_per_project (the POK per-project ACTIVE
+        # admission cap raised 1024 → 2048 as a managed setting; the
+        # worker_pool_size pattern). Plain registry-tracker update.
+        # MINOR-4 (review polish): full key-set pin — the set assertion
+        # below subsumes the count, but the count is retained as a
+        # quick sanity check. Pin is now a full key-set pin (review
+        # MINOR-4), not just a count.
+        assert len(MANAGED_KEYS) == 26
+        EXPECTED_MANAGED_KEYS = frozenset({
+            "decision_global_enabled",
+            "decision_seam_snapshot_l3_selection_enabled",
+            "decision_seam_snapshot_l3_selection_stage",
+            "limits.chart_render_concurrency",
+            "limits.chat_worker_pool_size",
+            "limits.checkpoint_pool_max_size",
+            "limits.checkpoint_pool_timeout_s",
+            "limits.instance_cache_max_entries",
+            "limits.instance_cache_ttl_hours",
+            "limits.llm_concurrency",
+            "limits.manager_pool_size",
+            "limits.metrics_cardinality_cap",
+            "limits.metrics_census_interval_s",
+            "limits.metrics_enabled",
+            "limits.metrics_sampler_interval_s",
+            "limits.metrics_scrape_interval_hint_s",
+            "limits.metrics_textfile_dir",
+            "limits.metrics_tool_usage_enabled",
+            "limits.pok_active_cap_per_project",
+            "limits.tool_usage_collection_enabled",
+            "limits.tool_usage_digest_seeding_enabled",
+            "limits.worker_pool_size",
+            "pok_gate.merge_policy",
+            "pok_gate.semantic_enforcement",
+            "pok_gate.softmax_tightening",
+            "wedge_notice_emission_enabled",
+        })
+        assert set(MANAGED_KEYS) == EXPECTED_MANAGED_KEYS
         config = Config()
         for key, spec in MANAGED_KEYS.items():
             if spec.config_path is None:
@@ -962,3 +1009,109 @@ class TestFailSoftBootApply:
         assert res["wedge_notice_emission_enabled"]["source"] == "default"
         assert res["wedge_notice_emission_enabled"]["value"] is True
         assert not any("cannot parse" in r.getMessage() for r in caplog.records)
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# records-capacity (2026-11-30) — the POK active cap as a managed setting
+# ────────────────────────────────────────────────────────────────────────────
+
+
+POK_CAP_KEY = "limits.pok_active_cap_per_project"
+POK_CAP_SPEC = MANAGED_KEYS[POK_CAP_KEY]
+
+
+class TestPokActiveCapManagedSetting:
+    """``limits.pok_active_cap_per_project`` — the records-capacity
+    managed key: registry default, model default and the pack-pinned
+    module constant stay in LOCKSTEP; the ladder resolves an override;
+    range/type validation refuses junk.
+
+    This leg exercises ``resolve()`` ONLY — the registry/resolver
+    layer. End-to-end admission wiring (POKService carrying the
+    resolved cap) is covered by
+    ``tests/unit/services/test_pok_service_unit.py``
+    (``TestEffectiveActiveCapOverride``, ~:511+)."""
+
+    def test_lockstep_default_is_2048(self):
+        """The three default-tier truths agree on 2048: the registry
+        spec, the live Config model, and the pack-pinned module
+        constant (``pok_service.POK_ACTIVE_CAP_PER_PROJECT``)."""
+        from daemon.services.pok_service import POK_ACTIVE_CAP_PER_PROJECT
+
+        assert POK_CAP_SPEC.default == 2048
+        assert Config().limits.pok_active_cap_per_project == 2048
+        assert POK_ACTIVE_CAP_PER_PROJECT == 2048
+
+    def test_registry_spec_shape_mirrors_the_pool_keys(self):
+        """The key is config-backed, int, ge=1, restart-required,
+        non-sensitive — the worker_pool_size pattern."""
+        assert POK_CAP_SPEC.config_path == POK_CAP_KEY
+        assert POK_CAP_SPEC.env_var == "LIMITS_POK_ACTIVE_CAP_PER_PROJECT"
+        assert POK_CAP_SPEC.value_type == "int"
+        assert POK_CAP_SPEC.ge == 1
+        assert POK_CAP_SPEC.requires_restart is True
+        assert POK_CAP_SPEC.sensitive is False
+
+    def test_db_override_resolves_to_1500(self, monkeypatch):
+        """A DB override of 1500 wins the ladder (db > env > yaml >
+        default). This leg calls resolve() only; the value the admission
+        wiring receives end-to-end is verified in
+        tests/unit/services/test_pok_service_unit.py
+        (TestEffectiveActiveCapOverride)."""
+        monkeypatch.delenv(POK_CAP_SPEC.env_var, raising=False)
+        snap = {
+            POK_CAP_KEY: {
+                "default": 2048,
+                "env_value": None,
+                "yaml_value": None,
+            }
+        }
+        result = resolve(POK_CAP_KEY, snap, {POK_CAP_KEY: 1500})
+        assert result["value"] == 1500
+        assert result["source"] == "db"
+
+    def test_env_override_resolves_when_no_db_row(self, monkeypatch):
+        """The ENV tier (2nd of 4: DB > env > yaml > default).
+
+        With NO DB row for the key, the env var wins the ladder. This leg
+        proves the env tier is consulted on its own — the db leg above
+        proves the db tier OUTRANKS it.
+        """
+        monkeypatch.setenv(POK_CAP_SPEC.env_var, "3000")
+        snap = {
+            POK_CAP_KEY: {
+                "default": 2048,
+                "env_value": 3000,
+                "yaml_value": None,
+            }
+        }
+        result = resolve(POK_CAP_KEY, snap)
+        assert result["value"] == 3000
+        assert result["source"] == "env"
+
+    def test_default_tier_resolves_to_2048(self, monkeypatch):
+        """The DEFAULT tier (4th and last of 4: DB > env > yaml > default).
+
+        With no DB row, no env var and no yaml literal, the registry
+        default wins — the floor of the ladder.
+        """
+        monkeypatch.delenv(POK_CAP_SPEC.env_var, raising=False)
+        snap = {
+            POK_CAP_KEY: {
+                "default": 2048,
+                "env_value": None,
+                "yaml_value": None,
+            }
+        }
+        result = resolve(POK_CAP_KEY, snap)
+        assert result["value"] == 2048
+        assert result["source"] == "default"
+
+    @pytest.mark.parametrize("bad", [0, -1, "not-an-int", 1.5, True, None])
+    def test_out_of_range_and_type_junk_refused(self, bad):
+        """ge=1 + int type validation refuse 0, negatives and non-ints
+        (bool included — it never smuggles through an int tier); None is
+        refused at parse time (cannot parse NoneType as int)."""
+        ok, _value, failure_class, _detail = parse_and_validate(POK_CAP_SPEC, bad)
+        assert ok is False
+        assert failure_class in ("parse", "validation")

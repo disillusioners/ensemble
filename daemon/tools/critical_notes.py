@@ -16,6 +16,13 @@ Design notes (2026-09-10):
 - Cap raised to 200 (was 50; raised per cap-fix mission). Past the cap, the
   tool REJECTS with an error naming eviction candidates — no silent
   data loss.
+- The cap counts ACTIVE rows only (2026-11-30, records-capacity Change B).
+  A superseded tombstone (``superseded_by_id`` set) occupies NO slot and
+  is never named as an eviction candidate — a retired note must not block
+  new knowledge forever. The pin cap already counts active-only
+  (``count_pinned_critical_notes`` is the repository precedent). The list
+  surface is unchanged: it still counts TOTAL rows (superseded rows
+  render struck-through by design).
 
 Lifecycle notes (2026-09-15, critical-notes-retrieval Phase 1):
 - New leader-only verbs ``project_cn_pin`` and ``project_cn_supersede``.
@@ -320,11 +327,27 @@ def _find_near_duplicate_entry(
 # module-level dependency of ``daemon.services.context_injection``).
 
 
+def _active_entries(entries: list[CriticalNotes]) -> list[CriticalNotes]:
+    """Return only the ACTIVE rows (R21 predicate: ``superseded_by_id is None``).
+
+    The entry cap counts ACTIVE rows only: a superseded tombstone is
+    history (invisible to the injected context block), so it occupies NO
+    slot and must not block new knowledge forever. Mirrors the pin-cap
+    precedent — ``count_pinned_critical_notes`` counts PINNED + ACTIVE
+    rows only. Pure function — does NOT mutate.
+    """
+    return [e for e in entries if _is_active_critical_note(e)]
+
+
 def _eviction_candidates(entries: list[CriticalNotes]) -> list[CriticalNotes]:
     """Return the entries that WOULD be evicted, oldest-first among lowest priority.
 
     Used to name candidates in the cap-rejection error so the caller can
     make an informed decision. Pure function — does NOT mutate.
+
+    ACTIVE rows only (2026-11-30, records-capacity Change B): a superseded
+    tombstone occupies no cap slot, so naming it as an eviction candidate
+    would send the caller to remove a row that is not blocking anything.
 
     Sort key: negative priority_value first (lowest priority surfaces),
     then created_at ASC (oldest among ties). Note this differs from the
@@ -332,7 +355,7 @@ def _eviction_candidates(entries: list[CriticalNotes]) -> list[CriticalNotes]:
     "evict the LEAST important first", which is the sensible semantic.
     """
     return sorted(
-        entries,
+        _active_entries(entries),
         key=lambda e: (-_PRIORITY_ORDER.get(e.priority, 2), e.created_at),
     )
 
@@ -448,9 +471,10 @@ def create_critical_notes_tools(
           entry_id on the conflicting entry's id is the supported
           recategorize path. Superseded rows are invisible to the
           collision scan (R20).
-        - Otherwise, a new entry is appended. If the project is at the
-          cap (_MAX_ENTRIES=200), the call REJECTS with an error naming
-          eviction candidates — no silent data loss.
+        - Otherwise, a new entry is appended. If the project holds
+          _MAX_ENTRIES=200 ACTIVE entries, the call REJECTS with an error
+          naming eviction candidates — no silent data loss. Superseded
+          rows occupy no slot and are never named as candidates.
         - ``reference`` is bounded at 500 chars: the call REJECTS on a
           longer reference (reject-first — put overflow detail in
           detail_ref instead). Truncation never substitutes for this
@@ -534,8 +558,17 @@ def create_critical_notes_tools(
                 )
             }
 
-        # Step 6: CAP CHECK (new-add path)
-        if len(entries) >= _MAX_ENTRIES:
+        # Step 6: CAP CHECK (new-add path) — ACTIVE rows only.
+        # A superseded tombstone occupies NO slot (it is history; it is
+        # invisible to the injected context block), so counting it toward
+        # the cap would let retired notes block new knowledge forever.
+        # The pin cap already counts active-only (repository precedent:
+        # ``count_pinned_critical_notes``). The UPDATE path above keeps
+        # its early return — an explicit update is never cap-gated.
+        active_count = len(_active_entries(entries))
+        if active_count >= _MAX_ENTRIES:
+            # Candidates are ACTIVE-only (``_eviction_candidates``): the
+            # refusal never names a row that occupies no slot.
             candidates = _eviction_candidates(entries)[:_MAX_EVICTION_CANDIDATES_NAMED]
             candidate_lines = [
                 f"  - id={c.id} priority={c.priority} created_at={c.created_at} summary={c.summary!r}"
@@ -544,7 +577,8 @@ def create_critical_notes_tools(
             return {
                 "error": (
                     f"Project '{project_id}' is at the cap of {_MAX_ENTRIES} "
-                    f"(currently {len(entries)}) critical notes. "
+                    f"(currently {active_count} ACTIVE of {len(entries)} total rows) "
+                    f"critical notes. "
                     f"Remove one of the following eviction candidates and re-add, or use "
                     f"project_cn_remove + project_cn_add.\n"
                     + "\n".join(candidate_lines)
@@ -575,8 +609,9 @@ When adding an entry:
   whether to remove it via project_cn_remove or update it via entry_id.
   Superseded rows are invisible to this scan — re-adding knowledge that
   only exists as a superseded row inserts fresh.
-- If the list is full (200 entries), the call REJECTS with an error naming
-  eviction candidates. No silent eviction.
+- If the project holds 200 ACTIVE entries, the call REJECTS with an error
+  naming eviction candidates. Superseded rows occupy no slot and are never
+  named as candidates. No silent eviction.
 - Pass entry_id to update a specific entry in place. The id is resolved
   by REPRESENTATION (exact bytes → normalized form → strict 32-hex
   fingerprint) — no fuzzy matching. Structurally malformed ids (wrong

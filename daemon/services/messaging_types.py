@@ -71,6 +71,21 @@ class AsyncMessageResult:
     # tool prose asserted "the target was NOT woken" for BOTH — a
     # false marker in the refresh-fail case.
     not_queued_reason: str | None = None
+    # sched-fire-watch F1 (leader adjudication 2026-12-01 @ 06ea33c33) —
+    # WHICH dedup arm the substrate's compensation took for THIS call:
+    # ``"genuine"`` | ``"masquerade"``. Set ONLY when
+    # ``compensate_dedup_hit`` actually RAN — i.e. AFTER the
+    # deferred-path reset (the deferred lane's deliberate terminal-bypass,
+    # DEC-18, is NOT compensated ⇒ ``None`` ⇒ the caller KEEPS its row).
+    # This is the ARM signal (the watch-settle lane DROPS the creator's
+    # watch on ``"masquerade"``) — it is deliberately NOT derived from
+    # ``queued`` (a dispatch-confirmation axis, never a dedup signal).
+    dedup_arm: str | None = None
+    # sched-fire-watch F1 — ``_comp["job_cancelled"]``: True iff the
+    # masquerade compensation actually cancelled the orphan fallback
+    # JobItem. The drop decision keys on the ARM above, NEVER on this
+    # flag (an uncancellable fallback row is still a phantom).
+    dedup_job_cancelled: bool = False
 
 
 class LinkageContractError(RuntimeError):

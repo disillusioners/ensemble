@@ -1054,6 +1054,9 @@ class TestP11BootNoBehaviorChange:
         # the "liveness-instrument-truth" marker. Token is disjoint from all
         # other markers over the span.
         "liveness-instrument-truth",
+        # ── RECORDS-CAPACITY lane (2026-12-01) — the single marker ──
+        # records-capacity: POK active-cap managed-setting wiring (POKLibrarianJob hard_cap getattr chain in manager.py)
+        "records-capacity",
     )
 
     # ── THE HUNK-MARKER CHECK'S BLIND SPOT (disclosed, not fixed) ────────

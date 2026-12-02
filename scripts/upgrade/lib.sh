@@ -7277,6 +7277,44 @@ _pointer_alias_basename() {
     printf '%s' "${t##*/}"
 }
 
+# _pointer_alias_remedy_hint — the operator-facing remedy line for the
+# pointer-alias alarms, resolved BY CONSTRUCTION from the emitting
+# lib.sh's own directory (house precedent: _splice_journal_path — lib.sh
+# is sourced via an ABSOLUTE path, so ${BASH_SOURCE[0]} is absolute and
+# the sibling check is reliable even when the caller changed PWD).
+#
+# CENSUS CLEANLINESS (deliberate, not incidental): the executor-family
+# census (tests/test_executor_family_payload.sh, assertion (iv)) pins
+# INVOCATION SHAPES on NON_SHIPPED siblings, and the repair tool is on
+# that exclusion list — a shipped script must never LOOK like it RUNS it.
+# So the basename is held in a VARIABLE and the emitted text is an
+# ADVISORY MENTION: the SOURCE carries no dir-var-prefixed path token,
+# and no bash/sh/./source/exec token sits in command position before the
+# named path. The operator is told what to run; lib.sh never runs it.
+#
+#   Tool PRESENT as a sibling of this lib.sh (checkout frame): the tool's
+#   ABSOLUTE path — it exists on disk by the very guard below, so the
+#   hint resolves from ANY cwd (the emitted path reads
+#   <tree-root>/scripts/upgrade/<tool>, and never doubles that segment).
+#   Tool ABSENT (the staged payload frame — the payload ships only the
+#   executor family, not the repair tool): the checkout-relative path
+#   plus an explicit root statement, so the operator is told WHERE to get
+#   the tool instead of being pointed at a path that cannot resolve.
+#
+# ONE line, non-fatal; both shapes carry the literal substring
+# scripts/upgrade/pointer-alias-repair.sh.
+_pointer_alias_remedy_hint() {
+    local remedy_base="pointer-alias-repair.sh"
+    local self_dir
+    self_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)" || self_dir=""
+    local install_dir="${INSTALL_DIR:-/home/nea/agents-ensemble}"
+    if [ -n "$self_dir" ] && [ -f "$self_dir/$remedy_base" ]; then
+        printf '%s' "repair (operator-run): $self_dir/$remedy_base --install-dir $install_dir"
+        return 0
+    fi
+    printf '%s' "repair (operator-run from your ensemble checkout): scripts/upgrade/$remedy_base --install-dir $install_dir — the repair tool is NOT present in this tree (the staged payload does not ship it)"
+}
+
 # pointer_alias_assert_commit <ver> <journal_current> — COMMIT-site
 # pointer-alias assertion. Called AFTER the journal's `current` has been set
 # to the promoted version, where the equality genuinely HOLDS on a healthy
@@ -7311,12 +7349,12 @@ pointer_alias_assert_commit() {
         return 0
     fi
     if [ -z "$alias_base" ]; then
-        _warn "pointer alias: releases/current is ABSENT while journal current='$journal_base' (promoted=${ver:-unknown}) — the release pointer is stranded; repair: scripts/upgrade/pointer-alias-repair.sh"
+        _warn "pointer alias: releases/current is ABSENT while journal current='$journal_base' (promoted=${ver:-unknown}) — the release pointer is stranded; $(_pointer_alias_remedy_hint)"
         journal_history_append warn "pointer-alias: releases/current ABSENT while journal current='$journal_base' (promoted=${ver:-unknown}) — pointer stranded" >/dev/null 2>&1 || true
         return 0
     fi
     if [ "$alias_base" != "$journal_base" ]; then
-        _warn "pointer alias: releases/current -> '$alias_base' != journal current '$journal_base' (promoted=${ver:-unknown}) — the release pointer is mis-pointed; repair: scripts/upgrade/pointer-alias-repair.sh"
+        _warn "pointer alias: releases/current -> '$alias_base' != journal current '$journal_base' (promoted=${ver:-unknown}) — the release pointer is mis-pointed; $(_pointer_alias_remedy_hint)"
         journal_history_append warn "pointer-alias: releases/current '$alias_base' != journal current '$journal_base' (promoted=${ver:-unknown}) — pointer mis-pointed" >/dev/null 2>&1 || true
     fi
     return 0
