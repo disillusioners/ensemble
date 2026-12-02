@@ -269,7 +269,7 @@ verify_byte_identity() {
     return "$gate_rc"
 }
 pack_cleanup() {
-    rm -rf "$FIX" "$SB" "${MUTROOT:-}" "$GATE_FIX" "${QU_FIX:-}" 2>/dev/null
+    rm -rf "$FIX" "$SB" "${MUTROOT:-}" "${GATE_FIX:-}" "${QU_FIX:-}" 2>/dev/null
     if ! verify_byte_identity; then
         printf 'FATAL: the post-run byte-identity gate FAILED — the pack cannot prove it left the tracked sources untouched (rc forced non-zero)\n' >&2
         exit 1
@@ -346,6 +346,25 @@ N_ROWS="$(wc -l < "$ARGS" | tr -d ' ')"
 # passed on a mere fraction).  Rows may GROW (the floor is >=); they may
 # never shrink silently.
 [ "$N_ROWS" -ge 50 ] || { echo "FATAL: TSV produced $N_ROWS rows (need >= 50 — the committed case-row count; a TSV that lost even one row refuses to run)"; exit 1; }
+
+# ── THE ROW SELECTOR (round-4 W-7): `RDP_ONLY=case:<name>` runs the parity
+# gate on ONE case row and exits before the gate/mutation legs.  THE FLOOR
+# ABOVE STILL GATES THE FULL TSV (the selector filters AFTER it, so a
+# truncated fixture can never be smuggled past the floor by naming a row).
+# The ARGS and MAP files are emitted in LOCKSTEP (one pair per TSV row), so
+# the named MAP line number selects the matching ARGS line.
+if [ -n "${RDP_ONLY:-}" ] && [ "${RDP_ONLY#case:}" != "${RDP_ONLY}" ]; then
+    _rdsel="${RDP_ONLY#case:}"
+    _rdln="$(awk -F'\t' -v n="$_rdsel" '$1 == n { print NR; exit }' "$MAP")"
+    if [ -z "$_rdln" ]; then
+        printf 'FATAL: no TSV case row named %s (RDP_ONLY=case:<name>)\n' "$_rdsel"
+        exit 1
+    fi
+    awk -v k="$_rdln" 'NR == k' "$ARGS" > "$ARGS.rdsel" && mv "$ARGS.rdsel" "$ARGS"
+    awk -v k="$_rdln" 'NR == k' "$MAP"  > "$MAP.rdsel"  && mv "$MAP.rdsel" "$MAP"
+    N_ROWS=1
+    printf 'row selector: %s (the floor above still gated the FULL TSV)\n' "$_rdsel"
+fi
 
 # ── engine 1: lib.sh (args 9-12 appended) ─────────────────────────────────
 # $1 = the lib.sh PATH to source — the REAL tracked file for the main
@@ -466,6 +485,20 @@ while IFS="$(printf "\t")" read -r tgt live cap to cur dis prev jread side arch 
 done < "$ARGS" 3< "$MAP" 4< <(printf '%s\n' "$LIB_N") 5< <(printf '%s\n' "$LAU_N") 6< <(printf '%s\n' "$PY_N")
 
 assert_eq "every TSV row was exercised" "$N_ROWS" "$i"
+
+# ── THE ROW SELECTOR's EXIT: the one row was compared across all three
+# engines (above) ⇒ report and stop BEFORE the gate/mutation legs (the
+# full pack is the tester's).
+if [ -n "${RDP_ONLY:-}" ] && [ "${RDP_ONLY#case:}" != "${RDP_ONLY}" ]; then
+    printf '\n== summary (RDP_ONLY=%s) ==\n' "$RDP_ONLY"
+    printf 'PASS=%s FAIL=%s\n' "$PASS" "$FAIL"
+    if [ "$FAIL" -gt 0 ]; then
+        printf 'FAILED:%s\n' "$FAILED_TESTS"
+        exit 1
+    fi
+    printf '=== ROW SELECTOR PASSED ===\n'
+    exit 0
+fi
 
 # ── SLICE 2b: the readable-rows supply census — a readable journal NEVER
 # resolves from sidecar/archive/disk (C-5: "when the journal parses, the

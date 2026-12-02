@@ -100,6 +100,20 @@ sidecar-r-consistent-resolves-r0	vT	vT	vD	-	vC	vB	vA	resolve	vD	captured	1	{"run
 # sidecar fact (captured_previous) disagreeing with the journal's capture
 # ⇒ HALT sidecar_conflict (§3.5.2 conflict handling, ruling C-2).
 sidecar-r-conflict-halt	vT	vT	vD	-	vC	vB	vA	halt	sidecar_conflict	-	1	{"run_id":"r-c","target":"vT","captured_previous":"vE","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	-	-
+# W-7 (round 4): a VALID in-memory R0 (the capture alone resolves the
+# target) + a sidecar naming a FOREIGN release ⇒ HALT sidecar_conflict.
+# WHY THIS IS THE INTENDED BEHAVIOUR: on the READABLE path the sidecar is
+# a FACTS-CONSISTENCY CHECK ONLY — never a source, never a HINT.  A
+# sidecar naming a release that is not this txn's is a CONFLICT, so the
+# resolver HALTS instead of short-circuiting on the R0 capture.  (The
+# chain table's "R0 ⇒ captured" describes the sidecar-ABSENT path; with a
+# disagreeing sidecar the consistency check runs FIRST.)  This row pins
+# the NON-SHORT-CIRCUIT: vD alone WOULD resolve (see
+# sidecar-r-consistent-resolves-r0) — the code must still halt.  vZ is
+# the fixture's deliberately-ABSENT release: a sidecar naming a release
+# that does not exist is a conflict too, never a candidate to fall
+# through to.
+sidecar-foreign-release-conflicts-with-valid-r0	vT	vT	vD	-	vC	vB	vA	halt	sidecar_conflict	-	1	{"run_id":"r-for","target":"vT","captured_previous":"vZ","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	-	-
 # §3.5.1d: the sidecar's quarantined[] vs the journal's quarantined set —
 # a disagreement ⇒ HALT sidecar_conflict (never "prefer the larger set").
 sidecar-quar-disagreement-halt	vT	vT	vD	-	vC	vB	vA	halt	sidecar_conflict	-	1	{"run_id":"r-q","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":["vA"]}	-	vB
