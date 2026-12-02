@@ -4926,10 +4926,10 @@ go/rollback).
 # commit that CONTAINS the whole shipped set — the old value (50921ed65…)
 # predates the fence and the arm-time coverage gate refuses it. This value is
 # the branch tip that carries the fence and the whole family
-# (193fa1cc63048fd574f0fe7645b3ea19a2493bf6); the RELEASE BUMP re-pins FLOOR
+# (a21c6e2b00e2e72d661a4bf1648ef6fba26ad338); the RELEASE BUMP re-pins FLOOR
 # + REV to the merge commit per D6-8 (the two travel together — the scripts
 # stamp in scripts/upgrade/lib.sh carries the SAME sha).
-PIPELINE_SCRIPTS_FLOOR_COMMIT = "193fa1cc63048fd574f0fe7645b3ea19a2493bf6"
+PIPELINE_SCRIPTS_FLOOR_COMMIT = "a21c6e2b00e2e72d661a4bf1648ef6fba26ad338"
 """The Q1 floor (D6-10, leader ruling FINAL): the commit that introduced
 the preflight-hang fix, compared against a pinned scripts dir's HEAD by
 git ancestry at arm time.

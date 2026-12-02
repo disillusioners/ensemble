@@ -98,11 +98,11 @@ LOG_TAG="${LOG_TAG:-upgrade}"
 # vouch for it — the old value (50921ed65…) predates the fence and the
 # coverage gate (executor_family_verify_stamp_coverage) refuses it. This
 # value is the branch tip that carries the fence and the whole shipped set
-# (193fa1cc63048fd574f0fe7645b3ea19a2493bf6); the RELEASE BUMP re-pins
+# (a21c6e2b00e2e72d661a4bf1648ef6fba26ad338); the RELEASE BUMP re-pins
 # REV + FLOOR to the merge commit per the stamp's own D6-8 cadence (the
 # pair travels together — daemon/tools/upgrade_tools.py
 # PIPELINE_SCRIPTS_FLOOR_COMMIT carries the SAME sha).
-PIPELINE_SCRIPTS_REV=193fa1cc63048fd574f0fe7645b3ea19a2493bf6
+PIPELINE_SCRIPTS_REV=a21c6e2b00e2e72d661a4bf1648ef6fba26ad338
 
 # ── _numeric_knob <NAME> <raw-value> <default> — A5 (code council, 2026-10-30)
 # The budget knobs below are consumed in ARITHMETIC (`$(( now + BUDGET ))`)
