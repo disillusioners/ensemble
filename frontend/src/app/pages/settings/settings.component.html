@@ -345,4 +345,24 @@
     </p>
   </section>
 
+  <!--
+    "Ari is managing Empyrea" — READ-ONLY row (server truth, never
+    cached client-side). The WHOLE section is gated on the flag: when
+    the server says OFF nothing is rendered at all — no heading, no
+    row, no greyed-out placeholder. When ON the row is text + value
+    only: NO input, NO button, NO toggle, NO form control of any kind.
+  -->
+  @if (ariManagingEmpyreaEnabled()) {
+    <section class="setting-section ari-managing-empyrea-section">
+      <h2>Empyrea</h2>
+      <div
+        class="ari-managing-empyrea-row"
+        data-testid="ari-managing-empyrea-row"
+      >
+        <span class="ari-managing-empyrea-label">Ari is managing Empyrea</span>
+        <span class="ari-managing-empyrea-value">Enabled</span>
+      </div>
+    </section>
+  }
+
 </div>
