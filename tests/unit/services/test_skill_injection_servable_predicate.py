@@ -683,3 +683,55 @@ class TestCloneOnMissNameResolution:
         )
 
         assert resolved is live
+
+
+class TestTheAutoLoadSweepNeverServesARetiredBody:
+    """``_clone_missing_templates_sync`` — the auto-load prompt block path.
+
+    ``ensure_auto_load_skills_sync`` feeds ``_fetch_auto_load_skills``
+    (``context_messages``), which renders the bodies straight into the
+    ``[SYSTEM CONTEXT: Auto-Load Skills]`` block. It resolves
+    ``generation=0`` per bank template, so a retired row would have
+    been rendered — live corpus today: 0 such rows (every
+    ``auto_load=true`` project row is ``(True,'active')``), i.e. the
+    path is LATENT, and this pin keeps it closed.
+    """
+
+    def test_a_retired_gen0_row_is_replaced_by_the_live_sibling(self):
+        from daemon.services.skill_clone_service import SkillCloneService
+
+        dead = make_skill(skill_id="dead-1", is_active=False, status="inactive")
+        dead.generation = 0
+        live = make_skill(skill_id="live-2", content=f"# Live\n{LIVE_MARKER}")
+        live.generation = 1
+        repo = _CloneRepo([dead, live])
+        clone = SkillCloneService(
+            skill_repo=repo, skill_bank_repo=_BankRepo(), embedding_service=None
+        )
+        template = SimpleNamespace(
+            name="test-pack-execution", content="# Bank", description="d",
+            category="workflow", auto_load=True, id="bank-1",
+        )
+
+        rendered = clone._clone_missing_templates_sync([template], "proj-1")
+
+        assert [r.id for r in rendered] == ["live-2"]
+
+    def test_a_retired_gen0_row_with_no_sibling_is_skipped_not_recloned(self):
+        from daemon.services.skill_clone_service import SkillCloneService
+
+        dead = make_skill(skill_id="dead-1", is_active=False, status="inactive")
+        dead.generation = 0
+        repo = _CloneRepo([dead])
+        clone = SkillCloneService(
+            skill_repo=repo, skill_bank_repo=_BankRepo(), embedding_service=None
+        )
+        template = SimpleNamespace(
+            name="test-pack-execution", content="# Bank", description="d",
+            category="workflow", auto_load=True, id="bank-1",
+        )
+
+        rendered = clone._clone_missing_templates_sync([template], "proj-1")
+
+        assert rendered == []
+        assert repo.created == 0
