@@ -1911,12 +1911,15 @@ _journal_awk_scan() {
 # probe normally prevents this) or (b) the helper refuses on the
 # live-install fence because the pipeline lock is NOT yet held (the ONE
 # pre-lock ceremony site: rollback.sh:90 `journal_init || exit 1` runs
-# BEFORE rollback.sh's lock_acquire).  In that case the bash path applies
-# its OWN durability (the fsync-file / fsync-dir durability-only ops of the
-# helper) and byte-count check, and says LOUDLY that the §3.4 rotation
-# and the §3.3 predicate-2 legs are NOT applied on this path — the
-# structural predicates 1/3/4 ARE applied (the gate below enforces them;
-# the candidate there is the ceremony's own init document — an empty
+# BEFORE rollback.sh's lock_acquire).  The durability is PER TRIGGER:
+# (a) NO fsync at all — there is no interpreter to fsync with (the warning
+# below says so); (b) the HELPER's durability-only ops — fsync-file on the
+# temp before the rename, fsync-dir on the parent after it (the two ops
+# exempt from the helper's live-install fence, which is why they are
+# reachable on this path).  On BOTH triggers the path says LOUDLY that the
+# §3.4 rotation and the §3.3 predicate-2 legs are NOT applied on this path
+# — the structural predicates 1/3/4 ARE applied (the gate below enforces
+# them; the candidate there is the ceremony's own init document — an empty
 # journal has nothing to rotate and nothing to lose).
 journal_write() {
     local json="$1" jp tmp helper py err rc=0 nbytes want have_py=0

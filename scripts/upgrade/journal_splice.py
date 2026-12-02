@@ -9,7 +9,8 @@
 # # Invocation
 #     python3 scripts/upgrade/journal_splice.py <journal_path> <op> [args…]
 #
-# # Ops (verbatim from arch §3 + C-2 correction; C-13 disambiguation):
+# # Ops (verbatim from arch §3 + C-2 correction; C-13 disambiguation) —
+# # the 9 entries of `_OPS` below, ALL of them:
 #     append-history    <event-kind> <detail-string>
 #     set-field         <top-level-field> <raw-json-literal>
 #     set-in-flight-field <nested-key>   <raw-json-literal>   # C-2: NESTED
@@ -20,6 +21,14 @@
 #                        writer lib.sh `journal_write` delegates to: the
 #                        candidate is ROTATED (§3.4), VALIDATED (§3.3)
 #                        and written with the full fsync discipline (§3.2))
+#     fsync-file        (durability-only: fsync ONE file — the bash atomic
+#                        path's pre-rename fsync(tmp); plan §3.2)
+#     fsync-dir         (durability-only: fsync ONE directory — the bash
+#                        atomic path's post-rename fsync(dir); plan §3.2)
+#     The two fsync ops are the ONLY ops EXEMPT from the live-install fence
+#     (see "Live-install refusal" below): a fsync mutates no journal
+#     content, and the bash atomic path calls them on paths inside the live
+#     install.
 #
 # # Never in helper (decision (a) fenced-out list):
 #     - set-current         (bash `journal_set_current`, lib.sh:826)
@@ -72,17 +81,32 @@
 #     Invariants: key order from input (3.7+ dict order); non-target field
 #     values byte-identical after round-trip.
 #
-# # Live-install refusal (per ledger_check.py:46-55):
+# # Live-install refusal (per ledger_check.py:46-55) with the C4 WAIVER:
 #     The resolved journal path must NOT be under ~/agents-ensemble
 #     (the literal live install root), checked after expanduser+resolve
-#     with case-fold + samefile defense. Refusal happens BEFORE any read.
-#
+#     with case-fold + samefile defense, BEFORE the journal is read.
+#     The refusal is WAIVED (C4, council 2026-10-12) while the pipeline
+#     lock for the journal's own install is HELD by a LIVE owner — the
+#     splice then IS the promote/rollback pipeline writing to its own
+#     journal. HELD is decided by `_pipeline_lock_held` (its docstring is
+#     the contract): the lock DIRECTORY <install>/releases/rollback.lock.d
+#     exists AND its `owner` file names a live pid (heartbeat age is
+#     advisory). That is the ONE lock read this helper performs — it reads
+#     the LOCK DIR, never the journal, before the fence verdict. Any other
+#     caller (no lock dir, dead owner) is refused exactly as before:
+#     fail-closed for out-of-pipeline writes.
+# # Fence exemption:
+#     `fsync-file` / `fsync-dir` run BEFORE the fence (a fsync is not a
+#     mutation): the bash atomic write paths in lib.sh call them on paths
+#     inside the live install, where a refusal would break the ceremony's
+#     own durability.
 # # Lock interplay:
 #     The caller HOLDS the pipeline lock (every shell writer does —
 #     promote.sh:165 lock_acquire → :177-2526 :2532 :4249 all under lock).
-#     The helper NEVER probes the lock. The orphan-helper case (caller
-#     SIGKILLed mid-helper-write) is safe: `os.replace` is atomic either
-#     way; the in-flight write's pre-state cannot be observed.
+#     The helper itself never TAKES or releases the lock; its only lock
+#     contact is the READ above (the C4 waiver). The orphan-helper case
+#     (caller SIGKILLed mid-helper-write) is safe: `os.replace` is atomic
+#     either way; the in-flight write's pre-state cannot be observed.
 #
 # # Stdlib only (no `pip install`, no venv): mirrors
 #     `scripts/upgrade/ledger_check.py:18-26` discipline (explicit argv,
