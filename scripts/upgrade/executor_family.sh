@@ -25,6 +25,10 @@
 #   <root>/scripts/upgrade/<family>   the executor scripts themselves
 #   <root>/scripts/stop-ensemble.sh   the promote stop step's SIBLING
 #   <root>/scripts/install-dir-guard.sh  the install-dir guard
+#   <root>/scripts/maintenance/disk_sweep_fence.sh  the disk-sweep
+#       registration fence (an executable .sh the maintenance lane runs
+#       DIRECTLY — it ships with the release payload AND with every flat
+#       install, and the release stamp covers it like every other member)
 #   <root>/daemon/plugin_subsystem/promote_staleness.py  the plugin-staleness
 #       predicate module (D3 payload-completeness slice — ENSEMBLE-32 Fix #3)
 #   where <root> is the staged release dir (releases/<ver>/) for the payload
@@ -75,6 +79,23 @@ set -u
 # Every path is relative to a SOURCE ROOT that contains scripts/upgrade/ and
 # scripts/stop-ensemble.sh + scripts/install-dir-guard.sh — the repo root,
 # a staged release dir, or an install dir.
+#
+# THE LIST IS THE SHIPPED SET — DECLARING == SHIPPING (2026-12-01, the
+# one-transport ruling). executor_family_install iterates THIS list and
+# copies each member to its payload-relative path; there is NO second,
+# directory-shaped transport. A DIRECTORY copy is fail-OPEN: it ships every
+# file under the directory, so a file nobody declared (and nobody stamped)
+# rides along in the payload — the "the shipped set != the list" defect
+# this census exists to close. The per-FILE list is fail-CLOSED: an
+# undeclared file simply does not ship, and a declared file that is missing
+# aborts the install with the path named. Byte-code hygiene is therefore
+# STRUCTURAL under the list transport (a per-path copy of ONE file cannot
+# carry a neighbouring __pycache__/ or *.pyc).
+#
+# The maintenance/ member (scripts/maintenance/disk_sweep_fence.sh) is
+# declared HERE, not in a side list: it ships in BOTH the staged payload
+# and the flat install, and the stamp covers it (the stamp must vouch for
+# everything that ships).
 executor_family_paths() {
     cat <<'EOF'
 scripts/upgrade/_build_frontend.sh
@@ -91,6 +112,9 @@ scripts/upgrade/stage.sh
 scripts/upgrade/status.sh
 scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
+scripts/maintenance/disk_sweep_fence.sh
+scripts/maintenance/disk_inflight_detector.py
+scripts/maintenance/run_disk_inflight_detector.sh
 daemon/plugin_subsystem/promote_staleness.py
 daemon/plugin_subsystem/config_compat_check.py
 daemon/plugin_subsystem/config_compat_contract.py
@@ -103,17 +127,49 @@ EOF
 # list stays the ONE definition of what ships; the scripts/ tree coverage
 # (executor_family_manifest_lines over <payload>/scripts) plus this
 # subset together cover the whole family.
+#
+# THE maintenance/ MEMBER IS NOT IN THIS SLICE: the fence lives under
+# scripts/ (scripts/maintenance/disk_sweep_fence.sh), so the `grep -v
+# '^scripts/'` filter excludes it — it travels with the scripts/ tree, and
+# the recursive scripts/ manifest walk (executor_family_manifest_lines
+# over <payload>/scripts) covers it exactly like every other scripts/ file.
+# The slice stays "the daemon/ members" and nothing else.
 executor_family_daemon_slice_paths() {
     executor_family_paths | grep -v '^scripts/'
 }
 
+# The maintenance/ MEMBERS (the disk-activity DETECTOR pair) are declared
+# HERE, not in a side list, for the same reason the fence is: the list IS the
+# shipped set (the one-transport ruling), and the scripts/maintenance/ census
+# is STRICT — every regular file under that directory must be a declared
+# member, with NO non-shipped allow-list.  Both members are therefore in the
+# payload, and the stamp must vouch for them: the stamp-coverage gate
+# (executor_family_verify_stamp_coverage) checks that each DECLARED path
+# EXISTS at the stamped commit, so the family grew => the stamp must be
+# re-pinned to a commit that contains the grown set (D6-8 — the two halves
+# travel together; see docs/runbooks/upgrade-drills.md §A.8).
+
 # The paths whose EXEC BIT is load-bearing (PR1's arm gate tests
 # os.access(X_OK) on the stop-script sibling; the guard is invoked as an
 # executable by the Makefile lanes).
+#
+# The maintenance/ fence is here for the same reason: it is an executable
+# .sh that the disk-sweep lane runs DIRECTLY, so a copy that dropped its
+# exec bit would arrive unusable (a non-executable fence is a broken
+# fence — the installer refuses rather than shipping it).
+# The maintenance/ WRAPPER is here for the same reason the fence is: it is an
+# executable .sh that the disk-cleanup lane runs DIRECTLY, so a copy that
+# dropped its exec bit would arrive unusable (a non-executable wrapper is a
+# broken wrapper — the installer refuses rather than shipping it).  The
+# detector's .py is NOT here: its mode is 100644 (it is always run as
+# ``<python> <script>``), and listing a non-executable member in this list
+# would make executor_family_install FAIL its exec-bit post-condition.
 executor_family_exec_paths() {
     cat <<'EOF'
 scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
+scripts/maintenance/disk_sweep_fence.sh
+scripts/maintenance/run_disk_inflight_detector.sh
 EOF
 }
 
@@ -125,6 +181,25 @@ EOF
 #   Post-condition: the exec-bit-critical paths are executable at the
 #   destination (a source that lost its exec bit is a packaging defect, not
 #   a runtime condition to discover later).
+#
+# ONE TRANSPORT, ONE LIST: the executor family ships through the LIST only -
+# executor_family_install iterates executor_family_paths and copies each
+# member to its payload-relative path. There is NO directory-shaped second
+# transport: a directory copy is fail-OPEN (it ships every file under the
+# directory, including files nobody declared or stamped), while the
+# list-iterating transport is fail-CLOSED (an undeclared file simply does not
+# ship, and a declared file that is missing aborts with the path named).
+# scripts/maintenance/disk_sweep_fence.sh therefore travels in BOTH the
+# staged payload AND the flat install - it is a declared family member, and
+# the stamp covers it.
+#
+# RECORDED, NOT RE-VERIFIED: the maintenance/ member's integrity is RECORDED
+# by the stage manifest (manifest.scripts_manifest per-file sha256 map +
+# manifest.scripts_tree_sha256 aggregate), but it is NOT re-verified at
+# promote - lib.sh's integrity_verify walks agents + frontend only. Adding
+# scripts/ to integrity_verify would widen the promote's integrity gate,
+# which is the Emperor's ceremony surface, and is outside this commission's
+# scope.
 executor_family_install() {
     local src_root="${1:-}" dst_root="${2:-}" rel src dst d
     if [ -z "$src_root" ] || [ -z "$dst_root" ]; then
@@ -154,7 +229,7 @@ EOF
         [ -n "$rel" ] || continue
         dst="$dst_root/$rel"
         if [ ! -x "$dst" ]; then
-            printf 'executor_family: %s landed WITHOUT the exec bit (source mode was not executable) — the promote arm gate requires an executable stop-script sibling\n' "$dst" >&2
+            printf 'executor_family: %s landed WITHOUT the exec bit (source mode was not executable) — the promote arm gate requires an executable stop-script sibling, and the maintenance/ fence must stay executable\n' "$dst" >&2
             return 1
         fi
     done <<EOF
@@ -513,7 +588,7 @@ _stage_advance_lock_acquire() {
 
 # stage_scripts_pin_advance <pin_scripts_upgrade_dir> <source_commit> <floor_commit> <staging_repo_root>
 #   The guarded advance: `git -C <pin_root> checkout --detach T` after
-#   verifying (1) T present locally, (2) floor ⊆ T, (3) the 17-path
+#   verifying (1) T present locally, (2) floor ⊆ T, (3) the whole-family
 #   executor-family stamp coverage at T EMPTY, (4) the pin is NOT the
 #   staging tree itself, (5) the mkdir lock acquired. On SUCCESS prints
 #   "T_old=<short> T_new=<full>" and returns 0 with pin HEAD == T. On

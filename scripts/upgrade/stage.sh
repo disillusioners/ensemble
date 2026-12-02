@@ -710,7 +710,8 @@ chmod +x "$STAGE_TMP/launcher.sh"
 # DELETED). A missing sibling aborts mid-stop ⇒ bash: No such file or
 # directory ⇒ rc=127 ⇒ the promote aborts before the flip (the v0.29.16
 # halt class). The family lands at PAYLOAD-RELATIVE paths
-# (scripts/upgrade/* + scripts/stop-ensemble.sh + scripts/install-dir-guard.sh)
+# (scripts/upgrade/* + scripts/stop-ensemble.sh + scripts/install-dir-guard.sh
+# + scripts/maintenance/disk_sweep_fence.sh)
 # so the sibling relation the stop step resolves holds INSIDE the payload
 # as well as inside a flat install (docs/deployment.md:800 anticipates
 # exactly releases/<ver>/scripts/upgrade/promote.sh).
@@ -719,6 +720,29 @@ executor_family_install "$REPO_ROOT" "$STAGE_TMP" || {
     rm -rf "$STAGE_TMP"
     exit 1
 }
+
+# The maintenance/ member (scripts/maintenance/disk_sweep_fence.sh) ships
+# THROUGH THE FAMILY LIST: executor_family_install above already copied it
+# to its payload-relative path (<payload>/scripts/maintenance/disk_sweep_fence.sh).
+#
+# ONE TRANSPORT, ONE LIST: the executor family ships through the LIST only -
+# executor_family_install iterates executor_family_paths and copies each
+# member to its payload-relative path. There is NO directory-shaped second
+# transport: a directory copy is fail-OPEN (it ships every file under the
+# directory, including files nobody declared or stamped), while the
+# list-iterating transport is fail-CLOSED (an undeclared file simply does not
+# ship, and a declared file that is missing aborts with the path named).
+# scripts/maintenance/disk_sweep_fence.sh therefore travels in BOTH the
+# staged payload AND the flat install - it is a declared family member, and
+# the stamp covers it.
+#
+# RECORDED, NOT RE-VERIFIED: the maintenance/ member's integrity is RECORDED
+# by the stage manifest (manifest.scripts_manifest per-file sha256 map +
+# manifest.scripts_tree_sha256 aggregate), but it is NOT re-verified at
+# promote - lib.sh's integrity_verify walks agents + frontend only. Adding
+# scripts/ to integrity_verify would widen the promote's integrity gate,
+# which is the Emperor's ceremony surface, and is outside this commission's
+# scope.
 
 # D-2 (ENSEMBLE-32 repair lane, E2E round 1): mint the config-compat
 # CONTRACT into the staged daemon slice — the TARGET tree's real config
@@ -776,8 +800,15 @@ PLUGINS_TREE="$(_tree_hash_of_lines "$PLUGINS_LINES")"
 # with lib.sh's _tree_manifest (same find|sort order, same shasum -a 256
 # output, same two-space separator), so a lib.sh-side verifier computes the
 # identical aggregate for the identical tree — the layout pin test pins that
-# byte-compat. The family tree is small and fixed-size (the canonical list),
-# so it does not need the unbounded-walk budget of the plugins tree.
+# byte-compat.
+# NOT small-and-fixed-size any more: the family walk is a WHOLE-TREE recursive
+# walk over $STAGE_TMP/scripts (executor_family.sh's executor_family_manifest_lines
+# - `find . -type f`), so it now also covers the maintenance/ member
+# (scripts/maintenance/disk_sweep_fence.sh) that lands in the same tree. Unlike the
+# agents/frontend/plugins walks above (_stage_tree_walk -> _run_bounded in
+# lib.sh), THIS walk is NOT bounded by _run_bounded / STAGE_TREE_BUDGET_S - it
+# is a KNOWN, RECORDED bound (this branch: scripts/maintenance/ holds one
+# file, scripts/maintenance/disk_sweep_fence.sh), not a bounded one.
 SCRIPTS_LINES="$(executor_family_manifest_lines "$STAGE_TMP/scripts")" || { rm -rf "$STAGE_TMP"; exit 1; }
 SCRIPTS_TREE="$(executor_family_tree_hash "$SCRIPTS_LINES")"
 # Fix #3 (ENSEMBLE-32): the family's daemon/ SLICE gets the same integrity

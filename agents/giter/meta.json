@@ -6,8 +6,9 @@
   "color": "accent-violet",
   "version": "1.0.0",
   "innate_skills": ["todo"],
+  "skill_injection": true,
   "tools": {
-    "allow": ["bash", "proc", "filesystem", "time", "self", "help", "image", "knowledge", "mcp", "context", "shared_meta_kv", "service", "pok", "nest-report"]
+    "allow": ["bash", "proc", "filesystem", "time", "self", "help", "image", "knowledge", "mcp", "context", "shared_meta_kv", "service", "pok", "nest-report", "dynamic-skill"]
   },
   "team_members": ["explorer"]
 }
