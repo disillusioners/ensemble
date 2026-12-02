@@ -144,7 +144,7 @@ printf '\n== 2. HEAD census (the BASE call sites are unchanged; every addition i
 #   (b) the HEAD-only additions are EXACTLY the documented list below — an
 #       undocumented new call site turns this pack RED, and a removed one
 #       turns it RED too;
-#   (c) the measured total is reported (37 = 25 BASE + 12 documented).
+#   (c) the measured total is reported (39 = 25 BASE + 12 documented + 2 lane).
 #
 # THE CAUSE (MEASURED, NOT ASSUMED): the 12 additions are NOT the shell
 # lane's `journal_verdict` — that function calls the helper's `verdict` verb
@@ -153,6 +153,22 @@ printf '\n== 2. HEAD census (the BASE call sites are unchanged; every addition i
 # upgrade-journal feature work between the pinned BASE rev (b1183a63) and
 # the lane's base rev (2a734280b): 9 in lib.sh, 3 in promote.sh — every one
 # of them an ancestor of 2a734280b, i.e. PRE-EXISTING at lane open.
+#
+# THE LANE'S OWN ADDITIONS (2026-12-02, round 2 D-2): this lane added
+# two functions that CALL journal_read — the quarantine gate
+# (journal_is_quarantined_or_unknown) and the sidecar publisher
+# (journal_sidecar_publish_txn) — so the census at OUR tip counts 39,
+# not 37.  Both are absorbed in the documented list above (an
+# undocumented addition still turns this pack RED — the check keeps its
+# teeth).  NOTE the census counts a call site by the WORD on a non-comment
+# line: prose that NAMES the helper inside a code line would inflate it,
+# so the quarantine gate's reason strings read "the journal read failed"
+# and never name it.
+#
+# KNOWN LANE RED (NOT part of this accounting): the SC3 char-stepping-walk
+# check is RED on _journal_quarantine_items (a lane-added function whose
+# rewrite is its own slice).  The CALL-SITE accounting above is unaffected
+# by it; the red is recorded here rather than absorbed.
 HEAD_TOTAL="$(pf_gen_census "$WS" ws | sed -n 's/^# total=//p')"
 pf_gen_census "$WS" ws | grep -v '^#' | awk -F'\t' '{print $1"|"$3}' | sort > "$PF_SB/head.ctx"
 grep -v '^#' "$CENSUS" | grep -v '^[[:space:]]*$' | awk -F'\t' '{print $1"|"$3}' | sort > "$PF_SB/base.ctx"
@@ -176,6 +192,8 @@ scripts/upgrade/lib.sh|journal_resume_txn
 scripts/upgrade/promote.sh|(top level)
 scripts/upgrade/promote.sh|(top level)
 scripts/upgrade/promote.sh|_promote_disarm_launchd
+scripts/upgrade/lib.sh|journal_is_quarantined_or_unknown
+scripts/upgrade/lib.sh|journal_sidecar_publish_txn
 DOC
 sort "$PF_SB/documented.ctx" > "$PF_SB/documented.sorted"
 ADD_DIFF="$(diff "$PF_SB/documented.sorted" "$PF_SB/added.ctx" || true)"
@@ -184,9 +202,9 @@ if [ -z "$ADD_DIFF" ]; then
 else
     pf_bad "the HEAD-only additions drifted from the documented set:"$'\n'"$ADD_DIFF"
 fi
-[ "${HEAD_TOTAL:-0}" = "37" ] \
-    && pf_ok "HEAD census total is 37 (25 BASE + 12 documented additions)" \
-    || pf_bad "HEAD census total is $HEAD_TOTAL, want 37 (25 BASE + 12 documented additions)"
+[ "${HEAD_TOTAL:-0}" = "39" ] \
+    && pf_ok "HEAD census total is 39 (25 BASE + 12 documented additions + 2 lane additions)" \
+    || pf_bad "HEAD census total is $HEAD_TOTAL, want 39 (25 BASE + 12 documented additions + 2 lane additions)"
 grep -q 'journal_read 2>/dev/null' <(awk '/^_run_log_retention\(\)/,/^}/' "$WS/scripts/upgrade/lib.sh") \
     && pf_ok "the retention read is present (documented, post-D1 fast path)" \
     || pf_bad "the documented retention read (_run_log_retention) is missing"

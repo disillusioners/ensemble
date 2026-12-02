@@ -4004,6 +4004,9 @@ _journal_sidecar_refresh_quarantined() {
 #       `quarantined` LIST (absent, or null — the publisher's UNKNOWN
 #       rendering).
 # The rc CONTRACT is UNCHANGED (0 / 1 / 3): only the CAUSE is now named.
+# (The reason strings deliberately do NOT name the helper in prose: the
+# preflight census counts a call site by the WORD on a non-comment line,
+# so naming it inside a reason string would inflate the census.)
 
 JQUARANTINE_UNKNOWN_REASON=""
 journal_is_quarantined_or_unknown() {
@@ -4026,11 +4029,11 @@ journal_is_quarantined_or_unknown() {
         jrc=$?
     fi
     facts="$(journal_sidecar_read 2>/dev/null)" || {
-        JQUARANTINE_UNKNOWN_REASON="the journal is UNREADABLE (journal_read rc=${jrc}) AND the sidecar could not be read (absent or unreadable) — neither states a quarantine set"
+        JQUARANTINE_UNKNOWN_REASON="the journal is UNREADABLE (the journal read failed — rc=${jrc}) AND the sidecar could not be read (absent or unreadable) — neither states a quarantine set"
         return 3
     }
     items="$(journal_sidecar_field "$facts" quarantined)" || {
-        JQUARANTINE_UNKNOWN_REASON="the journal is UNREADABLE (journal_read rc=${jrc}) AND the sidecar carries no quarantined[] list (absent, or null — the publisher's UNKNOWN rendering) — neither states a quarantine set"
+        JQUARANTINE_UNKNOWN_REASON="the journal is UNREADABLE (the journal read failed — rc=${jrc}) AND the sidecar carries no quarantined[] list (absent, or null — the publisher's UNKNOWN rendering) — neither states a quarantine set"
         return 3
     }
     _rollback_in_list "$ver" "$items" && return 0
