@@ -136,12 +136,24 @@ _warn_line() {
     grep -m1 -F 'pointer alias:' "$1" 2>/dev/null || true
 }
 
+# _named_from_output <output-file> — the path the captured message names:
+#   the canonical warn line's token, else the first token of the message.
+_named_from_output() {
+    local out="$1" line named
+    line="$(_warn_line "$out")"
+    if [ -n "$line" ]; then
+        named="$(_hint_token "$line")"
+        if [ -n "$named" ]; then printf '%s' "$named"; return 0; fi
+    fi
+    _hint_token "$(cat "$out")"
+}
+
 # remedy_probe <output-file> <checkout-root>
 #   Prints one line per contract check ("C<n> ok" / "C<n> FAIL — why") and
 #   returns 0 iff C1..C4 ALL hold for the captured pointer-alias message.
 remedy_probe() {
     local out="$1" checkout="$2"
-    local line named resolved expected
+    local named resolved expected
     local c1="fail" c2="fail" c3="fail" c4="fail"
     local r1="output does not name scripts/upgrade/pointer-alias-repair.sh"
     local r2="no repair-tool path token in the captured message"
@@ -154,15 +166,7 @@ remedy_probe() {
     fi
     # the named path: prefer the canonical warn line, else the first line of
     # the captured message that carries the tool name.
-    line="$(_warn_line "$out")"
-    if [ -n "$line" ]; then
-        named="$(_hint_token "$line")"
-        if [ -z "$named" ]; then
-            named="$(_hint_token "$(cat "$out")")"
-        fi
-    else
-        named="$(_hint_token "$(cat "$out")")"
-    fi
+    named="$(_named_from_output "$out")"
     if [ -n "$named" ]; then
         r2=""
         case "$named" in
@@ -297,7 +301,7 @@ OUT="$FIXT/payload.out"
 run_assert_commit "$INST" "$PAYLOAD/scripts/upgrade/lib.sh" "vB" "vA" "$OUT"
 if grep -Fq 'pointer alias:' "$OUT"; then _pass; else _fail "L2 the payload frame emitted the pointer-alias warn" "a pointer-alias warn" "$(head -2 "$OUT" | tr '\n' ' ')"; fi
 
-NAMED="$(_hint_token "$(cat "$OUT")")"
+NAMED="$(_named_from_output "$OUT")"
 PAYLOAD_REAL="$(readlink -f "$PAYLOAD")"
 case "$NAMED" in
     "$PAYLOAD_REAL"/*)
