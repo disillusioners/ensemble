@@ -236,3 +236,19 @@ sidecar-precedes-arch	vT	vT	-	-	-	-	-	resolve	vB	sidecar	0	{"run_id":"r-side","t
 # @derive-arch	archfac-to-source-captured-prefix-match	rollback_requested	to vD to_source captured_extra	{"captured_previous":"vD","displaced_version":null,"target":null,"run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}
 # @derive-arch	archfac-target-trailing-dot-kept	intent_flip	target v1.2.3.	{"captured_previous":null,"displaced_version":null,"target":"v1.2.3.","run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}
 # @derive-arch	archfac-prev-keyword-unanchored	serving_green_commit	displaced_prev vP	{"captured_previous":null,"displaced_version":"vP","target":null,"run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}
+# ── THE QUARANTINE-EMPTY CONTRACT (upgrade-journal-tearproof round 2, B2) ──
+# The three engines must agree on EMPTY vs UNKNOWN for the quarantine set:
+# UNKNOWN is NEVER laundered into EMPTY.  Two rows pin BOTH directions:
+#   quarantine-empty-sidecar-set-conflicts-with-journal-set — the sidecar's
+#     quarantined[] is a KNOWN-EMPTY list and the journal's set is {vB} ⇒ a
+#     REAL disagreement ⇒ halt sidecar_conflict in all three engines.  An
+#     engine that laundered EMPTY into UNKNOWN (skipping the comparison)
+#     would RESOLVE here ⇒ the row fails.
+#   quarantine-unknown-sidecar-set-makes-no-claim — the sidecar's
+#     quarantined[] is null (the publisher's UNKNOWN rendering) and the
+#     journal's set is {vB} ⇒ the sidecar states NO set ⇒ NOTHING to
+#     disagree about ⇒ the resolver proceeds (resolve vD captured).  An
+#     engine that laundered UNKNOWN into EMPTY would halt
+#     sidecar_conflict here ⇒ the row fails.
+quarantine-empty-sidecar-set-conflicts-with-journal-set	vT	vT	vD	-	vC	vB	vA	halt	sidecar_conflict	-	1	{"run_id":"r-qe","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	-	vB
+quarantine-unknown-sidecar-set-makes-no-claim	vT	vT	vD	-	vC	vB	vA	resolve	vD	captured	1	{"run_id":"r-qu","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":null}	-	vB

@@ -2674,10 +2674,22 @@ _rollback_sidecar_consistency() {
     case "$qcsv" in
         ''|-|null) ;;
         *)
-            s_q="$(journal_sidecar_field "$sidecar" quarantined)" || s_q=""
-            j_q="$(_rollback_quarantine_set_norm "$qcsv")"
-            s_q="$(_rollback_quarantine_set_norm "$s_q")"
-            [ "$s_q" != "$j_q" ] && return 1
+            # UNKNOWN IS NOT EMPTY (B2): a sidecar whose `quarantined` is
+            # NOT a LIST (absent, or null — the publisher's UNKNOWN
+            # rendering) states NO quarantine set ⇒ there is nothing to
+            # disagree about ⇒ the comparison is SKIPPED.  This is the
+            # python engine's rule (`isinstance(side_q, list)` — only two
+            # PRESENT values that differ are a disagreement, ruling C-2);
+            # the shell pair (lib.sh + launcher.sh) now matches it.  The
+            # old `|| s_q=""` LAUNDERED UNKNOWN into EMPTY and raised a
+            # FALSE sidecar_conflict whenever the journal's set was
+            # non-empty.  A KNOWN-EMPTY list is still compared (and still
+            # conflicts).
+            if s_q="$(journal_sidecar_field "$sidecar" quarantined)"; then
+                j_q="$(_rollback_quarantine_set_norm "$qcsv")"
+                s_q="$(_rollback_quarantine_set_norm "$s_q")"
+                [ "$s_q" != "$j_q" ] && return 1
+            fi
             ;;
     esac
     return 0
