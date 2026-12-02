@@ -732,6 +732,22 @@ D2a makes the promote **launchd-aware** on the operator's Mac. For drills, the s
 - **SIGKILL-in-window:** the launcher's comp3-owner-dead reclaim + the watchdog `flipped-orphan` alert cover a promote SIGKILLed mid-window; recovery command in `docs/deployment.md` §6.9.
 - **plist `ExitTimeOut` N ≥ 90** (operator step; template carries no key today) + **`make plist-install` has no `.bak`** — snapshot the live plist before re-running it. Both in `docs/deployment.md` §6.9.
 
+
+## B. THE DEGRADED ARM'S RESIDUAL COST — a ≤24h operator-burden window (read before an automated rollback)
+
+**WHAT THIS IS.** The journal tear-proof lane added an **out-of-band close path**: when the journal is unreadable, the daemon closer resolves the rollback target from the **sidecar** (`releases/rollback.facts.json`) and **records** the request. **It does NOT execute the repoint** — that is the lane's accepted residual (plan §9.2), and the launcher-side executor is a later slice.
+
+**THE COST YOU INHERIT (≤24h).** After a **failed stop/repoint**, the **degraded sidecar names `TO_VERSION`** while **`current` may still be the OLD release**. The next degraded resolve therefore compares the sidecar's target against the on-disk pointer, sees them disagree, and takes **`halt sidecar_foreign`** — a **named halt, not a wrong rollback**. The window is bounded by the sidecar's **24h age bound**; after that the sidecar is **discarded** and the state resolves from the journal/disk normally.
+
+**WHAT TO DO (operator).**
+1. **Read the halt before acting.** `halt sidecar_foreign` means *the sidecar describes a txn that is not the one in flight* — it is a **conflict**, not a corrupt target. **Never repoint by hand off this halt.**
+2. **Check the two facts the halt asserts:** the sidecar's `target` (`releases/rollback.facts.json`) and the on-disk pointer (`releases/current`).
+3. **If they disagree because a stop/repoint failed**, clear the failed step first and re-run the promote/rollback path so a real transaction rewrites the sidecar — **never hand-edit the sidecar** (it is the atomic record; an edit breaks its provenance).
+4. **If the window expires (24h) with no action**, the sidecar is **discarded** and the next resolve reads the journal/disk — **that is the designed exit.**
+5. **Report the halt with both facts.** A `sidecar_foreign` inside 24h of a failed stop/repoint is the **signature** of the degraded arm — it is the signal that the degraded arm was used.
+
+**COST IN ONE LINE:** *the degraded arm never picks a wrong target; it can ask a human for up to 24h.*
+
 ---
 
 *Runbook maintenance (R3.5): this file is versioned in-repo and references scripts by name + the commit at its header; every drill execution records a script-version checkpoint line in its evidence. When `scripts/upgrade/` changes, re-verify §2–§5 command shapes against the scripts' own usage headers before the next drill.*
