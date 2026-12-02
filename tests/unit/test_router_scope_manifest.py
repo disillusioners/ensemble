@@ -501,6 +501,16 @@ class TestScopeManifestCage:
         (the v0.31.31 rebase base moved pre-P4 122 → 125 / 41 → 42);
         the CLASS-manifest family count grew 38 → 39 (the new
         /api/maintenance-reports family, pinned as protected-default).
+
+        ari-managing-empyrea (2026-12-02) added the env-gated
+        READ-ONLY capability surface — ONE scope-decorated route (GET
+        /api/settings/ari-managing-empyrea, the Ari-is-managing-Empyrea
+        flag's GET-only read door) on the EXISTING /api/settings family
+        and the EXISTING settings mount, riding the EXISTING
+        ``settings:read`` scope ⇒ only the declared-route census moved:
+        127 → 128. The MOUNT census (43) and the CLASS-manifest family
+        count (39) are UNCHANGED, and the scope-manifest family map
+        needs NO edit — ``/api/settings`` is already declared.
         """
         declared = [
             r
@@ -509,9 +519,10 @@ class TestScopeManifestCage:
             and getattr(r, "path", "").startswith("/api/")
             and _route_required_scopes(r) is not None
         ]
-        assert len(declared) == 127, (
-            f"declared-route census drifted: {len(declared)} (pinned 127 = "
-            "122 old-base + 3 engine-arc v0.31.31 rebase base + 2 P4)"
+        assert len(declared) == 128, (
+            f"declared-route census drifted: {len(declared)} (pinned 128 = "
+            "122 old-base + 3 engine-arc v0.31.31 rebase base + 2 P4 "
+            "+ 1 ari-managing-empyrea)"
         )
 
     def test_manifest_entries_valid(self):

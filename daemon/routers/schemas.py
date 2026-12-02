@@ -2325,3 +2325,31 @@ class CheckpointCleanupErrorResponse(BaseModel):
     error: str = Field(..., description="Stable error code (machine-readable)")
     message: str = Field(..., description="Human-readable detail")
     details: dict[str, Any] | None = Field(default=None, description="Per-code extras (e.g. run_id, age_seconds)")
+
+
+# ==================== Ari Managing Empyrea Settings Schemas ====================
+
+
+class AriManagingEmpyreaResponse(BaseModel):
+    """Response for ``GET /api/settings/ari-managing-empyrea``.
+
+    ENV-ONLY, read-only capability gate — the server-side truth lives
+    entirely in ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED``
+    (``daemon/services/ari_managing_empyrea.py``), re-read PER REQUEST
+    (no managed key, no DB tier, no cache — a flip needs no daemon
+    restart). DEFAULT OFF; absent = off; an invalid/garbage value
+    fails CLOSED to off. GET-ONLY by design: there is NO put/post/
+    delete for this path, and the flag is deliberately NOT a managed
+    key (a managed key would carry a DB-override write path — an
+    API-flippable switch, which is forbidden).
+    """
+
+    enabled: bool = Field(
+        ...,
+        description=(
+            "Whether the Ari-managing-Empyrea surface is enabled. "
+            "``true`` only when ``ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED`` is "
+            "explicitly set to 1/true/yes (case-insensitive, whitespace-trimmed); "
+            "absent, empty, or any other value ⇒ ``false`` (default OFF, fail-closed)."
+        ),
+    )
