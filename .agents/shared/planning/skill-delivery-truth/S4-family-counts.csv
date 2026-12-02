@@ -1,58 +1,58 @@
-family,skill_injection_flag,flag_class,use_rows_all,use_rows_7d,use_rows_24h,use_instances_all,use_rows_auto_load,use_rows_search_or_other,use_rows_applied,use_rows_feedback,use_zero_class,capture_jobs_all,capture_jobs_30d,capture_jobs_7d,capture_jobs_24h,last_capture_at,capture_zero_class,inst_with_usage_7d,capture_eligible_proxy_7d
-_baby_template,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-_inner_soul,no_meta,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-_mother,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-_prompt_system,no_meta,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-aegis,true,true,7,0,0,7,7,0,0,0,n/a,0,0,0,0,,behavioural,0,0
-approver,true,true,211,28,3,211,211,0,1,1,n/a,0,0,0,0,,behavioural,28,28
-approver[v2],true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
-architect,true,true,145,18,0,145,145,0,0,0,n/a,0,0,0,0,,behavioural,18,18
-ari,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-blueprinter,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-canary,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-charter,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-coder,false,false_fail_closed,1193,144,19,1188,1188,5,10,10,n/a,0,0,0,0,,structural,144,144
-cracker,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-critic,true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
-designer,false,false_fail_closed,11,0,0,11,11,0,0,0,n/a,0,0,0,0,,structural,0,0
-developer,false,false_fail_closed,736,129,15,730,731,5,3,4,n/a,3,0,0,0,2026-08-25 16:44:18.808126+00,n/a,128,125
-developer[v2],false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-devops,false,false_fail_closed,2,0,0,2,0,2,1,1,n/a,0,0,0,0,,structural,0,0
-doc-maintainer,true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
-doc-writer,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-experiencer,absent,false_fail_closed,1,0,0,1,1,0,0,0,n/a,0,0,0,0,,structural,0,0
-explorer,absent,false_fail_closed,6,2,0,6,0,6,0,0,n/a,0,0,0,0,,structural,2,2
-gaia,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-giter,absent,false_fail_closed,19,0,0,15,19,0,0,0,n/a,0,0,0,0,,structural,0,0
-governor,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-hacker,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-image-comparator,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-image-reader,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-jober,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-kb-importer,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-kb-writer,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-leader,absent,false_fail_closed,26,0,0,21,26,0,0,0,n/a,0,0,0,0,,structural,0,0
-maintenancer,true,true,148,39,9,141,141,7,7,9,n/a,0,0,0,0,,behavioural,34,32
-planner,true,true,156,35,1,154,154,2,2,2,n/a,0,0,0,0,,behavioural,34,32
-planner[v2],true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
-project-manager,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-reviewer,true,true,553,69,7,548,547,6,10,10,n/a,2,0,0,0,2026-08-25 17:00:35.511275+00,n/a,67,65
-reviewer[v2],true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
-sketcher,true,true,2,0,0,2,2,0,0,0,n/a,0,0,0,0,,behavioural,0,0
-skill-keeper,absent,false_fail_closed,27,3,0,22,0,27,19,27,n/a,0,0,0,0,,structural,3,0
-sonic-coder,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-sonic-developer,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-sonic-leader,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-sonic-reviewer,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-sonic-tester,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-sweeper,absent,false_fail_closed,3,0,0,3,0,3,0,0,n/a,0,0,0,0,,structural,0,0
-tester,false,false_fail_closed,500,77,8,483,475,25,16,17,n/a,2,0,0,0,2026-08-25 18:15:39.534697+00,n/a,75,71
-tidier,true,true,161,12,1,160,160,1,2,2,n/a,1,0,0,0,2026-08-24 22:48:42.931008+00,n/a,12,12
-tidier[v2],true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
-video-capturer,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-video-editor,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-video-producer,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-video-verifier,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-wanderer,false,false_fail_closed,505,74,16,504,504,1,2,2,n/a,1,0,0,0,2026-08-24 19:08:00.604951+00,n/a,74,72
-watcher,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
-worker,true,true,10016,895,167,9413,14,10002,8476,9078,n/a,16,0,0,0,2026-09-01 21:45:19.915036+00,n/a,810,92
+snapshot_utc,family,skill_injection_flag,flag_class,use_rows_all,use_rows_7d,use_rows_24h,use_instances_all,use_rows_auto_load,use_rows_search_or_other,use_rows_applied,use_rows_feedback,use_zero_class,capture_jobs_all,capture_jobs_30d,capture_jobs_7d,capture_jobs_24h,last_capture_at,capture_zero_class,inst_with_usage_7d,capture_eligible_proxy_7d
+2026-12-02T13:16:56.663183Z,_baby_template,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,_inner_soul,no_meta,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,_mother,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,_prompt_system,no_meta,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,aegis,true,true,7,0,0,7,7,0,0,0,n/a,0,0,0,0,,behavioural,0,0
+2026-12-02T13:16:56.663183Z,approver,true,true,211,28,0,211,211,0,1,1,n/a,0,0,0,0,,behavioural,28,28
+2026-12-02T13:16:56.663183Z,approver[v2],true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
+2026-12-02T13:16:56.663183Z,architect,true,true,145,18,0,145,145,0,0,0,n/a,0,0,0,0,,behavioural,18,18
+2026-12-02T13:16:56.663183Z,ari,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,blueprinter,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,canary,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,charter,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,coder,false,false_fail_closed,1197,139,19,1192,1192,5,10,10,n/a,0,0,0,0,,structural,139,139
+2026-12-02T13:16:56.663183Z,cracker,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,critic,true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
+2026-12-02T13:16:56.663183Z,designer,false,false_fail_closed,11,0,0,11,11,0,0,0,n/a,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,developer,false,false_fail_closed,743,131,20,737,738,5,3,4,n/a,3,0,0,0,2026-08-25 16:44:18.808126+00,n/a,130,127
+2026-12-02T13:16:56.663183Z,developer[v2],false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,devops,false,false_fail_closed,2,0,0,2,0,2,1,1,n/a,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,doc-maintainer,true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
+2026-12-02T13:16:56.663183Z,doc-writer,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,experiencer,absent,false_fail_closed,1,0,0,1,1,0,0,0,n/a,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,explorer,absent,false_fail_closed,6,2,0,6,0,6,0,0,n/a,0,0,0,0,,structural,2,2
+2026-12-02T13:16:56.663183Z,gaia,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,giter,absent,false_fail_closed,19,0,0,15,19,0,0,0,n/a,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,governor,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,hacker,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,image-comparator,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,image-reader,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,jober,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,kb-importer,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,kb-writer,absent,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,leader,absent,false_fail_closed,26,0,0,21,26,0,0,0,n/a,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,maintenancer,true,true,149,40,7,142,142,7,7,9,n/a,0,0,0,0,,behavioural,35,33
+2026-12-02T13:16:56.663183Z,planner,true,true,156,34,1,154,154,2,2,2,n/a,0,0,0,0,,behavioural,33,31
+2026-12-02T13:16:56.663183Z,planner[v2],true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
+2026-12-02T13:16:56.663183Z,project-manager,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,reviewer,true,true,555,66,6,550,549,6,10,10,n/a,2,0,0,0,2026-08-25 17:00:35.511275+00,n/a,64,62
+2026-12-02T13:16:56.663183Z,reviewer[v2],true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
+2026-12-02T13:16:56.663183Z,sketcher,true,true,2,0,0,2,2,0,0,0,n/a,0,0,0,0,,behavioural,0,0
+2026-12-02T13:16:56.663183Z,skill-keeper,absent,false_fail_closed,27,3,0,22,0,27,19,27,n/a,0,0,0,0,,structural,3,0
+2026-12-02T13:16:56.663183Z,sonic-coder,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,sonic-developer,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,sonic-leader,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,sonic-reviewer,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,sonic-tester,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,sweeper,absent,false_fail_closed,3,0,0,3,0,3,0,0,n/a,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,tester,false,false_fail_closed,501,72,7,484,476,25,16,17,n/a,2,0,0,0,2026-08-25 18:15:39.534697+00,n/a,70,66
+2026-12-02T13:16:56.663183Z,tidier,true,true,162,13,2,161,161,1,2,2,n/a,1,0,0,0,2026-08-24 22:48:42.931008+00,n/a,13,13
+2026-12-02T13:16:56.663183Z,tidier[v2],true,true,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,behavioural,0,0
+2026-12-02T13:16:56.663183Z,video-capturer,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,video-editor,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,video-producer,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,video-verifier,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,wanderer,false,false_fail_closed,506,71,17,504,504,2,4,4,n/a,1,0,0,0,2026-08-24 19:08:00.604951+00,n/a,70,67
+2026-12-02T13:16:56.663183Z,watcher,false,false_fail_closed,0,0,0,0,0,0,0,0,behavioural,0,0,0,0,,structural,0,0
+2026-12-02T13:16:56.663183Z,worker,true,true,10035,882,151,9431,14,10021,8492,9095,n/a,16,0,0,0,2026-09-01 21:45:19.915036+00,n/a,797,89
