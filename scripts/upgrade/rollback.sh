@@ -291,6 +291,20 @@ else
 fi
 
 # ── Transaction (D4) ────────────────────────────────────────────────────────
+#
+# THE displaced_version INVARIANT (B6): the txn record's `displaced_version`
+# is stamped ONCE, by journal_open_txn (lib.sh) — the journal's `current`
+# captured BEFORE the txn is opened on top of it (the blueprint rule: it is
+# journal.current AT TXN-OPEN).  This script writes NO displaced_version of
+# its own — the token appears nowhere in it — and the failure exits below
+# write ONLY a `halt` HISTORY row (an audit row; it makes no version claim)
+# while LEAVING THE TXN OPEN (the B4 policy), so the stamped value
+# survives untouched and nothing can contradict it.  Re-stamping it on a
+# failure exit would read `current` AFTER the stop/flip and would therefore
+# DISAGREE with the txn-open value — that is why it is not filled here.
+# The DEGRADED path (the journal is unreadable ⇒ no txn at all) publishes
+# the sidecar with displaced_version=null (UNKNOWN) — the fail-closed
+# direction, and there is no in_flight to disagree with.
 if ! journal_open_txn "rollback" "$TO_VERSION"; then
     if [ "$JREAD" = "0" ]; then
         # §3.5.2 C-4/C-5: an UNREADABLE journal must NOT read as
