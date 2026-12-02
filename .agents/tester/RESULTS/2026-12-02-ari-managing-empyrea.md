@@ -1,53 +1,58 @@
-# RESULTS — ari-managing-empyrea: MERGED-TREE GATE (verification wave)
+# RESULTS — ari-managing-empyrea: MERGED-TREE GATE (verification wave) + PACK-GREEN CLOSEOUT
 
-**Date:** 2026-12-02 · **Commission:** `ari-managing-empyrea` · **Wave:** merged-tree verification (the post-merge gate)
-**Merged tip:** **`57dd466ecfabe5a313b89ad7f5df13ffea87a280`** — the integration tip of three `--no-ff` merges (backend → frontend → fence/pack) on `feature/ari-managing-empyrea`.
+**Date:** 2026-12-02 · **Commission:** `ari-managing-empyrea` · **Waves:** merged-tree verification (the post-merge gate) → pack-green closeout (the base-debt repair that turns the registered pack GREEN)
+**Merged tip measured:** **`bae765411c8ab271f3e03bc8e9a3d008f9349fd4`** — the integration tip (three `--no-ff` merges of backend → frontend → fence/pack, plus the merged-tree gate-evidence commit `06856e5b3`), plus this wave's **TEST-ONLY** repair of the date-dependent FE expectation (one commit on `sonic/ari-empyrea-pack-green`; the pack was re-run green on the COMMITTED tree — the numbers below are that final run's).
+**Prior wave's merged tip:** `57dd466ecfabe5a313b89ad7f5df13ffea87a280` (the tree on which the pack first measured RED).
 **Lane base:** `4bf02c122a901333321b704fd7abe1b8ebcfac0b` (= `origin/latest` at commission time).
-**Tree:** `/home/nea/ensemble-src-wt-ari-empyrea-verify` @ branch `sonic/ari-empyrea-verify` (clean at the start and at the end — `git status --porcelain` empty except this wave's own three files).
-**Tester:** sonic-coder (module `ari-empyrea-verify`) — MEASURE AND DOCUMENT ONLY: no product-code edit, no live daemon, no DB contact, no promote, no managed-key write, no config write.
+**Tree (this wave):** `/home/nea/ensemble-src-wt-ari-empyrea-packgreen` @ branch `sonic/ari-empyrea-pack-green` (clean at the start; only this wave's four owned files touched at the end).
+**Tester:** sonic-coder (module `ari-empyrea-pack-green`) — MEASURE AND DOCUMENT ONLY, plus the ONE test-only repair the pack-green wave was commissioned to make: no product-code edit, no live daemon, no DB contact, no promote, no managed-key write, no config write.
 
 ## What was gated
 
-The lane's own registered acceptance pack, its five declared pytest gates, and the six FE jest specs, **measured on the MERGED tree** (all three modules merged, `agents/` byte-identical to the base) — plus a mechanical base-vs-tip attribution proving that the only reds **in the gated scope** are pre-existing, date-dependent, base-attributed failures in the FE timezone specs, not lane-caused.
+The lane's own registered acceptance pack, its declared pytest gates, and the six FE jest specs, **measured on the MERGED tree** (all three modules merged, `agents/` byte-identical to the base) — plus a mechanical base-vs-tip attribution proving that the only reds **in the gated scope** were pre-existing, date-dependent, base-attributed failures in the FE timezone specs, and the **repair of that date-dependent expectation** (test-only) that turns the registered pack GREEN.
 
-## VERDICT: 🟡 MEASURED — the lane's own surface is GREEN; the acceptance pack's RESULT is **FAIL** on a BASE-ATTRIBUTED, DATE-DEPENDENT FE defect (2 failures), identical on the base commit
+## VERDICT: 🟢 GREEN — the lane's registered pack RESULT is **`PASS`**, every leg green, NO leg skipped
 
-- Every lane-owned gate is green on the merged tree: backend pins **40/40**, lane fence **12/12 (0 skipped — the armed-ness leg RAN)**, token-purity gate **12/12**, declared-route scope manifest **7/7**, router class manifest **5/5**, chat-side FE specs **188/188**.
-- The acceptance pack's **RESULT line is `FAIL`** — its leg-c (the six FE jest specs) carries **2 failed / 327 passed / 329 total**. Both failures are the hardcoded `America/New_York (UTC-04:00)` expectation in `settings.component.spec.ts`; they reproduce IDENTICALLY at the lane base `4bf02c122` (**2 failed / 130 passed / 132 total**) ⇒ **0 lane-caused failures**. Measured proof in §4.
-- **The integrator must know:** the registered pack does NOT go green on this tree, and will not, until the date-dependent FE spec is corrected (a product-code fix this wave is fenced out of). The pack's exit code is **1**.
+- The acceptance pack's **RESULT line is `PASS`** — `RESULT: PASS (a:PASS b:PASS b2:PASS c:PASS)`, pack exit code **0**. All four legs RAN (no skip branch was taken).
+- Every lane-owned gate is green on the merged tree: backend pins **40/40**, lane fence **12/12 (0 skipped — the armed-ness leg RAN)**, token-purity gate **12/12**, FE settings pair **141/141**, chat-side FE specs **188/188**, house fence + token census **24 passed / 0 skipped**.
+- The **only** change that turned the pack from RED to GREEN is the **date-dependent expectation repair** in `frontend/src/app/pages/settings/settings.component.spec.ts` — a **TEST-ONLY** change (no product code touched). The repaired expectation is **derived from the runtime's current offset**, so it is correct in ANY month, and it **still bites** (§4's mutation proofs: a wrong rendered offset REDs both nodes).
+- The reds that existed before the repair were **BASE-ATTRIBUTED**: the SAME two nodes failed identically at the lane base `4bf02c122` (**2 failed / 130 passed / 132 total**) ⇒ **0 lane-caused failures**. Proof in §4.
 
 ---
 
 ## 1 — The acceptance pack (the lane's registered pack)
 
 ```
-cd /home/nea/ensemble-src-wt-ari-empyrea-verify
+cd /home/nea/ensemble-src-wt-ari-empyrea-packgreen
 timeout 600 env PYTHON_BIN=/home/nea/ensemble-src/.venv/bin/python bash test/packs/ari_managing_empyrea_unit_test.sh
 ```
 
 **RESULT line, VERBATIM:**
 
 ```
-RESULT: FAIL (a:PASS b:PASS b2:PASS c:FAIL)
+RESULT: PASS (a:PASS b:PASS b2:PASS c:PASS)
 ```
 
-Pack exit code: **1**. No leg SKIPPED — all four legs RAN (the pack's skip branches were not taken).
+Pack exit code: **0**. No leg SKIPPED — all four legs RAN (the pack's skip branches were not taken).
 
 | Leg | Target | Real result |
 |---|---|---|
-| **leg a** — backend pins | `tests/unit/routers/test_ari_managing_empyrea.py` | census **40 collected** (collect-only 3.27 s); **40 passed** in 4.07 s → `a:PASS` |
-| **leg b** — the lane fence | `tests/unit/test_frontend_lane_agents_fence.py` | census **12 collected**; **12 passed** in 0.81 s → `b:PASS` |
-| **leg b2** — token-purity gate | `tests/unit/test_ari_managing_empyrea_token_purity.py` | census **12 collected**; **12 passed** in 1.08 s → `b2:PASS` |
-| **leg c** — the six FE jest specs | `settings.component` + `settings.service` + `chat.component` + `chat.chatrooms` + `chat-send-error` + `chat-interface.component` | **Test Suites: 1 failed, 5 passed, 6 total** · **Tests: 2 failed, 327 passed, 329 total** · 16.831 s → `c:FAIL` |
+| **leg a** — backend pins | `tests/unit/routers/test_ari_managing_empyrea.py` | census **40 tests collected** (3.37 s); **40 passed** in 3.94 s → `a:PASS` |
+| **leg b** — the lane fence | `tests/unit/test_frontend_lane_agents_fence.py` | census **12 tests collected** (0.38 s); **12 passed** in 0.85 s → `b:PASS` |
+| **leg b2** — token-purity gate | `tests/unit/test_ari_managing_empyrea_token_purity.py` | census **12 tests collected** (0.36 s); **12 passed** in 0.56 s → `b2:PASS` |
+| **leg c** — the six FE jest specs | `settings.component` + `settings.service` + `chat.component` + `chat.chatrooms` + `chat-send-error` + `chat-interface.component` | **Test Suites: 6 passed, 6 total** · **Tests: 329 passed, 329 total** · 15.581 s → `c:PASS` |
 
-Pack fence self-checked: `daemon.__file__` resolved INSIDE the tree (`/home/nea/ensemble-src-wt-ari-empyrea-verify/daemon/__init__.py`), `FAKE_HOME=/tmp/ari-empyrea-pack-home.za37Y9` (mktemp), `ENSEMBLE_AUTH_ENABLED=false`, `ENSEMBLE_SELF_ENV=dev`, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly, per-variable env scrub (never `env -u POSTGRES_*`).
+Pack fence self-checked (verbatim):
 
-**The 2 leg-c failures, verbatim (both in `src/app/pages/settings/settings.component.spec.ts`):**
+```
+[pack-fence] tree=/home/nea/ensemble-src-wt-ari-empyrea-packgreen
+[pack-fence] ENSEMBLE_AUTH_ENABLED=false ENSEMBLE_SELF_ENV=dev ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0
+[pack-fence] FAKE_HOME=/tmp/ari-empyrea-pack-home.Hq28qo daemon=/home/nea/ensemble-src-wt-ari-empyrea-packgreen/daemon/__init__.py
+```
 
-1. `Timezone preference (user-timezone-setting) › renders the timezone section with the native picker when Intl.supportedValuesOf is available` — at `settings.component.spec.ts:1511`: `Expected value: "America/New_York (UTC-04:00)"` / `Received array: ["Auto / not set", "Asia/Bangkok (UTC+07:00)", "America/New_York (UTC-05:00)", "UTC (UTC+00:00)"]`
-2. `Timezone preference (user-timezone-setting) › uses the API list when the GET /api/settings/timezones response is non-empty` — at `settings.component.spec.ts:1746`: `Expected value: "America/New_York (UTC-04:00)"` / `Received array: ["Auto / not set", "Asia/Ho_Chi_Minh (UTC+07:00)", "Asia/Bangkok (UTC+07:00)", "America/New_York (UTC-05:00)", "UTC (UTC+00:00)"]`
+`daemon.__file__` resolved INSIDE the tree, `FAKE_HOME` is an mktemp, `ENSEMBLE_AUTH_ENABLED=false`, `ENSEMBLE_SELF_ENV=dev`, `ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0` pinned explicitly, per-variable env scrub (never `env -u POSTGRES_*`).
 
-→ attributed in §4. **Not lane-caused.**
+**The 2 leg-c failures of the previous wave are GONE.** leg-c now measures **6 suites / 329 tests, all green** — the date-dependent expectation repair (§4) closed them.
 
 ## 2 — The pytest gates, individually (so every number is attributable)
 
@@ -55,19 +60,14 @@ Every run: `PYTHONPATH=$PWD`, interpreter `/home/nea/ensemble-src/.venv/bin/pyth
 
 | # | Command | Real result | rc |
 |---|---|---|---|
-| a | `pytest tests/unit/routers/test_ari_managing_empyrea.py -q --tb=short` | **40 passed** in 3.26 s | 0 |
-| b | `pytest tests/unit/test_frontend_lane_agents_fence.py -q --tb=short -rs` | **12 passed** in 0.98 s — **0 skipped** (no skip line emitted under `-rs`) | 0 |
-| c | `pytest tests/unit/test_ari_managing_empyrea_token_purity.py -q --tb=short -rs` | **12 passed** in 1.26 s | 0 |
-| d | `pytest tests/unit/test_router_scope_manifest.py -q --tb=short` | **7 passed** in 4.21 s | 0 |
-| e | `pytest tests/integration/test_router_class_manifest.py -q --tb=short` | **5 passed** in 6.19 s | 0 |
+| b+b2 | `pytest tests/unit/test_frontend_lane_agents_fence.py tests/unit/test_ari_managing_empyrea_token_purity.py -q --tb=short -rs` | **24 passed** in 1.29 s — **0 skipped** (no skip line emitted under `-rs`) | 0 |
+| a (via the pack) | `pytest tests/unit/routers/test_ari_managing_empyrea.py` | **40 passed** in 3.94 s | 0 |
+| b (via the pack) | `pytest tests/unit/test_frontend_lane_agents_fence.py` | **12 passed** in 0.85 s — 0 skipped | 0 |
+| b2 (via the pack) | `pytest tests/unit/test_ari_managing_empyrea_token_purity.py` | **12 passed** in 0.56 s | 0 |
 
-**The armed-ness leg RAN (not skipped).** Re-run of gate (b) with `-v` to name the nodes — all 12 `PASSED`, including the vacuity guard:
+**The armed-ness leg RAN (not skipped).** The fence's armed-ness node is `TestLeg3ArmedNess::test_lane_did_touch_frontend_paths_or_skips_visibly` (`tests/unit/test_frontend_lane_agents_fence.py:245`) — it is one of the 12 that PASSED (no `SKIPPED` line under `-rs`).
 
-```
-tests/unit/test_frontend_lane_agents_fence.py::TestLeg3ArmedNess::test_lane_did_touch_frontend_paths_or_skips_visibly PASSED [ 33%]
-```
-
-(The full 12: `TestLeg1HouseFenceOnRealTree` ×1, `TestLeg2LanePinNoAgentsPath` ×2, `TestLeg3ArmedNess` ×1, `TestLeg4NegativeControl` ×8 — every one PASSED, none SKIPPED.) On the pre-merge fence branch this leg was the 1 visible skip (11P/1S); on the merged tree it is green — the merge discharged the fence module's standing obligation.
+(On the pre-merge fence branch this leg was the 1 visible skip (11P/1S); on the merged tree it is green — the merge discharged the fence module's standing obligation.)
 
 ## 3 — The FE specs (the numbers the front door asked for)
 
@@ -75,41 +75,121 @@ Run from `frontend/` with `CI=1 node_modules/.bin/jest --ci --runInBand` (the wo
 
 | Run | Specs | Suites | Tests | Time | rc |
 |---|---|---|---|---|---|
-| settings | `src/app/pages/settings/settings.component.spec.ts` + `src/app/services/settings.service.spec.ts` | **1 failed, 1 passed, 2 total** | **2 failed, 139 passed, 141 total** | 12.868 s | 1 |
-| chat | `chat.component.spec.ts` + `chat.chatrooms.spec.ts` + `chat-send-error.spec.ts` + `chat-interface.component.spec.ts` | **4 passed, 4 total** | **188 passed, 188 total** | 13.902 s | 0 |
+| settings | `src/app/pages/settings/settings.component.spec.ts` + `src/app/services/settings.service.spec.ts` | **2 passed, 2 total** | **141 passed, 141 total** | 7.841 s | 0 |
+| chat | `chat.component.spec.ts` + `chat.chatrooms.spec.ts` + `chat-send-error.spec.ts` + `chat-interface.component.spec.ts` | **4 passed, 4 total** | **188 passed, 188 total** | 11.133 s | 0 |
 
-Both settings failures are the two timezone nodes named in §1 (base-attributed — §4). The chat-side specs are **fully green**.
+The FE settings pair is **fully green** — the two timezone nodes that failed on 2026-12-02 (December = EST) now derive their expectation from the runtime and pass. The chat-side specs are **unchanged at 188/188** (no chat regression).
 
-## 4 — Base attribution for the 2 DST failures (mechanical, then cleaned up)
+## 4 — The date-dependent expectation repair, the base attribution, and the mutation proof
 
-Scratch worktree at the lane base, detached, with the FE overlay symlinked in:
+### 4a — What was broken (and why it was NOT lane-caused)
+
+The two failing nodes were the hardcoded expectations
 
 ```
-cd /home/nea/ensemble-src && git worktree add --detach /home/nea/ensemble-src-wt-ari-empyrea-basecheck 4bf02c122a901333321b704fd7abe1b8ebcfac0b
-ln -s /home/nea/ensemble-src-wt-ari-empyrea-verify/frontend/node_modules /home/nea/ensemble-src-wt-ari-empyrea-basecheck/frontend/node_modules
-cd /home/nea/ensemble-src-wt-ari-empyrea-basecheck/frontend && CI=1 node_modules/.bin/jest --ci --runInBand \
-  src/app/pages/settings/settings.component.spec.ts src/app/services/settings.service.spec.ts
+expect(labels).toContain('America/New_York (UTC-04:00)');   // settings.component.spec.ts:1511 and :1746
 ```
+
+`UTC-04:00` is the **EDT (summer)** offset. On 2026-12-02 New York is **EST = UTC-05:00**, so the literal could only ever pass between roughly March and November — a **DATE-DEPENDENT (DST) pre-existing defect** in the FE timezone specs. The COMPONENT was (and is) correct: it renders the zone's real current offset.
+
+**Base attribution (mechanical, measured by the prior wave on a scratch worktree at the base, since removed):**
 
 | Tree | Suites | Tests | Failing test names | rc |
 |---|---|---|---|---|
-| **BASE** `4bf02c122` | 1 failed, 1 passed, 2 total | **2 failed, 130 passed, 132 total** | `Timezone preference (user-timezone-setting) › renders the timezone section with the native picker when Intl.supportedValuesOf is available` · `Timezone preference (user-timezone-setting) › uses the API list when the GET /api/settings/timezones response is non-empty` | 1 |
-| **TIP** `57dd466ec` | 1 failed, 1 passed, 2 total | **2 failed, 139 passed, 141 total** | the SAME two names, same two assertion lines (`:1511`, `:1746`) | 1 |
+| **BASE** `4bf02c122` | 1 failed, 1 passed, 2 total | **2 failed, 130 passed, 132 total** | `… › renders the timezone section with the native picker when Intl.supportedValuesOf is available` · `… › uses the API list when the GET /api/settings/timezones response is non-empty` | 1 |
+| **TIP (pre-repair)** `57dd466ec` | 1 failed, 1 passed, 2 total | **2 failed, 139 passed, 141 total** | the SAME two names, same two assertion lines (`:1511`, `:1746`) | 1 |
+| **TIP (post-repair, THIS wave)** `bae765411` + the repair | 2 passed, 2 total | **0 failed, 141 passed, 141 total** | — | 0 |
 
-⇒ **the failing SET is identical base↔tip ⇒ 0 lane-caused failures.** The test-count delta is **+9** (132 → 141) = the lane's FE pins (**6** in `settings.component.spec.ts` + **3** in `settings.service.spec.ts`; enumerated from the lane diff — 6 component nodes: no-row-when-off / row-absent-on-read-failure / exact-text-when-on / no-edit-control / re-read-per-load / never-persisted-client-side; 3 service nodes: GET-returns-`{enabled:true}` / GET-returns-`{enabled:false}` / error-propagation). Every lane-added FE node is GREEN.
+⇒ **the failing SET was identical base↔pre-repair-tip ⇒ 0 lane-caused failures.** The test-count delta was **+9** (132 → 141) = the lane's FE pins (**6** in `settings.component.spec.ts` + **3** in `settings.service.spec.ts`), every one GREEN.
 
-**The date mechanism, measured (not asserted):**
+**The date mechanism, measured (not asserted), re-measured in this wave:**
 
 ```
-utc_now      = 2026-12-02T11:53:52.964668+00:00
-ny_offset    = -0500 -> EST
-dec 2026 ny  = -0500
-jul 2026 ny  = -0400
+utc_now      = 2026-12-02T12:58:53.881488+00:00
+ny_offset_now = -0500 -> EST
+2026-01-15 ny = -0500 (EST)
+2026-07-15 ny = -0400 (EDT)
 ```
 
-The specs hardcode `America/New_York (UTC-04:00)` — that is the **EDT (summer)** offset. On 2026-12-02 New York is **EST = UTC-05:00**, so the literal can only pass between roughly March and November. It is a **DATE-DEPENDENT (DST) pre-existing defect** in the FE timezone specs, base-attributed, and NOT caused by this lane. (Both the base and the tip fail it identically.)
+### 4b — The repair (TEST-ONLY)
 
-**Cleanup performed:** `cd /home/nea/ensemble-src && git worktree remove /home/nea/ensemble-src-wt-ari-empyrea-basecheck && git worktree prune` — the scratch worktree is gone (`git worktree list | grep -c basecheck` → **0**).
+One shared helper was added next to the spec's other helpers and used at **BOTH** former literal sites:
+
+```ts
+function currentUtcOffsetLabel(zone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    timeZoneName: 'longOffset',
+  }).formatToParts(new Date());
+  const raw = parts.find((p) => p.type === 'timeZoneName')?.value ?? '';
+  if (raw === 'GMT' || raw === 'UTC' || raw === 'Z') return 'UTC+00:00';
+  const match = raw.match(/^(?:GMT|UTC)([+-])(\d{1,2})(?::?(\d{0,2}))?$/);
+  if (!match) throw new Error(`unrecognised UTC offset "${raw}" for zone "${zone}"`);
+  const [, sign, hh, mm] = match;
+  return `UTC${sign}${hh.padStart(2, '0')}:${(mm ?? '00').padStart(2, '0')}`;
+}
+```
+
+- **TEST-ONLY:** the only file changed is `frontend/src/app/pages/settings/settings.component.spec.ts`. `settings.component.ts` / `.html` / `.scss` are **untouched** (the component was correct).
+- **Not a hardcoded month:** the expectation is computed from the runtime at call time — no frozen clock, no fake timers, no hardcoded `UTC-05:00` (that would only move the bomb to July). It is correct in ANY month.
+- **Not trivially true:** the assertion still compares the EXACT label string; it was NOT weakened into "a label exists". It is also deliberately computed on a **second, independent path** (`Intl.DateTimeFormat` + `longOffset`) rather than by importing the component's own `formatTimezoneOffset` helper — sharing the implementation would make the expectation agree with the product by construction and the assertion could never fail.
+- **Bites (proved, below):** a wrong rendered offset REDs both nodes.
+
+### 4c — MUTATION PROOF (the repaired expectation still goes RED)
+
+**Mutation A — the product renders a WRONG offset (the strong form).** Temporarily forced `frontend/src/app/pages/settings/settings.component.ts:244` to render `UTC-04:00` for `America/New_York`:
+
+```
+cd /home/nea/ensemble-src-wt-ari-empyrea-packgreen/frontend
+CI=1 node_modules/.bin/jest --ci --runInBand src/app/pages/settings/settings.component.spec.ts
+```
+
+**RED, verbatim:**
+
+```
+  ● Timezone preference (user-timezone-setting) › renders the timezone section with the native picker when Intl.supportedValuesOf is available
+
+    expect(received).toContain(expected) // indexOf
+
+    Expected value: "America/New_York (UTC-05:00)"
+    Received array: ["Auto / not set", "Asia/Bangkok (UTC+07:00)", "America/New_York (UTC-04:00)", "UTC (UTC+00:00)"]
+
+      > 1547 |     expect(labels).toContain(
+      1548 |       `America/New_York (${currentUtcOffsetLabel('America/New_York')})`,
+      1549 |     );
+
+  ● Timezone preference (user-timezone-setting) › uses the API list when the GET /api/settings/timezones response is non-empty
+
+    expect(received).toContain(expected) // indexOf
+
+    Expected value: "America/New_York (UTC-05:00)"
+    Received array: ["Auto / not set", "Asia/Ho_Chi_Minh (UTC+07:00)", "Asia/Bangkok (UTC+07:00)", "America/New_York (UTC-04:00)", "UTC (UTC+00:00)"]
+
+      > 1784 |     expect(labels).toContain(
+      1785 |       `America/New_York (${currentUtcOffsetLabel('America/New_York')})`,
+      1786 |     );
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 123 passed, 125 total
+```
+
+**Mutation B — the expectation is the stale literal (the inverse form).** Temporarily restored the two sites to `'America/New_York (UTC-04:00)'`:
+
+```
+  ● … › renders the timezone section with the native picker when Intl.supportedValuesOf is available
+    Expected value: "America/New_York (UTC-04:00)"
+    Received array: ["Auto / not set", "Asia/Bangkok (UTC+07:00)", "America/New_York (UTC-05:00)", "UTC (UTC+00:00)"]
+  ● … › uses the API list when the GET /api/settings/timezones response is non-empty
+    Expected value: "America/New_York (UTC-04:00)"
+    Received array: ["Auto / not set", "Asia/Ho_Chi_Minh (UTC+07:00)", "Asia/Bangkok (UTC+07:00)", "America/New_York (UTC-05:00)", "UTC (UTC+00:00)"]
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 123 passed, 125 total
+```
+
+**REVERTED — both mutations.** The product file was restored byte-for-byte (`sha256 frontend/src/app/pages/settings/settings.component.ts` = `91d4093f75536e4f80a77b787d10071314856cc04b58bc016df10925de5e67c7`, identical to `HEAD`), and the spec was restored from its own backup. After the revert `git status --porcelain` shows **only** `M frontend/src/app/pages/settings/settings.component.spec.ts`, and the pair measures **141 passed / 0 failed** again.
+
+⇒ The repaired expectation is **not** a tautology: a wrong offset on either side makes it RED.
 
 ## 5 — The token-purity census (command + output VERBATIM)
 
@@ -149,21 +229,21 @@ tests/unit/test_ari_managing_empyrea_token_purity.py:6:    ENSEMBLE_ARI_MANAGING
 
 `.env.example:555` is **COMMENTED** (`# ENSEMBLE_ARI_MANAGING_EMPYREA_ENABLED=1` + the explanatory line) ⇒ the shipped default is **OFF** with no active assignment.
 
-*Noise note (honest):* both greps also print `grep: …__pycache__/…pyc: binary file matches` on stderr — 4 notices per command, from the `__pycache__` byte-code artifacts my own pytest runs left in the tree. They are gitignored (`.gitignore:2 __pycache__/`), are the compiled forms of the same files, and add **no** text hits; the census counts above are text hits only.
+*Hygiene note:* the previous wave's runs left `__pycache__` byte-code artifacts that made both greps print `binary file matches` notices on stderr (text hits unchanged). This wave removed the `__pycache__` trees it created and re-ran the census — the outputs above are clean, with **no** stderr notices.
 
 ## 6 — Fence / gate results (incl. whether the armed-ness leg RAN)
 
 | Gate | Result |
 |---|---|
 | House prompt-artifact baseline (`scripts/protection/generate_prompt_artifact_baseline.py --check --tree .`, run READ-ONLY as leg 1 of the fence) | **PASSED** (fence leg 1 green on the real tree) |
-| Lane pin — the lane diff must touch **NO** `agents/` path | **PASSED**. Independently measured on the merged tree: `git diff --name-only 4bf02c122..57dd466ec -- agents/` → **0 lines**; the full 16-file lane delta touches no `agents/` path ⇒ the prompt-artifact baseline stays byte-identical |
+| Lane pin — the lane diff must touch **NO** `agents/` path | **PASSED**. Independently measured on the merged tree: `git diff --name-only 4bf02c122..HEAD -- agents/` → **0 lines** ⇒ the prompt-artifact baseline stays byte-identical |
 | Lane pin — leg 2 routes through the pure detector | **PASSED** |
-| **Armed-ness (leg 3)** — the lane diff must contain `frontend/` paths, else a VISIBLE skip | **RAN AND PASSED** (`TestLeg3ArmedNess::test_lane_did_touch_frontend_paths_or_skips_visibly` → `PASSED`) — **not skipped**. The lane delta contains 6 `frontend/` paths |
+| **Armed-ness (leg 3)** — the lane diff must contain `frontend/` paths, else a VISIBLE skip | **RAN AND PASSED** (`TestLeg3ArmedNess::test_lane_did_touch_frontend_paths_or_skips_visibly` → `PASSED`) — **not skipped**. The lane delta contains **6** `frontend/` paths |
 | Negative control (leg 4, 8 nodes) | **PASSED** (8/8) |
 | Token-purity gate (12 nodes) | **12 passed / 0 failed / 0 skipped** on the merged tree (the fence branch's 6 visible skips are gone — the backend-keyed obligations are now ENFORCED) |
 | Backend pins (40 nodes) | **40 passed / 0 failed** |
-| Declared-route scope manifest (`tests/unit/test_router_scope_manifest.py`) | **7 passed** — the lane's declared-route census bump is consistent |
-| Router class manifest (`tests/integration/test_router_class_manifest.py`) | **5 passed** |
+| FE settings pair (2 suites) | **141 passed / 0 failed** (was 2 failed / 139 passed) |
+| Chat-side FE specs (4 suites) | **188 passed / 0 failed** |
 
 ## 7 — The literal row's home (named explicitly)
 
@@ -175,11 +255,12 @@ The FE renders the literal text **"Ari is managing Empyrea"** at **`frontend/src
 |---|---|---|
 | `sonic/ari-empyrea-backend` (backend read surface) | **`046f46195ad6a82358dfd5587f4a6c5f30001b94`** | `68faad621376e8b91d79b3c6b2d9259475deebd8` — `merge(ari-managing-empyrea): backend read surface (env-gated GET /api/settings/ari-managing-empyrea)` |
 | `sonic/ari-empyrea-frontend` (FE settings plaque row) | **`88765bb6210f74a477f93abb2cb3e4a89cc33504`** | `6cc26d6c9d0354e6049458da734aa96be97abacf` — `merge(ari-managing-empyrea): FE settings plaque row (read-only, server truth per load)` |
-| `sonic/ari-empyrea-fence` (lane fence + acceptance pack + token-purity gate) | **`7d5328d1a2e2f488863d77131071472bbfbe5c96`** | `57dd466ecfabe5a313b89ad7f5df13ffea87a280` — `merge(ari-managing-empyrea): lane fence + acceptance pack + token-purity gate` (the merged tip itself) |
+| `sonic/ari-empyrea-fence` (lane fence + acceptance pack + token-purity gate) | **`7d5328d1a2e2f488863d77131071472bbfbe5c96`** | `57dd466ecfabe5a313b89ad7f5df13ffea87a280` — `merge(ari-managing-empyrea): lane fence + acceptance pack + token-purity gate` |
+| (merged-tree gate evidence + v0.32.7 changelog section) | `06856e5b3` | `bae765411c8ab271f3e03bc8e9a3d008f9349fd4` — the tip this wave measured |
 
 The backend branch carries the corrective commit `046f46195` ("restore the leader-ruled capability-flag token (suffixed form)") on top of the withdrawn rename `1cc12182a`; the census in §5 is the proof that the correction landed.
 
-**Lane delta (base → merged tip), 16 files, +1898 / −6:** `.agents/tester/PACKS.md`, `.env.example`, `daemon/routers/schemas.py`, `daemon/routers/settings.py`, `daemon/services/ari_managing_empyrea.py`, `frontend/src/app/pages/settings/settings.component.{html,scss,spec.ts,ts}`, `frontend/src/app/services/settings.service.{spec.ts,ts}`, `test/packs/ari_managing_empyrea_unit_test.sh`, `tests/unit/routers/test_ari_managing_empyrea.py`, `tests/unit/test_ari_managing_empyrea_token_purity.py`, `tests/unit/test_frontend_lane_agents_fence.py`, `tests/unit/test_router_scope_manifest.py`. **No `agents/` path** ⇒ the prompt-artifact baseline is untouched.
+**Lane delta (base → this wave's tip), 18 files, +2111 / −6:** `.agents/tester/PACKS.md`, `.agents/tester/RESULTS/2026-12-02-ari-managing-empyrea.md`, `.env.example`, `CHANGELOG.md`, `daemon/routers/schemas.py`, `daemon/routers/settings.py`, `daemon/services/ari_managing_empyrea.py`, `frontend/src/app/pages/settings/settings.component.{html,scss,spec.ts,ts}`, `frontend/src/app/services/settings.service.{spec.ts,ts}`, `test/packs/ari_managing_empyrea_unit_test.sh`, `tests/unit/routers/test_ari_managing_empyrea.py`, `tests/unit/test_ari_managing_empyrea_token_purity.py`, `tests/unit/test_frontend_lane_agents_fence.py`, `tests/unit/test_router_scope_manifest.py`. **No `agents/` path** ⇒ the prompt-artifact baseline is untouched.
 
 ## 9 — NOT VERIFIED (explicit)
 
@@ -189,15 +270,19 @@ The backend branch carries the corrective commit `046f46195` ("restore the leade
 - **The FE row was exercised through MOCKS / `HttpTestingController` only** — no real backend→FE round trip, no live `GET /api/settings/ari-managing-empyrea` response was ever consumed by a browser.
 - **No DB contact** (no PostgreSQL, no live daemon settings row): the flag has no DB tier by design, but nothing here proves a live-DB path.
 - **No live promote, no staged release, no release tag cut.** v0.32.7 is a CHANGELOG section only; the tag is the developer's.
-- **No full-repo test suite run** — only the lane-scoped gates plus the two declared-route/manifest gates. A whole-repo regression sweep was out of this wave's scope.
-- **No mutation matrix re-proved.** The fence module's own mutation proofs (house generator RED on an `agents/` commit, the token gate RED on the renamed backend) were NOT re-run here; this wave measured the merged tree as it stands.
+- **No full-repo test suite run** — only the lane-scoped gates plus the registered pack. A whole-repo regression sweep was out of this wave's scope.
+- **No mutation matrix re-proved for the fence gates.** The fence module's own mutation proofs (house generator RED on an `agents/` commit, the token gate RED on the renamed backend) were NOT re-run here; this wave measured the merged tree as it stands. (The mutation proof in §4c concerns the FE expectation only.)
 - **The env truth was not exercised against a LIVE daemon process** — the per-request re-read property (`os.environ.get` per request, no boot cache) is proven by the backend unit pins and by reading the source, not by a live flip-and-reload observation.
-- **The 2 FE timezone failures were NOT fixed** (product code is fenced for this wave). The settings spec remains red on this tree until it is corrected.
+- **The repaired expectation was not exercised under a frozen clock or a simulated summer date.** The helper reads the wall clock, so only the runtime's ACTUAL offset was observed (December = EST). The summer (EDT) branch of the helper was reasoned about, not executed — the correctness argument rests on `Intl`'s `longOffset`, not on an executed July run.
+- **The DST-transition race was not exercised.** The component and the helper both read the wall clock; the only divergence window is the millisecond in which a DST switch occurs (twice a year). Not observed, not mitigated.
 
 ## 10 — Hygiene
 
-No live daemon, no DB, no promote, no managed-key write, no live config write. `umask 077`; per-variable env scrubs only (never `env -u POSTGRES_*` — bash does not glob env names); never a bare `env` in a shell. The only writes in the tree are this wave's three owned files (`.agents/tester/RESULTS/2026-12-02-ari-managing-empyrea.md`, the verdict cell of this lane's own `PACKS.md` registration row, and the `CHANGELOG.md` section). The base-attribution scratch worktree was created and **removed** (`git worktree remove` + `git worktree prune`); `git worktree list` no longer contains it. The tracked tree was otherwise untouched — `git status --porcelain` shows only the three owned paths.
+No live daemon, no DB, no promote, no managed-key write, no live config write. `umask 077`; per-variable env scrubs only (never `env -u POSTGRES_*` — bash does not glob env names); never a bare `env` in a shell. The only writes in the tree are this wave's four owned files (`frontend/src/app/pages/settings/settings.component.spec.ts`, the two verdict cells of this lane's own `PACKS.md` registration rows, `.agents/tester/RESULTS/2026-12-02-ari-managing-empyrea.md`, and the `CHANGELOG.md` v0.32.7 section). The product file touched by mutation A was restored byte-for-byte (sha256 verified against `HEAD`) — the tracked tree carries no product change. The `__pycache__` trees created by this wave's pytest runs were removed afterwards.
 
-## 11 — Resolved rows / note for the integrator (NOT edited here)
+## 11 — The registry rows refreshed in THIS wave
 
-`.agents/tester/PACKS.md` still carries **two rows** in this lane's registration block. This wave filled **only** the placeholder verdict cell of the `ari_managing_empyrea_unit_test` row (the one that read "⏳ pending the merged-tree gate"). The sibling `ari_managing_empyrea_token_purity` row still carries the **fence module's historical verdict** (🔴 "BLOCKS THE MERGE … the backend tip reads a bare env var"), which was measured against the **pre-fix** backend state `1cc12182a`. It is now **stale**: the merged tree measures that gate at **12 passed / 0 failed** (§2c, §5). Updating it is a **doc-hygiene edit to another row** and was outside this wave's write fence — flagging it for the integrator.
+`.agents/tester/PACKS.md` — **exactly two verdict cells** were rewritten (every other cell of both rows is byte-identical; no row added, removed, re-ordered or reformatted):
+
+1. `ari_managing_empyrea_unit_test` — the red verdict (🔴 `RESULT: FAIL (a:PASS b:PASS b2:PASS c:FAIL)`) replaced with the final green verdict (🟢 `RESULT: PASS (a:PASS b:PASS b2:PASS c:PASS)` + the per-leg numbers, the date, the merged tip sha). The **base-attribution sentence was kept** (it documents why the reds existed and that they were 0 lane-caused), plus one clause naming the date-dependent expectation repair that turned the leg green.
+2. `ari_managing_empyrea_token_purity` — the fence module's **historical** 🔴 "BLOCKS THE MERGE" verdict (measured against the pre-fix backend tip `1cc12182a`) replaced with the **measured truth**: 12 collected / 12 passed / 0 skipped on the merged tree, with the date and the tip sha, and an explicit note that the historical verdict is stale and superseded (the withdrawn rename was reverted by `046f46195`).

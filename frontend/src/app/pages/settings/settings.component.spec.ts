@@ -1448,6 +1448,42 @@ function restoreIntlSupportedValuesOf(mock: jest.Mock | null): void {
   intlAny.supportedValuesOf = mock as unknown as SupportedValuesOfFn;
 }
 
+/**
+ * The CURRENT UTC offset of an IANA zone, rendered in the picker's label
+ * form ("UTC-05:00", "UTC+07:00", "UTC+00:00").
+ *
+ * WHY THIS IS DERIVED AND NOT LITERAL: a zone's offset is DATE-DEPENDENT.
+ * `America/New_York` is `UTC-04:00` under EDT (summer) and `UTC-05:00`
+ * under EST (winter), so a hardcoded literal is a date bomb that only
+ * passes between roughly March and November. Deriving the expectation from
+ * the runtime keeps the assertion correct in ANY month, with no frozen
+ * clock and no fake timers.
+ *
+ * WHY IT IS NOT THE COMPONENT'S OWN HELPER: the expectation is computed on
+ * a SECOND, independent path (`Intl.DateTimeFormat` + `longOffset`) rather
+ * than by importing `formatTimezoneOffset` from `utils/timezone-format`.
+ * If the product rendered a wrong offset (or its normalizer drifted), the
+ * assertion must be able to FAIL — sharing the implementation would make
+ * the expectation agree with the product by construction.
+ *
+ * (Both the component and this helper read the wall clock, so the only
+ * divergence window is the millisecond in which a DST switch happens.)
+ */
+function currentUtcOffsetLabel(zone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    timeZoneName: 'longOffset',
+  }).formatToParts(new Date());
+  const raw = parts.find((p) => p.type === 'timeZoneName')?.value ?? '';
+  if (raw === 'GMT' || raw === 'UTC' || raw === 'Z') return 'UTC+00:00';
+  const match = raw.match(/^(?:GMT|UTC)([+-])(\d{1,2})(?::?(\d{0,2}))?$/);
+  if (!match) {
+    throw new Error(`unrecognised UTC offset "${raw}" for zone "${zone}"`);
+  }
+  const [, sign, hh, mm] = match;
+  return `UTC${sign}${hh.padStart(2, '0')}:${(mm ?? '00').padStart(2, '0')}`;
+}
+
 describe('Timezone preference (user-timezone-setting)', () => {
   let service: TimezoneTestBedService;
   let workspaceService: TimezoneTestBedWorkspaceService;
@@ -1508,7 +1544,9 @@ describe('Timezone preference (user-timezone-setting)', () => {
     // normalizes to ±HH:MM. Verify the labels include both the IANA name
     // and a non-empty offset.
     expect(labels).toContain('Asia/Bangkok (UTC+07:00)');
-    expect(labels).toContain('America/New_York (UTC-04:00)');
+    expect(labels).toContain(
+      `America/New_York (${currentUtcOffsetLabel('America/New_York')})`,
+    );
     expect(labels).toContain('UTC (UTC+00:00)');
 
     // The Auto sentinel is the first option in the list.
@@ -1743,7 +1781,9 @@ describe('Timezone preference (user-timezone-setting)', () => {
     // rendered with the standard "<zone> (UTC±HH:MM)" label.
     expect(labels).toContain('Asia/Ho_Chi_Minh (UTC+07:00)');
     expect(labels).toContain('Asia/Bangkok (UTC+07:00)');
-    expect(labels).toContain('America/New_York (UTC-04:00)');
+    expect(labels).toContain(
+      `America/New_York (${currentUtcOffsetLabel('America/New_York')})`,
+    );
     expect(labels).toContain('UTC (UTC+00:00)');
     // Picker is shown (the API list was non-empty).
     expect(component.isTzNativeSupported()).toBe(true);
