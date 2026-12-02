@@ -4,7 +4,12 @@ import {
   HttpTestingController,
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
-import { SettingsService, LanguagePreference, TimezonePreference } from './settings.service';
+import {
+  SettingsService,
+  LanguagePreference,
+  TimezonePreference,
+  AriManagingEmpyreaResponse,
+} from './settings.service';
 
 describe('SettingsService', () => {
   let service: SettingsService;
@@ -216,6 +221,57 @@ describe('SettingsService', () => {
         status: 422,
         statusText: 'Unprocessable Entity',
       });
+    });
+  });
+
+  describe('getAriManagingEmpyrea', () => {
+    it('should send GET to /api/settings/ari-managing-empyrea and return { enabled: true }', (done) => {
+      const mockResponse: AriManagingEmpyreaResponse = { enabled: true };
+
+      service.getAriManagingEmpyrea().subscribe({
+        next: (result) => {
+          expect(result).toEqual(mockResponse);
+          expect(result.enabled).toBe(true);
+          done();
+        },
+        error: done.fail,
+      });
+
+      const req = httpTesting.expectOne('/api/settings/ari-managing-empyrea');
+      expect(req.request.method).toBe('GET');
+      expect(req.request.body).toBeNull();
+      req.flush(mockResponse);
+    });
+
+    it('should return { enabled: false } when the server says the flag is off', (done) => {
+      const mockResponse: AriManagingEmpyreaResponse = { enabled: false };
+
+      service.getAriManagingEmpyrea().subscribe({
+        next: (result) => {
+          expect(result).toEqual(mockResponse);
+          expect(result.enabled).toBe(false);
+          done();
+        },
+        error: done.fail,
+      });
+
+      const req = httpTesting.expectOne('/api/settings/ari-managing-empyrea');
+      expect(req.request.method).toBe('GET');
+      req.flush(mockResponse);
+    });
+
+    it('should propagate backend errors (the FE keeps the row absent)', (done) => {
+      service.getAriManagingEmpyrea().subscribe({
+        next: () => done.fail('expected error'),
+        error: (err) => {
+          expect(err.status).toBe(500);
+          done();
+        },
+      });
+
+      const req = httpTesting.expectOne('/api/settings/ari-managing-empyrea');
+      expect(req.request.method).toBe('GET');
+      req.flush('Server error', { status: 500, statusText: 'Server Error' });
     });
   });
 

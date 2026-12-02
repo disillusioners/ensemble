@@ -141,6 +141,18 @@ export class SettingsComponent implements OnInit, OnDestroy {
   /** Post-action notes per key ("Saved — …" / "Override cleared — …"). */
   readonly daemonNotes = signal<Record<string, string>>({});
 
+  // ── "Ari is managing Empyrea" (read-only server truth) ────────────
+  //
+  // A READ-ONLY informational row. Default OFF ⇒ the row is ABSENT
+  // from the DOM until the server says ON (no heading, no greyed-out
+  // placeholder — nothing is rendered at all while the flag is off).
+  //
+  // NO client-side cache: the value is never written to localStorage,
+  // sessionStorage or any in-memory store — every page load re-reads
+  // the server, so a stale client can never keep showing "on" after
+  // the flag goes off.
+  readonly ariManagingEmpyreaEnabled = signal<boolean>(false);
+
   // ── Timezone preference (user-timezone-setting feature) ───────────
   //
   // Mirrors the language preference flow (loadFromStorage → API seed
@@ -280,6 +292,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
     this.loadTimezoneFromApi();
     this.loadTimezoneOptionsFromApi();
     this.loadDaemonSettings();
+    this.loadAriManagingEmpyrea();
   }
 
   ngOnDestroy(): void {
@@ -949,6 +962,34 @@ export class SettingsComponent implements OnInit, OnDestroy {
           duration: 5000,
           panelClass: 'error-snackbar',
         });
+      },
+    });
+  }
+
+  // ──────── "Ari is managing Empyrea" (read-only server truth) ────────
+
+  /**
+   * Fetch the read-only "Ari is managing Empyrea" flag from
+   * ``GET /api/settings/ari-managing-empyrea``.
+   *
+   * Server truth on EVERY page load — the value is never cached
+   * client-side (no localStorage / sessionStorage / in-memory memo),
+   * so a stale client can never keep showing "on" after the flag goes
+   * off.
+   *
+   * Error path: the signal stays false, so the row stays ABSENT, and
+   * NO snackbar is opened. This is a missing OPTIONAL read surface —
+   * it must not nag the user; absence is the safe default, and failing
+   * closed on the read is the honest rendering of "unknown".
+   */
+  private loadAriManagingEmpyrea(): void {
+    this.settingsService.getAriManagingEmpyrea().subscribe({
+      next: (resp) => {
+        this.ariManagingEmpyreaEnabled.set(resp?.enabled === true);
+      },
+      error: () => {
+        // Fail closed: the flag stays OFF (row absent). Deliberately
+        // silent — see the docstring above.
       },
     });
   }

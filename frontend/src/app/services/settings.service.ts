@@ -104,6 +104,19 @@ export interface DaemonSettingsResponse {
 }
 
 /**
+ * Mirror of the daemon's ``GET /api/settings/ari-managing-empyrea``
+ * contract (``{ enabled: boolean }``) — the read-only server truth for
+ * the "Ari is managing Empyrea" row.
+ *
+ * The wire contract carries ONLY the boolean; the display string is FE
+ * owned. The endpoint is READ-ONLY by contract: there is no
+ * PUT/POST/DELETE for this flag, the FE never writes it.
+ */
+export interface AriManagingEmpyreaResponse {
+  enabled: boolean;
+}
+
+/**
  * Mirror of the P2-frozen ``DaemonSettingUpdate`` — PUT
  * ``/api/settings/daemon/{key}`` request body. ``value`` is typed per
  * the managed key at v1 (int; registry constraint e.g. ge=1).
@@ -254,6 +267,21 @@ export class SettingsService {
    */
   getDaemonSettings(): Observable<DaemonSettingsResponse> {
     return this.http.get<DaemonSettingsResponse>('/api/settings/daemon');
+  }
+
+  /**
+   * GET /api/settings/ari-managing-empyrea
+   * Read-only server truth for the "Ari is managing Empyrea" row on the
+   * settings page. The daemon owns the endpoint; the FE owns the
+   * display string.
+   *
+   * There is deliberately NO write method for this flag — the FE never
+   * flips it, so there is no PUT/POST/DELETE counterpart here.
+   */
+  getAriManagingEmpyrea(): Observable<AriManagingEmpyreaResponse> {
+    return this.http.get<AriManagingEmpyreaResponse>(
+      '/api/settings/ari-managing-empyrea',
+    );
   }
 
   /**
