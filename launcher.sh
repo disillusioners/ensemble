@@ -3549,9 +3549,16 @@ _js_rollback_in_list() {
 # OUTRANKS a non-numeric one at the same position; FEWER fields is SMALLER
 # when all the shared fields are equal (v0.32.10 > v0.32.9; v1.2 < v1.2.3).
 # VECTORIZED awk (no per-character loop) — the same program as lib.sh's
-# twin, so the two lanes cannot drift.
+# twin, run under the SAME LC_ALL=C pin (lib.sh's _rollback_version_cmp
+# pins it too).  WHY: awk is locale-sensitive where this program looks —
+# length() counts CHARACTERS under a UTF-8 locale, BYTES under C, and
+# POSIX-mode awk orders strings by locale collation, not bytes (gawk 5.2.1,
+# measured: "B" > "a" under en_US.utf8 in --posix).  Unpinned, a localized
+# or POSIXLY_CORRECT shell could order or measure the same two fields
+# differently in the two lanes; pinned, both compare identically in any
+# locale and cannot drift.
 _js_rollback_version_cmp() {
-    _RC_V1="$1" _RC_V2="$2" _js_run_bounded 3 -- awk '
+    _RC_V1="$1" _RC_V2="$2" LC_ALL=C _js_run_bounded 3 -- awk '
         BEGIN {
             n1 = split(ENVIRON["_RC_V1"], a, ".")
             n2 = split(ENVIRON["_RC_V2"], b, ".")
