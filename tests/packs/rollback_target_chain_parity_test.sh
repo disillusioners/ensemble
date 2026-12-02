@@ -134,6 +134,69 @@ else
         "UNDER" "$PY_DIVE"
 fi
 
+# ── THE DERIVE-ARCH LEG (upgrade-journal-tearproof round 2, B9/B1): the
+# archive→facts GRAMMAR parity.  The case rows below feed the three
+# RESOLVERS a PRE-DERIVED `arch` facts JSON — they never run the archive→
+# facts DERIVATION, so a grammar divergence between the two derivations was
+# never comparable.  The `# @derive-arch` rows in the TSV (skipped by the
+# case parser: they begin with `#`) are consumed HERE: each row's history
+# row is written to a one-row archive under a fake INSTALL_DIR; the LIVE
+# shell derivation (lib.sh journal_archive_facts — the path rollback.sh
+# runs) and the python REFERENCE ORACLE (upgrade_journal._derive_archive_
+# facts) are run on the SAME row and BOTH must equal the row's expected
+# facts.  Nothing tracked is written; no fixtures, no mutation legs.
+# Isolated run:   RDP_ONLY=derive bash tests/packs/rollback_target_chain_parity_test.sh
+DERIVE_ARCH_TS="2026-12-01T00:00:00Z"
+DERIVE_ARCH_FILE="2026-12-01T000000Z.json"
+_jnorm() {
+    "$PYVENV" -c 'import json, sys; print(json.dumps(json.loads(sys.argv[1]), sort_keys=True, separators=(",", ":")))' "$1" 2>/dev/null
+}
+derive_arch_leg() {
+    local scratch rows name event detail expected n=0 rows_json got_shell got_py exp
+    scratch="$(mktemp -d -t d5derive-arch.XXXXXX.$$)"
+    rows="$scratch/rows.tsv"
+    awk -F'\t' '$1 == "# @derive-arch" { print $2 "\t" $3 "\t" $4 "\t" $5 }' "$TSV" > "$rows"
+    while IFS="$(printf "\t")" read -r name event detail expected; do
+        [ -n "$name" ] || continue
+        n=$((n + 1))
+        rows_json="$("$PYVENV" -c 'import json, sys; print(json.dumps([{"ts": sys.argv[1], "event": sys.argv[2], "detail": sys.argv[3]}]))' \
+            "$DERIVE_ARCH_TS" "$event" "$detail")"
+        mkdir -p "$scratch/$n/releases/journal-history"
+        printf '%s\n' "$rows_json" > "$scratch/$n/releases/journal-history/$DERIVE_ARCH_FILE"
+        got_shell="$(INSTALL_DIR="$scratch/$n" ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 timeout 60 bash -c '
+            . "$1" >/dev/null 2>&1
+            journal_archive_facts
+        ' _ "$LIBSH" 2>/dev/null)"
+        got_py="$(cd "$REPO_ROOT" && timeout 60 "$PYVENV" -c '
+import json, sys
+sys.path.insert(0, ".")
+from daemon.tools.upgrade_journal import _derive_archive_facts
+print(json.dumps(_derive_archive_facts(json.loads(sys.argv[1])), sort_keys=True, separators=(",", ":")))
+' "$rows_json" 2>/dev/null)"
+        exp="$(_jnorm "$expected")"
+        assert_eq "derive-arch $name: the LIVE shell grammar derives the expected facts" \
+            "$exp" "$(_jnorm "$got_shell")"
+        assert_eq "derive-arch $name: the python ORACLE derives the same facts" \
+            "$exp" "$(_jnorm "$got_py")"
+    done < "$rows"
+    rm -rf "$scratch"
+    assert_eq "derive-arch: the TSV carries the round-2 grammar rows (>= 5)" "1" \
+        "$([ "$n" -ge 5 ] && printf 1 || printf 0)"
+}
+
+if [ "${RDP_ONLY:-}" = "derive" ]; then
+    section "DERIVE-ARCH: archive→facts grammar parity (shell LIVE vs python ORACLE)"
+    derive_arch_leg
+    printf '\n== summary (RDP_ONLY=derive) ==\n'
+    printf 'PASS=%s FAIL=%s\n' "$PASS" "$FAIL"
+    if [ "$FAIL" -gt 0 ]; then
+        printf 'FAILED:%s\n' "$FAILED_TESTS"
+        exit 1
+    fi
+    printf '=== DERIVE-ARCH LEG PASSED ===\n'
+    exit 0
+fi
+
 # ── the fixture: a releases dir with every version the TSV names ──────────
 FIX="$(mktemp -d -t d5parity-scratch.XXXXXX.$$)"
 # SLICE 2b (leader binding + dispatcher item 3): the traps exist ONLY to

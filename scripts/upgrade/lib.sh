@@ -4000,8 +4000,22 @@ journal_is_quarantined_or_unknown() {
 # archive (plan §3.5.2 R-ARCH).  stdout = a facts-schema JSON (rc 0) |
 # rc 1 = none.
 #
-# THE DERIVATION (mirrors daemon/tools/upgrade_journal.py's
-# _derive_archive_facts — the two lanes MUST agree): the archive file
+# THE LIVE LANE: this shell function is the archive→facts derivation the
+# rollback ceremony runs (rollback.sh feeds its stdout into the resolver's
+# arch= argument).  daemon/tools/upgrade_journal.py's _derive_archive_facts
+# is the REFERENCE ORACLE — on no production path; it exists so an
+# independent reading of the same rows can be checked against this one.
+# Their agreement is ENFORCED, not asserted: the '# @derive-arch' rows in
+# tests/fixtures/rollback_target_chain_cases.tsv run BOTH derivations on
+# the same history rows and require identical facts (the DERIVE-ARCH leg of
+# tests/packs/rollback_target_chain_parity_test.sh, RDP_ONLY=derive).  Where
+# the two grammars once differed THIS shell's form won and is the contract:
+# the version token is v-prefixed or bare digits-and-dots (+ is NOT a token
+# character), the patterns are UNANCHORED (grep -oE), run_id takes exactly
+# ONE space, captured_previous tolerates ANY non-alphanumeric separator run,
+# and NO punctuation is stripped.
+#
+# THE DERIVATION: the archive file
 # (releases/journal-history/<UTC-trim-instant>.json) is a JSON ARRAY of
 # HISTORY ROWS — the `in_flight` block is a TOP-LEVEL journal field and is
 # NEVER rotated into the archive.  The facts can therefore be supplied ONLY

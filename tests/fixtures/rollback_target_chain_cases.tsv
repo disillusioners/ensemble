@@ -214,3 +214,25 @@ jread0-r4-previous-ignored	vT	vC	-	-	-	-	vA	resolve	vB	disk	0	-	-	vA,vD,vE,vX,vG
 # run-id rule — the dispatcher ruling, 2026-12-02).  (The M-ARCH
 # mutation flips exactly this row.)
 sidecar-precedes-arch	vT	vT	-	-	-	-	-	resolve	vB	sidecar	0	{"run_id":"r-side","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	{"run_id":"r-arch","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-
+# ── ARCHIVE→FACTS GRAMMAR PARITY ROWS (upgrade-journal-tearproof round 2, B9/B1) ──
+# `# @derive-arch` rows are NOT resolver cases: the case parser skips every
+# `#` line, so these never reach the three engines.  They are read by the pack's
+# DERIVE-ARCH leg (RDP_ONLY=derive), which writes each row's history row to a
+# one-row archive and runs BOTH archive→facts derivations on it — the LIVE shell
+# grammar (lib.sh journal_archive_facts, the path rollback.sh runs) and the python
+# REFERENCE ORACLE (upgrade_journal._derive_archive_facts) — requiring BOTH to
+# equal the expected facts.  The shell's grammar is the contract (round-2 ruling):
+# every row below is an input on which the two grammars DIFFERED before the
+# alignment, so a re-divergence fails the leg.  Columns after the tag:
+#   name <TAB> event <TAB> detail <TAB> expected_facts_json
+# (ts is fixed at 2026-12-01T00:00:00Z by the leg; expected = the FULL facts object; the
+# comparison is on parsed values — key order is not pinned).
+# @derive-arch	archfac-target-vless-alpha-not-a-version	intent_flip	target Old	{"captured_previous":null,"displaced_version":null,"target":null,"run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}
+# @derive-arch	archfac-target-plus-build-meta-truncated	intent_flip	target v1.2.3+meta	{"captured_previous":null,"displaced_version":null,"target":"v1.2.3","run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}
+# @derive-arch	archfac-target-numeric-stops-at-suffix	intent_flip	target 2026.12.02-rc1	{"captured_previous":null,"displaced_version":null,"target":"2026.12.02","run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}
+# @derive-arch	archfac-runid-double-space-not-named	intent_flip	run_id  r-99	{"captured_previous":null,"displaced_version":null,"target":null,"run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}
+# @derive-arch	archfac-captured-previous-exotic-separator	intent_flip	captured_previous=>=>vC	{"captured_previous":"vC","displaced_version":null,"target":null,"run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}
+# @derive-arch	archfac-to-keyword-unanchored	rollback_requested	roll into vD to_source captured	{"captured_previous":"vD","displaced_version":null,"target":null,"run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}
+# @derive-arch	archfac-to-source-captured-prefix-match	rollback_requested	to vD to_source captured_extra	{"captured_previous":"vD","displaced_version":null,"target":null,"run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}
+# @derive-arch	archfac-target-trailing-dot-kept	intent_flip	target v1.2.3.	{"captured_previous":null,"displaced_version":null,"target":"v1.2.3.","run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}
+# @derive-arch	archfac-prev-keyword-unanchored	serving_green_commit	displaced_prev vP	{"captured_previous":null,"displaced_version":"vP","target":null,"run_id":null,"started_at":"2026-12-01T00:00:00Z","quarantined":null}

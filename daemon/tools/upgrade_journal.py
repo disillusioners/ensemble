@@ -2411,37 +2411,69 @@ def quarantine_state(install_dir: Path, version: str) -> str:
 #                          (null = UNKNOWN, never "not quarantined").
 
 #
-# THE VERSION TOKEN: the house shape is "v + digits.dots", but the
-# derivation must ALSO read the synthetic letter-shaped versions the
-# fixtures use ("vT", "vOld", "vA") — a digits-only matcher silently
-# derives NOTHING for them (the pack's archive leg names "vT").  The token
-# is space-delimited in the house detail convention, so the matcher stops
-# at the whitespace; the trailing punctuation of a sentence is stripped.
-_ARCHIVE_VERSION_TOKEN = r"v?[0-9A-Za-z][0-9A-Za-z._+-]*"
-_ARCHIVE_TARGET_RE = re.compile(rf"target\s+({_ARCHIVE_VERSION_TOKEN})")
-_ARCHIVE_RUN_ID_RE = re.compile(r"run_id\s+(\S+)")
-_ARCHIVE_TO_RE = re.compile(
-    rf"\bto\s+({_ARCHIVE_VERSION_TOKEN})\s+to_source\s+(\w+)"
+# THE GRAMMAR IS THE SHELL'S.  lib.sh ``journal_archive_facts`` is the LIVE
+# archive→facts derivation (rollback.sh feeds it into the resolver's arch=
+# argument); ``_derive_archive_facts`` below is the REFERENCE ORACLE — it
+# is on NO production path (``newest_archive_facts`` has no caller) and is
+# NOT wired into the daemon's closer path.  Its purpose is to be an
+# independent reading of the same rows: the ``# @derive-arch`` rows in
+# tests/fixtures/rollback_target_chain_cases.tsv run BOTH derivations and
+# require identical facts (the DERIVE-ARCH leg of
+# tests/packs/rollback_target_chain_parity_test.sh, RDP_ONLY=derive).  That
+# leg is what enforces the agreement — a "MUST agree" sentence enforces
+# nothing.
+#
+# THE VERSION TOKEN is the shell's two-branch alternation: ``v``-prefixed
+# (``vT`` / ``vOld`` / ``vA`` — the fixtures' synthetic shapes included) OR
+# bare digits-and-dots.  ``+`` is NOT a token character (``v1.2.3+meta``
+# yields ``v1.2.3``); a v-less ALPHABETIC token is not a version; a numeric
+# token stops at its first non-digit-non-dot (``2026.12.02-rc1`` yields
+# ``2026.12.02``).  NO punctuation is stripped — the shell strips none, so
+# ``target v1.2.3.`` yields ``v1.2.3.`` (the dot is a token character).
+#
+# Each pattern below is the python spelling of the shell's grep -E pattern,
+# field for field: POSIX ``[[:space:]]`` is spelled ``[ \t\n\r\f\v]``; the
+# shell's ``run_id [^ ]+`` is ONE literal space then non-space; ``to`` and
+# ``prev`` carry NO word-boundary (grep -oE is unanchored — ``into vD
+# to_source captured`` matches the shell, so it matches here); ``to_source
+# captured`` is the literal with NO trailing bound (the shell accepts
+# ``captured_extra``); ``captured_previous`` tolerates ANY run of
+# non-alphanumerics before the token.
+_ARCHIVE_SPACE = r"[ \t\n\r\f\v]"
+_ARCHIVE_VERSION_TOKEN = r"(?:v[0-9A-Za-z][0-9A-Za-z._-]*|[0-9][0-9.]*)"
+_ARCHIVE_TARGET_RE = re.compile(
+    rf"target{_ARCHIVE_SPACE}+({_ARCHIVE_VERSION_TOKEN})"
 )
-_ARCHIVE_PREV_RE = re.compile(rf"\bprev\s+({_ARCHIVE_VERSION_TOKEN})")
+_ARCHIVE_RUN_ID_RE = re.compile(r"run_id ([^ ]+)")
+_ARCHIVE_TO_CAPTURED_RE = re.compile(
+    rf"to{_ARCHIVE_SPACE}+({_ARCHIVE_VERSION_TOKEN})"
+    rf"{_ARCHIVE_SPACE}+to_source{_ARCHIVE_SPACE}+captured"
+)
+_ARCHIVE_TO_DISPLACED_RE = re.compile(
+    rf"to{_ARCHIVE_SPACE}+({_ARCHIVE_VERSION_TOKEN})"
+    rf"{_ARCHIVE_SPACE}+to_source{_ARCHIVE_SPACE}+displaced"
+)
+_ARCHIVE_PREV_RE = re.compile(
+    rf"prev{_ARCHIVE_SPACE}+({_ARCHIVE_VERSION_TOKEN})"
+)
 _ARCHIVE_CAPTURED_RE = re.compile(
-    rf"captured_previous[= '\"]*({_ARCHIVE_VERSION_TOKEN})"
+    rf"captured_previous[^A-Za-z0-9]*({_ARCHIVE_VERSION_TOKEN})"
 )
-
-
-def _clean_version_token(token: str) -> str:
-    """The version token without the sentence punctuation around it."""
-    return token.rstrip(".,;:")
 
 _ARCHIVE_ROLLBACK_REQUESTED_EVENT = "rollback_requested"
 _ARCHIVE_SERVING_GREEN_COMMIT_EVENT = "serving_green_commit"
 
 
 def _derive_archive_facts(rows: list[Any]) -> dict[str, Any]:
-    """Derive the facts schema from the archive's HISTORY ROWS.
+    """Derive the facts schema from the archive's HISTORY ROWS — the REFERENCE ORACLE.
 
-    See the section comment above for the per-field derivation and the
-    underivable ones.  A field that no row names stays ``None``.
+    The LIVE derivation is lib.sh's ``journal_archive_facts``; this twin is
+    on no production path and is NOT wired into the daemon's closer path.
+    Its grammar is the shell's, field for field (the section comment
+    above), and the DERIVE-ARCH leg of the parity pack checks the two
+    against each other on the ``# @derive-arch`` fixture rows.  See the
+    section comment above for the per-field derivation and the underivable
+    ones.  A field that no row names stays ``None``.
     """
     facts: dict[str, Any] = {
         "captured_previous": None,
@@ -2460,39 +2492,31 @@ def _derive_archive_facts(rows: list[Any]) -> dict[str, Any]:
         if facts["target"] is None:
             match = _ARCHIVE_TARGET_RE.search(detail)
             if match:
-                facts["target"] = _clean_version_token(match.group(1))
+                facts["target"] = match.group(1)
         if facts["run_id"] is None:
             match = _ARCHIVE_RUN_ID_RE.search(detail)
             if match:
                 facts["run_id"] = match.group(1)
         if facts["captured_previous"] is None:
             if event == _ARCHIVE_ROLLBACK_REQUESTED_EVENT:
-                match = _ARCHIVE_TO_RE.search(detail)
-                if match and match.group(2) == "captured":
-                    facts["captured_previous"] = _clean_version_token(
-                        match.group(1)
-                    )
+                match = _ARCHIVE_TO_CAPTURED_RE.search(detail)
+                if match:
+                    facts["captured_previous"] = match.group(1)
             if facts["captured_previous"] is None:
                 match = _ARCHIVE_CAPTURED_RE.search(detail)
                 if match:
-                    facts["captured_previous"] = _clean_version_token(
-                        match.group(1)
-                    )
+                    facts["captured_previous"] = match.group(1)
         if facts["displaced_version"] is None:
             if event == _ARCHIVE_ROLLBACK_REQUESTED_EVENT:
-                match = _ARCHIVE_TO_RE.search(detail)
-                if match and match.group(2) == "displaced":
-                    facts["displaced_version"] = _clean_version_token(
-                        match.group(1)
-                    )
+                match = _ARCHIVE_TO_DISPLACED_RE.search(detail)
+                if match:
+                    facts["displaced_version"] = match.group(1)
             if facts["displaced_version"] is None and (
                 event == _ARCHIVE_SERVING_GREEN_COMMIT_EVENT
             ):
                 match = _ARCHIVE_PREV_RE.search(detail)
                 if match:
-                    facts["displaced_version"] = _clean_version_token(
-                        match.group(1)
-                    )
+                    facts["displaced_version"] = match.group(1)
     # started_at — the newest row's ts (the age proxy, see the comment)
     for row in newest_first:
         ts = row.get("ts")
