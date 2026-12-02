@@ -91,6 +91,8 @@ scripts/upgrade/stage.sh
 scripts/upgrade/status.sh
 scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
+scripts/maintenance/disk_inflight_detector.py
+scripts/maintenance/run_disk_inflight_detector.sh
 daemon/plugin_subsystem/promote_staleness.py
 daemon/plugin_subsystem/config_compat_check.py
 daemon/plugin_subsystem/config_compat_contract.py
@@ -107,13 +109,33 @@ executor_family_daemon_slice_paths() {
     executor_family_paths | grep -v '^scripts/'
 }
 
+# The maintenance/ MEMBERS (the disk-activity DETECTOR pair) are declared
+# HERE, not in a side list, for the same reason the fence is: the list IS the
+# shipped set (the one-transport ruling), and the scripts/maintenance/ census
+# is STRICT — every regular file under that directory must be a declared
+# member, with NO non-shipped allow-list.  Both members are therefore in the
+# payload, and the stamp must vouch for them: the stamp-coverage gate
+# (executor_family_verify_stamp_coverage) checks that each DECLARED path
+# EXISTS at the stamped commit, so the family grew => the stamp must be
+# re-pinned to a commit that contains the grown set (D6-8 — the two halves
+# travel together; see docs/runbooks/upgrade-drills.md §A.8).
+
 # The paths whose EXEC BIT is load-bearing (PR1's arm gate tests
 # os.access(X_OK) on the stop-script sibling; the guard is invoked as an
 # executable by the Makefile lanes).
+#
+# The maintenance/ WRAPPER is here for the same reason the fence is: it is an
+# executable .sh that the disk-cleanup lane runs DIRECTLY, so a copy that
+# dropped its exec bit would arrive unusable (a non-executable wrapper is a
+# broken wrapper — the installer refuses rather than shipping it).  The
+# detector's .py is NOT here: its mode is 100644 (it is always run as
+# ``<python> <script>``), and listing a non-executable member in this list
+# would make executor_family_install FAIL its exec-bit post-condition.
 executor_family_exec_paths() {
     cat <<'EOF'
 scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
+scripts/maintenance/run_disk_inflight_detector.sh
 EOF
 }
 
