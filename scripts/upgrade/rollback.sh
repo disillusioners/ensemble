@@ -296,7 +296,7 @@ fi
 # is stamped ONCE, by journal_open_txn (lib.sh) — the journal's `current`
 # captured BEFORE the txn is opened on top of it (the blueprint rule: it is
 # journal.current AT TXN-OPEN).  This script writes NO displaced_version of
-# its own — the token appears nowhere in it — and the failure exits below
+# its own — the field appears nowhere in this script's EXECUTABLE lines — and the failure exits below
 # write ONLY a `halt` HISTORY row (an audit row; it makes no version claim)
 # while LEAVING THE TXN OPEN (the B4 policy), so the stamped value
 # survives untouched and nothing can contradict it.  Re-stamping it on a
