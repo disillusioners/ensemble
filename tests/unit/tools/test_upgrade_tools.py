@@ -3234,39 +3234,66 @@ class TestArmPreflightBeforeBurn:
 #     ⇒ patch `udp.evaluate_db_preflight`.
 
 
+# B7 (round 2): an ADDED line carrying one of these tokens is off-list no
+# matter what the allowlist says — the substring allowlist it replaces let a
+# `journal_fail_loud` line through on a `journal_warn_loud` signature.
+_FORBIDDEN_ADDED_TOKENS: tuple[str, ...] = ("journal_fail_loud",)
+
+# The lane's base as a COMMIT (never a branch name): the sanctioned promote.sh
+# change was made from this commit, so `base..HEAD -- promote.sh` is exactly
+# the two sanctioned hunks (upstream touched promote.sh nowhere in between —
+# measured: git log 2a734280b..4250b3849 -- scripts/upgrade/promote.sh is
+# empty).  A legitimate future promote.sh change must re-pin BOTH constants.
+_PROMOTE_SHELL_BASE = "2a734280b1867a138863760a51577856f2f0d99b"
+# The EXACT sanctioned change: (sign, full line text) for every non-comment
+# changed line of `git diff -U0 _PROMOTE_SHELL_BASE HEAD -- promote.sh`.
+_PROMOTE_SHELL_ALLOWED_LINES: tuple[tuple[str, str], ...] = (
+    ('-', 'PREV_JSON="$(journal_read)"'),
+    ('+', 'PREV_JSON="$(journal_read 2>/dev/null)" || { PREV_JSON=""; journal_warn_loud "promote 8b: the journal read FAILED — DEGRADED MODE (the in-ceremony rollback continues on the in-memory CAPTURED_PREVIOUS; the journal\'s intent is unavailable)"; }'),
+    ('-', 'journal_quarantine "$VERSION"              || journal_fail_loud "rollback bookkeeping: quarantine $VERSION (it stays promotable — operator must quarantine manually or re-stage)"'),
+    ('+', 'journal_quarantine "$VERSION"              || journal_warn_loud "rollback bookkeeping: quarantine $VERSION (it stays promotable — operator must quarantine manually or re-stage)"'),
+)
+
+
 def _shell_untouched_status(
     repo: Path,
     *,
     base_ref: str = "origin/latest",
+    base_commit: str | None = None,
     paths: list[str] | None = None,
-    allowed_commit_substrings: tuple[str, ...] | None = None,
+    allowed_commit_lines: tuple[tuple[str, str], ...] | None = None,
     max_allowed_hunks: int | None = None,
 ) -> tuple[str, str]:
     """``(status, detail)`` with status in ``{"clean", "dirty", "skip"}`` for
-    ``scripts/upgrade/promote.sh`` + ``scripts/upgrade/lib.sh``.
+    the shell ``paths`` (default: promote.sh + lib.sh).
 
-    BASE RULE (plan cycle-2 F16): a non-git export and a DETACHED HEAD both
-    SKIP — on a detached checkout ``merge-base HEAD <ref>`` collapses to HEAD
-    when HEAD is an ancestor (a vacuous pass that only compares uncommitted
-    edits) and yields an older base on a diverged checkout (a false red).
-    Otherwise the base is ``git merge-base HEAD <ref>`` and the COMMITTED range
-    and the WORKTREE are diffed SEPARATELY, each reported with its own message.
-    The base is never a hardcoded constant.
+    BASE RULE: with ``base_commit`` (the lane's base as a COMMIT sha — B7
+    round 2) the committed range is ``base_commit..HEAD`` and the pin RUNS on
+    a DETACHED checkout (the canonical checkout is detached).  Without it the
+    base is ``git merge-base HEAD <base_ref>`` and a DETACHED HEAD SKIPS
+    (merge-base is undefined as a lane base there: a vacuous pass on an
+    ancestor, a false red on a diverged checkout); a non-git export skips in
+    both forms.  The helper never hardcodes a base — the caller owns it.  A
+    skip is reported with its reason; a GUARD test must refuse it, not
+    accept it.
 
     ``paths`` narrows the checked file set; the default is the historical
     pair.  It exists because the tear-proof lane's change set TOUCHES
-    ``lib.sh`` BY DESIGN (it adds the shared verdict surface there), so the
-    lane-time pin covers the PROMOTE shell only — see
-    ``test_promote_shell_untouched_by_this_lane``.
+    ``lib.sh`` BY DESIGN, so the lane-time pin covers the PROMOTE shell only
+    — see ``test_promote_shell_change_is_confined_to_the_two_sanctioned_hunks``.
 
-    ``allowed_commit_substrings`` (slice 2b re-scope, dispatcher item 3): the
-    committed-range leg stops being byte-binary and becomes ALLOWLIST-BASED —
-    every changed line (+/−) of the committed diff must CARRY one of the
-    sanctioned substrings, and (with ``max_allowed_hunks``) the diff may not
-    exceed that hunk count.  The UNCOMMITTED worktree leg stays byte-strict
-    regardless.  Any edit outside the allowlist — a new/edited
-    ``journal_fail_loud`` line, a gate/flip/soak/F2 change, ANYTHING else —
-    still reports ``dirty``.  With ``None`` (the default) the committed-range
+    ``allowed_commit_lines`` (B7 round 2 — EXACT FORM, replacing the substring
+    allowlist): the committed-range leg admits a changed line only when it
+    is a COMMENT line (added OR removed — ``#`` after the sign) or its
+    ``(sign, full line text)`` pair is in the allowlist — the sign AND the
+    whole line must match, so a ``journal_fail_loud`` line can never satisfy
+    a ``journal_warn_loud`` signature by sharing a message substring.
+    Independently of the allowlist, an ADDED line carrying a token in
+    ``_FORBIDDEN_ADDED_TOKENS`` is always off-list.  With
+    ``max_allowed_hunks`` the diff may not exceed that hunk count (a third
+    comment-only hunk is caught HERE — comment lines are exempt from the
+    line check, not from the cap).  The UNCOMMITTED worktree leg stays
+    byte-strict regardless.  With ``None`` (the default) the committed-range
     leg keeps the strict byte comparison.
     """
 
@@ -3289,23 +3316,31 @@ def _shell_untouched_status(
 
     if _run("rev-parse", "--git-dir").returncode != 0:
         return "skip", "non-git export"
-    head = _run("rev-parse", "--abbrev-ref", "HEAD")
-    if head.returncode != 0:
-        return "skip", "non-git export"
-    if head.stdout.decode().strip() == "HEAD":
-        return "skip", "detached HEAD — merge-base is undefined as a lane base"
-    mb = _run("merge-base", "HEAD", base_ref)
-    if mb.returncode != 0 or not mb.stdout.decode().strip():
-        return "skip", f"no merge-base with {base_ref}"
-    base = mb.stdout.decode().strip()
-    if allowed_commit_substrings is None:
+    if base_commit is not None:
+        if _run("cat-file", "-e", f"{base_commit}^{{commit}}").returncode != 0:
+            return (
+                "skip",
+                f"base commit {base_commit[:9]} is not present in this repository",
+            )
+        base = base_commit
+    else:
+        head = _run("rev-parse", "--abbrev-ref", "HEAD")
+        if head.returncode != 0:
+            return "skip", "non-git export"
+        if head.stdout.decode().strip() == "HEAD":
+            return "skip", "detached HEAD — merge-base is undefined as a lane base"
+        mb = _run("merge-base", "HEAD", base_ref)
+        if mb.returncode != 0 or not mb.stdout.decode().strip():
+            return "skip", f"no merge-base with {base_ref}"
+        base = mb.stdout.decode().strip()
+    if allowed_commit_lines is None:
         if _run("diff", "--quiet", base, "HEAD", "--", *shell_paths).returncode != 0:
             return "dirty", f"committed range {base[:9]}..HEAD touches the shell"
     else:
         committed = _run("diff", base, "HEAD", "--", *shell_paths)
         if committed.returncode != 0:
             return "skip", f"git diff {base}..HEAD failed"
-        changed: list[str] = []
+        changed: list[tuple[str, str]] = []
         hunks = 0
         for line in committed.stdout.decode(errors="replace").splitlines():
             if line.startswith("@@"):
@@ -3314,22 +3349,21 @@ def _shell_untouched_status(
             if line.startswith(("+++", "---")):
                 continue
             if line.startswith(("+", "-")):
-                changed.append(line)
-        off_list = [
-            c
-            for c in changed
-            if not (
-                c.startswith("+#")  # a pure added-comment line (the
-                # sanctioned hunk is half comments; the HUNK CAP and the
-                # code-line signatures below are what keep this tight)
-                or any(token in c for token in allowed_commit_substrings)
+                changed.append((line[0], line[1:]))
+        off_list: list[str] = []
+        for sign, body in changed:
+            is_comment = body.lstrip().startswith("#")
+            sanctioned = (sign, body) in allowed_commit_lines
+            forbidden = sign == "+" and any(
+                tok in body for tok in _FORBIDDEN_ADDED_TOKENS
             )
-        ]
+            if forbidden or not (is_comment or sanctioned):
+                off_list.append(f"{sign}{body}")
         if off_list:
             return (
                 "dirty",
                 f"committed range {base[:9]}..HEAD touches the shell OUTSIDE "
-                f"the sanctioned hunks ({len(off_list)} off-list lines; first: "
+                f"the sanctioned lines ({len(off_list)} off-list lines; first: "
                 f"{off_list[0][:160]!r})",
             )
         if max_allowed_hunks is not None and hunks > max_allowed_hunks:
@@ -4045,68 +4079,48 @@ class TestArmPreflightDbPreflight:
 
     # ── (e) the shell-untouched pin + its mutation proof ───────────────────
 
-    def test_promote_shell_untouched_by_this_lane(
+    def test_promote_shell_change_is_confined_to_the_two_sanctioned_hunks(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """(e)(1): ``scripts/upgrade/promote.sh`` is untouched by this lane —
-        committed range AND worktree, against ``merge-base HEAD
-        origin/latest`` (skipped on a non-git export or a detached HEAD, with
-        the reason).
+        """(e)(1): the PROMOTE shell's change is CONFINED to the two
+        sanctioned hunks — measured against the lane's base COMMIT, so the
+        pin RUNS in the canonical (detached) checkout.
 
-        RE-ENCODED (2026-12-01, the upgrade-journal tear-proof lane).  This
-        assertion used to cover ``promote.sh`` AND ``lib.sh``, and it was
-        FALSE BY DESIGN under that lane's change set: plan §3.1 ADDS the
-        shared verdict surface (``journal_verdict``) to ``lib.sh`` and the
-        §3.6 corrections touch two comments there, so the committed range
-        DOES touch the shell (``committed range 2a734280b..HEAD touches the
-        shell``).  The invariant that still holds — and the one this test is
-        NAMED for — is that the PROMOTE shell is untouched by the lane: the
-        lane changes the READ path (the shared verdict vocabulary), never the
-        promote path.
+        WHAT IT PERMITS, and why: plan §G1(ii) admits exactly TWO promote.sh
+        hunks — (1) the UNCHECKED journal read degrading (``journal_read`` →
+        ``journal_read 2>/dev/null`` + the non-exiting ``journal_warn_loud
+        "promote 8b:…"``) and (2) the quarantine bookkeeping
+        ``journal_fail_loud`` → ``journal_warn_loud`` swap.  Both are
+        RECORD-gate loudness changes: a failed journal read, or a failed
+        quarantine write after the repoint landed, must not abort the
+        promote.  Every OTHER changed line is off-list — an edited or NEW
+        ``journal_fail_loud`` (never admitted, allowlist or not), a
+        gate/flip/soak/F2 line, ANYTHING else; comment lines (added OR
+        removed) are exempt; the diff may carry at most TWO hunks.
 
-        BEFORE: ``_shell_untouched_status(REPO_ROOT)`` over {promote.sh,
-        lib.sh} ⇒ "dirty" ⇒ the pin was RED for the RIGHT reason but the
-        WRONG signal (the lane's own, intended change).
-        AFTER: the same helper over {promote.sh} ⇒ "clean" ⇒ the pin is RED
-        only when the lane actually touches the promote shell.  The lib.sh
-        half of the old assertion is NOT reinstated: the lane is EXPECTED to
-        change lib.sh, and a pin that demands otherwise would contradict the
-        plan.
+        HOW: ``_shell_untouched_status(REPO_ROOT, paths=[promote.sh],
+        base_commit=_PROMOTE_SHELL_BASE, allowed_commit_lines=…,
+        max_allowed_hunks=2)``.  The base is the COMMIT the sanctioned change
+        was made from, not a branch name: a commit sha is defined on a
+        DETACHED checkout (the canonical checkout IS detached), so the pin
+        runs there; the old branch-name form SKIPPED there — a skipped guard
+        is not a guard.  A skip for ANY remaining reason (non-git export,
+        base object missing) is a FAIL here, never a silent pass.  A
+        legitimate future promote.sh change must re-pin both constants.
         """
         self._real_seam(monkeypatch)  # the class invariant (pure assertion)
-        # SLICE 2b (dispatcher item 3): the committed range legitimately
-        # carries the TWO plan §G1(ii) promote.sh hunks — (1) the :1269
-        # UNCHECKED journal read degrading (`journal_read` →
-        # `journal_read 2>/dev/null` + the non-exiting `journal_warn_loud
-        # "promote 8b:…"`) and (2) the :1464 quarantine bookkeeping
-        # `journal_fail_loud` → `journal_warn_loud` swap.  Nothing else is
-        # admitted: every non-comment changed line must carry one of the
-        # sanctioned signatures and the diff may carry at most TWO hunks —
-        # any UNRELATED promote.sh edit (a gate/flip/soak/F2 line, a new
-        # `journal_fail_loud`, anything else) still reports dirty.
-        _allow = (
-            'PREV_JSON="$(journal_read',          # the removed unchecked read + the degraded read
-            "§3.5.1 / §3.5.2 C-5",                # the degrade comment block
-            "the UNCHECKED read DEGRADES",
-            "CAPTURED_PREVIOUS (R0) still carries",
-            "simply unavailable)",
-            "RECORD gate",
-            "INVARIANT (plan §3.5.1c-1",
-            "NO OPEN TXN MAY DEPEND",
-            'journal_warn_loud "promote 8b:',     # the degrade call
-            "§3.5.2 C-5",                         # the quarantine comment
-            "must NOT abort a rollback that has already landed",
-            'journal_quarantine "$VERSION"',      # both quarantine lines
-            "rollback bookkeeping: quarantine $VERSION",
-        )
         status, detail = _shell_untouched_status(
             REPO_ROOT,
             paths=["scripts/upgrade/promote.sh"],
-            allowed_commit_substrings=_allow,
+            base_commit=_PROMOTE_SHELL_BASE,
+            allowed_commit_lines=_PROMOTE_SHELL_ALLOWED_LINES,
             max_allowed_hunks=2,
         )
         if status == "skip":
-            pytest.skip(detail)
+            pytest.fail(
+                "the promote-shell pin did NOT run — a skipped guard is not a "
+                f"guard (B7 round 2): {detail}"
+            )
         assert status == "clean", detail
 
     def test_shell_untouched_pin_detects_a_planted_edit(
@@ -4162,6 +4176,98 @@ class TestArmPreflightDbPreflight:
         status, detail = _shell_untouched_status(repo, base_ref="main")
         assert status == "skip", detail
         assert "detached" in detail, detail
+
+    def test_shell_pin_allowlist_legs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """(e)(2) ALLOWLIST MUTATION LEGS (B7 round 2) — each on a THROWAWAY
+        scratch git repo under tmp_path, never the worktree.  The base file
+        carries the two ORIGINAL sanctioned lines (spaced so the sanctioned
+        change stays TWO hunks); ``feature/x`` applies the sanctioned change
+        and then ONE planted shape.  The helper is driven with the lane's real
+        ``_PROMOTE_SHELL_ALLOWED_LINES`` and ``max_allowed_hunks=2``.
+
+          control   the sanctioned change alone                  ⇒ clean
+          (i-a)     + a THIRD code hunk (``exit 78``)            ⇒ dirty, off-list
+          (i-b)     + a THIRD comment-only hunk                  ⇒ dirty, the HUNK CAP
+          (ii)      + an ADDED ``journal_fail_loud`` line quoting the sanctioned
+                      message text (the substring hole)          ⇒ dirty
+          (iii)     + a REMOVED non-comment line, no signature   ⇒ dirty
+          (iv)      + a REMOVED comment line                     ⇒ clean (B7(c))
+
+        Pre-fix (substring allowlist, added-comment-only exemption) legs
+        (ii) and (iv) returned the WRONG verdict — the hole and the
+        rule/code mismatch; (i-a)/(i-b)/(iii) were simply uncovered.
+        """
+        self._real_seam(monkeypatch)  # the class invariant (pure assertion)
+        removed = [b for s, b in _PROMOTE_SHELL_ALLOWED_LINES if s == "-"]
+        added = [b for s, b in _PROMOTE_SHELL_ALLOWED_LINES if s == "+"]
+        assert len(removed) == len(added) == 2
+        fillers = "".join(f"# filler {i}\n" for i in range(8))
+        base_text = (
+            "#!/usr/bin/env bash\n# base\n" + removed[0] + "\n" + fillers
+            + removed[1] + "\n" + fillers + "exit 0\n"
+        )
+        sanctioned = base_text.replace(removed[0], added[0]).replace(
+            removed[1], added[1]
+        )
+
+        def _git(repo: Path, *args: str) -> str:
+            r = subprocess.run(
+                ["git", "-C", str(repo), *args],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            )
+            assert r.returncode == 0, (args, r.stderr.decode()[:300])
+            return r.stdout.decode().strip()
+
+        def _verdict(name: str, feature_text: str) -> tuple[str, str]:
+            repo = tmp_path / name
+            (repo / "scripts" / "upgrade").mkdir(parents=True)
+            _git(repo, "init", "-q")
+            _git(repo, "config", "user.email", "t@t")
+            _git(repo, "config", "user.name", "t")
+            (repo / "scripts" / "upgrade" / "promote.sh").write_text(base_text, encoding="utf-8")
+            (repo / "scripts" / "upgrade" / "lib.sh").write_text(
+                "#!/usr/bin/env bash\n# base\n", encoding="utf-8"
+            )
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-q", "-m", "base")
+            _git(repo, "branch", "main")
+            _git(repo, "checkout", "-q", "-b", "feature/x")
+            (repo / "scripts" / "upgrade" / "promote.sh").write_text(feature_text, encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-q", "-m", "feature")
+            return _shell_untouched_status(
+                repo,
+                base_commit=_git(repo, "rev-parse", "main"),
+                paths=["scripts/upgrade/promote.sh"],
+                allowed_commit_lines=_PROMOTE_SHELL_ALLOWED_LINES,
+                max_allowed_hunks=2,
+            )
+
+        status, detail = _verdict("allow-control", sanctioned)
+        assert status == "clean", detail
+
+        status, detail = _verdict("allow-third-code-hunk", sanctioned + "exit 78\n")
+        assert status == "dirty" and "off-list" in detail, detail
+
+        status, detail = _verdict("allow-third-comment-hunk", sanctioned + "# extra commentary\n")
+        assert status == "dirty" and "hunks" in detail, detail
+
+        planted = (
+            'journal_quarantine "$VERSION" || journal_fail_loud '
+            '"rollback bookkeeping: quarantine $VERSION (PLANTED)"'
+        )
+        status, detail = _verdict(
+            "allow-substring-hole", sanctioned.replace(added[1], added[1] + "\n" + planted)
+        )
+        assert status == "dirty" and "journal_fail_loud" in detail, detail
+
+        status, detail = _verdict("allow-removed-code-line", sanctioned.replace("exit 0\n", ""))
+        assert status == "dirty" and "off-list" in detail, detail
+
+        status, detail = _verdict("allow-removed-comment-line", sanctioned.replace("# base\n", ""))
+        assert status == "clean", detail
 
     # ── T6 #8 — the Success-Criterion-#13 proof node ───────────────────────
 
