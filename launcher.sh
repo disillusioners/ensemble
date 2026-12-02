@@ -2533,7 +2533,7 @@ _js_serving_txn_identity() {
 # was UNAVAILABLE) — the caller MUST NOT read rc 2 as "not found".
 _js_history_has_event_for_target() {
     local jp="$1" event="$2" target="$3" run_id="${4:-}"
-    local json hist rest entry t_space t_end r_space r_end rc=0
+    local json hist rc=0
     local entries="" hrc=0 hverdict="" 
     [ -n "$target" ] || return 1
     json="$(_js_journal_read "$jp")" || rc=$?
@@ -2654,7 +2654,7 @@ _js_history_has_event_for_target() {
 # extractor was UNAVAILABLE) — the caller MUST NOT read rc 2 as "none".
 _js_history_has_defer_reason() {
     local jp="$1" target="$2" run_id="$3" reason="$4"
-    local json hist rest entry t_eq r_eq marker rc=0
+    local json hist rc=0
     local entries="" hrc=0 hverdict="" 
     [ -n "$target" ] || return 1
     [ -n "$reason" ] || return 1

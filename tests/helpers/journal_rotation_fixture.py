@@ -39,7 +39,7 @@ pinned derivation).
 
 USAGE
 -----
-    from journal_rotation_fixture import build_candidate, EXPECTED
+    from journal_rotation_fixture import build_candidate
     candidate, expected = build_candidate()
 """
 from __future__ import annotations
@@ -231,23 +231,6 @@ def build_candidate() -> tuple[dict[str, Any], dict[str, Any]]:
     }
     return document, expected
 
-
-EXPECTED = {
-    "candidate_rows": CANDIDATE_ROWS,
-    "rotated": ROTATED_ROWS,
-    "kept": KEPT_ROWS,
-    "rotated_bytes": ROTATED_SUM_BYTES,
-    "kept_bytes": KEPT_SUM_BYTES,
-    "overhead_bytes": OVERHEAD_BYTES,
-    "final_document_bytes": 65_509,
-    "archive_bytes": 109_062,
-    "byte_ceiling": BYTE_CEILING,
-    "entry_ceiling": ENTRY_CEILING,
-    "audit_reserve": AUDIT_RESERVE,
-    "oldest_rotated_ts": TS_FIRST,
-    "newest_rotated_ts": TS_LAST_ROTATED,
-    "oldest_kept_ts": TS_OLDEST_KEPT,
-}
 
 if __name__ == "__main__":  # pragma: no cover — the fixture's own report
     doc, exp = build_candidate()

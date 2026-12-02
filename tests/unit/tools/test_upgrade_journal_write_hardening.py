@@ -12,12 +12,15 @@ Run:
     python3 -m pytest tests/unit/tools/test_upgrade_journal_write_hardening.py -q
     python3 tests/unit/tools/test_upgrade_journal_write_hardening.py   # standalone (no pytest)
 
-Pins carried here (the letters are the slice brief's pin ids):
+Pins carried here (the letters are PACKS.md's pin ids for this pack —
+cross-checked against its row; every pin is NON-VACUOUS and RED-proven):
     (a) fsync ordering — fsync(tmp) BEFORE os.replace, fsync(dir) AFTER
+        — TWO tests: the daemon lane and the splice helper
     (b) short-write detection → the target stays byte-identical + non-zero
     (c) validate-before-promote — a T1/T8-torn candidate is refused, the
         target stays byte-identical, and the refusal type is CAUGHT by a
-        handler shaped exactly like the closer's narrow except
+        handler shaped exactly like the closer's narrow except — TWO tests:
+        the daemon lane and the shell lane
     (d) the C1 trim exemption — after a trim the NEXT write is NOT refused
     (e) archive-abort — an unwritable journal-history dir leaves the live
         document byte-identical
@@ -25,9 +28,25 @@ Pins carried here (the letters are the slice brief's pin ids):
     (g) §5.3 #5 — the ceiling holds WITH the audit row present IN ONE
         WRITE (history == kept+1, bytes <= 65 536, the last entry is the
         audit row)
-   (x1) the boot fsyncing rewrite (§3.2 row 11) — wired, never raises
-   (x2) cross-lane parity — the daemon lane and the splice helper produce
+    (D4) the self-read applies predicate 2 (shrink / dropped-key refused
+        with live=None; a torn baseline proceeds with the warning; an
+        absent journal creates)
+    (D6) the boot rewrite fsyncs the newest archive + its dir
+    (x1) the boot fsyncing rewrite (§3.2 row 11) — wired, never raises
+    (x2) cross-lane parity — the daemon lane and the splice helper produce
         the SAME kept/rotated/archive bytes on the same candidate
+    (x2b) FIX 1's cross-lane pin — BOTH python lanes name the rotation
+        archive <UTC-ts>.<NNNNNN>.json and a second rotation never
+        overwrites the first one's archive
+    The three R2-a review-fix pins (NOT yet lettered in PACKS.md's row):
+    (FIX 1) two rotations inside the SAME second lose no rows
+    (FIX 3) the keep set is the newest CONTIGUOUS run, the audit range truthful
+    (FIX 4) the SETTLED document — including the trim's audit row — stays
+        within both ceilings
+That is 17 tests over 15 pin ids.  THE x2 PINS COMPARE THE LANES TO EACH
+OTHER, never to the plan's numbers: a lane that disagreed with the plan
+but agreed with the other lane would still pass them — the fixture's
+computed expectation is NOT what they assert.
 """
 from __future__ import annotations
 
@@ -257,7 +276,7 @@ def test_pin_d_c1_trim_exemption() -> None:
     implementation (the exemption omitted) fails the second leg."""
     install = _mk_install()
     try:
-        doc, expected = build_candidate()
+        doc, _expected = build_candidate()  # the expectation is NOT what this pin asserts
         uj.journal_write(install, doc)  # this write ROTATES
         data = uj.journal_read(install)
         # the live document is now the TRIMMED one; append one row: the
@@ -715,11 +734,14 @@ def test_pin_x2_cross_lane_parity() -> None:
     SCOPE (review D5): the parity holds for COMPACT input — the form both
     python lanes serialise.  The LAUNCHER lane is deliberately OUT of this
     comparison: it measures each row as the RAW text it writes (the
+    WHAT IT DOES NOT ASSERT: the plan's numbers.  This pin compares the
+    LANES TO EACH OTHER — a lane that disagreed with the plan but agreed
+    with the other lane would still pass it (hence the unused expectation).
     operationally correct unit for its own ceiling), so on a NON-compact
     live document the two measurement bases can admit different keep sets.
     The fixture used here is compact, which is exactly the scope.
     """
-    doc, expected = build_candidate()
+    doc, _expected = build_candidate()  # the expectation is NOT what this pin asserts
     install_a = _mk_install()
     install_b = _mk_install()
     try:

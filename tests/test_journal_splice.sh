@@ -540,13 +540,11 @@ EXPECTED_RWC = {"24h": 0, "window_start": None}
 EXPECTED_COOLDOWN = None
 EXPECTED_QUARANTINED = []
 EXPECTED_PREV = "v9.9.7-after-splice"   # post-mutation; written by set-previous
-# (upgrade-journal tear-proof slice 2a — plan §3.4): a 100 KB / 500-entry
-# journal is OVER the bounded-history byte ceiling (65 536, PRIMARY), so
-# the FIRST splice now ROTATES it (drop-oldest, the audit row last).  The
-# pin therefore asserts the NEW invariant — the non-TARGET fields stay
-# byte-identical (this pin's original intent, unchanged) AND the history
-# is within both ceilings with the audit row last — instead of the
-# pre-rotation literal 500.
+# (upgrade-journal tear-proof slice 2a — plan §3.4): the 100 KB / 500-entry
+# fixture journal is OVER the bounded-history byte ceiling (65 536, PRIMARY),
+# so the FIRST splice ROTATES it (drop-oldest, the audit row last).  The pin
+# asserts the NEW invariant — the non-TARGET fields stay byte-identical AND
+# the history is within both ceilings with the audit row last.
 fail = []
 if list(post.keys()) != EXPECTED_KEYS:
     fail.append(f"key order mismatch: {list(post.keys())}")
@@ -562,14 +560,15 @@ if post.get("cooldown_until") != EXPECTED_COOLDOWN:
     fail.append(f"cooldown mismatch: {post.get('cooldown_until')!r}")
 if post.get("quarantined") != EXPECTED_QUARANTINED:
     fail.append(f"quarantined mismatch: {post.get('quarantined')!r}")
-import os as _os
+BYTE_CEILING = 65536   # journal_splice.JOURNAL_BYTE_CEILING_BYTES — bounds the DOCUMENT
+ENTRY_CEILING = 400    # journal_splice.JOURNAL_ENTRY_CEILING
 _hist = post.get("history", [])
-if not (0 < len(_hist) <= 400):
+if not (0 < len(_hist) <= ENTRY_CEILING):
     fail.append(f"history len outside the bounded-history contract: {len(_hist)}")
 elif not isinstance(_hist[-1], dict) or _hist[-1].get("event") != "history_rotated":
     fail.append(f"the last history row is not the trim's audit row: {_hist[-1]!r}")
-elif _os.path.getsize(post_path) > 65536 + 1:
-    fail.append(f"the document exceeds the byte ceiling: {_os.path.getsize(post_path)}")
+elif os.path.getsize(post_path) > BYTE_CEILING + 1:   # + the serialization's ONE trailing newline (journal_splice.py: the file is document + "\n")
+    fail.append(f"the document exceeds the byte ceiling: {os.path.getsize(post_path)}")
 if fail:
     print("MISMATCH:", "; ".join(fail))
     sys.exit(1)

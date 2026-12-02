@@ -3416,9 +3416,9 @@ class PendingOp:
     # None-as-stale marker, NOT a `last_heartbeat` alias. Today this
     # field has ZERO writers (P1, decision (b) — the python twin
     # owns `pending_op`; the helper MUST NOT touch it per D-P2.2);
-    # the sweep's three-signal defense-in-depth reads it as a
-    # FALLBACK only (daemon/services/upgrade_journal_sweep.py:1590:
-    # `evidence = op.owner_heartbeat_at or op.armed_at`). The shell
+    # The sweep's predicate `_executor_alive_recent` does NOT read it
+    # (the once-documented `owner_heartbeat_at or armed_at` fallback is
+    # comment-only — round-2 B8, measured). The shell
     # lane writes `in_flight.last_heartbeat` (epoch int, distinct
     # type) via the splice path — that is the LOAD-BEARING freshness
     # signal. Adding a writer for `owner_heartbeat_at` here is a

@@ -239,8 +239,8 @@ class TestJournalOwnerHeartbeatFresh:
 
 class TestThreeSignalSweepPredicate:
     """AC4 (a/b/c): the three-signal `_executor_alive_recent`
-    predicate at
-    ``daemon/services/upgrade_journal_sweep.py:1590``. We construct
+    predicate — ``_executor_alive_recent`` in
+    ``daemon/services/upgrade_journal_sweep.py``. We construct
     the predicate's INPUTS (a real subprocess sleeper for the pid,
     a fresh in_flight.last_heartbeat via the splice path for the
     heartbeat signal) and assert the predicate's TRUE/FALSE shape.
@@ -301,7 +301,7 @@ class TestThreeSignalSweepPredicate:
         self, tmp_path: Path
     ) -> None:
         """AC4b-1 — unparseable heartbeat ts + pid present → True
-        (the existing pin at sweep :1592-95; defense-in-depth)."""
+        (the predicate's pid arm — `_executor_alive_recent`, signal (2); defense-in-depth)."""
         from daemon.tools import upgrade_journal as uj
 
         install = tmp_path / "install"
