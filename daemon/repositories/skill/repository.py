@@ -40,13 +40,20 @@ Design highlights
   stored as plain JSON arrays of floats (NOT BYTEA, NOT pickle,
   NOT numpy) — the project standard for JSON-shaped columns.
 
-Size rationale (2536 lines after this cleanup, 2533 before it): six
+Size rationale (2648 lines after the S1 servability lane, 2536
+before it): six
 repositories share one table module, and the raw-SQL hot paths (atomic
 counters, BM25 full-text search,
 bulk embedding lookup) live alongside the CRUD, so the file sits in
 the 1000-3000 band honestly. Splitting per repository would scatter
 the shared engine/JSONB conventions and the whitelisted-column
 counter helpers; keep together unless a seventh repository arrives.
+
+The S1 lane added the module-level SERVABLE predicate
+(:func:`is_servable_skill` + :data:`SERVING_STATUSES`) and the
+name-resolution read (:meth:`SkillRepository.list_by_name`) — both
+column-semantics helpers that belong beside the column definitions,
+not in a service.
 """
 
 from __future__ import annotations
@@ -144,6 +151,75 @@ _BM25_STOPWORDS: frozenset[str] = frozenset(
 # BM25 hyperparameters — standard values from the literature.
 _BM25_K1: float = 1.5
 _BM25_B: float = 0.75
+
+
+# ============================================================
+# THE SERVABLE PREDICATE (one definition, shared by every
+# serving path)
+# ============================================================
+
+#: The status values a skill row may carry while it is still SERVABLE.
+#:
+#: ``ab_testing`` IS a serving status: an A/B ARM is a live candidate
+#: — the deterministic A/B router (``SkillInjectionService.
+#: _select_ab_variant``) allocates between the arms, so an arm must
+#: stay servable. ``inactive`` — and every other non-serving status —
+#: is NEVER served, whatever ``is_active`` says.
+SERVING_STATUSES: frozenset[str] = frozenset({"active", "ab_testing"})
+
+#: Sentinel for "the attribute is not present at all" — used for the
+#: duck-typed candidates (a file-backed project skill, a test
+#: fixture) that carry no ``is_active`` / ``status`` column.
+_ABSENT: Any = object()
+
+
+def is_servable_skill(candidate: Any) -> bool:
+    """True iff *candidate* may be SERVED (its body rendered to an agent).
+
+    THE ONE explicit SERVABLE predicate — every serving path (the
+    auto-search filter, the explicit ``<meta>``-skill path, the
+    low-match name advertiser, the clone-on-miss name resolution)
+    consults THIS function, so the rule cannot drift per path.
+
+    The rule:
+
+    * ``is_active`` explicitly falsy (``False`` / ``0``) → NOT
+      servable. This is the deactivated-row case (a retired A/B
+      loser, an E4-deactivated stale copy).
+    * ``status`` present and NOT in :data:`SERVING_STATUSES` → NOT
+      servable — REGARDLESS of ``is_active``. ``status='inactive'``
+      is never served; neither is any other non-serving status.
+    * ``is_active=True`` + ``status='ab_testing'`` → SERVABLE (an A/B
+      ARM — it must stay servable).
+    * A duck-typed candidate that carries NO ``is_active`` attribute
+      (a file-backed project skill, a test fixture) is NOT treated as
+      deactivated: the check must never silence a corpus it cannot
+      see. The same holds for a missing ``status``.
+
+    Args:
+        candidate: A :class:`Skill` row, or any duck-typed object
+            exposing ``is_active`` / ``status``.
+
+    Returns:
+        ``True`` when the candidate may be served.
+    """
+    if candidate is None:
+        return False
+    is_active = getattr(candidate, "is_active", _ABSENT)
+    if (
+        is_active is not _ABSENT
+        and is_active is not None
+        and not bool(is_active)
+    ):
+        # An EXPLICITLY deactivated row. Absent / ``None`` means
+        # "unknown" (a duck-typed candidate) and is NOT deactivated.
+        return False
+    status = getattr(candidate, "status", None)
+    if status is not None and str(status) not in SERVING_STATUSES:
+        # A non-serving status ('inactive', 'archived', ...) — never
+        # served, whatever ``is_active`` says.
+        return False
+    return True
 
 
 # ============================================================
@@ -276,6 +352,49 @@ class SkillRepository:
                 .where(Skill.generation == generation)
             )
             return session.exec(stmt).first()
+
+    def list_by_name(
+        self,
+        project_id: Optional[str],
+        name: str,
+    ) -> list[Skill]:
+        """Return EVERY row for ``(project_id, name)`` — any generation, any status.
+
+        The name-resolution read for the SERVABLE predicate: a name can
+        carry SEVERAL rows (the seeded ``generation=0`` clone plus the
+        evolved generations), and only ONE of them is servable. The
+        lookup helpers that filter on ``is_active`` alone
+        (:meth:`get_by_name`, :meth:`get_active_variant`) cannot
+        distinguish "this name has no row" from "every row of this name
+        is deactivated" — which is exactly the question a serving path
+        has to answer before it advertises or renders a name.
+
+        ``search_bm25`` semantics are NOT touched — this is a NEW
+        method for the injection lane only.
+
+        Args:
+            project_id: Owning project ID (``None`` matches the
+                global rows, mirroring :meth:`get_active_variant`).
+            name: Skill name.
+
+        Returns:
+            The matching :class:`Skill` rows, ordered FRESHEST FIRST
+            (``generation`` DESC, ``created_at`` DESC, ``id`` ASC) so
+            a caller that wants "the current body of this name" gets a
+            deterministic answer. Empty list when the name has no row.
+        """
+        with Session(self.engine) as session:
+            stmt = (
+                select(Skill)
+                .where(Skill.project_id == project_id)
+                .where(Skill.name == name)
+                .order_by(
+                    col(Skill.generation).desc(),
+                    col(Skill.created_at).desc(),
+                    col(Skill.id).asc(),
+                )
+            )
+            return list(session.exec(stmt))
 
     def list(
         self,
