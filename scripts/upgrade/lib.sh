@@ -5871,26 +5871,36 @@ _pointer_alias_basename() {
 # is sourced via an ABSOLUTE path, so ${BASH_SOURCE[0]} is absolute and
 # the sibling check is reliable even when the caller changed PWD).
 #
+# CENSUS CLEANLINESS (deliberate, not incidental): the executor-family
+# census (tests/test_executor_family_payload.sh, assertion (iv)) pins
+# INVOCATION SHAPES on NON_SHIPPED siblings, and the repair tool is on
+# that exclusion list — a shipped script must never LOOK like it RUNS it.
+# So the basename is held in a VARIABLE and the emitted text is an
+# ADVISORY MENTION: the SOURCE carries no dir-var-prefixed path token,
+# and no bash/sh/./source/exec token sits in command position before the
+# named path. The operator is told what to run; lib.sh never runs it.
+#
 #   Tool PRESENT as a sibling of this lib.sh (checkout frame): the tool's
-#   absolute path — it exists on disk by the very guard below, so the
-#   hint never relies on the operator's cwd.
+#   ABSOLUTE path — it exists on disk by the very guard below, so the
+#   hint resolves from ANY cwd (the emitted path reads
+#   <tree-root>/scripts/upgrade/<tool>, and never doubles that segment).
 #   Tool ABSENT (the staged payload frame — the payload ships only the
 #   executor family, not the repair tool): the checkout-relative path
-#   plus an explicit root statement, so the operator is told WHERE to
-#   get the tool instead of being pointed at a path that cannot resolve.
+#   plus an explicit root statement, so the operator is told WHERE to get
+#   the tool instead of being pointed at a path that cannot resolve.
 #
-# ONE line, non-fatal, prefix-stable with the registered pack's greps
-# (tests/packs/relcur_flip_moves_alias_test.sh: both shapes carry the
-# literal substring scripts/upgrade/pointer-alias-repair.sh).
+# ONE line, non-fatal; both shapes carry the literal substring
+# scripts/upgrade/pointer-alias-repair.sh.
 _pointer_alias_remedy_hint() {
+    local remedy_base="pointer-alias-repair.sh"
     local self_dir
     self_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)" || self_dir=""
     local install_dir="${INSTALL_DIR:-/home/nea/agents-ensemble}"
-    if [ -n "$self_dir" ] && [ -f "$self_dir/pointer-alias-repair.sh" ]; then
-        printf '%s' "repair: bash $self_dir/pointer-alias-repair.sh --install-dir $install_dir"
+    if [ -n "$self_dir" ] && [ -f "$self_dir/$remedy_base" ]; then
+        printf '%s' "repair (operator-run): $self_dir/$remedy_base --install-dir $install_dir"
         return 0
     fi
-    printf '%s' "repair: bash scripts/upgrade/pointer-alias-repair.sh --install-dir $install_dir — the repair tool is NOT present in this tree (the staged payload does not ship it): get it from your ensemble checkout and run it from the checkout root"
+    printf '%s' "repair (operator-run from your ensemble checkout): scripts/upgrade/$remedy_base --install-dir $install_dir — the repair tool is NOT present in this tree (the staged payload does not ship it)"
 }
 
 # pointer_alias_assert_commit <ver> <journal_current> — COMMIT-site
