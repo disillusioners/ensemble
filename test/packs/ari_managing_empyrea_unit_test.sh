@@ -10,6 +10,11 @@
 #          (house generator --check on the real tree + the LANE_BASE pin that
 #           the lane diff 4bf02c122a..HEAD touches no agents/ path + the
 #           armed-ness frontend census + the negative control)
+#   leg b2 the token-purity gate tests/unit/test_ari_managing_empyrea_token_purity.py
+#          (the lane's env-var token contract: the BARE form has ZERO hits
+#           across the lane's touched files; the _ENABLED form is PRESENT
+#           at its four expected sites; the .env.example entry stays
+#           COMMENTED (shipped default OFF); the FE names the token NEVER)
 #   leg c  the FE specs via jest (from frontend/):
 #            src/app/pages/settings/settings.component.spec.ts
 #            src/app/services/settings.service.spec.ts
@@ -125,6 +130,27 @@ else
   fi
   echo "--- leg-b tail ---"
   tail -n 4 "$LEG_B_LOG"
+fi
+
+# ── leg b2: the token-purity gate ──────────────────────────────────────────
+TOKEN_GATE="tests/unit/test_ari_managing_empyrea_token_purity.py"
+echo ""
+echo "=== leg-b2: token-purity gate ($TOKEN_GATE) ==="
+if [ ! -f "$TREE/$TOKEN_GATE" ]; then
+  echo "FAIL: leg-b2 target missing: $TOKEN_GATE (fence module NOT merged into this tree)"
+  LEG_STATUS+=("b2:FAIL(target-missing)")
+  RC=1
+else
+  echo "[pack-fence] node census: $(env HOME="$FAKE_HOME" timeout 60 "$PY" -m pytest "$TOKEN_GATE" --collect-only -q -p no:cacheprovider 2>/dev/null | grep -E "collected|no tests ran" | tail -n 1)"
+  LEG_B2_LOG="$FAKE_HOME/leg-b2.log"
+  if run_py -m pytest "$TOKEN_GATE" --tb=short -q -rs -p no:cacheprovider 2>&1 | tee "$LEG_B2_LOG"; then
+    LEG_STATUS+=("b2:PASS")
+  else
+    LEG_STATUS+=("b2:FAIL")
+    RC=1
+  fi
+  echo "--- leg-b2 tail ---"
+  tail -n 4 "$LEG_B2_LOG"
 fi
 
 # ── leg c: FE specs via jest ───────────────────────────────────────────────
