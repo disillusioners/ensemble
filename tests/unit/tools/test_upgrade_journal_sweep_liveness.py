@@ -1,8 +1,9 @@
 """Unit tests for the upgrade-journal sweep's THREE-signal liveness
 predicate (P2 / WS-5 / decision (b) / T2.5 / AC4).
 
-The sweep's `_executor_alive_recent` predicate (P2 hardening at
-``daemon/services/upgrade_journal_sweep.py:1590``) reads three signals
+The sweep's `_executor_alive_recent` predicate (P2 hardening —
+``daemon.services.upgrade_journal_sweep._executor_alive_recent``) reads three
+signals to decide whether a `PendingOp`'s owner is alive:
 to decide whether a `PendingOp`'s owner is alive:
 
   (1) `in_flight.last_heartbeat` freshness (the splice path; THIS is
@@ -19,17 +20,19 @@ AC4 cells (test-strategy.md §1):
         `armed_at` + LIVE pid ⇒ `_executor_alive_recent` returns True;
         sweep does NOT clear pending_op.
   AC4b — defense-in-depth: unparseable ts + pid present ⇒ True (the
-        pin at sweep `:1592-95`); lock-held defer; fresh heartbeat
-        alone.
+        predicate's hb-first gate, `_executor_alive_recent`); lock-held
+        defer; fresh heartbeat alone.
   AC4c — STALE armed_at + no heartbeat + dead pid ⇒ sweep proceeds
         (the guard is not vacuously always-True; the control cell).
 
 FIXTURE SHAPE (T2.10 corrected): per the plan, the fixture MUST write
 `in_flight.last_heartbeat` via the splice path in a setup helper —
 NOT a fake `owner_heartbeat_at` writer (that was the production-
-impossible fixture, superseded). `owner_heartbeat_at` is the read-only
-fallback field on `pending_op`; the sweep's defense-in-depth reads it
-as part of the OR fallback chain. Today's tests pin both paths.
+impossible fixture, superseded).  ``owner_heartbeat_at`` is the read-only
+field on ``pending_op``.  ROUND-2 B8 (measured): it has ZERO writers by
+design and the sweep's predicate NEVER reads it — the ``owner_heartbeat_at
+or armed_at`` fallback is comment-only.  The test below pins that real
+behaviour.
 
 LIT NOTE: `install` (the tmp install dir used by these tests) is
 NEVER the live install (`~/agents-ensemble`) — the sweep's live-path
@@ -422,20 +425,40 @@ class TestThreeSignalSweepPredicate:
             sleeper.kill()
             sleeper.wait(timeout=5)
 
-    def test_ac4b_owner_heartbeat_at_fallback_still_works(
+    def test_ac4b_stale_hb_live_pid_is_alive_via_signal2_and_owner_heartbeat_at_is_not_consulted(
         self, tmp_path: Path
     ) -> None:
-        """Defense-in-depth fallback: ``op.owner_heartbeat_at`` (ISO
-        string) is the FALLBACK signal — it must still keep the
-        predicate True when ``in_flight.last_heartbeat`` is
-        missing. This is the legacy reader the sweep's accessor
-        at :1590 originally trusted; the new accessor subsumes
-        it but the fallback path is still load-bearing."""
+        """The REAL behaviour of ``_executor_alive_recent`` — and the
+        correction of a pin that could not fail.
+
+        MEASURED (round-2 B8): there is NO heartbeat fallback in the
+        predicate.  ``_executor_alive_recent`` consults (1) the journal's
+        ``in_flight.last_heartbeat`` freshness (the accessor
+        ``uj.journal_owner_heartbeat_fresh``), then (2) the pid
+        (``os.kill(owner_pid, 0)``), then (3) the cgroup leaf (NOT
+        implemented).  ``op.owner_heartbeat_at`` is NEVER read: the field has
+        zero writers by design, and the once-documented
+        ``owner_heartbeat_at or armed_at`` fallback is comment-only.
+
+        The OLD pin set a STALE heartbeat AND a LIVE pid and asserted True,
+        crediting a fallback it never exercised — signal (2) alone satisfied
+        it, so it passed whether or not the fallback existed.  This pin
+        pins the real behaviour in two cells:
+
+          A  stale hb + LIVE pid + fresh ``owner_heartbeat_at`` ⇒ True
+             (via signal (2) — the legacy field is irrelevant either way);
+          B  stale hb + DEAD pid + fresh ``owner_heartbeat_at`` ⇒ False
+             (the legacy field does NOT resurrect a dead pid).
+
+        Cell B is the DISCRIMINATING one: planting the documented fallback
+        into a COPY of the sweep flips it RED (round-2 B8 proof — the
+        copy-only mutation, never the worktree).
+        """
         from daemon.tools import upgrade_journal as uj
 
         install = tmp_path / "install"
         state = _init_install(install)
-        # No in_flight.last_heartbeat (write in_flight={}; helper
+        # No fresh in_flight.last_heartbeat (write in_flight={}; the helper
         # refuses on a string value at the field because that's a
         # foreign-writer drift — set the field via a manual write
         # directly on the journal):
@@ -448,11 +471,9 @@ class TestThreeSignalSweepPredicate:
             # Use the helper to create in_flight = {last_heartbeat: 0}
             # (epoch 0 is the well-known "never" marker; the
             # OWNER_HEARTBEAT_FRESH_S check will treat it as stale,
-            # forcing the OR chain to fall through to the
-            # owner_heartbeat_at field).
+            # forcing the OR chain to fall through to the pid signal).
             _splice_set_in_flight_hb(state, 0)
-            # Fresh op.owner_heartbeat_at (now-ISO) carries the
-            # legacy ISO-string freshness signal.
+            # Cell A — stale hb + LIVE pid (+ a fresh legacy field).
             op = uj.PendingOp(
                 run_id="r-fallback-hb",
                 kind="promote",
@@ -467,6 +488,25 @@ class TestThreeSignalSweepPredicate:
             # Signal (1): in_flight.last_heartbeat = 0 is STALE (>60s)
             # → False. Signal (2): pid alive → True. The OR accepts.
             assert sweep._executor_alive_recent(op) is True
+
+            # Cell B — the DISCRIMINATING cell: stale hb + DEAD pid.
+            # PID 2**22 is past any realistic pid (same device as the
+            # AC4c control cell) ⇒ os.kill raises ESRCH ⇒ signal (2)
+            # fails ⇒ the predicate is False.  A fresh legacy
+            # owner_heartbeat_at changes NOTHING: the field is never
+            # read.  If a heartbeat fallback is ever planted, this cell
+            # flips to True and this pin goes RED.
+            op_dead = uj.PendingOp(
+                run_id="r-fallback-hb-dead",
+                kind="promote",
+                env="dev",
+                target="v9.9.9",
+                armed_at="2026-10-11T00:00:00+00:00",
+                owner_pid=2 ** 22,
+                owner_kind="executor",
+                owner_heartbeat_at=uj.now_iso(),
+            )
+            assert sweep._executor_alive_recent(op_dead) is False
         finally:
             sleeper.kill()
             sleeper.wait(timeout=5)

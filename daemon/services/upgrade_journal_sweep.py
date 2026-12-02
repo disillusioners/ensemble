@@ -3498,9 +3498,11 @@ class UpgradeJournalSweepService:
             pid_alive = True
         except OSError:
             pid_alive = False
-        # Defense-in-depth reads (epoch from in_flight) — falls back to
-        # the legacy `op.owner_heartbeat_at or op.armed_at` only when
-        # the journal-side signal is unreadable.
+        # NO heartbeat fallback below: `op.owner_heartbeat_at` is NEVER
+        # read here — the field has zero writers by design and the
+        # once-documented `owner_heartbeat_at or op.armed_at` fallback is
+        # comment-only (round-2 B8, measured).  With a stale or unreadable
+        # hb, a live pid is the only thing that says alive.
         if pid_alive:
             # Signal (2) — pid alive. Combine with the (optional) cgroup
             # check below; the cgroup fail-closed default is "indeterminable

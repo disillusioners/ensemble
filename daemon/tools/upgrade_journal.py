@@ -569,10 +569,14 @@ def journal_owner_heartbeat_fresh(install_dir: Path) -> bool:
     ALL return False (the sweep falls through to ``os.kill`` + cgroup as the
     OTHER two signals; any single signal true ⇒ leave pending_op alone).
 
-    The ``in_flight`` field is the JAVA-owned heartbeat (epoch int); the
-    Python-owned ``PendingOp.owner_heartbeat_at`` (ISO string) is the
-    defense-in-depth fallback reader at ``upgrade_journal_sweep.py:1590``
-    (`evidence = op.owner_heartbeat_at or op.armed_at`), unchanged. This
+    The ``in_flight`` field is the shell-owned heartbeat (epoch int; the
+    splice path writes it).  ``PendingOp.owner_heartbeat_at`` (ISO string)
+    is NOT read by this accessor, nor by the sweep's
+    ``_executor_alive_recent``: the field has zero writers by design and
+    the once-documented ``owner_heartbeat_at or armed_at`` fallback is
+    comment-only (round-2 B8, measured — with a stale hb the pid signal
+    is the only remaining evidence).  This accessor is READ-ONLY — it
+    never writes anything to the journal.
     accessor is READ-ONLY — it never writes anything to the journal.
     """
     try:
