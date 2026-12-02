@@ -45,7 +45,7 @@
 #         torn journal, schema drift, malformed argv, CANDIDATE REFUSED
 #         by validate-before-promote, or a FAILED rotation archive —
 #         both leave the live journal byte-identical)
-#     2   argparse usage error
+#     2   usage error (argv too short / unknown op)
 #
 # # Verdict gate (plan §3.1):
 #     the READ half of this helper runs the SHARED verdict machinery
@@ -118,7 +118,6 @@
 
 from __future__ import annotations
 
-import argparse
 import copy
 import json
 import logging
@@ -449,6 +448,24 @@ def _ensure_required_top_level(data: dict[str, Any], keys: list[str]) -> None:
 # ``scripts/`` — the frozen binary does not carry it), so the algorithm is
 # written twice and the two copies are held together by the cross-family
 # parity pin in ``tests/unit/tools/test_upgrade_journal_write_hardening.py``.
+#
+# THE MIRROR SCOPE IS WIDER THAN THE ROTATION BLOCK: the helpers and the
+# constants that sit next to it are duplicated in the daemon lane too —
+# _compact_json, _compact_bytes, _history_rows, _fsync_dir,
+# _write_bytes_durably, _write_archive, and the constants
+# JOURNAL_BYTE_CEILING_BYTES, JOURNAL_ENTRY_CEILING,
+# JOURNAL_AUDIT_RESERVE_BYTES, JOURNAL_PROTECTED_NEWEST_ROWS,
+# JOURNAL_ROTATED_EVENT, JOURNAL_ARCHIVE_DIRNAME, JOURNAL_ARCHIVE_SEQ_MAX.
+#
+# WHAT THE x2 PARITY PIN COVERS (measured, not assumed): the KEPT SET, the
+# AUDIT ROW (its event, its detail modulo the T-bearing archive field and
+# its ts[:10]) and the ARCHIVED ROWS (byte-identical).  WHAT IT DOES NOT
+# COVER: the duplicated CONSTANTS are never compared with each other — the
+# other tests in that file assert the DAEMON lane's copies only
+# (uj.JOURNAL_BYTE_CEILING_BYTES and friends), so a drift between the two
+# lanes' constant VALUES would be caught only INDIRECTLY, through the kept
+# set on that one fixture.  (The audit row's event string IS compared across
+# the lanes — as a literal, not as the two constants.)
 #
 # THE TWO CEILINGS (the BYTE ceiling binds FIRST — §3.4.1):
 #   JOURNAL_BYTE_CEILING_BYTES  65 536  PRIMARY   — the WHOLE document

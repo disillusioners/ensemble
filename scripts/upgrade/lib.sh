@@ -1811,9 +1811,8 @@ journal_verdict() {
 # fallback's only available scanner (the fallback exists precisely because
 # python3 is missing).
 #
-# RC: 0 = the candidate is structurally clean; 1 = REFUSE (loud, the caller
-# unlinks the tmp and leaves the target byte-identical); 2 = the scanner is
-# UNAVAILABLE (awk missing/wedged) — the verdict is UNKNOWN ⇒ also refuse.
+# RC: the contract is the PRODUCER's — `_journal_awk_scan` below; this
+# gate FORWARDS it verbatim (it never re-decides a verdict).
 _journal_candidate_structural_ok() {
     local json="$1" rc=0
     [ -n "$json" ] || return 1
@@ -1825,6 +1824,14 @@ _journal_candidate_structural_ok() {
 }
 
 # _journal_awk_scan <json> — the one awk pass behind the gate above.
+#
+# RC — THE PRODUCER'S CONTRACT (the caller `_journal_candidate_structural_ok`
+# forwards it verbatim and never re-decides it):
+#   0 = the candidate is structurally clean;
+#   1 = REFUSE (the caller unlinks the tmp and leaves the target
+#       byte-identical);
+#   2 = the scanner is UNAVAILABLE (awk missing/wedged) — the verdict is
+#       UNKNOWN ⇒ also refuse.
 _journal_awk_scan() {
     local json="$1" out="" rc=0
     if ! command -v awk >/dev/null 2>&1; then

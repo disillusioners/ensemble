@@ -39,6 +39,12 @@ NEVER the live install (`~/agents-ensemble`) — the sweep's live-path
 refusal is at `ledger_check.py:46-55` and is OUT OF SCOPE here
 (the tests don't hit the helper's live path; they go through the
 sweep service directly).
+
+THE FILE ALSO COVERS THE SLICE-2b CLOSABLE-STATE INVARIANT: the class
+``TestCloserClosableOutOfBand`` (plan §3.5.1c (ii) / §4 G10) — "NO OPEN
+TXN MAY DEPEND ON A JOURNAL THAT CANNOT BE PARSED": the closer parked on a
+TORN ledger must close the txn OUT-OF-BAND from the sidecar.  Those tests
+EXTEND this pack; the liveness classes above are untouched.
 """
 
 from __future__ import annotations

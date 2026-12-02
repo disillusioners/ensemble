@@ -1757,6 +1757,20 @@ _js_journal_update() {
     # RENAME).  The candidate is append-first (the new row is already in
     # $raw), then the trim: ONE write, ONE candidate (plan §3.4.2).
     #
+    # MIRROR (A THIRD COPY): daemon/tools/upgrade_journal.py and
+    # scripts/upgrade/journal_splice.py carry the SAME §3.4 rotation
+    # algorithm; the launcher lane is written a third time (the launcher
+    # stays python-free — it may not import scripts/) and measures each
+    # row as the RAW text it writes, which is the operationally correct
+    # unit for ITS ceiling.  THE x2 PARITY PIN
+    # (tests/unit/tools/test_upgrade_journal_write_hardening.py ::
+    # test_pin_x2_cross_lane_parity) COVERS THE DAEMON LANE AND THE SPLICE
+    # LANE ONLY — THE LAUNCHER LANE IS DELIBERATELY OUT OF THAT
+    # COMPARISON (its measurement basis differs: the pin's fixture is
+    # COMPACT input, the form both python lanes serialise).  There is
+    # therefore TWO-WAY coverage, not three-way: a change to the LAUNCHER's
+    # rotation is NOT pinned against the python lanes (the launcher lane is
+    # pinned by its own pack leg).
     # REVIEW D3 — THE OVERHEAD IS THE CANDIDATE'S OWN: the splice assembles
     # out = head + ": " + raw + tail, so the candidate's byte size (with
     # the history value at $raw) is bytes(head) + 2 + bytes(raw) +
