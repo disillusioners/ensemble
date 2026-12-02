@@ -1,9 +1,19 @@
 """The SERVABLE predicate — a deactivated skill body is NEVER served.
 
 S1 (skill-delivery-truth lane): the live corpus served DEACTIVATED
-skill bodies — 43 usage rows in the rolling 24h (ensemble_prod,
-2026-12-02) joined to ``is_active=false`` rows, every one of them
-from ``agent_id='worker'`` (the ``<meta>`` explicit-skill path).
+skill bodies. Rolling-24h census on ``skill_usage_records`` JOIN
+``skills`` (live PG ``ensemble_prod``, 2026-12-02): the lane's SETTLED
+pair is **40** usage rows on the narrow reading (``is_active=false``
+AND ``status='inactive'``) and **42** on ``is_active=false`` alone,
+across **5** distinct skills — every one of them from
+``agent_id='worker'``, i.e. the ``<meta>`` explicit-skill path.
+
+The window SLIDES: a re-measurement of the same query at
+2026-12-02T13:20:06Z reads **33** on both narrow readings (the older
+rows age out), and **49** on the brief's wider ``status<>'active'``
+filter — the extra rows are the ``is_active=true,
+status='ab_testing'`` A/B ARMS, which the SERVABLE predicate
+deliberately keeps servable.
 
 THE PREDICATE (one definition, shared by every serving path)::
 
@@ -33,6 +43,7 @@ injection block.
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from typing import Any
 
@@ -735,3 +746,238 @@ class TestTheAutoLoadSweepNeverServesARetiredBody:
 
         assert rendered == []
         assert repo.created == 0
+
+
+# ============================================================
+# F1 — the LIVE explicit path (clone service wired) is COUNTED
+# ============================================================
+
+
+class TestTheLiveExplicitPathIsCounted:
+    """``set_clone_service`` + a retired generation-0 row.
+
+    ``manager.py:3012`` wires the clone service into the injection
+    service, so the LIVE explicit path
+    (``instance_messaging`` → ``inject_explicit_skill`` →
+    ``clone_on_miss_sync``) meets the retired row INSIDE the clone
+    service. The refusal must be counted THERE — otherwise the
+    counter reads 0 while every affected row is explicit-path, and
+    ``served=0 ∧ refused=0`` reads as "no deactivated traffic".
+    """
+
+    @pytest.mark.asyncio
+    async def test_the_sibling_is_served_and_the_refusal_is_counted(
+        self, caplog
+    ):
+        from daemon.services.skill_clone_service import SkillCloneService
+
+        dead = make_skill(
+            skill_id="dead-1",
+            content=f"# Retired\n{DEACTIVATED_MARKER}",
+            is_active=False,
+            status="inactive",
+        )
+        dead.generation = 0
+        live = make_skill(skill_id="live-2", content=f"# Live\n{LIVE_MARKER}")
+        live.generation = 2
+
+        repo = _CloneRepo([dead, live])
+        clone = SkillCloneService(
+            skill_repo=repo, skill_bank_repo=_BankRepo(), embedding_service=None
+        )
+        service = make_service(skill_repo=repo)
+        # THE WIRING the production manager performs.
+        service.set_clone_service(clone)
+
+        with caplog.at_level(logging.INFO, logger=metrics.logger.name):
+            text, ids = await service.inject_explicit_skill(
+                skill_name="test-pack-execution",
+                project_id="proj-1",
+                instance_id="i",
+                message_id="m",
+                agent_id="worker",
+            )
+
+        # The sibling is served …
+        assert LIVE_MARKER in (text or "")
+        assert ids == ["live-2"]
+        # … the dead body is ABSENT …
+        assert DEACTIVATED_MARKER not in (text or "")
+        # … and the refusal was COUNTED (once — no double count).
+        assert metrics.get_deactivated_refused_total() == 1
+        # The tripwire stays at 0: the body never reached a boundary.
+        assert metrics.get_deactivated_served_total() == 0
+        # COUNT OWNERSHIP, pinned by the reason token: the CLONE
+        # SERVICE owns the explicit path's refusal (it met the retired
+        # row first) — the injection gate must not count it again.
+        reasons = [
+            rec.getMessage().split("reason=")[-1]
+            for rec in caplog.records
+            if "skill_injection_deactivated_refused_total" in rec.getMessage()
+        ]
+        assert reasons == ["sibling_substituted"]
+
+    @pytest.mark.asyncio
+    async def test_a_refused_explicit_skill_is_counted_once(self, caplog):
+        from daemon.services.skill_clone_service import SkillCloneService
+
+        dead = make_skill(
+            skill_id="dead-3",
+            content=f"# Retired\n{DEACTIVATED_MARKER}",
+            is_active=False,
+            status="inactive",
+        )
+        dead.generation = 0
+        repo = _CloneRepo([dead])
+        clone = SkillCloneService(
+            skill_repo=repo, skill_bank_repo=_BankRepo(), embedding_service=None
+        )
+        service = make_service(skill_repo=repo)
+        service.set_clone_service(clone)
+
+        with caplog.at_level(logging.INFO, logger=metrics.logger.name):
+            text, ids = await service.inject_explicit_skill(
+                skill_name="test-pack-execution",
+                project_id="proj-1",
+                instance_id="i",
+                message_id="m",
+                agent_id="worker",
+            )
+
+        assert DEACTIVATED_MARKER not in (text or "")
+        assert ids == []
+        # EXACTLY ONE count: the clone service owns the explicit path's
+        # refusal — the injection gate must not count it a second time.
+        assert metrics.get_deactivated_refused_total() == 1
+        assert metrics.get_deactivated_served_total() == 0
+        reasons = [
+            rec.getMessage().split("reason=")[-1]
+            for rec in caplog.records
+            if "skill_injection_deactivated_refused_total" in rec.getMessage()
+        ]
+        assert reasons == ["clone_on_miss_non_servable"]
+
+
+# ============================================================
+# F2 — the auto-load render boundary (the tripwire's bypass)
+# ============================================================
+
+
+class TestTheAutoLoadRenderBoundary:
+    """``_build_auto_load_block`` renders ``_skill.content`` DIRECTLY.
+
+    It bypasses the injection service's ``_format_injection``, so it
+    is a SECOND serve/render boundary — a tripwire with a bypass is
+    the defect class this lane exists to close.
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_deactivated_auto_load_body_is_absent_and_counted(self):
+        from unittest.mock import patch
+
+        from daemon.services import context_messages
+
+        dead = SimpleNamespace(
+            id="dead-1",
+            name="auto-skill",
+            content=f"# Retired\n{DEACTIVATED_MARKER}",
+            is_active=False,
+            status="inactive",
+        )
+
+        async def _fake_fetch(**kwargs):
+            return ([dead], ["dead-1"])
+
+        agent_meta = SimpleNamespace(id="developer")
+
+        with patch.object(
+            context_messages, "_fetch_auto_load_skills", side_effect=_fake_fetch
+        ):
+            msg = await context_messages._build_auto_load_block(
+                agent_meta=agent_meta,
+                instance_id="inst-1",
+                project_id="proj-1",
+                manager=SimpleNamespace(),
+                instance_repository=None,
+            )
+
+        body = getattr(msg, "content", "") or ""
+        assert DEACTIVATED_MARKER not in body
+        # The tripwire fired: a non-servable body reached the boundary.
+        assert metrics.get_deactivated_served_total() == 1
+
+    @pytest.mark.asyncio
+    async def test_a_servable_auto_load_body_is_rendered(self):
+        from unittest.mock import patch
+
+        from daemon.services import context_messages
+
+        live = SimpleNamespace(
+            id="live-1",
+            name="auto-skill",
+            content=f"# Live\n{LIVE_MARKER}",
+            is_active=True,
+            status="active",
+        )
+
+        async def _fake_fetch(**kwargs):
+            return ([live], ["live-1"])
+
+        agent_meta = SimpleNamespace(id="developer")
+
+        with patch.object(
+            context_messages, "_fetch_auto_load_skills", side_effect=_fake_fetch
+        ):
+            msg = await context_messages._build_auto_load_block(
+                agent_meta=agent_meta,
+                instance_id="inst-1",
+                project_id="proj-1",
+                manager=SimpleNamespace(),
+                instance_repository=None,
+            )
+
+        body = getattr(msg, "content", "") or ""
+        assert LIVE_MARKER in body
+        assert metrics.get_deactivated_served_total() == 0
+
+
+# ============================================================
+# F3 — a DECLARED DISPOSITION is not a deactivation
+# ============================================================
+
+
+class TestADeclaredDispositionIsNotADeactivation:
+    """An ACTIVE row excluded by DECLARATION is never counted as deactivated.
+
+    The plan-verifier tooling artifact
+    (``skill_deactivation_manifest.DECLARED_DISPOSITIONS``) is ACTIVE —
+    it is simply not a skill. Counting it as "deactivated" mislabels a
+    healthy row, so it gets its own counter and reason token.
+    """
+
+    @pytest.mark.asyncio
+    async def test_an_excluded_but_active_row_is_not_counted_as_deactivated(self):
+        excluded = make_skill(
+            skill_id="c0c427a0-1111-2222-3333-444444444444",
+            name="adversarial-plan-ledger-verification",
+            content=f"# Tooling artifact\n{DEACTIVATED_MARKER}",
+            is_active=True,
+            status="active",
+        )
+        repo = FakeSkillRepo({"adversarial-plan-ledger-verification": [excluded]})
+        service = make_service(skill_repo=repo)
+
+        text, ids = await service.inject_explicit_skill(
+            skill_name="adversarial-plan-ledger-verification",
+            project_id="proj-1",
+            instance_id="i",
+            message_id="m",
+            agent_id="worker",
+        )
+
+        assert DEACTIVATED_MARKER not in (text or "")
+        assert ids == []
+        # NOT a deactivation …
+        assert metrics.get_deactivated_refused_total() == 0
+        # … its own counter.
+        assert metrics.get_declaration_excluded_total() == 1
