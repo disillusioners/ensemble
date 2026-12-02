@@ -15,7 +15,7 @@
 # A half-applied pair is IMPOSSIBLE: every write is anchored (exactly-once
 # sed, fail-closed), the two files ride ONE `git commit --only -- <paths>`,
 # and the result is re-verified after the commit (floor sha-shaped ∧
-# ancestor of HEAD; REV 40-hex ∧ resolvable ∧ == floor; 17-path
+# ancestor of HEAD; REV 40-hex ∧ resolvable ∧ == floor; whole-family
 # executor-family stamp coverage at the sha EMPTY).
 #
 # Deliberately OUTSIDE scripts/upgrade/ so the executor family list does
@@ -27,8 +27,8 @@
 #   2. it resolves as a commit in THIS repo;
 #   3. it is an ANCESTOR of HEAD (the floor may only name a commit this
 #      release contains — T6.15/AC15);
-#   4. executor_family_verify_stamp_coverage <repo> <sha> is EMPTY (all 17
-#      family paths exist at the sha);
+#   4. executor_family_verify_stamp_coverage <repo> <sha> is EMPTY (every
+#      family path exists at the sha);
 #   5. both target constants parse EXACTLY ONCE from their files (a drifted
 #      anchor refuses instead of silently writing nothing);
 #   6. (idempotence) if both constants ALREADY equal the sha: exit 0 with
@@ -76,7 +76,7 @@ git -C "$REPO_ROOT" cat-file -e "${SHA}^{commit}" 2>/dev/null \
 git -C "$REPO_ROOT" merge-base --is-ancestor "$SHA" HEAD 2>/dev/null \
     || die "$SHA is NOT an ancestor of HEAD — the floor may only name a commit this release itself contains"
 
-# 4. 17-path family coverage at the sha
+# 4. whole-family coverage at the sha
 # shellcheck source=scripts/upgrade/executor_family.sh
 . "$FAMILY"
 command -v executor_family_verify_stamp_coverage >/dev/null 2>&1 \

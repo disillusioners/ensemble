@@ -4921,7 +4921,15 @@ go/rollback).
 # match a definition instead of the call site and be vacuous. Relocate
 # only downwards.
 
-PIPELINE_SCRIPTS_FLOOR_COMMIT = "50921ed65222764492fff60055b3f1ceda1c6ed5"
+# INTERIM RE-PIN (2026-12-01, one-transport ruling): the executor family now
+# DECLARES scripts/maintenance/disk_sweep_fence.sh, so the floor must name a
+# commit that CONTAINS the whole shipped set — the old value (50921ed65…)
+# predates the fence and the arm-time coverage gate refuses it. This value is
+# the branch tip that carries the fence and the whole family
+# (a21c6e2b00e2e72d661a4bf1648ef6fba26ad338); the RELEASE BUMP re-pins FLOOR
+# + REV to the merge commit per D6-8 (the two travel together — the scripts
+# stamp in scripts/upgrade/lib.sh carries the SAME sha).
+PIPELINE_SCRIPTS_FLOOR_COMMIT = "a21c6e2b00e2e72d661a4bf1648ef6fba26ad338"
 """The Q1 floor (D6-10, leader ruling FINAL): the commit that introduced
 the preflight-hang fix, compared against a pinned scripts dir's HEAD by
 git ancestry at arm time.
@@ -5568,7 +5576,7 @@ def scripts_pin_self_advance(
             "enforces; re-stage a release whose source contains the floor; "
             + _advance_remedy(pin_root, t, "floor not contained")
         )
-    # ── 17-path coverage at T (AC-D4-7) ────────────────────────────────
+    # ── whole-family coverage at T (AC-D4-7) ─────────────────────────
     missing: list[str] = []
     for rel in uj.EXECUTOR_FAMILY_PATHS:
         m_rc, _, _ = uj.bounded_git_probe(
