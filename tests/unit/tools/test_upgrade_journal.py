@@ -66,7 +66,6 @@ from daemon.tools import upgrade_journal as uj
 from daemon.tools.upgrade_journal import (
     EXECUTOR_ENV_ALLOWLIST,
     EXECUTOR_ENV_PREFIXES,
-    JOURNAL_EMPTY,
     NONCE_RE,
     NONCE_TTL_S,
     USER_ORIGIN_CHAT_SOURCE_TYPES,
@@ -179,7 +178,8 @@ def _bash_lib(install_dir: Path, script: str) -> subprocess.CompletedProcess:
 
 class TestTornSafeRead:
     def test_round_trip(self, install: Path) -> None:
-        data = dict(JOURNAL_EMPTY)
+        # Predicate-2 (D4 self-read) refuses a candidate that drops top-level keys vs the live document — seed from the live journal and mutate only the field under test.
+        data = journal_read(install)
         data["current"] = "1.2.2"
         journal_write(install, data)
         assert journal_read(install)["current"] == "1.2.2"
