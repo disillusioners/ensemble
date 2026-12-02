@@ -19,6 +19,23 @@ observer's JobItem finalize fired the SAME work with the mirror token
 "the terminal report is NOT being delivered" for a report that WAS
 delivered.
 
+THE TWO RAILS THIS FILE PINS
+----------------------------
+
+(1) THE RAIL — "failure visibility is NEVER reduced". The delivered
+    bookkeeping is per (work_id, watcher_instance_id): the CLAIMED
+    watcher set (from the CAS claim) and the DELIVERED set (successful
+    enqueues only). The work counts as DELIVERED only when EVERY
+    claimed watcher was delivered. A PARTIAL delivery (one watcher
+    enqueued, another failed + compensated) is NOT a delivery — the
+    owed watcher keeps the gap visible at the NEXT terminal carrier.
+
+(2) THE SINGLE-WITNESS RULE — the NOTIFIER owns the verdict. It
+    records its verdict per work ("warned" / "duplicate"); the
+    observer-outbox twin consults it and emits NOTHING when the
+    notifier already spoke. The twin keeps its WARN only as the
+    FALLBACK for "notify returned 0 without a verdict".
+
 WHAT THIS FILE PINS
 -------------------
 
@@ -32,11 +49,16 @@ WHAT THIS FILE PINS
     (the pinned PP1 regexes must keep matching only the genuine
     delivery-gap WARN);
 (e) a FAILED (compensated) enqueue does NOT mark the work delivered —
-    a later carrier still warns honestly.
+    a later carrier still warns honestly;
+(f) a PARTIAL delivery still warns at the NEXT terminal carrier;
+(g) a DELIVERED work emits NO PP1 WARN at either site;
+(h) a genuinely undelivered work warns EXACTLY ONCE across the
+    notifier AND the observer twin;
+(i) the twin's FALLBACK case still warns — exactly once.
 
-Plus the registry contract (bounded, oldest-evicted, read-only helper)
-and the observer-outbox TWIN, which must consult the SAME registry and
-take the SAME distinct path.
+Plus the ledger contract (per-(work,watcher) sets, bounded,
+oldest-evicted) and the observer-outbox TWIN, which must consult the
+SAME verdict and take the SAME path.
 
 The PP1 contract itself is unchanged: the literal
 ``PP1 zero-watcher terminal fire`` must survive in BOTH
@@ -108,7 +130,7 @@ def _distinct_records(caplog) -> list[logging.LogRecord]:
 def _fresh_process_state():
     """Both process-local registries start (and end) EMPTY.
 
-    The PP1 warn dedupe set and the delivered-work registry are
+    The PP1 warn dedupe set and the per-work delivery ledger are
     process-global by design; a test that leaks either into the next
     one would silently change the verdict under test.
     """
@@ -200,6 +222,17 @@ def _arm_watch(env, work_id: str, instance_id: str) -> None:
     )
 
 
+def _failing_enqueue(fail_instance_id: str):
+    """An ``enqueue_message`` side effect that fails for ONE watcher."""
+
+    def _side_effect(instance_id=None, message=None, source=None):
+        if instance_id == fail_instance_id:
+            raise RuntimeError("enqueue boom")
+        return MagicMock(message_id="msg-ok")
+
+    return _side_effect
+
+
 async def _fire(env, work_id: str, status: str) -> int:
     """Fire one terminal/non-terminal notification for ``work_id``."""
     env["resolver"].resolve_work = MagicMock(return_value=_record(work_id, status))
@@ -255,6 +288,9 @@ class TestGenuineZeroWatcherVerdict:
             "a zero-watcher fire delivers NOTHING — the work must NOT "
             "be marked as delivered"
         )
+        # SINGLE-WITNESS: the notifier recorded its verdict, so the
+        # observer twin stays silent for this work_id.
+        assert wn.work_verdict(wid) == "warned"
 
     @pytest.mark.asyncio
     async def test_non_terminal_zero_watcher_does_not_warn(
@@ -273,6 +309,9 @@ class TestGenuineZeroWatcherVerdict:
         assert _pp1_records(caplog) == [], (
             "the PP1 WARN must NOT fire for non-terminal statuses; got "
             f"{[r.getMessage() for r in _pp1_records(caplog)]}"
+        )
+        assert wn.work_verdict(wid) is None, (
+            "a non-terminal fire produces NO verdict at all"
         )
 
 
@@ -302,7 +341,8 @@ class TestDuplicateTerminalCarrier:
                 "(the exactly-once claim owns the row)"
             )
             assert wn.was_work_delivered(wid) is True, (
-                "a SUCCESSFUL enqueue must mark the work delivered"
+                "a FULL delivery (every claimed watcher enqueued) must "
+                "mark the work delivered"
             )
             # The claim consumed the row — the second carrier finds none.
             assert notify_env["watcher_repo"].get_watchers_for_job(wid) == []
@@ -328,6 +368,9 @@ class TestDuplicateTerminalCarrier:
         )
         assert "status=settled" in msg, (
             f"the distinct record must name the status: {msg!r}"
+        )
+        assert wn.work_verdict(wid) == "duplicate", (
+            "the notifier owns the verdict — the twin must consult it"
         )
 
     @pytest.mark.asyncio
@@ -366,19 +409,28 @@ class TestDuplicateTerminalCarrier:
     def test_distinct_literal_in_both_sources_avoids_the_pp1_phrase(
         self,
     ) -> None:
-        """(d, source level) Both files carry the distinct literal, and
-        no line carrying it contains the pinned PP1 phrase.
+        """(d, source level) The NOTIFIER carries the distinct literal
+        (it owns the verdict), and no line carrying it — in ANY file —
+        contains the pinned PP1 phrase. The observer twin does NOT emit
+        a distinct record at all (single-witness rule).
         """
+        notifier_lines = [
+            line
+            for line in _NOTIFIER_SRC.read_text(
+                encoding="utf-8"
+            ).splitlines()
+            if _DISTINCT_PHRASE in line
+        ]
+        assert notifier_lines, (
+            "work_notifier.py must carry the distinct literal "
+            f"{_DISTINCT_PHRASE!r}"
+        )
         for path in (_NOTIFIER_SRC, _OBSERVER_SRC):
             lines = [
                 line
                 for line in path.read_text(encoding="utf-8").splitlines()
                 if _DISTINCT_PHRASE in line
             ]
-            assert lines, (
-                f"{path.name} must carry the distinct literal "
-                f"{_DISTINCT_PHRASE!r}"
-            )
             for line in lines:
                 assert _PINNED_PP1_PHRASE not in line, (
                     f"{path.name}: the distinct literal line must not "
@@ -406,12 +458,12 @@ class TestDuplicateTerminalCarrier:
 class TestFailedEnqueueDoesNotMarkDelivered:
     @pytest.mark.asyncio
     async def test_failed_enqueue_leaves_work_unmarked(
-        self, notify_env, caplog, monkeypatch,
+        self, notify_env, caplog,
     ) -> None:
         """(e) The enqueue THREW → the S15 compensation puts the row
-        BACK → the work was NEVER delivered → the registry must NOT
-        mark it. A later carrier that finds zero watchers still warns
-        honestly.
+        BACK → the work was NEVER delivered → the ledger must NOT mark
+        it delivered. A later carrier that finds zero watchers still
+        warns honestly.
         """
         wid = "failed-enqueue-work"
         inst = "inst-watcher-failed"
@@ -429,6 +481,10 @@ class TestFailedEnqueueDoesNotMarkDelivered:
         assert wn.was_work_delivered(wid) is False, (
             "a FAILED enqueue must NOT mark the work delivered — the "
             "compensated row may still be delivered by a later carrier"
+        )
+        assert wn.undelivered_watcher_count(wid) == 1, (
+            "the claimed-but-undelivered watcher must stay ON THE BOOKS "
+            "— the gap is not reduced by the compensation"
         )
         # The compensation restored the row (at-least-once contract).
         restored = notify_env["watcher_repo"].get_watchers_for_job(wid)
@@ -512,115 +568,276 @@ class TestFailedEnqueueDoesNotMarkDelivered:
             "a non-terminal delivery must NOT mark the work delivered — "
             "the terminal carrier still owns the delivery"
         )
+        assert wn.undelivered_watcher_count(wid) == 0
         # The row survives the progress fan-out (no claim on non-terminal).
         assert len(
             notify_env["watcher_repo"].get_watchers_for_job(wid)
         ) == 1
 
 
-# ── the registry contract ───────────────────────────────────────────────
+# ── (f) the RAIL: a PARTIAL delivery still warns at the NEXT carrier ──
 
 
-class TestDeliveredWorkRegistry:
-    def test_registry_is_bounded_oldest_evicted(self) -> None:
-        """The registry is bounded: the OLDEST entry is evicted first
+class TestPartialDeliveryKeepsTheGapVisible:
+    @pytest.mark.asyncio
+    async def test_partial_delivery_still_warns_at_the_next_carrier(
+        self, notify_env, caplog,
+    ) -> None:
+        """(f) THE RAIL: one watcher was enqueued, a second failed and
+        was compensated. The work is NOT delivered — the owed watcher
+        is still missing the report — so the NEXT terminal carrier
+        must STILL emit the PP1 WARN (naming the undelivered count)
+        instead of re-labelling the carrier a duplicate.
+        """
+        wid = "partial-delivery-work"
+        ok_inst = "inst-watcher-partial-ok"
+        fail_inst = "inst-watcher-partial-fail"
+        _arm_watch(notify_env, wid, ok_inst)
+        _arm_watch(notify_env, wid, fail_inst)
+        notify_env["instance_manager"].enqueue_message = AsyncMock(
+            side_effect=_failing_enqueue(fail_inst),
+        )
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.work_notifier",
+        ):
+            first = await _fire(notify_env, wid, "completed")
+            assert first == 1, (
+                "one watcher was enqueued — the other failed"
+            )
+            assert wn.was_work_delivered(wid) is False, (
+                "a PARTIAL delivery must NOT count as delivered"
+            )
+            assert wn.undelivered_watcher_count(wid) == 1, (
+                "the failed watcher must stay on the books as owed"
+            )
+            # The compensation put the failed watcher's row back.
+            assert len(
+                notify_env["watcher_repo"].get_watchers_for_job(wid)
+            ) == 1
+
+            second = await _fire(notify_env, wid, "completed")
+
+        assert second == 0
+        pp1 = _pp1_records(caplog)
+        assert len(pp1) == 1, (
+            "the NEXT terminal carrier MUST still emit the PP1 WARN — "
+            "a genuine gap never goes silent; got "
+            f"{[r.getMessage() for r in caplog.records]}"
+        )
+        msg = pp1[0].getMessage()
+        assert wid[:8] in msg
+        assert "undelivered_watchers=1" in msg, (
+            "the WARN must name the undelivered-watcher count: " f"{msg!r}"
+        )
+        assert _distinct_records(caplog) == [], (
+            "a PARTIAL delivery must never take the duplicate-carrier "
+            "path — that is exactly the silent-gap regression"
+        )
+
+
+# ── (g)/(h)/(i) the single-witness rule across both sites ───────────────
+
+
+class TestSingleWitnessAcrossBothSites:
+    @pytest.mark.asyncio
+    async def test_delivered_work_has_no_pp1_warn_at_either_site(
+        self, notify_env, caplog,
+    ) -> None:
+        """(g) A DELIVERED work emits NO PP1 WARN at either site — the
+        notifier's distinct INFO is the only line, and the observer
+        twin stays silent (the notifier owns the verdict).
+        """
+        wid = "delivered-no-warn-work"
+        inst = "inst-watcher-delivered"
+        _arm_watch(notify_env, wid, inst)
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.work_notifier",
+        ):
+            await _fire(notify_env, wid, "completed")
+            await _fire(notify_env, wid, "settled")
+            # The observer twin for the same work_id.
+            _log_zero_watcher_terminal_verdict(
+                work_id=wid, status="settled", terminal_status="completed",
+            )
+
+        assert _pp1_records(caplog) == [], (
+            "a DELIVERED work must NOT emit a PP1 WARN at either site; "
+            f"got {[r.getMessage() for r in _pp1_records(caplog)]}"
+        )
+        assert len(_distinct_records(caplog)) == 1, (
+            "the notifier's ONE distinct INFO is the whole story"
+        )
+
+    @pytest.mark.asyncio
+    async def test_genuinely_undelivered_work_warns_exactly_once(
+        self, notify_env, caplog,
+    ) -> None:
+        """(h) A genuinely undelivered work warns EXACTLY ONCE across
+        the notifier AND the observer twin — the notifier owns the
+        verdict, the twin consults it and stays silent.
+        """
+        wid = "genuinely-undelivered-work"
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.work_notifier",
+        ):
+            await _fire(notify_env, wid, "completed")
+            # The observer twin fires for the SAME work_id right after
+            # the notifier returned 0.
+            _log_zero_watcher_terminal_verdict(
+                work_id=wid, status="settled", terminal_status="completed",
+            )
+
+        pp1 = _pp1_records(caplog)
+        assert len(pp1) == 1, (
+            "the notifier AND the observer twin must produce EXACTLY ONE "
+            "PP1 WARN between them; got "
+            f"{[r.getMessage() for r in caplog.records]}"
+        )
+        msg = pp1[0].getMessage()
+        assert wid[:8] in msg
+        assert "status=completed" in msg
+        assert "job_completed" in msg
+
+    def test_twin_fallback_warns_exactly_once(self, caplog) -> None:
+        """(i) The twin's FALLBACK case — ``notify_watchers`` returned 0
+        WITHOUT a verdict (e.g. the missing-dependency early return) —
+        still warns, and exactly once.
+        """
+        wid = "twin-fallback-work"
+
+        with caplog.at_level(
+            logging.WARNING,
+            logger="daemon.services.job_feedback_observer",
+        ):
+            _log_zero_watcher_terminal_verdict(
+                work_id=wid, status="settled", terminal_status="completed",
+            )
+            # A second carrier for the same work — still exactly one WARN.
+            _log_zero_watcher_terminal_verdict(
+                work_id=wid, status="settled", terminal_status="completed",
+            )
+
+        pp1 = _pp1_records(caplog)
+        assert len(pp1) == 1, (
+            "the twin's fallback WARN must fire EXACTLY ONCE per "
+            f"work_id; got {[r.getMessage() for r in caplog.records]}"
+        )
+        msg = pp1[0].getMessage()
+        assert wid[:8] in msg
+        assert "status=settled" in msg
+        assert "job_completed" in msg.lower()
+
+
+# ── the per-work delivery ledger contract ──────────────────────────────
+
+
+class TestDeliveredWorkLedger:
+    def test_ledger_is_bounded_oldest_evicted(self) -> None:
+        """The ledger is bounded: the OLDEST work entry is evicted first
         (a pathological flood cannot grow it without limit).
         """
         cap = wn._WORK_DELIVERED_REGISTRY_CAP
         for i in range(cap + 10):
-            wn._mark_work_delivered(f"work-{i}")
+            wn._record_work_claimed(f"work-{i}", [f"inst-{i}"])
+            wn._record_work_delivered(f"work-{i}", f"inst-{i}")
         assert len(wn._WORK_DELIVERED_REGISTRY) == cap
         assert wn.was_work_delivered("work-0") is False, (
             "the oldest entry must be evicted first"
         )
         assert wn.was_work_delivered(f"work-{cap + 9}") is True
 
+    def test_per_work_watcher_set_is_bounded(self) -> None:
+        """The per-(work,watcher) shape must not leak unboundedly: the
+        watcher-id set per work is capped, and an overflowed ledger is
+        treated as NOT delivered (the conservative direction).
+        """
+        cap = wn._WORK_DELIVERED_LEDGER_MAX_WATCHERS
+        for i in range(cap + 5):
+            wn._record_work_claimed("bounded-work", [f"inst-{i}"])
+            wn._record_work_delivered("bounded-work", f"inst-{i}")
+        ledger = wn._WORK_DELIVERED_REGISTRY["bounded-work"]
+        assert len(ledger.claimed) <= cap
+        assert len(ledger.delivered) <= cap
+        assert ledger.overflowed is True
+        assert wn.was_work_delivered("bounded-work") is False, (
+            "an overflowed ledger must never claim a delivery"
+        )
+
     def test_helper_reports_unknown_and_empty_work_ids(self) -> None:
         assert wn.was_work_delivered("never-delivered") is False
         assert wn.was_work_delivered(None) is False
         assert wn.was_work_delivered("") is False
+        assert wn.undelivered_watcher_count("never-delivered") == 0
+        assert wn.work_verdict("never-delivered") is None
 
-    def test_marking_is_idempotent_and_refreshes_recency(self) -> None:
-        wn._mark_work_delivered("work-a")
-        wn._mark_work_delivered("work-a")
-        assert len(wn._WORK_DELIVERED_REGISTRY) == 1
-        assert wn.was_work_delivered("work-a") is True
+    def test_partial_delivery_is_not_a_delivery(self) -> None:
+        """THE RAIL at the ledger level: claimed ⊆ delivered is the
+        delivery criterion — one owed watcher keeps the work undelivered.
+        """
+        wn._record_work_claimed("partial-work", ["inst-a", "inst-b"])
+        wn._record_work_delivered("partial-work", "inst-a")
+        assert wn.was_work_delivered("partial-work") is False
+        assert wn.undelivered_watcher_count("partial-work") == 1
+        wn._record_work_delivered("partial-work", "inst-b")
+        assert wn.was_work_delivered("partial-work") is True
+        assert wn.undelivered_watcher_count("partial-work") == 0
+
+    def test_verdict_registry_round_trips(self) -> None:
+        assert wn.work_verdict("verdict-work") is None
+        wn.record_work_verdict("verdict-work", "warned")
+        assert wn.work_verdict("verdict-work") == "warned"
+        wn.record_work_verdict("verdict-work", "duplicate")
+        assert wn.work_verdict("verdict-work") == "duplicate"
 
 
 # ── the observer-outbox TWIN ────────────────────────────────────────────
 
 
 class TestObserverTwin:
-    def test_twin_consults_the_same_registry(self) -> None:
-        """The twin imports the SAME helper the notifier uses (the
-        observer module imports it lazily to keep the module-load
-        graph acyclic).
+    def test_twin_consults_the_same_verdict(self) -> None:
+        """The twin imports the SAME helpers the notifier exposes (the
+        observer module imports them lazily to keep the module-load
+        graph acyclic) — one authority for the verdict.
         """
         src = _OBSERVER_SRC.read_text(encoding="utf-8")
-        assert "was_work_delivered" in src, (
-            "the observer twin must consult the delivered-work registry"
+        assert "work_verdict" in src, (
+            "the observer twin must consult the notifier's verdict"
         )
-        assert (
-            "from daemon.services.work_notifier import was_work_delivered"
-            in src
-        ), (
-            "the observer twin must import the SAME helper the notifier "
-            "exposes (daemon.services.work_notifier.was_work_delivered)"
+        assert "from daemon.services.work_notifier import (" in src, (
+            "the observer twin must import the SAME helpers the notifier "
+            "exposes (daemon.services.work_notifier)"
         )
-
-    def test_twin_warns_for_a_genuine_gap(self, caplog) -> None:
-        """The twin's GENUINE case is unchanged: a zero-watcher terminal
-        fire with NO delivery evidence still emits the PP1 WARN with
-        the required substrings.
-        """
-        wid = "observer-genuine-gap"
-        with caplog.at_level(
-            logging.WARNING, logger="daemon.services.job_feedback_observer",
+        for helper in (
+            "take_zero_watcher_warn_slot",
+            "undelivered_watcher_count",
+            "work_verdict",
         ):
-            _log_zero_watcher_terminal_verdict(
-                work_id=wid, status="settled", terminal_status="completed",
+            assert helper in src, (
+                f"the observer twin must use {helper!r} from the "
+                "notifier's shared verdict surface"
             )
-        pp1 = _pp1_records(caplog)
-        assert len(pp1) == 1, (
-            f"expected exactly 1 PP1 WARN from the observer twin, got "
-            f"{len(pp1)}: {[r.getMessage() for r in caplog.records]}"
-        )
-        msg = pp1[0].getMessage()
-        assert wid[:8] in msg
-        assert "status=settled" in msg
-        # The observer twin's WARN points at the durable event row with
-        # the upper-case JOB_COMPLETED token (the notifier site uses
-        # the lower-case ``job_completed``); the check is
-        # case-insensitive so both spellings pin the same contract.
-        assert "job_completed" in msg.lower(), (
-            f"the twin's WARN must point at the durable event row: {msg!r}"
-        )
 
-    def test_twin_takes_the_distinct_path_after_delivery(
+    def test_twin_is_silent_when_the_notifier_already_spoke(
         self, caplog,
     ) -> None:
-        """(c)/(d) The twin consults the SAME registry: after a
-        delivery, the twin emits the DISTINCT record and NO PP1 WARN.
+        """SINGLE-WITNESS: when the notifier recorded a verdict for the
+        work, the twin emits NOTHING (not a WARN, not an INFO).
         """
-        wid = "observer-duplicate-carrier"
-        wn._mark_work_delivered(wid)
+        wid = "observer-twin-silent"
+        wn.record_work_verdict(wid, "duplicate")
+
         with caplog.at_level(
             logging.INFO, logger="daemon.services.job_feedback_observer",
         ):
             _log_zero_watcher_terminal_verdict(
                 work_id=wid, status="settled", terminal_status="completed",
             )
-        assert _pp1_records(caplog) == [], (
-            "the twin must NOT emit the PP1 verdict for a duplicate "
-            "carrier; got "
-            f"{[r.getMessage() for r in _pp1_records(caplog)]}"
-        )
-        distinct = _distinct_records(caplog)
-        assert len(distinct) == 1, (
-            "the twin must emit the DISTINCT record; got "
+
+        assert caplog.records == [], (
+            "the twin must emit NOTHING when the notifier already "
+            f"produced a verdict; got "
             f"{[r.getMessage() for r in caplog.records]}"
         )
-        msg = distinct[0].getMessage()
-        assert _PINNED_PP1_PHRASE not in msg
-        assert wid[:8] in msg
-        assert "status=settled" in msg

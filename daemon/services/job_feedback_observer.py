@@ -201,13 +201,20 @@ def _resolve_finalize_status(
 # (``per_kind_status_for``) and BOTH PP1 sites emitted a FALSE
 # "not being delivered" verdict.
 #
-# The twin therefore consults the SAME process-local delivered-work
-# registry the notifier uses (``daemon.services.work_notifier``) and
-# takes a DISTINCT path for a duplicate terminal carrier: a separate
-# INFO record whose literal does NOT contain the pinned
-# ``PP1 zero-watcher terminal fire`` phrase (the pinned PP1 regexes
-# keep matching only the genuine delivery-gap WARN). NOTHING about
-# WHEN or WHAT is delivered changes — only the verdict.
+# The twin therefore consults the SAME process-local verdict the
+# notifier maintains (``daemon.services.work_notifier``):
+#
+#   * the notifier OWNS the verdict (SINGLE-WITNESS RULE): when it has
+#     already spoken for that work_id — a genuine PP1 WARN
+#     (``"warned"``) or a delivered-duplicate INFO (``"duplicate"``) —
+#     the twin emits NOTHING, so ONE carrier event never produces TWO
+#     PP1 WARNs across the two sites;
+#   * the twin keeps its WARN as the FALLBACK for the case where
+#     ``notify_watchers`` returned 0 WITHOUT a verdict (e.g. the
+#     missing-dependency early return in ``work_notifier.py``, which
+#     emits no verdict at all). It then takes the SAME once-per-work_id
+#     dedupe slot, so a genuinely undelivered work warns EXACTLY ONCE
+#     across both sites.
 #
 # The import is LAZY (inside the function) to keep the module-load
 # graph acyclic: ``work_notifier`` is imported by this module's
@@ -221,25 +228,29 @@ def _log_zero_watcher_terminal_verdict(
 ) -> None:
     """Emit the observer-outbox zero-watcher verdict for a terminal fire.
 
-    Emits the pinned PP1 WARN (a genuine delivery gap) UNLESS this
-    process already delivered the same ``work_id`` to at least one
-    watcher — in which case the carrier is a DUPLICATE and a distinct
-    INFO record is emitted instead.
+    Emits NOTHING when the notifier already produced a verdict for this
+    work_id (SINGLE-WITNESS RULE — the notifier owns the verdict).
+    Otherwise — the FALLBACK case, where ``notify_watchers`` returned 0
+    without a verdict — it emits the pinned PP1 WARN, taking the same
+    once-per-work_id dedupe slot, so a genuinely undelivered work warns
+    EXACTLY ONCE across both sites.
     """
-    from daemon.services.work_notifier import was_work_delivered
+    from daemon.services.work_notifier import (
+        take_zero_watcher_warn_slot,
+        undelivered_watcher_count,
+        work_verdict,
+    )
 
-    if was_work_delivered(work_id):
-        logger.info(
-            "duplicate terminal carrier after delivery (observer "
-            "outbox): work_id=%s status=%s — notify_watchers "
-            "returned 0 because an EARLIER terminal carrier in this "
-            "process already delivered the report for this work_id "
-            "(the exactly-once watcher claim consumed the row). NOT "
-            "a delivery gap — the PP1 zero-watcher verdict is "
-            "suppressed for a duplicate carrier.",
-            work_id[:8] if work_id else "<none>",
-            status,
-        )
+    if work_verdict(work_id) is not None:
+        # The notifier already produced a verdict for this work_id
+        # ("warned" — a genuine gap was announced, or "duplicate" — the
+        # report was already delivered). Emit NOTHING: one authority,
+        # one line.
+        return
+
+    if not take_zero_watcher_warn_slot(work_id):
+        # The once-per-work_id PP1 dedupe already fired for this work
+        # (the notifier warned) — do not warn twice.
         return
 
     # m3 (2026-10-03, report-delivery-bug-family) — soften the
@@ -254,8 +265,10 @@ def _log_zero_watcher_terminal_verdict(
     # the producer-side log or the events table by instance_id.
     logger.warning(
         "PP1 zero-watcher terminal fire (observer outbox): work_id=%s "
-        "status=%s terminal_status=%s — notify_watchers returned 0, "
-        "the terminal report is NOT being delivered. The "
+        "status=%s terminal_status=%s undelivered_watchers=%d — "
+        "notify_watchers returned 0 and the notifier produced NO "
+        "verdict for this work_id (no delivery was observed in this "
+        "process), the terminal report is NOT being delivered. The "
         "producer-side log carries the JOB_COMPLETED event id once "
         "it is published (the publish runs as a sibling step after "
         "this WARN site). The durable event row carries the "
@@ -266,6 +279,7 @@ def _log_zero_watcher_terminal_verdict(
         work_id[:8] if work_id else "<none>",
         status,
         terminal_status,
+        undelivered_watcher_count(work_id),
     )
 
 

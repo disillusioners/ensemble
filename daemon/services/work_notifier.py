@@ -93,7 +93,7 @@ import threading
 import time
 import traceback
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from daemon.services.mission_live_guard import (
@@ -255,7 +255,7 @@ def _pp1_zero_watcher_should_warn(work_id: str | None) -> bool:
     return True
 
 
-# ── Delivered-work registry (truthful zero-watcher verdict) ──────────────
+# ── Per-work delivery ledger (truthful zero-watcher verdict) ────────────
 # WHY (2026-12-02, feature/sched-fire-watch-settle-fix — M1 zero-watcher
 # verdict lane): the PP1 zero-watcher WARN claims "the terminal report is
 # NOT being delivered". That verdict is FALSE whenever an EARLIER
@@ -278,57 +278,127 @@ def _pp1_zero_watcher_should_warn(work_id: str | None) -> bool:
 # returned ``[]`` and BOTH PP1 sites emitted a FALSE "the terminal
 # report is NOT being delivered" verdict.
 #
-# WHAT THIS REGISTRY IS: a PROCESS-LOCAL, BOUNDED, THREAD-SAFE record
-# of the work_ids for which the notify loop ACTUALLY enqueued to >= 1
-# watcher. It is the ONLY signal the zero-watcher verdict consults —
-# observability only. It NEVER changes WHEN or WHAT is delivered.
+# WHAT THIS LEDGER IS: a PROCESS-LOCAL, BOUNDED, THREAD-SAFE record of
+# the watcher-level delivery facts for each work_id — the CLAIMED
+# watcher set (the rows the CAS claim returned) and the DELIVERED set
+# (the rows whose ``enqueue_message`` actually succeeded). It is the
+# ONLY signal the zero-watcher verdict consults — observability only.
+# It NEVER changes WHEN or WHAT is delivered.
+#
+# THE RAIL — "failure visibility is NEVER reduced": the work counts as
+# DELIVERED only if EVERY watcher the claim returned was delivered
+# (``claimed ⊆ delivered``). A PARTIAL delivery (one watcher
+# enqueued, another failed and was compensated) is NOT a delivery — the
+# remaining watcher is still owed the report, so the genuine PP1 WARN
+# stays visible (and names the undelivered-watcher count) instead of
+# being re-labelled a duplicate.
 #
 # INVARIANTS:
-#   * Recorded ONLY on the SUCCESSFUL-ENQUEUE path (inside the notify
-#     loop, right after ``enqueue_message`` returned without raising).
-#     A failed enqueue (S15 compensation path) does NOT mark the work
-#     delivered — the row is put BACK and a later carrier may deliver
-#     it for real.
-#   * Recorded ONLY for TERMINAL deliveries. A non-terminal
+#   * ``claimed`` is recorded ONLY from the CAS claim result (the rows
+#     this process won). The read-only (``matching_readonly``) rows are
+#     NOT claimed — their row survives, so a failed delivery there is
+#     not a lost report and is not recorded.
+#   * ``delivered`` is recorded ONLY on the SUCCESSFUL-ENQUEUE path
+#     (inside the notify loop, right after ``enqueue_message`` returned
+#     without raising) and ONLY for TERMINAL deliveries. A failed
+#     enqueue falls into the S15 compensation path (the row is put
+#     BACK) and never marks the work delivered. A non-terminal
 #     (``in_progress``) fan-out does not consume the watcher row, so
 #     the eventual terminal carrier still owns the delivery — marking
-#     the work "delivered" on a progress tick would MASK a genuine
-#     terminal delivery gap.
-#   * Bounded (oldest-evicted) so a pathological flood cannot grow the
-#     registry without limit.
+#     it there would MASK a genuine terminal delivery gap.
+#   * Bounded twice over: the number of work_ids (oldest-evicted) AND
+#     the number of watcher instance ids per work. An overflowed
+#     ledger is treated as NOT delivered (the conservative direction —
+#     a gap must never be silenced by a bookkeeping overflow).
 #   * Process-local by design: a daemon restart forgets the history and
 #     the PP1 WARN resumes its honest "I have no evidence of a
 #     delivery" posture.
-_WORK_DELIVERED_REGISTRY: OrderedDict[str, float] = OrderedDict()
+@dataclass
+class _WorkDeliveryLedger:
+    """Per-work delivery facts — claimed vs delivered watcher rows."""
+
+    claimed: set[str] = field(default_factory=set)
+    delivered: set[str] = field(default_factory=set)
+    verdict: str | None = None
+    """The notifier's verdict for this work: ``"warned"`` (a genuine
+    PP1 gap was announced) or ``"duplicate"`` (the report was already
+    delivered). ``None`` = the notifier produced NO verdict yet."""
+
+    overflowed: bool = False
+    """Set when the per-work watcher-id cap was hit — the ledger is no
+    longer exact, so the work is treated as NOT delivered."""
+
+
+_WORK_DELIVERED_REGISTRY: OrderedDict[str, _WorkDeliveryLedger] = OrderedDict()
 _WORK_DELIVERED_REGISTRY_CAP: int = 1024
+_WORK_DELIVERED_LEDGER_MAX_WATCHERS: int = 256
 _WORK_DELIVERED_REGISTRY_LOCK = threading.Lock()
 
 
-def _mark_work_delivered(work_id: str | None) -> None:
-    """Record that ``work_id`` was ACTUALLY delivered to >= 1 watcher.
+def _ledger_for(work_id: str) -> _WorkDeliveryLedger:
+    """Return (creating if needed) the ledger for ``work_id``.
 
-    Called from the notify loop's successful-enqueue path ONLY. A
-    ``None``/empty ``work_id`` is ignored (no key to record).
+    Caller MUST hold ``_WORK_DELIVERED_REGISTRY_LOCK``.
     """
+    ledger = _WORK_DELIVERED_REGISTRY.get(work_id)
+    if ledger is None:
+        ledger = _WorkDeliveryLedger()
+        _WORK_DELIVERED_REGISTRY[work_id] = ledger
+    else:
+        # Refresh recency so the eviction order is true recency.
+        _WORK_DELIVERED_REGISTRY.move_to_end(work_id)
+    while len(_WORK_DELIVERED_REGISTRY) > _WORK_DELIVERED_REGISTRY_CAP:
+        _WORK_DELIVERED_REGISTRY.popitem(last=False)
+    return ledger
+
+
+def _record_work_claimed(
+    work_id: str | None, instance_ids: list[str] | tuple[str, ...],
+) -> None:
+    """Record the watcher rows this process CLAIMED for ``work_id``."""
     if not work_id:
         return
     with _WORK_DELIVERED_REGISTRY_LOCK:
-        # Re-insert at the tail so the eviction order is true recency
-        # (a re-delivery of the same work_id refreshes its slot).
-        _WORK_DELIVERED_REGISTRY.pop(work_id, None)
-        _WORK_DELIVERED_REGISTRY[work_id] = time.monotonic()
-        while len(_WORK_DELIVERED_REGISTRY) > _WORK_DELIVERED_REGISTRY_CAP:
-            _WORK_DELIVERED_REGISTRY.popitem(last=False)
+        ledger = _ledger_for(work_id)
+        for instance_id in instance_ids:
+            if (
+                instance_id not in ledger.claimed
+                and len(ledger.claimed) >= _WORK_DELIVERED_LEDGER_MAX_WATCHERS
+            ):
+                # Per-work cap hit — the ledger stops being exact, so the
+                # work is treated as NOT delivered (conservative).
+                ledger.overflowed = True
+                break
+            ledger.claimed.add(instance_id)
+
+
+def _record_work_delivered(work_id: str | None, instance_id: str | None) -> None:
+    """Record that ``instance_id`` ACTUALLY received the terminal report."""
+    if not work_id or not instance_id:
+        return
+    with _WORK_DELIVERED_REGISTRY_LOCK:
+        ledger = _ledger_for(work_id)
+        if (
+            instance_id not in ledger.delivered
+            and len(ledger.delivered) >= _WORK_DELIVERED_LEDGER_MAX_WATCHERS
+        ):
+            ledger.overflowed = True
+            return
+        ledger.delivered.add(instance_id)
 
 
 def was_work_delivered(work_id: str | None) -> bool:
-    """Return True when THIS PROCESS already delivered a terminal
-    notification for ``work_id`` to at least one watcher.
+    """Return True when EVERY watcher this process CLAIMED for
+    ``work_id`` was actually delivered (``claimed ⊆ delivered``).
 
     Read-only helper for the zero-watcher verdict sites (the notifier
     early-return branch below and the observer-outbox twin in
     ``daemon/services/job_feedback_observer.py``). The observer twin
     imports it lazily to keep the module-load graph acyclic.
+
+    A PARTIAL delivery (some claimed watcher failed and was
+    compensated) is NOT "delivered" — the remaining watcher is still
+    owed the report, so the genuine gap stays visible.
 
     A ``None``/empty ``work_id`` is never "delivered" — there is no
     key to look up, so the honest answer (no evidence of a delivery)
@@ -337,7 +407,113 @@ def was_work_delivered(work_id: str | None) -> bool:
     if not work_id:
         return False
     with _WORK_DELIVERED_REGISTRY_LOCK:
-        return work_id in _WORK_DELIVERED_REGISTRY
+        ledger = _WORK_DELIVERED_REGISTRY.get(work_id)
+        if ledger is None:
+            return False
+        if ledger.overflowed:
+            return False
+        if not ledger.claimed:
+            return False
+        return ledger.claimed.issubset(ledger.delivered)
+
+
+def undelivered_watcher_count(work_id: str | None) -> int:
+    """Return how many CLAIMED watchers of ``work_id`` never received
+    the report (0 when nothing is outstanding).
+
+    The number the PP1 WARN names so the operator can see the SIZE of
+    the gap (a partial delivery is one owed watcher; a never-delivered
+    work is zero owed watchers — the missing watchers themselves).
+    """
+    if not work_id:
+        return 0
+    with _WORK_DELIVERED_REGISTRY_LOCK:
+        ledger = _WORK_DELIVERED_REGISTRY.get(work_id)
+        if ledger is None:
+            return 0
+        outstanding = len(ledger.claimed - ledger.delivered)
+        if ledger.overflowed:
+            # The exact count is unknowable after an overflow — report
+            # the conservative lower bound (at least one owed watcher).
+            return max(outstanding, 1)
+        return outstanding
+
+
+def record_work_verdict(work_id: str | None, verdict: str) -> None:
+    """Record the NOTIFIER's verdict for ``work_id``.
+
+    ``"warned"`` — a genuine PP1 gap was announced.
+    ``"duplicate"`` — the report was already delivered (the carrier is
+    a duplicate terminal carrier).
+
+    SINGLE-WITNESS RULE: the notifier owns the verdict. The
+    observer-outbox twin consults it and emits NOTHING when the
+    notifier already spoke for that work_id — so one carrier event
+    never produces two PP1 WARNs.
+    """
+    if not work_id:
+        return
+    with _WORK_DELIVERED_REGISTRY_LOCK:
+        _ledger_for(work_id).verdict = verdict
+
+
+def work_verdict(work_id: str | None) -> str | None:
+    """Read-only view of the notifier's verdict for ``work_id``."""
+    if not work_id:
+        return None
+    with _WORK_DELIVERED_REGISTRY_LOCK:
+        ledger = _WORK_DELIVERED_REGISTRY.get(work_id)
+        return ledger.verdict if ledger is not None else None
+
+
+def take_zero_watcher_warn_slot(work_id: str | None) -> bool:
+    """Public seam over the PINNED once-per-work_id PP1 WARN dedupe.
+
+    Returns True only for the FIRST zero-watcher WARN for ``work_id``
+    in this process. The observer-outbox twin uses the SAME slot, so a
+    genuinely undelivered work warns EXACTLY ONCE across both sites.
+    """
+    return _pp1_zero_watcher_should_warn(work_id)
+
+
+def _warn_on_outstanding_gap(work_id: str | None, status: str) -> None:
+    """Announce a gap left open by an EARLIER carrier (THE RAIL).
+
+    A previous carrier CLAIMED watcher rows for ``work_id`` but could
+    not deliver them (the enqueue threw → the S15 compensation put the
+    row back, or the compensation itself failed and the row is gone).
+    The work is therefore NOT delivered — the owed watcher(s) still
+    miss the report.
+
+    The gap is announced HERE — at the NEXT terminal carrier — so a
+    partial delivery can never be re-labelled a duplicate (which would
+    make a genuinely undelivered report go SILENT). The once-per-
+    work_id dedupe still caps the noise at one WARN per work_id.
+
+    Emits NOTHING when no watcher is outstanding (the ordinary case).
+    """
+    outstanding = undelivered_watcher_count(work_id)
+    if outstanding <= 0:
+        return
+    if not _pp1_zero_watcher_should_warn(work_id):
+        # The pinned once-per-work_id dedupe already fired for this
+        # work (the gap is on the record — visibility is not reduced).
+        return
+    record_work_verdict(work_id, "warned")
+    logger.warning(
+        "PP1 zero-watcher terminal fire: work_id=%s status=%s — %d "
+        "watcher(s) were CLAIMED by an earlier carrier but never "
+        "delivered (enqueue failed); the terminal report is NOT being "
+        "delivered to them. undelivered_watchers=%d — the gap stays "
+        "visible at this carrier. Recovery: the job_completed event "
+        "row carries the result_summary / error payload (events table "
+        "by instance_id, or the producer-side log). Warns once per "
+        "work_id per process.",
+        work_id[:8] if work_id else "<none>",
+        status,
+        outstanding,
+        outstanding,
+    )
 
 
 def _job_event_source(work_id: str, status: str) -> str:
@@ -629,6 +805,17 @@ async def notify_work_watchers(
         watchers = await asyncio.to_thread(
             watcher_repo.get_watchers_for_job, work_id
         )
+        if _is_terminal(status):
+            # THE RAIL (2026-12-02, M1 zero-watcher verdict lane —
+            # OBSERVABILITY ONLY): a gap left open by an EARLIER
+            # carrier must stay visible at THIS carrier. When a
+            # previous carrier CLAIMED watcher rows but could not
+            # deliver them (enqueue failure → S15 compensation), the
+            # work is NOT delivered — the remaining watcher is still
+            # owed the report. Announce it HERE (the next terminal
+            # carrier), naming the undelivered-watcher count, so the
+            # gap can never be silently re-labelled a duplicate.
+            _warn_on_outstanding_gap(work_id, status)
         if not watchers:
             # PP1 (2026-10-03, report-delivery-bug-family) — on a
             # TERMINAL event with ZERO watchers, the early return is
@@ -647,21 +834,24 @@ async def notify_work_watchers(
             # TRUTHFUL-VERDICT GATE (2026-12-02, M1 zero-watcher
             # verdict lane — OBSERVABILITY ONLY): the WARN text
             # asserts "the terminal report is NOT being delivered".
-            # That assertion is FALSE when an EARLIER terminal
-            # carrier already delivered this work_id in this process:
-            # the exactly-once claim consumed the watcher row, so
-            # THIS carrier legitimately finds zero watchers while
-            # the report is already on its way (live proof — job
-            # 6642780f, 2026-12-02T01:14:28Z; see the
+            # That assertion is FALSE when EVERY watcher this process
+            # claimed for the work was actually delivered: the
+            # exactly-once claim consumed the watcher row, so THIS
+            # carrier legitimately finds zero watchers while the report
+            # is already on its way (live proof — job 6642780f,
+            # 2026-12-02T01:14:28Z; see the
             # ``_WORK_DELIVERED_REGISTRY`` block above). Such a
             # DUPLICATE TERMINAL CARRIER takes the distinct path
             # below: a separate INFO record whose literal does NOT
             # contain the pinned ``PP1 zero-watcher terminal fire``
             # phrase, so the pinned PP1 regexes keep matching only
-            # the genuine delivery-gap WARN. Nothing about WHEN or
-            # WHAT is delivered changes here — only the verdict.
+            # the genuine delivery-gap WARN. A PARTIAL delivery is NOT
+            # a duplicate — the gap stays visible as the genuine PP1
+            # WARN. Nothing about WHEN or WHAT is delivered changes
+            # here — only the verdict.
             if _is_terminal(status):
                 if was_work_delivered(work_id):
+                    record_work_verdict(work_id, "duplicate")
                     logger.info(
                         "duplicate terminal carrier after delivery: "
                         "work_id=%s status=%s — this carrier found "
@@ -681,16 +871,21 @@ async def notify_work_watchers(
                     # literal prefix ``PP1 zero-watcher terminal fire`` is a
                     # pinned TEST CONTRACT (test_report_delivery_bug_family_pins)
                     # — do not reword.
+                    record_work_verdict(work_id, "warned")
                     logger.warning(
                         "PP1 zero-watcher terminal fire: work_id=%s "
                         "status=%s — no watchers found, the terminal "
-                        "report is NOT being delivered. Recovery: the "
+                        "report is NOT being delivered. "
+                        "undelivered_watchers=%d (watchers claimed but "
+                        "never enqueued; 0 = no watcher was ever "
+                        "claimed for this work_id). Recovery: the "
                         "job_completed event row carries the "
                         "result_summary / error payload (events table "
                         "by instance_id, or the producer-side log). "
                         "Warns once per work_id per process.",
                         work_id[:8] if work_id else "<none>",
                         status,
+                        undelivered_watcher_count(work_id),
                     )
             return 0
 
@@ -1074,6 +1269,16 @@ async def notify_work_watchers(
                     work_id,
                     [w.instance_id for w in matching_claimable],
                 )
+                # THE RAIL (2026-12-02, M1 zero-watcher verdict lane):
+                # record the CLAIMED watcher set — the rows this
+                # process won and therefore OWES a delivery. A claimed
+                # row that never gets enqueued keeps the work's gap
+                # visible (the zero-watcher verdict is "delivered" only
+                # when EVERY claimed watcher was delivered).
+                if claimed:
+                    _record_work_claimed(
+                        work_id, [w.instance_id for w in claimed],
+                    )
                 # PP1 (2026-10-03, report-delivery-bug-family) —
                 # terminal event with CAS claim returning ZERO.
                 # The pre-fix path was silent (DEBUG-only at
@@ -1286,25 +1491,24 @@ async def notify_work_watchers(
                 notified += 1
                 # TRUTHFUL-VERDICT SIGNAL (2026-12-02, M1 zero-watcher
                 # verdict lane — OBSERVABILITY ONLY): the enqueue
-                # SUCCEEDED, so this work_id was ACTUALLY delivered to
-                # >= 1 watcher. Record it so a LATER terminal carrier
-                # for the same work_id (which will legitimately find
-                # ZERO watchers — the exactly-once claim consumed the
-                # row) does NOT emit the PP1 "the terminal report is
-                # NOT being delivered" verdict.
+                # SUCCEEDED, so THIS watcher instance received the
+                # terminal report. Record it against the work's ledger
+                # so the zero-watcher verdict can tell a FULL delivery
+                # (every claimed watcher enqueued) from a PARTIAL one
+                # (some claimed watcher still owed the report).
                 #
                 # Recorded ONLY here — on the successful-enqueue path.
                 # A failed enqueue falls into the ``except`` arm below
                 # (S15 compensation puts the row BACK), so a
-                # compensated delivery never marks the work delivered
-                # and a later carrier can still deliver (or still warn
-                # honestly). Terminal deliveries only: a non-terminal
+                # compensated delivery never marks the watcher
+                # delivered and the gap stays visible at the next
+                # carrier. Terminal deliveries only: a non-terminal
                 # (``in_progress``) fan-out does not consume the
                 # watcher row, so the eventual terminal carrier still
                 # owns the delivery — marking it here would MASK a
                 # genuine terminal delivery gap.
                 if _is_terminal(status):
-                    _mark_work_delivered(work_id)
+                    _record_work_delivered(work_id, watcher.instance_id)
             except Exception as enq_err:  # noqa: BLE001
                 # Accumulate for compensation; do NOT propagate
                 # (the outer try/except used to catch this and
