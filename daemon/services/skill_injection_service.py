@@ -65,6 +65,49 @@ checks ``agent_meta.skill_injection`` and the
 ``is_completion_report`` flag. This service is purely the
 formatter + A/B router.
 
+The SERVABLE predicate
+----------------------
+
+ONE explicit predicate decides whether a skill body may be
+served: :func:`daemon.repositories.skill.repository.is_servable_skill`
+(``SERVING_STATUSES`` = ``{"active", "ab_testing"}``).
+
+    SERVABLE  ⇔  NOT(is_active is False)  AND  status ∈ SERVING_STATUSES
+
+* ``is_active=True`` + ``status='ab_testing'`` → SERVABLE. An A/B
+  ARM is a live candidate — the deterministic A/B router allocates
+  between the arms — so it must stay servable.
+* ``status='inactive'`` — and every other non-serving status — is
+  NEVER served, whatever ``is_active`` says.
+* A duck-typed candidate with NO ``is_active`` attribute (a
+  file-backed project skill, a test fixture) is NOT treated as
+  deactivated: the check must never silence a corpus it cannot see.
+
+It is enforced at EVERY serving path:
+
+* the auto-search filter (:meth:`_filter_stale_candidates` →
+  :meth:`_is_servable_skill`);
+* the explicit ``<meta>``-skill path (:meth:`inject_explicit_skill`
+  → :meth:`_gate_explicit_servability`) — the name resolution is
+  lifecycle-blind, so the gate refuses a retired row and falls back
+  to a servable sibling of the same name;
+* the low-match name advertiser (:meth:`_is_servable_name`) — a
+  name whose rows are ALL retired is not advertised;
+* the serve/render boundary (:meth:`_format_injection`) — the
+  fail-closed last resort that arms the tripwire.
+
+Observability
+-------------
+
+``daemon/services/skill_injection_metrics.py`` carries the two
+counters:
+
+* ``skill_injection_deactivated_refused_total`` — a non-servable
+  candidate was refused at a serving path;
+* ``skill_injection_deactivated_served_total`` — THE TRIPWIRE: a
+  non-servable candidate REACHED the serve/render boundary. Post-fix
+  it MUST read 0.
+
 Error handling
 --------------
 
@@ -95,6 +138,10 @@ import hashlib
 import logging
 from typing import Any, Callable, Optional
 
+from daemon.repositories.skill.repository import (
+    SERVING_STATUSES,
+    is_servable_skill,
+)
 from daemon.services.project_skill_source.model import (
     ADDRESS_PREFIX,
     SOURCE_PROJECT_FILE,
@@ -107,6 +154,10 @@ from daemon.services.project_skill_source.service import (
 from daemon.services.skill_deactivation import is_open_ab_shadowed
 from daemon.services.skill_deactivation_manifest import (
     is_excluded_from_injection,
+)
+from daemon.services.skill_injection_metrics import (
+    record_deactivated_refused,
+    record_deactivated_served,
 )
 
 logger = logging.getLogger(__name__)
@@ -141,7 +192,11 @@ def _is_project_file_skill(skill: Any) -> bool:
 # Status values that mean "this variant can still be picked by A/B
 # selection". ``inactive`` / ``archived`` variants are filtered out
 # so the picker only sees live candidates.
-_ACTIVE_AB_STATUSES: frozenset[str] = frozenset({"active", "ab_testing"})
+#
+# ALIASED to the canonical serving set — NOT re-literalised: the A/B
+# picker's routable set and the SERVABLE predicate must never
+# disagree, and one literal in two files is exactly how they would.
+_ACTIVE_AB_STATUSES: frozenset[str] = SERVING_STATUSES
 
 
 # Type alias for the injectable capability-resolution callables.
@@ -524,20 +579,34 @@ class SkillInjectionService:
         yet**. The safety property is therefore independent of the boot
         timing (DS-24).
 
-        The predicate, per candidate row:
+        The predicate, per candidate row (delegated to
+        :meth:`_is_servable_skill`):
 
-        1. **Declared disposition** — a row carrying a declared
+        1. **Not SERVABLE** — the ONE explicit predicate
+           (:func:`daemon.repositories.skill.repository.is_servable_skill`):
+           ``NOT(is_active is False) AND status ∈
+           {"active", "ab_testing"}``. A deactivated row is never
+           served; so is a row carrying a NON-SERVING status
+           (``status='inactive'``, ``'archived'``, …) EVEN WHEN
+           ``is_active`` is true — the old belt consulted ``is_active``
+           ONLY and let a retired-status row through. An A/B ARM
+           (``is_active=True`` + ``status='ab_testing'``) stays
+           servable. This also covers the census' desync proof
+           (``is_active=False`` + ``status='ab_testing'``).
+        2. **Declared disposition** — a row carrying a declared
            disposition (the plan-verifier tooling artifact) is never
            served. Enforced in CODE, not merely documented.
-        2. **Inactive row** — a row whose ``is_active`` is false is never
-           served. This also covers the census' desync proof
-           (``is_active=False`` + ``status='ab_testing'``): the A/B variant
-           filter used to consult ``status`` ONLY, so that half-dead row
-           was selectable.
         3. **R1-shaped row** — a row that shadows an active same-name
            sibling inside an UNRESOLVED A/B group is never served (the
            group is unresolved ⇒ any selection would silently pick a
            winner).
+
+        ``low_match`` entries (name-only) are checked by
+        :meth:`_is_servable_name`: a name whose DB rows are ALL
+        non-servable is not advertised. A name with NO DB row is still
+        advertised (it may be a file-backed project skill or an
+        un-cloned bank template — never silence a corpus we cannot
+        see).
 
         Failure posture: predicates 1 and 2 are pure attribute reads and
         are always enforced. Predicate 3 needs the database; a transient
@@ -577,8 +646,51 @@ class SkillInjectionService:
         return (kept_injected, kept_low)
 
     async def _is_servable_skill(self, skill: Any) -> bool:
-        """True iff *skill* may be served (see :meth:`_filter_stale_candidates`)."""
-        # 1 — declared disposition (a tooling artifact is not a skill).
+        """True iff *skill* may be served (see :meth:`_filter_stale_candidates`).
+
+        THE SERVABLE PREDICATE lives in
+        :func:`daemon.repositories.skill.repository.is_servable_skill` —
+        ONE definition, shared by every serving path, so the rule
+        cannot drift per path. In short: a row is servable iff it is
+        NOT explicitly deactivated (``is_active`` falsy) AND its
+        ``status`` is a serving status (``active`` / ``ab_testing`` —
+        an A/B ARM stays servable).
+
+        The two EXTRA rules below are NOT part of the servability
+        predicate — they are the E4.3 belt and apply to the
+        auto-search path only:
+
+        1. **Declared disposition** — a row carrying a declared
+           disposition (the plan-verifier tooling artifact) is never
+           served. Enforced in CODE, not merely documented.
+        2. **R1-shaped row** — a row that shadows an active same-name
+           sibling inside an UNRESOLVED A/B group is never served (the
+           group is unresolved ⇒ any selection would silently pick a
+           winner).
+        """
+        # 1 — the ONE explicit SERVABLE predicate (is_active + status).
+        #    A deactivated row — or a row carrying a non-serving status
+        #    ('inactive', 'archived', ...) — is never served. A
+        #    duck-typed candidate that carries NEITHER attribute (a
+        #    file-backed project skill, a test fixture) is NOT treated
+        #    as deactivated: the check must never silence a corpus it
+        #    cannot see.
+        if not is_servable_skill(skill):
+            logger.info(
+                "[SkillInjection] refusing a non-servable row: id=%s "
+                "name=%s is_active=%s status=%s",
+                getattr(skill, "id", None),
+                getattr(skill, "name", None),
+                getattr(skill, "is_active", None),
+                getattr(skill, "status", None),
+            )
+            record_deactivated_refused(
+                skill_id=getattr(skill, "id", None),
+                skill_name=getattr(skill, "name", None),
+                reason="not_servable",
+            )
+            return False
+        # 2 — declared disposition (a tooling artifact is not a skill).
         if is_excluded_from_injection(skill):
             logger.info(
                 "[SkillInjection] E4.3 — skipping a declared-disposition row: "
@@ -586,13 +698,6 @@ class SkillInjectionService:
                 getattr(skill, "id", None),
                 getattr(skill, "name", None),
             )
-            return False
-        # 2 — an inactive row is never served (covers the desync proof).
-        #    Only an EXPLICIT ``is_active=False`` drops the candidate: a
-        #    duck-typed candidate that simply does not carry the attribute
-        #    (a file-backed project skill, a test fixture) is NOT treated as
-        #    inactive — the check must never silence a corpus it cannot see.
-        if getattr(skill, "is_active", None) is False:
             return False
         # 3 — R1-shaped row (same-name active shadowing, unresolved A/B).
         try:
@@ -618,23 +723,86 @@ class SkillInjectionService:
             return False
         return True
 
+    async def _rows_for_name(
+        self, name: str, project_id: str | None
+    ) -> list[Any] | None:
+        """All DB rows for ``(project_id, name)`` — ``None`` when UNKNOWN.
+
+        Duck-typed on purpose: the production
+        :class:`~daemon.repositories.skill.repository.SkillRepository`
+        exposes ``list_by_name`` (every generation, every status); a
+        narrower/older repository (or a test double) that only exposes
+        ``get_active_variant`` falls back to that single row, and a
+        repository that exposes NEITHER yields ``None`` — "unknown",
+        which every caller treats leniently (keep the entry) rather
+        than silencing a corpus it cannot see.
+        """
+        lister = getattr(self._skill_repo, "list_by_name", None)
+        if callable(lister):
+            rows = await asyncio.to_thread(lister, project_id, name)
+        else:
+            getter = getattr(self._skill_repo, "get_active_variant", None)
+            if not callable(getter):
+                return None
+            rows = await asyncio.to_thread(getter, project_id, name)
+        if rows is None:
+            return []
+        if hasattr(rows, "__iter__"):
+            try:
+                return list(rows)
+            except TypeError:
+                # A non-iterable stand-in (a mock) — treat as unknown.
+                return None
+        # A single row (a narrower repository that answers with one
+        # object rather than a collection).
+        return [rows]
+
     async def _is_servable_name(self, name: str, project_id: str | None) -> bool:
-        """True iff a NAME (a ``low_match`` entry) may be advertised."""
+        """True iff a NAME (a ``low_match`` entry) may be advertised.
+
+        A name may be advertised iff AT LEAST ONE of its DB rows is
+        servable. The old behaviour advertised a name whose ONLY rows
+        were deactivated: ``get_active_variant`` filters on
+        ``is_active`` alone, so a fully-deactivated name resolved to
+        ``None`` and the ``None`` was read as "no row — advertise it".
+
+        Three outcomes:
+
+        * no DB row at all for the name → advertise (the name may be a
+          file-backed project skill or an un-cloned bank template —
+          the corpus we cannot see must not be silenced);
+        * at least one servable row → advertise;
+        * every row is deactivated / non-serving → REFUSE (and count
+          the refusal).
+        """
         try:
-            variant = await asyncio.to_thread(
-                self._skill_repo.get_active_variant, project_id, name
-            )
+            rows = await self._rows_for_name(name, project_id)
         except Exception as e:  # noqa: BLE001 — never break the user message
             logger.warning(
-                "[SkillInjection] E4.3 — low-match lookup failed for name=%s "
+                "[SkillInjection] low-match lookup failed for name=%s "
                 "(%s). Keeping the entry.",
                 name,
                 e,
             )
             return True
-        if variant is None:
+        if rows is None:
+            # UNKNOWN (the repository cannot answer) — keep the entry.
             return True
-        return await self._is_servable_skill(variant)
+        if not rows:
+            # No DB row for this name — advertise (lenient).
+            return True
+        for row in rows:
+            if await self._is_servable_skill(row):
+                return True
+        logger.info(
+            "[SkillInjection] refusing to advertise a name whose rows are "
+            "all non-servable: name=%s",
+            name,
+        )
+        # NOTE: the per-row refusals were already counted by
+        # ``_is_servable_skill`` above — no second, name-level bump
+        # (that would double-count one refusal).
+        return False
 
     async def inject_explicit_skill(
         self,
@@ -770,6 +938,23 @@ class SkillInjectionService:
             )
             return (None, [])
 
+        # Stage 1.5 — THE SERVABLE GATE (the belt for the explicit
+        # path). The name resolution ignores ``is_active`` (watch #16
+        # root): ``get_by_name(project_id, name, 0)`` returns the
+        # ``generation=0`` row whatever its lifecycle state, so a
+        # RETIRED row (deactivated / non-serving status) was resolved
+        # and rendered. The gate refuses it and falls back to a
+        # SERVABLE sibling of the same name (the live generation),
+        # so the caller still gets the skill — just not a retired
+        # body. When no servable row exists for the name, the
+        # injection is REFUSED (the caller gets no text) and the
+        # refusal is counted.
+        skill = await self._gate_explicit_servability(
+            skill, skill_name, project_id
+        )
+        if skill is None:
+            return (None, [])
+
         # Stage 2 — A/B variant routing. Same pattern as
         # ``inject_skills``: deterministic per-(instance,
         # message) pick with best-effort fallback to the
@@ -816,6 +1001,99 @@ class SkillInjectionService:
         )
 
         return (injection_text, skill_ids)
+
+    # --------------------------------------------------------
+    # THE SERVABLE GATE — the explicit path's belt
+    # --------------------------------------------------------
+
+    async def _gate_explicit_servability(
+        self,
+        skill: Any,
+        skill_name: str,
+        project_id: str | None,
+    ) -> Any | None:
+        """Return a SERVABLE row for the explicit path — or ``None`` to refuse.
+
+        The name resolution is lifecycle-blind: both
+        :meth:`SkillCloneService.clone_on_miss_sync` and
+        :meth:`SkillRepository.get_by_name` return the
+        ``generation=0`` row whatever its state, so a RETIRED row
+        (deactivated, or carrying a non-serving status) used to be
+        rendered to the agent. This gate closes that at the injection
+        boundary — the resolution helpers keep their own semantics
+        (they are shared with the prompt loader and the metrics
+        lane).
+
+        Resolution order:
+
+        1. the resolved row IS servable → serve it (unchanged path);
+        2. the resolved row is NOT servable → look for a SERVABLE
+           sibling of the same name (the live generation) and serve
+           that — the caller asked for the skill BY NAME, so it
+           still gets the skill, just not a retired body;
+        3. no servable sibling → REFUSE (no text, no ids) and count
+           the refusal.
+
+        The sibling search deliberately does NOT apply the R1
+        same-name-shadow rule: the explicit path's selection is
+        DETERMINISTIC (the A/B router allocates between the arms of
+        an unresolved group by a stable hash), and refusing the arms
+        here would starve the live A/B tests of their explicit
+        traffic — the auto-search path is where R1 belongs.
+        """
+        if is_servable_skill(skill) and not is_excluded_from_injection(skill):
+            return skill
+        logger.info(
+            "[SkillInjection] refusing a non-servable explicit skill: "
+            "name=%s id=%s is_active=%s status=%s",
+            skill_name,
+            getattr(skill, "id", None),
+            getattr(skill, "is_active", None),
+            getattr(skill, "status", None),
+        )
+        record_deactivated_refused(
+            skill_id=getattr(skill, "id", None),
+            skill_name=skill_name,
+            reason="explicit_non_servable",
+        )
+        replacement = await self._resolve_servable_sibling(
+            skill_name, project_id
+        )
+        if replacement is not None:
+            logger.info(
+                "[SkillInjection] serving the servable sibling of a "
+                "non-servable explicit skill: name=%s id=%s",
+                skill_name,
+                getattr(replacement, "id", None),
+            )
+            return replacement
+        logger.warning(
+            "[SkillInjection] REFUSING the explicit injection of '%s' — "
+            "no servable row carries this name (the resolved row is "
+            "retired).",
+            skill_name,
+        )
+        return None
+
+    async def _resolve_servable_sibling(
+        self, name: str, project_id: str | None
+    ) -> Any | None:
+        """The freshest SERVABLE row for ``name`` — ``None`` when there is none."""
+        try:
+            rows = await self._rows_for_name(name, project_id)
+        except Exception as e:  # noqa: BLE001 — never break the user message
+            logger.warning(
+                "[SkillInjection] sibling lookup failed for name=%s (%s).",
+                name,
+                e,
+            )
+            return None
+        if not rows:
+            return None
+        for row in rows:
+            if is_servable_skill(row) and not is_excluded_from_injection(row):
+                return row
+        return None
 
     # --------------------------------------------------------
     # STEP-0 helpers (Phase-3 project-skill-loader)
@@ -1408,6 +1686,16 @@ class SkillInjectionService:
           section. The block is clearly-marked (``[Capability
           Pre-flight: …]``) and ends with a ``REQUIRED ACTION``
           line so the agent can identify it without parsing.
+        * THE SERVE/RENDER BOUNDARY (fail-closed + tripwire). A
+          candidate that is NOT servable (deactivated, or carrying a
+          non-serving status) is never rendered: the formatter bumps
+          ``skill_injection_deactivated_served_total`` — the tripwire
+          — and skips the body. In a healthy tree the upstream
+          serving paths drop such a candidate first, so the tripwire
+          stays at 0; a non-zero value means an upstream filter
+          regressed. A duck-typed candidate with NO ``is_active``
+          attribute (a file-backed project skill) is servable and is
+          rendered unchanged.
 
         Args:
             results: Dict with ``injected`` and ``low_match``
@@ -1433,6 +1721,35 @@ class SkillInjectionService:
                 continue
             skill = item.get("skill")
             if skill is None:
+                continue
+            # ── THE SERVE/RENDER BOUNDARY (the tripwire) ──────────
+            # This is the ONE choke point where a skill body becomes
+            # text the agent reads. Every upstream serving path
+            # (the auto-search filter, the explicit ``<meta>`` path,
+            # the low-match advertiser) drops a non-servable candidate
+            # BEFORE it gets here, so the check below must never fire
+            # in a healthy tree: when it fires, an upstream filter
+            # regressed.
+            #
+            # The counter (``skill_injection_deactivated_served_total``)
+            # is bumped at the moment the body WOULD have been served;
+            # the body itself is then REFUSED (fail-closed) — a retired
+            # body is never delivered, and the regression is loud.
+            if not is_servable_skill(skill):
+                logger.warning(
+                    "[SkillInjection] TRIPWIRE — a non-servable body reached "
+                    "the render boundary and was refused: id=%s name=%s "
+                    "is_active=%s status=%s",
+                    getattr(skill, "id", None),
+                    getattr(skill, "name", None),
+                    getattr(skill, "is_active", None),
+                    getattr(skill, "status", None),
+                )
+                record_deactivated_served(
+                    skill_id=getattr(skill, "id", None),
+                    skill_name=getattr(skill, "name", None),
+                    reason="render_boundary",
+                )
                 continue
             name = getattr(skill, "name", "") or "(unnamed)"
             score = item.get("score", 0.0)
