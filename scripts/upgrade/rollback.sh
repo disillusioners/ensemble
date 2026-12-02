@@ -138,6 +138,14 @@ if [ -z "$TO_VERSION" ]; then
     # fallback.)  The supply path: caller target → sidecar → R-ARCH →
     # R-DISK.
     _LINE="$(_rollback_target_resolve "$REL" "" "$LIVE_LINK" "${CAPTURED_PREVIOUS:-null}" null null null null 0 "$(journal_sidecar_read || printf -)" "$(journal_archive_facts || printf -)" null)"
+    # ── THE HALT VOCABULARY THIS GATE RELAYS (round-4 W-7 closure) ──
+    # This gate RELAYS the resolver's halt line VERBATIM — it never spells
+    # the token in code.  The degraded-mode resolver can answer
+    # `halt <token>`; among its tokens is `sidecar_unknown` (the sidecar's
+    # facts are unreadable — the fail-closed halt).  The token is NAMED
+    # here so that a reader grepping this engine finds the vocabulary:
+    # the slice-2b halt tokens are carried by lib.sh, launcher.sh and the
+    # python resolver, and this caller relays them unchanged.
     case "$_LINE" in
         resolve\ *)
             TO_VERSION="${_LINE#resolve }"

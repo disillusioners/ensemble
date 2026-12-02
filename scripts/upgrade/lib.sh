@@ -4016,6 +4016,12 @@ _journal_sidecar_refresh_quarantined() {
 #       `quarantined` LIST (absent, or null — the publisher's UNKNOWN
 #       rendering).
 # The rc CONTRACT is UNCHANGED (0 / 1 / 3): only the CAUSE is now named.
+# THE HALT TOKEN — the CALLER names the halt.  rc 3 means the caller halts
+# with `quarantine_unknown` (rollback.sh's quarantine gate prints it; the
+# python engine carries HALT_QUARANTINE_UNKNOWN).  This file carries the
+# THREE-state READ, not the token — the token is NAMED here so that a
+# reader grepping this engine finds the vocabulary (round-4 W-7 closure:
+# every designated carrier now names its token).
 # (The reason strings deliberately do NOT name the helper in prose: the
 # preflight census counts a call site by the WORD on a non-comment line,
 # so naming it inside a reason string would inflate the census.)

@@ -196,25 +196,16 @@ def test_journal_tearproof_tokens_ruling_provenance():
         )
 
 
-# KNOWN CARRIER GAPS (round-3 B4 — MEASURED on the tree, DISCLOSED, not
-# absorbed): two designated carriers do not literally carry their token.
-# They stay designated — the census is spec-derived and a carrier is never
-# dropped to make the test pass — and are exempted BY NAME until the plan
-# author either closes the gap (name the token in the carrier) or corrects
-# the designation.  The exemption is SELF-CLEANING: the test also asserts
-# each exempted pair is STILL a gap, so once the token appears in the
-# carrier the test goes RED and asks for the exception to be removed.
-KNOWN_CARRIER_GAPS = {
-    # rollback.sh consumes the resolver's `halt <token>` line generically
-    # (it relays the token, it never names it).  Runtime emission:
-    # lib.sh / launcher.sh / the python resolver — all three carry it.
-    ("sidecar_unknown", "scripts/upgrade/rollback.sh"),
-    # lib.sh implements the THREE-state read (rc 3) but the CALLER names the
-    # halt: rollback.sh's quarantine gate prints `quarantine_unknown` and the
-    # python engine carries HALT_QUARANTINE_UNKNOWN.  lib.sh carries the
-    # function, not the token.
-    ("quarantine_unknown", "scripts/upgrade/lib.sh"),
-}
+# THE CARRIER GAPS ARE CLOSED (round-4 W-7 closure): the two designated
+# carriers that did not literally carry their token — rollback.sh for
+# `sidecar_unknown` (it RELAYS the resolver's halt line and never spelled
+# the token) and lib.sh for `quarantine_unknown` (it implements the
+# THREE-state read; the CALLER names the halt) — now NAME their token in
+# a comment.  The naming is deliberate (the leader's ruling): the census's
+# invariant ("every designated carrier names the token") is worth more than
+# a smaller table, because a reader grepping any engine finds the
+# vocabulary.  There is therefore NO exemption list any more and the
+# EVERY-carrier assertion below stands unconditionally.
 
 
 def _read_existing(path: str) -> str:
@@ -237,24 +228,16 @@ def test_journal_tearproof_tokens_present_in_carriers():
     be an EXISTING file before it is read, and the token must be in each of
     them.  A token absent from ANY designated carrier is a REAL FINDING (the
     implementation drifted from the slice-2b contract) — it must NOT be
-    weakened out of the census; the two gaps that exist today are DISCLOSED
-    by name in KNOWN_CARRIER_GAPS, and that list may not outlive them."""
+    weakened out of the census.  ROUND-4: the two carrier gaps that existed
+    are CLOSED (the tokens are now NAMED in their carriers), so there is no
+    exemption list any more and this assertion stands unconditionally."""
     missing = []
-    still_gaps = set()
     for token, ruling_line, _marker, carriers in CENSUS_JOURNAL_TEARPROOF:
         for src in carriers:
             if token in _read_existing(src):  # asserts the carrier EXISTS
                 continue
-            if (token, src) in KNOWN_CARRIER_GAPS:
-                still_gaps.add((token, src))
-            else:
-                missing.append((token, ruling_line, src))
+            missing.append((token, ruling_line, src))
     assert not missing, (
         "slice-2b halt token absent from a designated carrier (EVERY carrier "
         "must carry it): " + repr(missing)
-    )
-    stale = KNOWN_CARRIER_GAPS - still_gaps
-    assert not stale, (
-        "a KNOWN_CARRIER_GAP was CLOSED — the token now appears in its "
-        "carrier; remove the exception: " + repr(sorted(stale))
     )
