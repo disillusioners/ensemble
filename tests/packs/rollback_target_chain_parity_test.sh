@@ -500,6 +500,19 @@ if [ -n "${RDP_ONLY:-}" ] && [ "${RDP_ONLY#case:}" != "${RDP_ONLY}" ]; then
     exit 0
 fi
 
+# ── THE DERIVE-ARCH LEG IS PART OF THE DEFAULT GATE (round-4 N-3): until
+# now the archive→facts GRAMMAR parity ran ONLY under `RDP_ONLY=derive`, so
+# the STANDARD gate never executed it and a grammar divergence between the
+# LIVE shell derivation (lib.sh journal_archive_facts — the path
+# rollback.sh runs) and the python REFERENCE ORACLE escaped the default
+# run.  It runs HERE — before the gate/mutation legs — with the leg's own
+# isolation intact: its own mktemp scratch, one archive per row, and
+# NOTHING written under the fixture tree, the tracked sources or the
+# worktree.  The 9 `# @derive-arch` rows are NOT resolver cases (the case
+# parser skips them) and the 51 case rows are untouched by the leg.
+section "DERIVE-ARCH: archive→facts grammar parity (shell LIVE vs python ORACLE)"
+derive_arch_leg
+
 # ── SLICE 2b: the readable-rows supply census — a readable journal NEVER
 # resolves from sidecar/archive/disk (C-5: "when the journal parses, the
 # supply set is UNCHANGED").  Sweep the MAP: every jread=1 row's source
