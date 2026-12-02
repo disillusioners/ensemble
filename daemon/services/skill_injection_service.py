@@ -138,7 +138,10 @@ import hashlib
 import logging
 from typing import Any, Callable, Optional
 
-from daemon.repositories.skill.repository import is_servable_skill
+from daemon.repositories.skill.repository import (
+    SERVING_STATUSES,
+    is_servable_skill,
+)
 from daemon.services.project_skill_source.model import (
     ADDRESS_PREFIX,
     SOURCE_PROJECT_FILE,
@@ -189,7 +192,11 @@ def _is_project_file_skill(skill: Any) -> bool:
 # Status values that mean "this variant can still be picked by A/B
 # selection". ``inactive`` / ``archived`` variants are filtered out
 # so the picker only sees live candidates.
-_ACTIVE_AB_STATUSES: frozenset[str] = frozenset({"active", "ab_testing"})
+#
+# ALIASED to the canonical serving set — NOT re-literalised: the A/B
+# picker's routable set and the SERVABLE predicate must never
+# disagree, and one literal in two files is exactly how they would.
+_ACTIVE_AB_STATUSES: frozenset[str] = SERVING_STATUSES
 
 
 # Type alias for the injectable capability-resolution callables.
