@@ -93,6 +93,34 @@ for _f in "${TRACKED_SOURCES[@]}"; do
     TRACKED_PORCELAIN_BEFORE+=("$(git -C "$REPO_ROOT" status --porcelain --untracked-files=all -- "$_f" 2>/dev/null)")
 done
 unset _f
+# ── THE DIRTY-SURFACE GUARD (G) — REFUSE to run on a dirty surface ─────────
+# The mutation legs copy their three surfaces from HEAD, so a pre-existing
+# modification could never be mistaken for a planted mutation — but the
+# RESULT would then be measured against a surface the pack never read, and
+# the post-run restore could not be verified against what the tree actually
+# contained.  The OLD guard compared the HEAD blob with ITSELF (it copied
+# `git show HEAD:<file>` and then asserted the copy's sha == HEAD's sha) —
+# a tautology that could never fire, which is what the tester measured.
+# THIS guard asks the question that matters: does any tracked source this
+# pack reads (and may mutate) DIFFER from HEAD in the WORKING TREE?
+#
+# It runs BEFORE the fixture, the engines and the mutation legs, so the
+# refusal path mutates NOTHING — there is nothing for the post-run
+# byte-identity gate to verify there (that gate covers the pack's MAIN path
+# via the EXIT/TERM/INT traps).
+DIRTY_SURFACES=""
+for _f in "${TRACKED_SOURCES[@]}"; do
+    if ! git -C "$REPO_ROOT" diff --quiet HEAD -- "$_f" 2>/dev/null; then
+        DIRTY_SURFACES="$DIRTY_SURFACES $_f"
+    fi
+done
+unset _f
+if [ -n "$DIRTY_SURFACES" ]; then
+    printf 'FATAL: the parity pack REFUSES to run on a DIRTY surface — these tracked sources differ from HEAD:%s\n' "$DIRTY_SURFACES" >&2
+    printf '       A pre-existing modification could never be a planted mutation, and the restore could not be verified against it.\n' >&2
+    printf '       Commit (or stash) the change, or run the pack from a clean checkout.\n' >&2
+    exit 78
+fi
 
 PASS=0
 FAIL=0
