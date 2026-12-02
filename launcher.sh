@@ -3900,7 +3900,13 @@ _js_rollback_target_resolve() {
     # BYTE-IDENTICAL).  The production caller passes only the first eight
     # arguments (the journal is READABLE there) ⇒ its behaviour is
     # unchanged.  The launcher's sweep is NOT wired to READ the sidecar in
-    # this slice (scoped out — the daemon closer owns that path).
+    # this slice: the sidecar rungs are UNREACHABLE from the one production
+    # call site (it passes the first eight arguments only).  The daemon-side
+    # closer is the sidecar's READER in this slice — the launcher never reads
+    # it.  The closer RESOLVES the target from the sidecar and RECORDS an
+    # out-of-band rollback request (closure requested=rollback,
+    # resolved_target); NO executor lands that out-of-band request in this
+    # slice (a launcher-side out-of-band rollback is a separate slice, 2c).
     local rel="$1" target="$2" live="$3" cap="$4" r1to="$5"
     local r2="$6" r3="$7" r4="$8"
     local jread="${9:-1}" sidecar="${10:--}" arch="${11:--}" jquar="${12:--}"
