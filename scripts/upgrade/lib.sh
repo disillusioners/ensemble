@@ -2585,7 +2585,7 @@ _rollback_facts_present() {
 # blocking).  An ABSENT or UNPARSEABLE started_at is EXPIRED — an
 # unidentifiable age must never leave a marker alive forever (the same rule
 # as upgrade_journal.py's sidecar_staleness_reason, whose ORDER is
-# age → pointer → run_id; the resolver mirrors that ORDER).
+# age → pointer; the resolver mirrors that ORDER).
 _rollback_facts_fresh() {
     local json="$1" started epoch now
     started="$(journal_sidecar_field "$json" started_at)" || return 1
@@ -2634,31 +2634,6 @@ _rollback_facts_has_quarantined() {
     journal_sidecar_field "$1" quarantined >/dev/null 2>&1
 }
 
-# _rollback_facts_runid_ok <sidecar_json> <arch_json> — the run_id
-# STALENESS rule (GC rule 3): the sidecar's run_id must not DIFFER from the
-# ARCHIVE's — a mismatch means the sidecar describes a DIFFERENT txn ⇒ it
-# is STALE ⇒ discarded (never a target source, never a halt).
-#
-# WHY THE ARCHIVE and NOT THE JOURNAL: the sidecar carries the PIPELINE
-# LOCK's run id (the contract's S2 publish), while the journal's
-# in_flight.run_id is the TXN's own run id — DIFFERENT namespaces (the
-# promote lane never stamps one).  Comparing the two would mark EVERY
-# sidecar stale in the restart lane and silently skip the fact comparison
-# below — a safety hole.  The ARCHIVE's run_id is the comparable
-# ceremony-scoped identity, and it is the reference the contract's
-# "both run_ids present and different ⇒ STALE" rule means when the
-# journal cannot be parsed.
-_rollback_facts_runid_ok() {
-    local sidecar="$1" arch="$2" s_run a_run
-    s_run="$(journal_sidecar_field "$sidecar" run_id)" || s_run=""
-    [ -n "$s_run" ] || return 0
-    [ -n "$arch" ] || return 0
-    a_run="$(journal_sidecar_field "$arch" run_id)" || a_run=""
-    [ -n "$a_run" ] || return 0
-    [ "$s_run" = "$a_run" ] && return 0
-    return 1
-}
-
 # _rollback_quarantine_set_norm <csv-or-space-list> — the normalised
 # (sorted, space-joined) quarantine set — the SET comparison form.
 _rollback_quarantine_set_norm() {
@@ -2666,24 +2641,27 @@ _rollback_quarantine_set_norm() {
 }
 
 # _rollback_sidecar_consistency <sidecar_json> <target> <capture>
-#   <r3_displaced> <journal_quarantined_csv> <arch_json>
+#   <r3_displaced> <journal_quarantined_csv>
 #   rc 0 = consistent (the chain continues) | rc 1 = CONFLICT.
 #
 # THE CONSISTENCY CHECK (the readable-journal case) — the sidecar is NEVER a
 # SOURCE while the journal parses; it is only CHECKED for disagreement
-# (ruling C-2): both run_ids present and different ⇒ STALE ⇒ discard with a
-# stderr notice (GC rule 3); any other fact disagreement (target /
-# captured_previous / displaced_version / the quarantined set vs the
-# journal's) ⇒ HALT sidecar_conflict.  A fact with NO counterpart on the
-# other side (e.g. the journal carries no capture but the sidecar does) is
-# NOT a disagreement — only two PRESENT values that differ are.
+# (ruling C-2): any fact disagreement (target / captured_previous /
+# displaced_version / the quarantined set vs the journal's) ⇒ HALT
+# sidecar_conflict.  A fact with NO counterpart on the other side (e.g. the
+# journal carries no capture but the sidecar does) is NOT a disagreement —
+# only two PRESENT values that differ are.
+#
+# NO RUN-ID RULE (the dispatcher ruling, 2026-12-02): the sidecar's run_id
+# is the PIPELINE LOCK's run id while the journal's in_flight.run_id is the
+# TXN's own — DIFFERENT namespaces.  A run-id comparison here discarded
+# EVERY real sidecar (and skipped the fact comparison below — a safety
+# hole).  GC rule 3 stays in upgrade_journal.py's sidecar_is_stale
+# (journal_run_id=) — the one place that compares two run ids of the SAME
+# namespace.
 _rollback_sidecar_consistency() {
-    local sidecar="$1" target="$2" cap="$3" r3="$4" qcsv="$5" arch="$6"
+    local sidecar="$1" target="$2" cap="$3" r3="$4" qcsv="$5"
     local s_t s_c s_d s_q j_q
-    if ! _rollback_facts_runid_ok "$sidecar" "$arch"; then
-        _rollback_notice "the rollback sidecar is STALE (its run_id differs from the archive's) — DISCARDED (GC rule 3); the journal remains THE RECORD"
-        return 0
-    fi
     s_t="$(journal_sidecar_field "$sidecar" target)" || s_t=""
     if [ -n "$target" ] && [ -n "$s_t" ] && [ "$s_t" != "$target" ]; then return 1; fi
     s_c="$(journal_sidecar_field "$sidecar" captured_previous)" || s_c=""
@@ -2796,15 +2774,16 @@ _rollback_sidecar_rungs() {
     local cand side_ok=0
     # ── SIDE ──
     # THE ORDER (mirrors upgrade_journal.py's sidecar_staleness_reason):
-    # AGE → POINTER IDENTITY → RUN_ID → the SIDE rules.
+    # AGE → POINTER IDENTITY → the SIDE rules.  There is NO run-id rule
+    # (the dispatcher ruling, 2026-12-02 — the sidecar's run_id and the
+    # archive's run_id are DIFFERENT namespaces; comparing them discarded
+    # EVERY real sidecar and let R-ARCH pre-empt this rung).
     if _rollback_facts_present "$sidecar"; then
         if ! _rollback_facts_fresh "$sidecar"; then
             _rollback_notice "the rollback sidecar is outside the 24h txn window — DISCARDED (never a target source, never blocking)"
         elif ! _rollback_facts_identity_ok "$sidecar" "$live"; then
             printf 'halt sidecar_foreign'
             return 1
-        elif ! _rollback_facts_runid_ok "$sidecar" "$arch"; then
-            _rollback_notice "the rollback sidecar is STALE (its run_id differs from the archive's) — DISCARDED (GC rule 3; never a target source, never blocking)"
         else
             side_ok=1
         fi
@@ -2927,7 +2906,7 @@ _rollback_target_resolve() {
     # is only CHECKED for disagreement (ruling C-2): a stale sidecar is
     # discarded with a notice, a conflicting one halts sidecar_conflict.
     if _rollback_facts_present "$sidecar"; then
-        if ! _rollback_sidecar_consistency "$sidecar" "$target" "$cap" "$r3" "$jquar" "$arch"; then
+        if ! _rollback_sidecar_consistency "$sidecar" "$target" "$cap" "$r3" "$jquar"; then
             printf 'halt sidecar_conflict'
             return 1
         fi

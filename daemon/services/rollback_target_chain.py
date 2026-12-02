@@ -47,9 +47,11 @@ FALLBACK path, consulted ONLY when the journal does NOT parse:
 ⇒ "Journal intent wins whenever the journal is READABLE" — the 5-rung
 chain is the intent ladder and is NOT disturbed.  When the journal is
 readable AND a sidecar is supplied, the sidecar is a CONSISTENCY CHECK
-ONLY (never a source): a run-id mismatch ⇒ the sidecar is STALE (discarded,
-with a notice); any fact disagreement ⇒ HALT ``sidecar_conflict``
-(ruling C-2).
+ONLY (never a source): any fact disagreement ⇒ HALT ``sidecar_conflict``
+(ruling C-2).  There is NO run-id rule on this path — the resolver's
+identity rules are the JOURNAL-INDEPENDENT ones (AGE → POINTER); GC rule 3
+lives in ``daemon.tools.upgrade_journal.sidecar_is_stale(journal_run_id=)``,
+the one place that can compare two run ids of the SAME namespace.
 
 THE RUNG TABLE AS IMPLEMENTED (journal UNREADABLE — ``journal_readable=0``):
 
@@ -311,30 +313,6 @@ def _disk_candidates(releases: Path, excluded: set[str]) -> list[tuple[float, st
     return out
 
 
-def _facts_runid_mismatch(sidecar: dict[str, Any], arch: dict[str, Any] | None) -> bool:
-    """The run-id STALENESS rule (GC rule 3) — the sidecar vs the ARCHIVE.
-
-    The sidecar carries the PIPELINE LOCK's run id (the contract's S2
-    publish), while the journal's ``in_flight.run_id`` is the TXN's own
-    run id — DIFFERENT namespaces (the promote lane never stamps one).
-    Comparing the two would mark EVERY sidecar stale in the restart lane
-    and silently skip the fact comparison — a safety hole.  The ARCHIVE's
-    run_id is the comparable ceremony-scoped identity, and it is the
-    reference the contract's "both run_ids present and different ⇒ STALE"
-    rule means when the journal cannot be parsed.
-
-    ⇒ a mismatch means the sidecar describes a DIFFERENT txn ⇒ it is
-    STALE ⇒ DISCARDED (never a target source, never a halt).
-    """
-    if not isinstance(sidecar, dict) or not isinstance(arch, dict):
-        return False
-    s_run = _facts_text(sidecar.get("run_id"))
-    a_run = _facts_text(arch.get("run_id"))
-    if not s_run or not a_run:
-        return False
-    return s_run != a_run
-
-
 def _sidecar_journal_conflict(
     sidecar: dict[str, Any],
     *,
@@ -345,9 +323,8 @@ def _sidecar_journal_conflict(
 ) -> str | None:
     """The sidecar-vs-a-parseable-journal consistency check.
 
-    Returns ``None`` (no conflict), ``"stale"`` (the sidecar describes a
-    different run ⇒ DISCARD it, with a notice) or ``"conflict"`` (a fact
-    disagreement ⇒ the caller HALTS ``sidecar_conflict``).
+    Returns ``None`` (no conflict) or ``"conflict"`` (a fact disagreement
+    ⇒ the caller HALTS ``sidecar_conflict``).
 
     THE COMPARISON RULE — "both present and different": a fact the
     sidecar does not STATE (null / absent) is not a disagreement.  The
@@ -357,6 +334,10 @@ def _sidecar_journal_conflict(
     journal's own ``in_flight`` may carry a field the sidecar does not
     publish yet).  A fact BOTH sides state, with DIFFERENT values, is a
     genuine divergence (ruling C-2) ⇒ HALT.
+
+    SCOPE: the FACTS only.  The sidecar's ``run_id`` is NOT part of this
+    comparison — the resolver applies no run-id rule (the identity order
+    is AGE → POINTER; see :func:`resolve`).
     """
     for key, journal_value in (
         ("target", target),
@@ -399,8 +380,7 @@ def resolve(
     ``journal_readable`` — the journal PARSES (the default) ⇒ R0..R4 EXACTLY
     as the pre-slice-2b resolver (byte-identical semantics, the short
     circuit preserved).  When a ``sidecar`` is ALSO supplied it is a
-    CONSISTENCY CHECK ONLY (never a source): a run-id mismatch ⇒ stale
-    (discarded, with a notice); a fact disagreement ⇒ HALT
+    CONSISTENCY CHECK ONLY (never a source): a fact disagreement ⇒ HALT
     ``sidecar_conflict``.
 
     ``journal_readable=False`` ⇒ the journal does NOT parse: R1..R4 are
@@ -412,13 +392,29 @@ def resolve(
     document, the archive's derived facts).  ``journal_quarantined`` —
     the journal's ``quarantined[]`` (the R-DISK exclusion set).
 
-    THE RUN-ID REFERENCE (the shell lane's ruling, mirrored): the
-    sidecar's ``run_id`` is compared with the ARCHIVE's — NOT with the
-    journal's ``in_flight.run_id`` (a DIFFERENT namespace: the sidecar
-    carries the pipeline LOCK's run id, the journal carries the TXN's own
-    run id; comparing the two would mark EVERY sidecar stale and skip
-    the fact comparison — a safety hole).  A mismatch ⇒ the sidecar is
-    STALE ⇒ discarded with a notice (never a halt).
+    THE RUN-ID REFERENCE — THERE IS NONE (the dispatcher ruling, 2026-12-02):
+    the resolver applies NO run-id identity rule on EITHER path.
+
+    WHY: the sidecar carries the PIPELINE LOCK's run id (the contract's S2
+    publish) while the journal's ``in_flight.run_id`` is the TXN's own run
+    id and the ARCHIVE's ``run_id`` is derived from a HISTORY ROW's
+    ``run_id <id>`` — THREE different namespaces, none of which is
+    comparable with the sidecar's.  A sidecar-vs-archive comparison
+    therefore discards EVERY real sidecar (the archive never carries the
+    lock's id) and lets R-ARCH pre-empt the sidecar rung — a silent
+    resolution from the WRONG source.  It is also the check-order
+    divergence between the lanes (the python lane checked it FIRST, the
+    shell twins LAST) — both defects of the same rule.
+
+    ⇒ THE IDENTITY ORDER is the JOURNAL-INDEPENDENT one: AGE → POINTER
+    (the rules that survive a torn journal).  On the readable path the
+    sidecar is a CONSISTENCY CHECK ONLY (facts vs the journal's facts).
+
+    GC rule 3 (the sidecar's ``run_id`` vs the JOURNAL's ``in_flight.run_id``
+    ⇒ stale ⇒ discard) stays where it belongs — in
+    ``daemon.tools.upgrade_journal.sidecar_is_stale(journal_run_id=...)``,
+    the one place that can compare the sidecar's run id with the SAME
+    namespace's id.
     """
     releases = Path(releases_dir)
     live = _clean(live_link)
@@ -434,12 +430,11 @@ def resolve(
 
     if journal_readable:
         # ── the sidecar consistency check (C-2) — a CHECK, never a source ──
-        if isinstance(sidecar, dict) and _facts_runid_mismatch(sidecar, arch):
-            _notice(
-                "sidecar discarded (stale): its run_id differs from the "
-                "archive's — the sidecar describes a DIFFERENT txn"
-            )
-            sidecar = None
+        # FACTS-CONSISTENCY ONLY: the sidecar is compared with the JOURNAL
+        # on the facts both sides state (target / captured_previous /
+        # displaced_version / the quarantined set).  A run-id difference is
+        # NOT a discard reason here (the resolver applies NO run-id rule —
+        # see the RUN-ID paragraph above).
         if isinstance(sidecar, dict):
             verdict = _sidecar_journal_conflict(
                 sidecar,
@@ -448,13 +443,7 @@ def resolve(
                 displaced=r3,
                 journal_quarantined=journal_quarantined,
             )
-            if verdict == "stale":
-                _notice(
-                    "sidecar discarded (stale): its run_id names a different "
-                    "run than the journal's — the journal is the record"
-                )
-                sidecar = None
-            elif verdict == "conflict":
+            if verdict == "conflict":
                 return Resolution("halt", reason=HALT_SIDECAR_CONFLICT)
         # ── R0: the filesystem capture ──
         cand = ""
@@ -516,15 +505,10 @@ def resolve(
             return Resolution("halt", reason=HALT_CAPTURE_INVALID)
 
     # ── SIDE: the sidecar (journal-UNREADABLE only) ──
+    # THE IDENTITY ORDER (the journal-INDEPENDENT one, identical in the
+    # two shell twins): AGE → POINTER → the SIDE rules.  There is NO
+    # run-id rule (see the RUN-ID paragraph above).
     side = sidecar if isinstance(sidecar, dict) else None
-    if side is not None and _facts_runid_mismatch(side, arch):
-        # STALE (GC rule 3): the sidecar describes a DIFFERENT txn than the
-        # archive ⇒ DISCARDED (never a target source, never a halt).
-        _notice(
-            "sidecar discarded (stale): its run_id differs from the "
-            "archive's — the sidecar describes a DIFFERENT txn"
-        )
-        side = None
     if side is not None:
         if _facts_age_expired(side, now=now):
             # DISCARD (never blocking) — fall through to R-ARCH

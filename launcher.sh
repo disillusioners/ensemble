@@ -3669,41 +3669,24 @@ _js_rollback_disk_resolve() {
     return 0
 }
 
-# _js_rollback_facts_runid_ok <sidecar_json> <arch_json> — the run_id
-# STALENESS rule (GC rule 3): the sidecar's run_id must not DIFFER from the
-# ARCHIVE's — a mismatch means the sidecar describes a DIFFERENT txn ⇒ it
-# is STALE ⇒ discarded (never a target source, never a halt).
-#
-# WHY THE ARCHIVE and NOT THE JOURNAL: the sidecar carries the PIPELINE
-# LOCK's run id, while the journal's in_flight.run_id is the TXN's own run
-# id — DIFFERENT namespaces (the promote lane never stamps one).  The
-# ARCHIVE's run_id is the comparable ceremony-scoped identity.
-_js_rollback_facts_runid_ok() {
-    local sidecar="$1" arch="$2" s_run a_run
-    s_run="$(_js_rollback_facts_field "$sidecar" run_id)" || s_run=""
-    [ -n "$s_run" ] || return 0
-    [ -n "$arch" ] || return 0
-    a_run="$(_js_rollback_facts_field "$arch" run_id)" || a_run=""
-    [ -n "$a_run" ] || return 0
-    [ "$s_run" = "$a_run" ] && return 0
-    return 1
-}
-
 # _js_rollback_sidecar_consistency <sidecar_json> <target> <capture>
-#   <r3_displaced> <journal_quarantined_csv> <arch_json>
+#   <r3_displaced> <journal_quarantined_csv>
 #   rc 0 = consistent (the chain continues) | rc 1 = CONFLICT.
 #
 # THE CONSISTENCY CHECK (the readable-journal case) — the sidecar is never a
 # SOURCE while the journal parses; it is only CHECKED for disagreement
-# (ruling C-2): both run_ids present and different ⇒ STALE ⇒ discard with a
-# notice (GC rule 3); any other fact disagreement ⇒ HALT sidecar_conflict.
+# (ruling C-2): any fact disagreement ⇒ HALT sidecar_conflict.
+#
+# NO RUN-ID RULE (the dispatcher ruling, 2026-12-02): the sidecar's run_id
+# is the PIPELINE LOCK's run id while the journal's in_flight.run_id is the
+# TXN's own — DIFFERENT namespaces.  A run-id comparison here discarded
+# EVERY real sidecar (and skipped the fact comparison below — a safety
+# hole).  GC rule 3 stays in upgrade_journal.py's sidecar_is_stale
+# (journal_run_id=) — the one place that compares two run ids of the SAME
+# namespace.
 _js_rollback_sidecar_consistency() {
-    local sidecar="$1" target="$2" cap="$3" r3="$4" qcsv="$5" arch="$6"
+    local sidecar="$1" target="$2" cap="$3" r3="$4" qcsv="$5"
     local s_t s_c s_d s_q j_q
-    if ! _js_rollback_facts_runid_ok "$sidecar" "$arch"; then
-        _log "rollback-target: the rollback sidecar is STALE (its run_id differs from the archive's) — DISCARDED (GC rule 3); the journal remains THE RECORD"
-        return 0
-    fi
     s_t="$(_js_rollback_facts_field "$sidecar" target)" || s_t=""
     if [ -n "$target" ] && [ -n "$s_t" ] && [ "$s_t" != "$target" ]; then return 1; fi
     s_c="$(_js_rollback_facts_field "$sidecar" captured_previous)" || s_c=""
@@ -3735,15 +3718,16 @@ _js_rollback_sidecar_rungs() {
     local cand side_ok=0
     # ── SIDE ──
     # THE ORDER (mirrors upgrade_journal.py's sidecar_staleness_reason):
-    # AGE → POINTER IDENTITY → RUN_ID → the SIDE rules.
+    # AGE → POINTER IDENTITY → the SIDE rules.  There is NO run-id rule
+    # (the dispatcher ruling, 2026-12-02 — the sidecar's run_id and the
+    # archive's run_id are DIFFERENT namespaces; comparing them discarded
+    # EVERY real sidecar and let R-ARCH pre-empt this rung).
     if _js_rollback_facts_present "$sidecar"; then
         if ! _js_rollback_facts_fresh "$sidecar"; then
             _log "rollback-target: the rollback sidecar is outside the 24h txn window — DISCARDED (never a target source, never blocking)"
         elif ! _js_rollback_facts_identity_ok "$sidecar" "$live"; then
             printf 'halt sidecar_foreign'
             return 1
-        elif ! _js_rollback_facts_runid_ok "$sidecar" "$arch"; then
-            _log "rollback-target: the rollback sidecar is STALE (its run_id differs from the archive's) — DISCARDED (GC rule 3; never a target source, never blocking)"
         else
             side_ok=1
         fi
@@ -3859,7 +3843,7 @@ _js_rollback_target_resolve() {
     # short-circuit is preserved).  The sidecar is never a SOURCE here — it
     # is only CHECKED for disagreement (ruling C-2).
     if _js_rollback_facts_present "$sidecar"; then
-        if ! _js_rollback_sidecar_consistency "$sidecar" "$target" "$cap" "$r3" "$jquar" "$arch"; then
+        if ! _js_rollback_sidecar_consistency "$sidecar" "$target" "$cap" "$r3" "$jquar"; then
             printf 'halt sidecar_conflict'
             return 1
         fi

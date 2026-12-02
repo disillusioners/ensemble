@@ -423,6 +423,76 @@ report(
     res_line9n or f"rc={res9n.returncode} err={res9n.stderr[:80]}",
 )
 
+# ── 9c. the RESOLVER's run-id legs (the dispatcher ruling, 2026-12-02) ─────
+#
+# THE CONTRACT: the resolver applies NO run-id rule on EITHER path.  The
+# sidecar's run_id (the pipeline LOCK's id) and the archive's derived
+# run_id (a history row's) are DIFFERENT namespaces — a cross-namespace
+# comparison discarded EVERY real sidecar and let the archive rung pre-empt
+# the sidecar rung.  The identity order is the journal-INDEPENDENT one:
+# AGE → POINTER.  GC rule 3 (the sidecar's run id vs the JOURNAL's
+# in_flight.run_id) stays in upgrade_journal.py's sidecar_is_stale
+# (journal_run_id=) — pinned by the staleness legs above.
+#
+# LEG 1 (UNREADABLE): a sidecar whose run_id DIFFERS from the archive's is
+# NOT discarded — the sidecar rung answers (resolve <captured> sidecar).
+# (Before the ruling the sidecar was discarded as "stale" and the archive
+# rung answered — the F-2 defect.)
+install9r, _jp9r, _sc9r = fresh_install()
+for _v in ("vB", "vT"):
+    (install9r / "releases" / _v).mkdir(exist_ok=True)
+    (install9r / "releases" / _v / "manifest.json").write_text(
+        json.dumps({"manifest_version": "1.0.0", "binary_version": _v, "rollback_safe": True}),
+        encoding="utf-8",
+    )
+_now9r = dt.datetime.now(tz=dt.timezone.utc).isoformat()
+res9r = subprocess.run(
+    [sys.executable, "-m", "daemon.services.rollback_target_chain",
+     "--releases-dir", str(install9r / "releases"),
+     "--target", "vT", "--live-link", "vT",
+     "--capture", "null", "--to", "null", "--current", "null",
+     "--displaced", "null", "--previous", "null",
+     "--journal-readable", "0",
+     "--sidecar", '{"run_id":"r-side","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"' + _now9r + '","quarantined":[]}',
+     "--arch", '{"run_id":"r-arch","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"' + _now9r + '","quarantined":[]}',
+     "--journal-quarantined", "-"],
+    capture_output=True, text=True, timeout=60,
+    cwd=os.environ["JSIDE_REPO_ROOT"],
+)
+res_line9r = (res9r.stdout or "").strip()
+report(
+    "py-resolver-runid-diff-unreadable-sidecar-wins",
+    res_line9r == "resolve vB sidecar",
+    "resolve vB sidecar",
+    res_line9r or f"rc={res9r.returncode} err={res9r.stderr[:80]}",
+)
+
+# LEG 2 (READABLE): the run_id difference does NOT bypass the
+# facts-consistency check — a sidecar whose captured_previous disagrees
+# with the journal's capture still HALTS sidecar_conflict (before the
+# ruling the run-id comparison discarded the sidecar and the conflict was
+# never seen).
+res9r2 = subprocess.run(
+    [sys.executable, "-m", "daemon.services.rollback_target_chain",
+     "--releases-dir", str(install9r / "releases"),
+     "--target", "vT", "--live-link", "vT",
+     "--capture", "vD", "--to", "null", "--current", "null",
+     "--displaced", "null", "--previous", "null",
+     "--journal-readable", "1",
+     "--sidecar", '{"run_id":"r-side","target":"vT","captured_previous":"vE","displaced_version":null,"started_at":"' + _now9r + '","quarantined":[]}',
+     "--arch", '{"run_id":"r-arch","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"' + _now9r + '","quarantined":[]}',
+     "--journal-quarantined", "-"],
+    capture_output=True, text=True, timeout=60,
+    cwd=os.environ["JSIDE_REPO_ROOT"],
+)
+res_line9r2 = (res9r2.stdout or "").strip()
+report(
+    "py-resolver-runid-diff-readable-conflict-halt",
+    res_line9r2 == "halt sidecar_conflict",
+    "halt sidecar_conflict",
+    res_line9r2 or f"rc={res9r2.returncode} err={res9r2.stderr[:80]}",
+)
+
 # ── 10-14. the CLOSER's torn branch ──────────────────────────────────────
 from daemon.services.upgrade_journal_sweep import UpgradeJournalSweepService  # noqa: E402
 

@@ -25,6 +25,15 @@
 # (_js_rollback_target_resolve), and the Python resolver
 # (daemon/services/rollback_target_chain.py) — the pack
 # tests/packs/rollback_target_chain_parity_test.sh drives all three.
+# THE IDENTITY RULES (the dispatcher ruling, 2026-12-02): the resolver
+# applies NO run-id rule on either path — the sidecar's run_id (the
+# pipeline LOCK's id), the journal's in_flight.run_id (the TXN's own) and
+# the archive's run_id (a history row's) are THREE different namespaces,
+# so a cross-namespace comparison discarded EVERY real sidecar and let
+# R-ARCH pre-empt the SIDE rung.  The identity order is the
+# JOURNAL-INDEPENDENT one: AGE → POINTER.  On the readable path the
+# sidecar is a FACTS-CONSISTENCY CHECK ONLY.  GC rule 3 stays in
+# daemon/tools/upgrade_journal.py's sidecar_is_stale(journal_run_id=).
 # Fixture releases present (with readable manifests; staged_at in the
 # manifest orders R-DISK): vA vB vC vD vE vT vX vG1 vG2 v0.32.9 v0.32.10
 # v1.2 v1.02.  NOT present: vZ.
@@ -94,10 +103,19 @@ sidecar-r-conflict-halt	vT	vT	vD	-	vC	vB	vA	halt	sidecar_conflict	-	1	{"run_id":
 # §3.5.1d: the sidecar's quarantined[] vs the journal's quarantined set —
 # a disagreement ⇒ HALT sidecar_conflict (never "prefer the larger set").
 sidecar-quar-disagreement-halt	vT	vT	vD	-	vC	vB	vA	halt	sidecar_conflict	-	1	{"run_id":"r-q","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":["vA"]}	-	vB
-# run_ids present and DIFFERENT (sidecar vs archive facts) ⇒ the sidecar
-# is STALE ⇒ DISCARDED (stderr notice), never a halt: the journal rungs
-# decide (expectation UNCHANGED — R0 resolves captured).
-sidecar-runid-mismatch-readable-discarded	vT	vT	vD	-	vC	vB	vA	resolve	vD	captured	1	{"run_id":"r1","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	{"run_id":"r2","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	-
+# run_ids present and DIFFERENT (sidecar vs archive facts) ⇒ NOT a discard
+# reason: the resolver applies NO run-id rule (the dispatcher ruling,
+# 2026-12-02 — the sidecar's run_id and the archive's run_id are DIFFERENT
+# namespaces).  The readable path is FACTS-CONSISTENCY ONLY and the sidecar
+# is never a source there ⇒ the journal's rungs decide (expectation
+# UNCHANGED — R0 resolves captured).
+sidecar-runid-diff-readable-not-discarded	vT	vT	vD	-	vC	vB	vA	resolve	vD	captured	1	{"run_id":"r1","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	{"run_id":"r2","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	-
+# the run_id difference does NOT bypass the readable path's FACTS-CONSISTENCY
+# check: the sidecar's captured_previous (vE) disagrees with the journal's
+# capture (vD) ⇒ HALT sidecar_conflict (ruling C-2).  (Before the ruling
+# the run-id comparison DISCARDED the sidecar and the conflict was never
+# seen — the fact check was silently skipped.)
+sidecar-runid-diff-readable-conflict-halt	vT	vT	vD	-	vC	vB	vA	halt	sidecar_conflict	-	1	{"run_id":"r1","target":"vT","captured_previous":"vE","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	{"run_id":"r2","target":"vT","captured_previous":"vD","displaced_version":"vB","started_at":"@NOW@","quarantined":[]}	-
 #
 # UNREADABLE + SIDECAR: the SIDE rung (§3.5.2 SIDE — journal UNREADABLE
 # only).  Pointer identity first: live ∈ {facts.target,
@@ -131,10 +149,17 @@ sidecar-missing-quarantined-key	vT	vT	-	-	-	-	-	halt	sidecar_unknown	-	0	{"run_i
 # (never fall through to inference on the strength of a named-but-gone
 # candidate).
 sidecar-candidate-missing-dir	vT	vT	-	-	-	-	-	halt	no_previous_release	-	0	{"run_id":"r-vz","target":"vT","captured_previous":"vZ","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-	-
-# run_id mismatch while unreadable (sidecar vs archive facts) ⇒ the
-# sidecar is STALE ⇒ discarded ⇒ R-ARCH resolves (G12: a stale sidecar
-# can never resolve a target).
-sidecar-runid-mismatch-unreadable-arch	vT	vT	-	-	-	-	-	resolve	vD	archive	0	{"run_id":"r1","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	{"run_id":"r2","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-
+# run_id DIFFERENT (sidecar vs archive facts) ⇒ NOT a discard reason: the
+# resolver's identity order is AGE → POINTER (NO run-id rule — the
+# dispatcher ruling, 2026-12-02).  The sidecar is fresh and describes THIS
+# txn (live vT ∈ {vT, vB}) ⇒ the SIDE rung resolves vB, NOT the archive's
+# vD.  (Before the ruling the cross-namespace run-id comparison discarded
+# EVERY real sidecar and let R-ARCH pre-empt — the F-2 defect.)
+sidecar-runid-diff-unreadable-sidecar-wins	vT	vT	-	-	-	-	-	resolve	vB	sidecar	0	{"run_id":"r1","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	{"run_id":"r2","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-
+# the run_id difference does NOT bypass the POINTER rule: the sidecar's
+# facts do not name the live pointer ⇒ they describe a DIFFERENT txn ⇒
+# HALT sidecar_foreign (never a silent resolve).
+sidecar-runid-diff-unreadable-pointer-foreign	vT	vE	-	-	-	-	-	halt	sidecar_foreign	-	0	{"run_id":"r1","target":"vT","captured_previous":"vB","displaced_version":"vD","started_at":"@NOW@","quarantined":[]}	{"run_id":"r2","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-
 #
 # R-ARCH (§3.5.2 — journal unreadable AND sidecar absent; AFTER the
 # sidecar, NEVER before it).
@@ -183,7 +208,9 @@ rdisk-quarantined-excluded	vT	vC	-	-	-	-	-	resolve	vB	disk	0	-	-	vA,vD,vE,vX,vG1
 # answer resolves vB disk.  (The M-PY-R4 mutation flips exactly this row.)
 jread0-r4-previous-ignored	vT	vC	-	-	-	-	vA	resolve	vB	disk	0	-	-	vA,vD,vE,vX,vG1,vG2,v1.2,v1.02,v0.32.9,v0.32.10
 # SIDE precedes R-ARCH — NEVER the reverse (§3.5.2 rung order): both
-# present, fresh, agreeing run_ids, DIFFERENT candidates ⇒ the sidecar's
-# candidate wins (vB), not the archive's (vD).  (The M-ARCH mutation
-# flips exactly this row.)
-sidecar-precedes-arch	vT	vT	-	-	-	-	-	resolve	vB	sidecar	0	{"run_id":"r-both","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	{"run_id":"r-both","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-
+# present, fresh, DIFFERENT candidates ⇒ the sidecar's candidate wins
+# (vB), not the archive's (vD).  The run_ids DIFFER here on purpose:
+# the rung order must NOT depend on them (the resolver applies no
+# run-id rule — the dispatcher ruling, 2026-12-02).  (The M-ARCH
+# mutation flips exactly this row.)
+sidecar-precedes-arch	vT	vT	-	-	-	-	-	resolve	vB	sidecar	0	{"run_id":"r-side","target":"vT","captured_previous":"vB","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	{"run_id":"r-arch","target":"vT","captured_previous":"vD","displaced_version":null,"started_at":"@NOW@","quarantined":[]}	-

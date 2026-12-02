@@ -10,8 +10,10 @@
 #     engines — the SIDE rung (journal unreadable only), the R-ARCH rung
 #     (after the sidecar, never before), the R-DISK rung (last, never
 #     filtered on rollback_safe, never slid to N-2), and the readable-
-#     journal consistency rules (sidecar conflicts ⇒ halt sidecar_conflict,
-#     run_id mismatch ⇒ discard).
+#     journal consistency rules (sidecar conflicts ⇒ halt sidecar_conflict;
+#     a run-id DIFFERENCE is NOT a discard reason — the resolver's
+#     identity order is AGE → POINTER, and the readable path is a
+#     facts-consistency check ONLY).
 #   * @NOW@ substitution: a sidecar/arch started_at of "@NOW@" is replaced
 #     with a FRESH ISO stamp (now − 1h) at args-file build time — the rows
 #     can never age out of the 24h window.

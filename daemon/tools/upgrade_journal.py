@@ -2139,9 +2139,27 @@ def sidecar_staleness_reason(
        (the closer's out-of-band close resolves it as ``unflipped``).  A
        strict equality against ``target`` alone would reject it.
     3. ``"run_id"`` — the sidecar's ``run_id`` differs from the journal's
-       (``journal_run_id``) — only decidable when BOTH are known (the
-       journal must parse ⇒ this rule is inert exactly where it is not
-       needed).
+       (``journal_run_id``) — only decidable when BOTH are known.
+
+       WHERE THIS RULE LIVES (and where it does NOT — the dispatcher
+       ruling, 2026-12-02): THIS function is the ONLY owner of GC rule 3,
+       because it is the only place that can compare two run ids of the
+       SAME namespace (the sidecar's run id vs the JOURNAL's
+       ``in_flight.run_id``).  It is decidable ONLY when a caller SUPPLIES
+       ``journal_run_id`` — a caller that cannot (the journal does not
+       parse ⇒ its run id is unknown) can never apply it, and the
+       out-of-band closer is exactly that caller.
+
+       THE RESOLVER DOES NOT APPLY IT (and never did, correctly): the
+       rollback-target resolver (``daemon/services/rollback_target_chain.py``
+       and its two shell twins) has NO run-id rule on either path.  Its
+       identity order is the JOURNAL-INDEPENDENT one — AGE → POINTER —
+       because the sidecar's run id (the pipeline LOCK's), the journal's
+       ``in_flight.run_id`` (the TXN's own) and the archive's derived
+       ``run_id`` (a history row's) are THREE different namespaces: a
+       cross-namespace comparison discarded EVERY real sidecar and let the
+       archive rung pre-empt the sidecar rung.  Do NOT reintroduce a
+       run-id comparison in the resolver.
 
     The caller chooses what to DO with the reason (discard vs halt) —
     that is why the reason, not a bare bool, is the return value.
