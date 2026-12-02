@@ -5,7 +5,7 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v0.32.9] — 2026-12-02
+## [v0.32.10] — 2026-12-02
 
 ### Fixed — the PP1 rail no longer announces a gap it closes in the same call (commission sfw-pp1-rail-fix — the v0.32.4 verdict lane's review blocker)
 
@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The pins (`tests/unit/services/test_zero_watcher_verdict_truthfulness.py`, 20 → 25).** Pin (f) now resets the transport before the second carrier — the compensated retry DELIVERS → zero PP1, one delivery, slot not burned. New (j): the blocker regression (zero PP1 across both carriers, exactly one delivery, no duplicate-carrier record). New (k)/(l): the genuine-gap counterparts — exactly one PP1 (at the truthful zero-watcher branch when the row is gone; at the moved emit site when the retry fails again), twin silent under its real `_notified_count == 0` precondition. Two documentation pins for the read-only-rows asymmetry. With the pre-fix notifier swapped in, the discriminating pins (f)/(j) go RED — the regression pin has teeth.
 - **Records corrected.** The `sched_fire_watch_verdict_observation` PACKS row now records the merged-tree result (RESULT: PASS, PASS=14 FAIL=0) with its red-by-design pre-revision history kept visible. The read-only (`matching_readonly`) rows statement is corrected: those rows ARE recorded in the ledger's `delivered` set on a successful terminal enqueue but NEVER in `claimed`, and `was_work_delivered` requires a non-empty `claimed` — so a read-only-only delivery is never recognised as delivered (narrow multi-kind/mission residual, documented; the row survives by design).
 - **Adjacent, NOT fixed:** the sibling `PP1 zero-claimed terminal fire` branch can still call a CAS loss a gap when a concurrent winner delivered — same false-verdict class, own commission.
+- **Release mechanics (why this is v0.32.10, not v0.32.9).** The lane's first cut, **v0.32.9** (tag at `d3585f599`), was pushed but NEVER STAGED: `stage.sh live` refused rc=78 on the scripts-family coverage guard — the stamp on `latest` (`PIPELINE_SCRIPTS_REV` / `PIPELINE_SCRIPTS_FLOOR_COMMIT` = `a21c6e2b0`, inherited from the disk-safety composition `fd4acbaf1`) did not contain `scripts/maintenance/disk_inflight_detector.py` and `run_disk_inflight_detector.sh`, which that lane declared into the shipped executor family. The house single-writer bumper (`scripts/bump-pipeline-floor.sh`) re-pinned BOTH constants to `fd4acbaf1` in one verified commit (`744a7e86c`; stamp gates PASS=48/0, family payload ALL PASS), and the staged release is **v0.32.10**. v0.32.9's slot is consumed (a pushed tag is never re-cut).
 
 ## [v0.32.8] — 2026-12-02
 
