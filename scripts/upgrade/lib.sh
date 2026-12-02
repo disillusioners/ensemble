@@ -3973,15 +3973,30 @@ _journal_sidecar_refresh_quarantined() {
 }
 
 # journal_is_quarantined_or_unknown <ver> — the THREE-state quarantine read
+# journal_is_quarantined_or_unknown <ver> — the THREE-state quarantine read
 # (plan §3.5.2 C-5 / ruling C-1; the shell twin of
 # upgrade_journal.py's quarantine_state).
 #   rc 0 = QUARANTINED
 #   rc 1 = NOT quarantined
-#   rc 3 = UNKNOWN — the journal is unreadable AND no parseable sidecar
-#        carries a `quarantined` set ⇒ the caller MUST fail closed (never
-#        roll back into a possibly-quarantined release).
+#   rc 3 = UNKNOWN — the caller MUST fail closed (never roll back into a
+#        possibly-quarantined release).
+#
+# WHY UNKNOWN — THREE causes (B5), published in the global
+# JQUARANTINE_UNKNOWN_REASON (empty unless the rc is 3) so an operator
+# reading the journal can tell them apart:
+#   (a) the journal PARSED but its `quarantined` is not a LIST (absent,
+#       null, or another type) — the journal states no quarantine set;
+#   (b) the journal is UNREADABLE (journal_read failed) AND the sidecar
+#       could not be read (absent or unreadable);
+#   (c) the journal is UNREADABLE AND the sidecar carries no
+#       `quarantined` LIST (absent, or null — the publisher's UNKNOWN
+#       rendering).
+# The rc CONTRACT is UNCHANGED (0 / 1 / 3): only the CAUSE is now named.
+
+JQUARANTINE_UNKNOWN_REASON=""
 journal_is_quarantined_or_unknown() {
-    local ver="$1" json q items facts
+    local ver="$1" json q items facts jrc=0
+    JQUARANTINE_UNKNOWN_REASON=""
     if json="$(journal_read 2>/dev/null)"; then
         q="$(_json_sub "$json" quarantined 2>/dev/null)" || q=""
         case "$q" in
@@ -3990,11 +4005,22 @@ journal_is_quarantined_or_unknown() {
                 _rollback_in_list "$ver" "$items" && return 0
                 return 1
                 ;;
-            *) return 3 ;;
+            *)
+                JQUARANTINE_UNKNOWN_REASON="the journal PARSED but its quarantined[] is not a list (value=${q:-absent}) — the journal states no quarantine set"
+                return 3
+                ;;
         esac
+    else
+        jrc=$?
     fi
-    facts="$(journal_sidecar_read 2>/dev/null)" || return 3
-    items="$(journal_sidecar_field "$facts" quarantined)" || return 3
+    facts="$(journal_sidecar_read 2>/dev/null)" || {
+        JQUARANTINE_UNKNOWN_REASON="the journal is UNREADABLE (journal_read rc=${jrc}) AND the sidecar could not be read (absent or unreadable) — neither states a quarantine set"
+        return 3
+    }
+    items="$(journal_sidecar_field "$facts" quarantined)" || {
+        JQUARANTINE_UNKNOWN_REASON="the journal is UNREADABLE (journal_read rc=${jrc}) AND the sidecar carries no quarantined[] list (absent, or null — the publisher's UNKNOWN rendering) — neither states a quarantine set"
+        return 3
+    }
     _rollback_in_list "$ver" "$items" && return 0
     return 1
 }

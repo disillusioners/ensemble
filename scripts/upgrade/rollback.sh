@@ -238,11 +238,18 @@ fi
 
 # ── Quarantine gate ─────────────────────────────────────────────────────────
 # THE THREE-STATE READ (plan §3.5.2 C-5 / ruling C-1): rc 0 = quarantined ·
-# rc 1 = not quarantined · rc 3 = UNKNOWN (the journal is unreadable AND no
-# parseable sidecar carries the quarantined set).  UNKNOWN ⇒ HALT (fail
-# closed): never roll back into a possibly-quarantined release.  (The old
+# rc 1 = not quarantined · rc 3 = UNKNOWN.  UNKNOWN ⇒ HALT (fail closed):
+# never roll back into a possibly-quarantined release.  (The old
 # journal_is_quarantined reads "not quarantined" on a torn journal — that
 # reading is exactly what made D5-8 unimplementable.)
+#
+# rc 3 HAS THREE CAUSES (B5) — this gate names WHICH one, from the global
+# JQUARANTINE_UNKNOWN_REASON that journal_is_quarantined_or_unknown
+# publishes: (a) the journal parsed but its quarantined[] is not a list;
+# (b) the journal is unreadable AND the sidecar could not be read;
+# (c) the journal is unreadable AND the sidecar carries no quarantined[]
+# list (absent or null).  The rc CONTRACT (0 / 1 / 3) is unchanged; only
+# the cause is now named.
 QSTATE=1
 journal_is_quarantined_or_unknown "$TO_VERSION" || QSTATE=$?
 case "$QSTATE" in
@@ -256,7 +263,7 @@ case "$QSTATE" in
         fi
         ;;
     3)
-        _warn "quarantine_unknown: the quarantine state of $TO_VERSION is UNKNOWN (the journal is unreadable and no parseable sidecar carries the quarantined set) — refusing (fail closed; ruling C-1: never roll back into a possibly-quarantined release)"
+        _warn "quarantine_unknown: the quarantine state of $TO_VERSION is UNKNOWN — ${JQUARANTINE_UNKNOWN_REASON:-the journal is unreadable and no parseable sidecar carries the quarantined set} — refusing (fail closed; ruling C-1: never roll back into a possibly-quarantined release)"
         exit 78
         ;;
 esac
