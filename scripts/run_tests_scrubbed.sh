@@ -163,10 +163,16 @@ cd "$(dirname "$0")/.."
 # not strictly a decimal PID is treated as foreign/corrupt and skipped
 # (pytest writes exactly str(pid), no newline; first-token parsing would
 # accept garbage, so the WHOLE trimmed content must match ^[1-9][0-9]*$).
-# A live PID is never deleted; a dead-PID lock is additionally skipped
-# when ANY live process still holds the dir as cwd or exe via /proc
-# (bounded one pass, error-tolerant, consulted only after kill -0 says
-# dead). The sweep runs under set -euo pipefail, prints NOTHING on a
+# Liveness is proven via /proc/<pid> EXISTENCE (not kill -0): kill -0
+# conflates EPERM (live but not ours, e.g. PID 1) with ESRCH (gone) and
+# would delete live locks (tester F2). /proc/<pid> is present for any
+# live process regardless of owner, so present => alive => skip; absent
+# => provably gone. With no procfs, liveness cannot be proven => skip
+# (conservative). A recycled live PID => /proc/<pid> present => skip.
+# A dead-PID lock is additionally skipped when ANY live process still
+# holds the dir as cwd or exe via /proc (bounded one pass, error-tolerant;
+# this can only ADD a skip, never authorise a deletion). The sweep runs
+# under set -euo pipefail, prints NOTHING on a
 # clean run, one short stderr line per removal, one warning line on an
 # error, and NEVER aborts the run or changes the exit code.
 pytest_sweep_stale_locks() {
@@ -194,7 +200,13 @@ pytest_sweep_stale_locks() {
             pid="${pid%?}"
         done
         [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
-        if kill -0 "$pid" 2>/dev/null; then
+        # Primary, provable liveness: /proc/<pid> existence. Absent => gone.
+        if [ -d /proc/self ]; then
+            if [ -d "/proc/$pid" ]; then
+                continue
+            fi
+        else
+            # No procfs => cannot prove death => conservative skip.
             continue
         fi
         in_use=0
