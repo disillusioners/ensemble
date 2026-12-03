@@ -83,6 +83,15 @@ LEGS = [
             "tests/unit/services/test_pok_gate_unit.py::TestPromptClauses::test_the_prompt_never_contains_unnamed_placeholder",
         ],
     },
+    {
+        "name": "max-tokens-kwarg-removed",
+        "file": "daemon/services/pok_gate.py",
+        "find": "            max_tokens=max_tokens,\n",
+        "replace": "",
+        "tests": [
+            "tests/unit/services/test_pok_gate_unit.py::TestJudgeCompletionCap::test_a_null_content_length_finish_is_truncated_not_unparsable",
+        ],
+    },
 ]
 
 
