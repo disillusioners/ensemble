@@ -129,3 +129,83 @@ returns `RESULT: PASS`, rc=0 (21 passed).
   but not adjudicated: PACKS.md registers `tests/services/test_skill_evolution_service.py` at 123 nodes
   (2026-11-18); it now collects 127 — the file is untouched by this lane, so the drift is pre-existing.
 - `pytest -m postgres` / `slow` / `conformance` surfaces untouched.
+
+---
+
+# ADDENDUM — FROZEN-TIP RE-VERIFICATION + RE-STAMP (2026-12-03)
+
+**Frozen tip:** `282899291b1dc2ed87164ac86ac08ca01a9a49f8`
+**Post-gate commits under review:**
+- `6e4916006` — `fix(skill-evolution): collision predicate reads driver text only, pin first-derivation slot`
+- `282899291` — `docs(skill-evolution): correct _next_generation Raises wording`
+
+**Preflight:** `git rev-parse HEAD` == the frozen sha; `git status --porcelain` empty;
+`git diff 6783fc0ba..HEAD --stat` = **4 files, none tester-owned**
+(`skill_evolution_service.py` +74, `skill_job_dispatcher.py` +25,
+`skill_evolution_tools.py` +4, `test_skill_corrective_generation_allocation.py` +206).
+
+## What changed after the gate (read from the diff)
+
+1. `_is_generation_slot_collision` now reads **`str(exc.orig)`** when `orig` is present;
+   only when `orig` is absent does it fall back to `str(exc)` **sliced before `[sql:`**.
+   Reason: SQLAlchemy's parameter echo carries the row's `content`/`description` verbatim, and a
+   skill body that documents `uq_skills_project_name_gen` would otherwise make ANY violation of a
+   different kind look like a slot collision.
+2. NEW probe test `test_parameter_echo_carrying_constraint_literals_cannot_trip_the_predicate` —
+   a REAL `NOT NULL` insert whose `description` carries BOTH magic literals.
+3. `TestLowerArmCorrective` now records `derived_slots == [3]` **and** `mint_attempts == 1`
+   (sync spies; both call sites run behind `asyncio.to_thread`).
+4. `_MAX_GENERATION_MINT_ATTEMPTS = 2` named (documentation only — no loop drives it).
+5. Docstring wording on the dual-base refusal and the PG synthetic fixture (now places the text on
+   `orig`, plus an echo-only inverse).
+
+## 1. Full gate set on the frozen tip
+
+| # | File | Result |
+|---|---|---|
+| 1 | `tests/unit/test_skill_corrective_generation_allocation.py` | **22 passed**, rc=0 (5.95s) — expected 22 ✓ |
+| 2 | `tests/repositories/test_skill_repository.py` | **106 passed**, rc=0 (8.52s) ✓ |
+| 3 | `tests/services/test_skill_evolution_service.py` | **127 passed**, rc=0 (24.69s) ✓ |
+| 4 | `tests/unit/test_skill_evolution_change_summary_hygiene.py` | **7 passed**, rc=0 (4.11s) ✓ |
+| 5 | `tests/tools/test_skill_evolution_tools.py` + `tests/unit/test_skill_evolution_lane_gate.py` | **102 passed**, rc=0 (4.22s) ✓ |
+| 6 | `test/packs/skill_corrective_generation_allocation_unit_test.sh` | `RESULT: PASS`, rc=0 (5.91s) — **DRIFT line present at 21→22**, cleared by the re-stamp below |
+
+Commands unchanged from the gate run (`ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0`,
+command-level `timeout`, `-p no:cacheprovider`, `--tb=short -q`).
+
+## 2. Re-stamp (tester-owned files only)
+
+- `test/packs/skill_corrective_generation_allocation_unit_test.sh` — `EXPECTED_NODES` **21 → 22**,
+  header re-stamped; the guard remains a **FLOOR** (shrink stays RED; growth prints DRIFT).
+- `.agents/tester/PACKS.md` — lane block (21 → 22 nodes), lane row (scope + date/status), and the
+  `## Unit Test Packs` master-table row all re-stamped to 22 at the frozen tip.
+- Post-restamp pack run: **22 passed, `RESULT: PASS`, no DRIFT line**, rc=0.
+
+## 3. Discrimination re-proofs at the frozen tip
+
+| Mutation | Observed | Restore |
+|---|---|---|
+| **M1a** first derivation → `skill.generation + 1`, retry INTACT | **4 failed / 18 passed.** `TestLowerArmCorrective::…mints_max_plus_one` **RED directly** (mint-count spy sees 2 attempts) — the previous 1F/20P hole is closed. Collateral reds: both NOT-NULL tests (`derive_calls == 1` now sees 0) + `TestRaceRetry::…retries_once…` | sha restored `f0b148a8…a233` |
+| **M1b** faithful pre-fix (`parent+1`, retry removed) | **12 failed / 10 passed**; pack `RESULT: FAIL (node-count DROP: 10 < 22)`, rc=1 | sha identical |
+| **M2** non-corrective → `next_generation` (max+1) | Anti-rigging pin **RED, `assert 6 == 3`** | sha identical |
+| **M-predicate(True)** forced positive | **5 failed / 17 passed** — the parameter-echo probe **RED**, plus sqlite NOT-NULL negative, pg echo-only inverse, other-UNIQUE/FK, and the real NOT-NULL propagation test | sha identical |
+| **M-predicate(False)** forced negative | **5 failed / 17 passed** — all three predicate positives + both `TestRaceRetry` nodes RED | sha identical |
+
+**Tree proof after all mutations:** `sha256 daemon/services/skill_evolution_service.py` =
+`f0b148a88f33d5aa0fd84f9e446be4945f942c667a3a3f533807f8846dfda233` (pristine),
+`git rev-parse HEAD` = `282899291…`, `git diff` empty, only the two tester files modified
+(then committed).
+
+## 4. Coverage gaps carried forward (UNCHANGED)
+
+- **`[sql:` slice fallback (orig-less exception) is UNTESTED.** Every synthetic `IntegrityError`
+  in the suite supplies a non-`None` `orig` (all six constructions), so the `orig is None` branch
+  never executes under test. An **out-of-tree probe** (no repo file) shows the branch behaves as
+  intended — driver-text-before-`[sql:` → `True`; magic literals ONLY in the `[parameters: …]`
+  echo → `False`; unrelated NOT NULL → `False` — but that is probe evidence, **not coverage**.
+- **No PostgreSQL.** Every test is SQLite. The PG routes (`orig.diag.constraint_name`, name in
+  driver text) are proven only against synthetic/fabricated exceptions — never a real psycopg driver.
+- **No real threads / no real concurrent sessions.** Race proofs remain honest simulations
+  (stale derivation patched in; the IntegrityError is real).
+- `tests/integration/test_skill_cross_phase_flow_b.py` remains **5F/8P**, pre-existing at base —
+  its `generation == 2` pin is still vacuous.

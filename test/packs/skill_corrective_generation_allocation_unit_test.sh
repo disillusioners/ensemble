@@ -32,9 +32,11 @@
 # File set:
 #   tests/unit/test_skill_corrective_generation_allocation.py
 #
-# Expected node count: 21 (first measured 2026-12-03 @ 93226c737; 21 passed).
-# A count BELOW 21 fails the pack (silent test removal must not stay green);
-# a count ABOVE 21 passes and prints a DRIFT line (re-measure + re-stamp the
+# Expected node count: 22 (RE-STAMPED 2026-12-03 at the FROZEN tip 282899291).
+# History: 21 @ 93226c737 -> 22 after 6e4916006 added the parameter-echo probe
+# `test_parameter_echo_carrying_constraint_literals_cannot_trip_the_predicate`.
+# A FLOOR: a count BELOW 22 fails the pack (silent test removal must stay red);
+# a count ABOVE 22 passes and prints a DRIFT line (re-measure + re-stamp the
 # PACKS.md row).
 #
 # Timeout: unit pack — dual layer. Script-internal 110s (Layer 2) interrupts a
@@ -43,7 +45,7 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-EXPECTED_NODES=21
+EXPECTED_NODES=22
 LOG="${SKILL_CORRECTIVE_ALLOC_LOG:-/tmp/skill-corrective-generation-allocation-pack.log}"
 
 echo "=== Test Pack: skill_corrective_generation_allocation_unit_test ==="
