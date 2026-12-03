@@ -56,8 +56,13 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import openai
+from sqlalchemy.exc import IntegrityError
 
-from .skill_job_dispatcher import EVOLUTION_TYPE_FIX
+from .skill_job_dispatcher import (
+    EVOLUTION_TYPE_FIX,
+    SkillGenerationAllocationExhausted,
+    SkillGenerationHelperMissing,
+)
 from . import skill_capture_observability as observability
 from .llm_failover import current_failover_url, invoke_raw_with_failover
 
@@ -717,6 +722,113 @@ def _apply_surgical_edits(
 
 
 # ============================================================
+# W1 (2026-12-03) — generation-slot collision predicate
+# ============================================================
+
+#: The composite UNIQUE whose violation the corrective retry is FOR.
+#: Declared at ``daemon/repositories/skill/models.py`` as
+#: ``UniqueConstraint("project_id", "name", "generation",
+#: name="uq_skills_project_name_gen")``.
+_GENERATION_UNIQUE_CONSTRAINT = "uq_skills_project_name_gen"
+
+#: The constraint's column tuple, in declaration order.
+_GENERATION_SLOT_COLUMNS = ("project_id", "name", "generation")
+
+#: The retry CEILING for the corrective mint's read-then-write
+#: TOCTOU window: the FIRST derivation plus exactly ONE re-derivation
+#: (``attempts`` in ``SkillEvolutionService._evolve_fix_corrective``
+#: counts both). Named so the bound is machine-readable and greppable
+#: — "retry ONCE" must not live in prose alone. The fixed two-attempt
+#: ladder is DELIBERATE (a loop-driven generalization is deferred);
+#: this constant documents the bound, it does not drive a loop.
+_MAX_GENERATION_MINT_ATTEMPTS = 2
+
+
+def _is_generation_slot_collision(exc: Exception) -> bool:
+    """TRUE only for a UNIQUE violation of ``uq_skills_project_name_gen``.
+
+    House precedent: ``daemon/repositories/mcp_server/repository.py``
+    (``update``) — match by constraint name FIRST, then by the literal
+    column signature as a fallback for dialects where the constraint
+    name doesn't carry the column hint.
+
+    Driver reality (VERIFIED EMPIRICALLY on this stack's SQLite
+    2026-12-03 — see
+    ``tests/unit/test_skill_corrective_generation_allocation.py``):
+    SQLite reports the violation as ``UNIQUE constraint failed:
+    skills.project_id, skills.name, skills.generation`` — it names the
+    COLUMNS and NEVER the constraint name, so a name-only check would
+    never fire on SQLite and the bounded retry would never run.
+    PostgreSQL (psycopg2/psycopg3) exposes the name reliably on
+    ``exc.orig.diag.constraint_name`` and typically embeds it in the
+    driver text too (NOT verified on this host — no PG instance in the
+    loop; the SQLite branch is the one every test exercises).
+
+    THE PARAMETER ECHO IS THE HAZARD — read the DRIVER TEXT ONLY
+    (2026-12-03): SQLAlchemy's ``str(exc)`` is
+    ``(driver-error) <driver text>\n[SQL: <statement>]\n[parameters:
+    <values>]\n`` — the ``[parameters: …]`` block echoes the ROW's
+    ``content`` and ``description`` VERBATIM, and skill bodies in this
+    project DO document skill-evolution internals. A NOT NULL
+    violation whose echo merely CARRIES ``uq_skills_project_name_gen``
+    (or the literal column signature) must never read as a slot
+    collision, so this predicate matches ``str(exc.orig)`` (the
+    driver's own message) and only when ``orig`` is absent falls back
+    to ``str(exc)`` sliced before ``[sql:`` — the echo is cut either
+    way. The composite UNIQUE is enforced by the DRIVER; the driver's
+    message is the only surface that cannot carry row content.
+
+    Any OTHER IntegrityError — a NOT NULL violation
+    (``NOT NULL constraint failed: skills.content``), a foreign-key
+    failure, a different unique constraint — is NOT a generation race:
+    the caller must propagate it UNTOUCHED (no pointless retry, no
+    false ``generation_allocation_exhausted`` label). The predicate is
+    deliberately CONSERVATIVE: True only on POSITIVE identification;
+    an unrecognized error falls through and re-raises (fail-loud).
+    """
+    # DRIVER TEXT ONLY (see the docstring): the wrapper's ``str(exc)``
+    # appends ``[SQL: …]`` + ``[parameters: …]`` — the parameter echo
+    # carries the row's content/description verbatim, and a skill body
+    # that documents this constraint would otherwise misclassify any
+    # violation of a DIFFERENT kind as a slot collision.
+    orig = getattr(exc, "orig", None)
+    if orig is not None:
+        text = str(orig).lower()
+    else:
+        text = str(exc).lower()
+        cut = text.find("[sql:")  # case-insensitive: text is lowered
+        if cut != -1:
+            text = text[:cut]
+    # 1. Constraint name — the reliable PG route, plus any dialect
+    #    that names the constraint in its driver message text.
+    diag_name = getattr(
+        getattr(getattr(exc, "orig", None), "diag", None),
+        "constraint_name",
+        None,
+    )
+    if diag_name == _GENERATION_UNIQUE_CONSTRAINT:
+        return True
+    if _GENERATION_UNIQUE_CONSTRAINT in text:
+        return True
+    # 2. Column-signature fallback — the SQLite branch. Require the
+    #    UNIQUE marker AND all three ``skills.<col>`` prefixed names:
+    #    the DRIVER writes them in that prefixed form and nothing else
+    #    in the driver's message ever will, so matching them there is
+    #    a positive identification. The wrapper's echo (statement +
+    #    parameter block) is EXCLUDED by construction — the parameter
+    #    echo carries row content verbatim, and skill bodies that
+    #    document this very constraint would otherwise trip the tier
+    #    (see the parameter-echo probe test). A NOT NULL violation
+    #    carries no "unique" marker; a different UNIQUE constraint
+    #    names a different column set — both excluded.
+    if "unique" in text and all(
+        f"skills.{column}" in text for column in _GENERATION_SLOT_COLUMNS
+    ):
+        return True
+    return False
+
+
+# ============================================================
 # Service
 # ============================================================
 
@@ -1167,6 +1279,64 @@ class SkillEvolutionService:
         result.update(production_meta)
         return result
 
+    def _next_generation(
+        self,
+        project_id: str | None,
+        name: str,
+    ) -> int:
+        """Derive the next free generation slot for a skill family.
+
+        FAIL-CLOSED by construction: the value is read through the
+        repository's ``next_generation`` helper, duck-typed exactly
+        the way :mod:`daemon.services.skill_clone_service` and
+        :mod:`daemon.services.skill_injection_service` probe
+        ``list_by_name`` (``getattr(repo, "<method>", None)``, then
+        ``callable``). A repository that does NOT expose the helper —
+        an older implementation or a test double — raises
+        :class:`SkillGenerationHelperMissing` (a ``RuntimeError``
+        subclass, so legacy ``except RuntimeError`` handlers keep
+        catching it). It must NEVER fall back to
+        ``skill.generation + 1``: that derivation IS the collision
+        bug this lane exists to fix, so a silent fallback would
+        reintroduce it against exactly the repositories least likely
+        to be checked.
+
+        Args:
+            project_id: Owning project ID (``None`` = the global
+                family).
+            name: Skill name.
+
+        Returns:
+            The next free generation (``max + 1``, or ``0`` for a
+            family with no rows — see
+            :meth:`SkillRepository.next_generation`).
+
+        Raises:
+            SkillGenerationHelperMissing: when the repository does not
+                expose a callable ``next_generation`` (fail-closed).
+                Subclasses BOTH ``SkillLaneRefused`` (typed reason
+                ``generation_helper_missing`` for the tool envelope)
+                AND ``RuntimeError`` — cannot continue ⇒ refuse as
+                ``RuntimeError`` (house precedent; no external
+                contract is claimed).
+        """
+        derive = getattr(self._skill_repo, "next_generation", None)
+        # NOTE: any test double substituted for ``next_generation`` MUST
+        # be SYNC — the CALLERS (``_evolve_fix_corrective``) reach this
+        # method via ``asyncio.to_thread``, so an ``AsyncMock`` would
+        # hand a coroutine object to the ``int()`` below and die HERE,
+        # inside ``_next_generation`` — never reaching ``_mint_at``.
+        if not callable(derive):
+            raise SkillGenerationHelperMissing(
+                "SkillRepository does not expose next_generation() — "
+                "refusing to allocate a corrective generation from "
+                "skill.generation + 1 (the collision bug this lane "
+                "fixes). Fail-closed.",
+                project_id=project_id,
+                name=name,
+            )
+        return int(derive(project_id, name))
+
     async def _evolve_fix_corrective(
         self,
         skill: Any,
@@ -1196,6 +1366,17 @@ class SkillEvolutionService:
            with its group retained; the sibling wins with its group
            cleared; the pair row resolves.
 
+        Generation allocation (2026-12-03 fix): the corrected child is
+        minted at the FAMILY's next free slot
+        (:meth:`SkillRepository.next_generation` = ``max(generation) +
+        1`` over every row of ``(project_id, name)``, inactive rows
+        included), NOT at ``skill.generation + 1``. A FIX pair's arms
+        are ADJACENT generations, so correcting the LOWER arm derived
+        exactly the sibling's slot and collided on
+        ``uq_skills_project_name_gen``. The read-then-write retries
+        ONCE against a fresh derivation and then raises
+        :class:`SkillGenerationAllocationExhausted` (fail-closed).
+
         Args:
             skill: The verified-defective pair member (the caller's
                 corrective sanction names it — operator/user
@@ -1206,6 +1387,10 @@ class SkillEvolutionService:
             Dict with ``new_skill_id`` (the corrected generation),
             ``winner_id`` (the pair's non-defective survivor),
             ``resolved`` (the pair resolution outcome), ``skipped``.
+
+        Raises:
+            SkillGenerationAllocationExhausted: the generation slot
+                could not be allocated even after the single retry.
         """
         ab_group = str(getattr(skill, "ab_test_group", "") or "")
         if not ab_group:
@@ -1267,18 +1452,95 @@ class SkillEvolutionService:
             )
         )
 
-        corrected = await asyncio.to_thread(
-            self._skill_repo.create,
-            name=skill.name,
-            description=new_description,
-            content=new_content,
-            project_id=skill.project_id,
-            category=skill.category,
-            lineage_origin="evolved",
-            generation=skill.generation + 1,
-            status="active",
-            is_active=True,
+        # Generation allocation (2026-12-03 fix): the corrected child
+        # is minted at the family's next FREE slot, NOT at
+        # ``skill.generation + 1``. A FIX-formed pair places its arms
+        # at ADJACENT generations (g, g+1) of one (project_id, name),
+        # so correcting the LOWER arm (g) computed EXACTLY the
+        # sibling's generation (g+1) and the plain insert violated
+        # ``uq_skills_project_name_gen`` =
+        # UNIQUE(project_id, name, generation). Deriving max+1 over
+        # the whole family (inactive rows included) makes the lower
+        # arm land above BOTH arms.
+        #
+        # max+1-then-insert is a read-then-write with a TOCTOU window:
+        # two concurrent correctives on one family can derive the same
+        # slot, and the loser's insert raises IntegrityError. Handle
+        # it EXPLICITLY and BOUNDEDLY — catch, RE-DERIVE once, retry
+        # ONCE, then fail closed with a typed exception. No unbounded
+        # loop, no silent swallow.
+        project_id = getattr(skill, "project_id", None)
+        name = skill.name
+
+        async def _mint_at(slot: int) -> Any:
+            """Insert the corrected child at ``slot`` (one call shape)."""
+            return await asyncio.to_thread(
+                self._skill_repo.create,
+                name=name,
+                description=new_description,
+                content=new_content,
+                project_id=project_id,
+                category=skill.category,
+                lineage_origin="evolved",
+                generation=slot,
+                status="active",
+                is_active=True,
+            )
+
+        generation = await asyncio.to_thread(
+            self._next_generation, project_id, name
         )
+        attempts = 1
+        try:
+            corrected = await _mint_at(generation)
+        except IntegrityError as exc:
+            if not _is_generation_slot_collision(exc):
+                # NOT a generation race (NOT NULL / FK / another
+                # constraint) — a real bug or misuse. Propagate the
+                # original driver error UNTOUCHED: no pointless retry,
+                # and never a false ``generation_allocation_exhausted``
+                # typed label (which is exactly what Part 3 exists to
+                # prevent).
+                raise
+            # Race loser: another corrective claimed this slot between
+            # our derivation and our insert. Re-derive ONCE against
+            # the family's true max and retry ONCE — the SAME insert
+            # shape, only the slot changes, so the corrective child
+            # keeps its unpaired/active shape. The ceiling is
+            # _MAX_GENERATION_MINT_ATTEMPTS: this re-derivation is the
+            # LAST attempt (attempts here reaches that constant); a
+            # second collision below fails closed.
+            attempts += 1
+            generation = await asyncio.to_thread(
+                self._next_generation, project_id, name
+            )
+            logger.warning(
+                "[SkillEvolution] Corrective FIX generation collision "
+                f"for name={name!r} project={project_id!r} — "
+                f"re-deriving at {generation} (attempt {attempts})"
+            )
+            try:
+                corrected = await _mint_at(generation)
+            except IntegrityError as retry_exc:
+                if not _is_generation_slot_collision(retry_exc):
+                    # Same narrowing as the first attempt: a
+                    # non-collision IntegrityError on the retry is a
+                    # real bug, not contention — propagate untouched.
+                    raise
+                # Both derivations collided — the family is under
+                # sustained contention. FAIL CLOSED with the typed
+                # refusal (the tool lane renders ``reason`` as DATA);
+                # never loop, never surface a raw driver error.
+                raise SkillGenerationAllocationExhausted(
+                    "refused: could not allocate a generation slot for "
+                    f"skill name={name!r} project={project_id!r} after "
+                    f"{attempts} attempts — sustained contention on "
+                    "uq_skills_project_name_gen (the family's max "
+                    "generation moved under us twice)",
+                    project_id=project_id,
+                    name=name,
+                    attempts=attempts,
+                ) from retry_exc
 
         await asyncio.to_thread(
             self._lineage_repo.create,

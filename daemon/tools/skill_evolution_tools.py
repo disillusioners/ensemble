@@ -52,6 +52,8 @@ import daemon.services.skill_capture_observability as observability
 from daemon.services.skill_evolution_service import EvolutionEditRejected
 from daemon.services.skill_job_dispatcher import (
     SKILL_CAPTURE_KILL_SWITCH_ENV,
+    SkillGenerationAllocationExhausted,
+    SkillGenerationHelperMissing,
     _resolve_capture_enabled,
 )
 
@@ -223,6 +225,45 @@ async def _invoke_service(manager, service_name, method_name, *args, **kwargs):
             payload.get("reason", "no_applicable_edits"),
             args[0] if args else None,
             e.edits_rejected,
+        )
+        return json.dumps(payload, default=str, indent=2)
+    except SkillGenerationAllocationExhausted as e:
+        # Typed generation-allocation refusal: the corrective FIX
+        # could not claim a generation slot after its bounded retry
+        # (Part 1+2 of the 2026-12-03 fix). Before this branch the
+        # exception fell through to the generic handler below and
+        # reached the keeper as an ``ERROR: ... failed: <raw driver
+        # text>`` string — unstructured, unnameable. Render
+        # ``to_payload()`` instead: the stable ``reason`` token
+        # (``generation_allocation_exhausted``) travels as DATA, and a
+        # caller can branch on the returned shape ALONE.
+        payload = e.to_payload()
+        logger.warning(
+            "[SkillEvolution] generation allocation EXHAUSTED "
+            "(reason=%s) project=%s name=%s attempts=%d",
+            payload.get("reason"),
+            payload.get("project_id"),
+            payload.get("name"),
+            payload.get("attempts", 0),
+        )
+        return json.dumps(payload, default=str, indent=2)
+    except SkillGenerationHelperMissing as e:
+        # W2 (2026-12-03): typed fail-closed refusal — the repository
+        # exposes no callable ``next_generation`` helper. Before this
+        # branch the bare RuntimeError reached the generic handler
+        # below and was flattened into an ``ERROR: ... failed: ...``
+        # prose string. Render ``to_payload()`` instead: the stable
+        # ``reason`` token (``generation_helper_missing``) travels as
+        # DATA, consistent with the typed surface above. (The class is
+        # ALSO a RuntimeError by house precedent — cannot continue ⇒
+        # refuse as ``RuntimeError``; no external contract is claimed.)
+        payload = e.to_payload()
+        logger.warning(
+            "[SkillEvolution] generation helper MISSING "
+            "(reason=%s) project=%s name=%s",
+            payload.get("reason"),
+            payload.get("project_id"),
+            payload.get("name"),
         )
         return json.dumps(payload, default=str, indent=2)
     except Exception as e:
