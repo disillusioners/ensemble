@@ -255,8 +255,8 @@ async def _invoke_service(manager, service_name, method_name, *args, **kwargs):
         # prose string. Render ``to_payload()`` instead: the stable
         # ``reason`` token (``generation_helper_missing``) travels as
         # DATA, consistent with the typed surface above. (The class is
-        # ALSO a RuntimeError, so any legacy ``except RuntimeError``
-        # caller still catches it unchanged.)
+        # ALSO a RuntimeError by house precedent — cannot continue ⇒
+        # refuse as ``RuntimeError``; no external contract is claimed.)
         payload = e.to_payload()
         logger.warning(
             "[SkillEvolution] generation helper MISSING "

@@ -734,6 +734,15 @@ _GENERATION_UNIQUE_CONSTRAINT = "uq_skills_project_name_gen"
 #: The constraint's column tuple, in declaration order.
 _GENERATION_SLOT_COLUMNS = ("project_id", "name", "generation")
 
+#: The retry CEILING for the corrective mint's read-then-write
+#: TOCTOU window: the FIRST derivation plus exactly ONE re-derivation
+#: (``attempts`` in ``SkillEvolutionService._evolve_fix_corrective``
+#: counts both). Named so the bound is machine-readable and greppable
+#: — "retry ONCE" must not live in prose alone. The fixed two-attempt
+#: ladder is DELIBERATE (a loop-driven generalization is deferred);
+#: this constant documents the bound, it does not drive a loop.
+_MAX_GENERATION_MINT_ATTEMPTS = 2
+
 
 def _is_generation_slot_collision(exc: Exception) -> bool:
     """TRUE only for a UNIQUE violation of ``uq_skills_project_name_gen``.
@@ -755,6 +764,20 @@ def _is_generation_slot_collision(exc: Exception) -> bool:
     driver text too (NOT verified on this host — no PG instance in the
     loop; the SQLite branch is the one every test exercises).
 
+    THE PARAMETER ECHO IS THE HAZARD — read the DRIVER TEXT ONLY
+    (2026-12-03): SQLAlchemy's ``str(exc)`` is
+    ``(driver-error) <driver text>\n[SQL: <statement>]\n[parameters:
+    <values>]\n`` — the ``[parameters: …]`` block echoes the ROW's
+    ``content`` and ``description`` VERBATIM, and skill bodies in this
+    project DO document skill-evolution internals. A NOT NULL
+    violation whose echo merely CARRIES ``uq_skills_project_name_gen``
+    (or the literal column signature) must never read as a slot
+    collision, so this predicate matches ``str(exc.orig)`` (the
+    driver's own message) and only when ``orig`` is absent falls back
+    to ``str(exc)`` sliced before ``[sql:`` — the echo is cut either
+    way. The composite UNIQUE is enforced by the DRIVER; the driver's
+    message is the only surface that cannot carry row content.
+
     Any OTHER IntegrityError — a NOT NULL violation
     (``NOT NULL constraint failed: skills.content``), a foreign-key
     failure, a different unique constraint — is NOT a generation race:
@@ -763,9 +786,21 @@ def _is_generation_slot_collision(exc: Exception) -> bool:
     deliberately CONSERVATIVE: True only on POSITIVE identification;
     an unrecognized error falls through and re-raises (fail-loud).
     """
-    text = str(exc).lower()
+    # DRIVER TEXT ONLY (see the docstring): the wrapper's ``str(exc)``
+    # appends ``[SQL: …]`` + ``[parameters: …]`` — the parameter echo
+    # carries the row's content/description verbatim, and a skill body
+    # that documents this constraint would otherwise misclassify any
+    # violation of a DIFFERENT kind as a slot collision.
+    orig = getattr(exc, "orig", None)
+    if orig is not None:
+        text = str(orig).lower()
+    else:
+        text = str(exc).lower()
+        cut = text.find("[sql:")  # case-insensitive: text is lowered
+        if cut != -1:
+            text = text[:cut]
     # 1. Constraint name — the reliable PG route, plus any dialect
-    #    that names the constraint in its message text.
+    #    that names the constraint in its driver message text.
     diag_name = getattr(
         getattr(getattr(exc, "orig", None), "diag", None),
         "constraint_name",
@@ -777,11 +812,15 @@ def _is_generation_slot_collision(exc: Exception) -> bool:
         return True
     # 2. Column-signature fallback — the SQLite branch. Require the
     #    UNIQUE marker AND all three ``skills.<col>`` prefixed names:
-    #    the driver writes them in that prefixed form, which does NOT
-    #    occur in the wrapper's echoed INSERT statement (bare column
-    #    names there), so the statement text cannot trip this. A NOT
-    #    NULL violation carries no "unique" marker; a different UNIQUE
-    #    constraint names a different column set — both excluded.
+    #    the DRIVER writes them in that prefixed form and nothing else
+    #    in the driver's message ever will, so matching them there is
+    #    a positive identification. The wrapper's echo (statement +
+    #    parameter block) is EXCLUDED by construction — the parameter
+    #    echo carries row content verbatim, and skill bodies that
+    #    document this very constraint would otherwise trip the tier
+    #    (see the parameter-echo probe test). A NOT NULL violation
+    #    carries no "unique" marker; a different UNIQUE constraint
+    #    names a different column set — both excluded.
     if "unique" in text and all(
         f"skills.{column}" in text for column in _GENERATION_SLOT_COLUMNS
     ):
@@ -1281,10 +1320,11 @@ class SkillEvolutionService:
                 preserved so existing callers keep working unchanged.
         """
         derive = getattr(self._skill_repo, "next_generation", None)
-        # NOTE: any test double substituted for ``next_generation``
-        # MUST be SYNC — this call runs behind ``asyncio.to_thread``,
-        # so an ``AsyncMock`` here would silently pass a coroutine
-        # object into ``_mint_at`` and fail confusingly.
+        # NOTE: any test double substituted for ``next_generation`` MUST
+        # be SYNC — the CALLERS (``_evolve_fix_corrective``) reach this
+        # method via ``asyncio.to_thread``, so an ``AsyncMock`` would
+        # hand a coroutine object to the ``int()`` below and die HERE,
+        # inside ``_next_generation`` — never reaching ``_mint_at``.
         if not callable(derive):
             raise SkillGenerationHelperMissing(
                 "SkillRepository does not expose next_generation() — "
@@ -1465,13 +1505,16 @@ class SkillEvolutionService:
             # our derivation and our insert. Re-derive ONCE against
             # the family's true max and retry ONCE — the SAME insert
             # shape, only the slot changes, so the corrective child
-            # keeps its unpaired/active shape.
+            # keeps its unpaired/active shape. The ceiling is
+            # _MAX_GENERATION_MINT_ATTEMPTS: this re-derivation is the
+            # LAST attempt (attempts here reaches that constant); a
+            # second collision below fails closed.
             attempts += 1
             generation = await asyncio.to_thread(
                 self._next_generation, project_id, name
             )
             logger.warning(
-                f"[SkillEvolution] Corrective FIX generation collision "
+                "[SkillEvolution] Corrective FIX generation collision "
                 f"for name={name!r} project={project_id!r} — "
                 f"re-deriving at {generation} (attempt {attempts})"
             )

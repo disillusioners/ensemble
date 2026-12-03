@@ -52,6 +52,23 @@ _BUSY_TIMEOUT_MS = 5000
 _POOL_SIZE = 5
 _POOL_OVERFLOW = 10
 
+# WHY these settings (WHY-comments restored from the copied
+# ``tests/services/conftest.py`` fixture, 2026-12-03):
+#   * ``busy_timeout`` — a writer that finds the database locked WAITS
+#     (up to 5 s) instead of erroring with "database is locked"
+#     (SQLite's default busy timeout is 0 = fail immediately). The
+#     corrective race tests simulate exactly that contention, so the
+#     wait is load-bearing here, not decoration.
+#   * ``journal_mode=WAL`` — a property of the DATABASE FILE (it
+#     persists across connections), which is why it is set ONCE by the
+#     fixture on one connection instead of per-connection in
+#     ``_enable_sqlite_pragmas``.
+#   * FILE-BACKED (``tmp_path``), never ``:memory:`` — a ``:memory:``
+#     DB plus a non-shared pool hands every pool connection its OWN
+#     empty database, so data written through one session would be
+#     invisible to the next; the file gives every connection the same
+#     database (QueuePool = one connection per session).
+
 
 def _enable_sqlite_pragmas(engine) -> None:
     @event.listens_for(engine, "connect")
@@ -257,10 +274,47 @@ class TestLowerArmCorrective:
     ):
         """LOWER arm gen=1, sibling gen=2 — the ONLY shape that fails
         under ``parent+1`` (which computes 2, the sibling's slot).
-        The fix must land at max+1 = 3."""
+        The fix must land at max+1 = 3.
+
+        PINNED AT THE FIRST DERIVATION (2026-12-03), not just the
+        end-state slot: the end-state assertion alone is also
+        satisfied by the retry ladder re-deriving correctly after a
+        bad first derivation. Two SYNC recording spies (the derivation
+        and the mint both run behind ``asyncio.to_thread``, so both
+        spies must be sync) capture (a) every slot ``_next_generation``
+        returns and (b) every ``_skill_repo.create`` mint attempt.
+        The happy path must record EXACTLY ``[3]`` derivations and
+        EXACTLY ONE mint: the true max+1 on the FIRST derivation, no
+        retry. This catches BOTH regression shapes:
+          * ``_next_generation`` deriving ``skill.generation + 1`` →
+            first call returns 2 → sequence ``[2, 3]``, two mints →
+            both assertions fail;
+          * the derivation bypassed for an inline
+            ``skill.generation + 1`` (only the retry consults the
+            helper) → sequence ``[3]`` but TWO mint attempts (the
+            first insert REALLY collides on the sibling's slot) → the
+            mint-count assertion fails.
+        """
         lower, upper, _group = _build_pair(
             skill_repo, ab_test_repo, project_id, "lower-arm", [1, 2]
         )
+
+        real_derive = evolution_service._next_generation
+        derived_slots: list[int] = []
+
+        def _recording_derive(pid, name):
+            # SYNC — this runs behind asyncio.to_thread; an async
+            # wrapper here would feed a coroutine into the mint path.
+            slot = real_derive(pid, name)
+            derived_slots.append(slot)
+            return slot
+
+        real_create = evolution_service._skill_repo.create
+        mint_attempts = {"n": 0}
+
+        def _counting_create(**kwargs):
+            mint_attempts["n"] += 1
+            return real_create(**kwargs)
 
         script = _edit_script(
             "content for lower-arm", "content for lower-arm, fixed",
@@ -268,6 +322,12 @@ class TestLowerArmCorrective:
         )
         with patch.object(
             evolution_service, "_call_llm", AsyncMock(return_value=script)
+        ), patch.object(
+            evolution_service, "_next_generation",
+            side_effect=_recording_derive,
+        ), patch.object(
+            evolution_service._skill_repo, "create",
+            side_effect=_counting_create,
         ):
             result = await evolution_service.evolve_skill(
                 lower.id, "FIX", "repair the defective lower arm",
@@ -279,6 +339,19 @@ class TestLowerArmCorrective:
         assert child.generation == 3, (
             "the corrected child must land at max+1 (3), NOT the "
             "sibling's slot (2) — parent+1 would collide here"
+        )
+        assert derived_slots == [3], (
+            "the FIRST derivation must return the family's true max+1 "
+            "(3) and the happy path must derive EXACTLY ONCE — a "
+            f"regression to skill.generation + 1 records {derived_slots} "
+            "([2, 3]: first derivation returns the sibling's slot, the "
+            "retry re-derives) and fails here"
+        )
+        assert mint_attempts["n"] == 1, (
+            "the happy path must mint EXACTLY ONCE — a first "
+            "derivation that returns an occupied slot raises a REAL "
+            "UNIQUE collision and forces a second (retry) mint "
+            f"attempt; observed {mint_attempts['n']}"
         )
         assert child.status == "active"
         assert child.ab_test_group is None
@@ -460,23 +533,40 @@ class TestGenerationSlotCollisionPredicate:
         assert _is_generation_slot_collision(exc) is True
 
     def test_pg_constraint_name_in_message_text_is_positive(self):
-        """PSYCOPG-STYLE (synthetic): name embedded in the driver text,
-        no ``diag`` at all (older drivers)."""
+        """PSYCOPG-STYLE (synthetic — no PG in the loop): the name
+        travels in the DRIVER text (``exc.orig`` — a real psycopg2
+        error's ``__str__`` IS that DETAIL text), with no ``diag`` at
+        all (older drivers).
+
+        Fixture corrected 2026-12-03 (driver-text-only predicate):
+        the original construction put the message in the wrapper's
+        ``statement`` slot (``orig=Exception("dup")``) — under the
+        corrected predicate that shape is precisely the echo surface
+        that must NOT be read, so the synthetic now mirrors the real
+        driver layout (text on ``orig``). The inverse is pinned too:
+        the same text placed ONLY in the wrapper's statement echo
+        must NOT trip.
+        """
         from sqlalchemy.exc import IntegrityError
 
         from daemon.services.skill_evolution_service import (
             _is_generation_slot_collision,
         )
 
-        exc = IntegrityError(
+        driver_text = (
             'duplicate key value violates unique constraint '
             '"uq_skills_project_name_gen"\n'
             "DETAIL: Key (project_id, name, generation)=(p, n, 1) "
-            "already exists.",
-            None,
-            Exception("dup"),
+            "already exists."
         )
+        exc = IntegrityError("(DuplicateError)", None, Exception(driver_text))
         assert _is_generation_slot_collision(exc) is True
+
+        # INVERSE (the F1 hazard): identical text arriving ONLY via
+        # the wrapper's echoed statement — e.g. a NOT NULL failure
+        # whose parameter echo carries it — must NOT trip.
+        echo_only = IntegrityError(driver_text, None, Exception("nope"))
+        assert _is_generation_slot_collision(echo_only) is False
 
     def test_other_unique_constraint_and_fk_are_negative(self):
         """A different UNIQUE column set, and an FK failure, are NOT
@@ -564,6 +654,98 @@ class TestNonCollisionIntegrityErrorReraised:
         )
         # Nothing minted, pair untouched.
         rows_after = _family(skill_repo, project_id, "notnull")
+        assert {r.id for r in rows_after} == ids_before
+        assert skill_repo.get(lower.id).status == "ab_testing"
+
+    @pytest.mark.asyncio
+    async def test_parameter_echo_carrying_constraint_literals_cannot_trip_the_predicate(
+        self, evolution_service, skill_repo, ab_test_repo, project_id
+    ):
+        """W1 probe (2026-12-03) — the REAL parameter-echo hazard.
+
+        SQLAlchemy's ``str(exc)`` appends ``[SQL: …]`` AND
+        ``[parameters: …]``; the parameter echo carries the row's
+        ``content``/``description`` VERBATIM, and skill bodies in this
+        project DO document skill-evolution internals. This test
+        fails a REAL insert on NOT NULL (``content=None`` against the
+        real file-backed engine) while the row's ``description``
+        carries BOTH magic literals — the constraint NAME
+        (``uq_skills_project_name_gen``, tier 2) and the tier-3
+        column-signature text. Under the old ``str(exc)``-matching
+        predicate this misclassified as a slot collision (one
+        pointless retry, then a false
+        ``generation_allocation_exhausted``); the driver-text-only
+        predicate must see straight through it.
+        """
+        from sqlalchemy.exc import IntegrityError
+
+        from daemon.services.skill_evolution_service import (
+            _GENERATION_UNIQUE_CONSTRAINT,
+            _is_generation_slot_collision,
+        )
+        from daemon.services.skill_job_dispatcher import (
+            SkillGenerationAllocationExhausted,
+        )
+
+        # BOTH literals: tier-2 name AND the tier-3 column signature.
+        magic_description = (
+            f"{_GENERATION_UNIQUE_CONSTRAINT} — and the driver "
+            "signature UNIQUE constraint failed: skills.project_id, "
+            "skills.name, skills.generation"
+        )
+
+        lower, _upper, _group = _build_pair(
+            skill_repo, ab_test_repo, project_id, "echotrap", [1, 2]
+        )
+        rows_before = _family(skill_repo, project_id, "echotrap")
+        ids_before = {r.id for r in rows_before}
+
+        real_derive = evolution_service._next_generation
+        derive_calls = {"n": 0}
+
+        def _counting_derive(pid, name):
+            derive_calls["n"] += 1
+            return real_derive(pid, name)
+
+        meta = {
+            "mode": "surgical",
+            "edits_applied": 1,
+            "edits_rejected": 0,
+            "edit_rejections": [],
+            "partial_apply": False,
+        }
+        with patch.object(
+            evolution_service,
+            "_produce_evolved_body",
+            AsyncMock(return_value=(None, magic_description, meta)),
+        ), patch.object(
+            evolution_service, "_next_generation", side_effect=_counting_derive
+        ):
+            with pytest.raises(IntegrityError) as excinfo:
+                await evolution_service.evolve_skill(
+                    lower.id, "FIX", "repair", corrective=True,
+                )
+
+        # The echo hazard is REAL in this test: both literals ARE in
+        # the wrapper text (via [parameters: …]) — and the predicate
+        # must nonetheless refuse to trip on them.
+        assert "NOT NULL constraint failed" in str(excinfo.value)
+        assert _GENERATION_UNIQUE_CONSTRAINT in str(excinfo.value), (
+            "probe precondition: the constraint name must appear in "
+            "str(exc) via the parameter echo, else this test is vacuous"
+        )
+        assert _is_generation_slot_collision(excinfo.value) is False, (
+            "a NOT NULL violation whose parameter echo merely CARRIES "
+            "the constraint literals is NOT a slot collision"
+        )
+        # The ORIGINAL driver error — not the typed refusal.
+        assert not isinstance(
+            excinfo.value, SkillGenerationAllocationExhausted
+        ), "the echo must never relabel a genuine bug as slot exhaustion"
+        # No pointless retry: exactly ONE derivation.
+        assert derive_calls["n"] == 1
+        # Nothing minted, pair untouched.
+        rows_after = _family(skill_repo, project_id, "echotrap")
         assert {r.id for r in rows_after} == ids_before
         assert skill_repo.get(lower.id).status == "ab_testing"
 
@@ -960,9 +1142,13 @@ class TestOutOfScopePins:
             skill_repo.update(
                 row.id, ab_test_group=group, status="ab_testing"
             )
-        # NOTE: no create_ab_test() — the corrective opens with the
-        # pre-check on a live row, so we need one row. Create it, then
-        # count.
+        # NOTE: the pair row IS created (the call below is live, not a
+        # comment placeholder): the corrective's membership pre-check
+        # requires a PERSISTED ``skill_ab_tests`` row naming BOTH
+        # variants — without it the path under test returns the
+        # ``ab_test_group column desync`` skip and NOTHING is
+        # exercised. What this test counts is that the corrective adds
+        # NO SECOND pair row (count before == count after).
         from daemon.repositories.skill.repository import SkillABTestRepository
 
         ab_repo = SkillABTestRepository(skill_repo.engine)

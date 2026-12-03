@@ -480,16 +480,21 @@ class SkillGenerationHelperMissing(SkillLaneRefused, RuntimeError):
     refusal and the tool lane renders :meth:`to_payload` as structured
     data, exactly like :class:`SkillGenerationAllocationExhausted`.
 
-    WHY THE DUAL BASES (load-bearing): ``SkillLaneRefused`` derives
-    from ``Exception``, NOT ``RuntimeError`` — subclassing only the
-    refusal base would turn the existing fail-closed pin
-    (``TestFailClosedAllocation::test_repository_without_...
-    raises_and_mints_nothing_at_parent_plus_one``, which asserts
-    ``pytest.raises(RuntimeError)``) RED. Subclassing BOTH keeps that
-    pin green UNCHANGED while adding the typed surface; both bases
-    derive from ``Exception`` so the MRO is well-formed
-    (``SkillGenerationHelperMissing → SkillLaneRefused → RuntimeError
-    → Exception``).
+    WHY THE DUAL BASES (house precedent, NOT an existing contract): the
+    ``RuntimeError`` base carries NO legacy promise — this raise is
+    same-lane, two commits old, and review found no production
+    ``except RuntimeError`` catcher. It exists so the shape stays
+    greppable and conventional: cannot continue ⇒ refuse as
+    ``RuntimeError`` (the conventional Python contract for "this call
+    cannot proceed"), while ``SkillLaneRefused`` adds the typed tool
+    envelope. The both-base form is the house precedent for future
+    refusals of the same shape; the fail-closed pin in
+    ``tests/unit/test_skill_corrective_generation_allocation.py``
+    (``TestFailClosedAllocation``, which asserts
+    ``pytest.raises(RuntimeError)``) pins the base — keep it green when
+    extending. Both bases derive from ``Exception`` so the MRO is
+    well-formed (``SkillGenerationHelperMissing → SkillLaneRefused →
+    RuntimeError → Exception``).
     """
 
     #: The stable token the tool envelope carries (as DATA) and an
