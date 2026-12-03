@@ -95,7 +95,17 @@ MANDATORY: the POSTGRES_* + DAEMON_PORT assignment lines are REQUIRED in every w
 wt.claim.<slug>: heartbeat per action; stale 10 min / census 15 min.
 Quiescence invariant BEFORE merge: NO merge until the worktree is CLEAN — WIP must be committed / stash-by-sha / discarded first. The merge IS the commit point.
 Chained cleanup AFTER merge — ONE atomic sequence, no lingering between steps: merge --no-ff into latest -> remove worktree -> delete branch (run `git branch -d` from a checkout on latest) -> delete_keys claim+census (remove-first). "Continue working" after merge = craft a NEW worktree; NEVER resurrect the old one (stateless continuation).
-Reconcile = CRASH BACKSTOP only, never a routine sweep: list --porcelain; remove ONLY strays that are merged AND clean; anything dirty or unmerged -> adopt-or-flag, NEVER auto-remove; dirty-remove refusal -> STOP+report; phantom -> delete_keys. The merged+clean-only rule inherently protects live in-flight commissions (ensemble-src-wt-durability: excluded from ANY cleanup; ensemble-src-wt-stage-guard: live unmerged commission).
+Close-after-merge (worktree lifecycle — a task worktree is a scoped resource with a stated end: the lane that created it closes it in the same commission, right after the merge is VERIFIED. Any scope, Tiny included.)
+CLOSE GATE — refuse by default; evaluate per tree, before each removal; ALL four must hold:
+  G1 MERGED — `git fetch origin latest` (explicit refspec), then `git merge-base --is-ancestor <branch-tip> origin/latest` returns 0.
+  G2 CLEAN — `git -C <path> status --porcelain` prints nothing (ignored files such as .venv do not count).
+  G3 OURS + UNPROTECTED — this lane created the tree (it is in my creation receipt) AND the path is none of: the canonical checkout; a `-base` tree; `ensemble-src-wt-scripts-pin`; any tree holding `latest` (see `git worktree list --porcelain`); a release-stage tree (`ensemble-src-wt-stage-*`); any protocol boundary.
+  G4 UNOCCUPIED — no `/proc/*/cwd` or `/proc/*/exe` resolves under the path.
+Any failure -> `wt-refuse: path=<path> guard=<G#> reason=<short>` in my report, tree left untouched, never forced.
+VERBS (only when G1-G4 all pass, in this order): `git worktree remove <path>` WITHOUT `--force` (if git itself refuses, that is a refusal — report it) -> `git branch -d <branch>` (never `-D`), run as `git -C <a checkout that is ON latest> branch -d <branch>` — with no upstream, `-d` checks merged-ness against the CURRENT HEAD, so a detached or stale checkout refuses or lies -> delete this lane's `wt.claim.<slug>` and `wt.active.<branch>.<task-id>` rows (one key per call, read-back `{}`) -> re-read `git worktree list --porcelain`.
+RECEIPT (mandatory, one line per tree, closes AND refusals): `wt-close: path=<path> branch=<branch> tip=<sha8> guards=G1,G2,G3,G4 rc=<rc>` or the `wt-refuse:` line above, plus `registry: before=<N> after=<M>`.
+DONE means every worktree this lane created appears in the final report as a `wt-close:` or `wt-refuse:` line. No silent deletes, no silent leftovers.
+Reconcile = CRASH BACKSTOP only, never a routine sweep: list --porcelain; remove ONLY strays that are merged AND clean; anything dirty or unmerged -> adopt-or-flag, NEVER auto-remove; dirty-remove refusal -> STOP+report; phantom -> delete_keys. The merged+clean-only rule inherently protects live in-flight commissions (protected classes per the Close Gate G3; live in-flight commissions are excluded from ANY cleanup).
 never rely on ambient KV surfacing; dispatch context is primary; explicit KV read is the backstop.
 ### 3. Common Scenarios
 
@@ -171,7 +181,8 @@ Step 4: git merge feature/branch-name
 Step 5: If conflicts → resolve (see conflict flow)
 Step 6: git push origin latest
 Step 7: git push origin feature/branch-name (keep feature branch up-to-date)
-Step 8: Inform user merge complete
+Step 8: Close Gate on the lane worktree -> git worktree remove (no --force) -> git branch -d from a checkout on latest -> delete KV rows -> receipt
+Step 9: Inform user merge complete
 ```
 
 #### Scenario: "Push my branch"

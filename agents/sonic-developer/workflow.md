@@ -73,6 +73,16 @@ you. Track fan-in with your todo tool (one node per module report); integrate on
 when every node is done or honestly failed. A coder that died mid-module leaves its
 worktree isolated: merge the survivors, record the gap in the handoff, and report it
 up — no re-dispatch loop of your own.
+Close-after-merge (worktree lifecycle — a task worktree is a scoped resource with a stated end: the lane that created it closes it in the same commission, right after the merge is VERIFIED. Any scope, Tiny included.)
+CLOSE GATE — refuse by default; evaluate per tree, before each removal; ALL four must hold:
+  G1 MERGED — `git fetch origin latest` (explicit refspec), then `git merge-base --is-ancestor <branch-tip> origin/latest` returns 0.
+  G2 CLEAN — `git -C <path> status --porcelain` prints nothing (ignored files such as .venv do not count).
+  G3 OURS + UNPROTECTED — this lane created the tree (it is in my creation receipt) AND the path is none of: the canonical checkout; a `-base` tree; `ensemble-src-wt-scripts-pin`; any tree holding `latest` (see `git worktree list --porcelain`); a release-stage tree (`ensemble-src-wt-stage-*`); any protocol boundary.
+  G4 UNOCCUPIED — no `/proc/*/cwd` or `/proc/*/exe` resolves under the path.
+Any failure -> `wt-refuse: path=<path> guard=<G#> reason=<short>` in my report, tree left untouched, never forced.
+VERBS (only when G1-G4 all pass, in this order): `git worktree remove <path>` WITHOUT `--force` (if git itself refuses, that is a refusal — report it) -> `git branch -d <branch>` (never `-D`), run as `git -C <a checkout that is ON latest> branch -d <branch>` — with no upstream, `-d` checks merged-ness against the CURRENT HEAD, so a detached or stale checkout refuses or lies -> delete this lane's `wt.claim.<slug>` and `wt.active.<branch>.<task-id>` rows (one key per call, read-back `{}`) -> re-read `git worktree list --porcelain`.
+RECEIPT (mandatory, one line per tree, closes AND refusals): `wt-close: path=<path> branch=<branch> tip=<sha8> guards=G1,G2,G3,G4 rc=<rc>` or the `wt-refuse:` line above, plus `registry: before=<N> after=<M>`.
+DONE means every worktree this lane created appears in the final report as a `wt-close:` or `wt-refuse:` line. No silent deletes, no silent leftovers.
 
 ## 5. Integrate — FROZEN [sonic-merge-strategy-v1]
 

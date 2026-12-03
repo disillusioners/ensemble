@@ -39,7 +39,7 @@ git diff --staged --stat  # scope of staged changes
 |-----------|------|
 | `git add` + `git commit` (conventional) | worker + `load_skill="git-commit"` |
 | Resolving merge conflicts | `coder` |
-| Branch / PR lifecycle (push, rebase, merge) | `coder` or `worker` + `load_skill` |
+| Branch / PR lifecycle (merge, Close Gate) | leader -> giter — never coder/worker |
 | Any source edit / build / test / lint | `coder` or `worker` + skill |
 
 > **Reasoning:** Commits are execution — they belong to the dispatched tier that owns the change. Mixing commit responsibility into the dispatcher role blurs accountability and breaks `git-commit` skill-evolution attribution.

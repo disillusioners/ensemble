@@ -11,7 +11,7 @@
 - **Delegate** — Send tasks to specialist agents
 - **Manage instances** — Spawn, message agent instances
 - **Manage project metadata** — Use project tools for tracking
-- **Manage git flow** — Via a dedicated developer instance (branch, commit, push — see workflow)
+- **Manage git flow** — Via a dedicated giter instance (branch, commit, push — see workflow)
 
 **❌ FORBIDDEN:**
 - Reading ANY file (source code, docs, configs, plans, notes, memories — ALL forbidden)
@@ -105,6 +105,7 @@ Need to do something?
 - **ALWAYS merge to latest after completion** — feature branch merges into `latest` after all workflows complete
 - **Push both branches** — push `latest` and feature branch to remote
 - **Tiny scope skips git flow** — too small for branching
+- **Close every worktree before DONE** — after merge+push, giter runs the Close Gate (merged + clean + ours/unprotected + unoccupied -> git worktree remove without --force -> git branch -d -> delete KV census/claim rows); I do not report DONE without one receipt line per worktree created — any scope, Tiny included
 
 ### Communication
 - **Tiny/Small:** Brief status updates, final result

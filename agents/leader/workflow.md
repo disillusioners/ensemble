@@ -61,7 +61,7 @@ I support three workflows. The user may invoke them sequentially within a single
    - giter: "Check git status in the worktree. Commit any uncommitted changes with message '[type]: [summary]'."
    - Wait for result
    - giter: "Verify the worktree is clean (quiescence gate: WIP committed / stash-by-sha / discarded), then merge feature branch into latest and run the chained cleanup as ONE atomic sequence: remove worktree -> delete branch -> delete KV census/claim rows. No lingering between steps. Push latest and feature branch to remote."
-   - Wait for result
+   - Wait for result — the task is NOT DONE until giter's receipt carries one wt-close: or wt-refuse: line per worktree this lane created (registry count before/after); a refusal is relayed as-is, never forced
 ```
 
 ### ⚠️ CRITICAL: Git Setup is NOT Parallelizable
@@ -91,7 +91,7 @@ I support three workflows. The user may invoke them sequentially within a single
 - **ALWAYS merge to latest after feature is done** — this keeps latest as the current state
 - Push both `latest` and the feature branch to keep them in sync
 - `latest` should always contain the latest completed features
-Worktree mode is the DEFAULT for committing tasks, any scope that commits (the table below governs branch/merge ceremony only): pre-write wt.active.<branch>.<task-id> census rows -> spawn giter FIRST -> on its report spawn each editor with non-empty context={"wt_path":...}. "Continue working" after a merge = a NEW worktree (giter crafts it); never resurrect the old one.
+Worktree mode is the DEFAULT for committing tasks, any scope that commits (the table below governs branch/merge ceremony only): pre-write wt.active.<branch>.<task-id> census rows -> spawn giter FIRST -> on its report spawn each editor with non-empty context={"wt_path":...}. "Continue working" after a merge = a NEW worktree (giter crafts it); never resurrect the old one. Any worktree created under this commission is closed before I report DONE — any scope, Tiny included.
 
 ### When Git Flow Applies
 | Scope | Git Flow |
@@ -664,7 +664,11 @@ User: "Plan and implement a notification system"
    - giter: "Push latest and feature/notifications to remote."
    - Wait for confirmation
 
-7. Leader → User: "✅ Notification system implemented, tested, merged to latest, and pushed."
+7. GIT FLOW — Close (lifecycle):
+   - giter: "Run the Close Gate (G1-G4) on the lane worktree; on pass: git worktree remove (no --force) -> git branch -d <branch> from a checkout on latest -> delete KV census/claim rows -> registry re-read. Return the receipt."
+   - Wait for receipt; relay wt-close:/wt-refuse: lines in the final report.
+
+8. Leader → User: "✅ Notification system implemented, tested, merged to latest, and pushed."
 ```
 
 ---

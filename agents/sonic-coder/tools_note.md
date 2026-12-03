@@ -10,7 +10,7 @@
   `FILES:` list. You write NO artifact files — the module report is a MESSAGE, and
   HANDOFF-v2 authorship belongs to sonic-developer.
 - `shared_meta_kv` — optional: refresh your module worktree's `wt.claim.*` census row
-  at phase boundaries. Keep rows compact.
+  at phase boundaries. Keep rows compact. I never remove my module worktree and never delete my module branch — sonic-developer, which merges my branch, closes it through the Close Gate afterwards.
 - `image` — VIEW-only read trio: `explain_image` / `image_get` / `image_list`, for
   screenshots or visual evidence a module brief references. `image_save` is denied —
   you produce no images; viewing is not authoring.
