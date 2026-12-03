@@ -68,7 +68,7 @@ with the code, and one commission premise has no counterpart in the tree.**
   nudge-commission backfill** block, and its "NO pruning/TTL" sentence is about the **ADVISORY COMMISSION
   LEDGER**, not `pok_write_gate_ledger`. The POK ledger's own posture is established in AMD-4b: it has
   **no prune/TTL/delete anywhere in `daemon/`** and its real index list is
-  `daemon/repositories/pok/models.py:511-515` + the partial unique at `:533-540`.
+  `daemon/repositories/pok/models.py:511-515` + the partial unique at `:534`.
 - **Round 2: the amendments landed.** 13 of 14 are now LANDED in the bodies (AMD-13 is PART — routed, with
   the FD-1..FD-7 definitions still open); AMD-10's landing site **moved to P3**; the closed label set is
   **14 canonical ids** (19 names enumerated across 13 table rows), not 21; and the genuinely open decisions are down to **two**.
@@ -242,7 +242,7 @@ is cheap under the same precedent.
 - **(4b) Index — and the POK ledger's OWN retention posture, stated.** The ledger's real index list is
   `daemon/repositories/pok/models.py:511-515` (`idx_pok_ledger_project_id` · `idx_pok_ledger_project_phase`
   · `idx_pok_ledger_project_created` · `idx_pok_ledger_gate_id` · `idx_pok_ledger_entry_id`) plus the
-  partial unique `uq_pok_ledger_gate_chain` (`:533-540`, partial on `gate_id IS NOT NULL`); **none covers
+  partial unique `uq_pok_ledger_gate_chain` (`:534`, partial on `gate_id IS NOT NULL`); **none covers
   `instance_id`**. **The retention posture is the ledger's own: there is NO prune, TTL, delete or cleanup
   for `pok_write_gate_ledger` anywhere in `daemon/`** (grep-verified). ⛔ *The earlier `manager.py:1480`
   anchor was WRONG* — that "NO pruning/TTL" sentence belongs to the **advisory nudge-commission**
@@ -326,9 +326,22 @@ The methodology rides the house's `tests/benchmarks/measure_tokens.py`.
 and **so was this document's own round-1 "eight"** — it carried `dispatch_no_tools`, which **has no site**
 (`current_llm` is `llm_with_tools` or `llm_standard`, and `llm_standard` is ALWAYS tool-bound,
 `graph.py:9591`), and `summarizer_snapshot`, whose emission point is `summarizer_compaction`'s own
-(`compaction.py:4677`). The **code-grounded recount** is canonical: **22 LLM sites in `daemon/`; v1 is 11 in
-scope, one label per site, NO label without a site** (`phase3-plan.md` §3.1 is the canonical
-label→anchor→tools→reader table; D3.2). The 11 in scope: **eight in `daemon/graph.py`** — `:9842` dispatch ·
+(`compaction.py:4677`). **`phase3-plan.md` §3.1 is the CANONICAL census** (the label→anchor→tools→reader table; D3.2), and it now
+carries the sourced total: **TOTAL SURFACE = 30 emission points — 17 LangChain `.invoke` + 10 raw-SDK chat +
+3 embeddings; v1 = 11 in scope, one label per site, NO label without a site; excluded = 19** (the eleven prior
+**plus** the eight round 3 found in neither list — `pok_gate.py:1161`, `memoir_poignancy_service.py:698`,
+`memoir_persona_gate.py:1111`, `memoir_reflection_service.py:1366`, `memoir_embedding_worker.py:245`,
+`snapshot_search_service.py:854`, `skill_embedding_service.py:153`/`:204`, each verified with its wiring).
+**THE EMISSION-POINT UNIT** (stated in §3.1 and both D3.2 rows): one site = **one model invocation that
+produces usage, however reached** — an inner `_do_chat_call`/`_factory` **IS** the emission, the outer
+`invoke_raw_with_failover` is the **path**; a test-only branch is **not** a site. **METHOD NOTE — why a
+call-expression census undercounts (the reason this document's round-1 list was short):** a bound-method
+callable handed to `asyncio.to_thread` (`asyncio.to_thread(llm.invoke, …)`) — or to
+`invoke_raw_with_failover` — is an **ATTRIBUTE reference, not a `Call` node**, invisible to an AST `Call`-scan
+(the likely reason `graph.py:2081` was missed); a census must also match the attribute-reference form
+(`\.invoke\s*,`) and the raw-SDK factory pattern. **This list IS the v2 extension list** — v1 stays **11**,
+the exclusion is **ENUMERATED at 19**, and the rollup is a **LOWER BOUND**; do **NOT** silently widen v1
+without a new decision. The 11 in scope: **eight in `daemon/graph.py`** — `:9842` dispatch ·
 `:9900` dispatch_heal_retry (the W2 heal-once re-invoke) · `:10311` post_compaction · `:10340`
 post_compaction_heal_retry · `:3285` pre_terminal_repair · **`:2081` summarizer_loop_repair**
 (`LoopRepairer._summarize_loop`) · `:12544` watchover_check · `:12670` watchover_snapshot — **plus**
@@ -337,7 +350,7 @@ post_compaction_heal_retry · `:3285` pre_terminal_repair · **`:2081` summarize
 **dual reader**). **The other 11 sites are NAMED as the v2 extension list** (`phase3-plan.md` §3.1's COVERAGE
 block) — v1 does not cover them, their tokens are absent from M1, and **the per-instance rollup is therefore a
 LOWER BOUND wherever they fire**. This document does **not** claim a fully-enumerated surface: it claims **11
-measured of 22, the other 11 named**.
+measured against §3.1's census — **30 emission points, v1 = 11, excluded = 19** — the excluded sites named there**.
 
 **The one-table shape.** `ts` · `instance_id` (nullable) · `project_id` · `agent_id` (nullable) · `model` ·
 `site` (a **closed** vocabulary of **eleven**, one per in-scope site: dispatch · dispatch_heal_retry ·
@@ -370,11 +383,11 @@ detect.
 |---|---|---|---|---|---|
 | **(a) Inline wait, as D5.6 reads it** | Low — the mechanism exists | **Low** — the tick dispatches due jobs **sequentially** (`execution.py:196-198`): a multi-hour wait stalls **every** engine job and stops the watchdog's liveness stamp | **Low** — wait + gate + extend + wedge in one executor | **Low** — watchdog false-stall (`watchdog.py:137-147`); the extend-wedge stamps `dead=1` at hold > 2× `max_runtime_s` (`execution.py:229-260`) | **High** — holds a `to_thread` thread and the tick for hours |
 | **(a2) The wait, made tick-safe** | **High** — modifies the shared tick loop (engine-arc territory) | High | **Low** — a special-cased concurrency path in the core loop | Med — concurrency bugs in the core | **High** — engine-core surgery in P5 |
-| **(b′) Read the recorded terminal timestamp at gate time** | **Low** — one `SELECT`, no wait | **High** — the tick is untouched | **High** — the clock is one recorded column read at one site | **High** — set-once `COALESCE` write (`task/repository.py:3466`), restart-durable; skew ≈ 0 against a 12 h clock | **Low** — nothing held |
+| **(b′) Read the recorded terminal timestamp at gate time** | **Low** — one `SELECT`, no wait | **High** — the tick is untouched | **High** — the clock is one recorded column read at one site | **High** — written by a **status-guarded terminal transition** (`task/repository.py:4771-4772`), **effectively-once** (the guard makes the UPDATE a no-op for an already-terminal task) and restart-durable; skew ≈ 0 against a 12 h clock | **Low** — nothing held |
 | **(c) The consumer self-reports** | Med — a new write contract at ari termination | High | **Low** — a second writer for a fact the DB already records | **Low** — a crash before the report means the clock never resets | Med — prompt-lane + write-path work |
 
 **Ruling: (b′).** `task.completed_at` **exists** (`task/models.py:275`) and is written **set-once** via
-`COALESCE(completed_at, :now)` (`task/repository.py:3466`) — durable across restarts. The clock reads
+a **status-guarded terminal transition** — `UPDATE task SET result = :result, completed_at = :completed_at WHERE id = :task_id AND status = :status_completed` (`task/repository.py:4771-4772`; the failed path `:4884-4885`; the cancel path `:4972`) — **effectively-once** and durable across restarts. ⛔ **The `COALESCE(completed_at, …)` at `:3466` is NOT this column** — it sits inside `UPDATE message_queue … WHERE message_id = :task_message_id`, i.e. the **MESSAGE_QUEUE's** column. The clock reads
 `MAX(task.completed_at)` over the prior consumer ari's task rows. `instances` has **no** terminal
 timestamp (verified: only `last_activity_at`, `boot_re_drive_at`, `created_at`, `updated_at` — and
 `updated_at` is auto-bumped on every update, `instance/models.py:199-201`, so it is unusable as a terminal
@@ -561,7 +574,8 @@ Part F now agrees with it.
 ## 3. Carried vocabularies, invariants and the honest gaps
 
 **The seven dark-switch SUBTYPES** (the registry's **eight** instances — the plan-overview's "for all eight"
-is a slip about the instance count, not a ninth subtype): **S-OFF** (flip a key) · **S-UNREACHABLE** (grant a
+was a slip about the instance count, not a ninth subtype; **REMEDIATED** at `plan-overview.md:73`, which now reads
+**"EIGHT INSTANCES ACROSS SEVEN SUBTYPES"**): **S-OFF** (flip a key) · **S-UNREACHABLE** (grant a
 capability) · **S-UNCALLED** (wire a caller or retire) · **S-DEGENERATE** (real input, not a switch) ·
 **S-UNSHIPPED** (release-payload change) · **S-SET-BUT-SOURCELESS** (fix producers) · **S-UNPERSISTED** (add
 a column). The load-bearing invariant: **a switch whose read site is dark is DARK, not OFF**; `has_gate`
@@ -616,6 +630,12 @@ recorded as reversals with their replacement text, not as edits — so the old b
 cross-referenced and auditable. **Round 2b applied the same check to this document itself**: a block
 replacement with a bad end marker consumed §3–§5; the loss was detected by line count, and the sections
 were reconstructed with every accumulated edit applied and every pointer re-derived by content.
+**The reconstruction was independently verified** (re-audit, turn 3): **51/51 quoted pointer pairs hold**;
+§3's drift taxonomy carries all four forms with no gap; **13 of 14 sampled cross-references resolve**; **no
+orphaned headings and no dangling "as above"**; and the reconstruction-loss probe (ten pre-fix sentences held
+from turn 2) found **7 verbatim, 2 altered with meaning preserved and disclosed inline, 1 split — no silent
+meaning change**. **No pristine copy of the lost sections existed, so that verification is evidence, not
+proof.**
 
 ---
 
@@ -625,10 +645,10 @@ Severity ordered; the highest-severity + most specific variant of each concern i
 
 | # | Sev | Finding | Evidence | Fix |
 |---|---|---|---|---|
-| 1 | 🔴 | The plan's "four invoke sites" understated the LLM-call surface — and **this document's round-1 "eight" was also wrong**: it carried `dispatch_no_tools` (no site — `llm_standard` is always tool-bound, `graph.py:9591`) and `summarizer_snapshot` (shares `summarizer_compaction`'s emission point). **The code-grounded recount: 22 sites in `daemon/`, v1 = 11 in scope, one label per site; the other 11 are the named v2 extension list, so the rollup is a LOWER BOUND** | `phase3-plan.md` §3.1 (the canonical label→anchor→tools→reader table); `graph.py:9842/:9900/:10311/:10340/:3285/:2081/:12544/:12670`; `compaction.py:4677`; `symptom_repair_engine.py:799`; `skill_search_service.py:1574` | AMD-5 |
+| 1 | 🔴 | The plan's "four invoke sites" understated the LLM-call surface — and **this document's round-1 "eight" was also wrong**: it carried `dispatch_no_tools` (no site — `llm_standard` is always tool-bound, `graph.py:9591`) and `summarizer_snapshot` (shares `summarizer_compaction`'s emission point). **The code-grounded recount: v1 = 11 sites in scope, one label per site; §3.1's census is canonical — **30 emission points, v1 = 11, excluded = 19** — and the 19 excluded sites are the named v2 extension list, so the rollup is a LOWER BOUND** | `phase3-plan.md` §3.1 (the canonical label→anchor→tools→reader table); `graph.py:9842/:9900/:10311/:10340/:3285/:2081/:12544/:12670`; `compaction.py:4677`; `symptom_repair_engine.py:799`; `skill_search_service.py:1574` | AMD-5 |
 | 2 | 🔴 | The plan's implied sink shape (in-process accumulator flushed by the engine tick) **dies pre-flip** — the rollup job is `SKIPPED_SHADOW` while dormant ⇒ the buffer fills and drops silently for weeks | execution.py:440; D2.14 (zero real registrations) | AMD-5 |
 | 3 | 🔴 | The plan's consumer wait (D5.6-a) blocks the engine's **sequential** tick for the whole wait and stops the stall watchdog's liveness stamp; the extend-wedge stamps `dead=1` at 2× `max_runtime_s` | execution.py:196-198, :229-260; watchdog.py:137-147 | AMD-6 |
-| 4 | 🔴 | The plan's rejection of option (b) attacks a strawman (polling a status vs reading a recorded set-once timestamp); `task.completed_at` exists, is set-once and restart-durable | task/models.py:275; task/repository.py:3466 | AMD-6 |
+| 4 | 🔴 | The plan's rejection of option (b) attacks a strawman (polling a status vs reading a recorded set-once timestamp); `task.completed_at` exists and is written by a **status-guarded terminal transition** (effectively-once, restart-durable); ⛔ `:3466` is the MESSAGE_QUEUE's `COALESCE`, not this column | task/models.py:275; task/repository.py:4771-4772 | AMD-6 |
 | 5 | 🔴 | The dead-lettered consumer is not covered by the skip-if-RUNNING guard, and a stuck `PROCESSING` background job after a restart wedges the `system_background_queue` head | D5.7; job_queue/models.py:195, :224-236 | AMD-6 |
 | 6 | 🔴 | `shadow = shadow_active or executor is None` ⇒ an attached-but-shadowed executor and a **never-attached** executor stamp the **same** `SKIPPED_SHADOW`; the counting spy therefore proves registration and inertness but **not attachment** | execution.py:440; P5 §16.4 / G5.18 | AMD-3 |
 | 7 | 🔴 | The two-section artifact merge contradicts the plan's own observable (T5.12 shows no file/baseline change after merge) and would trip the `workflow.md == 0 'plane'` whole-file pin — **even inside a verbatim quote** | phase5-plan.md T5.12, §11.5; test_ari_pm_terminology_pins.py | AMD-8 |
@@ -691,8 +711,8 @@ Severity ordered; the highest-severity + most specific variant of each concern i
 | **AMD-1** | **P3** · T3.5 + T3.9 · G3.7 + G3.10 · **P2** · D2.14 + §8 · G2.12 | phase3-plan.md:86 — "THE TIER-3 DISCIPLINE APPLIES TO ANY FAMILY THE PROGRAM REGISTERS"; phase3-plan.md:144 — "Correct the stale engine-module comment"; phase3-plan.md:253 — "The stale engine-module comment is CORRECTED, not quoted"; phase2-plan.md:247 — "ZERO FAMILIES, ZERO FLIPS"; phase2-plan.md:248 — "the engine registers zero families (F-1)"; decisions.md:311 — "P5 registers ZERO metrics families" | **DONE** — the three facts now ride in the bodies: the ENGINE registers zero `ensemble_engine_*` families (F-1); AMD-1's own increment is ZERO; the baseline is 29/19 and the single +1 is P3's | **LANDED** — phase2-plan.md:247 carries "The census pin moves 29→30 / 19→20 **by P3 alone**" and :248 "the engine registers zero families (F-1)"; D3.9 carries the tier-3 discipline for ANY registered family |
 | **AMD-2** | **P2** · T2.7 · G2.2 · **P5** · T5.7 · G5.9 | phase2-plan.md:205 — "AMD-2's THREE FACTS, LANDED"; plan-overview.md:143 — "TWO SUBJECTS, NOT ONE PREDICATE"; phase2-plan.md:205 — "an engine run row's recency is NOT an instance's liveness"; phase2-plan.md:205 — "NEVER a liveness source" | **DONE** — the posture line carries **TWO liveness SUBJECTS, not one predicate**: (1) ENGINE liveness reads `engine_runs` (freshness + outcome) via the shipped `GET /api/engine/jobs/{job_id}`; (2) INSTANCE/MISSION liveness reads the `instances` row's status + the mission's state — never a job row, never an idle stamp. A queue-state read MAY serve as a **SKIP GUARD**; it is NEVER a liveness source | **LANDED** — plan-overview.md:143 and phase2-plan.md:205 carry the load-bearing clause; the never-substituted rule is in the same row |
 | **AMD-3** | **P5** · T5.13 + T5.14 · G5.18 + **G5.24** | phase5-plan.md:1144 — "AMD-3'S SECOND DORMANCY PROOF — THE IN-PROCESS SHADOW-OFF ATTACHMENT PROOF" | **DONE** — the counting spy is **paired** with the in-process shadow-off attachment proof, because `shadow = shadow_active or executor is None` makes an attached-but-shadowed executor and a never-attached executor stamp the same `SKIPPED_SHADOW` | **LANDED** — G5.24 states the pairing and the reason in full |
-| **AMD-4** | **P4** · T4.1 + T4.8 · G4.3 + G4.11 + G4.12 + §6 Fence 7 · **P2** · D2.15 + T2.11 · G2.14 | phase4-plan.md:102 — "candidate_slug, created_at" (the corrected join key); phase4-plan.md:139 — "zero propagated exceptions" (§6 Fence 7); phase2-plan.md:118 — "D2.15" (the coverage-floor decision); phase2-plan.md:332 — "G2.14" (the coverage-floor gate) | **DONE** — join key corrected to `(instance_id, candidate_slug, created_at)`; the `instance_id` index; the coverage floor **F = 0.90** as a decision + a gate + the `UNKNOWN-BY-COVERAGE` rendering; the containment as an **assertion** with its own gate | **LANDED** — phase4-plan.md:139 restates the four assertions; D2.15/G2.14 carry the floor. ⚠ **RESIDUAL R1** — the planner's register row still cites `daemon/manager.py:1480` for "no pruning/TTL"; that anchor is the **advisory nudge-commission** ledger, not the POK ledger (§5.2) |
-| **AMD-5** | **P3** · T3.2 · G3.2 | decisions.md:254 — "The sink is written at the ELEVEN LLM-call sites"; decisions.md:255 — "DEDICATED DRAINER THREAD" | **DONE** — **11 call sites in scope of a 22-site surface** (the other 11 named as the v2 extension list; the rollup a LOWER BOUND); the dedicated drainer thread + `queue.Queue(maxsize=N)` + `put_nowait`; the engine-tick flush **deleted**; the drop labels closed; arming after the flip | **LANDED** — D3.2 names the eleven sites with one label each; D3.3 names the sink shape |
+| **AMD-4** | **P4** · T4.1 + T4.8 · G4.3 + G4.11 + G4.12 + §6 Fence 7 · **P2** · D2.15 + T2.11 · G2.14 | phase4-plan.md:102 — "candidate_slug, created_at" (the corrected join key); phase4-plan.md:139 — "zero propagated exceptions" (§6 Fence 7); phase2-plan.md:118 — "D2.15" (the coverage-floor decision); phase2-plan.md:332 — "G2.14" (the coverage-floor gate) | **DONE** — join key corrected to `(instance_id, candidate_slug, created_at)`; the `instance_id` index; the coverage floor **F = 0.90** as a decision + a gate + the `UNKNOWN-BY-COVERAGE` rendering; the containment as an **assertion** with its own gate | **LANDED** — phase4-plan.md:139 restates the four assertions; D2.15/G2.14 carry the floor; and the live register row (`decisions.md:525`) now carries the corrected posture — **no prune/TTL/delete anywhere in `daemon/`**, index list `pok/models.py:511-515` + the partial unique at `:534` — **R1 is CLOSED** |
+| **AMD-5** | **P3** · T3.2 · G3.2 | decisions.md:254 — "The sink is written at the ELEVEN LLM-call sites"; decisions.md:255 — "DEDICATED DRAINER THREAD" | **DONE** — **11 call sites in scope of a 30-emission-point surface** (§3.1's census canonical — 17 `.invoke` + 10 raw-SDK chat + 3 embeddings; **19 excluded**, enumerated there as the v2 extension list; the rollup a LOWER BOUND); the dedicated drainer thread + `queue.Queue(maxsize=N)` + `put_nowait`; the engine-tick flush **deleted**; the drop labels closed; arming after the flip | **LANDED** — D3.2 names the eleven sites with one label each; D3.3 names the sink shape |
 | **AMD-6** | **P5** · T5.4 · G5.6 · §14 item 1 (struck) | decisions.md:273 — "THE CLOCK IS A RECORDED SET-ONCE TIMESTAMP — NO WAIT"; phase5-plan.md:312 — "The consumer gate, four cases + restart"; phase5-plan.md:638 — "DISSOLVED by AMD-6" | **DONE** — the clock is the recorded set-once `MAX(task.completed_at)`; `engine_runs.finished_at` is the RECEIPT, never the clock; the engine tick is **never held**; `timeout_policy="cancel"`; `"extend"` is withdrawn | **LANDED** — G5.6's tail reads "**no engine run row exists to leave un-terminated**" and asserts the dead-letter fail-open branch; §14 item 1 is struck through. **R2 is CLOSED** (§5.2) |
 | **AMD-7** | **P1** · T1.8 + T1.9 · AC7 + AC8 | phase1-plan.md:254 — "THE CENSUS KEY's PER-KIND `source_id` SEMANTICS ARE PINNED"; phase1-plan.md:255 — "A DANGLING-ALIAS ROW IS PART OF THE REGISTRY's SELF-AUDIT"; phase1-plan.md:256 — "THE CENSUS-STATE TRUTH TABLE HAS TWO UNKNOWN CELLS" | **DONE** — the three riders, one decision each | **LANDED** — D1.19/D1.20/D1.21 each carry one rider |
 | **AMD-8** | **P5** · T5.12 (unchanged) + **§11.6** (new) · G5.10 | phase5-plan.md:445 — "THE NEST-MANAGEMENT CEREMONY — HANDOFF (scoped OUTSIDE T5.12)"; phase5-plan.md:471 — "PROVENANCE CORRECTION" | **DONE** — the two-section merge is a separate human-lane ceremony **scoped outside T5.12**, with the ordering, the distinct header, the pin-before-merge rule and the corrected provenance statement | **LANDED** — §11.6 carries the scope; the provenance correction carries the corrected evidence (4 hits, all the provenance rule) |
@@ -773,10 +793,10 @@ rejected (the rollup job is `SKIPPED_SHADOW` while dormant). The sink is **armed
 zero new live write paths**. The failure policy is **DROP-and-COUNT** with the closed label set
 `{buffer_full, db_error, drainer_dead}`; a flush DB error gets one bounded re-enqueue, then drop-count; a dead
 drainer loses at most `maxsize` rows plus one in-flight micro-batch (the bound is **disclosed**, not
-eliminated) and is lazily resurrected. **Coverage: 11 sites in scope of a 22-site surface** — `graph.py` × 8
+eliminated) and is lazily resurrected. **Coverage: 11 sites in scope of a 30-emission-point surface** (§3.1 canonical — 17 LangChain `.invoke` + 10 raw-SDK chat + 3 embeddings; **19 excluded**) — `graph.py` × 8
 (`:9842`, `:9900`, `:10311`, `:10340`, `:3285`, `:2081`, `:12544`, `:12670`) plus `compaction.py:4677`,
 `symptom_repair_engine.py:799` and `skill_search_service.py:1574`, with a **dual usage reader**
-(`usage_metadata` **or** raw `.usage`) and a **closed `site` vocabulary** of eleven labels; **the other 11 are
+(`usage_metadata` **or** raw `.usage`) and a **closed `site` vocabulary** of eleven labels; **the 19 excluded sites are
 the named v2 extension list, so the rollup is a LOWER BOUND**. The one table carries `instance_id`
 **nullable** (NULL rows are **recorded**, never skipped — a skipped row corrupts the global total while the
 CTE excludes NULLs), nullable token columns and an `usage_missing` flag. The rollup stays a recursive CTE over
@@ -787,7 +807,7 @@ mock-lane regression — never an end-to-end p99 against the real proxy.
 **AMD-6 — The consumer's clock (fixes 🔴-3, 🔴-4, 🔴-5, 🟡-18).**
 D5.6 is **reversed**: the engine does **not** wait for the ari. The 12 h clock reads the **recorded**
 terminal timestamp — `MAX(task.completed_at)` over the prior consumer ari's task rows (`task/models.py:275`;
-the set-once `COALESCE` write at `task/repository.py:3466`) — never a polled status and never
+written by a **status-guarded terminal transition** at `task/repository.py:4771-4772` — effectively-once, and ⛔ **not** the `COALESCE` at `:3466`, which is the MESSAGE_QUEUE's column) — never a polled status and never
 `engine_runs.finished_at` (which stays the receipt). The plan's rejection of (b) is corrected: it objects to
 polling a status, which is not what (b) does. The gate's case (i) predicate is **widened** to "the consumer
 instance is RUNNING **or** the consumer job is in a non-terminal queue state"; the dead-letter case (no
@@ -832,7 +852,8 @@ one-line render change in this lane's own boot block, not a shared-surface chang
 **AMD-10 — Anchor and count hygiene (should-carry; fixes 🟢-22, 🟢-23).**
 Re-stamp at implementation: `daemon/checkpoint_metrics.py` (not `daemon/services/`); the "AM-17/AM-18" text at
 `metrics.py:213`; `metrics_query/wiring/vocab.py`; the shadow gate at `execution.py:440`; and drop the
-"for all eight" phrasing in favour of **seven subtypes / eight instances**. Fix the stale
+"for all eight" phrasing in favour of **seven subtypes / eight instances** — **REMEDIATED** at
+`plan-overview.md:73` (**"EIGHT INSTANCES ACROSS SEVEN SUBTYPES"**), verified by content. Fix the stale
 `daemon/services/engine/metrics.py:5` comment ("P6 owns the family ceremony" ⇒ P3 owns the single +1,
 per D2.14). String-pin, do not line-pin.
 
@@ -891,14 +912,17 @@ bodies' own register.
 
 | # | Where | What it says | Why it is a residual |
 |---|---|---|---|
-| **R1** | `decisions.md` Part E.4 — the **AMD-4** register row | *"(4b) an INDEX on `instance_id` — the ledger has **no pruning/TTL** (`daemon/manager.py:1480`)"* | the cited anchor is the **ADVISORY nudge-commission** ledger's retention sentence, **not** the POK ledger's. The POK ledger's own posture is the one this document carries: **no prune/TTL/delete for `pok_write_gate_ledger` anywhere in `daemon/`** (grep-verified), its real index list `daemon/repositories/pok/models.py:511-515` + the partial unique at `:534`. The bodies' **conclusion** (add the index; the read grows) is right; its **evidence pointer** is wrong |
+| **R1** | **CLOSED (turn 3)** — `decisions.md` Part E.4, the live **AMD-4** register row (`:525`) | **was:** the row cited `daemon/manager.py:1480` for "no pruning/TTL" — the **advisory nudge-commission** ledger's sentence, not the POK ledger's. **now:** the row reads *"the POK ledger has **no prune/TTL/delete anywhere in `daemon/`** (grep-verified) and its own index list (`daemon/repositories/pok/models.py:511-515`, plus the partial unique index at `:534`) carries **no index covering `instance_id`**"* — **verified by content**; `manager.py:1480` occurs in **zero** plan bodies | **No residual.** The conclusion (add the index; the read grows) and the evidence now agree |
 | **R2** | **CLOSED (round 2b)** — `decisions.md` Part F §F.1 | **was:** the Options paragraph prescribed `timeout_policy="extend"` and the closing paragraph said the consumer waits. **now:** both carry the amended set-once / receipt / `cancel` form — **verified by content**: the strings "D5.6 prescribes" and "the consumer waits" return **0 hits** in `decisions.md` | **No residual.** The amended D5.6 is the recorded set-once clock and `engine_runs.finished_at` is the **receipt, never the clock**. This document's §2 agrees with Part F and supersedes nothing |
 | **R4** | `consolidation-map.md` — the frozen census row **"Attach the engine jobs, dormant (P2)"** | the row records the **pre-amendment P2 assignment** of the attach and points at `P2 G2.1–G2.3` | **every amended body assigns the attach to P5** (`phase2-plan.md:85` — "P5 owns the attach"). The census is **frozen evidence**: an amendment never silently overrides a MEASURED row there, and the planner **surfaced** the conflict with a CAVEAT (`consolidation-map.md:341`: "the amended plan bodies assign the attach to P5; this row records the pre-amendment P2 assignment … the conflict is SURFACED here, never [silently overridden]"). **Surfaced, not overridden** — exactly the §5.1 rule for the two evidence documents |
-| **R3** | the CG-9 provenance correction, carried twice (`decisions.md` Part E.4 and `phase5-plan.md` §11.6) | the four EMPEROR VERBATIM hits cited as `phase1-plan.md:25` and `plan-overview.md:29` | both are **off by one** on the final tree — the hits are at **`phase1-plan.md:26`** and **`plan-overview.md:30`** (the `**Amendments:**` header shifted them). The **substance** stands: 4 hits, all the provenance rule; no document carries the grant |
+| **R3** | **CLOSED (turn 3)** — the CG-9 provenance correction, carried twice (`decisions.md:539` and `phase5-plan.md:473`) | **was:** both carriers cited `phase1-plan.md:25` and `plan-overview.md:29` — off by one. **now:** both cite **`phase1-plan.md:26`** and **`plan-overview.md:30`** — **verified by content** at both sites | **No residual.** The substance was never in dispute: 4 hits, all the provenance rule; no document carries the grant |
 
-### 5.3 RATIFICATION — the planner's id-census gate (RULED, not open)
+### 5.3 RATIFICATION — the planner's id-census gate (**RULED AND LANDED** — G5.27 / T5.15)
 
-**Ruled: ACCEPTED**, with **one addition**. Recorded here so the reviewer sees a ruling, not an open item.
+**Ruled: ACCEPTED**, with **one addition** — and the addition **has landed**: the planner folded the declared
+pairing list into **G5.27** (`phase5-plan.md:324`) and **T5.15** (`:178`, the
+`scripts/audit/plan_set_id_census.py` + its pack), and G5.27's own text cites this section as the ratification
+(*"THE DECLARED PAIRING LIST (ratified — arch §5.3)"*). **Closed, not pending.**
 
 **The gate as the planner built it.** The grammar is `D\d+\.\d+[a-z]?` · `D\.\d+[a-z]?` · `T\d+\.\d+` ·
 `G\d+\.\d+` · `R\d+\.\d+` · `AC\d+` · `AMD-\d+`, plus the families the files actually use
@@ -919,6 +943,20 @@ multi-table id that is *not* on the list is a **defect**, not a pass.
 sanctioned by design) while making the sanction **explicit and enumerable** rather than implicit — the same
 move this document made for the landing table: the quote is the durable identifier, the list is the
 durable sanction.
+
+**THE DISPOSITION AS LANDED (G5.27, decided 2026-12-03).** The list has three parts: **(a)** the
+**body↔ledger pairs** — every D-id's phase §3 row + its `decisions.md` Part C row; **(b)** the
+**task↔effort rows** — every T-id's §4 + §5 rows; **(c)** the **§15.3 pointer rows, DECLARED BY ID**:
+`D5.3`, `D5.10`, `D5.11`, `D5.12`, `D5.17`, `D5.18`, `D5.19`, `D5.20`, `D5.21`, `D5.22`. **The ten are ON
+the list**, with the stated reason — *a decision RESTATED BY POINTER in a later phase after relocation
+(P5→P2)* — each spanning **up to FOUR tables** (phase2 §3's body, phase2 §11.1's relocated-id register,
+phase5 §3's pointer row, phase5 §15.3's pointer register), and **every span is a DECLARED restatement, never a
+second body**. **The two assertions, as landed:** **(i)** every multi-table id **is ON the list** — a
+multi-table id NOT on the list is a **DEFECT**, not a pass; **(ii)** **no id appears as a row in 3+ tables
+EXCEPT the ten declared by id** — any OTHER id at 3+ is **RED**. The gate is **RED** on any duplicate, any
+fused row, and any id with no parseable row and no resolution; every resolution is classified
+`heading` / `external` / `pointer` and **PRINTED, never silent**; and `P\d+` is a **LABEL family** —
+classified `label`, excluded from exactly-once, the classification printed.
 
 ---
 
@@ -991,7 +1029,7 @@ STATUS became its **own column**; **13 of 14 amendments are LANDED** (AMD-13 is 
 open item); the three site corrections were applied (the closed set is **14 canonical ids**, not 21;
 "7 of the 14"; AMD-11 is **must-carry**); **AMD-10's landing site moved to P3** (T3.9 + G3.10) with P1's
 T1.13/AC10 as pointers; **Part F** was rebuilt as the truthful open-decisions table with exactly **two**
-open items; and **three residuals in the final bodies are surfaced in §5.2** — **R1** (the AMD-4 register's wrong anchor), **R3** (two off-by-one EMPEROR-VERBATIM citations), **R4** (the census's frozen P2 attach row) — **R2 is CLOSED**: fixed in the bodies and verified by content.
+open items; and **ONE residual in the final bodies is surfaced in §5.2** — **R4**, the census's frozen **P2** attach row (`consolidation-map.md:332`) against every amended body's **P5**, surfaced by the planner's caveat at `:341` and never silently overridden. **R1, R2 and R3 are all CLOSED** — each fixed in the bodies and **verified by content** in this turn (R1 at `decisions.md:525`, R2 at Part F §F.1, R3 at `decisions.md:539` + `phase5-plan.md:473`).
 
 **Amendment round 1** (reviewer `cedc2086` — governor council, 2 models, unanimous; APPROVE-WITH-CHANGES)
 is applied. The **landing table** (§5.1) maps every amendment onto its phase·task·gate with the superseded

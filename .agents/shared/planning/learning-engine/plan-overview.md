@@ -42,8 +42,7 @@ the leader from the brief, not code).
 
 ## Amendments (binding)
 
-`architecture-recommendation.md` carries **nine must-carry amendments (AMD-1..AMD-9), three should-carry
-(AMD-10..AMD-12) and one routed (AMD-13)**. **They are binding on every phase body in this directory**:
+`architecture-recommendation.md` carries **eleven must-carry amendments (AMD-1..AMD-9, **AMD-11**, **AMD-14**; should-carry **AMD-10**, **AMD-12**; routed **AMD-13**)** — *AMD-11 was reclassified from should-carry to must-carry by the planner at round 2 (CG-5); this classification follows the bodies, not the document's own round-1 list.* **AMD-14 IS THE SAME-CHANGE RULE — it must not go unread:** whoever lands an emitter owns its `allowed_values` rows — **the DECLARATION and the emitter land in the SAME change, or neither lands** (so no family is served `absent` for a label it has not yet declared — the S4 shape; `decisions.md` Part G `G-1`, `phase3-plan.md` §8.1). **They are binding on every phase body in this directory**:
 each phase plan's header carries the line *"architecture-recommendation.md AMD-n applies to this phase;
 where this body and an amendment disagree, the amendment wins."* The amendments that REVERSE plan bodies
 (rather than refine them) are **AMD-5** (the M1 sink's drainer redesign — the engine-tick flush is
