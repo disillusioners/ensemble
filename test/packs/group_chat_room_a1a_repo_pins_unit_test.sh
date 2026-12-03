@@ -2,7 +2,7 @@
 # =============================================================================
 # Test Pack: group_chat_room_a1a_repo_pins_unit_test
 #
-# Family A1 "group-chat room" pins — HALF A1a (the repositories half, 6 files)
+# Family A1 "group-chat room" pins — HALF A1a (the repositories half, 7 files)
 #
 # Lane: feature/pack-coverage-registration (base `40301a5e3`) (re-verified at this base).
 #
@@ -11,21 +11,22 @@
 #   247.7 s (270 s wall) UNDER LOAD — up to 88 % of its inner 280 s timeout,
 #   against a documented outer 300 s bound. A flaky gate is worse than no
 #   gate, so the family is split in two by directory:
-#     A1a = the 6 tests/unit/repositories/ room files
+#     A1a = the 7 tests/unit/repositories/ room files
 #           (group_chat_room_a1a_repo_pins_unit_test)
 #     A1b = the 8 tests/unit/routers/ + tests/unit/services/
 #           + tests/unit/tools/ room files
 #           (group_chat_room_a1b_router_service_tool_pins_unit_test)
 #
 # WHAT IT PINS (per-file node counts = mechanical `--collect-only` census at
-# this freeze, under the repo addopts: 101 collected, RC=0, 0 collection errors)
+# this freeze, under the repo addopts: 119 collected, RC=0, 0 collection errors)
 #   tests/unit/repositories/test_room_capability_row_pin.py               5
 #   tests/unit/repositories/test_room_close_producer.py                   9
 #   tests/unit/repositories/test_room_gc_repository.py                    6
-#   tests/unit/repositories/test_room_migration_runner_execution.py      16
+#   tests/unit/repositories/test_room_migration_runner_execution.py      17
+#   tests/unit/repositories/test_instance_working_tags_metadata.py      7
 #   tests/unit/repositories/test_room_models_and_migration.py            13
-#   tests/unit/repositories/test_room_repository.py                      52
-#   Total: 101 nodes.
+#   tests/unit/repositories/test_room_repository.py                      62
+#   Total: 119 nodes.
 #
 #   Agent group-chat room P6 pins, repositories half: the capability row, the closed-state
 #   producer, the GC repository query surface, the migration runner execution, the room
@@ -44,7 +45,7 @@
 #     census that produced the node count was measured under the SAME
 #     filter, so the pack's node count and the census are comparable.
 #   - SLICING PROOF: the pack re-derives its own node count with
-#     `--collect-only` and FAILS if it drifts from the declared 101 — a
+#     `--collect-only` and FAILS if it drifts from the declared 119 — a
 #     pack that silently runs a different node set is inadmissible.
 #   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL
 #     (a pack that can PASS from an empty run is worthless).
@@ -54,7 +55,7 @@
 set -u
 
 PACK_NAME="group_chat_room_a1a_repo_pins_unit_test"
-EXPECTED_NODES=101
+EXPECTED_NODES=119
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 
@@ -75,6 +76,7 @@ UNIT_FILES=(
   tests/unit/repositories/test_room_gc_repository.py
   tests/unit/repositories/test_room_migration_runner_execution.py
   tests/unit/repositories/test_room_models_and_migration.py
+  tests/unit/repositories/test_instance_working_tags_metadata.py
   tests/unit/repositories/test_room_repository.py
 )
 
@@ -161,7 +163,7 @@ echo "SLICING PROOF: OK ($COLLECTED nodes collected, expected $EXPECTED_NODES)"
 rm -f "$COLLECT_OUT"
 
 echo
-echo "--- family A1a: group-chat room pins — repositories half (6 files) ---"
+echo "--- family A1a: group-chat room pins — repositories half (7 files) ---"
 OUT="$(mktemp)"
 timeout 280 env \
   "${SCRUB[@]}" \

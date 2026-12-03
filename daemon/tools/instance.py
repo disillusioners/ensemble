@@ -3921,6 +3921,22 @@ def create_instance_tools(
                 resolution = await finalize_spawn_snapshot(
                     manager, resolution, new_instance_id=new_instance_id
                 )
+            # ── Ari Room auto-join (best-effort, Ari-only, non-fatal) ──
+            # The ONE call shape (``auto_join_best_effort``): it
+            # normalises the agent id once, NEVER raises, and LOGS the
+            # returned line. The tool site keeps the returned line (the
+            # result carries it).
+            auto_join_line = ""
+            try:
+                from daemon.services.joined_room_context import (
+                    auto_join_best_effort,
+                )
+
+                auto_join_line = await auto_join_best_effort(
+                    manager, instance_id=new_instance_id, agent_id=agent_id
+                ) or ""
+            except Exception:
+                auto_join_line = ""
             # ── R18 auto-dispatch (snapshot-INDEPENDENT — runs on
             # every spawn when task is given, gate on or off).
             dispatch_error: str | None = None
@@ -4004,6 +4020,8 @@ def create_instance_tools(
                 # P2 room join — the FINAL per-room name at EVERY
                 # naming tier (the ruling: no silent naming).
                 room_join_line or None,
+                # Ari Room auto-join line (at most one).
+                auto_join_line or None,
             )
             return "\n".join(
                 line for line in segments if line
@@ -4341,6 +4359,13 @@ Returns:
                     key_for_spawn(str(current_instance_id), str(councilor_uuid)), 3600,
                 ),
             )
+            try:
+                from daemon.services.joined_room_context import auto_join_best_effort
+                await auto_join_best_effort(
+                    manager, instance_id=new_instance_id, agent_id=resolved_agent_id
+                )
+            except Exception:
+                pass
         except ValueError as spawn_err:
             # Governor Recursion Guard / Section 4 (2026-08-30): the bare
             # cap error from spawn_instance gets the same HINT treatment as

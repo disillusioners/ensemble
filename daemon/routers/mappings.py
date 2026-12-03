@@ -122,6 +122,13 @@ async def create_mapping(source_id: str, mapping_create: InstanceMappingCreate, 
             source_type=source.source_type,
             dispatch_intent=build_intent("none-by-design", "operator-mapping", "operator", None, 0),
         )
+        try:
+            from daemon.services.joined_room_context import auto_join_best_effort
+            await auto_join_best_effort(
+                manager, instance_id=instance_id, agent_id=resolved_agent_id
+            )
+        except Exception:
+            pass
     except Exception as e:
         raise HTTPException(
             status_code=500,

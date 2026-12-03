@@ -758,3 +758,309 @@ def test_room_create_refuses_a_name_outside_the_bound(stack):
     # accepted room (the legal 64-char name) landed.
     after = _held()
     assert after == before + 1, (before, after)
+
+
+# ── reserved room name (deliverable C) ──────────────────────────────────
+import pytest as _pytest
+
+
+@_pytest.mark.asyncio
+async def test_room_create_reserved_name_refusal():
+    from daemon.tools.room import create_room_tools
+
+    manager = __import__("unittest.mock", fromlist=["MagicMock"]).MagicMock()
+    manager._room_chat_service = __import__("unittest.mock", fromlist=["MagicMock"]).MagicMock()
+    manager._room_delivery_service = __import__("unittest.mock", fromlist=["MagicMock"]).MagicMock()
+    tools = {t.name: t for t in create_room_tools(manager, current_instance_id="iid-1", agent_id="ari")}
+    raw = await tools["room_create"].ainvoke({"name": "ari-room"})
+    assert raw.startswith("Error:")
+    assert "reserved-room-name" in raw
+
+
+# ── deliverable C: room_read(tag=) + _member_dict + post tag expansion ──
+import json as _json
+
+
+async def test_room_read_tag_does_not_advance_cursor():
+    from unittest.mock import AsyncMock, MagicMock
+    manager, svc = None, None
+    # build stub manager
+    manager = MagicMock()
+    room_service = MagicMock()
+    for name in ("get_member", "list_members", "append_message", "read_messages",
+                 "unread_count", "create_room", "close_room", "advance_read_cursor",
+                 "list_member_rooms", "get_room"):
+        setattr(room_service, name, AsyncMock())
+    manager._room_chat_service = room_service
+    manager._room_delivery_service = MagicMock()
+    manager._instance_repository = MagicMock()
+    room_service.get_room = AsyncMock(return_value={"room_id": "r-1", "state": "active"})
+    room_service.get_member = AsyncMock(return_value={"member_name": "w", "state": "active"})
+    room_service.read_messages = AsyncMock(return_value=[{"seq": 1, "author_instance_id": "o", "author_name": "lead", "text": "hi", "kind": "message", "created_at": "t"}])
+    room_service.advance_read_cursor = AsyncMock()
+    tools = _tools(manager, instance_id="iid-1")
+    await tools["room_read"].ainvoke({"room_id": "r-1", "tag": "backend"})
+    room_service.advance_read_cursor.assert_not_awaited()
+
+
+async def test_room_read_unfiltered_advances_cursor():
+    from unittest.mock import AsyncMock, MagicMock
+    manager = MagicMock()
+    room_service = MagicMock()
+    for name in ("get_member", "list_members", "append_message", "read_messages",
+                 "unread_count", "create_room", "close_room", "advance_read_cursor",
+                 "list_member_rooms", "get_room"):
+        setattr(room_service, name, AsyncMock())
+    manager._room_chat_service = room_service
+    manager._room_delivery_service = MagicMock()
+    manager._instance_repository = MagicMock()
+    room_service.get_room = AsyncMock(return_value={"room_id": "r-1", "state": "active"})
+    room_service.get_member = AsyncMock(return_value={"member_name": "w", "state": "active"})
+    room_service.read_messages = AsyncMock(return_value=[{"seq": 1, "author_instance_id": "o", "author_name": "lead", "text": "hi", "kind": "message", "created_at": "t"}])
+    room_service.advance_read_cursor = AsyncMock()
+    tools = _tools(manager, instance_id="iid-1")
+    await tools["room_read"].ainvoke({"room_id": "r-1"})
+    room_service.advance_read_cursor.assert_awaited()
+
+
+async def test_member_dict_working_tags_shape():
+    from daemon.tools.room import _member_dict
+    assert _member_dict({"member_name": "x", "role": "child", "state": "active", "agent_id": "ari", "working_tags": ["t"]})["working_tags"] == ["t"]
+    out = _member_dict({"member_name": "x", "role": "child", "state": "active", "agent_id": "ari"})
+    assert "working_tags" not in out
+
+
+async def test_room_read_tag_feature_disabled_refusal():
+    from unittest.mock import AsyncMock, MagicMock
+    import os
+    os.environ["ENSEMBLE_ROOM_WORKING_TAGS_ENABLED"] = "0"
+    try:
+        manager = MagicMock()
+        room_service = MagicMock()
+        for name in ("get_member", "list_members", "append_message", "read_messages",
+                     "unread_count", "create_room", "close_room", "advance_read_cursor",
+                     "list_member_rooms", "get_room"):
+            setattr(room_service, name, AsyncMock())
+        manager._room_chat_service = room_service
+        manager._room_delivery_service = MagicMock()
+        manager._instance_repository = MagicMock()
+        room_service.get_room = AsyncMock(return_value={"room_id": "r-1", "state": "active"})
+        room_service.get_member = AsyncMock(return_value={"member_name": "w", "state": "active"})
+        tools = _tools(manager, instance_id="iid-1")
+        raw = await tools["room_read"].ainvoke({"room_id": "r-1", "tag": "backend"})
+        assert raw.startswith("Error:")
+        assert "feature-disabled" in raw
+    finally:
+        os.environ.pop("ENSEMBLE_ROOM_WORKING_TAGS_ENABLED", None)
+
+
+# ── B4: real room_post tag expansion integration ──────────────────────
+import asyncio as _aio
+
+
+async def test_room_post_tag_expands_to_tagged_members(stack):
+    engine, repo, svc, room_id, owner = stack
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        inst = s.get(Instance, "child-1")
+        if inst is not None:
+            inst.instance_metadata = {"working_tags": ["x"]}
+            s.add(inst); s.commit()
+    manager = _make_manager_with_real_svc(engine, svc)
+    tools = _tools(manager, instance_id="owner-1")
+    await tools["room_post"].ainvoke({"room_id": room_id, "text": "hi", "tagged": ["tag:x"]})
+    rows = repo.list_messages(room_id=room_id, caller_instance_id="owner-1")
+    last = rows[-1]
+    assert last.get("tags") == ["x"]
+    assert "worker" in last.get("tagged_members", [])
+
+
+async def test_room_post_author_only_tag_persists_no_warnings():
+    # build a single-member room where only the author carries the tag
+    from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
+    engine = make_room_engine(__import__("tempfile").mkdtemp(), "authoronly.db")
+    repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
+    svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
+    owner = "owner-1"
+    seed_instance(engine, owner, None)
+    room_id = make_room(repo, tree_root=owner, owner=owner, owner_member_name="lead")
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        inst = s.get(Instance, owner)
+        if inst is not None:
+            inst.instance_metadata = {"working_tags": ["solo"]}
+            s.add(inst); s.commit()
+    manager = _make_manager_with_real_svc(engine, svc)
+    tools = _tools(manager, instance_id=owner)
+    raw = await tools["room_post"].ainvoke({"room_id": room_id, "text": "hi", "tagged": ["tag:solo"]})
+    assert not raw.startswith("Error:")
+    rows = repo.list_messages(room_id=room_id, caller_instance_id=owner)
+    last = rows[-1]
+    assert last.get("tags") == ["solo"]
+    assert last.get("tagged_members") == []
+    # no warnings
+    assert not last.get("resolution_warnings")
+
+
+async def test_room_post_addressed_tag_expands():
+    from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
+    engine = make_room_engine(__import__("tempfile").mkdtemp(), "addr.db")
+    repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
+    svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
+    owner = "owner-1"
+    seed_instance(engine, owner, None)
+    room_id = make_room(repo, tree_root=owner, owner=owner, owner_member_name="lead")
+    seed_instance(engine, "child-1", owner)
+    join_member(engine, room_id, "child-1", "worker")
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        inst = s.get(Instance, "child-1")
+        if inst is not None:
+            inst.instance_metadata = {"working_tags": ["x"]}
+            s.add(inst); s.commit()
+    manager = _make_manager_with_real_svc(engine, svc)
+    tools = _tools(manager, instance_id=owner)
+    await tools["room_post"].ainvoke({"room_id": room_id, "text": "hi", "addressed_to": ["tag:x"]})
+    rows = repo.list_messages(room_id=room_id, caller_instance_id=owner)
+    last = rows[-1]
+    assert last.get("tags") == ["x"]
+    assert "worker" in last.get("addressed_members", [])
+
+
+async def test_room_post_mixed_tag_and_name_union():
+    from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
+    engine = make_room_engine(__import__("tempfile").mkdtemp(), "mixed.db")
+    repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
+    svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
+    owner = "owner-1"
+    seed_instance(engine, owner, None)
+    room_id = make_room(repo, tree_root=owner, owner=owner, owner_member_name="lead")
+    seed_instance(engine, "child-1", owner)
+    join_member(engine, room_id, "child-1", "worker")
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        inst = s.get(Instance, "child-1")
+        if inst is not None:
+            inst.instance_metadata = {"working_tags": ["x"]}
+            s.add(inst); s.commit()
+    manager = _make_manager_with_real_svc(engine, svc)
+    tools = _tools(manager, instance_id=owner)
+    await tools["room_post"].ainvoke({"room_id": room_id, "text": "hi", "tagged": ["tag:x", "worker"]})
+    rows = repo.list_messages(room_id=room_id, caller_instance_id=owner)
+    last = rows[-1]
+    assert last.get("tags") == ["x"]
+    tagged = last.get("tagged_members", [])
+    # no duplication
+    assert tagged.count("worker") == 1
+
+
+def _make_manager_with_real_svc(engine, svc):
+    from unittest.mock import MagicMock
+    from daemon.services.room_delivery import RoomDeliveryService
+    manager = MagicMock()
+    manager._room_chat_service = svc
+    manager._room_delivery_service = RoomDeliveryService(manager, svc)
+    manager._instance_repository = MagicMock()
+    manager._instance_repository.get_tree_root_id = MagicMock(return_value="tree-1")
+    return manager
+
+
+# ── B4 extra: author exclusion, unknown-tag warning, names+tokens persist, no double-deliver ──
+async def test_room_post_author_excluded_tagged_and_addressed():
+    from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
+    engine = make_room_engine(__import__("tempfile").mkdtemp(), "authex.db")
+    repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
+    svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
+    owner = "owner-1"
+    seed_instance(engine, owner, None)
+    room_id = make_room(repo, tree_root=owner, owner=owner, owner_member_name="lead")
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        inst = s.get(Instance, owner)
+        if inst is not None:
+            inst.instance_metadata = {"working_tags": ["x"]}
+            s.add(inst); s.commit()
+    manager = _make_manager_with_real_svc(engine, svc)
+    tools = _tools(manager, instance_id=owner)
+    # author carries tag x; no other carrier -> empty tagged_members, no warning (author-only)
+    await tools["room_post"].ainvoke({"room_id": room_id, "text": "hi", "tagged": ["tag:x"]})
+    rows = repo.list_messages(room_id=room_id, caller_instance_id=owner)
+    last = rows[-1]
+    assert last.get("tagged_members") == []
+    assert last.get("tags") == ["x"]
+
+
+async def test_room_post_unknown_tag_warning_full_token():
+    from tests.helpers.room_harness import make_room_engine, seed_instance, make_room
+    engine = make_room_engine(__import__("tempfile").mkdtemp(), "unk.db")
+    repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
+    svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
+    owner = "owner-1"
+    seed_instance(engine, owner, None)
+    room_id = make_room(repo, tree_root=owner, owner=owner, owner_member_name="lead")
+    manager = _make_manager_with_real_svc(engine, svc)
+    tools = _tools(manager, instance_id=owner)
+    raw = await tools["room_post"].ainvoke({"room_id": room_id, "text": "hi", "tagged": ["tag:ghost"]})
+    assert not raw.startswith("Error:")
+    rows = repo.list_messages(room_id=room_id, caller_instance_id=owner)
+    last = rows[-1]
+    warnings = last.get("resolution_warnings") or []
+    assert any(w.get("name") == "tag:ghost" for w in warnings)
+
+
+async def test_room_post_names_and_tokens_persist_one_row():
+    from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
+    engine = make_room_engine(__import__("tempfile").mkdtemp(), "persist.db")
+    repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
+    svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
+    owner = "owner-1"
+    seed_instance(engine, owner, None)
+    room_id = make_room(repo, tree_root=owner, owner=owner, owner_member_name="lead")
+    seed_instance(engine, "child-1", owner)
+    join_member(engine, room_id, "child-1", "worker")
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        inst = s.get(Instance, "child-1")
+        if inst is not None:
+            inst.instance_metadata = {"working_tags": ["x"]}
+            s.add(inst); s.commit()
+    manager = _make_manager_with_real_svc(engine, svc)
+    tools = _tools(manager, instance_id=owner)
+    await tools["room_post"].ainvoke({"room_id": room_id, "text": "hi", "tagged": ["tag:x", "worker"]})
+    rows = repo.list_messages(room_id=room_id, caller_instance_id=owner)
+    last = rows[-1]
+    assert last.get("tags") == ["x"]
+    assert "worker" in (last.get("tagged_members") or [])
+    # no double-deliver
+    assert (last.get("tagged_members") or []).count("worker") == 1
+
+
+async def test_room_post_name_and_tag_same_member_no_double():
+    from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
+    engine = make_room_engine(__import__("tempfile").mkdtemp(), "nodedup.db")
+    repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
+    svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
+    owner = "owner-1"
+    seed_instance(engine, owner, None)
+    room_id = make_room(repo, tree_root=owner, owner=owner, owner_member_name="lead")
+    seed_instance(engine, "child-1", owner)
+    join_member(engine, room_id, "child-1", "worker")
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        inst = s.get(Instance, "child-1")
+        if inst is not None:
+            inst.instance_metadata = {"working_tags": ["x"]}
+            s.add(inst); s.commit()
+    manager = _make_manager_with_real_svc(engine, svc)
+    tools = _tools(manager, instance_id=owner)
+    await tools["room_post"].ainvoke({"room_id": room_id, "text": "hi", "tagged": ["tag:x", "worker"]})
+    rows = repo.list_messages(room_id=room_id, caller_instance_id=owner)
+    last = rows[-1]
+    assert (last.get("tagged_members") or []).count("worker") == 1

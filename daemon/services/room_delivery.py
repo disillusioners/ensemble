@@ -71,7 +71,11 @@ __all__ = [
     "ROUTING_WARNING_NO_AUTHOR",
     "ROUTING_WARNING_ROOM_NOT_FOUND",
     "RoomDeliveryService",
+    "TAG_NAME_MAX_CHARS",
+    "TAG_NAME_PATTERN",
+    "expand_tag_tokens",
     "resolve_room_targets",
+    "validate_tag_name",
 ]
 
 # The derived CAS set for lane (b): non-terminal − {running, paused}.
@@ -150,6 +154,55 @@ def _is_uuid_like(name: str) -> bool:
         stripped = name.replace("-", "")
         return all(c in "0123456789abcdef" for c in stripped.lower())
     return False
+
+
+import re as _re
+
+TAG_NAME_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
+_TAG_NAME_RE = _re.compile(TAG_NAME_PATTERN)
+TAG_NAME_MAX_CHARS = 32
+
+
+def validate_tag_name(name: str) -> bool:
+    if not isinstance(name, str) or not name:
+        return False
+    if len(name) > TAG_NAME_MAX_CHARS:
+        return False
+    return _TAG_NAME_RE.match(name) is not None
+
+
+def expand_tag_tokens(
+    members: list[dict[str, Any]],
+    tokens: list[str],
+    *,
+    kind: str,
+    author_instance_id: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    resolved: list[dict[str, Any]] = []
+    warnings: list[dict[str, str]] = []
+    for token in tokens:
+        t = token[len("tag:") :] if token.startswith("tag:") else token
+        carriers = [
+            m for m in members
+            if isinstance(m.get("working_tags"), list)
+            and t in m.get("working_tags", [])
+            and m.get("instance_id") != author_instance_id
+        ]
+        if carriers:
+            for c in carriers:
+                if c not in resolved:
+                    resolved.append(c)
+        else:
+            # author-only? check if author carries it
+            author_carries = any(
+                m.get("instance_id") == author_instance_id
+                and isinstance(m.get("working_tags"), list)
+                and t in m.get("working_tags", [])
+                for m in members
+            )
+            if not author_carries:
+                warnings.append({"kind": kind, "name": f"tag:{t}", "reason": "unknown-tag"})
+    return resolved, warnings
 
 
 def resolve_room_targets(

@@ -9563,6 +9563,14 @@ class InstanceManager:
                 "ALTER TABLE room_messages ADD COLUMN IF NOT EXISTS "
                 "resolution_warnings JSONB"
             ),
+            (
+                "ALTER TABLE room_messages ADD COLUMN IF NOT EXISTS "
+                "tags JSONB"
+            ),
+            (
+                "ALTER TABLE chatrooms ADD COLUMN IF NOT EXISTS "
+                "system_kind TEXT"
+            ),
             # instances.attestation_denied_count (Phase 3, 2026-09-05):
             # row-scoped per-instance counter for the leader completion
             # attestation gate (D5). NOT NULL DEFAULT 0 — existing rows
@@ -12288,6 +12296,16 @@ class InstanceManager:
                 agent_id=effective_agent_id,
                 **kwargs,
             )
+            # Ari Room auto-join (best-effort, Ari-only) — the ONE
+            # call shape (``auto_join_best_effort`` normalises the agent
+            # id once and LOGS the returned line).
+            try:
+                from daemon.services.joined_room_context import auto_join_best_effort
+                await auto_join_best_effort(
+                    self, instance_id=instance_id, agent_id=effective_agent_id
+                )
+            except Exception:
+                pass
             return instance_id
         except Exception:
             # Clean up MCP connections on spawn failure

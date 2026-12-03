@@ -35,6 +35,9 @@ PROPOSAL_DEDUP_MIGRATION_FILENAME = (
 RESOLUTION_WARNINGS_MIGRATION_FILENAME = (
     "20261116_083000_add_room_resolution_warnings.sql"
 )
+TAGS_SYSTEM_KIND_MIGRATION_FILENAME = (
+    "20261203_000000_add_room_tags_and_chatroom_system_kind.sql"
+)
 
 #: The PRAGMA shape the migration-execution engines carry. The
 #: ``foreign_keys`` pragma is the LOAD-BEARING one (the FK shape is
@@ -60,6 +63,7 @@ __all__ = [
     "CHATROOM_MIGRATION_FILENAME",
     "PROPOSAL_DEDUP_MIGRATION_FILENAME",
     "RESOLUTION_WARNINGS_MIGRATION_FILENAME",
+    "TAGS_SYSTEM_KIND_MIGRATION_FILENAME",
     "MIGRATION_ENGINE_FOREIGN_KEYS",
     "MIGRATION_ENGINE_BUSY_TIMEOUT_MS",
     "SQLITE_DEFAULT_BUSY_TIMEOUT_MS",

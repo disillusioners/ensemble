@@ -573,3 +573,59 @@ def test_a_legacy_long_room_name_cannot_crowd_out_a_section(stack):
     assert len(quoted) <= ROOM_LABEL_MAX_CHARS, len(quoted)
     # …and the delivered body still fits the hard cap.
     assert len(content) <= ROOM_BLOCK_MAX_CHARS, len(content)
+
+
+# ── roster working-tags render (deliverable C) ─────────────────────────
+def test_roster_renders_up_to_three_tags(stack):
+    engine, repo, svc, room_id, owner, manager = stack
+    # set working tags on child-1 instance
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        inst = s.get(Instance, "child-1")
+        if inst is not None:
+            inst.instance_metadata = {"working_tags": ["a", "b", "c"]}
+            s.add(inst); s.commit()
+    # ensure include_working_tags path: room_service list_members must be called with include
+    content = _block(manager, owner).content
+    # exact bracketed form
+    assert "worker[a,b,c]" in content
+
+
+def test_roster_renders_plus_n_for_more_than_three(stack):
+    engine, repo, svc, room_id, owner, manager = stack
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        inst = s.get(Instance, "child-1")
+        if inst is not None:
+            inst.instance_metadata = {"working_tags": ["a", "b", "c", "d", "e"]}
+            s.add(inst); s.commit()
+    content = _block(manager, owner).content
+    # should contain +2
+    assert "+2" in content
+
+
+def test_roster_truncation_never_mid_name(stack):
+    engine, repo, svc, room_id, owner, manager = stack
+    # add many members to force truncation
+    for i in range(40):
+        iid = f"m{i}"
+        seed_instance(engine, iid, owner)
+        join_member(engine, room_id, iid, f"worker-{i}")
+    content = _block(manager, "child-1").content
+    roster_line = next(line for line in content.splitlines() if line.startswith("ROSTER:"))
+    assert len(roster_line) <= ROOM_ROSTER_MAX_CHARS
+    # guidelines never displaced: check guidelines present
+    assert "How this team works" in content
+
+
+def test_guidelines_never_displaced_by_roster(stack):
+    engine, repo, svc, room_id, owner, manager = stack
+    for i in range(40):
+        iid = f"m{i}"
+        seed_instance(engine, iid, owner)
+        join_member(engine, room_id, iid, f"worker-{i}")
+    content = _block(manager, "child-1").content
+    assert "How this team works" in content
+    assert "ROSTER:" in content

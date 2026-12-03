@@ -397,6 +397,18 @@
                 "default": 50,
                 "description": "How many messages to return (max 200).",
                 "type": "integer"
+              },
+              "tag": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Optional tag channel filter (bare tag name)."
               }
             },
             "required": [
@@ -460,6 +472,36 @@
             },
             "required": [
               "room_id"
+            ],
+            "type": "object"
+          }
+        }
+      }
+    ],
+    [
+      "room_set_working_tags",
+      {
+        "type": "function",
+        "function": {
+          "name": "room_set_working_tags",
+          "description": "Set/replace your working tags. Use tool_help(\"room_set_working_tags\") for details.",
+          "parameters": {
+            "properties": {
+              "room_id": {
+                "description": "A chatroom UUID where you have an ACTIVE membership.",
+                "type": "string"
+              },
+              "tags": {
+                "description": "The full set of working tags (replace-set).",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "room_id",
+              "tags"
             ],
             "type": "object"
           }

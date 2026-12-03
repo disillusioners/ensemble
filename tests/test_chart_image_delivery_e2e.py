@@ -1451,7 +1451,14 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # (prompt-level generic, implementation named ONCE in rule.md).
     # Prior value 468f4f1c43d175b9126adaf2a58d913d4b0146dda339c34ff5b27dd490b36c44.
     # Prior re-pin note: ari-pm-terminology (PM-tracking section reword).
-    "agents/ari/workflow.md": "a0f5a382f6683c921e059ebde791363847ab824a20b2795ce5dd33b18f3a542b",
+    # agents/ari/workflow.md re-pinned 2026-12-03 (ari-room-working-tags, Deliverable A T1.1):
+    # added the "Ari Room — the Standing Team-Room Habit" section (standing habit,
+    # working_tags, addressing rules, closed-room purge). Prior value
+    # a0f5a382f6683c921e059ebde791363847ab824a20b2795ce5dd33b18f3a542b.
+    # docs-review trim 2026-12-03: removed unauthorized "durable marker" sentence.
+    # Prior value e2480351b6bd9d281ccef1618fba2f6433ff9b9bf3701067399556754404c0ea.
+    # The other 33 rows keep their values.
+    "agents/ari/workflow.md": "2ca3cd3179bad0404ac8cc814d5343ebc9f0a58c881a6cebe0a92068eccc52e4",
     # Phase B — 7 daemon files
     "daemon/sources/base.py": "ca2762ac8840bd8f7050955744af25f16325ed6806d09ba1fe3d020383581f3a",
     # daemon/sources/registry.py re-pinned 2026-11-07 (wi-b97ec302 tidier pass):
@@ -1503,7 +1510,12 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # Prior value ce96896142f568c480a2f92b9b92fa0775be641d877fa386205d8438d55b21b4.
     "agents/architect/rule.md": "ba53247b1e2095ba3776a7d23713c9b796927575647cb15e99842fe54b779a73",
     # agents/ari/rule.md re-pinned 2026-11-14 (ari nest-ops fleet grant, lane ari-instance-stop-grant): added the short exception note to the "Never Use instance Tools" section granting the audited fleet-surgery lane (finding and stopping wedged/zombie instances) to Ari since 2026-11-14; spawning/messaging stays delegated. Prior value e96f2d25acaf8336a078560165e886e44065ccaca2f7a6b991f16cccdf5a9bc4.
-    "agents/ari/rule.md": "0a26133766e1d2208ba980a4eb7027ca106b06d22420baa91409803fdf0c509d",
+    # agents/ari/rule.md re-pinned 2026-12-03 (ari-room-working-tags, Deliverable A T1.2):
+    # added "### Ari Room as a Standing Duty" to ## Must and the room-post carve-out
+    # in the "Never Use instance Tools" exception paragraph. Prior value
+    # 0a26133766e1d2208ba980a4eb7027ca106b06d22420baa91409803fdf0c509d.
+    # The other 33 rows keep their values.
+    "agents/ari/rule.md": "e906eebcfbb24bf64f4e73d0220b4127fd5cc4227c576893c4828d10f37f8c29",
     "agents/coder/soul.md": "6263b648cfee8eeb84bb90361687e45728bc8bdae60702e965a84a23a1b46968",
     # agents/developer/rule.md re-pinned 2026-11-12 (vsss — version-
     # scoped snapshot spaces): the 10b Spawn-citation contract bullet
