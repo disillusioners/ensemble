@@ -391,6 +391,83 @@ class SkillNonServableTargetRefused(SkillLaneRefused):
         super().__init__(type(self).reason, message)
 
 
+class SkillGenerationAllocationExhausted(SkillLaneRefused):
+    """Raised when a generation slot could not be allocated after a retry.
+
+    The CORRECTIVE FIX path derives the corrected child's generation
+    from the family's highest slot
+    (:meth:`SkillRepository.next_generation`) and inserts. That is a
+    read-then-write: two concurrent correctives on one family can
+    derive the SAME slot and one insert violates
+    ``uq_skills_project_name_gen`` (``UNIQUE(project_id, name,
+    generation)``). The service catches that ``IntegrityError``, RE-
+    DERIVES once, retries once — and if the retry ALSO collides, it
+    raises THIS rather than looping or surfacing a raw driver error.
+
+    Why a typed exception (M11 — one token per concept): before this,
+    the ``IntegrityError`` escaped to ``_invoke_service``'s generic
+    ``except Exception`` (``daemon/tools/skill_evolution_tools.py``)
+    which flattened it into an ``ERROR: ...`` prose string — the
+    keeper saw raw psycopg text and could not NAME what happened. The
+    tool lane now catches this class explicitly and renders
+    :meth:`to_payload` as STRUCTURED data, so ``reason`` travels as a
+    stable machine-readable token, never as prose inside an error.
+
+    The ``reason`` token is read off the CLASS (``e.reason``) exactly
+    as :class:`SkillNonServableTargetRefused` is — one literal, in one
+    place, so the tool envelope and any future reader can never drift.
+    """
+
+    #: The stable token the tool envelope carries (as DATA) and an
+    #: operator greps the keeper transcript / daemon journal for.
+    reason = "generation_allocation_exhausted"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        project_id: str | None = None,
+        name: str | None = None,
+        attempts: int = 0,
+    ) -> None:
+        """Build the refusal.
+
+        Args:
+            message: The agent-facing explanation (also ``str(exc)``).
+                It SHOULD name the project / name / attempts so a
+                reader can identify the contended family without the
+                payload.
+            project_id: The contended skill family's project scope
+                (``None`` for the global family).
+            name: The contended skill name.
+            attempts: How many allocation attempts were made (the
+                initial derivation plus the single retry) — carried so
+                a caller can tell exhaustion from a first-try failure.
+        """
+        self.project_id = project_id
+        self.name = name
+        self.attempts = int(attempts)
+        super().__init__(type(self).reason, message)
+
+    def to_payload(self) -> dict[str, Any]:
+        """The STRUCTURED, JSON-safe failure envelope.
+
+        Mirrors the shape the tool lane already renders for a refused
+        evolution (``EvolutionEditRejected.to_payload``): a stable
+        ``reason`` token plus ``ok: False`` so a caller can branch on
+        the shape ALONE — never by parsing an ``ERROR:`` string.
+        """
+        return {
+            "ok": False,
+            "skipped": False,
+            "reason": type(self).reason,
+            "project_id": self.project_id,
+            "name": self.name,
+            "attempts": self.attempts,
+            "error": str(self),
+        }
+
+
 class SkillJobDispatcher:
     """Dispatches skill-related jobs via the job queue.
 
