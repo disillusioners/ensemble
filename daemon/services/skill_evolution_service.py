@@ -1365,7 +1365,9 @@ class SkillEvolutionService:
                 is_active=True,
             )
 
-        generation = self._next_generation(project_id, name)
+        generation = await asyncio.to_thread(
+            self._next_generation, project_id, name
+        )
         attempts = 1
         try:
             corrected = await _mint_at(generation)
@@ -1376,7 +1378,9 @@ class SkillEvolutionService:
             # shape, only the slot changes, so the corrective child
             # keeps its unpaired/active shape.
             attempts += 1
-            generation = self._next_generation(project_id, name)
+            generation = await asyncio.to_thread(
+                self._next_generation, project_id, name
+            )
             logger.warning(
                 f"[SkillEvolution] Corrective FIX generation collision "
                 f"for name={name!r} project={project_id!r} — "

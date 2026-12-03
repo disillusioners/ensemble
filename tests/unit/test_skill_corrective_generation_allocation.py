@@ -481,6 +481,104 @@ class TestRaceRetry:
 
 
 # =============================================================================
+# AC3 — the FAIL-CLOSED guarantee (repository WITHOUT next_generation)
+# =============================================================================
+
+
+class _RepoWithoutNextGeneration:
+    """Duck-typed repo proxy that does NOT expose ``next_generation``.
+
+    Every OTHER repository method forwards to the real (file-backed)
+    repository, so the corrective path runs normally right up to the
+    generation derivation — where it must FAIL CLOSED rather than
+    silently fall back to ``skill.generation + 1`` (:meth:`getattr` with
+    a default sees no attribute, which is the "older implementation /
+    test double" shape the helper's docstring names).
+    """
+
+    def __init__(self, real_repo: Any) -> None:
+        self.__dict__["_real"] = real_repo
+
+    def __getattr__(self, attr: str) -> Any:
+        if attr == "next_generation":
+            raise AttributeError(
+                "repository does not expose next_generation (test double)"
+            )
+        return getattr(self.__dict__["_real"], attr)
+
+
+class TestFailClosedAllocation:
+    @pytest.mark.asyncio
+    async def test_repository_without_next_generation_raises_and_mints_nothing_at_parent_plus_one(
+        self, evolution_service, skill_repo, ab_test_repo, project_id
+    ):
+        """The fail-closed branch (previously UNTESTED).
+
+        Both halves in one place:
+
+        (a) ``_next_generation`` RAISES ``RuntimeError`` — directly, and
+            through the corrective path — when the repository exposes no
+            callable ``next_generation``.
+        (b) NOTHING is minted at ``parent.generation + 1``: the family is
+            byte-identical afterwards and the only row on that slot is
+            still the pre-existing SIBLING. A silent ``parent + 1``
+            fallback would have (i) returned 2, (ii) collided on
+            ``uq_skills_project_name_gen``, or — worse, on a family whose
+            sibling was gone — minted the collision bug straight back.
+        """
+        lower, upper, _group = _build_pair(
+            skill_repo, ab_test_repo, project_id, "no-helper", [1, 2]
+        )
+        rows_before = _family(skill_repo, project_id, "no-helper")
+        ids_before = {r.id for r in rows_before}
+        assert sorted(r.generation for r in rows_before) == [1, 2]
+
+        hidden_repo = _RepoWithoutNextGeneration(skill_repo)
+        assert getattr(hidden_repo, "next_generation", None) is None, (
+            "the proxy must NOT expose a callable next_generation"
+        )
+        # Forwarding still works, so only the derivation is doctored.
+        assert hidden_repo.get(lower.id).id == lower.id
+
+        script = _edit_script(
+            "content for no-helper", "content for no-helper, fixed"
+        )
+        with patch.object(
+            evolution_service, "_skill_repo", hidden_repo
+        ), patch.object(
+            evolution_service, "_call_llm", AsyncMock(return_value=script)
+        ):
+            # (a) — through the corrective path.
+            with pytest.raises(RuntimeError) as excinfo:
+                await evolution_service.evolve_skill(
+                    lower.id, "FIX", "repair", corrective=True,
+                )
+            # (a) — and directly on the method.
+            with pytest.raises(RuntimeError):
+                evolution_service._next_generation(project_id, "no-helper")
+
+        assert "next_generation" in str(excinfo.value), (
+            "the refusal must NAME the missing helper, not surface an "
+            "opaque AttributeError"
+        )
+
+        # (b) — nothing minted at the parent's generation + 1 slot.
+        rows_after = _family(skill_repo, project_id, "no-helper")
+        assert {r.id for r in rows_after} == ids_before, (
+            "no row may be created when allocation fails closed"
+        )
+        at_parent_plus_one = [
+            r for r in rows_after if r.generation == lower.generation + 1
+        ]
+        assert len(at_parent_plus_one) == 1 and at_parent_plus_one[0].id == upper.id, (
+            "the parent+1 slot must still hold ONLY the pre-existing "
+            "sibling — a fallback would have minted the collision bug back"
+        )
+        # The pair was not resolved and the lower arm not deactivated.
+        assert skill_repo.get(lower.id).status == "ab_testing"
+
+
+# =============================================================================
 # T6 / T7 — DERIVED + CAPTURED still write generation 0
 # =============================================================================
 
