@@ -752,6 +752,7 @@ def _install_fake_judge(
         timeout_s,
         wall_clock_cap_s,
         deadline=None,
+        shape_sink=None,
     ):
         calls.append(
             {
@@ -2069,3 +2070,35 @@ class TestJudgeCompletionCap:
         assert sentinel_reasoning not in joined
         # alias override hint
         assert "POK_GATE_MODEL" in joined
+
+    def test_an_unparsable_answer_logs_the_shape_and_stays_unparsable(
+        self, monkeypatch, caplog
+    ) -> None:
+        # A well-formed-length JSON payload that violates the contract:
+        # family is null (the known violation). finish_reason="stop".
+        bad_payload = '{"verdict": "ACCEPT", "family": null, "explanation": "x", "confidence": 0.9}'
+        state = {
+            "content": bad_payload,
+            "finish_reason": "stop",
+            "reasoning_content": "",
+        }
+        recorded: list[dict] = []
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(POKGateUnavailable) as excinfo:
+                self._judge_once(monkeypatch, state, recorded)
+        assert excinfo.value.reason == "unparsable"
+        # unparsable IS retryable => 2 create calls
+        assert len(recorded) == 2
+        joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert "judge answer unparsable" in joined
+        assert "finish_reason='stop'" in joined or 'finish_reason="stop"' in joined
+        # content_len > 0
+        assert "content_len=" in joined
+        assert "content_len=0" not in joined
+        # alias string present
+        assert "quick" in joined
+        # content body does not appear
+        assert bad_payload not in joined
+        # reasoning_len >= 0 (just ensure a reasoning_len field present)
+        assert "reasoning_len=" in joined
