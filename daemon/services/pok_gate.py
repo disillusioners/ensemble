@@ -1088,6 +1088,7 @@ def _house_llm_call(
     timeout_s: float,
     wall_clock_cap_s: float,
     deadline: float | None = None,
+    shape_sink: dict | None = None,
 ) -> str:
     """ONE judge call through the house failover facade (T7.2).
 
@@ -1185,11 +1186,24 @@ def _house_llm_call(
         )
         choices = getattr(response, "choices", None) or []
         if not choices:
+            if shape_sink is not None:
+                shape_sink.update(
+                    {"model": model, "finish_reason": None, "content_len": 0, "reasoning_len": 0}
+                )
             raise ValueError("pok_gate_response_empty: no choices")
         message = getattr(choices[0], "message", None)
         finish_reason = getattr(choices[0], "finish_reason", None)
         reasoning_content = getattr(message, "reasoning_content", None)
         content = getattr(message, "content", None)
+        if shape_sink is not None:
+            shape_sink.update(
+                {
+                    "model": model,
+                    "finish_reason": finish_reason,
+                    "content_len": len(content or ""),
+                    "reasoning_len": len(reasoning_content or ""),
+                }
+            )
         # SHAPE check FIRST: a non-empty PARTIAL JSON with
         # finish_reason="length" is a shape problem, not a parse
         # problem. ``truncated`` is intentionally NON-RETRYABLE: the
@@ -1654,6 +1668,9 @@ def _call_judge_with_retry(
         if remaining <= 0:
             raise POKGateUnavailable("timeout")
         budget = min(attempt_timeout, remaining)
+        # FRESH per attempt — attempt 2 must not inherit attempt 1's
+        # shape (the discriminator needs the shape of the failing call).
+        shape: dict = {}
         try:
             if llm_call is not None:
                 raw = llm_call(prompt)
@@ -1665,6 +1682,7 @@ def _call_judge_with_retry(
                     timeout_s=budget,
                     wall_clock_cap_s=max(remaining, 1.0),
                     deadline=deadline,
+                    shape_sink=shape,
                 )
         except POKGateUnavailable as exc:
             logger.warning(
@@ -1689,11 +1707,21 @@ def _call_judge_with_retry(
                 raise POKGateUnavailable("llm_error") from exc
             continue
         # A response arrived — an UNPARSABLE answer is retryable (the
-        # attestation judge's incident-98b59dd7 semantics).
+        # attestation judge's incident-98b59dd7 semantics). ``truncated``
+        # is NOT retryable: it never reaches here (it raises inside the
+        # factory and is re-raised by the branch above).
         try:
             parse_verdict_payload(raw)
         except POKGateUnavailable:
             last_reason = "unparsable"
+            logger.warning(
+                "[pok_gate] judge answer unparsable: alias=%s "
+                "finish_reason=%r content_len=%d reasoning_len=%d",
+                shape.get("model", model),
+                shape.get("finish_reason"),
+                shape.get("content_len", 0),
+                shape.get("reasoning_len", 0),
+            )
             if attempt >= max_retries:
                 raise
             continue
