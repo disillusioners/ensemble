@@ -411,6 +411,19 @@ def _epoch_entry_seen(
     return False
 
 
+def _require_written(result) -> object:
+    """Fail-closed guard for ``set_metadata(..., session=)``.
+
+    ``set_metadata`` returns ``None`` WITHOUT raising when the instance
+    row is absent. In an audit-coupled transaction that would commit
+    ``outcome="committed"`` with nothing written. Raising here rolls
+    both halves back (AC-9a).
+    """
+    if result is None:
+        raise RuntimeError("instance row absent — metadata write wrote 0 rows")
+    return result
+
+
 class SQLModelInstanceRepository:
     """SQLModel-based Instance repository with hierarchy support."""
 

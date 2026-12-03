@@ -70,6 +70,7 @@ from tests.helpers.migration_execution import (
     MIGRATIONS_DIR,
     PROPOSAL_DEDUP_MIGRATION_FILENAME,
     RESOLUTION_WARNINGS_MIGRATION_FILENAME,
+    TAGS_SYSTEM_KIND_MIGRATION_FILENAME,
     SQLITE_DEFAULT_BUSY_TIMEOUT_MS,
     apply_migration_file,
     make_migration_engine,
@@ -87,7 +88,7 @@ PINNED_COLUMNS: dict[str, list[str]] = {
     "chatrooms": [
         "room_id", "name", "tree_root_id", "owner_instance_id",
         "state", "closed_at", "last_post_at", "message_count",
-        "created_at", "updated_at",
+        "created_at", "updated_at", "system_kind",
     ],
     "chatroom_members": [
         "room_id", "instance_id", "member_name", "agent_id", "role",
@@ -101,6 +102,8 @@ PINNED_COLUMNS: dict[str, list[str]] = {
         "source_message_id", "trigger", "member",
         # The P5 resolution-warnings column (migration 20261116_083000).
         "resolution_warnings",
+        # The Ari Room tags column (migration 20261203_000000).
+        "tags",
     ],
 }
 
@@ -210,6 +213,7 @@ class TestRunnerExecutesRoomMigrations:
             CHATROOM_MIGRATION_FILENAME,
             PROPOSAL_DEDUP_MIGRATION_FILENAME,
             RESOLUTION_WARNINGS_MIGRATION_FILENAME,
+    TAGS_SYSTEM_KIND_MIGRATION_FILENAME,
         ):
             shutil.copy(MIGRATIONS_DIR / name, versions / name)
 
@@ -225,12 +229,12 @@ class TestRunnerExecutesRoomMigrations:
             "the pre-marked F1 breaker must not be pending"
         )
         assert pending_versions == [
-            "20261115_080000", "20261115_120000", "20261116_083000"
+            "20261115_080000", "20261115_120000", "20261116_083000", "20261203_000000"
         ], pending_versions
 
         applied = runner.run_pending_migrations()
         assert applied == [
-            "20261115_080000", "20261115_120000", "20261116_083000"
+            "20261115_080000", "20261115_120000", "20261116_083000", "20261203_000000"
         ], applied
 
         # Ledger rows exist for the two room migrations (and F1 keeps
@@ -245,7 +249,7 @@ class TestRunnerExecutesRoomMigrations:
         by_version = {r[0]: r[1] for r in rows}
         assert set(by_version) == {
             F1_VERSION, "20261115_080000", "20261115_120000",
-            "20261116_083000",
+            "20261116_083000", "20261203_000000",
         }, by_version
         assert by_version[F1_VERSION] is not None, "F1 keeps its skip_reason"
         assert by_version["20261115_080000"] is None
@@ -287,6 +291,7 @@ def executed_engine(engine) -> Engine:
     apply_migration_file(engine, CHATROOM_MIGRATION_FILENAME)
     apply_migration_file(engine, PROPOSAL_DEDUP_MIGRATION_FILENAME)
     apply_migration_file(engine, RESOLUTION_WARNINGS_MIGRATION_FILENAME)
+    apply_migration_file(engine, TAGS_SYSTEM_KIND_MIGRATION_FILENAME)
     return engine
 
 
@@ -427,6 +432,27 @@ class TestExecutedSchemaShape:
         # The rollback touched NOTHING else — the proposal-dedup
         # columns (the previous migration) survive.
         assert "source_message_id" in after, after
+
+    def test_the_tags_and_system_kind_columns_execute_and_roll_back(self, executed_engine):
+        """The Ari Room migration (20261203_000000): tags + system_kind
+        land on the live schema; DOWN drops exactly those two columns and
+        nothing else (resolution_warnings + updated_at survive)."""
+        cols_rm = [c["name"] for c in sqlite_columns(executed_engine, "room_messages")]
+        cols_cr = [c["name"] for c in sqlite_columns(executed_engine, "chatrooms")]
+        assert "tags" in cols_rm, cols_rm
+        assert "system_kind" in cols_cr, cols_cr
+
+        runner = MigrationRunner(
+            executed_engine, migrations_dir=MIGRATIONS_DIR
+        )
+        runner.rollback_migration("20261203_000000")
+        after_rm = [c["name"] for c in sqlite_columns(executed_engine, "room_messages")]
+        after_cr = [c["name"] for c in sqlite_columns(executed_engine, "chatrooms")]
+        assert "tags" not in after_rm, after_rm
+        assert "system_kind" not in after_cr, after_cr
+        # nothing else touched
+        assert "resolution_warnings" in after_rm, after_rm
+        assert "updated_at" in after_cr, after_cr
 
     def test_proposal_dedup_unique_executes(self, executed_engine):
         """The P3 proposal-dedup migration, executed: one proposal row

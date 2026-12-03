@@ -59,7 +59,7 @@ thread. Async callers MUST go through
 ``instance_messaging.py:1179-1184``). NEVER call these methods
 directly on the event loop (house constraint §4, v0.27.14-class).
 
-**Why this file is large (~1,792 lines).** The 1,000–3,000-line band
+**Why this file is large (~1,912 lines).** The 1,000–3,000-line band
 requires a why-large note: ONE SQLModel table family with ONE
 transactional writer per table and the ONE purge transaction are
 co-located here on purpose — the transactional boundaries stay
@@ -76,6 +76,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from sqlalchemy import bindparam, text as sql_text
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
@@ -324,7 +325,7 @@ _APPEND_MESSAGE_STMT = sql_text(
     "  room_id, seq, author_instance_id, author_name,"
     "  text, tagged_members, addressed_members, kind,"
     "  source_message_id, trigger, member,"
-    "  resolution_warnings,"
+    "  resolution_warnings, tags,"
     "  created_at"
     ") SELECT "
     "  :room_id,"
@@ -339,6 +340,7 @@ _APPEND_MESSAGE_STMT = sql_text(
     "  :trigger,"
     "  :member,"
     "  :resolution_warnings,"
+    "  :tags,"
     "  :created_at"
     " FROM room_messages WHERE room_messages.room_id = :room_id"
     " RETURNING id, seq"
@@ -354,6 +356,7 @@ _APPEND_MESSAGE_STMT = sql_text(
     bindparam("trigger"),
     bindparam("member"),
     bindparam("resolution_warnings", type_=JSONBType),
+    bindparam("tags", type_=JSONBType),
     bindparam("created_at"),
 )
 
@@ -388,8 +391,8 @@ def _room_readable(*, is_active_member: bool, owner_ancestry_ok: bool) -> bool:
     return is_active_member or owner_ancestry_ok
 
 
-def member_payload(member: ChatRoomMember) -> dict[str, Any]:
-    return {
+def member_payload(member: ChatRoomMember, working_tags: list[str] | None = None) -> dict[str, Any]:
+    payload = {
         "room_id": member.room_id,
         "instance_id": member.instance_id,
         "member_name": member.member_name,
@@ -400,6 +403,9 @@ def member_payload(member: ChatRoomMember) -> dict[str, Any]:
         "last_delivered_seq": member.last_delivered_seq,
         "state": member.state,
     }
+    if working_tags is not None:
+        payload["working_tags"] = working_tags
+    return payload
 
 
 def _message_payload(message: RoomMessage) -> dict[str, Any]:
@@ -417,6 +423,7 @@ def _message_payload(message: RoomMessage) -> dict[str, Any]:
         "trigger": message.trigger,
         "member": message.member,
         "resolution_warnings": list(message.resolution_warnings or []),
+        "tags": list(message.tags or []),
         "created_at": message.created_at,
     }
 
@@ -458,6 +465,23 @@ def _decode_tagged_members(
     return []
 
 
+
+def _build_tag_filter(tag: str, dialect: str):
+    """Build the tag-containment WHERE clause (dialect-branched).
+
+    Extracted so the PG drift pin compiles the EXACT statement
+    ``list_messages(tag=...)`` produces (W17).
+    """
+    if dialect == "postgresql":
+        from sqlalchemy import cast as _cast
+
+        return _cast(RoomMessage.tags, postgresql.JSONB).contains([tag])
+    return sql_text(
+        "EXISTS (SELECT 1 FROM json_each(room_messages.tags) "
+        "WHERE json_each.value = :tag AND json_type(room_messages.tags) = 'array')"
+    ).bindparams(tag=tag)
+
+
 class RoomRepository:
     """Sync CRUD + the room transactions over the caller's engine."""
 
@@ -475,6 +499,7 @@ class RoomRepository:
         owner_member_name: str = "owner",
         owner_agent_id: str | None = None,
         room_id: str | None = None,
+        system_kind: str | None = None,
     ) -> dict[str, Any]:
         """Create the room AND seed the owner membership row (D2).
 
@@ -517,6 +542,7 @@ class RoomRepository:
             message_count=0,
             created_at=now,
             updated_at=now,
+            system_kind=system_kind,
         )
         owner_row = ChatRoomMember(
             room_id=rid,
@@ -675,6 +701,39 @@ class RoomRepository:
             room = session.get(ChatRoom, room_id)
             return room_payload(room) if room is not None else None
 
+    def get_system_room(
+        self, tree_root_id: str, system_kind: str, name: str
+    ) -> dict[str, Any] | None:
+        stmt = (
+            select(ChatRoom)
+            .where(ChatRoom.tree_root_id == tree_root_id)
+            .where(ChatRoom.name == name)
+            .where(ChatRoom.state == "active")
+            .where(ChatRoom.system_kind == system_kind)
+            .where(ChatRoom.owner_instance_id == tree_root_id)
+            .order_by(ChatRoom.created_at.desc(), ChatRoom.room_id.asc())
+            .limit(1)
+        )
+        with Session(self._engine) as session:
+            room = session.exec(stmt).first()
+            return room_payload(room) if room is not None else None
+
+    def find_system_room_any_owner(
+        self, tree_root_id: str, system_kind: str, name: str
+    ) -> dict[str, Any] | None:
+        stmt = (
+            select(ChatRoom)
+            .where(ChatRoom.tree_root_id == tree_root_id)
+            .where(ChatRoom.name == name)
+            .where(ChatRoom.state == "active")
+            .where(ChatRoom.system_kind == system_kind)
+            .order_by(ChatRoom.created_at.desc(), ChatRoom.room_id.asc())
+            .limit(1)
+        )
+        with Session(self._engine) as session:
+            room = session.exec(stmt).first()
+            return room_payload(room) if room is not None else None
+
     def get_member(
         self, room_id: str, instance_id: str
     ) -> dict[str, Any] | None:
@@ -688,6 +747,7 @@ class RoomRepository:
         *,
         caller_instance_id: str,
         active_only: bool = True,
+        include_working_tags: bool = False,
     ) -> list[dict[str, Any]]:
         """Roster read — behind the SAME fail-closed read predicate."""
         self._require_room_access(room_id, caller_instance_id)
@@ -698,9 +758,55 @@ class RoomRepository:
             stmt = stmt.where(ChatRoomMember.state == RoomMemberState.ACTIVE.value)
         stmt = stmt.order_by(ChatRoomMember.joined_at)
         with Session(self._engine) as session:
-            return [
-                member_payload(m) for m in session.exec(stmt).all()
-            ]
+            members = list(session.exec(stmt).all())
+            tags_map: dict[str, list[str]] = {}
+            if include_working_tags and members:
+                ids = [m.instance_id for m in members]
+                try:
+                    from daemon.repositories.instance.models import Instance as _Inst
+
+                    inst_stmt = select(_Inst).where(_Inst.instance_id.in_(ids))
+                    insts = session.exec(inst_stmt).all()
+                    for inst in insts:
+                        md = getattr(inst, "instance_metadata", None) or {}
+                        if not isinstance(md, dict):
+                            md = {}
+                        tags = md.get("working_tags")
+                        status = getattr(inst, "status", None)
+                        from daemon.repositories.room.models import TERMINAL_INSTANCE_STATUSES_FOR_ROOMS as _TERM
+                        terminal = status in _TERM
+                        if terminal:
+                            tags = []
+                        if not isinstance(tags, list):
+                            tags = [] if tags is None else [str(tags)]
+                        # coerce sorted unique
+                        try:
+                            tags = sorted(set(str(t) for t in tags))
+                        except Exception:
+                            tags = []
+                        tags_map[inst.instance_id] = tags
+                except Exception as exc:
+                    # MEDIUM: a working-tags fetch fault used to be
+                    # swallowed — the roster's channel map silently
+                    # BLANKED (and could land MID-LOOP, i.e. a PARTIAL
+                    # map). ALL-OR-NOTHING: log it and drop the whole
+                    # map, so every member reads as tag-less.
+                    logger.warning(
+                        "room roster working-tags fetch failed room=%s: %s",
+                        room_id,
+                        type(exc).__name__,
+                    )
+                    tags_map = {}
+                # orphan rows -> []
+                for m in members:
+                    if m.instance_id not in tags_map:
+                        tags_map[m.instance_id] = []
+            if include_working_tags:
+                return [
+                    member_payload(m, working_tags=tags_map.get(m.instance_id, []))
+                    for m in members
+                ]
+            return [member_payload(m) for m in members]
 
     def list_member_rooms(
         self, instance_id: str, *, active_only: bool = True
@@ -909,6 +1015,7 @@ class RoomRepository:
         trigger: str | None = None,
         member: str | None = None,
         resolution_warnings: list[dict[str, Any]] | None = None,
+        tags: list[str] | None = None,
     ) -> dict[str, Any]:
         """Append one message — per-room monotonic seq, single statement.
 
@@ -961,6 +1068,7 @@ class RoomRepository:
                     "trigger": trigger,
                     "member": member,
                     "resolution_warnings": list(resolution_warnings or []),
+                    "tags": list(tags) if tags is not None else None,
                     "created_at": now,
                 }).first()
                 if result is None:
@@ -987,6 +1095,7 @@ class RoomRepository:
             "trigger": trigger,
             "member": member,
             "resolution_warnings": list(resolution_warnings or []),
+            "tags": list(tags) if tags is not None else None,
             "created_at": now,
         }
 
@@ -1010,15 +1119,13 @@ class RoomRepository:
         caller_instance_id: str,
         after_seq: int = 0,
         limit: int = 200,
+        tag: str | None = None,
     ) -> list[dict[str, Any]]:
         """Room log read (seq-ordered) behind the fail-closed predicate.
 
         State-aware per the capability row: ``active`` and ``closed``
         both read; purged/absent resolves typed not-found.
         """
-        # Entry bounds guard (house precedent: shared_meta_kv P0-1) —
-        # reject before ANY DB work; the service pass-through is
-        # covered by the same guard.
         if limit <= 0:
             raise ValueError(f"limit must be positive: {limit}")
         self._require_room_access(room_id, caller_instance_id)
@@ -1031,6 +1138,9 @@ class RoomRepository:
             .order_by(RoomMessage.seq)
             .limit(limit)
         )
+        if tag is not None:
+            dialect = self._engine.dialect.name
+            stmt = stmt.where(_build_tag_filter(tag, dialect))
         with Session(self._engine) as session:
             return [_message_payload(m) for m in session.exec(stmt).all()]
 

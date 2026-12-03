@@ -1003,9 +1003,10 @@ class TestToolRegistration:
 
         assert "pok_gate_answer" in KNOWN_TOOL_NAMES
         # The census tool joined the surface in Wave 2 Phase 9 (T9.1):
-        # 270 → 271 (the T8.5 pin's 270 + the census tool).
+        # 270 → 271 (the T8.5 pin's 270 + the census tool). The Ari Room
+        # working-tags verb then took it to 272.
         assert "pok_census" in KNOWN_TOOL_NAMES
-        assert len(KNOWN_TOOL_NAMES) == 271
+        assert len(KNOWN_TOOL_NAMES) == 272
 
     def test_the_registry_has_no_drift(self) -> None:
         from daemon.tools._tool_registry import (

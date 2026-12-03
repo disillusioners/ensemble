@@ -2,7 +2,7 @@
 # =============================================================================
 # Test Pack: group_chat_room_a1b_router_service_tool_pins_unit_test
 #
-# Family A1 "group-chat room" pins — HALF A1b (the routers + services + tools half, 8 files)
+# Family A1 "group-chat room" pins — HALF A1b (the routers + services + tools half, 10 files)
 #
 # Lane: feature/pack-coverage-registration (base `40301a5e3`) (re-verified at this base).
 #
@@ -11,23 +11,25 @@
 #   247.7 s (270 s wall) UNDER LOAD — up to 88 % of its inner 280 s timeout,
 #   against a documented outer 300 s bound. A flaky gate is worse than no
 #   gate, so the family is split in two by directory:
-#     A1a = the 6 tests/unit/repositories/ room files
+#     A1a = the 7 tests/unit/repositories/ room files
 #           (group_chat_room_a1a_repo_pins_unit_test)
-#     A1b = the 8 tests/unit/routers/ + tests/unit/services/
+#     A1b = the 10 tests/unit/routers/ + tests/unit/services/
 #           + tests/unit/tools/ room files
 #           (group_chat_room_a1b_router_service_tool_pins_unit_test)
 #
 # WHAT IT PINS (per-file node counts = mechanical `--collect-only` census at
-# this freeze, under the repo addopts: 126 collected, RC=0, 0 collection errors)
+# this freeze, under the repo addopts: 161 collected, RC=0, 0 collection errors)
 #   tests/unit/routers/test_room_http_api.py                             16
 #   tests/unit/routers/test_rooms_list_api.py                            41
 #   tests/unit/services/test_room_delivery_refactor_pins.py              10
 #   tests/unit/services/test_room_gc_sweeper.py                          25
 #   tests/unit/services/test_room_p6_wiring_pin.py                        6
 #   tests/unit/services/test_room_post_cap.py                            12
-#   tests/unit/services/test_spawn_room_join_broadcast.py                 7
+#   tests/unit/services/test_spawn_room_join_broadcast.py                 8
 #   tests/unit/tools/test_room_close.py                                   9
-#   Total: 126 nodes.
+#   tests/unit/tools/test_instance_auto_join.py                              21
+#   tests/unit/tools/test_room_working_tags.py                              13
+#   Total: 161 nodes.
 #
 #   Agent group-chat room P6 pins, routers + services + tools half: the room HTTP/SSE API,
 #   the rooms-list API, the delivery refactor pins, the GC purge sweeper, the P6 wiring pin,
@@ -47,7 +49,7 @@
 #     census that produced the node count was measured under the SAME
 #     filter, so the pack's node count and the census are comparable.
 #   - SLICING PROOF: the pack re-derives its own node count with
-#     `--collect-only` and FAILS if it drifts from the declared 126 — a
+#     `--collect-only` and FAILS if it drifts from the declared 161 — a
 #     pack that silently runs a different node set is inadmissible.
 #   - VACUOUS-VERDICT GUARD: zero passed tests or no summary line = FAIL
 #     (a pack that can PASS from an empty run is worthless).
@@ -57,7 +59,7 @@
 set -u
 
 PACK_NAME="group_chat_room_a1b_router_service_tool_pins_unit_test"
-EXPECTED_NODES=126
+EXPECTED_NODES=161
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 
@@ -81,6 +83,8 @@ UNIT_FILES=(
   tests/unit/services/test_room_post_cap.py
   tests/unit/services/test_spawn_room_join_broadcast.py
   tests/unit/tools/test_room_close.py
+  tests/unit/tools/test_instance_auto_join.py
+  tests/unit/tools/test_room_working_tags.py
 )
 
 for f in "${UNIT_FILES[@]}"; do
@@ -166,7 +170,7 @@ echo "SLICING PROOF: OK ($COLLECTED nodes collected, expected $EXPECTED_NODES)"
 rm -f "$COLLECT_OUT"
 
 echo
-echo "--- family A1b: group-chat room pins — routers + services + tools half (8 files) ---"
+echo "--- family A1b: group-chat room pins — routers + services + tools half (10 files) ---"
 OUT="$(mktemp)"
 timeout 280 env \
   "${SCRUB[@]}" \

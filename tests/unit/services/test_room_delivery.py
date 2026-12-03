@@ -971,3 +971,55 @@ class TestRoomLockRegistryClear:
     async def test_clear_on_empty_registry_is_zero(self, engine):
         svc = RoomChatService(engine)
         assert await svc.clear_lock_registry() == 0
+
+
+# ── working-tags expand_tag_tokens (deliverable C) ─────────────────────
+from daemon.services.room_delivery import expand_tag_tokens, validate_tag_name
+
+
+def test_expand_tag_tokens_exactness():
+    members = [
+        {"instance_id": "a", "member_name": "alice", "working_tags": ["backend"]},
+        {"instance_id": "b", "member_name": "bob", "working_tags": ["backend"]},
+    ]
+    resolved, warnings = expand_tag_tokens(members, ["tag:backend"], kind="tag", author_instance_id="x")
+    assert len(resolved) == 2
+    assert warnings == []
+
+
+def test_expand_tag_tokens_author_excluded():
+    members = [
+        {"instance_id": "a", "member_name": "alice", "working_tags": ["backend"]},
+    ]
+    resolved, warnings = expand_tag_tokens(members, ["tag:backend"], kind="tag", author_instance_id="a")
+    assert resolved == []
+    # author-only tag persists with NO warning
+    assert warnings == []
+
+
+def test_expand_tag_tokens_unknown_tag_warns_full_token():
+    members = [
+        {"instance_id": "a", "member_name": "alice", "working_tags": []},
+    ]
+    resolved, warnings = expand_tag_tokens(members, ["tag:backend"], kind="tag", author_instance_id="x")
+    assert resolved == []
+    assert warnings == [{"kind": "tag", "name": "tag:backend", "reason": "unknown-tag"}]
+
+
+def test_tag_never_falls_through_to_name_uuid():
+    # "tag:..." is handled by expand, not resolve_room_targets; ensure
+    # validate_tag_name rejects names with colons
+    assert validate_tag_name("tag:backend") is False
+
+
+def test_non_prefixed_never_reads_as_tag():
+    assert validate_tag_name("backend") is True
+
+
+def test_grep_dot_tags_zero():
+    import subprocess
+    r = subprocess.run(
+        ["grep", "-c", r"\.tags", "daemon/services/room_delivery.py"],
+        capture_output=True, text=True,
+    )
+    assert r.stdout.strip() == "0"

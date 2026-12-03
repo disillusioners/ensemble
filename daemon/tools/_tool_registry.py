@@ -363,6 +363,7 @@ DYNAMIC_TOOL_NAMES: frozenset[str] = frozenset({
     "room_read",
     "room_task_decision",
     "room_close",
+    "room_set_working_tags",
 })
 
 
@@ -2164,6 +2165,7 @@ KNOWN_TOOL_NAMES: frozenset[str] = frozenset({
     "room_read",
     "room_task_decision",
     "room_close",
+    "room_set_working_tags",
 })
 
 

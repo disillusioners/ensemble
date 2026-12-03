@@ -776,3 +776,123 @@ class TestSanitize:
         out = sanitize_member_name(long)
         assert len(out) <= 48
         assert not out.endswith("-")
+
+
+# ---------------------------------------------------------------------------
+# Deliverable C — liveness + one-extra-query for working tags
+# ---------------------------------------------------------------------------
+
+
+def test_list_members_include_working_tags_one_extra_query(engine, room_id):
+    # seed instance row for child-1 with working_tags
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        inst = s.get(Instance, "child-1")
+        if inst is not None:
+            inst.instance_metadata = {"working_tags": ["backend"]}
+            s.add(inst)
+            s.commit()
+    # count SELECT statements
+    from daemon.repositories.room.repository import RoomRepository
+    repo = RoomRepository(engine)
+
+    def _count(include):
+        c = {"n": 0}
+        from sqlalchemy import event as _ev
+        def _before(conn, cursor, statement, parameters, context, executemany):
+            if statement.strip().upper().startswith("SELECT"):
+                c["n"] += 1
+        _ev.listen(engine, "before_cursor_execute", _before)
+        try:
+            repo.list_members(room_id=room_id, caller_instance_id="child-1", active_only=True, include_working_tags=include)
+        finally:
+            _ev.remove(engine, "before_cursor_execute", _before)
+        return c["n"]
+
+    base = _count(False)
+    with_tags = _count(True)
+    assert with_tags - base == 1
+
+
+def test_list_members_liveness_terminal_omits_tags(engine, room_id):
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        inst = s.get(Instance, "child-1")
+        if inst is not None:
+            inst.status = "completed"
+            inst.instance_metadata = {"working_tags": ["backend"]}
+            s.add(inst)
+            s.commit()
+    from daemon.repositories.room.repository import RoomRepository
+    repo = RoomRepository(engine)
+    rows = repo.list_members(room_id=room_id, caller_instance_id="child-1", active_only=True, include_working_tags=True)
+    tagged = [m for m in rows if m.get("member_name") == "worker-a"]
+    # W18: NO vacuous guard — the seeded member MUST be on the roster.
+    assert len(tagged) == 1, tagged
+    # terminal -> tags omitted or []
+    assert tagged[0].get("working_tags", []) == []
+
+
+def test_list_members_orphan_row_returns_empty(engine, room_id):
+    # add a member row pointing at a non-existent instance
+    from daemon.repositories.room.models import ChatRoomMember
+    from sqlmodel import Session as _S
+    with _S(engine) as s:
+        s.add(ChatRoomMember(
+            room_id=room_id, instance_id="ghost-instance", member_name="ghost",
+            agent_id="ari", role="child", joined_at="2026-01-01T00:00:00Z",
+            last_read_seq=0, last_delivered_seq=0, state="active",
+        ))
+        s.commit()
+    from daemon.repositories.room.repository import RoomRepository
+    repo = RoomRepository(engine)
+    rows = repo.list_members(room_id=room_id, caller_instance_id="child-1", active_only=True, include_working_tags=True)
+    ghost = [m for m in rows if m.get("member_name") == "ghost"]
+    assert ghost and ghost[0].get("working_tags") == []
+
+
+# ── W18: paused instance is NOT reclaimed (non-terminal) ──────────────
+async def test_paused_instance_not_reclaimed():
+    from tests.helpers.room_harness import make_room_engine, seed_instance, join_member, make_room
+    from daemon.repositories.instance import SQLModelInstanceRepository
+    from daemon.repositories.room.repository import RoomRepository
+    from daemon.repositories.room.service import RoomChatService
+    from daemon.services.joined_room_context import maybe_auto_join_tree_room, SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
+    from unittest.mock import MagicMock
+    import asyncio
+
+    eng = make_room_engine(__import__("tempfile").mkdtemp(), "paused.db")
+    seed_instance(eng, "root-1", None)
+    seed_instance(eng, "paused-1", "root-1", status="paused")
+    repo = RoomRepository(eng)
+    svc = RoomChatService(eng)
+    r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
+                         owner_member_name="lead", system_kind=SYSTEM_ROOM_KIND_ARI)
+    rid = r["room"]["room_id"]
+    join_member(eng, rid, "paused-1", "paused")
+    instance_repo = SQLModelInstanceRepository(eng)
+    manager = MagicMock()
+    manager._room_chat_service = svc
+    manager._instance_repository = instance_repo
+    seed_instance(eng, "new-child", "root-1")
+    await maybe_auto_join_tree_room(manager, instance_id="new-child", agent_id="ari")
+    m = repo.get_member(rid, "paused-1")
+    assert m is not None and m.get("state") == "active"
+    # W18: a PAUSED instance is NON-TERMINAL -> its working tags STILL
+    # render (only a TERMINAL carrier loses its tags).
+    from daemon.repositories.instance.models import Instance
+    from sqlmodel import Session as _S
+    with _S(eng) as s:
+        inst = s.get(Instance, "paused-1")
+        if inst is not None:
+            inst.instance_metadata = {"working_tags": ["paused-tag"]}
+            s.add(inst); s.commit()
+    roster = repo.list_members(
+        room_id=rid, caller_instance_id="root-1", active_only=True, include_working_tags=True
+    )
+    paused_rows = [m for m in roster if m.get("instance_id") == "paused-1"]
+    assert len(paused_rows) == 1, paused_rows
+    assert paused_rows[0].get("working_tags") == ["paused-tag"], paused_rows
+    eng.dispose()

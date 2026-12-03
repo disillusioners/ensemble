@@ -162,6 +162,7 @@
         "board",
         "board-link",
         "context",
+        "dynamic-skill",
         "filesystem",
         "guidelines",
         "help",
@@ -536,6 +537,7 @@
       "allow": [
         "bash",
         "context",
+        "dynamic-skill",
         "filesystem",
         "help",
         "image",
@@ -1671,6 +1673,7 @@
       "room_create",
       "room_post",
       "room_read",
+      "room_set_working_tags",
       "room_task_decision"
     ],
     "scheduling": [
@@ -1994,6 +1997,7 @@
     "room_create",
     "room_post",
     "room_read",
+    "room_set_working_tags",
     "room_task_decision",
     "secret_generate_api_token",
     "secret_generate_ssh_keypair",
@@ -2095,15 +2099,15 @@
     "generator_version": 2,
     "inputs": {
       "agents": {
-        "content_sha256": "b0a7c89fb3931c3482c253b58cfa85cc0515e15aad90f48dbb997411e02a81d7",
-        "last_commit": "313dc080834b8b6d2bf79dfd61dfd4dd1bc96720"
+        "content_sha256": "f75ea7c1d1f0d6f9c8074b597caa86a4bd6bea4d59f9abcd79e1c3e747d5228b",
+        "last_commit": "c3367a520ac04bf1b4e07ed07aa4787182d2da55"
       },
       "taxonomy": {
-        "content_sha256": "f3f2b8939ea640d0fbb19d49f4ebfe1eebc514928d9befe9dd986489f2bef5d5",
-        "last_commit": "792808052a5bd3fdc2ab5e2818c1ae2308c82240"
+        "content_sha256": "c8e23e516bb94f07a531dcb7835a606c4acb1c9a038ea57f6daf8ad4b9f71c6f",
+        "last_commit": "855d94cf75c7e21b8a8fac23e66e4d27f03ba09d"
       }
     },
-    "tree_commit": "d7c15d45f65037844471c3d2ff2a06d4ed9afeec"
+    "tree_commit": "855d94cf75c7e21b8a8fac23e66e4d27f03ba09d"
   },
   "runtime_only_categories": [
     "mcp",

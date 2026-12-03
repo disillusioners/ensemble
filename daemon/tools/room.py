@@ -1,4 +1,4 @@
-"""Agent-facing room tools — the ``room`` category (5 tools).
+"""Agent-facing room tools — the ``room`` category (6 tools).
 
 Agent group chat, Phase 2 / P5 (user-ratified design, 2026-11-15 —
 ``.agents/shared/planning/group-chat/architecture-recommendation.md``,
@@ -7,7 +7,7 @@ the spec of record). The tool surface the user's requirement named:
 milestone reports, changes to the chatroom via toolcall, ...) are
 injected into the instance's SYSTEM MESSAGE."*
 
-The five verbs
+The six verbs
 --------------
 
 * ``room_create`` — open a room (room row + the creator's OWNER
@@ -30,6 +30,10 @@ The five verbs
   and §10 ratifies the P-close GC arm (``closed_at < now − 14d`` →
   purge), but without a producer the whole closed column was
   unreachable. The verb is OWNER-ONLY ("close = parent tool only").
+* ``room_set_working_tags`` — set/replace YOUR working tags (one set
+  per instance, visible in every room you belong to; replace-set
+  semantics, ``tags=[]`` clears). The write is audit-coupled and
+  fails closed on a no-op.
 
 Access posture — TWO layers, BOTH required
 ------------------------------------------
@@ -75,8 +79,8 @@ House rules honored here:
 * Every message-path DB touch is OFF-LOOP (``asyncio.to_thread`` via
   the room service — the v0.27.14 event-loop discipline).
 
-**Why this file is large (~1,195 lines).** The 1,000–3,000-line band
-requires a why-large note: the five room verbs share ONE
+**Why this file is large (~1,421 lines).** The 1,000–3,000-line band
+requires a why-large note: the six room verbs share ONE
 authorization gate + refusal envelope — splitting them puts the gate
 ordering across a module boundary where the compiler cannot hold it.
 """
@@ -116,6 +120,7 @@ Tools in this category:
 - ``room_read`` — read the room log (after_seq + limit)
 - ``room_task_decision`` — the parent's recorded answer to a task proposal
 - ``room_close`` — the OWNER closes the room (a closed room is read-only; it is purged 14 days later)
+- ``room_set_working_tags`` — set/replace your working tags (replace-set; ``tags=[]`` clears)
 
 Working rules (the guidelines text, mirrored in the joined-room system-message block):
 - Report MILESTONES, not a stream of consciousness. One post per milestone; the digest carries the recent ones.
@@ -128,15 +133,17 @@ Working rules (the guidelines text, mirrored in the joined-room system-message b
 #: word; never a variant like ``rooms`` / ``chat`` / ``group-chat``).
 ROOM_CATEGORY_KEY = "room"
 
-#: The five tool names this module constructs — the canonical list the
+#: The SIX tool names this module constructs — the canonical list the
 #: registry's ``KNOWN_TOOL_NAMES`` / ``DYNAMIC_TOOL_NAMES`` and the
-#: registration pin pack agree with.
+#: registration pin pack agree with (``room_set_working_tags`` is the
+#: deliverable-C addition).
 ROOM_TOOLS: tuple[str, ...] = (
     "room_create",
     "room_post",
     "room_read",
     "room_task_decision",
     "room_close",
+    "room_set_working_tags",
 )
 
 #: The refusal tokens (the in-process mirror of the door's status
@@ -167,6 +174,7 @@ TOKEN_POST_CAP = "post-cap"
 #: NAMED, actionable condition: the agent can fix it by shortening the
 #: name, so it deserves a stable token of its own).
 TOKEN_INVALID_ROOM_NAME = "invalid-room-name"
+TOKEN_RESERVED_ROOM_NAME = "reserved-room-name"
 
 #: The post body cap (architecture §9 — ``post <= 4000 chars``).
 ROOM_POST_MAX_CHARS = 4000
@@ -234,7 +242,7 @@ def _gate(
 ) -> str | None:
     """The layer-2 gate — the FIRST logic of EVERY room tool body.
 
-    ONE implementation for the five verbs (the H1 extraction; the
+    ONE implementation for the six verbs (the H1 extraction; the
     fifth verb, ``room_close``, joined in P6): the
     gate is the SECOND, independent authorization layer (a literal
     tool name in an allow list bypasses the category gate), so it must
@@ -270,7 +278,7 @@ def _gate(
 def _internal_error_refusal(label: str) -> str:
     """The house internal-error envelope (the never-raise backstop).
 
-    ONE implementation for the five verbs (the H1 extraction; the
+    ONE implementation for the six verbs (the H1 extraction; the
     fifth verb, ``room_close``, joined in P6): an
     unexpected exception is logged SERVER-SIDE and answered with this
     generic envelope. The raw exception text NEVER reaches the payload
@@ -336,12 +344,15 @@ def _tree_root_id(manager: Any, instance_id: str) -> str | None:
 
 def _member_dict(member: dict[str, Any]) -> dict[str, Any]:
     """The public shape of a roster member (no cursor internals)."""
-    return {
+    payload = {
         "member_name": member.get("member_name"),
         "role": member.get("role"),
         "state": member.get("state"),
         "agent_id": member.get("agent_id"),
     }
+    if "working_tags" in member:
+        payload["working_tags"] = member.get("working_tags")
+    return payload
 
 # ── the input schemas — MODULE LEVEL (c2r-hoist-c) ────────────
 # A class statement inside a factory body re-runs on EVERY factory
@@ -440,6 +451,26 @@ class RoomReadInput(BaseModel):
             description=f"How many messages to return (max {ROOM_READ_MAX_LIMIT}).",
         ),
     ]
+    tag: Annotated[
+        str | None,
+        Field(
+            default=None,
+            description="Optional tag channel filter (bare tag name).",
+        ),
+    ] = None
+
+class RoomSetWorkingTagsInput(BaseModel):
+    """Input schema for room_set_working_tags."""
+
+    room_id: Annotated[
+        str,
+        Field(description="A chatroom UUID where you have an ACTIVE membership."),
+    ]
+    tags: Annotated[
+        list[str],
+        Field(description="The full set of working tags (replace-set)."),
+    ]
+
 
 class RoomTaskDecisionInput(BaseModel):
     """Input schema for room_task_decision."""
@@ -487,7 +518,7 @@ def create_room_tools(
     agent_id: str = "",
     agent_tag: str | None = None,
 ) -> list:
-    """Create the five agent group-chat room tools for one instance/agent.
+    """Create the six agent group-chat room tools for one instance/agent.
 
     Args:
         manager: The instance manager — supplies the room service
@@ -509,10 +540,18 @@ def create_room_tools(
     async def room_create(name: str, member_name: str = "") -> str:
         """Open a chat-room for your team. Use tool_help("room_create") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the five verbs delegate here, H1).
+        # shared helper — the six verbs delegate here, H1).
         gate_refusal = _gate("room_create", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
+        # ── reserved room name (defence-in-depth, D-AR-1): the
+        # machinery-only "ari-room" name is never creatable by agents.
+        if name == "ari-room":
+            return _refusal(
+                "room_create",
+                TOKEN_RESERVED_ROOM_NAME,
+                "the room name 'ari-room' is reserved for the system",
+            )
         # ── the room-NAME bound (A-P5-17): fail-closed BEFORE any DB
         # touch. The name rides the joined-room block on every turn, so
         # an unbounded name could crowd the ROSTER (then the
@@ -615,7 +654,7 @@ def create_room_tools(
     ) -> str:
         """Post a milestone message to a chat-room. Use tool_help("room_post") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the five verbs delegate here, H1).
+        # shared helper — the six verbs delegate here, H1).
         gate_refusal = _gate("room_post", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
@@ -642,6 +681,9 @@ def create_room_tools(
             from daemon.repositories.room.repository import (
                 RoomClosedError,
                 RoomNotFoundError,
+            )
+            from daemon.services.joined_room_context import (
+                resolve_working_tags_enabled,
             )
 
             # A PURGED room is NONEXISTENT (R2) — the existence check
@@ -712,23 +754,87 @@ def create_room_tools(
                         "post again next turn",
                     )
             roster = await room_service.list_members(
-                room_id, caller_instance_id=caller_instance_id, active_only=True
+                room_id, caller_instance_id=caller_instance_id, active_only=True,
+                include_working_tags=resolve_working_tags_enabled(),
             )
             from daemon.services.room_delivery import resolve_room_targets
-
             tagged_names = list(tagged or [])
             addressed_names = list(addressed_to or [])
-            resolved_tags, tag_warnings = resolve_room_targets(
-                roster, tagged_names, kind="tag"
+
+            # partition
+            tagged_tag_tokens: list[str] = []
+            tagged_name_tokens: list[str] = []
+            addressed_tag_tokens: list[str] = []
+            addressed_name_tokens: list[str] = []
+            for t in tagged_names:
+                if isinstance(t, str) and t.startswith("tag:"):
+                    tagged_tag_tokens.append(t)
+                else:
+                    tagged_name_tokens.append(t)
+            for t in addressed_names:
+                if isinstance(t, str) and t.startswith("tag:"):
+                    addressed_tag_tokens.append(t)
+                else:
+                    addressed_name_tokens.append(t)
+
+            # kill-switch: any tag token and OFF => feature-disabled (short-circuits first)
+            if (tagged_tag_tokens or addressed_tag_tokens) and not resolve_working_tags_enabled():
+                return _refusal(
+                    "room_post",
+                    "feature-disabled",
+                    "working tags are disabled",
+                )
+
+            # grammar validation for tag tokens
+            from daemon.services.room_delivery import validate_tag_name as _vtn
+
+            for t in tagged_tag_tokens + addressed_tag_tokens:
+                name_part = t[len("tag:"):]
+                if not _vtn(name_part):
+                    return _refusal(
+                        "room_post",
+                        "invalid-tag",
+                        "malformed tag token",
+                    )
+
+            # expand
+            from daemon.services.room_delivery import expand_tag_tokens
+
+            resolved_tag_members, tag_warnings_extra = expand_tag_tokens(
+                roster, tagged_tag_tokens, kind="tag", author_instance_id=caller_instance_id
             )
-            resolved_addressed, addr_warnings = resolve_room_targets(
-                roster, addressed_names, kind="addressed"
+            resolved_addr_tag_members, addr_warnings_extra = expand_tag_tokens(
+                roster, addressed_tag_tokens, kind="addressed", author_instance_id=caller_instance_id
             )
-            warnings: list[dict[str, str]] = list(tag_warnings) + list(addr_warnings)
-            # The RESOLVED names persist (architecture §4.4); the
-            # UNRESOLVED ones persist as the durable warning set
-            # (A-P3-16) — the row carries both, machine-shaped and
-            # human-shaped respectively.
+            resolved_name_tags, name_tag_warnings = resolve_room_targets(
+                roster, tagged_name_tokens, kind="tag"
+            )
+            resolved_name_addr, name_addr_warnings = resolve_room_targets(
+                roster, addressed_name_tokens, kind="addressed"
+            )
+
+            # union by instance_id
+            def _union(a, b):
+                out = list(a)
+                ids = {m.get("instance_id") for m in out}
+                for m in b:
+                    if m.get("instance_id") not in ids:
+                        out.append(m)
+                        ids.add(m.get("instance_id"))
+                return out
+
+            resolved_tags = _union(resolved_tag_members, resolved_name_tags)
+            resolved_addressed = _union(resolved_addr_tag_members, resolved_name_addr)
+            warnings: list[dict[str, str]] = (
+                list(tag_warnings_extra) + list(addr_warnings_extra)
+                + list(name_tag_warnings) + list(name_addr_warnings)
+            )
+
+            # bare tag tokens for intent column (grammar-valid, deduped, sorted)
+            bare_tag_tokens = sorted(set(
+                t[len("tag:"):] for t in (tagged_tag_tokens + addressed_tag_tokens)
+            ))
+
             appended = None
             try:
                 appended = await room_service.append_message(
@@ -739,6 +845,7 @@ def create_room_tools(
                     tagged_members=[m["member_name"] for m in resolved_tags],
                     addressed_members=[m["member_name"] for m in resolved_addressed],
                     resolution_warnings=warnings,
+                    tags=bare_tag_tokens if bare_tag_tokens else None,
                 )
             except RoomClosedError:
                 return _refusal(
@@ -832,10 +939,11 @@ def create_room_tools(
         room_id: str,
         after_seq: int = 0,
         limit: int = ROOM_READ_DEFAULT_LIMIT,
+        tag: str | None = None,
     ) -> str:
         """Read a chat-room's messages. Use tool_help("room_read") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the five verbs delegate here, H1).
+        # shared helper — the six verbs delegate here, H1).
         gate_refusal = _gate("room_read", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
@@ -846,6 +954,8 @@ def create_room_tools(
                 TOKEN_NO_ROOM_SERVICE,
                 "the chat-room service is not available in this daemon",
             )
+        from daemon.services.joined_room_context import resolve_working_tags_enabled
+
         try:
             after = max(int(after_seq or 0), 0)
             window = int(limit or ROOM_READ_DEFAULT_LIMIT)
@@ -859,10 +969,17 @@ def create_room_tools(
                     TOKEN_ROOM_NOT_FOUND,
                     f"room {room_id} does not exist (absent or purged)",
                 )
-            # The read rides the repository's fail-closed read
-            # predicate (active member ∪ owner-ancestry); a
-            # non-member / purged room surfaces as the typed
-            # not-found.
+            # tag filter handling
+            if tag is not None:
+                if not resolve_working_tags_enabled():
+                    return _refusal(
+                        "room_read", "feature-disabled", "working tags are disabled"
+                    )
+                from daemon.services.room_delivery import validate_tag_name
+                if not validate_tag_name(tag):
+                    return _refusal(
+                        "room_read", "invalid-tag", "invalid tag name"
+                    )
             from daemon.repositories.room.repository import RoomNotFoundError
 
             try:
@@ -871,6 +988,7 @@ def create_room_tools(
                     caller_instance_id=caller_instance_id,
                     after_seq=after,
                     limit=window,
+                    tag=tag,
                 )
             except RoomNotFoundError:
                 return _refusal(
@@ -883,7 +1001,7 @@ def create_room_tools(
             # seq returned (that is what the cursor pair is FOR — the
             # re-derivation predicate is seq > max(read, delivered), so
             # an undelivered row still re-derives).
-            if messages:
+            if messages and tag is None:
                 highest = max(int(m.get("seq") or 0) for m in messages)
                 await room_service.advance_read_cursor(
                     room_id, caller_instance_id, highest
@@ -901,6 +1019,7 @@ def create_room_tools(
                     room_id,
                     caller_instance_id=caller_instance_id,
                     active_only=True,
+                    include_working_tags=resolve_working_tags_enabled(),
                 )
             except Exception as exc:  # noqa: BLE001 — degrade, never raise
                 logger.warning(
@@ -939,6 +1058,7 @@ def create_room_tools(
                             "tagged": m.get("tagged_members") or [],
                             "addressed_to": m.get("addressed_members") or [],
                             "resolution_warnings": m.get("resolution_warnings") or [],
+                            "tags": m.get("tags") or [],
                         }
                         for m in messages
                     ],
@@ -952,6 +1072,86 @@ def create_room_tools(
             return _internal_error_refusal("room_read")
 
     @register_tool_category(ROOM_CATEGORY_KEY)
+    @tool(args_schema=RoomSetWorkingTagsInput)
+    async def room_set_working_tags(room_id: str, tags: list[str]) -> str:
+        """Set/replace your working tags. Use tool_help("room_set_working_tags") for details."""
+        gate_refusal = _gate("room_set_working_tags", caller_agent_id, caller_instance_id)
+        if gate_refusal is not None:
+            return gate_refusal
+        # kill switch FIRST
+        from daemon.services.joined_room_context import resolve_working_tags_enabled
+
+        if not resolve_working_tags_enabled():
+            return _refusal(
+                "room_set_working_tags",
+                "feature-disabled",
+                "working tags are disabled",
+            )
+        room_service = _room_service(manager)
+        if room_service is None:
+            return _refusal(
+                "room_set_working_tags",
+                TOKEN_NO_ROOM_SERVICE,
+                "the chat-room service is not available in this daemon",
+            )
+        # tag validation (pure, before membership gate — T2.13)
+        if not isinstance(tags, list):
+            return _refusal("room_set_working_tags", "invalid-tag", "tags must be a list")
+        # dedupe + validate each
+        seen = set()
+        validated: list[str] = []
+        for t in tags:
+            if not isinstance(t, str):
+                return _refusal("room_set_working_tags", "invalid-tag", "tag must be a string")
+            import re as _re
+
+            if not _re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", t):
+                return _refusal("room_set_working_tags", "invalid-tag", "invalid tag name")
+            if len(t) > 32 or len(t) < 1:
+                return _refusal("room_set_working_tags", "tag-too-long", "tag name too long")
+            if t not in seen:
+                seen.add(t)
+                validated.append(t)
+        if len(validated) > 8:
+            return _refusal("room_set_working_tags", "too-many-tags", "too many tags")
+        validated.sort()
+        # membership gate — a DB FAULT is NOT a policy refusal. The
+        # sibling probe (``room_post``) does not swallow either: an
+        # unreadable membership row must not be answered to the agent
+        # as "you are not a member" (a wrong POLICY statement). The
+        # fault PROPAGATES to the verb's own backstop below, which logs
+        # it and answers with the internal-error envelope (the census
+        # pins EXACTLY ONE backstop per verb).
+        member = await room_service.get_member(room_id, caller_instance_id)
+        if not member or member.get("state") != "active":
+            return _refusal(
+                "room_set_working_tags",
+                TOKEN_NOT_A_MEMBER,
+                f"you are not an active member of room {room_id}",
+            )
+        try:
+            await room_service.set_member_working_tags(
+                room_id=room_id,
+                instance_id=caller_instance_id,
+                tags=validated,
+                caller_instance_id=caller_instance_id,
+                caller_agent_id=caller_agent_id,
+            )
+            member_name = member.get("member_name")
+            return json.dumps(
+                {
+                    "room_id": room_id,
+                    "member_name": member_name,
+                    "instance_id": caller_instance_id,
+                    "working_tags": validated,
+                },
+                indent=2,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("room_set_working_tags failed")
+            return _internal_error_refusal("room_set_working_tags")
+
+    @register_tool_category(ROOM_CATEGORY_KEY)
     @tool(args_schema=RoomTaskDecisionInput)
     async def room_task_decision(
         room_id: str,
@@ -961,7 +1161,7 @@ def create_room_tools(
     ) -> str:
         """Record your decision on a task proposal in a chat-room. Use tool_help("room_task_decision") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
-        # shared helper — the five verbs delegate here, H1).
+        # shared helper — the six verbs delegate here, H1).
         gate_refusal = _gate("room_task_decision", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
             return gate_refusal
@@ -1185,6 +1385,7 @@ def create_room_tools(
     room_read._full_doc_ = _build_full_doc("room_read")
     room_task_decision._full_doc_ = _build_full_doc("room_task_decision")
     room_close._full_doc_ = _build_full_doc("room_close")
+    room_set_working_tags._full_doc_ = _build_full_doc("room_set_working_tags")
 
     return [
         room_create,
@@ -1192,6 +1393,7 @@ def create_room_tools(
         room_read,
         room_task_decision,
         room_close,
+        room_set_working_tags,
     ]
 
 

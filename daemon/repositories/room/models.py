@@ -264,6 +264,11 @@ class ChatRoom(SQLModel, table=True):
         sa_column=Column("updated_at", Text, nullable=False),
         description="UTC ISO-8601 — bumped on any room-row mutation.",
     )
+    system_kind: str | None = Field(
+        default=None,
+        sa_column=Column("system_kind", Text, nullable=True),
+        description="D-AR-1: durable system-room marker (e.g. 'ari_room').",
+    )
 
 
 # ── chatroom_members ───────────────────────────────────────────────────────
@@ -532,6 +537,11 @@ class RoomMessage(SQLModel, table=True):
             "carries them so a reader never has to re-resolve against a "
             "drifted roster to learn that a name missed."
         ),
+    )
+    tags: list[str] | None = Field(
+        default=None,
+        sa_column=Column("tags", JSONBType, nullable=True),
+        description="D-AR-4: tag tokens carried by this message (intent/channel truth).",
     )
     created_at: str = Field(
         sa_column=Column("created_at", Text, nullable=False),

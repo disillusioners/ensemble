@@ -288,3 +288,32 @@ def test_the_spawn_path_broadcast_only_when_a_room_join_happened():
     branch_indent = len(lines[branch_line]) - len(lines[branch_line].lstrip())
     call_indent = len(lines[broadcast_line]) - len(lines[broadcast_line].lstrip())
     assert call_indent > branch_indent, (branch_indent, call_indent)
+
+
+# ── auto-join broadcast case (deliverable C) ───────────────────────────
+import asyncio as _asyncio
+
+
+async def test_auto_join_calls_notify_spawn_join_once(engine, bridge_loop):
+    from tests.helpers.room_harness import make_room_engine, seed_instance
+    from daemon.repositories.instance import SQLModelInstanceRepository
+    from daemon.repositories.room.repository import RoomRepository
+    from daemon.repositories.room.service import RoomChatService
+    from daemon.services.joined_room_context import maybe_auto_join_tree_room
+    from unittest.mock import MagicMock, AsyncMock
+
+    # reuse engine fixture
+    seed_instance(engine, "root-1", None)
+    seed_instance(engine, "child-1", "root-1")
+    repo = RoomRepository(engine)
+    svc = RoomChatService(engine)
+    seen = []
+    async def notifier(*, room_id, instance_id, role):
+        seen.append((room_id, instance_id, role))
+    svc.notify_spawn_join = AsyncMock(side_effect=notifier)
+    instance_repo = SQLModelInstanceRepository(engine)
+    manager = MagicMock()
+    manager._room_chat_service = svc
+    manager._instance_repository = instance_repo
+    await maybe_auto_join_tree_room(manager, instance_id="child-1", agent_id="ari")
+    assert svc.notify_spawn_join.await_count == 1

@@ -52,6 +52,7 @@ from collections.abc import Collection
 from typing import Any
 
 from sqlalchemy.engine import Engine
+from sqlmodel import Session
 
 from daemon.repositories.room.membership import ROLE_CHILD
 from daemon.repositories.room.models import RoomMessageKind
@@ -107,6 +108,7 @@ class RoomChatService:
 
     def __init__(self, engine: Engine) -> None:
         self._repo = RoomRepository(engine)
+        self._engine = engine
         # Port of sources/dispatcher.py:451-452 — bounded LRU lock
         # registry + the double-check guard.
         self._room_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
@@ -145,11 +147,14 @@ class RoomChatService:
         try:
             await notifier(room_id=room_id, kind=kind, data=data)
         except Exception as e:  # noqa: BLE001 — observability must not break mutation
-            logger.debug(
-                "room lifecycle notifier failed (room=%s kind=%s): %r",
+            # SWEEP: a lifecycle-event fault LOSES the event (the SSE
+            # room channel never sees it). It was logged at DEBUG — a
+            # lost event is not a debug-level observation. WARNING.
+            logger.warning(
+                "room lifecycle notifier failed (room=%s kind=%s): %s",
                 room_id,
                 kind,
-                e,
+                type(e).__name__,
             )
 
     async def get_room_lock(self, room_id: str) -> asyncio.Lock:
@@ -191,6 +196,7 @@ class RoomChatService:
         owner_member_name: str = "owner",
         owner_agent_id: str | None = None,
         room_id: str | None = None,
+        system_kind: str | None = None,
     ) -> dict[str, Any]:
         """Room + owner seed in one transaction (off-loop)."""
         room = await asyncio.to_thread(
@@ -201,6 +207,7 @@ class RoomChatService:
             owner_member_name=owner_member_name,
             owner_agent_id=owner_agent_id,
             room_id=room_id,
+            system_kind=system_kind,
         )
         # F-3 lifecycle broadcast — content-free (ids only; the room
         # NAME is deliberately NOT carried onto the SSE channel).
@@ -265,6 +272,7 @@ class RoomChatService:
         trigger: str | None = None,
         member: str | None = None,
         resolution_warnings: list[dict[str, Any]] | None = None,
+        tags: list[str] | None = None,
     ) -> dict[str, Any]:
         """Append under the per-room lock (off-loop).
 
@@ -291,6 +299,7 @@ class RoomChatService:
                 trigger=trigger,
                 member=member,
                 resolution_warnings=resolution_warnings,
+                tags=tags,
             )
 
     # ── membership (P2) ────────────────────────────────────────────────
@@ -439,14 +448,68 @@ class RoomChatService:
             self._repo.get_member, room_id, instance_id
         )
 
+    async def set_member_working_tags(
+        self,
+        room_id: str,
+        instance_id: str,
+        tags: list[str],
+        *,
+        caller_instance_id: str | None = None,
+        caller_agent_id: str | None = None,
+    ) -> dict[str, Any]:
+        def _sync():
+            from daemon.repositories.instance.repository import (
+                SQLModelInstanceRepository,
+                _require_written,
+            )
+            from daemon.repositories.instance_ops.repository import (
+                InstanceOpsAuditRepository,
+            )
+
+            instance_repo = SQLModelInstanceRepository(self._engine)
+            audit_repo = InstanceOpsAuditRepository(self._engine)
+
+            from daemon.repositories.instance.models import Instance as _Instance
+
+            with Session(self._engine) as session:
+                # The BEFORE state is read on the SAME session/transaction
+                # as the audited write (a separate session could see a
+                # DIFFERENT value than the one the write replaces).
+                before_tags = None
+                _inst = session.get(_Instance, instance_id)
+                if _inst is not None:
+                    md = getattr(_inst, "instance_metadata", None) or {}
+                    if isinstance(md, dict):
+                        before_tags = md.get("working_tags")
+
+                audit_repo.write_audit_and_act(
+                    session,
+                    action="room_set_working_tags",
+                    target=instance_id,
+                    before={"working_tags": before_tags},
+                    after={"working_tags": tags},
+                    outcome="committed",
+                    actor_instance_id=caller_instance_id,
+                    actor_agent_id=caller_agent_id,
+                    act=lambda s: _require_written(
+                        instance_repo.set_metadata(instance_id, "working_tags", tags, session=s)
+                    ),
+                )
+                session.commit()
+            return {"working_tags": tags}
+
+        return await asyncio.to_thread(_sync)
+
     async def list_members(
-        self, room_id: str, *, caller_instance_id: str, active_only: bool = True
+        self, room_id: str, *, caller_instance_id: str, active_only: bool = True,
+        include_working_tags: bool = False,
     ) -> list[dict[str, Any]]:
         return await asyncio.to_thread(
             self._repo.list_members,
             room_id,
             caller_instance_id=caller_instance_id,
             active_only=active_only,
+            include_working_tags=include_working_tags,
         )
 
     async def list_member_rooms(
@@ -469,6 +532,7 @@ class RoomChatService:
         caller_instance_id: str,
         after_seq: int = 0,
         limit: int = 200,
+        tag: str | None = None,
     ) -> list[dict[str, Any]]:
         return await asyncio.to_thread(
             self._repo.list_messages,
@@ -476,6 +540,7 @@ class RoomChatService:
             caller_instance_id=caller_instance_id,
             after_seq=after_seq,
             limit=limit,
+            tag=tag,
         )
 
     async def unread_count(

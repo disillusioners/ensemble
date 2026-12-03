@@ -227,6 +227,13 @@ class ThreadManager:
                     900,
                 ),
             )
+            try:
+                from daemon.services.joined_room_context import auto_join_best_effort
+                await auto_join_best_effort(
+                    self._manager, instance_id=instance_id, agent_id=agent_id
+                )
+            except Exception:
+                pass
             await self._register_thread_unlocked(workspace_id, channel_id, thread_ts, instance_id)
             return instance_id
 

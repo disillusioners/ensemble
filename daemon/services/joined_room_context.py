@@ -122,8 +122,485 @@ ROOM_GUIDELINES_TEXT = (
     "never interrupts). Address teammates by their room name — the "
     "roster below carries your own name so you can spot a message "
     "aimed at you. The full history stays behind room_read; read it "
-    "when you need detail, do not paste it back into the room."
+    "when you need detail, do not paste it back into the room. "
+    "tag:<t> targets every ACTIVE carrier of t other than the author "
+    "(interrupt inside tagged, route inside addressed_to)."
 )
+
+# ── Ari Room + working tags (deliverable C) constants ────────────────
+ARI_ROOM_NAME = "ari-room"
+SYSTEM_ROOM_KIND_ARI = "ari_room"
+ARI_ROOM_JOIN_AGENT_IDS: frozenset[str] = frozenset({"ari"})
+
+
+def resolve_working_tags_enabled() -> bool:
+    from daemon._env_flag import env_flag_enabled
+
+    return env_flag_enabled(
+        "ENSEMBLE_ROOM_WORKING_TAGS_ENABLED",
+        disable_values=frozenset({"0", "false", "no", "off", "disabled"}),
+    )
+
+
+def resolve_auto_join_enabled() -> bool:
+    from daemon._env_flag import env_flag_enabled
+
+    return env_flag_enabled(
+        "ENSEMBLE_ROOM_AUTO_JOIN_ENABLED",
+        disable_values=frozenset({"0", "false", "no", "off", "disabled"}),
+    )
+
+
+def short_id_member_name(instance_id: str, existing_member_names: set[str]) -> str:
+    hexid = str(instance_id).replace("-", "").lower()
+    for length in (8, 12, 16):
+        prefix = hexid[:length]
+        if prefix not in existing_member_names:
+            return prefix
+    return hexid[:16]
+
+
+
+async def auto_join_best_effort(
+    manager: Any, *, instance_id: str, agent_id: str | None
+) -> "str | None":
+    """The ONE auto-join call shape — NEVER raises.
+
+    Normalises the agent id ONCE (``str(agent_id or "")``) so the five
+    call sites cannot disagree on the spelling, calls
+    :func:`maybe_auto_join_tree_room`, and LOGS the returned line — the
+    four non-tool sites used to DISCARD it, so an
+    ``auto-join: skipped (...)`` never reached the operator.
+    """
+    try:
+        line = await maybe_auto_join_tree_room(
+            manager, instance_id=instance_id, agent_id=str(agent_id or "")
+        )
+    except Exception as exc:  # noqa: BLE001 — NEVER raises (the contract)
+        logger.warning(
+            "ari-room auto-join result (instance=%s): auto-join: skipped (%s)",
+            instance_id,
+            type(exc).__name__,
+        )
+        return None
+    if line:
+        logger.info("ari-room auto-join result (instance=%s): %s", instance_id, line)
+    return line
+
+
+async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id: str) -> "str | None":
+    """Best-effort Ari-only auto-join of the tree's Ari Room.
+
+    NEVER raises. Returns an auto-join result line or None.
+    """
+    import asyncio as _asyncio
+
+    # Gates
+    if not resolve_auto_join_enabled():
+        return None
+    if agent_id not in ARI_ROOM_JOIN_AGENT_IDS:
+        return None
+    room_service = getattr(manager, "_room_chat_service", None)
+    if room_service is None:
+        return None
+    instance_repo = getattr(manager, "_instance_repository", None)
+    if instance_repo is None:
+        return None
+
+    # Resolve tree root
+    tree_root: str | None = None
+    tree_root_exc: BaseException | None = None
+    try:
+        tree_root = await _asyncio.to_thread(instance_repo.get_tree_root_id, instance_id)
+    except Exception as exc:
+        tree_root_exc = exc
+        tree_root = None
+    if not tree_root:
+        # A tree-root FAULT is not "feature off" — it is a skip with a
+        # reason. Log it and stamp it (the MEDIUM sweep item).
+        reason = (
+            type(tree_root_exc).__name__ if tree_root_exc is not None else "tree-root-unresolved"
+        )
+        logger.warning(
+            "ari-room auto-join outcome=skipped reason=%s room=None tree=None instance=%s",
+            reason,
+            instance_id,
+        )
+        await _asyncio.to_thread(_stamp_skip, manager, instance_id, reason)
+        return f"auto-join: skipped ({reason})"
+
+    foreign_owned = False
+    room_id: str | None = None
+    path1_exc: BaseException | None = None
+    # PATH 1: resolve/materialize under tree-scoped lock
+    try:
+        lock = await room_service.get_room_lock(f"ari-materialize:{tree_root}")
+        async with lock:
+            try:
+                room = await _asyncio.to_thread(
+                    room_service._repo.get_system_room, tree_root, SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
+                )
+            except Exception as exc:
+                # An UNREADABLE room is not an ABSENT room — re-raise so
+                # the outer handler stamps + skips instead of falling
+                # through to create_room (which could materialise a
+                # SECOND system_kind='ari_room' row for one tree).
+                path1_exc = exc
+                raise
+            if room is None:
+                probe = None
+                try:
+                    probe = await _asyncio.to_thread(
+                        room_service._repo.find_system_room_any_owner, tree_root, SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
+                    )
+                except Exception as exc:
+                    # H2: fail closed — an unreadable PROBE is not an
+                    # absent marker. Re-raise; the outer handler stamps
+                    # and skips (no second materialisation).
+                    path1_exc = exc
+                    raise
+                if probe is not None:
+                    # A marker owned by SOMEONE ELSE is invisible to
+                    # ``get_system_room`` (the owner conjunct) but
+                    # visible to the probe — the room is IGNORED, never
+                    # adopted.
+                    foreign_owned = True
+                    logger.info(
+                        "ari-room auto-join outcome=ignored reason=foreign-same-name-room-ignored room=%s tree=%s instance=%s",
+                        probe.get("room_id") if isinstance(probe, dict) else None,
+                        tree_root,
+                        instance_id,
+                    )
+                else:
+                    try:
+                        created = await room_service.create_room(
+                            name=ARI_ROOM_NAME,
+                            tree_root_id=tree_root,
+                            owner_instance_id=tree_root,
+                            owner_member_name="owner",
+                            owner_agent_id="ari",
+                            system_kind=SYSTEM_ROOM_KIND_ARI,
+                        )
+                        room = created.get("room") if isinstance(created, dict) else None
+                    except Exception as exc:
+                        path1_exc = exc
+                        room = None
+                    if room is not None:
+                        room_id = room.get("room_id") if isinstance(room, dict) else None
+                        logger.info(
+                            "ari-room auto-join outcome=materialized reason=rematerialized room=%s tree=%s instance=%s",
+                            room_id,
+                            tree_root,
+                            instance_id,
+                        )
+            else:
+                room_id = room.get("room_id") if isinstance(room, dict) else None
+                logger.info(
+                    "ari-room auto-join outcome=resolved reason=duplicate-marker room=%s tree=%s instance=%s",
+                    room_id,
+                    tree_root,
+                    instance_id,
+                )
+    except Exception as exc:
+        path1_exc = exc
+        room_id = None
+
+    if foreign_owned:
+        await _asyncio.to_thread(_stamp_skip, manager, instance_id, "foreign-owned-system-room")
+        import logging as _l
+
+        _l.getLogger(__name__).warning(
+            "ari-room auto-join outcome=skipped reason=foreign-owned-system-room room=None tree=%s instance=%s",
+            tree_root,
+            instance_id,
+        )
+        return "auto-join: skipped (foreign-owned-system-room)"
+
+    if not room_id:
+        _stamp_skip_reason = type(path1_exc).__name__ if path1_exc is not None else "Exception"
+        await _asyncio.to_thread(_stamp_skip, manager, instance_id, _stamp_skip_reason)
+        import logging as _l
+
+        _l.getLogger(__name__).warning(
+            "ari-room auto-join outcome=skipped reason=%s room=None tree=%s instance=%s",
+            _stamp_skip_reason,
+            tree_root,
+            instance_id,
+        )
+        return f"auto-join: skipped ({_stamp_skip_reason})"
+
+    # PATH 2: reclaim + join under per-room lock
+    # Fetch the REAL existing member-name set so the 8->12->16
+    # collision extension (short_id_member_name) can fire when two
+    # instance ids share an 8-char prefix. Using an empty set here
+    # would always return the 8-char prefix (the bug T2.27 names).
+    def _fetch_member_names() -> set[str]:
+        from sqlmodel import Session as _S
+        from sqlmodel import select as _select
+        from daemon.repositories.room.models import ChatRoomMember
+
+        session = _S(room_service._repo._engine)
+        try:
+            rows = session.exec(
+                _select(ChatRoomMember.member_name).where(
+                    ChatRoomMember.room_id == room_id
+                )
+            ).all()
+            return set(r for r in rows if r)
+        finally:
+            session.close()
+
+    try:
+        existing_member_names = await _asyncio.to_thread(_fetch_member_names)
+    except Exception as exc:
+        # H1: the fetch sat OUTSIDE every try — a fault here made the
+        # auto-join VANISH (the four call sites swallow the escape with
+        # ``except Exception: pass``): no log, no stamp, no result line.
+        # Stamp + log + return the skip line instead.
+        cls = type(exc).__name__
+        await _asyncio.to_thread(_stamp_skip, manager, instance_id, cls)
+        logger.warning(
+            "ari-room auto-join outcome=skipped reason=%s room=%s tree=%s instance=%s",
+            cls,
+            room_id,
+            tree_root,
+            instance_id,
+        )
+        return f"auto-join: skipped ({cls})"
+    # B2: Ari ROOT self-join — the owner row already exists (seeded in
+    # PATH 1). Do NOT insert a second `child` row for the same
+    # instance_id (PK conflict). Return the owner join line without
+    # stamping.
+    if instance_id == tree_root:
+        # ensure an active owner row exists; if not, fall through to join
+        def _has_owner() -> bool:
+            from sqlmodel import Session as _S
+            from sqlmodel import select as _select
+            from daemon.repositories.room.models import ChatRoomMember
+
+            session = _S(room_service._repo._engine)
+            try:
+                rows = session.exec(
+                    _select(ChatRoomMember).where(
+                        ChatRoomMember.room_id == room_id,
+                        ChatRoomMember.instance_id == instance_id,
+                        ChatRoomMember.state == "active",
+                    )
+                ).all()
+                return len(rows) > 0
+            finally:
+                session.close()
+
+        try:
+            has_owner = await _asyncio.to_thread(_has_owner)
+        except Exception as exc:
+            # H1: same shape — the probe sat outside every try.
+            cls = type(exc).__name__
+            await _asyncio.to_thread(_stamp_skip, manager, instance_id, cls)
+            logger.warning(
+                "ari-room auto-join outcome=skipped reason=%s room=%s tree=%s instance=%s",
+                cls,
+                room_id,
+                tree_root,
+                instance_id,
+            )
+            return f"auto-join: skipped ({cls})"
+        if has_owner:
+            return f"room join: room={room_id} member_name='owner' (naming: tier 1 parent-provided)"
+    short_id = short_id_member_name(instance_id, existing_member_names)
+    try:
+        lock = await room_service.get_room_lock(room_id)
+        async with lock:
+            # reclaim
+            try:
+                await _reclaim_dead_members(room_service, room_id)
+            except Exception as exc:
+                # MEDIUM: a reclaim fault used to vanish silently — the
+                # room then keeps its dead members (the cap can stay
+                # saturated). Log it; the join still proceeds.
+                logger.warning(
+                    "ari-room auto-join reclaim failed room=%s tree=%s instance=%s reason=%s",
+                    room_id,
+                    tree_root,
+                    instance_id,
+                    type(exc).__name__,
+                )
+            # validate
+            await room_service.validate_room_join(room_id=room_id, joiner_tree_root=tree_root)
+            # join in session — OFF-LOOP (the module's own rule: every
+            # DB touch runs in asyncio.to_thread; the sync helper opens
+            # the session, joins, commits and reads the final name).
+            final_name = await _asyncio.to_thread(
+                _join_member_sync,
+                room_service,
+                room_id,
+                instance_id,
+                short_id,
+                agent_id,
+            )
+            # notify
+            try:
+                await room_service.notify_spawn_join(room_id=room_id, instance_id=instance_id, role="child")
+            except Exception as exc:
+                # MEDIUM: the ``room_joined`` lifecycle event is LOST on
+                # a notifier fault (the SSE room channel never sees the
+                # join). Log it — the membership row is already durable.
+                logger.warning(
+                    "ari-room auto-join notify failed room=%s tree=%s instance=%s reason=%s",
+                    room_id,
+                    tree_root,
+                    instance_id,
+                    type(exc).__name__,
+                )
+        import logging as _l
+
+        _l.getLogger(__name__).info(
+            "ari-room auto-join outcome=joined reason=joined room=%s tree=%s instance=%s",
+            room_id,
+            tree_root,
+            instance_id,
+        )
+        return f"room join: room={room_id} member_name='{final_name}' (naming: tier 1 parent-provided)"
+    except Exception as exc:
+        cls = type(exc).__name__
+        await _asyncio.to_thread(_stamp_skip, manager, instance_id, cls)
+        import logging as _l
+
+        _l.getLogger(__name__).warning(
+            "ari-room auto-join outcome=skipped reason=%s room=%s tree=%s instance=%s",
+            cls,
+            room_id,
+            tree_root,
+            instance_id,
+        )
+        return f"auto-join: skipped ({cls})"
+
+
+
+def _join_member_sync(
+    room_service: Any,
+    room_id: str,
+    instance_id: str,
+    base_name: str,
+    agent_id: str,
+) -> str:
+    """The PATH-2 join — SYNC (runs in ``asyncio.to_thread``).
+
+    Opens its own session on the room repository's engine, inserts the
+    membership row through the tier-4 suffix registry, commits, and
+    returns the FINAL member name. A failure rolls back and re-raises
+    (the caller's ``except Exception`` turns it into the skip line).
+    """
+    from sqlmodel import Session as _S
+
+    session = _S(room_service._repo._engine)
+    try:
+        from daemon.repositories.room.membership import join_room_in_session as _join
+
+        row = _join(
+            session,
+            room_id=room_id,
+            instance_id=instance_id,
+            base_name=base_name,
+            role="child",
+            agent_id=agent_id,
+        )
+        session.commit()
+        return getattr(row, "member_name", None) or base_name
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+async def _reclaim_dead_members(room_service: Any, room_id: str) -> list[str]:
+    import asyncio as _a
+
+    def _sync() -> list[str]:
+        repo = room_service._repo
+        session = None
+        from sqlmodel import Session as _S
+
+        session = _S(repo._engine)
+        try:
+            # LEFT JOIN instances
+            from sqlmodel import select as _select
+            from daemon.repositories.room.models import ChatRoomMember
+
+            stmt = _select(ChatRoomMember).where(
+                ChatRoomMember.room_id == room_id,
+                ChatRoomMember.state == "active",
+                ChatRoomMember.role != "owner",
+            )
+            members = list(session.exec(stmt).all())
+            from daemon.repositories.room.models import TERMINAL_INSTANCE_STATUSES_FOR_ROOMS as _TERM
+            terminal = _TERM
+            # ONE batched instance fetch (the roster's own shape) — the
+            # per-member ``session.get`` was N+1 (≤16 round trips on
+            # every auto-join attempt).
+            from daemon.repositories.instance.models import Instance
+            from sqlmodel import select as _select2
+
+            ids = [m.instance_id for m in members]
+            live_ids: set[str] = set()
+            if ids:
+                inst_rows = session.exec(
+                    _select2(Instance).where(Instance.instance_id.in_(ids))
+                ).all()
+                for inst in inst_rows:
+                    if getattr(inst, "status", None) not in terminal:
+                        live_ids.add(inst.instance_id)
+            # a member whose instance row is MISSING is reclaimable
+            to_reclaim = [m.instance_id for m in members if m.instance_id not in live_ids]
+            return to_reclaim
+        finally:
+            session.close()
+
+    ids = await _a.to_thread(_sync)
+    for iid in ids:
+        try:
+            await room_service.leave_room(room_id=room_id, instance_id=iid)
+        except Exception as exc:
+            # MEDIUM: a per-member leave fault used to vanish — the dead
+            # member then still counts against the cap. Log it per
+            # member.
+            logger.warning(
+                "ari-room auto-join reclaim leave failed room=%s member=%s reason=%s",
+                room_id,
+                iid,
+                type(exc).__name__,
+            )
+
+
+def _stamp_skip(manager: Any, instance_id: str, reason: str) -> None:
+    try:
+        instance_repo = getattr(manager, "_instance_repository", None)
+        if instance_repo is None:
+            return
+        from sqlmodel import Session as _Session
+
+        session = _Session(instance_repo.engine)
+        try:
+            instance_repo.set_metadata(
+                instance_id, "ari_room_auto_join", {"status": "skipped", "reason": reason}, session=session
+            )
+            session.commit()
+        except Exception as exc:
+            session.rollback()
+            logger.warning(
+                "ari-room auto-join stamp failed (rolled back) instance=%s reason=%s",
+                instance_id,
+                type(exc).__name__,
+            )
+        finally:
+            session.close()
+    except Exception as exc:
+        logger.warning(
+            "ari-room auto-join stamp failed instance=%s reason=%s",
+            instance_id,
+            type(exc).__name__,
+        )
 
 
 # ── JOINED-ROOM block (agent group chat P5) ──────────────────────────────
@@ -195,14 +672,55 @@ def _joined_room_parts(
         safe_name = escape_for_context_block(
             str(name or "").replace("\n", " ")
         )
-        roster_bits.append(f"{safe_name}{marker}")
+        # working tags render (3-tag cap + +N)
+        tags = member.get("working_tags")
+        tag_suffix = ""
+        if isinstance(tags, list) and tags:
+            # Defence-in-depth: the tags ride the roster into the
+            # context block, so they are ESCAPED like the member name
+            # (the grammar already forbids markup, but the block is
+            # agent-visible text and the escape is cheap).
+            def _esc(t: Any) -> str:
+                return escape_for_context_block(str(t).replace("\n", " "))
+
+            if len(tags) <= 3:
+                tag_suffix = "[" + ",".join(_esc(t) for t in tags) + "]"
+            else:
+                tag_suffix = (
+                    "["
+                    + ",".join(_esc(t) for t in tags[:3])
+                    + ",+"
+                    + str(len(tags) - 3)
+                    + "]"
+                )
+        # name cap 24
+        if len(safe_name) > 24:
+            safe_name = safe_name[:24]
+        roster_bits.append(f"{safe_name}{tag_suffix}{marker}")
     roster_line = (
         "ROSTER: " + ", ".join(roster_bits)
         if roster_bits
         else "ROSTER: (you are alone)"
     )
+    # member-boundary truncation inside 600
     if len(roster_line) > ROOM_ROSTER_MAX_CHARS:
-        roster_line = roster_line[: ROOM_ROSTER_MAX_CHARS - 3] + "..."
+        # cut at member boundary
+        parts_list = roster_bits
+        kept = []
+        for rb in parts_list:
+            # The suffix budget reserves the REAL suffix width ("…+NN
+            # more" — up to two digits), not a fixed 8.
+            if len("ROSTER: " + ", ".join(kept + [rb])) <= ROOM_ROSTER_MAX_CHARS - len("…+99 more"):
+                kept.append(rb)
+            else:
+                break
+        remaining = len(parts_list) - len(kept)
+        suffix = f"…+{remaining} more" if remaining > 0 else ""
+        roster_line = "ROSTER: " + ", ".join(kept)
+        if suffix:
+            roster_line = roster_line + suffix
+        if not kept:
+            roster_line = "ROSTER: (you are alone)"
     digest_header = f"RECENT (last {len(digest_lines)} · unread {unread}):"
     digest_body = (
         "\n".join(digest_lines) if digest_lines else "(nothing posted yet)"
@@ -330,7 +848,8 @@ async def build_joined_room_context_message(
                 # Purged rooms are NONEXISTENT (R2) — skip silently.
                 continue
             roster = await room_service.list_members(
-                room_id, caller_instance_id=instance_id, active_only=True
+                room_id, caller_instance_id=instance_id, active_only=True,
+                include_working_tags=resolve_working_tags_enabled(),
             )
             unread = await room_service.unread_count(
                 room_id, caller_instance_id=instance_id
@@ -435,4 +954,11 @@ __all__ = [
     "ROOM_DIGEST_LAST_N",
     "ROOM_DIGEST_LINE_MAX_CHARS",
     "build_joined_room_context_message",
+    "ARI_ROOM_NAME",
+    "SYSTEM_ROOM_KIND_ARI",
+    "ARI_ROOM_JOIN_AGENT_IDS",
+    "resolve_working_tags_enabled",
+    "resolve_auto_join_enabled",
+    "short_id_member_name",
+    "maybe_auto_join_tree_room",
 ]

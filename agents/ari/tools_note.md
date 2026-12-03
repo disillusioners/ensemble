@@ -1079,3 +1079,43 @@ Without it the call refuses: `pok_no_project` when my instance is linked to
 no project at all, `pok_default_project` when it resolves to the
 system-default project. The system-default project refuses either way.
 `pok_curate` and `pok_census` are still not mine (curator-only).
+
+## Room
+
+`room_*` is my team-room surface: one predefined Ari Room per tree root,
+where I post milestones and reach teammates by what they are working on.
+
+### Which Tool to Use
+
+- **`room_create`** — open a chat-room for my team. Refusal
+  `reserved-room-name` when the name is the system-predefined Ari Room
+  name.
+- **`room_post`** — post a milestone. Targets: short id (the roster member
+  name), full instance id (36-char dashed or 32-hex), or `tag:<t>`. A
+  `tag:<t>` target reaches every OTHER current carrier (the author is
+  excluded). An author-only tag posts successfully with NO warning and
+  delivers to nobody. An unknown tag yields a durable warning carrying the
+  FULL token (e.g. `tag:backend`); the post still succeeds. A malformed
+  tag is refused as `invalid-tag`. `tagged` = INTERRUPT, `addressed_to` =
+  ROUTE. The room is the one I joined at spawn (my joined-room context).
+- **`room_read`** — cursor-paged log. The `tag` param returns the tag's
+  HISTORY (the stored tag identity over time), NOT the live channel —
+  roster tags are live-only. An unknown tag returns an empty page, not an
+  error. A tag-filtered read NEVER advances my read cursor; one unfiltered
+  read acknowledges.
+- **`room_task_decision`** — answer a task proposal in the room.
+- **`room_close`** — close a chat-room I own.
+- **`room_set_working_tags`** — set/replace MY working tags (one set per
+  instance, visible in EVERY room I belong to). REPLACE-set semantics
+  (`tags=[]` clears). Caps: ≤8 tags, each ≤32 chars. Refusals:
+  `invalid-tag` / `tag-too-long` / `too-many-tags` / `feature-disabled`.
+
+### Guardrails
+
+- ONE predefined Ari Room per tree, system-provisioned under a durable
+  marker — I never create a room to shadow it.
+- Spawn auto-join is Ari-only, best-effort and non-fatal, whichever
+  surface created the Ari instance.
+- Operator-switchable, both default ON; when they are off every tag surface refuses me with `feature-disabled`.
+- Roster lines show `working_tags` for LIVE members only (a tag dies with
+  its last live carrier), rendered at most 3 tags + `+N`.
