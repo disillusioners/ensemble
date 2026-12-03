@@ -803,7 +803,7 @@ def test_unstatable_candidate_refused(fx):
         os.chmod(secret, 0o700)
 
 
-# ─── B2: marker integrity ─────────────────────────────────────────────────────
+# ─── B2: marker integrity (three-step normalisation chain since v1.2.0) ──────
 def test_lane_disk_sweep_marker_integrity():
     path = LANE_DISK_SWEEP_PATH
     text = path.read_text()
@@ -815,20 +815,47 @@ def test_lane_disk_sweep_marker_integrity():
     # (b) base digest inlined
     base = "64f02c5ab32684fe6562aab062d98d66ac586421e938328724ba67ba203992d3"
     assert base in text
-    # (c) strip-only != base digest (8482 bytes / 79dfd220...)
+    # (c) chain step 1+2: strip the 2026-12-03 block BY NAME — first-find would
+    # grab the 2026-12-01 block, which appears EARLIER in the file — then
+    # revert "version: 1.2.0" -> "version: 1.1.0" => the v1.1.0 row
+    # byte-for-byte (23,563 B, sha256 b7a23d94...1e72).
     raw = path.read_bytes()
-    start = raw.find(b"<!-- BEGIN ADDED")
-    ei = raw.find(b"<!-- END ADDED", start)
-    eol = raw.find(b"\n", ei)
-    end = eol + 1 if eol != -1 else len(raw)
-    stripped = raw[:start] + raw[end:]
+    s03 = raw.find(b"<!-- BEGIN ADDED 2026-12-03")
+    assert s03 != -1, "the 2026-12-03 ADDED block is missing"
+    e03 = raw.find(b"<!-- END ADDED 2026-12-03", s03)
+    assert e03 != -1, "the 2026-12-03 ADDED block is unterminated"
+    eol03 = raw.find(b"\n", e03)
+    end03 = eol03 + 1 if eol03 != -1 else len(raw)
+    s01_first = raw.find(b"<!-- BEGIN ADDED")
+    assert s01_first != -1 and s01_first < s03, (
+        "the 2026-12-01 block precedes the 2026-12-03 block: a first-find "
+        "strip takes the WRONG block, so this chain strips BY NAME"
+    )
+    stripped03 = raw[:s03] + raw[end03:]
+    v11 = "b7a23d9415e693e4286f4d9f25d01b25ec2391ada701d25663ffca73d8521e72"
+    # the version revert is load-bearing: the stripped text alone is NOT the
+    # v1.1.0 row (same byte count, different version line)
+    assert len(stripped03) == 23563
+    assert hashlib.sha256(stripped03).hexdigest() != v11
+    recovered11 = stripped03.replace(b"version: 1.2.0", b"version: 1.1.0", 1)
+    assert len(recovered11) == 23563
+    assert hashlib.sha256(recovered11).hexdigest() == v11
+    # (d) chain step 3: from the recovered v1.1.0 row, strip the 2026-12-01
+    # block => 8,482 B / 79dfd220..., then revert
+    # "version: 1.1.0" -> "version: 1.0.0" => the base digest.
+    s01 = recovered11.find(b"<!-- BEGIN ADDED 2026-12-01")
+    assert s01 != -1, "the 2026-12-01 ADDED block is missing"
+    e01 = recovered11.find(b"<!-- END ADDED 2026-12-01", s01)
+    assert e01 != -1, "the 2026-12-01 ADDED block is unterminated"
+    eol01 = recovered11.find(b"\n", e01)
+    end01 = eol01 + 1 if eol01 != -1 else len(recovered11)
+    stripped01 = recovered11[:s01] + recovered11[end01:]
     inter = "79dfd220e1971c5d6f49647ac958c1600e2f87275f663be0927f37231def0029"
-    assert len(stripped) == 8482
-    assert hashlib.sha256(stripped).hexdigest() == inter
-    assert hashlib.sha256(stripped).hexdigest() != base
-    # (d) strip + revert == base digest
-    recovered = stripped.replace(b"version: 1.1.0", b"version: 1.0.0", 1)
-    assert hashlib.sha256(recovered).hexdigest() == base
+    assert len(stripped01) == 8482
+    assert hashlib.sha256(stripped01).hexdigest() == inter
+    assert hashlib.sha256(stripped01).hexdigest() != base
+    recovered_base = stripped01.replace(b"version: 1.1.0", b"version: 1.0.0", 1)
+    assert hashlib.sha256(recovered_base).hexdigest() == base
 
 
 # ─── discovery-timeout knob: bounded, overridable, fail-safe ────────────────
