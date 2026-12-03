@@ -19,11 +19,15 @@ What lives here
   §13.5 demands from day one (no-pick-foreclosed rule);
 * :class:`POKGateUnavailable` — the D2 fail-closed refusal
   (``pok_gate_unavailable`` with a ``reason`` discriminator:
-  ``timeout`` | ``unparsable`` | ``llm_error``) — garbage is NEVER
+  ``timeout`` | ``truncated`` | ``unparsable`` | ``llm_error``) — garbage is NEVER
   re-labelled ``pok_gate_reject``;
 * the purpose-bound ALIAS seam (T7.13 — ``POK_GATE_MODEL``, default
   the literal ``"quick"``; NEVER ``config.llm.model_quick``, which
   ``set_title_model_fallback`` silently rewrites to the GLOBAL model);
+* the EXPLICIT completion cap (M1 — ``POK_GATE_MAX_TOKENS``, default
+  1024, bounds [64, 8192]) — sent on every judge call; the provider
+  default is never relied on (a reasoning model otherwise fills
+  ``reasoning_content`` first and the answer is cut);
 * the MODE seam (T7.11 — ``stub`` is rule-based and PROD-FORCED to
   ``llm``; never a silent pass-through);
 * the FAMILY → template map (T7.4 — five families, each naming its
@@ -72,6 +76,7 @@ from .pok_gate_timeout_resolver import (
     GATE_MAX_RETRIES,
     GATE_WALL_CLOCK_CAP_S,
     get_gate_max_retries,
+    get_gate_max_tokens,
     get_gate_timeout_s,
     get_gate_wall_clock_cap_s,
 )
@@ -275,8 +280,8 @@ class GateVerdict:
     #: clause fired, ``"R-RET"`` when the lexical leg fired) — the
     #: shadow-evidence trace (gate-rules-r6-r7-amendment §3.1).
     rule_applied: str | None = None
-    #: The D2 discriminator — ``timeout`` | ``unparsable`` | ``llm_error``
-    #: — set only on an unavailable outcome.
+    #: The D2 discriminator — ``timeout`` | ``truncated`` | ``unparsable``
+    #: | ``llm_error`` — set only on an unavailable outcome.
     unavailable_reason: str | None = None
 
 
@@ -284,8 +289,9 @@ class POKGateUnavailable(Exception):
     """The D2 fail-closed refusal (``pok_gate_unavailable``).
 
     The gate NEVER answers "reject" when it could not judge. A
-    timeout, an unparsable payload and a provider error all surface as
-    this typed refusal with a ``reason`` discriminator — and the
+    timeout, a truncated (shape-limited) payload, an unparsable
+    payload and a provider error all surface as this typed refusal
+    with a ``reason`` discriminator — and the
     message contract is FIXED ("write NOT committed; not a judgement of
     your content; retry shortly"), because the caller must understand
     that NOTHING was decided about the content.
@@ -330,6 +336,13 @@ def resolve_gate_model(env: Mapping[str, str] | None = None) -> str:
     """
     src = env if env is not None else os.environ
     raw = (src.get(POK_GATE_MODEL_ENV) or "").strip()
+    # ALIAS LOUDNESS (M1, report only): the default literal "quick" is
+    # NOT in the live proxy alias catalogue observed by the commission
+    # (quick-group, quick-main, title, agentic-*, vision-*, ultimate-*,
+    # 9router-*, coding*, deepseek, grok-latest, minimax-fast,
+    # opendesign-flash) and routes to a reasoning-backed model; the
+    # alias choice belongs to the operator via POK_GATE_MODEL. No .env
+    # or default change here.
     return raw or POK_GATE_DEFAULT_MODEL
 
 
@@ -1075,6 +1088,7 @@ def _house_llm_call(
     timeout_s: float,
     wall_clock_cap_s: float,
     deadline: float | None = None,
+    shape_sink: dict | None = None,
 ) -> str:
     """ONE judge call through the house failover facade (T7.2).
 
@@ -1139,6 +1153,11 @@ def _house_llm_call(
         else time.monotonic() + float(wall_clock_cap_s)
     )
 
+    # The completion cap is resolved ONCE per house call (outside the
+    # factory closure) and passed EXPLICITLY — the provider default is
+    # NEVER relied on (M1).
+    max_tokens = get_gate_max_tokens()
+
     def _factory() -> str:
         url = current_failover_url() or base_url
         # THE PER-REQUEST TIMEOUT IS RE-DERIVED HERE, ON EVERY FACTORY
@@ -1163,14 +1182,43 @@ def _house_llm_call(
             messages=[{"role": "system", "content": _system_content},
                      {"role": "user", "content": _user_content}],
             temperature=0.0,
+            max_tokens=max_tokens,
         )
         choices = getattr(response, "choices", None) or []
         if not choices:
+            if shape_sink is not None:
+                shape_sink.update(
+                    {"model": model, "finish_reason": None, "content_len": 0, "reasoning_len": 0}
+                )
             raise ValueError("pok_gate_response_empty: no choices")
         message = getattr(choices[0], "message", None)
+        finish_reason = getattr(choices[0], "finish_reason", None)
+        reasoning_content = getattr(message, "reasoning_content", None)
         content = getattr(message, "content", None)
-        if not content:
-            raise ValueError("pok_gate_response_empty: empty content")
+        if shape_sink is not None:
+            shape_sink.update(
+                {
+                    "model": model,
+                    "finish_reason": finish_reason,
+                    "content_len": len(content or ""),
+                    "reasoning_len": len(reasoning_content or ""),
+                }
+            )
+        # SHAPE check FIRST: a non-empty PARTIAL JSON with
+        # finish_reason="length" is a shape problem, not a parse
+        # problem. ``truncated`` is intentionally NON-RETRYABLE: the
+        # same prompt+cap deterministically replays it.
+        if finish_reason == "length" or not content:
+            logger.warning(
+                "[pok_gate] judge shape failure: reason=truncated "
+                "alias=%s finish_reason=%r content_len=%d "
+                "reasoning_len=%d; POK_GATE_MODEL overrides the alias",
+                model,
+                finish_reason,
+                len(content or ""),
+                len(reasoning_content or ""),
+            )
+            raise POKGateUnavailable("truncated")
         return str(content)
 
     return str(
@@ -1620,6 +1668,9 @@ def _call_judge_with_retry(
         if remaining <= 0:
             raise POKGateUnavailable("timeout")
         budget = min(attempt_timeout, remaining)
+        # FRESH per attempt — attempt 2 must not inherit attempt 1's
+        # shape (the discriminator needs the shape of the failing call).
+        shape: dict = {}
         try:
             if llm_call is not None:
                 raw = llm_call(prompt)
@@ -1631,8 +1682,13 @@ def _call_judge_with_retry(
                     timeout_s=budget,
                     wall_clock_cap_s=max(remaining, 1.0),
                     deadline=deadline,
+                    shape_sink=shape,
                 )
-        except POKGateUnavailable:
+        except POKGateUnavailable as exc:
+            logger.warning(
+                "[pok_gate] judge unavailable (reason=%s) — not retried",
+                exc.reason,
+            )
             raise
         except TimeoutError as exc:
             last_reason = "timeout"
@@ -1642,19 +1698,30 @@ def _call_judge_with_retry(
         except Exception as exc:  # noqa: BLE001 — provider error → D2
             last_reason = "llm_error"
             logger.warning(
-                "[pok_gate] judge call failed (attempt %s): %s",
+                "[pok_gate] judge call failed (attempt %s): reason=%s exc=%s",
                 attempt + 1,
+                last_reason,
                 type(exc).__name__,
             )
             if attempt >= max_retries:
                 raise POKGateUnavailable("llm_error") from exc
             continue
         # A response arrived — an UNPARSABLE answer is retryable (the
-        # attestation judge's incident-98b59dd7 semantics).
+        # attestation judge's incident-98b59dd7 semantics). ``truncated``
+        # is NOT retryable: it never reaches here (it raises inside the
+        # factory and is re-raised by the branch above).
         try:
             parse_verdict_payload(raw)
         except POKGateUnavailable:
             last_reason = "unparsable"
+            logger.warning(
+                "[pok_gate] judge answer unparsable: alias=%s "
+                "finish_reason=%r content_len=%d reasoning_len=%d",
+                shape.get("model", model),
+                shape.get("finish_reason"),
+                shape.get("content_len", 0),
+                shape.get("reasoning_len", 0),
+            )
             if attempt >= max_retries:
                 raise
             continue

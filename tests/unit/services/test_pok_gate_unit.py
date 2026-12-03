@@ -21,6 +21,7 @@ rows, and every exercise runs on synthetic fixtures.
 
 from __future__ import annotations
 
+import logging
 import time
 
 import pytest
@@ -51,15 +52,20 @@ from daemon.services.pok_gate import (
     resolve_gate_mode,
 )
 from daemon.services.pok_gate_timeout_resolver import (
+    DEFAULT_GATE_MAX_TOKENS,
     DEFAULT_GATE_TIMEOUT_S,
     DEFAULT_GATE_WALL_CLOCK_S,
     GATE_MAX_RETRIES,
     GATE_WALL_CLOCK_CAP_S,
+    MAX_GATE_MAX_TOKENS,
     MAX_GATE_TIMEOUT_S,
     MAX_GATE_WALL_CLOCK_S,
+    MIN_GATE_MAX_TOKENS,
     MIN_GATE_TIMEOUT_S,
     MIN_GATE_WALL_CLOCK_S,
+    POK_GATE_MAX_TOKENS_ENV,
     POK_GATE_WALL_CLOCK_S_ENV,
+    get_gate_max_tokens,
     get_gate_timeout_s,
     get_gate_wall_clock_cap_s,
     reset_gate_timeout_resolver_for_tests,
@@ -746,6 +752,7 @@ def _install_fake_judge(
         timeout_s,
         wall_clock_cap_s,
         deadline=None,
+        shape_sink=None,
     ):
         calls.append(
             {
@@ -1853,3 +1860,245 @@ class TestPendingGateStore:
         assert classify_answer("maybe later") is None
         assert classify_answer("") is None
         assert classify_answer(None) is None
+
+
+class TestJudgeCompletionCap:
+    """M1 — explicit completion cap + typed ``truncated`` reason + shape log."""
+
+    _FAKE_LLM_CONFIG = {"api_key": "k", "base_url": "http://127.0.0.1:9"}
+
+    def setup_method(self) -> None:
+        import os
+
+        for var in (
+            "ENSEMBLE_POK_GATE_TIMEOUT_S",
+            "ENSEMBLE_POK_GATE_WALL_CLOCK_S",
+            "POK_GATE_MAX_TOKENS",
+        ):
+            os.environ.pop(var, None)
+        reset_gate_timeout_resolver_for_tests()
+
+    def teardown_method(self) -> None:
+        import os
+
+        for var in (
+            "ENSEMBLE_POK_GATE_TIMEOUT_S",
+            "ENSEMBLE_POK_GATE_WALL_CLOCK_S",
+            "POK_GATE_MAX_TOKENS",
+        ):
+            os.environ.pop(var, None)
+        reset_gate_timeout_resolver_for_tests()
+
+    @staticmethod
+    def _judge_once(monkeypatch, state, recorded, **overrides):
+        import sys
+        import types
+
+        class _Completions:
+            def create(self, **kwargs):
+                recorded.append(dict(kwargs))
+                msg = type(
+                    "_M",
+                    (),
+                    {
+                        "content": state.get("content"),
+                        "reasoning_content": state.get("reasoning_content"),
+                    },
+                )()
+                choice = type(
+                    "_C",
+                    (),
+                    {
+                        "message": msg,
+                        "finish_reason": state.get("finish_reason", "stop"),
+                    },
+                )()
+                resp = type("_R", (), {"choices": [choice]})()
+                return resp
+
+        class _Chat:
+            completions = _Completions()
+
+        class _Client:
+            chat = _Chat()
+
+            def __init__(self, **kwargs):
+                pass
+
+        fake_openai = types.ModuleType("openai")
+        fake_openai.OpenAI = _Client
+        monkeypatch.setitem(sys.modules, "openai", fake_openai)
+
+        from daemon.services import llm_failover
+        from tenacity import wait_none
+
+        monkeypatch.setattr(
+            llm_failover, "wait_exponential_jitter", lambda: wait_none()
+        )
+
+        from daemon.services.pok_gate import judge_pok_write
+
+        kwargs = dict(
+            project_id=PROJECT,
+            project_name="proj",
+            slug="s",
+            body="a well formed operating fact",
+            reason="the operational invariant",
+            rows=[],
+            mode="llm",
+            llm_config=TestJudgeCompletionCap._FAKE_LLM_CONFIG,
+            is_production=False,
+        )
+        kwargs.update(overrides)
+        return judge_pok_write(**kwargs)
+
+    def test_a_null_content_length_finish_is_truncated_not_unparsable(
+        self, monkeypatch
+    ) -> None:
+        state = {"content": None, "finish_reason": "length", "reasoning_content": None}
+        recorded: list[dict] = []
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once(monkeypatch, state, recorded)
+        assert excinfo.value.reason == "truncated"
+        assert len(recorded) == 1
+        assert recorded[0]["max_tokens"] == get_gate_max_tokens()
+
+    def test_a_partial_json_length_finish_is_truncated_not_unparsable(
+        self, monkeypatch
+    ) -> None:
+        state = {
+            "content": '{"verdict":"ACCEPT",',
+            "finish_reason": "length",
+            "reasoning_content": None,
+        }
+        recorded: list[dict] = []
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once(monkeypatch, state, recorded)
+        assert excinfo.value.reason == "truncated"
+        assert len(recorded) == 1
+
+    def test_a_valid_json_answer_still_parses(self, monkeypatch) -> None:
+        state = {
+            "content": _judge_payload(),
+            "finish_reason": "stop",
+            "reasoning_content": None,
+        }
+        recorded: list[dict] = []
+        verdict = self._judge_once(monkeypatch, state, recorded)
+        assert verdict.verdict == "ACCEPT"
+        assert len(recorded) == 1
+        assert recorded[0]["max_tokens"] == get_gate_max_tokens()
+
+    def test_the_cap_default_is_1024_and_the_env_override_is_honoured(
+        self, monkeypatch
+    ) -> None:
+        import os
+
+        reset_gate_timeout_resolver_for_tests()
+        assert get_gate_max_tokens() == 1024
+        os.environ["POK_GATE_MAX_TOKENS"] = "2048"
+        reset_gate_timeout_resolver_for_tests()
+        try:
+            assert get_gate_max_tokens() == 2048
+        finally:
+            os.environ.pop("POK_GATE_MAX_TOKENS", None)
+            reset_gate_timeout_resolver_for_tests()
+
+    def test_an_invalid_cap_fails_open_to_the_default_with_a_warn(
+        self, monkeypatch, caplog
+    ) -> None:
+        import os
+
+        for bad in ("abc", "0"):
+            os.environ["POK_GATE_MAX_TOKENS"] = bad
+            reset_gate_timeout_resolver_for_tests()
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                val = get_gate_max_tokens()
+            assert val == DEFAULT_GATE_MAX_TOKENS == 1024
+            assert any(r.levelno >= logging.WARNING for r in caplog.records)
+            os.environ.pop("POK_GATE_MAX_TOKENS", None)
+            reset_gate_timeout_resolver_for_tests()
+
+    def test_the_cap_clamps_below_and_above_its_bounds(
+        self, monkeypatch, caplog
+    ) -> None:
+        import os
+
+        os.environ["POK_GATE_MAX_TOKENS"] = "1"
+        reset_gate_timeout_resolver_for_tests()
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            low = get_gate_max_tokens()
+        assert low == MIN_GATE_MAX_TOKENS == 64
+        assert any(r.levelno >= logging.WARNING for r in caplog.records)
+
+        os.environ.pop("POK_GATE_MAX_TOKENS", None)
+        reset_gate_timeout_resolver_for_tests()
+
+        os.environ["POK_GATE_MAX_TOKENS"] = "999999"
+        reset_gate_timeout_resolver_for_tests()
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            high = get_gate_max_tokens()
+        assert high == MAX_GATE_MAX_TOKENS == 8192
+        assert any(r.levelno >= logging.WARNING for r in caplog.records)
+
+        os.environ.pop("POK_GATE_MAX_TOKENS", None)
+        reset_gate_timeout_resolver_for_tests()
+
+    def test_the_shape_warning_carries_lengths_and_the_alias_never_the_content(
+        self, monkeypatch, caplog
+    ) -> None:
+        sentinel_content = "CONTENT_SENTINEL_XYZ_123"
+        sentinel_reasoning = "REASONING_SENTINEL_ABC_456"
+        state = {
+            "content": sentinel_content,
+            "finish_reason": "length",
+            "reasoning_content": sentinel_reasoning,
+        }
+        recorded: list[dict] = []
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(POKGateUnavailable):
+                self._judge_once(monkeypatch, state, recorded)
+        joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert "quick" in joined  # alias string
+        assert str(len(sentinel_content)) in joined
+        assert str(len(sentinel_reasoning)) in joined
+        assert sentinel_content not in joined
+        assert sentinel_reasoning not in joined
+        # alias override hint
+        assert "POK_GATE_MODEL" in joined
+
+    def test_an_unparsable_answer_logs_the_shape_and_stays_unparsable(
+        self, monkeypatch, caplog
+    ) -> None:
+        # A well-formed-length JSON payload that violates the contract:
+        # family is null (the known violation). finish_reason="stop".
+        bad_payload = '{"verdict": "ACCEPT", "family": null, "explanation": "x", "confidence": 0.9}'
+        state = {
+            "content": bad_payload,
+            "finish_reason": "stop",
+            "reasoning_content": "",
+        }
+        recorded: list[dict] = []
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(POKGateUnavailable) as excinfo:
+                self._judge_once(monkeypatch, state, recorded)
+        assert excinfo.value.reason == "unparsable"
+        # unparsable IS retryable => 2 create calls
+        assert len(recorded) == 2
+        joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert "judge answer unparsable" in joined
+        assert "finish_reason='stop'" in joined or 'finish_reason="stop"' in joined
+        # content_len > 0
+        assert "content_len=" in joined
+        assert "content_len=0" not in joined
+        # alias string present
+        assert "quick" in joined
+        # content body does not appear
+        assert bad_payload not in joined
+        # reasoning_len >= 0 (just ensure a reasoning_len field present)
+        assert "reasoning_len=" in joined

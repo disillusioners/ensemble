@@ -1,6 +1,6 @@
 [project]
 name = "ensemble"
-version = "0.32.10"
+version = "0.32.14"
 description = "Agents Ensemble - Multi-Agent AI Daemon"
 license = "AGPL-3.0-only"
 readme = "README.md"
@@ -106,3 +106,6 @@ addopts = "-m 'not integration and not postgres and not slow and not conformance
 asyncio_mode = "auto"
 timeout = 30
 timeout_method = "thread"
+# Documents pytest's existing defaults ("3" and "all", tmpdir.py:228/:238) - NOT a behaviour change; count is a string because the option is declared type="string" ([tool.pytest.ini_options] values are stringified at load, findpaths.py make_scalar) and int()-coerced on read (tmpdir.py:89).
+tmp_path_retention_count = "3"
+tmp_path_retention_policy = "all"

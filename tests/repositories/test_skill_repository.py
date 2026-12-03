@@ -2004,3 +2004,56 @@ class TestGetActiveVariantWorksWithPhase2Fields:
         assert active is not None
         assert active.name == "active-one"
         assert active.auto_load is True
+
+# =============================================================================
+# SkillRepository.next_generation — allocation-shape tests (2026-12-03)
+# =============================================================================
+
+
+class TestNextGeneration:
+    """``next_generation`` = ``max(generation) + 1`` over the family
+    tuple ``(project_id, name)``, ``0`` for an empty family.
+
+    The three cases below pin the shapes the corrective path RELIES on
+    but which no test covered before: the empty-family floor, per-
+    project isolation (the constraint carries ``project_id``, so a
+    same-name family in another project must NOT move this family's
+    max), and the ``project_id=None`` global family.
+    """
+
+    def test_empty_family_allocates_generation_zero(self, skill_repo, project_id):
+        """No rows for ``(project_id, name)`` → the first row starts at 0."""
+        assert skill_repo.next_generation(project_id, "brand-new") == 0
+
+    def test_cross_project_isolation_does_not_bleed(
+        self, skill_repo, project_id, other_project_id
+    ):
+        """Project A max 2, project B max 7 (same name) → A returns 3,
+        never 8: the aggregate is scoped to the constraint's
+        ``project_id``."""
+        for generation in (0, 1, 2):
+            _make_skill(
+                skill_repo, project_id, "isolated", generation=generation
+            )
+        for generation in (0, 3, 7):
+            _make_skill(
+                skill_repo, other_project_id, "isolated", generation=generation
+            )
+
+        assert skill_repo.next_generation(project_id, "isolated") == 3
+        assert skill_repo.next_generation(other_project_id, "isolated") == 8
+
+    def test_null_project_family_is_coherent_and_isolated(
+        self, skill_repo, project_id
+    ):
+        """``project_id=None`` allocates above ITS OWN max (NULL family)
+        and does not bleed into a named project's family."""
+        for generation in (0, 4):
+            _make_skill(skill_repo, None, "global-skill", generation=generation)
+        for generation in (0, 1, 2):
+            _make_skill(
+                skill_repo, project_id, "global-skill", generation=generation
+            )
+
+        assert skill_repo.next_generation(None, "global-skill") == 5
+        assert skill_repo.next_generation(project_id, "global-skill") == 3

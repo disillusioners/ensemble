@@ -137,4 +137,98 @@ fi
 # 3. Run the venv pytest with the supplied args. The cwd must stay
 #    inside the repo so pytest discovers pyproject.toml.
 cd "$(dirname "$0")/.."
+
+# Stale pytest-lock sweep (disk-levers-stage module A, 2026-12-03).
+#
+# pytest guards each numbered tmp dir with <root>/pytest-<n>/.lock whose
+# content is exactly str(pid) written with NO newline via O_EXCL
+# (_pytest/pathlib.py:246 create_cleanup_lock, :255-256 the pid write,
+# :69-70 get_lock_path -> the lock lives INSIDE the numbered dir). The
+# lock is removed by an atexit hook (pathlib.py:263
+# register_cleanup_lock_removal), so a SIGKILLed run leaks its lock and
+# pins its numbered dir indefinitely. pytest's own retention pruner
+# NEVER reads that PID: ensure_deletable (pathlib.py:310-336) judges a
+# lock dead purely by MTIME age (LOCK_TIMEOUT = 60*60*24*3 = 3 days,
+# pathlib.py:46), and cleanup_candidates (pathlib.py:344-354) prunes
+# toward keep-3 (tmpdir.py reads tmp_path_retention_count at :89 /
+# policy at :95; defaults "3" at :228 and "all" at :238). A pile of
+# killed runs therefore blocks keep-3 pruning for 3 days per leak.
+#
+# This sweep, immediately before exec: for each numbered dir carrying a
+# lock whose PID is provably DEAD, remove ONLY that .lock file. pytest's
+# own keep-3 retention then prunes the leaked run roots at session exit
+# (make_numbered_dir_with_cleanup, pathlib.py:377-402, registers the
+# prune via atexit :398). We NEVER delete a directory, NEVER touch
+# garbage-*, pytest-current, or any other entry. A lock whose content is
+# not strictly a decimal PID is treated as foreign/corrupt and skipped
+# (pytest writes exactly str(pid), no newline; first-token parsing would
+# accept garbage, so the WHOLE trimmed content must match ^[1-9][0-9]*$).
+# Liveness is proven via /proc/<pid> EXISTENCE (not kill -0): kill -0
+# conflates EPERM (live but not ours, e.g. PID 1) with ESRCH (gone) and
+# would delete live locks (tester F2). /proc/<pid> is present for any
+# live process regardless of owner, so present => alive => skip; absent
+# => provably gone. With no procfs, liveness cannot be proven => skip
+# (conservative). A recycled live PID => /proc/<pid> present => skip.
+# A dead-PID lock is additionally skipped when ANY live process still
+# holds the dir as cwd or exe via /proc (bounded one pass, error-tolerant;
+# this can only ADD a skip, never authorise a deletion). The sweep runs
+# under set -euo pipefail, prints NOTHING on a
+# clean run, one short stderr line per removal, one warning line on an
+# error, and NEVER aborts the run or changes the exit code.
+pytest_sweep_stale_locks() {
+    local root="${PYTEST_STALE_LOCK_ROOT:-/tmp/pytest-of-nea}"
+    local dir base lock pid entry link target
+    local in_use=0
+    local -a dirs=()
+    [ -d "$root" ] || return 0
+    [ -r "$root" ] || return 0
+    local nullglob_restore
+    nullglob_restore="$(shopt -p nullglob)" || true
+    shopt -s nullglob
+    dirs=( "$root"/pytest-* )
+    eval "$nullglob_restore"
+    for dir in "${dirs[@]}"; do
+        base="${dir##*/}"
+        [ -d "$dir" ] || continue
+        [[ "$base" =~ ^pytest-[0-9]+$ ]] || continue
+        [ -L "$dir" ] && continue
+        lock="$dir/.lock"
+        [ -f "$lock" ] || continue
+        [ -r "$lock" ] || continue
+        pid="$(cat -- "$lock" 2>/dev/null)" || true
+        while [ -n "$pid" ] && [[ "$pid" == *[[:space:]] ]]; do
+            pid="${pid%?}"
+        done
+        [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+        # Primary, provable liveness: /proc/<pid> existence. Absent => gone.
+        if [ -d /proc/self ]; then
+            if [ -d "/proc/$pid" ]; then
+                continue
+            fi
+        else
+            # No procfs => cannot prove death => conservative skip.
+            continue
+        fi
+        in_use=0
+        for entry in /proc/[0-9]*; do
+            [ -d "$entry" ] || continue
+            for link in "$entry/cwd" "$entry/exe"; do
+                target="$(readlink -- "$link" 2>/dev/null)" || true
+                if [ -n "$target" ] && { [ "$target" = "$dir" ] || [[ "$target" == "$dir"/* ]]; }; then
+                    in_use=1
+                fi
+            done
+            [ "$in_use" -eq 0 ] || break
+        done
+        [ "$in_use" -eq 0 ] || continue
+        if rm -f -- "$lock" 2>/dev/null; then
+            echo "pytest-stale-lock: removed dead-PID lock $lock (pid $pid)" >&2
+        else
+            echo "pytest-stale-lock: WARNING: failed to remove $lock, continuing" >&2
+        fi
+    done
+    return 0
+}
+pytest_sweep_stale_locks || echo "pytest-stale-lock: WARNING: sweep aborted early, continuing" >&2
+
 exec .venv/bin/pytest "$@"

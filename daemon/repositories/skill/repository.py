@@ -403,6 +403,74 @@ class SkillRepository:
             )
             return list(session.exec(stmt))
 
+    def next_generation(
+        self,
+        project_id: Optional[str],
+        name: str,
+    ) -> int:
+        """The next FREE generation slot for ``(project_id, name)``.
+
+        Allocates strictly ABOVE the highest generation the family
+        already holds, so a caller minting a new generation of a name
+        can never collide with the UNIQUE constraint
+        ``uq_skills_project_name_gen`` =
+        ``UNIQUE(project_id, name, generation)``
+        (``daemon/repositories/skill/models.py:149-154``).
+
+        Scope — EXACTLY the constraint's tuple
+        --------------------------------------
+        The read is ``Skill.project_id == project_id AND
+        Skill.name == name``: one family, one project. A same-NAME
+        family in a DIFFERENT project is INVISIBLE here and can never
+        collide with this one — the constraint carries ``project_id``,
+        so generations are allocated per project. A caller that
+        assumes "generation 3 of name X" is globally unique is wrong;
+        it is unique only inside its project.
+
+        ``project_id=None``
+        -------------------
+        SQLAlchemy renders ``project_id == None`` as ``IS NULL`` (the
+        same semantics :meth:`list_by_name` documents for its "None
+        matches the global rows"). Note that NULLs are DISTINCT in a
+        UNIQUE index (see the model docstring, ``models.py:44-49``):
+        for ``project_id IS NULL`` the database does NOT enforce the
+        constraint at all, so several global rows may share a
+        generation. The helper still allocates strictly above the
+        observed max, which is safe (collision-free) there too — it
+        simply is not the only safe allocation.
+
+        Any status, any ``is_active``
+        -----------------------------
+        The aggregate counts EVERY row of the family — active,
+        ``ab_testing``, and deactivated/superseded alike. A retired
+        row still HOLDS its generation slot: the UNIQUE constraint
+        does not care about ``is_active``, so filtering it out here
+        would hand back a generation that is already taken.
+
+        Args:
+            project_id: Owning project ID, or ``None`` for the global
+                family (see above).
+            name: Skill name.
+
+        Returns:
+            ``max(generation) + 1`` over the family's rows; ``0`` when
+            the family has NO rows (the ``generation=0`` start, which
+            is what the DERIVED and CAPTURED creation sites write for
+            a brand-new name).
+        """
+        with Session(self.engine) as session:
+            stmt = (
+                select(func.max(col(Skill.generation)))
+                .select_from(Skill)
+                .where(Skill.project_id == project_id)
+                .where(Skill.name == name)
+            )
+            observed = session.exec(stmt).one()
+        if observed is None:
+            # Empty family — the first row of a name starts at 0.
+            return 0
+        return int(observed) + 1
+
     def list(
         self,
         project_id: Optional[str] = None,
