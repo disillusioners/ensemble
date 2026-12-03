@@ -80,7 +80,7 @@ verified; three were re-typed by verification):
 
 | # | Instance | Verified subtype | What verification found |
 |---|---|---|---|
-| 1 | `pok_gate.semantic_enforcement` | **S-OFF** (confirmed) | The branch **is reached** and the value **is load-bearing** — `pok.py:237` → `:1544` → `:957` → `pok_gate.py` advisory → **`pok_service.py:844`** returns `(None, verdict)`. The subtype does **not** flip to S-UNREACHABLE. |
+| 1 | `pok_gate.semantic_enforcement` | **S-OFF** (confirmed) | The branch **is reached** and the value **is load-bearing** — `pok.py:237` → `:1544` → `:957` → `pok_gate.py` advisory → **`pok_service.py:847`** returns `(None, verdict)` (the SHADOW advisory early return; its block starts at `:844`). The subtype does **not** flip to S-UNREACHABLE. |
 | 2 | `limits.metrics_enabled` | **S-OFF, RE-TYPED** | **NOT a door gate** — it is the census/exposition **collection** gate; only **F24** ANDs it. Three behavioural sites only. |
 | 3 | "skill-keeper lacks `skill_injection` ⇒ A/B unreachable" | **S-OFF**, and the **stated mechanism is REFUTED** | `skill_injection` is a top-level `AgentMetadata` **bool** (`daemon/registry.py:377-380`), **not a tool**, in **zero** `tools.allow` lists across all 55 meta files (present 34 / true 15). The A/B machinery is **fully wired**; the real gate is the Tier-3 lane kill-switch `ENSEMBLE_SKILL_EVOLUTION_ENABLED` (default False). |
 | 4 | POK embedding mint hook | **S-UNCALLED** (confirmed) | `ensure_embedding` (`pok_service.py:1498`) — **zero callers**; the primitives exist unwired. |
@@ -141,7 +141,7 @@ stale-snapshot-survives-restart) and the rule it names.
 
 **TWO SUBJECTS, NOT ONE PREDICATE.** **(1) ENGINE liveness** reads the engine's **own** substrate —
 `engine_runs` freshness + outcome, through the **already-shipped** `GET /api/engine/jobs/{job_id}`
-(`daemon/routers/engine.py:270-329`, mounted `daemon/api.py:7329-7331`); that ledger is the **RECEIPT** and
+(`daemon/routers/engine.py:270-329`, mounted `daemon/api.py:7334-7336` — the import + `api_router.include_router(engine_router)`); that ledger is the **RECEIPT** and
 exists for exactly this. **(2) INSTANCE/MISSION liveness** reads the `instances` row's status + the mission's
 own state. **The front-door rule scopes to (2).** Without the non-substitution clause a fresh `engine_runs` row
 masks a **PAUSED** consumer — the watchdog defect reborn.
@@ -438,7 +438,7 @@ one (`:820`) was established.
 | The UNKNOWN rule is enforced by test | `G2.4` |
 | The sink costs the hot path nothing measurable (p99 Δ ≤ 5%) | `G3.2` |
 | The ALTER costs **no new writes** | `G4.4` |
-| The join answers on `(instance_id, slug, injected_at)` | `G4.3` |
+| The join answers on **`(instance_id, candidate_slug, created_at)`** — the REAL key (`injected_at` does not exist; G4.3 flags the trap) | `G4.3` |
 | The counting spy proves **ZERO** executor invocations under the shipped posture | `G5.18` |
 | The tick writes **zero** rows when the engine is disabled | P5 D5.15 |
 | No two consumers in flight under a simulated race | P5 §10 |
