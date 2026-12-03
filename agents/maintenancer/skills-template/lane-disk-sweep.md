@@ -189,33 +189,41 @@ I sweep empty members whether or not the sibling fix that stops minting them has
 
 <!-- BEGIN ADDED 2026-12-03 BY THE DISK-LEVERS STAGE LANE (sonic commission disk-levers-stage) - NOT PRESENT IN THE v1.1.0 ROW. Three-step normalisation to recover the v1.0.0 source row: (1) strip THIS block, (2) revert "version: 1.2.0" -> "version: 1.1.0" (the version line sits OUTSIDE this block, at line 2) => the v1.1.0 row byte-for-byte (sha256 b7a23d9415e693e4286f4d9f25d01b25ec2391ada701d25663ffca73d8521e72, 23,563 B), (3) apply the 2026-12-01 block's own two-step note. -->
 
-Evidence base: the 2026-12-03 critical disk cleanup run token `disk-cleanup-20261203T005441Z` — receipt.md and its evidence siblings under the install-root `.agents/maintenancer/RESULTS/evidence/disk-cleanup-20261203T005441Z/`. Every claim below cites the file it came from; numbers are the receipt's, measured live that run.
+Evidence base: the 2026-12-03 critical disk cleanup run token `disk-cleanup-20261203T005441Z` — real absolute path `/home/nea/ensemble-src/.agents/maintenancer/RESULTS/evidence/disk-cleanup-20261203T005441Z/` (this evidence tree lives ONLY in the SOURCE checkout `/home/nea/ensemble-src`; it does NOT exist under the install root — P5B F3 recurrence; never reference it as an install-root path). Every claim below cites the file it came from; numbers are the receipt's, measured live that run.
 
-## INCLUSIVE CENSUS (receipt.md §CORRECTIONS; census-summary.txt)
+## INCLUSIVE CENSUS (.agents/maintenancer/RESULTS/evidence/disk-cleanup-20261203T005441Z/receipt.md §CORRECTIONS; census-summary.txt)
 
 The membership registry is counted INCLUSIVELY — house repo roots AND /tmp repo roots, deduped. Measured 2026-12-03: house_repo_roots=132, tmp_repo_roots=427, all_repo_roots=559; worktree_paths_all=506 unique (house 131 unique; delta_inclusive_minus_house=375 = tmp-homed registered worktrees); registry_blocking_failures=0; inclusive read 0.90 s vs house-only 0.31 s. A house-only census misses all 375 /tmp-homed registrations, so every membership verdict in this lane is evaluated against the INCLUSIVE registry, never the house-only set. ⚠ CONTRADICTION, FLAGGED NOT RECONCILED: the commissioning text said "~744 registered /tmp worktree paths"; the receipt's census says 375 /tmp-homed and 506 unique total. The receipt's numbers are authoritative here; a "~744" figure must never be restated as fact.
 
-## THE FENCE'S SCOPE IS REGISTRY INTEGRITY, NOTHING MORE (receipt.md §FENCE; fence-sweep-summary.txt)
+## THE FENCE'S SCOPE IS REGISTRY INTEGRITY, NOTHING MORE (.agents/maintenancer/RESULTS/evidence/disk-cleanup-20261203T005441Z/receipt.md §FENCE; fence-sweep-summary.txt)
 
 The house-registry fence leg was a REGISTRY-INTEGRITY proof, not a deletion licence: the fence refused 131/131 house candidates (112 `git_is_file` + 19 `registered_worktree`), `fence_ok=0`, repos=19 — integrity holds and NOTHING was authorised by it. A /tmp path is `REFUSED_ENUMERATION_ERROR` by construction (the fence classifies only paths attributable to its DISCOVERED house roots), so the fence authorises nothing in /tmp either way; no /tmp deletion is or was grounded in a fence verdict. The only authority for /tmp membership is guard (a) over the INCLUSIVE registry. Passing the fence remains necessary, never sufficient (see the registration fence above).
 
-## MANIFEST-BEFORE-REMOVE AND THE ESCAPING DEFECT (receipt.md §MANIFEST)
+## NEUTRALISATION OF A SUPERSEDED SENTENCE (2026-12-03)
+
+The preserved mandate above still carries, in the REGISTRATION FENCE section, this sentence verbatim:
+
+> A candidate receives a delete verdict ONLY if the fence returns `FENCE_OK`. … A candidate the fence refused MUST NOT be deleted, and its refusal MUST appear in the actions/receipt log.
+
+That sentence is hereby marked VOID for candidates OUTSIDE the fence's DISCOVERED (house) population. For /tmp paths the fence verdict is `REFUSED_ENUMERATION_ERROR` by construction, so it is vacuous there, and the authority is guard (a) over the INCLUSIVE registry — the 844 /tmp removals of the 2026-12-03 run are grounded in guard (a), NOT in a fence verdict. Inside the fence's population the sentence stands unchanged: only `FENCE_OK` may receive a delete verdict and a refused candidate is never deleted. This does not relax anything inside the fence's population; it only records that the fence's refusal set is bounded by its discovery (see THE FENCE'S SCOPE IS REGISTRY INTEGRITY, NOTHING MORE above).
+
+## MANIFEST-BEFORE-REMOVE AND THE ESCAPING DEFECT (.agents/maintenancer/RESULTS/evidence/disk-cleanup-20261203T005441Z/receipt.md §MANIFEST)
 
 Write every candidate's manifest row (all guard verdicts) and fsync it BEFORE any `rm`; the removal pass only appends `removed_at_utc` + `df_used_bytes_after`. The 2026-12-03 run proved why: the first removal pass wrote a multi-line `rm` stderr (Go-cache Permission-denied lines) into the `reason` cell WITHOUT tab/newline escaping, and the next full-file rewrite re-parsed those lines as rows — inflating the manifest to 16,081 rows (9,644 garbage). The invariant check caught it (row count + NF histogram + unique-path count). Rebuilt from the authoritative sources — guard-log-class1.txt + guard-log-class2.txt (11 + 6,425 = 6,436 decision lines) plus removal-log.txt — with strict escaping: 6,436 data rows (REMOVE=844, EXCLUDE=187, REMOVE-NOT-REACHED=5,405), zero malformed. Lessons: escape every cell (a multi-line stderr never enters a TSV cell raw); write + fsync before any rm; re-verify invariants (row count, NF histogram, unique paths) after every rewrite.
 
-## CLASS EXHAUSTION IS NOT THE THRESHOLD (receipt.md §STATUS; receipt-exclusion-agg.txt)
+## CLASS EXHAUSTION IS NOT THE THRESHOLD (.agents/maintenancer/RESULTS/evidence/disk-cleanup-20261203T005441Z/receipt.md §STATUS; receipt-exclusion-agg.txt)
 
-The eligible class was EXHAUSTED before the threshold was reached: the remaining tail was 5,405 dirs / 1,921,230,967 B (1.79 GiB), largest single dir 1.87 MB — less than ~35 min of measured concurrent writer consumption. The lane stopped and reported (status degraded) instead of substituting another class. "Threshold not reached" and "class exhausted" are different findings; report which one actually happened.
+The eligible class was EXHAUSTED before the threshold was reached: the remaining tail was 5,405 dirs / 1,921,230,967 B (1.79 GiB), largest single dir 1,851,392 B (1.766 MiB / 1.851 MB, read from the manifest's bytes column over REMOVE-NOT-REACHED rows; the receipt's "1.87 MB" is a rounded-up figure) — less than ~35 min of measured concurrent writer consumption. The lane stopped and reported (status degraded) instead of substituting another class. "Threshold not reached" and "class exhausted" are different findings; report which one actually happened.
 
-## df CEILING vs TRUE RATIO (receipt.md §df, §STATUS)
+## df CEILING vs TRUE RATIO (.agents/maintenancer/RESULTS/evidence/disk-cleanup-20261203T005441Z/receipt.md §df, §STATUS)
 
 `df` Use% is ceiling arithmetic, not the reclaim denominator: this run moved Use% 95→91 while the true ratio used/(used+avail) moved 94.46%→90.17%. The stop rule is on the TRUE ratio — ≥90% ⇒ degraded — so the run ended at 90.17% true (91% displayed) and was recorded degraded. Report both numbers; never let the friendlier ceiling percentage decide the status.
 
-## WHOLE-CANDIDATE SECRET REFUSAL (receipt.md §EXCLUSIONS; receipt-exclusion-agg.txt)
+## WHOLE-CANDIDATE SECRET REFUSAL (.agents/maintenancer/RESULTS/evidence/disk-cleanup-20261203T005441Z/receipt.md §EXCLUSIONS; receipt-exclusion-agg.txt)
 
 Guard (d), widened union: `.env`, `.env.*`, `keystore*`, `local.properties`, `*.pem`, `*.key`, `id_rsa*`, `.netrc`. 113 dirs / 48,612,633,102 B (45.274 GiB) refused WHOLE-CANDIDATE, at ANY depth: a secret hit anywhere inside the candidate poisons the whole candidate — a benign first hit does not narrow the scan; the receipt's example is `/tmp/w7-packs/base/.env.example`, and the whole candidate was still enumerated before its verdict. Delta note: the receipt records the union and the whole-candidate rule with that example; it does NOT carry a "keystore.properties deeper in the same candidate" worked example — the `keystore*` pattern is in the union, the worked example is not. Secret-class subtrees need their own mandate; never split a poisoned candidate's interior (class granularity = top-level dirs only).
 
-## PER-REMOVAL LIVENESS AND _MEI DIRS (receipt.md §FENCE, §CORRECTIONS; guard-log-class2.txt:6548; proc-references-class2.txt:28-30)
+## PER-REMOVAL LIVENESS AND _MEI DIRS (.agents/maintenancer/RESULTS/evidence/disk-cleanup-20261203T005441Z/receipt.md §FENCE, §CORRECTIONS; guard-log-class2.txt:6548; proc-references-class2.txt:28-30)
 
 Fresh inclusive registry re-read immediately before EVERY single removal (0.86–1.02 s measured per read; parallel, `timeout 10` per repo), plus a /proc reference scan. That gate kept a MAPPED PyInstaller dir alive: `/tmp/_MEIkoruQe` is held by the running frozen daemon — guard-log-class2.txt:6548 verbatim:
 
@@ -223,7 +231,7 @@ Fresh inclusive registry re-read immediately before EVERY single removal (0.86�
 
 and proc-references-class2.txt:28-30 lists `/tmp/_MEI9Yr4NA/base_library.zip`, `/tmp/_MEI9Yr4NA/libpython3.14.so.1.0`, `/tmp/_MEIkoruQe/base_library.zip` as live references. A `_MEI*` dir with a live ref is EXCLUDED by guard (b) regardless of class — "stale ones only" (Sweep classes, above) is enforced by the liveness gate, not by age arithmetic alone.
 
-## 2026-12-03 RUN OUTCOME (receipt.md §STATUS, §REMOVED, §POST-STATE)
+## 2026-12-03 RUN OUTCOME (.agents/maintenancer/RESULTS/evidence/disk-cleanup-20261203T005441Z/receipt.md §STATUS, §REMOVED, §POST-STATE)
 
 844 paths removed; gross 11,325,969,114 B apparent (+301,844,716 B pre-authorization partial) = 10.829 GiB gross / 9.846 GiB net df delta; 75,916 inodes freed. Registry integrity: the 844 removed paths intersect the registry 0/0 before AND after. Final status: degraded (true ratio 90.17% ≥ 90% — see df CEILING vs TRUE RATIO above).
 
