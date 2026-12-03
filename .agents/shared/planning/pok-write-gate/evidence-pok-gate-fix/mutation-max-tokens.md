@@ -59,3 +59,17 @@ Removing the kwarg leaves the `truncated` reason path intact (the shape check
 `finish_reason == "length" or not content` still raises `POKGateUnavailable("truncated")`),
 so only the `max_tokens` assertion reddens — that is what makes the completion-cap
 pin, not the reason pin, load-bearing.
+## Re-run on the merged tree (2026-12-03)
+
+Merged tip: `b6b448818` (M1 shape-log revision landed). The M1 revision added
+the per-attempt shape thread + the unparsable shape-log WARNING and one new unit
+pin (`test_an_unparsable_answer_logs_the_shape_and_stays_unparsable`); it did NOT
+move the mutation anchor.
+
+- Command re-run: `cd /home/nea/ensemble-src-wt-pok-gate-cap-mut && timeout 900 .venv/bin/python scripts/pok_gate_prompt_mutations.py`
+- Result: all 5 legs PASS (RED -> sha256-verified restore -> GREEN).
+- Final harness line: `legs: 5 — failures: none`.
+- Pre-run sha256 of `daemon/services/pok_gate.py`: `11bc4e25b5fdc9ca45f15ac1b5e18e8edb5600d29535e39ef94a680a12082144`.
+- Post-run sha256 (identical): `11bc4e25b5fdc9ca45f15ac1b5e18e8edb5600d29535e39ef94a680a12082144`.
+- Anchor `            max_tokens=max_tokens,` unchanged, so the `max-tokens-kwarg-removed` leg needs no edit.
+- `git status --short daemon/` empty after the run.
