@@ -31,8 +31,12 @@ if ! "$PYTHON_BIN" -c "import pytest, sqlalchemy" >/dev/null 2>&1; then
 fi
 
 FAIL=0
+SKIP=0
 pass() { echo "  PASS: $1"; }
 fail() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
+# a SKIP is surfaced in the final verdict — never a silent PASS and never
+# counted as a green containment check.
+skip() { echo "  SKIP: $1"; SKIP=$((SKIP+1)); }
 
 # N2 crash guard: distinguish an EXPECTED assertion RED (the leg's own
 # assertion failing on the mutated behavior) from a HARNESS CRASH
@@ -316,6 +320,10 @@ fi
 # (i) D1: the TABLE-READ path must yield surfaces — neuter the append guard
 # in a temp copy (the original D1 bug: the surfaces block was skipped) and
 # the new assertions must go RED.
+# HONEST SCOPE (item 6): this leg proves the NEUTERED-APPEND mutant is
+# observable (surfaces 0 vs 12).  The "append in both branches" mutant is
+# NOT observable — it is absorbed by the (source_kind, source_id) dedup key
+# and is not a mutation of observable behaviour.
 mkdir -p "$TMPM/i" && cp -r daemon/services/learning_engine "$TMPM/i/"
 sed -i 's/    if rec\["attempted"\] and sched_rows:/    if False and rec["attempted"] and sched_rows:/' "$TMPM/i/learning_engine/census.py"
 cat > "$TMPM/i/run.py" <<'PYEOF'
@@ -362,32 +370,75 @@ env -u POSTGRES_DB -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_HOST -u POS
 rc=$?
 echo "  adjudication-table pin rc=$rc"
 if [ "$rc" -ne 0 ]; then fail "AC11: adjudication-table pin RED (rc=$rc)"; fi
-# non-vacuous: assert the measurement RAN, that no tracked changed daemon
-# path is under our package, and ENUMERATE the untracked new paths the
-# tracked diff cannot see (the package is untracked until it lands).
-BASE=0b5624dc9d57fe1c8ec49415382cacb2cbd55f25
-CHANGED=$(git diff --name-only "$BASE" -- daemon/ 2>/dev/null | wc -l)
-if [ "$CHANGED" -lt 1 ]; then
-    fail "AC11: measurement did not run (0 changed daemon paths)"
+
+# --- AC11 CONTAINMENT: nothing OUTSIDE the declared change set was modified.
+# BASE = the lane base (the same sha AC13 asserts ancestry against).
+LANE_BASE=4bf02c122a901333321b704fd7abe1b8ebcfac0b
+
+# containment_check <changed-paths-file> : prints the foreign set, returns 0 when
+# every changed path is inside the DECLARED change set.
+containment_check() {
+    local list="$1" foreign="" p
+    while IFS= read -r p; do
+        [ -z "$p" ] && continue
+        case "$p" in
+            daemon/services/learning_engine/*) ;;
+            tests/unit/services/learning_engine/*) ;;
+            test/packs/learning_engine_registry_unit_test.sh) ;;
+            .agents/shared/planning/learning-engine/*) ;;
+            .agents/tester/PACKS.md) ;;
+            scripts/audit/README.md) ;;
+            scripts/audit/plan_pointer_check.py) ;;
+            scripts/audit/plan_set_id_census.py) ;;
+            test/packs/learning_engine_pointer_check_unit_test.sh) ;;
+            test/packs/learning_engine_id_census_unit_test.sh) ;;
+            .agents/tester/LESSONS/*) ;;
+            .agents/tester/RESULTS/*) ;;
+            *) foreign="$foreign $p" ;;
+        esac
+    done < "$list"
+    if [ -n "$foreign" ]; then
+        echo "  AC11: FOREIGN paths (outside the declared change set):"
+        for p in $foreign; do echo "    $p"; done
+        return 1
+    fi
+    return 0
+}
+
+if ! git merge-base --is-ancestor "$LANE_BASE" HEAD 2>/dev/null; then
+    echo "  AC11: NOT APPLICABLE — lane base $LANE_BASE is not an ancestor of HEAD; branch-hygiene containment cannot be asserted on this tree"
+    skip "AC11: containment NOT APPLICABLE (lane base is not an ancestor of HEAD) — the containment check did NOT run"
 else
-    pass "AC11: measurement ran ($CHANGED changed daemon paths since $BASE)"
-fi
-if git diff --name-only "$BASE" -- daemon/ 2>/dev/null | grep -q "^daemon/services/learning_engine/"; then
-    fail "AC11: learning_engine path in the tracked diff"
-else
-    pass "AC11: zero learning_engine offenders in the tracked diff (baseline drift classified, not chased)"
-fi
-UNTRACKED=$(git status --porcelain --untracked-files=all -- daemon/services/learning_engine/ 2>/dev/null | wc -l)
-echo "  AC11: untracked new paths the tracked diff cannot see: $UNTRACKED"
-git status --porcelain --untracked-files=all -- daemon/services/learning_engine/ 2>/dev/null | sed 's/^/    /'
-if [ "$UNTRACKED" -lt 1 ]; then
-    fail "AC11: untracked enumeration empty (the check would be vacuous)"
-else
-    pass "AC11: untracked package paths enumerated ($UNTRACKED) — the check is not vacuous"
+    CHANGED_FILE=$(mktemp)
+    git diff --name-only "$LANE_BASE" > "$CHANGED_FILE" 2>/dev/null
+    NCHANGED=$(grep -c . "$CHANGED_FILE")
+    echo "  AC11: changed paths since $LANE_BASE: $NCHANGED"
+    if [ "$NCHANGED" -lt 1 ]; then
+        fail "AC11: measurement did not run (0 changed paths)"
+    else
+        pass "AC11: measurement ran ($NCHANGED changed paths since the lane base)"
+    fi
+    if containment_check "$CHANGED_FILE"; then
+        pass "AC11: containment holds — every changed path is inside the DECLARED change set"
+    else
+        fail "AC11: a FOREIGN path was modified outside the declared change set"
+    fi
+    MIG=$(git diff --name-only "$LANE_BASE" -- daemon/migrations/ 2>/dev/null | grep -c .)
+    echo "  AC11: migration delta: $MIG"
+    if [ "$MIG" -eq 0 ]; then
+        pass "AC11: migration delta == 0"
+    else
+        fail "AC11: migration delta is $MIG (must be 0)"
+    fi
+    rm -f "$CHANGED_FILE"
 fi
 
 if [ "$FAIL" -eq 0 ]; then
-    echo "RESULT: PASS"
+    if [ "$SKIP" -gt 0 ]; then
+        echo "RESULT: PASS (with $SKIP SKIPPED leg(s) — see the SKIP lines above; a skipped leg is NOT a green containment check)"
+    else
+        echo "RESULT: PASS"
+    fi
     exit 0
 else
     echo "RESULT: FAIL ($FAIL failures)"

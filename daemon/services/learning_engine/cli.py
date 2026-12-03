@@ -65,6 +65,9 @@ def _seed_diff(rows: list[dict]) -> str:
     else:
         lines.append("(none)")
     lines.append("")
+    lines.append("## Re-type history")
+    lines.append("The seed's RE-TYPE HISTORY (the revision-3 errata E3 re-type, e.g. S-UNSHIPPED -> S-SET-BUT-SOURCELESS) is declared UNADJUDICATED in P1: the subtype moves have NOT been adjudicated against the computed registry, so this diff reports the OBSERVED subtype per instance and claims no re-type verdict. The self-audit row's `retyped_from_the_seed` carries the same declaration.")
+    lines.append("")
     lines.append("## D1.5 identity disclosure")
     lines.append("D1.5 identity is unsatisfiable over the full row set given D1.4 not-applicable rows; carried as plan defect.")
     lines.append("Scoped identity holds on gated switch-bearing rows only.")
@@ -121,7 +124,12 @@ def main(argv=None) -> int:
         if not isinstance(data, dict):
             print("ERROR: fixture must be a JSON object")
             return 2
-        if "census" in data and not isinstance(data["census"], dict):
+        if "census" not in data:
+            # item 3: a fixture missing the census key is REJECTED loudly — it
+            # is never silently defaulted (a default would hide a typo).
+            print("ERROR: fixture must contain a 'census' object")
+            return 2
+        if not isinstance(data["census"], dict):
             print("ERROR: fixture 'census' must be a JSON object")
             return 2
 

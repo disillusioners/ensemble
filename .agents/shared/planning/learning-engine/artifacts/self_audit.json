@@ -1,13 +1,34 @@
 {
   "self_audit": {
-    "instances_total": 8,
-    "verified_at_read_site": 5,
-    "inferred_only": 0,
-    "not_verified": 3,
+    "instances_total": {
+      "value": 8,
+      "method": "row-count",
+      "coverage": "registry rows",
+      "timestamp": "2026-12-03T16:53:59.334733+00:00"
+    },
+    "verified_at_read_site": {
+      "value": 5,
+      "method": "row-count",
+      "coverage": "rows with verification_state=verified-at-read-site",
+      "timestamp": "2026-12-03T16:53:59.334733+00:00"
+    },
+    "inferred_only": {
+      "value": 0,
+      "method": "row-count",
+      "coverage": "rows with verification_state=inferred",
+      "timestamp": "2026-12-03T16:53:59.334733+00:00"
+    },
+    "not_verified": {
+      "value": 3,
+      "method": "row-count",
+      "coverage": "rows with verification_state=not-verified",
+      "timestamp": "2026-12-03T16:53:59.334733+00:00"
+    },
     "retyped_from_the_seed": "not yet adjudicated (T1.13 diff carries the observed subtype moves)",
     "refuted_mechanisms": "not yet adjudicated (no refutation pass has run in P1)",
     "dangling_alias_findings": [],
     "identity_holds": true,
+    "identity_scope": "full row set (instances_total == verified_at_read_site + inferred_only + not_verified)",
     "d1_5_identity": {
       "scope": "gated switch-bearing rows",
       "off": 1,
@@ -29,7 +50,7 @@
     }
   },
   "accuracy": {
-    "timestamp": "2026-12-03T16:03:28.893156+00:00",
+    "timestamp": "2026-12-03T16:53:59.336812+00:00",
     "disagreements": [
       {
         "label": "schedule rows",
@@ -85,37 +106,37 @@
       "value": 8,
       "method": "D1.4/D1.5-derived",
       "coverage": "registry rows",
-      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+      "timestamp": "2026-12-03T16:53:59.336731+00:00"
     },
     "switches_off_count": {
       "value": 1,
       "method": "D1.4/D1.5-derived",
       "coverage": "registry rows",
-      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+      "timestamp": "2026-12-03T16:53:59.336731+00:00"
     },
     "switches_unverified_count": {
       "value": 2,
       "method": "D1.4/D1.5-derived",
       "coverage": "registry rows",
-      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+      "timestamp": "2026-12-03T16:53:59.336731+00:00"
     },
     "switches_unverified_scope": {
       "value": "full row set (gated unknown + gateless unknown); the D1.5 gated-scope identity uses the gated subset only",
       "method": "D1.4/D1.5-derived",
       "coverage": "registry rows",
-      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+      "timestamp": "2026-12-03T16:53:59.336731+00:00"
     },
     "gated_mechanisms_disabled_fraction": {
       "value": 0.5,
       "method": "D1.4/D1.5-derived",
       "coverage": "registry rows",
-      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+      "timestamp": "2026-12-03T16:53:59.336731+00:00"
     },
     "gateless_mechanisms": {
       "value": 6,
       "method": "D1.4/D1.5-derived",
       "coverage": "registry rows",
-      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+      "timestamp": "2026-12-03T16:53:59.336731+00:00"
     }
   }
 }

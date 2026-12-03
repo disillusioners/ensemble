@@ -150,7 +150,7 @@
     "read_site": "daemon/services/tool_usage_digest.py:107",
     "read_method_id": "R5",
     "reachable": true,
-    "observed_default": "v0.32.10 sha256:ca3d163bab05",
+    "observed_default": "v0.32.10 sha256:07934cc1bb1f",
     "effective_value": "{}\n",
     "gate_effective_state": "not-applicable",
     "has_gate": false,

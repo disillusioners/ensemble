@@ -321,7 +321,11 @@ def build_registry(engine=None) -> list:
             # self-describing digest of the STORED payload so the artifact can
             # be tamper-checked even when the install is unreachable
             import hashlib
-            digest12 = hashlib.sha256(allowlists.encode("utf-8", "replace")).hexdigest()[:12]
+            # 1a: the digest covers the VERSION as well as the payload, so a
+            # version-only edit breaks it and is DETECTED.
+            digest12 = hashlib.sha256(
+                (release_read + "\x00" + allowlists).encode("utf-8", "replace")
+            ).hexdigest()[:12]
             release_read = (release_read + " sha256:" + digest12) if release_read else ("sha256:" + digest12)
             nv6 = ""
             ver6 = "verified-at-read-site"

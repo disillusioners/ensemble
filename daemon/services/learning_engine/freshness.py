@@ -13,6 +13,12 @@ cannot reach the install, so the install-derived row degrades to
   false diff).
 
 Only the COMPARISON changes; the artifact content is unchanged.
+
+GUARANTEE (stated precisely, 1b): the NORMALIZING path proves SELF-CONSISTENCY
+— that the artifact matches its OWN recorded digest.  It does NOT prove
+AUTHENTICITY: a payload tampered together with a recomputed digest still
+compares IDENTICAL, and no digest shipped beside the data can prevent that.
+The AUTHENTICITY check is the STRICT path, which re-reads the live install.
 """
 
 from __future__ import annotations
@@ -120,9 +126,14 @@ def install_tamper_findings(reg: Any) -> list:
         payload = row.get("effective_value")
         if payload is None:
             continue  # the fresh side has no install payload (unreachable)
-        actual = hashlib.sha256(str(payload).encode("utf-8", "replace")).hexdigest()[:12]
+        # 1a: the digest covers the VERSION (the observed_default prefix) AND
+        # the payload, so a version-only edit is detected too.
+        version = obs.split(" sha256:")[0]
+        actual = hashlib.sha256(
+            (version + "\x00" + str(payload)).encode("utf-8", "replace")
+        ).hexdigest()[:12]
         if actual != m.group(1):
-            findings.append("install row payload digest mismatch (recorded %s, actual %s)" % (m.group(1), actual))
+            findings.append("install row digest mismatch (recorded %s, actual %s)" % (m.group(1), actual))
     return findings
 
 
@@ -189,10 +200,14 @@ def compare_artifacts(committed_dir: str, fresh_dir: str) -> dict:
 def render(result: dict) -> str:
     lines = []
     if result["strict"]:
-        lines.append("FRESHNESS: strict comparison (install reachable on both sides)")
+        lines.append("FRESHNESS: strict comparison (install reachable on both sides) — "
+                     "the strict path re-reads the live install and is the AUTHENTICITY check")
     else:
         lines.append("FRESHNESS: install UNREACHABLE — normalized fields: " +
                      ", ".join(result["normalized_fields"]))
+        lines.append("FRESHNESS: guarantee = SELF-CONSISTENCY (the artifact matches its own "
+                     "recorded digest); NOT authenticity — the strict path, which re-reads the "
+                     "live install, is the authenticity check")
     if result.get("tamper"):
         lines.append("FRESHNESS: TAMPER DETECTED: " + "; ".join(result["tamper"]))
     if result["identical"]:

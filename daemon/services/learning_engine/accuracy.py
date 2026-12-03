@@ -28,15 +28,22 @@ def self_audit(rows: list[dict[str, Any]], dangling: list[dict] | None = None) -
     not_applicable = sum(1 for r in rows if r.get("gate_effective_state") == "not-applicable")
     unverified_total = sum(1 for r in rows if r.get("gate_effective_state") == "unknown")
     on_count = sum(1 for r in rows if r.get("gate_effective_state") == "on")
+    # D1.11: every COUNT is a 4-tuple (value, method, coverage, timestamp) —
+    # a bare integer cannot carry the disagreement.
+    ts = _now()
+    def _count(value, method, coverage):
+        return {"value": value, "method": method, "coverage": coverage, "timestamp": ts}
+
     audit = {
-        "instances_total": instances_total,
-        "verified_at_read_site": verified,
-        "inferred_only": inferred,
-        "not_verified": not_verified,
+        "instances_total": _count(instances_total, "row-count", "registry rows"),
+        "verified_at_read_site": _count(verified, "row-count", "rows with verification_state=verified-at-read-site"),
+        "inferred_only": _count(inferred, "row-count", "rows with verification_state=inferred"),
+        "not_verified": _count(not_verified, "row-count", "rows with verification_state=not-verified"),
         "retyped_from_the_seed": retyped,
         "refuted_mechanisms": refuted,
         "dangling_alias_findings": dangling,
         "identity_holds": (instances_total == verified + inferred + not_verified),
+        "identity_scope": "full row set (instances_total == verified_at_read_site + inferred_only + not_verified)",
         "d1_5_identity": {
             # scope = gated switch-bearing rows ONLY; within this scope:
             #   off + unverified == gated_total

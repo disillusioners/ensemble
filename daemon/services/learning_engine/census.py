@@ -36,9 +36,12 @@ SOURCE_ID_SHAPE = {
 # central-maintenance-weekly-v2 ambiguity (AC9/D1.13): carried unresolved.
 CENTRAL_MAINTENANCE_WEEKLY_V2 = {
     "row": "central-maintenance-weekly-v2",
-    "candidate_agent_ids": ["unknown"],
+    # item 2: an id LIST holds ids only — the "unknown" sentinel lives in
+    # `candidate_reason`, never inside the list.
+    "candidate_agent_ids": [],
+    "candidate_reason": "not yet adjudicated",
     "resolved": False,
-    "reason": "owning agent id not established (8 vs 9 armed disagreement); candidates unknown",
+    "reason": "owning agent id not established (8 vs 9 armed disagreement); candidates not yet adjudicated",
 }
 
 

@@ -1,31 +1,31 @@
 {
-  "timestamp": "2026-12-03T16:03:28.711001+00:00",
+  "timestamp": "2026-12-03T16:53:59.170312+00:00",
   "surfaces": [],
   "counts": {
     "total_surfaces": {
       "value": 0,
       "method": "R8-direct-table",
       "coverage": "provided sources only",
-      "timestamp": "2026-12-03T16:03:28.711001+00:00",
+      "timestamp": "2026-12-03T16:53:59.170312+00:00",
       "state": "not_measured"
     },
     "armed_one_shot": {
       "value": 0,
       "method": "R8-classifier",
       "coverage": "schedules with one-shot trigger",
-      "timestamp": "2026-12-03T16:03:28.711001+00:00"
+      "timestamp": "2026-12-03T16:53:59.170312+00:00"
     },
     "recurring": {
       "value": 0,
       "method": "R8-classifier",
       "coverage": "recurring surfaces",
-      "timestamp": "2026-12-03T16:03:28.711001+00:00"
+      "timestamp": "2026-12-03T16:53:59.170312+00:00"
     },
     "dead": {
       "value": 0,
       "method": "R8-classifier",
       "coverage": "dead surfaces",
-      "timestamp": "2026-12-03T16:03:28.711001+00:00"
+      "timestamp": "2026-12-03T16:53:59.170312+00:00"
     },
     "by_kind": {}
   },
@@ -79,10 +79,9 @@
   "shape_findings": [],
   "central_maintenance_weekly_v2": {
     "row": "central-maintenance-weekly-v2",
-    "candidate_agent_ids": [
-      "unknown"
-    ],
+    "candidate_agent_ids": [],
+    "candidate_reason": "not yet adjudicated",
     "resolved": false,
-    "reason": "owning agent id not established (8 vs 9 armed disagreement); candidates unknown"
+    "reason": "owning agent id not established (8 vs 9 armed disagreement); candidates not yet adjudicated"
   }
 }

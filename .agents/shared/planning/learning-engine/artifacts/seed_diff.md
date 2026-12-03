@@ -22,6 +22,9 @@ Rows whose subtype changed carry the new read-site evidence + reason.
 - pok.last_verified_echo
 - tool_usage.artifacts
 
+## Re-type history
+The seed's RE-TYPE HISTORY (the revision-3 errata E3 re-type, e.g. S-UNSHIPPED -> S-SET-BUT-SOURCELESS) is declared UNADJUDICATED in P1: the subtype moves have NOT been adjudicated against the computed registry, so this diff reports the OBSERVED subtype per instance and claims no re-type verdict. The self-audit row's `retyped_from_the_seed` carries the same declaration.
+
 ## D1.5 identity disclosure
 D1.5 identity is unsatisfiable over the full row set given D1.4 not-applicable rows; carried as plan defect.
 Scoped identity holds on gated switch-bearing rows only.

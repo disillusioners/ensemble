@@ -132,7 +132,14 @@ def test_self_audit_identity_and_dangling():
     ]
     dangling = [{"job_id": "j1", "stale_path": "daemon.services.missing", "candidate_replacements": ["x"]}]
     audit = self_audit(rows, dangling)
-    assert audit["instances_total"] == audit["verified_at_read_site"] + audit["inferred_only"] + audit["not_verified"]
+    # D1.11: the self-audit counters are 4-tuples; the identity is checked on
+    # their VALUES.
+    for k in ("instances_total", "verified_at_read_site", "inferred_only", "not_verified"):
+        assert set(audit[k].keys()) == {"value", "method", "coverage", "timestamp"}, audit[k]
+    assert (audit["instances_total"]["value"] ==
+            audit["verified_at_read_site"]["value"] +
+            audit["inferred_only"]["value"] +
+            audit["not_verified"]["value"])
     assert audit["dangling_alias_findings"] == dangling
 
 
@@ -148,7 +155,13 @@ def test_relabel_unknown_cell_stopped_red():
 
 def test_dangling_alias_surface_counted_once():
     # the legacy loop + its engine observer spec merge into ONE surface
-    # carrying BOTH ids; neither is dropped nor double-counted
+    # carrying BOTH ids; neither is dropped nor double-counted.
+    #
+    # HONEST SCOPE (item 6): this proves the merged PAIR yields ONE surface
+    # row carrying both ids.  It does NOT prove "the append happens in one
+    # branch only": a mutant that appends the merged surface in BOTH branches
+    # is ABSORBED by the (source_kind, source_id) dedup key and is NOT an
+    # observable-behaviour mutation — this test cannot fail for that reason.
     data = {
         "engine_jobs": [{"job_id": "watch-reconcile"}],
         "daemon_loops": ["daemon.services.watch_reconcile_sweep"],
@@ -613,6 +626,11 @@ def test_d1_table_read_path_yields_surfaces():
     # D1 REGRESSION: the TABLE-READ path must produce surfaces, a non-zero
     # total_surfaces and a populated by_kind — the fixture path and the
     # table-read path must agree.
+    #
+    # HONEST SCOPE (item 6): the NEUTERED-APPEND mutant IS observable here
+    # (surfaces 0 vs 12 — pack leg (i)).  The "append in both branches"
+    # mutant is NOT: it is absorbed by the dedup key and is not a mutation of
+    # observable behaviour.
     from daemon.services.learning_engine.census import run_census
     table_rows = [{"id": str(i), "source_type": "scheduler", "agent": "agent-%d" % (i % 3)} for i in range(12)]
     fake_rows = [type("R", (), {"_mapping": r})() for r in table_rows]
@@ -732,3 +750,39 @@ def test_cli_strict_failure_leaves_no_output_dir(tmp_path):
     out = tmp_path / "out"
     assert main(["--output", str(out), "--fixture", str(fixture), "--strict"]) == 2
     assert not out.exists(), "output dir left behind after a --strict failure"
+
+
+def test_freshness_detects_version_only_edit(tmp_path, monkeypatch):
+    # 1a: the digest covers the VERSION as well as the payload, so an edit
+    # that touches ONLY the version string is DETECTED (not masked).
+    import json
+    import shutil
+    from daemon.services.learning_engine.freshness import compare_artifacts
+    from daemon.services.learning_engine.cli import main
+
+    committed = tmp_path / "committed"
+    shutil.copytree(".agents/shared/planning/learning-engine/artifacts", committed)
+    fresh = tmp_path / "fresh"
+    monkeypatch.setenv("HOME", str(tmp_path / "fakehome"))
+    monkeypatch.setenv("ENSEMBLE_RELEASES_DIR", str(tmp_path / "fakehome" / "agents-ensemble" / "releases"))
+    assert main(["--output", str(fresh)]) == 0
+    reg = json.loads((committed / "registry.json").read_text())
+    for row in reg:
+        if row["instance_id"] == "tool_usage.artifacts":
+            assert "sha256:" in row["observed_default"], row["observed_default"]
+            row["observed_default"] = "v9.9.9 sha256:" + row["observed_default"].split("sha256:")[1]
+    (committed / "registry.json").write_text(json.dumps(reg, indent=2))
+    res = compare_artifacts(str(committed), str(fresh))
+    assert res["identical"] is False, res
+    assert "registry.json:TAMPER" in res["diffs"], res
+
+
+def test_cli_rejects_fixture_without_census_key(tmp_path):
+    # item 3: a fixture missing the census key is rejected LOUDLY — never
+    # silently defaulted — and leaves no output dir.
+    from daemon.services.learning_engine.cli import main
+    fixture = tmp_path / "nocensus.json"
+    fixture.write_text("{}")
+    out = tmp_path / "out"
+    assert main(["--output", str(out), "--fixture", str(fixture)]) == 2
+    assert not out.exists()
