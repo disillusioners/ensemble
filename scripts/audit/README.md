@@ -67,14 +67,12 @@ the +1. One `ADVISORY (emphasis-only)` is printed for
 `phase5-plan.md:114` (the landing quote has `**RENDERS**`, the body is
 unbolded) and the pointer HOLDS.
 
-**`plan_set_id_census.py`** — at HEAD the census exits `1` SOLELY because of
-ONE known orphan, `C18`: it is referenced in `phase5-plan.md` prose (the
-T5.15/G5.27 cells) but has no parseable row and no `Brief C18` external
-resolution (the commission brief defines only C1–C16). Resolving it (a row, a
-`Brief C18` external reference, or rewording the example) is a PLAN-SET
-adjudication, NOT a script change. All other measures are clean:
-`duplicate=0`, `fused declared=9 undeclared=0`, `pairing PASS`,
-`sweep unmarked=0`; `78 tables / 517 id_rows / 335 distinct_ids / 24 P-label rows`.
+**`plan_set_id_census.py`** — at HEAD the census exits `0` with `VERDICT:
+PASS`. The one-time known orphan `C18` was adjudicated away by the plan-set
+owner (the example now cites `C16`; `grep C18` over the plan set returns
+nothing). All measures are clean at HEAD: `duplicate=0`,
+`fused declared=9 undeclared=0`, `pairing PASS`, `sweep unmarked=0`;
+`78 tables / 517 id_rows / 335 distinct_ids / 24 P-label rows`.
 
 ## Fixtures and packs
 

@@ -1,0 +1,121 @@
+{
+  "self_audit": {
+    "instances_total": 8,
+    "verified_at_read_site": 5,
+    "inferred_only": 0,
+    "not_verified": 3,
+    "retyped_from_the_seed": "not yet adjudicated (T1.13 diff carries the observed subtype moves)",
+    "refuted_mechanisms": "not yet adjudicated (no refutation pass has run in P1)",
+    "dangling_alias_findings": [],
+    "identity_holds": true,
+    "d1_5_identity": {
+      "scope": "gated switch-bearing rows",
+      "off": 1,
+      "unverified": 1,
+      "gated_total": 2,
+      "full_row_set": 8,
+      "not_applicable": 5,
+      "gateless_unverified": 1,
+      "on": 0,
+      "identity_holds_on_scope": true,
+      "full_decomposition": {
+        "not_applicable": 5,
+        "unverified": 2,
+        "off": 1,
+        "on": 0,
+        "sum": 8
+      },
+      "plan_note": "D1.5 identity unsatisfiable over the full row set given D1.4 not-applicable rows; carried as plan defect"
+    }
+  },
+  "accuracy": {
+    "timestamp": "2026-12-03T16:03:28.893156+00:00",
+    "disagreements": [
+      {
+        "label": "schedule rows",
+        "values": [
+          58,
+          65
+        ],
+        "methods": [
+          "tool-scoped (3 agents)",
+          "direct table read (all agents)"
+        ],
+        "note": "tool-scoped vs table read gap"
+      },
+      {
+        "label": "armed count",
+        "values": [
+          8,
+          9
+        ],
+        "methods": [
+          "stack-dump instant",
+          "table read"
+        ],
+        "note": "central-maintenance-weekly-v2 agent_id unresolved"
+      },
+      {
+        "label": "daemon loops",
+        "values": [
+          20,
+          45
+        ],
+        "methods": [
+          "stack-dump instant (lower bound)",
+          "code-derived (upper bound)"
+        ],
+        "note": "stack dump sees only loops running at that instant"
+      },
+      {
+        "label": "central-maintenance-weekly-v2 ambiguity",
+        "values": null,
+        "methods": [
+          "unresolved"
+        ],
+        "note": "carried unresolved; candidate agent ids recorded; not assigned",
+        "resolved": false
+      }
+    ],
+    "counts_are_four_tuples": true,
+    "central_maintenance_weekly_v2_unresolved": true
+  },
+  "metrics": {
+    "instance_count": {
+      "value": 8,
+      "method": "D1.4/D1.5-derived",
+      "coverage": "registry rows",
+      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+    },
+    "switches_off_count": {
+      "value": 1,
+      "method": "D1.4/D1.5-derived",
+      "coverage": "registry rows",
+      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+    },
+    "switches_unverified_count": {
+      "value": 2,
+      "method": "D1.4/D1.5-derived",
+      "coverage": "registry rows",
+      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+    },
+    "switches_unverified_scope": {
+      "value": "full row set (gated unknown + gateless unknown); the D1.5 gated-scope identity uses the gated subset only",
+      "method": "D1.4/D1.5-derived",
+      "coverage": "registry rows",
+      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+    },
+    "gated_mechanisms_disabled_fraction": {
+      "value": 0.5,
+      "method": "D1.4/D1.5-derived",
+      "coverage": "registry rows",
+      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+    },
+    "gateless_mechanisms": {
+      "value": 6,
+      "method": "D1.4/D1.5-derived",
+      "coverage": "registry rows",
+      "timestamp": "2026-12-03T16:03:28.893068+00:00"
+    }
+  }
+}

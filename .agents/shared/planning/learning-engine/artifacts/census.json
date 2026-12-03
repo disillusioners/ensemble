@@ -1,0 +1,88 @@
+{
+  "timestamp": "2026-12-03T16:03:28.711001+00:00",
+  "surfaces": [],
+  "counts": {
+    "total_surfaces": {
+      "value": 0,
+      "method": "R8-direct-table",
+      "coverage": "provided sources only",
+      "timestamp": "2026-12-03T16:03:28.711001+00:00",
+      "state": "not_measured"
+    },
+    "armed_one_shot": {
+      "value": 0,
+      "method": "R8-classifier",
+      "coverage": "schedules with one-shot trigger",
+      "timestamp": "2026-12-03T16:03:28.711001+00:00"
+    },
+    "recurring": {
+      "value": 0,
+      "method": "R8-classifier",
+      "coverage": "recurring surfaces",
+      "timestamp": "2026-12-03T16:03:28.711001+00:00"
+    },
+    "dead": {
+      "value": 0,
+      "method": "R8-classifier",
+      "coverage": "dead surfaces",
+      "timestamp": "2026-12-03T16:03:28.711001+00:00"
+    },
+    "by_kind": {}
+  },
+  "source_status": {
+    "schedule": {
+      "state": "no_engine",
+      "attempted": false,
+      "reachable": false,
+      "rows": 0,
+      "reason": "no engine / no data provided"
+    },
+    "job_queue_fire": {
+      "state": "no_engine",
+      "attempted": false,
+      "reachable": false,
+      "rows": 0,
+      "reason": "no data provided"
+    },
+    "engine_job": {
+      "state": "no_engine",
+      "attempted": false,
+      "reachable": false,
+      "rows": 0,
+      "reason": "no data provided"
+    },
+    "daemon_loop": {
+      "state": "no_engine",
+      "attempted": false,
+      "reachable": false,
+      "rows": 0,
+      "reason": "no data provided"
+    },
+    "board_output": {
+      "state": "no_engine",
+      "attempted": false,
+      "reachable": false,
+      "rows": 0,
+      "reason": "no data provided"
+    },
+    "db_view": {
+      "state": "no_engine",
+      "attempted": false,
+      "reachable": false,
+      "rows": 0,
+      "reason": "not provided (not fabricated)"
+    }
+  },
+  "dangling_aliases": [],
+  "missing_view_red": false,
+  "missing_view_finding": null,
+  "shape_findings": [],
+  "central_maintenance_weekly_v2": {
+    "row": "central-maintenance-weekly-v2",
+    "candidate_agent_ids": [
+      "unknown"
+    ],
+    "resolved": false,
+    "reason": "owning agent id not established (8 vs 9 armed disagreement); candidates unknown"
+  }
+}
