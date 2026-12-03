@@ -181,13 +181,15 @@ any live promote (the ceremony is the user's).
 
 ## 4. Phases, dependencies and effort
 
-| Phase | Name | Objective | Est. | Depends |
+| Phase | Name | Objective | Est. | Depends — EDGES only (feeds noted) |
 |---|---|---|---|---|
-| **P1** | Registry + census | Make the estate's switches and surfaces **countable and honest** | **47–82 h** | **nothing** — the root |
-| **P2** | Report contract + vocabularies + classifier | Define **what the report is** before anyone renders it | **~30–50 h** | P1, P3, P4 |
-| **P3** | Measurement spine | Make **tokens and lane-hours measurable** without a parallel metric family | **~2.5 wk** | P1, P5 |
-| **P4** | Receipt & attribution spine | Make the receipt join **EXIST** and price the exclusions route | **~1.5–2 wk** (~0.5 = coordination wait) | P1, P5 |
-| **P5** | Attach + report + consumer + release | **Wire it** and ship it dormant | **~2.5–3 wk** | P1–P4 |
+| **P1** | Registry + census | Make the estate's switches and surfaces **countable and honest** | **47–82 h** | **nothing** — a root |
+| **P2** | Report contract + vocabularies + classifier | Define **what the report is** before anyone renders it | **~30–50 h** | **nothing** — a root (it consumes P1/P3/P4's DECLARED shapes: FEEDS) |
+| **P3** | Measurement spine | Make **tokens and lane-hours measurable** without a parallel metric family | **~2.5 wk** | **nothing** — a root (feeds P2/P5; **coordinates with P4**) |
+| **P4** | Receipt & attribution spine | Make the receipt join **EXIST** and price the exclusions route | **~1.5–2 wk** (~0.5 = coordination wait) | **nothing** — a root (feeds P2/P5; **coordinates with P3**) |
+| **P5** | Attach + report + consumer + release | **Wire it** and ship it dormant | **~2.5–3 wk** | **P2 — EDGE** (T5.1 implements the contract) · **P4 — EDGE for T5.4/T5.5** (the consumer reads `pok_write_gate_ledger.instance_id` + `engine_runs.instance_id`); **P1, P3 are FEEDS** (rendered shapes) |
+
+**THE EDGE RULE, APPLIED — the prior table was CYCLIC (P5→P2→P3→P5; P3↔P5).** An **edge** exists ONLY where B cannot START until A's DELIVERABLE exists; a render/consume relationship is a **FEED** and is not an edge. **THE DAG: `P2 → P5` and `P4 → P5` (task-level) — and nothing else.** **P1, P2, P3 and P4 are FOUR ROOTS**; P1/P3/P4 feed P5's rendering; P3 ∥ P4 coordinate (not depend) on the two shared surfaces below. A topological order exists: **{P1, P2, P3, P4 in any order} → P5**.
 
 **Effort normalization — RECONCILED (the prior total understated the set).** The phases are stated in
 **mixed units** (P1/P2 in hours, P3–P5 in developer-weeks). Normalizing at **1 developer-week ≈ 30 h of
@@ -216,18 +218,21 @@ the same as the *number of concurrent instances*, and the prior text conflated t
 
 ```mermaid
 flowchart TD
-    P1["P1 Registry + census<br/>(the root)"] --> P2["P2 Report contract"]
-    P1 --> P3["P3 Measurement spine"]
-    P1 --> P4["P4 Receipt & attribution"]
-    P1 --> P5["P5 Attach + writer + consumer"]
-    P3 --> P2
-    P4 --> P2
-    P3 --> P5
-    P4 --> P5
-    P2 --> P5
+    P1["P1 Registry + census<br/>(a root)"]
+    P2["P2 Report contract<br/>(a root)"]
+    P3["P3 Measurement spine<br/>(a root; ∥ P4)"]
+    P4["P4 Receipt & attribution<br/>(a root; ∥ P3)"]
+    P5["P5 Attach + writer + consumer"]
+    P2 -->|"EDGE — T5.1 implements the contract"| P5
+    P4 -->|"EDGE — T5.4/T5.5 read the column"| P5
+    P1 -.->|"feeds"| P2
+    P4 -.->|"feeds"| P2
+    P3 -.->|"feeds"| P2
+    P1 -.->|"feeds"| P5
+    P3 -.->|"feeds"| P5
 ```
 
-**Parallel lanes:** **P3 ∥ P4** after P1 — **but they are NOT file-disjoint, and the prior text's "share
+**Parallel lanes:** **P1, P2, P3 and P4 are FOUR parallel roots** (no edge among them). **P3 ∥ P4** coordinate — **but they are NOT file-disjoint, and the prior text's "share
 no files" was WRONG.** Both phases touch the **same two shared surfaces**:
 
 - **`daemon/migrations/versions/`** — P3 adds the M1 table's `.sql`; P4 adds the `instance_id` column's `.sql`.
@@ -368,7 +373,7 @@ became the report contract. **Resolution:** P5 §15's ownership table + the **10
 ## 9. Open decisions for the architect
 
 Carried upward, not decided here (`decisions.md` Part F carries the options and what the plan set would
-do under each):
+do under each). **Two items remain genuinely open, and only two:** the CONCRETE `max_runtime_s` for the consumer's gate-evaluation budget (item 1's remainder — a config number, not a mechanism) and the **`FD-1..FD-7` definitions** (§10's routed research task). Every other item below is RULED, CLOSED or explicitly NOT v1.
 
 1. ~~**`extend_ceiling_seconds` and the concrete `max_runtime_s` values**~~ — **DISSOLVED by AMD-6**:
    there is no wait, so there is no extend ceiling. **Remaining for the architect:** the CONCRETE
@@ -383,8 +388,8 @@ do under each):
    (`learning-engine-consumer`); the three `[offset, offset+jitter)` windows are **pairwise disjoint**,
    so G5.19 is structural rather than probabilistic. P5 §16.3 / G5.19.
 4. **The per-job shadow override** — C2's named upgrade path, explicitly **NOT v1**.
-5. **The kill-switch-key family phrasing cost** — P5 D5.16's disclosed cosmetic wrinkle.
-6. **The `RESULTS`-ingest format** for the weekly maintenancer — an open item.
+5. **The kill-switch-key family phrasing cost** — **RULED at round 2h: LAND the render change.** The posture line renders the engine's own state under its `ENSEMBLE_LEARNING_ENGINE_ENABLED` label, **not** a generic 'enabled' and **not** inside the 'USE_ENGINE family'; `D5.16` carries the requirement.
+6. ~~**The `RESULTS`-ingest format** for the weekly maintenancer~~ — **CLOSED by the leader's ruling:** the **architecture's rule stands — the registry's ROW SET IS THE FORMAT** (D1.1), and **`D.8` aligns to it** (P11b). Basis: a second format would be a second source of truth for the same rows.
 7. **The `central-maintenance-weekly-v2` agent_id** — carried **UNRESOLVED** with candidates. Do not
    resolve it here.
 8. **The P2/P5 report-shape seam** — contract vs assembly.

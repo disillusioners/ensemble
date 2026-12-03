@@ -1,10 +1,7 @@
 # Phase 2 — THE REPORT CONTRACT: the closed false-dark vocabulary, the two mandated signals, the seven-slot metric structure, and the classifier harness
 
 **Amendments:** `architecture-recommendation.md` AMD-n applies to this phase; where this body and an amendment disagree, the amendment wins.
-**Depends on:** P1 (the dark-switch registry + the surface census + the consolidation map — the report's
-sections 1, 2 and 6) · P3 (the cost spine: M1, the lane rollup, the threshold key — the report's
-section 4) · P4 (the receipt & attribution spine: the `pok_write_gate_ledger.instance_id` join, the
-carrier enum, the POK admission receipt — the report's section 3).
+**Depends on:** **nothing** — a ROOT. **FEEDS IN (declared shapes P2 renders; NOT edges):** P1 (the dark-switch registry + the surface census + the consolidation map — the report's sections 1, 2 and 6) · P3 (the cost spine: M1, the lane rollup, the threshold key — section 4) · P4 (the receipt & attribution spine: the `pok_write_gate_ledger.instance_id` join, the carrier enum, the POK admission receipt — section 3).
 **Feeds:** P5 (the renderer: the artifact writer, the PENDING board landing, the consumer, the staged
 release). **P5 owns the engine attach** — the two `JobSpec`s, the boot pass, the kill-switch rider and
 the late-bound getters are **P5's** (its D5.4a/D5.5/D5.15/D5.16). This phase owns **no attach**.
@@ -27,8 +24,7 @@ and **16 stay**. **Six relocated decisions keep their original D5.x id as their 
 (`D5.3`, `D5.10`, `D5.11`, `D5.12`, `D5.17`, `D5.18`) so no cross-reference anywhere in the program
 dangles; **four are re-issued under a new id with the old id kept as the anchor**
 (`D5.19 → D2.4/D2.5`, `D5.20 → D2.10`, `D5.21 → D2.12`, `D5.22 → D2.1` — see §11.1). P2's own new
-decisions are numbered `D2.1`–`D2.14`. **P5's §3 table must be edited to strike the 10 relocated
-rows** (the ids stay resolvable — this document carries them).
+decisions are numbered `D2.1`–`D2.14`. **P5's §3 table ALREADY carries the tombstones for the 10 relocated rows** — committed at `phase5-plan.md:104+`, where the pointer rows stand in place of the bodies; **the ids stay resolvable in BOTH documents** (this one carries the relocated register, P5 carries the pointers).
 
 **Phase-numbering note.** The commission names P1..P5 without allocating them. This document states
 its scope exhaustively so it can be reconciled against `plan-overview.md` when that file lands.
@@ -273,7 +269,7 @@ that gap is a routed task, not a hole (§ Part D).
 
 ---
 
-- **THE REASON-TOKEN VOCABULARY IS OWNED BY THE SNAPSHOT-SUBSTRATE LANE'S REASON-CODE ENUM — which is NOT YET COMMITTED.** `daemon/services/snapshot_reason_codes.py` **does not exist in this tree** (verified; `reason_code` returns **0 hits** across all thirteen learning-engine documents). ⇒ **consume the constants BY NAME once committed; until then carry the published lexemes with a documented mapping — NEVER re-derive them.**
+- **THE REASON-TOKEN VOCABULARY IS OWNED BY THE SNAPSHOT-SUBSTRATE LANE'S REASON-CODE ENUM — which is NOT YET COMMITTED.** `daemon/services/snapshot_reason_codes.py` **does not exist in this tree** (verified; `reason_code` returns **0 hits OUTSIDE THIS CLAIM'S OWN PASSAGES** across the thirteen learning-engine documents). ⇒ **consume the constants BY NAME once committed; until then carry the published lexemes with a documented mapping — NEVER re-derive them.**
   - **Owner:** the snapshot-substrate lane (`31e4523e`) owns the enum's **shape and the lexemes**; P4 owns the **production** of the rejection reasons; P2 owns the **rendering** of the token in the classifier's `refused_by_reason` column (D2.5).
   - **Blocking condition:** P2's classifier renders the token **as the enum member name** once the enum is committed. Until then the rendered token is the **published lexeme with a documented mapping** — never a re-derived synonym, because the CAPTURE ADMISSION signal's `refused_by_reason` must join against P4's production of the same token.
   - **Why it binds here:** a token set re-derived independently in P2 and P4 would make the report's reasons unjoinable, and an unjoinable reason column is a silent data loss — the S4 shape (a structural zero reported as a property).
