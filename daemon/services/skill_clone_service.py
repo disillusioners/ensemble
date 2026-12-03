@@ -62,6 +62,9 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from sqlalchemy.exc import IntegrityError
 
+from ..repositories.skill.repository import is_servable_skill
+from .skill_injection_metrics import record_deactivated_refused
+
 if TYPE_CHECKING:
     from ..repositories.skill.models import Skill, SkillBankItem
     from ..repositories.skill.repository import SkillRepository
@@ -151,18 +154,41 @@ class SkillCloneService:
         Lookup order:
 
         1. ``skills`` table at ``(project_id, name, generation=0)``
-           — if present, refresh its content from the bank template
-           (when one exists and content differs) and return it.
-           The refresh propagates include-merged bank updates,
-           template-version bumps, and any other bank-side edits
-           into already-cloned project skills without requiring a
-           daemon restart + new instance spawn cycle.
-        2. ``skill_bank`` table at ``(name, agent_id)`` (with
+           — if present AND SERVABLE, refresh its content from the
+           bank template (when one exists and content differs) and
+           return it. The refresh propagates include-merged bank
+           updates, template-version bumps, and any other bank-side
+           edits into already-cloned project skills without requiring
+           a daemon restart + new instance spawn cycle.
+        2. ``skills`` table at ``(project_id, name)`` — any
+           generation — when the ``generation=0`` row is NOT
+           servable (deactivated / retired). The freshest SERVABLE
+           sibling is returned: the caller asked for the skill by
+           NAME, so it gets the LIVE body, not a retired one.
+        3. ``skill_bank`` table at ``(name, agent_id)`` (with
            cross-agent fallback) — if present, clone into the
            project scope.
-        3. Otherwise return ``None`` — the template isn't in the
+        4. Otherwise return ``None`` — the template isn't in the
            bank either, so the caller (prompt loader / search)
            simply has nothing to inject for this name.
+
+        THE SERVABLE PREDICATE (watch #16 root)
+        -----------------------------------------
+
+        ``get_by_name`` is LIFECYCLE-BLIND: it returns the
+        ``generation=0`` row whatever its state, so a RETIRED row
+        (deactivated by an A/B resolution or by the E4
+        deactivation lane) used to be handed straight to the caller
+        and rendered to an agent. This service therefore never
+        RETURNS a non-servable row:
+
+        * a servable ``generation=0`` row → returned (unchanged);
+        * a non-servable ``generation=0`` row → the freshest servable
+          sibling of the same name is returned instead;
+        * no servable row at all → ``None``. The row is NOT
+          re-cloned: cloning the bank template over a retired row
+          would RESURRECT a skill the project retired, which is a
+          far bigger change than the hazard this closes.
 
         Args:
             name: Skill name (the lookup key in both tables).
@@ -174,7 +200,8 @@ class SkillCloneService:
 
         Returns:
             The existing (refreshed) or newly-cloned :class:`Skill`
-            row, or ``None`` when no template exists in the bank.
+            row, or ``None`` when no template exists in the bank or
+            every row carrying the name is non-servable.
         """
         # Step 1: check if skill already exists in project scope.
         existing = self._skill_repo.get_by_name(
@@ -199,17 +226,71 @@ class SkillCloneService:
             template = self._skill_bank_repo.get_by_name_any_agent(name)
 
         if existing is not None:
-            # Refresh path — propagate bank updates (include
-            # resolution, version bumps, manual edits) into the
-            # already-cloned project skill. No-op when content is
-            # already in sync (the common case). Skipped for
-            # non-bank-clone lineages (evolved / imported skills
-            # have their own content lifecycle).
-            if template is not None:
-                existing = self._refresh_from_template_sync(
-                    existing, template
+            if is_servable_skill(existing):
+                # Refresh path — propagate bank updates (include
+                # resolution, version bumps, manual edits) into the
+                # already-cloned project skill. No-op when content is
+                # already in sync (the common case). Skipped for
+                # non-bank-clone lineages (evolved / imported skills
+                # have their own content lifecycle).
+                if template is not None:
+                    existing = self._refresh_from_template_sync(
+                        existing, template
+                    )
+                return existing
+            # NOT servable — never hand a retired row to the caller.
+            #
+            # COUNT OWNERSHIP: this site OWNS the refusal count for the
+            # LIVE explicit path (``manager.py:3012`` wires this service
+            # into the injection service, so ``clone_on_miss_sync`` is
+            # where the retired row is actually met). The injection
+            # service's own gate never sees a retired row on this
+            # path — it only sees the row the clone service RETURNED
+            # (a servable sibling, or ``None``) — so there is exactly
+            # ONE count per event. Reason tokens:
+            # ``clone_on_miss_non_servable`` = the retired row was
+            # refused outright; ``sibling_substituted`` = a servable
+            # sibling took its place.
+            replacement = self._servable_sibling_sync(project_id, name)
+            if replacement is not None:
+                logger.info(
+                    "[SkillClone] name=%s resolved to a NON-SERVABLE row "
+                    "(id=%s is_active=%s status=%s) — serving the servable "
+                    "sibling id=%s instead",
+                    name,
+                    getattr(existing, "id", None),
+                    getattr(existing, "is_active", None),
+                    getattr(existing, "status", None),
+                    getattr(replacement, "id", None),
                 )
-            return existing
+                record_deactivated_refused(
+                    skill_id=getattr(existing, "id", None),
+                    skill_name=name,
+                    reason="sibling_substituted",
+                )
+                # The template refresh is NOT applied here on purpose:
+                # it belongs to the canonical ``generation=0`` clone
+                # (the row the bank template seeds), and a servable
+                # sibling is by construction a LATER row — an evolved
+                # body whose content must never be overwritten from the
+                # bank template.
+                return replacement
+            logger.warning(
+                "[SkillClone] name=%s resolves to a NON-SERVABLE row "
+                "(id=%s is_active=%s status=%s) and no servable sibling "
+                "exists — refusing to serve it (and NOT re-cloning: "
+                "cloning over a retired row would resurrect it)",
+                name,
+                getattr(existing, "id", None),
+                getattr(existing, "is_active", None),
+                getattr(existing, "status", None),
+            )
+            record_deactivated_refused(
+                skill_id=getattr(existing, "id", None),
+                skill_name=name,
+                reason="clone_on_miss_non_servable",
+            )
+            return None
 
         if template is None:
             logger.debug(
@@ -221,6 +302,41 @@ class SkillCloneService:
         # Step 3: clone — auto_load comes from the template, NOT
         # from a hardcoded value (C2 fix).
         return self._clone_template_sync(template, project_id)
+
+    def _servable_sibling_sync(
+        self,
+        project_id: str,
+        name: str,
+    ) -> Optional[Skill]:
+        """The freshest SERVABLE row for ``name`` — ``None`` when there is none.
+
+        The name-resolution companion of
+        :func:`daemon.repositories.skill.repository.is_servable_skill`:
+        when the ``generation=0`` row of a name is retired, the LIVE
+        body of that name (a newer generation) is served instead.
+
+        Duck-typed on the repository method: a repository that does
+        not expose ``list_by_name`` (an older/duck-typed double)
+        yields ``None`` — "unknown", which the caller treats as "no
+        servable sibling".
+        """
+        lister = getattr(self._skill_repo, "list_by_name", None)
+        if not callable(lister):
+            return None
+        try:
+            rows = lister(project_id, name) or []
+            rows = list(rows)
+        except Exception as e:  # noqa: BLE001 — never break the caller
+            logger.warning(
+                "[SkillClone] sibling lookup failed for name=%s (%s).",
+                name,
+                e,
+            )
+            return None
+        for row in rows:
+            if is_servable_skill(row):
+                return row
+        return None
 
     def ensure_auto_load_skills_sync(
         self,
@@ -253,7 +369,13 @@ class SkillCloneService:
             templates exist for the agent.
         """
         templates = self._skill_bank_repo.get_auto_load_by_agent(agent_id)
-        return self._clone_missing_templates_sync(templates, project_id)
+        # ``count_refusals=True`` — this path SERVES: the rows it
+        # returns are rendered into the ``[SYSTEM CONTEXT: Auto-Load
+        # Skills]`` block, so a retired row it refuses is a real
+        # refusal and must be counted.
+        return self._clone_missing_templates_sync(
+            templates, project_id, count_refusals=True
+        )
 
     def ensure_all_skills_sync(
         self,
@@ -286,21 +408,35 @@ class SkillCloneService:
             query order.
         """
         templates = self._skill_bank_repo.list_by_agent(agent_id)
-        return self._clone_missing_templates_sync(templates, project_id)
+        # ``count_refusals=False`` — this path MATERIALIZES (the rows
+        # it returns are discarded by the caller; the search reads the
+        # ``skills`` table directly). Nothing is SERVED here, and this
+        # call runs on every message — counting here would inflate the
+        # refusal counter with a non-event per message.
+        return self._clone_missing_templates_sync(
+            templates, project_id, count_refusals=False
+        )
 
     def _clone_missing_templates_sync(
         self,
         templates: list[SkillBankItem],
         project_id: str,
+        count_refusals: bool = True,
     ) -> list[Skill]:
         """Clone or refresh templates into project-scoped skills.
 
         For each template:
 
-        * Existing project skill → :meth:`_refresh_from_template_sync`
-          propagates bank-side updates (include resolution, version
-          bumps) into the already-cloned row. No-op when content
-          already matches.
+        * Existing SERVABLE project skill →
+          :meth:`_refresh_from_template_sync` propagates bank-side
+          updates (include resolution, version bumps) into the
+          already-cloned row. No-op when content already matches.
+        * Existing NON-SERVABLE project skill (retired: deactivated,
+          or carrying a non-serving status) → the freshest SERVABLE
+          sibling of the same name is served instead. When there is
+          no servable sibling the template is SKIPPED: a retired row
+          is never served, and the template is NOT re-cloned (that
+          would resurrect a skill the project retired).
         * Missing project skill → clone via
           :meth:`_clone_template_sync`.
 
@@ -311,6 +447,13 @@ class SkillCloneService:
                 scope (already filtered by the caller — e.g.
                 auto-load only, or all).
             project_id: Owning project for the cloned skills.
+            count_refusals: Count a retired row's refusal in
+                ``skill_injection_deactivated_refused_total``. ``True``
+                on a SERVING path (the auto-load block renders the
+                returned rows); ``False`` on a MATERIALIZATION-only
+                path (``ensure_all_skills_sync`` — its rows are
+                discarded and the call runs per message, so counting
+                there would inflate the counter with non-events).
 
         Returns:
             List of :class:`Skill` instances — either existing
@@ -326,6 +469,47 @@ class SkillCloneService:
                 generation=0,
             )
             if existing is not None:
+                if not is_servable_skill(existing):
+                    # NOT servable — never serve a retired body.
+                    replacement = self._servable_sibling_sync(
+                        project_id, template.name
+                    )
+                    if replacement is not None:
+                        logger.info(
+                            "[SkillClone] auto-load name=%s resolved to a "
+                            "NON-SERVABLE row (id=%s is_active=%s status=%s) "
+                            "— serving the servable sibling id=%s instead",
+                            template.name,
+                            getattr(existing, "id", None),
+                            getattr(existing, "is_active", None),
+                            getattr(existing, "status", None),
+                            getattr(replacement, "id", None),
+                        )
+                        if count_refusals:
+                            record_deactivated_refused(
+                                skill_id=getattr(existing, "id", None),
+                                skill_name=template.name,
+                                reason="sibling_substituted",
+                            )
+                        results.append(replacement)
+                        continue
+                    logger.warning(
+                        "[SkillClone] auto-load name=%s resolves to a "
+                        "NON-SERVABLE row (id=%s is_active=%s status=%s) and "
+                        "no servable sibling exists — skipping the template "
+                        "(not re-cloning: that would resurrect a retired row)",
+                        template.name,
+                        getattr(existing, "id", None),
+                        getattr(existing, "is_active", None),
+                        getattr(existing, "status", None),
+                    )
+                    if count_refusals:
+                        record_deactivated_refused(
+                            skill_id=getattr(existing, "id", None),
+                            skill_name=template.name,
+                            reason="auto_load_non_servable_skipped",
+                        )
+                    continue
                 # Refresh path — propagate bank updates into the
                 # already-cloned project skill. Returns the
                 # (possibly updated) row; no-op when content is

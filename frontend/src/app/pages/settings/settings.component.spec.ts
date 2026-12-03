@@ -128,6 +128,9 @@ class MockSettingsService {
   getTimezonePreference = jest.fn();
   setTimezonePreference = jest.fn();
   getTimezoneOptions = jest.fn().mockReturnValue(of({ timezones: [] }));
+  // Read-only "Ari is managing Empyrea" flag — OFF by default so the
+  // row stays absent unless a spec explicitly turns it on.
+  getAriManagingEmpyrea = jest.fn().mockReturnValue(of({ enabled: false }));
 }
 
 class MockWorkspaceService {
@@ -1401,6 +1404,8 @@ class TimezoneTestBedService {
     .fn()
     .mockReturnValue(of({ timezone: null, utc_offset: null }));
   getTimezoneOptions = jest.fn().mockReturnValue(of({ timezones: [] }));
+  // Read-only "Ari is managing Empyrea" flag — OFF by default.
+  getAriManagingEmpyrea = jest.fn().mockReturnValue(of({ enabled: false }));
   // Daemon runtime settings (db-backed-settings P3) — safe defaults so
   // specs that don't care about the section still satisfy the
   // component's ngOnInit load.
@@ -1441,6 +1446,42 @@ function restoreIntlSupportedValuesOf(mock: jest.Mock | null): void {
     return;
   }
   intlAny.supportedValuesOf = mock as unknown as SupportedValuesOfFn;
+}
+
+/**
+ * The CURRENT UTC offset of an IANA zone, rendered in the picker's label
+ * form ("UTC-05:00", "UTC+07:00", "UTC+00:00").
+ *
+ * WHY THIS IS DERIVED AND NOT LITERAL: a zone's offset is DATE-DEPENDENT.
+ * `America/New_York` is `UTC-04:00` under EDT (summer) and `UTC-05:00`
+ * under EST (winter), so a hardcoded literal is a date bomb that only
+ * passes between roughly March and November. Deriving the expectation from
+ * the runtime keeps the assertion correct in ANY month, with no frozen
+ * clock and no fake timers.
+ *
+ * WHY IT IS NOT THE COMPONENT'S OWN HELPER: the expectation is computed on
+ * a SECOND, independent path (`Intl.DateTimeFormat` + `longOffset`) rather
+ * than by importing `formatTimezoneOffset` from `utils/timezone-format`.
+ * If the product rendered a wrong offset (or its normalizer drifted), the
+ * assertion must be able to FAIL — sharing the implementation would make
+ * the expectation agree with the product by construction.
+ *
+ * (Both the component and this helper read the wall clock, so the only
+ * divergence window is the millisecond in which a DST switch happens.)
+ */
+function currentUtcOffsetLabel(zone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    timeZoneName: 'longOffset',
+  }).formatToParts(new Date());
+  const raw = parts.find((p) => p.type === 'timeZoneName')?.value ?? '';
+  if (raw === 'GMT' || raw === 'UTC' || raw === 'Z') return 'UTC+00:00';
+  const match = raw.match(/^(?:GMT|UTC)([+-])(\d{1,2})(?::?(\d{0,2}))?$/);
+  if (!match) {
+    throw new Error(`unrecognised UTC offset "${raw}" for zone "${zone}"`);
+  }
+  const [, sign, hh, mm] = match;
+  return `UTC${sign}${hh.padStart(2, '0')}:${(mm ?? '00').padStart(2, '0')}`;
 }
 
 describe('Timezone preference (user-timezone-setting)', () => {
@@ -1503,7 +1544,9 @@ describe('Timezone preference (user-timezone-setting)', () => {
     // normalizes to ±HH:MM. Verify the labels include both the IANA name
     // and a non-empty offset.
     expect(labels).toContain('Asia/Bangkok (UTC+07:00)');
-    expect(labels).toContain('America/New_York (UTC-04:00)');
+    expect(labels).toContain(
+      `America/New_York (${currentUtcOffsetLabel('America/New_York')})`,
+    );
     expect(labels).toContain('UTC (UTC+00:00)');
 
     // The Auto sentinel is the first option in the list.
@@ -1738,7 +1781,9 @@ describe('Timezone preference (user-timezone-setting)', () => {
     // rendered with the standard "<zone> (UTC±HH:MM)" label.
     expect(labels).toContain('Asia/Ho_Chi_Minh (UTC+07:00)');
     expect(labels).toContain('Asia/Bangkok (UTC+07:00)');
-    expect(labels).toContain('America/New_York (UTC-04:00)');
+    expect(labels).toContain(
+      `America/New_York (${currentUtcOffsetLabel('America/New_York')})`,
+    );
     expect(labels).toContain('UTC (UTC+00:00)');
     // Picker is shown (the API list was non-empty).
     expect(component.isTzNativeSupported()).toBe(true);
@@ -1852,6 +1897,8 @@ describe('Settings page does not render relocated snapshot blocks', () => {
         .fn()
         .mockReturnValue(of({ timezone: null, utc_offset: null })),
       getTimezoneOptions: jest.fn().mockReturnValue(of({ timezones: [] })),
+      // Read-only "Ari is managing Empyrea" flag — OFF by default.
+      getAriManagingEmpyrea: jest.fn().mockReturnValue(of({ enabled: false })),
       getEditorPreference: jest.fn().mockReturnValue(of({ editor: 'builtin' })),
       setEditorPreference: jest.fn().mockReturnValue(of({ editor: 'builtin' })),
       getVscodeStatus: jest.fn().mockReturnValue(of({ status: 'starting' })),
@@ -1957,6 +2004,8 @@ class DaemonTestBedService {
     .fn()
     .mockReturnValue(of({ timezone: null, utc_offset: null }));
   getTimezoneOptions = jest.fn().mockReturnValue(of({ timezones: [] }));
+  // Read-only "Ari is managing Empyrea" flag — OFF by default.
+  getAriManagingEmpyrea = jest.fn().mockReturnValue(of({ enabled: false }));
   getDaemonSettings = jest.fn();
   putDaemonSetting = jest.fn();
   deleteDaemonSetting = jest.fn();
@@ -2257,5 +2306,188 @@ describe('Daemon settings service contract (db-backed-settings P3)', () => {
     expect(req.request.method).toBe('DELETE');
     expect(req.request.body).toBeNull();
     req.flush(refreshed);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// "Ari is managing Empyrea" row (read-only server truth)
+//
+// Binding acceptance under test:
+//   (a) flag OFF ⇒ the row is ABSENT from the DOM — not rendered, not
+//       greyed out, not disabled, no placeholder — while the service
+//       WAS still consulted (server truth per load)
+//   (b) flag ON ⇒ the row is PRESENT with the exact display text and
+//       carries NO edit control at all (no input/button/textarea/
+//       select/mat-slide-toggle/mat-checkbox descendant)
+//   (c) SERVER TRUTH PER LOAD — a first load with the server ON shows
+//       the row; a FRESH component instance with the server OFF shows
+//       NO row ⇒ no stale client cache can keep "on" alive
+//
+// The row is informational only: the FE never writes the flag, and the
+// read failure path is silent (absence is the safe default).
+// ═══════════════════════════════════════════════════════════════════
+
+const ARI_EMPYREA_LABEL = 'Ari is managing Empyrea';
+
+class EmpyreaTestBedService {
+  getLanguagePreference = jest.fn().mockReturnValue(of({ language: 'Auto' }));
+  setLanguagePreference = jest.fn();
+  getEditorPreference = jest.fn().mockReturnValue(of({ editor: 'builtin' }));
+  setEditorPreference = jest.fn().mockReturnValue(of({ editor: 'builtin' }));
+  getVscodeStatus = jest.fn().mockReturnValue(of({ status: 'starting' }));
+  startVscodeServer = jest.fn();
+  stopVscodeServer = jest.fn();
+  getBlueprintPeakHours = jest
+    .fn()
+    .mockReturnValue(of({ start: 12, end: 20, tz_offset: 7 }));
+  setBlueprintPeakHours = jest.fn();
+  getTimezonePreference = jest
+    .fn()
+    .mockReturnValue(of({ timezone: null, utc_offset: null }));
+  setTimezonePreference = jest
+    .fn()
+    .mockReturnValue(of({ timezone: null, utc_offset: null }));
+  getTimezoneOptions = jest.fn().mockReturnValue(of({ timezones: [] }));
+  getDaemonSettings = jest
+    .fn()
+    .mockReturnValue(of({ settings: [], restart_required: false }));
+  putDaemonSetting = jest.fn();
+  deleteDaemonSetting = jest.fn();
+  // The flag under test — OFF by default so an unconfigured spec sees
+  // the row ABSENT.
+  getAriManagingEmpyrea = jest.fn().mockReturnValue(of({ enabled: false }));
+}
+
+describe('"Ari is managing Empyrea" row (read-only server truth)', () => {
+  let service: EmpyreaTestBedService;
+  let fixture: ComponentFixture<SettingsComponent>;
+  let component: SettingsComponent;
+
+  const compiled = (): HTMLElement => fixture.nativeElement as HTMLElement;
+
+  const row = (): HTMLElement | null =>
+    compiled().querySelector('[data-testid="ari-managing-empyrea-row"]');
+
+  beforeEach(async () => {
+    service = new EmpyreaTestBedService();
+    await TestBed.configureTestingModule({
+      imports: [SettingsComponent],
+      providers: [
+        provideNoopAnimations(),
+        { provide: SettingsService, useValue: service },
+        { provide: WorkspaceService, useValue: { setEditorMode: jest.fn() } },
+        { provide: MatSnackBar, useValue: { open: jest.fn() } },
+      ],
+    }).compileComponents();
+
+    fixture = TestBed.createComponent(SettingsComponent);
+    component = fixture.componentInstance;
+  });
+
+  afterEach(() => fixture.destroy());
+
+  // ── (a) flag OFF ⇒ the row is ABSENT ─────────────────────────────
+  it('renders NO row (not even a placeholder) when the server says the flag is off', () => {
+    service.getAriManagingEmpyrea.mockReturnValue(of({ enabled: false }));
+    fixture.detectChanges();
+
+    // The server WAS consulted on this page load.
+    expect(service.getAriManagingEmpyrea).toHaveBeenCalledTimes(1);
+
+    // Nothing of the row is in the DOM: no testid element, no label
+    // text, no "Empyrea" heading.
+    expect(row()).toBeNull();
+    expect(compiled().textContent).not.toContain(ARI_EMPYREA_LABEL);
+    const headings = Array.from(compiled().querySelectorAll('h2')).map((h) =>
+      h.textContent?.trim() ?? '',
+    );
+    expect(headings).not.toContain('Empyrea');
+  });
+
+  it('keeps the row absent when the read fails (fail closed, no snackbar)', () => {
+    service.getAriManagingEmpyrea.mockReturnValue(
+      throwError(() => new Error('boom')),
+    );
+    const snackBar = TestBed.inject(MatSnackBar);
+    fixture.detectChanges();
+
+    expect(row()).toBeNull();
+    expect(compiled().textContent).not.toContain(ARI_EMPYREA_LABEL);
+    // A missing optional read surface must not nag the user.
+    expect(snackBar.open).not.toHaveBeenCalled();
+  });
+
+  // ── (b) flag ON ⇒ row PRESENT and read-only ──────────────────────
+  it('renders the row with the exact text when the server says the flag is on', () => {
+    service.getAriManagingEmpyrea.mockReturnValue(of({ enabled: true }));
+    fixture.detectChanges();
+
+    expect(service.getAriManagingEmpyrea).toHaveBeenCalledTimes(1);
+    expect(component.ariManagingEmpyreaEnabled()).toBe(true);
+
+    const rowEl = row();
+    expect(rowEl).not.toBeNull();
+    expect(rowEl!.textContent).toContain(ARI_EMPYREA_LABEL);
+    // The label element carries the exact display string.
+    expect(rowEl!.querySelector('.ari-managing-empyrea-label')!.textContent).toBe(
+      ARI_EMPYREA_LABEL,
+    );
+  });
+
+  it('renders the row with NO edit control of any kind (read-only)', () => {
+    service.getAriManagingEmpyrea.mockReturnValue(of({ enabled: true }));
+    fixture.detectChanges();
+
+    const rowEl = row()!;
+    expect(rowEl).not.toBeNull();
+    // The edit control is ABSENT — not merely inert/disabled.
+    expect(
+      rowEl.querySelector(
+        'input, button, textarea, select, mat-slide-toggle, mat-checkbox',
+      ),
+    ).toBeNull();
+    expect(rowEl.querySelector('mat-form-field')).toBeNull();
+    // Text + value only.
+    expect(rowEl.querySelector('.ari-managing-empyrea-value')!.textContent!.trim()).toBe(
+      'Enabled',
+    );
+  });
+
+  // ── (c) server truth per load — no stale client cache ────────────
+  it('re-reads the server on every load: a fresh instance with the flag OFF shows NO row', () => {
+    // First load: the server says ON → the row renders.
+    service.getAriManagingEmpyrea.mockReturnValue(of({ enabled: true }));
+    fixture.detectChanges();
+    expect(row()).not.toBeNull();
+    expect(compiled().textContent).toContain(ARI_EMPYREA_LABEL);
+
+    // The flag goes off server-side.
+    service.getAriManagingEmpyrea.mockReturnValue(of({ enabled: false }));
+
+    // A FRESH component instance (fresh page load) must read the
+    // server again — the previous "on" must not survive anywhere.
+    fixture.destroy();
+    fixture = TestBed.createComponent(SettingsComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    expect(service.getAriManagingEmpyrea).toHaveBeenCalledTimes(2);
+    expect(component.ariManagingEmpyreaEnabled()).toBe(false);
+    expect(row()).toBeNull();
+    expect(compiled().textContent).not.toContain(ARI_EMPYREA_LABEL);
+  });
+
+  it('never persists the flag client-side (no localStorage / sessionStorage cache)', () => {
+    service.getAriManagingEmpyrea.mockReturnValue(of({ enabled: true }));
+    fixture.detectChanges();
+    expect(row()).not.toBeNull();
+
+    // The mock localStorage of this spec file must hold no trace of
+    // the flag; likewise the real sessionStorage.
+    expect(Object.keys(localStorageData)).not.toContain(
+      'settings-ari-managing-empyrea',
+    );
+    expect(JSON.stringify(localStorageData)).not.toContain('empyrea');
+    expect(sessionStorage.length).toBe(0);
   });
 });

@@ -482,3 +482,30 @@ $accent-cyan: #10a7f7;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
+
+// "Ari is managing Empyrea" — READ-ONLY row. Text + value only: no
+// input, no toggle, no button. The whole section is absent from the
+// DOM while the server flag is off, so these styles only ever apply
+// to a rendered, server-confirmed row.
+.ari-managing-empyrea-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.875rem 1rem;
+  background: $bg-primary;
+  border: 1px solid $border-color;
+  border-radius: 6px;
+}
+
+.ari-managing-empyrea-label {
+  font-size: 0.9375rem;
+  color: $text-primary;
+}
+
+.ari-managing-empyrea-value {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: $accent-cyan;
+  white-space: nowrap;
+}

@@ -50,11 +50,41 @@ WHAT THIS FILE PINS
     delivery-gap WARN);
 (e) a FAILED (compensated) enqueue does NOT mark the work delivered —
     a later carrier still warns honestly;
-(f) a PARTIAL delivery still warns at the NEXT terminal carrier;
+(f) a compensated retry that DELIVERS emits NO PP1 warn — the gap
+    existed at the retry carrier's ENTRY but is CLOSED by that
+    carrier's own delivery attempt, so neither carrier may announce
+    it (re-pinned 2026-12-02, sfw-rail-fix-src: the pre-fix shape of
+    this pin never reset ``enqueue_message``, so the retry failed
+    again and its warn was genuine — it could not catch the blocker);
 (g) a DELIVERED work emits NO PP1 WARN at either site;
 (h) a genuinely undelivered work warns EXACTLY ONCE across the
     notifier AND the observer twin;
-(i) the twin's FALLBACK case still warns — exactly once.
+(i) the twin's FALLBACK case still warns — exactly once;
+(j) THE BLOCKER REGRESSION (sfw-rail-fix-src): carrier #1 claims,
+    fails, is S15-compensated (row restored); carrier #2 finds the
+    watcher and DELIVERS → ZERO PP1 warn lines across BOTH carriers,
+    exactly one delivery, and NO "duplicate terminal carrier after
+    delivery" record (the old pre-loop rail position warned for
+    exactly this shape — a FALSE "NOT being delivered" verdict for a
+    work delivered in the same call, which also burned the
+    once-per-work_id slot and stamped verdict="warned");
+(k) THE COUNTERPART: a work genuinely undelivered after BOTH
+    carriers (enqueue AND compensation UPSERT both throw — row gone)
+    warns EXACTLY ONCE across both carriers, and the observer twin
+    stays SILENT for that work_id (the notifier owns the verdict:
+    "warned") — invoked only under the twin's real call-site
+    precondition (``_notified_count == 0``);
+(l) a gap that PERSISTS past the carrier's own delivery attempt
+    (compensation restored the row, the retry failed again) still
+    warns — ONCE, at the rail's MOVED emit site after the S15
+    compensation block (failure visibility is never reduced);
+(m) FINDING 4 (read-only rows), DOCUMENTED not changed: the ledger
+    docstrings state the claimed/delivered ASYMMETRY exactly
+    (``delivered`` records a successful terminal enqueue for EVERY
+    notify-list row INCLUDING ``matching_readonly`` rows, which never
+    enter ``claimed``), and a ``delivered`` entry for a NON-claimed
+    id never makes ``was_work_delivered`` True nor changes
+    ``undelivered_watcher_count``.
 
 Plus the ledger contract (per-(work,watcher) sets, bounded,
 oldest-evicted) and the observer-outbox TWIN, which must consult the
@@ -575,19 +605,31 @@ class TestFailedEnqueueDoesNotMarkDelivered:
         ) == 1
 
 
-# ── (f) the RAIL: a PARTIAL delivery still warns at the NEXT carrier ──
+# ── (f) the RAIL: a compensated retry that DELIVERS emits NO warn ─────
 
 
-class TestPartialDeliveryKeepsTheGapVisible:
+class TestCompensatedRetryDeliveryClosesTheGap:
     @pytest.mark.asyncio
-    async def test_partial_delivery_still_warns_at_the_next_carrier(
+    async def test_compensated_retry_that_delivers_emits_no_pp1_warn(
         self, notify_env, caplog,
     ) -> None:
-        """(f) THE RAIL: one watcher was enqueued, a second failed and
-        was compensated. The work is NOT delivered — the owed watcher
-        is still missing the report — so the NEXT terminal carrier
-        must STILL emit the PP1 WARN (naming the undelivered count)
-        instead of re-labelling the carrier a duplicate.
+        """(f) THE RAIL, delivering side: carrier #1 PARTIAL-delivers
+        (one watcher enqueued, the other failed + S15-compensated, row
+        restored). Carrier #2's transport is HEALTHY again — it finds
+        the restored row and DELIVERS. The gap existed at carrier #2's
+        ENTRY but is CLOSED by carrier #2's own delivery attempt, so
+        NO PP1 warn may fire across EITHER carrier.
+
+        Re-pinned 2026-12-02 (sfw-rail-fix-src — the review blocker):
+        the pre-fix shape of this pin never reset ``enqueue_message``,
+        so carrier #2 failed again and its warn was genuine — the pin
+        could not catch the false-warn blocker. The OLD rail position
+        (before the notify loop) would announce carrier #2's
+        entry-outstanding gap BEFORE the very delivery that closes it,
+        burn the once-per-work_id slot and stamp verdict="warned" over
+        a DELIVERED work. With the side effect reset: the second fire
+        returns 1, both carriers are PP1-silent, and the work reads
+        DELIVERED.
         """
         wid = "partial-delivery-work"
         ok_inst = "inst-watcher-partial-ok"
@@ -616,23 +658,257 @@ class TestPartialDeliveryKeepsTheGapVisible:
                 notify_env["watcher_repo"].get_watchers_for_job(wid)
             ) == 1
 
+            # THE FIX UNDER TEST: carrier #2's transport is healthy
+            # again (the side effect is RESET) — the compensated retry
+            # DELIVERS this time.
+            notify_env["instance_manager"].enqueue_message = AsyncMock(
+                return_value=MagicMock(message_id="msg-ok"),
+            )
             second = await _fire(notify_env, wid, "completed")
 
+        assert second == 1, (
+            "carrier #2 must find the restored watcher and DELIVER — "
+            "the compensated retry succeeds"
+        )
+        pp1 = _pp1_records(caplog)
+        assert pp1 == [], (
+            "a gap CLOSED by this carrier's own delivery attempt must "
+            "NOT be announced — ZERO PP1 records across BOTH carriers "
+            f"(the false-warn blocker); got "
+            f"{[r.getMessage() for r in pp1]}"
+        )
+        assert wn.was_work_delivered(wid) is True, (
+            "every claimed watcher was delivered — the work reads "
+            "DELIVERED"
+        )
+        assert wn.undelivered_watcher_count(wid) == 0, (
+            "nothing is owed anymore — the gap is closed"
+        )
+        assert wn.work_verdict(wid) is None, (
+            "no warn fired, so the notifier recorded NO verdict — the "
+            "once-per-work_id slot is NOT burned and the observer twin "
+            "keeps its genuine-gap fallback"
+        )
+
+
+# ── (j)/(k)/(l) the RAIL blocker regression + the genuine gap ─────────
+
+
+class TestRailAnnouncesOnlyPersistentGaps:
+    """The rail warns ONLY for a gap that PERSISTS past this carrier's
+    own delivery attempt — never for one the carrier closes.
+    """
+
+    @pytest.mark.asyncio
+    async def test_compensated_carrier_then_delivering_carrier_no_pp1(
+        self, notify_env, caplog,
+    ) -> None:
+        """(j) THE BLOCKER REGRESSION PIN — the pin that would have
+        caught the review blocker.
+
+        Carrier #1 claims the ONLY watcher W → the enqueue throws →
+        the S15 compensation RESTORES the row. Carrier #2 finds the
+        watcher and DELIVERS. The OLD rail position (before the notify
+        loop) saw ``claimed={W}`` not a subset of ``delivered={}`` at
+        carrier #2's ENTRY and emitted the pinned PP1 WARN for a work
+        that IS delivered moments later in the same call — burning the
+        once-per-work_id slot and stamping verdict="warned". Assert:
+        ZERO PP1 warn lines across BOTH carriers, exactly ONE
+        delivery, and NO "duplicate terminal carrier after delivery"
+        record.
+        """
+        wid = "rail-blocker-work"
+        inst = "inst-watcher-rail-blocker"
+        _arm_watch(notify_env, wid, inst)
+        notify_env["instance_manager"].enqueue_message = AsyncMock(
+            side_effect=RuntimeError("enqueue boom"),
+        )
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.work_notifier",
+        ):
+            first = await _fire(notify_env, wid, "completed")
+            assert first == 0, (
+                "carrier #1's enqueue threw — nothing was delivered"
+            )
+            assert wn.was_work_delivered(wid) is False, (
+                "a compensated enqueue never marks the work delivered"
+            )
+            assert wn.undelivered_watcher_count(wid) == 1, (
+                "the claimed-but-compensated watcher stays on the books"
+            )
+            assert len(
+                notify_env["watcher_repo"].get_watchers_for_job(wid)
+            ) == 1, "the S15 compensation must put the row back"
+
+            # Carrier #2: healthy transport (the side effect is RESET)
+            # — the restored row is found and DELIVERED.
+            notify_env["instance_manager"].enqueue_message = AsyncMock(
+                return_value=MagicMock(message_id="msg-ok"),
+            )
+            second = await _fire(notify_env, wid, "completed")
+
+        assert second == 1, (
+            "carrier #2 must find the restored watcher and deliver — "
+            "exactly one delivery across both carriers"
+        )
+        pp1 = _pp1_records(caplog)
+        assert pp1 == [], (
+            "ZERO PP1 warn lines across BOTH carriers — a gap carrier "
+            "#2 closes by its own delivery must never be announced "
+            f"(the review blocker); got "
+            f"{[r.getMessage() for r in pp1]}"
+        )
+        assert _distinct_records(caplog) == [], (
+            "carrier #2 found a watcher, so it must NOT take the "
+            "zero-watcher duplicate-carrier path either"
+        )
+        assert wn.was_work_delivered(wid) is True
+        assert wn.work_verdict(wid) is None, (
+            "no verdict was produced — the once-per-work_id slot is "
+            "NOT burned by a false warn"
+        )
+        assert wid not in wn._PP1_ZERO_WATCHER_WARN_SEEN, (
+            "the once-per-work_id dedupe slot was never consumed for "
+            "this work — a LATER genuine gap would still be announced"
+        )
+
+    @pytest.mark.asyncio
+    async def test_genuine_gap_row_gone_warns_once_and_twin_silent(
+        self, notify_env, caplog, monkeypatch,
+    ) -> None:
+        """(k) THE COUNTERPART PIN: a work genuinely undelivered after
+        BOTH carriers warns EXACTLY ONCE across both carriers, and the
+        observer twin stays SILENT for that work_id (the notifier owns
+        the verdict: ``"warned"``).
+
+        Mechanism mirrors the stronger (e) pin: carrier #1 claims W,
+        the enqueue throws AND the compensation UPSERT throws too, so
+        the row is genuinely GONE. Carrier #2 finds ZERO watchers →
+        the truthful-verdict gate warns (nothing was ever delivered).
+        The twin is invoked ONLY under its real call-site precondition
+        (``_notified_count == 0`` for a terminal per-kind status —
+        ``job_feedback_observer.py``) and emits NOTHING.
+        """
+        wid = "rail-genuine-gap-work"
+        inst = "inst-watcher-rail-genuine-gap"
+        _arm_watch(notify_env, wid, inst)
+        notify_env["instance_manager"].enqueue_message = AsyncMock(
+            side_effect=RuntimeError("enqueue boom"),
+        )
+
+        def _boom(*_args, **_kwargs):
+            raise RuntimeError("compensation boom")
+
+        monkeypatch.setattr(
+            notify_env["watcher_repo"], "add_watch", _boom,
+        )
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.work_notifier",
+        ):
+            first = await _fire(notify_env, wid, "completed")
+            assert first == 0
+            assert wn.was_work_delivered(wid) is False
+            assert wn.undelivered_watcher_count(wid) == 1
+            # The compensation UPSERT failed — the row is genuinely
+            # gone (the stronger (e) pin's mechanism).
+            assert notify_env["watcher_repo"].get_watchers_for_job(wid) == []
+
+            # Carrier #2: enqueue fails again, but there is no row to
+            # claim — it finds ZERO watchers.
+            second = await _fire(notify_env, wid, "completed")
+
+        # The observer twin's REAL call-site precondition: the verdict
+        # site fires only when notify returned 0 for a terminal status.
         assert second == 0
+        _log_zero_watcher_terminal_verdict(
+            work_id=wid, status="completed", terminal_status="completed",
+        )
+
         pp1 = _pp1_records(caplog)
         assert len(pp1) == 1, (
-            "the NEXT terminal carrier MUST still emit the PP1 WARN — "
-            "a genuine gap never goes silent; got "
+            "the genuine gap must warn EXACTLY ONCE across both "
+            f"carriers AND the twin; got "
             f"{[r.getMessage() for r in caplog.records]}"
         )
         msg = pp1[0].getMessage()
         assert wid[:8] in msg
         assert "undelivered_watchers=1" in msg, (
-            "the WARN must name the undelivered-watcher count: " f"{msg!r}"
+            "the WARN must name the still-outstanding earlier-claimed "
+            f"watcher count: {msg!r}"
         )
         assert _distinct_records(caplog) == [], (
-            "a PARTIAL delivery must never take the duplicate-carrier "
-            "path — that is exactly the silent-gap regression"
+            "a NEVER-delivered work must not take the duplicate path"
+        )
+        assert wn.work_verdict(wid) == "warned", (
+            "the notifier owns the verdict — that is exactly why the "
+            "twin stayed silent"
+        )
+
+    @pytest.mark.asyncio
+    async def test_persistent_gap_warns_at_the_moved_emit_site(
+        self, notify_env, caplog,
+    ) -> None:
+        """(l) A gap that PERSISTS past the carrier's own delivery
+        attempt still warns — ONCE, at the rail's MOVED emit site
+        (after the notify loop AND the S15 compensation block).
+
+        Carrier #1 claims W, the enqueue throws, the compensation
+        SUCCEEDS (row restored). Carrier #2's enqueue throws AGAIN and
+        the compensation restores again — the work is still genuinely
+        undelivered. Carrier #1's entry set was EMPTY (nothing claimed
+        yet — it is the FIRST carrier, it owns the gap and the sweep /
+        retry own its delivery), so carrier #1 stays silent; carrier
+        #2's ENTRY set was ``{W}`` and W is STILL outstanding after
+        its attempt → the rail announces it exactly once. The twin is
+        invoked under its real precondition (``_notified_count == 0``)
+        and stays silent — the notifier already recorded "warned".
+        """
+        wid = "rail-persistent-gap-work"
+        inst = "inst-watcher-rail-persistent"
+        _arm_watch(notify_env, wid, inst)
+        notify_env["instance_manager"].enqueue_message = AsyncMock(
+            side_effect=RuntimeError("enqueue boom"),
+        )
+
+        with caplog.at_level(
+            logging.INFO, logger="daemon.services.work_notifier",
+        ):
+            first = await _fire(notify_env, wid, "completed")
+            assert first == 0
+            assert len(
+                notify_env["watcher_repo"].get_watchers_for_job(wid)
+            ) == 1, "carrier #1's compensation restored the row"
+
+            # Carrier #2: the enqueue throws again — the gap persists.
+            second = await _fire(notify_env, wid, "completed")
+
+        assert second == 0, (
+            "carrier #2's enqueue threw too — the work is still "
+            "undelivered"
+        )
+        pp1 = _pp1_records(caplog)
+        assert len(pp1) == 1, (
+            "the persistent gap must warn EXACTLY ONCE — at carrier "
+            f"#2's moved emit site; got "
+            f"{[r.getMessage() for r in caplog.records]}"
+        )
+        msg = pp1[0].getMessage()
+        assert wid[:8] in msg
+        assert "undelivered_watchers=1" in msg, (
+            "the WARN must name the still-outstanding earlier-claimed "
+            f"watcher count: {msg!r}"
+        )
+        assert _distinct_records(caplog) == []
+        assert wn.work_verdict(wid) == "warned"
+
+        # The twin under its REAL call-site precondition — silent.
+        _log_zero_watcher_terminal_verdict(
+            work_id=wid, status="completed", terminal_status="completed",
+        )
+        assert len(_pp1_records(caplog)) == 1, (
+            "the twin must stay silent — the notifier owns the verdict"
         )
 
 
@@ -791,6 +1067,76 @@ class TestDeliveredWorkLedger:
         assert wn.work_verdict("verdict-work") == "warned"
         wn.record_work_verdict("verdict-work", "duplicate")
         assert wn.work_verdict("verdict-work") == "duplicate"
+
+
+# ── (m) FINDING 4 (read-only rows): the DOCUMENTED asymmetry ───────────
+
+
+class TestLedgerReadonlyAsymmetryDocs:
+    """FINDING 4 (2026-12-02, sfw-rail-fix-src — DOCUMENT, do not
+    change behaviour): the ledger's INVARIANTS docstring claimed a
+    read-only (``matching_readonly``) delivery "is not recorded" —
+    FALSE for the ``delivered`` set: the notify loop records a
+    successful TERMINAL enqueue for EVERY notify-list row, including
+    read-only rows, while ``claimed`` only ever holds CAS winners.
+    These pins hold the DOCSTRING to the true asymmetry and hold the
+    LEDGER to the claim-sided criterion. The recording behaviour, the
+    verdict criterion, and ``was_work_delivered`` semantics are NOT
+    changed by this module.
+    """
+
+    def test_ledger_invariant_docstring_states_the_readonly_asymmetry(
+        self,
+    ) -> None:
+        """(m, source level) The ledger INVARIANTS block (and the
+        ``was_work_delivered`` docstring) state the claimed/delivered
+        ASYMMETRY exactly, and the FALSE claim ("is not recorded") is
+        gone.
+        """
+        src = _NOTIFIER_SRC.read_text(encoding="utf-8")
+        assert "INCLUDING ``matching_readonly``" in src, (
+            "the ledger INVARIANTS block must state that ``delivered`` "
+            "records a successful terminal enqueue for EVERY "
+            "notify-list row INCLUDING read-only rows (finding 4)"
+        )
+        assert "read-only-ONLY delivery" in src, (
+            "the docstrings must name the read-only-ONLY delivery case "
+            "the claim-sided criterion refuses to call delivered"
+        )
+        assert "CLAIM-SIDED" in src, (
+            "the delivery criterion must be documented as CLAIM-SIDED"
+        )
+        assert "and is not recorded" not in src, (
+            "the FALSE claim (a read-only delivery 'is not recorded') "
+            "must be gone — the notify loop records a successful "
+            "terminal enqueue for EVERY notify-list row"
+        )
+
+    def test_delivered_only_id_is_never_a_delivery_verdict(self) -> None:
+        """(m, ledger level) A successful terminal enqueue recorded for
+        a NON-claimed id (the ``matching_readonly`` shape) must NOT
+        make ``was_work_delivered`` True and must NOT change
+        ``undelivered_watcher_count``.
+        """
+        wid = "readonly-only-delivery-work"
+        wn._record_work_delivered(wid, "inst-readonly-never-claimed")
+        assert wn.was_work_delivered(wid) is False, (
+            "a ``delivered`` entry for a never-claimed id must NOT "
+            "make the work delivered — the criterion is CLAIM-SIDED "
+            "(``claimed`` is empty)"
+        )
+        assert wn.undelivered_watcher_count(wid) == 0, (
+            "a never-claimed id is NOT an owed watcher — the "
+            "undelivered count is unchanged by the read-only recording"
+        )
+        # With a claimed-but-owed id also present, the read-only
+        # recording neither helps nor hurts the verdict.
+        wn._record_work_claimed(wid, ["inst-claimed-owed"])
+        assert wn.was_work_delivered(wid) is False
+        assert wn.undelivered_watcher_count(wid) == 1
+        wn._record_work_delivered(wid, "inst-claimed-owed")
+        assert wn.was_work_delivered(wid) is True
+        assert wn.undelivered_watcher_count(wid) == 0
 
 
 # ── the observer-outbox TWIN ────────────────────────────────────────────

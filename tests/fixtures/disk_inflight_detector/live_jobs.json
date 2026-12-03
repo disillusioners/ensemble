@@ -1,0 +1,1128 @@
+{
+  "captured_at": "2026-12-01T06:19:03.922005+00:00",
+  "db_target": "ensemble_prod",
+  "message_carriers": {
+    "event": "event(kind='message_received') — role-tagged, FULL content",
+    "job_message": "job_queue_items.message — the FULL commission instruction",
+    "not_available": "job_messages(job_id, limit=12) — checkpoint-derived; the LangGraph 'messages' channel is MSGPACK in checkpoint_blobs and is not SQL-readable"
+  },
+  "rows": [
+    {
+      "admission_state": "active",
+      "agent_id": "blueprinter",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-11-29T22:17:00.103618+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:scope-agent-leg",
+      "instance_id": "3770deb1-f9fe-4986-8ee6-a3a966bab922",
+      "instance_last_activity_at": "2026-12-01T04:16:36.727485+00:00",
+      "instance_status": "running",
+      "job_type": "task",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "Incremental blueprint update.\n\nProcess accumulated pending-experience changes. Review existing blueprints for drift. Respect the rate limit.",
+          "role": "user",
+          "source_ids": [
+            "30298d3d-e16d-426c-bbd6-9d7e9ef6eb10"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "Incremental blueprint update.\n\nProcess accumulated pending-experience changes. Review existing blueprints for drift. Respect the rate limit.",
+          "created_at": "2026-12-01 04:16:36.727607",
+          "role": "user",
+          "source_ids": [
+            "90651"
+          ]
+        }
+      ],
+      "note": "NON-SCOPED (blueprinter). Its instance is 'running' with a stale last_activity — the scope filter means the row is never fetched and never counted, in either direction.",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "auto-scan",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "task_status": "pending",
+      "terminal_reason": null,
+      "work_id": "30298d3d-e16d-426c-bbd6-9d7e9ef6eb10",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": []
+    },
+    {
+      "admission_state": "done",
+      "agent_id": "leader",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-11-30T19:54:04.808289+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:liveness-terminal-instance",
+      "instance_id": "e6c47a63-8e59-4e1d-9146-5f742e4bcfea",
+      "instance_last_activity_at": "2026-11-30T20:19:32.245721+00:00",
+      "instance_status": "completed",
+      "job_type": "task",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "COMMISSION — cut & stage v0.32.0. STAGE ONLY: the promote is the Emperor's ceremony and is NOT yours; never arm, never flip `current`. Project: agents-ensemble. Board wi-45796753.\n\nSTATE: `origin/latest` = 50921ed65 after lane A (c52562dc7 = prompt-artifact baseline re-stamp, 217/217; 50921ed65 = two release-doc corrections). It contains Phase 0 (10f4a0261), 1a (bc5465541), 1b (22725eda0). Live is v0.31.68. Emperor: next promote is the v0.32.* line; \"promote first\" — no other changes in this cut.\n\nPROCEDURE (verified by lane A). The LIVE SCRIPTS win over any doc. Verify each claim below against the scripts BEFORE executing it; where I contradict the scripts, STOP and report.\n- ORDER: integration tip -> bump (post-tip) -> annotated tag AT THE BUMP COMMIT -> push (latest FF + tag, explicit refspecs) -> stage. Every v0.31.61–.68 tag is a parents=1 bump commit whose parent is that release's merge/integration commit. A pre-tip bump makes the floor pair unsatisfiable (a commit cannot embed a later SHA).\n- FLOOR PAIR: `scripts/upgrade/lib.sh:95` and `upgrade_tools.py:4924` must name the integration-tip SHA (50921ed65 — the SHA BEFORE the bump). `bump_version.py` does NOT write them (lane A: `grep PIPELINE_SCRIPTS bump_version.py` -> exit 1). Read how the floor pair is actually written (in-tree commit vs the scripts-pin worktree /home/nea/ensemble-src-wt-scripts-pin, which stage.sh advances — journal events `stage-scripts-advance`) and STATE the mechanism before acting.\n- STEP 1 tree: a FRESH, exclusively-owned worktree on a NEW branch at origin/latest (e.g. /home/nea/ensemble-src-wt-release-v0.32.0, branch release/v0.32.0). NOT wt-tool-usage-digest (another lane's; holds the local `latest`), NOT the canonical checkout (detached, 1755 behind). git 2.43 refuses a second checkout of `latest` without -f — do not use -f.\n- STEP 2 bump: `python3 scripts/bump_version.py minor` (takes a bump TYPE; no --version flag; the `beta` alias crashes — do not use). Pre-write the CHANGELOG heading FIRST (the script only commits it). Heading and body below. Expected touches: pyproject.toml:3, daemon/__init__.py:3, tests/test_api.py:227, uv.lock + CHANGELOG (+ the floor constants only if the mechanism you found puts them in this commit). House commit message: `chore(release): bump version to v0.32.0`.\n- STEP 3 tag: `git tag -a v0.32.0 <bump-commit> -m \"v0.32.0 — token-cost Phase 0 + 1a + 1b\"`; push the branch to latest with an explicit FF refspec (never a bare push — `worktree add -b` auto-sets the upstream to origin/latest), then `git push origin v0.32.0`. NEVER `--tags` and never `git fetch --tags`: local v0.27.5/v0.29.6 diverge from origin and a --tags fetch/push would move them.\n- STEP 4: fresh stage worktree /home/nea/ensemble-src-wt-stage-v0.32.0 DETACHED at the tag.\n- STEP 5: clean inputs `rm -rf dist/ frontend/dist/`, then `bash scripts/upgrade/_build_frontend.sh` (a stale dist makes stage skip the build).\n- STEP 6: STAGE with VERSION as an env assignment BEFORE bash (a positional after `live` hits the catch-all and exits 78): `ENSEMBLE_UPGRADE_LIVE=1 ENSEMBLE_ROLLBACK_SAFE=1 VERSION=v0.32.0 bash scripts/upgrade/stage.sh live`. ENSEMBLE_ROLLBACK_SAFE=1 is mandatory (unset => exit 78). stage.sh never flips `current`.\n- STEP 7 verify: 4-way sha (release dir == dist == manifest == sidecar); PROMPT-BASELINE `--check --tree` on BOTH the stage worktree and /home/nea/agents-ensemble/releases/v0.32.0 (217 rows expected — the doc's \"197\" is stale; live wins); manifest pretty-printed; `git ls-remote origin refs/heads/latest refs/tags/v0.32.0`; the `staged` journal row; the scripts-pin state after stage and whether wt-scripts-pin must move for the arm.\n- MANDATORY INDEPENDENT CHECK (lane A's named worst case): stage.sh derives `binary_version` from VERSION and never compares `__version__`, so a release labelled v0.32.0 can contain 0.31.68 code and STAGE CLEANLY. In the STAGED release dir read `daemon/__init__.py` `__version__` and the `pyproject.toml` version DIRECTLY and confirm both are 0.32.0, and confirm the bump commit is an ancestor of the staged tree. Do not trust the manifest for this.\n\nGUARDS: before the bump, confirm `git ls-remote origin refs/heads/latest` is still 50921ed65; if it moved, STOP and report what landed — three unmerged branches (feature/video-mock, -prompts, -room) touch the prompt-baseline file and must not land before this cut. Every cleanliness/emptiness claim names its flags and its tree. No promote, no arming, no `current` flip, no force push, no other lane's worktree, no POK or critical-note writes, no deletions outside the worktrees this lane creates.\n\nREPORT: each command with its tree; the bump commit sha + numstat (exactly the expected files); the tag sha + `git tag --points-at`; push receipts; the stage journal row; both-tree PROMPT-BASELINE receipts; the 4-way sha; the direct __version__/pyproject read; scripts-pin state; disk free before/after; and GO / NO-GO for the promote dry-run with the exact parameters (target_env=live, version=v0.32.0). If anything refuses, report the refusal verbatim and stop.\n\nCHANGELOG entry to pre-write (adapt to house format):\n## v0.32.0 — token-cost Phase 0 + 1a + 1b\n- Phase 0 quick wins (10f4a0261): slimmed spawn_instance/send_message docstrings (-3,969 tok/turn), bash head+tail truncation (front-slice fix), blueprint progressive disclosure for tool-bearing roles, turn-1 skill dedup, metadata absolute cap, bounded proc_logs. Six kill switches, default ON.\n- Phase 1a (bc5465541): blueprint scope-trimming for roles without blueprint_get — blueprint block 6,905 -> 3,314 mean o200k tokens (-51.99% per turn), fallback 14.29%; kill switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM.\n- Phase 1b (22725eda0): pure-Python output compactor at the bash/proc capture seam — corpus-relative -14.18% (pytest --collect-only -59%); failure visibility never reduced; kill switches ENSEMBLE_OUTPUT_COMPACTOR / ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES.\n- Release prep (c52562dc7, 50921ed65): prompt-artifact baseline re-stamp (217 rows), two release-doc corrections.\n- Deferred to the next release: critical-notes cap counting fix (anomaly aca31611).",
+          "role": "user",
+          "source_ids": [
+            "e2bcd8cb-6674-42d5-b0ba-79d7b59bc5b8"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "COMMISSION — cut & stage v0.32.0. STAGE ONLY: the promote is the Emperor's ceremony and is NOT yours; never arm, never flip `current`. Project: agents-ensemble. Board wi-45796753.\n\nSTATE: `origin/latest` = 50921ed65 after lane A (c52562dc7 = prompt-artifact baseline re-stamp, 217/217; 50921ed65 = two release-doc corrections). It contains Phase 0 (10f4a0261), 1a (bc5465541), 1b (22725eda0). Live is v0.31.68. Emperor: next promote is the v0.32.* line; \"promote first\" — no other changes in this cut.\n\nPROCEDURE (verified by lane A). The LIVE SCRIPTS win over any doc. Verify each claim below against the scripts BEFORE executing it; where I contradict the scripts, STOP and report.\n- ORDER: integration tip -> bump (post-tip) -> annotated tag AT THE BUMP COMMIT -> push (latest FF + tag, explicit refspecs) -> stage. Every v0.31.61–.68 tag is a parents=1 bump commit whose parent is that release's merge/integration commit. A pre-tip bump makes the floor pair unsatisfiable (a commit cannot embed a later SHA).\n- FLOOR PAIR: `scripts/upgrade/lib.sh:95` and `upgrade_tools.py:4924` must name the integration-tip SHA (50921ed65 — the SHA BEFORE the bump). `bump_version.py` does NOT write them (lane A: `grep PIPELINE_SCRIPTS bump_version.py` -> exit 1). Read how the floor pair is actually written (in-tree commit vs the scripts-pin worktree /home/nea/ensemble-src-wt-scripts-pin, which stage.sh advances — journal events `stage-scripts-advance`) and STATE the mechanism before acting.\n- STEP 1 tree: a FRESH, exclusively-owned worktree on a NEW branch at origin/latest (e.g. /home/nea/ensemble-src-wt-release-v0.32.0, branch release/v0.32.0). NOT wt-tool-usage-digest (another lane's; holds the local `latest`), NOT the canonical checkout (detached, 1755 behind). git 2.43 refuses a second checkout of `latest` without -f — do not use -f.\n- STEP 2 bump: `python3 scripts/bump_version.py minor` (takes a bump TYPE; no --version flag; the `beta` alias crashes — do not use). Pre-write the CHANGELOG heading FIRST (the script only commits it). Heading and body below. Expected touches: pyproject.toml:3, daemon/__init__.py:3, tests/test_api.py:227, uv.lock + CHANGELOG (+ the floor constants only if the mechanism you found puts them in this commit). House commit message: `chore(release): bump version to v0.32.0`.\n- STEP 3 tag: `git tag -a v0.32.0 <bump-commit> -m \"v0.32.0 — token-cost Phase 0 + 1a + 1b\"`; push the branch to latest with an explicit FF refspec (never a bare push — `worktree add -b` auto-sets the upstream to origin/latest), then `git push origin v0.32.0`. NEVER `--tags` and never `git fetch --tags`: local v0.27.5/v0.29.6 diverge from origin and a --tags fetch/push would move them.\n- STEP 4: fresh stage worktree /home/nea/ensemble-src-wt-stage-v0.32.0 DETACHED at the tag.\n- STEP 5: clean inputs `rm -rf dist/ frontend/dist/`, then `bash scripts/upgrade/_build_frontend.sh` (a stale dist makes stage skip the build).\n- STEP 6: STAGE with VERSION as an env assignment BEFORE bash (a positional after `live` hits the catch-all and exits 78): `ENSEMBLE_UPGRADE_LIVE=1 ENSEMBLE_ROLLBACK_SAFE=1 VERSION=v0.32.0 bash scripts/upgrade/stage.sh live`. ENSEMBLE_ROLLBACK_SAFE=1 is mandatory (unset => exit 78). stage.sh never flips `current`.\n- STEP 7 verify: 4-way sha (release dir == dist == manifest == sidecar); PROMPT-BASELINE `--check --tree` on BOTH the stage worktree and /home/nea/agents-ensemble/releases/v0.32.0 (217 rows expected — the doc's \"197\" is stale; live wins); manifest pretty-printed; `git ls-remote origin refs/heads/latest refs/tags/v0.32.0`; the `staged` journal row; the scripts-pin state after stage and whether wt-scripts-pin must move for the arm.\n- MANDATORY INDEPENDENT CHECK (lane A's named worst case): stage.sh derives `binary_version` from VERSION and never compares `__version__`, so a release labelled v0.32.0 can contain 0.31.68 code and STAGE CLEANLY. In the STAGED release dir read `daemon/__init__.py` `__version__` and the `pyproject.toml` version DIRECTLY and confirm both are 0.32.0, and confirm the bump commit is an ancestor of the staged tree. Do not trust the manifest for this.\n\nGUARDS: before the bump, confirm `git ls-remote origin refs/heads/latest` is still 50921ed65; if it moved, STOP and report what landed — three unmerged branches (feature/video-mock, -prompts, -room) touch the prompt-baseline file and must not land before this cut. Every cleanliness/emptiness claim names its flags and its tree. No promote, no arming, no `current` flip, no force push, no other lane's worktree, no POK or critical-note writes, no deletions outside the worktrees this lane creates.\n\nREPORT: each command with its tree; the bump commit sha + numstat (exactly the expected files); the tag sha + `git tag --points-at`; push receipts; the stage journal row; both-tree PROMPT-BASELINE receipts; the 4-way sha; the direct __version__/pyproject read; scripts-pin state; disk free before/after; and GO / NO-GO for the promote dry-run with the exact parameters (target_env=live, version=v0.32.0). If anything refuses, report the refusal verbatim and stop.\n\nCHANGELOG entry to pre-write (adapt to house format):\n## v0.32.0 — token-cost Phase 0 + 1a + 1b\n- Phase 0 quick wins (10f4a0261): slimmed spawn_instance/send_message docstrings (-3,969 tok/turn), bash head+tail truncation (front-slice fix), blueprint progressive disclosure for tool-bearing roles, turn-1 skill dedup, metadata absolute cap, bounded proc_logs. Six kill switches, default ON.\n- Phase 1a (bc5465541): blueprint scope-trimming for roles without blueprint_get — blueprint block 6,905 -> 3,314 mean o200k tokens (-51.99% per turn), fallback 14.29%; kill switch ENSEMBLE_BLUEPRINT_SCOPE_TRIM.\n- Phase 1b (22725eda0): pure-Python output compactor at the bash/proc capture seam — corpus-relative -14.18% (pytest --collect-only -59%); failure visibility never reduced; kill switches ENSEMBLE_OUTPUT_COMPACTOR / ENSEMBLE_OUTPUT_COMPACTOR_FAMILIES.\n- Release prep (c52562dc7, 50921ed65): prompt-artifact baseline re-stamp (217 rows), two release-doc corrections.\n- Deferred to the next release: critical-notes cap counting fix (anomaly aca31611).",
+          "created_at": "2026-11-30 19:54:05.523515",
+          "role": "user",
+          "source_ids": [
+            "90293"
+          ]
+        }
+      ],
+      "note": "Terminal job + terminal instance (completed) — a dead leader lane. Not live, and its messages are NEVER fetched.",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "done",
+      "status_captured": "done",
+      "status_pinned": false,
+      "task_status": null,
+      "terminal_reason": "completed",
+      "work_id": "e2bcd8cb-6674-42d5-b0ba-79d7b59bc5b8",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": []
+    },
+    {
+      "admission_state": "done",
+      "agent_id": "leader",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-11-30T19:54:05.034501+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:liveness-terminal-instance",
+      "instance_id": "2e3c2510-18e5-4e09-b0cd-0ed90a944e22",
+      "instance_last_activity_at": "2026-11-30T19:56:39.818318+00:00",
+      "instance_status": "completed",
+      "job_type": "message",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "Two POK corrections from the release-readiness lane's VERIFIED findings — supersede in place, do not duplicate (headroom is 2; a supersede is count-preserving). DB rows only, no git, same ruled-basis discipline.\n\n(1) `release-01-bump-tag-then-stage-order` is WRONG — it says bump-before-merge and tag at the merge tip. The verified order (release-recipe.md:12-16; phase3-plan.md:158 F->M->B->T; the empirical record: every v0.31.61–.68 tag is a parents=1 bump commit whose parent is that release's merge commit — e.g. v0.31.67: merge 21a588714 -> bump 434b03795 = the tag) is: integration tip -> post-tip bump (the floor pair names the INTEGRATION-TIP SHA; bump_version.py does NOT write the floor pair) -> annotated tag AT THE BUMP COMMIT -> push with explicit refspecs (never --tags) -> stage. Its active sibling `release-cut-02` already says the floor must equal the MERGE commit SHA, not the bump SHA — make the two rows agree.\n\n(2) `release-02-fetch-tag-clobber-two-locals` carries the INVERTED clobber direction (it was refreshed from Ari's wording). The release lane's verified statement: local v0.27.5 and v0.29.6 diverge from origin in BOTH the tag object and the peeled commit; a `--tags` FETCH would move the LOCAL tags to origin's (origin -> local), and a `--tags` PUSH would move origin's to local's — so run neither; tags move only by explicit refspec; pushed-tag truth = `git ls-remote --tags origin`.\n\nReport: both rows' before/after wording, the basis for each supersede, and the cap count after.",
+          "role": "user",
+          "source_ids": [
+            "054f9bd2-7825-4255-85b4-8362112975e7"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "COMMISSION — records hygiene lane (POK + critical-notes caps). Project: agents-ensemble. Board wi-45796753.\n\nWHY: the token-cost lanes filled the project's POK store to 1024/1024 — a terminal lockout for EVERY agent (your anomaly 78e3cbca) — and the critical-notes store is at 200/200. You correctly left both caps alone in the Phase 1 commission; this lane is the curator pass that opens them safely. DB rows only: no git commits, no repo edits, no release actions, no code changes.\n\nTASK 1 — POK CURATOR PASS: archive ONLY on a ruled basis — `covered-by-surviving-row`, `relocated-to-routed-home`, `NOW-FALSE`, `gate-rejection`. NEVER on age, NEVER on access counts, NEVER because a row \"looks old\". For each archive, cite the surviving row / new home / the false rule / the gate rejection. Do NOT archive any live security rule: `views-origin-gate-contract` is a live security rule (the views Origin-matching leg; its sibling covers only the forwarded-veto leg) — you named it as the naive cure and correctly refused it, so it stays. If the cap cannot be freed without archiving something live, LEAVE THE CAP and report why it stands: a full store with live rules is better than a store with a hole in it. Superseded lineages under the same slug are never the curation target.\nReport: rows archived with basis and surviving row per row; cap count before/after; every candidate deliberately left standing and the reason.\n\nTASK 2 — CAPTURE THE TWO UNCAPTURED 1b LESSONS, only if Task 1 freed space: (a) the `EXIT CODE:` trap — state the exact mechanism before writing the lesson (a command whose own output contains an `EXIT CODE:` marker can be read by the compactor as if the marker were an injected line); (b) compare-the-rule-output — a guard that compares a REBUILT candidate instead of the RULE's own output can silently rewrite bytes (CRLF) and report \"N lines -> N+1\" with zero lines dropped. One fact per entry, stable slug, family-ordered, and a reason that states the operational invariant.\n\nTASK 3 — CRITICAL-NOTES CURATOR PASS (200/200): the three eviction candidates are live open-DEFECT records — do NOT evict them. Look for genuine consolidation instead: a surviving note that already carries the same fact (covered-by-surviving-row), or a fact that moved to another home (relocated-to-routed-home). Report what you found; leave the cap standing if nothing is honestly retirable.\n\nREPORT: per-row basis for everything retired, counts before/after for both stores, and everything left standing with the reason.",
+          "created_at": "2026-11-30 15:56:19.416218",
+          "role": "user",
+          "source_ids": [
+            "89924"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "Two POK corrections from the release-readiness lane's VERIFIED findings — supersede in place, do not duplicate (headroom is 2; a supersede is count-preserving). DB rows only, no git, same ruled-basis discipline.\n\n(1) `release-01-bump-tag-then-stage-order` is WRONG — it says bump-before-merge and tag at the merge tip. The verified order (release-recipe.md:12-16; phase3-plan.md:158 F->M->B->T; the empirical record: every v0.31.61–.68 tag is a parents=1 bump commit whose parent is that release's merge commit — e.g. v0.31.67: merge 21a588714 -> bump 434b03795 = the tag) is: integration tip -> post-tip bump (the floor pair names the INTEGRATION-TIP SHA; bump_version.py does NOT write the floor pair) -> annotated tag AT THE BUMP COMMIT -> push with explicit refspecs (never --tags) -> stage. Its active sibling `release-cut-02` already says the floor must equal the MERGE commit SHA, not the bump SHA — make the two rows agree.\n\n(2) `release-02-fetch-tag-clobber-two-locals` carries the INVERTED clobber direction (it was refreshed from Ari's wording). The release lane's verified statement: local v0.27.5 and v0.29.6 diverge from origin in BOTH the tag object and the peeled commit; a `--tags` FETCH would move the LOCAL tags to origin's (origin -> local), and a `--tags` PUSH would move origin's to local's — so run neither; tags move only by explicit refspec; pushed-tag truth = `git ls-remote --tags origin`.\n\nReport: both rows' before/after wording, the basis for each supersede, and the cap count after.",
+          "created_at": "2026-11-30 19:54:04.990712",
+          "role": "user",
+          "source_ids": [
+            "90292"
+          ]
+        }
+      ],
+      "note": "Terminal job + terminal instance (completed) — a dead leader lane. Not live, and its messages are NEVER fetched.",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "done",
+      "status_captured": "done",
+      "status_pinned": false,
+      "task_status": null,
+      "terminal_reason": "completed",
+      "work_id": "054f9bd2-7825-4255-85b4-8362112975e7",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": []
+    },
+    {
+      "admission_state": "done",
+      "agent_id": "leader",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-11-30T19:57:38.009127+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:stem-prefix-rule",
+      "instance_id": "33af26ef-00b5-412c-95eb-d5744d847b8a",
+      "instance_last_activity_at": "2026-12-01T06:14:32.906695+00:00",
+      "instance_status": "waiting_children",
+      "job_type": "task",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "COMMISSION — RECORDS CAPACITY (POK cap raise + critical-notes active-count fix). Project: agents-ensemble. Board wi-45796753 (read its latest notes for the full trail).\n\nPrepare and gate NOW on a feature branch in your own exclusively-owned worktree. DO NOT MERGE to `latest` and do not push to `latest` until Ari tells you the v0.32.0 promote has committed — the Emperor ruled \"promote first\"; nothing else lands in this cut. A cut-and-stage lane is running against `latest` right now (job e2bcd8cb); stay out of its way.\n\nWHY: the project's POK store is at its terminal cap 1024/1024 (POK_ACTIVE_CAP_PER_PROJECT, pok_service.py:105) — every non-curator agent's pok_upsert refuses. A curator pass freed 2 slots at 16:05Z and the release lane's own correct captures consumed them by 19:56Z: 1024 is a treadmill. The census's own `capacity_from_utilization` = 1630 at the 0.5 target. Separately, the critical-notes cap (200) counts TOTAL rows, so `project_cn_supersede` — the sanctioned retirement path — frees nothing; the store fills with tombstones until every add is terminally refused (anomaly aca31611). POK does not share that flaw (it counts active rows).\n\nSCOPE:\n(1) POK active cap: raise the default with real headroom above the measured need — 2048 unless the census math says otherwise; state your number and reasoning (run pok_census yourself; do not trust my figures). Prefer a MANAGED SETTING (the limits.* registry pattern: range-validated, applies at restart, visible in settings_get) over a bare constant if that stays a small change; if the registry plumbing is disproportionate, raise the constant and say so. Family caps (cap 3 per family), the pin cap (2), and refuse-never-evict admission stay exactly as they are.\n(2) Critical-notes cap: count ACTIVE rows, not total rows, so supersede frees the tombstone's slot. Keep refuse-never-evict and the eviction-candidate listing intact. Add tests that prove (a) supersede frees a slot and (b) a live open-DEFECT record is never auto-evicted.\n(3) CONFIRM FIRST, with receipts, that raising the POK active cap does NOT increase per-turn injection — injection is pinned + ranked floor, not the whole store. If it would increase injected tokens, STOP and report before implementing anything: this sits inside a token-cost initiative and must not trade one cost for another.\n\nGATES: unit tests for both changes in the house's regression shape, reviewer, tidier, tester; Tier-1 dual-side NET-NEW = empty. FF-only when we eventually merge.\nDO NOT: touch CHANGELOG.md (the release cut owns it — your changelog line is added at merge time), touch anything under agents/ or any prompt-artifact-baseline row, write to the POK or critical-notes stores beyond what tests need, or touch any other lane's worktree. Never `git fetch --tags` on this host; tags only by explicit refspec. Measure in the worktree that holds the branch you mean — the canonical checkout /home/nea/ensemble-src is a frozen detached HEAD ~1755 commits behind.\n\nREPORT: READY-TO-MERGE — branch, sha, gate receipts, the chosen cap number with its basis, and the injection-neutrality receipts — then stop. Ari continues you with the merge go after the promote. Every cleanliness claim names its flags and its tree.",
+          "role": "user",
+          "source_ids": [
+            "e8ef7f2d-3568-4ae2-b7e1-9408748fb0cc"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "COMMISSION — RECORDS CAPACITY (POK cap raise + critical-notes active-count fix). Project: agents-ensemble. Board wi-45796753 (read its latest notes for the full trail).\n\nPrepare and gate NOW on a feature branch in your own exclusively-owned worktree. DO NOT MERGE to `latest` and do not push to `latest` until Ari tells you the v0.32.0 promote has committed — the Emperor ruled \"promote first\"; nothing else lands in this cut. A cut-and-stage lane is running against `latest` right now (job e2bcd8cb); stay out of its way.\n\nWHY: the project's POK store is at its terminal cap 1024/1024 (POK_ACTIVE_CAP_PER_PROJECT, pok_service.py:105) — every non-curator agent's pok_upsert refuses. A curator pass freed 2 slots at 16:05Z and the release lane's own correct captures consumed them by 19:56Z: 1024 is a treadmill. The census's own `capacity_from_utilization` = 1630 at the 0.5 target. Separately, the critical-notes cap (200) counts TOTAL rows, so `project_cn_supersede` — the sanctioned retirement path — frees nothing; the store fills with tombstones until every add is terminally refused (anomaly aca31611). POK does not share that flaw (it counts active rows).\n\nSCOPE:\n(1) POK active cap: raise the default with real headroom above the measured need — 2048 unless the census math says otherwise; state your number and reasoning (run pok_census yourself; do not trust my figures). Prefer a MANAGED SETTING (the limits.* registry pattern: range-validated, applies at restart, visible in settings_get) over a bare constant if that stays a small change; if the registry plumbing is disproportionate, raise the constant and say so. Family caps (cap 3 per family), the pin cap (2), and refuse-never-evict admission stay exactly as they are.\n(2) Critical-notes cap: count ACTIVE rows, not total rows, so supersede frees the tombstone's slot. Keep refuse-never-evict and the eviction-candidate listing intact. Add tests that prove (a) supersede frees a slot and (b) a live open-DEFECT record is never auto-evicted.\n(3) CONFIRM FIRST, with receipts, that raising the POK active cap does NOT increase per-turn injection — injection is pinned + ranked floor, not the whole store. If it would increase injected tokens, STOP and report before implementing anything: this sits inside a token-cost initiative and must not trade one cost for another.\n\nGATES: unit tests for both changes in the house's regression shape, reviewer, tidier, tester; Tier-1 dual-side NET-NEW = empty. FF-only when we eventually merge.\nDO NOT: touch CHANGELOG.md (the release cut owns it — your changelog line is added at merge time), touch anything under agents/ or any prompt-artifact-baseline row, write to the POK or critical-notes stores beyond what tests need, or touch any other lane's worktree. Never `git fetch --tags` on this host; tags only by explicit refspec. Measure in the worktree that holds the branch you mean — the canonical checkout /home/nea/ensemble-src is a frozen detached HEAD ~1755 commits behind.\n\nREPORT: READY-TO-MERGE — branch, sha, gate receipts, the chosen cap number with its basis, and the injection-neutrality receipts — then stop. Ari continues you with the merge go after the promote. Every cleanliness claim names its flags and its tree.",
+          "created_at": "2026-11-30 19:57:39.251400",
+          "role": "user",
+          "source_ids": [
+            "90304"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "Disk constraint, effective now: the host is at 95% used / 12 GB free after the v0.32.0 stage. Keep your footprint minimal — no npm / frontend installs, no extra worktrees beyond the one you need, no large artifacts in /tmp. Report `df` free before and after your work. If free space drops below 8 GB, STOP and report rather than continuing. The promote ceremony is imminent; nothing you do may touch releases/, the stage worktree (ensemble-src-wt-stage-v0.32.0), the release worktree (ensemble-src-wt-release-v0.32.0) or the scripts pin.",
+          "created_at": "2026-11-30 20:20:01.655277",
+          "role": "user",
+          "source_ids": [
+            "90338"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "GO — resume Change B exactly as briefed: critical-notes cap counts ACTIVE rows only (so supersede frees the tombstone's slot; refuse-never-evict and the eviction-candidate listing intact; ACTIVE-only eviction candidates), lifecycle/mock tests proving (a) supersede frees a slot and (b) a live open-DEFECT record is never auto-evicted; then the gate-3 HEAD leg, reviewer -> tidier -> tester, and the READY-TO-MERGE report. Disk context: 18 GB free, flat across two checks an hour apart (22:08Z and 23:12Z); the earlier burn and its relief both happened in root-owned space and the writer is still unidentified — your 8 GB stop line stays in force, so halt again if df drops below it. Merge remains DEFERRED until Ari's post-promote go; nothing pushed to `latest`; minimal footprint as before; stay clear of releases/, both v0.32.0 worktrees and the scripts pin.",
+          "created_at": "2026-11-30 23:13:38.993450",
+          "role": "user",
+          "source_ids": [
+            "90474"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "Tier-2 ruling: RUN IT. Execute the whole-tree dual-side leg now, on the current base (50921ed65 vs 4045a2b4e), as you proposed — in-place detached base checkout, no extra worktree (disk is at 17 GB, stable). Convert the 18 static-replay reds into a base-proven set; the verdict must be NET-NEW = empty, or every red proven byte-identical at base with the receipt. Keep the 8 GB stop line.\n\nDo NOT rebase yet, do NOT merge, do NOT touch `latest`: the rebase onto c731696f2, the receipt re-pin and the FF merge happen in ONE go after the v0.32.0 promote commits — that is the Emperor's \"promote first\"; if the promote failed and needed a re-cut from `latest`, your change must not be inside it. Note in your report that the Tier-2 result was taken against the pre-rebase sha and why it still holds after a zero-overlap rebase (or say what would need re-running).\n\nRecord, no action beyond recording: the 18 unquarantined base reds (6 files) and the tester fence gap (ambient ENSEMBLE_AUTH_* / OPENAI_* / PLANE_* names not scrubbed by the PACKS.md hermetic fence; test_auth_config.py goes 30-red spuriously unless unset per-variable + ENSEMBLE_AUTH_ENABLED=false) into the plan's follow-ups / project_future, and re-add the displaced seq-30 item if it still matters.\n\nReport: Tier-2 receipts (fenced command, base vs HEAD digests, comm -13 / -23), disk before/after, and whether READY-TO-MERGE still stands at 4045a2b4e.",
+          "created_at": "2026-12-01 01:49:44.901382",
+          "role": "user",
+          "source_ids": [
+            "90620"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "MERGE GO — the \"promote first\" gate is satisfied: v0.32.1 is live (04:16:47Z, /livez 0.32.1, /readyz ready). Execute your stated merge plan now, exactly as planned, with your usual gates: rebase `feature/records-capacity` onto the current `origin/latest` tip (it moved again — the v0.32.1 bump 2a734280b — re-derive the tip with `git ls-remote origin refs/heads/latest`, do not assume); `--force-with-lease` on the FEATURE branch only; re-pin the receipts to the rebased sha (the 7-file set + the pok_cap_read_budget pack + the gate-3 HEAD leg); then FF-only merge into `latest` and push; then the cleanup chain. Report: the rebased sha, the re-pin receipts, the merge commit sha, the push receipt, and confirmation that `origin/latest` contains your five commits.\n\nTwo environment notes: (1) the concurrent worktree-reclaim lane (job 3545faa6) is running `git worktree remove` against the shared repo right now — if git reports index.lock contention, WAIT and retry; never force-remove a lock or a worktree. (2) The POK cap is still 1024 live (your managed setting is boot-applied, so the live value stays 1024 until the next daemon restart) — if a POK write is refused by the cap, put the fact in the plan artifacts and the board instead and SAY SO; do not force it.\n\nAfter the merge: the change is live in code but NOT yet effective in the running daemon (the managed setting applies at the next restart). Report whether that needs a restart to take effect and what the safest path is — do NOT restart or promote anything yourself.",
+          "created_at": "2026-12-01 05:07:37.298302",
+          "role": "user",
+          "source_ids": [
+            "90694"
+          ]
+        }
+      ],
+      "note": "LIVENESS LEG: the job row is done but instance 33af26ef is still waiting_children with a fresh last_activity -> the lane is in flight.",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "done",
+      "status_captured": "done",
+      "status_pinned": false,
+      "task_status": null,
+      "terminal_reason": "completed",
+      "work_id": "e8ef7f2d-3568-4ae2-b7e1-9408748fb0cc",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "live capture 2026-12-01T06:19Z",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
+    },
+    {
+      "admission_state": "done",
+      "agent_id": "leader",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-11-30T23:13:39.035852+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:stem-prefix-rule",
+      "instance_id": "33af26ef-00b5-412c-95eb-d5744d847b8a",
+      "instance_last_activity_at": "2026-12-01T06:14:32.906695+00:00",
+      "instance_status": "waiting_children",
+      "job_type": "message",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "GO — resume Change B exactly as briefed: critical-notes cap counts ACTIVE rows only (so supersede frees the tombstone's slot; refuse-never-evict and the eviction-candidate listing intact; ACTIVE-only eviction candidates), lifecycle/mock tests proving (a) supersede frees a slot and (b) a live open-DEFECT record is never auto-evicted; then the gate-3 HEAD leg, reviewer -> tidier -> tester, and the READY-TO-MERGE report. Disk context: 18 GB free, flat across two checks an hour apart (22:08Z and 23:12Z); the earlier burn and its relief both happened in root-owned space and the writer is still unidentified — your 8 GB stop line stays in force, so halt again if df drops below it. Merge remains DEFERRED until Ari's post-promote go; nothing pushed to `latest`; minimal footprint as before; stay clear of releases/, both v0.32.0 worktrees and the scripts pin.",
+          "role": "user",
+          "source_ids": [
+            "0691f9a9-48f2-4a2c-bee7-7f884c05a64d"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "COMMISSION — RECORDS CAPACITY (POK cap raise + critical-notes active-count fix). Project: agents-ensemble. Board wi-45796753 (read its latest notes for the full trail).\n\nPrepare and gate NOW on a feature branch in your own exclusively-owned worktree. DO NOT MERGE to `latest` and do not push to `latest` until Ari tells you the v0.32.0 promote has committed — the Emperor ruled \"promote first\"; nothing else lands in this cut. A cut-and-stage lane is running against `latest` right now (job e2bcd8cb); stay out of its way.\n\nWHY: the project's POK store is at its terminal cap 1024/1024 (POK_ACTIVE_CAP_PER_PROJECT, pok_service.py:105) — every non-curator agent's pok_upsert refuses. A curator pass freed 2 slots at 16:05Z and the release lane's own correct captures consumed them by 19:56Z: 1024 is a treadmill. The census's own `capacity_from_utilization` = 1630 at the 0.5 target. Separately, the critical-notes cap (200) counts TOTAL rows, so `project_cn_supersede` — the sanctioned retirement path — frees nothing; the store fills with tombstones until every add is terminally refused (anomaly aca31611). POK does not share that flaw (it counts active rows).\n\nSCOPE:\n(1) POK active cap: raise the default with real headroom above the measured need — 2048 unless the census math says otherwise; state your number and reasoning (run pok_census yourself; do not trust my figures). Prefer a MANAGED SETTING (the limits.* registry pattern: range-validated, applies at restart, visible in settings_get) over a bare constant if that stays a small change; if the registry plumbing is disproportionate, raise the constant and say so. Family caps (cap 3 per family), the pin cap (2), and refuse-never-evict admission stay exactly as they are.\n(2) Critical-notes cap: count ACTIVE rows, not total rows, so supersede frees the tombstone's slot. Keep refuse-never-evict and the eviction-candidate listing intact. Add tests that prove (a) supersede frees a slot and (b) a live open-DEFECT record is never auto-evicted.\n(3) CONFIRM FIRST, with receipts, that raising the POK active cap does NOT increase per-turn injection — injection is pinned + ranked floor, not the whole store. If it would increase injected tokens, STOP and report before implementing anything: this sits inside a token-cost initiative and must not trade one cost for another.\n\nGATES: unit tests for both changes in the house's regression shape, reviewer, tidier, tester; Tier-1 dual-side NET-NEW = empty. FF-only when we eventually merge.\nDO NOT: touch CHANGELOG.md (the release cut owns it — your changelog line is added at merge time), touch anything under agents/ or any prompt-artifact-baseline row, write to the POK or critical-notes stores beyond what tests need, or touch any other lane's worktree. Never `git fetch --tags` on this host; tags only by explicit refspec. Measure in the worktree that holds the branch you mean — the canonical checkout /home/nea/ensemble-src is a frozen detached HEAD ~1755 commits behind.\n\nREPORT: READY-TO-MERGE — branch, sha, gate receipts, the chosen cap number with its basis, and the injection-neutrality receipts — then stop. Ari continues you with the merge go after the promote. Every cleanliness claim names its flags and its tree.",
+          "created_at": "2026-11-30 19:57:39.251400",
+          "role": "user",
+          "source_ids": [
+            "90304"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "Disk constraint, effective now: the host is at 95% used / 12 GB free after the v0.32.0 stage. Keep your footprint minimal — no npm / frontend installs, no extra worktrees beyond the one you need, no large artifacts in /tmp. Report `df` free before and after your work. If free space drops below 8 GB, STOP and report rather than continuing. The promote ceremony is imminent; nothing you do may touch releases/, the stage worktree (ensemble-src-wt-stage-v0.32.0), the release worktree (ensemble-src-wt-release-v0.32.0) or the scripts pin.",
+          "created_at": "2026-11-30 20:20:01.655277",
+          "role": "user",
+          "source_ids": [
+            "90338"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "GO — resume Change B exactly as briefed: critical-notes cap counts ACTIVE rows only (so supersede frees the tombstone's slot; refuse-never-evict and the eviction-candidate listing intact; ACTIVE-only eviction candidates), lifecycle/mock tests proving (a) supersede frees a slot and (b) a live open-DEFECT record is never auto-evicted; then the gate-3 HEAD leg, reviewer -> tidier -> tester, and the READY-TO-MERGE report. Disk context: 18 GB free, flat across two checks an hour apart (22:08Z and 23:12Z); the earlier burn and its relief both happened in root-owned space and the writer is still unidentified — your 8 GB stop line stays in force, so halt again if df drops below it. Merge remains DEFERRED until Ari's post-promote go; nothing pushed to `latest`; minimal footprint as before; stay clear of releases/, both v0.32.0 worktrees and the scripts pin.",
+          "created_at": "2026-11-30 23:13:38.993450",
+          "role": "user",
+          "source_ids": [
+            "90474"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "Tier-2 ruling: RUN IT. Execute the whole-tree dual-side leg now, on the current base (50921ed65 vs 4045a2b4e), as you proposed — in-place detached base checkout, no extra worktree (disk is at 17 GB, stable). Convert the 18 static-replay reds into a base-proven set; the verdict must be NET-NEW = empty, or every red proven byte-identical at base with the receipt. Keep the 8 GB stop line.\n\nDo NOT rebase yet, do NOT merge, do NOT touch `latest`: the rebase onto c731696f2, the receipt re-pin and the FF merge happen in ONE go after the v0.32.0 promote commits — that is the Emperor's \"promote first\"; if the promote failed and needed a re-cut from `latest`, your change must not be inside it. Note in your report that the Tier-2 result was taken against the pre-rebase sha and why it still holds after a zero-overlap rebase (or say what would need re-running).\n\nRecord, no action beyond recording: the 18 unquarantined base reds (6 files) and the tester fence gap (ambient ENSEMBLE_AUTH_* / OPENAI_* / PLANE_* names not scrubbed by the PACKS.md hermetic fence; test_auth_config.py goes 30-red spuriously unless unset per-variable + ENSEMBLE_AUTH_ENABLED=false) into the plan's follow-ups / project_future, and re-add the displaced seq-30 item if it still matters.\n\nReport: Tier-2 receipts (fenced command, base vs HEAD digests, comm -13 / -23), disk before/after, and whether READY-TO-MERGE still stands at 4045a2b4e.",
+          "created_at": "2026-12-01 01:49:44.901382",
+          "role": "user",
+          "source_ids": [
+            "90620"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "MERGE GO — the \"promote first\" gate is satisfied: v0.32.1 is live (04:16:47Z, /livez 0.32.1, /readyz ready). Execute your stated merge plan now, exactly as planned, with your usual gates: rebase `feature/records-capacity` onto the current `origin/latest` tip (it moved again — the v0.32.1 bump 2a734280b — re-derive the tip with `git ls-remote origin refs/heads/latest`, do not assume); `--force-with-lease` on the FEATURE branch only; re-pin the receipts to the rebased sha (the 7-file set + the pok_cap_read_budget pack + the gate-3 HEAD leg); then FF-only merge into `latest` and push; then the cleanup chain. Report: the rebased sha, the re-pin receipts, the merge commit sha, the push receipt, and confirmation that `origin/latest` contains your five commits.\n\nTwo environment notes: (1) the concurrent worktree-reclaim lane (job 3545faa6) is running `git worktree remove` against the shared repo right now — if git reports index.lock contention, WAIT and retry; never force-remove a lock or a worktree. (2) The POK cap is still 1024 live (your managed setting is boot-applied, so the live value stays 1024 until the next daemon restart) — if a POK write is refused by the cap, put the fact in the plan artifacts and the board instead and SAY SO; do not force it.\n\nAfter the merge: the change is live in code but NOT yet effective in the running daemon (the managed setting applies at the next restart). Report whether that needs a restart to take effect and what the safest path is — do NOT restart or promote anything yourself.",
+          "created_at": "2026-12-01 05:07:37.298302",
+          "role": "user",
+          "source_ids": [
+            "90694"
+          ]
+        }
+      ],
+      "note": "Shares instance 33af26ef with the other leader commissions on that instance. The instance IS running reclaim work, so the lane is in flight (the keyword rule matches the shared instance's user-role carriers).",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "done",
+      "status_captured": "done",
+      "status_pinned": false,
+      "task_status": null,
+      "terminal_reason": "completed",
+      "work_id": "0691f9a9-48f2-4a2c-bee7-7f884c05a64d",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "live capture 2026-12-01T06:19Z",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
+    },
+    {
+      "admission_state": "active",
+      "agent_id": "blueprinter",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-11-30T23:21:18.819643+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:scope-agent-and-project-leg",
+      "instance_id": "fca831c1-58f0-460a-9ebb-e2655dd52cbc",
+      "instance_last_activity_at": "2026-12-01T04:16:37.617227+00:00",
+      "instance_status": "running",
+      "job_type": "task",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "Incremental blueprint update.\n\nProcess accumulated pending-experience changes. Review existing blueprints for drift. Respect the rate limit.",
+          "role": "user",
+          "source_ids": [
+            "cbf71132-5d80-4e3d-8b04-ff6044e70b64"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "Incremental blueprint update.\n\nProcess accumulated pending-experience changes. Review existing blueprints for drift. Respect the rate limit.",
+          "created_at": "2026-12-01 04:16:37.617432",
+          "role": "user",
+          "source_ids": [
+            "90652"
+          ]
+        }
+      ],
+      "note": "NON-SCOPED twice over: blueprinter AND a different project (54debc61). Its instance has ZERO checkpoint messages — the tool's 'zero messages' state — but the row is never fetched.",
+      "project_id": "54debc61-f61c-4a59-bc02-2310e560a3a9",
+      "source": "auto-scan",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "task_status": "pending",
+      "terminal_reason": null,
+      "work_id": "cbf71132-5d80-4e3d-8b04-ff6044e70b64",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": []
+    },
+    {
+      "admission_state": "done",
+      "agent_id": "leader",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-12-01T01:49:44.932755+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:stem-prefix-rule",
+      "instance_id": "33af26ef-00b5-412c-95eb-d5744d847b8a",
+      "instance_last_activity_at": "2026-12-01T06:14:32.906695+00:00",
+      "instance_status": "waiting_children",
+      "job_type": "message",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "Tier-2 ruling: RUN IT. Execute the whole-tree dual-side leg now, on the current base (50921ed65 vs 4045a2b4e), as you proposed — in-place detached base checkout, no extra worktree (disk is at 17 GB, stable). Convert the 18 static-replay reds into a base-proven set; the verdict must be NET-NEW = empty, or every red proven byte-identical at base with the receipt. Keep the 8 GB stop line.\n\nDo NOT rebase yet, do NOT merge, do NOT touch `latest`: the rebase onto c731696f2, the receipt re-pin and the FF merge happen in ONE go after the v0.32.0 promote commits — that is the Emperor's \"promote first\"; if the promote failed and needed a re-cut from `latest`, your change must not be inside it. Note in your report that the Tier-2 result was taken against the pre-rebase sha and why it still holds after a zero-overlap rebase (or say what would need re-running).\n\nRecord, no action beyond recording: the 18 unquarantined base reds (6 files) and the tester fence gap (ambient ENSEMBLE_AUTH_* / OPENAI_* / PLANE_* names not scrubbed by the PACKS.md hermetic fence; test_auth_config.py goes 30-red spuriously unless unset per-variable + ENSEMBLE_AUTH_ENABLED=false) into the plan's follow-ups / project_future, and re-add the displaced seq-30 item if it still matters.\n\nReport: Tier-2 receipts (fenced command, base vs HEAD digests, comm -13 / -23), disk before/after, and whether READY-TO-MERGE still stands at 4045a2b4e.",
+          "role": "user",
+          "source_ids": [
+            "39cc335a-53c5-4ca2-9288-e6b26c6f905b"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "COMMISSION — RECORDS CAPACITY (POK cap raise + critical-notes active-count fix). Project: agents-ensemble. Board wi-45796753 (read its latest notes for the full trail).\n\nPrepare and gate NOW on a feature branch in your own exclusively-owned worktree. DO NOT MERGE to `latest` and do not push to `latest` until Ari tells you the v0.32.0 promote has committed — the Emperor ruled \"promote first\"; nothing else lands in this cut. A cut-and-stage lane is running against `latest` right now (job e2bcd8cb); stay out of its way.\n\nWHY: the project's POK store is at its terminal cap 1024/1024 (POK_ACTIVE_CAP_PER_PROJECT, pok_service.py:105) — every non-curator agent's pok_upsert refuses. A curator pass freed 2 slots at 16:05Z and the release lane's own correct captures consumed them by 19:56Z: 1024 is a treadmill. The census's own `capacity_from_utilization` = 1630 at the 0.5 target. Separately, the critical-notes cap (200) counts TOTAL rows, so `project_cn_supersede` — the sanctioned retirement path — frees nothing; the store fills with tombstones until every add is terminally refused (anomaly aca31611). POK does not share that flaw (it counts active rows).\n\nSCOPE:\n(1) POK active cap: raise the default with real headroom above the measured need — 2048 unless the census math says otherwise; state your number and reasoning (run pok_census yourself; do not trust my figures). Prefer a MANAGED SETTING (the limits.* registry pattern: range-validated, applies at restart, visible in settings_get) over a bare constant if that stays a small change; if the registry plumbing is disproportionate, raise the constant and say so. Family caps (cap 3 per family), the pin cap (2), and refuse-never-evict admission stay exactly as they are.\n(2) Critical-notes cap: count ACTIVE rows, not total rows, so supersede frees the tombstone's slot. Keep refuse-never-evict and the eviction-candidate listing intact. Add tests that prove (a) supersede frees a slot and (b) a live open-DEFECT record is never auto-evicted.\n(3) CONFIRM FIRST, with receipts, that raising the POK active cap does NOT increase per-turn injection — injection is pinned + ranked floor, not the whole store. If it would increase injected tokens, STOP and report before implementing anything: this sits inside a token-cost initiative and must not trade one cost for another.\n\nGATES: unit tests for both changes in the house's regression shape, reviewer, tidier, tester; Tier-1 dual-side NET-NEW = empty. FF-only when we eventually merge.\nDO NOT: touch CHANGELOG.md (the release cut owns it — your changelog line is added at merge time), touch anything under agents/ or any prompt-artifact-baseline row, write to the POK or critical-notes stores beyond what tests need, or touch any other lane's worktree. Never `git fetch --tags` on this host; tags only by explicit refspec. Measure in the worktree that holds the branch you mean — the canonical checkout /home/nea/ensemble-src is a frozen detached HEAD ~1755 commits behind.\n\nREPORT: READY-TO-MERGE — branch, sha, gate receipts, the chosen cap number with its basis, and the injection-neutrality receipts — then stop. Ari continues you with the merge go after the promote. Every cleanliness claim names its flags and its tree.",
+          "created_at": "2026-11-30 19:57:39.251400",
+          "role": "user",
+          "source_ids": [
+            "90304"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "Disk constraint, effective now: the host is at 95% used / 12 GB free after the v0.32.0 stage. Keep your footprint minimal — no npm / frontend installs, no extra worktrees beyond the one you need, no large artifacts in /tmp. Report `df` free before and after your work. If free space drops below 8 GB, STOP and report rather than continuing. The promote ceremony is imminent; nothing you do may touch releases/, the stage worktree (ensemble-src-wt-stage-v0.32.0), the release worktree (ensemble-src-wt-release-v0.32.0) or the scripts pin.",
+          "created_at": "2026-11-30 20:20:01.655277",
+          "role": "user",
+          "source_ids": [
+            "90338"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "GO — resume Change B exactly as briefed: critical-notes cap counts ACTIVE rows only (so supersede frees the tombstone's slot; refuse-never-evict and the eviction-candidate listing intact; ACTIVE-only eviction candidates), lifecycle/mock tests proving (a) supersede frees a slot and (b) a live open-DEFECT record is never auto-evicted; then the gate-3 HEAD leg, reviewer -> tidier -> tester, and the READY-TO-MERGE report. Disk context: 18 GB free, flat across two checks an hour apart (22:08Z and 23:12Z); the earlier burn and its relief both happened in root-owned space and the writer is still unidentified — your 8 GB stop line stays in force, so halt again if df drops below it. Merge remains DEFERRED until Ari's post-promote go; nothing pushed to `latest`; minimal footprint as before; stay clear of releases/, both v0.32.0 worktrees and the scripts pin.",
+          "created_at": "2026-11-30 23:13:38.993450",
+          "role": "user",
+          "source_ids": [
+            "90474"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "Tier-2 ruling: RUN IT. Execute the whole-tree dual-side leg now, on the current base (50921ed65 vs 4045a2b4e), as you proposed — in-place detached base checkout, no extra worktree (disk is at 17 GB, stable). Convert the 18 static-replay reds into a base-proven set; the verdict must be NET-NEW = empty, or every red proven byte-identical at base with the receipt. Keep the 8 GB stop line.\n\nDo NOT rebase yet, do NOT merge, do NOT touch `latest`: the rebase onto c731696f2, the receipt re-pin and the FF merge happen in ONE go after the v0.32.0 promote commits — that is the Emperor's \"promote first\"; if the promote failed and needed a re-cut from `latest`, your change must not be inside it. Note in your report that the Tier-2 result was taken against the pre-rebase sha and why it still holds after a zero-overlap rebase (or say what would need re-running).\n\nRecord, no action beyond recording: the 18 unquarantined base reds (6 files) and the tester fence gap (ambient ENSEMBLE_AUTH_* / OPENAI_* / PLANE_* names not scrubbed by the PACKS.md hermetic fence; test_auth_config.py goes 30-red spuriously unless unset per-variable + ENSEMBLE_AUTH_ENABLED=false) into the plan's follow-ups / project_future, and re-add the displaced seq-30 item if it still matters.\n\nReport: Tier-2 receipts (fenced command, base vs HEAD digests, comm -13 / -23), disk before/after, and whether READY-TO-MERGE still stands at 4045a2b4e.",
+          "created_at": "2026-12-01 01:49:44.901382",
+          "role": "user",
+          "source_ids": [
+            "90620"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "MERGE GO — the \"promote first\" gate is satisfied: v0.32.1 is live (04:16:47Z, /livez 0.32.1, /readyz ready). Execute your stated merge plan now, exactly as planned, with your usual gates: rebase `feature/records-capacity` onto the current `origin/latest` tip (it moved again — the v0.32.1 bump 2a734280b — re-derive the tip with `git ls-remote origin refs/heads/latest`, do not assume); `--force-with-lease` on the FEATURE branch only; re-pin the receipts to the rebased sha (the 7-file set + the pok_cap_read_budget pack + the gate-3 HEAD leg); then FF-only merge into `latest` and push; then the cleanup chain. Report: the rebased sha, the re-pin receipts, the merge commit sha, the push receipt, and confirmation that `origin/latest` contains your five commits.\n\nTwo environment notes: (1) the concurrent worktree-reclaim lane (job 3545faa6) is running `git worktree remove` against the shared repo right now — if git reports index.lock contention, WAIT and retry; never force-remove a lock or a worktree. (2) The POK cap is still 1024 live (your managed setting is boot-applied, so the live value stays 1024 until the next daemon restart) — if a POK write is refused by the cap, put the fact in the plan artifacts and the board instead and SAY SO; do not force it.\n\nAfter the merge: the change is live in code but NOT yet effective in the running daemon (the managed setting applies at the next restart). Report whether that needs a restart to take effect and what the safest path is — do NOT restart or promote anything yourself.",
+          "created_at": "2026-12-01 05:07:37.298302",
+          "role": "user",
+          "source_ids": [
+            "90694"
+          ]
+        }
+      ],
+      "note": "Shares instance 33af26ef with the other leader commissions on that instance — in flight (see 0691f9a9).",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "done",
+      "status_captured": "done",
+      "status_pinned": false,
+      "task_status": null,
+      "terminal_reason": "completed",
+      "work_id": "39cc335a-53c5-4ca2-9288-e6b26c6f905b",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "live capture 2026-12-01T06:19Z",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
+    },
+    {
+      "admission_state": "done",
+      "agent_id": "maintenancer",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-12-01T03:02:58.189940+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "MEASURED:live-capture-2026-12-01T06:19Z",
+      "instance_id": "b6f428eb-3411-4251-a947-b07c9cce114a",
+      "instance_last_activity_at": "2026-12-01T05:51:44.813121+00:00",
+      "instance_status": "completed",
+      "job_type": "task",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "EMERGENCY RUN of the weekly central maintenance — the Emperor's explicit order (2026-12-01 ~03:00Z): \"We need maintenance cleanup task run right now for the disk. (normally it will run weekly by maintenancer agent)\". Run the `central-maintenance-weekly-v2` routine NOW (you last ran it 2026-11-28T20:30Z). Project: agents-ensemble. Board: wi-45796753 (read its latest notes for the full trail).\n\nDISK STATE (Ari's readings, `df -h /` on the live host): 230G volume, 16–17 GB free, 94% used at 02:57Z. Timeline 2026-11-30/12-01: ~21 GB free 19:50Z -> 12 GB 20:14Z (the v0.32.0 cut/stage worktrees, ~9 GB) -> 6.4 GB 20:35Z -> 5.4 20:37Z -> 3.7 20:39Z -> 0.8 GB 21:34Z -> then 18 GB free at 22:08Z with NO action from Ari (~17 GB reappeared) -> 18 GB 23:12Z -> 17 GB 00:46Z -> 16–17 GB 02:57Z. Inodes 24% used. The writer is UNIDENTIFIED and lives in root-owned space: no file >300 MB was written under /home/nea, /tmp or /var/tmp during the burn; /var/log is unchanged at 4.2 GB before and after; the Postgres 16 data dir is unreadable to the daemon user. A `go test ./...` run (~650 MB total) was NOT the cause. If your routine or your privileges let you see root-owned usage (postgres data dir / pg_wal, /var/log/journal, /root, deleted-but-open files), report the top consumers — REPORT, do not touch the database.\n\nWHAT ARI ALREADY MEASURED (do not redo): 72 worktrees = 54.0 GB (census 2026-11-30, rule HEAD committer-date >= 2026-11-27: LIVE 18 / ABANDONED 54, ~35.4 GB reclaimable; node_modules ~9.0 GB; under a 7-day rule only 11 abandoned, ~8 GB); `git worktree prune --dry-run` empty; `wt-hbfix` is CONTAMINATED (1,692 staged changes, 271,550 deletions) — NOT reclaimable without the Emperor; ~/.cache/go-build 320 MB; the two v0.32.0 lane worktrees ~9 GB.\n\nPROCEDURE: (1) DRY RUN FIRST — list every class the weekly routine would reclaim, with sizes and exact paths, and check every worktree candidate against /proc (a process with cwd or exe inside it = live, skip it). (2) Execute ONLY the routine's approved regenerable classes. Anything outside them is REPORT-ONLY — do not delete it on your own judgment, even if it looks obviously stale. (3) `df -h /` before and after, with timestamps.\n\nDO NOT TOUCH (hard boundaries): /home/nea/agents-ensemble/releases/ (v0.32.0 is staged awaiting the promote; v0.31.68 is live; v0.31.67 is the rollback target); the scripts-pin worktree /home/nea/ensemble-src-wt-scripts-pin; the two v0.32.0 worktrees /home/nea/ensemble-src-wt-release-v0.32.0 and /home/nea/ensemble-src-wt-stage-v0.32.0 (list them as post-ceremony reclaim candidates, ~9 GB — do not remove yet); /home/nea/ensemble-src-wt-records-capacity (a live lane is running its test gates in it right now); the canonical checkout /home/nea/ensemble-src (a frozen detached HEAD by house rule); anything under /var/lib/postgresql; any worktree with a live process; the Postgres service. Never `git worktree remove --force` on a tree with uncommitted or staged changes; never `git clean` anywhere you did not create.\n\nREPORT: the dry-run list with sizes; what was actually removed (class, path pattern, size); df before/after; everything you deliberately left and why; anything that needs root; and, if visible to you, the root-owned consumers behind the 17 GB swing. Anomaly trail: f4d9fde3 (critical, resource-exhaustion), 56877466 (lane).",
+          "role": "user",
+          "source_ids": [
+            "1417bb79-eb62-448f-be29-50f1b37613b3"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "EMERGENCY RUN of the weekly central maintenance — the Emperor's explicit order (2026-12-01 ~03:00Z): \"We need maintenance cleanup task run right now for the disk. (normally it will run weekly by maintenancer agent)\". Run the `central-maintenance-weekly-v2` routine NOW (you last ran it 2026-11-28T20:30Z). Project: agents-ensemble. Board: wi-45796753 (read its latest notes for the full trail).\n\nDISK STATE (Ari's readings, `df -h /` on the live host): 230G volume, 16–17 GB free, 94% used at 02:57Z. Timeline 2026-11-30/12-01: ~21 GB free 19:50Z -> 12 GB 20:14Z (the v0.32.0 cut/stage worktrees, ~9 GB) -> 6.4 GB 20:35Z -> 5.4 20:37Z -> 3.7 20:39Z -> 0.8 GB 21:34Z -> then 18 GB free at 22:08Z with NO action from Ari (~17 GB reappeared) -> 18 GB 23:12Z -> 17 GB 00:46Z -> 16–17 GB 02:57Z. Inodes 24% used. The writer is UNIDENTIFIED and lives in root-owned space: no file >300 MB was written under /home/nea, /tmp or /var/tmp during the burn; /var/log is unchanged at 4.2 GB before and after; the Postgres 16 data dir is unreadable to the daemon user. A `go test ./...` run (~650 MB total) was NOT the cause. If your routine or your privileges let you see root-owned usage (postgres data dir / pg_wal, /var/log/journal, /root, deleted-but-open files), report the top consumers — REPORT, do not touch the database.\n\nWHAT ARI ALREADY MEASURED (do not redo): 72 worktrees = 54.0 GB (census 2026-11-30, rule HEAD committer-date >= 2026-11-27: LIVE 18 / ABANDONED 54, ~35.4 GB reclaimable; node_modules ~9.0 GB; under a 7-day rule only 11 abandoned, ~8 GB); `git worktree prune --dry-run` empty; `wt-hbfix` is CONTAMINATED (1,692 staged changes, 271,550 deletions) — NOT reclaimable without the Emperor; ~/.cache/go-build 320 MB; the two v0.32.0 lane worktrees ~9 GB.\n\nPROCEDURE: (1) DRY RUN FIRST — list every class the weekly routine would reclaim, with sizes and exact paths, and check every worktree candidate against /proc (a process with cwd or exe inside it = live, skip it). (2) Execute ONLY the routine's approved regenerable classes. Anything outside them is REPORT-ONLY — do not delete it on your own judgment, even if it looks obviously stale. (3) `df -h /` before and after, with timestamps.\n\nDO NOT TOUCH (hard boundaries): /home/nea/agents-ensemble/releases/ (v0.32.0 is staged awaiting the promote; v0.31.68 is live; v0.31.67 is the rollback target); the scripts-pin worktree /home/nea/ensemble-src-wt-scripts-pin; the two v0.32.0 worktrees /home/nea/ensemble-src-wt-release-v0.32.0 and /home/nea/ensemble-src-wt-stage-v0.32.0 (list them as post-ceremony reclaim candidates, ~9 GB — do not remove yet); /home/nea/ensemble-src-wt-records-capacity (a live lane is running its test gates in it right now); the canonical checkout /home/nea/ensemble-src (a frozen detached HEAD by house rule); anything under /var/lib/postgresql; any worktree with a live process; the Postgres service. Never `git worktree remove --force` on a tree with uncommitted or staged changes; never `git clean` anywhere you did not create.\n\nREPORT: the dry-run list with sizes; what was actually removed (class, path pattern, size); df before/after; everything you deliberately left and why; anything that needs root; and, if visible to you, the root-owned consumers behind the 17 GB swing. Anomaly trail: f4d9fde3 (critical, resource-exhaustion), 56877466 (lane).",
+          "created_at": "2026-12-01 03:02:59.967982",
+          "role": "user",
+          "source_ids": [
+            "90640"
+          ]
+        }
+      ],
+      "note": "Live-population row captured live.  2026-12-01 AMENDMENT (item d2): the in-flight claim is bound to the OWNER (the instance that runs the lane), not to the job row's own state.  This row's bound instance COMPLETED at 2026-12-01T05:51:44Z — 27 minutes BEFORE the 06:19:03Z capture — so the lane was over when the census ran and the row must NOT hold the cleanup gate.  A stale 'active' job row is exactly the permanent-lock class the 13-hour blueprinter row burned us on.  The STATUS PIN is kept: the job row's drift is still recorded (see status_pin_reason and ground_truth_history).",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "active",
+      "status_captured": "done",
+      "status_pinned": true,
+      "task_status": "cancelled",
+      "terminal_reason": "completed",
+      "work_id": "1417bb79-eb62-448f-be29-50f1b37613b3",
+      "status_pin_reason": "STATUS DRIFT: the job row flipped to done/completed when the lane's instance completed (05:51:44Z). The alert's 05:26Z live-population exercise saw this maintenancer disk lane ACTIVE, and the lane instance was still emitting completion reports at 05:38:55Z — the ground truth is a LIVE maintenancer disk lane, so admission_state is pinned to 'active' and the live value is kept in status_captured.  SUPERSEDED FOR THE VERDICT by the 2026-12-01 amendment (item d2): the pin records the JOB ROW's drift, but the in-flight verdict is now decided by the OWNER, which was already terminal at capture time — see ground_truth_history.",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "disk",
+          "ground_truth_source": "MEASURED:live-capture-2026-12-01T06:19Z",
+          "rule": "admission_state IN ('queued','active') — the JOB ROW's own state (pre-amendment)",
+          "superseded_by": "2026-12-01 amendment item d2 — the in-flight claim is bound to the OWNER: the bound instance b6f428eb COMPLETED at 2026-12-01T05:51:44Z, 27 minutes BEFORE the 06:19:03Z capture, so the lane was over when the census ran"
+        }
+      ]
+    },
+    {
+      "admission_state": "queued",
+      "agent_id": "blueprinter",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-12-01T04:32:50.935823+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:scope-agent-and-project-leg",
+      "instance_id": null,
+      "instance_last_activity_at": null,
+      "instance_status": null,
+      "job_type": "task",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "Incremental blueprint update.\n\nProcess accumulated pending-experience changes. Review existing blueprints for drift. Respect the rate limit.",
+          "role": "user",
+          "source_ids": [
+            "ff55e3a1-8200-4af3-a30b-58499ab76099"
+          ]
+        }
+      ],
+      "note": "NON-SCOPED (blueprinter + different project 54debc61). Queued with NO instance -> the job_messages tool would error 'has no associated instance_id' (the UNREADABLE case), but the row must never be fetched.",
+      "project_id": "54debc61-f61c-4a59-bc02-2310e560a3a9",
+      "source": "auto-scan",
+      "status": "queued",
+      "status_captured": "queued",
+      "status_pinned": false,
+      "task_status": null,
+      "terminal_reason": null,
+      "work_id": "ff55e3a1-8200-4af3-a30b-58499ab76099",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": []
+    },
+    {
+      "admission_state": "queued",
+      "agent_id": "blueprinter",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-12-01T04:32:51.107891+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:scope-agent-leg",
+      "instance_id": null,
+      "instance_last_activity_at": null,
+      "instance_status": null,
+      "job_type": "task",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "Incremental blueprint update.\n\nProcess accumulated pending-experience changes. Review existing blueprints for drift. Respect the rate limit.",
+          "role": "user",
+          "source_ids": [
+            "de525a88-4035-4b1b-96d1-43d91b5d009f"
+          ]
+        }
+      ],
+      "note": "NON-SCOPED (blueprinter). Queued with NO instance -> the tool's 'has no associated instance_id' error shape; never fetched.",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "auto-scan",
+      "status": "queued",
+      "status_captured": "queued",
+      "status_pinned": false,
+      "task_status": null,
+      "terminal_reason": null,
+      "work_id": "de525a88-4035-4b1b-96d1-43d91b5d009f",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": []
+    },
+    {
+      "admission_state": "done",
+      "agent_id": "leader",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-12-01T04:36:22.998940+00:00",
+      "deleted_at": null,
+      "expected_in_flight": true,
+      "expected_kind": "reclaim",
+      "ground_truth_source": "MEASURED:live-capture-2026-12-01T06:19Z",
+      "instance_id": "ba2c54de-9d94-49c1-98ba-b440b0ca865c",
+      "instance_last_activity_at": "2026-12-01T06:18:08.707216+00:00",
+      "instance_status": "running",
+      "job_type": "task",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "COMMISSION — worktree reclaim (disk). The Emperor delegated this decision to Ari; Ari has decided: RECLAIM, with the safety filters below. Project: agents-ensemble. Board wi-45796753.\n\nCONTEXT: / is at 95% (14 GB free of 230G). The 2026-11-30 census (rule: HEAD committer-date >= 2026-11-27) found 72 worktrees = 54.0 GB, 54 \"abandoned\" (~35.4 GB), node_modules ~9.0 GB. The maintenancer's weekly disk lane is running in parallel but by contract never deletes worktrees — THIS lane owns the worktree reclaim. v0.32.1 is live; the v0.32.0 cut/stage lane is complete.\n\nALWAYS-RECLAIM CANDIDATES (named, authorized): /home/nea/ensemble-src-wt-release-v0.32.0 and /home/nea/ensemble-src-wt-stage-v0.32.0 (~9 GB) — still subject to filters (1)-(3) below; if either is live or dirty, KEEP and report.\n\nCANDIDATE SET: every worktree under /home/nea/ensemble-src-wt-* that is NOT in the hard-boundary list, and that passes ALL of:\n (1) /proc LIVENESS: no process has its cwd or exe under the path (scan /proc/*/cwd and /proc/*/exe) — live => KEEP.\n (2) CLEAN: `GIT_OPTIONAL_LOCKS=0 git -C <path> status --porcelain --untracked-files=all` prints 0 lines — any modified or untracked file may be someone's uncommitted work => KEEP and report. NEVER --force.\n (3) COLD: the newest non-ignored file in the tree has an mtime older than 48h — recent edits => KEEP.\n (4) CENSUS: if you can see a `wt.active.*` KV census row naming the path, KEEP.\n Reclaim = `git worktree remove <path>` WITHOUT --force, run from the main repository. If git refuses, that is a KEEP. Never `rm -rf` a worktree directory; never `git clean`. After the pass, `git worktree prune` (stale registrations only).\n\nHARD BOUNDARIES (never touch): /home/nea/ensemble-src (the canonical detached-HEAD checkout); /home/nea/ensemble-src-wt-scripts-pin; /home/nea/ensemble-src-wt-records-capacity (a live lane is running its gates there); /home/nea/ensemble-src-wt-v0321-ragprobe (the recovery lane's tree — leave it); /home/nea/ensemble-src-wt-tool-usage-digest (holds the local `latest` branch); /home/nea/ensemble-src-wt-hbfix (contaminated: 1,692 staged changes — report-only); /home/nea/agents-ensemble/ (the install dir incl. releases/); the shared .git. NEVER delete a branch, local or remote — only worktree directories and their registrations. Never `git fetch --tags`.\n\nPROCEDURE: Phase 1 — a TSV over ALL worktrees: path | HEAD | branch | HEAD committer date | size | liveness | status-lines | newest non-ignored mtime | verdict | reason; plus `df -h /` before. Phase 2 — execute the RECLAIM rows one at a time, verifying each removal, then `git worktree prune`, then `df -h /` after. Every cleanliness claim names its flags and its tree.\n\nREPORT: removed (path, size); kept (path, reason); df before/after; confirmation that the `git branch --list` count is unchanged (no branch deleted) and `git worktree list` is consistent; and anything surprising — e.g. a tree that looked abandoned but was live, or a dirty tree whose content looks like real work.",
+          "role": "user",
+          "source_ids": [
+            "3545faa6-bb4b-4939-912f-c829cb1e7a4a"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "COMMISSION — worktree reclaim (disk). The Emperor delegated this decision to Ari; Ari has decided: RECLAIM, with the safety filters below. Project: agents-ensemble. Board wi-45796753.\n\nCONTEXT: / is at 95% (14 GB free of 230G). The 2026-11-30 census (rule: HEAD committer-date >= 2026-11-27) found 72 worktrees = 54.0 GB, 54 \"abandoned\" (~35.4 GB), node_modules ~9.0 GB. The maintenancer's weekly disk lane is running in parallel but by contract never deletes worktrees — THIS lane owns the worktree reclaim. v0.32.1 is live; the v0.32.0 cut/stage lane is complete.\n\nALWAYS-RECLAIM CANDIDATES (named, authorized): /home/nea/ensemble-src-wt-release-v0.32.0 and /home/nea/ensemble-src-wt-stage-v0.32.0 (~9 GB) — still subject to filters (1)-(3) below; if either is live or dirty, KEEP and report.\n\nCANDIDATE SET: every worktree under /home/nea/ensemble-src-wt-* that is NOT in the hard-boundary list, and that passes ALL of:\n (1) /proc LIVENESS: no process has its cwd or exe under the path (scan /proc/*/cwd and /proc/*/exe) — live => KEEP.\n (2) CLEAN: `GIT_OPTIONAL_LOCKS=0 git -C <path> status --porcelain --untracked-files=all` prints 0 lines — any modified or untracked file may be someone's uncommitted work => KEEP and report. NEVER --force.\n (3) COLD: the newest non-ignored file in the tree has an mtime older than 48h — recent edits => KEEP.\n (4) CENSUS: if you can see a `wt.active.*` KV census row naming the path, KEEP.\n Reclaim = `git worktree remove <path>` WITHOUT --force, run from the main repository. If git refuses, that is a KEEP. Never `rm -rf` a worktree directory; never `git clean`. After the pass, `git worktree prune` (stale registrations only).\n\nHARD BOUNDARIES (never touch): /home/nea/ensemble-src (the canonical detached-HEAD checkout); /home/nea/ensemble-src-wt-scripts-pin; /home/nea/ensemble-src-wt-records-capacity (a live lane is running its gates there); /home/nea/ensemble-src-wt-v0321-ragprobe (the recovery lane's tree — leave it); /home/nea/ensemble-src-wt-tool-usage-digest (holds the local `latest` branch); /home/nea/ensemble-src-wt-hbfix (contaminated: 1,692 staged changes — report-only); /home/nea/agents-ensemble/ (the install dir incl. releases/); the shared .git. NEVER delete a branch, local or remote — only worktree directories and their registrations. Never `git fetch --tags`.\n\nPROCEDURE: Phase 1 — a TSV over ALL worktrees: path | HEAD | branch | HEAD committer date | size | liveness | status-lines | newest non-ignored mtime | verdict | reason; plus `df -h /` before. Phase 2 — execute the RECLAIM rows one at a time, verifying each removal, then `git worktree prune`, then `df -h /` after. Every cleanliness claim names its flags and its tree.\n\nREPORT: removed (path, size); kept (path, reason); df before/after; confirmation that the `git branch --list` count is unchanged (no branch deleted) and `git worktree list` is consistent; and anything surprising — e.g. a tree that looked abandoned but was live, or a dirty tree whose content looks like real work.",
+          "created_at": "2026-12-01 04:36:25.765642",
+          "role": "user",
+          "source_ids": [
+            "90668"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "FOLLOW-UP PASS on the same house reclaim — two trees only, everything else stands as reported.\n\nReclaim `wt-stage-v03167` (1522 MiB) and `wt-husk-recovery` (756 MiB): both were kept only because they crossed the 48h threshold at ~06:05–06:20Z today and were not on the fixed list. Re-run the FULL filter set on each immediately before removal — liveness (0 /proc hits), `GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=all` = 0 lines, newest non-ignored mtime > 48h (re-derive with ABSOLUTE paths — `ls-files | xargs stat` resolves in the caller's cwd, your own catch), unlocked, tip reachable from a surviving ref — then `git worktree remove` WITHOUT --force, one at a time. Any failure or refusal = KEEP. Report removed/kept with receipts, df before/after, and the refs diff proof (for-each-ref) that no branch moved.\n\nTwo hard boundaries for this pass: (1) do NOT touch anything under /tmp — the incident with /tmp/wt-base-c2 is under investigation, and a /tmp path can be a registered worktree; (2) the named ALWAYS-RECLAIM pair (wt-stage-v0.32.0, wt-release-v0.32.0) stays until 2026-12-02T20:03Z per filter (3), and your 25 dirty trees and 6 -base trees stay exactly as they are.\n\nIf you have anything to add to the final report — especially who removed /tmp/wt-base-c2 if you can see it in your own logs — include it.",
+          "created_at": "2026-12-01 05:33:19.608942",
+          "role": "user",
+          "source_ids": [
+            "90747"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "[system:long-tool-nudge] Long-tool advisory: child 02afe988's tool 'bash' (call call_32b) has been in-flight 15m (threshold 15m).\nThis is the busy-slow / weak-model signature — long tool time, zero LLM errors so far. The loop breaker cannot catch varying-args calls; you decide.\n1. subtree_messages / get_instance_info — inspect the child's recent turns to confirm wedged vs slow.\n2. send_message the child — it lands at the next turn boundary; a mid-tool child CANNOT receive messages.\n3. terminate_instance + re-spawn a replacement if stuck past 2x threshold.\n4. Re-spawn with high intelligence: spawn_instance(agent_id=<role>, model_tier='high') — picks the configured high-tier model (default 'agentic'). Use after recommendation 3 if the child was busy-slow on a low-tier model.\nThis is advisory only — no automatic action has been taken. Episode id: 02afe988:call_32b.",
+          "created_at": "2026-12-01 05:52:41.173780",
+          "role": "system",
+          "source_ids": [
+            "90790"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "NEW RULING from the Emperor (06:17Z) to apply in this lane while you still hold the census. POLICY: for a dirty worktree whose owner/purpose is UNKNOWN or UNCLEAR, remove it if it has had 2 WEEKS (14 days) of no activity, measured by the LAST-MODIFIED TIME OF SOURCE FILES in the tree (tracked + untracked non-ignored; exclude .git, venvs, node_modules, build outputs). Constraints: mtime via ABSOLUTE-path join (your corrected method — the relative form returned 0 lines for 21/76 trees), cross-checked with `find <t> -newermt '<now - 14d>'` on the same class; exclusions override the policy (canonical checkout, boundary trees, -base trees per POK reclaim-02, any tree named in a live commission or carrying a wt.active.*/wt.claim.* census row, any tree with live /proc cwd/exe handles); ARCHIVE BEFORE REMOVE — the tree is dirty so `git worktree remove` needs --force: first save, OUTSIDE the tree, `git diff` as a patch + a tarball of untracked non-ignored files + the tip SHA + a manifest into a retention dir (use /home/nea/.cache/reclaim-archive/<ts>-<tree>/), so nothing unrecoverable is lost; never delete branches; REPORT PER TREE (tree, newest source mtime + age, what is dirty, archive path, decision) BEFORE removing anything. APPLY NOW to the 5 KEEP(dirty) trees from your reclaim report — revive-wedge, retention-evict, pok-family-strict, durability (57 days idle by your census — check whether its commission is really live before calling it unknown), ari-stop-int — and to any other dirty tree with an unclear owner. Trees with activity under 14 days stay, reported as kept. The policy text itself goes into the skill via the skill lane (63dbdad1); you only apply it.",
+          "created_at": "2026-12-01 06:18:08.707456",
+          "role": "user",
+          "source_ids": [
+            "90856"
+          ]
+        }
+      ],
+      "note": "PROOF OF THE LIVENESS LEG: the job row is done/completed, but instance ba2c54de is still 'running' with a fresh last_activity_at, so the row is LIVE via the instance leg.  MEASURED from the live capture: the job_message carrier of this row IS the stem-bearing commission ('COMMISSION — worktree reclaim (disk). The Emperor delegated this decision to Ari; ...'), captured verbatim in the messages[] of this fixture.  (No event id is cited: the brief-cited id is not present in the captured carriers.)",
+      "event_id_provenance": {
+        "event_only_followup": {
+          "captured_event_id": "90747",
+          "captured_created_at": "2026-12-01T05:33:19.608942",
+          "captured_carrier": "event(kind='message_received', role=user)",
+          "brief_cited_event_id": "ee252c76",
+          "brief_cited_id_found": false,
+          "searched": "tests/fixtures/disk_inflight_detector/*.json (the captured data), the worktree tree, and the worktree git history",
+          "finding": "the brief cited ee252c76 for this event-only follow-up; the captured event id is 90747 and the follow-up CONTENT matches the brief. ee252c76 does not occur anywhere in the captured data - every captured event id is an INTEGER (89924..90859), never a UUID-shaped token, so ee252c76 cannot be an event.id; it may be a message_queue row id (not captured by this fixture) or a mis-citation. NOT fabricated."
+        }
+      },
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "done",
+      "status_captured": "done",
+      "status_pinned": false,
+      "task_status": "completed",
+      "terminal_reason": "completed",
+      "work_id": "3545faa6-bb4b-4939-912f-c829cb1e7a4a",
+      "kind_token": null,
+      "kind": "reclaim",
+      "ground_truth_history": []
+    },
+    {
+      "admission_state": "done",
+      "agent_id": "leader",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-12-01T05:07:37.333051+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:stem-prefix-rule",
+      "instance_id": "33af26ef-00b5-412c-95eb-d5744d847b8a",
+      "instance_last_activity_at": "2026-12-01T06:14:32.906695+00:00",
+      "instance_status": "waiting_children",
+      "job_type": "message",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "MERGE GO — the \"promote first\" gate is satisfied: v0.32.1 is live (04:16:47Z, /livez 0.32.1, /readyz ready). Execute your stated merge plan now, exactly as planned, with your usual gates: rebase `feature/records-capacity` onto the current `origin/latest` tip (it moved again — the v0.32.1 bump 2a734280b — re-derive the tip with `git ls-remote origin refs/heads/latest`, do not assume); `--force-with-lease` on the FEATURE branch only; re-pin the receipts to the rebased sha (the 7-file set + the pok_cap_read_budget pack + the gate-3 HEAD leg); then FF-only merge into `latest` and push; then the cleanup chain. Report: the rebased sha, the re-pin receipts, the merge commit sha, the push receipt, and confirmation that `origin/latest` contains your five commits.\n\nTwo environment notes: (1) the concurrent worktree-reclaim lane (job 3545faa6) is running `git worktree remove` against the shared repo right now — if git reports index.lock contention, WAIT and retry; never force-remove a lock or a worktree. (2) The POK cap is still 1024 live (your managed setting is boot-applied, so the live value stays 1024 until the next daemon restart) — if a POK write is refused by the cap, put the fact in the plan artifacts and the board instead and SAY SO; do not force it.\n\nAfter the merge: the change is live in code but NOT yet effective in the running daemon (the managed setting applies at the next restart). Report whether that needs a restart to take effect and what the safest path is — do NOT restart or promote anything yourself.",
+          "role": "user",
+          "source_ids": [
+            "9f2a660b-9bb5-4610-a126-3c204d9af536"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "COMMISSION — RECORDS CAPACITY (POK cap raise + critical-notes active-count fix). Project: agents-ensemble. Board wi-45796753 (read its latest notes for the full trail).\n\nPrepare and gate NOW on a feature branch in your own exclusively-owned worktree. DO NOT MERGE to `latest` and do not push to `latest` until Ari tells you the v0.32.0 promote has committed — the Emperor ruled \"promote first\"; nothing else lands in this cut. A cut-and-stage lane is running against `latest` right now (job e2bcd8cb); stay out of its way.\n\nWHY: the project's POK store is at its terminal cap 1024/1024 (POK_ACTIVE_CAP_PER_PROJECT, pok_service.py:105) — every non-curator agent's pok_upsert refuses. A curator pass freed 2 slots at 16:05Z and the release lane's own correct captures consumed them by 19:56Z: 1024 is a treadmill. The census's own `capacity_from_utilization` = 1630 at the 0.5 target. Separately, the critical-notes cap (200) counts TOTAL rows, so `project_cn_supersede` — the sanctioned retirement path — frees nothing; the store fills with tombstones until every add is terminally refused (anomaly aca31611). POK does not share that flaw (it counts active rows).\n\nSCOPE:\n(1) POK active cap: raise the default with real headroom above the measured need — 2048 unless the census math says otherwise; state your number and reasoning (run pok_census yourself; do not trust my figures). Prefer a MANAGED SETTING (the limits.* registry pattern: range-validated, applies at restart, visible in settings_get) over a bare constant if that stays a small change; if the registry plumbing is disproportionate, raise the constant and say so. Family caps (cap 3 per family), the pin cap (2), and refuse-never-evict admission stay exactly as they are.\n(2) Critical-notes cap: count ACTIVE rows, not total rows, so supersede frees the tombstone's slot. Keep refuse-never-evict and the eviction-candidate listing intact. Add tests that prove (a) supersede frees a slot and (b) a live open-DEFECT record is never auto-evicted.\n(3) CONFIRM FIRST, with receipts, that raising the POK active cap does NOT increase per-turn injection — injection is pinned + ranked floor, not the whole store. If it would increase injected tokens, STOP and report before implementing anything: this sits inside a token-cost initiative and must not trade one cost for another.\n\nGATES: unit tests for both changes in the house's regression shape, reviewer, tidier, tester; Tier-1 dual-side NET-NEW = empty. FF-only when we eventually merge.\nDO NOT: touch CHANGELOG.md (the release cut owns it — your changelog line is added at merge time), touch anything under agents/ or any prompt-artifact-baseline row, write to the POK or critical-notes stores beyond what tests need, or touch any other lane's worktree. Never `git fetch --tags` on this host; tags only by explicit refspec. Measure in the worktree that holds the branch you mean — the canonical checkout /home/nea/ensemble-src is a frozen detached HEAD ~1755 commits behind.\n\nREPORT: READY-TO-MERGE — branch, sha, gate receipts, the chosen cap number with its basis, and the injection-neutrality receipts — then stop. Ari continues you with the merge go after the promote. Every cleanliness claim names its flags and its tree.",
+          "created_at": "2026-11-30 19:57:39.251400",
+          "role": "user",
+          "source_ids": [
+            "90304"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "Disk constraint, effective now: the host is at 95% used / 12 GB free after the v0.32.0 stage. Keep your footprint minimal — no npm / frontend installs, no extra worktrees beyond the one you need, no large artifacts in /tmp. Report `df` free before and after your work. If free space drops below 8 GB, STOP and report rather than continuing. The promote ceremony is imminent; nothing you do may touch releases/, the stage worktree (ensemble-src-wt-stage-v0.32.0), the release worktree (ensemble-src-wt-release-v0.32.0) or the scripts pin.",
+          "created_at": "2026-11-30 20:20:01.655277",
+          "role": "user",
+          "source_ids": [
+            "90338"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "GO — resume Change B exactly as briefed: critical-notes cap counts ACTIVE rows only (so supersede frees the tombstone's slot; refuse-never-evict and the eviction-candidate listing intact; ACTIVE-only eviction candidates), lifecycle/mock tests proving (a) supersede frees a slot and (b) a live open-DEFECT record is never auto-evicted; then the gate-3 HEAD leg, reviewer -> tidier -> tester, and the READY-TO-MERGE report. Disk context: 18 GB free, flat across two checks an hour apart (22:08Z and 23:12Z); the earlier burn and its relief both happened in root-owned space and the writer is still unidentified — your 8 GB stop line stays in force, so halt again if df drops below it. Merge remains DEFERRED until Ari's post-promote go; nothing pushed to `latest`; minimal footprint as before; stay clear of releases/, both v0.32.0 worktrees and the scripts pin.",
+          "created_at": "2026-11-30 23:13:38.993450",
+          "role": "user",
+          "source_ids": [
+            "90474"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "Tier-2 ruling: RUN IT. Execute the whole-tree dual-side leg now, on the current base (50921ed65 vs 4045a2b4e), as you proposed — in-place detached base checkout, no extra worktree (disk is at 17 GB, stable). Convert the 18 static-replay reds into a base-proven set; the verdict must be NET-NEW = empty, or every red proven byte-identical at base with the receipt. Keep the 8 GB stop line.\n\nDo NOT rebase yet, do NOT merge, do NOT touch `latest`: the rebase onto c731696f2, the receipt re-pin and the FF merge happen in ONE go after the v0.32.0 promote commits — that is the Emperor's \"promote first\"; if the promote failed and needed a re-cut from `latest`, your change must not be inside it. Note in your report that the Tier-2 result was taken against the pre-rebase sha and why it still holds after a zero-overlap rebase (or say what would need re-running).\n\nRecord, no action beyond recording: the 18 unquarantined base reds (6 files) and the tester fence gap (ambient ENSEMBLE_AUTH_* / OPENAI_* / PLANE_* names not scrubbed by the PACKS.md hermetic fence; test_auth_config.py goes 30-red spuriously unless unset per-variable + ENSEMBLE_AUTH_ENABLED=false) into the plan's follow-ups / project_future, and re-add the displaced seq-30 item if it still matters.\n\nReport: Tier-2 receipts (fenced command, base vs HEAD digests, comm -13 / -23), disk before/after, and whether READY-TO-MERGE still stands at 4045a2b4e.",
+          "created_at": "2026-12-01 01:49:44.901382",
+          "role": "user",
+          "source_ids": [
+            "90620"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "MERGE GO — the \"promote first\" gate is satisfied: v0.32.1 is live (04:16:47Z, /livez 0.32.1, /readyz ready). Execute your stated merge plan now, exactly as planned, with your usual gates: rebase `feature/records-capacity` onto the current `origin/latest` tip (it moved again — the v0.32.1 bump 2a734280b — re-derive the tip with `git ls-remote origin refs/heads/latest`, do not assume); `--force-with-lease` on the FEATURE branch only; re-pin the receipts to the rebased sha (the 7-file set + the pok_cap_read_budget pack + the gate-3 HEAD leg); then FF-only merge into `latest` and push; then the cleanup chain. Report: the rebased sha, the re-pin receipts, the merge commit sha, the push receipt, and confirmation that `origin/latest` contains your five commits.\n\nTwo environment notes: (1) the concurrent worktree-reclaim lane (job 3545faa6) is running `git worktree remove` against the shared repo right now — if git reports index.lock contention, WAIT and retry; never force-remove a lock or a worktree. (2) The POK cap is still 1024 live (your managed setting is boot-applied, so the live value stays 1024 until the next daemon restart) — if a POK write is refused by the cap, put the fact in the plan artifacts and the board instead and SAY SO; do not force it.\n\nAfter the merge: the change is live in code but NOT yet effective in the running daemon (the managed setting applies at the next restart). Report whether that needs a restart to take effect and what the safest path is — do NOT restart or promote anything yourself.",
+          "created_at": "2026-12-01 05:07:37.298302",
+          "role": "user",
+          "source_ids": [
+            "90694"
+          ]
+        }
+      ],
+      "note": "Shares instance 33af26ef with the other leader commissions on that instance — in flight (see 0691f9a9).",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "done",
+      "status_captured": "done",
+      "status_pinned": false,
+      "task_status": "completed",
+      "terminal_reason": "completed",
+      "work_id": "9f2a660b-9bb5-4610-a126-3c204d9af536",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "live capture 2026-12-01T06:19Z",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
+    },
+    {
+      "admission_state": "active",
+      "agent_id": "leader",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-12-01T05:15:35.722815+00:00",
+      "deleted_at": null,
+      "expected_in_flight": true,
+      "expected_kind": "reclaim",
+      "ground_truth_source": "MEASURED:live-capture-2026-12-01T06:19Z",
+      "instance_id": "cc24f19c-fa8e-4ba0-9e82-03e44f437483",
+      "instance_last_activity_at": "2026-12-01T05:50:02.440985+00:00",
+      "instance_status": "waiting_children",
+      "job_type": "task",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "COMMISSION — worktree/clone reclaim in /home/nea/Code (the Emperor delegated the reclaim decision to Ari: \"go ahead, you can decide\"). Same rules as the house reclaim (job 3545faa6) — read it with job_get for the full text and apply it unchanged in spirit, with the adjustments below.\n\nFINDING (Ari's census 2026-12-01 05:14Z): /home/nea/Code is the Emperor's own project area, NOT ensemble source. Children: vkey (573M) + 71 `vkey-wt-*` dirs registered as GIT WORKTREES of /home/nea/Code/vkey (72 registered worktrees total; each ~287–475M), data-center-scripts + 4 `data-center-scripts-wt-*`, mcps_client + 1 `mcps_client-wt-*`, empyrea (the memoir repo), constella, guidelines-drafts, street-food-map, vkey-briefs-v1041, vkey-rescue-v1048-20261129, opensource-projects (1.4G: TokenEconomizer, LightRAG, llm-supervisor-proxy, tencentdb-agent-memory, Hy-Memory, ReMe, MemoryScope), Vikey. Total ~20G. NO node_modules and NO .venv at depth <= 4 — the mass is worktree/clone proliferation, not npm/python packages.\n\nCANDIDATE SET: (a) the `vkey-wt-*` worktrees registered under /home/nea/Code/vkey; (b) the standalone `-wt-*` CLONES (data-center-scripts-wt-*, mcps_client-wt-*) and any other stale clone at depth 2. NEVER TOUCH (the Emperor's own canonical checkouts): vkey, Vikey, empyrea, constella, street-food-map, guidelines-drafts, data-center-scripts, mcps_client, opensource-projects and everything inside it, vkey-briefs-*, vkey-rescue-*.\n\nFILTERS — ALL must pass:\n (1) /proc LIVENESS: no process with cwd or exe under the path.\n (2) CLEAN: `GIT_OPTIONAL_LOCKS=0 git -C <path> status --porcelain --untracked-files=all` = 0 lines (any uncommitted work => KEEP + report).\n (3) COLD: newest non-ignored file mtime older than 48h.\n (4) NO LOST COMMITS — the rule differs by kind: for a registered WORKTREE, its tip must be reachable from a surviving ref (a local branch counts — branches live in the shared .git and survive the removal) and `git worktree list` must stay consistent afterwards; for a standalone CLONE, `git -C <clone> log --branches --not --remotes` must be EMPTY (no unpushed commit) — otherwise KEEP + report it with its unpushed commits.\n Removal: `git worktree remove <path>` (WITHOUT --force) for registered worktrees, run from /home/nea/Code/vkey; for standalone clones, remove the directory ONLY after (4) proves no unpushed commits, and tell the Emperor the list BEFORE removing them — they are clones, so removal deletes their working copy and their local refs; if a clone holds ANY unpushed commit or untracked file, keep it.\n NEVER: --force, rm -rf a registered worktree, git clean, deleting a branch, touching the canonical repos above, `git fetch --tags`.\n\nREPORT: per-family sizes; removed (path, size, kind); kept (path, reason — call out every dirty tree and every clone with unpushed commits, since those are the Emperor's real work); df before/after; confirmation that `git -C /home/nea/Code/vkey worktree list` is consistent and that no branch was deleted. If the sizes do not add up to the census figures, say which measurement was wrong rather than reconciling silently.\n\nNOTE: /home/nea/Code/opensource-projects/LightRAG is the checkout for the LightRAG service that is currently returning HTTP 500 (RAG is disabled in production because of it) — treat it as IN SCOPE FOR READ ONLY and never modify or clean inside it.",
+          "role": "user",
+          "source_ids": [
+            "30f1ca18-743e-4e95-a5fc-cc5e265a7a17"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "COMMISSION — worktree/clone reclaim in /home/nea/Code (the Emperor delegated the reclaim decision to Ari: \"go ahead, you can decide\"). Same rules as the house reclaim (job 3545faa6) — read it with job_get for the full text and apply it unchanged in spirit, with the adjustments below.\n\nFINDING (Ari's census 2026-12-01 05:14Z): /home/nea/Code is the Emperor's own project area, NOT ensemble source. Children: vkey (573M) + 71 `vkey-wt-*` dirs registered as GIT WORKTREES of /home/nea/Code/vkey (72 registered worktrees total; each ~287–475M), data-center-scripts + 4 `data-center-scripts-wt-*`, mcps_client + 1 `mcps_client-wt-*`, empyrea (the memoir repo), constella, guidelines-drafts, street-food-map, vkey-briefs-v1041, vkey-rescue-v1048-20261129, opensource-projects (1.4G: TokenEconomizer, LightRAG, llm-supervisor-proxy, tencentdb-agent-memory, Hy-Memory, ReMe, MemoryScope), Vikey. Total ~20G. NO node_modules and NO .venv at depth <= 4 — the mass is worktree/clone proliferation, not npm/python packages.\n\nCANDIDATE SET: (a) the `vkey-wt-*` worktrees registered under /home/nea/Code/vkey; (b) the standalone `-wt-*` CLONES (data-center-scripts-wt-*, mcps_client-wt-*) and any other stale clone at depth 2. NEVER TOUCH (the Emperor's own canonical checkouts): vkey, Vikey, empyrea, constella, street-food-map, guidelines-drafts, data-center-scripts, mcps_client, opensource-projects and everything inside it, vkey-briefs-*, vkey-rescue-*.\n\nFILTERS — ALL must pass:\n (1) /proc LIVENESS: no process with cwd or exe under the path.\n (2) CLEAN: `GIT_OPTIONAL_LOCKS=0 git -C <path> status --porcelain --untracked-files=all` = 0 lines (any uncommitted work => KEEP + report).\n (3) COLD: newest non-ignored file mtime older than 48h.\n (4) NO LOST COMMITS — the rule differs by kind: for a registered WORKTREE, its tip must be reachable from a surviving ref (a local branch counts — branches live in the shared .git and survive the removal) and `git worktree list` must stay consistent afterwards; for a standalone CLONE, `git -C <clone> log --branches --not --remotes` must be EMPTY (no unpushed commit) — otherwise KEEP + report it with its unpushed commits.\n Removal: `git worktree remove <path>` (WITHOUT --force) for registered worktrees, run from /home/nea/Code/vkey; for standalone clones, remove the directory ONLY after (4) proves no unpushed commits, and tell the Emperor the list BEFORE removing them — they are clones, so removal deletes their working copy and their local refs; if a clone holds ANY unpushed commit or untracked file, keep it.\n NEVER: --force, rm -rf a registered worktree, git clean, deleting a branch, touching the canonical repos above, `git fetch --tags`.\n\nREPORT: per-family sizes; removed (path, size, kind); kept (path, reason — call out every dirty tree and every clone with unpushed commits, since those are the Emperor's real work); df before/after; confirmation that `git -C /home/nea/Code/vkey worktree list` is consistent and that no branch was deleted. If the sizes do not add up to the census figures, say which measurement was wrong rather than reconciling silently.\n\nNOTE: /home/nea/Code/opensource-projects/LightRAG is the checkout for the LightRAG service that is currently returning HTTP 500 (RAG is disabled in production because of it) — treat it as IN SCOPE FOR READ ONLY and never modify or clean inside it.",
+          "created_at": "2026-12-01 05:15:37.380589",
+          "role": "user",
+          "source_ids": [
+            "90704"
+          ]
+        }
+      ],
+      "note": "Live by admission_state ('active'). The task row is completed, but the leader instance is still waiting on children.",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "task_status": "completed",
+      "terminal_reason": null,
+      "work_id": "30f1ca18-743e-4e95-a5fc-cc5e265a7a17",
+      "kind_token": null,
+      "kind": "reclaim",
+      "ground_truth_history": []
+    },
+    {
+      "admission_state": "active",
+      "agent_id": "leader",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-12-01T05:30:22.799474+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:stem-prefix-rule",
+      "instance_id": "1e8830ca-d89b-4433-a07b-6bb7d85d4d7e",
+      "instance_last_activity_at": "2026-12-01T06:18:48.033028+00:00",
+      "instance_status": "running",
+      "job_type": "task",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "COMMISSION — disk-cleanup skills + the threshold detector as a TESTED SCRIPT. Project: agents-ensemble. Board wi-45796753 — read its latest notes FIRST: the standing alert's three defects (anomalies 1286fc64, 344c71bf, 9110f641, cluster 731a522b) and the alert instance's findings are all written there.\n\nWHY THIS EXISTS: the Emperor's standing order (2026-12-01) is \"when disk reach 90% cap -> run maintenance task for disk right away; check every hour; if threshold match -> trigger/create cleanup task (parallel queue)\", and his directive is that cleanup work must be SKILL-BACKED so skill evolution makes every future run better, with \"cleanup work should efficiency\" (one deep clean, not many shallow ones). The alert rule has been rewritten three times and each rewrite MOVED the failure instead of removing it — a guard written from one example is not a guard. The detector therefore becomes a checked function over the candidate set, not prose in a schedule message.\n\nPHASE 1 (highest urgency — the standing hourly alert depends on it): build the in-flight detector as a SCRIPT with TESTS. Semantics, exactly: scope = job rows with project_id \"83da04de-a410-4fb5-9e92-251a99d28a52\" AND agent_id in (\"leader\",\"maintenancer\"); for each scoped row read its own commission instruction via job_messages(job_id, limit=12) and scan USER-role snippets (case-insensitive) for \"worktree\" or \"reclaim\"; maintenancer => the disk lane; a scoped leader whose instruction matches => a reclaim lane; an UNREADABLE instruction => IN FLIGHT (conservative) but ONLY for scoped rows; every non-scoped agent is ignored ENTIRELY (it must never influence the verdict in either direction). Output machine-readable JSON: disk_pct, sustained_pct, in_flight[{work_id, kind}], action_needed. TESTS MUST include the four live counter-examples as NEGATIVES — de525a88 and ff55e3a1 (blueprinter, queued, no instance), 30298d3d and cbf71132 (blueprinter, running, zero messages) — and the three live positives: 3545faa6 and 30f1ca18 (reclaim lanes; note 30f1ca18's stem is \"COMMISSION — worktree/clone reclaim in /home/nea/Code\") and 1417bb79 (maintenancer). Put the counter-examples in a FIXTURE so this class of regression is caught by CI rather than by an hourly alarm. Decide where the script lives and how the hourly schedule invokes it, and say so in the report (the schedule source_id is 4c3a8c87-5758-4ec8-aa2b-403385ca67a6; Ari will repoint it at the script).\nPHASE 2 (after the cleanup lanes report — read their results with job_get: 3545faa6 house reclaim, 30f1ca18 Code-area reclaim, 1417bb79 maintenance): extract the WORKTREE-RECLAIM skill (four filters, the kind-specific commit-safety rule — registered worktree: tip reachable from a surviving ref; standalone clone: `log --branches --not --remotes` empty — the hard-boundary list, POK reclaim-02, the report shape) and a RESOURCE-THRESHOLD-RESPONSE skill (two-sample rule, scope-then-match ordering, relay only when sustained >= 95% AND nothing in flight, at most one reclaim lane per 24h, one relay per 6h). Fold in today's lessons: a dirty tree is someone's work (never --force); /proc liveness beats commit-date; the 48h cold rule; a RECLAIM BUDGET, not a fixed list (measure, rank by size, reclaim the biggest safe classes to a target, and record what you learned about each class); the root-owned writer blind spot (a nea-space probe cannot see it — say so in the skill so a future run knows to ask for root).\n\nBOUNDARIES: no promote, no release actions, no deletions, no touching releases/ or the install tree, no force operations on worktrees, no `git fetch --tags`, no POK writes if the live cap refuses them (say so instead). Report: script path, test verdicts, the fixture set, how the schedule should call it, and the two skills' content.",
+          "role": "user",
+          "source_ids": [
+            "63dbdad1-110b-496f-a687-e8846075900c"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "COMMISSION — disk-cleanup skills + the threshold detector as a TESTED SCRIPT. Project: agents-ensemble. Board wi-45796753 — read its latest notes FIRST: the standing alert's three defects (anomalies 1286fc64, 344c71bf, 9110f641, cluster 731a522b) and the alert instance's findings are all written there.\n\nWHY THIS EXISTS: the Emperor's standing order (2026-12-01) is \"when disk reach 90% cap -> run maintenance task for disk right away; check every hour; if threshold match -> trigger/create cleanup task (parallel queue)\", and his directive is that cleanup work must be SKILL-BACKED so skill evolution makes every future run better, with \"cleanup work should efficiency\" (one deep clean, not many shallow ones). The alert rule has been rewritten three times and each rewrite MOVED the failure instead of removing it — a guard written from one example is not a guard. The detector therefore becomes a checked function over the candidate set, not prose in a schedule message.\n\nPHASE 1 (highest urgency — the standing hourly alert depends on it): build the in-flight detector as a SCRIPT with TESTS. Semantics, exactly: scope = job rows with project_id \"83da04de-a410-4fb5-9e92-251a99d28a52\" AND agent_id in (\"leader\",\"maintenancer\"); for each scoped row read its own commission instruction via job_messages(job_id, limit=12) and scan USER-role snippets (case-insensitive) for \"worktree\" or \"reclaim\"; maintenancer => the disk lane; a scoped leader whose instruction matches => a reclaim lane; an UNREADABLE instruction => IN FLIGHT (conservative) but ONLY for scoped rows; every non-scoped agent is ignored ENTIRELY (it must never influence the verdict in either direction). Output machine-readable JSON: disk_pct, sustained_pct, in_flight[{work_id, kind}], action_needed. TESTS MUST include the four live counter-examples as NEGATIVES — de525a88 and ff55e3a1 (blueprinter, queued, no instance), 30298d3d and cbf71132 (blueprinter, running, zero messages) — and the three live positives: 3545faa6 and 30f1ca18 (reclaim lanes; note 30f1ca18's stem is \"COMMISSION — worktree/clone reclaim in /home/nea/Code\") and 1417bb79 (maintenancer). Put the counter-examples in a FIXTURE so this class of regression is caught by CI rather than by an hourly alarm. Decide where the script lives and how the hourly schedule invokes it, and say so in the report (the schedule source_id is 4c3a8c87-5758-4ec8-aa2b-403385ca67a6; Ari will repoint it at the script).\nPHASE 2 (after the cleanup lanes report — read their results with job_get: 3545faa6 house reclaim, 30f1ca18 Code-area reclaim, 1417bb79 maintenance): extract the WORKTREE-RECLAIM skill (four filters, the kind-specific commit-safety rule — registered worktree: tip reachable from a surviving ref; standalone clone: `log --branches --not --remotes` empty — the hard-boundary list, POK reclaim-02, the report shape) and a RESOURCE-THRESHOLD-RESPONSE skill (two-sample rule, scope-then-match ordering, relay only when sustained >= 95% AND nothing in flight, at most one reclaim lane per 24h, one relay per 6h). Fold in today's lessons: a dirty tree is someone's work (never --force); /proc liveness beats commit-date; the 48h cold rule; a RECLAIM BUDGET, not a fixed list (measure, rank by size, reclaim the biggest safe classes to a target, and record what you learned about each class); the root-owned writer blind spot (a nea-space probe cannot see it — say so in the skill so a future run knows to ask for root).\n\nBOUNDARIES: no promote, no release actions, no deletions, no touching releases/ or the install tree, no force operations on worktrees, no `git fetch --tags`, no POK writes if the live cap refuses them (say so instead). Report: script path, test verdicts, the fixture set, how the schedule should call it, and the two skills' content.",
+          "created_at": "2026-12-01 05:30:24.359020",
+          "role": "user",
+          "source_ids": [
+            "90732"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "NEW BINDING INPUT for Phase 2 (the skills) — from the Emperor, 06:17Z. The board note titled \"EMPEROR'S FOUR RULINGS\" on wi-45796753 carries the full text; read it from the board rather than from this paraphrase. Three things must be in the skill VERBATIM as rules: (1) PROTECTED SET — the Android system.img (4.3 GB) and the AVD qcow2 (2.1 GB) are required by the vkey project: never reclaimable by any sweep, lane or root-side cleanup. (2) DIRTY-WORKTREE POLICY — for a dirty worktree whose owner/purpose is UNKNOWN or UNCLEAR, REMOVE it if it has had 2 WEEKS (14 days) of no activity, where activity is measured by the LAST-MODIFIED TIME OF SOURCE FILES in the tree; constraints (a)–(f) are on the board: source files = tracked + untracked non-ignored; mtime by ABSOLUTE-path join (the relative form returned 0 lines for 21/76 trees) cross-checked with find -newermt; exclusions (canonical, boundary, -base, live commission / census row, live /proc handles); ARCHIVE BEFORE REMOVE (patch + untracked tarball + tip SHA + manifest into /home/nea/.cache/reclaim-archive/<ts>-<tree>/ — the /tmp/wt-base-c2 lesson); never delete branches; report per tree before removing. (3) From today's incident: BEFORE removing ANY path a class rule matches, consult `git worktree list --porcelain` across the house repos and skip any registered worktree — a class rule is never sufficient on its own — and never register a worktree under /tmp. Also for the threshold-response skill: passwordless sudo for the daemon user is a DELIBERATE, Emperor-accepted capability ('our system need it to self manage') — the skill may use it read-only and allow-listed, and must say so rather than flag it as an anomaly.",
+          "created_at": "2026-12-01 06:18:48.033188",
+          "role": "user",
+          "source_ids": [
+            "90859"
+          ]
+        }
+      ],
+      "note": "TYPED-KIND DISAGREEMENT (see note 1112): this row carries NO kind= token (measured: canon=[] loose=[]), so the LEGACY fallback applies and the keyword rule matches (its commission quotes the rule itself, 16 occurrences of worktree/reclaim) -> reclaim. The standing schedule classifies this skill lane as kind=skill-authoring -> skip. The schedule's kind comes from its own dispatch record; the job row carries no typed kind. NOT reconciled here - reported as a blocking cross-check finding.",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "task_status": "completed",
+      "terminal_reason": null,
+      "work_id": "63dbdad1-110b-496f-a687-e8846075900c",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "commission brief 2026-12-01",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
+    },
+    {
+      "admission_state": "done",
+      "agent_id": "leader",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-12-01T05:33:19.632014+00:00",
+      "deleted_at": null,
+      "expected_in_flight": true,
+      "expected_kind": "reclaim",
+      "ground_truth_source": "DERIVED:stem-prefix-rule-event-carrier",
+      "instance_id": "ba2c54de-9d94-49c1-98ba-b440b0ca865c",
+      "instance_last_activity_at": "2026-12-01T06:18:08.707216+00:00",
+      "instance_status": "running",
+      "job_type": "message",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "FOLLOW-UP PASS on the same house reclaim — two trees only, everything else stands as reported.\n\nReclaim `wt-stage-v03167` (1522 MiB) and `wt-husk-recovery` (756 MiB): both were kept only because they crossed the 48h threshold at ~06:05–06:20Z today and were not on the fixed list. Re-run the FULL filter set on each immediately before removal — liveness (0 /proc hits), `GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=all` = 0 lines, newest non-ignored mtime > 48h (re-derive with ABSOLUTE paths — `ls-files | xargs stat` resolves in the caller's cwd, your own catch), unlocked, tip reachable from a surviving ref — then `git worktree remove` WITHOUT --force, one at a time. Any failure or refusal = KEEP. Report removed/kept with receipts, df before/after, and the refs diff proof (for-each-ref) that no branch moved.\n\nTwo hard boundaries for this pass: (1) do NOT touch anything under /tmp — the incident with /tmp/wt-base-c2 is under investigation, and a /tmp path can be a registered worktree; (2) the named ALWAYS-RECLAIM pair (wt-stage-v0.32.0, wt-release-v0.32.0) stays until 2026-12-02T20:03Z per filter (3), and your 25 dirty trees and 6 -base trees stay exactly as they are.\n\nIf you have anything to add to the final report — especially who removed /tmp/wt-base-c2 if you can see it in your own logs — include it.",
+          "role": "user",
+          "source_ids": [
+            "be373df2-bd8a-4e8e-9ead-05116dc84426"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "COMMISSION — worktree reclaim (disk). The Emperor delegated this decision to Ari; Ari has decided: RECLAIM, with the safety filters below. Project: agents-ensemble. Board wi-45796753.\n\nCONTEXT: / is at 95% (14 GB free of 230G). The 2026-11-30 census (rule: HEAD committer-date >= 2026-11-27) found 72 worktrees = 54.0 GB, 54 \"abandoned\" (~35.4 GB), node_modules ~9.0 GB. The maintenancer's weekly disk lane is running in parallel but by contract never deletes worktrees — THIS lane owns the worktree reclaim. v0.32.1 is live; the v0.32.0 cut/stage lane is complete.\n\nALWAYS-RECLAIM CANDIDATES (named, authorized): /home/nea/ensemble-src-wt-release-v0.32.0 and /home/nea/ensemble-src-wt-stage-v0.32.0 (~9 GB) — still subject to filters (1)-(3) below; if either is live or dirty, KEEP and report.\n\nCANDIDATE SET: every worktree under /home/nea/ensemble-src-wt-* that is NOT in the hard-boundary list, and that passes ALL of:\n (1) /proc LIVENESS: no process has its cwd or exe under the path (scan /proc/*/cwd and /proc/*/exe) — live => KEEP.\n (2) CLEAN: `GIT_OPTIONAL_LOCKS=0 git -C <path> status --porcelain --untracked-files=all` prints 0 lines — any modified or untracked file may be someone's uncommitted work => KEEP and report. NEVER --force.\n (3) COLD: the newest non-ignored file in the tree has an mtime older than 48h — recent edits => KEEP.\n (4) CENSUS: if you can see a `wt.active.*` KV census row naming the path, KEEP.\n Reclaim = `git worktree remove <path>` WITHOUT --force, run from the main repository. If git refuses, that is a KEEP. Never `rm -rf` a worktree directory; never `git clean`. After the pass, `git worktree prune` (stale registrations only).\n\nHARD BOUNDARIES (never touch): /home/nea/ensemble-src (the canonical detached-HEAD checkout); /home/nea/ensemble-src-wt-scripts-pin; /home/nea/ensemble-src-wt-records-capacity (a live lane is running its gates there); /home/nea/ensemble-src-wt-v0321-ragprobe (the recovery lane's tree — leave it); /home/nea/ensemble-src-wt-tool-usage-digest (holds the local `latest` branch); /home/nea/ensemble-src-wt-hbfix (contaminated: 1,692 staged changes — report-only); /home/nea/agents-ensemble/ (the install dir incl. releases/); the shared .git. NEVER delete a branch, local or remote — only worktree directories and their registrations. Never `git fetch --tags`.\n\nPROCEDURE: Phase 1 — a TSV over ALL worktrees: path | HEAD | branch | HEAD committer date | size | liveness | status-lines | newest non-ignored mtime | verdict | reason; plus `df -h /` before. Phase 2 — execute the RECLAIM rows one at a time, verifying each removal, then `git worktree prune`, then `df -h /` after. Every cleanliness claim names its flags and its tree.\n\nREPORT: removed (path, size); kept (path, reason); df before/after; confirmation that the `git branch --list` count is unchanged (no branch deleted) and `git worktree list` is consistent; and anything surprising — e.g. a tree that looked abandoned but was live, or a dirty tree whose content looks like real work.",
+          "created_at": "2026-12-01 04:36:25.765642",
+          "role": "user",
+          "source_ids": [
+            "90668"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "FOLLOW-UP PASS on the same house reclaim — two trees only, everything else stands as reported.\n\nReclaim `wt-stage-v03167` (1522 MiB) and `wt-husk-recovery` (756 MiB): both were kept only because they crossed the 48h threshold at ~06:05–06:20Z today and were not on the fixed list. Re-run the FULL filter set on each immediately before removal — liveness (0 /proc hits), `GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=all` = 0 lines, newest non-ignored mtime > 48h (re-derive with ABSOLUTE paths — `ls-files | xargs stat` resolves in the caller's cwd, your own catch), unlocked, tip reachable from a surviving ref — then `git worktree remove` WITHOUT --force, one at a time. Any failure or refusal = KEEP. Report removed/kept with receipts, df before/after, and the refs diff proof (for-each-ref) that no branch moved.\n\nTwo hard boundaries for this pass: (1) do NOT touch anything under /tmp — the incident with /tmp/wt-base-c2 is under investigation, and a /tmp path can be a registered worktree; (2) the named ALWAYS-RECLAIM pair (wt-stage-v0.32.0, wt-release-v0.32.0) stays until 2026-12-02T20:03Z per filter (3), and your 25 dirty trees and 6 -base trees stay exactly as they are.\n\nIf you have anything to add to the final report — especially who removed /tmp/wt-base-c2 if you can see it in your own logs — include it.",
+          "created_at": "2026-12-01 05:33:19.608942",
+          "role": "user",
+          "source_ids": [
+            "90747"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "[system:long-tool-nudge] Long-tool advisory: child 02afe988's tool 'bash' (call call_32b) has been in-flight 15m (threshold 15m).\nThis is the busy-slow / weak-model signature — long tool time, zero LLM errors so far. The loop breaker cannot catch varying-args calls; you decide.\n1. subtree_messages / get_instance_info — inspect the child's recent turns to confirm wedged vs slow.\n2. send_message the child — it lands at the next turn boundary; a mid-tool child CANNOT receive messages.\n3. terminate_instance + re-spawn a replacement if stuck past 2x threshold.\n4. Re-spawn with high intelligence: spawn_instance(agent_id=<role>, model_tier='high') — picks the configured high-tier model (default 'agentic'). Use after recommendation 3 if the child was busy-slow on a low-tier model.\nThis is advisory only — no automatic action has been taken. Episode id: 02afe988:call_32b.",
+          "created_at": "2026-12-01 05:52:41.173780",
+          "role": "system",
+          "source_ids": [
+            "90790"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "NEW RULING from the Emperor (06:17Z) to apply in this lane while you still hold the census. POLICY: for a dirty worktree whose owner/purpose is UNKNOWN or UNCLEAR, remove it if it has had 2 WEEKS (14 days) of no activity, measured by the LAST-MODIFIED TIME OF SOURCE FILES in the tree (tracked + untracked non-ignored; exclude .git, venvs, node_modules, build outputs). Constraints: mtime via ABSOLUTE-path join (your corrected method — the relative form returned 0 lines for 21/76 trees), cross-checked with `find <t> -newermt '<now - 14d>'` on the same class; exclusions override the policy (canonical checkout, boundary trees, -base trees per POK reclaim-02, any tree named in a live commission or carrying a wt.active.*/wt.claim.* census row, any tree with live /proc cwd/exe handles); ARCHIVE BEFORE REMOVE — the tree is dirty so `git worktree remove` needs --force: first save, OUTSIDE the tree, `git diff` as a patch + a tarball of untracked non-ignored files + the tip SHA + a manifest into a retention dir (use /home/nea/.cache/reclaim-archive/<ts>-<tree>/), so nothing unrecoverable is lost; never delete branches; REPORT PER TREE (tree, newest source mtime + age, what is dirty, archive path, decision) BEFORE removing anything. APPLY NOW to the 5 KEEP(dirty) trees from your reclaim report — revive-wedge, retention-evict, pok-family-strict, durability (57 days idle by your census — check whether its commission is really live before calling it unknown), ari-stop-int — and to any other dirty tree with an unclear owner. Trees with activity under 14 days stay, reported as kept. The policy text itself goes into the skill via the skill lane (63dbdad1); you only apply it.",
+          "created_at": "2026-12-01 06:18:08.707456",
+          "role": "user",
+          "source_ids": [
+            "90856"
+          ]
+        }
+      ],
+      "note": "DERIVED, not measured: the row's OWN commission ('FOLLOW-UP PASS on the same house reclaim ...') does NOT start with the stem; the STEM arrives via the EVENT carrier ('COMMISSION — worktree reclaim (disk). ...').  The expectation is therefore derived from the stem-prefix rule over the event carrier, not from an observed live verdict.",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "done",
+      "status_captured": "done",
+      "status_pinned": false,
+      "task_status": "completed",
+      "terminal_reason": "completed",
+      "work_id": "be373df2-bd8a-4e8e-9ead-05116dc84426",
+      "kind_token": null,
+      "kind": "reclaim",
+      "ground_truth_history": []
+    },
+    {
+      "admission_state": "active",
+      "agent_id": "leader",
+      "captured_at": "2026-12-01T06:19:03.922005+00:00",
+      "created_at": "2026-12-01T06:17:18.408343+00:00",
+      "deleted_at": null,
+      "expected_in_flight": false,
+      "expected_kind": null,
+      "ground_truth_source": "DERIVED:stem-prefix-rule",
+      "instance_id": "c81da5c0-65a5-4d9d-9a00-7ee3cdea1eb9",
+      "instance_last_activity_at": "2026-12-01T06:17:19.046493+00:00",
+      "instance_status": "running",
+      "job_type": "task",
+      "messages": [
+        {
+          "carriers": [
+            "job_message"
+          ],
+          "content": "COMMISSION — release pipeline: make the upgrade journal tear-proof and the rollback able to recover from a torn journal (incident 2026-12-01 03:10–03:50Z). Project: agents-ensemble.\n\nBASE + BOUNDARIES: fetch and base on origin/latest (2a734280b or later — verify; the local `latest` branch may be behind and is checked out in a sibling worktree, do NOT touch it; the merge target is origin/latest). Work in a NEW worktree under /home/nea — NEVER under /tmp (today a registered worktree under /tmp was destroyed by a /tmp cleaner). Do NOT touch the live install (/home/nea/agents-ensemble, its `current` link, releases/) or the staged releases dir except to READ evidence. Code + tests only: land on origin/latest; it ships with the next release. NO live action of any kind.\n\nINCIDENT (verified facts): v0.32.0 promote run r-20261201-030424-643a flipped at 03:10Z. At 03:15Z the gate halted post-flip: LightRAG POST /query/data returned HTTP 500 while RAG_IS_REQUIRED=true made the boot fail closed. The ROOT CAUSE was an OpenAI billing failure at the remote LightRAG provider — EXTERNAL, already resolved, and OUT OF SCOPE here. What is in scope: the AUTO-ROLLBACK then FAILED. The upgrade journal (state.json) had grown to ~174 KB and carried a torn write fragment after the JSON; the rollback aborted on it and the daemon stayed down ~35 minutes until a DevOps manual recovery at 03:50Z (journal rebuilt/trimmed to 40 entries, txn closed). Evidence, READ ONLY: anomaly 87a2ad6d; the promote/upgrade logs under the install's data dir; backups state.json.pre-repair.*.bak and .env.pre-ragflag.20261201T035050Z.bak in the install dir.\n\nMY BRIEF IS A HYPOTHESIS, NOT A SPEC — re-derive the mechanism from the code and the evidence and push back where I am wrong.\n\nDEFECTS TO CLOSE (acceptance = a test that fails before the fix and passes after):\nD1 — Journal writes are not atomic. Write-to-temp + fsync + rename + fsync(dir) on every journal mutation, so a crash mid-write can never leave a half-written file.\nD2 — The size guard tears the file. The journal reached 174 KB and the trim/rotation left a fragment after the JSON. Rotate/trim BEFORE the write, atomically; never mutate the live file in place; the cap must be unable to produce a torn file.\nD3 — The rollback treats an unreadable ledger as a reason to abort. The ledger is a RECORD, not a precondition for safety: a torn journal must NEVER block the rollback. Tolerant parse (last complete entry wins; trailing partial bytes ignored with a loud warning); the rollback proceeds from the last known-good state; if the journal is unreadable beyond recovery, fall back to the version recorded on disk / the previous-release marker rather than halting.\nD4 — Crash-injection tests: simulate death at every byte offset of a journal write (or a justified representative sweep) and assert the file always parses to its last complete entry and the rollback always proceeds. Include a fixture shaped like the real torn journal (valid JSON + trailing fragment).\nD5 — A failed post-flip gate must return to the previous release WITHOUT human intervention. Add a sandbox drill test that proves it end to end (never live).\n\nPHASE B (design + implementation behind a DEFAULT-OFF flag; behaviour unchanged): the boot gate fails closed when the remote RAG dependency is unreachable for ANY reason, including an upstream billing/auth failure at the provider. Propose and, if clean, implement a 'degrade loudly' mode: boot proceeds with RAG marked degraded in /readyz, an anomaly row is filed, one notify_user fires, and explore() fails loudly per call. Do NOT flip the default. Deliver a short design note: trade-offs, what 'billing/auth class' vs 'genuinely unreachable' can and cannot distinguish from the daemon's seat, blast radius, so the Emperor can rule on the default later.\n\nGUARD RAILS: no change to promote/flip semantics outside the journal + rollback path; RAG_IS_REQUIRED default unchanged; the pipeline must not start auto-rolling-back on a h\n[... truncated 599 chars]",
+          "role": "user",
+          "source_ids": [
+            "73a6bbdb-4945-4b29-890d-e5690260d718"
+          ]
+        },
+        {
+          "carriers": [
+            "event"
+          ],
+          "content": "COMMISSION — release pipeline: make the upgrade journal tear-proof and the rollback able to recover from a torn journal (incident 2026-12-01 03:10–03:50Z). Project: agents-ensemble.\n\nBASE + BOUNDARIES: fetch and base on origin/latest (2a734280b or later — verify; the local `latest` branch may be behind and is checked out in a sibling worktree, do NOT touch it; the merge target is origin/latest). Work in a NEW worktree under /home/nea — NEVER under /tmp (today a registered worktree under /tmp was destroyed by a /tmp cleaner). Do NOT touch the live install (/home/nea/agents-ensemble, its `current` link, releases/) or the staged releases dir except to READ evidence. Code + tests only: land on origin/latest; it ships with the next release. NO live action of any kind.\n\nINCIDENT (verified facts): v0.32.0 promote run r-20261201-030424-643a flipped at 03:10Z. At 03:15Z the gate halted post-flip: LightRAG POST /query/data returned HTTP 500 while RAG_IS_REQUIRED=true made the boot fail closed. The ROOT CAUSE was an OpenAI billing failure at the remote LightRAG provider — EXTERNAL, already resolved, and OUT OF SCOPE here. What is in scope: the AUTO-ROLLBACK then FAILED. The upgrade journal (state.json) had grown to ~174 KB and carried a torn write fragment after the JSON; the rollback aborted on it and the daemon stayed down ~35 minutes until a DevOps manual recovery at 03:50Z (journal rebuilt/trimmed to 40 entries, txn closed). Evidence, READ ONLY: anomaly 87a2ad6d; the promote/upgrade logs under the install's data dir; backups state.json.pre-repair.*.bak and .env.pre-ragflag.20261201T035050Z.bak in the install dir.\n\nMY BRIEF IS A HYPOTHESIS, NOT A SPEC — re-derive the mechanism from the code and the evidence and push back where I am wrong.\n\nDEFECTS TO CLOSE (acceptance = a test that fails before the fix and passes after):\nD1 — Journal writes are not atomic. Write-to-temp + fsync + rename + fsync(dir) on every journal mutation, so a crash mid-write can never leave a half-written file.\nD2 — The size guard tears the file. The journal reached 174 KB and the trim/rotation left a fragment after the JSON. Rotate/trim BEFORE the write, atomically; never mutate the live file in place; the cap must be unable to produce a torn file.\nD3 — The rollback treats an unreadable ledger as a reason to abort. The ledger is a RECORD, not a precondition for safety: a torn journal must NEVER block the rollback. Tolerant parse (last complete entry wins; trailing partial bytes ignored with a loud warning); the rollback proceeds from the last known-good state; if the journal is unreadable beyond recovery, fall back to the version recorded on disk / the previous-release marker rather than halting.\nD4 — Crash-injection tests: simulate death at every byte offset of a journal write (or a justified representative sweep) and assert the file always parses to its last complete entry and the rollback always proceeds. Include a fixture shaped like the real torn journal (valid JSON + trailing fragment).\nD5 — A failed post-flip gate must return to the previous release WITHOUT human intervention. Add a sandbox drill test that proves it end to end (never live).\n\nPHASE B (design + implementation behind a DEFAULT-OFF flag; behaviour unchanged): the boot gate fails closed when the remote RAG dependency is unreachable for ANY reason, including an upstream billing/auth failure at the provider. Propose and, if clean, implement a 'degrade loudly' mode: boot proceeds with RAG marked degraded in /readyz, an anomaly row is filed, one notify_user fires, and explore() fails loudly per call. Do NOT flip the default. Deliver a short design note: trade-offs, what 'billing/auth class' vs 'genuinely unreachable' can and cannot distinguish from the daemon's seat, blast radius, so the Emperor can rule on the default later.\n\nGUARD RAILS: no change to promote/flip semantics outside the journal + rollback path; RAG_IS_REQUIRED default unchanged; the pipeline must not start auto-rolling-back on a h\n[... truncated 599 chars]",
+          "created_at": "2026-12-01 06:17:19.046700",
+          "role": "user",
+          "source_ids": [
+            "90855"
+          ]
+        }
+      ],
+      "note": "TYPED-KIND DISAGREEMENT (see note 1112): the journal-fix lane carries NO kind= token (measured) -> the LEGACY fallback applies and its text matches the keyword only INCIDENTALLY ('Work in a NEW worktree under /home/nea') -> reclaim. The schedule classifies it as kind other -> skip. NOT reconciled here - reported as a blocking cross-check finding.",
+      "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52",
+      "source": "agent:ari",
+      "status": "active",
+      "status_captured": "active",
+      "status_pinned": false,
+      "task_status": "running",
+      "terminal_reason": null,
+      "work_id": "73a6bbdb-4945-4b29-890d-e5690260d718",
+      "kind_token": null,
+      "kind": null,
+      "ground_truth_history": [
+        {
+          "expected_in_flight": true,
+          "expected_kind": "reclaim",
+          "ground_truth_source": "live capture 2026-12-01T06:19Z",
+          "rule": "bare-word keyword match (pre-ruling-1)",
+          "superseded_by": "leader ruling 2026-12-01 (stem fallback)"
+        }
+      ]
+    }
+  ],
+  "schema": "disk_inflight_detector/fixture/v1",
+  "scope": {
+    "agents": [
+      "leader",
+      "maintenancer"
+    ],
+    "project_id": "83da04de-a410-4fb5-9e92-251a99d28a52"
+  },
+  "schema_notes": {
+    "kind_token": "the TYPED kind token observed on the row's own commission (null = the lane was dispatched BEFORE the vocabulary existed -> the legacy fallback applies). NO live row carried a token at capture time (measured: canon=[] loose=[]).",
+    "kind": "the lane kind the detector assigns to the row (reclaim | disk | null)",
+    "status": "the EFFECTIVE status the detector reads (pinned to the ground truth where the live row drifted)",
+    "admission_state": "the raw live job_queue_items.admission_state column",
+    "status_captured": "the raw live status at capture time",
+    "status_pinned": "true when status != status_captured (the pin is hand-set from the commission brief)",
+    "messages[].carriers": "job_message = job_queue_items.message; event = event(kind='message_received')",
+    "ground_truth_history": "For rows whose expectation MOVED between rulings, the previous expectation is preserved verbatim here (never deleted — it is in PRESERVED_ANNOTATIONS, so a re-capture carries it forward).  The active expectation is expected_in_flight / expected_kind.",
+    "ground_truth_source": "MEASURED:<source> = the expectation was OBSERVED in the live capture; DERIVED:<rule> = the expectation is RULE-DERIVED from the named rule (a rule determines the verdict; the capture only supplies the row).  The two must never be conflated: a DERIVED row is not evidence that the rule was observed to fire.",
+    "dedupe_correction_2026_12_01": "CORRECTION (2026-12-01): the round-5 dedupe commit message 416d8599a claimed '3 tests x2 -> x1'. That claim is WRONG. True figures: 103 test definitions / 95 unique names / 8 duplicated names in that commit; the dedupe removed 6 duplicate copies, and removed NO test name. The earlier claim is recorded here rather than edited out, so the wrong claim stays visible next to the right one (precedent: the RAG correction posted as a THIRD COMMENT rather than an edit).",
+    "relay_needed_ruling_2026_12_01": "LEADER RULING, RECORDED (2026-12-01): relay_needed KEEPS the in_flight == [] conjunct \u2014 conservative and matching the ruling; changing it is a semantics change that needs its own round. Both action_needed and relay_needed retain the conjunct; the same ruling is recorded in the detector module docstring (scripts/maintenance/disk_inflight_detector.py, DEDUPE/OVER-COUNT/RELAY RULING sections). PHASE-2 HANDOFF: the Phase-2 skill FILES are a SEPARATE commission \u2014 this note plus the docstring are the surfaces the skill lane reads; do not write the skills from the detector lane.",
+    "fixture_freeze_policy": "THE FIXTURE IS FROZEN AT ITS CAPTURE TIMESTAMP (captured_at, 2026-12-01). A re-capture is a DELIBERATE ACT that requires re-annotating the ground truth \u2014 never a blind refresh. The live population MOVES (lanes complete, statuses flip), so a blind refresh silently changes the ground truth the tests pin. Restated identity of the 2026-12-01 re-capture round: 16/16 commission bodies byte-identical; 15/16 fixture-replay; 7/16 live re-capture. (An earlier report said '14/14 re-captured' \u2014 that figure lived only in a report, never in the artifact.)",
+    "pause_state_not_captured_2026_12_01": "PAUSE STATE IS NOT CAPTURED. The fixture-capture query (dump_rows) does NOT select projects.job_queue_paused or job_queues.is_paused, so every REPLAYED row carries the pause state as UNKNOWN (CandidateRow.project_paused = None / queue_paused = None) and the detector reads it as UNKNOWN => TREATED AS PAUSED. HARMLESS for this fixture (verified: zero in-scope ownerless rows here; the two ownerless rows are non-scoped blueprinter rows and never reach the verdict). A FUTURE capture that contains an ownerless AGED husk row (instance_id NULL, non-terminal, older than the 45-minute never-started window) must set its expectation accordingly — such a row will read as HOLD, not as cleared — or the capture must be EXTENDED to carry the two pause columns. Extending the capture is a deliberate re-capture act, never a blind refresh (see fixture_freeze_policy)."
+  }
+}

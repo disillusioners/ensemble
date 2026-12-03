@@ -54,6 +54,7 @@ from daemon import constants as _constants
 from daemon.config import _resolve_kv_ambient_system_default_enabled
 from daemon.constants import BLUEPRINT_ACTIVE_METADATA_KEY, SYSTEM_DEFAULT_PROJECT_NAME
 from daemon.loader import estimate_tokens
+from daemon.repositories.skill.repository import is_servable_skill
 
 # Phase 1a T3 — neutral leaves: the shared env-flag helper and the blueprint
 # scoper. Both are imported here so the Phase 0 kill switches and the Phase 1a
@@ -74,6 +75,7 @@ from .skill_identity_dedupe import (
     strip_duplicate_skill_sections,
     turn1_skill_dedup_enabled,
 )
+from .skill_injection_metrics import record_deactivated_served
 from .skill_metrics_service import REPLACED_SKILLS_METADATA_KEY
 
 # Phase-2 selector lazy import keeps the module-level surface
@@ -2002,6 +2004,31 @@ async def _build_auto_load_block(
     al_sections: list[str] = []
     al_trackable_names: list[str] = []
     for _skill in al_skills:
+        # ── THE AUTO-LOAD RENDER BOUNDARY (the tripwire) ──────────
+        # This block renders ``_skill.content`` DIRECTLY — it bypasses
+        # the injection service's ``_format_injection``, so it is a
+        # SECOND serve/render boundary and needs its own guard: a
+        # retired body (deactivated, or carrying a non-serving status)
+        # is never rendered here. The upstream filter (the clone
+        # service's auto-load sweep) drops such a row first, so the
+        # tripwire must stay at 0; when it fires, that filter
+        # regressed.
+        if not is_servable_skill(_skill):
+            logger.warning(
+                "[ContextMessages] TRIPWIRE — a non-servable auto-load "
+                "body reached the render boundary and was refused: id=%s "
+                "name=%s is_active=%s status=%s",
+                getattr(_skill, "id", None),
+                getattr(_skill, "name", None),
+                getattr(_skill, "is_active", None),
+                getattr(_skill, "status", None),
+            )
+            record_deactivated_served(
+                skill_id=getattr(_skill, "id", None),
+                skill_name=getattr(_skill, "name", None),
+                reason="auto_load_render_boundary",
+            )
+            continue
         _content = (getattr(_skill, "content", "") or "").strip()
         if _content:
             _al_name = (getattr(_skill, "name", "") or "").strip()

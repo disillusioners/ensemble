@@ -52,12 +52,32 @@ root statement, so C2 fails.  The pre-fix lib.sh is fetched with
 ``git show <sha>:scripts/upgrade/lib.sh`` into a temp file; the working
 tree is never checked out over.
 
+CENSUS-BLINDNESS PIN (r2)
+-------------------------
+``tests/test_executor_family_payload.sh`` builds its invocation regex
+from the LITERAL basename only, so the ``$remedy_base`` indirection that
+keeps the shipped advisory census-clean ALSO blinds that gate: a future
+edit could put the repair tool back into genuine command position
+through the variable (``bash "$self_dir/$remedy_base"``) and NO gate
+would fire.  This file pins what the gate cannot see: ZERO occurrences
+of an invocation token (``bash`` / ``sh`` / ``.`` / ``source`` /
+``exec`` / a leading ``./``) in command position whose operand resolves
+to the repair tool via the ``$remedy_base`` indirection OR the literal
+basename -- and the shipped advisory printf lines must NOT trip that
+scan (they are MENTIONS inside a string, not command position).  The
+mutation proof is TEXT-ONLY: a mutated copy is read, never sourced.
+
 DEV SEAM
 --------
 ``PA_REMEDY_LIB`` overrides the lib.sh under test (the same seam the
 shell pack carries) so the suite can be pointed at a pre-fix copy to
 demonstrate the RED.  Unset (the default) => the repo's own
 ``scripts/upgrade/lib.sh``.
+``PA_REMEDY_SCAN_LIB`` overrides ONLY the census-blindness scan's input
+(the file is read as TEXT, never sourced), so the invocation assertion
+can be shown RED against a mutated copy while every other node stays
+green on the real lib.sh.
+
 
 FENCES
 ------
@@ -86,6 +106,12 @@ REPO_REPAIR_TOOL = REPO_ROOT / "scripts" / "upgrade" / "pointer-alias-repair.sh"
 # DEV SEAM (mirrors tests/packs/pointer_alias_remedy_path_test.sh): the
 # lib.sh under test.  Unset => the repo's own lib.sh.
 LIB_SH = Path(os.environ["PA_REMEDY_LIB"]) if os.environ.get("PA_REMEDY_LIB") else REPO_LIB
+
+# DEV SEAM (r2): the file the census-blindness scan READS as text (never
+# sourced).  Unset => the lib.sh under test.  This is what lets the
+# invocation assertion be shown RED against a mutated copy while every
+# other node stays green on the real lib.sh.
+SCAN_SEAM = "PA_REMEDY_SCAN_LIB"
 
 # The pre-fix lib.sh: the warn named a bare relative path with NO root
 # statement, so the operator could not resolve it.
@@ -656,3 +682,123 @@ def test_extracted_helper_outside_its_own_directory_degrades_to_the_checkout_sha
         "outside its own directory the helper MUST degrade to a relative path"
     )
     assert res.resolved == str(REPO_ROOT / TOOL_LITERAL)
+
+
+# ── the census-blindness pin (r2) ──────────────────────────────────────────
+# tests/test_executor_family_payload.sh builds its invocation regex from the
+# LITERAL basename only (`\$?(SCRIPT_DIR|SELF_DIR|self_dir|_self_dir)/<base>`
+# and `<token>[[:space:]]+[^[:space:]]*/?<base>`), so the `$remedy_base`
+# indirection that keeps the shipped advisory census-clean ALSO blinds that
+# gate: `bash "$self_dir/$remedy_base"` is a NO HIT there.  This file pins
+# what the gate cannot see.
+_REPAIR_TAIL = r"(?:\$\{?remedy_base\}?|pointer-alias-repair\.sh)"
+_BODY = r"(?:[^\"'\s]*/)?" + _REPAIR_TAIL           # optional prefix, then /
+_CMD_POS = r"(?:^|[\s;&|({])"                       # line start or after ws/;/&/|/(/{
+_INV_TOKEN_FORM = _CMD_POS + r"(?:(?:ba)?sh|\.|source|exec)[ \t]+['\"]?" + _BODY
+_INV_DOTSLASH_FORM = _CMD_POS + r"\./['\"]?" + _BODY
+_INVOCATION_RE = re.compile(_INV_TOKEN_FORM + "|" + _INV_DOTSLASH_FORM)
+
+# The shapes a future edit could introduce (the reviewer's + the gate's own
+# positive controls).  (a)/(b) are the forms the census gate is BLIND to.
+_INJECTED_INVOCATION_SHAPES = [
+    'bash "$self_dir/$remedy_base"',                # (a) blind to the gate
+    'exec "$SCRIPT_DIR/$remedy_base"',              # (b) blind to the gate
+    'bash "$self_dir/pointer-alias-repair.sh"',     # (c) literal — the gate catches this one
+    '. "$SCRIPT_DIR/pointer-alias-repair.sh"',      # dot-source, literal
+    'source "$self_dir/$remedy_base"',              # source, indirection
+    './scripts/upgrade/pointer-alias-repair.sh',    # leading ./
+]
+
+# Where a future edit would most plausibly put an invocation: inside the
+# remedy helper, right after the indirection itself.
+_INV_ANCHOR = '    local remedy_base="pointer-alias-repair.sh"\n'
+
+
+def scan_repair_tool_invocations(text: str) -> list[tuple[int, str]]:
+    """Lines where an invocation token sits in command position before a path
+    that resolves to the repair tool — via the ``$remedy_base`` indirection
+    OR the literal basename.
+
+    Command position = start of line or preceded by whitespace/``;``/``&``/
+    ``|``/``(``/``{``.  The operand is an optional quote, a path-ish prefix
+    (a dir var such as ``$SCRIPT_DIR``/``$self_dir``, or any non-space run),
+    a ``/``, then ``$remedy_base`` / ``${remedy_base}`` or the literal name.
+    Unlike the census gate's regex, this one MATCHES the indirection form.
+    """
+    return [
+        (number, line.strip())
+        for number, line in enumerate(text.splitlines(), start=1)
+        if _INVOCATION_RE.search(line)
+    ]
+
+
+def test_no_invocation_token_in_command_position_targets_the_repair_tool():
+    """ZERO invocation tokens reach the repair tool in the REAL lib.sh.
+
+    Mirrors the executor-family census gate's INTENT without its blindness:
+    a shipped script must never RUN the excluded repair tool, and the
+    ``$remedy_base`` indirection must never become a way to do it.
+    """
+    scan_lib = Path(os.environ[SCAN_SEAM]) if os.environ.get(SCAN_SEAM) else LIB_SH
+    text = scan_lib.read_text()
+    hits = scan_repair_tool_invocations(text)
+    assert not hits, (
+        "a lib.sh line INVOKES the repair tool in command position — the "
+        "executor-family census gate is BLIND to the $remedy_base form, so "
+        "this is exactly the defect that gate cannot fire on: "
+        + "; ".join(f"line {number}: {line}" for number, line in hits)
+    )
+    # not vacuous: the same scan catches the gate's own positive-control form
+    assert scan_repair_tool_invocations('bash "$self_dir/pointer-alias-repair.sh"'), (
+        "the invocation scan must catch the literal command-position form"
+    )
+
+
+def test_the_invocation_scan_goes_red_on_each_injected_shape(tmp_path):
+    """MUTATION PROOF: each injected shape makes the shipped assertion RED.
+
+    The injection lands inside ``_pointer_alias_remedy_hint``, where a
+    future edit would most plausibly put it.  The mutated copy is used as
+    TEXT ONLY and is NEVER sourced: an executed
+    ``bash "$self_dir/$remedy_base"`` would run the repair tool with its
+    built-in default install dir — the LIVE host.
+    """
+    real = REPO_LIB.read_text()
+    assert _INV_ANCHOR in real, (
+        "the injection anchor is gone from scripts/upgrade/lib.sh — update "
+        "this fixture (the anchor IS the remedy indirection)"
+    )
+    for injected in _INJECTED_INVOCATION_SHAPES:
+        mutated = tmp_path / "mutated-lib.sh"
+        mutated.write_text(real.replace(_INV_ANCHOR, _INV_ANCHOR + "    " + injected + "\n", 1))
+        hits = scan_repair_tool_invocations(mutated.read_text())
+        flagged = [line for _, line in hits]
+        assert any(injected in line for line in flagged), (
+            f"the scan MUST catch the injected shape {injected!r} — the shipped "
+            f"assertion would stay GREEN on a genuine invocation "
+            f"(scan found: {flagged})"
+        )
+    # the same assertion, on the real lib.sh, is GREEN
+    assert not scan_repair_tool_invocations(real)
+
+
+def test_no_line_that_mentions_the_remedy_indirection_trips_the_invocation_scan():
+    """The shipped advisory MENTION lines must NOT trip the scan.
+
+    Every lib.sh line carrying the indirection — the two advisory printf
+    arms and the sibling-existence guard — is a MENTION inside a string or
+    a ``[ -f ]`` operand, not command position.  If one of them trips, the
+    regex is wrong: fix the regex, not the assertion.
+    """
+    text = REPO_LIB.read_text()
+    mentions = [
+        (number, line)
+        for number, line in enumerate(text.splitlines(), start=1)
+        if "remedy_base" in line
+    ]
+    assert mentions, "the lib.sh must still carry the remedy indirection to pin its cleanliness"
+    tripped = [
+        (number, line.strip()) for number, line in mentions if _INVOCATION_RE.search(line)
+    ]
+    assert not tripped, f"an advisory MENTION trips the invocation scan: {tripped}"
+

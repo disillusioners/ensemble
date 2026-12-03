@@ -1,0 +1,7 @@
+agent_id: giter
+skills:
+  - name: worktree-reclaim
+    version: "1.1.0"
+    auto_load: false
+    category: maintenance
+    description: "Reclaim abandoned git worktrees and standalone clones without losing a commit — registration fence (never remove a registered worktree), protected set (Android system.img, AVD qcow2 and /home/nea/reclaim-archive never reclaimable), the dirty-worktree 14-day policy with archive-before-remove, four filters (liveness/clean/cold/census), commit-safety by kind, refs-diff branch proof, attribution honesty, the asymmetry contract (refuse on any doubt), the discovery-bound disclosure, the depth contract, and the dispatch grammar (end the commission with the bare kind= token)"
