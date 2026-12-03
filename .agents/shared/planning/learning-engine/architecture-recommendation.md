@@ -48,7 +48,7 @@ with the code, and one commission premise has no counterpart in the tree.**
 | **D1** | Metrics publish path | **RULED — no engine family in v1** | The five signals live on the engine's own substrate; the door's only v1 consumer is a dashboard that does not exist. A family buys an AM-2 silent-omission surface, a naming ceremony colliding with lane `31e4523e`, and a `_total`-by-kind convention the house has **no linter for** |
 | **D2** | Liveness floor | **RULED — own substrate + the existing route** | `GET /api/engine/jobs/{job_id}` is already shipped with a scope guard and a fail-closed 503; a dedicated route is a second auth surface for a friendlier shape |
 | **D3** | Dormancy vs per-job shadow | **RULED — accept dormancy (a)**, with a **second proof** | The shadow gate ORs `executor is None` ⇒ the counting spy proves registration and inertness but **not attachment**; acceptance becomes two proofs |
-| **D4** | Receipt route | **RULED — (a) ALTER at the two seams** + 4 riders | Zero new rows, zero new commits, one column; it is a **stepping stone** to the two-table spec, not a dead end. The commission's coverage guard must be **authored** — it does not exist in the plan set |
+| **D4** | Receipt route | **RULED — (a) ALTER at the two seams** + **5 riders (4a–4e)** | Zero new rows, zero new commits, one column; it is a **stepping stone** to the two-table spec, not a dead end. The commission's coverage guard must be **authored** — it does not exist in the plan set |
 | **D5** | M1 hot-path safety | **RULED — dedicated drainer thread + bounded queue**, armed only after the flip | The plan's "four invoke sites" is wrong by one and incomplete by three paths; an engine-tick flush **dies pre-flip** (the rollup job is `SKIPPED_SHADOW`) |
 | **D6** | Consumer termination clock | **RULED — (b′) read the recorded terminal task timestamp; the wait is DELETED** | The plan's wait blocks the engine's **sequential** tick and trips the stall watchdog; its rejection of (b) attacks a strawman — `task.completed_at` exists, is set-once, restart-durable |
 | **D7** | Census dedup key | **RULED — confirm the key**, pin per-kind ids, add a dangling-alias self-audit row | `(source_kind, source_id)` is uuid-stable for three kinds and **name-fragile** for three; `CONTINUITY_JOBS` is name-derived on **both** sides |
@@ -71,7 +71,7 @@ with the code, and one commission premise has no counterpart in the tree.**
   `daemon/repositories/pok/models.py:511-515` + the partial unique at `:534`.
 - **Round 2: the amendments landed.** 13 of 14 are now LANDED in the bodies (AMD-13 is PART — routed, with
   the FD-1..FD-7 definitions still open); AMD-10's landing site **moved to P3**; the closed label set is
-  **14 canonical ids** (19 names enumerated across 13 table rows), not 21; and the genuinely open decisions are down to **two**.
+  **14 canonical ids** (19 names enumerated across 13 table rows), not 21; and the genuinely open decisions are down to **two** (**design** items — §8 carries the operational carried-unresolved set with each owner named or its absence stated; no third design item).
 - **One attribution of mine was wrong (round 1).** The five emission names beyond S1–S6 are
   **front-door-relayed**, not commission-carried — the commission's own C9 (`_commission-brief.md:170-173`)
   carries S1–S6 + FD-1..7 only. The reviewer's brief propagated the error into this document; the
@@ -210,7 +210,7 @@ blocks on the audit outputs.
 
 ---
 
-### D4 — The receipt route → **(a) ALTER at the two seams, plus four riders**
+### D4 — The receipt route → **(a) ALTER at the two seams, plus five riders (4a–4e: PG mirror · index + retention posture · coverage floor · join-key rename · containment-as-assertion)**
 
 **Options:**
 
@@ -742,7 +742,7 @@ Severity ordered; the highest-severity + most specific variant of each concern i
 | **AMD-1** | **P3** · T3.5 + T3.9 · G3.7 + G3.10 · **P2** · D2.14 + §8 · G2.12 | phase3-plan.md:80 — "THE TIER-3 DISCIPLINE APPLIES TO ANY FAMILY THE PROGRAM REGISTERS"; phase3-plan.md:138 — "Correct the stale engine-module comment"; phase3-plan.md:247 — "The stale engine-module comment is CORRECTED, not quoted"; phase2-plan.md:243 — "ZERO FAMILIES, ZERO FLIPS"; phase2-plan.md:244 — "the engine registers zero families (F-1)"; decisions.md:311 — "P5 registers ZERO metrics families" | **DONE** — the three facts now ride in the bodies: the ENGINE registers zero `ensemble_engine_*` families (F-1); AMD-1's own increment is ZERO; the baseline is 29/19 and the single +1 is P3's | **LANDED** — phase2-plan.md:247 carries "The census pin moves 29→30 / 19→20 **by P3 alone**" and :248 "the engine registers zero families (F-1)"; D3.9 carries the tier-3 discipline for ANY registered family |
 | **AMD-2** | **P2** · T2.7 · G2.2 · **P5** · T5.7 · G5.9 | phase2-plan.md:201 — "AMD-2's THREE FACTS, LANDED"; plan-overview.md:142 — "TWO SUBJECTS, NOT ONE PREDICATE"; phase2-plan.md:201 — "an engine run row's recency is NOT an instance's liveness"; phase2-plan.md:201 — "NEVER a liveness source" | **DONE** — the posture line carries **TWO liveness SUBJECTS, not one predicate**: (1) ENGINE liveness reads `engine_runs` (freshness + outcome) via the shipped `GET /api/engine/jobs/{job_id}`; (2) INSTANCE/MISSION liveness reads the `instances` row's status + the mission's state — never a job row, never an idle stamp. A queue-state read MAY serve as a **SKIP GUARD**; it is NEVER a liveness source | **LANDED** — plan-overview.md:142 and phase2-plan.md:205 carry the load-bearing clause; the never-substituted rule is in the same row |
 | **AMD-3** | **P5** · T5.13 + T5.14 · G5.18 + **G5.24** | phase5-plan.md:1143 — "AMD-3'S SECOND DORMANCY PROOF — THE IN-PROCESS SHADOW-OFF ATTACHMENT PROOF" | **DONE** — the counting spy is **paired** with the in-process shadow-off attachment proof, because `shadow = shadow_active or executor is None` makes an attached-but-shadowed executor and a never-attached executor stamp the same `SKIPPED_SHADOW` | **LANDED** — G5.24 states the pairing and the reason in full |
-| **AMD-4** | **P4** · T4.1 + T4.8 · G4.3 + G4.11 + G4.12 + §6 Fence 7 · **P2** · D2.15 + T2.11 · G2.14 | phase4-plan.md:97 — "candidate_slug, created_at" (the corrected join key); phase4-plan.md:134 — "zero propagated exceptions" (§6 Fence 7); phase2-plan.md:114 — "D2.15" (the coverage-floor decision); phase2-plan.md:328 — "G2.14" (the coverage-floor gate) | **DONE** — join key corrected to `(instance_id, candidate_slug, created_at)`; the `instance_id` index; the coverage floor **F = 0.90** as a decision + a gate + the `UNKNOWN-BY-COVERAGE` rendering; the containment as an **assertion** with its own gate | **LANDED** — phase4-plan.md:139 restates the four assertions; D2.15/G2.14 carry the floor; and the live register row (`decisions.md:525`) now carries the corrected posture — **no prune/TTL/delete anywhere in `daemon/`**, index list `pok/models.py:511-515` + the partial unique at `:534` — **R1 is CLOSED** |
+| **AMD-4** | **P4** · T4.1 + T4.8 · G4.3 + G4.11 + G4.12 + §6 Fence 7 · **P2** · D2.15 + T2.11 · G2.14 | phase4-plan.md:246 — "(instance_id, candidate_slug, created_at)" (the corrected join key — **G4.3's row**; the prior `:97` was **T4.9's pack-registration row**, which merely NAMES the tuple in its pack text — the containment-at-the-wrong-row defect iteration 002 caught); phase4-plan.md:134 — "zero propagated exceptions" (§6 Fence 7); phase2-plan.md:114 — "D2.15" (the coverage-floor decision); phase2-plan.md:328 — "G2.14" (the coverage-floor gate) | **DONE** — join key corrected to `(instance_id, candidate_slug, created_at)`; the `instance_id` index; the coverage floor **F = 0.90** as a decision + a gate + the `UNKNOWN-BY-COVERAGE` rendering; the containment as an **assertion** with its own gate | **LANDED** — phase4-plan.md:139 restates the four assertions; D2.15/G2.14 carry the floor; and the live register row (`decisions.md:525`) now carries the corrected posture — **no prune/TTL/delete anywhere in `daemon/`**, index list `pok/models.py:511-515` + the partial unique at `:534` — **R1 is CLOSED** |
 | **AMD-5** | **P3** · T3.2 · G3.2 | decisions.md:254 — "The sink is written at the ELEVEN LLM-call sites"; decisions.md:255 — "DEDICATED DRAINER THREAD" | **DONE** — **11 call sites in scope of a 30-emission-point surface** (§3.1's census canonical — 17 `.invoke` + 10 raw-SDK chat + 3 embeddings; **19 excluded**, enumerated there as the v2 extension list; the rollup a LOWER BOUND); the dedicated drainer thread + `queue.Queue(maxsize=N)` + `put_nowait`; the engine-tick flush **deleted**; the drop labels closed; arming after the flip | **LANDED** — D3.2 names the eleven sites with one label each; D3.3 names the sink shape |
 | **AMD-6** | **P5** · T5.4 · G5.6 · §14 item 1 (struck) | decisions.md:273 — "THE CLOCK IS A RECORDED SET-ONCE TIMESTAMP — NO WAIT"; phase5-plan.md:310 — "The consumer gate, four cases + restart"; phase5-plan.md:637 — "DISSOLVED by AMD-6" | **DONE** — the clock is the recorded set-once `MAX(task.completed_at)`; `engine_runs.finished_at` is the RECEIPT, never the clock; the engine tick is **never held**; `timeout_policy="cancel"`; `"extend"` is withdrawn | **LANDED** — G5.6's tail reads "**no engine run row exists to leave un-terminated**" and asserts the dead-letter fail-open branch; §14 item 1 is struck through. **R2 is CLOSED** (§5.2) |
 | **AMD-7** | **P1** · T1.8 + T1.9 · AC7 + AC8 | phase1-plan.md:253 — "THE CENSUS KEY's PER-KIND `source_id` SEMANTICS ARE PINNED"; phase1-plan.md:254 — "A DANGLING-ALIAS ROW IS PART OF THE REGISTRY's SELF-AUDIT"; phase1-plan.md:255 — "THE CENSUS-STATE TRUTH TABLE HAS TWO UNKNOWN CELLS" | **DONE** — the three riders, one decision each | **LANDED** — D1.19/D1.20/D1.21 each carry one rider |
@@ -1035,36 +1035,51 @@ classified `label`, excluded from exactly-once, the classification printed.
 
 ## 7. Decisions Pending (Emperor / user — none block the reviewer)
 
-1. **The engine-arc flag flip** — the ceremony that makes any of this produce output. The ordering is now
-   published (per-job kill switch → engine-enabled → shadow off → executor attached), and the restore is
-   interval-bound. The user's call on *when*; the lane's call is only that it is a **four-switch** act, not a
-   one-switch act.
-2. **The kill-switch-family render change (F.4) — RULED at round 2h; no longer pending.** The render change
-   is **landed as a requirement** (the posture line renders the engine's own state under its
-   `ENSEMBLE_LEARNING_ENGINE_ENABLED` label, not a generic "enabled" and not inside the "USE_ENGINE family");
-   it is **compatible with dormancy**, and **`D5.16` now carries the requirement** (`phase5-plan.md:114` — the
-   posture line **RENDERS** the engine's own state, with a gate leg T5.7's render + G5.9), so **AMD-9 is
-   LANDED**.
-   **`plan-overview.md:391` now says it** — *"…**RULED at round 2h: LAND the render change.** The posture line
-   renders the engine's own state under its `ENSEMBLE_LEARNING_ENGINE_ENABLED` label, **not** a generic
-   'enabled' and **not** inside the 'USE_ENGINE family'; `D5.16` carries the requirement."*
-3. **The artifact retention 168 vs 30** — the default is 168 (≈ 7 days) on the reasoning in F.2; a disk
-   budget that argues otherwise is an operator call.
-4. **The terminology-pin amendment, if the verbatim grant needs the token "Plane"** — a human-lane decision
-   made **before** the merge, never after.
+**SCOPE — read this before the list.** The "**two genuinely open**" claim (§0, §2, §9) counts **open DESIGN
+items only**: **(i) the concrete `max_runtime_s` value per spec; (ii) the `FD-1..FD-7` definitions.** Those
+two are the only items between this document and a design-complete verdict. **The list below is NOT that
+list** — it is the set of **non-design calls** (Emperor/operator timing or policy), each decided outside the
+architecture. **Three non-design calls, zero of them design-open: the two counts do not contradict, because
+they count different things — this sentence is the reconciliation.**
 
-## 8. Open Questions
+1. **The engine-arc flag flip (timing only — a non-design call).** The ceremony that makes any of this produce
+   output. The ordering is published (per-job kill switch → engine-enabled → shadow off → executor attached)
+   and the restore is interval-bound. The user's call on *when*; the lane's call is only that it is a
+   **four-switch** act, not a one-switch act.
+2. **The artifact retention 168 vs 30 (an operator call).** The default is 168 (≈ 7 days) on the reasoning in
+   F.2; a disk budget that argues otherwise is an operator call.
+3. **The terminology-pin amendment, if the verbatim grant needs the token "Plane" (a human-lane call).** A
+   decision made **before** the merge, never after.
 
-Non-blocking, carried forward:
+**RULED — no longer pending: the kill-switch-family render change (F.4 / D5.16).** `D5.16` now carries the
+requirement (`phase5-plan.md:114` — the posture line **RENDERS** the engine's own state under its
+`ENSEMBLE_LEARNING_ENGINE_ENABLED` label) and `plan-overview.md:391` says so; **AMD-9 is LANDED.** **The gate half is landed too** (the planner's P15/P16): G5.9 carries the label
+assertion verbatim — *"the rendered block ALSO contains `ENSEMBLE_LEARNING_ENGINE_ENABLED` as the engine's own
+label — not a generic 'enabled', not the 'USE_ENGINE family' phrase"* (`phase5-plan.md:313`). **Requirement
+AND verification are both carried; nothing about F.4 remains open on this document's side.**
 
-1. **The M1 prune's owner** — the house's always-on maintenance surface is the right home, but which
-   sweep is named is an implementation-lane detail; the requirement (never a learning-engine job) is fixed.
-2. **The `usage_missing` proportion** — if the summarizer and skill-selector paths report usage
-   inconsistently across providers, the ledger's completeness is itself a census item; the shape (a flag,
-   never a guess) is fixed, the threshold is not needed for v1.
-3. **The engine's `boot_id` as the jitter seed** — the seed is fresh per boot by design, so the projected
-   offsets move between boots; the disjointness guarantee of AMD-9 holds for **any** seed, which is exactly
-   why it was chosen over "distinct bases".
+## 8. Carried-unresolved operational questions (each named with its owner, or the explicit absence of one)
+
+**SCOPE.** None of these is a design item. Each is an **operational** question carried into implementation,
+named with its owner — or, where no owner exists yet, that absence is stated. **The two open DESIGN items are
+§7's scope note, not this list**; so the "two genuinely open" claim is not contradicted by six entries here.
+
+1. **The M1 prune's owner** — the house's always-on maintenance surface is the right home, but **the specific
+   sweep is unnamed: the owner is ABSENT at sweep granularity** (the requirement — never a learning-engine
+   job — is fixed).
+2. **The `usage_missing` proportion** — owner: **the implementation lane**. If the summarizer and selector
+   paths report usage inconsistently across providers, the ledger's completeness becomes a census item; the
+   shape (a flag, never a guess) is fixed, the threshold is not needed for v1.
+3. **The `central-maintenance-weekly-v2` agent_id (F.6)** — **CARRIED UNRESOLVED, owner ABSENT** (D1.13): the
+   row is counted, the candidate set is recorded, the 8-vs-9 disagreement is named in the accuracy statement.
+   A guess would convert a visible disagreement into a silent number.
+4. **The `UNCLASSIFIED` adjudication owner (F.8)** — **owner ABSENT**: who adjudicates a row whose read site
+   cannot be classified. The behaviour is fixed (the row is `UNCLASSIFIED` with the missing field named,
+   counted in `switches_unverified_count`, never folded into "off"); the adjudication owner is not.
+5. **The P2/P5 report-shape seam (F.7)** — **owner NAMED**: P2 owns the contract and P5 renders it ("where
+   P2's rewritten text and this doc's §3.1 disagree on order, **P2 wins**") — a pointer, not an open question.
+6. **The engine's `boot_id` as the jitter seed** — **CLOSED by design**: AMD-9's disjointness guarantee holds
+   for **any** seed, which is exactly why it was chosen over "distinct bases"; recorded, not open.
 
 ## 9. Verdict
 
@@ -1093,7 +1108,13 @@ correction), `:639→:642` (§14's struck item), `:987→:990`, `:1140→:1143`,
 `:549→:548`, `:686→:685` — and recorded the extractor's own rule: **38 long-quoted + 3 short-quoted (`D2.15`,
 `G2.14`, `N = 168`) = 41**, with bare `file.md:NN` citations excluded. **41 of 41 hold.** (A first-match resolver
 briefly pointed two of them at the new G5.28 row at `:327`, which quotes both strings — corrected to the
-semantically correct rows.)
+semantically correct rows.) **THE AMBIGUITY WAS NOT MERELY THEORETICAL — approver iteration 002 caught TWO
+LIVE instances:** the AMD-4 row cited `phase4:97` for the join tuple, which **containment-satisfied at T4.9's
+pack-registration row** (T4.9 merely NAMES the tuple in its pack text) while the real owner is **G4.3's row at
+`:246`**; and `phase4:139` was a blank line where the fence lives at **`:130-134`** (now `:134`, §6 Fence 7).
+**The gate now covers it:** G5.28 gains the clause *"resolve by the row's id, never by quote search"*
+(planner-landed, T5.16's script written to it, absent at HEAD). **The disclosed ambiguity was a real defect
+class, caught by the reviewer, with the instrument amended rather than the finding softened.**
 **Amendment round 2c** (the plan set FINAL and QUIESCENT) refreshed the landing table against the final
 bodies: every pointer was **re-derived by content** and asserted to exist and hold its quoted text; the
 STATUS became its **own column**; **13 of 14 amendments are LANDED** (round 2i: **AMD-9 flipped to LANDED** — all three elements, the boot-posture render element now carried by `D5.16` at `phase5-plan.md:114` with its gate leg T5.7's render + G5.9) and **AMD-13 is PART** (routed, with one

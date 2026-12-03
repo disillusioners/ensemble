@@ -373,7 +373,7 @@ became the report contract. **Resolution:** P5 §15's ownership table + the **10
 ## 9. Open decisions for the architect
 
 Carried upward, not decided here (`decisions.md` Part F carries the options and what the plan set would
-do under each). **Two items remain genuinely open, and only two:** the CONCRETE `max_runtime_s` for the consumer's gate-evaluation budget (item 1's remainder — a config number, not a mechanism) and the **`FD-1..FD-7` definitions** (§10's routed research task). Every other item below is RULED, CLOSED or explicitly NOT v1.
+do under each). **TWO open DESIGN items remain — and “only two” is SCOPED TO DESIGN, never to the whole set:** the CONCRETE `max_runtime_s` for the consumer's gate-evaluation budget (item 1's remainder — a config number, not a mechanism) and the **`FD-1..FD-7` definitions** (§10's routed research task). **THE CARRIED-UNRESOLVED OPERATIONAL QUESTIONS (named, so “only two” cannot be read as covering them):** (i) the **`central-maintenance-weekly-v2` agent_id** (item 7 / `decisions.md` F.6 — CARRIED UNRESOLVED with candidates, not resolved here); (ii) the **UNCLASSIFIED adjudication OWNER** (`decisions.md` F.8 — an owner to be named, not a design choice); (iii) the **P2/P5 report-shape seam** (item 8 — contract vs assembly). Every other item below is RULED, CLOSED or explicitly NOT v1.
 
 1. ~~**`extend_ceiling_seconds` and the concrete `max_runtime_s` values**~~ — **DISSOLVED by AMD-6**:
    there is no wait, so there is no extend ceiling. **Remaining for the architect:** the CONCRETE
