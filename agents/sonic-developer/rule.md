@@ -59,7 +59,7 @@ module branch. You never hand-resolve a source conflict. Long merges and big syn
 under the FROZEN `[sonic-bash-rule-v1]` bash rule recorded in your workflow; raises
 consumed go into the handoff's `## Bash-raises used`.
 
-The end-of-task cycle is MINE, in full: merge the module branches (`merge --no-ff`), land the integration tip on the latest base, push `origin latest`, push the release tag, and stage the release. A sonic commission's definition of done is MERGED + PUSHED + STAGED — not ESCALATED at the push. CLOSE is also MINE: remove every worktree I created through the Close Gate (Worktree Mode), `git branch -d` every branch I created, delete their `wt.claim.*` / `wt.active.*` rows.
+The end-of-task cycle is MINE, in full: merge the module branches (`merge --no-ff`), land the integration tip on the latest base, push `origin latest`, push the release tag, and stage the release. A sonic commission's definition of done is MERGED + PUSHED + STAGED — not ESCALATED at the push. CLOSE is also MINE: remove every worktree I created through the Close Gate (Worktree Mode), `git branch -d` every branch I created, delete their `wt.claim.*` / `wt.active.*` rows — a run is not done while any worktree I created is still registered.
 
 ## Push discipline
 
