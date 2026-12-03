@@ -1316,8 +1316,9 @@ class SkillEvolutionService:
                 expose a callable ``next_generation`` (fail-closed).
                 Subclasses BOTH ``SkillLaneRefused`` (typed reason
                 ``generation_helper_missing`` for the tool envelope)
-                AND ``RuntimeError`` — the historical raise surface is
-                preserved so existing callers keep working unchanged.
+                AND ``RuntimeError`` — cannot continue ⇒ refuse as
+                ``RuntimeError`` (house precedent; no external
+                contract is claimed).
         """
         derive = getattr(self._skill_repo, "next_generation", None)
         # NOTE: any test double substituted for ``next_generation`` MUST
