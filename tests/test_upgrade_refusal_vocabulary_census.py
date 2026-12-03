@@ -116,48 +116,62 @@ def test_shape_scanner_clean():
 # slice-2b shared contract's naming of those rulings.  Each row therefore
 # pins:
 #   token        the halt vocabulary token (grep-proven in the carriers);
-#   ruling_line  plan.md's 1-based line carrying THE RULING the token
-#                implements;
-#   ruling_marker a distinctive substring that MUST appear on that line
-#                (the traceability anchor — a plan edit that moves the
-#                ruling re-triangles this census);
+#   ruling_anchor  a CONTENT-ANCHORED citation site in plan.md — a string
+#                that occurs EXACTLY ONCE in the plan and sits within
+#                ±TEARPROOF_RULING_WINDOW lines of THE RULING the token
+#                implements (a section heading, a binding-ruling label, or
+#                the rule bullet the ruling belongs to);
+#   ruling_marker a distinctive substring that MUST appear within that
+#                window (the traceability anchor — a plan edit that moves
+#                the ruling re-triangles this census).
+#
+# WHY THE ANCHOR IS A STRING AND NOT A LINE NUMBER (round 5): the pin used
+# to cite an ABSOLUTE plan line (815 for sidecar_conflict).  The v4.10/
+# v4.11 amendments inserted lines above the ruling and moved it to 861 —
+# 46 lines away — so the lane's OWN plan amendment broke the lane's OWN
+# citation pin.  A pin on an absolute line number is a maintenance trap in
+# a living document: EVERY amendment above the ruling re-breaks it.  The
+# anchor is now located BY CONTENT, so insertions above the ruling cannot
+# break it; the ±25 proximity rule itself is UNCHANGED (and the anchor's
+# uniqueness is asserted, so an ambiguous anchor is a loud failure, not a
+# silent pass).
 #   carriers     the production files that must carry the token (only
 #                where the implementation ACTUALLY carries it — verified
 #                by grep when the implementation lands).
 CENSUS_JOURNAL_TEARPROOF = [
     (
         "sidecar_conflict",
-        815,
+        "**Conflict handling (binding):**",
         "Sidecar vs a parseable journal",
         ["scripts/upgrade/lib.sh", "launcher.sh", "daemon/services/rollback_target_chain.py"],
     ),
     (
         "sidecar_foreign",
-        772,
+        "#### 3.5.1d **SIDECAR / JOURNAL QUARANTINE CONSISTENCY**",
         "NOT authoritative",
         ["scripts/upgrade/lib.sh", "launcher.sh", "daemon/services/rollback_target_chain.py"],
     ),
     (
         "sidecar_unknown",
-        718,
+        "**Never** consulted while the journal parses",
         "HALT (fail closed)",
         ["scripts/upgrade/lib.sh", "scripts/upgrade/rollback.sh", "launcher.sh", "daemon/services/rollback_target_chain.py"],
     ),
     (
         "archive_conflict",
-        818,
+        "**Conflict handling (binding):**",
         "disagreement ⇒ HALT",
         ["scripts/upgrade/lib.sh", "launcher.sh", "daemon/services/rollback_target_chain.py"],
     ),
     (
         "archive_foreign",
-        772,
+        "#### 3.5.1d **SIDECAR / JOURNAL QUARANTINE CONSISTENCY**",
         "Never resolve a different target silently",
         ["scripts/upgrade/lib.sh", "launcher.sh", "daemon/services/rollback_target_chain.py"],
     ),
     (
         "quarantine_unknown",
-        848,
+        "**C-5 GATE SPLIT — record gates become DEGRADATIONS; target gates SURVIVE.**",
         "journal_is_quarantined_or_unknown",
         ["scripts/upgrade/lib.sh", "scripts/upgrade/rollback.sh"],
     ),
@@ -176,22 +190,43 @@ TEARPROOF_RULING_WINDOW = 25
 def test_journal_tearproof_tokens_ruling_provenance():
     """Every tearproof token traces to the plan's binding ruling — the
     ruling marker must appear within TEARPROOF_RULING_WINDOW lines of the
-    cited line (the plan is the spec; the token is the contract's naming
-    of the ruling)."""
+    token's CITATION SITE, and the site is located BY CONTENT (a unique
+    anchor string), never by an absolute line number (round 5: the pin used
+    to cite plan line 815 and the lane's own v4.10/v4.11 amendments moved
+    the ruling to 861 — 46 lines away — breaking the lane's own pin; a pin
+    on an absolute line number is a maintenance trap in a living document).
+    The ±25 proximity rule itself is UNCHANGED, and the anchor's uniqueness
+    is asserted, so an ambiguous anchor fails loudly instead of passing
+    silently."""
     assert TEARPROOF_PLAN.is_file(), f"plan missing: {TEARPROOF_PLAN}"
     plan_lines = TEARPROOF_PLAN.read_text(encoding="utf-8", errors="replace").splitlines()
     assert CENSUS_JOURNAL_TEARPROOF, "the tearproof census must not be empty"
-    for token, ruling_line, ruling_marker, _carriers in CENSUS_JOURNAL_TEARPROOF:
+    for token, ruling_anchor, ruling_marker, _carriers in CENSUS_JOURNAL_TEARPROOF:
         assert isinstance(token, str) and token, f"bad token: {token!r}"
-        assert 1 <= ruling_line <= len(plan_lines), (
-            f"ruling_line out of range for {token!r}: {ruling_line}"
+        assert isinstance(ruling_anchor, str) and ruling_anchor, (
+            f"bad ruling_anchor for {token!r}: {ruling_anchor!r}"
         )
-        lo = max(0, ruling_line - 1 - TEARPROOF_RULING_WINDOW)
-        hi = min(len(plan_lines), ruling_line - 1 + TEARPROOF_RULING_WINDOW)
+        # THE CITATION SITE IS LOCATED BY CONTENT, NOT BY LINE NUMBER: the
+        # anchor must occur EXACTLY ONCE in the plan (an ambiguous anchor is
+        # a loud failure — never a silent pass), and the ruling marker must
+        # sit within ±TEARPROOF_RULING_WINDOW lines of it.  The ±25 rule is
+        # UNCHANGED; only the way the site is found changed, so an insertion
+        # ABOVE the ruling (a plan amendment) can no longer break the pin.
+        anchor_lines = [
+            i for i, line in enumerate(plan_lines) if ruling_anchor in line
+        ]
+        assert len(anchor_lines) == 1, (
+            f"the citation anchor for {token!r} must occur EXACTLY ONCE in "
+            f"the plan (found {len(anchor_lines)}): {ruling_anchor!r}"
+        )
+        site = anchor_lines[0]
+        lo = max(0, site - TEARPROOF_RULING_WINDOW)
+        hi = min(len(plan_lines), site + TEARPROOF_RULING_WINDOW)
         window = "\n".join(plan_lines[lo:hi])
         assert ruling_marker in window, (
             f"the ruling marker for {token!r} is not within "
-            f"±{TEARPROOF_RULING_WINDOW} lines of plan line {ruling_line} "
+            f"±{TEARPROOF_RULING_WINDOW} lines of its citation site "
+            f"({ruling_anchor!r} at plan line {site + 1}) "
             f"(the plan drifted — re-derive the citation)"
         )
 
