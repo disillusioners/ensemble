@@ -111,6 +111,7 @@ logger = logging.getLogger(__name__)
 
 POK_GATE_TIMEOUT_S_ENV = "ENSEMBLE_POK_GATE_TIMEOUT_S"
 POK_GATE_WALL_CLOCK_S_ENV = "ENSEMBLE_POK_GATE_WALL_CLOCK_S"
+POK_GATE_MAX_TOKENS_ENV = "POK_GATE_MAX_TOKENS"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -168,6 +169,21 @@ MAX_GATE_WALL_CLOCK_S: float = 1800.0
 #: retry change).
 GATE_MAX_RETRIES: int = 1
 
+#: The judge's EXPLICIT completion cap (M1, pok-gate-judge-cap). The
+#: house client sends ``max_tokens`` on EVERY call — the provider
+#: default is NEVER relied on, because the default alias now routes to a
+#: reasoning-backed model that fills ``reasoning_content`` first and
+#: would otherwise be cut at the provider default (a MODEL SHAPE limit
+#: masquerading as an answer-parsing problem).
+#:
+#: MIN is 64: a cap that cannot carry the reasoning preamble guarantees
+#: deterministic truncation — the exact defect being cured.
+#: MAX is 8192: the judge answer is one small JSON object; a
+#: fat-fingered cap must not run away.
+DEFAULT_GATE_MAX_TOKENS: int = 1024
+MIN_GATE_MAX_TOKENS: int = 64
+MAX_GATE_MAX_TOKENS: int = 8192
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Pattern C cached-global state — restart-read; flip requires restart
@@ -176,6 +192,7 @@ GATE_MAX_RETRIES: int = 1
 _CACHED_GATE_TIMEOUT_S: float | None = None
 #: Cached TOTAL (env-tunable since the 2026-11-25 ruling).
 _CACHED_GATE_WALL_CLOCK_S: float | None = None
+_CACHED_GATE_MAX_TOKENS: int | None = None
 
 #: One-shot WARN buckets — key format ``<knob>.<direction>``. Keys are
 #: independent on purpose: an operator who trips an invalid value AND
@@ -188,6 +205,9 @@ _WARN_BUCKETS: dict[str, bool] = {
     "wall.invalid": False,
     "wall.below": False,
     "wall.above": False,
+    "tokens.invalid": False,
+    "tokens.below": False,
+    "tokens.above": False,
 }
 
 
@@ -353,15 +373,97 @@ def get_gate_max_retries() -> int:
     return GATE_MAX_RETRIES
 
 
+def _parse_gate_max_tokens(source) -> int:
+    """Parse the completion cap env (``POK_GATE_MAX_TOKENS``).
+
+    INTEGER parse, fail-OPEN, clamp, one-shot WARN — the Pattern C
+    shape, applied to an integer knob:
+
+    * Blank / unset → :data:`DEFAULT_GATE_MAX_TOKENS`.
+    * Non-integer (``"abc"``, ``"12.5"``, ``"1e3"``), zero, or
+      negative → one-shot ``tokens.invalid`` WARN + fail OPEN to the
+      default.
+    * ``0 < value < MIN`` → clamp UP + one-shot ``tokens.below`` WARN.
+    * ``value > MAX`` → clamp DOWN + one-shot ``tokens.above`` WARN.
+    * Otherwise → the parsed int.
+    """
+    try:
+        raw = source.get(POK_GATE_MAX_TOKENS_ENV, "")
+    except AttributeError:
+        raw = (source or {}).get(POK_GATE_MAX_TOKENS_ENV, "")
+    if raw is None:
+        raw = ""
+    raw = str(raw).strip()
+    if not raw:
+        return DEFAULT_GATE_MAX_TOKENS
+    # INTEGER parse — non-integer strings (incl. "12.5", "1e3") fail.
+    try:
+        value = int(raw)
+    except (ValueError, TypeError):
+        _warn_once(
+            "tokens.invalid",
+            f"{POK_GATE_MAX_TOKENS_ENV}={raw!r} is not a valid integer; "
+            f"failing OPEN to the default {DEFAULT_GATE_MAX_TOKENS}. "
+            "Restart required after fixing the env value.",
+        )
+        return DEFAULT_GATE_MAX_TOKENS
+    if value <= 0:
+        _warn_once(
+            "tokens.invalid",
+            f"{POK_GATE_MAX_TOKENS_ENV}={raw!r} is not a positive "
+            f"integer; failing OPEN to the default "
+            f"{DEFAULT_GATE_MAX_TOKENS}. Restart required after fixing "
+            "the env value.",
+        )
+        return DEFAULT_GATE_MAX_TOKENS
+    if value < MIN_GATE_MAX_TOKENS:
+        _warn_once(
+            "tokens.below",
+            f"{POK_GATE_MAX_TOKENS_ENV}={raw!r} is below the minimum "
+            f"clamp {MIN_GATE_MAX_TOKENS}; clamping to "
+            f"{MIN_GATE_MAX_TOKENS}. Restart required after fixing the "
+            "env value.",
+        )
+        return MIN_GATE_MAX_TOKENS
+    if value > MAX_GATE_MAX_TOKENS:
+        _warn_once(
+            "tokens.above",
+            f"{POK_GATE_MAX_TOKENS_ENV}={raw!r} is above the maximum "
+            f"clamp {MAX_GATE_MAX_TOKENS}; clamping to "
+            f"{MAX_GATE_MAX_TOKENS}. Restart required after fixing the "
+            "env value.",
+        )
+        return MAX_GATE_MAX_TOKENS
+    return value
+
+
+def get_gate_max_tokens() -> int:
+    """Return the cached completion cap (Pattern C, restart-read).
+
+    Resolved once at first call; subsequent calls return the cached
+    int — a restart is required to flip it. Returns
+    :data:`DEFAULT_GATE_MAX_TOKENS` (1024) on unset/invalid env,
+    :data:`MIN_GATE_MAX_TOKENS` (64) on below-clamp values and
+    :data:`MAX_GATE_MAX_TOKENS` (8192) on above-clamp values.
+    """
+    global _CACHED_GATE_MAX_TOKENS
+    if _CACHED_GATE_MAX_TOKENS is None:
+        _CACHED_GATE_MAX_TOKENS = _parse_gate_max_tokens(os.environ)
+    return _CACHED_GATE_MAX_TOKENS
+
+
 def reset_gate_timeout_resolver_for_tests() -> None:
     """Clear the cached resolvers + every one-shot WARN bucket.
 
     Test-only — production code never invokes this. Mutate the env
     var THEN call this helper THEN call :func:`get_gate_timeout_s` /
-    :func:`get_gate_wall_clock_cap_s` to re-resolve under the new env.
+    :func:`get_gate_wall_clock_cap_s` / :func:`get_gate_max_tokens` to
+    re-resolve under the new env.
     """
     global _CACHED_GATE_TIMEOUT_S, _CACHED_GATE_WALL_CLOCK_S
+    global _CACHED_GATE_MAX_TOKENS
     _CACHED_GATE_TIMEOUT_S = None
     _CACHED_GATE_WALL_CLOCK_S = None
+    _CACHED_GATE_MAX_TOKENS = None
     for bucket in _WARN_BUCKETS:
         _WARN_BUCKETS[bucket] = False
