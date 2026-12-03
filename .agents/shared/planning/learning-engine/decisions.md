@@ -537,8 +537,7 @@ developer-facing bodies still encoded the **pre-amendment** design. The reviewer
 **THE PROVENANCE CORRECTION THE REVIEWER MADE TO ITS OWN EVIDENCE** (recorded so it is not re-quoted
 wrong): *"EMPEROR VERBATIM returns 0 hits across all thirteen files"* is **OVERSTATED**. **4 provenance-rule occurrences exist OUTSIDE P5 §11.6's planned insertion text**
 (`_commission-brief.md:24`, `dark-switch-registry.md:15`, `phase1-plan.md:26`, `plan-overview.md:30`) —
-and at HEAD **`EMPEROR VERBATIM` occurs 12 times across the thirteen documents** (eleven substantive plus
-this paragraph's own quotation of the claim; the audit's "11" is the substantive set), **including
+and at HEAD **`EMPEROR VERBATIM` occurs 13 times across the thirteen documents** — **4** provenance-rule (`_commission-brief:24`, `dark-switch-registry:15`, `phase1-plan:26`, `plan-overview:30`) + **4** §11.6 grant markers (`phase5-plan.md:453`/`:456`/`:458`/`:462`) + **3** stale-claim quotations (`architecture-recommendation.md:526`, this paragraph, `phase5-plan.md:472`) + **2** count statements (`architecture-recommendation.md:533` and **this paragraph's own — the thirteenth**), **including
 `phase5-plan.md:460`, which carries the grant VERBATIM inside §11.6's planned insertion text**. The finding
 therefore stands **only in its qualified form**: **no document OUTSIDE §11.6 carries the grant** — the exact
 form `phase5-plan.md:475` states. The unqualified "no document carries the grant" is **FALSE** and must not
