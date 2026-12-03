@@ -19,7 +19,13 @@ SCRIPT = REPO_ROOT / "scripts" / "run_tests_scrubbed.sh"
 VENV_PYTEST = REPO_ROOT / ".venv" / "bin" / "pytest"
 
 
-def _run(env):
+def _run(env, tmp_path):
+    env = dict(env)
+    # Pin both pytest-tmp roots to the per-test tmp_path so this unit test
+    # never sweeps or touches the real /tmp/pytest-of-nea (module A's own
+    # gate recipe forbids that; harmless on the refusal legs).
+    env["PYTEST_STALE_LOCK_ROOT"] = str(tmp_path / "pytest-of-nea")
+    env["PYTEST_DEBUG_TEMPROOT"] = str(tmp_path)
     return subprocess.run(
         ["bash", str(SCRIPT), "--version"],
         cwd=str(REPO_ROOT),
@@ -35,10 +41,10 @@ def _combined(r):
 
 
 @pytest.mark.parametrize("value", ["live", "prod", "garbage", "DEV", "dev ", "sandboxX"])
-def test_refusal_exits_78_with_message_and_no_pytest(value):
+def test_refusal_exits_78_with_message_and_no_pytest(value, tmp_path):
     env = os.environ.copy()
     env["ENSEMBLE_SELF_ENV"] = value
-    r = _run(env)
+    r = _run(env, tmp_path)
     combined = _combined(r)
     assert r.returncode == 78, (
         "refusal leg must exit 78; got %d; output=%r" % (r.returncode, combined)
@@ -55,12 +61,12 @@ def test_refusal_exits_78_with_message_and_no_pytest(value):
 
 
 @pytest.mark.parametrize("value", ["dev", "demo", "sandbox"])
-def test_clean_sanctioned_value_exits_0(value):
+def test_clean_sanctioned_value_exits_0(value, tmp_path):
     if not VENV_PYTEST.exists():
         pytest.skip("venv missing; clean leg requires .venv/bin/pytest")
     env = os.environ.copy()
     env["ENSEMBLE_SELF_ENV"] = value
-    r = _run(env)
+    r = _run(env, tmp_path)
     combined = _combined(r)
     assert r.returncode == 0, (
         "sanctioned value %r must exit 0; got %d; output=%r"
@@ -68,12 +74,12 @@ def test_clean_sanctioned_value_exits_0(value):
     )
 
 
-def test_clean_unset_exits_0():
+def test_clean_unset_exits_0(tmp_path):
     if not VENV_PYTEST.exists():
         pytest.skip("venv missing; clean leg requires .venv/bin/pytest")
     env = os.environ.copy()
     env.pop("ENSEMBLE_SELF_ENV", None)
-    r = _run(env)
+    r = _run(env, tmp_path)
     combined = _combined(r)
     assert r.returncode == 0, (
         "unset ENSEMBLE_SELF_ENV must exit 0; got %d; output=%r"
