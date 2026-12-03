@@ -5,6 +5,20 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.11] — 2026-12-03
+
+### Fixed — corrective FIX generation allocation (commission `fix/corrective-gen-max-plus-one`)
+
+- **The defect.** The corrective FIX path minted the corrected child at `skill.generation + 1` (the parent's slot plus one) rather than at the family's next free slot. An A/B pair's two arms are adjacent generations `(g, g+1)`, so the LOWER arm's corrective child collided with the UPPER arm's existing row. The child generation is now derived as family `max(generation) + 1` over the whole `(project_id, name)` family (`SkillRepository.next_generation`), counting inactive and superseded rows so a deactivated slot is never re-minted.
+- **Narrowed collision predicate.** `_is_generation_slot_collision` now reads the driver text only (SQLite column-signature positive; PostgreSQL constraint-name positive; NOT-NULL / FK / other-UNIQUE negative), so an unrelated integrity error is re-raised untouched instead of being mistaken for a slot race.
+- **Bounded retry + typed refusals.** A single race retry on a genuine slot collision, then a typed `SkillGenerationAllocationExhausted`; a missing generation helper fails closed with `SkillGenerationHelperMissing`. Both typed reasons surface in the tool envelope as DATA.
+- **Anti-rigging pin.** The NON-corrective FIX path keeps `parent + 1`; mutating it to `max+1` turns the pin RED.
+- **Coverage.** New `tests/unit/test_skill_corrective_generation_allocation.py` (22 nodes) wrapped by `test/packs/skill_corrective_generation_allocation_unit_test.sh` (pack floor 22) and registered in `.agents/tester/PACKS.md` — no existing pack executed the file before this (orphan closed).
+
+### Inherited from `origin/latest` since base `8cae66dd7`
+
+- 66 upstream commits, chiefly the upgrade-journal tear-proof Phase A (shared verdict vocabulary across the shell / daemon / launcher lanes, durable validated journal writes, bounded-history rotation, the torn-journal-tolerant sidecar resolver and its rollback/close rungs), plus the lane's census/pin packs and documentation. `daemon/migrations/versions/` is unchanged across this release.
+
 ## [v0.32.10] — 2026-12-02
 
 ### Fixed — the PP1 rail no longer announces a gap it closes in the same call (commission sfw-pp1-rail-fix — the v0.32.4 verdict lane's review blocker)
