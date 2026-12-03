@@ -61,6 +61,7 @@ from sqlalchemy.exc import IntegrityError
 from .skill_job_dispatcher import (
     EVOLUTION_TYPE_FIX,
     SkillGenerationAllocationExhausted,
+    SkillGenerationHelperMissing,
 )
 from . import skill_capture_observability as observability
 from .llm_failover import current_failover_url, invoke_raw_with_failover
@@ -721,6 +722,74 @@ def _apply_surgical_edits(
 
 
 # ============================================================
+# W1 (2026-12-03) — generation-slot collision predicate
+# ============================================================
+
+#: The composite UNIQUE whose violation the corrective retry is FOR.
+#: Declared at ``daemon/repositories/skill/models.py`` as
+#: ``UniqueConstraint("project_id", "name", "generation",
+#: name="uq_skills_project_name_gen")``.
+_GENERATION_UNIQUE_CONSTRAINT = "uq_skills_project_name_gen"
+
+#: The constraint's column tuple, in declaration order.
+_GENERATION_SLOT_COLUMNS = ("project_id", "name", "generation")
+
+
+def _is_generation_slot_collision(exc: Exception) -> bool:
+    """TRUE only for a UNIQUE violation of ``uq_skills_project_name_gen``.
+
+    House precedent: ``daemon/repositories/mcp_server/repository.py``
+    (``update``) — match by constraint name FIRST, then by the literal
+    column signature as a fallback for dialects where the constraint
+    name doesn't carry the column hint.
+
+    Driver reality (VERIFIED EMPIRICALLY on this stack's SQLite
+    2026-12-03 — see
+    ``tests/unit/test_skill_corrective_generation_allocation.py``):
+    SQLite reports the violation as ``UNIQUE constraint failed:
+    skills.project_id, skills.name, skills.generation`` — it names the
+    COLUMNS and NEVER the constraint name, so a name-only check would
+    never fire on SQLite and the bounded retry would never run.
+    PostgreSQL (psycopg2/psycopg3) exposes the name reliably on
+    ``exc.orig.diag.constraint_name`` and typically embeds it in the
+    driver text too (NOT verified on this host — no PG instance in the
+    loop; the SQLite branch is the one every test exercises).
+
+    Any OTHER IntegrityError — a NOT NULL violation
+    (``NOT NULL constraint failed: skills.content``), a foreign-key
+    failure, a different unique constraint — is NOT a generation race:
+    the caller must propagate it UNTOUCHED (no pointless retry, no
+    false ``generation_allocation_exhausted`` label). The predicate is
+    deliberately CONSERVATIVE: True only on POSITIVE identification;
+    an unrecognized error falls through and re-raises (fail-loud).
+    """
+    text = str(exc).lower()
+    # 1. Constraint name — the reliable PG route, plus any dialect
+    #    that names the constraint in its message text.
+    diag_name = getattr(
+        getattr(getattr(exc, "orig", None), "diag", None),
+        "constraint_name",
+        None,
+    )
+    if diag_name == _GENERATION_UNIQUE_CONSTRAINT:
+        return True
+    if _GENERATION_UNIQUE_CONSTRAINT in text:
+        return True
+    # 2. Column-signature fallback — the SQLite branch. Require the
+    #    UNIQUE marker AND all three ``skills.<col>`` prefixed names:
+    #    the driver writes them in that prefixed form, which does NOT
+    #    occur in the wrapper's echoed INSERT statement (bare column
+    #    names there), so the statement text cannot trip this. A NOT
+    #    NULL violation carries no "unique" marker; a different UNIQUE
+    #    constraint names a different column set — both excluded.
+    if "unique" in text and all(
+        f"skills.{column}" in text for column in _GENERATION_SLOT_COLUMNS
+    ):
+        return True
+    return False
+
+
+# ============================================================
 # Service
 # ============================================================
 
@@ -1185,7 +1254,9 @@ class SkillEvolutionService:
         ``list_by_name`` (``getattr(repo, "<method>", None)``, then
         ``callable``). A repository that does NOT expose the helper —
         an older implementation or a test double — raises
-        :class:`RuntimeError`. It must NEVER fall back to
+        :class:`SkillGenerationHelperMissing` (a ``RuntimeError``
+        subclass, so legacy ``except RuntimeError`` handlers keep
+        catching it). It must NEVER fall back to
         ``skill.generation + 1``: that derivation IS the collision
         bug this lane exists to fix, so a silent fallback would
         reintroduce it against exactly the repositories least likely
@@ -1202,16 +1273,26 @@ class SkillEvolutionService:
             :meth:`SkillRepository.next_generation`).
 
         Raises:
-            RuntimeError: when the repository does not expose a
-                callable ``next_generation`` (fail-closed).
+            SkillGenerationHelperMissing: when the repository does not
+                expose a callable ``next_generation`` (fail-closed).
+                Subclasses BOTH ``SkillLaneRefused`` (typed reason
+                ``generation_helper_missing`` for the tool envelope)
+                AND ``RuntimeError`` — the historical raise surface is
+                preserved so existing callers keep working unchanged.
         """
         derive = getattr(self._skill_repo, "next_generation", None)
+        # NOTE: any test double substituted for ``next_generation``
+        # MUST be SYNC — this call runs behind ``asyncio.to_thread``,
+        # so an ``AsyncMock`` here would silently pass a coroutine
+        # object into ``_mint_at`` and fail confusingly.
         if not callable(derive):
-            raise RuntimeError(
+            raise SkillGenerationHelperMissing(
                 "SkillRepository does not expose next_generation() — "
                 "refusing to allocate a corrective generation from "
                 "skill.generation + 1 (the collision bug this lane "
-                "fixes). Fail-closed."
+                "fixes). Fail-closed.",
+                project_id=project_id,
+                name=name,
             )
         return int(derive(project_id, name))
 
@@ -1371,7 +1452,15 @@ class SkillEvolutionService:
         attempts = 1
         try:
             corrected = await _mint_at(generation)
-        except IntegrityError:
+        except IntegrityError as exc:
+            if not _is_generation_slot_collision(exc):
+                # NOT a generation race (NOT NULL / FK / another
+                # constraint) — a real bug or misuse. Propagate the
+                # original driver error UNTOUCHED: no pointless retry,
+                # and never a false ``generation_allocation_exhausted``
+                # typed label (which is exactly what Part 3 exists to
+                # prevent).
+                raise
             # Race loser: another corrective claimed this slot between
             # our derivation and our insert. Re-derive ONCE against
             # the family's true max and retry ONCE — the SAME insert
@@ -1389,6 +1478,11 @@ class SkillEvolutionService:
             try:
                 corrected = await _mint_at(generation)
             except IntegrityError as retry_exc:
+                if not _is_generation_slot_collision(retry_exc):
+                    # Same narrowing as the first attempt: a
+                    # non-collision IntegrityError on the retry is a
+                    # real bug, not contention — propagate untouched.
+                    raise
                 # Both derivations collided — the family is under
                 # sustained contention. FAIL CLOSED with the typed
                 # refusal (the tool lane renders ``reason`` as DATA);

@@ -388,6 +388,187 @@ class TestInactiveMaxSlot:
 
 
 # =============================================================================
+# W1 (2026-12-03) — the collision predicate narrows the IntegrityError catch
+# =============================================================================
+
+
+class TestGenerationSlotCollisionPredicate:
+    """``_is_generation_slot_collision`` must positively identify the
+    ``uq_skills_project_name_gen`` UNIQUE violation on BOTH driver
+    surfaces and REJECT every other IntegrityError.
+
+    Driver reality (empirically verified on this stack's SQLite,
+    2026-12-03): a composite-UNIQUE violation reads ``UNIQUE constraint
+    failed: skills.project_id, skills.name, skills.generation`` — the
+    COLUMNS, never the constraint name. PostgreSQL exposes the name on
+    ``exc.orig.diag.constraint_name`` and typically in the driver text
+    (simulated here synthetically — no PG instance in the test loop).
+    """
+
+    def test_sqlite_composite_unique_violation_is_positive(
+        self, engine, skill_repo
+    ):
+        """REAL SQLite driver error: the exact observed message form."""
+        from sqlalchemy.exc import IntegrityError
+
+        from daemon.services.skill_evolution_service import (
+            _is_generation_slot_collision,
+        )
+
+        _make_skill(skill_repo, "p", "pred", generation=0)
+        with pytest.raises(IntegrityError) as excinfo:
+            _make_skill(skill_repo, "p", "pred", generation=0)
+        assert (
+            "UNIQUE constraint failed: "
+            "skills.project_id, skills.name, skills.generation"
+        ) in str(excinfo.value), (
+            "the exact SQLite driver form must be asserted — the "
+            "predicate's column-signature fallback is calibrated to it"
+        )
+        assert _is_generation_slot_collision(excinfo.value) is True
+
+    def test_sqlite_not_null_violation_is_negative(self, engine, skill_repo):
+        """REAL SQLite driver error: NOT NULL is NOT a slot collision."""
+        from sqlalchemy.exc import IntegrityError
+
+        from daemon.services.skill_evolution_service import (
+            _is_generation_slot_collision,
+        )
+
+        with pytest.raises(IntegrityError) as excinfo:
+            _make_skill(skill_repo, "p", "pred", content=None)
+        assert "NOT NULL constraint failed" in str(excinfo.value)
+        assert _is_generation_slot_collision(excinfo.value) is False
+
+    def test_pg_diag_constraint_name_is_positive(self):
+        """PSYCOPG-STYLE (synthetic — no PG in the loop): the name
+        travels on ``exc.orig.diag.constraint_name`` even when the
+        message text carries no constraint name."""
+        from sqlalchemy.exc import IntegrityError
+
+        from daemon.services.skill_evolution_service import (
+            _is_generation_slot_collision,
+        )
+
+        class _Diag:
+            constraint_name = "uq_skills_project_name_gen"
+
+        class _Orig:
+            diag = _Diag()
+
+        exc = IntegrityError("relation conflict", None, _Orig())
+        assert _is_generation_slot_collision(exc) is True
+
+    def test_pg_constraint_name_in_message_text_is_positive(self):
+        """PSYCOPG-STYLE (synthetic): name embedded in the driver text,
+        no ``diag`` at all (older drivers)."""
+        from sqlalchemy.exc import IntegrityError
+
+        from daemon.services.skill_evolution_service import (
+            _is_generation_slot_collision,
+        )
+
+        exc = IntegrityError(
+            'duplicate key value violates unique constraint '
+            '"uq_skills_project_name_gen"\n'
+            "DETAIL: Key (project_id, name, generation)=(p, n, 1) "
+            "already exists.",
+            None,
+            Exception("dup"),
+        )
+        assert _is_generation_slot_collision(exc) is True
+
+    def test_other_unique_constraint_and_fk_are_negative(self):
+        """A different UNIQUE column set, and an FK failure, are NOT
+        slot collisions — both must propagate untouched."""
+        from sqlalchemy.exc import IntegrityError
+
+        from daemon.services.skill_evolution_service import (
+            _is_generation_slot_collision,
+        )
+
+        other_unique = IntegrityError(
+            "UNIQUE constraint failed: skills.project_id, skills.name",
+            None,
+            Exception("dup"),
+        )
+        assert _is_generation_slot_collision(other_unique) is False
+        fk = IntegrityError(
+            "FOREIGN KEY constraint failed", None, Exception("fk")
+        )
+        assert _is_generation_slot_collision(fk) is False
+
+
+class TestNonCollisionIntegrityErrorReraised:
+    @pytest.mark.asyncio
+    async def test_not_null_violation_propagates_untouched_never_typed(
+        self, evolution_service, skill_repo, ab_test_repo, project_id
+    ):
+        """W1 — a NON-generation IntegrityError must reach the caller
+        as the ORIGINAL driver exception: no retry (``_next_generation``
+        called exactly ONCE), no ``SkillGenerationAllocationExhausted``
+        conversion, no minted row.
+
+        The violation is REAL, not mocked: ``_produce_evolved_body`` is
+        patched to hand back ``content=None`` so the actual insert
+        raises the actual SQLite ``NOT NULL constraint failed:
+        skills.content`` against the real file-backed engine.
+        """
+        from sqlalchemy.exc import IntegrityError
+
+        from daemon.services.skill_job_dispatcher import (
+            SkillGenerationAllocationExhausted,
+        )
+
+        lower, _upper, _group = _build_pair(
+            skill_repo, ab_test_repo, project_id, "notnull", [1, 2]
+        )
+        rows_before = _family(skill_repo, project_id, "notnull")
+        ids_before = {r.id for r in rows_before}
+
+        real_derive = evolution_service._next_generation
+        derive_calls = {"n": 0}
+
+        def _counting_derive(pid, name):
+            derive_calls["n"] += 1
+            return real_derive(pid, name)
+
+        meta = {
+            "mode": "surgical",
+            "edits_applied": 1,
+            "edits_rejected": 0,
+            "edit_rejections": [],
+            "partial_apply": False,
+        }
+        with patch.object(
+            evolution_service,
+            "_produce_evolved_body",
+            AsyncMock(return_value=(None, "desc", meta)),
+        ), patch.object(
+            evolution_service, "_next_generation", side_effect=_counting_derive
+        ):
+            with pytest.raises(IntegrityError) as excinfo:
+                await evolution_service.evolve_skill(
+                    lower.id, "FIX", "repair", corrective=True,
+                )
+
+        # The ORIGINAL driver error — not the typed refusal.
+        assert "NOT NULL constraint failed" in str(excinfo.value)
+        assert not isinstance(
+            excinfo.value, SkillGenerationAllocationExhausted
+        ), "a non-collision IntegrityError must NEVER be relabeled"
+        # attempts never reached 2: exactly ONE derivation, no retry.
+        assert derive_calls["n"] == 1, (
+            "a non-collision IntegrityError must not trigger the "
+            "re-derivation retry"
+        )
+        # Nothing minted, pair untouched.
+        rows_after = _family(skill_repo, project_id, "notnull")
+        assert {r.id for r in rows_after} == ids_before
+        assert skill_repo.get(lower.id).status == "ab_testing"
+
+
+# =============================================================================
 # T4 / T5 — the bounded race
 # =============================================================================
 
@@ -576,6 +757,61 @@ class TestFailClosedAllocation:
         )
         # The pair was not resolved and the lower arm not deactivated.
         assert skill_repo.get(lower.id).status == "ab_testing"
+
+    @pytest.mark.asyncio
+    async def test_helper_missing_is_both_typed_refusal_and_runtime_error(
+        self, evolution_service, skill_repo, ab_test_repo, project_id
+    ):
+        """W2 — the fail-closed raise is a TYPED ``SkillLaneRefused``
+        (reason ``generation_helper_missing``) AND a ``RuntimeError``.
+
+        The dual bases are load-bearing: the pre-existing pin above
+        asserts ``pytest.raises(RuntimeError)``; the tool envelope
+        branches on ``SkillLaneRefused``. Breaking either base turns a
+        contract RED, so both are asserted here explicitly.
+        """
+        from daemon.services.skill_job_dispatcher import (
+            SkillGenerationHelperMissing,
+        )
+        from daemon.services.skill_lane_refusal import SkillLaneRefused
+
+        lower, _upper, _group = _build_pair(
+            skill_repo, ab_test_repo, project_id, "typed-helper", [1, 2]
+        )
+        hidden_repo = _RepoWithoutNextGeneration(skill_repo)
+        script = _edit_script(
+            "content for typed-helper", "content for typed-helper, fixed"
+        )
+        with patch.object(
+            evolution_service, "_skill_repo", hidden_repo
+        ), patch.object(
+            evolution_service, "_call_llm", AsyncMock(return_value=script)
+        ):
+            with pytest.raises(SkillGenerationHelperMissing) as excinfo:
+                await evolution_service.evolve_skill(
+                    lower.id, "FIX", "repair", corrective=True,
+                )
+
+        exc = excinfo.value
+        # BOTH bases hold simultaneously.
+        assert isinstance(exc, SkillLaneRefused), (
+            "the typed refusal surface (tool envelope) requires this base"
+        )
+        assert isinstance(exc, RuntimeError), (
+            "the historical fail-closed pin (pytest.raises(RuntimeError)) "
+            "requires this base — never drop it"
+        )
+        assert type(exc).reason == "generation_helper_missing"
+        assert exc.reason == "generation_helper_missing"
+        assert "next_generation" in str(exc)
+        payload = exc.to_payload()
+        assert payload["ok"] is False
+        assert payload["reason"] == "generation_helper_missing"
+        assert payload["project_id"] == project_id
+        assert payload["name"] == "typed-helper"
+        assert "attempts" not in payload, (
+            "no allocation attempt exists — the helper was missing"
+        )
 
 
 # =============================================================================
@@ -837,3 +1073,52 @@ class TestToolEnvelope:
         assert decoded["attempts"] == 2
         assert decoded["project_id"] == "proj-1"
         assert decoded["name"] == "demo"
+
+    @pytest.mark.asyncio
+    async def test_tool_envelope_surfaces_generation_helper_missing_reason(
+        self,
+    ):
+        """W2 — ``SkillGenerationHelperMissing`` renders as STRUCTURED
+        JSON carrying ``reason == "generation_helper_missing"`` as
+        DATA, ahead of the generic ``except Exception`` prose path."""
+        from daemon.services.skill_job_dispatcher import (
+            SkillGenerationHelperMissing,
+        )
+        from daemon.tools.skill_evolution_tools import (
+            create_skill_evolution_tools,
+        )
+
+        service = MagicMock()
+        service.evolve_skill = AsyncMock(
+            side_effect=SkillGenerationHelperMissing(
+                "SkillRepository does not expose next_generation() — "
+                "refusing to allocate. Fail-closed.",
+                project_id="proj-2",
+                name="typed",
+            )
+        )
+        manager = MagicMock()
+        manager.is_skill_evolution_lane_enabled = MagicMock(
+            return_value=True
+        )
+        manager._skill_evolution_service = service
+        tools = {
+            t.name: t for t in create_skill_evolution_tools(manager, "inst")
+        }
+
+        raw = await tools["skill_evolve"].ainvoke({
+            "skill_id": "skill-2",
+            "evolution_type": "FIX",
+            "direction": "repair",
+            "corrective": True,
+        })
+
+        assert not raw.startswith("ERROR:"), (
+            "the typed refusal must not be flattened into a prose ERROR"
+        )
+        decoded = json.loads(raw)
+        assert decoded["ok"] is False
+        assert decoded["reason"] == "generation_helper_missing"
+        assert decoded["project_id"] == "proj-2"
+        assert decoded["name"] == "typed"
+        assert "next_generation" in decoded["error"]

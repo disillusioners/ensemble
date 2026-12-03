@@ -468,6 +468,75 @@ class SkillGenerationAllocationExhausted(SkillLaneRefused):
         }
 
 
+class SkillGenerationHelperMissing(SkillLaneRefused, RuntimeError):
+    """Raised when the repository exposes NO ``next_generation`` helper.
+
+    W2 (2026-12-03): the fail-closed branch of
+    ``SkillEvolutionService._next_generation`` used to raise a BARE
+    ``RuntimeError``, which ``_invoke_service``'s generic
+    ``except Exception`` (``daemon/tools/skill_evolution_tools.py``)
+    flattened into ``ERROR: ...`` prose — the keeper saw an unnameable
+    string, with no stable token to match. The raise is now THIS typed
+    refusal and the tool lane renders :meth:`to_payload` as structured
+    data, exactly like :class:`SkillGenerationAllocationExhausted`.
+
+    WHY THE DUAL BASES (load-bearing): ``SkillLaneRefused`` derives
+    from ``Exception``, NOT ``RuntimeError`` — subclassing only the
+    refusal base would turn the existing fail-closed pin
+    (``TestFailClosedAllocation::test_repository_without_...
+    raises_and_mints_nothing_at_parent_plus_one``, which asserts
+    ``pytest.raises(RuntimeError)``) RED. Subclassing BOTH keeps that
+    pin green UNCHANGED while adding the typed surface; both bases
+    derive from ``Exception`` so the MRO is well-formed
+    (``SkillGenerationHelperMissing → SkillLaneRefused → RuntimeError
+    → Exception``).
+    """
+
+    #: The stable token the tool envelope carries (as DATA) and an
+    #: operator greps the keeper transcript / daemon journal for.
+    reason = "generation_helper_missing"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        project_id: str | None = None,
+        name: str | None = None,
+    ) -> None:
+        """Build the refusal.
+
+        Args:
+            message: The agent-facing explanation (also ``str(exc)``).
+                It MUST keep the ``next_generation`` naming — the
+                fail-closed pin asserts the refusal NAMES the missing
+                helper.
+            project_id: The family the allocation was attempted for
+                (``None`` for the global family).
+            name: The skill name whose generation was being derived.
+        """
+        self.project_id = project_id
+        self.name = name
+        super().__init__(type(self).reason, message)
+
+    def to_payload(self) -> dict[str, Any]:
+        """The STRUCTURED, JSON-safe failure envelope.
+
+        Mirrors :meth:`SkillGenerationAllocationExhausted.to_payload`
+        minus ``attempts`` (no allocation attempt was ever made — the
+        helper was missing before any slot could be derived): a stable
+        ``reason`` token plus ``ok: False`` so a caller can branch on
+        the shape ALONE — never by parsing an ``ERROR:`` string.
+        """
+        return {
+            "ok": False,
+            "skipped": False,
+            "reason": type(self).reason,
+            "project_id": self.project_id,
+            "name": self.name,
+            "error": str(self),
+        }
+
+
 class SkillJobDispatcher:
     """Dispatches skill-related jobs via the job queue.
 
