@@ -329,10 +329,10 @@ and **so was this document's own round-1 "eight"** — it carried `dispatch_no_t
 (`compaction.py:4677`). **`phase3-plan.md` §3.1 is the CANONICAL census** (the label→anchor→tools→reader table; D3.2), and it now
 carries the sourced total: **TOTAL SURFACE = 30 emission points — 17 LangChain `.invoke` + 10 raw-SDK chat +
 3 embeddings; v1 = 11 in scope, one label per site, NO label without a site; excluded = 19** (the eleven prior
-**plus** the eight round 3 found in neither list — `pok_gate.py:1161`, `memoir_poignancy_service.py:698`,
+**plus** the eight the **turn-3** re-audit found in neither list — `pok_gate.py:1161`, `memoir_poignancy_service.py:698`,
 `memoir_persona_gate.py:1111`, `memoir_reflection_service.py:1366`, `memoir_embedding_worker.py:245`,
 `snapshot_search_service.py:854`, `skill_embedding_service.py:153`/`:204`, each verified with its wiring).
-**The EMISSION-POINT UNIT and the METHOD NOTE are stated once — in this document's §3.1** (the LLM surface census), which carries both alongside the count. **This list IS the v2 extension list** — v1 stays **11**,
+**The EMISSION-POINT UNIT and the METHOD NOTE are stated canonically for THIS document in §3.1** (the LLM surface census), which carries both alongside the count; **the phase bodies mirror the same three facts** (the body/ledger pattern) — so "stated once" is scoped to this document, not to the set. **This list IS the v2 extension list** — v1 stays **11**,
 the exclusion is **ENUMERATED at 19**, and the rollup is a **LOWER BOUND**; do **NOT** silently widen v1
 without a new decision. The 11 in scope: **eight in `daemon/graph.py`** — `:9842` dispatch ·
 `:9900` dispatch_heal_retry (the W2 heal-once re-invoke) · `:10311` post_compaction · `:10340`
@@ -340,10 +340,11 @@ post_compaction_heal_retry · `:3285` pre_terminal_repair · **`:2081` summarize
 (`LoopRepairer._summarize_loop`) · `:12544` watchover_check · `:12670` watchover_snapshot — **plus**
 `compaction.py:4677` summarizer_compaction · `symptom_repair_engine.py:799` summarizer_symptom ·
 `skill_search_service.py:1574` skill_selector (raw SDK ⇒ `response.usage.*`, not `usage_metadata` ⇒ the
-**dual reader**). **The other 11 sites are NAMED as the v2 extension list** (`phase3-plan.md` §3.1's COVERAGE
+**dual reader**). **The other 19 sites are NAMED as the v2 extension list** (`phase3-plan.md` §3.1's COVERAGE
 block) — v1 does not cover them, their tokens are absent from M1, and **the per-instance rollup is therefore a
-LOWER BOUND wherever they fire**. This document does **not** claim a fully-enumerated surface: it claims **11
-measured against §3.1's census — **30 emission points, v1 = 11, excluded = 19** — the excluded sites named there**.
+LOWER BOUND wherever they fire**. This document does **not** claim a fully-enumerated surface: it claims
+**11 measured against §3.1's census — 30 emission points, v1 = 11, excluded = 19 — the excluded sites named
+there**.
 
 **The one-table shape.** `ts` · `instance_id` (nullable) · `project_id` · `agent_id` (nullable) · `model` ·
 `site` (a **closed** vocabulary of **eleven**, one per in-scope site: dispatch · dispatch_heal_retry ·
@@ -517,17 +518,22 @@ to satisfy a test, and a RED suite is never accepted as "a review note".
 **Placement.** `workflow.md` (the duty is a **procedure** — what to do when a report arrives) is the ruling;
 `rule.md` is the rejected alternative (it already hosts boundary-style duties, but it carries the EXACTLY-1
 pin and the System-Report duty is a procedure, not a prohibition). **No second carrier exists:** the
-Nest-management text has 0 hits in `agents/` and 0 in the plan set (net-new content — every pin collision
-above is prospective), and "System Report" is in no ari prompt artifact; `rule.md:323`'s "## Reporting
+Nest-management text has 0 hits in `agents/` (net-new content — every pin collision above is prospective),
+and — **outside §11.6's planned insertion, where the grant now sits verbatim** — it appears in no other plan
+document; "System Report" is in no ari prompt artifact; `rule.md:323`'s "## Reporting
 Anomalies" is the **different** `report_anomaly` tool duty.
 
 **Evidence correction (round 1).** The reviewer's CG-9 statement that "EMPEROR VERBATIM returns 0 hits
 across all thirteen files" is **OVERSTATED**: there are **4** hits — `_commission-brief.md:24`,
 `dark-switch-registry.md:15`, `phase1-plan.md:26`, `plan-overview.md:30` — and **every one of them is the
 PROVENANCE RULE itself** (the sentence stating that the Emperor's words are credited only where an
-in-tree artifact attributes them), **not** the grant. **The substantive finding stands:** no document in the
-plan set carries the grant text; the Nest-management text has 0 hits in `agents/` and 0 in the plan set,
-and the section title appears only in this document. The corrected statement is the one to quote.
+in-tree artifact attributes them), **not** the grant. **The substantive finding stands, in the qualified form
+the body now carries (`phase5-plan.md:475`):** **no document OUTSIDE §11.6's planned insertion text carries the
+grant text** — the Nest-management text has 0 hits in `agents/`, and the section title appears only in this
+document. ⛔ The earlier "0 in the plan set" was **false at HEAD**: **the plan set carries ten `EMPEROR VERBATIM`
+occurrences** (**5** in `phase5-plan.md`, including the grant itself at `:460`; the other five are
+provenance-rule occurrences) — plus this document's own mentions, which are excluded from that count. The
+honest count is **four provenance-rule occurrences outside P5 §11.6's insertion**. The corrected statement is the one to quote.
 
 ---
 
@@ -546,8 +552,9 @@ and the section title appears only in this document. The corrected statement is 
 | **F.8** | The `UNCLASSIFIED` subtype escape hatch | **RETAIN as a subtype value, not a subtype.** A row whose read site cannot be classified is `UNCLASSIFIED` with the **missing field named** — never folded into "off" (D1.5: an unreadable switch is not an off switch) and never counted in `switches_off_count`; it is counted in `switches_unverified_count` |
 | **NEW** | The six first-tick staggering values (P5 §16.3) | **AMD-9** — the six numbers are authored below |
 
-**THE GENUINELY OPEN ITEMS (round 2c — re-read against the FINAL bodies).** Everything else in this table
-is closed on the bodies; **two items remain open, and only two**:
+**THE GENUINELY OPEN ITEMS (round 2c — re-read against the FINAL bodies).** **The residuals that touch the
+bodies are closed; the carried-unresolved and not-yet-committed items stand as recorded.** **Two items remain
+genuinely open, and only two**:
 **(1) the concrete `max_runtime_s` value per spec** — the consumer's is the gate-evaluation budget (read the
 clock, evaluate the four cases, enqueue), **not** the ari's runtime; `validate_spec` enforces
 `SPEC_MAX_RUNTIME` > 0 (`daemon/services/engine/spec.py:405-450`), but the house's values are not in this
@@ -566,12 +573,12 @@ Part F now agrees with it.
 
 ## 3. Carried vocabularies, invariants and the honest gaps
 
-### 3.1 The LLM surface census — the count, the unit, and the method note (canonical; stated once)
+### 3.1 The LLM surface census — the count, the unit, and the method note (canonical for THIS document; the phase bodies mirror it)
 
 **THE COUNT** (sourced to `phase3-plan.md` §3.1, the canonical census; D3.2): **TOTAL SURFACE = 30 emission
 points — 17 LangChain `.invoke` + 10 raw-SDK chat + 3 embeddings; v1 = 11 in scope, one label per site, NO
 label without a site; excluded = 19.** The 19 excluded are enumerated in §3.1 (the eleven prior plus the eight
-round 3 found in neither list), each verified with its wiring; **that list IS the v2 extension list** — v1
+the **turn-3** re-audit found in neither list), each verified with its wiring; **that list IS the v2 extension list** — v1
 stays **11**, the exclusion is **ENUMERATED at 19**, the rollup is a **LOWER BOUND**, and v1 is **not** widened
 without a new decision.
 
@@ -642,7 +649,7 @@ recorded as reversals with their replacement text, not as edits — so the old b
 cross-referenced and auditable. **The reconstruction applied the same check to this document itself**: a block
 replacement with a bad end marker consumed §3–§5; the loss was detected by line count, and the sections
 were reconstructed with every accumulated edit applied and every pointer re-derived by content.
-**The reconstruction was independently verified** (re-audit, turn 3): **the §5.1 landing table's 41 pointers all hold** (the audited claim is scoped to that table — a doc-wide extraction yields 43 quoted pairs, and the doc-wide figure is not what is claimed here);
+**The reconstruction was independently verified** (re-audit, turn 3): **the §5.1 landing table's 41 pointers all hold** (the claim is scoped to that table — it is not a doc-wide pointer count);
 §3's drift taxonomy carries all four forms with no gap; **13 of 14 sampled cross-references resolve**; **no
 orphaned headings and no dangling "as above"**; and the reconstruction-loss probe (ten pre-fix sentences held
 from turn 2) found **7 verbatim, 2 altered with meaning preserved and disclosed inline, 1 split — no silent
@@ -962,14 +969,22 @@ durable sanction.
 **task↔effort rows** — every T-id's §4 + §5 rows; **(c)** the **§15.3 pointer rows, DECLARED BY ID**:
 `D5.3`, `D5.10`, `D5.11`, `D5.12`, `D5.17`, `D5.18`, `D5.19`, `D5.20`, `D5.21`, `D5.22`. **The ten are ON
 the list**, with the stated reason — *a decision RESTATED BY POINTER in a later phase after relocation
-(P5→P2)* — each spanning **up to FIVE table positions** — **four in the two phase bodies** (phase2 §3's body,
-phase2 §11.1's relocated-id register, phase5 §3's pointer row, phase5 §15.3's pointer register) **plus the
-`decisions.md` Part C ledger row, which IS counted in the span and is sanctioned under clause (a)** — every
-span a **declared restatement, never a second body**. **The two assertions, as landed:** **(i)** every
-multi-table id **is ON the list** — a multi-table id NOT on the list is a **DEFECT**, not a pass; **(ii)** **no
-id appears as a row in 3+ tables EXCEPT the ten declared by id** — and **for those ten the count is FIVE
-positions** (the four phase-body rows + the clause-(a) `decisions.md` ledger row), so the assertion's
-arithmetic matches the ten-id list rather than undercounting it; any OTHER id at 3+ is **RED**. The gate is **RED** on any duplicate, any
+(P5→P2)* — **the span is PER-ID, not uniform** (the planner is landing per-id expected counts in
+G5.27/T5.15):
+- **5 positions** for `D5.3`, `D5.10`, `D5.11`, `D5.12`, `D5.17`, `D5.18` — **four in the two phase bodies**
+  (phase2 §3's decision row, phase2 §11.1's relocated-id register, phase5 §3's pointer row, phase5 §15.3's
+  pointer register) **plus the `decisions.md` Part C ledger row**, sanctioned under clause (a);
+- **4 positions** for `D5.19`–`D5.22` — **three in the two phase bodies** (they have **no phase2 §3 body row**:
+  `phase2-plan.md:331`'s **G2.13** places **six as decision rows in §3 and four as an explicit §11.1 mapping**)
+  **plus the `decisions.md` Part C ledger row**.
+
+Every span is a **declared restatement, never a second body**. **The three assertions, as landed:**
+**(i)** every multi-table id **is ON the list** — a multi-table id NOT on the list is a **DEFECT**, not a pass;
+**(ii)** **no id appears as a row in 3+ tables EXCEPT the ten declared by id** — any OTHER id at 3+ is **RED**;
+**(iii) each of the ten is ≤ its PER-ID EXPECTED COUNT** — **5** for the six (`D5.3`, `D5.10`–`D5.12`,
+`D5.17`, `D5.18`), **4** for the four (`D5.19`–`D5.22`) — so **a sixth-position row for a five-id, or a
+fifth-position row for a four-id, is RED**. Assertion (iii) closes the hole where the ten were exempt from any
+upper bound. The gate is **RED** on any duplicate, any
 fused row, and any id with no parseable row and no resolution; every resolution is classified
 `heading` / `external` / `pointer` and **PRINTED, never silent**; and `P\d+` is a **LABEL family** —
 classified `label`, excluded from exactly-once, the classification printed.
@@ -1039,7 +1054,10 @@ floor) — each is corrected by an amendment rather than a rewrite, so the plann
 The engine's posture is unchanged and honest: **v1 ships fully inert**, and the acceptance criterion is
 *provably inert and provably attached*, not "the report appears".
 
-**Amendment round 2c** (the plan set FINAL and QUIESCENT) refreshed the landing table against the final
+**Amendment round 2d** (the confirmation pass) closed the two blocking one-line edits — the operative verdict
+now gates on **AMD-11** (`:1018`), and the three missed citations (`plan-overview.md:72` ×2, `:142`) were
+re-pinned — plus the five cosmetic fixes (§3.1's scoped canonical claim, the R-order, the round labels, §2's
+heading) and the §5.3 per-id expected counts with assertion (iii). **Amendment round 2c** (the plan set FINAL and QUIESCENT) refreshed the landing table against the final
 bodies: every pointer was **re-derived by content** and asserted to exist and hold its quoted text; the
 STATUS became its **own column**; **13 of 14 amendments are LANDED** (AMD-13 is **PART** — routed, with one
 open item); the three site corrections were applied (the closed set is **14 canonical ids**, not 21;
