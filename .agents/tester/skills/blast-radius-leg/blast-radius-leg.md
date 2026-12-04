@@ -102,6 +102,8 @@ Projected OR actual breach → **STOP + fail-loud report + ONE auto re-scope att
 - Serial alternative: mrpr-style measured-rate shard sizing — ≈3300 nodes/shard with per-shard `timeout 1750`, shards sized so projected shard wall ≈ 25–30 min (sizing method: `.agents/tester/skills/whole-tree-base-proven-diff/` § 2).
 - Calibration evidence (scoped precedents): running-zombie ~90s/run, nest-ops 82–91s/run, wedge-capture ≤55s/pack. A scoped leg finishing in minutes is the NORM, not the exception.
 
+> **Scratch hygiene — pytest run roots (MANDATORY for every pytest invocation in this recipe).** With `--basetemp` unset, pytest calls `make_numbered_dir_with_cleanup` and creates a numbered root under the shared `/tmp/pytest-of-<user>/` on EVERY session (xdist workers add sessions); retention keeps 3, so on a shared host the roots accumulate across lanes and consume the disk. Create ONE per-run root (`TMPM="$(mktemp -d)"`; `trap 'rm -rf "$TMPM"' EXIT` in the driver) and pass `--basetemp="$TMPM/pytest"` on EVERY `-m pytest` command line — shards, legs, the slicing proof, the flaky-isolation re-runs. pytest clears the basetemp at session start, so sequential shards may share `$TMPM/pytest`; never share a basetemp across CONCURRENT runs. NEVER pin `basetemp` to a constant in `pytest.ini` / `pyproject.toml` `addopts` or any fixed path. Verify: snapshot the numbered-root count before and after the leg — DELTA must be 0.
+
 ## (e) Fail-loud node-cap / projection guard
 
 Before legs: `node_cap` = declared-set node count; measured rate from one small probe shard; `projected = setup + nodes/rate + probes`. Projected > 30 min → abort BEFORE running, report, re-scope once. Actual breach mid-leg → same treatment.
