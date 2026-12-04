@@ -122,6 +122,78 @@ for rows 13–15.
 | 15 | `ensemble-src-wt-sfw-gate` | `7f165db8e3b6c2900b6477970cdfe9b5f86bbe44` | `v0.32.3` | present | `dc4b618652e428876aeabf2a8c1b1e417fd7e67ca082702cf9cb411b2455f237` | `5a9577b87eff7b1c7386b0e79105761a146d674ddc92a339939160bfce730d8c` | false | 2026-12-01T21:39:53Z | pyinstaller:ensemble.spec | present | `9984ba74c90152723239c7b6a78f939b9b48c5e2c0799de23f5b1e3be410c595` | `59b7cc2b0ecee7c4ff3ff41377b0e6450a0635869a2139175512996a30851d7a` | 2026-12-01T21:34:00Z / npm run build:frontend | (clean) | `1.6G` | 2026-12-01 21:11:12.910272193 +0000 |
 | 16 | `ensemble-src-wt-merge-v03168` | `07a6fa8a811355e26524e1aff3e82e86b6ae37a0` | `v0.31.68` | present | `906e668859d7a707bb1263c713cd15be35ad1cc1dfa347c9f4dcae2d851ad045` | `17756a1f2a13d98a5f26adb485154c0cdadf7c13f39261d78d1a62fd76d85fc1` | false | 2026-11-29T10:48:06Z | pyinstaller:ensemble.spec | present | `f725a8439057ccde7ea0e2dbd2594b8795281d016fc1a306b0e6f58de8d09c4d` | `59b7cc2b0ecee7c4ff3ff41377b0e6450a0635869a2139175512996a30851d7a` | 2026-11-29T10:44:23Z / npm run build:frontend | 4 untracked tester files (none in any commit — see the unlanded-content note) | `1.6G` | 2026-11-29 09:23:00.027274627 +0000 |
 
+> **ROW 16 SURVIVAL ANNOTATION — row 16's tree DID NOT SURVIVE (addendum-time, 2026-12-04T17:30–17:45Z,
+> READ-ONLY RE-VERIFICATION).** This annotation is ADDITIVE: the table row above is left EXACTLY as
+> captured and is now a **FROZEN CAPTURE-TIME RECORD**.
+>
+> `ensemble-src-wt-merge-v03168` was **REMOVED** by the external reclaim wave between this capture
+> and this addendum. It is no longer on disk (`ls` → `No such file or directory`) and no longer
+> registered (`git worktree list --porcelain` on `/home/nea/ensemble-src` returns **46** entries,
+> none of them this path). **Every field of row 16 is therefore a historical measurement**: the
+> ones that cannot be re-measured are marked NOT RE-MEASURABLE below, and the ones that survive
+> are marked MATCH. This is NOT the annotation the dispatch anticipated — the dispatch expected
+> this tree to have SURVIVED the removal and to be annotated as the last holder of the v0.31.68
+> payload. It did not survive, and that is the finding.
+>
+> **What DID survive, byte-identical (verified by re-hash):** the four untracked tester files —
+> the same four this capture called "the ONLY surviving copies of the v0.31.68 verification
+> evidence" — were ARCHIVED by the removal path's ARCHIVE-BEFORE-REMOVE step at
+> `/home/nea/reclaim-archive/staleness-reclaim-20261204T145235Z/home-nea-ensemble-src-wt-merge-v03168-20261204T170919Z-58b7db3564ab0c4969bf25e88543b5e43b1be5aaaa0390f8986d5f6da1e20fb7/dirty/`
+> and **all four re-hash to the capture-time sha256 exactly**:
+>
+> | archived path (under the sidecar's `dirty/`) | capture-time sha256 | capture-time bytes | archive re-hash | bytes |
+> |---|---|---|---|---|
+> | `.agents/tester/LESSONS/2026-11-29-merge-time-static-pin-staleness.md` | `16a26dd4213baeef67322d1da477ddc62affe84b7a18c45e28befc15698d1079` | 2,908 | `16a26dd4213baeef67322d1da477ddc62affe84b7a18c45e28befc15698d1079` | 2,908 |
+> | `.agents/tester/LESSONS/2026-11-29-staged-verification-v03168-method-notes.md` | `d5781ec132a3a44d8cae3537e88bb643e573553e1ea88264b3a7f8fa3a3ba723` | 3,455 | `d5781ec132a3a44d8cae3537e88bb643e573553e1ea88264b3a7f8fa3a3ba723` | 3,455 |
+> | `.agents/tester/RESULTS/2026-11-29-merge-v03168-full-gate.md` | `b4ca700e41d643242ba7a801032df5c87dfa7b1dff3a1fe4c3ee8f204c06b5ba` | 14,202 | `b4ca700e41d643242ba7a801032df5c87dfa7b1dff3a1fe4c3ee8f204c06b5ba` | 14,202 |
+> | `.agents/tester/RESULTS/2026-11-29-staged-verification-v03168.md` | `b12631f2a56fb686fe02ccd66b406223ea1fee8aa4a7d19bf09fbdfc1db2d671` | 14,289 | `b12631f2a56fb686fe02ccd66b406223ea1fee8aa4a7d19bf09fbdfc1db2d671` | 14,289 |
+>
+> The sidecar's `RECEIPT.md` records `dirty-delta file count 4` and `dirty-delta bytes 34854`;
+> 2,908 + 3,455 + 14,202 + 14,289 = **34,854** — the receipt's byte figure and the capture's four
+> size figures agree exactly. **The un-committed evidence this capture called "highest-urgency" is
+> therefore NOT lost** — it is recoverable from the archive sidecar by the restore commands in that
+> `RECEIPT.md`.
+>
+> **What did NOT survive:** the **v0.31.68 PAYLOAD** — the pyinstaller binary and BOTH
+> build-provenance sidecars. The removal path classified `dist/` and `frontend/dist/` as
+> `ignored-regenerable` and did **not** carry them (`NOT-CARRIED.txt`, 72 entries, listing
+> `ignored-regenerable dist/` and `ignored-regenerable frontend/dist/`). Because
+> `releases/v0.31.68` was already evicted, this tree was the ONLY copy of that payload and it is
+> **gone**. Measured residue of the archive sidecar: `du -s --block-size=1` = **233,472 B**
+> (`du -sh` = `228K`) against the tree's captured **1,613,991,936 B** (`1.6G`) — **0.014 %**; the
+> missing 99.986 % is exactly the payload. The BE `artifact_sha256` `17756a1f…` can no longer be
+> checked against a re-hash: it survives **only** as the provenance recorded in this document.
+>
+> **RE-VERIFICATION TABLE — capture-time value vs addendum-time measurement, per field.** The
+> capture-time column is reproduced from row 16 and is NOT overwritten; the addendum-time column is
+> what could be measured on 2026-12-04 at ~17:30–17:45Z, read-only, `GIT_OPTIONAL_LOCKS=0`.
+>
+> | Field | Capture-time value (2026-12-04T15:23Z) | Addendum-time measurement (2026-12-04 ~17:30–17:45Z) | Status |
+> |---|---|---|---|
+> | tree path | `/home/nea/ensemble-src-wt-merge-v03168` | same path | **ABSENT from disk** (`ls`: `No such file or directory`) |
+> | registered in `git worktree list --porcelain` | yes | **NO** — 46 entries, none of them this path | **REMOVED** |
+> | HEAD sha | `07a6fa8a811355e26524e1aff3e82e86b6ae37a0` | `07a6fa8a811355e26524e1aff3e82e86b6ae37a0` (archive `head.txt` + the removal lane's `sidecars.tsv` `head_sha` column) | **MATCH** |
+> | exact tag at HEAD | `v0.31.68` | `refs/tags/v0.31.68` is present in the archive's ORIGINAL ref map (`head.txt`, tag object `90d767d0b8fea600bf331b8087d0d93702c41615`); the peel to `{commit}` is **not re-derivable** (the tree is gone) | **NOT RE-DERIVABLE IN PLACE** (tag object recorded) |
+> | `head_matches_tag` | Y | not re-derivable in place | **NOT RE-MEASURABLE** |
+> | sidecar `git_head` | `07a6fa8a811355e26524e1aff3e82e86b6ae37a0` | not re-measurable — `dist/` was NOT carried | **NOT RE-MEASURABLE** |
+> | sidecar `git_dirty` | `false` | not re-measurable — `dist/` was NOT carried | **NOT RE-MEASURABLE** |
+> | BE sidecar `artifact_sha256` | `17756a1f2a13d98a5f26adb485154c0cdadf7c13f39261d78d1a62fd76d85fc1` | not re-measurable — the BE sidecar was NOT carried | **NOT RE-MEASURABLE** |
+> | re-hashed `sha256(dist/ensemble-prod)` | `17756a1f2a13d98a5f26adb485154c0cdadf7c13f39261d78d1a62fd76d85fc1` (== BE `artifact_sha256`) | **impossible** — `dist/ensemble-prod` no longer exists | **NOT RE-MEASURABLE** |
+> | FE sidecar `artifact_sha256` | `59b7cc2b0ecee7c4ff3ff41377b0e6450a0635869a2139175512996a30851d7a` | not re-measurable — `frontend/dist/` was NOT carried | **NOT RE-MEASURABLE** |
+> | `git status --porcelain` | 4 untracked tester files | 4 untracked tester files — now **4 ARCHIVED files**, all four sha256 **MATCH** the capture-time values (table above) | **MATCH** (via the archive) |
+> | standalone size (`du -s --block-size=1`, one invocation) | 1,613,991,936 | **not re-measurable** — the tree is gone, so `du` was NOT run on it; the ARCHIVE sidecar measures 233,472 B (`du -sh` → `228K`) | **NOT RE-MEASURABLE** (tree); archive residue measured |
+> | `releases/v0.31.68` | ABSENT (evicted) | **still ABSENT** — verified this addendum | **MATCH** |
+> | `releases/v0.32.16` | (not in this capture) | **PRESENT** — `manifest.json` `staged_at` `2026-12-04T15:17:04Z`, `source_commit` `d9db17884cb52980af2e072eec854b99a12a7d63` (== the current `origin/latest`, `git ls-remote`); **staged, NOT promoted** (`state.json` `current = v0.32.15`) | see the addendum below |
+>
+> **HIGHEST-URGENCY CAPTURE-BEFORE-CLOSE: it was not closed first — it was closed LAST.** This
+> capture named this tree the highest-urgency candidate precisely because it was simultaneously
+> (a) payload-evicted — the sole holder of the v0.31.68 binary and both sidecars, (b) dirty — four
+> untracked files in no commit on this host, and (c) the sole holder of the only surviving copy of
+> the v0.31.68 verification evidence. The wave removed it anyway (phase `ens-a`, sidecar built
+> `20261204T170919Z` — the LAST ensemble tree of the wave, after 35 others). The archive is the
+> **mitigation**, not the **prevention**: it saved the un-committed evidence and it did NOT save
+> the payload.
+
 ### Sidecar presence summary
 
 | Condition | Count | Trees |
@@ -683,3 +755,147 @@ their unlanded content exactly as captured — it must be LANDED or ARCHIVED bef
 
 ---
 Attestation generated 2026-12-04T08:51:29Z · read-only capture · round 1: 12/12 glob-named trees enumerated and measured · round-2 addendum 2026-12-04T12:44Z: class re-enumerated content-defined, 14/14 stage trees enumerated and measured · round-3 addendum 2026-12-04T13:19Z: third glob-external member (sfw-gate) added, 15/15 stage trees enumerated and measured · round-4 fold-in 2026-12-04T15:23Z (ENSEMBLE-49-B review round 2): all 16 class rows RE-MEASURED and reproduced byte-identically (HEADs, tags, sidecar fields, re-hashed `dist/ensemble-prod` binaries, per-tree standalone `du`, FE sidecar presence); the 16th class member `ensemble-src-wt-merge-v03168` (v0.31.68) FOLDED IN as row 16 of the attestation table, the §3b ladder and the footprint table — the glob AND the round-2/3 census were both incomplete, only the predicate is authoritative; §3b retitled and split onto the ATTRIBUTION axis with the OWNERSHIP leg stated as separately unsatisfied and the field names corrected to the M1-mandated `release_version` / `stage_tag`; leg (iv) attested by comparison (2 new columns); the lane-HEAD / `origin/latest` relationship corrected and re-measured (`origin/latest` = `d9db17884`); the totals derivation and the glob-blind note added and extended — class = 16 trees / 25,802,190,848 bytes = 24.03 GiB · 0 stage trees mutated
+
+---
+
+## Addendum 2026-12-04 (post-capture) — external removal of 6 class members
+
+> **PREMISE CORRECTION — READ THIS FIRST.** The dispatch that commissioned this addendum named
+> **5** removed class members, a census move of **16 → 11**, **34 of 111** registered worktrees
+> removed, a window of "~13:20Z → ~17:08Z", `releases/v0.32.16` as "a promote COMPLETED", and
+> said the trees' untracked content "died with" them. Measured on the live host at
+> 2026-12-04T17:30–17:45Z (read-only, `GIT_OPTIONAL_LOCKS=0`) and cross-checked against the
+> removal lane's own receipts, **four of those premises are wrong**:
+>
+> | dispatch premise | MEASURED (2026-12-04, ~17:30–17:45Z) | how it was measured |
+> |---|---|---|
+> | 5 removed class members | **SIX** — the 5 named **plus `ensemble-src-wt-merge-v03168` (row 16)**, which did NOT survive | `ls` + `git worktree list --porcelain` on `/home/nea/ensemble-src` |
+> | census 16 → 11 | the capture table's **16 rows fall to 10**; an independent content-defined sweep of the host NOW returns **11** — the 10 survivors **PLUS the canonical checkout** `/home/nea/ensemble-src` (detached at tag `v0.30.9`, both build-provenance sidecars present), which was never a row of this table | re-ran the class predicate (detached HEAD on an exact release tag AND both sidecars) over every tree on the host |
+> | 34 of 111 registered worktrees removed | **66 of 111** removed (111 → 45 ensemble-repo worktrees). **`111` is confirmed; `34` is not** | 66 archive sidecars under `/home/nea/reclaim-archive/staleness-reclaim-20261204T145235Z/` + 45 live trees = 111; the removal lane's own `registry-before/after` diffs agree |
+> | removal window ~13:20Z → ~17:08Z | **~16:41Z → ~17:09Z** | the wave's own `measured_at_start.txt` = `2026-12-04T15:29:57Z`; its earliest sidecar is `20261204T164107Z`; its last is `20261204T170919Z` |
+> | `releases/v0.32.16` = "a promote COMPLETED" | **STAGED, NOT PROMOTED** | `/home/nea/agents-ensemble/releases/state.json` → `current = v0.32.15`, `previous = v0.32.10`, `in_flight = None`, `pending_op = None`; `releases/current` → `v0.32.15` |
+> | the untracked content "died with" the trees | **the untracked content did NOT die — it was ARCHIVED byte-identical**; what died is the **PAYLOAD** | re-hash of the archived `dirty/` trees against this document's capture-time sha256 values (all MATCH) |
+
+> **The section title is kept VERBATIM as dispatched** so the cross-reference resolves; every
+> number in the body below is the MEASURED one. Nothing in the main body above is edited by this
+> addendum.
+
+### The window, and who removed what
+
+Between **~16:41Z and ~17:09Z on 2026-12-04**, an actor **outside this lane** — the
+`staleness-reclaim-20261204T145235Z` reclaim wave — removed **66 of the 111 registered
+ensemble-repo worktrees** on this host. The wave's receipts are on disk and are the authority for
+every number in this section:
+
+| receipt | path |
+|---|---|
+| wave archive (sidecars + restore commands) | `/home/nea/reclaim-archive/staleness-reclaim-20261204T145235Z/` |
+| wave evidence (gates, manifests, registry diffs, proofs) | `/home/nea/ensemble-src/.agents/maintenancer/RESULTS/evidence/staleness-reclaim-20261204T145235Z/` |
+| phase `ens-b` (35 ensemble trees, 16:41–16:43Z) | `…/phase2-ens-b/` (`result-block.md`, `gates.tsv`, `sidecars.tsv`, `removal-log.txt`) |
+| phase `ens-a` (31 ensemble trees, 17:09Z) | `…/phase2-ens-a/` (`result-block.md`, `gates.tsv`, `sidecars.tsv`, `removal-log.txt`) |
+| phase `code-tmp` (27 trees, non-ensemble repos) | `…/phase2-code-tmp/` |
+
+The removal **mechanic** was `G9a git worktree remove --force` on registered worktrees, preceded by
+a sidecar (a "RECEIPT" naming where every datum lives) and by the ARCHIVE-BEFORE-REMOVE step the
+`worktree-reclaim` skill requires. `releases/v0.32.16` was **staged** at `2026-12-04T15:17:04Z`
+(`manifest.json` `source_commit` `d9db17884cb52980af2e072eec854b99a12a7d63`, which is the current
+`origin/latest` per `git ls-remote`), i.e. **before** the removals began — the removals FOLLOWED
+the cut, but the cut was a stage, not a promote (live is still `v0.32.15`).
+
+### The SIX removed class members, and what actually died with each
+
+The capture table above lists **16** class rows. **SIX** of them are gone from the host; **TEN**
+survive. The SIX, with the wave's own receipt for each:
+
+| # | removed class member | tag | capture-time `du` (bytes) | wave phase / sidecar stamp | archive sidecar `du` (bytes) | what DIED | what SURVIVED |
+|---|---|---|---|---|---|---|---|
+| 2 | `ensemble-src-wt-stage-v0.32.0` | `v0.32.0` | 1,612,025,856 | `ens-b` / `20261204T164329Z` | 299,008 | **v0.32.0's ONLY payload copy** — the pyinstaller binary and BOTH build-provenance sidecars (`releases/v0.32.0` is ABSENT) | nothing to save: the tree was clean (0 dirty files) |
+| 7 | `ensemble-src-wt-stage-v03137` | `v0.31.37` | 1,578,201,088 | `ens-b` / `20261204T164331Z` | 323,584 | the tree's **payload** | **the untracked results file, byte-identical**: `.agents/tester/RESULTS/sonic-two-defect-lanes-20261122-results.md`, `sha256 9c85a278a0011df41f1fdc8a3d76fd5cb5f9d7d3744f4fafc8ac8d19c1df0193` — the exact value this capture recorded at 2026-11-23 01:25 UTC, and it exists in NO commit anywhere on this host |
+| 11 | `ensemble-src-wt-stage-v0342-rider` | `v0.31.42` | 1,592,905,728 | `ens-b` / `20261204T164332Z` | 331,776 | the tree's **payload** | **the uncommitted `## 6.` block, byte-identical**: `.agents/shared/planning/agentic-bridge-repin/decisions.md`, `sha256 e8c11d10a9d59686e4bb9964b373a68372f8f602339af203d861b456e781222e`. The archived copy still carries `## 6. Post-incident resolution (2026-11-23)` and the line `**v0.31.40 (agentic-bridge) stays staged-unpromoted and MUST NOT be …**` |
+| 13 | `ensemble-src-wt-sfw-stage` | `v0.32.2` | 1,612,099,584 | `ens-b` / `20261204T164322Z` | 299,008 | **v0.32.2's ONLY payload copy** (`releases/v0.32.2` is ABSENT) | nothing to save: the tree was clean (0 dirty files) |
+| 15 | `ensemble-src-wt-sfw-gate` | `v0.32.3` | 1,627,676,672 | `ens-b` / `20261204T164317Z` | 303,104 | **v0.32.3's ONLY payload copy** (`releases/v0.32.3` is ABSENT) | nothing to save: the tree was clean (0 dirty files) |
+| 16 | `ensemble-src-wt-merge-v03168` | `v0.31.68` | 1,613,991,936 | `ens-a` / `20261204T170919Z` | 233,472 | **v0.31.68's ONLY payload copy** (`releases/v0.31.68` is ABSENT) | **all FOUR untracked tester files, byte-identical** (sha256 table above) — the only surviving copies of the v0.31.68 verification evidence |
+
+**The TEN surviving class rows** (the capture table's 16 minus these 6): `stage-ari-empyrea-v0328`
+(v0.32.8), `stage-v0.32.11`, `stage-v0.32.12`, `stage-v0.32.13`, `stage-v0.32.15`, `stage-v0325`,
+`stage-v0326`, `stage-v0327`, `stage-v3214` (v0.32.14), and `sfw-stage2` (v0.32.4).
+
+### What this document preserves, and what it does not
+
+- **PROVENANCE — PRESERVED HERE.** For each of the six removed class members, this document holds
+  its HEAD sha, its exact release tag, its BE sidecar file sha256, its BE `artifact_sha256`, its FE
+  sidecar file sha256, its FE `artifact_sha256`, its `git_dirty` flag, its `build_at` /
+  `build_tool`, its `git status --porcelain` output, its standalone `du` figure and its directory
+  birth time. **None of those fields can be re-measured in place** — the trees are gone — so this
+  document is now the ONLY surviving copy of them.
+- **PAYLOAD — NOT PRESERVED, AND LOST.** The pyinstaller binary and BOTH build-provenance
+  sidecars of every one of the six were classified by the removal path as `ignored-regenerable`
+  (`dist/`, `frontend/dist/`) and **not carried**; for `v0.32.0`, `v0.32.2`, `v0.32.3` and
+  `v0.31.68` the corresponding `releases/<v>/` dir was already evicted, so the tree was the ONLY
+  copy and those four releases' build provenance is now **unrecoverable from this host**. The
+  residue makes the arithmetic visible: 233,472 B archived against 1,613,991,936 B captured for
+  `merge-v03168` — **0.014 %**, the missing 99.986 % being exactly the payload.
+- **UN-COMMITTED CONTENT — PRESERVED, BUT BY THE REMOVAL PATH, NOT BY THIS DOCUMENT.** Every
+  untracked or modified file the capture flagged (§1, §2, §3) was archived byte-identical by the
+  wave's ARCHIVE-BEFORE-REMOVE step, with the restore commands in each sidecar's `RECEIPT.md`.
+  This document preserves their **provenance** (sha256 + size); the **bytes** live in the reclaim
+  archive, not here.
+
+### The anomalies
+
+Anomalies **`d9b700ec`** (critical) and **`efad9799`** (major) were **filed by the commit lane**
+against this event. **ATTRIBUTED, NOT INDEPENDENTLY VERIFIED HERE**: the nest anomaly store is
+served only behind auth (`daemon/routers/nest_reports.py` — `_require_auth_on` returns a typed
+`503` when auth is off, and the route answers `302`/auth-gated on this host), and the daemon
+PostgreSQL (`10.44.0.2:5432/ensemble_prod`) is not reachable from this lane without a credential
+this lane must not exfiltrate into a transcript. Neither anomaly id appears in any daemon log
+(`ensemble.log`, `.1`, `.2` — 0 matches each) or in the reclaim wave's evidence tree.
+
+### The lesson, with the mechanism that produced the loss
+
+**A prompt-text precondition did not survive contact with a bulk cleanup, and neither did a
+NAME-based guard: the land-or-archive precondition must be enforced by the REMOVAL PATH against
+the CONTENT-DEFINED class predicate — not by a prompt, and not by a two-name allowlist.**
+
+The removal path **did** carry a stage-tree guard. It was a **hardcoded two-name substring
+allowlist**, and it is in the wave's own source:
+
+- `phase2-ens-b/scripts/gates_0_4.py:25` — `STAGE_GUARD = ["wt-stage-v0.32.15", "wt-stage-v0.32.16"]`
+- `phase2-ens-b/scripts/gates_0_4.py:200` — `sg = [p for p in STAGE_GUARD if p in t]`
+- `phase2-ens-a/scripts/g123_gates.py:48-51` — `for s in ("wt-stage-v0.32.15", "wt-stage-v0.32.16"): if s in path: return "protected", …`
+
+That guard skipped exactly **two** trees (`stage-v0.32.15`, `stage-v0.32.16`). Every other class
+member was recorded `G2 PASS — not a guarded stage tree` in `phase2-ens-b/gates.tsv` — including
+`stage-v0.32.0`, `stage-v03137`, `stage-v0342-rider`, `sfw-stage` and `sfw-gate`; and
+`merge-v03168` was recorded `G2 PASS` in `phase2-ens-a/gates.tsv`. The guard was a **name
+allowlist of two trees**, so it neither covered the content-defined class nor protected
+`wt-stage-v0.32.0` — a tree whose name has the same shape as the two it did protect. This is the
+same class of defect this capture already documents: *a census (a glob or a re-enumeration) is a
+lower bound; only the predicate is authoritative.* The removal path's guard was a census of two.
+
+The **second** precondition failure is in the removal path's own NOT-CARRIED policy: it classified
+`dist/` and `frontend/dist/` as `ignored-regenerable`. For a *release-stage* tree those directories
+are **not** regenerable — they ARE the release payload and the build-provenance sidecars, and for a
+retention-evicted release the tree is their only copy. A removal path that archives the dirty delta
+but drops the payload has not archived the tree.
+
+### Status of the census above
+
+**The census in the main body is a DATED SNAPSHOT (capture-time, 2026-12-04T08:44Z → 15:23Z).**
+This addendum supersedes it **ONLY** for:
+
+1. the **COUNT** — the 16-row class is now **10 rows / 6 removed** (and a host-wide predicate
+   sweep returns 11, counting the canonical checkout, which was never a row of the table); and
+2. the **SURVIVAL STATUS of row 16** (`ensemble-src-wt-merge-v03168`) — removed; see the row-16
+   survival annotation above.
+
+It supersedes **NOTHING** else. Every measured field in the main body — HEAD shas, exact tags,
+sidecar file shas, `artifact_sha256` values, `git_dirty`, `build_at` / `build_tool`, the porcelain
+outputs, the per-tree `du` figures, the directory birth times, the 16-tree total and its derivation
+— stands **exactly as captured** and is not restated, re-derived or "refreshed" here. The six
+removed rows are now historical measurements; their values are unchanged, and the only reason they
+can no longer be reproduced is that their subjects no longer exist.
+
+*Addendum written 2026-12-04T17:30–17:45Z · read-only re-verification · 0 stage trees mutated ·
+0 worktrees created, removed, pruned, repaired or locked by this addendum · no branch or commit
+created · nothing staged, committed or pushed.*

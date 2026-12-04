@@ -81,8 +81,9 @@ INSIDE the glob is **2** (`ensemble-src-wt-stage-v03137`,
 **ESTIMATE legs** (not measurements, and not measurable by this lane): "~4 still carry
 census rows" and the derived "~1 removable" — both carry their own tilde; a tree's
 census-row state is the reclaim skill's input, and this runbook reads no census row.
-**The dirty count is 3 CLASS-wide, not 2** — the third, `ensemble-src-wt-merge-v03168`, is
-OUTSIDE the glob, so the glob-scoped arithmetic above is UNCHANGED. At class scope the legs
+**The dirty count is 3 CLASS-wide, not 2** — the third, `ensemble-src-wt-merge-v03168`
+(REMOVED 2026-12-04T17:09:19Z), is OUTSIDE the glob, so the glob-scoped arithmetic above is
+UNCHANGED. At class scope the legs
 are 16 − 5 − 3 = 8 cold+clean, and even that figure is an ESTIMATE: the three `sfw-*`
 trees were born 2026-12-01 19:26Z, 2026-12-01 21:11Z and 2026-12-02 05:35Z, so their
 <48h-cold state depends on the CENSUS HOUR, and a class-scoped count therefore cannot be
@@ -92,13 +93,20 @@ At 2026-12-04 the class is CONTENT-DEFINED (§3), so the census is larger than t
 **16 trees, 24.03 GiB standalone** (25,802,190,848 B, summed per tree at DISK usage —
 `du -s --block-size=1`; the 12 glob-named are 18.01 GiB, rows 13-15 are 4.52 GiB and row 16
 is 1.50 GiB; `du -sh` prints ~1.6G per tree, except the THREE dirty trees
-`ensemble-src-wt-stage-v03137`, `ensemble-src-wt-stage-v0342-rider` and
-`ensemble-src-wt-merge-v03168`, which it prints as 1.5G). The `sfw-*` equivalents are the
+`ensemble-src-wt-stage-v03137` (REMOVED 2026-12-04T16:43:31Z),
+`ensemble-src-wt-stage-v0342-rider` (REMOVED 2026-12-04T16:43:32Z) and
+`ensemble-src-wt-merge-v03168` (REMOVED 2026-12-04T17:09:19Z), which it printed as 1.5G —
+all three REMOVED by the reclaim wave later the same day, so this census is a DATED
+SNAPSHOT of 2026-12-04, not the live population). The `sfw-*` equivalents are the
 glob's blind spot: each is registered, detached at a release tag, clean and sidecar-bearing
 — and each holds a release payload that retention already evicted, so its binaries and FE
-sidecar exist ONLY inside the tree. `ensemble-src-wt-merge-v03168` is the SECOND blind
+sidecar exist ONLY inside the tree (`ensemble-src-wt-sfw-stage` REMOVED
+2026-12-04T16:43:22Z; `ensemble-src-wt-sfw-gate` REMOVED 2026-12-04T16:43:17Z; only
+`ensemble-src-wt-sfw-stage2` survives). `ensemble-src-wt-merge-v03168` is the SECOND blind
 spot: it is detached at tag v0.31.68, carries both sidecars, and holds the ONLY copy of
-v0.31.68's binary — and it is DIRTY (four untracked tester files, §9 (iv)).
+v0.31.68's binary — and it is DIRTY (four untracked tester files, §9 (iv))
+(REMOVED 2026-12-04T17:09:19Z — that ONLY copy is gone; see §9 (iv) and the attestation
+addendum).
 
 Landing this rule does NOT empty the disk. The standing backlog is a separate reclaim
 question (one writer per path, on the Emperor's green).
@@ -230,7 +238,8 @@ above.
   `binary_sha256` is the only build-identity check in this ladder — which is why S2a is
   preferred whenever a manifest survives.
 - **S2c NONE OF THE ABOVE — REFUSED-UNPROVEN:** `wt-stage-refuse: path=<path> guard=S2
-  reason=refused-unproven`. An unverifiable tree is NEVER treated as verified, and a
+  reason=refused-unproven` (the always-injected ari duty writes this as
+  `refuse-unverifiable`). An unverifiable tree is NEVER treated as verified, and a
   tree is NEVER attributed by its path/name (a stage tree's name can lie about
   its content — the 2026-10-21 v0.26.3-in-`wt-stage-v0262` precedent). `refused-unproven`
   is DISTINCT from the attestation capture's `manifest-evicted`: an evicted manifest is a
@@ -252,12 +261,18 @@ Additional rules for S2:
 ### S3 UNPROTECTED
 The subject of this gate is a release stage tree — the CONTENT-DEFINED class of §3
 (detached at a release tag AND carrying build-provenance sidecars; the glob
-`ensemble-src-wt-stage-*` plus the measured equivalents `ensemble-src-wt-sfw-stage`,
-`ensemble-src-wt-sfw-stage2`, `ensemble-src-wt-sfw-gate`, `ensemble-src-wt-merge-v03168`),
-never the bare glob alone. The class is enumerated in §3 by PREDICATE, and the predicate
-decides membership: the 2026-12-04 census lists 16 trees, and the glob's 13th name
-(`ensemble-src-wt-stage-v0.32.16`) is OUT of the class because it is not detached. A name
-that matches the glob is NOT membership; a name that does not match it is NOT exclusion.
+`ensemble-src-wt-stage-*` plus the measured equivalents `ensemble-src-wt-sfw-stage`
+(REMOVED 2026-12-04T16:43:22Z), `ensemble-src-wt-sfw-stage2`,
+`ensemble-src-wt-sfw-gate` (REMOVED 2026-12-04T16:43:17Z) and
+`ensemble-src-wt-merge-v03168` (REMOVED 2026-12-04T17:09:19Z) — the three REMOVED names
+are NO LONGER live class members, the class is now 10 trees, and the 16-tree list is a
+DATED SNAPSHOT, see
+`.agents/shared/planning/worktree-close-after-merge/stage-tree-attestations-2026-12-04.md`
+(addendum 2026-12-04)), never the bare glob alone. The class is enumerated in §3 by
+PREDICATE, and the predicate decides membership: the 2026-12-04 census listed 16 trees,
+and the glob's 13th name (`ensemble-src-wt-stage-v0.32.16`) is OUT of the class because
+it is not detached. A name that matches the glob is NOT membership; a name that does not
+match it is NOT exclusion.
 
 Its realpath (`realpath <path>`, no trailing slash) is none of:
 
@@ -501,28 +516,48 @@ with its branch if it never merges — the manifest is the home that OUTLIVES th
 and the sidecar inside the tree does not.
 
 **(iv) The THREE dirty trees must be LANDED or ARCHIVED before any removal — OPEN, and a
-hard precondition.** All three are class trees and all three are dirty, so S5 refuses them
-today:
+hard precondition.** All three were class trees and all three were dirty, so S5 refused
+them at the 2026-12-04 census. **ALL THREE ARE NOW REMOVED** — see the dated note at the
+end of this item: the ARCHIVE half of this precondition was satisfied and the removal
+happened anyway, and the PAYLOAD did not survive:
 
-- `ensemble-src-wt-stage-v03137` — untracked
+- `ensemble-src-wt-stage-v03137` (REMOVED 2026-12-04T16:43:31Z) — untracked
   `.agents/tester/RESULTS/sonic-two-defect-lanes-20261122-results.md`;
-- `ensemble-src-wt-stage-v0342-rider` — a modified
+- `ensemble-src-wt-stage-v0342-rider` (REMOVED 2026-12-04T16:43:32Z) — a modified
   `.agents/shared/planning/agentic-bridge-repin/decisions.md` whose own `## 6.` section
   (post-incident resolution, 2026-11-23) is absent from HEAD. That section records that
   **v0.31.40 stays staged-unpromoted and MUST NOT be promoted**;
-- `ensemble-src-wt-merge-v03168` — FOUR untracked files that exist in NO commit anywhere on
-  this host:
+- `ensemble-src-wt-merge-v03168` (REMOVED 2026-12-04T17:09:19Z) — FOUR untracked files that
+  exist in NO commit anywhere on this host:
   `.agents/tester/LESSONS/2026-11-29-merge-time-static-pin-staleness.md`,
   `.agents/tester/LESSONS/2026-11-29-staged-verification-v03168-method-notes.md`,
   `.agents/tester/RESULTS/2026-11-29-merge-v03168-full-gate.md`,
   `.agents/tester/RESULTS/2026-11-29-staged-verification-v03168.md`.
-  It is ALSO the only copy of the v0.31.68 payload (its release directory was retention-
-  evicted), so it is the **highest-urgency capture-before-close candidate in the corpus**:
-  `--force` would destroy the only payload copy AND four files that exist nowhere else.
+  It was ALSO the only copy of the v0.31.68 payload (its release directory was retention-
+  evicted), so it WAS the **highest-urgency capture-before-close candidate in the corpus**.
 
 All three must be LANDED (committed into the tree's branch) or ARCHIVED (copied out) before
 any removal. `--force` would destroy them: it is prohibited, and it is the only thing that
 would let any of the three go without its evidence landing first.
+
+**MEASURED 2026-12-04 — this precondition did NOT prevent the removal.** The
+`staleness-reclaim-20261204T145235Z` wave satisfied the ARCHIVE half and then `--force`-
+removed all three trees the same day (16:43:31Z, 16:43:32Z, 17:09:19Z). The dirty delta DID
+survive — archived byte-identical, sha256 match, restore commands in each sidecar's
+`RECEIPT.md` (`merge-v03168` residue: 233,472 B against a 1,613,991,936 B tree). The PAYLOAD
+did not: the wave's NOT-CARRIED policy classifies `dist/` and `frontend/dist/` as
+`ignored-regenerable`, and for a release-stage tree those ARE the payload and the
+build-provenance sidecars — for v0.31.68 (`releases/v0.31.68` already evicted) the tree was
+their only copy. And the removal path's own stage-tree guard was a hardcoded TWO-NAME
+substring allowlist (`phase2-ens-b/scripts/gates_0_4.py:25` `STAGE_GUARD =
+["wt-stage-v0.32.15", "wt-stage-v0.32.16"]`, `:200` `sg = [p for p in STAGE_GUARD if p in t]`;
+`phase2-ens-a/scripts/g123_gates.py:49`) — it skipped exactly two trees and recorded every
+other class member `G2 PASS — not a guarded stage tree`. **Conclusion: archiving the dirty
+delta is NOT archiving the tree, and a precondition satisfied by archiving a delta does not
+prevent a removal that discards the payload.** Enforce this rule on the REMOVAL PATH against
+the §3 class predicate, carrying `dist/` + `frontend/dist/` for any tree in that class. See
+`.agents/shared/planning/worktree-close-after-merge/stage-tree-attestations-2026-12-04.md`
+(addendum 2026-12-04).
 
 **(v) The re-arm mechanism after a daemon restart — OPEN.** §8 names the re-arm: the
 ceremony lane re-derives the close on its FIRST turn after the upgrade journal's current
@@ -550,16 +585,18 @@ sidecar exist ONLY inside that tree — exactly like the other two. It satisfies
 predicate the prompts use, so the prompts' enumeration must gain it. The prompt lane owns
 that edit; this lane does not touch the prompts.
 
-**AND A FOURTH — `ensemble-src-wt-merge-v03168` (tag v0.31.68).** Measured 2026-12-04:
+**AND A FOURTH — `ensemble-src-wt-merge-v03168` (tag v0.31.68) (REMOVED
+2026-12-04T17:09:19Z; superseded by the attestation addendum).** Measured 2026-12-04 — the
+census-hour values, kept as captured (the tree no longer exists):
 HEAD 07a6fa8a811355e26524e1aff3e82e86b6ae37a0 == `v0.31.68^{commit}`, DETACHED, both
 sidecars present, `git_dirty=False`, `artifact_sha256` re-hashes MATCH=YES, and the v0.31.68
-release directory was retention-EVICTED — so this tree holds the ONLY copy of v0.31.68's
+release directory was retention-EVICTED — so this tree HELD the ONLY copy of v0.31.68's
 binary and sidecars. Born 2026-11-29T09:23:00Z, FIVE DAYS before the round-1 capture, so
-its absence from the census is a CENSUS MISS, not census drift. It is DIRTY (four untracked
-tester files — §9 (iv)). It satisfies the content-defined predicate exactly, which is why
-the ratified predicate clause in the prompts now protects it BY PREDICATE even though it
-is not named — the name-based enumeration is two trees short, and the predicate is what
-decides.
+its absence from the census was a CENSUS MISS, not census drift. It WAS DIRTY (four untracked
+tester files — §9 (iv)). It satisfied the content-defined predicate exactly, which is why
+the ratified predicate clause in the prompts protects any such tree BY PREDICATE even
+though it is not named — the name-based enumeration was two trees short, and the predicate
+is what decides.
 
 ---
 
