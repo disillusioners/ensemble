@@ -57,6 +57,7 @@ from daemon.repositories.report_injection.models import (
     ReportInjectionState,
 )
 from daemon.repositories.task.models import Task, TaskType
+from tests.helpers.pg_test_credentials import pg_test_password
 
 # The boot epoch — a fixed instant, so "before the boot" is exact.
 BOOT_EPOCH = datetime(2026, 10, 21, 6, 0, 0)
@@ -120,7 +121,14 @@ def no_pg_env(monkeypatch):
 
 
 def pg_config() -> EnsembleConfig:
-    """Config pointing at a clearly-fake test coordinate (no connect)."""
+    """Config pointing at a clearly-fake test coordinate (no connect).
+
+    The PASSWORD comes from the canonical credential helper
+    (``tests/helpers/pg_test_credentials.py``) — there is NO committed
+    default.  The coordinate is fake (nothing ever connects to it), but
+    the value is still a credential shape, so it is read from the
+    environment like every other lane.
+    """
     return EnsembleConfig(
         database="postgres",
         postgres=PostgresConfig(
@@ -128,7 +136,7 @@ def pg_config() -> EnsembleConfig:
             port=15432,
             db="ensemble_test",
             user="ensemble",
-            password="ensemble_dev",
+            password=pg_test_password(),
         ),
     )
 

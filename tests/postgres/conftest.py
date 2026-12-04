@@ -18,6 +18,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlmodel import Session, SQLModel
 
+from tests.helpers.pg_test_credentials import pg_test_dsn
+
 try:
     import psycopg.errors as pgerrs
 except ImportError:  # pragma: no cover - psycopg3 is always a project dep
@@ -65,14 +67,42 @@ import daemon.repositories.source.models  # noqa: F401
 import daemon.migrations.models  # noqa: F401
 
 # Default PG connection — overridable via env vars for CI / Docker setups.
-# Matches ``docker-compose.test.yml`` (user/pass: ensemble/ensemble_dev).
+# Matches ``docker-compose.test.yml`` (user/pass: ensemble/ensemble_<dev>).
 PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 
-PG_URL = f"postgresql+psycopg://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DB}"
+# The PASSWORD is NOT a module constant: it is read AT USE TIME by the
+# canonical credential helper (``tests/helpers/pg_test_credentials.py``).
+# That keeps the LAZY contract — an unset ``PG_TEST_PASSWORD`` surfaces
+# as a RuntimeError when a PG leg sets its fixtures up, NEVER at
+# import/collection time (the lane must COLLECT cleanly without the
+# variable; the SQLite legs run without it).
+
+
+def _pg_url(db: str | None = None) -> str:
+    """The lane's PG URL — built LAZILY (the password is read HERE).
+
+    The database name resolves exactly like the scratch-DB fence does
+    (``_effective_pg_test_db``), so the URL can never point at a
+    different database than the one the fence just approved.
+    """
+    target = db if db is not None else (os.environ.get("PG_TEST_DB") or PG_DB).strip()
+    return pg_test_dsn(target, driver="postgresql+psycopg")
+
+
+def __getattr__(name: str) -> str:
+    """``PG_URL`` — resolved on access, never at import time.
+
+    The historical module-level ``PG_URL`` was a plain string built at
+    import; it is now a LAZY attribute, so a lane that reads it gets
+    the current environment's coordinates (and the canonical RuntimeError
+    when ``PG_TEST_PASSWORD`` is unset) at the moment it asks.
+    """
+    if name == "PG_URL":
+        return _pg_url()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -178,10 +208,12 @@ def _database_owner(db_name: str) -> Optional[str]:
     "cannot refuse" (it never accepts on ownership, so an unknown
     owner cannot widen the allowlist).
     """
-    url = (
-        f"postgresql+psycopg://{PG_USER}:{PG_PASSWORD}"
-        f"@{PG_HOST}:{PG_PORT}/postgres"
-    )
+    # The admin URL is built OUTSIDE the try: a missing
+    # ``PG_TEST_PASSWORD`` must raise the canonical RuntimeError, never
+    # be swallowed by the broad except below (which would silently skip
+    # the ownership rejection — a REJECTION-side signal we must not
+    # lose).
+    url = pg_test_dsn("postgres", driver="postgresql+psycopg")
     try:
         engine = create_engine(url, pool_pre_ping=True, future=True)
         try:
@@ -367,9 +399,13 @@ def pg_engine(pg_scratch_db_fence):
     non-allowlisted) target BEFORE the engine — and therefore the
     ``drop_all`` — exists.
     """
-    engine = _probe_postgres(PG_URL)
+    # LAZY: the password is read HERE (fixture setup), so an unset
+    # PG_TEST_PASSWORD fails the PG leg with the canonical message
+    # instead of breaking collection.
+    url = _pg_url()
+    engine = _probe_postgres(url)
     if engine is None:
-        pytest.skip(f"PostgreSQL not available at {PG_URL}")
+        pytest.skip(f"PostgreSQL not available at {url}")
 
     # F-1 (durability-f1-f2 / phase1, branch defect fix): the
     # PG test database is session-scoped and shared. If a prior
@@ -488,4 +524,4 @@ def pg_two_connections(pg_engine):
 @pytest.fixture
 def pg_url() -> str:
     """Expose the PG connection URL for tests that build their own engine."""
-    return PG_URL
+    return _pg_url()
