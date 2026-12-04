@@ -13,14 +13,23 @@ import asyncio
 import os
 import sys
 import uuid
+from pathlib import Path
 from urllib.parse import quote_plus
+
+# The repo root must be on sys.path so the canonical credential helper
+# (``tests.helpers.pg_test_credentials``) imports when this file runs as a
+# standalone script (the repo root is NOT sys.path[0] in that mode).
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from tests.helpers.pg_test_credentials import pg_test_password  # noqa: E402
+
 
 # Use the test DB
 os.environ["POSTGRES_HOST"] = "localhost"
 os.environ["POSTGRES_PORT"] = "5432"
 os.environ["POSTGRES_DB"] = "ensemble_test"
 os.environ["POSTGRES_USER"] = "ensemble"
-os.environ["POSTGRES_PASSWORD"] = "ensemble_dev"
 
 
 async def main() -> int:
@@ -28,6 +37,15 @@ async def main() -> int:
     from daemon.persistence import get_checkpointer
     from daemon.ensemble_config import EnsembleConfig
     from daemon.checkpoint_adapter import PostgresCheckpointerAdapter
+
+    # The password comes from the ENVIRONMENT — the canonical helper
+    # raises (with the canonical message) when PG_TEST_PASSWORD is unset.
+    password = pg_test_password()
+    os.environ["POSTGRES_PASSWORD"] = password
+    pg_dsn = (
+        f"postgresql://ensemble:{quote_plus(password)}"
+        f"@localhost:5432/ensemble_test"
+    )
 
     print("=" * 70)
     print("Checkpoint Round-Trip Test — PostgresCheckpointerAdapter")
@@ -41,7 +59,7 @@ async def main() -> int:
             "port": 5432,
             "db": "ensemble_test",
             "user": "ensemble",
-            "password": "ensemble_dev",
+            "password": password,
         },
     )
     print(f"\n[1] Config: host={config.postgres.host}, db={config.postgres.db}, "
@@ -61,7 +79,7 @@ async def main() -> int:
     # ── Test 2: verify all 3 tables exist in PG ──────────────────────────
     import psycopg
     expected_tables = {"checkpoints", "checkpoint_writes", "checkpoint_blobs"}
-    conn = psycopg.connect("postgresql://ensemble:ensemble_dev@localhost:5432/ensemble_test")
+    conn = psycopg.connect(pg_dsn)
     with conn.cursor() as cur:
         cur.execute(
             "SELECT tablename FROM pg_tables "
@@ -115,7 +133,7 @@ async def main() -> int:
     # ── Test 5: adelete_thread cleans ALL 3 tables (the bug we just fixed) ──
     # Insert a row directly into checkpoint_blobs to simulate a real write
     # — this is the table that the previous (buggy) adelete_thread ignored.
-    conn = psycopg.connect("postgresql://ensemble:ensemble_dev@localhost:5432/ensemble_test")
+    conn = psycopg.connect(pg_dsn)
     with conn.cursor() as cur:
         # Snapshot pre-delete row counts
         cur.execute("SELECT COUNT(*) FROM checkpoints WHERE thread_id = %s", (sample_thread,))
@@ -140,7 +158,7 @@ async def main() -> int:
     # Now run the (fixed) adelete_thread
     await adapter.adelete_thread(sample_thread)
 
-    conn = psycopg.connect("postgresql://ensemble:ensemble_dev@localhost:5432/ensemble_test")
+    conn = psycopg.connect(pg_dsn)
     with conn.cursor() as cur:
         cur.execute("SELECT COUNT(*) FROM checkpoints WHERE thread_id = %s", (sample_thread,))
         cp_after = cur.fetchone()[0]
@@ -184,10 +202,19 @@ async def main() -> int:
     expected_user = quote_plus("user@with:special")
     expected_pw = quote_plus("p@ss:wo/rd?#")
     if expected_user not in dsn or expected_pw not in dsn:
-        print(f"FAIL — URL encoding missing: dsn={dsn!r}")
+        print(
+            "FAIL — URL encoding missing: "
+            f"user component present={expected_user in dsn}, "
+            f"password component present={expected_pw in dsn} "
+            "(component values are never printed — the DSN carries a "
+            "credential)"
+        )
         return 1
     if "@with" in dsn.split("@", 1)[0]:  # raw '@' in user portion
-        print(f"FAIL — un-encoded '@' leaked into DSN: {dsn!r}")
+        print(
+            "FAIL — un-encoded '@' leaked into the DSN's user component "
+            "(the DSN is not printed — it carries a credential)"
+        )
         return 1
     print(f"[6] PASS — connection string URL-encodes user/password")
 

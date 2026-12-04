@@ -257,7 +257,10 @@ def _drive_checkpointer(monkeypatch) -> tuple[dict, _FakeAsyncpgModule]:
             port=15432,
             db="ensemble_test",
             user="ensemble",
-            password="ensemble_dev",
+            # The coordinate is NEVER connected to (the psycopg/asyncpg
+            # modules are faked) ⇒ NO credential: the password is EMPTY
+            # — not a committed value, not the environment's real one.
+            password="",
         ),
     )
     adapter = asyncio.run(persistence_mod.create_postgres_checkpointer(config))
@@ -320,8 +323,13 @@ class TestF2jSaverPoolImmutability:
         asyncpg pool's name rides a separate DSN + server_settings)."""
         saver_kwargs, _ = _drive_checkpointer(monkeypatch)
         conninfo = saver_kwargs["conninfo"]
+        # The fake config carries NO credential ⇒ the conninfo's password
+        # component is EMPTY. MEASURED (not guessed): the shared
+        # ``_build_pg_connection_string`` renders it as
+        # ``postgresql://ensemble:@127.0.0.1:15432/ensemble_test`` — the
+        # host, the port, the database and the user stay pinned.
         assert conninfo == (
-            "postgresql://ensemble:ensemble_dev@127.0.0.1:15432/"
+            "postgresql://ensemble:@127.0.0.1:15432/"
             "ensemble_test"
         )
         assert "application_name" not in conninfo

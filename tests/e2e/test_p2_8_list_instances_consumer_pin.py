@@ -52,12 +52,26 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlmodel import SQLModel
 
+from tests.helpers.pg_test_credentials import pg_test_password
+
 # ---------------------------------------------------------------------------
 # Scratch DB — throwaway, dropped at teardown.
 # ---------------------------------------------------------------------------
-PG_URL = "postgresql+psycopg://ensemble:ensemble_dev@localhost:5432/ensemble_p2_8_scratch"
 _SCRATCH_DB_NAME = "ensemble_p2_8_scratch"
 assert "scratch" in _SCRATCH_DB_NAME, "scratch DB name must contain 'scratch'"
+
+
+def _pg_url() -> str:
+    """The scratch-DB DSN — the password comes from the ENVIRONMENT.
+
+    Built at the POINT OF USE (never at import) so the canonical
+    helper's RuntimeError surfaces in the fixture that opens the
+    connection — not at collection time for the whole file.
+    """
+    return (
+        "postgresql+psycopg://ensemble:"
+        f"{pg_test_password()}@localhost:5432/ensemble_p2_8_scratch"
+    )
 
 # ---------------------------------------------------------------------------
 # Expected-collected-count fence
@@ -104,7 +118,8 @@ def _maint_engine():
     from sqlalchemy import create_engine as _ce
 
     return _ce(
-        "postgresql+psycopg://ensemble:ensemble_dev@localhost:5432/postgres",
+        "postgresql+psycopg://ensemble:"
+        f"{pg_test_password()}@localhost:5432/postgres",
         pool_pre_ping=True,
         isolation_level="AUTOCOMMIT",
     )
@@ -141,7 +156,7 @@ def _drop_scratch_db() -> None:
 def pg_engine() -> Engine:
     _provision_scratch_db()
     _import_instance_models()
-    eng = create_engine(PG_URL, pool_pre_ping=True)
+    eng = create_engine(_pg_url(), pool_pre_ping=True)
     _cascade_drop_all(eng)
     SQLModel.metadata.create_all(eng)
     try:

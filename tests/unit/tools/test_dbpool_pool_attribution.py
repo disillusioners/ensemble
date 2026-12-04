@@ -93,7 +93,10 @@ def _manager_url_query(monkeypatch) -> dict:
                 port=15432,
                 db="ensemble_test",
                 user="ensemble",
-                password="ensemble_dev",
+                # The coordinate is NEVER connected to ⇒ NO credential:
+                # the password is EMPTY (not a committed value, not the
+                # environment's real one).
+                password="",
             ),
         )
     )

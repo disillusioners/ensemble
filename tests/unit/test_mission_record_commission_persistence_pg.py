@@ -66,6 +66,7 @@ from daemon.services.mission_record_service import (
 )
 from daemon.tools.instance import _register_child_completion_watcher
 from daemon.write_pause_guard import WritePauseGuard
+from tests.helpers.pg_test_credentials import redact_pg_dsn
 
 # ── PG scratch coordinates (PG_TEST_* ONLY — never ambient POSTGRES_*) ──
 # The ambient shell carries ``POSTGRES_DB=ensemble_prod`` (env-poison
@@ -107,7 +108,7 @@ def _pg_admin_engine():
             conn.execute(text("SELECT 1"))
     except Exception as exc:  # noqa: BLE001 — unreachable ⇒ clean skip
         engine.dispose()
-        return None, f"PostgreSQL unreachable at {url}: {exc}"
+        return None, f"PostgreSQL unreachable at {redact_pg_dsn(url)}: {exc}"
     return engine, None
 
 
