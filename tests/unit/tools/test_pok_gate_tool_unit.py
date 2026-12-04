@@ -946,7 +946,7 @@ class TestHeuristicFallback:
         audits = [
             r.getMessage()
             for r in caplog.records
-            if "[pok_gate] heuristic-fallback admission" in r.getMessage()
+            if "[pok_gate] heuristic-fallback decision" in r.getMessage()
         ]
         assert audits, "the fallback admission was not audited"
         assert "unavailable_reason=%s" % reason in audits[-1]
@@ -1190,6 +1190,65 @@ class TestHeuristicFallback:
                 enforcement_on=True,
             )
         assert excinfo.value.code == "pok_reason_required"
+
+    def test_a_near_duplicate_is_admitted_but_flagged(
+        self, tool_env, monkeypatch, fallback_counter
+    ) -> None:
+        """Item 6(a) — a body similar-but-not-identical to an ACTIVE row
+        (so the exact-dup no-op does NOT short-circuit) with the judge
+        unavailable → admitted by the fallback AND flagged."""
+        _enforce(monkeypatch, on=True)
+        self._seed_active(tool_env, "prior-slug", "the deploy gate runs first")
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "fact-near",
+                "body": "the deploy gate runs first-ish",
+                "reason": "the invariant",
+            }
+        )
+        assert out["action"] == "created"
+        assert out["admission"] == "heuristic-fallback"
+        assert out["unavailable_reason"] == "timeout"
+        rows = _marker_rows(tool_env)
+        assert len(rows) == 2
+        assert {r.phase for r in rows} == {"ADMISSION", "EXECUTION"}
+        assert fallback_counter.get("timeout") == 1
+
+    def test_slug_shape_refusal_surfaces_through_the_tool_path(
+        self, tool_env, monkeypatch, fallback_counter
+    ) -> None:
+        """Item 6(b) — a bad-shape slug refused THROUGH THE TOOL PATH
+        while the judge is unavailable: typed refusal, no write, no
+        counter movement."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools(tool_env)
+        before = dict(fallback_counter)
+        out = tools[0].invoke(
+            {"slug": "Not Kebab", "body": "the body", "reason": "the invariant"}
+        )
+        assert out["code"] == "pok_slug_invalid"
+        assert fallback_counter == before
+        assert _marker_rows(tool_env) == []
+
+    def test_oversize_slug_refusal_surfaces_through_the_tool_path(
+        self, tool_env, monkeypatch, fallback_counter
+    ) -> None:
+        """Item 6(b) — a 45-char slug refused THROUGH THE TOOL PATH
+        while the judge is unavailable: typed refusal, no write, no
+        counter movement."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools(tool_env)
+        before = dict(fallback_counter)
+        out = tools[0].invoke(
+            {"slug": "a" * 45, "body": "the body", "reason": "the invariant"}
+        )
+        assert out["code"] == "pok_slug_oversize"
+        assert fallback_counter == before
+        assert _marker_rows(tool_env) == []
 
     def test_the_verdict_is_a_fresh_typed_admission(self) -> None:
         """The verdict shape: ACCEPT / family=reason / confidence NULL /

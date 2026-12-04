@@ -360,6 +360,12 @@ def build_heuristic_fallback_verdict(
     PURE: it reads no store, writes no ledger row and mutates no global
     state. The caller owns the audit line and the counter.
     """
+    if unavailable_reason not in POK_GATE_UNAVAILABLE_REASONS:
+        raise POKError(
+            "pok_gate_unavailable_reason_invalid",
+            f"unavailable_reason {unavailable_reason!r} is not one of the "
+            f"four D2 tokens {POK_GATE_UNAVAILABLE_REASONS!r}",
+        )
     slug_value = (slug or "").strip()
     if not slug_value or not POK_SLUG_PATTERN.match(slug_value):
         raise POKError(
@@ -386,7 +392,8 @@ def build_heuristic_fallback_verdict(
     # reason the judge was unavailable. The confidence stays NULL — the
     # judge had no opinion, and a fabricated number would be a lie.
     explanation = (
-        "[heuristic-fallback] unavailable_reason=%s; model_alias=heuristic; "
+        f"[{POK_GATE_HEURISTIC_FALLBACK_MARKER}] "
+        "unavailable_reason=%s; model_alias=heuristic; "
         "rule_applied=heuristic-fallback; the LLM judge was unavailable — "
         "the write was decided by the deterministic admissibility checks; "
         "confidence is NULL by design" % unavailable_reason
@@ -416,23 +423,59 @@ def record_heuristic_fallback_admission(
     unavailable_reason: str,
     mode: str,
 ) -> int:
-    """Audit ONE heuristic-fallback admission and count it.
+    """Audit ONE heuristic-fallback DECISION (gate time).
 
     The structured WARNING line is the operator-visible trace (the
-    daemon log is what ``ens_system_log`` reads); the counter is the
-    in-process metrics surface, keyed by the unavailable reason so a
-    degraded provider is visible per cause.
+    daemon log is what ``ens_system_log`` reads). It fires at the
+    gate slot, even when a later guard (e.g. a pinned/curated
+    supersede) refuses the write — so the decision is visible
+    independently of whether the write committed.
+
+    The COUNTER is NOT incremented here: the increment moved to
+    COMMIT (in ``pok_upsert``, after the write actually succeeds),
+    keyed by the same ``unavailable_reason``. A refused write leaves
+    the counter UNMOVED while this decision line still appears.
     """
-    count = HEURISTIC_FALLBACK_COUNTER.get(unavailable_reason, 0) + 1
-    HEURISTIC_FALLBACK_COUNTER[unavailable_reason] = count
+    if unavailable_reason not in POK_GATE_UNAVAILABLE_REASONS:
+        raise POKError(
+            "pok_gate_unavailable_reason_invalid",
+            f"unavailable_reason {unavailable_reason!r} is not one of the "
+            f"four D2 tokens {POK_GATE_UNAVAILABLE_REASONS!r}",
+        )
     logger.warning(
-        "[pok_gate] heuristic-fallback admission: unavailable_reason=%s "
+        "[pok_gate] heuristic-fallback decision: unavailable_reason=%s "
         "project=%s slug=%s mode=%s",
         unavailable_reason,
         project_id,
         slug,
         mode,
     )
+    # Return the (unchanged) counter value for this reason — the
+    # increment happens at commit time.
+    return HEURISTIC_FALLBACK_COUNTER.get(unavailable_reason, 0)
+
+
+# Back-compat alias for the renamed gate-time decision logger.
+record_heuristic_fallback_decision = record_heuristic_fallback_admission
+
+
+def increment_heuristic_fallback_counter(unavailable_reason: str) -> int:
+    """Increment the process-local fallback counter at COMMIT time.
+
+    Called by ``pok_upsert`` only after the write actually succeeded,
+    keyed by the same ``unavailable_reason`` the fallback recorded at
+    the gate slot. A refused write (e.g. a pinned/curated supersede
+    refused after the fallback decided) never reaches this call, so
+    the counter stays UNMOVED while the decision line still appears.
+    """
+    if unavailable_reason not in POK_GATE_UNAVAILABLE_REASONS:
+        raise POKError(
+            "pok_gate_unavailable_reason_invalid",
+            f"unavailable_reason {unavailable_reason!r} is not one of the "
+            f"four D2 tokens {POK_GATE_UNAVAILABLE_REASONS!r}",
+        )
+    count = HEURISTIC_FALLBACK_COUNTER.get(unavailable_reason, 0) + 1
+    HEURISTIC_FALLBACK_COUNTER[unavailable_reason] = count
     return count
 
 
@@ -1863,6 +1906,14 @@ def create_pok_tools(
         # acceptance, so the envelope names the decision path and the
         # reason the judge was unavailable.
         fallback_reason = gate_state.get("unavailable")
+        # The COUNTER moves to COMMIT: only a write that actually
+        # succeeded is counted, keyed by the same unavailable_reason
+        # the fallback recorded at the gate slot. A refused write
+        # (e.g. a pinned/curated supersede refused AFTER the fallback
+        # decided) never reaches here, so the counter stays UNMOVED
+        # while the decision line still appears.
+        if fallback_reason:
+            increment_heuristic_fallback_counter(fallback_reason)
         return {
             "action": outcome.action,
             "id": entry.id,
