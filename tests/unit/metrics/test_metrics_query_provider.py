@@ -874,8 +874,10 @@ class TestDownsample:
 class TestChartPrimaryRoster:
     """Plan task 2.7b — the chart-primary roster."""
 
-    def test_the_roster_carries_thirteen_families(self) -> None:
-        """The roster count pin (12 → 13 with F23, the nest-anomaly lane).
+    def test_the_roster_carries_fourteen_families(self) -> None:
+        """The roster count pin (12 → 13 with F23, the nest-anomaly lane;
+        13 → 14 with ``learning_engine_cost``, the learning-engine P3
+        lane's single +1).
 
         The method name carries the CURRENT count so a future bump that
         touches only the literal reads as a stale name (the honesty
@@ -883,7 +885,8 @@ class TestChartPrimaryRoster:
         """
         from daemon.services.metrics_query.roster import roster_family_names
 
-        assert len(roster_family_names()) == 13
+        assert len(roster_family_names()) == 14
+        assert "learning_engine_cost" in roster_family_names()
 
     def test_the_dropped_family_is_absent(self) -> None:
         from daemon.services.metrics_query.roster import roster_family_names

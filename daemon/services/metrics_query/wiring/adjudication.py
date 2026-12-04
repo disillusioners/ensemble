@@ -46,9 +46,13 @@ decision_overlay
 F24        IN            the tool-usage family (the phase-1 observation
                          tap's write-time sink; daemon/services/
                          metrics_query/wiring/w5.py)
+learning_engine_cost
+           IN            the M1 token ledger's global per-site token sum
+                         (daemon/services/metrics_query/wiring/
+                         learning_engine_cost.py::adapt_learning_engine_cost)
 =========  ===========  =================================================
 
-**13 full + 6 partial = 19 of 29** — the plan's binding subset.
+**14 full + 6 partial = 20 of 30** — the plan's binding subset.
 
 The ``decision_overlay`` family joined the census on 2026-11-09 (the
 Decision Module P1 lane): it is registered through the WIRING registrar
@@ -59,6 +63,13 @@ The ``F24`` family joined the census on 2026-11-21 (the
 tool-usage-metrics-p1 lane, Phase 2): registered through the WIRING
 registrar like every other family here (the catalog §11 C100 row
 carries the correction entry).
+
+The ``learning_engine_cost`` family joined the census on 2026-12-03
+(the learning-engine P3 lane, T3.5): the PROGRAM'S SINGLE +1
+(29→30 / 19→20 — D2.14 / D5.13), registered through the WIRING registrar
+with its ``site`` label vocabulary declared in the same change as its
+emitter (AMD-14). Its family id and labels are the lane's PROPOSAL
+(phase3-plan.md §8.1).
 """
 
 from __future__ import annotations
@@ -112,6 +123,17 @@ CATALOG_FAMILY_VERDICTS: dict[str, tuple[str, str]] = {
         "daemon/services/metrics_query/wiring/w5.py::on_tool_usage_event "
         "(the phase-1 observation tap's write-time sink)",
     ),
+    # The learning-engine P3 lane's own family (2026-12-03, T3.5) — the
+    # M1 token ledger's global per-site token sum, read by ONE pull
+    # adapter over the lane rollup. The PROGRAM'S SINGLE +1 (D2.14 /
+    # D5.13): 29→30 / 19→20 by P3 alone.
+    "learning_engine_cost": (
+        "IN",
+        "llm_token_ledger (the M1 token ledger) + "
+        "daemon/services/metrics_query/wiring/learning_engine_cost.py::"
+        "adapt_learning_engine_cost (the PULL adapter over "
+        "daemon/services/learning_engine/lane_rollup.py)",
+    ),
 }
 
 #: The verdicts the table may carry.
@@ -140,6 +162,9 @@ REGISTERED_FAMILIES: tuple[str, ...] = (
     "decision_overlay",
     # The tool-usage-metrics-p1 lane's own family (2026-11-21, Phase 2).
     "F24",
+    # The learning-engine P3 lane's own family (2026-12-03, T3.5) — the
+    # program's single +1 (D2.14).
+    "learning_engine_cost",
 )
 
 #: The canonical names of every metric that must be ABSENT from the
@@ -238,6 +263,12 @@ FAMILY_SERIES_BANDS: dict[str, int] = {
     # 89 baseline ≈ 1095) may be cited separately, never as the
     # headline.
     "F24": 160,
+    # learning_engine_cost — the learning-engine P3 lane (T3.5, 2026-12-03):
+    # 11 sites × 1 counter = 11, the SAME ZERO-HEADROOM convention as F23
+    # and decision_overlay — the band equals the measured closed space
+    # EXACTLY, so a vocabulary extension (a 12th site) MUST re-declare
+    # this band in the SAME change as ``SITES`` in learning_engine_cost.py.
+    "learning_engine_cost": 11,
 }
 
 #: The registered baseline (the catalog convention, F7c-inclusive).

@@ -1114,6 +1114,17 @@ class InstanceManager:
         from .repositories.husk_recovery.models import (  # noqa: F401  # husk-recovery A0: register before create_all
             HuskRecoveryLedger,
         )
+        # learning-engine P3 / T3.1: register the M1 token-ledger table
+        # BEFORE create_all so a FRESH Postgres database materializes it
+        # (``SQLModel.metadata.create_all`` is the PG source-of-truth per
+        # the precedent chain above). One explicit import because the
+        # table has its own module. An ALREADY-MIGRATED PG database
+        # gains the table from the idempotent ``CREATE TABLE IF NOT
+        # EXISTS`` leg in ``_ensure_postgres_columns`` below; the SQLite
+        # path is 20261203_224715_create_llm_token_ledger.sql.
+        from .repositories.llm_token_ledger.models import (  # noqa: F401  # learning-engine P3 T3.1: register before create_all
+            M1,
+        )
 
         SQLModel.metadata.create_all(self._engine)
 
@@ -9380,6 +9391,20 @@ class InstanceManager:
           re-runnable post-activation — the live daemon mints NULL
           rows only for unresolvable targets after restart, never
           for healthy ones).
+        - llm_token_ledger (learning-engine Phase 3, T3.1 — the M1 token
+          ledger, the ONE table the cost spine adds): a BRAND-NEW table,
+          so the leg below is a ``CREATE TABLE IF NOT EXISTS`` + a
+          ``CREATE INDEX IF NOT EXISTS`` (the service_tracking
+          precedent above) rather than an ALTER. A FRESH PG database
+          gets the table + index from ``SQLModel.metadata.create_all()``
+          via the ``M1`` model (registered before create_all in this
+          module); an ALREADY-MIGRATED PG database gains it from the
+          idempotent leg below. SQLite counterpart:
+          ``daemon/migrations/versions/
+          20261203_224715_create_llm_token_ledger.sql``. The column set
+          is the PINNED schema contract (T3.1) — the rollup lane reads
+          these names — and the index name MUST stay byte-identical
+          across the model, the .sql file and this mirror (3-site pin).
 
         When a new column needs this treatment: add the IF NOT EXISTS
         ALTER + (optional) CREATE INDEX here. Do NOT add raw
@@ -10646,6 +10671,51 @@ class InstanceManager:
             (
                 "CREATE INDEX IF NOT EXISTS idx_service_tracking_pid "
                 "ON service_tracking (pid)"
+            ),
+            # ── M1 token ledger (learning-engine P3 / T3.1) ──
+            # PostgreSQL counterpart of migration
+            # ``20261203_224715_create_llm_token_ledger.sql`` (the .sql
+            # runner is a NO-OP on PG), so the CREATE TABLE + the index
+            # run here at startup for EXISTING PG databases. A FRESH PG
+            # database picks the table + index up from
+            # ``SQLModel.metadata.create_all()`` via the ``M1`` model
+            # (registered before create_all in this module).
+            #
+            # IDEMPOTENT ACROSS TWO CONSECUTIVE BOOTS: every statement
+            # carries ``IF NOT EXISTS``, so a second boot is a no-op.
+            # The statement is ONE ``conn.execute(text(stmt))`` per boot
+            # (the list is executed by the loop at the end of this
+            # method) — there is no second, hand-written execute path
+            # for this table.
+            #
+            # 3-SITE INDEX PATTERN: the index name below MUST stay
+            # byte-identical to the .sql migration AND the SQLModel
+            # ``__table_args__`` (daemon/repositories/llm_token_ledger/
+            # models.py). The column set MUST stay byte-identical to the
+            # PINNED schema contract (T3.1) — the rollup lane reads
+            # these names.
+            #
+            # ``created_at`` is TIMESTAMPTZ here (the model's
+            # ``DateTime(timezone=True)``); the SQLite companion declares
+            # TIMESTAMP (SQLite has no timestamptz type).
+            (
+                "CREATE TABLE IF NOT EXISTS llm_token_ledger ("
+                "id SERIAL PRIMARY KEY, "
+                "instance_id TEXT, "
+                "site TEXT NOT NULL, "
+                "call_ordinal INTEGER NOT NULL, "
+                "model TEXT, "
+                "input_tokens INTEGER, "
+                "output_tokens INTEGER, "
+                "total_tokens INTEGER, "
+                "attempt INTEGER NOT NULL DEFAULT 1, "
+                "usage_missing BOOLEAN NOT NULL DEFAULT FALSE, "
+                "created_at TIMESTAMPTZ NOT NULL"
+                ")"
+            ),
+            (
+                "CREATE INDEX IF NOT EXISTS idx_llm_token_ledger_instance_id "
+                "ON llm_token_ledger (instance_id)"
             ),
             # ── maintenance_runs.expected_bytes int4 → int8 widening ──
             # (incident 2026-09-28). The original ``INTEGER`` column

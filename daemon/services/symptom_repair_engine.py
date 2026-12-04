@@ -764,7 +764,13 @@ class SymptomRepairEngine:
                 llm, dict(context.llm_config or {})
             )  # C-4: wall_clock_cap_s inherited (facade default)
             response = await self._invoke_summarizer(
-                llm_wrapper, prompt, timeout
+                llm_wrapper,
+                prompt,
+                timeout,
+                # M1 token ledger — the symptom-repair row's instance id
+                # (a missing one yields a NULL-instance row: recorded,
+                # never skipped).
+                instance_id=context.instance_id or None,
             )
         except SymptomRepairAborted:
             raise
@@ -791,6 +797,7 @@ class SymptomRepairEngine:
         llm_wrapper: Any,
         prompt: str,
         timeout_seconds: int,
+        instance_id: str | None = None,
     ) -> BaseMessage:
         """Run the synchronous facade ``invoke`` off-loop with a hard cap."""
         from langchain_core.messages import HumanMessage  # lazy
@@ -808,9 +815,21 @@ class SymptomRepairEngine:
                 ]
             )
 
-        return await asyncio.wait_for(
+        response = await asyncio.wait_for(
             asyncio.to_thread(_call), timeout=timeout_seconds
         )
+        # M1 token ledger (learning-engine P3 / T3.2) — site
+        # ``summarizer_symptom``: the symptom-repair summary. The sink
+        # sits where the RESPONSE IS RECEIVED. The import is lazy (the
+        # module's established pattern — see the module docstring).
+        from .learning_engine.m1_sink import record_llm_usage
+
+        record_llm_usage(
+            response,
+            instance_id=instance_id,
+            site="summarizer_symptom",
+        )
+        return response
 
     @staticmethod
     def _build_excerpt(

@@ -601,7 +601,7 @@ E4's narrowing folded in ("can darken, never refuse"). "Zero for a pull engine f
 
 | # | Item | Status |
 |---|---|---|
-| **E1** | The 503 IS reachable; rev-2's inference inverted | **APPLIED.** D5.12 + §11.3 carry the verbatim corrected wording; the "unreachable" claim appears only as a REJECTED entry. Re-verified: `include_router(metrics_router)` unconditional `api.py:7263`; `auth_config` sites `:7140`/`:3828`; `_require_auth_on` 503 `routers/metrics.py:139-155`. |
+| **E1** | The 503 IS reachable; rev-2's inference inverted | **APPLIED.** D5.12 + §11.3 carry the verbatim corrected wording; the "unreachable" claim appears only as a REJECTED entry. Re-verified: `include_router(metrics_router)` unconditional `api.py:7267`; `auth_config` sites `:7144`/`:3828`; `_require_auth_on` 503 `routers/metrics.py:139-155`. |
 | **E2** | `checkpoint_blobs` has no 168 h TTL — two-step prune | **APPLIED (as a fence, not a design input), with ONE correction of my own that goes further than the errata.** P5 uses no blob row as a receipt (P4's D4.12 forbids it; §2 Out). §11.4 carries an explicit fence: the 168 h figure is the **instance-level** TTL (`constants.py:170`; `maintenance.py:2497-2509`), while blob-footprint reclamation has **three live routes** — `_cleanup_expired_terminal`→`adelete_thread` (`:2504`), **Op B2 `_reap_terminal_threads`** (`:2577-2645`, dispatched `:2213-2219`) at a **TIGHTER default 24 h** bound (`ENSEMBLE_CHECKPOINT_TERMINAL_REAP_HOURS`, `:392-406`) with a kill-switch (`:390`), and the reference-aware anti-join prune (`constants.py:523-569`, `checkpoint_perf.py:476`). **Correction to E2 as written:** E2 says `maintenance.py` "NEVER mentions `checkpoint_blobs`" — it does, in docstrings AND in live code (Op B2's delete route). E2's conclusion is right (no 168 h blob TTL); its phrasing is too absolute, and stating it would have **hidden an Op B2 the errata did not name**. No P5 decision depended on the mechanism, but it belongs in the fence so no reviewer re-derives it wrongly. |
 | **E3** | `S-UNSHIPPED` is wrong FOR ONE INSTANCE; the payload ships, carrying no data | **APPLIED** — and one precision of my own: E3 re-types ONE INSTANCE, it does not retire the SUBTYPE. §3.1 keeps all seven subtypes in the registry vocabulary and says the eighth instance moves from S-UNSHIPPED to S-SET-BUT-SOURCELESS (E3's own words: "The registry's 'eight named instances' count is unchanged; **one subtype changes**"). §12.3 makes the release-note rule explicit ("ships inert" ≠ "payload absent"), cites `stage.sh:503-539` and the rc-78 refusals, and re-types the instance S-SET-BUT-SOURCELESS. G5.12 pins the wording. |
 | **E4** | The door reads the switch transitively; never refuses | **APPLIED.** D5.12/D5.14/§11.3 say "never *refusing*-gated" and "can only DARKEN a family", never "never reads the switch". Re-verified: `provider.py:119-132`, `availability.py:99-100`. |
@@ -880,7 +880,7 @@ intact (W-6)"; the guarded `try` opens at `:4262`, its `except Exception as _exc
 `run_boot_pass(coro, deadline_s, pass_name)` (`daemon/services/engine/boot.py:52-85`), whose docstring
 is the contract: *"An expired pass is abandoned, logged at ERROR naming the pass, and boot CONTINUES —
 a slow pass never aborts boot. A pass that raises is likewise logged and swallowed."* The deadline is
-`config.engine.boot_pass_deadline_seconds` (**default 30.0 s**, `daemon/config.py:3558-3564`,
+`config.engine.boot_pass_deadline_seconds` (**default 30.0 s**, `daemon/config.py:3559-3565`,
 `ENSEMBLE_ENGINE_BOOT_PASS_DEADLINE_SECONDS`). **The learning-engine attach MUST ride the same
 deadline, not a second one** — two deadlines on one boot is two places for a slow attach to hide.
 
@@ -1006,7 +1006,7 @@ first tick has both a pending batch (the report has landed) and the token facts 
 
 ### 16.4 THE DORMANCY PROOF IS A COUNTING SPY, NOT PROSE
 
-**The shipped posture** (`daemon/config.py:3489-3505`, the `EngineConfig` docstring): **`enabled=True`
+**The shipped posture** (`daemon/config.py:3490-3506`, the `EngineConfig` docstring): **`enabled=True`
 + `shadow_mode=True` + zero `USE_ENGINE` flags ⇒ "registered, observing, executing nothing."**
 `shadow_mode`'s own description: "compute due-ness and record `would_fire`/`SKIPPED_SHADOW` evidence
 while `execute_fn` is NEVER invoked."

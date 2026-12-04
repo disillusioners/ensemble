@@ -236,7 +236,7 @@ C15's "FOUR silent budgets" is superseded (addendum §7). The tally is **3 / 3 /
 | # | Budget | Where | Count in-band? | Structured receipt field? | What is LOST | Anchor (verified) |
 |---|---|---|---|---|---|---|
 | 1 | `POK_BLOCK_MAX_CHARS` 2,900 + `POK_BLOCK_MAX_ENTRIES` 8 | POK admission | **YES** — `"(N more entries not shown — use pok_query for the full view)"` | **NO** | **which** budget cut a row; the excluded SLUGS | `daemon/services/pok_service.py:154`, `:156`; hint at `daemon/services/pok_injection.py:621-628` |
-| 2 | `max_inject_skills=2` | skill search | **NO** — the drop happens inside the search and never reaches the injector | **NO** | the dropped candidates' ids (the count itself is structural) | `daemon/config.py:6734`; drop at `daemon/services/skill_search_service.py:1682` (`:1691` is the LOW_MATCH window) |
+| 2 | `max_inject_skills=2` | skill search | **NO** — the drop happens inside the search and never reaches the injector | **NO** | the dropped candidates' ids (the count itself is structural) | `daemon/config.py:6735`; drop at `daemon/services/skill_search_service.py:1682` (`:1691` is the LOW_MATCH window) |
 | 3 | `SCOPE_TAU` 0.70 + `BUDGET_TOKENS_CL100K` 2338 + `max_results` 5 | blueprint scope | **NO** — observable only as PROSE | **NO** — `ScopeOutcome.detail` is **computed then discarded** | `retained_trimmable_paragraphs`, `area_paragraphs`, `scoped_chars`, the fired rule | `daemon/services/_blueprint_scope.py:80`, `:105`, `:152-171`; `max_results=5` at `daemon/services/blueprint_matcher.py:162`, `:188`; detail dropped at `daemon/services/context_messages.py:2518-2519` |
 | 4 | `POK_METADATA_SECTION_CAP_CHARS` 16,384 (+ key cap 2,000) | project metadata | **YES** — `_omitted_metadata_keys` | **NO** | the shed ORDER | `daemon/services/context_messages.py:1222` (const), `:1223` (tail key), written `:1367`, `:1414`, `:1428` |
 | 5 | `_CRITICAL_NOTES_DEFAULT_SECTION_CHAR_CAP` 12,000 + `tail_cap` 6 | critical notes | **YES** — `"(N additional notes not shown — use project_cn_list for the full view)"` | **NO** | which keys | cap at `daemon/services/context_messages.py:868`; `tail_cap` at `daemon/services/critical_notes_selector.py:66`; hint at `context_messages.py:1089`, `:1098` |
@@ -298,8 +298,8 @@ at `:205`; `w5.py:55`/`:179` are DOCSTRING lines, E5).
    only **DARKEN a family** with the reason `{"state":"dark","reason":"census_gated"}`
    (`daemon/services/metrics_query/availability.py:99-100`). **It can never refuse a request.**
 2. **The 503 is REACHABLE.** `api_router.include_router(metrics_router)` is **UNCONDITIONAL**
-   (`daemon/api.py:7263`); `app.state.auth_config` has exactly **two** assignment sites, both
-   auth-guarded (`daemon/api.py:7140` inside `if auth_enabled:`, and `:3828` in the lifespan) ⇒ in
+   (`daemon/api.py:7267`); `app.state.auth_config` has exactly **two** assignment sites, both
+   auth-guarded (`daemon/api.py:7144` inside `if auth_enabled:`, and `:3828` in the lifespan) ⇒ in
    auth-OFF neither runs and `_require_auth_on` raises 503 (`daemon/routers/metrics.py:139-155`, whose
    docstring calls it "The D3 fail-closed posture"). **On live the D6 act is ONE switch because
    `ENSEMBLE_AUTH_ENABLED=true` is set in the env tier, so `auth_config` is populated and the door

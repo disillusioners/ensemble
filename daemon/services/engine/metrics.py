@@ -2,7 +2,10 @@
 
 ``snapshot()`` returns per-job the closed key set from D2.14. This is NOT a
 metrics family — no ``ensemble_engine_*`` family is registered here (F-1).
-P6 owns the family ceremony.
+The single ``+1`` family registration in this program is P3's (learning-engine
+Phase 3, D2.14): ``learning_engine_cost``, registered through the wiring
+registrar (``daemon/services/metrics_query/wiring/learning_engine_cost.py``).
+This module registers no family.
 
 ``project_merged`` is the pure convergence mapping (T2.9): it unions
 ``job_metrics()``'s two fields with the engine snapshot WITHOUT editing

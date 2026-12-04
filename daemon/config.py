@@ -937,6 +937,23 @@ class LimitsConfig(BaseSettings):
             "LIMITS_METRICS_CARDINALITY_CAP."
         ),
     )
+    # ── Learning-engine Phase 3 (T3.4, D3.6): the per-batch token budget ──
+    # A managed key (``limits.learning_engine_token_budget_per_batch``,
+    # settings_service.py). The CONSUMER GATE reads the DB tier ONLY
+    # (``daemon/services/learning_engine/threshold.py::read_threshold``
+    # does a per-call ``get_overrides()``; env/config are not consulted
+    # by the gate), so requires_restart=False. The Field itself is
+    # boot-applied but the gate never reads it.
+    # THE DESCRIPTION BELOW IS THE PLAN'S DOCSTRING TEXT, VERBATIM
+    # (phase3-plan.md D3.6) — a test compares it character-for-character,
+    # so the code and the plan cannot drift. Keep it ONE literal.
+    learning_engine_token_budget_per_batch: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Per-batch token budget for the learning engine's consumer. 0 = UNARMED: the engine measures and publishes tokens but never throttles. A positive value is the ceiling on the PREDICTED token count for one batch: at or above it, the batch is ESCALATED (delivered un-throttled) instead of auto-implemented. Autonomy is throttled; delivery is never."
+        ),
+    )
 
     # ── Governor recursive-spawn guard (Governor Recursion Guard, 2026-08-30) ──
     # Default ON (matches the locked design decision). The guard refuses to

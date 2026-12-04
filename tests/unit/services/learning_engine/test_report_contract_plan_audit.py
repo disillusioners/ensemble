@@ -143,8 +143,13 @@ def _staying_ids(text: str) -> set[str]:
 def test_g2_12_the_family_census_is_unchanged():
     from daemon.services.metrics_query.wiring import adjudication
 
-    assert len(adjudication.CATALOG_FAMILY_VERDICTS) == 29
-    assert len(adjudication.REGISTERED_FAMILIES) == 19
+    # RE-BASELINED 29 / 19 → 30 / 20 (learning-engine P3 T3.5, 2026-12-03):
+    # P2 changed no family (its gate held at 29 / 19); the program's
+    # SINGLE +1 is P3's ``learning_engine_cost`` (D2.14 / D5.13), so this
+    # census literal follows the registry exactly once. A second +1 from
+    # any other phase is RED here.
+    assert len(adjudication.CATALOG_FAMILY_VERDICTS) == 30
+    assert len(adjudication.REGISTERED_FAMILIES) == 20
 
 
 def test_g2_12_the_metrics_kill_switch_reads_its_unoverridden_default(monkeypatch):
@@ -157,7 +162,59 @@ def test_g2_12_the_metrics_kill_switch_reads_its_unoverridden_default(monkeypatc
     assert settings_service.MANAGED_KEYS["limits.metrics_enabled"].default is False
 
 
+#: RE-BASELINED (learning-engine P3 / T3.1, 2026-12-03): P2 added NO
+#: table, but P3 DID — the M1 token ledger. A phase-scoped gate cannot
+#: forbid a LATER phase's table, so the two gates below now pin what
+#: is STILL true and what the house rule actually demands:
+#:
+#: * no migration that existed at the P2 baseline was modified or
+#:   removed, and every added migration is a DECLARED later-phase file;
+#: * every changed path under ``daemon/migrations/`` or
+#:   ``daemon/repositories/`` belongs to a DECLARED later-phase
+#:   surface, and the M1 table ships its OWN ``.sql`` file (the house
+#:   rule: "every new SQLModel table requires its own ``*.sql`` file").
+#:
+#: A later phase (P4's receipt ledger) EXTENDS the declared list.
+DECLARED_LATER_MIGRATIONS = (
+    "daemon/migrations/versions/20261203_224715_create_llm_token_ledger.sql",
+)
+DECLARED_LATER_REPOSITORY_SURFACES = (
+    "daemon/repositories/llm_token_ledger/",
+)
+
+
+def _changed_paths_under(*paths: str) -> set[str]:
+    """The paths under ``paths`` that differ from the baseline.
+
+    TWO SOURCES, UNIONED — each sees what the other cannot:
+
+    * ``git status --porcelain`` — the WORKING TREE: tracked
+      modifications AND untracked files (the census diff cannot see an
+      untracked artefact at all);
+    * ``git diff --name-only <BASELINE>`` — everything COMMITTED since
+      the baseline, which the working-tree status CANNOT see (a
+      committed change is no longer "modified", so the porcelain form
+      alone is a FALSE GREEN for it).
+
+    The union is what makes the gate see an uncommitted edit AND a
+    committed one. (This restores the ORIGINAL pin's baseline diff —
+    the porcelain-only form silently dropped it.)
+    """
+    out: set[str] = set()
+    for line in _git("status", "--porcelain", "--", *paths).splitlines():
+        path = line[3:].strip()
+        if " -> " in path:
+            path = path.split(" -> ", 1)[1]
+        out.add(path)
+    for line in _git("diff", "--name-only", BASELINE, "--", *paths).splitlines():
+        path = line.strip()
+        if path:
+            out.add(path)
+    return out
+
+
 def test_g2_12_the_migrations_directory_is_unchanged():
+    """MUTATION (delete or rewrite a baseline migration): red."""
     baseline = [
         line
         for line in _git("ls-tree", "-r", "--name-only", BASELINE, "--", "daemon/migrations/versions/").splitlines()
@@ -167,14 +224,40 @@ def test_g2_12_the_migrations_directory_is_unchanged():
         str(path.relative_to(REPO_ROOT))
         for path in (REPO_ROOT / "daemon" / "migrations" / "versions").glob("*.sql")
     )
-    assert current == sorted(baseline), "the migrations directory changed"
+    # No baseline migration was removed.
+    assert not (set(baseline) - set(current)), "a baseline migration was removed"
+    # Every ADDED migration is a declared later-phase file.
+    added = sorted(set(current) - set(baseline))
+    assert added == sorted(DECLARED_LATER_MIGRATIONS), (
+        f"an undeclared migration was added: {added}"
+    )
 
 
 def test_g2_12_no_migration_and_no_model_file_is_touched():
-    changed = _git(
-        "diff", "--name-only", BASELINE, "--", "daemon/migrations/", "daemon/repositories/"
-    ).strip()
-    assert changed == "", "this phase must touch no migration and no repository model:\n%s" % changed
+    """MUTATION (touch an undeclared migration or model): red."""
+    changed = _changed_paths_under("daemon/migrations/", "daemon/repositories/")
+    undeclared = {
+        path
+        for path in changed
+        if path not in DECLARED_LATER_MIGRATIONS
+        and not any(
+            path.startswith(prefix)
+            for prefix in DECLARED_LATER_REPOSITORY_SURFACES
+        )
+    }
+    assert not undeclared, (
+        "an undeclared migration / repository model changed:\n%s" % undeclared
+    )
+    # The house rule: the M1 table ships its OWN migration file.
+    m1_migration = (
+        REPO_ROOT
+        / "daemon"
+        / "migrations"
+        / "versions"
+        / "20261203_224715_create_llm_token_ledger.sql"
+    )
+    assert m1_migration.is_file()
+    assert "llm_token_ledger" in m1_migration.read_text(encoding="utf-8")
 
 
 def test_g2_12_the_job_metrics_block_shape_is_unchanged():

@@ -109,6 +109,44 @@ def _get_log_sumup() -> Any:
     return _log_sumup_module
 
 
+# M1 token ledger (learning-engine P3 / T3.2): the forwarder to the
+# token-usage sink. The import is LAZY and CACHED — a module-level
+# ``from .services.learning_engine.m1_sink import ...`` would trigger
+# ``daemon.services.__init__`` → instance_lifecycle → compaction →
+# graph (partial), the SAME cycle the lazy imports above guard. The
+# forwarder keeps every call site a SINGLE EXPRESSION: the sink's own
+# one-branch disarm lives INSIDE the helper, so no call site carries an
+# ``if`` and the hot path pays one function call.
+_m1_sink_fn: Any = None
+
+
+def record_llm_usage(response: Any, *, instance_id: Any, site: str) -> None:
+    """Hand one invoke response to the M1 token-ledger sink.
+
+    The cycle-safe forwarder to
+    ``daemon.services.learning_engine.m1_sink.record_llm_usage`` (the
+    sink's own contract: never raises, never blocks, never awaits; a
+    disarmed sink does one branch and returns).
+
+    Args:
+        response: The invoke response (its usage is read by the sink's
+            dual reader).
+        instance_id: The owning instance id, or ``None`` (a NULL
+            ``instance_id`` row is RECORDED, never skipped).
+        site: One of the eleven closed site labels.
+    """
+    global _m1_sink_fn
+    fn = _m1_sink_fn
+    if fn is None:
+        from .services.learning_engine.m1_sink import (
+            record_llm_usage as _fn,
+        )
+
+        fn = _fn
+        _m1_sink_fn = fn
+    fn(response, instance_id=instance_id, site=site)
+
+
 def _render_llm_heartbeat(snapshot: dict[str, Any]) -> str:
     if not snapshot.get("count"):
         return f"[LLM] heartbeat {snapshot['window_s']}s: 0 invocations (idle)"
@@ -1834,6 +1872,16 @@ class LoopRepairer:
                 context.messages,
                 context.llm_config,
                 timeout_seconds=timeout,
+                # M1 token ledger — the loop-repair row's instance id.
+                # The thread config carries the node's
+                # ``configurable.thread_id`` (the instance id); a
+                # missing one yields a NULL-instance row (recorded,
+                # never skipped).
+                instance_id=(
+                    (context.thread_config or {})
+                    .get("configurable", {})
+                    .get("thread_id")
+                ),
             )
 
             # Step 3: Build repair message with fresh UUID.
@@ -2017,6 +2065,7 @@ class LoopRepairer:
         messages: list[BaseMessage],
         llm_config: dict,
         timeout_seconds: int = LOOP_BREAKER_SUMMARIZATION_TIMEOUT_SECONDS,
+        instance_id: str | None = None,
     ) -> str:
         """Call LLM to summarize the loop, with strict timeout + fallback.
 
@@ -2041,6 +2090,9 @@ class LoopRepairer:
             llm_config: Session LLM config; cleaned before constructing
                 ``ThinkingChatOpenAI``.
             timeout_seconds: Hard timeout for the summarization call.
+            instance_id: The owning instance id, when the caller knows
+                it — carried into the M1 token-ledger row (a NULL
+                ``instance_id`` row is RECORDED, never skipped).
 
         Returns:
             Either the LLM-generated summary string or the static fallback
@@ -2090,6 +2142,13 @@ class LoopRepairer:
                     ],
                 ),
                 timeout=timeout_seconds,
+            )
+            # M1 token ledger — site ``summarizer_loop_repair``: the
+            # loop-breaker's repair summary (its own tool-free LLM).
+            record_llm_usage(
+                response,
+                instance_id=instance_id,
+                site="summarizer_loop_repair",
             )
             return extract_text_from_content(response.content)
 
@@ -3283,6 +3342,13 @@ async def _maybe_pre_terminal_repair(
             )
         new_response = await loop.run_in_executor(
             None, lambda: current_llm.invoke(new_full_messages)
+        )
+        # M1 token ledger — site ``pre_terminal_repair``: the
+        # re-invocation after the pre-terminal repair surgery.
+        record_llm_usage(
+            new_response,
+            instance_id=instance_id,
+            site="pre_terminal_repair",
         )
     except Exception as re_inv_exc:  # noqa: BLE001
         # Symptom-persists-after-repair path (C-2 / D-2): the LLM
@@ -9841,6 +9907,11 @@ def create_agent_node(
                     None,
                     lambda: current_llm.invoke(full_messages)
                 )
+                # M1 token ledger (learning-engine P3 / T3.2) — site
+                # ``dispatch``: the primary dispatch on the full history.
+                # The sink sits where the RESPONSE IS RECEIVED; it never
+                # raises, never blocks, never awaits.
+                record_llm_usage(response, instance_id=instance_id, site="dispatch")
         except ToolPairingInvalidError as _w2_pairing_exc:
             # ── W2: Reactive 2013-class recovery (heal-once retry) ──
             # Closes the 2013-bricking bug class (incident 03d7657f)
@@ -9898,6 +9969,14 @@ def create_agent_node(
                 response = await loop.run_in_executor(
                     None,
                     lambda: current_llm.invoke(full_messages)
+                )
+                # M1 token ledger — site ``dispatch_heal_retry``: the W2
+                # heal-once RE-INVOKE of the primary dispatch (a
+                # DISTINCT emission point whose tokens are real cost).
+                record_llm_usage(
+                    response,
+                    instance_id=instance_id,
+                    site="dispatch_heal_retry",
                 )
             except ToolPairingInvalidError as _w2_second_exc:
                 # Second failure — give up. Raise the second
@@ -10310,6 +10389,13 @@ def create_agent_node(
                     None,
                     lambda: current_llm.invoke(compact_messages)
                 )
+                # M1 token ledger — site ``post_compaction``: the dispatch
+                # on the compacted payload.
+                record_llm_usage(
+                    response,
+                    instance_id=instance_id,
+                    site="post_compaction",
+                )
             except ToolPairingInvalidError as _w2_compact_pairing_exc:
                 # W2 reactive heal on the post-compaction payload —
                 # same heal-once retry contract as the primary dispatch
@@ -10338,6 +10424,14 @@ def create_agent_node(
                     response = await loop.run_in_executor(
                         None,
                         lambda: current_llm.invoke(compact_messages)
+                    )
+                    # M1 token ledger — site ``post_compaction_heal_retry``:
+                    # the W2 heal-once RE-INVOKE of the post-compaction
+                    # dispatch (a DISTINCT emission point).
+                    record_llm_usage(
+                        response,
+                        instance_id=instance_id,
+                        site="post_compaction_heal_retry",
                     )
                 except ToolPairingInvalidError as _w2_compact_second_exc:
                     # Second failure — raise the second exception
@@ -12546,6 +12640,13 @@ class WatchoverEvaluator:
                     ),
                     timeout=self._timeout_seconds,
                 )
+                # M1 token ledger — site ``watchover_check``: the
+                # per-tool-call Allowed/Deny judge.
+                record_llm_usage(
+                    response,
+                    instance_id=self._instance_id,
+                    site="watchover_check",
+                )
                 raw = extract_text_from_content(response.content)
                 parsed = self._parse_verdict(raw)
                 if parsed is None:
@@ -12669,6 +12770,13 @@ class WatchoverEvaluator:
             response = await asyncio.wait_for(
                 asyncio.to_thread(llm.invoke, summary_messages),
                 timeout=self._timeout_seconds,
+            )
+            # M1 token ledger — site ``watchover_snapshot``: the watcher
+            # snapshot regeneration.
+            record_llm_usage(
+                response,
+                instance_id=self._instance_id,
+                site="watchover_snapshot",
             )
             return extract_text_from_content(response.content)
         except Exception as exc:

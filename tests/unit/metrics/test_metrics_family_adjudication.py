@@ -485,22 +485,29 @@ def _closed_label_space(metrics: list[cm.Metric]) -> int:
 class TestTheAdjudicationTable:
     def test_every_catalog_family_carries_exactly_one_verdict(self) -> None:
         verdicts = adjudication.CATALOG_FAMILY_VERDICTS
-        assert len(verdicts) == 29
+        # RE-BASELINED 29 → 30 (learning-engine P3 T3.5, 2026-12-03): the
+        # program's SINGLE +1 (D2.14 / D5.13) — ``learning_engine_cost``,
+        # the M1 token ledger's pull-fed per-site family. A plain
+        # census-tracker update in its own revertable commit; a SECOND +1
+        # from any other phase would make this pin ambiguous.
+        assert len(verdicts) == 30
         expected = (
             {"F0.1", "F0.2", "F0.3", "F0.4"}
             | {f"F{n}" for n in range(1, 25)}
-            | {"decision_overlay"}
+            | {"decision_overlay", "learning_engine_cost"}
         )
         assert set(verdicts) == expected
         for family, (verdict, seam) in verdicts.items():
             assert verdict in adjudication.VALID_VERDICTS, family
             assert seam and seam.strip(), family
 
-    def test_the_binding_subset_is_nineteen_of_twenty_nine(self) -> None:
+    def test_the_binding_subset_is_twenty_of_thirty(self) -> None:
         verdicts = adjudication.CATALOG_FAMILY_VERDICTS
         full = [f for f, (v, _s) in verdicts.items() if v == "IN"]
         partial = [f for f, (v, _s) in verdicts.items() if v == "PARTIAL"]
-        assert len(full) == 13
+        # 13 → 14 IN (learning_engine_cost is IN: its one metric is
+        # registered AND pull-fed — nothing is OUT); PARTIAL stays 6.
+        assert len(full) == 14
         assert len(partial) == 6
         assert tuple(sorted(full + partial)) == tuple(sorted(adjudication.REGISTERED_FAMILIES))
 
@@ -1199,8 +1206,16 @@ class TestTheF24Family:
         }
     )
 
-    def test_the_measured_total_is_625_under_the_cap(self, monkeypatch) -> None:
-        """THE claim (D18 / B5) — 89 baseline + 536 measured = 625 ≤ 2000.
+    def test_the_measured_total_is_636_under_the_cap(self, monkeypatch) -> None:
+        """THE claim (D18 / B5) — 89 baseline + 547 measured = 636 ≤ 2000.
+
+        RE-BASELINED 625 → 636 (learning-engine P3 T3.5, 2026-12-03): the
+        program's single +1 family — ``learning_engine_cost``, registered
+        INSIDE the wiring package, so it IS in this helper's set (unlike
+        ``decision_overlay``). Its closed space is 11 sites × 1 counter =
+        11, the ZERO-HEADROOM band (``FAMILY_SERIES_BANDS``). This is the
+        conscious re-pin the paragraph below asks for; the method name
+        carries the new total (the honesty convention of the roster pin).
 
         THE CONVENTION IS EXPLICIT (D18's correction arc): the claim's
         helper measures the WIRING-registered families — the decision
@@ -1208,7 +1223,8 @@ class TestTheF24Family:
         ``daemon/services/decision/metrics.py`` and rides the pack's
         enforced cumulative instead: 89 + 813 + 134 = 1036 ≤ 2000,
         covered by ``test_the_cumulative_count_stays_inside_the_global_
-        cap``). 491 today (89 + 402) + 134 (F24) = 625.  The == pin is
+        cap``). 491 (89 + 402) + 134 (F24) = 625, + 11
+        (learning_engine_cost) = 636.  The == pin is
         the convention pin: a future family that moves the wiring
         closed space must consciously re-pin this number (the
         predicate-ledger discipline) — a silent drift REDs here.
@@ -1222,7 +1238,7 @@ class TestTheF24Family:
         and 625 on 2026-11-21 (v0.31.24 was staged in between), and under
         a synthetic HOME holding ONE release dir the UNFROZEN pin reads
         618 on the SAME tree — the pin was a host clock, not a
-        regression gate. Under the freeze all three read 625.
+        regression gate. Under the freeze all three read 625 (now 636).
         """
         version_metric = next(
             m for m in registry.registered_family_metrics() if "version" in m.label_keys
@@ -1246,11 +1262,156 @@ class TestTheF24Family:
         ]
         measured = _closed_label_space(wiring_metrics)
         total = adjudication.BASELINE_SERIES + measured
-        assert total == 625
+        assert total == 636
+        # The +11 is the learning-engine family's and nothing else's: the
+        # total without it is the previous pin, so a second silent +1
+        # cannot hide inside this number.
+        without = _closed_label_space(
+            [m for m in wiring_metrics if m.family != "learning_engine_cost"]
+        )
+        assert adjudication.BASELINE_SERIES + without == 625
         assert total <= adjudication.GLOBAL_SERIES_CAP
         # The freeze is cardinality-faithful: F21's release label still
         # contributes exactly the 10 series the claim counted.
         assert len(self.FROZEN_RELEASE_VERSIONS) == 10
+
+
+class TestTheLearningEngineCostFamily:
+    """The learning-engine cost family (the learning-engine P3 lane, T3.5).
+
+    The program's SINGLE +1 (D2.14 / D5.13) — registered INSIDE the
+    wiring package, so every generic pin above already covers it; this
+    class pins what is specific to the family: its spec, its ELEVEN-site
+    closed vocabulary (declared in the same change as its emitter —
+    AMD-14), its zero-headroom band, its roster row, and — R3.2's
+    dark-family trap — that its pull adapter is actually WIRED.
+    """
+
+    #: The §3.1 table's ELEVEN labels, in order — written out HERE, not
+    #: imported from the module, so a vocabulary edit in the module is
+    #: RED until this literal is consciously moved with it.
+    SITES = (
+        "dispatch",
+        "dispatch_heal_retry",
+        "post_compaction",
+        "post_compaction_heal_retry",
+        "pre_terminal_repair",
+        "summarizer_loop_repair",
+        "watchover_check",
+        "watchover_snapshot",
+        "summarizer_compaction",
+        "summarizer_symptom",
+        "skill_selector",
+    )
+
+    def _metric(self) -> cm.Metric:
+        return next(
+            m
+            for m in registry.registered_family_metrics()
+            if m.family == "learning_engine_cost"
+        )
+
+    def test_the_family_is_registered_with_its_spec(self) -> None:
+        spec = registry.registered_families()["learning_engine_cost"]
+        assert spec.cluster == "W5"  # mirrors decision_overlay (§8.1)
+        assert spec.verdict == "IN"
+        assert spec.metrics == ("ensemble_learning_engine_cost_tokens_total",)
+        verdict, seam = adjudication.CATALOG_FAMILY_VERDICTS["learning_engine_cost"]
+        assert verdict == "IN"
+        assert "learning_engine_cost.py" in seam and "lane_rollup" in seam
+        assert "learning_engine_cost" in adjudication.REGISTERED_FAMILIES
+
+    def test_the_metric_declares_the_eleven_site_vocabulary(self) -> None:
+        metric = self._metric()
+        assert metric.name == "ensemble_learning_engine_cost_tokens_total"
+        assert metric.kind == "counter"
+        assert metric.label_keys == ("site",)
+        assert tuple(sorted(metric.allowed_values["site"])) == tuple(sorted(self.SITES))
+        assert len(self.SITES) == 11 and len(set(self.SITES)) == 11
+        # The declaration and the emitter's own constant are ONE set.
+        from daemon.services.metrics_query.wiring import learning_engine_cost
+
+        assert tuple(sorted(learning_engine_cost.SITES)) == tuple(sorted(self.SITES))
+
+    def test_the_name_follows_the_kind_naming_rule(self) -> None:
+        """A counter carries ``_total``; the name matches ``^ensemble_[a-z0-9_]+$``."""
+        import re
+
+        metric = self._metric()
+        assert metric.name.endswith("_total")
+        assert re.fullmatch(r"ensemble_[a-z0-9_]+", metric.name)
+        assert metric.name.startswith("ensemble_learning_engine_cost_")
+        # Fence 6 — the family never claims an engine-prefixed name.
+        assert not metric.name.startswith("ensemble_engine_")
+
+    def test_the_help_text_carries_the_lower_bound_and_absent_never_zero(self) -> None:
+        metric = self._metric()
+        assert "LOWER BOUND" in metric.help
+        assert "ABSENT, never 0" in metric.help
+        assert "retention can lower it" in metric.help
+
+    def test_the_registration_is_am3_complete(self) -> None:
+        metric = self._metric()
+        assert metric.source_idiom == "registry"
+        assert metric.durability == "durable"
+        assert isinstance(metric.cardinality_weight, int) and metric.cardinality_weight >= 1
+
+    def test_the_band_is_eleven_zero_headroom(self) -> None:
+        assert adjudication.FAMILY_SERIES_BANDS["learning_engine_cost"] == 11
+        family_metrics = [
+            m for m in registry.registered_family_metrics() if m.family == "learning_engine_cost"
+        ]
+        assert _closed_label_space(family_metrics) == 11
+
+    def test_the_family_is_rostered_with_a_step_role(self) -> None:
+        from daemon.services.metrics_query.roster import (
+            CHART_ROLE_STEP,
+            roster_family_names,
+            roster_role_for,
+        )
+
+        assert roster_role_for(
+            "learning_engine_cost", "ensemble_learning_engine_cost_tokens_total"
+        ) == CHART_ROLE_STEP
+        assert "learning_engine_cost" in roster_family_names()
+        assert len(roster_family_names()) == 14
+        metric = self._metric()
+        assert metric.effective_chart_role() == CHART_ROLE_STEP
+        assert metric.is_chart_primary() is True
+
+    def test_the_family_is_wired_into_the_sampler(self) -> None:
+        """R3.2 — a registered family whose adapter is never wired renders
+        NO series (the dark-family trap). The adapter must be in the
+        sampler's stage-A list, registered under the family id."""
+        from daemon.services.metrics_query.wiring import learning_engine_cost
+        from daemon.services.metrics_query.wiring.registry import (
+            registered_pull_adapter_families,
+        )
+
+        assert "learning_engine_cost" in registered_pull_adapter_families()
+        assert any(
+            adapter is learning_engine_cost.adapt_learning_engine_cost
+            for adapter in registry.pull_adapters()
+        )
+
+    def test_no_engine_prefixed_family_is_registered(self) -> None:
+        """Fence 6 / AMD-1 (i) — the engine subsystem registers ZERO
+        ``ensemble_engine_*`` families, and P3 does not claim one.
+
+        THE POSITIVE CONTROL (the anti-hollow guard): the census is NOT
+        empty, and the family this lane added IS in it. Without it the
+        emptiness claim would be satisfied by a catalog that registered
+        nothing at all — an assertion that passes on an empty
+        collection.
+        """
+        names = {m.name for m in cm.registered_metrics()}
+        assert names, "the metrics catalog is EMPTY — the census is hollow"
+        assert "ensemble_learning_engine_cost_tokens_total" in names, (
+            "the learning-engine family is missing from the catalog — the "
+            "census below is not measuring the population it claims"
+        )
+        engine_named = sorted(n for n in names if n.startswith("ensemble_engine_"))
+        assert engine_named == [], engine_named
 
 
 class TestTheF24FamilyGate:

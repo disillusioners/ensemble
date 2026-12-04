@@ -5,8 +5,9 @@ chart-primary (series required) or stat-primary (current value only),
 and the plan pins the concrete subject set: the FR-C2 floor set
 **minus F2** (dropped by the value ruling AM-25 / LR-2) **plus** the
 four D5 partials that qualify (F7, F8, F18, F21) **plus F23** (the
-nest-anomaly family, the nest-anomaly-report lane 2026-11-05) =
-**13 families**.
+nest-anomaly family, the nest-anomaly-report lane 2026-11-05) **plus
+``learning_engine_cost``** (the learning-engine P3 lane, 2026-12-03 —
+the program's single family +1, D2.14) = **14 families**.
 
 This module is the roster's canonical home.  It is NOT a second family
 table for the door: the roster is a DECLARATION of the chart roles that
@@ -227,6 +228,19 @@ CHART_PRIMARY_ROSTER: tuple[RosterFamily, ...] = (
             ),
         ),
     ),
+    # learning_engine_cost — the learning-engine P3 lane (T3.5, 2026-12-03).
+    # The family's ONE member is rostered (AM-2c's general pin: "every
+    # registered metric of a roster family has a roster entry"). It is a
+    # stored-row counter, so it renders STEP (the F23 precedent); the
+    # label template is the closed ``site`` vocabulary (11 values).
+    RosterFamily(
+        "learning_engine_cost",
+        (
+            RosterSeries(
+                "ensemble_learning_engine_cost_tokens_total", CHART_ROLE_STEP, "{site}"
+            ),
+        ),
+    ),
 )
 
 #: The families that were dropped by the value ruling and are therefore
@@ -259,14 +273,15 @@ def roster_family_names() -> tuple[str, ...]:
 def assert_roster_is_well_formed() -> None:
     """Fail loud when the roster itself drifts (its own invariant).
 
-    * exactly the 13 chart-primary families;
+    * exactly the 14 chart-primary families (13 → 14 with
+      ``learning_engine_cost``, the learning-engine P3 lane's single +1);
     * F2 is absent;
     * every role is one of the two declared modes;
     * the family ids are unique.
     """
     names = roster_family_names()
-    if len(names) != 13:
-        raise ValueError(f"the chart-primary roster must carry 13 families; got {names}")
+    if len(names) != 14:
+        raise ValueError(f"the chart-primary roster must carry 14 families; got {names}")
     if len(set(names)) != len(names):
         raise ValueError(f"duplicate family in the chart-primary roster: {names}")
     for dropped in DROPPED_FAMILIES:

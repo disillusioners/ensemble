@@ -5475,6 +5475,26 @@ async def lifespan(app: FastAPI):
     except Exception as _tu_exc:  # noqa: BLE001 — shutdown must never fail
         logger.warning("tool-usage flusher drain failed: %s", _tu_exc)
 
+    # --- M1 token-ledger sink drain (learning-engine P3 / T3.2, D3.3 B-C) ---
+    # The drainer's final flush → bounded 5 s join → drop-and-count. It
+    # runs BEFORE ``manager.shutdown()`` (which disposes the DB pools
+    # the drainer writes through). A never-armed sink is a no-op; a
+    # failure is contained — shutdown keeps going. The import is local
+    # (the learning-engine package is not on api.py's module-level
+    # import list).
+    try:
+        from daemon.services.learning_engine.m1_sink import (
+            stop as _m1_sink_stop,
+        )
+
+        _m1_counts = await _m1_sink_stop()
+        logger.info(
+            "M1 token-ledger sink shutdown counters: %s",
+            _m1_counts,
+        )
+    except Exception as _m1_exc:  # noqa: BLE001 — shutdown must never fail
+        logger.warning("M1 token-ledger sink stop failed: %s", _m1_exc)
+
     # Call manager shutdown for graceful shutdown
     await manager.shutdown()
 

@@ -21,9 +21,9 @@ in the WORKTREE `/home/nea/ensemble-src-wt-learning-engine` @ `4bf02c122a9` (ori
 REVISION 2 said "the 503 `AUTH_NOT_CONFIGURED` gate is **UNREACHABLE**". **That inference was
 inverted.** The same-block fact is right; the conclusion drawn from it is wrong.
 
-- `daemon/api.py:7263` — `api_router.include_router(metrics_router)` is **UNCONDITIONAL** (no
+- `daemon/api.py:7267` — `api_router.include_router(metrics_router)` is **UNCONDITIONAL** (no
   `if auth_enabled:` guard) (verified).
-- `app.state.auth_config` has exactly **two** assignment sites — `api.py:7140` (inside
+- `app.state.auth_config` has exactly **two** assignment sites — `api.py:7144` (inside
   `if auth_enabled:`) and `api.py:3828` (lifespan, `if config.auth.enabled:`) (verified). In the
   **auth-OFF posture neither runs**, so `auth_config` is unset.
 - `daemon/routers/metrics.py:139-155` — `_require_auth_on`: `cfg = getattr(..., "auth_config",
@@ -239,9 +239,9 @@ different number that happens to coincide. Do not conflate them.
 
 | Claim | Verdict | Anchor |
 |---|---|---|
-| `include_router(metrics_router)` unconditional | **CONFIRMED** | `daemon/api.py:7263` |
+| `include_router(metrics_router)` unconditional | **CONFIRMED** | `daemon/api.py:7267` |
 | `_require_auth_on` raises 503 on `cfg is None` | **CONFIRMED** | `daemon/routers/metrics.py:139-155` |
-| `auth_config` has exactly 2 assignment sites, both auth-guarded | **CONFIRMED** | `daemon/api.py:7140`, `:3828` |
+| `auth_config` has exactly 2 assignment sites, both auth-guarded | **CONFIRMED** | `daemon/api.py:7144`, `:3828` |
 | `stage.sh` derives the tool-usage payload, rc 78 on missing inputs | **CONFIRMED** | `scripts/upgrade/stage.sh:503-539` (`:512`, `:525`, `:529`, `:535`) |
 | `provider.census_enabled` reads through `CensusSampler.gated` | **CONFIRMED** | `daemon/services/metrics_query/provider.py:119-132` |
 | Live `releases/v0.32.5/tool-usage-artifacts/` exists | **CONFIRMED** (directory listing) | `/home/nea/agents-ensemble/releases/v0.32.5/tool-usage-artifacts/` |

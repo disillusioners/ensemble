@@ -707,7 +707,13 @@ class TestManagedKeysConsistency:
         # below subsumes the count, but the count is retained as a
         # quick sanity check. Pin is now a full key-set pin (review
         # MINOR-4), not just a count.
-        assert len(MANAGED_KEYS) == 26
+        # RE-BASELINED 26 → 27 (learning-engine P3 T3.4, 2026-12-03): ONE
+        # new config-backed ManagedKeySpec —
+        # limits.learning_engine_token_budget_per_batch (the per-batch
+        # token budget; default 0 = UNARMED; read LIVE at every consumer
+        # gate, so requires_restart=False — the metrics_cardinality_cap
+        # pattern). Plain registry-tracker update.
+        assert len(MANAGED_KEYS) == 27
         EXPECTED_MANAGED_KEYS = frozenset({
             "decision_global_enabled",
             "decision_seam_snapshot_l3_selection_enabled",
@@ -718,6 +724,7 @@ class TestManagedKeysConsistency:
             "limits.checkpoint_pool_timeout_s",
             "limits.instance_cache_max_entries",
             "limits.instance_cache_ttl_hours",
+            "limits.learning_engine_token_budget_per_batch",
             "limits.llm_concurrency",
             "limits.manager_pool_size",
             "limits.metrics_cardinality_cap",

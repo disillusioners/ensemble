@@ -19,6 +19,10 @@ THE CLUSTERS
 * **W5** — F24 (the tool-usage family — one WRITE-TIME counter the
   phase-1 observation tap feeds through ``w5``'s registered sink;
   NO pull adapter — stat-primary)
+* **learning_engine_cost** (cluster W5, the learning-engine P3 lane)
+  — the M1 token ledger's GLOBAL per-site token sum, read by ONE pull
+  adapter over the lane rollup (``learning_engine_cost.py``); the
+  program's single family +1 (D2.14)
 
 F2 is NOT here (the value ruling, AM-25 / LR-2) and neither are the F21
 phase families (AD4(b) / D-4).
@@ -53,6 +57,9 @@ from daemon.services.metrics_query.wiring.sources import (
     unbind_sources,
 )
 from daemon.services.metrics_query.wiring import vocab  # noqa: F401  (the vocab surface)
+from daemon.services.metrics_query.wiring.learning_engine_cost import (
+    register_learning_engine_adapters,
+)
 from daemon.services.metrics_query.wiring.w1 import register_w1_adapters
 from daemon.services.metrics_query.wiring.w2 import register_w2_adapters
 from daemon.services.metrics_query.wiring.w3 import register_w3_adapters
@@ -64,6 +71,10 @@ register_w2_adapters()
 register_w3_adapters()
 register_w4_adapters()
 register_w5_adapters()
+# The learning-engine cost family (P3 T3.5) — the program's single +1
+# (D2.14). Imported and wired HERE like every other cluster; the module
+# registers its ONE metric at import and its pull adapter right below.
+register_learning_engine_adapters()
 
 
 def default_adapters() -> tuple[PullAdapter, ...]:

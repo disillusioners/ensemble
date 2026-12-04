@@ -4810,6 +4810,25 @@ class ContextCompactor:
             timeout=inner_cap,
         )
 
+        # M1 token ledger (learning-engine P3 / T3.2) — site
+        # ``summarizer_compaction``. The sink sits at the AIMessage
+        # RECEPTION POINT (the first line that READS the message); the
+        # model call itself is inside the ``_invoke_summarizer_llm``
+        # wrapper, which can never see the message object.
+        #
+        # The import is LOCAL (a module-level ``from .services...``
+        # would deadlock at module load: ``daemon.services.__init__``
+        # eagerly re-exports ``instance_lifecycle``, which imports
+        # ``ContextCompactor`` from THIS module — see the cycle note at
+        # the top of this file).
+        from .services.learning_engine.m1_sink import record_llm_usage
+
+        record_llm_usage(
+            response,
+            instance_id=context.instance_id or None,
+            site="summarizer_compaction",
+        )
+
         content = response.content
         return _extract_text_from_content(content)
     

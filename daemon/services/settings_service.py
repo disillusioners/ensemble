@@ -77,7 +77,8 @@ v1.2 (2026-10-28): adds ``limits.manager_pool_size`` (devops
 incident fix item #7 — manager-engine pool_size). CENSUS CORRECTION:
 the prose counts here had gone stale in the parent (said SIX while
 the checkpoint A4 pair had already landed → 8); with this key the
-registry carries NINE managed keys. ``len(MANAGED_KEYS)`` is the
+registry carried NINE managed keys AT v1.2 — it carries TWENTY-SEVEN
+today (v1.5, learning-engine P3 T3.4/T3.7, 2026-12-03). ``len(MANAGED_KEYS)`` is the
 authoritative census; this prose is history, not truth.
 
 v1.3 (2026-10-29, metrics-collection P0): adds the SEVEN metrics
@@ -87,8 +88,10 @@ knobs (``limits.metrics_enabled`` / ``limits.metrics_listener_port`` /
 / ``limits.metrics_textfile_dir`` / ``limits.metrics_cardinality_cap``);
 v1.4 (2026-11-09, decision-module P1) adds the THREE decision switches
 (``decision_global_enabled`` / ``decision_seam_snapshot_l3_selection_enabled``
-/ ``decision_seam_snapshot_l3_selection_stage``) — the registry now
-carries EIGHTEEN entries (rogue-containment rider (d) retired limits.metrics_listener_port). ``len(MANAGED_KEYS)`` is
+/ ``decision_seam_snapshot_l3_selection_stage``) — the registry carried
+EIGHTEEN entries at v1.4 (rogue-containment rider (d) retired limits.metrics_listener_port) and
+carries TWENTY-SEVEN today (v1.5, learning-engine P3 T3.4/T3.7, 2026-12-03:
+``limits.learning_engine_token_budget_per_batch``). ``len(MANAGED_KEYS)`` is
 the authoritative census; this prose is history, not truth.
 """
 
@@ -223,7 +226,7 @@ class ManagedKeySpec:
 #: ``limits.manager_pool_size`` (devops incident fix item #7), the
 #: SEVEN metrics-collection knobs (metrics-collection P0, 2026-10-29)
 #: and the THREE decision-module switches (decision-module P1,
-#: 2026-11-09) — the registry now carries NINETEEN entries (rogue-containment rider (d) retired limits.metrics_listener_port; the wedge-notice emission kill-switch (wake-path S4) is the 19th and is DB/ENV-ONLY — config_path is None, no backing Config field). Adding keys
+#: 2026-11-09) — the registry now carries TWENTY-SEVEN entries (rogue-containment rider (d) retired limits.metrics_listener_port; the wedge-notice emission kill-switch (wake-path S4) is DB/ENV-ONLY — config_path is None, no backing Config field; v1.5, learning-engine P3 T3.4, 2026-12-03, adds ``limits.learning_engine_token_budget_per_batch`` as the 27th). Adding keys
 #: later is a registry entry + nothing else (the ladder, CRUD, API and
 #: FE render generically off the registry); ``len(MANAGED_KEYS)`` is
 #: the authoritative census.
@@ -718,6 +721,33 @@ MANAGED_KEYS: dict[str, ManagedKeySpec] = {
             "precedence: DB override > env var "
             "LIMITS_METRICS_CARDINALITY_CAP > config.yaml literal > "
             "default."
+        ),
+    ),
+    # ── Learning-engine Phase 3 (T3.4, D3.6) — the per-batch token budget ──
+    # Shaped on the sibling above (int, default, ge/le, requires_restart,
+    # sensitive, dotted config_path). default=0 is UNARMED (D3.6) and
+    # mirrors LimitsConfig.learning_engine_token_budget_per_batch
+    # Field(default=0, ge=0). requires_restart=False because the consumer
+    # reads the DB tier LIVE at every gate (threshold.read_threshold —
+    # the read_gate_switches shape), never the boot-applied field.
+    "limits.learning_engine_token_budget_per_batch": ManagedKeySpec(
+        key="limits.learning_engine_token_budget_per_batch",
+        config_path="limits.learning_engine_token_budget_per_batch",
+        env_var="",  # NO env tier (DB-only: the gate reads the DB tier only)
+        value_type="int",
+        # Mirrors LimitsConfig.learning_engine_token_budget_per_batch
+        # Field(default=0, ge=0).
+        default=0,
+        ge=0,
+        requires_restart=False,
+        sensitive=False,
+        description=(
+            # The plan's docstring text, VERBATIM (phase3-plan.md D3.6) —
+            # the Field description carries the same literal.
+            "Per-batch token budget for the learning engine's consumer. 0 = UNARMED: the engine measures and publishes tokens but never throttles. A positive value is the ceiling on the PREDICTED token count for one batch: at or above it, the batch is ESCALATED (delivered un-throttled) instead of auto-implemented. Autonomy is throttled; delivery is never."
+            " Read LIVE at every consumer gate — takes effect WITHOUT a "
+            "restart. DB-only: read via a per-call get_overrides() against "
+            "the DB tier (env_var/config.yaml are NOT consulted by the gate)."
         ),
     ),
     # ── Decision Module (P1, shadow-only) ─────────────────────────────

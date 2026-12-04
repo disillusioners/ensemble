@@ -86,7 +86,7 @@ sink. The plan MUST NOT spend a settings flip on the publish path.
 
 ## 3. AUTH — THE "TWO-SWITCH PACKAGE" WAS AN ARTIFACT OF A FALSE HOUSE NOTE
 
-- The 503 `AUTH_NOT_CONFIGURED` gate is **UNREACHABLE**: `daemon/api.py:7134-7140` installs the
+- The 503 `AUTH_NOT_CONFIGURED` gate is **UNREACHABLE**: `daemon/api.py:7138-7144` installs the
   middleware **AND** sets `app.state.auth_config` **in the same block** (verified).
 - The release `config.yaml` says `auth: enabled: false`, but `AuthConfig` is `BaseSettings` with
   `env_prefix="ENSEMBLE_AUTH_"` and **THE ENV TIER WINS** (verified on the live pid's environ:
@@ -180,7 +180,7 @@ constant** (`child_report_check`). The plan must reconcile 9 / 13 / ~16 explicit
 | # | Budget | Where | What survives | What is LOST |
 |---|---|---|---|---|
 | 1 | `POK_BLOCK_MAX_CHARS` 2,900 + `POK_BLOCK_MAX_ENTRIES` 8 (+ curated 2, pinned 2) | POK admission | omitted COUNT + `visible_total` | **WHICH budget cut a row; the excluded slugs** |
-| 2 | `max_inject_skills=2` (`daemon/config.py:6734` — verified) | skill search | the drop happens INSIDE the search (`skill_search_service.py:1691`) and never reaches the injector | — (the skills carrier is **UNBOUNDED IN BYTES** once selected) |
+| 2 | `max_inject_skills=2` (`daemon/config.py:6735` — verified) | skill search | the drop happens INSIDE the search (`skill_search_service.py:1691`) and never reaches the injector | — (the skills carrier is **UNBOUNDED IN BYTES** once selected) |
 | 3 | blueprint `SCOPE_TAU` 0.70 + `BUDGET_TOKENS_CL100K` 2338 + `max_results` 5 | blueprint scoping | observable ONLY AS PROSE ("{retained} of {total} sections retained") | `ScopeOutcome.detail` — `retained_trimmable_paragraphs`, `area_paragraphs`, `scoped_chars`, the fired rule — COMPUTED AND DISCARDED |
 | 4 | `POK_METADATA_SECTION_CAP_CHARS` 16,384 + key cap 2,000 | metadata | the shed COUNT (`_omitted_metadata_keys`) | the shed ORDER. The constant's NAME is a historical artifact (no second 16,384 budget) |
 | 5 | `_CRITICAL_NOTES_DEFAULT_SECTION_CHAR_CAP` 12,000 + `tail_cap` 6 (`daemon/services/context_messages.py:868` — verified) | critical notes | the dropped COUNT is **in-band** — the best of the six | which keys |
@@ -270,7 +270,7 @@ that the engine does NOT drop `instance_id` at its own ledger boundary.
 | `adapt_f23` pull shape (`.set(value, **labels)`) | **CONFIRMED** | `daemon/services/metrics_query/wiring/w4.py:260-310` |
 | Roster = one `chart_role=` kwarg + one row, no door/FE edit | **CONFIRMED** | `daemon/services/metrics_query/roster.py:14-15` |
 | `decision_overlay` registers through the same registrar | **CONFIRMED** | `daemon/services/decision/metrics.py:219`, `:241`, `:263` |
-| Auth middleware + `app.state.auth_config` set in the same block | **CONFIRMED** | `daemon/api.py:7134-7140` |
+| Auth middleware + `app.state.auth_config` set in the same block | **CONFIRMED** | `daemon/api.py:7138-7144` |
 | `make_retrieval_recorder` has NO instance parameter | **CONFIRMED** | `daemon/services/pok_injection.py:645-652` |
 | `admit_view` has no instance/turn/task parameter | **CONFIRMED** | `daemon/services/pok_injection.py:318-329` |
 | Both POK seams already hold `instance_id` | **CONFIRMED** | `daemon/services/pok_context.py:118`, `daemon/services/pok_ari_seam.py:107` |
@@ -284,7 +284,7 @@ that the engine does NOT drop `instance_id` at its own ledger boundary.
 | 13 `CONTEXT_KIND_*` constants; `child_report_check` at `:205` | **CONFIRMED** | `daemon/services/context_messages.py:131-246` |
 | `SNAPSHOT_DIGEST_INJECTION_CEILING_TOKENS = 25_000` | **CONFIRMED** | `daemon/services/context_messages.py:269` |
 | `_CRITICAL_NOTES_DEFAULT_SECTION_CHAR_CAP = 12000` | **CONFIRMED** | `daemon/services/context_messages.py:868` |
-| `max_inject_skills` default 2 | **CONFIRMED** | `daemon/config.py:6734` |
+| `max_inject_skills` default 2 | **CONFIRMED** | `daemon/config.py:6735` |
 | `instance_messaging` POK injection flag write | **CONFIRMED** | `daemon/services/instance_messaging.py:5423` region |
 | `engine_runs` has `host_pid` (13-col shape) | **CONFIRMED** | `daemon/repositories/engine/models.py:421` (plus `:339-420`) |
 | tool-usage tap resolves `instance_id` then drops it at the ledger boundary | **CONFIRMED** | `daemon/services/tool_usage_observation.py:466-478`, `:268`, `:271` |

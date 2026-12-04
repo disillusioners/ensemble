@@ -71,9 +71,9 @@ Three consequences this registry exists to enforce:
 
 | # | Instance | Declared at | Read site(s) | Reachable? | Observed default | PROVISIONAL subtype | Fix class | Confidence |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `pok_gate.semantic_enforcement` | `daemon/services/settings_service.py:813` | `daemon/tools/pok.py:237` → `:1544` → `:957`; `daemon/services/pok_service.py:844` | **YES** (branch reached, value load-bearing) | `False` (registry default; DB-only, no env tier) | **S-OFF** | flip a DB row (`settings:write`) | HIGH |
+| 1 | `pok_gate.semantic_enforcement` | `daemon/services/settings_service.py:812` | `daemon/tools/pok.py:237` → `:1544` → `:957`; `daemon/services/pok_service.py:844` | **YES** (branch reached, value load-bearing) | `False` (registry default; DB-only, no env tier) | **S-OFF** | flip a DB row (`settings:write`) | HIGH |
 | 2 | `limits.metrics_enabled` | `daemon/services/settings_service.py:550` | `daemon/services/metrics_census.py:355-363` (`:363`); `daemon/services/metrics_listener.py:482-493` (`:497`); `daemon/services/metrics_query/wiring/w5.py:205` | YES for **collection**, never for the door | `False` = the UNOVERRIDDEN default (probe finding, relayed) | **S-OFF** | flip a key — but it is NOT a door flip | HIGH (mechanism) |
-| 3 | skill-keeper lacks `skill_injection` ⇒ "the A/B strategy is unreachable" | `agents/skill-keeper/meta.json` (no `skill_injection` key) | `daemon/tools/skill_evolution_tools.py:113` → `daemon/manager.py:8977` → `daemon/services/skill_job_dispatcher.py:255` | **YES** — the A/B paths exist; the **gate** is the Tier-3 lane kill-switch | `evolution_lane_enabled=False` (`daemon/config.py:6819`) | **S-OFF** (re-typed) — the stated MECHANISM is refuted; the historical claim is unexplained in code | flip the lane switch (operator decision) | MEDIUM |
+| 3 | skill-keeper lacks `skill_injection` ⇒ "the A/B strategy is unreachable" | `agents/skill-keeper/meta.json` (no `skill_injection` key) | `daemon/tools/skill_evolution_tools.py:113` → `daemon/manager.py:8977` → `daemon/services/skill_job_dispatcher.py:255` | **YES** — the A/B paths exist; the **gate** is the Tier-3 lane kill-switch | `evolution_lane_enabled=False` (`daemon/config.py:6820`) | **S-OFF** (re-typed) — the stated MECHANISM is refuted; the historical claim is unexplained in code | flip the lane switch (operator decision) | MEDIUM |
 | 4 | POK embedding mint hook | `daemon/services/pok_service.py:1498` | **none** — zero callers | **NO** | n/a (not a switch) | **S-UNCALLED** | wire a caller **or** retire with disclosure | HIGH |
 | 5 | `last_verified` refreshed by a no-op echo | `daemon/repositories/pok/models.py:375` | writers: `daemon/repositories/pok/repository.py:1034` (echo) and `:936` (merge verdict only) | YES (real input, decorative signal) | n/a | **S-DEGENERATE** | change the signal — **NOT a flip** | HIGH |
 | 6 | tool-usage artifacts | `scripts/upgrade/stage.sh:503` | `daemon/services/tool_usage_digest.py:107` / `:272` / `:375` | YES (payload ships and is read) | `tool-weights.json` = `{}` | **S-SET-BUT-SOURCELESS** (weights leg only) | fix the **producer** of the weights artifact | HIGH |
@@ -86,7 +86,7 @@ Three consequences this registry exists to enforce:
 
 ### 4.1 `pok_gate.semantic_enforcement` — PROVISIONAL **S-OFF** → **CONFIRMED S-OFF**
 
-**Declared at:** `daemon/services/settings_service.py:813` (`ManagedKeySpec`). `config_path=None`
+**Declared at:** `daemon/services/settings_service.py:812` (`ManagedKeySpec`). `config_path=None`
 (DB-ONLY), `env_var=""` (the env tier is skipped for an empty `env_var`), `default=False`,
 `requires_restart=False`, `sensitive=False`.
 
@@ -114,7 +114,7 @@ The gate slot itself is reached on the write path: `pok_service.py:596` calls `_
 supersede (`:611`). The pure no-op echo is therefore **never judged** — a fact re-stated
 identically bypasses the judge entirely (see §4.5).
 
-**Observed default:** `False`. The registry default (`settings_service.py:818`) and the read are
+**Observed default:** `False`. The registry default (`settings_service.py:817`) and the read are
 both DB-only; a missing row reads as the registry default.
 
 **PROVISIONAL subtype: S-OFF.** **Confidence: HIGH.** The subtype does **not** flip to
@@ -208,9 +208,9 @@ family that ANDs the global gate).
 
 **NOT verified:** the live effective value (probe finding, relayed); the 21/37 live count; the
 auth posture — the 503 path is **reachable** and is the designed fail-closed contract for the
-auth-OFF posture (errata E1: `daemon/api.py:7263` includes the metrics router unconditionally,
+auth-OFF posture (errata E1: `daemon/api.py:7267` includes the metrics router unconditionally,
 `daemon/routers/metrics.py:139-155` raises 503 when `auth_config` is unset, and `auth_config` has
-exactly two assignment sites — `daemon/api.py:7140` and `:3828` — both auth-guarded). On live,
+exactly two assignment sites — `daemon/api.py:7144` and `:3828` — both auth-guarded). On live,
 `ENSEMBLE_AUTH_ENABLED=true` is present in the env tier (probe finding, relayed), so the door
 answers 200/401/302 and never 503.
 
@@ -254,7 +254,7 @@ key ⇒ it resolves `False`. That fact is real.
 (`daemon/manager.py:8977`) → `is_evolution_lane_enabled(configured_default)`
 (`daemon/services/skill_job_dispatcher.py:255`) → env `ENSEMBLE_SKILL_EVOLUTION_ENABLED`
 (`daemon/services/skill_job_dispatcher.py:222`) else config
-`SkillEvolutionConfig.evolution_lane_enabled` (`daemon/config.py:6819`, **default `False`**).
+`SkillEvolutionConfig.evolution_lane_enabled` (`daemon/config.py:6820`, **default `False`**).
 When the lane is closed the tool returns a refusal envelope
 (`daemon/tools/skill_evolution_tools.py:108-111`, `:442-444`).
 

@@ -1583,6 +1583,20 @@ class SkillSearchService:
                 ),
                 failover_config,
             )
+            # M1 token ledger (learning-engine P3 / T3.2) — site
+            # ``skill_selector``: the RAW-SDK skill-selection call (the
+            # sink's dual reader reads ``response.usage.*`` here, NOT
+            # ``usage_metadata``). The sink sits where the response is
+            # RECEIVED. There is no instance context on this path, so
+            # the row carries a NULL ``instance_id`` — RECORDED, never
+            # skipped. The TEST-ONLY branch below has NO sink.
+            from .learning_engine.m1_sink import record_llm_usage
+
+            record_llm_usage(
+                response,
+                instance_id=None,
+                site="skill_selector",
+            )
         else:
             # Test path: a ``MagicMock`` client was injected — bypass
             # the facade entirely. The injection pattern is preserved

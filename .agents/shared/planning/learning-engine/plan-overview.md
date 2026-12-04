@@ -141,7 +141,7 @@ stale-snapshot-survives-restart) and the rule it names.
 
 **TWO SUBJECTS, NOT ONE PREDICATE.** **(1) ENGINE liveness** reads the engine's **own** substrate —
 `engine_runs` freshness + outcome, through the **already-shipped** `GET /api/engine/jobs/{job_id}`
-(`daemon/routers/engine.py:270-329`, mounted `daemon/api.py:7334-7336` — the import + `api_router.include_router(engine_router)`); that ledger is the **RECEIPT** and
+(`daemon/routers/engine.py:270-329`, mounted `daemon/api.py:7338-7340` — the import + `api_router.include_router(engine_router)`); that ledger is the **RECEIPT** and
 exists for exactly this. **(2) INSTANCE/MISSION liveness** reads the `instances` row's status + the mission's
 own state. **The front-door rule scopes to (2).** Without the non-substitution clause a fresh `engine_runs` row
 masks a **PAUSED** consumer — the watchdog defect reborn.
@@ -406,6 +406,28 @@ instance attribution (P4 D4.5) · the live probe to discriminate instance 3's tw
 actions · the `UNCLASSIFIED` subtype escape hatch (P1 D1.18) · and **`self-audit-02` / `self-audit-03`,
 which could NOT be resolved** — five `pok_query` attempts returned `self-audit-01`, `staleness-01`,
 `admission-01` and two unrelated rows; **no body is asserted** for 02/03.
+
+
+**A CODE-POINTER GATE — ROUTED FOLLOW-UP (proposed 2026-12-04; NOT built; the evidence is the instrument's own regex).** `scripts/audit/plan_pointer_check.py`'s
+`POINTER_RE` matches only `<file>.md:<line> — "<quote>"` — **the file group REQUIRES the `.md` suffix**, so **plan→CODE citations are never matched** by the
+current gate; a plan→code `daemon/x.py:123 — "..."` pointer is invisible to it. The developer's premise was confirmed against the instrument's
+own regex, and the fix would be **one alternation on that group**.
+
+**Proposed design (a report, not a blocker, in its first form):** extend the file group to `[\w.\-/]+\.(?:md|py|sql|sh)` and assert, for a CODE
+target, that the cited line (or a small window) still contains the quoted text — **symbol-anchored, never line-anchored**: a plan's code citation is
+worthless as a bare number (site 9's `:4813` became `:4832` the moment the phase's own sink landed).
+
+**The false-positive profile (why it must be staged, not shipped as a hard gate):** (1) code drifts constantly — an unrelated PR moves a line and
+every plan citing it goes red; (2) a plan's quote is usually a PARAPHRASE, not the code's verbatim text, so a quote-equality assertion fails on wording
+alone; (3) multi-line and reformatted code break single-line equality; (4) **the phase's OWN in-flight edits move the target while the plan is being
+written** — the gate would red on the very lane doing the work; (5) generated, vendored and migration files move on their own cadence; (6) a typo'd
+or renamed file is indistinguishable from a moved one.
+
+**Recommended shape:** a **soft NEEDS-REVIEW signal**, not a FAIL — record the plan set's **AS-OF commit** per document (the mechanism Phase 1
+already uses for its equality pin), compute per-citation drift since that commit, and report `HOLD` / `MOVED` / `STALE` with the quote's new location
+when content search can find it; only a citation whose target file was **deleted or renamed** is a hard FAIL. **A gate that cries wolf gets disabled** —
+so the first version must REPORT, not block, and must be measured against the plan set's real citation corpus (how many citations move per unrelated
+PR) before it is ever allowed to fail a lane.
 
 ---
 
