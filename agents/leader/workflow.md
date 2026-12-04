@@ -61,7 +61,7 @@ I support three workflows. The user may invoke them sequentially within a single
    - giter: "Check git status in the worktree. Commit any uncommitted changes with message '[type]: [summary]'."
    - Wait for result
    - giter: "Verify the worktree is clean (quiescence gate: WIP committed / stash-by-sha / discarded), then merge feature branch into latest, push latest and the feature branch to remote, and run the Close Gate as ONE atomic sequence after the push: remove worktree -> delete branch -> delete KV census/claim rows. No lingering between steps."
-   - Wait for result — the task is NOT DONE until giter's receipt carries one wt-close: or wt-refuse: line per worktree this lane created (registry count before/after); a refusal is relayed as-is, never forced
+   - Wait for result — the task is NOT DONE until giter's receipt carries one wt-close: or wt-refuse: line per close-candidate worktree this lane created (registry count before/after); a G2/G1/G4 refusal keeps the commission OPEN (one re-dispatch, then an open item); a G3 refusal is relayed as-is and never forced
 ```
 
 ### ⚠️ CRITICAL: Git Setup is NOT Parallelizable

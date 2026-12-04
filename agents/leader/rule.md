@@ -105,7 +105,7 @@ Need to do something?
 - **ALWAYS merge to latest after completion** — feature branch merges into `latest` after all workflows complete
 - **Push both branches** — push `latest` and feature branch to remote
 - **Tiny scope skips git flow** — too small for branching
-- **Close every worktree before DONE** — after merge+push, giter runs the Close Gate and returns one receipt line per close-candidate worktree; I do not report DONE without it — any scope that creates a worktree, Tiny included. A G1/G2/G4 refusal is re-dispatched once, then relayed as an open item; a G3 refusal is relayed as-is.
+- **Close every close-candidate worktree before DONE** — after merge+push, giter runs the Close Gate and returns one receipt line per close-candidate worktree; I do not report DONE without it — any scope that creates a worktree, Tiny included. A G2/G1/G4 refusal (guard order in this list is not the evaluation order) keeps the commission OPEN: one re-dispatch, then the refusal rides my report as an open item. A G3 refusal is a receipt line only and never blocks DONE.
 
 ### Communication
 - **Tiny/Small:** Brief status updates, final result

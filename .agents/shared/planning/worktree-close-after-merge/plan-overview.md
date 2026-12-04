@@ -4,10 +4,10 @@ STAGE ONLY — no promote.
 
 ## Objectives
 
-- A task worktree is a scoped resource with a stated end: the lane that created it closes it in the same commission, right after the merge is VERIFIED. Any scope, Tiny included.
+- A task worktree is a scoped resource with a stated end: the lane that created it closes it in the same commission, right after the lane's landing sequence (merge, push, and any stage the lane requires) is complete. Any scope, Tiny included.
 - Close is a GATE, not a hint. Four guards — G1 MERGED, G2 CLEAN, G3 OURS+UNPROTECTED, G4 UNOCCUPIED — must ALL hold; otherwise the tree is refused, not forced.
 - Every close AND every refusal produces one receipt line per tree. No silent deletes, no silent leftovers.
-- DONE means every worktree this lane created appears in the final report as a `wt-close:` or `wt-refuse:` line.
+- DONE means every CLOSE-CANDIDATE worktree this lane created (every tree except the G3-protected classes) appears in the final report as a `wt-close:` or `wt-refuse:` line.
 
 ## Scope
 
@@ -28,11 +28,11 @@ Phase 1 found NO sonic role has a single teardown verb — sonic-developer creat
 
 - **Phase 1 — read-only audit.** Done; findings above.
 - **Phase 2 — implementation (this commission).** Prompt edits landed by three sibling lanes (12 files under `agents/`), then the prompt-artifact seal re-pin and the house pin gates. Deliverables: the 12 prompt files, re-pinned `agents/.prompt-artifacts.sha256` (217 rows), this plan and `lifecycle-spec.md`.
-- **Landings.** `03111ecfa` (round 1) + `ba64d3da6` (amendment round) + `86cc63fca` (the REVIEW round — "fix(agents): Close Gate v3 — push-before-close, evaluation order, report-only reconcile, receipt exactness, boundary-anchored G4 (ENSEMBLE-49 review+test round)") are committed. The FOURTH landing is this safety-wording round — subject "fix(agents): sonic-leader close-candidate wording + receipt token backticks (ENSEMBLE-49)" — produced by the commit lane on top of `86cc63fca`; its sha does not exist yet and is recorded by the commit lane / `git log` — this lane does NOT commit. **AC6 = PASS** (landings 1-3 are landed; the fourth landing is the commit lane's, pathspec-limited). **AC1 = 17 paths** (unchanged): 12 prompt files + `agents/.prompt-artifacts.sha256` + these 2 planning docs + the 2 tester evidence files — this round adds no new paths.
+- **Landings.** `03111ecfa` (round 1) + `ba64d3da6` (amendment round) + `86cc63fca` (the REVIEW round — "fix(agents): Close Gate v3 — push-before-close, evaluation order, report-only reconcile, receipt exactness, boundary-anchored G4 (ENSEMBLE-49 review+test round)") + `47a4d69bd` (the FOURTH landing — "fix(agents): sonic-leader close-candidate wording + receipt token backticks (ENSEMBLE-49)") are committed. The FIFTH landing is this review-round-2 / Close Gate v4 round — subject "fix(agents): Close Gate v4 — lane-agnostic ORDER, pinned realpath, unified refusal policy across teams (ENSEMBLE-49 review round 2)" — produced by the commit lane on top of `47a4d69bd`; its sha does not exist yet and is recorded by the commit lane / `git log` — this lane does NOT commit. **AC6 = PENDING** (landings 1-4 are landed; the fifth landing is the commit lane's, pathspec-limited). **AC1 = 17 paths** (unchanged): 12 prompt files + `agents/.prompt-artifacts.sha256` + these 2 planning docs + the 2 tester evidence files — this round adds no new paths.
 - **Staging only.** STAGE ONLY — no promote.
 
 ## Risks
 
-- **Token cost of the prompt additions.** The canonical Close Gate paragraph is ~3.6 KB (3654 bytes, 11 lines, v3) and is inserted once per owning role, not per rule — it appears in exactly two files (giter + sonic-developer workflows).
-- **Two-copy drift risk.** The paragraph exists in two files, so the two copies could diverge. Mitigated by the AC5 byte-identity proof: both copies == canonical, sha256 `b4187cba9510aaa1e5cc9d73c8e1fdebddb5db3d2e2a95d021d61ce1ac97eb3a` (3654 bytes, 11 lines, v3). Lineage: v3 `b4187cba…` (3654 B) ← v2 `02386b9f21123f366d206565a3c420728299306f096f477b41b3a69b804c7928` (2321 B) ← v1 `33c4fc28673677c149f000d1f2d7b47544d5457daf567a7a7713d87719421ce5` (1973 B).
+- **Token cost of the prompt additions.** The canonical Close Gate paragraph is ~4.0 KB (4050 bytes, 11 lines, v4) and is inserted once per owning role, not per rule — it appears in exactly two files (giter + sonic-developer workflows).
+- **Two-copy drift risk.** The paragraph exists in two files, so the two copies could diverge. Mitigated by the AC5 byte-identity proof: both copies == canonical == the spec §1 block, sha256 `ff109ae59f9b2e1b325a24df64217f25c2befa2c9340d0fdc6a5d75cb374d511` (4050 bytes, 11 lines, v4). Lineage: v4 `ff109ae5…` (4050 B) ← v3 `b4187cba…` (3654 B) ← v2 `02386b9f…` (2321 B) ← v1 `33c4fc28…` (1973 B).
 - **Shared-worktree concurrent-lane hazard.** Three lanes wrote disjoint file sets into ONE worktree. Every diff must be scoped BY PATH (`git diff --stat origin/latest`, `git diff origin/latest -- agents/<file>`); a whole-tree delta read is wrong in this lane.
