@@ -98,10 +98,20 @@ fi
 ADMIN_URL="postgresql+psycopg://${PG_TEST_USER}:${PG_TEST_PASSWORD}@${PG_TEST_HOST}:${PG_TEST_PORT}/${PG_TEST_ADMIN_DB}"
 TARGET_URL="postgresql+psycopg://${PG_TEST_USER}:${PG_TEST_PASSWORD}@${PG_TEST_HOST}:${PG_TEST_PORT}/${TARGET_DB}"
 
+# ── the display form of a credential-bearing URL (never echo a password) ──
+# Every echo of ADMIN_URL / TARGET_URL goes through this: the password is
+# replaced with *** REGARDLESS of its characters — the mask keys on the URL
+# SHAPE ("://<user>:<everything up to the last @>"), never on the password's
+# own bytes, so an exotic password cannot defeat it. Host, port, database
+# and user stay visible for diagnosis.
+redact_url() {
+  printf '%s' "$1" | sed -E 's#://([^:@/]*):.*@#://\1:***@#'
+}
+
 # ── HARD GUARD #2: every resolved URL must not be production ────────
 for url in "$ADMIN_URL" "$TARGET_URL"; do
   if [[ "$url" == *"ensemble_prod"* ]]; then
-    echo "[FATAL] Refusing to run — resolved URL contains 'ensemble_prod': $url"
+    echo "[FATAL] Refusing to run — resolved URL contains 'ensemble_prod': $(redact_url "$url")"
     echo "RESULT: ABORT"
     exit 5
   fi
@@ -115,7 +125,7 @@ if ! command -v psql >/dev/null 2>&1; then
 fi
 
 if ! PGPASSWORD="$PG_TEST_PASSWORD" psql -h "$PG_TEST_HOST" -p "$PG_TEST_PORT" -U "$PG_TEST_USER" -d "$PG_TEST_ADMIN_DB" -tAc "SELECT 1" >/dev/null 2>&1; then
-  echo "[FATAL] PostgreSQL not reachable at ${ADMIN_URL} (admin DB). Start the test stack or set PG_TEST_* env vars."
+  echo "[FATAL] PostgreSQL not reachable at $(redact_url "$ADMIN_URL") (admin DB). Start the test stack or set PG_TEST_* env vars."
   echo "RESULT: FAIL"
   exit 1
 fi
@@ -340,7 +350,7 @@ print("[PASS] PG smoke: PROCESS_REPORT wake lane verified on real PostgreSQL.")
 PYEOF
 
 # ── Run the verifier (Layer 2 timeout — full budget for psql + Python) ───
-echo "[run] Executing verifier against $TARGET_URL"
+echo "[run] Executing verifier against $(redact_url "$TARGET_URL")"
 timeout 280s .venv/bin/python "$VERIFIER" "$TARGET_URL" 2>&1
 EXIT_CODE=$?
 
