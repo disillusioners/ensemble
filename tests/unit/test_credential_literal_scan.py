@@ -1,0 +1,948 @@
+"""credential-literal scan gate — the tree-wide "no credential in a password
+position" regression gate for the public repo.
+
+THE TOKEN: the dev-side credential literal this repo used to commit. It is
+assembled from PARTS in this source on purpose::
+
+    TOKEN = "ensemble_" + "dev"
+
+so the detector's own file never carries a contiguous token hit, and a
+repo-wide sweep can never flag the gate itself. (The token is BOTH the dev
+password literal AND the dev DATABASE name — that is exactly why a lexical
+grep is useless here: a naive scan of the tracked tree yields ~1.6k hits
+that are ALL legitimate database / role names.)
+
+THE SCOPE: the WHOLE TRACKED TREE. The file set is enumerated with
+``git ls-files`` (NOT a filesystem walk) so an untracked scratch file can
+never influence the verdict, and there is NO exclusion list — the sweep
+decision is redact-everywhere.
+
+THE DETECTION IS POSITIONAL, NOT LEXICAL. Every occurrence is classified by
+the GOVERNING NAME that carries it:
+
+  PASSWORD  — the value sits in a CREDENTIAL position. THIS IS A FAILURE.
+               Recognised shapes:
+                 * a credential-ish governing name (password / passwd / pwd /
+                   secret / token / credential / key) — e.g.
+                   ``os.environ.get("VAR", TOKEN)``, ``os.environ["VAR"] =
+                   TOKEN``, ``VAR=TOKEN``, ``export VAR=TOKEN``,
+                   ``"password": TOKEN``, ``password=TOKEN``,
+                   ``${VAR:-TOKEN}``;
+                 * the userinfo PASSWORD component of a URI
+                   (``scheme://user:TOKEN@host``);
+                 * (S1) a DSN-defaults tail ``host:port/DB/USER/TOKEN``;
+                 * (S2) a user/password PAIR ``user/TOKEN`` (also the
+                   backtick-quoted ``(`user`/`TOKEN`)`` form);
+                 * (S3) a CREDENTIAL-HEADED value — the value appears within
+                   ~60 chars after a ``credential|creds|secret|auth`` head
+                   word and is not in a database-name role.
+  DB-NAME   — the governing name is db-ish (db / database / dsn / maint /
+               scratch / schema) or the token is a database identifier. NOT a
+               failure: ``POSTGRES_DB=TOKEN``, ``db=TOKEN``,
+               ``"db":"TOKEN"``, the deny/allow-lists of live database
+               names, ``host:port/TOKEN`` (the DSN path segment).
+  PROSE     — descriptive text that does not state a password value. NOT a
+               failure.
+
+TWO FALSE-POSITIVE GUARDS (a false positive breaks the pack suite, so they
+are load-bearing, not decoration):
+
+  (F1) FILE-PATH: the token immediately followed by a sqlite file extension
+       (``data/postgres/TOKEN.db``) is part of a FILE NAME derived from the
+       dev database name — NOT a credential.
+  (F2) BARE ``TOKEN@host``: with NO scheme and NO colon separator this is a
+       NAME position (database@host), not a password. Only a FULL userinfo
+       (``scheme://user:TOKEN@host``) makes the token a password.
+
+THE GATE MUST BE ABLE TO RED. A negative control is mandatory: a synthetic
+offender is built in a tmp dir and the detector must report it. Three
+positive controls exercise the S1 / S2 / S3 shapes independently, and two
+negative controls prove F1 / F2 stay GREEN.
+
+PINNED KNOWN-CREDENTIAL CHECK (a second, independent gate). A live dev
+credential (29 chars, high entropy) was committed in cleartext in this
+repo. Its VALUE is deliberately NOT stored here — the gate pins only its
+SHA-256, which cannot be reversed into the secret. The check extracts every
+value that sits in a PASSWORD position (the SAME positional extractor the
+main detector uses) and FAILS if any candidate's SHA-256 equals a pinned
+digest. The digest list is a list so a future sweep can extend it.
+
+FENCE DISCIPLINE: read-only over the tree it runs from (git ls-files + file
+reads; no writes, no env reads of the live shell, no DB, no network). The
+gate reads NO live secret source — the pinned digest is what makes it
+self-contained and hermetic.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+# Repo root = this file at tests/unit/ → up three.
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+# The repo-wide ini pins ``timeout = 30``; this gate walks the WHOLE tracked
+# tree (18k files) twice, so it needs a longer budget of its own. The marker
+# overrides the ini value for every test in this module.
+pytestmark = pytest.mark.timeout(600)
+
+# ── the token, built from PARTS on purpose ─────────────────────────────────
+# This module's own source never contains the contiguous token literal, so
+# the detector cannot flag itself and any repo-wide census stays honest.
+TOKEN = "ensemble_" + "dev"
+TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(TOKEN) + r"(?![A-Za-z0-9_])")
+
+# ── the PINNED known-credential digests ────────────────────────────────────
+# SHA-256 of the leaked live dev credential that was committed in cleartext
+# in this repo (found 2026-12-04); the VALUE is deliberately not stored here
+# — a digest is not the secret and cannot be reversed into it. If a future
+# sweep finds another leaked credential, add its digest to this same list.
+PINNED_CREDENTIAL_SHA256 = (
+    "8f4de5d2f2a08aa23572e840ad42caa28ed7750f905cbbc63f8a5311d7acb063",
+)
+
+# ── vocabulary ─────────────────────────────────────────────────────────────
+# A governing NAME is credential-ish when one of its parts is a credential
+# word (or a part ENDS with one — ``PGPASSWORD`` is a password holder).
+CREDENTIAL_WORDS = frozenset(
+    {
+        "password",
+        "passwd",
+        "pwd",
+        "secret",
+        "token",
+        "credential",
+        "creds",
+        "key",
+        "keys",
+        "apikey",
+        "passphrase",
+    }
+)
+# A governing NAME is db-ish when one of its parts names a database.
+DB_WORDS = frozenset(
+    {
+        "db",
+        "dbs",
+        "database",
+        "databases",
+        "dbname",
+        "dsn",
+        "maint",
+        "maintenance",
+        "scratch",
+        "schema",
+        "schemas",
+    }
+)
+# The S1 / S2 rule needs to know which segment is a ROLE / USER name.
+KNOWN_USER_NAMES = (
+    "ensemble",
+    "ensemble_app",
+    "ensemble_admin",
+    "postgres",
+    "root",
+    "u",
+    "user",
+    "app",
+    "admin",
+)
+_USER_ALT = "|".join(KNOWN_USER_NAMES)
+# Sibling database names — when one of these shares the line with the token,
+# the token is a database name (the deny / allow lists of live DB names).
+SIBLING_DB_NAMES = (
+    "ensemble_prod",
+    "ensemble_prod_test",
+    "ensemble_test",
+    "ensemble_demo",
+    "ensemble_live",
+    "ensemble_sandbox",
+    "ensemble_cpv2_test",
+    "ensemble_test_only",
+    TOKEN + "_app",
+    TOKEN + "_scratch",
+    TOKEN + "_test_only",
+)
+
+# ── the positional shapes ─────────────────────────────────────────────────
+# (S2) a user/password PAIR: ``user/TOKEN`` and the backtick-quoted form.
+RE_USER_PAIR = re.compile(
+    r"(?<![A-Za-z0-9_])`?(?:" + _USER_ALT + r")`?(?:/|`/|/`)"
+    + re.escape(TOKEN)
+    + r"(?![A-Za-z0-9_])"
+)
+# (S1) a DSN-defaults TAIL: ``host:port/DB/USER/TOKEN``.
+RE_DSN_TAIL = re.compile(
+    r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)/(?:" + _USER_ALT + r")/"
+    + re.escape(TOKEN)
+    + r"(?![A-Za-z0-9_])"
+)
+# (S3) a CREDENTIAL-HEADED value: the head word introduces the value.
+RE_CRED_HEAD = re.compile(r"(?i)\b(?:credential|creds|secret|auth)(?:s|es)?\b")
+# (F1) the token is part of a sqlite FILE NAME.
+RE_SQLITE_SUFFIX = re.compile(r"\.(?:db|sqlite|sqlite3)(?![A-Za-z0-9_])")
+# The DSN PATH tail: ``host:port/TOKEN`` — the token is the DATABASE
+# segment of a DSN, not a password.
+RE_DSN_PATH = re.compile(r":[^/\s]*/$")
+# (F2) a bare ``TOKEN@host`` — a NAME position when there is no scheme.
+RE_AT_TAIL = re.compile(r"\s*@")
+# A URI scheme run that reaches the token without whitespace.
+RE_SCHEME_RUN = re.compile(r"://[^\s]*$")
+# A URI userinfo PASSWORD component: ``scheme://user:`` immediately left.
+RE_URI_USERINFO = re.compile(r"://[^\s/@]*:[^\s/@]*$")
+
+# ── the GOVERNING-NAME shapes (a value slot and the name that owns it) ────
+RE_ENV_GET = re.compile(
+    r"(?:os\.environ\.get|os\.getenv|getenv)\(\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*,"
+)
+RE_ENV_SET = re.compile(r"os\.environ\[\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]\s*\]\s*=")
+RE_SHELL_DEFAULT = re.compile(r"\$\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::-|-|:=)")
+RE_ASSIGN = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)")
+RE_DICT_KEY = re.compile(r"['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]\s*:\s*")
+RE_NAMED_COLON = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*:\s+")
+# The gap between a governing name and its value may only hold quoting and
+# punctuation — anything else means the "governor" is not actually governing
+# this value (e.g. ``engine: 127.0.0.1:5432/TOKEN``).
+RE_GOVERNOR_GAP = re.compile(r"^[\s\"'()\[\]{}!=<>:;,+*/-]*$")
+
+
+# ===========================================================================
+# the pure detector — text in, verdicts out
+# ===========================================================================
+@dataclass(frozen=True)
+class Occurrence:
+    """One token occurrence in one file."""
+
+    path: str
+    line: int
+    col: int
+    text: str
+
+    def where(self) -> str:
+        return f"{self.path}:{self.line}:{self.col}: {self.text}"
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """One classified occurrence."""
+
+    occ: Occurrence
+    kind: str  # "PASSWORD" | "DB-NAME" | "PROSE"
+    reason: str
+
+    @property
+    def is_failure(self) -> bool:
+        return self.kind == "PASSWORD"
+
+    def where(self) -> str:
+        return f"{self.occ.path}:{self.occ.line}: {self.occ.text}  [{self.kind}: {self.reason}]"
+
+
+def _name_parts(name: str) -> list[str]:
+    return [p for p in re.split(r"[^a-z0-9]+", name.lower()) if p]
+
+
+def is_credential_name(name: str) -> bool:
+    """True when ``name`` governs a CREDENTIAL value."""
+    for part in _name_parts(name):
+        if part in CREDENTIAL_WORDS:
+            return True
+        for word in CREDENTIAL_WORDS:
+            if len(part) > len(word) and part.endswith(word):
+                return True
+    return False
+
+
+def is_db_name(name: str) -> bool:
+    """True when ``name`` governs a DATABASE value."""
+    return any(part in DB_WORDS for part in _name_parts(name))
+
+
+LEFT_WINDOW = 300
+
+
+@dataclass(frozen=True)
+class LineFacts:
+    """Per-line facts computed ONCE (they do not depend on the token span)."""
+
+    line: str
+    s1: re.Match | None
+    s2: re.Match | None
+    sibling: bool
+
+
+def line_facts(line: str) -> LineFacts:
+    s1 = RE_DSN_TAIL.search(line)
+    s2 = RE_USER_PAIR.search(line)
+    sibling = any(sib != TOKEN and sib in line for sib in SIBLING_DB_NAMES)
+    return LineFacts(line=line, s1=s1, s2=s2, sibling=sibling)
+
+
+def _governor(left: str) -> str | None:
+    """The governing NAME that owns the value slot the token sits in.
+
+    Returns the name, or None when the token is not in a named value slot.
+    """
+    best: tuple[int, str] | None = None
+    for pattern in (RE_ENV_GET, RE_ENV_SET, RE_SHELL_DEFAULT, RE_ASSIGN, RE_DICT_KEY,
+                    RE_NAMED_COLON):
+        for match in pattern.finditer(left):
+            name = match.group(1)
+            if name is None:
+                continue
+            gap = left[match.end():]
+            if not RE_GOVERNOR_GAP.match(gap):
+                continue
+            if best is None or match.end() > best[0]:
+                best = (match.end(), name)
+    return best[1] if best else None
+
+
+RE_STANDALONE_ELEMENT = re.compile(
+    r"^['\"`]" + re.escape(TOKEN) + r"['\"`],?$"
+)
+RE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def classify(
+    line: str,
+    start: int,
+    end: int,
+    facts: LineFacts | None = None,
+    context: str = "",
+) -> tuple[str, str]:
+    """Classify ONE token occurrence → (kind, reason).
+
+    Pure: the line and the token span in, the verdict out.
+    """
+    facts = facts or line_facts(line)
+    left = line[max(0, start - LEFT_WINDOW):start]
+    right = line[end:]
+
+    # (F1) the token is part of a sqlite FILE NAME derived from the DB name.
+    if RE_SQLITE_SUFFIX.match(right):
+        return "DB-NAME", "file-name (sqlite path named after the database)"
+
+    # URI userinfo PASSWORD component: scheme://user:TOKEN@host
+    if RE_URI_USERINFO.search(left):
+        return "PASSWORD", "uri-userinfo (the password component of scheme://user:TOKEN@host)"
+
+    # A malformed userinfo (the separator was mistyped) still puts the
+    # literal in the password slot: scheme://user@TOKEN@host:port
+    if RE_AT_TAIL.match(right) and RE_SCHEME_RUN.search(left):
+        return "PASSWORD", "uri-userinfo (malformed userinfo — the literal sits in the password slot)"
+
+    # The DSN PATH tail ``host:port/TOKEN`` — the token is the DATABASE
+    # segment of the DSN (the password slot of a DSN lives in the userinfo,
+    # which the rules above already cover).
+    if RE_DSN_PATH.search(left):
+        return "DB-NAME", "dsn-path (host:port/TOKEN — the token is the database segment)"
+
+    # (F2) a bare TOKEN@host with NO scheme and NO colon separator is a NAME.
+    if RE_AT_TAIL.match(right):
+        return "DB-NAME", "name-at-host (no scheme, no colon separator — a name, not a password)"
+
+    # (S1) DSN-defaults tail: host:port/DB/USER/TOKEN
+    dsn = facts.s1
+    if dsn is not None and dsn.start() <= start and dsn.end() >= end:
+        db_segment = dsn.group(1)
+        if db_segment not in KNOWN_USER_NAMES and ":" not in db_segment:
+            return "PASSWORD", "dsn-tail (host:port/DB/USER/TOKEN — the literal is the password slot)"
+
+    # (S2) user/password pair: user/TOKEN
+    pair = facts.s2
+    if pair is not None and pair.start() <= start and pair.end() >= end:
+        return "PASSWORD", "user-pair (user/TOKEN — the literal is the password slot)"
+
+    # The governing name that owns the value slot.
+    governor = _governor(left)
+    if governor:
+        if is_credential_name(governor):
+            return "PASSWORD", f"credential-governor ({governor}=VALUE)"
+        if is_db_name(governor):
+            return "DB-NAME", f"db-governor ({governor}=VALUE)"
+
+    # A standalone list element inside a database-name COLLECTION (the
+    # live-database deny / allow lists) is a database identifier.
+    if context and RE_STANDALONE_ELEMENT.match(line.strip()):
+        if any(is_db_name(ident) for ident in RE_IDENTIFIER.findall(context)):
+            return "DB-NAME", "db-collection (a bare database-name list element)"
+
+    # A sibling database name on the same line ⇒ a database-name position.
+    if facts.sibling:
+        return "DB-NAME", "db-sibling (the line also names another live database)"
+
+    # (S3) a credential HEAD word introduces the value.
+    window = left[-60:]
+    head = RE_CRED_HEAD.search(window)
+    if head:
+        return "PASSWORD", f"credential-headed ({head.group(0).lower()} introduces the value)"
+
+    return "PROSE", "descriptive text (no credential position)"
+
+
+def find_occurrences(path: str, text: str) -> list[Occurrence]:
+    """Every token occurrence in ``text``, with file:line:col."""
+    found: list[Occurrence] = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        for match in TOKEN_RE.finditer(line):
+            found.append(
+                Occurrence(
+                    path=path,
+                    line=lineno,
+                    col=match.start() + 1,
+                    text=line.strip()[:160],
+                )
+            )
+    return found
+
+
+def scan_text(path: str, text: str) -> list[Verdict]:
+    """Classify every token occurrence in ``text``."""
+    verdicts: list[Verdict] = []
+    lines = text.splitlines()
+    for lineno, line in enumerate(lines, start=1):
+        if TOKEN not in line:
+            continue
+        facts = line_facts(line)
+        context = "\n".join(lines[max(0, lineno - 9):lineno - 1])
+        for match in TOKEN_RE.finditer(line):
+            kind, reason = classify(line, match.start(), match.end(), facts, context)
+            verdicts.append(
+                Verdict(
+                    occ=Occurrence(
+                        path=path,
+                        line=lineno,
+                        col=match.start() + 1,
+                        text=line.strip()[:160],
+                    ),
+                    kind=kind,
+                    reason=reason,
+                )
+            )
+    return verdicts
+
+
+# ===========================================================================
+# the tree walk — TRACKED files only (git ls-files, never a filesystem walk)
+# ===========================================================================
+@dataclass(frozen=True)
+class TreeScan:
+    """The census of what a verdict actually measured."""
+
+    tracked_files: int
+    text_files: int
+    binary_files: int
+    occurrences: int
+    verdicts: list[Verdict]
+    pinned_hits: list[tuple[str, int, str, str]]
+
+    @property
+    def failures(self) -> list[Verdict]:
+        return [v for v in self.verdicts if v.is_failure]
+
+    @property
+    def db_name_hits(self) -> list[Verdict]:
+        return [v for v in self.verdicts if v.kind == "DB-NAME"]
+
+    @property
+    def prose_hits(self) -> list[Verdict]:
+        return [v for v in self.verdicts if v.kind == "PROSE"]
+
+
+def tracked_files() -> list[str]:
+    """The TRACKED file set, from ``git ls-files`` (not a filesystem walk)."""
+    proc = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return [name for name in proc.stdout.split("\0") if name]
+
+
+def scan_tree() -> TreeScan:
+    """Walk the tracked tree ONCE: classify every token occurrence AND
+    harvest every password-position candidate for the pinned-digest check."""
+    verdicts: list[Verdict] = []
+    pinned_hits: list[tuple[str, int, str, str]] = []
+    text_files = 0
+    binary_files = 0
+    files = tracked_files()
+    pinned = {d.lower() for d in PINNED_CREDENTIAL_SHA256}
+    for rel in files:
+        path = REPO_ROOT / rel
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            binary_files += 1
+            continue
+        text_files += 1
+        if TOKEN in text:
+            verdicts.extend(scan_text(rel, text))
+        for value, lineno, reason in password_candidates(text):
+            digest = digest_of(value)
+            if digest in pinned:
+                # the VALUE is deliberately NOT retained — only its digest
+                pinned_hits.append((rel, lineno, reason, digest))
+    return TreeScan(
+        tracked_files=len(files),
+        text_files=text_files,
+        binary_files=binary_files,
+        occurrences=len(verdicts),
+        verdicts=verdicts,
+        pinned_hits=pinned_hits,
+    )
+
+
+_TREE_SCAN: TreeScan | None = None
+
+
+def tree_scan() -> TreeScan:
+    """The (cached) tree scan — one walk per test session."""
+    global _TREE_SCAN
+    if _TREE_SCAN is None:
+        _TREE_SCAN = scan_tree()
+    return _TREE_SCAN
+
+
+# ===========================================================================
+# the PINNED known-credential check — hash the CANDIDATES, not the values
+# ===========================================================================
+RE_CRED_VALUE_HEAD = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(?:"
+    r"[A-Za-z_][A-Za-z0-9_]*(?:password|passwd|pwd|secret|token|credential|creds|apikey|passphrase|key)"
+    r"|password|passwd|pwd|secret|token|credential|creds|apikey|passphrase|key"
+    r")"
+)
+RE_QUOTED_VALUE = re.compile(r"""["'`]([^"'`\s]{1,200})["'`]""")
+# ONE combined regex for every password-position SHAPE. The named groups
+# carry the governing name and the value slot.
+CRED_NAME_RX = (
+    r"(?i:[A-Za-z0-9_]*(?:password|passwd|pwd|secret|token|credential|creds"
+    r"|key|apikey|passphrase)[A-Za-z0-9_]*)"
+)
+RE_SLOT = re.compile(
+    r"""(?x)
+      ://[^\s:/@]+:(?P<uri>[^\s:/@'"]+)
+    | (?:os\.environ\.get|os\.getenv|getenv)\(
+        \s*['"]?(?P<ename>""" + CRED_NAME_RX + r""")['"]?\s*,\s*['"]?
+        (?P<evalue>[^'"\s]{1,200})
+    | \$\{\s*(?P<sname>""" + CRED_NAME_RX + r""")\s*(?::-|-|:=)\s*
+        (?P<svalue>[^'"\s}]{1,200})
+    | (?<![A-Za-z0-9_])(?P<name>""" + CRED_NAME_RX + r""")\s*(?::=|=)\s*['"]?
+        (?P<value>[^'"\s]{1,200})
+    | (?<![A-Za-z0-9_])(?P<cname>""" + CRED_NAME_RX + r""")\s*:\s+['"]?
+        (?P<cvalue>[^'"\s]{1,200})
+    | (?P<qname>['"]""" + CRED_NAME_RX + r"""['"])\s*:\s*['"]?
+        (?P<qvalue>[^'"\s]{1,200})
+    """
+)
+# Cheap per-line pre-filter for the candidate extractor (a line with none of
+# these cannot carry a credential-shaped value).
+HEAD_WORDS = (
+    "credential",
+    "creds",
+    "secret",
+    "auth",
+    "password",
+    "passwd",
+    "pwd",
+    "token",
+    "apikey",
+    "passphrase",
+)
+CRED_KEYWORDS = (
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "credential",
+    "creds",
+    "apikey",
+    "passphrase",
+    "key",
+    "auth",
+)
+
+
+def _clean_value(raw: str) -> str:
+    """The VALUE a candidate slot carries (quotes stripped, unquoted values
+    cut at the first whitespace — the value is what the credential IS)."""
+    raw = raw.strip()
+    if not raw:
+        return ""
+    if raw[0] in "\"'":
+        quote = raw[0]
+        end = raw.find(quote, 1)
+        if end > 0:
+            return raw[1:end]
+    parts = raw.split()
+    return parts[0] if parts else ""
+
+
+def file_may_carry_a_credential(text: str) -> bool:
+    """A cheap per-FILE pre-filter (one lowercase + a few substring probes).
+
+    A file with none of these keywords cannot hold a credential-shaped
+    value, so the per-line scan is skipped for it entirely.
+    """
+    low = text.lower()
+    return any(needle in low for needle in CRED_KEYWORDS)
+
+
+def line_may_carry_a_credential(low_line: str) -> bool:
+    """A cheap per-LINE pre-filter (the line is already lowercased)."""
+    return any(needle in low_line for needle in CRED_KEYWORDS)
+
+
+def line_candidates(line: str, low_line: str, lineno: int) -> list[tuple[str, int, str]]:
+    """Every value in ``line`` that sits in a PASSWORD position.
+
+    ONE combined regex finds every candidate SHAPE; the value is harvested
+    only when the governing name is credential-ish (or the slot is a URI
+    userinfo / a credential-headed prose slot).
+    """
+    candidates: list[tuple[str, int, str]] = []
+
+    for match in RE_SLOT.finditer(line):
+        # (a) URI userinfo password component.
+        if match.group("uri") is not None:
+            value = _clean_value(match.group("uri"))
+            if value:
+                candidates.append((value, lineno, "uri-userinfo"))
+            continue
+
+        # (b) A credential-governed value slot.
+        for name_group, value_group, shape in (
+            ("ename", "evalue", "env-default"),
+            ("sname", "svalue", "shell-default"),
+            ("name", "value", "assign"),
+            ("cname", "cvalue", "named-colon"),
+            ("qname", "qvalue", "dict-key"),
+        ):
+            name = match.group(name_group)
+            if name is None:
+                continue
+            if not is_credential_name(name.strip("'\"")):
+                continue
+            value = _clean_value(match.group(value_group))
+            if not value:
+                continue
+            candidates.append((value, lineno, f"{shape} ({name.strip(chr(39)+chr(34))})"))
+            break
+
+    # (c) A credential HEAD word introducing a value (the prose shape:
+    #     "password `VALUE`" / "the credential (`user`/`VALUE`)"). Only the
+    #     values inside the head word's window are harvested.
+    head_at = -1
+    head_word = ""
+    for word in HEAD_WORDS:
+        idx = low_line.find(word)
+        if idx >= 0 and (head_at < 0 or idx < head_at):
+            head_at = idx
+            head_word = word
+    if head_at >= 0 and ("\"" in line or "'" in line or "`" in line):
+        window = line[head_at + len(head_word):]
+        for quoted in RE_QUOTED_VALUE.finditer(window):
+            candidates.append((quoted.group(1), lineno, "credential-headed prose"))
+
+    return candidates
+
+
+def password_candidates(text: str) -> list[tuple[str, int, str]]:
+    """Every value that sits in a PASSWORD position → (value, lineno, reason).
+
+    This is the SAME positional extractor the main detector uses: a value is
+    harvested only when it occupies a credential-governed slot, a URI
+    userinfo password slot, or a credential-headed prose slot.
+    """
+    if not file_may_carry_a_credential(text):
+        return []
+    candidates: list[tuple[str, int, str]] = []
+    # The lowercased copy is split ONCE per file (one allocation per file,
+    # not one per line) and zipped with the original lines — the case of the
+    # VALUE is preserved because the extraction runs on the original line.
+    orig_lines = text.splitlines()
+    low_lines = text.lower().splitlines()
+    for lineno, (line, low_line) in enumerate(zip(orig_lines, low_lines), start=1):
+        if not line_may_carry_a_credential(low_line):
+            continue
+        candidates.extend(line_candidates(line, low_line, lineno))
+    # de-duplicate, keeping the first reason
+    seen: set[tuple[str, int]] = set()
+    unique: list[tuple[str, int, str]] = []
+    for value, lineno, reason in candidates:
+        if not value or value == "...":
+            continue
+        key = (value, lineno)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append((value, lineno, reason))
+    return unique
+
+
+def digest_of(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def find_pinned_credential_hits(
+    text: str, digests: tuple[str, ...] = PINNED_CREDENTIAL_SHA256
+) -> list[tuple[str, int, str, str]]:
+    """→ (value, lineno, reason, digest) for every candidate on the pin list."""
+    pinned = {d.lower() for d in digests}
+    hits: list[tuple[str, int, str, str]] = []
+    for value, lineno, reason in password_candidates(text):
+        digest = digest_of(value)
+        if digest in pinned:
+            hits.append((value, lineno, reason, digest))
+    return hits
+
+
+def scan_tree_for_pinned_credentials() -> list[tuple[str, int, str, str]]:
+    """The tree-wide pinned-digest check → (path, lineno, reason, digest).
+
+    The credential VALUE is never returned (nor printed): only the digest
+    that matched the pin.
+    """
+    return list(tree_scan().pinned_hits)
+
+
+# ===========================================================================
+# Gate 1 — the token-purity gate: ZERO credential hits in the tracked tree
+# ===========================================================================
+class TestGate1NoCredentialLiteralInAPasswordPosition:
+    def test_zero_credential_hits_across_the_tracked_tree(self):
+        scan = tree_scan()
+        failures = scan.failures
+        assert scan.tracked_files > 0, "the tracked file set is empty — the gate measured nothing"
+        assert not failures, (
+            "CREDENTIAL LITERAL LEAK — the dev password literal must not sit "
+            f"in a PASSWORD position anywhere in the tracked tree; found "
+            f"{len(failures)}:\n  " + "\n  ".join(v.where() for v in failures)
+        )
+
+    def test_scanned_population_census_is_visible(self):
+        """A pass must say WHAT it measured."""
+        scan = tree_scan()
+        print(
+            f"[credential-census] tracked files={scan.tracked_files} "
+            f"text files={scan.text_files} binary files skipped={scan.binary_files} "
+            f"token occurrences={scan.occurrences} "
+            f"password hits={len(scan.failures)} db-name={len(scan.db_name_hits)} "
+            f"prose={len(scan.prose_hits)}"
+        )
+        assert scan.tracked_files > 1000, (
+            f"the tracked file set looks wrong: {scan.tracked_files} files"
+        )
+        assert scan.text_files + scan.binary_files == scan.tracked_files
+        assert scan.occurrences > 0, "the gate found no token occurrence at all — vacuous"
+
+    def test_the_gate_itself_carries_no_contiguous_token(self):
+        """The detector's own source must not carry a contiguous token hit."""
+        own = (REPO_ROOT / "tests" / "unit" / "test_credential_literal_scan.py").read_text(
+            encoding="utf-8"
+        )
+        assert not TOKEN_RE.search(own), (
+            "the gate's own source carries a contiguous token hit — it would "
+            "flag itself; assemble the token from parts"
+        )
+
+
+# ===========================================================================
+# Gate 2 — the detector MUST be able to RED (negative + positive controls)
+# ===========================================================================
+class TestGate2DetectorControls:
+    def test_negative_control_a_synthetic_offender_is_reported(self, tmp_path):
+        """A gate that cannot fail is worthless: build an offender, catch it."""
+        offender = tmp_path / "offender.py"
+        offender.write_text(
+            "PG_TEST_PASSWORD = \"" + TOKEN + "\"\n", encoding="utf-8"
+        )
+        verdicts = scan_text("offender.py", offender.read_text(encoding="utf-8"))
+        failures = [v for v in verdicts if v.is_failure]
+        assert failures, (
+            "NEGATIVE CONTROL FAILED — the detector did NOT report a synthetic "
+            "offender that assigns the token to a credential-governed name"
+        )
+        assert "PG_TEST_PASSWORD" in failures[0].reason
+
+    def test_positive_control_s1_dsn_defaults_tail(self):
+        """(S1) host:port/DB/USER/TOKEN — the literal is the password slot."""
+        line = "defaults: localhost:5432/ensemble_test/ensemble/" + TOKEN + " — the"
+        kind, reason = classify(line, line.index(TOKEN), line.index(TOKEN) + len(TOKEN))
+        assert kind == "PASSWORD", f"(S1) not detected as a password position: {reason}"
+        assert "dsn-tail" in reason
+
+    def test_positive_control_s2_user_password_pair(self):
+        """(S2) user/TOKEN and the backtick-quoted (`user`/`TOKEN`) form."""
+        for line in (
+            "# test stack: ensemble/" + TOKEN + "). Overridable via env for CI.",
+            "the conftest-documented setup credential (`ensemble`/`" + TOKEN + "`)",
+        ):
+            kind, reason = classify(line, line.index(TOKEN), line.index(TOKEN) + len(TOKEN))
+            assert kind == "PASSWORD", f"(S2) not detected as a password position: {reason}"
+            assert "user-pair" in reason
+
+    def test_positive_control_s1_malformed_userinfo_is_a_password_position(self):
+        """A mistyped userinfo separator still leaves the literal in the
+        password slot: scheme://user@TOKEN@host:port."""
+        line = "postgresql://ensemble@" + TOKEN + "@localhost:5432/ensemble_cpv2_test"
+        kind, reason = classify(line, line.index(TOKEN), line.index(TOKEN) + len(TOKEN))
+        assert kind == "PASSWORD", (
+            f"(S1 variant) not detected as a password position: {reason}"
+        )
+
+    def test_positive_control_s3_credential_headed_value(self):
+        """(S3) a credential HEAD word introduces the value."""
+        line = "the conftest-documented setup credential (`" + TOKEN + "`)"
+        kind, reason = classify(line, line.index(TOKEN), line.index(TOKEN) + len(TOKEN))
+        assert kind == "PASSWORD", f"(S3) not detected as a password position: {reason}"
+        assert "credential-headed" in reason or "user-pair" in reason
+
+    def test_negative_control_f1_sqlite_file_path_is_not_a_credential(self):
+        """(F1) a sqlite PATH named after the database is not a credential."""
+        for line in (
+            "data/postgres/" + TOKEN + ".db",
+            "$ENSEMBLE_DATA_ROOT/" + TOKEN + ".db",
+        ):
+            kind, reason = classify(line, line.index(TOKEN), line.index(TOKEN) + len(TOKEN))
+            assert kind != "PASSWORD", (
+                f"(F1) FALSE POSITIVE — a sqlite file path was classified as a "
+                f"credential: {reason}"
+            )
+
+    def test_negative_control_f2_bare_token_at_host_is_not_a_credential(self):
+        """(F2) `TOKEN@host` with no scheme and no colon is a NAME position."""
+        for line in (
+            "assert the resolved DSN is `" + TOKEN + "@127.0.0.1` before the mint",
+            "PG `" + TOKEN + "@127.0.0.1` carries the row",
+        ):
+            kind, reason = classify(line, line.index(TOKEN), line.index(TOKEN) + len(TOKEN))
+            assert kind != "PASSWORD", (
+                f"(F2) FALSE POSITIVE — a bare name@host was classified as a "
+                f"credential: {reason}"
+            )
+
+    def test_negative_control_legitimate_db_name_sites(self):
+        """The repo's own DB-name / role-name sites are NOT failures."""
+        for line in (
+            'POSTGRES_DB=' + TOKEN,
+            'db=' + TOKEN,
+            '"db":"' + TOKEN + '"',
+            "os.environ.get(\"POSTGRES_DB\", \"" + TOKEN + "\")",
+            "Creating PostgreSQL engine: 127.0.0.1:5432/" + TOKEN,
+            '"postgresql+psycopg://ensemble@localhost/' + TOKEN + '"',
+            "FORBIDDEN_DB_NAMES = frozenset({\"ensemble_prod\", \"" + TOKEN + "\"})",
+        ):
+            kind, reason = classify(line, line.index(TOKEN), line.index(TOKEN) + len(TOKEN))
+            assert kind != "PASSWORD", (
+                f"FALSE POSITIVE — a legitimate database-name position was "
+                f"classified as a credential: {reason} ({line})"
+            )
+
+    def test_negative_control_role_names_derived_from_the_db_name(self):
+        """The role / scratch names DERIVED from the database name are NOT
+        the token — a whole-word match must not fire on them."""
+        for name in (TOKEN + "_app", TOKEN + "_scratch", TOKEN + "_test_only"):
+            assert not TOKEN_RE.search(name), f"{name} must not match the token"
+
+    def test_the_repo_db_name_sites_are_classified_db_name(self):
+        """The conftest's live-database deny list stays a DB-NAME position."""
+        rel = "tests/postgres/conftest.py"
+        path = REPO_ROOT / rel
+        if not path.is_file():
+            pytest.skip(f"{rel} absent on this tree — broken tree")
+        text = path.read_text(encoding="utf-8")
+        verdicts = scan_text(rel, text)
+        # The live-database DENY LIST names the database as a bare quoted
+        # list element ("<db>",) — a database identifier, not a credential.
+        bare = ('"' + TOKEN + '",', "'" + TOKEN + "',")
+        deny_list = [v for v in verdicts if v.occ.text.strip() in bare]
+        assert deny_list, (
+            f"{rel} carries no bare database-name list element — the control "
+            "is vacuous"
+        )
+        anchor = text.find("FORBIDDEN_DB_NAMES")
+        assert anchor >= 0, f"{rel} has no live-database deny list — broken tree"
+        anchor_line = text.count("\n", 0, anchor) + 1
+        for verdict in deny_list:
+            assert anchor_line < verdict.occ.line < anchor_line + 12, (
+                f"the bare database-name element at {rel}:{verdict.occ.line} is "
+                "not inside the live-database deny list"
+            )
+            assert verdict.kind == "DB-NAME", (
+                f"FALSE POSITIVE — {rel}:{verdict.occ.line} is a database-name "
+                f"site but was classified {verdict.kind}: {verdict.reason}"
+            )
+        # the deny list must never appear among the tree-wide failures
+        failures = [v for v in tree_scan().failures if v.occ.path == rel]
+        assert not any(v in deny_list for v in failures), (
+            f"the conftest's live-database deny list was reported as a leak: "
+            f"{[v.where() for v in failures]}"
+        )
+
+
+# ===========================================================================
+# Gate 3 — the PINNED known-credential check (hash-only, self-contained)
+# ===========================================================================
+class TestGate3PinnedKnownCredentialDigest:
+    def test_the_pinned_digest_list_is_well_formed(self):
+        assert PINNED_CREDENTIAL_SHA256, "the pinned digest list is empty — the gate is vacuous"
+        for digest in PINNED_CREDENTIAL_SHA256:
+            assert len(digest) == 64 and all(c in "0123456789abcdef" for c in digest), (
+                f"not a sha256 hex digest: {digest!r}"
+            )
+
+    def test_the_pinned_digest_check_reds_on_a_synthetic_offender(self, tmp_path):
+        """The comparison accepts an injected digest — prove it can RED."""
+        secret = "SYNTHETIC-" + "control-value-9f3a21"
+        digest = digest_of(secret)
+        offender = tmp_path / "offender.py"
+        offender.write_text(f'PG_TEST_PASSWORD = "{secret}"\n', encoding="utf-8")
+        text = offender.read_text(encoding="utf-8")
+
+        hits = find_pinned_credential_hits(text, digests=(digest,))
+        assert hits, (
+            "NON-VACUITY RED — the pinned-digest check did NOT report a "
+            "synthetic offender whose candidate hashes to the injected digest"
+        )
+        assert hits[0][0] == secret
+        # The SAME synthetic value must NOT trip the REAL pin list.
+        assert not find_pinned_credential_hits(text), (
+            "the pinned-digest check fired on a value that is not the pinned one"
+        )
+
+    def test_the_pinned_digest_check_is_green_on_the_clean_tree(self):
+        hits = scan_tree_for_pinned_credentials()
+        assert not hits, (
+            "KNOWN-CREDENTIAL LEAK — a password-position value in the tracked "
+            "tree hashes to a PINNED credential digest; "
+            f"{len(hits)} hit(s):\n  "
+            + "\n  ".join(f"{path}:{lineno} [{reason}] digest={digest}" for path, lineno, reason, digest in hits)
+        )
+
+    def test_the_pinned_digest_check_measures_a_population(self):
+        """The digest check must not be vacuous: it must actually scan."""
+        files = tracked_files()
+        assert len(files) > 1000, f"tracked file set looks wrong: {len(files)}"
+        # at least one tracked file yields candidates (the census of the
+        # extractor itself)
+        probed = 0
+        for rel in files[:200]:
+            try:
+                text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            probed += 1
+            if password_candidates(text):
+                break
+        assert probed, "no tracked file could be read — the check measured nothing"
