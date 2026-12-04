@@ -1296,6 +1296,7 @@ class _JoinedRoomParts(NamedTuple):
 
     label: str
     own: str
+    room_id: str
     guidelines: str
     roster_line: str
     digest_header: str
@@ -1326,6 +1327,13 @@ def _joined_room_parts(
     )
     own_label = escape_for_context_block(
         str(own_name or "").replace("\n", " ")
+    )
+    # The room's ID rides the block (D-XR-10): with an OPTIONAL
+    # ``room_id`` on the room verbs (D-XR-9), the agent needs the
+    # concrete id to use the EXPLICIT path. Escaped exactly like every
+    # other block string (the same discipline as the label above).
+    room_id = escape_for_context_block(
+        str(room.get("room_id") or "").replace("\n", " ")
     )
     roster_bits: list[str] = []
     for member in roster:
@@ -1391,6 +1399,7 @@ def _joined_room_parts(
     return _JoinedRoomParts(
         label=room_label,
         own=own_label,
+        room_id=room_id,
         guidelines=ROOM_GUIDELINES_TEXT,
         roster_line=roster_line,
         digest_header=digest_header,
@@ -1436,17 +1445,20 @@ def _render_joined_room_block(parts: _JoinedRoomParts, budget: int) -> str:
         ROOM_DIGEST_MAX_CHARS - len(parts.digest_header) - 1,
     )
     # The MANDATORY content: the banner's fixed parts + the own name +
-    # the guidelines + the roster + the digest's marker line. The
-    # elastic content (the label + the digest body) takes what is left.
+    # the room id + the guidelines + the roster + the digest's marker
+    # line. The elastic content (the label + the digest body) takes
+    # what is left.
     fixed = (
         len('[TEAM ROOM] "')
         + len('" — ')
         + len("your name in this room: ")
         + len(parts.own)
+        + len("room id: ")
+        + len(parts.room_id)
         + len(parts.guidelines)
         + len(parts.roster_line)
         + len(parts.digest_header)
-        + 4  # the four newlines of the rendered block
+        + 5  # the five newlines of the rendered block
     )
     elastic = budget - fixed
     # The room LABEL keeps its FLOOR (the member must still be able to
@@ -1463,6 +1475,7 @@ def _render_joined_room_block(parts: _JoinedRoomParts, budget: int) -> str:
     return (
         f'[TEAM ROOM] "{label}" — '
         f"your name in this room: {parts.own}\n"
+        f"room id: {parts.room_id}\n"
         f"{parts.guidelines}\n"
         f"{parts.roster_line}\n"
         f"{parts.digest_header}\n"

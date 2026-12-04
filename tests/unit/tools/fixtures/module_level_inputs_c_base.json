@@ -342,8 +342,16 @@
           "parameters": {
             "properties": {
               "room_id": {
-                "description": "The chatroom UUID you are a member of.",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The chatroom UUID. Omit to use your system Ari room (Ari agents only)."
               },
               "text": {
                 "description": "The message body \u2014 a MILESTONE report, not a stream of consciousness.",
@@ -367,7 +375,6 @@
               }
             },
             "required": [
-              "room_id",
               "text"
             ],
             "type": "object"
@@ -385,8 +392,16 @@
           "parameters": {
             "properties": {
               "room_id": {
-                "description": "The chatroom UUID you are a member of.",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The chatroom UUID. Omit to use your system Ari room (Ari agents only)."
               },
               "after_seq": {
                 "default": 0,
@@ -411,9 +426,6 @@
                 "description": "Optional tag channel filter (bare tag name)."
               }
             },
-            "required": [
-              "room_id"
-            ],
             "type": "object"
           }
         }
@@ -488,8 +500,16 @@
           "parameters": {
             "properties": {
               "room_id": {
-                "description": "A chatroom UUID where you have an ACTIVE membership.",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The chatroom UUID. Omit to use your system Ari room (Ari agents only)."
               },
               "tags": {
                 "description": "The full set of working tags (replace-set).",
@@ -500,7 +520,6 @@
               }
             },
             "required": [
-              "room_id",
               "tags"
             ],
             "type": "object"

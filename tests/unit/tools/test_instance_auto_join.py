@@ -136,11 +136,16 @@ async def test_happy_path_joins(tmp_path):
     eng = make_room_engine(tmp_path, "autojoin_happy.db")
     from daemon.repositories.instance import SQLModelInstanceRepository
     instance_repo = SQLModelInstanceRepository(eng)
-    seed_instance(eng, "root-1", status="idle")
+    # SYSTEM-LEVEL COMMISSION #2 (D-XR-8): the tree root joins the
+    # GLOBAL room like EVERY other member — its 8-hex short id, role
+    # 'child'. The room's OWNER row is the SENTINEL's ("system"), never
+    # the root's. A UUID-shaped instance id so the short id is
+    # genuinely EIGHT hex characters.
+    root_id = "abcdef12-3456-7890-abcd-ef1234567890"
+    seed_instance(eng, root_id, status="idle")
     # tree root is itself
     from daemon.repositories.room.repository import RoomRepository
     from daemon.services.joined_room_context import (
-        ARI_ROOM_NAME,
         SYSTEM_ROOM_KIND_ARI,
     )
     room_repo = RoomRepository(eng)
@@ -148,27 +153,44 @@ async def test_happy_path_joins(tmp_path):
     manager = MagicMock()
     manager._room_chat_service = room_service
     manager._instance_repository = instance_repo
-    result = await maybe_auto_join_tree_room(manager, instance_id="root-1", agent_id="ari")
-    # The system room is materialized by the helper (owner = tree root).
-    rid = room_repo.get_system_room("root-1", SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME)["room_id"]
-    # B1: the EXACT owner line — NOT an OR that also accepts the skip
-    # line. Removing the root self-join guard flips this RED.
+    result = await maybe_auto_join_tree_room(manager, instance_id=root_id, agent_id="ari")
+    # The GLOBAL system room is materialized by the helper — read
+    # through the SCOPE-KEYED lookup (the tree-scoped one can never
+    # see the global room: its scope key is the sentinel).
+    rid = room_repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)["room_id"]
+    # SYSTEM-LEVEL COMMISSION #2: the tree root joins the GLOBAL room
+    # like every other member — its 8-hex short id, role 'child'. The
+    # room's owner row is the SENTINEL's, not the root's.
+    expected_short_id = short_id_member_name(root_id, set())
+    assert len(expected_short_id) == 8, expected_short_id
+    # R9-4: the join line is asserted in the UNCHANGED PRODUCER'S
+    # FORMAT — the member name is QUOTED and the naming suffix rides
+    # the line (a pin missing either is RED against an unchanged
+    # producer).
     assert result == (
-        f"room join: room={rid} member_name='owner' (naming: tier 1 parent-provided)"
+        f"room join: room={rid} member_name='{expected_short_id}' "
+        "(naming: tier 1 parent-provided)"
     ), result
-    # EXACTLY ONE membership row for the root — and it is the OWNER row
-    # (no duplicate `child` row).
+    # EXACTLY ONE membership row for the root — a 'child' row (the root
+    # is reclaimable; the 'owner' row is the sentinel's).
     members = room_repo.list_members(
-        room_id=rid, caller_instance_id="root-1", active_only=True
+        room_id=rid, caller_instance_id=root_id, active_only=True
     )
-    root_rows = [m for m in members if m.get("instance_id") == "root-1"]
+    root_rows = [m for m in members if m.get("instance_id") == root_id]
     assert len(root_rows) == 1, root_rows
-    assert root_rows[0].get("role") == "owner", root_rows
+    assert root_rows[0].get("member_name") == expected_short_id, root_rows
+    assert root_rows[0].get("role") == "child", root_rows
+    # The SENTINEL's owner row is a DIFFERENT row — member_name
+    # "system", role "owner", and NOT the root's row.
+    owner_rows = [m for m in members if m.get("role") == "owner"]
+    assert len(owner_rows) == 1, owner_rows
+    assert owner_rows[0].get("member_name") == "system", owner_rows
+    assert owner_rows[0].get("instance_id") != root_id, owner_rows
     # NO skip stamp on the success path.
     from daemon.repositories.instance.models import Instance
     from sqlmodel import Session as _S
     with _S(instance_repo.engine) as s:
-        inst = s.get(Instance, "root-1")
+        inst = s.get(Instance, root_id)
         md = inst.instance_metadata if inst is not None else {}
     assert not (
         isinstance(md, dict)
@@ -789,6 +811,22 @@ async def test_helper_level_explicit_join_yields_a_room_join_line(tmp_path):
     assert repo.get_room(legacy_rid)["state"] == "closed"
     assert repo.get_member(legacy_rid, "child-1") is None
     assert repo.get_member(canonical["room_id"], "child-1") is not None
+    # T4.7 — the ROOT-LINE SPELLING (owner: Phase 4): the join line
+    # carries the SHORT ID in the UNCHANGED PRODUCER'S FORMAT — the
+    # member name QUOTED, the naming suffix riding the line. The hard-
+    # coded 'owner' name is GONE (the B2 branch was deleted in Phase 2:
+    # its probe was instance-scoped, not role-scoped ⇒ it could return
+    # the FALSE name).
+    expected_short_id = short_id_member_name("child-1", set())
+    assert (
+        _member_name_for(repo, canonical["room_id"], "child-1")
+        == expected_short_id
+    )
+    assert result == (
+        f"room join: room={canonical['room_id']} "
+        f"member_name='{expected_short_id}' "
+        "(naming: tier 1 parent-provided)"
+    ), result
     # no skip stamp on success
     from sqlmodel import Session as _S
     with _S(instance_repo.engine) as s:
@@ -899,6 +937,19 @@ async def test_explicit_join_yields_two_room_join_lines(tmp_path):
     assert len(ari_rooms) == 1, ari_rooms
     auto_member = repo.get_member(ari_rooms[0].room_id, child_id)
     assert auto_member is not None and auto_member["state"] == "active"
+    # T4.7 — the ROOT-LINE SPELLING (owner: Phase 4): the AUTO-join
+    # line carries the SHORT ID in the UNCHANGED PRODUCER'S FORMAT — the
+    # member name QUOTED, the naming suffix riding the line (the hard-
+    # coded 'owner' name is GONE: the B2 branch was deleted in Phase 2
+    # — its probe was instance-scoped, not role-scoped ⇒ it could
+    # return the FALSE name).
+    expected_short_id = short_id_member_name(child_id, set())
+    assert auto_member["member_name"] == expected_short_id, auto_member
+    assert (
+        f"room join: room={ari_rooms[0].room_id} "
+        f"member_name='{expected_short_id}' "
+        "(naming: tier 1 parent-provided)"
+    ) in result, result
     # NO skip stamp on the success path.
     from daemon.repositories.instance.models import Instance
     with _S(eng) as s:

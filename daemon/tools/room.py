@@ -176,6 +176,15 @@ TOKEN_POST_CAP = "post-cap"
 #: name, so it deserves a stable token of its own).
 TOKEN_INVALID_ROOM_NAME = "invalid-room-name"
 TOKEN_RESERVED_ROOM_NAME = "reserved-room-name"
+#: The DEFAULT-room refusal (SYSTEM-LEVEL COMMISSION #2 — the optional
+#: ``room_id``). Its OWN token: an omitted ``room_id`` is resolved to
+#: the caller's system Ari room, and that resolution can fail for two
+#: DISTINCT reasons (the caller is not an Ari agent; the system room is
+#: not materialized yet) — both are a NAMED, actionable condition
+#: ("pass ``room_id`` explicitly" / "wait for the first Ari spawn"),
+#: distinct from the membership refusals above (the default is a
+#: CONVENIENCE, never a grant — D-XR-9).
+TOKEN_DEFAULT_ROOM_NOT_AVAILABLE = "default-room-not-available"
 
 #: The post body cap (architecture §9 — ``post <= 4000 chars``).
 ROOM_POST_MAX_CHARS = 4000
@@ -274,6 +283,50 @@ def _gate(
             "the room tools require a caller instance id",
         )
     return None
+
+
+async def _resolve_default_room_id(
+    room_id: str | None,
+    caller_agent_id: str,
+    room_service: Any,
+) -> tuple[str | None, str | None]:
+    """Resolve the OPTIONAL room_id (SYSTEM-LEVEL COMMISSION #2).
+
+    Returns (resolved_room_id, refusal_text). A refusal WINS.
+
+    An explicit room_id is returned byte-for-byte — today's behaviour,
+    unchanged. An omitted room_id resolves to the caller's system Ari
+    room for Ari callers only.
+
+    The default is a CONVENIENCE, never a grant: the resolved id is
+    handed to the UNCHANGED membership gate, which still refuses a
+    non-member. The prior lane's contract — "room_id is an
+    authorization witness" — is preserved: the default only
+    substitutes a concrete id for an omitted one.
+    """
+    if room_id is not None:
+        return room_id, None
+    from daemon.services.joined_room_context import (
+        ARI_ROOM_JOIN_AGENT_IDS,
+        SYSTEM_ROOM_KIND_ARI,
+    )
+    if caller_agent_id not in ARI_ROOM_JOIN_AGENT_IDS:
+        return None, (
+            "the omitted room_id default is the system Ari room, which "
+            "is available to Ari agents only — pass room_id explicitly"
+        )
+    room = await asyncio.to_thread(
+        room_service._repo.find_active_system_room_by_kind,
+        SYSTEM_ROOM_KIND_ARI,
+    )
+    # The lookup is the SCOPE-KEYED one (D-XR-15 / Phase 1's T1.8a): a
+    # LEGACY per-tree ari_room room can never become the default.
+    if room is None:
+        return None, (
+            "system room not materialized (it materializes on the first "
+            "Ari spawn)"
+        )
+    return room.get("room_id"), None
 
 
 def _internal_error_refusal(label: str) -> str:
@@ -472,8 +525,14 @@ class RoomPostInput(BaseModel):
     """Input schema for room_post."""
 
     room_id: Annotated[
-        str,
-        Field(description="The chatroom UUID you are a member of."),
+        str | None,
+        Field(
+            default=None,
+            description=(
+                "The chatroom UUID. Omit to use your system Ari room "
+                "(Ari agents only)."
+            ),
+        ),
     ]
     text: Annotated[
         str,
@@ -510,8 +569,14 @@ class RoomReadInput(BaseModel):
     """Input schema for room_read."""
 
     room_id: Annotated[
-        str,
-        Field(description="The chatroom UUID you are a member of."),
+        str | None,
+        Field(
+            default=None,
+            description=(
+                "The chatroom UUID. Omit to use your system Ari room "
+                "(Ari agents only)."
+            ),
+        ),
     ]
     after_seq: Annotated[
         int,
@@ -542,8 +607,14 @@ class RoomSetWorkingTagsInput(BaseModel):
     """Input schema for room_set_working_tags."""
 
     room_id: Annotated[
-        str,
-        Field(description="A chatroom UUID where you have an ACTIVE membership."),
+        str | None,
+        Field(
+            default=None,
+            description=(
+                "The chatroom UUID. Omit to use your system Ari room "
+                "(Ari agents only)."
+            ),
+        ),
     ]
     tags: Annotated[
         list[str],
@@ -726,10 +797,10 @@ def create_room_tools(
     @register_tool_category(ROOM_CATEGORY_KEY)
     @tool(args_schema=RoomPostInput)
     async def room_post(
-        room_id: str,
         text: str,
         tagged: list[str] | None = None,
         addressed_to: list[str] | None = None,
+        room_id: str | None = None,
     ) -> str:
         """Post a milestone message to a chat-room. Use tool_help("room_post") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
@@ -744,6 +815,23 @@ def create_room_tools(
                 TOKEN_NO_ROOM_SERVICE,
                 "the chat-room service is not available in this daemon",
             )
+        # ── the OPTIONAL room_id (SYSTEM-LEVEL COMMISSION #2 — D-XR-9):
+        # the resolution runs AFTER the gate and AFTER the service
+        # guard, and BEFORE the first service-handle touch in this
+        # body — an explicit id is returned byte-for-byte (today's
+        # behaviour, unchanged); an omitted one resolves to the
+        # caller's system Ari room (a convenience, NEVER a grant — the
+        # membership gate below still refuses a non-member).
+        resolved_room_id, default_refusal = await _resolve_default_room_id(
+            room_id, caller_agent_id, room_service
+        )
+        if default_refusal is not None:
+            return _refusal(
+                "room_post",
+                TOKEN_DEFAULT_ROOM_NOT_AVAILABLE,
+                default_refusal,
+            )
+        room_id = resolved_room_id
         body = (text or "").strip()
         if not body:
             return _refusal(
@@ -1015,10 +1103,10 @@ def create_room_tools(
     @register_tool_category(ROOM_CATEGORY_KEY)
     @tool(args_schema=RoomReadInput)
     async def room_read(
-        room_id: str,
         after_seq: int = 0,
         limit: int = ROOM_READ_DEFAULT_LIMIT,
         tag: str | None = None,
+        room_id: str | None = None,
     ) -> str:
         """Read a chat-room's messages. Use tool_help("room_read") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
@@ -1033,6 +1121,21 @@ def create_room_tools(
                 TOKEN_NO_ROOM_SERVICE,
                 "the chat-room service is not available in this daemon",
             )
+        # ── the OPTIONAL room_id (SYSTEM-LEVEL COMMISSION #2 — D-XR-9):
+        # after the gate, after the service guard, BEFORE the first
+        # service-handle touch in this body (an explicit id is
+        # returned byte-for-byte; an omitted one resolves to the
+        # caller's system Ari room — a convenience, never a grant).
+        resolved_room_id, default_refusal = await _resolve_default_room_id(
+            room_id, caller_agent_id, room_service
+        )
+        if default_refusal is not None:
+            return _refusal(
+                "room_read",
+                TOKEN_DEFAULT_ROOM_NOT_AVAILABLE,
+                default_refusal,
+            )
+        room_id = resolved_room_id
         from daemon.services.joined_room_context import resolve_working_tags_enabled
 
         try:
@@ -1152,7 +1255,9 @@ def create_room_tools(
 
     @register_tool_category(ROOM_CATEGORY_KEY)
     @tool(args_schema=RoomSetWorkingTagsInput)
-    async def room_set_working_tags(room_id: str, tags: list[str]) -> str:
+    async def room_set_working_tags(
+        tags: list[str], room_id: str | None = None
+    ) -> str:
         """Set/replace your working tags. Use tool_help("room_set_working_tags") for details."""
         gate_refusal = _gate("room_set_working_tags", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
@@ -1173,6 +1278,21 @@ def create_room_tools(
                 TOKEN_NO_ROOM_SERVICE,
                 "the chat-room service is not available in this daemon",
             )
+        # ── the OPTIONAL room_id (SYSTEM-LEVEL COMMISSION #2 — D-XR-9):
+        # after the gate, after the service guard, BEFORE the first
+        # service-handle touch in this body (an explicit id is
+        # returned byte-for-byte; an omitted one resolves to the
+        # caller's system Ari room — a convenience, never a grant).
+        resolved_room_id, default_refusal = await _resolve_default_room_id(
+            room_id, caller_agent_id, room_service
+        )
+        if default_refusal is not None:
+            return _refusal(
+                "room_set_working_tags",
+                TOKEN_DEFAULT_ROOM_NOT_AVAILABLE,
+                default_refusal,
+            )
+        room_id = resolved_room_id
         # tag validation (pure, before membership gate — T2.13)
         if not isinstance(tags, list):
             return _refusal("room_set_working_tags", "invalid-tag", "tags must be a list")
