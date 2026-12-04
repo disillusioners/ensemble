@@ -410,6 +410,9 @@ protocol.
 - **`system_upgrade`** — arm the promote pipeline to a staged version.
   Returns `UPGRADE SCHEDULED run_id=...` immediately; the pipeline runs
   after my turn (it may restart the daemon I run on — that is normal).
+  Post-ceremony close step (ceremony lane): CEREMONY LANE = the lane that runs the promote ceremony (`ari`, section `## System Upgrade / Restart Tools (P2.2)`).
+  The trigger: on the turn AFTER a promote for <v> completes — the pipeline runs after my turn and may restart the daemon I run on — I re-derive the state (release_info / the upgrade journal) and, if <v> is current and <v>'s stage tree is still registered, I close it then; a tree already closed is never re-closed (registry re-read first).
+  close `<v>`'s stage worktree through the Stage-Tree Close Gate S1-S5 as specified in `docs/runbooks/stage-tree-lifecycle` (S1 DONE-PURPOSE / S2 OURS+ATTRIBUTED (S2a manifest-match | S2b construction-proof | S2c refuse-unverifiable) / S3 UNPROTECTED / S4 UNOCCUPIED / S5 CLEAN). First read both provenance sidecars into the receipt (§4: git_head, git_dirty, artifact_sha256, build_at, build_tool; rb_source comes from the release journal, not the sidecar) — before any removal. Never --force, never rm -rf, never git clean.
 
 ### The Confirmation Protocol (ACTOR tools)
 
