@@ -275,9 +275,15 @@ Phase 4 declares its engine-core footprint as a CLOSED list (`daemon/services/en
 `daemon/services/engine/execution.py` + `daemon/repositories/engine/models.py` + P5's `spec.py`
 instance-carrying field), routes the AC-C12 re-scope to the husk-recovery lane as §8.1(c) (D4.15), and
 gates its own footprint (G4.13); **the sink stays PERMANENTLY DISARMED — Phase 5 owns the arming — and
-G4.14 makes that a gated invariant**; and the plan set's own editing changes the changed set, so Phase 3's
+G4.14 makes that a gated invariant**; the instrument self-check: the pack refuses bytes that disagree with
+its sidecar and runs zero legs (G4.15 — a gate inside the gate; provenance: the Phase 3 pack's five one-day
+identities); and the plan set's own editing changes the changed set, so Phase 3's
 48 = 48 containment measurement is RE-MEASURED by its owner, never carried forward (R4.9). **Ids this sync
-adds:** D4.15, T4.10, Fence 9/10, G4.13, G4.14, R4.9, R4.10.
+adds:** D4.15, T4.10, Fence 9/10, G4.13, G4.14, G4.15, R4.9, R4.10.
+**HOUSE RULE 3 (cross-tree propagation, adopted 2026-12-05):** a propagation lane commits only on its own
+branch; the owner merges or cherry-picks (`house-rules.md`; evidence: patch-id `17144173926218884d293b06f836abab8f8be3ad`
+on 29 commits across ≥28 trees, the canonical checkout left dirty; git identity cannot separate lanes — a patch-id
+census can).
 
 ---
 

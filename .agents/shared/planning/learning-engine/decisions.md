@@ -717,15 +717,39 @@ and `phase3-plan.md` T3.8.
 **THE TWO HOUSE RULES FOR REGISTERED GATE INSTRUMENTS BIND AS A PAIR (both are cited from the same places):**
 **(1) ONE WRITER LANE AT A TIME**, and **(2) THE WRITER MUST EMIT A MEASUREMENT BEFORE IT KEEPS ITERATING**.
 
+**THE AUTHOR-ITERATION RULE:** a gate instrument cannot certify a tree while its own author is still editing it. **When the tree changes under you, your own worker is the first hypothesis, not the last — from inside, your own worker looks like the tree moving on its own.**
+
 **HOUSE RULE 2 (registered-gate one-writer)** — **A REGISTERED GATE INSTRUMENT HAS ONE WRITER LANE AT A TIME.** A lane that needs a registered gate changed makes the change; a lane that needs it *run* runs it. If two lanes both need to edit it, they do not edit concurrently — one lands, the other re-reads and applies on top. **The lease protects RUNS; it does not protect EDITS to the artifact under test.** Evidence: the pack overwritten twice, a 233 s run killed mid-flight, and — the deeper cost — **a verdict that could never have been trusted had it been produced.**
 
-**Provenance: the INCIDENT, not a person.** Two lanes held concurrent write authority over the same registered
-instrument; the artifact was replaced with a **“parallel version” that OVERWROTE BYTES THE OTHER LANE HAD JUST
-REVERTED** (the signature of two lanes each believing they owned the file) — overwritten at **10:54:59** and again
-at **11:08:52** while the lease was held. A **233-second run died with a bash syntax error at line 1395** (a line
+**Provenance: the INCIDENT, not a person. CORRECTED 2026-12-05 — THE WRITER WAS THE LANE'S OWN WORKER, NOT A
+FOREIGN LANE.** The pack's writer was the **Phase 3 developer lane's OWN worker** — instance `74788453`,
+`dev-worker-p3-farm-fence` — which authored `/tmp/le-fix/apply_fix.py` with an `os.replace(tmp, TARGET)` write onto
+the pack: **the instrument's legitimate author, iterating on the instrument in the same tree it was certifying** —
+**IT WAS NOT 'A FOREIGN LANE STOLE THE TREE.' IT WAS: 'THE LEGITIMATE AUTHOR WAS ITERATING ON THE INSTRUMENT IN THE
+SAME TREE IT WAS CERTIFYING, WITHOUT A LEASE THAT STOPPED IT.'** (Disjoint in lane, time and files from the
+cross-tree propagation sweep — HOUSE RULE 3 below; the certified bytes were frozen at 15:14:20Z and certified
+15:46–17:25Z, before that sweep began, and the Phase 3 commit landed at 17:39:49Z. **A SEPARATE incident, not
+affected by this correction:** anomaly `2c28562a` — the `m1_sink.py` mutation from a TERMINATED predecessor's
+lingering process.) The artifact was replaced with a “parallel version” — the author's own fix script landing it
+over bytes the lane had just reverted (the signature of **an author iterating on the instrument while the lane
+believed the bytes were frozen**) — overwritten at **10:54:59** and again at **11:08:52** while the lease was held. A **233-second run died with a bash syntax error at line 1395** (a line
 truncated mid-string — bash reading a script lazily by byte offset while the file was replaced underneath it).
 **A run whose bytes shift mid-flight cannot produce a verdict at all**, and the deeper cost is **a verdict that
 could never have been trusted had it been produced**.
 
 **Binding scope:** every lane in this programme. The long form (the incident, the operational reading) lives in
 `house-rules.md`; the Phase 3 surface is cited at `phase3-plan.md` §6 fence 9 and `phase3-plan.md` T3.8.
+
+---
+
+## Part H (addendum 2) — HOUSE RULE 3 (cross-tree propagation)
+
+**A CROSS-TREE PROPAGATION LANE MUST NOT `git commit` INTO A LANE'S BRANCH.** It commits on its own lane's branch, and the owner merges or cherry-picks. **A propagation operation that writes into whatever branch each tree happens to have checked out is not a propagation — it is a scattergun that lands the change somewhere it does not belong.** (Rule text identical to `house-rules.md` HOUSE RULE 3 — this ledger copy is the ledger home the index cites.)
+
+**Provenance:** adopted **2026-12-05** from the cross-tree propagation incident.
+
+**The evidence:** a sweep committed ONE lane's change — patch-id `17144173926218884d293b06f836abab8f8be3ad`, on this branch commit `69e387c40` ("fix(tests): promptver teardown drops the scratch DB; de-hardcode PG_TEST_PASSWORD") — onto **29 commits** across the repo's refs (verified by patch-id census 2026-12-05: 196 commits scanned since 2026-12-02, 29 hits, all stamped 2026-12-04 19:40–19:56Z), across **≥28 trees** (relayed — the propagation lane's tree census; verified here: not all 29 are current tips, some sit mid-history), **and left the canonical checkout dirty with the same change** (relayed). **The git identity cannot separate lanes:** `giter <giter@ensemble.local>` is uniform across all 17 commits on this branch (verified) — only the transcript layer and the patch-id can. **Detection:** a patch-id census matched against `17144173926218884d293b06f836abab8f8be3ad`. **COUNT CORRECTION:** the earlier "26 branch tips" figure was tip-only and understated the blast radius — it is ≥28 trees, some mid-history, plus the canonical checkout.
+
+**How it is read operationally:** (1) a propagation lane commits ONLY on its own branch; (2) it hands the owner the patch-id and the owner merges or cherry-picks; (3) a propagation that finds itself in a tree with another lane's branch checked out STOPS — it does not commit there; (4) a scattergun is detected by patch-id census, never by author identity.
+
+**Scope:** every lane in this programme. The long form (the incident, the operational reading) lives in `house-rules.md`; the index cites `plan-overview.md` (programme convention) and this addendum.
