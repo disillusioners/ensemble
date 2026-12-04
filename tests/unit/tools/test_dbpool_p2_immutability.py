@@ -109,6 +109,7 @@ import sys
 import types
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote_plus
 
 import daemon.persistence as persistence_mod
 from daemon.constants import (
@@ -118,6 +119,7 @@ from daemon.constants import (
 from daemon.ensemble_config import EnsembleConfig, PostgresConfig
 from daemon.persistence import CHECKPOINT_ADAPTER_APPLICATION_NAME
 from daemon.services.readiness import resolve_psycopg_pool
+from tests.helpers.pg_test_credentials import pg_test_password
 
 #: The pack-local declared collected count (NEW packs only).
 EXPECTED_COLLECTED = 6
@@ -257,7 +259,7 @@ def _drive_checkpointer(monkeypatch) -> tuple[dict, _FakeAsyncpgModule]:
             port=15432,
             db="ensemble_test",
             user="ensemble",
-            password="ensemble_dev",
+            password=pg_test_password(),
         ),
     )
     adapter = asyncio.run(persistence_mod.create_postgres_checkpointer(config))
@@ -321,7 +323,8 @@ class TestF2jSaverPoolImmutability:
         saver_kwargs, _ = _drive_checkpointer(monkeypatch)
         conninfo = saver_kwargs["conninfo"]
         assert conninfo == (
-            "postgresql://ensemble:ensemble_dev@127.0.0.1:15432/"
+            "postgresql://ensemble:"
+            f"{quote_plus(pg_test_password())}@127.0.0.1:15432/"
             "ensemble_test"
         )
         assert "application_name" not in conninfo

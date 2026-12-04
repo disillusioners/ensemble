@@ -80,6 +80,7 @@ from daemon.repositories.job_queue.queue_repository import JobQueueRepository
 from daemon.repositories.job_queue.repository import JobRepository
 from daemon.repositories.task.models import Task, TaskStatus, TaskType
 from daemon.repositories.task.repository import TaskRepository
+from tests.helpers.pg_test_credentials import pg_test_password
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2190,16 +2191,39 @@ class TestPostSettlePhase2Fix:
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Connection defaults mirror tests/postgres/conftest.py (docker-compose
-# test stack: ensemble/ensemble_dev). Overridable via env for CI.
+# test stack: ensemble/ensemble_<dev>). Overridable via env for CI.
 _PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 _PG_PORT = os.environ.get("PG_TEST_PORT", "5432")
 _PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-_PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
-_PG_URL = (
-    f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
-    f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}"
-)
+
+
+def _pg_url() -> str:
+    """The PG DSN — the password comes from the ENVIRONMENT (REQUIRED).
+
+    Built at the POINT OF USE (never at import) so the canonical
+    helper's RuntimeError surfaces where the connection is opened —
+    not at collection time for the whole file.
+    """
+    return (
+        f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
+        f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}"
+    )
+
+
+def _mask_dsn(dsn: str) -> str:
+    """Mask the password component of a DSN.
+
+    The DSN now carries the OPERATOR's REAL password (it comes from the
+    environment), so it must never reach stdout/stderr verbatim — the
+    user, host, port and database are what make a message diagnostic.
+    """
+    scheme, sep, rest = dsn.partition("://")
+    userinfo, at, tail = rest.rpartition("@") if sep else ("", "", "")
+    user, colon, _password = userinfo.partition(":")
+    if not (sep and at and colon):
+        return dsn
+    return f"{scheme}://{user}:***@{tail}"
 
 # The four tables the busy-set SQL touches. The parity test creates any
 # that are missing on the shared test database and (only) drops the ones
@@ -2321,8 +2345,9 @@ class TestIdlePredicatePgSqliteParity:
         # or test database not prepared (bare `ensemble_test` without a
         # `public` schema — the docker-compose test stack creates it;
         # creating a schema on the target server is not a test's job).
+        pg_url = _pg_url()
         try:
-            pg_engine = create_engine(_PG_URL, pool_pre_ping=True)
+            pg_engine = create_engine(pg_url, pool_pre_ping=True)
             with pg_engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
                 has_public = conn.execute(
@@ -2342,7 +2367,7 @@ class TestIdlePredicatePgSqliteParity:
                 pg_engine.dispose()
             except Exception:
                 pass
-            pytest.skip(f"PostgreSQL not available at {_PG_URL}: {e}")
+            pytest.skip(f"PostgreSQL not available at {_mask_dsn(pg_url)}: {e}")
         if not has_public:
             # Same leak risk on the no-public-schema branch.
             try:
@@ -2350,7 +2375,7 @@ class TestIdlePredicatePgSqliteParity:
             except Exception:
                 pass
             pytest.skip(
-                f"PostgreSQL test database at {_PG_URL} is not prepared: "
+                f"PostgreSQL test database at {_mask_dsn(pg_url)} is not prepared: "
                 "no 'public' schema (start the docker-compose.test.yml "
                 "stack to provision it; parity asserted on SQLite only "
                 "in this environment)"
@@ -2507,8 +2532,9 @@ class TestIdlePredicatePgSqliteParity:
         LEDGERED as named-open per the audit brief).
         """
         # ── PG connection probe (same pattern as the sibling parity test) ──
+        pg_url = _pg_url()
         try:
-            pg_engine = create_engine(_PG_URL, pool_pre_ping=True)
+            pg_engine = create_engine(pg_url, pool_pre_ping=True)
             with pg_engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
                 has_public = conn.execute(
@@ -2523,7 +2549,8 @@ class TestIdlePredicatePgSqliteParity:
             except Exception:
                 pass
             pytest.skip(
-                f"[W3 PG-parity rows] PostgreSQL not available at {_PG_URL}: "
+                f"[W3 PG-parity rows] PostgreSQL not available at "
+                f"{_mask_dsn(pg_url)}: "
                 f"{e}. Static-only coverage: the four carve-out bodies are "
                 f"pinned by "
                 f"test_ws1_carveout_selects_distinct_body_variants + "
@@ -2538,7 +2565,8 @@ class TestIdlePredicatePgSqliteParity:
             except Exception:
                 pass
             pytest.skip(
-                f"[W3 PG-parity rows] PostgreSQL test database at {_PG_URL} "
+                f"[W3 PG-parity rows] PostgreSQL test database at "
+                f"{_mask_dsn(pg_url)} "
                 f"is not prepared (no 'public' schema). Static-only coverage "
                 f"via test_ws1_carveout_selects_distinct_body_variants + "
                 f"test_ws1_carveout_witness_body_presence_and_byte_derivation; "
@@ -2770,10 +2798,7 @@ class TestIdlePredicatePgSqliteParity:
         under `tests/postgres/` keep the public-schema path; this
         HOTFIX-scoped test does not.
         """
-        url = (
-            f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
-            f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}"
-        )
+        url = _pg_url()
         try:
             pg_engine = create_engine(
                 url,
@@ -2792,7 +2817,7 @@ class TestIdlePredicatePgSqliteParity:
                 pg_engine.dispose()
             except Exception:
                 pass
-            pytest.skip(f"PostgreSQL not available at {url}: {e}")
+            pytest.skip(f"PostgreSQL not available at {_mask_dsn(url)}: {e}")
 
         try:
             SQLModel.metadata.create_all(pg_engine)

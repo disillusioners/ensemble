@@ -18,13 +18,15 @@ Running::
     python -m pytest tests/test_settings_api.py -v \\
         --override-ini="addopts="
 
-Environment overrides (all optional, matching ``tests/postgres/conftest.py``):
+Environment overrides (matching ``tests/postgres/conftest.py``):
 
 * ``PG_TEST_HOST`` (default ``localhost``)
 * ``PG_TEST_PORT`` (default ``5432``)
 * ``PG_TEST_DB``   (default ``ensemble_test``)
 * ``PG_TEST_USER`` (default ``ensemble``)
-* ``PG_TEST_PASSWORD`` (default ``ensemble_dev``)
+* ``PG_TEST_PASSWORD`` — REQUIRED (no default): the value comes from the
+  ENVIRONMENT (export it before running the PostgreSQL legs); there is
+  no committed fallback.
 """
 from __future__ import annotations
 
@@ -61,6 +63,7 @@ from daemon.services.language_utils import (
 )
 from daemon.services.user_timezone_utils import get_user_timezone_preference
 from daemon.routers.settings import set_project_repository
+from tests.helpers.pg_test_credentials import pg_test_password
 
 
 pytestmark = pytest.mark.postgres
@@ -86,8 +89,34 @@ PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
-PG_URL = f"postgresql+psycopg://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DB}"
+
+
+def _pg_url() -> str:
+    """The PG DSN — the password comes from the ENVIRONMENT (REQUIRED).
+
+    Built at the POINT OF USE (never at import) so the canonical
+    helper's RuntimeError surfaces in the fixture that opens the
+    connection — not at collection time for the whole file.
+    """
+    return (
+        f"postgresql+psycopg://{PG_USER}:{pg_test_password()}"
+        f"@{PG_HOST}:{PG_PORT}/{PG_DB}"
+    )
+
+
+def _mask_dsn(dsn: str) -> str:
+    """Mask the password component of a DSN.
+
+    The DSN now carries the OPERATOR's REAL password (it comes from the
+    environment), so it must never reach stdout/stderr verbatim — the
+    user, host, port and database are what make a message diagnostic.
+    """
+    scheme, sep, rest = dsn.partition("://")
+    userinfo, at, tail = rest.rpartition("@") if sep else ("", "", "")
+    user, colon, _password = userinfo.partition(":")
+    if not (sep and at and colon):
+        return dsn
+    return f"{scheme}://{user}:***@{tail}"
 
 
 def _pg_available(url: str) -> bool:
@@ -116,12 +145,13 @@ def pg_engine() -> Iterator[Engine]:
     schema itself is left in place for the whole session so
     ``SQLModel.metadata.create_all`` runs only once.
     """
-    if not _pg_available(PG_URL):
-        pytest.skip(f"PostgreSQL not available at {PG_URL}")
+    pg_url = _pg_url()
+    if not _pg_available(pg_url):
+        pytest.skip(f"PostgreSQL not available at {_mask_dsn(pg_url)}")
 
-    SQLModel.metadata.create_all(create_engine(PG_URL, future=True))
+    SQLModel.metadata.create_all(create_engine(pg_url, future=True))
     engine = create_engine(
-        PG_URL,
+        pg_url,
         pool_pre_ping=True,
         pool_size=5,
         max_overflow=10,

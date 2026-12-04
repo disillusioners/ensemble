@@ -10,7 +10,8 @@ Phase 6 verifier. Verifies that:
    including auto_load propagation from template)
 5. Clone idempotency — second clone returns the same row
 
-Connection: postgresql+psycopg://ensemble:ensemble_dev@localhost:5432/ensemble_test
+Connection: postgresql+psycopg://ensemble:ensemble_<dev>@localhost:5432/ensemble_test
+(the password comes from the ENVIRONMENT — export PG_TEST_PASSWORD)
 
 Run with: .venv/bin/python test/pg_skill_schema_check.py
 """
@@ -25,6 +26,8 @@ from pathlib import Path
 # invoked as a standalone script.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
+
+from tests.helpers.pg_test_credentials import pg_test_password  # noqa: E402
 
 # Import all SQLModel tables so metadata.create_all() picks them up.
 # We need both the skill evolution tables and the skill_bank table.
@@ -41,9 +44,35 @@ from daemon.repositories.skill.skill_bank_repository import (  # noqa: E402
 from daemon.services.skill_clone_service import SkillCloneService  # noqa: E402
 from daemon.services.skill_seed_service import SkillSeedService  # noqa: E402
 
-PG_URL = "postgresql+psycopg://ensemble:ensemble_dev@localhost:5432/ensemble_test"
 AGENTS_DIR = PROJECT_ROOT / "agents"
 TESTER_AGENT = "tester"
+
+
+def _pg_url() -> str:
+    """The PG DSN — the password comes from the ENVIRONMENT (REQUIRED).
+
+    Built at the POINT OF USE so the canonical helper's RuntimeError
+    surfaces where the connection is opened — not at import time.
+    """
+    return (
+        "postgresql+psycopg://ensemble:"
+        f"{pg_test_password()}@localhost:5432/ensemble_test"
+    )
+
+
+def _mask_dsn(dsn: str) -> str:
+    """Mask the password component of a DSN.
+
+    The DSN now carries the OPERATOR's REAL password (it comes from the
+    environment), so it must never reach stdout/stderr verbatim — the
+    user, host, port and database are what make a message diagnostic.
+    """
+    scheme, sep, rest = dsn.partition("://")
+    userinfo, at, tail = rest.rpartition("@") if sep else ("", "", "")
+    user, colon, _password = userinfo.partition(":")
+    if not (sep and at and colon):
+        return dsn
+    return f"{scheme}://{user}:***@{tail}"
 
 
 def _section(title: str) -> None:
@@ -57,8 +86,9 @@ def _section(title: str) -> None:
 def check_pg_connection() -> bool:
     """Verify we can connect to PG."""
     _section("STEP 0: PostgreSQL connection check")
+    url = _pg_url()
     try:
-        engine = create_engine(PG_URL, echo=False)
+        engine = create_engine(url, echo=False)
         with engine.connect() as conn:
             result = conn.execute(__import__("sqlalchemy").text("SELECT 1 AS ok"))
             row = result.first()
@@ -310,13 +340,14 @@ def check_on_demand_clone(engine) -> bool:
 def main() -> int:
     overall_start = time.time()
     print("=== PostgreSQL Parity Check: Skill Evolution System ===")
-    print(f"Target: {PG_URL}")
+    url = _pg_url()
+    print(f"Target: {_mask_dsn(url)}")
     print(f"Agents dir: {AGENTS_DIR}")
 
     if not check_pg_connection():
         return 2  # PG unavailable
 
-    engine = create_engine(PG_URL, echo=False)
+    engine = create_engine(url, echo=False)
 
     recreate_schema(engine)
 

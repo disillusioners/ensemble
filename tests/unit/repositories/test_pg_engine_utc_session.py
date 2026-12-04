@@ -55,6 +55,7 @@ from daemon.repositories.factory import (
 from daemon.services import settings_service
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
+from tests.helpers.pg_test_credentials import pg_test_password
 
 #: The pack-local declared collected count (NEW packs only — the
 #: pre-existing corpus declares none; this constant was ADDED by the
@@ -94,7 +95,7 @@ def _test_pg_config() -> EnsembleConfig:
             port=15432,
             db="ensemble_test",
             user="ensemble",
-            password="ensemble_dev",
+            password=pg_test_password(),
         ),
     )
 

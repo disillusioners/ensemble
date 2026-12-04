@@ -52,6 +52,7 @@ from daemon.persistence import CHECKPOINT_ADAPTER_APPLICATION_NAME
 from daemon.repositories.factory import PG_SESSION_CONNECT_ARGS
 from daemon.tools.ens_db_tools import REPAIR_ENGINE_APPLICATION_NAME
 from sqlalchemy.engine import URL, make_url
+from tests.helpers.pg_test_credentials import pg_test_password
 
 #: The pack-local declared collected count (NEW packs only).
 EXPECTED_COLLECTED = 5
@@ -93,7 +94,7 @@ def _manager_url_query(monkeypatch) -> dict:
                 port=15432,
                 db="ensemble_test",
                 user="ensemble",
-                password="ensemble_dev",
+                password=pg_test_password(),
             ),
         )
     )

@@ -33,10 +33,20 @@ import os
 import signal
 import sys
 import traceback
+from pathlib import Path
 from textwrap import indent
 
-import psycopg
-from psycopg import errors as pgerrs
+# The repo root must be on sys.path so the canonical credential helper
+# (``tests.helpers.pg_test_credentials``) imports when this file runs as a
+# standalone script — ``test/`` is NOT a package, so the repo root is not
+# on sys.path by default (3 hops: test/packs/<file> -> test/packs -> test).
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+import psycopg  # noqa: E402
+from psycopg import errors as pgerrs  # noqa: E402
+
+from tests.helpers.pg_test_credentials import pg_test_password  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Config
@@ -47,7 +57,6 @@ PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 
 # Self-guard: 150s (well under 5-min pack cap; leaves margin for python startup)
 INTERNAL_TIMEOUT_S = 150
@@ -87,10 +96,10 @@ def banner(title: str) -> None:
     print("=" * 78)
 
 
-def try_connect() -> psycopg.Connection | None:
+def try_connect(password: str) -> psycopg.Connection | None:
     """Connect with autocommit=False; statement_timeout=5s as a defensive bound."""
     try:
-        conn = psycopg.connect(CONNINFO, password=PG_PASSWORD, autocommit=False)
+        conn = psycopg.connect(CONNINFO, password=password, autocommit=False)
     except Exception as e:
         return None  # signal at call site
     try:
@@ -190,7 +199,13 @@ def main() -> int:
     signal.signal(signal.SIGALRM, _alarm_handler)
     signal.alarm(INTERNAL_TIMEOUT_S)
 
-    conn = try_connect()
+    # The password comes from the ENVIRONMENT — the canonical helper
+    # raises (with the canonical message) when PG_TEST_PASSWORD is unset.
+    # It is resolved BEFORE the connect probe so a missing password is
+    # never reported as "PG unreachable".
+    password = pg_test_password()
+
+    conn = try_connect(password)
     if conn is None:
         msg = (
             f"PostgreSQL unreachable at {PG_HOST}:{PG_PORT}/{PG_DB} "

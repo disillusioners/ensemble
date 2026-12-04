@@ -10,6 +10,15 @@ import asyncio
 import os
 import sys
 import tempfile
+from pathlib import Path
+
+# The repo root must be on sys.path so the canonical credential helper
+# (``tests.helpers.pg_test_credentials``) imports when this file runs as a
+# standalone script (the repo root is NOT sys.path[0] in that mode).
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from tests.helpers.pg_test_credentials import pg_test_password  # noqa: E402
 
 # ── Set PG env vars (per task spec) ─────────────────────────────────────
 os.environ["ENSEMBLE_DB_TYPE"] = "postgres"
@@ -17,7 +26,6 @@ os.environ["ENSEMBLE_PG_HOST"] = "localhost"
 os.environ["ENSEMBLE_PG_PORT"] = "5432"
 os.environ["ENSEMBLE_PG_DATABASE"] = "ensemble_test"
 os.environ["ENSEMBLE_PG_USER"] = "ensemble"
-os.environ["ENSEMBLE_PG_PASSWORD"] = "ensemble_dev"
 
 # The persistence module reads POSTGRES_* (not ENSEMBLE_PG_*) — see
 # _build_pg_connection_string in daemon/persistence.py. Mirror the values
@@ -26,7 +34,6 @@ os.environ["POSTGRES_HOST"] = os.environ["ENSEMBLE_PG_HOST"]
 os.environ["POSTGRES_PORT"] = os.environ["ENSEMBLE_PG_PORT"]
 os.environ["POSTGRES_DB"] = os.environ["ENSEMBLE_PG_DATABASE"]
 os.environ["POSTGRES_USER"] = os.environ["ENSEMBLE_PG_USER"]
-os.environ["POSTGRES_PASSWORD"] = os.environ["ENSEMBLE_PG_PASSWORD"]
 
 
 async def main() -> int:
@@ -37,6 +44,12 @@ async def main() -> int:
     from daemon.ensemble_config import EnsembleConfig
     from daemon.checkpoint_adapter import PostgresCheckpointerAdapter
 
+    # The password comes from the ENVIRONMENT — the canonical helper
+    # raises (with the canonical message) when PG_TEST_PASSWORD is unset.
+    password = pg_test_password()
+    os.environ["ENSEMBLE_PG_PASSWORD"] = password
+    os.environ["POSTGRES_PASSWORD"] = os.environ["ENSEMBLE_PG_PASSWORD"]
+
     cfg = EnsembleConfig(
         database="postgres",
         postgres={
@@ -44,7 +57,7 @@ async def main() -> int:
             "port": 5432,
             "db": "ensemble_test",
             "user": "ensemble",
-            "password": "ensemble_dev",
+            "password": password,
         },
     )
     print(f"[1] Config: database={cfg.database!r}, is_postgres={cfg.is_postgres}")

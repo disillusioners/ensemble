@@ -56,6 +56,7 @@ from daemon.services import anomaly_service
 from daemon.services.anomaly_service import (
     AnomalyService,
 )
+from tests.helpers.pg_test_credentials import pg_test_password
 
 # ── the shared fakes (each pack is standalone per house convention) ───────
 
@@ -495,7 +496,7 @@ class TestTheScratchPostgresLeg:
         host = os.environ.get("PG_TEST_HOST", "localhost")
         port = os.environ.get("PG_TEST_PORT", "5432")
         user = os.environ.get("PG_TEST_USER", "ensemble")
-        password = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
+        password = pg_test_password()
 
         if host not in {"localhost", "127.0.0.1", "::1"}:
             pytest.skip(
