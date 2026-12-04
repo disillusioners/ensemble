@@ -22,6 +22,13 @@ Four groups, mirroring the fix1 commission (branch
 * **(iv) preview** — the dry-run output carries an honest
   ``PRE-IMAGE:`` line (``N row(s) captured`` / ``unavailable`` + why);
   ``None`` (capture failed/unparsed) is never reported as ``0 rows``.
+* **(v) LIMIT immunity (fix1-r2)** — the shadow SELECT's LIMIT must not
+  be swallowable by the captured WHERE tail: a same-line ``--`` comment
+  (or a ``/* ... */`` block, or an unterminated ``/*``) used to put the
+  LIMIT inside a comment, leaving the shadow SELECT UNBOUNDED. The
+  LIMIT is on its OWN line, the comment text is not interpolated, and
+  the bound is proven where it lives — the DB returns the capped rows,
+  not every matching row.
 
 Engine: file-backed SQLite at ``tmp_path`` (WAL + busy_timeout),
 mirroring ``test_ens_db_repair_idempotent.py`` — the pins are
@@ -414,7 +421,7 @@ class TestParseTrailingReturning:
         # (table uppercased by the pre-existing verb parse — see the
         # class docstring).
         assert session.executed_sql == [
-            "SELECT * FROM PREIMG_T WHERE id = 1 LIMIT 100"
+            "SELECT * FROM PREIMG_T WHERE id = 1\nLIMIT 100"
         ], session.executed_sql
 
     def test_delete_from_returning_with_semicolon(self, engine: Engine) -> None:
@@ -427,7 +434,7 @@ class TestParseTrailingReturning:
         assert rows is not None and len(rows) == 1
         assert rows[0]["note"] == "drop-me"
         assert session.executed_sql == [
-            "SELECT * FROM PREIMG_T WHERE note = 'drop-me' LIMIT 100"
+            "SELECT * FROM PREIMG_T WHERE note = 'drop-me'\nLIMIT 100"
         ], session.executed_sql
 
     def test_no_where_with_returning_scans_table_only(self, engine: Engine) -> None:
@@ -439,7 +446,7 @@ class TestParseTrailingReturning:
             )
         assert rows is not None and len(rows) == 2
         assert session.executed_sql == [
-            "SELECT * FROM PREIMG_T LIMIT 100"
+            "SELECT * FROM PREIMG_T\nLIMIT 100"
         ], session.executed_sql
 
     def test_returning_inside_quoted_literal_is_left_alone(self, engine: Engine) -> None:
@@ -453,7 +460,7 @@ class TestParseTrailingReturning:
             )
         assert rows is not None and rows == [], rows  # captured EMPTY match — not None
         assert session.executed_sql == [
-            "SELECT * FROM PREIMG_T WHERE note = 'returning soon' LIMIT 100"
+            "SELECT * FROM PREIMG_T WHERE note = 'returning soon'\nLIMIT 100"
         ], session.executed_sql
 
     def test_plain_update_without_returning_unchanged(self, engine: Engine) -> None:
@@ -468,8 +475,135 @@ class TestParseTrailingReturning:
         assert rows is not None and len(rows) == 1
         assert rows[0]["id"] == 2
         assert session.executed_sql == [
-            "SELECT * FROM PREIMG_T WHERE id = 2 LIMIT 100"
+            "SELECT * FROM PREIMG_T WHERE id = 2\nLIMIT 100"
         ], session.executed_sql
+
+
+# ── (v) fix1-r2 — the LIMIT must be immune to the captured tail ──────────
+
+
+class TestLimitImmunityToCommentTail:
+    """The shadow SELECT's LIMIT must not be swallowable by the tail.
+
+    The pre-fix1-r2 builder put ``... WHERE {w} LIMIT n`` on ONE line:
+    a same-line ``--`` comment in the captured tail swallowed the LIMIT
+    (``SELECT * FROM t WHERE id=2 -- trailing note LIMIT 100``), the
+    shadow SELECT ran UNBOUNDED, and ``_rows_to_dicts`` materialised
+    EVERY matching row before slicing it to 100.
+
+    Plantable mutation: revert the builder to the single-line shape ⇒
+    the structural pin REDs (the LIMIT is not on its own line) and the
+    EFFECTIVENESS pin REDs (the DB returns every matching row — 150 —
+    instead of the bounded 100).
+    """
+
+    #: Rows seeded in the wide table — strictly MORE than the preview cap,
+    #: so an unbounded shadow SELECT is observable at the DB.
+    WIDE_ROWS = 150
+
+    @staticmethod
+    def _seed_wide_table(engine: Engine, name: str = "preimg_big") -> None:
+        """Seed a table with more rows than ``DRY_RUN_PREVIEW_ROWS``.
+
+        Deliberately NOT part of the shared ``engine`` fixture — the other
+        pins pin exact row counts on ``preimg_t``.
+        """
+        with engine.begin() as conn:
+            conn.execute(text(
+                f"CREATE TABLE {name} (id INTEGER PRIMARY KEY, n INTEGER)"
+            ))
+            for i in range(1, TestLimitImmunityToCommentTail.WIDE_ROWS + 1):
+                conn.execute(text(f"INSERT INTO {name} (id, n) VALUES ({i}, {i})"))
+
+    @staticmethod
+    def _db_row_count(session: Any, shadow_sql: str) -> int:
+        """Re-run the shadow SELECT and count what the DB actually returns.
+
+        The helper's RETURN value cannot show unboundedness —
+        ``_rows_to_dicts`` slices to ``DRY_RUN_PREVIEW_ROWS`` either way —
+        so the bound is proven where it actually lives: in the statement
+        the DB ran.
+        """
+        result = session.execute(text(shadow_sql))
+        return len(result.fetchall())
+
+    def test_same_line_line_comment_cannot_swallow_the_limit(
+        self, engine: Engine
+    ) -> None:
+        self._seed_wide_table(engine)
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(
+                session,
+                "UPDATE preimg_big SET n = 5 WHERE id <= 150 -- trailing note",
+                engine,
+            )
+            shadow = session.executed_sql[-1]
+            # The comment text is NOT interpolated — it cannot smuggle
+            # SQL into the shadow SELECT.
+            assert "trailing note" not in shadow, shadow
+            # The LIMIT is on its OWN line — not inside a comment.
+            lines = shadow.splitlines()
+            assert lines[-1].strip() == "LIMIT 100", shadow
+            assert "--" not in lines[-1], shadow
+            # The LIMIT is EFFECTIVE: the DB returned the bounded 100
+            # rows, not all 150 matching rows.
+            assert self._db_row_count(session, shadow) == 100, shadow
+        assert rows is not None and len(rows) == 100
+
+    def test_same_line_block_comment_cannot_swallow_the_limit(
+        self, engine: Engine
+    ) -> None:
+        self._seed_wide_table(engine)
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(
+                session,
+                "UPDATE preimg_big SET n = 5 WHERE id <= 150 /* trailing note */",
+                engine,
+            )
+            shadow = session.executed_sql[-1]
+            assert "trailing note" not in shadow, shadow
+            assert shadow.splitlines()[-1].strip() == "LIMIT 100", shadow
+            assert self._db_row_count(session, shadow) == 100, shadow
+        assert rows is not None and len(rows) == 100
+
+    def test_unterminated_block_comment_truncates_tail_but_keeps_limit(
+        self, engine: Engine
+    ) -> None:
+        """An unterminated ``/*`` truncates the tail at the comment start
+        — a dangling opener would otherwise swallow the LIMIT line and
+        make the shadow SELECT fail (or, unterminated, run unbounded)."""
+        self._seed_wide_table(engine)
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(
+                session,
+                "UPDATE preimg_big SET n = 5 WHERE id <= 150 /* unterminated",
+                engine,
+            )
+            shadow = session.executed_sql[-1]
+            assert "/*" not in shadow, shadow
+            assert shadow.splitlines()[-1].strip() == "LIMIT 100", shadow
+            assert self._db_row_count(session, shadow) == 100, shadow
+        assert rows is not None and len(rows) == 100
+
+    def test_comment_text_cannot_smuggle_sql_into_the_shadow_select(
+        self, engine: Engine
+    ) -> None:
+        """A comment tail never contributes SQL to the shadow SELECT."""
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(
+                session,
+                "UPDATE preimg_t SET n = 5 WHERE id = 1 -- DROP TABLE preimg_t",
+                engine,
+            )
+            shadow = session.executed_sql[-1]
+            assert "DROP" not in shadow.upper(), shadow
+            assert "--" not in shadow.splitlines()[0], shadow
+            assert shadow.splitlines()[-1].strip() == "LIMIT 100", shadow
+        # The table is intact and the capture is the pre-image of id=1.
+        assert rows is not None and len(rows) == 1
+        assert rows[0]["id"] == 1
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT COUNT(*) FROM preimg_t")).scalar() == 2
 
 
 # ── (iv) preview — honest PRE-IMAGE line in dry-run output ───────────────
