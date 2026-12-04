@@ -1,6 +1,10 @@
 # PostgreSQL test database (Phase 2 — opt-in test infrastructure).
 #
 # Usage:
+#   # Export the database password FIRST (required — the postgres service
+#   # REFUSES to start without it; the password is never stored here):
+#   #   export PG_TEST_PASSWORD='<password>'
+#
 #   # Start the database
 #   docker compose -f docker-compose.test.yml up -d
 #
@@ -18,8 +22,10 @@
 # and not postgres'"`). This keeps the existing ~8000 SQLite tests
 # untouched.
 #
-# Connection string used by tests/postgres/conftest.py:
-#   postgresql+psycopg://ensemble:ensemble_dev@localhost:5432/ensemble_test
+# Connection string used by tests/postgres/conftest.py — the password is
+# supplied by the operator through $PG_TEST_PASSWORD and is NEVER stored
+# in this file:
+#   postgresql+psycopg://ensemble:<PG_TEST_PASSWORD>@localhost:5432/ensemble_test
 version: '3.8'
 
 services:
@@ -28,7 +34,7 @@ services:
     environment:
       POSTGRES_DB: ensemble_test
       POSTGRES_USER: ensemble
-      POSTGRES_PASSWORD: ensemble_dev
+      POSTGRES_PASSWORD: "${PG_TEST_PASSWORD:?PG_TEST_PASSWORD must be set}"
     ports:
       - "5432:5432"
     healthcheck:

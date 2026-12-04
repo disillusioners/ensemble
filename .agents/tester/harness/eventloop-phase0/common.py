@@ -7,10 +7,11 @@ FENCES (binding, mirror of the soak-gate pack + dbpool-phase0 rules)
 ---------------------------------------------------------------------
 * SCRATCH DB ONLY: a throwaway LOGIN role + owned database created by
   this harness and DROPPED at teardown.  The admin DSN comes from the
-  explicit ``EVENTLOOP_PG_ADMIN_*`` variables (defaulting to the local
-  test cluster's ``ensemble`` role) — the harness NEVER reads ambient
-  ``POSTGRES_*`` (on this host the ambient values point at a REMOTE
-  ``ensemble_prod``).
+  explicit ``EVENTLOOP_PG_ADMIN_{HOST,PORT,USER}`` variables
+  (defaulting to the local test cluster's ``ensemble`` role) and the
+  admin PASSWORD from the canonical ``PG_TEST_PASSWORD`` — the harness
+  NEVER reads ambient ``POSTGRES_*`` (on this host the ambient values
+  point at a REMOTE ``ensemble_prod``).
 * PER-VARIABLE ENV SCRUB: the runner (``run_all.sh``) unsets every
   ``POSTGRES_*`` variable BY NAME before exec'ing the python process;
   the child env is then constructed EXPLICITLY below.  ``env -u
@@ -30,10 +31,23 @@ from __future__ import annotations
 import json
 import os
 import socket
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+
+# The canonical PostgreSQL credential helper lives at the repo root
+# (``tests/helpers/``).  This harness is a standalone script, so the repo
+# root goes on sys.path FIRST (the house pattern — ``main.py`` pins the
+# same root, three hops up from the harness directory); without it the
+# helper import only resolves from the repo root's own working dir.
+HARNESS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = HARNESS_DIR.parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tests.helpers.pg_test_credentials import pg_test_password  # noqa: E402
 
 FORBIDDEN_PORTS = {9797, 8079, 7979}  # live / dev / demo daemons
 
@@ -117,14 +131,21 @@ def admin_conn_kwargs() -> dict[str, str | int]:
     """The local test-cluster admin connection (the soak-gate precedent).
 
     Defaults mirror ``tests/helpers/soak_gate_pack_common.sh``: the
-    local cluster's ``ensemble`` role.  Override with
-    ``EVENTLOOP_PG_ADMIN_{HOST,PORT,USER,PASSWORD}``.
+    local cluster's ``ensemble`` role.  Override the coordinates with
+    ``EVENTLOOP_PG_ADMIN_{HOST,PORT,USER}``.
+
+    The PASSWORD comes from the canonical ``PG_TEST_PASSWORD`` (the
+    repo-wide credential contract, one env var + one error message) —
+    the harness-specific ``EVENTLOOP_PG_ADMIN_PASSWORD`` name is
+    RETIRED.  An unset/empty ``PG_TEST_PASSWORD`` raises loudly (with
+    the canonical message) instead of falling back to a committed
+    default.
     """
     return {
         "host": os.environ.get("EVENTLOOP_PG_ADMIN_HOST", "127.0.0.1"),
         "port": int(os.environ.get("EVENTLOOP_PG_ADMIN_PORT", "5432")),
         "user": os.environ.get("EVENTLOOP_PG_ADMIN_USER", "ensemble"),
-        "password": os.environ.get("EVENTLOOP_PG_ADMIN_PASSWORD", "ensemble_dev"),
+        "password": pg_test_password(),
     }
 
 
