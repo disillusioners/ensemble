@@ -6,12 +6,16 @@ and is cited from the phase body that owns the surface it constrains. The plan s
 `decisions.md` carries the same rules in its **Part H** (the ledger home); the rule text is
 identical in both, and this file is the long form (evidence + operational reading).
 
+**SCOPE NOTE (2026-12-05):** THIS FILE CARRIES THE TWO REGISTERED-GATE RULES (HR1 measurement-before-iterating · HR2 one-writer-lane-at-a-time). The "house migration rule" that `phase4-plan.md` G4.1/T4.1 invoke is the migration-file discipline (every new SQLModel column carries its own `daemon/migrations/versions/*.sql`; the `.sql` runner is SQLite-only) and lives in the blueprint and `decisions.md` — NOT here.
+
 **Rule index**
 
 | rule | subject | cited from |
 |---|---|---|
-| HOUSE RULE 1 (registered-gate measurement) | a lane that touches a REGISTERED gate instrument must EMIT A MEASUREMENT before it keeps iterating | `phase3-plan.md` §6 fence 9 · `phase3-plan.md` T3.8 · `decisions.md` Part H |
-| HOUSE RULE 2 (registered-gate one-writer) | a REGISTERED GATE INSTRUMENT has ONE WRITER LANE AT A TIME | `phase3-plan.md` §6 fence 9 · `phase3-plan.md` T3.8 · `decisions.md` Part H |
+| HOUSE RULE 1 (registered-gate measurement) | a lane that touches a REGISTERED gate instrument must EMIT A MEASUREMENT before it keeps iterating | `phase3-plan.md` §6 fence 9 · `phase3-plan.md` T3.8 · `decisions.md` Part H · `phase4-plan.md` T4.9 (the pair citation) |
+| HOUSE RULE 2 (registered-gate one-writer) | a REGISTERED GATE INSTRUMENT has ONE WRITER LANE AT A TIME | `phase3-plan.md` §6 fence 9 · `phase3-plan.md` T3.8 · `decisions.md` Part H · `phase4-plan.md` T4.9 (the pair citation) |
+
+Phase 4's own gates — `phase4-plan.md` G4.13 (the engine-core footprint closure) and G4.14 (the sink's permanent disarm) — enforce P4's declared footprint and the no-arming invariant; both are asserted by the same pack that carries the pair citation (T4.9).
 
 ---
 

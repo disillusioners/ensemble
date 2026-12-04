@@ -237,7 +237,7 @@ no files" was WRONG.** Both phases touch the **same two shared surfaces**:
 
 - **`daemon/migrations/versions/`** — P3 adds the M1 table's `.sql`; P4 adds the `instance_id` column's `.sql`.
 - **`daemon/manager.py::_ensure_postgres_columns`** — the PG mirror leg. **Both phases land a line in the
-  SAME function** (P3's T3.1 and P4's T4.1/T4.4; the mirror is at `daemon/manager.py:9153` region).
+  SAME function** (P3's T3.1 and P4's T4.1/T4.4; the mirror is at `daemon/manager.py:9164` region).
 
 **⇒ MERGE OWNER: P3 owns the `manager.py` mirror hunk; P4 rebases onto it.** The two additions are
 **textually disjoint within the function** (one adds a table's columns, the other adds a column to an
@@ -249,7 +249,7 @@ own hunk in its §8 parallelism section.
 **What IS disjoint:** the M1 table/model/sink (P3) vs the ledger/recorder/seams (P4) — the substantive
 new code does not overlap. The coupling is confined to the two shared surfaces above.
 
-**The critical coordination path is not a phase — it is two cross-lane collisions:**
+**The critical coordination path is not a phase — it is three cross-lane collisions:**
 
 - **(a) lane `edc5eca8`** — a "POK Injection Ledger Readiness Audit" worker on the **same
   `pok_write_gate_ledger`** P4's `instance_id` column touches. P4 contacts it **before** the ALTER; the
@@ -258,6 +258,26 @@ new code does not overlap. The coupling is confined to the two shared surfaces a
   lane consumes BY NAME**, with the family naming **FIXED AS FINAL**. P3 contacts it first: the naming
   convention is fixed, the family id / metric names are negotiable, and the census pin moves exactly
   **+1 per family** (29→30, 19→20).
+- **(c) the husk-recovery lane's AC-C12 engine-core fence** — a REGISTERED pack leg whose diff scope is the
+  WHOLE branch. Phase 3's certified gate G3.10 REQUIRES a hunk there and Phase 4's T4.4 adds two more ⇒ the
+  fence stays RED on this branch until its OWNER re-scopes it (§8.1(c), T4.10): P4 posts D4.15's declared
+  footprint, never patches the test locally, and fences its own diff with G4.13.
+
+**P4 mirror-sync (2026-12-05 — follows `phase4-plan.md`):** the receipt join's REAL key is
+`(instance_id, candidate_slug, created_at)` (`injected_at` exists on no column in this tree); the coverage
+denominator is PER CARRIER and keyed by **`source`**, not `phase` — `phase` bounds the denominator's scope,
+`source` separates the query carrier from the injection carrier within RETRIEVAL, and a carrier not
+separable BY `source` renders UNKNOWN, never a negative; the arbitration grep yields **exactly TWO non-logic hits** (`context_messages.py:963`, a docstring line about
+truncation precedence; `pok_injection.py:501`, a comment about fusion ranking within one view) over the NAMED
+five files (`context_messages.py`, `context_block.py`, `joined_room_context.py`, `pok_context.py`,
+`pok_injection.py`); **the AC-C12 ruling**:
+Phase 4 declares its engine-core footprint as a CLOSED list (`daemon/services/engine/state.py` +
+`daemon/services/engine/execution.py` + `daemon/repositories/engine/models.py` + P5's `spec.py`
+instance-carrying field), routes the AC-C12 re-scope to the husk-recovery lane as §8.1(c) (D4.15), and
+gates its own footprint (G4.13); **the sink stays PERMANENTLY DISARMED — Phase 5 owns the arming — and
+G4.14 makes that a gated invariant**; and the plan set's own editing changes the changed set, so Phase 3's
+48 = 48 containment measurement is RE-MEASURED by its owner, never carried forward (R4.9). **Ids this sync
+adds:** D4.15, T4.10, Fence 9/10, G4.13, G4.14, R4.9, R4.10.
 
 ---
 
@@ -402,7 +422,7 @@ The **FD-1..7 census-label definitions** (named by the brief, defined in **no** 
 task inside P2) · the per-tool schema-weight derivation (absent from this tree) · the QUERY leg's
 instance attribution (P4 D4.5) · the live probe to discriminate instance 3's two candidate causes · the
 `snapshot_create_enabled` tension (the live value decides) · the two migrations
-(`pok_write_gate_ledger.instance_id`, `engine_runs.instance_id`) · the two cross-lane coordination
+(`pok_write_gate_ledger.instance_id`, `engine_runs.instance_id`) · the three cross-lane coordination
 actions · the `UNCLASSIFIED` subtype escape hatch (P1 D1.18) · and **`self-audit-02` / `self-audit-03`,
 which could NOT be resolved** — five `pok_query` attempts returned `self-audit-01`, `staleness-01`,
 `admission-01` and two unrelated rows; **no body is asserted** for 02/03.

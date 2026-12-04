@@ -36,7 +36,7 @@ That is the report's headline (addendum §9, binding) and this map's arbitration
 
 | Check | Result | Anchor |
 |---|---|---|
-| `grep -rn 'arbitrat\|precedence'` over the five context files | **exactly TWO unrelated hits** — one is a comment about render-order (`daemon/services/context_messages.py:963`), the other is `daemon/services/pok_injection.py:501` (fusion ranking within ONE view) | verified |
+| `grep -rn 'arbitrat\|precedence'` over the five context files (the five files, named per `phase4-plan.md` D4.11: `daemon/services/context_messages.py`, `daemon/services/context_block.py`, `daemon/services/joined_room_context.py`, `daemon/services/pok_context.py`, `daemon/services/pok_injection.py`) | **exactly TWO unrelated hits** — one is a docstring line about truncation precedence (`daemon/services/context_messages.py:963`), the other is `daemon/services/pok_injection.py:501` (fusion ranking within ONE view) | verified |
 | `grep -c 'hashlib\|sha256' daemon/services/context_messages.py` | **0** — there is not even a content-hash comparison at the seam to DETECT duplication | verified |
 | the only cross-block logic | `_dedupe_turn1_skills` (`daemon/services/context_messages.py:2086`, used at `:2727` and `:3131`) — **within** the skills mechanism only | verified |
 | the one generic observation surface | `_make_context_message` (`daemon/services/context_block.py:37-43`) records only what was **INCLUDED**; exclusions are discarded inside each builder (P4 D4.6) | verified |
@@ -59,7 +59,7 @@ blast-radius analysis — a dedupe at ONE seam would hide the cross-carrier defe
 There is **no generic receipt decision point**: `assemble_context_messages`
 (`daemon/services/context_messages.py:2528`) has **eight per-mechanism seams**, the generic OUTPUT shape
 is uniform, and **every EXCLUDED set is discarded inside its own builder** before control returns — POK
-discards per-unit cost on rejection (`daemon/services/pok_injection.py:410-414` region), the blueprint's
+discards per-unit cost on rejection (`daemon/services/pok_injection.py:506` region — the overflow computation; the budget-fit predicate `_fits` is at `:409-413`, and the per-unit discard sites are `:451-452` / `:482-483` / `:560-565`; re-synced 2026-12-05 — the prior `:410-414` was the `_fits` predicate), the blueprint's
 `ScopeOutcome.detail` is computed then dropped (`daemon/services/context_messages.py:2518-2519`), RAG's
 `MatchedFile` scores are dropped (`daemon/services/context_messages.py:2959` region). **Route A — N
 per-mechanism receipts — is v1; Route B — a Receipt accumulator threaded through each builder's
@@ -125,7 +125,7 @@ constant** — a naming split, not a missing carrier. `"compaction_request"` is 
 ### 2.2 The injector sites — DERIVED, and the census is **OPEN** (E6, binding)
 
 Twelve `[SYSTEM CONTEXT:]` sites were known; **eight more were missed by the probe** (E6). All are
-listed here rather than folded into a count:
+listed here rather than folded into a count: (rows 14–16 re-synced +66 at `856e9944` on 2026-12-05; the original probe lines were `graph.py:5191`/`:5265`/`:5277`)
 
 | # | Site | Title | Verified |
 |---|---|---|---|
@@ -142,9 +142,9 @@ listed here rather than folded into a count:
 | 11 | `daemon/services/joined_room_context.py:418` | Team Room | ✓ |
 | 12 | `daemon/compaction.py:1154` | Compacted Context | **MISSED** ✓ |
 | 13 | `daemon/compaction.py:2054` | Compaction Notice | **MISSED** ✓ |
-| 14 | `daemon/graph.py:5191` | Completion Check Nudge | **MISSED** ✓ |
-| 15 | `daemon/graph.py:5265` | Final Report Reminder | **MISSED** ✓ |
-| 16 | `daemon/graph.py:5277` | Final Report Reminder (second site) | **MISSED** ✓ |
+| 14 | `daemon/graph.py:5257` | Completion Check Nudge | **MISSED** ✓ |
+| 15 | `daemon/graph.py:5331` | Final Report Reminder | **MISSED** ✓ |
+| 16 | `daemon/graph.py:5343` | Final Report Reminder (second site) | **MISSED** ✓ |
 | 17 | `daemon/services/room_nudge.py:373` | Team Room Nudge | **MISSED** ✓ |
 
 **Plus six non-`[SYSTEM CONTEXT:]` injectors** (they carry a `context_kind` or ride a different
