@@ -93,6 +93,7 @@ ONE of:
   `false`, and the sidecar's `artifact_sha256` equals
   `sha256(<path>/dist/ensemble-prod)`. Record
   `attribution=tag+sidecar-self-consistent; manifest=evicted`.
+  (iii) is BUILD-TIME state — present-tense cleanliness is S5's job, never S2's.
 - **S2c NONE OF THE ABOVE — REFUSE:** `wt-stage-refuse: path=<path> guard=S2
   reason=unverifiable`. An unverifiable tree is NEVER treated as verified, and a
   tree is NEVER attributed by its path/name (a stage tree's name can lie about
