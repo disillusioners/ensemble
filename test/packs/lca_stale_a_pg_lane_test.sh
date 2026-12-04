@@ -114,7 +114,7 @@ export PG_TEST_PORT="$PORT"
 export PG_TEST_DB="$PG_DB"
 export PG_TEST_USER="$ROLE_NAME"
 export PG_TEST_PASSWORD="$ROLE_PASSWORD"
-echo "[env] PG_TEST_HOST=$PG_TEST_HOST PG_TEST_PORT=$PG_TEST_PORT PG_TEST_DB=$PG_TEST_DB PG_TEST_USER=$PG_TEST_USER PG_TEST_PASSWORD=***"
+echo "[env] PG_TEST_HOST=$PG_TEST_HOST PG_TEST_PORT=$PG_TEST_PORT PG_TEST_DB=$PG_TEST_DB PG_TEST_USER=$PG_TEST_USER PG_TEST_PASSWORD=<PG_TEST_PASSWORD>"
 
 # ── Attestation-named PG files (glob — include any future siblings) ───
 FILES=(tests/postgres/test_attestation*.py)
