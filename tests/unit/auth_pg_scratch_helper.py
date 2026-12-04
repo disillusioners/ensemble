@@ -46,6 +46,7 @@ from daemon.repositories.auth_session.models import (  # noqa: F401
     AuthState,
     BearerToken,
 )
+from tests.helpers.pg_test_credentials import pg_test_dsn, redact_pg_dsn
 
 AUTH_TABLES = [
     AuthSession.__table__,
@@ -60,9 +61,24 @@ PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 
-PG_URL = f"postgresql+psycopg://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DB}"
+
+def _pg_url() -> str:
+    """The scratch PG URL — built LAZILY (the password is read HERE).
+
+    The password comes from the canonical credential helper
+    (``tests/helpers/pg_test_credentials.py``): there is NO committed
+    default, and an unset ``PG_TEST_PASSWORD`` surfaces as a
+    RuntimeError at the point of use — never at import time.
+    """
+    return pg_test_dsn(PG_DB, driver="postgresql+psycopg")
+
+
+def __getattr__(name: str) -> str:
+    """``PG_URL`` — resolved on access, never at import time."""
+    if name == "PG_URL":
+        return _pg_url()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # --- xdist guard (mirror of tests/postgres/conftest.py:27-95) --------------
 # This helper shares ONE scratch database + the SAME four table names
@@ -120,13 +136,22 @@ def scratch_pg_engine_or_skip() -> Engine:
             "(no -n); mirror of tests/postgres/conftest.py xdist guard."
         )
     _tripwire()
-    engine = create_engine(PG_URL, pool_pre_ping=True, future=True)
+    # The password is read HERE (the point of use): an unset
+    # ``PG_TEST_PASSWORD`` is a CONFIG refusal (canonical RuntimeError),
+    # never an "unreachable PG" skip.
+    url = _pg_url()
+    engine = create_engine(url, pool_pre_ping=True, future=True)
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
     except Exception as exc:  # noqa: BLE001 — unreachable ⇒ clean skip
         engine.dispose()
-        pytest.skip(f"scratch PostgreSQL not available at {PG_URL}: {exc}")
+        # The URL is REDACTED (password component masked) — a skip
+        # reason lands in CI output and must never carry the operator's
+        # real password.
+        pytest.skip(
+            f"scratch PostgreSQL not available at {redact_pg_dsn(url)}: {exc}"
+        )
 
     _drop_auth_tables(engine)
     SQLModel.metadata.create_all(engine, tables=AUTH_TABLES)
