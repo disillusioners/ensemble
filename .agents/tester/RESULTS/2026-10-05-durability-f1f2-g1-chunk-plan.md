@@ -16,7 +16,7 @@ Status: STAGED — dispatch only after G4 (demo E2E) completes (quiet machine fo
 
 - Common: `cd <worktree>`, `timeout 1500s .venv/bin/pytest <targets> -p no:cacheprovider --tb=short -q` (default addopts kept — integration/postgres/slow deselected by design), log to `<scratch>`<ID>.log, exit 124=TIMEOUT.
 - Import gate + HEAD check (fb0f4655) in every worker preflight.
-- PG lane (D1) ONLY: `PG_TEST_HOST=localhost PG_TEST_PORT=5432 PG_TEST_DB=ensemble_test PG_TEST_USER=ensemble PG_TEST_PASSWORD=ensemble_dev` + `--override-ini="addopts=" -m postgres`, NO xdist.
+- PG lane (D1) ONLY: `PG_TEST_HOST=localhost PG_TEST_PORT=5432 PG_TEST_DB=ensemble_test PG_TEST_USER=ensemble PG_TEST_PASSWORD=ensemble_<dev>` + `--override-ini="addopts=" -m postgres`, NO xdist.
 - Per-test inner timeout: pyproject `timeout=30/thread` (untouched).
 - No `-x`. `--continue-on-collection-errors` NOT set for run chunks (failures visible); collection issues surface per-chunk.
 

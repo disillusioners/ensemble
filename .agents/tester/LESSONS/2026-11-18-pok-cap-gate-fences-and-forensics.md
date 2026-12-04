@@ -8,10 +8,10 @@ Lane: `feature/pok-cap-curator-resolver` @ `47ecca4c6` (base `eca98397d`). Full 
 
 ```bash
 sudo -n -u postgres createdb -O ensemble ensemble_dev_scratch_<lane>   # passes the fence
-PG_TEST_ALLOWED_DBS=ensemble_dev_scratch_<lane> PG_TEST_DB=… PG_TEST_USER=ensemble PG_TEST_PASSWORD=ensemble_dev
+PG_TEST_ALLOWED_DBS=ensemble_dev_scratch_<lane> PG_TEST_DB=… PG_TEST_USER=ensemble PG_TEST_PASSWORD=ensemble_<dev>
 ```
 
-(`ensemble`/`ensemble_dev` is the conftest's own default pair on the LOCAL 16.x cluster — NOT the live remote 18.4 cluster at 10.44.0.2, whose `ensemble` password differs.) Also: pytest's `pg_engine` **drops every table of its target** at session setup — never share one scratch DB between a pytest PG pack and a seeded harness; use two DBs.
+(`ensemble`/`ensemble_<dev>` is the conftest's own default pair on the LOCAL 16.x cluster — NOT the live remote 18.4 cluster at 10.44.0.2, whose `ensemble` password differs.) Also: pytest's `pg_engine` **drops every table of its target** at session setup — never share one scratch DB between a pytest PG pack and a seeded harness; use two DBs.
 
 ## 2. "Concurrent worktree mutation" alarms must be adjudicated against filesystem mtimes before acting
 
