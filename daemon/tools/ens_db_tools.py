@@ -985,7 +985,10 @@ def create_ens_db_tools(
             On dry-run: preview markdown (row-count projection +
             first ~100 affected-row preview; DDL preview runs inside a
             rollback-only transaction — execute, then unconditional
-            ROLLBACK — never a commit).
+            ROLLBACK — never a commit). DML previews carry a
+            ``PRE-IMAGE:`` line from the same capture helper the commit
+            path uses (fix1 parity) — captured N rows, unavailable (+why),
+            or could-not-run; never silent.
             On commit: confirmation message with ``repair_log.id``.
             On refusal: structured error string naming the rule
             violated (class-name-only surface).
@@ -1354,6 +1357,32 @@ def _jsonable(v: Any) -> Any:
     return str(v)
 
 
+def _strip_trailing_returning(where_tail: str) -> str:
+    """Drop a TRAILING ``RETURNING`` clause from a WHERE-predicate tail.
+
+    fix1: ``UPDATE t SET x=1 WHERE id=2 RETURNING *`` used to swallow
+    ``RETURNING *`` into ``where_clause``, building the shadow SELECT
+    ``SELECT * FROM t WHERE id=2 RETURNING * LIMIT n`` — PG rejects
+    ``RETURNING`` inside a plain SELECT, so the capture failed on every
+    RETURNING-shaped DML. A trailing ``RETURNING`` is NOT part of the
+    WHERE predicate.
+
+    Quote heuristic: a ``RETURNING`` token is only treated as the clause
+    keyword when the text BEFORE it has balanced quoting (even counts of
+    both ``'`` and ``"``) — a ``RETURNING`` inside a string literal or a
+    quoted identifier (``WHERE note = 'returning soon'``) is left alone.
+    Dollar-quoting and comments stay out of scope (naive parse,
+    best-effort capture — a mis-detection degrades to a failed shadow
+    SELECT, which the savepoint guard below turns into an honest
+    ``None``).
+    """
+    for m in re.finditer(r"\bRETURNING\b", where_tail, re.IGNORECASE):
+        head = where_tail[: m.start()]
+        if head.count("'") % 2 == 0 and head.count('"') % 2 == 0:
+            return head
+    return where_tail
+
+
 def _capture_pre_image_sqlite_safe(
     session: Any, sql: str, engine: Engine
 ) -> list[dict[str, Any]] | None:
@@ -1366,7 +1395,7 @@ def _capture_pre_image_sqlite_safe(
     be modified.
 
     Actual guarantees (empirically pinned by the W1 integration
-    review):
+    review; extended by fix1):
 
     * ``UPDATE <table> ...`` — table captured from the DML verb
       itself (``UPDATE <table>``), so a plain UPDATE with no FROM
@@ -1375,12 +1404,27 @@ def _capture_pre_image_sqlite_safe(
       captured, NOT the FROM-clause/subquery table (a first-FROM
       regex gets this wrong; this parse pins the verb's own table).
     * ``DELETE FROM <table> ...`` — table captured from the verb.
+    * TRAILING RETURNING (fix1) — a trailing ``RETURNING`` clause is
+      NOT part of the WHERE predicate: the shadow SELECT is built
+      from ``UPDATE t SET x=1 WHERE id=2 RETURNING *`` as
+      ``SELECT * FROM t WHERE id=2 LIMIT n`` (see
+      :func:`_strip_trailing_returning`; a ``RETURNING`` token inside
+      a quoted literal is left alone).
     * Statements whose leading verb the regex does not recognize
       (INSERT, DDL, MERGE, ...) — parse yields no table,
       returns ``None``: no snapshot is taken; the tx
       itself is still atomic and the audit row is written with
       ``before_snapshot=None`` (partial-application recovery relies
       on the post-image + ``sql_text``).
+    * TX SAFETY (fix1) — the shadow SELECT runs inside
+      ``session.begin_nested()`` (SAVEPOINT). On failure the helper
+      issues ROLLBACK TO SAVEPOINT so the OUTER transaction stays
+      usable: on PG a bare failed statement leaves the tx ABORTED and
+      the real UPDATE would die with ``InFailedSqlTransaction``. The
+      failure is surfaced in the log (no silent swallow); the helper
+      stays best-effort and returns ``None``. ``before_snapshot=None``
+      therefore remains an allowed audit shape on the commit path —
+      the commit contract is unchanged.
 
     Interpolation honesty: the shadow SELECT is BUILT via f-string —
     ``SELECT * FROM {target_table} WHERE {where_clause} LIMIT n`` —
@@ -1399,24 +1443,58 @@ def _capture_pre_image_sqlite_safe(
         target_table = m.group(1).strip('"')
     m = re.search(r"\bWHERE\b(.*?)(?:;|$)", sql, re.IGNORECASE | re.DOTALL)
     if m:
-        where_clause = m.group(1).strip()
+        # A trailing RETURNING clause is NOT part of the predicate
+        # (fix1 — see _strip_trailing_returning). A tail that is empty
+        # after the strip (degenerate ``WHERE RETURNING``) falls back to
+        # the whole-table LIMIT scan rather than interpolating ``WHERE``.
+        where_clause = _strip_trailing_returning(m.group(1)).strip() or None
     if not target_table:
         return None
+    if where_clause:
+        preview_sql = (
+            f"SELECT * FROM {target_table} WHERE {where_clause} "
+            f"LIMIT {DRY_RUN_PREVIEW_ROWS}"
+        )
+    else:
+        preview_sql = (
+            f"SELECT * FROM {target_table} LIMIT {DRY_RUN_PREVIEW_ROWS}"
+        )
+    # TX safety (fix1): run the shadow SELECT inside a SAVEPOINT so a
+    # failed capture cannot abort the caller's transaction.
     try:
-        if where_clause:
-            preview_sql = (
-                f"SELECT * FROM {target_table} WHERE {where_clause} "
-                f"LIMIT {DRY_RUN_PREVIEW_ROWS}"
-            )
-        else:
-            preview_sql = (
-                f"SELECT * FROM {target_table} LIMIT {DRY_RUN_PREVIEW_ROWS}"
-            )
-        result = session.execute(text(preview_sql))
-        return _rows_to_dicts(result)
+        nested = session.begin_nested()
     except Exception as exc:
-        logger.warning("ens_db_repair_execute: pre-image capture failed: %s", exc)
+        logger.warning(
+            "ens_db_repair_execute: pre-image capture skipped — "
+            "savepoint (begin_nested) unavailable: %s", exc,
+        )
         return None
+    try:
+        result = session.execute(text(preview_sql))
+        rows = _rows_to_dicts(result)
+    except Exception as exc:
+        try:
+            nested.rollback()  # ROLLBACK TO SAVEPOINT — outer tx intact
+        except Exception as rb_exc:
+            logger.warning(
+                "ens_db_repair_execute: pre-image savepoint rollback "
+                "itself failed: %s", rb_exc,
+            )
+        logger.warning(
+            "ens_db_repair_execute: pre-image shadow SELECT failed "
+            "(rolled back to savepoint; outer transaction left usable): %s",
+            exc,
+        )
+        return None
+    try:
+        nested.commit()  # RELEASE SAVEPOINT — shadow SELECT leaves no trace
+    except Exception as exc:
+        logger.warning(
+            "ens_db_repair_execute: pre-image savepoint release failed "
+            "(capture kept; caller's error path owns the tx from here): %s",
+            exc,
+        )
+    return rows
 
 
 def _dry_run_sqlite_safe(
@@ -1437,6 +1515,14 @@ def _dry_run_sqlite_safe(
     outside the rolled-back tx (so the dry-run does NOT roll back its
     own audit row). Mints a confirm nonce bound to
     ``(instance_id, target_label)``.
+
+    DML previews additionally exercise the SAME pre-image helper the
+    commit path uses (:func:`_capture_pre_image_sqlite_safe`, fix1
+    parity) BEFORE the DML execute, and report its outcome in an
+    agent-visible ``PRE-IMAGE:`` line — ``N row(s) captured``,
+    ``unavailable`` (+ why), or ``capture could not run``. Never
+    silent: ``None`` (capture failed/unparsed) is never reported as
+    ``0 rows``.
 
     Maintenance commands (VACUUM / ANALYZE — allow-listed by
     :func:`_statement_is_vacuum_analyze`) NEVER enter the
@@ -1527,6 +1613,38 @@ def _dry_run_sqlite_safe(
                 # DML dry-run — same rollback-only wrapper + row-count
                 # projection (the projection stays INSIDE the try,
                 # before the rollback).
+                #
+                # fix1 pre-image parity: the COMMIT path captures the
+                # forensic pre-image via :func:`_capture_pre_image_sqlite_safe`
+                # BEFORE the UPDATE — so this preview exercises the SAME
+                # helper on the SAME statement (a shadow-SELECT defect
+                # must surface at preview time, not at commit time). The
+                # capture stays best-effort on BOTH paths, but the
+                # preview must SAY what happened — captured N rows,
+                # unavailable + why, or could-not-run. None is never
+                # conflated with [] (0 rows is a captured empty match).
+                try:
+                    pre_rows = _capture_pre_image_sqlite_safe(
+                        session, sql, repair_engine
+                    )
+                    if pre_rows is None:
+                        preview_lines.append(
+                            "PRE-IMAGE: unavailable (shadow SELECT returned "
+                            "None — parse found no UPDATE/DELETE table, or the "
+                            "savepoint-guarded shadow SELECT failed; details in "
+                            "the daemon log)"
+                        )
+                    else:
+                        preview_lines.append(
+                            f"PRE-IMAGE: {len(pre_rows)} row(s) captured via the "
+                            f"commit path's shadow SELECT (LIMIT "
+                            f"{DRY_RUN_PREVIEW_ROWS})"
+                        )
+                except Exception as exc:
+                    preview_lines.append(
+                        f"PRE-IMAGE: capture could not run "
+                        f"({type(exc).__name__}: {str(exc)[:160]})"
+                    )
                 try:
                     result = session.execute(text(sql))
                     previews = _rows_to_dicts(result)
