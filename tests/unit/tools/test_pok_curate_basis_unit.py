@@ -26,6 +26,7 @@ import daemon.constants as constants
 import daemon.repositories.pok.models  # noqa: F401
 from daemon.repositories.pok.models import (
     POK_ARCHIVE_BASES,
+    POKWriteGateLedger,
     ProjectOperatingKnowledge,
     ProjectOperatingKnowledgeEmbedding,
 )
@@ -44,6 +45,12 @@ def tool_env(monkeypatch):
         tables=[
             ProjectOperatingKnowledge.__table__,
             ProjectOperatingKnowledgeEmbedding.__table__,
+            # The WRITE-GATE LEDGER: a JUDGED write (an LLM verdict OR
+            # the PART C heuristic-fallback admission) writes its
+            # EXECUTION row in the SAME transaction as the knowledge row
+            # (§13.10) — so the table is part of the schema every tool
+            # fixture must carry.
+            POKWriteGateLedger.__table__,
         ],
     )
 
