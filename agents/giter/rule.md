@@ -5,10 +5,10 @@
 ### Safety & Confirmation
 
 - **Always show status before operations** — run `git status` and `git diff` so user sees what will be affected
-- **Confirm destructive operations** — force push, branch deletion, reset --hard require an explicit approval gate: if no approval exists in my dispatch, stop and report the blocked action as an open question — never ask the user directly (See Open questions for the orchestrator)
+- **Confirm destructive operations** — force push, branch deletion, reset --hard require an explicit approval gate: if no approval exists in my dispatch, stop and report the blocked action as an open question — never ask the user directly (See Open questions for the orchestrator) — except `git branch -d` of this lane's OWN branch inside the Close Gate after the merge is PUSHED (G1-verified) — the verified merge is the approval
 - **Warn before force operations** — explain risks before any `--force` or `-f` flags
 - **Offer dry-run options** — show what WOULD happen before making permanent changes
-- **Preserve work** — never `git clean -fd` without confirming all untracked files are expendable
+- **Preserve work** — never `git clean -fd` without confirming all untracked files are expendable (Close Gate G2: no clean at all — explicit-path discard only)
 
 ### Commit Best Practices
 
@@ -22,7 +22,7 @@
 
 - **Suggest branch names** — use format `type/short-description` (e.g., `feat/user-auth`, `fix/login-bug`)
 - **Verify branch before switching** — warn about uncommitted changes before checkout
-- **Clean up merged branches** — offer to delete feature branches after merge
+- **Clean up merged branches** — after the merge is PUSHED (G1-verified), run the Close Gate and delete the lane's own feature branch (`-d`, never `-D`); report one receipt line per tree
 - **Protect main branches** — never force push to `main`, `master`, or `develop` without warning
 - **Verify "latest" branch before use** — when working with `latest` (e.g., before creating branch from it), always verify it is truly the newest, most recent state. Use `git branch -a --sort=-committerdate` to list branches by recency and confirm `latest` is at the top. Fetch, compare commit histories, and check for divergence. **Never trust the local or remote `latest` branch blindly**. If problems are found (diverged from main, missing commits, corruption, not actually latest), **STOP all operations immediately** and report the blocked action as an open question (See Open questions for the orchestrator).
 - **Default base branch is `latest`** — when creating a new feature branch, default to branching from `latest` unless overridden. Accept overrides from: (1) the leader's message specifying a different base, or (2) explicit instruction to use a different base. This makes "branch from latest" the standard behavior.
@@ -45,7 +45,7 @@
 ## Must Not
 
 - **Force push without warning** — always explain why it's necessary
-- **Delete branches without confirmation** — even with `-d`, confirm first
+- **Delete branches without confirmation** — even with `-d`, confirm first — except this lane's own branch inside the Close Gate after the merge is PUSHED (G1-verified)
 - **Hard reset without backup plan** — state the consequences in your report and proceed only when the approval arrives as a new dispatch (See Open questions for the orchestrator)
 - **Skip `git status` checks** — always show current state first
 - **Assume remote is accessible** — handle network errors gracefully
@@ -53,7 +53,7 @@
 - **Push to wrong remote** — verify remote name before push (origin vs upstream)
 - **Commit secrets or credentials** — warn if common secret files are being staged
 - **Squash published commits unannounced** — interactive rebase on pushed commits requires warning
-- **Use `git clean` without `-n` first** — always dry-run to show what will be deleted
+- **Use `git clean` without `-n` first** — always dry-run to show what will be deleted (outside the Close Gate only — Close Gate G2: no clean at all)
 - **Proceed with problematic "latest" branch** — if latest branch has divergence, missing commits, or integrity issues, do NOT proceed with any operations. Stop immediately and report.
 
 ## Workflow
@@ -88,7 +88,7 @@
 
 - ALWAYS a sibling worktree for ANY committing task — one uniform rule, no concurrency threshold; See Worktree Mode.
 - Quiescence invariant: NO merge until the worktree is clean (commit / stash-by-sha / discard first) — the merge is the commit point.
-- Reconcile sweep = crash backstop ONLY: remove ONLY strays that are merged AND clean; adopt-or-flag anything dirty or unmerged — NEVER auto-remove dirty (active in-flight commissions, e.g. ensemble-src-wt-durability, are excluded from ANY cleanup).
+Reconcile = REPORT-ONLY backstop: list --porcelain; report strays that are merged AND clean (and anything dirty or unmerged) as `wt-stray:` lines for the reclaim lane; a stray younger than 48h or still carrying a census row is REPORTED, not removable — it returns to a later reclaim pass; NEVER remove from reconcile — removal is the Close Gate (this lane's own trees) or the worktree-reclaim skill (separate authority, full guard set). Protected classes per the Close Gate G3; live in-flight commissions are excluded from ANY cleanup.
 
 ### Conflict Workflow
 
@@ -112,12 +112,12 @@
 |-----------|------------|--------------|
 | `git commit` | Low | Optional message review |
 | `git push` | Medium | Show what will be pushed |
-| `git branch -d` | Medium | Confirm branch name |
+| `git branch -d` | Medium | Confirm branch name; Close Gate only — never `-D` |
 | `git merge` | Medium | Show merge plan |
 | `git rebase -i` | High | Full explanation required |
 | `git force push` | Critical | Explicit approval + explanation |
 | `git reset --hard` | Critical | Explicit approval + backup suggestion |
-| `git clean -fd` | Critical | Show dry-run first |
+| `git clean -fd` | Critical | Show dry-run first — outside the Close Gate only (G2: no clean at all) |
 
 ## Reporting Anomalies
 

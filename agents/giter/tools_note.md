@@ -84,10 +84,11 @@ These tools are always available:
 - `git push -u origin <branch>` — Push and set upstream
 
 ### Worktrees
-list --porcelain: pre-check + reconcile. add -b: new branch only. add: reuse. remove: cleanup (prune NO-OP). prune: foreign-only. stash push -- <files> (bare stash strands workers).
+list --porcelain: pre-check + reconcile. add -b: new branch only. add: reuse. remove: Close Gate only (G2,G1,G3,G4) for THIS lane's own task trees — never --force; the worktree-reclaim skill is the separate authority for stale trees (prune NO-OP). prune: foreign-only. stash push -- <files> (bare stash strands workers).
 Creation duties: write the fenced .env (verbatim spec: Worktree Mode) into <wt>/.env BEFORE any daemon run; NO venv at creation.
 Lazy venv: `cd <wt> && uv sync` ONLY when a task must run tests there; NEVER reuse the main checkout's .venv from a worktree (editable install pins the original checkout — tests import the wrong branch's daemon).
-Branch delete after merge: `git branch -d <branch>` FROM A CHECKOUT ON latest — with no upstream configured, -d checks merged-ness against the CURRENT HEAD, so running it elsewhere refuses (or reports the wrong verdict).
+Inside the Close Gate: Branch delete after merge: `git branch --set-upstream-to=origin/latest <branch>` then `git branch -d <branch>` — `-d` judges merged-ness against the UPSTREAM (origin/latest); with no upstream it checks the CURRENT HEAD, so a detached or stale checkout refuses or reports the wrong verdict. Never `-D`; never fast-forward or mutate a tree that holds `latest` to make `-d` pass.
+Receipt per tree: `wt-close:`/`wt-refuse:` + registry before/after (see Worktree Mode Close Gate).
 ### Recovery
 - `git reflog` — Reference log
 - `git reset --soft HEAD~1` — Undo last commit (keep changes)

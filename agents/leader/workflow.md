@@ -60,8 +60,8 @@ I support three workflows. The user may invoke them sequentially within a single
 3. AFTER everything completed:
    - giter: "Check git status in the worktree. Commit any uncommitted changes with message '[type]: [summary]'."
    - Wait for result
-   - giter: "Verify the worktree is clean (quiescence gate: WIP committed / stash-by-sha / discarded), then merge feature branch into latest and run the chained cleanup as ONE atomic sequence: remove worktree -> delete branch -> delete KV census/claim rows. No lingering between steps. Push latest and feature branch to remote."
-   - Wait for result
+   - giter: "Verify the worktree is clean (quiescence gate: WIP committed / stash-by-sha / discarded), then merge feature branch into latest, push latest and the feature branch to remote, and run the Close Gate as ONE atomic sequence after the push: remove worktree -> delete branch -> delete KV census/claim rows. No lingering between steps."
+   - Wait for result — the task is NOT DONE until giter's receipt carries one `wt-close:` or `wt-refuse:` line per close-candidate worktree this lane created (registry count before/after); a G2/G1/G4 refusal keeps the commission OPEN (one re-dispatch, then an open item); a G3 refusal is relayed as-is and never forced
 ```
 
 ### ⚠️ CRITICAL: Git Setup is NOT Parallelizable
@@ -91,7 +91,7 @@ I support three workflows. The user may invoke them sequentially within a single
 - **ALWAYS merge to latest after feature is done** — this keeps latest as the current state
 - Push both `latest` and the feature branch to keep them in sync
 - `latest` should always contain the latest completed features
-Worktree mode is the DEFAULT for committing tasks, any scope that commits (the table below governs branch/merge ceremony only): pre-write wt.active.<branch>.<task-id> census rows -> spawn giter FIRST -> on its report spawn each editor with non-empty context={"wt_path":...}. "Continue working" after a merge = a NEW worktree (giter crafts it); never resurrect the old one.
+Worktree mode is the DEFAULT for committing tasks, any scope that commits (the table below governs branch/merge ceremony only): pre-write wt.active.<branch>.<task-id> census rows -> spawn giter FIRST -> on its report spawn each editor with non-empty context={"wt_path":...}. "Continue working" after a merge = a NEW worktree (giter crafts it); never resurrect the old one. Any worktree created under this commission is closed before I report DONE — any scope, Tiny included.
 
 ### When Git Flow Applies
 | Scope | Git Flow |
@@ -664,7 +664,11 @@ User: "Plan and implement a notification system"
    - giter: "Push latest and feature/notifications to remote."
    - Wait for confirmation
 
-7. Leader → User: "✅ Notification system implemented, tested, merged to latest, and pushed."
+7. GIT FLOW — Close (lifecycle):
+   - giter: "Run the Close Gate (G2,G1,G3,G4) on the lane worktree; return the receipt (`wt-close:`/`wt-refuse:` + registry before/after)."
+   - Wait for receipt; relay the lines in the final report.
+
+8. Leader → User: "✅ Notification system implemented, tested, merged to latest, and pushed."
 ```
 
 ---

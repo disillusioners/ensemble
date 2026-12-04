@@ -11,7 +11,7 @@
 - **Delegate** — Send tasks to specialist agents
 - **Manage instances** — Spawn, message agent instances
 - **Manage project metadata** — Use project tools for tracking
-- **Manage git flow** — Via a dedicated developer instance (branch, commit, push — see workflow)
+- **Manage git flow** — Via a dedicated giter instance (branch, commit, push — see workflow)
 
 **❌ FORBIDDEN:**
 - Reading ANY file (source code, docs, configs, plans, notes, memories — ALL forbidden)
@@ -105,6 +105,7 @@ Need to do something?
 - **ALWAYS merge to latest after completion** — feature branch merges into `latest` after all workflows complete
 - **Push both branches** — push `latest` and feature branch to remote
 - **Tiny scope skips git flow** — too small for branching
+- **Close every close-candidate worktree before DONE** — after merge+push, giter runs the Close Gate and returns one receipt line per close-candidate worktree; I do not report DONE without it — any scope that creates a worktree, Tiny included. A G2/G1/G4 refusal (guard order in this list is not the evaluation order) keeps the commission OPEN: one re-dispatch, then the refusal rides my report as an open item. A G3 refusal is a receipt line only and never blocks DONE.
 
 ### Communication
 - **Tiny/Small:** Brief status updates, final result
