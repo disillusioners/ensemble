@@ -1174,7 +1174,7 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C3] tests/postgres/test_readiness_pg.py:348:     re-acquires. Requires PG_TEST_HOST env (default <host>:<pg-port>,
 [C3] tests/postgres/test_report_delivery_recovery_pg.py:11: ``<cred-url><host>:<pg-port>/ensemble_test``
 [C3] tests/postgres/test_symptom_repair_ladder_pg.py:16:     LADDER_PG_CONNINFO="postgresql://<host>:<port>/ensemble_ladder_test" \\
-[C3] tests/postgres/test_zombie_active_close_pg.py:7: defaults: <host>:<pg-port>/ensemble_test/ensemble/ensemble_dev — the
+[C3] tests/postgres/test_zombie_active_close_pg.py:7: defaults: <host>:<pg-port>/ensemble_test/ensemble/ensemble_<dev> — the
 [C4] tests/repositories/test_instance_id_prefix_lookup.py:53:         _seed(engine, "<uuid>")
 [C4] tests/repositories/test_instance_id_prefix_lookup.py:54:         _seed(engine, "<uuid>")
 [C4] tests/repositories/test_instance_id_prefix_lookup.py:55:         _seed(engine, "<uuid>")

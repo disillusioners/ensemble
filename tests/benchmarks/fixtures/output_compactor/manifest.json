@@ -133,9 +133,9 @@
   },
   "stored": {
     "files": 62,
-    "bytes": 1665432,
-    "tokens_o200k_base": 431942,
-    "tokens_cl100k_base": 427149
+    "bytes": 1665434,
+    "tokens_o200k_base": 431944,
+    "tokens_cl100k_base": 427151
   },
   "entries": [
     {
@@ -1188,11 +1188,11 @@
       "selection_bytes": 199570,
       "selection_tokens_o200k_base": 60292,
       "selection_tokens_cl100k_base": 59545,
-      "stored_bytes": 198198,
+      "stored_bytes": 198200,
       "stored_lines": 1898,
-      "stored_tokens_o200k_base": 59755,
-      "stored_tokens_cl100k_base": 59099,
-      "sha256": "f163eccf8700ea271ff3e58555fe5246021f587ef4bb7205741240487af03fd6",
+      "stored_tokens_o200k_base": 59757,
+      "stored_tokens_cl100k_base": 59101,
+      "sha256": "840e197d22cfbc5bf383243e0b27f70d14807e71156704701b9537d473e832a5",
       "failure_bearing": false,
       "truncated": false,
       "scrub_hits": {

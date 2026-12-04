@@ -38,7 +38,7 @@ Procedure per leg (prior-art recipe, RESULTS/2026-09-26 §40): `initdb -A trust 
 | `tests/integration/checkpoint_prune_restore_rehearsal.py` | 15434 | **PASS** | 1P/0F/0S | 2.44s |
 | `tests/integration/test_maintenance_checkpoint_cleanup_api.py` | 15435 | **PASS-WITH-PREEXISTING** | 45P/1F/1S (quarantined RED, §6; 1S = documented designed skip) | 76.19s |
 
-Invocation shape (identical all legs): `timeout 300 env <scrub> PG_TEST_HOST=127.0.0.1 PG_TEST_PORT=<port> PG_TEST_USER=ensemble PG_TEST_PASSWORD=ensemble_dev PG_TEST_DB=ensemble_test .venv/bin/python -m pytest <suite> --override-ini="addopts=" --override-ini="timeout=240" [-m "integration and postgres"] -p no:cacheprovider --tb=short [-v|-q]`
+Invocation shape (identical all legs): `timeout 300 env <scrub> PG_TEST_HOST=127.0.0.1 PG_TEST_PORT=<port> PG_TEST_USER=ensemble PG_TEST_PASSWORD=ensemble_<dev> PG_TEST_DB=ensemble_test .venv/bin/python -m pytest <suite> --override-ini="addopts=" --override-ini="timeout=240" [-m "integration and postgres"] -p no:cacheprovider --tb=short [-v|-q]`
 Venv: worktree `.venv`, Python **3.14.7**, `import daemon` → `<worktree>/daemon/__init__.py` (editable-install trap checked).
 
 **Zero PG-availability skips across all four suites** — every skip-loudly gate probe passed against a live server.

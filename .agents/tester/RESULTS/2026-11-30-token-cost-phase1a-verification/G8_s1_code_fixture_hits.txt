@@ -140,7 +140,7 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C5] daemon/tools/blueprint.py:625:         blueprint_get,
 [C5] daemon/tools/blueprint.py:632:         blueprint_get_pending_count,
 [C3] daemon/tools/system.py:31: (``postgresql://user:pass@host:<pg-port>/db`` → ``postgresql://user:[REDACTED]@host:<pg-port>/db``)
-[C3] docker-compose.test.yml:22: #   postgresql+psycopg://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test
+[C3] docker-compose.test.yml:22: #   postgresql+psycopg://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test
 [C3] docker-compose.test.yml:33:       - "5432:<pg-port>"
 [C3] docs/api-reference.md:8: http://<host>:<port>
 [C3] docs/api-reference.md:18: - Swagger UI: `http://<host>:<port>/docs`
@@ -257,7 +257,7 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C4] docs/investigation/queue-retry-bug-2026-04-08.md:31: - **Message ID**: `<uuid>`
 [C4] docs/investigation/queue-retry-bug-2026-04-08.md:32: - **Child Instance**: `<uuid>` (spawned by leader)
 [C1] docs/investigations/2026-10-18-o8-stale-subprocess-sweep-and-killmode-audit.md:4: **Worktree:** `<worktree>` @ `feature/resource-cost-control`.
-[C3] docs/investigations/checkpoint_migration_reference.py:130:     PG_DSN = "postgresql://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test"
+[C3] docs/investigations/checkpoint_migration_reference.py:130:     PG_DSN = "postgresql://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test"
 [C4] docs/investigations/phase2-task10-checkpoint-compatibility.md:250: Tested on `thread_id=<uuid>` (40 checkpoints, 72 writes):
 [C3] docs/job-queue.md:93: curl -X POST http://<host>:<port>/api/jobs \
 [C3] docs/job-queue.md:332: curl -X POST http://<host>:<port>/api/projects/my-project/queues \
@@ -730,7 +730,7 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C3] test/packs-fe-smoke-mock/phase1_mixed.js:15: const BASE_URL = process.env.BASE_URL || 'http://<host>:<port>';
 [C3] test/packs-fe-smoke-mock/phase2_allidle.js:14: const BASE_URL = process.env.BASE_URL || 'http://<host>:<port>';
 [C3] test/packs/ab/snapshot_pg_smoke_integration_test.sh:79: if ss -ltn 2>/dev/null | grep -q ":<pg-port> "; then
-[C3] test/packs/c2_pg_manager_unit_test.sh:14: export DATABASE_URL="postgresql+psycopg://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test"
+[C3] test/packs/c2_pg_manager_unit_test.sh:14: export DATABASE_URL="postgresql+psycopg://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test"
 [C2] test/packs/compaction_unit_test.sh:33: export PATH="<abs-path>:$PATH"
 [C2] test/packs/d1_seam_pairing_unit_test.sh:26: export PATH="<abs-path>:$PATH"
 [C3] test/packs/e2e_context_injection_test.sh:5: # Requires: daemon running on <host>:<port>, real LLM API key.
@@ -880,10 +880,10 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C3] test/packs/u7s15_realseat_acceptance_unit_test.sh:46: #   E2E_BASE_URL=http://<host>:<port> \
 [C3] test/packs/u7s15_realseat_acceptance_unit_test.sh:144: echo "[BOOT-CONTEXT] E2E_BASE_URL=${E2E_BASE_URL:-http://<host>:<port> (default)}"
 [C3] test/packs/vscode_e2e_browser_test.py:47: BASE_URL = "http://<host>:<port>"
-[C3] test/packs/wanderer_completion_pg_test.sh:9: export DATABASE_URL="postgresql+psycopg://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test"
+[C3] test/packs/wanderer_completion_pg_test.sh:9: export DATABASE_URL="postgresql+psycopg://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test"
 [C4] test/packs/workspace_banner_e2e_test.sh:11: #       <uuid> (tree API 400s).
-[C3] test/pg_skill_schema_check.py:13: Connection: postgresql+psycopg://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test
-[C3] test/pg_skill_schema_check.py:44: PG_URL = "postgresql+psycopg://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test"
+[C3] test/pg_skill_schema_check.py:13: Connection: postgresql+psycopg://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test
+[C3] test/pg_skill_schema_check.py:44: PG_URL = "postgresql+psycopg://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test"
 [C2] test/scenarios/job_watch_replay_incident_scenario.py:119: REPO_ROOT = Path("<abs-path>")
 [C3] test_message_bug.sh:5: BASE_URL="${BASE_URL:-http://<host>:<port>}"
 [C6] tests/benchmarks/fixtures/blueprints/real-matched-set.json:116:       "id": "<blueprint-id-1>",
@@ -925,8 +925,8 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C3] tests/e2e/test_mcp_kb_e2e.py:47:                 "http://<host>:<port>/api/health",
 [C3] tests/e2e/test_mcp_tools.py:52: BASE_URL = "http://<host>:<port>"  # Dev server port
 [C3] tests/e2e/test_mcp_tools_restore.py:51: BASE_URL = "http://<host>:<port>"  # Dev server port
-[C3] tests/e2e/test_p2_8_list_instances_consumer_pin.py:58: PG_URL = "postgresql+psycopg://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_p2_8_scratch"
-[C3] tests/e2e/test_p2_8_list_instances_consumer_pin.py:107:         "postgresql+psycopg://ensemble:ensemble_dev@<host>:<pg-port>/postgres",
+[C3] tests/e2e/test_p2_8_list_instances_consumer_pin.py:58: PG_URL = "postgresql+psycopg://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_p2_8_scratch"
+[C3] tests/e2e/test_p2_8_list_instances_consumer_pin.py:107:         "postgresql+psycopg://ensemble:ensemble_<dev>@<host>:<pg-port>/postgres",
 [C3] tests/e2e/test_result_summary_emission.py:82: BASE_URL = os.environ.get("E2E_BASE_URL", "http://<host>:<port>")
 [C3] tests/e2e/test_result_summary_emission.py:207:         reason="Daemon not running at <host>:<port> — start with ./dev.sh",
 [C3] tests/e2e/test_resume_after_pause_with_children_completing_during_pause.py:65:         reason="Daemon not running at <host>:<port> — start with ./dev.sh",
@@ -1095,9 +1095,9 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C4] tests/manual/b7b_rearm_admission_history.md:696: WHERE instance_id = '<uuid>'
 [C4] tests/manual/b7b_rearm_admission_history.md:711: `instance_id='<uuid>'`, created on
 [C3] tests/manual/maintenance_console_smoke.sh:108: check 200 "$(J -H "Origin: http://<host>:<port>" "$API/status")" "localhost allowed"
-[C3] tests/manual_test_pg_roundtrip.py:64:     conn = psycopg.connect("postgresql://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test")
-[C3] tests/manual_test_pg_roundtrip.py:118:     conn = psycopg.connect("postgresql://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test")
-[C3] tests/manual_test_pg_roundtrip.py:143:     conn = psycopg.connect("postgresql://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test")
+[C3] tests/manual_test_pg_roundtrip.py:64:     conn = psycopg.connect("postgresql://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test")
+[C3] tests/manual_test_pg_roundtrip.py:118:     conn = psycopg.connect("postgresql://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test")
+[C3] tests/manual_test_pg_roundtrip.py:143:     conn = psycopg.connect("postgresql://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test")
 [C3] tests/measurements/pok_d4_harness.py:207:             "source": "ensemble_dev @ <host>:<pg-port> (READ-ONLY SELECT, fence-asserted)",
 [C2] tests/measurements/pok_d4_payload_fixture.py:283: # RIDER (leader ruling #2, 2026-11-07): the ``<abs-path>``
 [C2] tests/measurements/pok_d4_payload_fixture.py:290: # (9797 / <abs-path> / ensemble_prod are LIVE); the
@@ -1172,9 +1172,9 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C4] tests/postgres/test_project_skill_source_pg.py:484:         project = "<uuid>"
 [C4] tests/postgres/test_project_skill_source_pg.py:529:         project = "<uuid>"
 [C3] tests/postgres/test_readiness_pg.py:348:     re-acquires. Requires PG_TEST_HOST env (default <host>:<pg-port>,
-[C3] tests/postgres/test_report_delivery_recovery_pg.py:11: ``postgresql+psycopg://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test``
+[C3] tests/postgres/test_report_delivery_recovery_pg.py:11: ``postgresql+psycopg://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test``
 [C3] tests/postgres/test_symptom_repair_ladder_pg.py:16:     LADDER_PG_CONNINFO="postgresql://<host>:<port>/ensemble_ladder_test" \\
-[C3] tests/postgres/test_zombie_active_close_pg.py:7: defaults: <host>:<pg-port>/ensemble_test/ensemble/ensemble_dev — the
+[C3] tests/postgres/test_zombie_active_close_pg.py:7: defaults: <host>:<pg-port>/ensemble_test/ensemble/ensemble_<dev> — the
 [C4] tests/repositories/test_instance_id_prefix_lookup.py:53:         _seed(engine, "<uuid>")
 [C4] tests/repositories/test_instance_id_prefix_lookup.py:54:         _seed(engine, "<uuid>")
 [C4] tests/repositories/test_instance_id_prefix_lookup.py:55:         _seed(engine, "<uuid>")
@@ -1807,7 +1807,7 @@ HEAD=d1b7b0f8e98c8999888b4e2b4341ef86becc6970   format: path:line: <=120-char ex
 [C1] tests/unit/tools/test_dbpool_p2_immutability.py:98:     cd <worktree> && \
 [C2] tests/unit/tools/test_dbpool_p2_immutability.py:98:     cd <worktree> && \
 [C2] tests/unit/tools/test_dbpool_p2_immutability.py:102:     <canonical-venv> -m pytest \
-[C3] tests/unit/tools/test_dbpool_p2_immutability.py:324:             "postgresql://ensemble:ensemble_dev@<host>:<port>/"
+[C3] tests/unit/tools/test_dbpool_p2_immutability.py:324:             "postgresql://ensemble:ensemble_<dev>@<host>:<port>/"
 [C1] tests/unit/tools/test_dbpool_pool_attribution.py:36:     cd <worktree> && \
 [C2] tests/unit/tools/test_dbpool_pool_attribution.py:36:     cd <worktree> && \
 [C2] tests/unit/tools/test_dbpool_pool_attribution.py:40:     <canonical-venv> -m pytest \
