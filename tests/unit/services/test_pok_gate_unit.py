@@ -40,6 +40,8 @@ from daemon.services.pok_gate import (
     VerdictCache,
     build_active_digest,
     build_judge_prompt,
+    JSON_ONLY_ESCALATION_CLAUSE,
+    JudgeAnswer,
     JudgePrompt,
     cache_key,
     classify_answer,
@@ -753,6 +755,7 @@ def _install_fake_judge(
         wall_clock_cap_s,
         deadline=None,
         shape_sink=None,
+        max_tokens_override=None,
     ):
         calls.append(
             {
@@ -1960,7 +1963,7 @@ class TestJudgeCompletionCap:
         with pytest.raises(POKGateUnavailable) as excinfo:
             self._judge_once(monkeypatch, state, recorded)
         assert excinfo.value.reason == "truncated"
-        assert len(recorded) == 1
+        assert len(recorded) == 2
         assert recorded[0]["max_tokens"] == get_gate_max_tokens()
 
     def test_a_partial_json_length_finish_is_truncated_not_unparsable(
@@ -1975,7 +1978,7 @@ class TestJudgeCompletionCap:
         with pytest.raises(POKGateUnavailable) as excinfo:
             self._judge_once(monkeypatch, state, recorded)
         assert excinfo.value.reason == "truncated"
-        assert len(recorded) == 1
+        assert len(recorded) == 2
 
     def test_a_valid_json_answer_still_parses(self, monkeypatch) -> None:
         state = {
@@ -1989,13 +1992,13 @@ class TestJudgeCompletionCap:
         assert len(recorded) == 1
         assert recorded[0]["max_tokens"] == get_gate_max_tokens()
 
-    def test_the_cap_default_is_1024_and_the_env_override_is_honoured(
+    def test_the_cap_default_is_8192_and_the_env_override_is_honoured(
         self, monkeypatch
     ) -> None:
         import os
 
         reset_gate_timeout_resolver_for_tests()
-        assert get_gate_max_tokens() == 1024
+        assert get_gate_max_tokens() == 8192
         os.environ["POK_GATE_MAX_TOKENS"] = "2048"
         reset_gate_timeout_resolver_for_tests()
         try:
@@ -2015,7 +2018,7 @@ class TestJudgeCompletionCap:
             caplog.clear()
             with caplog.at_level(logging.WARNING):
                 val = get_gate_max_tokens()
-            assert val == DEFAULT_GATE_MAX_TOKENS == 1024
+            assert val == DEFAULT_GATE_MAX_TOKENS == 8192
             assert any(r.levelno >= logging.WARNING for r in caplog.records)
             os.environ.pop("POK_GATE_MAX_TOKENS", None)
             reset_gate_timeout_resolver_for_tests()
@@ -2102,3 +2105,532 @@ class TestJudgeCompletionCap:
         assert bad_payload not in joined
         # reasoning_len >= 0 (just ensure a reasoning_len field present)
         assert "reasoning_len=" in joined
+
+
+# ── M1: the quick-group REASONING shape ───────────────────────────────────
+#
+# The live failure: 128 refusals of ``pok_gate_unavailable
+# reason=truncated`` in three days, EVERY one of them
+# ``finish_reason='length' content_len=0 reasoning_len≈4.4-4.6k`` — the
+# quick-group alias answers with a REASONING preamble and the verdict
+# arrives in ``reasoning_content``, or the answer was cut AFTER a
+# complete verdict was already written. The factory used to classify
+# the SHAPE and throw the verdict away; these tests pin the opposite
+# contract: the shape is RECORDED, the verdict is READ.
+
+
+def _make_response(
+    *,
+    content=None,
+    reasoning_content=None,
+    finish_reason="stop",
+    response_model=None,
+    response_id=None,
+    usage=None,
+):
+    """Build a fake chat-completion response.
+
+    The proxy-level fields (``model`` / ``id`` / ``usage``) are added
+    ONLY when supplied — a response that carries none of them MUST stay
+    usable (the absent-safe path).
+    """
+    msg = type(
+        "_M", (), {"content": content, "reasoning_content": reasoning_content}
+    )()
+    choice = type(
+        "_C", (), {"message": msg, "finish_reason": finish_reason}
+    )()
+    attrs = {"choices": [choice]}
+    if response_model is not None:
+        attrs["model"] = response_model
+    if response_id is not None:
+        attrs["id"] = response_id
+    if usage is not None:
+        attrs["usage"] = usage
+    return type("_R", (), attrs)()
+
+
+def _install_scripted_client(monkeypatch, script):
+    """Install a fake ``openai`` module whose ``create`` replays ``script``.
+
+    Every call is RECORDED (the full kwargs) so a test can assert the
+    completion cap and the SYSTEM prompt that reached the wire on EACH
+    attempt. An exhausted script REPLAYS the last entry — the call
+    COUNT is what proves "no third call".
+    """
+    import sys
+    import types
+
+    calls: list[dict] = []
+    remaining = list(script)
+
+    class _Completions:
+        def create(self, **kwargs):
+            calls.append(dict(kwargs))
+            spec = remaining.pop(0) if remaining else dict(script[-1])
+            return _make_response(**spec)
+
+    class _Chat:
+        completions = _Completions()
+
+    class _Client:
+        chat = _Chat()
+
+        def __init__(self, **kwargs):
+            pass
+
+    fake_openai = types.ModuleType("openai")
+    fake_openai.OpenAI = _Client
+    monkeypatch.setitem(sys.modules, "openai", fake_openai)
+
+    from daemon.services import llm_failover
+    from tenacity import wait_none
+
+    monkeypatch.setattr(
+        llm_failover, "wait_exponential_jitter", lambda: wait_none()
+    )
+    return calls
+
+
+class TestJudgeQuickGroupShape:
+    """M1 — the judge reads BOTH fields and classifies the shape ONLY
+    after a parse failure."""
+
+    _FAKE_LLM_CONFIG = {"api_key": "k", "base_url": "http://127.0.0.1:9"}
+
+    def setup_method(self) -> None:
+        import os
+
+        for var in (
+            "ENSEMBLE_POK_GATE_TIMEOUT_S",
+            "ENSEMBLE_POK_GATE_WALL_CLOCK_S",
+            "POK_GATE_MAX_TOKENS",
+        ):
+            os.environ.pop(var, None)
+        reset_gate_timeout_resolver_for_tests()
+
+    def teardown_method(self) -> None:
+        import os
+
+        for var in (
+            "ENSEMBLE_POK_GATE_TIMEOUT_S",
+            "ENSEMBLE_POK_GATE_WALL_CLOCK_S",
+            "POK_GATE_MAX_TOKENS",
+        ):
+            os.environ.pop(var, None)
+        reset_gate_timeout_resolver_for_tests()
+
+    @staticmethod
+    def _judge_once(**overrides):
+        kwargs = dict(
+            project_id=PROJECT,
+            project_name="proj",
+            slug="s",
+            body="a well formed operating fact",
+            reason="the operational invariant",
+            rows=[],
+            mode="llm",
+            llm_config=TestJudgeQuickGroupShape._FAKE_LLM_CONFIG,
+            is_production=False,
+        )
+        kwargs.update(overrides)
+        return judge_pok_write(**kwargs)
+
+    # ── (a) the verdict in reasoning_content ───────────────────────────
+
+    def test_a_verdict_in_reasoning_content_is_parsed_at_the_parse_level(
+        self,
+    ) -> None:
+        """The parse reads the REASONING field when content is empty."""
+        payload = parse_verdict_payload(
+            JudgeAnswer(content="", reasoning_content=_judge_payload())
+        )
+        assert payload["verdict"] == "ACCEPT"
+        assert payload["family"] == "scope"
+
+    def test_a_verdict_in_reasoning_content_is_accepted_through_the_house_factory(
+        self, monkeypatch
+    ) -> None:
+        """The WHOLE path: the factory returns both fields, the gate
+        reads the reasoning one, and the write is judged — NOT refused."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": "",
+                    "reasoning_content": _judge_payload(),
+                    "finish_reason": "stop",
+                }
+            ],
+        )
+        verdict = self._judge_once()
+        assert verdict.verdict == "ACCEPT"
+        assert verdict.family == "scope"
+        assert len(calls) == 1
+
+    def test_a_parseable_content_field_wins_over_a_garbage_reasoning_field(
+        self, monkeypatch
+    ) -> None:
+        """Content-first: a parseable content is used even when the
+        reasoning field carries something else."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": _judge_payload(verdict="REJECT"),
+                    "reasoning_content": "thinking about the verdict ...",
+                    "finish_reason": "stop",
+                }
+            ],
+        )
+        verdict = self._judge_once()
+        assert verdict.verdict == "REJECT"
+        assert len(calls) == 1
+
+    def test_a_parseable_reasoning_field_is_used_when_the_content_field_is_garbage(
+        self, monkeypatch
+    ) -> None:
+        """A garbage content field is SKIPPED, not fatal — the reasoning
+        field still carries the verdict."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": "I could not comply with that.",
+                    "reasoning_content": _judge_payload(),
+                    "finish_reason": "stop",
+                }
+            ],
+        )
+        verdict = self._judge_once()
+        assert verdict.verdict == "ACCEPT"
+        assert len(calls) == 1
+
+    # ── (b) a COMPLETE verdict cut after it was written ─────────────────
+
+    def test_a_complete_verdict_with_finish_reason_length_is_accepted_through_the_factory(
+        self, monkeypatch
+    ) -> None:
+        """The probe-1 defect: a valid verdict JSON must NEVER be
+        discarded because the answer was cut AFTER it was written."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": _judge_payload(),
+                    "finish_reason": "length",
+                    "reasoning_content": None,
+                }
+            ],
+        )
+        verdict = self._judge_once()
+        assert verdict.verdict == "ACCEPT"
+        assert len(calls) == 1
+
+    # ── (c) the classification ──────────────────────────────────────────
+
+    def test_truncated_is_classified_when_the_parse_failed_and_the_shape_is_length(
+        self, monkeypatch
+    ) -> None:
+        """A partial answer that was cut → truncated (NOT unparsable)."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": '{"verdict": "ACCEPT",',
+                    "finish_reason": "length",
+                    "reasoning_content": None,
+                }
+            ],
+        )
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once()
+        assert excinfo.value.reason == "truncated"
+        assert len(calls) == 2
+
+    def test_garbage_with_finish_reason_stop_stays_unparsable(
+        self, monkeypatch
+    ) -> None:
+        """Garbage that was NOT cut → unparsable (the shape is not a
+        truncation, so it is not labelled one)."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": "total garbage",
+                    "finish_reason": "stop",
+                    "reasoning_content": "",
+                }
+            ],
+        )
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once()
+        assert excinfo.value.reason == "unparsable"
+        assert len(calls) == 2
+
+    def test_an_answer_with_both_fields_empty_is_truncated(
+        self, monkeypatch
+    ) -> None:
+        """Nothing arrived at all → truncated (the shape says the answer
+        never made it)."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": None,
+                    "reasoning_content": None,
+                    "finish_reason": "stop",
+                }
+            ],
+        )
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once()
+        assert excinfo.value.reason == "truncated"
+        assert len(calls) == 2
+
+    # ── (d) the ONE-SHOT escalation ─────────────────────────────────────
+
+    def test_a_truncated_attempt_escalates_once_with_a_larger_cap_and_the_json_only_clause(
+        self, monkeypatch
+    ) -> None:
+        """The escalated retry carries BOTH levers: a larger cap (the
+        resolved cap sits below the clamp) and the JSON-only clause on
+        the SYSTEM prompt."""
+        import os
+
+        os.environ["POK_GATE_MAX_TOKENS"] = "1024"
+        reset_gate_timeout_resolver_for_tests()
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": None,
+                    "reasoning_content": None,
+                    "finish_reason": "length",
+                }
+            ],
+        )
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once()
+        assert excinfo.value.reason == "truncated"
+        # EXACTLY TWO attempts — the escalation is ONE-SHOT.
+        assert len(calls) == 2
+        # the first attempt carried the plain cap ...
+        assert calls[0]["max_tokens"] == 1024
+        # ... the second carried the ESCALATED cap
+        # (min(max(2*1024, 1024+2048), 8192) = 3072)
+        assert calls[1]["max_tokens"] == 3072
+        # the JSON-only clause reached the SECOND call's SYSTEM prompt
+        assert JSON_ONLY_ESCALATION_CLAUSE not in calls[0]["messages"][0][
+            "content"
+        ]
+        assert JSON_ONLY_ESCALATION_CLAUSE in calls[1]["messages"][0][
+            "content"
+        ]
+
+    def test_at_the_default_cap_the_escalation_adds_the_clause_but_cannot_grow_the_cap(
+        self, monkeypatch
+    ) -> None:
+        """The default cap EQUALS the clamp (8192) — the cap cannot grow,
+        so the escalation is the JSON-only clause alone."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": None,
+                    "reasoning_content": None,
+                    "finish_reason": "length",
+                }
+            ],
+        )
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once()
+        assert excinfo.value.reason == "truncated"
+        assert len(calls) == 2
+        assert calls[0]["max_tokens"] == get_gate_max_tokens() == 8192
+        assert calls[1]["max_tokens"] == 8192
+        assert JSON_ONLY_ESCALATION_CLAUSE in calls[1]["messages"][0][
+            "content"
+        ]
+
+    def test_the_escalated_retry_can_recover_with_a_valid_verdict(
+        self, monkeypatch
+    ) -> None:
+        """The escalation is a REAL second chance: a truncated first
+        attempt followed by a good one is JUDGED, not refused."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": None,
+                    "reasoning_content": None,
+                    "finish_reason": "length",
+                },
+                {
+                    "content": _judge_payload(),
+                    "finish_reason": "stop",
+                    "reasoning_content": None,
+                },
+            ],
+        )
+        verdict = self._judge_once()
+        assert verdict.verdict == "ACCEPT"
+        assert len(calls) == 2
+        assert JSON_ONLY_ESCALATION_CLAUSE in calls[1]["messages"][0][
+            "content"
+        ]
+
+    def test_a_truncated_cycle_makes_exactly_two_calls_and_never_a_third(
+        self, monkeypatch
+    ) -> None:
+        """The retry budget is ONE — the escalation never loops."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": None,
+                    "reasoning_content": None,
+                    "finish_reason": "length",
+                }
+            ],
+        )
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once()
+        assert excinfo.value.reason == "truncated"
+        assert len(calls) == 2
+
+    def test_an_unparsable_retry_stays_a_plain_retry_without_the_escalation_clause(
+        self, monkeypatch
+    ) -> None:
+        """Only a TRUNCATION escalates — an unparsable answer keeps the
+        plain retry semantics (no clause, no cap change)."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": "total garbage",
+                    "finish_reason": "stop",
+                    "reasoning_content": "",
+                }
+            ],
+        )
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once()
+        assert excinfo.value.reason == "unparsable"
+        assert len(calls) == 2
+        assert JSON_ONLY_ESCALATION_CLAUSE not in calls[1]["messages"][0][
+            "content"
+        ]
+        assert calls[0]["max_tokens"] == calls[1]["max_tokens"]
+
+    # ── (e) the shape log ───────────────────────────────────────────────
+
+    def test_the_shape_log_carries_the_response_model_id_and_usage(
+        self, monkeypatch, caplog
+    ) -> None:
+        """The proxy request id is the ONLY per-request discriminator
+        (the members are NOT identifiable client-side) — it is logged."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": "total garbage",
+                    "finish_reason": "stop",
+                    "reasoning_content": "",
+                    "response_model": "quick-2026-12",
+                    "response_id": "req-abc123",
+                    "usage": {"prompt_tokens": 11, "completion_tokens": 22},
+                }
+            ],
+        )
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(POKGateUnavailable):
+                self._judge_once()
+        joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert "response_model='quick-2026-12'" in joined
+        assert "response_id='req-abc123'" in joined
+        assert "usage=" in joined
+        assert "prompt_tokens" in joined
+        assert len(calls) == 2
+
+    def test_the_shape_sink_carries_the_response_model_id_and_usage(
+        self, monkeypatch
+    ) -> None:
+        """The shape sink — the dict the gate hands the client — carries
+        the proxy fields."""
+        sink: dict = {}
+        _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": _judge_payload(),
+                    "finish_reason": "stop",
+                    "reasoning_content": None,
+                    "response_model": "quick-2026-12",
+                    "response_id": "req-abc123",
+                    "usage": {"total_tokens": 33},
+                }
+            ],
+        )
+        answer = pok_gate._house_llm_call(
+            self._FAKE_LLM_CONFIG,
+            JudgePrompt(system="s", user="u"),
+            model="quick",
+            timeout_s=10.0,
+            wall_clock_cap_s=10.0,
+            shape_sink=sink,
+        )
+        assert answer.content == _judge_payload()
+        assert sink["response_model"] == "quick-2026-12"
+        assert sink["response_id"] == "req-abc123"
+        assert sink["usage"] == {"total_tokens": 33}
+
+    def test_the_shape_path_is_absent_safe_when_the_response_carries_none_of_them(
+        self, monkeypatch, caplog
+    ) -> None:
+        """A response WITHOUT model / id / usage must still work — the
+        fields are read with ``getattr(..., None)``."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": "total garbage",
+                    "finish_reason": "stop",
+                    "reasoning_content": "",
+                }
+            ],
+        )
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(POKGateUnavailable) as excinfo:
+                self._judge_once()
+        assert excinfo.value.reason == "unparsable"
+        joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert "response_model=None" in joined
+        assert "response_id=None" in joined
+        assert "usage=None" in joined
+        assert len(calls) == 2
+
+    # ── (f) the four reasons keep their meaning ─────────────────────────
+
+    def test_the_four_unavailable_reasons_keep_their_meaning(self) -> None:
+        """timeout | truncated | unparsable | llm_error — the closed set
+        is unchanged (nothing was added, nothing was renamed)."""
+
+        def _timeout(prompt):
+            raise TimeoutError("the provider timed out")
+
+        def _llm_error(prompt):
+            raise RuntimeError("provider is down")
+
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once(llm_call=_timeout)
+        assert excinfo.value.reason == "timeout"
+
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once(llm_call=_llm_error)
+        assert excinfo.value.reason == "llm_error"
+
+        assert POKGateUnavailable("truncated").reason == "truncated"
+        assert POKGateUnavailable("unparsable").reason == "unparsable"

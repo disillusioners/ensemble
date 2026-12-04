@@ -25,7 +25,7 @@ What lives here
   the literal ``"quick"``; NEVER ``config.llm.model_quick``, which
   ``set_title_model_fallback`` silently rewrites to the GLOBAL model);
 * the EXPLICIT completion cap (M1 — ``POK_GATE_MAX_TOKENS``, default
-  1024, bounds [64, 8192]) — sent on every judge call; the provider
+  8192, bounds [64, 8192]) — sent on every judge call; the provider
   default is never relied on (a reasoning model otherwise fills
   ``reasoning_content`` first and the answer is cut);
 * the MODE seam (T7.11 — ``stub`` is rule-based and PROD-FORCED to
@@ -102,6 +102,8 @@ __all__ = [
     "VerdictCache",
     "build_active_digest",
     "build_judge_prompt",
+    "JudgeAnswer",
+    "JSON_ONLY_ESCALATION_CLAUSE",
     "JudgePrompt",
     "cache_key",
     "judge_pok_write",
@@ -283,6 +285,22 @@ class GateVerdict:
     #: The D2 discriminator — ``timeout`` | ``truncated`` | ``unparsable``
     #: | ``llm_error`` — set only on an unavailable outcome.
     unavailable_reason: str | None = None
+
+
+
+@dataclass(frozen=True)
+class JudgeAnswer:
+    """The judge's TWO raw answer fields (M1).
+
+    The house client may carry the verdict in ``content`` OR in
+    ``reasoning_content`` (a reasoning-backed model fills the latter
+    first and may truncate before emitting the former). The gate reads
+    BOTH — content first — instead of discarding a complete verdict
+    that happens to live in the reasoning field.
+    """
+
+    content: str | None = None
+    reasoning_content: str | None = None
 
 
 class POKGateUnavailable(Exception):
@@ -758,6 +776,14 @@ JSON_OUTPUT_CONTRACT: str = (
     'str|null, "question": str|null}'
 )
 
+#: Escalation clause appended to the SYSTEM prompt on the ONE escalated
+#: retry (M1) — forces a JSON-only answer after a truncated attempt.
+JSON_ONLY_ESCALATION_CLAUSE: str = (
+    "ESCALATION: your previous answer was cut off before the JSON object "
+    "was complete. Output EXACTLY ONE JSON OBJECT and NOTHING ELSE — no "
+    "reasoning preamble, no prose, no markdown fence."
+)
+
 
 @dataclass(frozen=True)
 class JudgePrompt:
@@ -931,27 +957,39 @@ def _bounded(text: Any, limit: int) -> str:
     return str(text)[:limit]
 
 
-def parse_verdict_payload(raw: str) -> dict[str, Any]:
-    """Parse the judge's raw answer into the closed-set payload (T7.3).
+def _normalize_judge_answer(raw: Any) -> JudgeAnswer:
+    """Coerce a judge answer (str / JudgeAnswer / mapping / object) into
+    a :class:`JudgeAnswer` carrying BOTH fields."""
+    if isinstance(raw, JudgeAnswer):
+        return raw
+    if isinstance(raw, str):
+        return JudgeAnswer(content=raw, reasoning_content=None)
+    if isinstance(raw, Mapping):
+        return JudgeAnswer(
+            content=raw.get("content"),
+            reasoning_content=raw.get("reasoning_content"),
+        )
+    # Object with attributes (e.g. a test double).
+    return JudgeAnswer(
+        content=getattr(raw, "content", None),
+        reasoning_content=getattr(raw, "reasoning_content", None),
+    )
 
-    The VERDICT and FAMILY token sets are CLOSED: a verdict outside
-    ``GATE_VERDICTS`` or a family outside ``GATE_FAMILIES`` is
-    UNPARSABLE (never a silent default). Garbage raises
-    :class:`POKGateUnavailable` with ``reason="unparsable"`` — the D2
-    fail-closed path, NEVER re-labelled ``pok_gate_reject``.
 
-    The parsed payload's free-text fields are bounded and
-    CREDENTIAL-SCRUBBED (T8.18) before they can reach the ledger.
-    """
-    payload = _extract_json_object(raw)
+def _try_parse_one_field(text: Any) -> dict[str, Any] | None:
+    """Parse ONE candidate field. Returns the payload dict on success,
+    ``None`` when the field yields no valid closed-set verdict."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    payload = _extract_json_object(text)
     if payload is None:
-        raise POKGateUnavailable("unparsable")
+        return None
     verdict = str(payload.get("verdict") or "").strip().upper()
     family = str(payload.get("family") or "").strip().lower()
     if verdict not in GATE_VERDICTS:
-        raise POKGateUnavailable("unparsable")
+        return None
     if family not in GATE_FAMILIES:
-        raise POKGateUnavailable("unparsable")
+        return None
     confidence = payload.get("confidence")
     try:
         confidence_value = (
@@ -984,6 +1022,32 @@ def parse_verdict_payload(raw: str) -> dict[str, Any]:
         "proposed_slug": _bounded(payload.get("proposed_slug"), 64) or None,
         "question": question or None,
     }
+
+
+def parse_verdict_payload(raw: Any) -> dict[str, Any]:
+    """Parse the judge's raw answer into the closed-set payload (T7.3).
+
+    Accepts a ``str`` OR a payload carrying BOTH fields (content +
+    reasoning_content). Content-first: try ``content``, then
+    ``reasoning_content``; a candidate that yields no parse is
+    skipped; ONLY when NEITHER field yields a valid closed-set
+    verdict → ``POKGateUnavailable("unparsable")``.
+
+    The VERDICT and FAMILY token sets are CLOSED: a verdict outside
+    ``GATE_VERDICTS`` or a family outside ``GATE_FAMILIES`` is
+    UNPARSABLE (never a silent default). Garbage raises
+    :class:`POKGateUnavailable` with ``reason="unparsable"`` — the D2
+    fail-closed path, NEVER re-labelled ``pok_gate_reject``.
+
+    The parsed payload's free-text fields are bounded and
+    CREDENTIAL-SCRUBBED (T8.18) before they can reach the ledger.
+    """
+    answer = _normalize_judge_answer(raw)
+    for candidate in (answer.content, answer.reasoning_content):
+        result = _try_parse_one_field(candidate)
+        if result is not None:
+            return result
+    raise POKGateUnavailable("unparsable")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1089,7 +1153,8 @@ def _house_llm_call(
     wall_clock_cap_s: float,
     deadline: float | None = None,
     shape_sink: dict | None = None,
-) -> str:
+    max_tokens_override: int | None = None,
+) -> JudgeAnswer:
     """ONE judge call through the house failover facade (T7.2).
 
     Mirrors the ``memoir_persona_gate._house_llm_call`` precedent:
@@ -1119,6 +1184,25 @@ def _house_llm_call(
     means NO cycle deadline was supplied (a direct call outside the
     judge cycle): the facade's own wall window, measured from THIS
     call, is used instead — the request is bounded either way.
+
+    THE FACTORY RECORDS THE SHAPE, IT DOES NOT CLASSIFY IT (M1): the
+    factory RETURNS a :class:`JudgeAnswer` carrying BOTH raw fields
+    (``content`` AND ``reasoning_content``) plus the observed shape
+    (``finish_reason``, the two lengths, and the proxy's
+    ``response_model`` / ``response_id`` / ``usage``) into
+    ``shape_sink``. It NEVER raises ``truncated`` itself: a COMPLETE
+    parseable verdict that happens to arrive with
+    ``finish_reason="length"`` (the answer was cut AFTER the JSON was
+    finished) must NOT be discarded — the classification is the
+    CALLER's job, and it may only call the answer ``truncated`` once a
+    parse has actually FAILED. Classifying here is what turned 128 live
+    ``pok_gate_unavailable reason=truncated`` refusals into refusals of
+    a perfectly good verdict.
+
+    ``max_tokens_override`` lets the caller raise the completion cap
+    for ONE escalated attempt (M1). It is applied to the SAME
+    ``max_tokens`` argument the factory always sends, so the provider
+    default is still never relied on.
     """
     import openai  # noqa: PLC0415 — lazy init
 
@@ -1155,8 +1239,12 @@ def _house_llm_call(
 
     # The completion cap is resolved ONCE per house call (outside the
     # factory closure) and passed EXPLICITLY — the provider default is
-    # NEVER relied on (M1).
-    max_tokens = get_gate_max_tokens()
+    # NEVER relied on (M1). An escalation override (M1) wins when supplied.
+    max_tokens = (
+        int(max_tokens_override)
+        if max_tokens_override is not None
+        else get_gate_max_tokens()
+    )
 
     def _factory() -> str:
         url = current_failover_url() or base_url
@@ -1188,7 +1276,15 @@ def _house_llm_call(
         if not choices:
             if shape_sink is not None:
                 shape_sink.update(
-                    {"model": model, "finish_reason": None, "content_len": 0, "reasoning_len": 0}
+                    {
+                        "model": model,
+                        "response_model": None,
+                        "response_id": None,
+                        "usage": None,
+                        "finish_reason": None,
+                        "content_len": 0,
+                        "reasoning_len": 0,
+                    }
                 )
             raise ValueError("pok_gate_response_empty: no choices")
         message = getattr(choices[0], "message", None)
@@ -1204,29 +1300,49 @@ def _house_llm_call(
                     "reasoning_len": len(reasoning_content or ""),
                 }
             )
-        # SHAPE check FIRST: a non-empty PARTIAL JSON with
-        # finish_reason="length" is a shape problem, not a parse
-        # problem. ``truncated`` is intentionally NON-RETRYABLE: the
-        # same prompt+cap deterministically replays it.
-        if finish_reason == "length" or not content:
-            logger.warning(
-                "[pok_gate] judge shape failure: reason=truncated "
-                "alias=%s finish_reason=%r content_len=%d "
-                "reasoning_len=%d; POK_GATE_MODEL overrides the alias",
-                model,
-                finish_reason,
-                len(content or ""),
-                len(reasoning_content or ""),
+        # SHAPE IS RECORDED, NOT CLASSIFIED HERE (M1): the factory no
+        # longer discards a complete parseable verdict just because
+        # finish_reason=="length". Classification happens in
+        # ``_call_judge_with_retry`` AFTER a parse failure — ``truncated``
+        # only when the parse failed AND (finish_reason=="length" OR both
+        # fields are empty). A complete parseable content with
+        # finish_reason=="length" is ACCEPTED.
+        response_model = getattr(response, "model", None)
+        response_id = getattr(response, "id", None)
+        usage = getattr(response, "usage", None)
+        if shape_sink is not None:
+            shape_sink.update(
+                {
+                    "model": model,
+                    "response_model": response_model,
+                    "response_id": response_id,
+                    "usage": usage,
+                    "finish_reason": finish_reason,
+                    "content_len": len(content or ""),
+                    "reasoning_len": len(reasoning_content or ""),
+                }
             )
-            raise POKGateUnavailable("truncated")
-        return str(content)
-
-    return str(
-        invoke_raw_with_failover(
-            _factory,
-            {"base_url": base_url, "base_url_backup": base_url_backup, "api_key": api_key},
-            wall_clock_cap_s=float(wall_clock_cap_s),
+        return JudgeAnswer(
+            content=(str(content) if content is not None else None),
+            reasoning_content=(
+                str(reasoning_content) if reasoning_content is not None else None
+            ),
         )
+
+    result = invoke_raw_with_failover(
+        _factory,
+        {"base_url": base_url, "base_url_backup": base_url_backup, "api_key": api_key},
+        wall_clock_cap_s=float(wall_clock_cap_s),
+    )
+    if isinstance(result, JudgeAnswer):
+        return result
+    # Back-compat: a factory result that is not already a JudgeAnswer
+    # (e.g. a test double returning a bare str) is wrapped.
+    if isinstance(result, str):
+        return JudgeAnswer(content=result, reasoning_content=None)
+    return JudgeAnswer(
+        content=getattr(result, "content", None),
+        reasoning_content=getattr(result, "reasoning_content", None),
     )
 
 
@@ -1619,17 +1735,18 @@ def _call_judge_with_retry(
     prompt: JudgePrompt,
     *,
     llm_config: Mapping[str, Any] | None,
-    llm_call: Callable[[JudgePrompt], str] | None,
+    llm_call: Callable[[JudgePrompt], Any] | None,
     model: str,
-) -> str:
-    """The judge call + its retry budget (T7.2 / T7.10).
+) -> Any:
+    """The judge call + its retry budget (T7.2 / T7.10 / M1).
 
     At most ONE retry (so at most TWO attempts): the retry fires on a
-    timeout or an UNPARSABLE answer (the attestation judge's
-    retry-once semantics). The TOTAL wall clock is capped at
-    :data:`GATE_WALL_CLOCK_CAP_S` (300s — the Emperor's 2026-11-25
-    five-minute ruling; env-tunable via ``ENSEMBLE_POK_GATE_WALL_CLOCK_S``
-    through :mod:`daemon.services.pok_gate_timeout_resolver`).
+    timeout-classified, truncated-classified or UNPARSABLE answer (the
+    attestation judge's retry-once semantics). The TOTAL wall clock is
+    capped at :data:`GATE_WALL_CLOCK_CAP_S` (300s — the Emperor's
+    2026-11-25 five-minute ruling; env-tunable via
+    ``ENSEMBLE_POK_GATE_WALL_CLOCK_S`` through
+    :mod:`daemon.services.pok_gate_timeout_resolver`).
 
     THE WALL BOUNDS THE WHOLE CYCLE — and it does so because EVERY
     request's client timeout is derived from the LIVE remaining
@@ -1657,12 +1774,38 @@ def _call_judge_with_retry(
     MainLoopBridge); the old "180s graph heartbeat" figure was a
     ``log_sumup`` INFO window (``daemon/graph.py``), a LOG line,
     never a kill.
+
+    M1 — THE CLASSIFICATION LIVES HERE, NOT IN THE FACTORY. The
+    factory no longer raises ``truncated``; it RETURNS the answer and
+    the shape, and the classification happens HERE, AFTER a parse
+    failure: ``truncated`` only when the parse failed AND
+    (``finish_reason == "length"`` OR both fields are empty);
+    otherwise ``unparsable``. A COMPLETE parseable content that
+    arrived with ``finish_reason="length"`` is ACCEPTED — refusing it
+    is what produced 128 live ``pok_gate_unavailable
+    reason=truncated`` refusals of perfectly good verdicts.
+
+    M1 — THE ONE RETRY IS SPENT ON THE ESCALATION. When attempt 0
+    classifies ``truncated``, the ONE retry is an ESCALATED attempt: a
+    larger completion cap when the resolved cap sits below the clamp
+    (the cap CANNOT grow when it already sits AT the clamp — the
+    default now equals it), plus a JSON-only clause appended to the
+    SYSTEM prompt so the judge answers with the JSON object and
+    nothing else. An unparsable / timeout / llm_error retry stays a
+    PLAIN retry — the escalation is specific to the truncation shape.
+    The escalation never LOOPS: there are at most TWO attempts, and a
+    still-failing escalated attempt raises
+    :class:`POKGateUnavailable` with the classified reason, so the
+    CALLER (not this module) decides what to do next.
     """
+    from daemon.services.pok_gate_timeout_resolver import MAX_GATE_MAX_TOKENS
+
     attempt_timeout = get_gate_timeout_s()
     wall_cap = get_gate_wall_clock_cap_s()
     max_retries = get_gate_max_retries()
     deadline = time.monotonic() + wall_cap
     last_reason = "llm_error"
+    previous_reason: str | None = None
     for attempt in range(max_retries + 1):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -1671,18 +1814,34 @@ def _call_judge_with_retry(
         # FRESH per attempt — attempt 2 must not inherit attempt 1's
         # shape (the discriminator needs the shape of the failing call).
         shape: dict = {}
+        # Escalation applies ONLY to the retry that follows a truncated
+        # classification on attempt 0.
+        is_escalated = (attempt > 0 and previous_reason == "truncated")
+        max_tokens_override: int | None = None
+        call_prompt = prompt
+        if is_escalated:
+            cap = get_gate_max_tokens()
+            if cap < MAX_GATE_MAX_TOKENS:
+                max_tokens_override = min(
+                    max(2 * cap, cap + 2048), MAX_GATE_MAX_TOKENS
+                )
+            call_prompt = JudgePrompt(
+                system=(prompt.system + "\n" + JSON_ONLY_ESCALATION_CLAUSE),
+                user=prompt.user,
+            )
         try:
             if llm_call is not None:
-                raw = llm_call(prompt)
+                raw = llm_call(call_prompt)
             else:
                 raw = _house_llm_call(
                     llm_config or {},
-                    prompt,
+                    call_prompt,
                     model=model,
                     timeout_s=budget,
                     wall_clock_cap_s=max(remaining, 1.0),
                     deadline=deadline,
                     shape_sink=shape,
+                    max_tokens_override=max_tokens_override,
                 )
         except POKGateUnavailable as exc:
             logger.warning(
@@ -1692,11 +1851,13 @@ def _call_judge_with_retry(
             raise
         except TimeoutError as exc:
             last_reason = "timeout"
+            previous_reason = "timeout"
             if attempt >= max_retries:
                 raise POKGateUnavailable("timeout") from exc
             continue
         except Exception as exc:  # noqa: BLE001 — provider error → D2
             last_reason = "llm_error"
+            previous_reason = "llm_error"
             logger.warning(
                 "[pok_gate] judge call failed (attempt %s): reason=%s exc=%s",
                 attempt + 1,
@@ -1706,24 +1867,52 @@ def _call_judge_with_retry(
             if attempt >= max_retries:
                 raise POKGateUnavailable("llm_error") from exc
             continue
-        # A response arrived — an UNPARSABLE answer is retryable (the
-        # attestation judge's incident-98b59dd7 semantics). ``truncated``
-        # is NOT retryable: it never reaches here (it raises inside the
-        # factory and is re-raised by the branch above).
+        # A response arrived — classify parse failure.
+        answer = _normalize_judge_answer(raw)
+        content = answer.content
+        reasoning = answer.reasoning_content
+        content_empty = not (isinstance(content, str) and content.strip())
+        reasoning_empty = not (isinstance(reasoning, str) and reasoning.strip())
+        both_empty = content_empty and reasoning_empty
         try:
             parse_verdict_payload(raw)
         except POKGateUnavailable:
-            last_reason = "unparsable"
-            logger.warning(
-                "[pok_gate] judge answer unparsable: alias=%s "
-                "finish_reason=%r content_len=%d reasoning_len=%d",
-                shape.get("model", model),
-                shape.get("finish_reason"),
-                shape.get("content_len", 0),
-                shape.get("reasoning_len", 0),
-            )
+            finish_reason = shape.get("finish_reason")
+            if finish_reason == "length" or both_empty:
+                last_reason = "truncated"
+            else:
+                last_reason = "unparsable"
+            previous_reason = last_reason
+            # Keep a failure-path warning. Enrich with shape fields.
+            if last_reason == "truncated":
+                logger.warning(
+                    "[pok_gate] judge shape failure: reason=truncated "
+                    "alias=%s finish_reason=%r content_len=%d "
+                    "reasoning_len=%d response_model=%r response_id=%r "
+                    "usage=%r; POK_GATE_MODEL overrides the alias",
+                    shape.get("model", model),
+                    finish_reason,
+                    shape.get("content_len", 0),
+                    shape.get("reasoning_len", 0),
+                    shape.get("response_model"),
+                    shape.get("response_id"),
+                    shape.get("usage"),
+                )
+            else:
+                logger.warning(
+                    "[pok_gate] judge answer unparsable: alias=%s "
+                    "finish_reason=%r content_len=%d reasoning_len=%d "
+                    "response_model=%r response_id=%r usage=%r",
+                    shape.get("model", model),
+                    finish_reason,
+                    shape.get("content_len", 0),
+                    shape.get("reasoning_len", 0),
+                    shape.get("response_model"),
+                    shape.get("response_id"),
+                    shape.get("usage"),
+                )
             if attempt >= max_retries:
-                raise
+                raise POKGateUnavailable(last_reason)
             continue
         return raw
     raise POKGateUnavailable(last_reason)
