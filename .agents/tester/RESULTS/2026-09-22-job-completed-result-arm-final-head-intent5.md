@@ -20,7 +20,7 @@ emission surfaces GREEN.
 === Pre-boot: live 9797 ===
 {"status":"alive","uptime_seconds":93603.71483874321,"version":"0.13.8"}
 === Pre-boot: ambient POSTGRES_* ===
-POSTGRES_PASSWORD=ASiWyJpUMLxm1QaOG1d22iAilph5z
+POSTGRES_PASSWORD=<value-scrubbed>
 POSTGRES_HOST=10.44.0.2
 POSTGRES_USER=ensemble
 POSTGRES_PORT=5432
