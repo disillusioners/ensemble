@@ -13,6 +13,9 @@ THE CONTRACT (other lanes code against exactly this surface):
 * :func:`pg_test_password` — the password, or ``RuntimeError`` when the
   env var is unset/empty.
 * :func:`pg_test_dsn` — a DSN built from the ``PG_TEST_*`` env vars.
+* :func:`redact_pg_dsn` — a DSN with its password component masked, for
+  every message that has to PRINT a DSN (a skip reason, a warning, a
+  log line): the operator's real password must never reach CI output.
 
 THE ERROR MESSAGE is a single string, shared with the shell twin
 (``tests/helpers/pg_test_credentials.sh``) — the two MUST stay
@@ -67,6 +70,12 @@ PG_TEST_PASSWORD_MISSING_MESSAGE = (
     "(export the password for PG_TEST_USER; the SQLite legs run without it)"
 )
 
+#: The masked form a PASSWORD component is rendered as when a DSN has to
+#: be printed (a skip reason, a log line, a warning).  The sweep's
+#: convention: the placeholder names the env var that supplies the value,
+#: so the message stays diagnostic without carrying the secret.
+PG_TEST_PASSWORD_MASK = "<PG_TEST_PASSWORD>"
+
 
 def pg_test_password() -> str:
     """Return the PG test password from the environment.
@@ -112,12 +121,38 @@ def pg_test_dsn(
     )
 
 
+def redact_pg_dsn(dsn: str) -> str:
+    """Return the DSN with its PASSWORD component masked.
+
+    A DSN carries the operator's REAL password once the committed
+    default is gone — and a skip reason, a warning or a log line is
+    EXACTLY what lands in CI output and in transcripts.  So a DSN is
+    never printed verbatim: the password component is replaced by
+    :data:`PG_TEST_PASSWORD_MASK`, while the scheme, the user, the
+    host, the port and the database stay — they are what makes the
+    message diagnostic.
+
+    A DSN without a password component is returned unchanged.
+    """
+    scheme, sep, rest = dsn.partition("://")
+    if not sep:
+        return dsn
+    userinfo, at, hostpart = rest.rpartition("@")
+    if not at:
+        return dsn
+    user, colon, _password = userinfo.partition(":")
+    if not colon:
+        return dsn
+    return f"{scheme}://{user}:{PG_TEST_PASSWORD_MASK}@{hostpart}"
+
+
 __all__ = [
     "PG_TEST_DB_DEFAULT",
     "PG_TEST_DB_ENV",
     "PG_TEST_HOST_DEFAULT",
     "PG_TEST_HOST_ENV",
     "PG_TEST_PASSWORD_ENV",
+    "PG_TEST_PASSWORD_MASK",
     "PG_TEST_PASSWORD_MISSING_MESSAGE",
     "PG_TEST_PORT_DEFAULT",
     "PG_TEST_PORT_ENV",
@@ -125,4 +160,5 @@ __all__ = [
     "PG_TEST_USER_ENV",
     "pg_test_dsn",
     "pg_test_password",
+    "redact_pg_dsn",
 ]

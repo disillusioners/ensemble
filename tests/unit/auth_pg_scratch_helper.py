@@ -46,7 +46,7 @@ from daemon.repositories.auth_session.models import (  # noqa: F401
     AuthState,
     BearerToken,
 )
-from tests.helpers.pg_test_credentials import pg_test_dsn
+from tests.helpers.pg_test_credentials import pg_test_dsn, redact_pg_dsn
 
 AUTH_TABLES = [
     AuthSession.__table__,
@@ -146,7 +146,12 @@ def scratch_pg_engine_or_skip() -> Engine:
             conn.execute(text("SELECT 1"))
     except Exception as exc:  # noqa: BLE001 — unreachable ⇒ clean skip
         engine.dispose()
-        pytest.skip(f"scratch PostgreSQL not available at {url}: {exc}")
+        # The URL is REDACTED (password component masked) — a skip
+        # reason lands in CI output and must never carry the operator's
+        # real password.
+        pytest.skip(
+            f"scratch PostgreSQL not available at {redact_pg_dsn(url)}: {exc}"
+        )
 
     _drop_auth_tables(engine)
     SQLModel.metadata.create_all(engine, tables=AUTH_TABLES)

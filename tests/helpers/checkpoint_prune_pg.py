@@ -30,7 +30,11 @@ from urllib.parse import quote
 
 import pytest
 
-from tests.helpers.pg_test_credentials import PG_TEST_PASSWORD_ENV, pg_test_password
+from tests.helpers.pg_test_credentials import (
+    PG_TEST_PASSWORD_ENV,
+    pg_test_password,
+    redact_pg_dsn,
+)
 
 PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
@@ -196,10 +200,16 @@ def restore_module_state(mod, snapshot: dict) -> None:
 
 
 def _pg_unavailable_skip(exc: Exception):
-    """Loud skip with the canonical unavailable reason (shared by both guards)."""
+    """Loud skip with the canonical unavailable reason (shared by both guards).
+
+    The DSN is REDACTED (password component masked): a skip reason lands
+    in CI output and in transcripts, and the DSN carries the operator's
+    REAL password now that the committed default is gone.
+    """
     pytest.skip(
         f"BLOCKING real-saver test SKIPPED: PostgreSQL not available at "
-        f"{_current_admin_dsn()} ({type(exc).__name__}: {exc}). The C3 blob-prune "
+        f"{redact_pg_dsn(_current_admin_dsn())} "
+        f"({type(exc).__name__}: {exc}). The C3 blob-prune "
         "gate requires a real PostgreSQL backend — do NOT merge PR4 on "
         "a skip; start PG (docker compose test stack or local) and re-run."
     )

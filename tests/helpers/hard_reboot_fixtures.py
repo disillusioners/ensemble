@@ -57,7 +57,6 @@ from daemon.repositories.report_injection.models import (
     ReportInjectionState,
 )
 from daemon.repositories.task.models import Task, TaskType
-from tests.helpers.pg_test_credentials import pg_test_password
 
 # The boot epoch — a fixed instant, so "before the boot" is exact.
 BOOT_EPOCH = datetime(2026, 10, 21, 6, 0, 0)
@@ -120,14 +119,17 @@ def no_pg_env(monkeypatch):
         monkeypatch.delenv(var, raising=False)
 
 
-def pg_config() -> EnsembleConfig:
+def pg_config(password: str = "") -> EnsembleConfig:
     """Config pointing at a clearly-fake test coordinate (no connect).
 
-    The PASSWORD comes from the canonical credential helper
-    (``tests/helpers/pg_test_credentials.py``) — there is NO committed
-    default.  The coordinate is fake (nothing ever connects to it), but
-    the value is still a credential shape, so it is read from the
-    environment like every other lane.
+    The PASSWORD is a PARAMETER whose default is EMPTY — no credential
+    is committed here, and this helper does NOT require
+    ``PG_TEST_PASSWORD``: the coordinate is fake (``127.0.0.1:15432``)
+    and nothing ever connects to it.  The REAL password always comes
+    from the environment one layer up — the factory and the boot
+    preflight resolve ``os.environ.get("POSTGRES_PASSWORD",
+    pg.password)``, so the ENV wins and this value is only the
+    fallback.  A caller that needs a specific password passes one.
     """
     return EnsembleConfig(
         database="postgres",
@@ -136,7 +138,7 @@ def pg_config() -> EnsembleConfig:
             port=15432,
             db="ensemble_test",
             user="ensemble",
-            password=pg_test_password(),
+            password=password,
         ),
     )
 

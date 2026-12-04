@@ -18,7 +18,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlmodel import Session, SQLModel
 
-from tests.helpers.pg_test_credentials import pg_test_dsn
+from tests.helpers.pg_test_credentials import pg_test_dsn, redact_pg_dsn
 
 try:
     import psycopg.errors as pgerrs
@@ -355,20 +355,30 @@ def _probe_postgres(url: str) -> Engine | None:
     except OperationalError as exc:
         # Connection-level failure. Could be "PG not running" or "wrong
         # password" — split them so the user gets a useful skip reason.
+        # The URL is REDACTED (the password component masked): the DSN
+        # carries the operator's real password, and a warning is exactly
+        # what lands in CI output.
+        safe_url = redact_pg_dsn(url)
         if _is_auth_failure(exc):
             logger.warning(
                 "PostgreSQL auth failed for %s: %s "
                 "(check PG_TEST_USER / PG_TEST_PASSWORD)",
-                url, exc,
+                safe_url, exc,
             )
             return None
-        logger.warning("PostgreSQL unreachable at %s: %s", url, exc)
+        logger.warning("PostgreSQL unreachable at %s: %s", safe_url, exc)
         return None
     except DBAPIError as exc:
-        logger.warning("PostgreSQL DBAPI error for %s: %s", url, exc)
+        logger.warning(
+            "PostgreSQL DBAPI error for %s: %s", redact_pg_dsn(url), exc
+        )
         return None
     except Exception as exc:  # pragma: no cover - environment-dependent
-        logger.warning("PostgreSQL probe failed unexpectedly for %s: %s", url, exc)
+        logger.warning(
+            "PostgreSQL probe failed unexpectedly for %s: %s",
+            redact_pg_dsn(url),
+            exc,
+        )
         return None
 
 
@@ -405,7 +415,10 @@ def pg_engine(pg_scratch_db_fence):
     url = _pg_url()
     engine = _probe_postgres(url)
     if engine is None:
-        pytest.skip(f"PostgreSQL not available at {url}")
+        # The URL is REDACTED (password component masked) — a skip
+        # reason lands in CI output and must never carry the operator's
+        # real password.
+        pytest.skip(f"PostgreSQL not available at {redact_pg_dsn(url)}")
 
     # F-1 (durability-f1-f2 / phase1, branch defect fix): the
     # PG test database is session-scoped and shared. If a prior
