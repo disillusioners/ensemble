@@ -9,15 +9,15 @@ THIS FILE LIVES IN THE TRACKED TREE AND IS PUSHED TO THE PUBLIC REPO, so it must
 contiguous literal itself; a census that reintroduced the secret it is cataloguing would defeat the
 sweep. Copy the masked form, never the raw value.
 
-## Classification rule (POSITIONAL, not lexical)
+## Classification rule (POSITIONAL, by the GOVERNING NAME)
 
 `ensemble_<dev>` is simultaneously the dev password literal AND the dev DATABASE name, so a bare grep
-is useless. Every occurrence was classified by the GOVERNING NAME that carries it:
+is useless. Every occurrence was classified by the name that governs it:
 
 | Class | Rule | Action |
 |---|---|---|
-| PASSWORD | governing name is credential-ish (password/passwd/pwd/secret/token/credential/key/auth), OR the literal is the userinfo password of a URI (`scheme://user:LIT@host`), OR it is the value of a key named "password", OR a shell `${VAR:-LIT}` / `VAR=LIT` whose VAR is credential-ish, OR it is the tail of a DSN-defaults list (host:port/DB/USER/LIT), OR it is the second half of a user/password PAIR, OR a credential-headed pair | REDACT |
-| DB-NAME | governing name is db-ish (db/database/dsn/maint/scratch/schema), or the literal is a database identifier, or it is the abbreviated DATABASE@host form | LEAVE (not a secret) |
+| PASSWORD | the governing name is credential-ish (password/passwd/pwd/secret/token/credential/key/auth), OR the literal is the userinfo password of a URI (`scheme://user:LIT@host`), OR it is the value of a key named "password", OR a shell `${VAR:-LIT}` / `VAR=LIT` whose VAR is credential-ish, OR it is the tail of a DSN-defaults list (host:port/DB/USER/LIT), OR it is the second half of a user/password PAIR, OR a credential-headed pair | REDACT |
+| DB-NAME | the governing name is db/role/field-ish (db/database/dsn/maint/scratch/schema/host/port), or the literal is a database identifier, or it is the abbreviated DATABASE@host form | LEAVE (not a secret) |
 | PROSE | descriptive text that does not state a password value | LEAVE |
 
 ## Whole-tree totals (measured, not estimated)
@@ -28,16 +28,16 @@ is useless. Every occurrence was classified by the GOVERNING NAME that carries i
 | Whole-token occurrences | 2466 |
 | Whole-token occurrences (the token alone) | 1991 |
 | Lines with the whole-token literal | 1895 |
-| **PASSWORD-position lines (THE REDACTION SET)** | **189** |
-| **Files to touch** | **123** |
+| **PASSWORD-position lines (THE REDACTION SET)** | **188** |
+| **Files to touch** | **122** |
 
-### The 189 password-position lines by module
+### The 188 password-position lines by module
 
 | Module | Files | Lines |
 |---|---|---|
 | M1-cred-helper | 5 | 6 |
 | M2-py-pg-sites | 20 | 22 |
-| M3-py-misc-sites | 14 | 24 |
+| M3-py-misc-sites | 13 | 23 |
 | M4-shell-packs | 27 | 40 |
 | M5-live-config | 3 | 4 |
 | M6-evidence-planning | 31 | 48 |
@@ -81,7 +81,7 @@ is useless. Every occurrence was classified by the GOVERNING NAME that carries i
 | `tests/postgres/test_source_gc_lock_interleave_pg.py` | 29 |
 | `tests/postgres/test_zombie_active_close_pg.py` | 7 |
 
-### M3-py-misc-sites — 14 files, 24 lines
+### M3-py-misc-sites — 13 files, 23 lines
 
 | File | Lines |
 |---|---|
@@ -96,7 +96,6 @@ is useless. Every occurrence was classified by the GOVERNING NAME that carries i
 | `tests/unit/repositories/test_pg_engine_utc_session.py` | 97 |
 | `tests/unit/test_anomaly_cluster_assignment.py` | 498 |
 | `tests/unit/test_anomaly_report_models.py` | 396 |
-| `tests/unit/test_skill_ab_disposition_manifest.py` | 647 |
 | `tests/unit/tools/test_dbpool_p2_immutability.py` | 260, 324 |
 | `tests/unit/tools/test_dbpool_pool_attribution.py` | 96 |
 
@@ -219,6 +218,7 @@ is useless. Every occurrence was classified by the GOVERNING NAME that carries i
 | `ensemble_prod`, `ensemble_prod_test`, `ensemble_<dev>_test_only`, `ensemble_<dev>_scratch` | distinct role/database names, not the credential literal |
 | the `FORBIDDEN_DB_NAMES` set in the PG family conftest | a deny-list of database names |
 | `data/postgres/ensemble_<dev>.db` | a SQLITE FILE PATH whose file name derives from the db name — a detector false-positive trap |
+| `tests/unit/test_skill_ab_disposition_manifest.py:647` | the literal is the value of `POSTGRES_DB` — a DATABASE name. My census's prose fallback mis-fired on the word "password" appearing nearby (it is a list of CONFIG FIELD names, not the governing name of the literal). Caught by the module coder, corrected here. |
 | `/home/nea/agents-ensemble/.env` (mode 600) | LIVE dev secret source — READ for var NAMES only, never modified, never echoed |
 
 ## SCOPE DECISION (made explicitly, not silently)
@@ -229,15 +229,6 @@ exclusion protects nothing when the excluded files live in the same PUBLIC repo 
 verification log is exactly as readable as one in source. Audit-trail integrity is preserved by
 masking the credential VALUE in place (the verdict, timestamp, command shape and counts all stay);
 the record is not falsified, the secret is removed.
-
-## OUT OF SCOPE — reported, not silently absorbed
-
-Other password-SHAPED literals exist in the tree (e.g. `testpw`, `PGPASSWORD=ensemble`, and the
-synthetic planted values of the secret-scrubber suite such as `hunter2` / `s3cr3t`). They are a
-DIFFERENT credential class and are NOT part of this literal-scoped commission; the planted values
-are the secret-scrubber suite's own test INPUTS, so removing them would break the tests that prove
-the scrubber works. They are reported to the leader as a separate finding, not swept silently.
-
 
 ## SECOND CREDENTIAL — a LIVE value committed in cleartext (found during verification)
 
@@ -274,3 +265,4 @@ to be stored in the tracked tree.
 
 Reported to the leader as a separate finding rather than absorbed into this literal-scoped sweep. A
 generic password-literal detector would need an explicit allowlist for the planted values above.
+
