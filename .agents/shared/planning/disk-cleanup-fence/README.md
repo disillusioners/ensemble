@@ -23,6 +23,7 @@ This directory **CITES them; it does not re-derive them.** Cross-reference, do n
 | `decisions.md` | the six envelope rulings, each with its reasoning and consequence |
 | `history-check.md` | the lane's history, the count-free lesson, and **what a reader must verify before trusting this page** |
 | `FINALIZE-RUNBOOK.md` | the **four procedural steps** the envelope never defined: **(1)** the merge-selection tie-break, **(2)** the write mechanics (single-row guarded `jsonb_set` UPDATE, pre-write dump, post-write proof, `UPDATE 1`), **(3)** token scope + post-condition, **(4)** authorization and fences — each with the command and its output. Also names **where this plan home lives** and why a fresh reader cannot find it. |
+| `evidence/post-flip-message-2026-12-04.txt` | the **archived post-flip envelope message**, verbatim, under a provenance header (captured-at UTC, source row id + name, body sha256 `0a8824ed06e13d68584f8c44f52764ac9eeb4c17ec12b2c949983a598ecb05e4`, the L303/L304 lines quoted). It makes the finalize's byte-identity post-condition **self-evidencing from the tree alone** — a reader extracts the body, sha256s it, and reads lines 303/304 without touching the database (`FINALIZE-RUNBOOK.md` §3). |
 
 ---
 
