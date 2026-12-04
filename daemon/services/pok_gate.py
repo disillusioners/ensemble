@@ -1024,6 +1024,28 @@ def _try_parse_one_field(text: Any) -> dict[str, Any] | None:
     }
 
 
+def _parse_verdict_with_source(raw: Any) -> tuple[dict[str, Any], str]:
+    """Parse the judge's raw answer AND report which field carried the
+    verdict (M2 attribution).
+
+    Content-first: try ``content``, then ``reasoning_content``; a
+    candidate that yields no parse is skipped. Returns ``(payload,
+    source)`` where ``source`` is ``"content"`` or
+    ``"reasoning_content"``. Raises :class:`POKGateUnavailable`
+    (``"unparsable"``) when NEITHER field yields a valid closed-set
+    verdict — the D2 fail-closed path.
+    """
+    answer = _normalize_judge_answer(raw)
+    for field_name, candidate in (
+        ("content", answer.content),
+        ("reasoning_content", answer.reasoning_content),
+    ):
+        result = _try_parse_one_field(candidate)
+        if result is not None:
+            return result, field_name
+    raise POKGateUnavailable("unparsable")
+
+
 def parse_verdict_payload(raw: Any) -> dict[str, Any]:
     """Parse the judge's raw answer into the closed-set payload (T7.3).
 
@@ -1041,13 +1063,13 @@ def parse_verdict_payload(raw: Any) -> dict[str, Any]:
 
     The parsed payload's free-text fields are bounded and
     CREDENTIAL-SCRUBBED (T8.18) before they can reach the ledger.
+
+    M2: delegates to :func:`_parse_verdict_with_source` so the winning
+    field is attributable; the public contract (returning the payload
+    dict) is unchanged.
     """
-    answer = _normalize_judge_answer(raw)
-    for candidate in (answer.content, answer.reasoning_content):
-        result = _try_parse_one_field(candidate)
-        if result is not None:
-            return result
-    raise POKGateUnavailable("unparsable")
+    payload, _source = _parse_verdict_with_source(raw)
+    return payload
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1825,6 +1847,12 @@ def _call_judge_with_retry(
                 max_tokens_override = min(
                     max(2 * cap, cap + 2048), MAX_GATE_MAX_TOKENS
                 )
+            else:
+                logger.info(
+                    "[pok_gate] escalation: cap at the clamp (%s) — "
+                    "the JSON-only clause is the lever",
+                    cap,
+                )
             call_prompt = JudgePrompt(
                 system=(prompt.system + "\n" + JSON_ONLY_ESCALATION_CLAUSE),
                 user=prompt.user,
@@ -1875,7 +1903,7 @@ def _call_judge_with_retry(
         reasoning_empty = not (isinstance(reasoning, str) and reasoning.strip())
         both_empty = content_empty and reasoning_empty
         try:
-            parse_verdict_payload(raw)
+            _parsed, source = _parse_verdict_with_source(raw)
         except POKGateUnavailable:
             finish_reason = shape.get("finish_reason")
             if finish_reason == "length" or both_empty:
@@ -1914,6 +1942,16 @@ def _call_judge_with_retry(
             if attempt >= max_retries:
                 raise POKGateUnavailable(last_reason)
             continue
+        # M2: record the winning field in the shape sink + log on success.
+        shape["verdict_source"] = source
+        logger.info(
+            "[pok_gate] judge verdict accepted: verdict_source=%s alias=%s "
+            "response_model=%r response_id=%r",
+            source,
+            shape.get("model", model),
+            shape.get("response_model"),
+            shape.get("response_id"),
+        )
         return raw
     raise POKGateUnavailable(last_reason)
 

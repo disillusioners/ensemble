@@ -2634,3 +2634,134 @@ class TestJudgeQuickGroupShape:
 
         assert POKGateUnavailable("truncated").reason == "truncated"
         assert POKGateUnavailable("unparsable").reason == "unparsable"
+
+    # ── (g) M2 attribution: verdict source in the shape sink + success log ──
+
+    def _capture_shape_sink(self, monkeypatch, script):
+        calls = _install_scripted_client(monkeypatch, script)
+        captured = {}
+        fake = pok_gate._house_llm_call
+
+        def _wrap(llm_config, prompt, *, model, timeout_s, wall_clock_cap_s,
+                  deadline=None, shape_sink=None, max_tokens_override=None):
+            if shape_sink is not None:
+                captured["sink"] = shape_sink
+            return fake(
+                llm_config, prompt, model=model, timeout_s=timeout_s,
+                wall_clock_cap_s=wall_clock_cap_s, deadline=deadline,
+                shape_sink=shape_sink, max_tokens_override=max_tokens_override,
+            )
+
+        monkeypatch.setattr(pok_gate, "_house_llm_call", _wrap)
+        return calls, captured
+
+    def test_m2_a_content_sourced_verdict_records_verdict_source_content(
+        self, monkeypatch, caplog
+    ) -> None:
+        import logging
+
+        calls, captured = self._capture_shape_sink(
+            monkeypatch,
+            [
+                {
+                    "content": _judge_payload(),
+                    "finish_reason": "stop",
+                    "reasoning_content": None,
+                    "response_model": "quick-2026-12",
+                    "response_id": "req-abc123",
+                }
+            ],
+        )
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            verdict = self._judge_once()
+        assert verdict.verdict == "ACCEPT"
+        sink = captured["sink"]
+        assert sink.get("verdict_source") == "content"
+        joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert "judge verdict accepted" in joined
+        assert "verdict_source=content" in joined
+
+    def test_m2_a_reasoning_content_sourced_verdict_records_verdict_source_reasoning(
+        self, monkeypatch, caplog
+    ) -> None:
+        import logging
+
+        calls, captured = self._capture_shape_sink(
+            monkeypatch,
+            [
+                {
+                    "content": "",
+                    "reasoning_content": _judge_payload(),
+                    "finish_reason": "stop",
+                    "response_model": "quick-2026-12",
+                    "response_id": "req-abc123",
+                }
+            ],
+        )
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            verdict = self._judge_once()
+        assert verdict.verdict == "ACCEPT"
+        sink = captured["sink"]
+        assert sink.get("verdict_source") == "reasoning_content"
+        joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert "judge verdict accepted" in joined
+        assert "verdict_source=reasoning_content" in joined
+
+    # ── (h) M4 cap-clamp info on the escalation path ──────────────────────
+
+    def test_m4_at_the_default_cap_the_escalation_emits_cap_at_the_clamp_info(
+        self, monkeypatch, caplog
+    ) -> None:
+        import logging
+        import os
+
+        for var in ("ENSEMBLE_POK_GATE_TIMEOUT_S", "ENSEMBLE_POK_GATE_WALL_CLOCK_S",
+                    "POK_GATE_MAX_TOKENS"):
+            os.environ.pop(var, None)
+        reset_gate_timeout_resolver_for_tests()
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": None,
+                    "reasoning_content": None,
+                    "finish_reason": "length",
+                }
+            ],
+        )
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            with pytest.raises(POKGateUnavailable):
+                self._judge_once()
+        joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert "cap at the clamp" in joined
+        assert "the JSON-only clause is the lever" in joined
+
+    def test_m4_at_a_lower_operator_cap_the_cap_grows_and_the_clamp_info_is_absent(
+        self, monkeypatch, caplog
+    ) -> None:
+        import logging
+        import os
+
+        os.environ["POK_GATE_MAX_TOKENS"] = "1024"
+        reset_gate_timeout_resolver_for_tests()
+        for var in ("ENSEMBLE_POK_GATE_TIMEOUT_S", "ENSEMBLE_POK_GATE_WALL_CLOCK_S"):
+            os.environ.pop(var, None)
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": None,
+                    "reasoning_content": None,
+                    "finish_reason": "length",
+                }
+            ],
+        )
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            with pytest.raises(POKGateUnavailable):
+                self._judge_once()
+        joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert "cap at the clamp" not in joined
