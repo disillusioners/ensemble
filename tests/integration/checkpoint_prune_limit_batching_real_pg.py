@@ -47,6 +47,7 @@ from tests.helpers.checkpoint_prune_pg import (
     evict_langgraph_mocks,
     restore_langgraph_mocks,
 )
+from tests.helpers.pg_test_credentials import redact_pg_dsn
 
 
 @pytest.fixture(autouse=True)
@@ -78,7 +79,8 @@ async def _probe_pg_or_skip():
     except Exception as exc:  # noqa: BLE001
         pytest.skip(
             f"LIMIT-batching integration SKIPPED — PostgreSQL not "
-            f"available at {ADMIN_DSN} ({type(exc).__name__}: {exc}). "
+            f"available at {redact_pg_dsn(ADMIN_DSN)} "
+            f"({type(exc).__name__}: {exc}). "
             "Do NOT merge feature/blob-prune-default-on on a skip: "
             "start PostgreSQL and re-run "
             "tests/integration/checkpoint_prune_limit_batching_real_pg.py."

@@ -25,6 +25,7 @@ from tests.helpers.checkpoint_prune_pg import (
     evict_langgraph_mocks,
     restore_langgraph_mocks,
 )
+from tests.helpers.pg_test_credentials import redact_pg_dsn
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +59,8 @@ async def pg_db():
     except Exception as exc:  # noqa: BLE001
         pytest.skip(
             f"BINDING restore-rehearsal SKIPPED — PostgreSQL not available at "
-            f"{ADMIN_DSN} ({type(exc).__name__}: {exc}). Do NOT merge PR4 on a "
+            f"{redact_pg_dsn(ADMIN_DSN)} ({type(exc).__name__}: {exc}). "
+            f"Do NOT merge PR4 on a "
             "skip: start PostgreSQL and re-run "
             "tests/integration/checkpoint_prune_restore_rehearsal.py."
         )

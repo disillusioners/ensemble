@@ -56,6 +56,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool, StaticPool
 from sqlmodel import Session, SQLModel
 
+from tests.helpers.pg_test_credentials import redact_pg_dsn
+
 
 # ── langgraph eviction (repo standard; instance_lifecycle.py imports
 #    ``langgraph.graph.state`` at module-load time) ────────────────────────
@@ -90,7 +92,8 @@ async def _probe_pg_or_skip():
     except Exception as exc:  # noqa: BLE001
         pytest.skip(
             f"cpv2 deletion-paths prune test SKIPPED — PostgreSQL not "
-            f"available at {ADMIN_DSN} ({type(exc).__name__}: {exc}). A "
+            f"available at {redact_pg_dsn(ADMIN_DSN)} "
+            f"({type(exc).__name__}: {exc}). A "
             f"skip is NOT green for the cpv2 final-gate fold; start "
             f"PostgreSQL and re-run "
             f"tests/integration/test_message_metadata_deletion_paths_prune.py."

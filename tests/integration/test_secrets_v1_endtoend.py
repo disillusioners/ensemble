@@ -78,6 +78,7 @@ from daemon.services.secret_service import (
     mint_marker,
     parse_marker,
 )
+from tests.helpers.pg_test_credentials import pg_test_password
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -93,7 +94,6 @@ from daemon.services.secret_service import (
 _PG_HOST = os.environ.get("PG_TEST_HOST", "127.0.0.1")
 _PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-_PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 _PG_MAINT_DB = os.environ.get("PG_TEST_MAINT_DB", "ensemble_dev")
 _PG_SCRATCH_PREFIX = "ensemble_secrets_p2_e2e_"
 
@@ -131,7 +131,7 @@ def _pg_admin_engine() -> tuple[Engine | None, str | None]:
     from sqlalchemy.exc import DBAPIError, OperationalError
 
     engine = create_engine(
-        f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+        f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
         f"@{_PG_HOST}:{_PG_PORT}/{_PG_MAINT_DB}",
         isolation_level="AUTOCOMMIT",
         pool_pre_ping=True,
@@ -178,7 +178,7 @@ def _postgres_scratch_engine() -> Iterator[tuple[Engine, str]]:
 
     engine: Engine | None = None
     scratch_url = (
-        f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+        f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
         f"@{_PG_HOST}:{_PG_PORT}/{scratch_db}"
     )
     try:

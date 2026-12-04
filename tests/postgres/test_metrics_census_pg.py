@@ -46,6 +46,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError, OperationalError
 
 from daemon.services import metrics_census as mc
+from tests.helpers.pg_test_credentials import pg_test_password, redact_pg_dsn
 
 #: The EXACT set of database names this module may touch. Membership is
 #: EXACT — ``ensemble_prod_test`` is NOT scratch. The pack's OWN
@@ -75,7 +76,7 @@ def _pg_url() -> str:
     port = os.environ.get("PG_TEST_PORT", "5432")
     db = os.environ.get("PG_TEST_DB", "")
     user = os.environ.get("PG_TEST_USER", "ensemble")
-    password = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
+    password = pg_test_password()
     return (
         f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}"
     )
@@ -112,9 +113,13 @@ def pg_engine():
             f"{sorted(ALLOWED_SCRATCH_DBS)} (EXACT-name membership; no "
             f"substring heuristic). Refused BEFORE any connect attempt."
         )
-    engine = _probe(_pg_url())
+    # Resolved ONCE, outside the probe: the credential comes from the
+    # canonical helper, and a missing PG_TEST_PASSWORD must surface as
+    # the canonical RuntimeError at fixture setup (not as a skip).
+    url = _pg_url()
+    engine = _probe(url)
     if engine is None:
-        pytest.skip(f"PostgreSQL not available at {_pg_url()}")
+        pytest.skip(f"PostgreSQL not available at {redact_pg_dsn(url)}")
     try:
         yield engine
     finally:

@@ -36,6 +36,8 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from sqlmodel import SQLModel, Session
 
+from tests.helpers.pg_test_credentials import redact_pg_dsn
+
 # Model imports register the tables on ``SQLModel.metadata`` BEFORE
 # ``create_all`` (tests/postgres/conftest.py convention).
 import daemon.repositories.instance.models  # noqa: F401
@@ -94,7 +96,7 @@ def _pg_admin_engine():
             conn.execute(text("SELECT 1"))
     except Exception as exc:  # noqa: BLE001 — unreachable ⇒ clean skip
         engine.dispose()
-        return None, f"PostgreSQL unreachable at {url}: {exc}"
+        return None, f"PostgreSQL unreachable at {redact_pg_dsn(url)}: {exc}"
     return engine, None
 
 

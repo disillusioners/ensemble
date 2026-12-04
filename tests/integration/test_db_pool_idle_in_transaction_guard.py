@@ -99,6 +99,7 @@ from daemon.constants import (
 )
 from daemon.ensemble_config import EnsembleConfig, PostgresConfig
 from daemon.repositories.factory import create_postgres_engine
+from tests.helpers.pg_test_credentials import pg_test_password
 
 pytestmark = [pytest.mark.integration]
 
@@ -109,7 +110,6 @@ _PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 _PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-_PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 
 #: The D-50 census-scope reference (documentation constant — the
 #: churn pack's header carries the full 11-site table).
@@ -243,7 +243,7 @@ class _ScratchDb:
         self.name = f"dbpool_guard_{uuid.uuid4().hex[:12]}"
         self.run_start = datetime.now(timezone.utc)
         self.maintenance = create_engine(
-            f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+            f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
             f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}",
             pool_pre_ping=True,
             future=True,
@@ -261,7 +261,7 @@ class _ScratchDb:
                 port=_PG_PORT,
                 db=self.name,
                 user=_PG_USER,
-                password=_PG_PASSWORD,
+                password=pg_test_password(),
             ),
         )
         self.engine = create_postgres_engine(self.config)
@@ -293,7 +293,7 @@ def scratch_db():
     pass.
     """
     probe = create_engine(
-        f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+        f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
         f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}",
         pool_pre_ping=True,
         future=True,

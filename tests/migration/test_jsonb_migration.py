@@ -35,8 +35,9 @@ PG environment (matches the project's existing convention in
 ``tests/manual_test_pg_*.py``)::
 
     PG_HOST=localhost, PG_PORT=5432, PG_DB=ensemble_test
-    user=ensemble, password=ensemble_dev
-    (or override via E2E_PG_HOST / E2E_PG_PORT / E2E_PG_DB / E2E_PG_USER / E2E_PG_PASSWORD)
+    user=ensemble, password=<the PG_TEST_PASSWORD value>
+    (or override via E2E_PG_HOST / E2E_PG_PORT / E2E_PG_DB / E2E_PG_USER
+    and the canonical PG_TEST_PASSWORD)
 """
 
 from __future__ import annotations
@@ -72,6 +73,7 @@ from daemon.repositories.infra import models as _infra_models  # noqa: F401
 # `JSONB_MIGRATION_PAIRS` list below (15 active pairs after Phase C,
 # formerly 17).
 from daemon.repositories.infra.types import JSONBType
+from tests.helpers.pg_test_credentials import pg_test_password
 
 # Shared-ensemble_test PG hazard: the ``fresh_pg_schema`` fixture below
 # DROPs/CREATEs the public schema. Under ``-n auto`` these tests land on
@@ -124,19 +126,30 @@ PG_HOST = os.environ.get("E2E_PG_HOST", "localhost")
 PG_PORT = int(os.environ.get("E2E_PG_PORT", "5432"))
 PG_DB = os.environ.get("E2E_PG_DB", "ensemble_test")
 PG_USER = os.environ.get("E2E_PG_USER", os.environ.get("USER", "ensemble"))
-PG_PASSWORD = os.environ.get("E2E_PG_PASSWORD", "ensemble_dev")
 
 
 def _pg_url(driver: str = "psycopg") -> str:
-    """Build a sync PG URL (psycopg driver by default)."""
+    """Build a sync PG URL (psycopg driver by default).
+
+    The password comes from the canonical helper (no committed
+    default); it is resolved at the POINT OF USE so a missing
+    PG_TEST_PASSWORD surfaces at fixture setup, not at import.
+    """
     return (
-        f"postgresql+{driver}://{PG_USER}:{PG_PASSWORD}"
+        f"postgresql+{driver}://{PG_USER}:{pg_test_password()}"
         f"@{PG_HOST}:{PG_PORT}/{PG_DB}"
     )
 
 
 def _pg_available() -> bool:
-    """Probe whether the test PG is reachable. Skip otherwise."""
+    """Probe whether the test PG is reachable. Skip otherwise.
+
+    Collection-safe: the module-level ``skipif`` markers call this at
+    import time, so an unset PG_TEST_PASSWORD is reported as "not
+    available" here (never a collection error). The PG-leg fixture
+    resolves the credential separately, so the canonical RuntimeError
+    surfaces at fixture setup.
+    """
     try:
         import psycopg  # type: ignore[import-not-found]
     except ImportError:
@@ -144,7 +157,10 @@ def _pg_available() -> bool:
     try:
         # Probe with the libpq-style URL; psycopg accepts the
         # ``postgresql://`` scheme directly.
-        url = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DB}"
+        url = (
+            f"postgresql://{PG_USER}:{pg_test_password()}"
+            f"@{PG_HOST}:{PG_PORT}/{PG_DB}"
+        )
         with psycopg.connect(url, connect_timeout=3) as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT 1")
@@ -177,10 +193,14 @@ def fresh_pg_schema() -> Iterator[Engine]:
     with other test modules that may also be running against the
     same DB.
     """
+    # Resolve the credential FIRST: an unset PG_TEST_PASSWORD must
+    # surface as the canonical RuntimeError at fixture setup, not as a
+    # silent skip.
+    url = _pg_url()
     if not _pg_available():
         pytest.skip(_PG_SKIP_REASON)
 
-    engine = create_engine(_pg_url(), pool_pre_ping=True)
+    engine = create_engine(url, pool_pre_ping=True)
     try:
         # Drop and recreate the entire public schema so create_all
         # below installs the current model definitions on a truly

@@ -53,6 +53,7 @@ from daemon.repositories.husk_recovery.models import (
 )
 from daemon.repositories.husk_recovery.repository import HuskRecoveryLedgerRepository
 from daemon.repositories.task.repository import TaskRepository
+from tests.helpers.pg_test_credentials import pg_test_password, redact_pg_dsn
 
 pytestmark = pytest.mark.integration
 
@@ -60,10 +61,18 @@ pytestmark = pytest.mark.integration
 PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
-_ADMIN_URL = (
-    f"postgresql+psycopg://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/postgres"
-)
+
+
+def _admin_url() -> str:
+    """The PG_TEST_* maintenance DSN — the password comes from the
+    canonical helper (no committed default), resolved at the POINT OF
+    USE so a missing PG_TEST_PASSWORD surfaces at fixture setup, not at
+    import.
+    """
+    return (
+        f"postgresql+psycopg://{PG_USER}:{pg_test_password()}"
+        f"@{PG_HOST}:{PG_PORT}/postgres"
+    )
 
 _ROOT = Path(__file__).resolve().parents[2]
 _MIGRATIONS = _ROOT / "daemon" / "migrations" / "versions"
@@ -117,7 +126,7 @@ class _ScratchDB:
         self.db_name = f"husk_recovery_scratch_{os.getpid()}"
         assert_scratch_db_name(self.db_name)
         self.url = (
-            f"postgresql+psycopg://{PG_USER}:{PG_PASSWORD}"
+            f"postgresql+psycopg://{PG_USER}:{pg_test_password()}"
             f"@{PG_HOST}:{PG_PORT}/{self.db_name}"
         )
         self._created = False
@@ -156,12 +165,17 @@ class _ScratchDB:
 @pytest.fixture(scope="module")
 def admin_engine():
     """Admin engine to the local PG maintenance DB; skip loudly when down."""
+    # Resolved OUTSIDE the try: a missing PG_TEST_PASSWORD must surface
+    # as the canonical RuntimeError, not be swallowed into a skip.
+    admin_url = _admin_url()
     try:
-        engine = create_engine(_ADMIN_URL, pool_pre_ping=True, future=True)
+        engine = create_engine(admin_url, pool_pre_ping=True, future=True)
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
     except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"PostgreSQL not available at {_ADMIN_URL}: {exc}")
+        pytest.skip(
+            f"PostgreSQL not available at {redact_pg_dsn(admin_url)}: {exc}"
+        )
     yield engine
     engine.dispose()
 

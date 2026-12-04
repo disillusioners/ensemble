@@ -26,7 +26,7 @@ throwaway PG database only — see the conftest fence. NEVER run against
 ``ensemble_prod`` / ``ensemble_dev``.
 
 Run command (tester phase):
-    PG_TEST_DB=ensemble_test PG_TEST_USER=ensemble PG_TEST_PASSWORD=ensemble_dev \\
+    PG_TEST_DB=ensemble_test PG_TEST_USER=ensemble PG_TEST_PASSWORD=<dev password> \\
       pytest tests/postgres/test_source_gc_lock_interleave_pg.py -m postgres -p no:cacheprovider -o addopts=
 """
 
