@@ -51,6 +51,17 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # M4: shared helpers (assertions, M1 fixture registry, F1 fake-HOME fence)
 . "$REPO_ROOT/tests/upgrade_test_lib.sh"
 TESTS_DIR="$REPO_ROOT/tests"
+
+# Pytest basetemp pin (house rule pytest-01-per-session-basetemp): the B
+# packs below run with --noconftest, so no conftest-level --basetemp pin
+# can reach them. Mint ONE per-run mktemp scratch root and pass
+# --basetemp="$SCRATCH/pytest" on each pack's pytest line — pytest 9
+# wipes the basetemp dir at session start, so the SEQUENTIAL pack loop
+# may share it (never share across CONCURRENT runs). Registered with the
+# lib's M1 fixture registry, whose single EXIT trap tears it down on
+# every exit path of this script — nothing survives the run.
+SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-aggregator-scratch.XXXXXX")"
+_register_fixture "$SCRATCH"
 RESULTS_DIR="${TMPDIR:-/tmp}/upgrade-overhaul-aggregator"
 mkdir -p "$RESULTS_DIR"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -120,7 +131,10 @@ run_pytest_pack() {
     # test infrastructure (test_post_restart_arm_notify_sweep.py etc).
     # Use `uv run --frozen --no-sync` so the venv-managed pytest (with
     # all daemon deps) is the resolver — the system python3 lacks pytest.
-    PYTHONPATH="$REPO_ROOT" uv run --frozen --no-sync --no-config python3 -m pytest --noconftest -x -q --tb=line "$path" 2>&1 | sed 's/^/    | /'
+    # --basetemp: the per-run scratch root minted above (the --noconftest
+    # bypass means the conftest pin cannot reach this line; pytest wipes
+    # the dir at session start, so sequential packs may share it).
+    PYTHONPATH="$REPO_ROOT" uv run --frozen --no-sync --no-config python3 -m pytest --noconftest -x -q --tb=line --basetemp="$SCRATCH/pytest" "$path" 2>&1 | sed 's/^/    | /'
     rc=${PIPESTATUS[0]}
     end_t=$(_now_epoch)
     dur=$((end_t - start_t))
