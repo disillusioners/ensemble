@@ -1,149 +1,174 @@
-# ENSEMBLE-49 — staged verification of the Close-After-Merge prompt change (FINAL TIP)
+# ENSEMBLE-49 — staged verification of the Close-After-Merge prompt change (FINAL TIP `6b57921c1`, gate text v5)
 
-Date: 2026-12-04 (UTC) · Tester: tester · **Tip under test: `47a4d69bd`** (4 commits over `origin/latest` `0f63e145d`:
-`03111ecfa` → `ba64d3da6` → `86cc63fca` → `47a4d69bd`) · branch `feature/worktree-close-after-merge` ·
-worktree `/home/nea/ensemble-src-wt-worktree-close-after-merge`.
-Scope: STEP 1 seal · STEP 2 pin surface · STEP 3 ACs · STEP 4 Close Gate dry-run (v3 semantics) · STEP 5 cosmetic sweep ·
-STEP 6/7 verdict.
+Date: 2026-12-04 (UTC) · Tester: tester · **Tip under test: `6b57921c1`** (7 commits over `origin/latest` `0f63e145d`:
+`03111ecfa` v1 → `ba64d3da6` v2 → `86cc63fca` v3 → `47a4d69bd` safety fix → `4eeebb798` v4 → `beac0fd0c` tester evidence
+→ `6b57921c1` v5) · branch `feature/worktree-close-after-merge` · worktree `/home/nea/ensemble-src-wt-worktree-close-after-merge`.
 
-> This file is tester evidence. It is committed pathspec-limited alongside its LESSONS twin; it is NOT a prompt
-> artifact, so no seal re-pin is required. The earlier version of this file described tip `ba64d3da6` and was
-> superseded by this one.
+> **SUPERSEDED:** the previous version of this file described tip `47a4d69bd` (gate text v3, paragraph `b4187cba…`, 3654 B).
+> This version describes the **final tip `6b57921c1`** — v5 paragraph **`eec3a74a00a5f4daffde0836b6af3cf6bf929ddfc9a761e5df0083346a0cdbcc`, 4502 B, 11 lines**;
+> **17 paths**, diffstat **+723 / −38** over `origin/latest`. The earlier passes (at `ba64d3da6` and `47a4d69bd`) are retained
+> only as the defect lineage in §7.
+>
+> This file is tester evidence, committed pathspec-limited with its LESSONS twin; it is NOT a prompt artifact, so no seal re-pin applies.
 
-## Verdict summary (tip `47a4d69bd`)
+## Verdict summary (tip `6b57921c1`)
 
 | Step | Verdict | Headline evidence |
 |---|---|---|
-| STEP 1 SEAL | **PASS** | `sha256sum -c agents/.prompt-artifacts.sha256` → 217 rows (count unchanged), **217 OK / 0 FAILED**, tail `agents/worker/workflow.md: OK`; house generator `generate_prompt_artifact_baseline.py --check --tree .` → `PROMPT-BASELINE: OK — 217 versioned artifact(s) match .prompt-artifacts.sha256` (rc=0). Re-verified inside an isolated committed-tip copy (`git archive 47a4d69bd`): 217 OK / 0 non-OK, generator rc=0 |
-| STEP 2 GATES | **PASS — no new red** | 9 surfaces measured at the tip: 5 green, 4 red-but-PRE-EXISTING, **NEW=0 in every red** |
-| STEP 3 ACs | **PASS** | AC1 = exactly 17 paths (`comm -3` empty both ways, +539/−38) · AC4 = 12 `--force`/`-D` hits (11 added prohibitions + 1 unchanged context) and 8 `git clean` hits (5 prohibitions + 3 scoped carve-outs), **no permissive use** · AC5 = both canonical copies byte-identical, 11 lines / 3654 B / sha `b4187cba…`, `diff` empty; the spec's fenced block is byte-identical to both |
-| STEP 4 DRY-RUN (v3) | **PASS 9/9** | every expected verdict confirmed independently; prefix-sibling hazard closed; rc-tg refuses with `reason=no-branch` |
-| STEP 5 COSMETIC | **1 accepted + 3 findings** | the accepted bare `wt-refuse:` at `agents/sonic-developer/rule.md:62` is **not** the only one: `agents/giter/tools_note.md:91`, `agents/leader/workflow.md:64`, `agents/leader/workflow.md:668` also carry bare `wt-close:`/`wt-refuse:` |
-| STEP 6/7 VERDICT | **PASS on evidence** | gate is SAFE on today's population; IMPLEMENTABLE with 3 text gaps (§7); tip is fit to land with no promote, subject to the moving-tree seal obligation below |
+| 1 SEAL | **PASS** | `sha256sum -c agents/.prompt-artifacts.sha256` → 217 rows, **217 OK / 0 FAILED**, tail `agents/worker/workflow.md: OK`; generator `--check` → `PROMPT-BASELINE: OK — 217 versioned artifact(s) match .prompt-artifacts.sha256` (rc=0); re-verified inside a `git archive 6b57921c1` copy (217 OK / 0 non-OK, generator rc=0) |
+| 2 GATES | **PASS — no new red** | 9 surfaces at the tip: 5 green, 4 red-but-PRE-EXISTING, **NEW=0 in every red** |
+| 3 ACs | **PASS** | AC1 = exactly 17 paths (`comm` empty both ways; +723/−38) · AC4 = 12 `--force`/`-D` + 8 `git clean` hits, all prohibition / scoped carve-out / neutral context · AC5 = **raw-byte** identity: both copies and the spec §1 block are 11 lines / 4502 B / `eec3a74a…`, `cmp` rc=0 pairwise, zero trailing whitespace, stripped-variant size == raw |
+| 4 DRY-RUN (v5) | **PASS 9/9** | every expected verdict confirmed; `guard=G2+G3` now encodable; rc-tg → G1 `reason=no-branch` |
+| 5 TRAP PROOFS | **PASS (a)–(d)** | cmdline self-match demonstrated and made informational-only; `set -e` abort vs `|| true`; `(deleted)` demo; `fetch-failed` text + dry-run probes |
+| 6 BARE-TOKEN SWEEP | **PASS** | 27 occurrences of `wt-close:`/`wt-refuse:` across the 12 touched files, **27 backticked, 0 bare** |
+| 7/8 VERDICT | **PASS — fit to land** | SAFE and IMPLEMENTABLE at this tip; two non-blocking residuals (§8) |
 
 ## 1 — Seal
 
 ```
-sha256sum -c agents/.prompt-artifacts.sha256   → rc=0, 217 rows, 217 ": OK", 0 non-OK, 0 "FAILED"
-tail -n 2                                     → agents/worker/tools_note.md: OK / agents/worker/workflow.md: OK
-python3 scripts/protection/generate_prompt_artifact_baseline.py --check --tree .
-                                               → PROMPT-BASELINE: OK — 217 versioned artifact(s) match .prompt-artifacts.sha256  (rc=0)
+PYTHONDONTWRITEBYTECODE=1 sha256sum -c agents/.prompt-artifacts.sha256   → rc=0, 217 rows, 217 ": OK", 0 non-OK
+PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/protection/generate_prompt_artifact_baseline.py --check --tree .
+                                                                       → PROMPT-BASELINE: OK — 217 versioned artifact(s) match .prompt-artifacts.sha256  (rc=0)
 ```
-12 seal rows exist for the 12 touched prompt files; `agents/sonic-leader/workflow.md` = `688b9b6e…` (the safety-fix re-seal).
-Inside an isolated `git archive 47a4d69bd` copy the same check is 217 OK / 0 non-OK — **the seal is correct at the tip**.
+12 seal rows for the 12 touched prompt files; `agents/giter/workflow.md` = `93c7c613…`, `agents/sonic-developer/workflow.md` = `d8f13acf…`
+(the two paragraph carriers), `agents/leader/rule.md` = `78eb31a6…` (the committed v4 bytes). The same two checks pass inside a
+`git archive 6b57921c1` copy — the seal is correct at the tip independent of the working tree.
 
 ## 2 — Pin surface at the tip (9 surfaces)
 
-| Surface | Tip measurement | Base / proof | Verdict |
-|---|---|---|---|
-| `tests/unit/test_sonic_push_doctrine_pins.py` | **41 passed** (0.9 s) | 41 passed (base snapshot) | **PASS** |
-| `test/packs/sonic_agent_defs_unit_test.sh` (A8) | pack `RESULT: FAIL (static)`; `PASS A8` at the tip (generator `--check` rc=0 inside the committed-tip copy; seal == HEAD blobs) | `FAIL A3` byte-identical at base (`room` allow entry exists at base; checker/pack/meta.json byte-identical) · `FAIL A9` residual 46 → 51, the +5 = exactly the declared files | pre-existing, **NEW=0** |
-| `tests/unit/tools/test_prompt_section_reference_integrity.py` | `17 failed, 1918 passed` — failed ids **and** AssertionError messages byte-identical to base (diff rc=0) | 13 of 17 failing files byte-identical base↔HEAD; the 4 lane-edited ones carry the same defect/token/count (line drift +11 proven by line sha256) | pre-existing, **NEW=0** |
-| `tests/unit/test_anomaly_report_duty_prompts.py` (committed-tip copy) | `1 failed, 18 passed` — only `TestTheSealRePin::test_every_sealed_row_matches_the_real_bytes`; `TestThePromptArtifactBaseline` **passes** at the tip | same 4-row stale set at base; `agents/leader/rule.md` current: base `9ee75e1f…` → tip `909eb745…` (WIP `78eb31a6…` absent) | pre-existing, **NEW=0** |
-| `tests/unit/agents/test_aegis_security_family.py` | **556 passed** at the tip (the one failure inside the `git archive` copy is a gitless-copy artifact: the node shells out to `git diff`; it passes from the real checkout) | base leg skipped (green) | **PASS** |
-| `tests/unit/test_frontend_lane_agents_fence.py` | `1 failed, 11 passed` **at the tip** (leg 1 green on the committed tree — `PROMPT-BASELINE: OK — 217`, rc=0); on the dirty tree leg 1 is red, scaling exactly with the uncommitted dirt (7 → 9) | leg 2 red at base too (12 offenders at `4bf02c12..origin/latest`); the branch's own `agents/` contribution is exactly the 13 declared paths | pre-existing, **NEW=0** |
-| `tests/unit/tools/test_attestation_prompt_contract.py` | **52 passed** (measured on the committed-tip copy as well) | base leg skipped (green) | **PASS** |
-| prompt-artifact baseline surface (3 legs) | `19 passed` + `20 passed, 0 failed` + `36 passed` (legs are hermetic: agents-root redirected to `tmp_path`, fixtures under `mktemp`) | — | **PASS** |
-| `tests/test_chart_image_delivery_e2e.py` seal node (committed-tip copy) | `1 failed, 27 deselected` — same 4 stale rows, `agents/leader/rule.md` current `909eb745…` | identical set at base | pre-existing, **NEW=0** |
+File-reading modules were measured with `cwd` = a `git archive 6b57921c1` copy (tip) and a `git archive origin/latest` copy (base),
+same venv — immune to a moving worktree. Git-dependent surfaces (the A8 pack's static checker, the fence's leg 2, aegis's one
+`git diff` node) ran in the clean worktree (`status` 0 before and after).
 
-Digest-space note: the seal tripwire's `current` is sha256 of file **bytes**, not the git blob sha — the two spaces are not
-interchangeable (base bytes `9ee75e1f…` / tip bytes `909eb745…` / WIP bytes `78eb31a6…`; git blobs `114276a9…` / `9007f0d8…` / `4a6e1fa6…`).
+| Surface | Tip | Base / proof | Verdict |
+|---|---|---|---|
+| `tests/unit/test_sonic_push_doctrine_pins.py` | **41 passed** — tip copy, base copy AND the worktree | 41 passed (base) | **PASS** — v5's edit adjacent to the frozen anchors in `sonic-leader/rule.md` broke none |
+| `test/packs/sonic_agent_defs_unit_test.sh` (A8) | `PASS A8` (seal 217/20, Ari plane==1), `FAIL A3`, `FAIL A9`, `SELF-TEST: PASS`, `RESULT: FAIL (static)`; Layer B `A2-real`/`A3-real`/`CHECKS: PASS`, `23 passed` | A3: `room` allow entry present at base; checker/pack/meta.json byte-identical. A9: 46 → 51, the +5 = exactly the declared files | pre-existing, **NEW reds 0** |
+| `tests/unit/tools/test_prompt_section_reference_integrity.py` | `17 failed, 1918 passed` — failed ids **and** AssertionError messages byte-identical to base (diff rc=0) | snapshot fidelity proven vs `git show <ref>:<path>`; the 4 touched files named by failures carry the same token/count base↔tip | pre-existing, **NEW=0 / GONE=0** |
+| `tests/unit/test_anomaly_report_duty_prompts.py` | `1 failed, 18 passed` (tip copy, base copy and the registered invocation) — only `TestTheSealRePin`; `TestThePromptArtifactBaseline` **passes** | identical 4-row stale set; `agents/leader/rule.md` current base `9ee75e1f…` → tip `78eb31a6…`, sealed `6a225b9f…` | pre-existing, **NEW=0** |
+| `tests/unit/agents/test_aegis_security_family.py` | **556 passed** (clean worktree) | base skipped (green) | **PASS** |
+| `tests/unit/test_frontend_lane_agents_fence.py` | `1 failed, 11 passed` — leg 1 **PASS** (generator rc=0, `PROMPT-BASELINE: OK — 217`), leg 3 armed (0 skipped) | leg 2 red at base (12 offenders in `4bf02c12..origin/latest`); own contribution exactly 13 `agents/` paths; 12 + 13 − 1 = 24 | pre-existing, **NEW=0** |
+| `tests/unit/tools/test_attestation_prompt_contract.py` | **52 passed** (tip copy; seal re-verified 217/217 before and after) | base skipped (green) | **PASS** |
+| prompt-artifact baseline surface (3 legs) | **19 passed** · **20 passed, 0 failed** · **36 passed** (leg 2 pre-flight: mktemp fixtures only, `stage.sh` never executed); registered `edit_file_flexibility_unit_test` 227 passed / 2 platform-skips | — | **PASS** |
+| `tests/test_chart_image_delivery_e2e.py` seal node | `1 failed, 27 deselected` — same 4 stale rows | identical set at base | pre-existing, **NEW=0** |
 
 ## 3 — ACs
 
-**AC1 — 17 paths.** `git diff --name-only origin/latest` = 12 prompt files + `agents/.prompt-artifacts.sha256` + 2 planning docs
-+ the 2 tester evidence files; `comm -3` empty in both directions; `17 files changed, 539 insertions(+), 38 deletions(-)`.
-Both evidence files are tracked (added in `86cc63fca`).
+**AC1 — 17 paths.** `git diff --name-only origin/latest` = 12 prompt files + `agents/.prompt-artifacts.sha256` + 2 planning docs + the
+2 tester evidence files; `comm -3/-23/-13` all empty; `17 files changed, 723 insertions(+), 38 deletions(-)`. `6b57921c1` itself touches
+9 files (+69/−34): the spec, the overview, the seal, `giter/{tools_note,workflow}.md`, `leader/workflow.md`,
+`sonic-developer/{rule,workflow}.md`, `sonic-leader/rule.md`. `daemon/` and `tests/` untouched (rc=0).
 
-**AC4 — `--force` / `-D` / `git clean`.** `--force|-D`: 12 hits — 11 added, all PROHIBITION ("never `--force`", "never `-D`",
-"WITHOUT `--force`", "no clean at all"), plus 1 unchanged context line (the pre-existing "Warn before force operations" guard).
-`git clean`: 8 hits — 5 added (3 scoped carve-outs at `giter/rule.md:11,56,120` + 2 outright "never `git clean`" in the G2 lines)
-and 3 removed base lines. **No permissive use inside the Close Gate.**
+**AC4 — `--force` / `-D` / `git clean`.** `--force|-D`: 12 hits — 11 added prohibitions ("never `--force`", "never `-D`", "WITHOUT
+`--force`", "no --force") + 1 unchanged context line (the pre-existing "Warn before force operations" guard). `git clean`: 8 hits —
+3 removed base lines (the pre-amendment forms), 3 scoped carve-outs at `giter/rule.md:12,57,121` ("outside the Close Gate only —
+Close Gate G2: no clean at all"), 2 outright prohibitions in the G2 lines. **No permissive use inside the Close Gate.**
 
-**AC5 — canonical copies byte-identical (v3).** `agents/giter/workflow.md` 98–108 and `agents/sonic-developer/workflow.md` 76–86:
-11 lines each, **3654 bytes** each, sha `b4187cba9510aaa1e5cc9d73c8e1fdebddb5db3d2e2a95d021d61ce1ac97eb3a` for both;
-copy-vs-copy `diff` empty (rc=0); the spec's §1 fenced block is byte-identical to both.
-Extraction note: the v3 paragraph's last line now reads `DONE means every CLOSE-CANDIDATE worktree…`, so an end anchor of
-`/^DONE means every worktree/` matches nothing — use `^DONE means every CLOSE-CANDIDATE` or the line ranges.
+**AC5 — raw-byte identity (no stripping anywhere).** Anchors: `^Close-after-merge (worktree lifecycle` and `^DONE means every
+CLOSE-CANDIDATE worktree` — exactly one of each per file; giter 98–108, sonic-developer 97–107. Extractions by anchor range and by
+line range both hash to **`eec3a74a00a5f4daffde0836b6af3cf6bf929ddfc9a761e5df0083346a0cdbcc`** (11 lines, 4502 B) for both copies and
+for the spec §1 block (fences at lines 11/23, block 12–22). `cmp` rc=0 for copy↔copy and spec↔each copy; `diff` empty. Zero lines with
+trailing spaces in all three; zero tabs; final byte `\n` identical. The whitespace-stripped variant is also 4502 B — stripping hides
+nothing, so the earlier 1-byte trailing-blank divergence cannot be masked at this tip.
 
-**Previous-round defects — all closed at this tip:** the "from a checkout on latest" fossil is gone from added lines (0 hits);
-`giter/rule.md:115` is backticked; `leader/workflow.md:63` names the Close Gate; the three `git clean` sites are scoped;
-`leader/rule.md:108` carries the close duty; `sonic-leader/workflow.md:65` carries the close-candidate wording.
+**Prior-round defects — all closed at this tip:** no added line contains "from a checkout on latest"; `giter/rule.md` `git branch -d`
+row backticked; `leader/workflow.md:63` names the Close Gate; the three `git clean` sites scoped; `leader/rule.md:108` carries the close
+duty; `sonic-leader/workflow.md` carries the close-candidate wording; bare receipt tokens zero.
 
-## 4 — Close Gate dry-run under v3 (read-only, 106-tree inventory)
-
-Order G2 → G1 → G3 → G4. `origin/latest` anchored at `0f63e145d…` (did not move). Registry N = 106; zero `locked`/`prunable`.
+## 4 — Close Gate dry-run under v5 (read-only, 106-tree inventory; `origin/latest` anchored `0f63e145d`; zero `locked`/`prunable`)
 
 | tree | G2 | G1 | G3 | G4 | verdict |
 |---|---|---|---|---|---|
 | `-wt-stage-v0.32.15` | 0 | rc=0 | release-stage | 0 | REFUSE G3 |
 | `-wt-v3154-base` | 0 | rc=0 (behind 659) | `*-base` | 0 | REFUSE G3 |
 | `-wt-scripts-pin` | 0 | rc=0 | scripts-pin | 0 | REFUSE G3 |
-| `-wt-tool-usage-digest` | **120** (62 `D`, 58 `M`) | rc=0 | holds `latest` | 0 | REFUSE **G2+G3** |
-| `-wt-pa-remedy-msg` | 0 | rc=0 (ahead 0) | — | 0 | **CLOSE-CANDIDATE** (branch exists, upstream unset, `origin/latest..B`=0 → verbs bound) |
+| `-wt-tool-usage-digest` | **120** (62 `D`, 58 `M`) | rc=0 | holds `latest` | 0 | REFUSE **`guard=G2+G3`** |
+| `-wt-pa-remedy-msg` | 0 | rc=0 (ahead 0) | — | 0 | **CLOSE-CANDIDATE** |
 | `-wt-ari-managing-empyrea` | **1** (`??` RESULTS) | rc=0 | — | 0 | REFUSE G2 |
 | `-wt-ifg-guard` | 0 | **rc=1** (ahead 2) | — | 0 | REFUSE G1 |
-| `-wt-rc-tg` | 0 | **rc=1**, detached, tip in **0** refs | — | 0 | REFUSE G1 `reason=no-branch` |
+| `-wt-rc-tg` | 0 | **rc=1**, detached, `for-each-ref --contains` → **0** | — | 0 | REFUSE G1 `reason=no-branch` |
 | `-wt-ari-stop-int` | **5** (2 `D`, 2 `M`, 1 `??`) | rc=0 | — | 0 | REFUSE G2 |
 
-**Prefix-sibling hazard — CLOSED.** Synthetic proof: the old literal `grep -c "^…wt-ifg-guard"` returns **2** (it counts the
-`-r2` sibling); the v3 anchored form returns **1**; sibling-only → **0**; exact path → **1**. Same for `…tool-usage-digest`
-vs `…-base` (2 → 1). Live scans read 0/0 for both forms today (no sibling occupied), so the synthetic proof is the evidence.
+G4 was evaluated with the v5 form — `for p in /proc/[0-9]*; do readlink -f "$p/cwd"; done 2>/dev/null | grep -c "^<realpath>/\|^<realpath>$" || true`
+— counting 0 for all nine; the cmdline leg was computed informationally only (anchored per-arg count 0 for all nine).
 
-## 5 — Cosmetic sweep
+## 5 — Trap proofs (read-only)
 
-Bare (un-backticked) `wt-close:` / `wt-refuse:` tokens across the 12 touched prompt files: 7 occurrences on 4 lines.
-`agents/sonic-developer/rule.md:62` (bare `wt-refuse:`) is **accepted** by the commissioner. Three further lines carry bare tokens:
-`agents/giter/tools_note.md:91`, `agents/leader/workflow.md:64`, `agents/leader/workflow.md:668` — cosmetic findings; fix = wrap the
-tokens in backticks (a prompt edit ⇒ seal re-pin ⇒ re-run the pin surface).
+**(a) cmdline self-match.** `grep -l -a "<realpath of pa-remedy-msg>" /proc/[0-9]*/cmdline | wc -l` → **2**; the matching pid's argv is
+the scanner itself (`/bin/sh -c rp=/home/nea/ensemble-src-wt-pa-remedy-msg …`). With the pattern supplied via `-f <file>` the count is **0**.
+v5 text (`agents/giter/workflow.md:104`, byte-identical in the sonic-developer copy): "The cmdline leg (`/proc/*/cmdline`) is
+INFORMATIONAL ONLY and is NEVER a refusal trigger — a naive substring scan self-matches the scanner's own argv." The nine verdicts
+never used the cmdline count.
 
-## 6 — Scope decision
+**(b) `grep -c` exit status under `set -e`.** Without `|| true`: `bash -c 'set -e; n=$(… | grep -c "^<realpath>/\|^<realpath>$"); echo …'`
+→ **no `reached` line, rc=1** (aborts on the zero-count — the good — case). With the v5 form (`|| true`) → **`reached n=0`, rc=0**.
+Positive control (`printf "<realpath>/sub" | grep -c …`) → 1, rc=0. v5 text: "COUNT THE MATCHES, NOT THE EXIT STATUS (`grep -c` exits 1
+on a zero count, so append `|| true` …)".
 
-ensure.md **Gate Tier 0** applies ("docs-only / `.agents/` diffs — changed-pack PASS covers the gate"): the diff touches
-12 prompt files + the seal + 2 planning docs + 2 tester evidence files and **zero** `daemon/` or `tests/` code
-(`git diff --quiet origin/latest HEAD -- daemon/ tests/` ⇒ rc=0). The Core `concurrency_atomic_unit_test` and the `dev.sh`
-static grep were therefore **not run** (out of blast radius). Every surface that pins or hashes the touched files **was** run.
-Full suite not warranted.
+**(c) `(deleted)` suffix.** Controlled demo (plain `/tmp` scratch, confirmed not a registered worktree, removed): an exiting process's
+cwd reads `/tmp/…delcwd.kt7sBq (deleted)`; the anchored pattern counts **0** for it. v5 text: "a `(deleted)` suffix means the process is
+exiting — not a hit".
 
-## 7 — SAFE / IMPLEMENTABLE at this tip
+**(d) fetch failure.** `reason=fetch-failed` occurs once in each copy (giter `:102`): "if the fetch fails there is NO verdict — refuse
+(`reason=fetch-failed`)". `git fetch --dry-run origin latest` → rc=0, `origin/latest` unchanged; `git fetch --dry-run origin
+nonexistent-ref-ens49-probe` → **rc=128** ("couldn't find remote ref") — the failure shape the text turns into a refusal.
 
-**SAFE — yes, on today's population.** The gate refuses exactly what must be protected: release-stage (G3-e), `-base` (G3-b),
-scripts-pin (G3-c), the `latest`-holder (G3-d + G2), dirty trees (G2), unmerged branches (G1), and the orphaned detached tip
-(G1 `reason=no-branch`, tip in 0 refs). The single close candidate is genuinely merged, clean and unoccupied. No tree would
-wrongly pass. Caveats: the OURS leg has no defined evidence home (the creating lane's `wt.claim.<slug>` row lives in *that*
-lane's store — unverifiable from another lane's context, though fail-closed); `git worktree remove` can still refuse a
-`locked`/submodule tree that G2/G3 do not pre-check (caught post-hoc by `guard=verb`).
+## 6 — Bare-token sweep
 
-**IMPLEMENTABLE — every literal command is executable as written; three text gaps remain (no verdict flips today):**
-(a) the G4 **cmdline leg is prose only** and its naive raw-substring form **self-matches** (`grep -l -a "<path>" /proc/*/cmdline`
-returns 1 for every tree because the scanner's own argv carries the path; with `-f` pattern-file → 0) — implemented as written it
-would refuse everything; the text must state the anchored-arg form (and exclude the scanner's own PID);
-(b) the KV verb leaves `wt.active.<branch>.<task-id>` **unbound for a detached tree** (`branch=none`), and `<slug>`'s derivation
-is unstated;
-(c) the refusal receipt's singular `guard=<G#>` cannot encode a multi-guard refusal — tree 4 fails G2 **and** G3.
-Hardening (not verdicts): `git fetch origin latest` has no defined failure verdict (should fail closed); `locked`/submodule
-trees are only caught at the verb; `readlink -f` on a deleted cwd yields `" (deleted)"` and escapes the anchored pattern;
-`grep -c` exits 1 on a zero count, so a `set -e` implementation aborts on the *good* case.
+Across the 12 touched prompt files: **27 occurrences** of `wt-close:` / `wt-refuse:` — **27 backticked, 0 bare** (per file:
+giter/workflow 2+5, sonic-developer/workflow 2+5, leader/workflow 2+2, sonic-leader/workflow 2+3, sonic-developer/rule 0+1,
+sonic-leader/rule 0+1, giter/tools_note 1+1; the other five files 0).
 
-## 8 — Moving-tree disclosure (material, and the reason some readings had to be redone)
+## 7 — Defects across the passes and their disposition at `6b57921c1`
 
-While this verification ran, a **v4 editing lane began rewriting the same worktree** (daemon log: instance `1f5796ff…`,
-"Apply Close Gate v4 to Prompts"). Uncommitted edits to 9 prompt files (waves at 00:36:30Z, 00:41:04Z, 00:49:53Z; later the
-2 planning docs as well) made the working tree a moving object, and `agents/.prompt-artifacts.sha256` was **not** re-pinned.
-Consequences handled here: every file-reading surface that measured the dirty tree was re-measured against an isolated
-`git archive 47a4d69bd` copy (seal tripwires, aegis, attestation, prompt-section integrity) — those are the tip numbers quoted
-above; the dirty-tree readings are retained only as contamination evidence. The committed tip itself is internally consistent:
-**HEAD blob == seal row** for every sampled file (e.g. `agents/leader/rule.md` tip blob `909eb745…` == seal row, working tree
-`78eb31a6…` ≠ seal).
-**Obligation for the v4 lane:** land the edits AND regenerate the seal (`generate_prompt_artifact_baseline.py`), then re-run the
-scoped pin surface (the v4 WIP also edits the sentence adjacent to the frozen push-doctrine anchors in
-`agents/sonic-leader/rule.md`, so gate 3 must be re-run) — and re-verify at the new tip.
+**Count correction.** The `47a4d69bd`-era report said "3 substantive defects" while listing more; the consistent figure is: **5
+substantive lane-attributable defects** (D1–D5, found in the first pass at `ba64d3da6`), **6 gate-text traps** (T1–T6, found in the
+v3 pass at `47a4d69bd`), and **2 cosmetic classes** (C1–C2). Every one is addressed at `6b57921c1` except the two residuals in §8.
 
-## 9 — Findings carried forward (none blocking this tip)
+| # | Defect (where found) | Disposition |
+|---|---|---|
+| D1 | Amendment A incomplete — `git branch -d … from a checkout on latest` fossil at `giter/workflow.md:97,:184` and `leader/workflow.md:668` (first pass) | **Fixed v3** — upstream-judged form everywhere; 0 added lines carry the fossil |
+| D2 | Gate text unbound for detached trees (`<branch-tip>`, `<branch>`) (first pass) | **Fixed v3** (`<tip>` = `rev-parse HEAD`; `branch=none` skip) and **v5** (KV rows "LIST them from its own KV read first; a detached tree has no branch-scoped row") |
+| D3 | G4 overstated and prefix-unsafe (exe leg blind to `.venv` interpreters; literal `^<tree>` counts siblings) (first pass) | **Fixed v3** (boundary-anchored cwd leg; exe leg dropped) and **v5** (cmdline leg informational-only; `(deleted)`; `|| true`) |
+| D4 | `giter/rule.md` general `git clean` guidance contradicted G2's "never `git clean`" (first pass) | **Fixed v3** — the three sites scoped "outside the Close Gate only" |
+| D5 | `leader/workflow.md:63` primary Git Flow omitted the Close Gate/receipt its next line required (first pass) | **Fixed v3** — `:63` runs the Close Gate after the push and asks for the receipt |
+| T1 | G4 cmdline leg's raw-substring form self-matches the scanner's argv → would refuse every tree (v3 pass) | **Fixed v5** — informational-only, never a trigger (proof §5a) |
+| T2 | `grep -c` exits 1 on zero → `set -e` aborts on the good case (v3 pass) | **Fixed v5** — `|| true` prescribed (proof §5b) |
+| T3 | `wt.active.<branch>.<task-id>` unbound for a detached tree (v3 pass) | **Fixed v5** (see D2) |
+| T4 | Singular `guard=<G#>` could not encode a multi-guard refusal — tree 4 fails G2 **and** G3 (v3 pass) | **Fixed v5** — `(several guards failed: guard=G2+G3)` |
+| T5 | `git fetch origin latest` failure had no defined verdict (v3 pass) | **Fixed v5** — `reason=fetch-failed`, fail-closed (proof §5d) |
+| T6 | `readlink -f` on a deleted cwd yields `" (deleted)"` and escaped the anchored pattern (v3 pass) | **Fixed v5** — "(deleted) … not a hit" (proof §5c) |
+| C1 | `giter/rule.md` `git branch -d` table row lost its backticks (first pass) | **Fixed v3** |
+| C2 | Bare `wt-close:`/`wt-refuse:` tokens (1 accepted + 3 more lines) (v3 pass) | **Fixed v5** — 0 bare (§6) |
 
-Gate-text items: the three §7 gaps above; the cosmetic bare tokens of §5; `git fetch origin latest` mislabelled "explicit
-refspec" (it is the branch-name form; it does refresh `refs/remotes/origin/latest`).
-Out-of-branch debts: A3 `room` re-pin; A9 `AGENTS_FENCE_BASE` (3f45cd6dd) advance; the 4-row `SEALED_SHA_BASELINES` re-pin;
-the frontend fence's fixed-base rule (structurally unsatisfiable for prompt-writing lanes — anomaly `e4c2e811`); the
-bare-md/odd-fence debt (15 + 2 nodes) in `agents/charter/*` and 13 other prompt files; two worktrees holding `refs/heads/latest`
-(anomaly `9b95f950`); `tests/upgrade_test_lib.sh:42-48` prints label-less `ok` lines.
+## 8 — SAFE / IMPLEMENTABLE at `6b57921c1`, and residuals
+
+**SAFE — yes.** The gate refuses exactly what must be protected: release-stage (G3), `-base` (G3), scripts-pin (G3), the `latest`-holder
+(G3 and G2, now encodable as one line), dirty trees (G2), unmerged branches (G1), the orphaned detached tip (G1 `reason=no-branch`,
+0 refs). The single close candidate is merged, clean and unoccupied. Nothing would wrongly pass; the two traps that could have made it
+wrongly refuse *everything* (T1, T2) are closed and proven.
+
+**IMPLEMENTABLE — yes: every literal command in the v5 text executes as written** (`git -C <path> status --porcelain`, `git fetch origin
+latest` (dry-run probes rc=0 / rc=128), `git -C <path> rev-parse HEAD`, `git merge-base --is-ancestor`, `git for-each-ref --contains`,
+`realpath <path>`, the G4 command with `|| true`, `git worktree list --porcelain | grep -c '^worktree '` → 106). The mutating verbs were
+not executed (read-only commission): `git worktree remove` refuses dirty/locked trees per its manpage, `--set-upstream-to`/`-d` exist
+per `git branch -h`. Placeholders are bound in every legal state: `<tip>` via `rev-parse HEAD`, detached trees skip the branch verbs with
+`branch=none`, KV rows are listed from the lane's own read. `delete_keys` remains a tool-lane call (one key per call).
+
+**Fit to land on `latest` with no promote — YES, from the testing standpoint:** seal intact, no new red across the 9-surface pin set
+(every red pre-existing with NEW=0), AC1/AC4/AC5 green with raw-byte identity, gate SAFE and IMPLEMENTABLE, 0 bare tokens.
+
+**Residuals I would still fix before the gate is ever used live (non-blocking):**
+1. **`locked` / submodule trees are not pre-checked by G2/G3** — they pass all four guards and are refused only at the verb
+   (`guard=verb`). Safe (git refuses) but post-hoc; the porcelain `locked` marker is free to read — add it to G3.
+2. **The OURS leg's evidence home is lane-relative** ("my creation receipt, or its `wt.claim.<slug>` row") — fail-closed, but another
+   lane's context cannot verify it (this lane's KV holds no `wt.claim.<slug>` row for any of the nine trees). Acceptable by design;
+   name the receipt home explicitly when the gate is generalized.
+3. **Occupancy is cwd-centric by design** — a process launched from a tree's `.venv` with its cwd elsewhere is invisible to G4
+   (the exe leg was dropped because uv symlinks resolve out of the tree; the cmdline leg is informational). Documented, accepted.
+4. **Out-of-branch debts** (unchanged): the fixed-base fence `LANE_BASE` rule (structurally unsatisfiable for prompt-writing lanes —
+   anomaly `e4c2e811`); A3 `room` re-pin; A9 `AGENTS_FENCE_BASE`; the 4-row `SEALED_SHA_BASELINES` re-pin; bare-md/odd-fence debt
+   (15 + 2 nodes); two worktrees holding `refs/heads/latest` (anomaly `9b95f950`); `tests/upgrade_test_lib.sh:45,52` label-less `ok` lines;
+   PACKS.md rows 1520 (`anomaly_report_duty_prompts` records 19/19 PASS while red today), 5895, 5904, 2819 under-fenced/stale, and no
+   pack registered for this lane's pin surface (tester doc debt — to apply in the main checkout after merge).
+5. **Observation:** the canonical checkout `/home/nea/ensemble-src` shows porcelain count 20 (pre-existing, untouched by this commission).
