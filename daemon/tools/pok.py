@@ -317,9 +317,12 @@ def read_gate_switches(engine: Any) -> tuple[bool, bool]:
 #    WHERE judge_explanation LIKE '[heuristic-fallback]%'
 #    ORDER BY created_at DESC;
 #
-# ``confidence IS NULL`` on those rows is itself the marker: an LLM
-# acceptance always carries a confidence, a heuristic admission never
-# does (the judge had no opinion to report).
+# THE discriminator is the ``[heuristic-fallback]`` PREFIX on
+# ``judge_explanation`` (together with ``rule_applied = "heuristic-
+# fallback"``) — match those, not the NULL. ``confidence IS NULL`` is
+# CORROBORATION ONLY: a judge payload that omits ``confidence`` also
+# parses to None, so a NULL confidence alone is NOT proof of a
+# heuristic admission.
 
 
 def build_heuristic_fallback_verdict(
@@ -416,7 +419,7 @@ def build_heuristic_fallback_verdict(
     )
 
 
-def record_heuristic_fallback_admission(
+def record_heuristic_fallback_decision(
     *,
     project_id: str,
     slug: str,
@@ -455,8 +458,6 @@ def record_heuristic_fallback_admission(
     return HEURISTIC_FALLBACK_COUNTER.get(unavailable_reason, 0)
 
 
-# Back-compat alias for the renamed gate-time decision logger.
-record_heuristic_fallback_decision = record_heuristic_fallback_admission
 
 
 def increment_heuristic_fallback_counter(unavailable_reason: str) -> int:
@@ -1205,7 +1206,7 @@ def create_pok_tools(
                     enforcement_on=enforcement_on,
                 )
                 gate_state["verdict"] = fallback_verdict
-                record_heuristic_fallback_admission(
+                record_heuristic_fallback_decision(
                     project_id=project_id,
                     slug=kwargs.get("slug") or "",
                     unavailable_reason=exc.reason,
