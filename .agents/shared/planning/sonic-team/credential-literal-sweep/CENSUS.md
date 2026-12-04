@@ -4,51 +4,68 @@ Base sha `5f5bbcd8989ba4041c37dd710889930e7011c9ab` (= origin/latest at commissi
 
 ## How to read this file
 
-The credential literal is rendered throughout as `ensemble_<dev>` — a MASKED, non-contiguous
-form. THIS FILE LIVES IN THE TRACKED TREE AND IS PUSHED TO THE PUBLIC REPO, so it must never
-carry the contiguous literal itself; a census that reintroduces the secret it is cataloguing
-would defeat the sweep. Copy the masked form, never the raw value.
+The credential literal is rendered throughout as `ensemble_<dev>` — a MASKED, non-contiguous form.
+THIS FILE LIVES IN THE TRACKED TREE AND IS PUSHED TO THE PUBLIC REPO, so it must never carry the
+contiguous literal itself; a census that reintroduced the secret it is cataloguing would defeat the
+sweep. Copy the masked form, never the raw value.
 
 ## Classification rule (POSITIONAL, not lexical)
 
-`ensemble_<dev>` is simultaneously the dev password literal AND the dev DATABASE name, so a bare
-grep is useless (1598-vs-2466 occurrence counts both appeared in prior lanes' claims). Every
-occurrence was classified by the GOVERNING NAME that carries it:
+`ensemble_<dev>` is simultaneously the dev password literal AND the dev DATABASE name, so a bare grep
+is useless. Every occurrence was classified by the GOVERNING NAME that carries it:
 
 | Class | Rule | Action |
 |---|---|---|
-| PASSWORD | governing name is credential-ish (password/passwd/pwd/secret/token/credential), OR the literal is the userinfo password of a URI (`scheme://user:LIT@host`) | REDACT |
-| DB-NAME | governing name is db-ish (db/database/dsn/maint/scratch/schema), OR the literal is a database identifier | LEAVE ALONE (not a secret) |
-| PROSE | no governing credential name; descriptive text | LEAVE unless it states the password value |
+| PASSWORD | governing name is credential-ish (password/passwd/pwd/secret/token/credential/key/auth), OR the literal is the userinfo password of a URI (`scheme://user:LIT@host`), OR it is the value of a key named "password", OR a shell `${VAR:-LIT}` / `VAR=LIT` whose VAR is credential-ish, OR it is the tail of a DSN-defaults list (host:port/DB/USER/LIT), OR it is the second half of a user/password PAIR, OR a credential-headed pair | REDACT |
+| DB-NAME | governing name is db-ish (db/database/dsn/maint/scratch/schema), or the literal is a database identifier | LEAVE (not a secret) |
+| PROSE | descriptive text that does not state a password value | LEAVE |
 
 ## Whole-tree totals (measured, not estimated)
 
 | Measure | Value |
 |---|---|
 | Files containing the token (any form) | 625 |
-| Whole-token occurrences | 1991 |
-| Distinct token shapes | `ensemble_<dev>` 1991, `ensemble_<dev>_test_only` 259, `ensemble_<dev>_app` 137, `ensemble_<dev>_scratch` 67, plus 11 derived role/scratch-name variants |
+| Whole-token occurrences | 2466 |
+| Whole-token occurrences (the token alone) | 1991 |
 | Lines with the whole-token literal | 1895 |
-| of which PASSWORD-position | 123 (code) + prose password statements = the REDACTION SET |
-| Files to touch | 123 |
+| **PASSWORD-position lines (THE REDACTION SET)** | **188** |
+| **Files to touch** | **122** |
 
-**REDACTION SET: 181 password-position lines across 118 files.**
+### The 188 password-position lines by zone
 
-## Redaction set by module
+| Zone | Lines |
+|---|---|
+| LIVE-CODE/TEST — python | 93 |
+| EVIDENCE/DOC — planning + legacy | 47 |
+| EVIDENCE/DOC — tester RESULTS/EVIDENCE/LESSONS | 45 |
+| LIVE-OTHER — config / docs / harness | 3 |
 
-### M1-cred-helper — 7 files, 5 password-position lines
+### The 188 lines by module
+
+| Module | Files | Lines |
+|---|---|---|
+| M1-cred-helper | 5 | 6 |
+| M2-py-pg-sites | 20 | 22 |
+| M3-py-misc-sites | 14 | 24 |
+| M4-shell-packs | 27 | 40 |
+| M5-live-config | 3 | 4 |
+| M6-evidence-planning | 30 | 47 |
+| M7-evidence-tester | 22 | 37 |
+| M8-scan-gate | 1 | 8 |
+
+## Redaction set by module — full file/line index
+
+### M1-cred-helper — 5 files, 6 lines
 
 | File | Lines |
 |---|---|
 | `tests/helpers/checkpoint_prune_pg.py` | 35 |
 | `tests/helpers/hard_reboot_fixtures.py` | 131 |
 | `tests/helpers/nestops_pg_fixtures.py` | 157 |
-| `tests/helpers/pg_test_credentials.py` | NEW |
-| `tests/helpers/pg_test_credentials.sh` | NEW |
-| `tests/postgres/conftest.py` | 73 |
+| `tests/postgres/conftest.py` | 73, 68 |
 | `tests/unit/auth_pg_scratch_helper.py` | 63 |
 
-### M2-py-pg-sites — 19 files, 21 password-position lines
+### M2-py-pg-sites — 20 files, 22 lines
 
 | File | Lines |
 |---|---|
@@ -71,15 +88,16 @@ occurrence was classified by the GOVERNING NAME that carries it:
 | `tests/postgres/test_premature_completion_regression.py` | 98 |
 | `tests/postgres/test_report_delivery_recovery_pg.py` | 11, 171 |
 | `tests/postgres/test_source_gc_lock_interleave_pg.py` | 29 |
+| `tests/postgres/test_zombie_active_close_pg.py` | 7 |
 
-### M3-py-misc-sites — 14 files, 23 password-position lines
+### M3-py-misc-sites — 14 files, 24 lines
 
 | File | Lines |
 |---|---|
 | `test/packs/pg_pending_watchers_probe_test.py` | 50 |
 | `test/pg_skill_schema_check.py` | 13, 44 |
 | `tests/e2e/test_p2_8_list_instances_consumer_pin.py` | 58, 107 |
-| `tests/job_queue/test_defer_gate_post_settle_window.py` | 2198 |
+| `tests/job_queue/test_defer_gate_post_settle_window.py` | 2198, 2193 |
 | `tests/manual_test_pg_roundtrip.py` | 23, 44, 64, 118, 143 |
 | `tests/manual_test_pg_startup.py` | 20, 47 |
 | `tests/test_settings_api.py` | 27, 89 |
@@ -91,7 +109,7 @@ occurrence was classified by the GOVERNING NAME that carries it:
 | `tests/unit/tools/test_dbpool_p2_immutability.py` | 260, 324 |
 | `tests/unit/tools/test_dbpool_pool_attribution.py` | 96 |
 
-### M4-shell-packs — 27 files, 40 password-position lines
+### M4-shell-packs — 27 files, 40 lines
 
 | File | Lines |
 |---|---|
@@ -123,7 +141,7 @@ occurrence was classified by the GOVERNING NAME that carries it:
 | `tests/helpers/soak_gate_pack_common.sh` | 135, 196 |
 | `tests/manual/maintenance_console_smoke.sh` | 25, 36, 42 |
 
-### M5-live-config — 3 files, 4 password-position lines
+### M5-live-config — 3 files, 4 lines
 
 | File | Lines |
 |---|---|
@@ -131,7 +149,7 @@ occurrence was classified by the GOVERNING NAME that carries it:
 | `docker-compose.test.yml` | 22, 31 |
 | `docs/investigations/checkpoint_migration_reference.py` | 130 |
 
-### M6-evidence-planning — 29 files, 46 password-position lines
+### M6-evidence-planning — 30 files, 47 lines
 
 | File | Lines |
 |---|---|
@@ -148,6 +166,7 @@ occurrence was classified by the GOVERNING NAME that carries it:
 | `.agents/shared/planning/mcps-gateway-interop/research-bringup-tests.md` | 129 |
 | `.agents/shared/planning/metrics-unification/fe-t1-build/phase9-evidence.md` | 23, 26 |
 | `.agents/shared/planning/metrics-unification/fe-t1-build/plan-overview.md` | 431, 434 |
+| `.agents/shared/planning/missed-finalize-zombie-active/phase0-plan.md` | 18 |
 | `.agents/shared/planning/pok-sweep/census-active-2026-11-18.json` | 1582 |
 | `.agents/shared/planning/pok-sweep/census-active-2026-11-18.md` | 834 |
 | `.agents/shared/planning/pok-sweep/live-active-2026-11-18-post-phase1.json` | 517 |
@@ -165,7 +184,7 @@ occurrence was classified by the GOVERNING NAME that carries it:
 | `.agents/shared/planning/weekly-random-windowed-scheduling/phase1-implementation-brief.md` | 85 |
 | `legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/developer/memories/2026-06-03-phase2-checkpointer-adapter.md` | 36 |
 
-### M7-evidence-tester — 20 files, 34 password-position lines
+### M7-evidence-tester — 22 files, 37 lines
 
 | File | Lines |
 |---|---|
@@ -186,25 +205,35 @@ occurrence was classified by the GOVERNING NAME that carries it:
 | `.agents/tester/RESULTS/2026-10-11-blobprune-realpg-gate.md` | 41 |
 | `.agents/tester/RESULTS/2026-10-20-question-pause-resume-asymmetry-functional-verification.md` | 182 |
 | `.agents/tester/RESULTS/2026-10-29-dbpool-functional-gate.md` | 8 |
+| `.agents/tester/RESULTS/2026-10-31-project-skill-loader-phase2-tier1-blast-radius-gate.md` | 105, 193 |
 | `.agents/tester/RESULTS/2026-11-19-systemctl-guard-closing-verification.md` | 59 |
 | `.agents/tester/RESULTS/2026-11-22-maintsys-p5b-staged-boot.md` | 620 |
 | `.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_s1_code_fixture_hits.txt` | 143, 260, 733, 883, 885, 886, 928, 929, 1098, 1099, 1100, 1175, 1810 |
+| `tests/benchmarks/fixtures/output_compactor/grep/041_G8_s1_code_fixture_hits.txt.txt` | 1177 |
 
-### M8-scan-gate — 4 files, 8 password-position lines
+### M8-scan-gate — 1 files, 8 lines
 
 | File | Lines |
 |---|---|
 | `.agents/tester/PACKS.md` | 525, 750, 5723, 5931, 5942, 6005, 6006, 6027 |
-| `scripts/run_tests_scrubbed.sh` | NEW |
-| `test/packs/credential_literal_scan_test.sh` | NEW |
-| `tests/unit/test_credential_literal_scan.py` | NEW |
 
 ## Explicitly NOT touched (and why)
 
 | Site | Why |
 |---|---|
 | `scripts/upgrade/boot_smoke.sh:225` `ensemble_<dev>_app` | a ROLE name (PGUSER), already env-driven; a role name is not credential material |
-| `ensemble_<dev>` as a DATABASE name (644 DB-NAME lines) | a database name is not a secret; the sweep removes credential material, not identifiers |
+| the token as a DATABASE name | a database name is not a secret; the sweep removes credential material, not identifiers |
 | `ensemble_prod`, `ensemble_prod_test`, `ensemble_<dev>_test_only`, `ensemble_<dev>_scratch` | distinct role/database names, not the credential literal |
-| `tests/postgres/conftest.py` FORBIDDEN_DB_NAMES set | a deny-list of database names |
+| the `FORBIDDEN_DB_NAMES` set in the PG family conftest | a deny-list of database names |
+| `data/postgres/ensemble_<dev>.db` | a SQLITE FILE PATH whose file name derives from the db name — a detector false-positive trap |
 | `/home/nea/agents-ensemble/.env` (mode 600) | LIVE dev secret source — READ for var NAMES only, never modified, never echoed |
+
+## SCOPE DECISION (made explicitly, not silently)
+
+**Redact the password position EVERYWHERE. The scan covers the WHOLE tracked tree. There is NO
+exclusion list.** The "historical evidence is exempt" option was considered and rejected: an
+exclusion protects nothing when the excluded files live in the same PUBLIC repo — a password in a
+verification log is exactly as readable as one in source. Audit-trail integrity is preserved by
+masking the credential VALUE in place (the verdict, timestamp, command shape and counts all stay);
+the record is not falsified, the secret is removed.
+
