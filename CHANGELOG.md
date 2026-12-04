@@ -5,6 +5,18 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.16] — 2026-12-04
+
+### Added — worktree close-after-merge lifecycle: the Close Gate (ENSEMBLE-49)
+
+- **Close Gate G1–G4 for the giter, leader and sonic lanes.** A worktree close is now gated, with receipts for both dev teams: push-before-close enforced, merge-state judged against `origin/latest` with a pinned realpath, lane-agnostic guard ORDER, executable guard commands (grep -c exit codes, fetch-failure verdict, detached KV keys, multi-guard receipt), a unified refusal policy across teams, and boundary-anchored G4 self-exclusion with a `(deleted)` filter (review rounds v3–v6; full pin-surface re-run at the final tip).
+
+### Fixed — POK write-gate CHECK+FIX: heuristic fallback + quick-group verdict-shape hardening + final evidence round
+
+- **Part C — heuristic fallback (`daemon/services/pok_gate.py`, `daemon/tools/pok.py`).** An unavailable judge is decided by deterministic code: heuristic-fallback admission with a ledger marker, an audit log line and a dedicated counter, plus unavailable-reason validation and verdict-source attribution.
+- **Quick-group verdict-shape hardening.** The gate judge now reads both-fields verdicts, accepts a complete verdict on length, escalates in one shot, logs the enriched shape; default cap 8192.
+- **Final evidence round.** Post-gate pinned-refusal proof — the decision fires while the counter stays unmoved and nothing is written; pack `test/packs/pok_gate_heuristic_fallback_sonic_test.sh` registered in `.agents/tester/PACKS.md`.
+
 ## [v0.32.11] — 2026-12-03
 
 ### Fixed — corrective FIX generation allocation (commission `fix/corrective-gen-max-plus-one`)
