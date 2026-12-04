@@ -126,7 +126,7 @@ In-pytest convention (independent of the daemon env): `tests/helpers/checkpoint_
 
 ```
 PG_TEST_HOST (localhost) / PG_TEST_PORT (5432) / PG_TEST_USER (ensemble)
-PG_TEST_PASSWORD (ensemble_dev) / PG_TEST_DB (ensemble_test)  → ADMIN_DSN
+PG_TEST_PASSWORD (ensemble_<dev>) / PG_TEST_DB (ensemble_test)  → ADMIN_DSN
 ```
 
 - Disposable DB per test: `create_disposable_db()` / `drop_database(name)` used at `tests/integration/checkpoint_prune_limit_batching_real_pg.py:88-99` (fixture `pg_db`), "safe under xdist; never touches shared DBs" (:89-91).

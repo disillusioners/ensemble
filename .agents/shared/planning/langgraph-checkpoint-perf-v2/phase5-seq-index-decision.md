@@ -202,7 +202,7 @@ story, not the seq index.
 The measurement script (`/tmp/d2_metrics.py`) is reproducible with:
 
 ```
-POSTGRES_URL=postgresql://ensemble@ensemble_dev@localhost:5432/ensemble_cpv2_test \
+POSTGRES_URL=postgresql://ensemble@ensemble_<dev>@localhost:5432/ensemble_cpv2_test \
   POSTGRES_DB=ensemble_cpv2_test \
   uv run python /tmp/d2_metrics.py
 ```

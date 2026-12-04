@@ -33,7 +33,7 @@ The PG adapter's `delete_checkpoints_excluding()` and `delete_writes_excluding()
 
 ## Test Infrastructure
 - PostgreSQL 14 running locally via Homebrew
-- Database: `ensemble_test`, User: `ensemble`, Password: `ensemble_dev`
+- Database: `ensemble_test`, User: `ensemble`, Password: `ensemble_<dev>`
 - Connection strings: `postgresql+psycopg://` (SQLAlchemy) and `postgresql://` (asyncpg)
 
 ## Test Results
