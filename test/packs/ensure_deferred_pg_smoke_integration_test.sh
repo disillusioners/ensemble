@@ -113,7 +113,13 @@ PG_TEST_HOST="${PG_TEST_HOST:-localhost}"
 PG_TEST_PORT="${PG_TEST_PORT:-5432}"
 PG_TEST_ADMIN_DB="${PG_TEST_ADMIN_DB:-ensemble_test}"   # admin DB used only for CREATE/DROP DATABASE
 PG_TEST_USER="${PG_TEST_USER:-ensemble}"
-PG_TEST_PASSWORD="${PG_TEST_PASSWORD:-ensemble_dev}"
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here.
+# shellcheck source=/dev/null
+. "$PROJECT_DIR/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || exit 78
 
 export PG_TEST_HOST PG_TEST_PORT PG_TEST_ADMIN_DB PG_TEST_USER PG_TEST_PASSWORD
 

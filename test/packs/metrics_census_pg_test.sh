@@ -64,7 +64,14 @@ fi
 
 # --- the pack's OWN throwaway database + role ----------------------------
 PG_ADMIN_USER="${PG_ADMIN_USER:-ensemble}"
-PG_ADMIN_PASSWORD="${PG_ADMIN_PASSWORD:-ensemble_dev}"
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here.
+# shellcheck source=/dev/null
+. "$PROJECT_DIR/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || exit 78
+PG_ADMIN_PASSWORD="${PG_ADMIN_PASSWORD:-$PG_TEST_PASSWORD}"
 PG_HOST="${PG_HOST:-localhost}"
 PG_PORT="${PG_PORT:-5432}"
 

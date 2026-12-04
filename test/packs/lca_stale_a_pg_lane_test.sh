@@ -30,7 +30,15 @@ PG_BIN="${PG_BIN:-/opt/homebrew/opt/postgresql@14/bin}"
 PORT=15433
 PG_DB="ensemble_test"
 ROLE_NAME="ensemble"
-ROLE_PASSWORD="ensemble_dev"
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here.
+# shellcheck source=/dev/null
+. "$ROOT/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || exit 78
+export PG_TEST_PASSWORD
+ROLE_PASSWORD="$PG_TEST_PASSWORD"
 SCRATCH="$(mktemp -d /tmp/lca-stale-a-pg.XXXXXX)"
 PG_LOG="${SCRATCH}/pg.log"
 RC=1
