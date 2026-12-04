@@ -26,7 +26,9 @@ FUNNEL: frozenset[tuple[str, int]] = frozenset({
     # hook 2 — inside ``spawn_instance_with_mcp``: ONE hook covers EVERY
     # funnel caller (the operator router, the source mapper, the sync
     # subagent helper, the job observer and the job processor).
-    ("daemon/manager.py", 12293),
+    # RE-DERIVED (Phase 1, T1.9): the guarded index helper + its call
+    # site shift every daemon/manager.py line below them by +149.
+    ("daemon/manager.py", 12442),
 })
 
 WHITELISTED: frozenset[tuple[str, int]] = frozenset({
@@ -39,7 +41,7 @@ WHITELISTED: frozenset[tuple[str, int]] = frozenset({
     # ``manager.spawn_instance`` itself — the shared lifecycle delegate
     # (``self._lifecycle_service.spawn_instance``); NOT an entry point of
     # its own (hooking it would double-fire every funnel caller).
-    ("daemon/manager.py", 12151),
+    ("daemon/manager.py", 12300),
 })
 
 #: The proven reason for each WHITELISTED site (the one-line reason the
@@ -47,7 +49,7 @@ WHITELISTED: frozenset[tuple[str, int]] = frozenset({
 WHITELIST_REASONS: dict[tuple[str, int], str] = {
     ("daemon/tools/instance.py", 4558): "convene_council — literal agent_id='governor'",
     ("daemon/tools/instance.py", 4770): "convene_council_with_skill — literal agent_id='governor'",
-    ("daemon/manager.py", 12151): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
+    ("daemon/manager.py", 12300): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
 }
 
 #: The enclosing function each classified site MUST sit in. The
@@ -63,8 +65,8 @@ CLASSIFIED_SITE_FUNCTIONS: dict[tuple[str, int], str] = {
     ("daemon/tools/instance.py", 4770): "convene_council_with_skill",
     ("daemon/routers/mappings.py", 119): "create_mapping",
     ("daemon/sources/adapters/slack/thread_manager.py", 219): "get_or_create_instance",
-    ("daemon/manager.py", 12293): "spawn_instance_with_mcp",
-    ("daemon/manager.py", 12151): "spawn_instance",
+    ("daemon/manager.py", 12442): "spawn_instance_with_mcp",
+    ("daemon/manager.py", 12300): "spawn_instance",
 }
 
 
@@ -306,7 +308,7 @@ async def test_foreign_owned_marker_skip(tmp_path):
 async def test_duplicate_markers_newest_wins(tmp_path):
     from tests.helpers.room_harness import make_room_engine, seed_instance
     from daemon.repositories.instance import SQLModelInstanceRepository
-    from daemon.repositories.room.repository import RoomRepository
+    from daemon.repositories.room.repository import RoomError, RoomRepository
     from daemon.repositories.room.service import RoomChatService
     from daemon.services.joined_room_context import maybe_auto_join_tree_room, SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
     from unittest.mock import MagicMock
@@ -315,10 +317,23 @@ async def test_duplicate_markers_newest_wins(tmp_path):
     seed_instance(eng, "root-1", None)
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
-    r1 = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
-                          owner_member_name="owner", system_kind=SYSTEM_ROOM_KIND_ARI)
+    # A-7 re-pin (SYSTEM-LEVEL COMMISSION #2): the DB-level invariant
+    # ``uq_chatrooms_system_kind_active`` admits AT MOST ONE ACTIVE row
+    # per ``system_kind`` ⇒ the old fixture's TWO ACTIVE duplicate
+    # markers are no longer constructible. The historical marker is
+    # created and CLOSED first (the index frees the slot), the live
+    # marker is created after it (newest + ACTIVE).
     r2 = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
                           owner_member_name="owner", system_kind=SYSTEM_ROOM_KIND_ARI)
+    repo.close_room(r2["room"]["room_id"], owner_instance_id="root-1")
+    r1 = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
+                          owner_member_name="owner", system_kind=SYSTEM_ROOM_KIND_ARI)
+    # The new truth this re-pin asserts: a SECOND ACTIVE marker is now
+    # REFUSED by the database — the application-level tie-break is no
+    # longer load-bearing (the DB-level backstop replaced it).
+    with pytest.raises(RoomError):
+        repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
+                         owner_member_name="owner", system_kind=SYSTEM_ROOM_KIND_ARI)
     instance_repo = SQLModelInstanceRepository(eng)
     manager = MagicMock()
     manager._room_chat_service = svc
@@ -342,20 +357,37 @@ async def test_duplicate_markers_newest_wins(tmp_path):
                 )
             ).all()
         )
-    assert len(active) == 2, active
+        closed = list(
+            s.exec(
+                _select(ChatRoom).where(
+                    ChatRoom.name == ARI_ROOM_NAME,
+                    ChatRoom.state == "closed",
+                    ChatRoom.system_kind == SYSTEM_ROOM_KIND_ARI,
+                )
+            ).all()
+        )
+    # A-7 re-pin: EXACTLY ONE ACTIVE marker survives the DB-level
+    # invariant; the second marker row is CLOSED (and invisible to the
+    # ACTIVE-scoped reads).
+    assert len(active) == 1, active
+    assert len(closed) == 1, closed
     seeded = {r["room"]["room_id"] for r in (r1, r2)}
-    assert {r.room_id for r in active} == seeded, (active, seeded)
+    assert {r.room_id for r in active} | {r.room_id for r in closed} == seeded, (
+        active, closed, seeded
+    )
+    assert active[0].room_id == r1["room"]["room_id"], (active, r1)
+    assert closed[0].room_id == r2["room"]["room_id"], (closed, r2)
     # the two marker ``created_at`` values are DISTINCT — the winner is
-    # well-defined.
-    assert len({r.created_at for r in active}) == 2, active
+    # well-defined (the tie-break still reads ``created_at``, not
+    # ``state``).
+    assert len({r.created_at for r in (active[0], closed[0])}) == 2, (active, closed)
     rid = max(active, key=lambda r: r.created_at).room_id
     # B5: the EXACT join line, naming the INDEPENDENTLY-derived winner.
     assert result == (
         f"room join: room={rid} member_name='{_member_name_for(repo, rid, 'child-1')}' "
         "(naming: tier 1 parent-provided)"
     ), result
-    # both markers remain active; the join goes to exactly one — the
-    # newest.
+    # the join goes to exactly ONE marker — the ACTIVE one.
     joined = [r for r in active if repo.get_member(r.room_id, "child-1") is not None]
     assert len(joined) == 1, joined
     assert joined[0].room_id == rid, joined

@@ -1232,24 +1232,39 @@ def test_sqlite_branch_has_no_jsonb_token():
 
 def test_get_system_room_owner_conjunct_and_tiebreak(repo, tree):
     root = tree["root"]
-    # create a system room owned by root
+    # A-7 re-pin (SYSTEM-LEVEL COMMISSION #2): the DB-level invariant
+    # ``uq_chatrooms_system_kind_active`` admits AT MOST ONE ACTIVE row
+    # per ``system_kind`` ⇒ the two markers cannot both be ACTIVE. The
+    # OWNED marker is created and CLOSED first (through the production
+    # close path), so the foreign-owned marker is the only ACTIVE one.
     r1 = repo.create_room(
         name="ari-room", tree_root_id=root, owner_instance_id=root,
         owner_member_name="owner", system_kind="ari_room",
     )
     rid1 = r1["room"]["room_id"]
+    repo.close_room(rid1, owner_instance_id=root)
     # foreign-owned marker (different owner) should be found by probe but not get_system_room
     r2 = repo.create_room(
         name="ari-room", tree_root_id=root, owner_instance_id="someone-else",
         owner_member_name="x", system_kind="ari_room",
     )
-    # get_system_room with owner=root returns the owned one (newest? tie-break)
+    # get_system_room with owner=root returns NOTHING: the owner
+    # conjunct refuses the foreign-owned marker even when it is the
+    # only ACTIVE row of that kind (the stronger form of the pin).
     found = repo.get_system_room(root, "ari_room", "ari-room")
-    assert found is not None
-    assert found["room_id"] in (rid1, r2["room"]["room_id"])
-    # probe finds any owner
+    assert found is None, found
+    # probe finds any owner — the foreign-owned ACTIVE marker.
     probe = repo.find_system_room_any_owner(root, "ari_room", "ari-room")
     assert probe is not None
+    assert probe["room_id"] == r2["room"]["room_id"], probe
+    # The tie-break across two ACTIVE markers is no longer reachable —
+    # the database refuses the second ACTIVE row of that kind (the new
+    # truth this re-pin asserts, not merely a green run).
+    with pytest.raises(RoomError):
+        repo.create_room(
+            name="ari-room", tree_root_id=root, owner_instance_id=root,
+            owner_member_name="owner", system_kind="ari_room",
+        )
 
 
 # ── W18: tag-filtered read returns history from a now-terminal member ──

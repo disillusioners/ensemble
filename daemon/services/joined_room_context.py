@@ -39,6 +39,10 @@ from .context_block import (
     _stable_id_for,
     escape_for_context_block,
 )
+from daemon.repositories.room.models import (
+    SYSTEM_ROOM_KIND_ARI,
+    SYSTEM_ROOM_TREE_SCOPE_ID,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +133,6 @@ ROOM_GUIDELINES_TEXT = (
 
 # ── Ari Room + working tags (deliverable C) constants ────────────────
 ARI_ROOM_NAME = "ari-room"
-SYSTEM_ROOM_KIND_ARI = "ari_room"
 ARI_ROOM_JOIN_AGENT_IDS: frozenset[str] = frozenset({"ari"})
 
 
@@ -956,6 +959,7 @@ __all__ = [
     "build_joined_room_context_message",
     "ARI_ROOM_NAME",
     "SYSTEM_ROOM_KIND_ARI",
+    "SYSTEM_ROOM_TREE_SCOPE_ID",
     "ARI_ROOM_JOIN_AGENT_IDS",
     "resolve_working_tags_enabled",
     "resolve_auto_join_enabled",

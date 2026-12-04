@@ -70,6 +70,7 @@ from tests.helpers.migration_execution import (
     MIGRATIONS_DIR,
     PROPOSAL_DEDUP_MIGRATION_FILENAME,
     RESOLUTION_WARNINGS_MIGRATION_FILENAME,
+    SYSTEM_ROOM_INDEX_MIGRATION_FILENAME,
     TAGS_SYSTEM_KIND_MIGRATION_FILENAME,
     SQLITE_DEFAULT_BUSY_TIMEOUT_MS,
     apply_migration_file,
@@ -114,6 +115,9 @@ MODEL_INDEXES: dict[str, dict[str, list[str]]] = {
         "idx_chatrooms_tree_root_id": ["tree_root_id"],
         "idx_chatrooms_state_closed_at": ["state", "closed_at"],
         "idx_chatrooms_state_last_post_at": ["state", "last_post_at"],
+        # SYSTEM-LEVEL COMMISSION #2 — the partial unique index is
+        # applied EXPLICITLY in the executed_engine fixture (MANUAL file).
+        "uq_chatrooms_system_kind_active": ["system_kind"],
     },
     "chatroom_members": {
         "idx_chatroom_members_instance_id": ["instance_id"],
@@ -202,10 +206,13 @@ class TestRunnerExecutesRoomMigrations:
         self, tmp_path, engine
     ):
         """THE O-1 pin: with the known F1 breaker ledger-pre-marked,
-        ``run_pending_migrations`` executes the two room migrations
+        ``run_pending_migrations`` executes the room migrations
         end-to-end (real statement splitter, real ledger rows) and
-        NEVER touches F1."""
-        # tmp versions dir with exactly F1 + the THREE room migrations.
+        NEVER touches F1 or the MANUAL-only system-room index file
+        (XR-C-32 / AC1.7 — the runner's skip path is the boot fence)."""
+        # tmp versions dir with F1 + the four room migrations + the
+        # MANUAL-only index record (which MUST be skipped by the
+        # auto-apply path).
         versions = tmp_path / "versions"
         versions.mkdir()
         for name in (
@@ -213,7 +220,8 @@ class TestRunnerExecutesRoomMigrations:
             CHATROOM_MIGRATION_FILENAME,
             PROPOSAL_DEDUP_MIGRATION_FILENAME,
             RESOLUTION_WARNINGS_MIGRATION_FILENAME,
-    TAGS_SYSTEM_KIND_MIGRATION_FILENAME,
+            TAGS_SYSTEM_KIND_MIGRATION_FILENAME,
+            SYSTEM_ROOM_INDEX_MIGRATION_FILENAME,
         ):
             shutil.copy(MIGRATIONS_DIR / name, versions / name)
 
@@ -229,13 +237,20 @@ class TestRunnerExecutesRoomMigrations:
             "the pre-marked F1 breaker must not be pending"
         )
         assert pending_versions == [
-            "20261115_080000", "20261115_120000", "20261116_083000", "20261203_000000"
+            "20261115_080000", "20261115_120000", "20261116_083000",
+            "20261203_000000", "20261204_000000",
         ], pending_versions
 
         applied = runner.run_pending_migrations()
         assert applied == [
             "20261115_080000", "20261115_120000", "20261116_083000", "20261203_000000"
         ], applied
+        # The MANUAL file was PENDING but was NOT applied — the runner's
+        # skip path, not an absent file (a vacuous pass would omit it).
+        assert "20261204_000000" not in applied, applied
+        assert "uq_chatrooms_system_kind_active" not in sqlite_indexes(
+            engine, "chatrooms"
+        ), "the MANUAL index migration must never be auto-applied"
 
         # Ledger rows exist for the two room migrations (and F1 keeps
         # its pre-mark row).
@@ -292,6 +307,10 @@ def executed_engine(engine) -> Engine:
     apply_migration_file(engine, PROPOSAL_DEDUP_MIGRATION_FILENAME)
     apply_migration_file(engine, RESOLUTION_WARNINGS_MIGRATION_FILENAME)
     apply_migration_file(engine, TAGS_SYSTEM_KIND_MIGRATION_FILENAME)
+    # The MANUAL-only index record is applied EXPLICITLY (the operator
+    # path) — the boot never auto-applies it, but the executed-schema
+    # pins need the DDL it records.
+    apply_migration_file(engine, SYSTEM_ROOM_INDEX_MIGRATION_FILENAME)
     return engine
 
 
@@ -397,6 +416,68 @@ class TestExecutedSchemaShape:
             assert name in members, (name, sorted(members))
             assert members[name]["columns"] == cols
 
+    def test_the_system_room_index_executes_with_its_partial_predicate(
+        self, executed_engine
+    ):
+        """SYSTEM-LEVEL COMMISSION #2 (AC1.6): the executed schema
+        carries the partial unique index with the FULL predicate —
+        a name-only pin would pass an unconditional index, which
+        would permanently brick post-GC re-materialization."""
+        with executed_engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type='index' AND name='uq_chatrooms_system_kind_active'"
+                )
+            ).first()
+        assert row is not None, "the MANUAL index record must execute explicitly"
+        sql = row[0]
+        assert "UNIQUE" in sql.upper(), sql
+        assert "WHERE system_kind IS NOT NULL AND state = 'active'" in sql, sql
+
+    def test_the_system_room_index_enforces_one_active_row(
+        self, executed_engine
+    ):
+        """The invariant is REAL, not textual: a second ACTIVE
+        ari_room row is refused, while a CLOSED one frees the slot
+        (post-GC re-materialization stays possible). Ordinary rooms
+        (NULL system_kind) never collide."""
+        _insert_system_room(executed_engine, "r1", "ari_room")
+        with pytest.raises(IntegrityError):
+            _insert_system_room(executed_engine, "r2", "ari_room")
+        # NULL system_kind rows are excluded by the partial predicate.
+        _insert_room(executed_engine, "ordinary-1")
+        _insert_room(executed_engine, "ordinary-2")
+        # A closed system row does not hold the slot.
+        with executed_engine.connect() as conn:
+            conn.execute(
+                text("UPDATE chatrooms SET state='closed' WHERE room_id='r1'")
+            )
+            conn.commit()
+        _insert_system_room(executed_engine, "r3", "ari_room")
+
+    def test_the_system_room_index_migration_down_drops_the_index(
+        self, executed_engine
+    ):
+        """The DOWN is LIVE (not a commented record): rolling back the
+        MANUAL file drops the index and nothing else — the three room
+        tables and their columns survive."""
+        assert "uq_chatrooms_system_kind_active" in sqlite_indexes(
+            executed_engine, "chatrooms"
+        )
+        runner = MigrationRunner(
+            executed_engine, migrations_dir=MIGRATIONS_DIR
+        )
+        runner.rollback_migration("20261204_000000")
+        assert "uq_chatrooms_system_kind_active" not in sqlite_indexes(
+            executed_engine, "chatrooms"
+        )
+        for table in ("chatrooms", "chatroom_members", "room_messages"):
+            assert table_exists(executed_engine, table), table
+        assert "system_kind" in [
+            c["name"] for c in sqlite_columns(executed_engine, "chatrooms")
+        ]
+
     def test_down_drops_exactly_what_up_created(self, executed_engine):
         """The DOWN pin, executed: ``rollback_migration`` drops the
         indexes + the three tables (and the ledger row) — nothing else
@@ -436,7 +517,13 @@ class TestExecutedSchemaShape:
     def test_the_tags_and_system_kind_columns_execute_and_roll_back(self, executed_engine):
         """The Ari Room migration (20261203_000000): tags + system_kind
         land on the live schema; DOWN drops exactly those two columns and
-        nothing else (resolution_warnings + updated_at survive)."""
+        nothing else (resolution_warnings + updated_at survive).
+
+        ⚠️ ORDERING (SYSTEM-LEVEL COMMISSION #2): the MANUAL-only index
+        (20261204) is built ON the ``system_kind`` column ⇒ it is
+        DOWNed FIRST (a column drop with a live index on it is refused
+        by SQLite). An operator who applied the index by hand must drop
+        it before rolling back the column migration."""
         cols_rm = [c["name"] for c in sqlite_columns(executed_engine, "room_messages")]
         cols_cr = [c["name"] for c in sqlite_columns(executed_engine, "chatrooms")]
         assert "tags" in cols_rm, cols_rm
@@ -444,6 +531,11 @@ class TestExecutedSchemaShape:
 
         runner = MigrationRunner(
             executed_engine, migrations_dir=MIGRATIONS_DIR
+        )
+        # The dependent index first (it references system_kind).
+        runner.rollback_migration("20261204_000000")
+        assert "uq_chatrooms_system_kind_active" not in sqlite_indexes(
+            executed_engine, "chatrooms"
         )
         runner.rollback_migration("20261203_000000")
         after_rm = [c["name"] for c in sqlite_columns(executed_engine, "room_messages")]
@@ -528,6 +620,20 @@ def _insert_room(engine: Engine, room_id: str) -> None:
             "updated_at) VALUES (:r, 'alpha', 'root', 'own', 'active', "
             "0, 't0', 't0')"
         ), {"r": room_id})
+        conn.commit()
+
+
+def _insert_system_room(
+    engine: Engine, room_id: str, system_kind: str, *, state: str = "active"
+) -> None:
+    """A system-kind room row on the executed schema (the index pins)."""
+    with engine.connect() as conn:
+        conn.execute(text(
+            "INSERT INTO chatrooms (room_id, name, tree_root_id, "
+            "owner_instance_id, state, message_count, created_at, "
+            "updated_at, system_kind) VALUES (:r, 'system', 'root', "
+            "'own', :s, 0, 't0', 't0', :k)"
+        ), {"r": room_id, "s": state, "k": system_kind})
         conn.commit()
 
 

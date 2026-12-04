@@ -683,6 +683,146 @@ class InstanceManager:
         """
         return self.metrics_query_provider
 
+    def _ensure_system_room_unique_index(self) -> dict[str, Any]:
+        """SYSTEM-LEVEL COMMISSION #2 (leader ruling D2 / D-XR-14) —
+        GUARDED creation of the partial unique index on
+        chatrooms(system_kind).
+
+        WHY THIS IS NOT A SHARED-STATEMENT-LIST ENTRY: the shared list
+        of _ensure_postgres_columns runs inside ONE transaction with NO
+        exception handling (manager.py:1140, :1150-1152, :9389-9395,
+        :10957) — "a single bad entry there aborts the whole boot and
+        rolls back every OTHER lane's ensure statement".
+
+        WHAT IT CONTAINS: a database holding >=2 ACTIVE system_kind rows
+        (today's per-tree materializer produces one per Ari-bearing
+        tree) — the unique index cannot be created there. The boot must
+        NOT abort: the reconcile (runtime, first Ari spawn) retires the
+        duplicates, and Phase 3 re-attempts this helper at the end of
+        that successful reconcile.
+
+        NON-BRICKING MEANS *ANY* sqlalchemy.exc.DBAPIError (leader ruling
+        R-W3, 2026-12-04): the duplicate-rows conflict is a DBAPIError,
+        and so is every OTHER database fault (a typo in the DDL, a
+        permissions failure, a dead connection). The boot must SURVIVE
+        every one of them — the helper returns created=False and the
+        boot transaction continues. A DISTINCT loud warning is emitted
+        per class, so a uniqueness conflict and an unrelated DB fault
+        never read alike.
+
+        THE PYSQLITE CAVEAT (R-W3): pysqlite's legacy
+        ``isolation_level=""`` opens a transaction IMPLICITLY only
+        before DML (INSERT/UPDATE/DELETE/REPLACE); a DDL statement
+        otherwise runs in AUTOCOMMIT mode, so the explicit SAVEPOINT
+        below is what puts the CREATE UNIQUE INDEX inside a transaction
+        on SQLite and the explicit ROLLBACK TO is what recovers it. On
+        PostgreSQL (psycopg) the DDL is transactional inside the
+        transaction ``engine.begin()`` opens. The SAVEPOINT is therefore
+        the FIRST statement on the connection — the helper never relies
+        on the driver opening a transaction.
+        """
+        from sqlalchemy import text
+        from sqlalchemy.exc import DBAPIError, IntegrityError
+
+        index_name = "uq_chatrooms_system_kind_active"
+        ddl = (
+            f"CREATE UNIQUE INDEX IF NOT EXISTS {index_name} "
+            "ON chatrooms (system_kind) "
+            "WHERE system_kind IS NOT NULL AND state = 'active'"
+        )
+        try:
+            with self._engine.begin() as conn:
+                conn.execute(text("SAVEPOINT ens_system_room_uq"))
+                try:
+                    conn.execute(text(ddl))
+                except DBAPIError as exc:
+                    # ROLLBACK TO (not ROLLBACK): it recovers the
+                    # transaction — on PostgreSQL a failed statement poisons
+                    # it until the rollback — while keeping the OUTER
+                    # transaction alive. RELEASE then destroys the
+                    # savepoint.
+                    #
+                    # R-W3: each of the two recovery statements is
+                    # INDIVIDUALLY guarded — a failure of the recovery
+                    # must not escape and brick the boot that this
+                    # helper exists to protect.
+                    try:
+                        conn.execute(
+                            text("ROLLBACK TO SAVEPOINT ens_system_room_uq")
+                        )
+                        conn.execute(
+                            text("RELEASE SAVEPOINT ens_system_room_uq")
+                        )
+                    except DBAPIError as recovery_exc:
+                        logger.warning(
+                            "system-room unique index creation failed: "
+                            "index=%s error_class=%s recovery_class=%s "
+                            "reconcile may be required",
+                            index_name,
+                            type(exc).__name__,
+                            type(recovery_exc).__name__,
+                        )
+                        return {
+                            "created": False,
+                            "index": index_name,
+                            "conflicting_active_system_kind_rows": 0,
+                        }
+                    conflicting = int(
+                        conn.execute(
+                            text(
+                                "SELECT count(*) FROM chatrooms "
+                                "WHERE system_kind IS NOT NULL AND state = 'active'"
+                            )
+                        ).scalar()
+                        or 0
+                    )
+                    if isinstance(exc, IntegrityError):
+                        # CLASS 1 — the uniqueness conflict: the count of
+                        # conflicting ACTIVE system_kind rows is the
+                        # operator's signal.
+                        logger.warning(
+                            "system-room unique index creation failed: "
+                            "index=%s conflicting_active_system_kind_rows=%d "
+                            "reconcile required",
+                            index_name,
+                            conflicting,
+                        )
+                    else:
+                        # CLASS 2 — any OTHER database fault. A DISTINCT
+                        # warning: it must never read like a uniqueness
+                        # conflict (R-W3).
+                        logger.warning(
+                            "system-room unique index creation failed: "
+                            "index=%s error_class=%s reconcile may be required",
+                            index_name,
+                            type(exc).__name__,
+                        )
+                    return {
+                        "created": False,
+                        "index": index_name,
+                        "conflicting_active_system_kind_rows": conflicting,
+                    }
+                conn.execute(text("RELEASE SAVEPOINT ens_system_room_uq"))
+        except DBAPIError as exc:
+            # The OUTER transaction could not be opened or committed. The
+            # helper must NEVER raise: the boot survives (R-W3).
+            logger.warning(
+                "system-room unique index creation failed: "
+                "index=%s error_class=%s reconcile may be required",
+                index_name,
+                type(exc).__name__,
+            )
+            return {
+                "created": False,
+                "index": index_name,
+                "conflicting_active_system_kind_rows": 0,
+            }
+        return {
+            "created": True,
+            "index": index_name,
+            "conflicting_active_system_kind_rows": 0,
+        }
+
     def __init__(
         self,
         config: Config,
@@ -1123,6 +1263,15 @@ class InstanceManager:
         applied = migration_runner.run_pending_migrations()
         if applied:
             logger.info(f"Applied {len(applied)} migrations: {applied}")
+
+        # ── SYSTEM-LEVEL COMMISSION #2 (D2 / D-XR-14): the GUARDED
+        # system-room index creation. UNCONDITIONAL — SQLite AND
+        # PostgreSQL — because the .sql record is MANUAL-only (never
+        # auto-applied) and the SQLite path on an EXISTING database has
+        # no other creator. Fail-soft: a duplicate-rows failure warns
+        # ("... reconcile required") and the boot continues; Phase 3
+        # re-attempts it at the end of a successful reconcile.
+        self._ensure_system_room_unique_index()
 
         # Postgres-specific schema evolution. create_all() only creates
         # tables that don't exist — it does NOT add columns to existing

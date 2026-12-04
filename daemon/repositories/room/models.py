@@ -57,6 +57,7 @@ it as INTEGER — the affinity is dynamic).
 from __future__ import annotations
 
 import enum
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy import (
@@ -66,6 +67,7 @@ from sqlalchemy import (
     Index,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlmodel import Field, SQLModel
 
@@ -83,6 +85,9 @@ __all__ = [
     "ROOM_READ_MAX_LIMIT",
     "TERMINAL_INSTANCE_STATUSES_FOR_ROOMS",
     "NON_TERMINAL_INSTANCE_STATUSES_FOR_ROOMS",
+    "SYSTEM_ROOM_TREE_SCOPE_ID",
+    "SYSTEM_ROOM_KIND_ARI",
+    "is_global_system_room",
     "ChatRoom",
     "ChatRoomMember",
     "RoomMessage",
@@ -165,6 +170,52 @@ TERMINAL_INSTANCE_STATUSES_FOR_ROOMS: frozenset[str] = frozenset({
     "failed",
 })
 
+#: SYSTEM-LEVEL COMMISSION #2 — the cross-tree system Ari room is
+#: materialized ONCE per database. The sentinel is BOTH its
+#: tree_root_id and its owner_instance_id: a fixed nil-UUID that no
+#: UUIDv4 minting can ever produce, therefore:
+#:   * the per-tree active-room budget (counted by tree_root_id,
+#:     membership.py:296-311 and repository.py:574-588) never mixes
+#:     the system room with any tree's rooms;
+#:   * _owner_ancestry_chain seeds {sentinel} and finds no Instance
+#:     row => the ancestry conjunct grants NOTHING to anyone;
+#:   * close_room's owner-equality check (:668-671) is unreachable
+#:     => no caller can close the system room.
+SYSTEM_ROOM_TREE_SCOPE_ID = "00000000-0000-0000-0000-000000000000"
+#: The one system room kind (moved here from joined_room_context.py:131;
+#: joined_room_context re-imports it so its public name survives).
+SYSTEM_ROOM_KIND_ARI = "ari_room"
+
+
+def is_global_system_room(room: Any) -> bool:
+    """ONE definition of the global-system-room predicate (D1 / W4).
+
+    THE predicate of this lane: the room is the ONE global system room
+    of its kind. It is used at EVERY site that must recognise the
+    global room (the join carve-out, the two read branches, the
+    decision gate, the notice target, the default-room resolver's
+    consumer) — a second COPY of it would drift (the W4 finding: two
+    call sites had silently dropped the owner conjunct).
+
+    Accepts EITHER a ChatRoom ORM row (attribute access) OR a room
+    payload dict (item access) — the call sites span four modules.
+
+    The scope-keyed LOOKUP is a SQL WHERE clause and therefore cannot
+    call this helper; its conjuncts are the ONE SQL-side spelling and
+    gate G1.9 asserts that the two agree.
+    """
+    def _get(name: str) -> Any:
+        if isinstance(room, Mapping):
+            return room.get(name)
+        return getattr(room, name, None)
+
+    return (
+        _get("system_kind") == SYSTEM_ROOM_KIND_ARI
+        and _get("tree_root_id") == SYSTEM_ROOM_TREE_SCOPE_ID
+        and _get("owner_instance_id") == SYSTEM_ROOM_TREE_SCOPE_ID
+    )
+
+
 # Derived STRUCTURALLY from the enum: non-terminal ≡ enum − terminal,
 # so the partition (disjoint union == all members) holds by
 # construction; the totality pin's exact-content assertions keep their
@@ -204,6 +255,17 @@ class ChatRoom(SQLModel, table=True):
         Index("idx_chatrooms_state_closed_at", "state", "closed_at"),
         # P-idle GC trigger: state=active AND last_post_at < now-72h.
         Index("idx_chatrooms_state_last_post_at", "state", "last_post_at"),
+        # SYSTEM-LEVEL COMMISSION #2: at most ONE ACTIVE row per
+        # system_kind (the global materialization's DB-level race
+        # backstop). Partial: NULL system_kind (ordinary rooms) and
+        # closed system rows are excluded.
+        Index(
+            "uq_chatrooms_system_kind_active",
+            "system_kind",
+            unique=True,
+            sqlite_where=text("system_kind IS NOT NULL AND state = 'active'"),
+            postgresql_where=text("system_kind IS NOT NULL AND state = 'active'"),
+        ),
     )
 
     room_id: str = Field(

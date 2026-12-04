@@ -92,6 +92,7 @@ from daemon.repositories.room.models import (
     RoomMessage,
     RoomMessageKind,
     RoomState,
+    SYSTEM_ROOM_TREE_SCOPE_ID,
 )
 from daemon.repositories.infra.types import JSONBType
 from daemon.services.event_registry import record as _event_registry_record
@@ -733,6 +734,111 @@ class RoomRepository:
         with Session(self._engine) as session:
             room = session.exec(stmt).first()
             return room_payload(room) if room is not None else None
+
+    # ── SYSTEM-LEVEL COMMISSION #2 machinery-only system-room APIs ────
+    # (D-XR-6 / D-XR-15 / leader rulings D1+D2). These are NOT exposed
+    # on the agent-facing service surface and NOT on any tool — no new
+    # auth surface (constraint 2).
+
+    def find_active_system_room_by_kind(
+        self, system_kind: str
+    ) -> dict[str, Any] | None:
+        """The ONE active GLOBAL system room of this kind.
+
+        SCOPE-KEYED (D-XR-15 / leader ruling D1): the query carries the
+        SENTINEL-ROOM predicate — system_kind AND tree_root_id ==
+        SYSTEM_ROOM_TREE_SCOPE_ID AND owner_instance_id ==
+        SYSTEM_ROOM_TREE_SCOPE_ID AND state == 'active'.
+
+        A legacy per-tree system room (tree_root_id != sentinel) can
+        therefore NEVER be adopted as, or read as, the global room: the
+        scope key is what turns the intermediate state into
+        "no global room => auto-join skips" (fail-closed) instead of
+        "cross-tree Aris join a tree-scoped room" (fail-open).
+
+        limit-1 is defence-in-depth; the partial unique index
+        uq_chatrooms_system_kind_active is the DB-level backstop.
+        """
+        stmt = (
+            select(ChatRoom)
+            .where(ChatRoom.system_kind == system_kind)
+            .where(ChatRoom.tree_root_id == SYSTEM_ROOM_TREE_SCOPE_ID)
+            .where(ChatRoom.owner_instance_id == SYSTEM_ROOM_TREE_SCOPE_ID)
+            .where(ChatRoom.state == "active")
+            .order_by(ChatRoom.created_at.desc(), ChatRoom.room_id.asc())
+            .limit(1)
+        )
+        with Session(self._engine) as session:
+            room = session.exec(stmt).first()
+            return room_payload(room) if room is not None else None
+
+    def list_system_rooms_by_kind(
+        self, system_kind: str
+    ) -> list[dict[str, Any]]:
+        """Every room stamped with this system_kind, ACTIVE ones first
+        (the legacy reconcile's enumeration surface).
+
+        DELIBERATELY NOT SCOPE-KEYED (D-XR-15): this API must be able to
+        SEE the legacy per-tree rooms so the reconcile can retire and
+        carry them. The CALLER filters tree_root_id !=
+        SYSTEM_ROOM_TREE_SCOPE_ID (Phase 3, T3.2). Scope-keying it would
+        make the legacy rooms invisible and the reconcile a silent
+        no-op.
+        """
+        stmt = (
+            select(ChatRoom)
+            .where(ChatRoom.system_kind == system_kind)
+            .order_by(ChatRoom.state.desc(), ChatRoom.created_at.desc())
+        )
+        with Session(self._engine) as session:
+            return [room_payload(r) for r in session.exec(stmt).all()]
+
+    def retire_system_room(self, room_id: str, *, reason: str) -> dict[str, Any]:
+        """MACHINERY-ONLY retire (the legacy reconcile) — the
+        forward-only active->closed move WITHOUT the owner-equality
+        authorization check (the caller is the daemon's own reconcile,
+        never an agent). NOT exposed on the service's agent surface or
+        any tool — no new auth surface (K). Idempotent: an already
+        closed room returns its payload unchanged.
+
+        It sets state='closed', closed_at=now, updated_at=now, returns
+        the room_payload, refuses nothing else, and writes NO event row
+        (the same posture as close_room, repository.py:677-680).
+
+        ⚠️ DISCLOSURE (A-14.3): this retire fires NO ``room_closed``
+        lifecycle broadcast — ``close_room`` fires it through the
+        service's lifecycle notifier (service.py:242-258), and a
+        repository-level retire does not ⇒ SSE subscribers never learn
+        that a legacy room closed. The rooms' history stays readable
+        (Q-XR-5); only the *notification* is absent. Disclosed, not
+        fixed.
+        """
+        now = _utc_now_iso()
+        with Session(self._engine) as session:
+            room = session.get(ChatRoom, room_id)
+            if room is None:
+                raise RoomNotFoundError(
+                    f"room={room_id} not found (absent or already purged)"
+                )
+            if room.state == RoomState.ACTIVE.value:
+                # The forward-only move — no owner-equality check: the
+                # caller is the daemon's own reconcile, never an agent.
+                room.state = RoomState.CLOSED.value
+                room.closed_at = now
+                room.updated_at = now
+            # The detached payload FIRST — after ``commit()`` the ORM
+            # instance expires (close_room's snapshot discipline). An
+            # already-closed room falls through here unchanged
+            # (idempotent).
+            snap = room_payload(room)
+            session.commit()
+        logger.info(
+            "system room retired (machinery): room=%s reason=%s closed_at=%s",
+            room_id,
+            reason,
+            now,
+        )
+        return snap
 
     def get_member(
         self, room_id: str, instance_id: str
