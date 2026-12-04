@@ -274,6 +274,16 @@ pytest tests/integration/ -v
 pytest tests/job_queue/ -v
 ```
 
+### Scratch hygiene (mandatory)
+
+Every pytest session must run with a per-session `--basetemp` under a per-run root. With `--basetemp` unset, pytest creates a numbered root under the shared `/tmp/pytest-of-<user>/` on EVERY session (xdist workers add sessions), and on a shared host those roots accumulate across lanes and consume the disk.
+
+- **In-tree runs are pinned automatically**: the repo-root `conftest.py` pins each session's basetemp under a per-worktree `.pytest-scratch/` root (per-session subdir; xdist workers inherit per-worker subdirs), so plain `pytest tests/ ...` invocations need no extra flags.
+- **Entry points that bypass repo config** — `--noconftest`, `--confcutdir`, `-c`/`--rootdir` overrides, out-of-tree copies of the tree — MUST pass `--basetemp` explicitly: create one per-run root (`TMPM="$(mktemp -d)"`, `trap 'rm -rf "$TMPM"' EXIT` in the driver) and pass `--basetemp="$TMPM/pytest"` on every `-m pytest` command line.
+- **NEVER pin `basetemp` to a constant** in `pytest.ini` / `pyproject.toml` `addopts` or any fixed path, and never share one basetemp across CONCURRENT runs (pytest clears the basetemp at session start, so sequential runs may reuse it).
+- **Retention is bounded**: `scripts/pytest_scratch.py` sweeps the per-worktree scratch root, keeping the newest-3 dead + live sessions.
+- **Verify**: snapshot the `/tmp/pytest-of-<user>` numbered-root count before and after the run — the delta must be 0.
+
 ### Test Types
 
 | Type | Location | Description |
