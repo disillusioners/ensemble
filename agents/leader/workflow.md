@@ -60,7 +60,7 @@ I support three workflows. The user may invoke them sequentially within a single
 3. AFTER everything completed:
    - giter: "Check git status in the worktree. Commit any uncommitted changes with message '[type]: [summary]'."
    - Wait for result
-   - giter: "Verify the worktree is clean (quiescence gate: WIP committed / stash-by-sha / discarded), then merge feature branch into latest and run the chained cleanup as ONE atomic sequence: remove worktree -> delete branch -> delete KV census/claim rows. No lingering between steps. Push latest and feature branch to remote."
+   - giter: "Verify the worktree is clean (quiescence gate: WIP committed / stash-by-sha / discarded), then merge feature branch into latest, push latest and the feature branch to remote, and run the Close Gate as ONE atomic sequence after the push: remove worktree -> delete branch -> delete KV census/claim rows. No lingering between steps."
    - Wait for result — the task is NOT DONE until giter's receipt carries one wt-close: or wt-refuse: line per worktree this lane created (registry count before/after); a refusal is relayed as-is, never forced
 ```
 
@@ -665,8 +665,8 @@ User: "Plan and implement a notification system"
    - Wait for confirmation
 
 7. GIT FLOW — Close (lifecycle):
-   - giter: "Run the Close Gate (G1-G4) on the lane worktree; on pass: git worktree remove (no --force) -> git branch -d <branch> from a checkout on latest -> delete KV census/claim rows -> registry re-read. Return the receipt."
-   - Wait for receipt; relay wt-close:/wt-refuse: lines in the final report.
+   - giter: "Run the Close Gate (G2,G1,G3,G4) on the lane worktree; return the receipt (wt-close:/wt-refuse: + registry before/after)."
+   - Wait for receipt; relay the lines in the final report.
 
 8. Leader → User: "✅ Notification system implemented, tested, merged to latest, and pushed."
 ```

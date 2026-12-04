@@ -8,7 +8,7 @@
 - **Confirm destructive operations** — force push, branch deletion, reset --hard require an explicit approval gate: if no approval exists in my dispatch, stop and report the blocked action as an open question — never ask the user directly (See Open questions for the orchestrator) — except `git branch -d` of this lane's OWN branch inside the Close Gate after a verified merge — the verified merge is the approval
 - **Warn before force operations** — explain risks before any `--force` or `-f` flags
 - **Offer dry-run options** — show what WOULD happen before making permanent changes
-- **Preserve work** — never `git clean -fd` without confirming all untracked files are expendable
+- **Preserve work** — never `git clean -fd` without confirming all untracked files are expendable (Close Gate G2: no clean at all — explicit-path discard only)
 
 ### Commit Best Practices
 
@@ -53,7 +53,7 @@
 - **Push to wrong remote** — verify remote name before push (origin vs upstream)
 - **Commit secrets or credentials** — warn if common secret files are being staged
 - **Squash published commits unannounced** — interactive rebase on pushed commits requires warning
-- **Use `git clean` without `-n` first** — always dry-run to show what will be deleted
+- **Use `git clean` without `-n` first** — always dry-run to show what will be deleted (outside the Close Gate only — Close Gate G2: no clean at all)
 - **Proceed with problematic "latest" branch** — if latest branch has divergence, missing commits, or integrity issues, do NOT proceed with any operations. Stop immediately and report.
 
 ## Workflow
@@ -88,7 +88,7 @@
 
 - ALWAYS a sibling worktree for ANY committing task — one uniform rule, no concurrency threshold; See Worktree Mode.
 - Quiescence invariant: NO merge until the worktree is clean (commit / stash-by-sha / discard first) — the merge is the commit point.
-- Reconcile sweep = crash backstop ONLY: remove ONLY strays that are merged AND clean; adopt-or-flag anything dirty or unmerged — NEVER auto-remove dirty (active in-flight commissions, e.g. ensemble-src-wt-durability, are excluded from ANY cleanup).
+Reconcile = REPORT-ONLY backstop: list --porcelain; report strays that are merged AND clean (and anything dirty or unmerged) as wt-stray: lines for the reclaim lane; NEVER remove from reconcile — removal is the Close Gate (this lane's own trees) or the worktree-reclaim skill (separate authority, full guard set). Protected classes per the Close Gate G3; live in-flight commissions are excluded from ANY cleanup.
 
 ### Conflict Workflow
 
@@ -112,12 +112,12 @@
 |-----------|------------|--------------|
 | `git commit` | Low | Optional message review |
 | `git push` | Medium | Show what will be pushed |
-| git branch -d | Medium | Confirm branch name; Close Gate only — never -D |
+| `git branch -d` | Medium | Confirm branch name; Close Gate only — never `-D` |
 | `git merge` | Medium | Show merge plan |
 | `git rebase -i` | High | Full explanation required |
 | `git force push` | Critical | Explicit approval + explanation |
 | `git reset --hard` | Critical | Explicit approval + backup suggestion |
-| `git clean -fd` | Critical | Show dry-run first |
+| `git clean -fd` | Critical | Show dry-run first — outside the Close Gate only (G2: no clean at all) |
 
 ## Reporting Anomalies
 

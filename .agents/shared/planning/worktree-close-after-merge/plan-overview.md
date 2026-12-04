@@ -16,8 +16,8 @@ IN SCOPE — **task worktrees ONLY**: a worktree a lane created for a commission
 OUT OF SCOPE (named explicitly):
 
 - **release-stage trees** (`ensemble-src-wt-stage-*`) — owned by the release lane; a staged release tree is a G3 protected class, never a close candidate.
-- **`-base` trees** (`*-base`) — read-only baselines for a lane; never lane-created worktrees, never close candidates.
-- **protocol-boundary trees** — a tree holding a protocol boundary is a G3 protected class, never a close candidate.
+- **`-base` trees** (`*-base`) — a G3 protected class: the Close Gate refuses a lane-created `-base`/stage tree BY DESIGN — **the gate is right**; what the reclaim lane never touches is a SEPARATE matter.
+- **protocol-boundary trees** — NOT a G3 protected class: "any protocol boundary" was DROPPED from G3 by the Leader's review-round decision (b) (it was undefined for worktrees; OURS already covers it). What the reclaim lane never touches is a SEPARATE matter (lifecycle-spec.md §11.3).
 - (Not addressed here: release-staging worktree COLLECTION — a SEPARATE ruling; see lifecycle-spec.md Open items.)
 
 ## Phase 1 findings (read-only audit)
@@ -27,11 +27,12 @@ Phase 1 found NO sonic role has a single teardown verb — sonic-developer creat
 ## Phases
 
 - **Phase 1 — read-only audit.** Done; findings above.
-- **Phase 2 — implementation (this commission).** Prompt edits landed by three sibling lanes (12 files under `agents/`), then the prompt-artifact seal re-pin and the house pin gates. Deliverables: the 12 prompt files, re-pinned `agents/.prompt-artifacts.sha256` (217 rows, 12 rows moved), this plan and `lifecycle-spec.md`.
+- **Phase 2 — implementation (this commission).** Prompt edits landed by three sibling lanes (12 files under `agents/`), then the prompt-artifact seal re-pin and the house pin gates. Deliverables: the 12 prompt files, re-pinned `agents/.prompt-artifacts.sha256` (217 rows), this plan and `lifecycle-spec.md`.
+- **Landings.** `03111ecfa` (round 1) + `ba64d3da6` (amendment round) are committed; the REVIEW round (Close Gate v3 — 20 reviewer findings C-1..C-20 + tester findings T3/T4/T8, 8 of the 12 prompt files re-edited) is the THIRD commit, produced by the commit lane on top of `ba64d3da6` — this lane does NOT commit. **AC6 = PASS** (the commit lane lands this lane's work pathspec-limited; `03111ecfa` + `ba64d3da6` are landed and the review-round commit is the third landing). **AC1 = 17 paths**: 12 prompt files + `agents/.prompt-artifacts.sha256` + these 2 planning docs + the 2 tester evidence files.
 - **Staging only.** STAGE ONLY — no promote.
 
 ## Risks
 
-- **Token cost of the prompt additions.** The canonical Close Gate paragraph is ~1.9 KB (1973 bytes) and is inserted once per owning role, not per rule — it appears in exactly two files (giter + sonic-developer workflows).
-- **Two-copy drift risk.** The paragraph exists in two files, so the two copies could diverge. Mitigated by the AC5 byte-identity proof: both copies == canonical, sha256 `33c4fc28673677c149f000d1f2d7b47544d5457daf567a7a7713d87719421ce5`.
+- **Token cost of the prompt additions.** The canonical Close Gate paragraph is ~3.6 KB (3654 bytes, 11 lines, v3) and is inserted once per owning role, not per rule — it appears in exactly two files (giter + sonic-developer workflows).
+- **Two-copy drift risk.** The paragraph exists in two files, so the two copies could diverge. Mitigated by the AC5 byte-identity proof: both copies == canonical, sha256 `b4187cba9510aaa1e5cc9d73c8e1fdebddb5db3d2e2a95d021d61ce1ac97eb3a` (3654 bytes, 11 lines, v3). Lineage: v3 `b4187cba…` (3654 B) ← v2 `02386b9f21123f366d206565a3c420728299306f096f477b41b3a69b804c7928` (2321 B) ← v1 `33c4fc28673677c149f000d1f2d7b47544d5457daf567a7a7713d87719421ce5` (1973 B).
 - **Shared-worktree concurrent-lane hazard.** Three lanes wrote disjoint file sets into ONE worktree. Every diff must be scoped BY PATH (`git diff --stat origin/latest`, `git diff origin/latest -- agents/<file>`); a whole-tree delta read is wrong in this lane.

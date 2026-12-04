@@ -105,7 +105,7 @@ Need to do something?
 - **ALWAYS merge to latest after completion** — feature branch merges into `latest` after all workflows complete
 - **Push both branches** — push `latest` and feature branch to remote
 - **Tiny scope skips git flow** — too small for branching
-- **Close every worktree before DONE** — after merge+push, giter runs the Close Gate (merged + clean + ours/unprotected + unoccupied -> git worktree remove without --force -> git branch -d -> delete KV census/claim rows); I do not report DONE without one receipt line per worktree created — any scope, Tiny included
+- **Close every worktree before DONE** — after merge+push, giter runs the Close Gate and returns one receipt line per close-candidate worktree; I do not report DONE without it — any scope that creates a worktree, Tiny included. A G1/G2/G4 refusal is re-dispatched once, then relayed as an open item; a G3 refusal is relayed as-is.
 
 ### Communication
 - **Tiny/Small:** Brief status updates, final result
