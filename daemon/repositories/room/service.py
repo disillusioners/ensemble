@@ -518,16 +518,26 @@ class RoomChatService:
         )
 
     async def list_member_rooms(
-        self, instance_id: str, *, active_only: bool = True
+        self,
+        instance_id: str,
+        *,
+        active_only: bool = True,
+        include_closed_rooms: bool = False,
     ) -> list[dict[str, Any]]:
         """Every room this instance holds a membership row in (P5).
 
         The digest builder's "which rooms am I in?" lookup — the
         INVERSE of the roster read. The subject of the query is the
         caller themself, so no read predicate applies.
+
+        SYSTEM-LEVEL COMMISSION #2 (D6): closed rooms are excluded by
+        default — a retired legacy room never surfaces in a live view.
         """
         return await asyncio.to_thread(
-            self._repo.list_member_rooms, instance_id, active_only=active_only
+            self._repo.list_member_rooms,
+            instance_id,
+            active_only=active_only,
+            include_closed_rooms=include_closed_rooms,
         )
 
     async def read_messages(

@@ -50,6 +50,7 @@ from daemon.repositories.room.models import (
     NON_TERMINAL_INSTANCE_STATUSES_FOR_ROOMS,
     TERMINAL_INSTANCE_STATUSES_FOR_ROOMS,
     RoomMessageKind,
+    is_global_system_room,
 )
 from daemon.repositories.room.repository import (
     RoomNotFoundError,
@@ -495,12 +496,15 @@ class RoomDeliveryService:
 
         # Terminal → (c) parent proposal (Ruling A).
         if status in TERMINAL_INSTANCE_STATUSES_FOR_ROOMS:
+            parent_iid = await self._notice_target_instance_id(
+                room, member["instance_id"]
+            )
             return await self._terminal_outcome(
                 room_id=room_id,
                 post=post,
                 member=member,
                 trigger=_TRIGGER_TAG_TERMINAL,
-                parent_iid=room["owner_instance_id"],
+                parent_iid=parent_iid,
                 at_boot=at_boot,
             )
 
@@ -734,7 +738,15 @@ class RoomDeliveryService:
             # Re-route as terminal (proposal) — mint + parent route, BOTH
             # gated on admission (F1/A-P3-22), and NEVER parent-routed at
             # boot (A-P3-24 two-hop closure).
-            parent_iid = (room or {}).get("owner_instance_id") or ""
+            # ⚠️ the `or ""` NORMALIZES THE RESULT TO BASE'S TYPE: base
+            # reads `(room or {}).get("owner_instance_id") or ""` ⇒ a
+            # `str` (empty-string fallback); the resolver returns
+            # `str | None` ⇒ without the coercion a room-less re-route
+            # would hand `None` into `_terminal_outcome(parent_iid=…)` —
+            # a TYPE DRIFT against the base.
+            parent_iid = (await self._notice_target_instance_id(
+                room or {}, member_iid
+            )) or ""
             return await self._terminal_outcome(
                 room_id=room_id,
                 post=post,
@@ -906,7 +918,9 @@ class RoomDeliveryService:
                 # F1/A-P3-22: no durable proposal row — leave durable.
                 return "deferred_cursor"
             await self._room.advance_delivered_cursor(room_id, member_iid, seq)
-            parent_iid = room["owner_instance_id"]
+            parent_iid = await self._notice_target_instance_id(
+                room, member_iid
+            )
             # parent-target matrix for the notice delivery.
             parent_status = await self._room.get_instance_status(parent_iid)
             notice_text = self._notice_text(
@@ -1268,6 +1282,40 @@ class RoomDeliveryService:
 
     # ── helpers ───────────────────────────────────────────────────────────
 
+    async def _notice_target_instance_id(
+        self,
+        room: dict[str, Any],
+        member_instance_id: str,
+    ) -> str | None:
+        # SYSTEM-LEVEL COMMISSION #2 (leader ruling D4 / D-XR-16): the
+        # target of the terminal-member notice.
+        #
+        # In a SYSTEM room the target is the TARGET MEMBER'S OWN TREE
+        # ROOT — today the room owner IS the tree root, so this restores
+        # the per-tree semantics exactly. Under sentinel ownership
+        # room["owner_instance_id"] is the sentinel, which has no
+        # Instance row => get_instance_status(sentinel) is None => the
+        # notice is NEVER routed. The sentinel path is unreachable as an
+        # authority: get_tree_root_id returns None for it.
+        #
+        # ⚠️ W4 — the SYSTEM-ROOM test is the ONE helper
+        # (is_global_system_room, Phase 1's T1.10a), NOT a re-spelled
+        # two-conjunct predicate: the earlier spelling dropped the
+        # `owner_instance_id` conjunct, which would have matched a
+        # LEGACY per-tree ari_room row too.
+        #
+        # Normal rooms keep the owner target verbatim.
+        if is_global_system_room(room):
+            from daemon.repositories.instance.repository import (
+                SQLModelInstanceRepository,
+            )
+
+            repo = SQLModelInstanceRepository(engine=self._room._repo._engine)
+            return await asyncio.to_thread(
+                repo.get_tree_root_id, member_instance_id
+            )
+        return room.get("owner_instance_id")
+
     async def _emit_delivery_event(
         self,
         instance_id: str,
@@ -1431,12 +1479,15 @@ class RoomDeliveryService:
                     # ONE implementation of the terminal branch (H2) —
                     # at_boot=True ⇒ MINT-ONLY (pinned pair #2), so the
                     # parent is NEVER routed at boot.
+                    parent_iid = await self._notice_target_instance_id(
+                        room, member["instance_id"]
+                    )
                     outcome = await self._terminal_outcome(
                         room_id=row["room_id"],
                         post=post,
                         member=member,
                         trigger=_TRIGGER_TAG_TERMINAL,
-                        parent_iid=room["owner_instance_id"],
+                        parent_iid=parent_iid,
                         at_boot=True,
                     )
                     if outcome == "deferred_cursor":

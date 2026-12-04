@@ -382,47 +382,56 @@ async def test_duplicate_markers_newest_wins(tmp_path):
                 )
             ).all()
         )
-    # A-7 re-pin: EXACTLY ONE ACTIVE marker survives the DB-level
-    # invariant; the second marker row is CLOSED (and invisible to the
-    # ACTIVE-scoped reads).
+    # A-7 re-pin + Phase 3: EXACTLY ONE ACTIVE system room survives — the
+    # GLOBAL (sentinel-owned) one. The seeded per-tree markers are BOTH
+    # closed now: r2 by the fixture, r1 by the RECONCILE (which retires
+    # every legacy ACTIVE row before the global room is created).
     assert len(active) == 1, active
-    assert len(closed) == 1, closed
+    assert len(closed) == 2, closed
     seeded = {r["room"]["room_id"] for r in (r1, r2)}
-    assert {r.room_id for r in active} | {r.room_id for r in closed} == seeded, (
-        active, closed, seeded
-    )
-    assert active[0].room_id == r1["room"]["room_id"], (active, r1)
-    assert closed[0].room_id == r2["room"]["room_id"], (closed, r2)
-    # the two marker ``created_at`` values are DISTINCT — the winner is
-    # well-defined (the tie-break still reads ``created_at``, not
-    # ``state``).
-    assert len({r.created_at for r in (active[0], closed[0])}) == 2, (active, closed)
-    rid = max(active, key=lambda r: r.created_at).room_id
-    # LEG 1 — the legacy marker is NOT adopted: the scope-keyed lookup
-    # cannot see it, and the canonical's creation is refused by the
-    # DB-level invariant while the legacy row is ACTIVE ⇒ the child
-    # SKIPS (fail-closed) and joins NOTHING.
-    assert result.startswith("auto-join: skipped ("), result
-    assert "RoomError" in result, result
-    joined = [r for r in active if repo.get_member(r.room_id, "child-1") is not None]
-    assert joined == [], joined
-    # LEG 2 — the SCOPE-KEYED CANONICAL wins: retire the legacy marker
-    # (the reconcile's move) ⇒ the global room materializes and the
-    # child joins THE CANONICAL — never the legacy marker.
-    repo.close_room(r1["room"]["room_id"], owner_instance_id="root-1")
-    canonical = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)
-    assert canonical is None, canonical  # not materialized yet
-    result2 = await maybe_auto_join_tree_room(manager, instance_id="child-1", agent_id="ari")
+    assert {r.room_id for r in closed} == seeded, (closed, seeded)
+    # the survivor is the GLOBAL room — the scope-keyed canonical.
     canonical = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)
     assert canonical is not None, canonical
+    assert active[0].room_id == canonical["room_id"], (active, canonical)
+    assert closed[0].room_id == r2["room"]["room_id"], (closed, r2)
+    assert closed[1].room_id == r1["room"]["room_id"], (closed, r1)
+    # LEG 1 — the legacy marker is NOT adopted: the scope-keyed lookup
+    # cannot see it, and the RECONCILE retires it (the fail-closed
+    # intermediate state, R-XR-1 — resolved in Phase 3) ⇒ the global room
+    # materializes and the child joins THE GLOBAL room, never a legacy
+    # marker.
+    assert result.startswith("room join:"), result
+    assert repo.get_member(r1["room"]["room_id"], "child-1") is None
+    assert repo.get_member(r2["room"]["room_id"], "child-1") is None
+    assert repo.get_member(canonical["room_id"], "child-1") is not None
+    # the reconcile's disclosure proves the retire (the operator can see
+    # WHICH room was retired and how many members it held). It is durable:
+    # it lands in the CALLING instance's metadata.
+    from daemon.repositories.instance.models import Instance as _Inst
+    with _S(eng) as s:
+        inst = s.get(_Inst, "child-1")
+        md = inst.instance_metadata if inst is not None else {}
+    disclosure = (md or {}).get("ari_room_legacy_reconcile") or {}
+    assert [e["room_id"] for e in disclosure.get("rooms_retired", [])] == [
+        r1["room"]["room_id"]
+    ], disclosure
+    # LEG 2 — the reconcile is a NO-OP on the second run: the canonical
+    # stays THE canonical, and a second child joins the SAME global room.
+    seed_instance(eng, "child-2", "root-1")
+    result2 = await maybe_auto_join_tree_room(manager, instance_id="child-2", agent_id="ari")
+    canonical2 = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)
+    assert canonical2 is not None, canonical2
+    assert canonical2["room_id"] == canonical["room_id"], (canonical, canonical2)
     assert result2 == (
         f"room join: room={canonical['room_id']} "
-        f"member_name='{_member_name_for(repo, canonical['room_id'], 'child-1')}' "
+        f"member_name='{_member_name_for(repo, canonical['room_id'], 'child-2')}' "
         "(naming: tier 1 parent-provided)"
     ), result2
-    # the join went to the CANONICAL room — no legacy marker holds it
-    assert repo.get_member(rid, "child-1") is None
-    assert repo.get_member(canonical["room_id"], "child-1") is not None
+    # the join went to THE CANONICAL room — no legacy marker holds it
+    assert repo.get_member(r1["room"]["room_id"], "child-2") is None
+    assert repo.get_member(r2["room"]["room_id"], "child-2") is None
+    assert repo.get_member(canonical["room_id"], "child-2") is not None
     eng.dispose()
 
 
@@ -461,12 +470,21 @@ async def test_closed_marker_rematerializes(tmp_path):
     seed_instance(eng, "child-1", "root-1")
     result = await maybe_auto_join_tree_room(manager, instance_id="child-1", agent_id="ari")
     # B5: the EXACT join line + the re-materialization count/state.
-    new_rid = repo.get_system_room("root-1", SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME)["room_id"]
+    # R9-3 / Phase 3 — the re-materialization happens in the GLOBAL
+    # (sentinel-owned) room: the scope-keyed lookup never resolves a legacy
+    # per-tree marker, and the CLOSED legacy marker is NOT re-materialized
+    # in place — the reconcile enumerates it (ANY state), leaves it closed
+    # (it is NOT re-retired) and the global room takes its place.
+    new_rid = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)["room_id"]
     assert new_rid != rid, (new_rid, rid)
     assert result == (
         f"room join: room={new_rid} member_name='{_member_name_for(repo, new_rid, 'child-1')}' "
         "(naming: tier 1 parent-provided)"
     ), result
+    # the CLOSED legacy marker stays closed and is NEVER adopted.
+    assert repo.get_room(rid)["state"] == "closed"
+    assert repo.get_member(rid, "child-1") is None
+    assert repo.get_member(new_rid, "child-1") is not None
     from daemon.repositories.room.models import ChatRoom
     from sqlmodel import Session as _S, select as _select
     with _S(eng) as s:
@@ -487,8 +505,8 @@ async def test_closed_marker_rematerializes(tmp_path):
                 )
             ).all()
         )
-    # EXACTLY ONE active system room (the re-materialized one) and the
-    # closed marker stays closed.
+    # EXACTLY ONE active system room (the re-materialized GLOBAL one) and
+    # the closed marker stays closed.
     assert len(active) == 1 and active[0].room_id == new_rid, active
     assert len(closed) == 1 and closed[0].room_id == rid, closed
     eng.dispose()
@@ -750,14 +768,27 @@ async def test_helper_level_explicit_join_yields_a_room_join_line(tmp_path):
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
     # pre-materialize the system room so auto-join joins (not materializes)
-    repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
+    legacy = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
                      owner_member_name="lead", system_kind=SYSTEM_ROOM_KIND_ARI)
+    legacy_rid = legacy["room"]["room_id"]
     instance_repo = SQLModelInstanceRepository(eng)
     manager = MagicMock()
     manager._room_chat_service = svc
     manager._instance_repository = instance_repo
     result = await maybe_auto_join_tree_room(manager, instance_id="child-1", agent_id="ari")
     assert result is not None and "room join:" in result
+    # R9-3 / Phase 3 (retire+carry semantics — owner: Phase 3): the
+    # pre-materialized LEGACY per-tree room holds the
+    # ('ari_room','active') slot the global room needs ⇒ the RECONCILE
+    # retires it and the child joins the GLOBAL (sentinel-owned) room,
+    # never the legacy one. The greenness is SEMANTIC, not coincidental:
+    # without the reconcile the global room's creation is refused by the
+    # DB-level invariant and the child would SKIP (R-XR-1).
+    canonical = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)
+    assert canonical is not None, canonical
+    assert repo.get_room(legacy_rid)["state"] == "closed"
+    assert repo.get_member(legacy_rid, "child-1") is None
+    assert repo.get_member(canonical["room_id"], "child-1") is not None
     # no skip stamp on success
     from sqlmodel import Session as _S
     with _S(instance_repo.engine) as s:

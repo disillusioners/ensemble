@@ -75,7 +75,7 @@ from collections.abc import Collection
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from sqlalchemy import bindparam, text as sql_text
+from sqlalchemy import bindparam, or_, text as sql_text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
@@ -845,6 +845,28 @@ class RoomRepository:
         )
         return snap
 
+    def list_active_member_rows(self, room_id: str) -> list[dict[str, Any]]:
+        """MACHINERY-ONLY member-row read (the legacy reconcile) — the
+        RAW chatroom_members rows, WITHOUT the fail-closed read
+        predicate: the reconciler is not a member of the legacy rooms
+        it is retiring and carrying from. NOT exposed on the service's
+        agent surface or any tool — no new auth surface (K)."""
+        stmt = select(ChatRoomMember).where(
+            ChatRoomMember.room_id == room_id,
+            ChatRoomMember.state == RoomMemberState.ACTIVE.value,
+        )
+        with Session(self._engine) as session:
+            return [
+                {
+                    "instance_id": m.instance_id,
+                    "member_name": m.member_name,
+                    "role": m.role,
+                    "agent_id": m.agent_id,
+                    "state": m.state,
+                }
+                for m in session.exec(stmt).all()
+            ]
+
     def get_member(
         self, room_id: str, instance_id: str
     ) -> dict[str, Any] | None:
@@ -920,7 +942,11 @@ class RoomRepository:
             return [member_payload(m) for m in members]
 
     def list_member_rooms(
-        self, instance_id: str, *, active_only: bool = True
+        self,
+        instance_id: str,
+        *,
+        active_only: bool = True,
+        include_closed_rooms: bool = False,
     ) -> list[dict[str, Any]]:
         """Every room this instance has a membership row in (P5).
 
@@ -934,18 +960,43 @@ class RoomRepository:
         authorize — the row set is the caller's own. The returned rows
         carry the membership state so the caller can filter LEFT rows
         (``active_only=False`` returns them).
+
+        SYSTEM-LEVEL COMMISSION #2 (leader ruling D6 / D-XR-17): the
+        ROOM-state filter. A RETIRED (closed) legacy SYSTEM room must
+        never surface in a live view — the joined-room block, the
+        rosters, the digests. The membership rows stay ACTIVE (the
+        former members keep their 14-day readable history, Q-XR-5), so
+        the filter lives on the ROOM's state, not on the membership's.
+        ``include_closed_rooms=True`` restores the pre-lane behaviour;
+        the only production caller passes the default.
         """
-        stmt = select(ChatRoomMember).where(
-            ChatRoomMember.instance_id == instance_id
+        stmt = (
+            select(ChatRoomMember, ChatRoom)
+            .join(ChatRoom, ChatRoom.room_id == ChatRoomMember.room_id)
+            .where(ChatRoomMember.instance_id == instance_id)
         )
         if active_only:
             stmt = stmt.where(
                 ChatRoomMember.state == RoomMemberState.ACTIVE.value
             )
+        if not include_closed_rooms:
+            # SYSTEM-LEVEL COMMISSION #2 (R-W6): the room-state filter
+            # is SCOPED to the SYSTEM rooms — a RETIRED (closed) legacy
+            # SYSTEM room must never surface in a live view. A NORMAL
+            # closed room keeps TODAY's behaviour (it stays VISIBLE):
+            # the filter changes NOTHING for it (KEEP "nothing else
+            # changes").
+            stmt = stmt.where(
+                or_(
+                    ChatRoom.system_kind.is_(None),
+                    ChatRoom.state == RoomState.ACTIVE.value,
+                )
+            )
         stmt = stmt.order_by(ChatRoomMember.joined_at)
         with Session(self._engine) as session:
             return [
-                member_payload(m) for m in session.exec(stmt).all()
+                member_payload(member)
+                for member, _room in session.exec(stmt).all()
             ]
 
     # ── the fail-closed read predicate (d) ─────────────────────────────
