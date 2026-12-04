@@ -180,7 +180,7 @@ GATE_MAX_RETRIES: int = 1
 #: deterministic truncation — the exact defect being cured.
 #: MAX is 8192: the judge answer is one small JSON object; a
 #: fat-fingered cap must not run away.
-DEFAULT_GATE_MAX_TOKENS: int = 1024
+DEFAULT_GATE_MAX_TOKENS: int = 8192
 MIN_GATE_MAX_TOKENS: int = 64
 MAX_GATE_MAX_TOKENS: int = 8192
 
@@ -442,7 +442,7 @@ def get_gate_max_tokens() -> int:
 
     Resolved once at first call; subsequent calls return the cached
     int — a restart is required to flip it. Returns
-    :data:`DEFAULT_GATE_MAX_TOKENS` (1024) on unset/invalid env,
+    :data:`DEFAULT_GATE_MAX_TOKENS` (8192) on unset/invalid env,
     :data:`MIN_GATE_MAX_TOKENS` (64) on below-clamp values and
     :data:`MAX_GATE_MAX_TOKENS` (8192) on above-clamp values.
     """

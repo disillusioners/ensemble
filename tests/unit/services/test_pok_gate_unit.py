@@ -753,6 +753,7 @@ def _install_fake_judge(
         wall_clock_cap_s,
         deadline=None,
         shape_sink=None,
+        max_tokens_override=None,
     ):
         calls.append(
             {
@@ -1960,7 +1961,7 @@ class TestJudgeCompletionCap:
         with pytest.raises(POKGateUnavailable) as excinfo:
             self._judge_once(monkeypatch, state, recorded)
         assert excinfo.value.reason == "truncated"
-        assert len(recorded) == 1
+        assert len(recorded) == 2
         assert recorded[0]["max_tokens"] == get_gate_max_tokens()
 
     def test_a_partial_json_length_finish_is_truncated_not_unparsable(
@@ -1975,7 +1976,7 @@ class TestJudgeCompletionCap:
         with pytest.raises(POKGateUnavailable) as excinfo:
             self._judge_once(monkeypatch, state, recorded)
         assert excinfo.value.reason == "truncated"
-        assert len(recorded) == 1
+        assert len(recorded) == 2
 
     def test_a_valid_json_answer_still_parses(self, monkeypatch) -> None:
         state = {
@@ -1995,7 +1996,7 @@ class TestJudgeCompletionCap:
         import os
 
         reset_gate_timeout_resolver_for_tests()
-        assert get_gate_max_tokens() == 1024
+        assert get_gate_max_tokens() == 8192
         os.environ["POK_GATE_MAX_TOKENS"] = "2048"
         reset_gate_timeout_resolver_for_tests()
         try:
@@ -2015,7 +2016,7 @@ class TestJudgeCompletionCap:
             caplog.clear()
             with caplog.at_level(logging.WARNING):
                 val = get_gate_max_tokens()
-            assert val == DEFAULT_GATE_MAX_TOKENS == 1024
+            assert val == DEFAULT_GATE_MAX_TOKENS == 8192
             assert any(r.levelno >= logging.WARNING for r in caplog.records)
             os.environ.pop("POK_GATE_MAX_TOKENS", None)
             reset_gate_timeout_resolver_for_tests()
