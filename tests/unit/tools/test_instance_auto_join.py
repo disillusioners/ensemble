@@ -243,11 +243,28 @@ def test_spawn_site_enumeration():
 
 
 async def test_reclaim_terminal_member(tmp_path):
+    """R9-3(a) / Phase 2 (T2.9) — RE-SCOPED TO THE GLOBAL ROOM.
+
+    The reclaim now runs against the room the child ACTUALLY JOINS —
+    the ONE global system room (the scope-keyed lookup never resolves
+    a legacy per-tree marker). The fixture therefore seeds the GLOBAL
+    (sentinel-owned) room; the assertion shape is unchanged: a
+    TERMINAL member is reclaimed (LEFT) by the join, a LIVE member
+    stays ACTIVE.
+
+    (The base's legacy-per-tree fixture asserted the reclaim against a
+    room the child no longer joins — that assertion cannot hold once
+    PATH 1 resolves the global room.)
+    """
     from tests.helpers.room_harness import make_room_engine, seed_instance, join_member, make_room
     from daemon.repositories.instance import SQLModelInstanceRepository
     from daemon.repositories.room.repository import RoomRepository
     from daemon.repositories.room.service import RoomChatService
     from daemon.services.joined_room_context import maybe_auto_join_tree_room
+    from daemon.repositories.room.models import (
+        SYSTEM_ROOM_KIND_ARI,
+        SYSTEM_ROOM_TREE_SCOPE_ID,
+    )
     from unittest.mock import MagicMock
 
     eng = make_room_engine(tmp_path, "reclaim.db")
@@ -256,9 +273,10 @@ async def test_reclaim_terminal_member(tmp_path):
     seed_instance(eng, "live-1", "root-1", status="idle")
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
-    from daemon.services.joined_room_context import SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
-    r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
-                         owner_member_name="lead", system_kind=SYSTEM_ROOM_KIND_ARI)
+    r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+                         owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+                         owner_member_name="system", owner_agent_id="ari",
+                         system_kind=SYSTEM_ROOM_KIND_ARI)
     rid = r["room"]["room_id"]
     join_member(eng, rid, "dead-1", "dead")
     join_member(eng, rid, "live-1", "live")
@@ -279,33 +297,31 @@ async def test_reclaim_terminal_member(tmp_path):
 
 
 # ── conflict matrix: foreign-owned marker skip ──────────────────────────
-async def test_foreign_owned_marker_skip(tmp_path):
-    from tests.helpers.room_harness import make_room_engine, seed_instance, make_room
-    from daemon.repositories.instance import SQLModelInstanceRepository
-    from daemon.repositories.room.repository import RoomRepository
-    from daemon.repositories.room.service import RoomChatService
-    from daemon.services.joined_room_context import maybe_auto_join_tree_room, SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
-    from unittest.mock import MagicMock
-
-    eng = make_room_engine(tmp_path, "foreign.db")
-    seed_instance(eng, "root-1", None)
-    repo = RoomRepository(eng)
-    svc = RoomChatService(eng)
-    # foreign-owned marker: owner != root
-    repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="someone-else",
-                     owner_member_name="x", system_kind=SYSTEM_ROOM_KIND_ARI)
-    instance_repo = SQLModelInstanceRepository(eng)
-    manager = MagicMock()
-    manager._room_chat_service = svc
-    manager._instance_repository = instance_repo
-    seed_instance(eng, "child-1", "root-1")
-    result = await maybe_auto_join_tree_room(manager, instance_id="child-1", agent_id="ari")
-    assert result == "auto-join: skipped (foreign-owned-system-room)"
-    eng.dispose()
+# ⚠️ R9-3(b) — SUPERSEDED AT PHASE 2 (T2.9). The foreign-owned probe,
+# its flag and its skip reason are DELETED from the auto-join path, so
+# the asserted string ("auto-join: skipped (foreign-owned-system-room)")
+# is UNPRODUCIBLE ⇒ the test is REMOVED here (it is NOT re-pinned into
+# a new shape). Its replacement is Phase 3's reconcile-retire proof
+# (tests/unit/repositories/test_room_system_room_global.py). The test was
+# green at the Phase-1 boundary and is red at the Phase-2 boundary until
+# this supersession lands — this removal IS that supersession.
 
 
 # ── duplicate markers newest-wins ───────────────────────────────────────
 async def test_duplicate_markers_newest_wins(tmp_path):
+    """R9-3 / Phase 2 (T2.9) — ADAPTED: the SCOPE-KEYED CANONICAL wins.
+
+    The lookup is SCOPE-KEYED (D-XR-15): the canonical global room is
+    the SENTINEL-owned row, so a LEGACY per-tree marker is invisible to
+    it and can never be adopted. Two legs:
+
+    1. while a legacy marker is still ACTIVE, the global room's
+       creation is refused by the DB-level invariant ⇒ the child SKIPS
+       (the fail-closed intermediate state, R-XR-1 — Phase 3's
+       reconcile resolves it) and joins NOTHING;
+    2. once the legacy marker is retired, the canonical materializes
+       and the child joins THE CANONICAL room — never a legacy one.
+    """
     from tests.helpers.room_harness import make_room_engine, seed_instance
     from daemon.repositories.instance import SQLModelInstanceRepository
     from daemon.repositories.room.repository import RoomError, RoomRepository
@@ -382,15 +398,31 @@ async def test_duplicate_markers_newest_wins(tmp_path):
     # ``state``).
     assert len({r.created_at for r in (active[0], closed[0])}) == 2, (active, closed)
     rid = max(active, key=lambda r: r.created_at).room_id
-    # B5: the EXACT join line, naming the INDEPENDENTLY-derived winner.
-    assert result == (
-        f"room join: room={rid} member_name='{_member_name_for(repo, rid, 'child-1')}' "
-        "(naming: tier 1 parent-provided)"
-    ), result
-    # the join goes to exactly ONE marker — the ACTIVE one.
+    # LEG 1 — the legacy marker is NOT adopted: the scope-keyed lookup
+    # cannot see it, and the canonical's creation is refused by the
+    # DB-level invariant while the legacy row is ACTIVE ⇒ the child
+    # SKIPS (fail-closed) and joins NOTHING.
+    assert result.startswith("auto-join: skipped ("), result
+    assert "RoomError" in result, result
     joined = [r for r in active if repo.get_member(r.room_id, "child-1") is not None]
-    assert len(joined) == 1, joined
-    assert joined[0].room_id == rid, joined
+    assert joined == [], joined
+    # LEG 2 — the SCOPE-KEYED CANONICAL wins: retire the legacy marker
+    # (the reconcile's move) ⇒ the global room materializes and the
+    # child joins THE CANONICAL — never the legacy marker.
+    repo.close_room(r1["room"]["room_id"], owner_instance_id="root-1")
+    canonical = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)
+    assert canonical is None, canonical  # not materialized yet
+    result2 = await maybe_auto_join_tree_room(manager, instance_id="child-1", agent_id="ari")
+    canonical = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)
+    assert canonical is not None, canonical
+    assert result2 == (
+        f"room join: room={canonical['room_id']} "
+        f"member_name='{_member_name_for(repo, canonical['room_id'], 'child-1')}' "
+        "(naming: tier 1 parent-provided)"
+    ), result2
+    # the join went to the CANONICAL room — no legacy marker holds it
+    assert repo.get_member(rid, "child-1") is None
+    assert repo.get_member(canonical["room_id"], "child-1") is not None
     eng.dispose()
 
 
@@ -536,6 +568,15 @@ async def test_raise_injection_join_raises(tmp_path, monkeypatch):
 
 # ── cap-held-after-reclaim skip ─────────────────────────────────────────
 async def test_cap_held_after_reclaim_skip(tmp_path):
+    """R9-3 / Phase 2 (T2.9) — the fixture is RE-SCOPED to the GLOBAL
+    room: the cap the join hits is the GLOBAL room's cap (the room the
+    child actually joins), not a legacy per-tree room's.
+
+    ⚠️ The test's continued greenness is a side effect of the room's
+    move — it is NOT evidence that the reclaim/cap semantics are
+    unchanged (the plan-set's note: it must never be cited as an
+    "unchanged behaviour" claim).
+    """
     # fill room to 16 members (cap) with live members; new join should skip
     from tests.helpers.room_harness import make_room_engine, seed_instance, join_member, make_room
     from daemon.repositories.instance import SQLModelInstanceRepository
@@ -545,12 +586,15 @@ async def test_cap_held_after_reclaim_skip(tmp_path):
     from unittest.mock import MagicMock
 
     from daemon.services.joined_room_context import SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
+    from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
     eng = make_room_engine(tmp_path, "cap.db")
     seed_instance(eng, "root-1", None)
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
-    r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
-                         owner_member_name="lead", system_kind=SYSTEM_ROOM_KIND_ARI)
+    r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+                         owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+                         owner_member_name="system", owner_agent_id="ari",
+                         system_kind=SYSTEM_ROOM_KIND_ARI)
     rid = r["room"]["room_id"]
     # fill to cap (16 total incl owner => 15 more)
     for i in range(15):
@@ -567,7 +611,9 @@ async def test_cap_held_after_reclaim_skip(tmp_path):
     # exactly 16 active members remain
     from daemon.repositories.room.repository import RoomRepository
     repo2 = RoomRepository(eng)
-    members = repo2.list_members(room_id=rid, caller_instance_id="root-1", active_only=True)
+    # The global room is MEMBERS-ONLY (the read narrowing, T2.6): the
+    # roster is read BY a member of it.
+    members = repo2.list_members(room_id=rid, caller_instance_id="m0", active_only=True)
     assert len(members) == 16
     eng.dispose()
 

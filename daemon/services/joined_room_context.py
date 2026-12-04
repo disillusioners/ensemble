@@ -135,6 +135,109 @@ ROOM_GUIDELINES_TEXT = (
 ARI_ROOM_NAME = "ari-room"
 ARI_ROOM_JOIN_AGENT_IDS: frozenset[str] = frozenset({"ari"})
 
+#: SYSTEM-LEVEL COMMISSION #2 — the global materialization lock key.
+#: FIXED and GLOBAL: one system room per database, so one lock key per
+#: database. (The per-tree key is GONE, and this comment deliberately
+#: does NOT quote it: a quoted key would make the XR-C-14 count two
+#: instead of one — C4.) The lock ordering is fixed everywhere:
+#: materialize -> room. The per-room lock is a string-keyed LRU
+#: (service.py:158-183, MAX_ROOM_LOCKS=1000).
+SYSTEM_ROOM_LOCK_KEY = "ari-materialize:system"
+
+
+async def _ensure_global_system_room(room_service) -> dict | None:
+    """SYSTEM-LEVEL COMMISSION #2 — the ONE global system room.
+
+    LOOKUP BY THE SENTINEL-ROOM PREDICATE (D-XR-15 / T1.8a): the
+    scope key is what makes a legacy per-tree ari_room row invisible
+    here, so PATH 1 can never ADOPT one as the global room.
+
+    CREATE it (sentinel-owned) if absent; on the typed base RoomError
+    (the DB-level backstop uq_chatrooms_system_kind_active rejects a
+    SECOND active row for this system_kind) re-look-up and ADOPT the
+    winner: never create a second row, never fail the spawn. Within
+    one daemon the global lock prevents the race outright — this path
+    is a belt, not the mechanism.
+
+    The caller MUST already hold SYSTEM_ROOM_LOCK_KEY (the lock is
+    NOT re-acquired here: get_room_lock returns a non-reentrant
+    asyncio.Lock and re-acquiring it would deadlock — the same wedge
+    the prior lane's R-2 rule names for join_room).
+    """
+    import asyncio as _asyncio
+    from daemon.repositories.room.repository import (
+        MemberNameCollisionError,
+        RoomError,
+    )
+
+    repo = room_service._repo
+    room = await _asyncio.to_thread(
+        repo.find_active_system_room_by_kind, SYSTEM_ROOM_KIND_ARI
+    )
+    if room is not None:
+        return room
+    try:
+        created = await room_service.create_room(
+            name=ARI_ROOM_NAME,
+            tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_member_name="system",
+            owner_agent_id="ari",
+            system_kind=SYSTEM_ROOM_KIND_ARI,
+        )
+    except RoomError as exc:
+        # The CORRECTED belt (P-16): create_room never lets a raw
+        # IntegrityError escape — the repository's typed classifier
+        # (repository.py:250-269, the wrapper at :600) maps a
+        # chatrooms-level unique violation to the BASE RoomError.
+        # MemberNameCollisionError is a SUBCLASS of RoomError (:192)
+        # and is a DIFFERENT fault (the room row exists; only the
+        # owner row collided) => re-raise it, never launder it into
+        # an "adopt".
+        if isinstance(exc, MemberNameCollisionError):
+            raise
+        adopted = await _asyncio.to_thread(
+            repo.find_active_system_room_by_kind, SYSTEM_ROOM_KIND_ARI
+        )
+        if adopted is None:
+            raise
+        return adopted
+    return created.get("room") if isinstance(created, dict) else None
+
+
+async def _reattempt_system_room_index(manager) -> dict | None:
+    """SYSTEM-LEVEL COMMISSION #2 (D2 / D-XR-14 (v)) — re-attempt the
+    GUARDED creation of uq_chatrooms_system_kind_active at the end of a
+    successful reconcile: the legacy rows are retired by then, so the
+    index lands. Fail-soft by construction (Phase 1's T1.9).
+
+    ⚠️ C5 — the helper is a SYNCHRONOUS database call, so it runs in
+    ``asyncio.to_thread``: calling it directly on the event loop would
+    BLOCK the loop for the duration of the DDL (and of the conflict
+    COUNT query the failure path runs). The event-loop discipline
+    (constraint 4) applies to this call exactly as it applies to every
+    repository call in the reconcile.
+
+    ⚠️ C5 — the re-attempt is GATED on "the index is absent" at the
+    CALLER (Phase 3's reconcile calls this only when the guarded
+    helper's own payload says the index has not landed —
+    ``created=False``): idempotent or not, a per-spawn DDL retry would
+    re-run the conflict COUNT on every Ari spawn for no gain. Gating
+    lives with the caller; this wrapper stays single-shot and
+    fail-soft.
+    """
+    import asyncio as _asyncio
+
+    try:
+        return await _asyncio.to_thread(
+            manager._ensure_system_room_unique_index
+        )
+    except Exception as exc:  # noqa: BLE001 — never abort the reconcile
+        logger.warning(
+            "ari-room index re-attempt failed: %s", type(exc).__name__
+        )
+        return None
+
 
 def resolve_working_tags_enabled() -> bool:
     from daemon._env_flag import env_flag_enabled
@@ -232,74 +335,25 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
         await _asyncio.to_thread(_stamp_skip, manager, instance_id, reason)
         return f"auto-join: skipped ({reason})"
 
-    foreign_owned = False
     room_id: str | None = None
     path1_exc: BaseException | None = None
-    # PATH 1: resolve/materialize under tree-scoped lock
+    # PATH 1: resolve/materialize under the ONE global lock
     try:
-        lock = await room_service.get_room_lock(f"ari-materialize:{tree_root}")
+        lock = await room_service.get_room_lock(SYSTEM_ROOM_LOCK_KEY)
         async with lock:
             try:
-                room = await _asyncio.to_thread(
-                    room_service._repo.get_system_room, tree_root, SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
-                )
+                room = await _ensure_global_system_room(room_service)
             except Exception as exc:
                 # An UNREADABLE room is not an ABSENT room — re-raise so
                 # the outer handler stamps + skips instead of falling
                 # through to create_room (which could materialise a
-                # SECOND system_kind='ari_room' row for one tree).
+                # SECOND system_kind='ari_room' row for one database).
                 path1_exc = exc
                 raise
-            if room is None:
-                probe = None
-                try:
-                    probe = await _asyncio.to_thread(
-                        room_service._repo.find_system_room_any_owner, tree_root, SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
-                    )
-                except Exception as exc:
-                    # H2: fail closed — an unreadable PROBE is not an
-                    # absent marker. Re-raise; the outer handler stamps
-                    # and skips (no second materialisation).
-                    path1_exc = exc
-                    raise
-                if probe is not None:
-                    # A marker owned by SOMEONE ELSE is invisible to
-                    # ``get_system_room`` (the owner conjunct) but
-                    # visible to the probe — the room is IGNORED, never
-                    # adopted.
-                    foreign_owned = True
-                    logger.info(
-                        "ari-room auto-join outcome=ignored reason=foreign-same-name-room-ignored room=%s tree=%s instance=%s",
-                        probe.get("room_id") if isinstance(probe, dict) else None,
-                        tree_root,
-                        instance_id,
-                    )
-                else:
-                    try:
-                        created = await room_service.create_room(
-                            name=ARI_ROOM_NAME,
-                            tree_root_id=tree_root,
-                            owner_instance_id=tree_root,
-                            owner_member_name="owner",
-                            owner_agent_id="ari",
-                            system_kind=SYSTEM_ROOM_KIND_ARI,
-                        )
-                        room = created.get("room") if isinstance(created, dict) else None
-                    except Exception as exc:
-                        path1_exc = exc
-                        room = None
-                    if room is not None:
-                        room_id = room.get("room_id") if isinstance(room, dict) else None
-                        logger.info(
-                            "ari-room auto-join outcome=materialized reason=rematerialized room=%s tree=%s instance=%s",
-                            room_id,
-                            tree_root,
-                            instance_id,
-                        )
-            else:
+            if room is not None:
                 room_id = room.get("room_id") if isinstance(room, dict) else None
                 logger.info(
-                    "ari-room auto-join outcome=resolved reason=duplicate-marker room=%s tree=%s instance=%s",
+                    "ari-room auto-join outcome=resolved reason=global-room room=%s tree=%s instance=%s",
                     room_id,
                     tree_root,
                     instance_id,
@@ -307,17 +361,6 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
     except Exception as exc:
         path1_exc = exc
         room_id = None
-
-    if foreign_owned:
-        await _asyncio.to_thread(_stamp_skip, manager, instance_id, "foreign-owned-system-room")
-        import logging as _l
-
-        _l.getLogger(__name__).warning(
-            "ari-room auto-join outcome=skipped reason=foreign-owned-system-room room=None tree=%s instance=%s",
-            tree_root,
-            instance_id,
-        )
-        return "auto-join: skipped (foreign-owned-system-room)"
 
     if not room_id:
         _stamp_skip_reason = type(path1_exc).__name__ if path1_exc is not None else "Exception"
@@ -370,46 +413,6 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
             instance_id,
         )
         return f"auto-join: skipped ({cls})"
-    # B2: Ari ROOT self-join — the owner row already exists (seeded in
-    # PATH 1). Do NOT insert a second `child` row for the same
-    # instance_id (PK conflict). Return the owner join line without
-    # stamping.
-    if instance_id == tree_root:
-        # ensure an active owner row exists; if not, fall through to join
-        def _has_owner() -> bool:
-            from sqlmodel import Session as _S
-            from sqlmodel import select as _select
-            from daemon.repositories.room.models import ChatRoomMember
-
-            session = _S(room_service._repo._engine)
-            try:
-                rows = session.exec(
-                    _select(ChatRoomMember).where(
-                        ChatRoomMember.room_id == room_id,
-                        ChatRoomMember.instance_id == instance_id,
-                        ChatRoomMember.state == "active",
-                    )
-                ).all()
-                return len(rows) > 0
-            finally:
-                session.close()
-
-        try:
-            has_owner = await _asyncio.to_thread(_has_owner)
-        except Exception as exc:
-            # H1: same shape — the probe sat outside every try.
-            cls = type(exc).__name__
-            await _asyncio.to_thread(_stamp_skip, manager, instance_id, cls)
-            logger.warning(
-                "ari-room auto-join outcome=skipped reason=%s room=%s tree=%s instance=%s",
-                cls,
-                room_id,
-                tree_root,
-                instance_id,
-            )
-            return f"auto-join: skipped ({cls})"
-        if has_owner:
-            return f"room join: room={room_id} member_name='owner' (naming: tier 1 parent-provided)"
     short_id = short_id_member_name(instance_id, existing_member_names)
     try:
         lock = await room_service.get_room_lock(room_id)
@@ -429,7 +432,9 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
                     type(exc).__name__,
                 )
             # validate
-            await room_service.validate_room_join(room_id=room_id, joiner_tree_root=tree_root)
+            await room_service.validate_room_join(
+                room_id=room_id, joiner_tree_root=tree_root, agent_id=agent_id
+            )
             # join in session — OFF-LOOP (the module's own rule: every
             # DB touch runs in asyncio.to_thread; the sync helper opens
             # the session, joins, commits and reads the final name).

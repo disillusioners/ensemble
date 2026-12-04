@@ -305,7 +305,11 @@ class RoomChatService:
     # ── membership (P2) ────────────────────────────────────────────────
 
     async def validate_room_join(
-        self, *, room_id: str, joiner_tree_root: str | None
+        self,
+        *,
+        room_id: str,
+        joiner_tree_root: str | None,
+        agent_id: str | None = None,
     ) -> dict[str, Any]:
         """Spawn-time admission predicate (off-loop).
 
@@ -318,6 +322,7 @@ class RoomChatService:
             self._repo.validate_room_join,
             room_id=room_id,
             joiner_tree_root=joiner_tree_root,
+            agent_id=agent_id,
         )
 
     async def join_room(

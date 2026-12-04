@@ -64,6 +64,9 @@ from daemon.repositories.room.models import (
     RoomMemberRole,
     RoomMemberState,
     RoomState,
+    SYSTEM_ROOM_KIND_ARI,
+    SYSTEM_ROOM_TREE_SCOPE_ID,
+    is_global_system_room,
 )
 from daemon.services.event_registry import record as _event_registry_record
 
@@ -238,6 +241,7 @@ def validate_room_join(
     *,
     room_id: str,
     joiner_tree_root: str | None,
+    agent_id: str | None = None,
 ) -> dict[str, Any]:
     """THE pinned spawn-time admission predicate — 5 conjuncts, typed.
 
@@ -248,7 +252,12 @@ def validate_room_join(
     2. ``room.state == active`` (→ :class:`RoomJoinRoomStateError`)
     3. ``joiner_tree_root == room.tree_root_id`` — ``None`` (the
        joiner's root could not be resolved) fails CLOSED
-       (→ :class:`RoomJoinCrossTreeError`)
+       (→ :class:`RoomJoinCrossTreeError`). SYSTEM-LEVEL COMMISSION
+       #2 (D-XR-2 / D1): the ONE global system room (the SENTINEL
+       room — :func:`is_global_system_room`) waives tree scoping for
+       ``agent_id == "ari"`` ONLY; the unresolvable-root refusal is
+       retained, a legacy per-tree ``ari_room`` row keeps the
+       conjunct, and ``agent_id=None`` admits nothing.
     4. ``COUNT(members WHERE state=active) < ROOM_MAX_MEMBERS`` — the
        owner's seeded row COUNTS, LEFT rows are FREE
        (→ :class:`RoomJoinMemberCapError`)
@@ -272,7 +281,28 @@ def validate_room_join(
                 f"room join refused: room={room_id} state={room.state!r} "
                 f"(only active rooms admit members)"
             )
-        if joiner_tree_root is None or joiner_tree_root != room.tree_root_id:
+        if is_global_system_room(room) and agent_id == "ari":
+            # SYSTEM-LEVEL COMMISSION #2 — the cross-tree system Ari
+            # room: ONE global room, reachable by every Ari in every
+            # tree. Tree-root EQUALITY is waived ONLY for this
+            # (SENTINEL room, agent_id) pair. The key is the SENTINEL
+            # ROOM, not the kind (decisions.md D-XR-15 / T1.10): a
+            # LEGACY per-tree ari_room row keeps the tree-root conjunct
+            # below, so it can never be admitted cross-tree, never
+            # adopted as the global room, never read as it, and never
+            # resolved as the default room_id. The unresolvable-root
+            # fail-closed posture is RETAINED: the system room waives
+            # tree scoping, not root resolution. NO new error class —
+            # the non-Ari path falls to the unchanged elif below with
+            # the byte-identical tree-scoped text (the five-refusal
+            # taxonomy and the distinct-text pins stay intact).
+            if joiner_tree_root is None:
+                raise RoomJoinCrossTreeError(
+                    f"room join refused: joiner tree root unresolved for "
+                    f"room={room_id} (the system room waives tree "
+                    f"scoping, not root resolution)"
+                )
+        elif joiner_tree_root is None or joiner_tree_root != room.tree_root_id:
             raise RoomJoinCrossTreeError(
                 f"room join refused: joiner tree root "
                 f"{joiner_tree_root!r} != room tree root "

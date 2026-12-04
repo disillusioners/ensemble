@@ -93,6 +93,7 @@ from daemon.repositories.room.models import (
     RoomMessageKind,
     RoomState,
     SYSTEM_ROOM_TREE_SCOPE_ID,
+    is_global_system_room,
 )
 from daemon.repositories.infra.types import JSONBType
 from daemon.services.event_registry import record as _event_registry_record
@@ -371,6 +372,10 @@ def room_payload(room: ChatRoom) -> dict[str, Any]:
         "name": room.name,
         "tree_root_id": room.tree_root_id,
         "owner_instance_id": room.owner_instance_id,
+        # SYSTEM-LEVEL COMMISSION #2 (D4 / D-XR-16): the system-room
+        # decision gate needs the kind. Additive — no consumer is
+        # affected (no test pins the payload's key set).
+        "system_kind": room.system_kind,
         "state": room.state,
         "closed_at": room.closed_at,
         "last_post_at": room.last_post_at,
@@ -1005,10 +1010,23 @@ class RoomRepository:
             if not is_active_member:
                 chain = self._owner_ancestry_chain(session, room)
                 owner_ancestry_ok = caller_instance_id in chain
-            if _room_readable(
-                is_active_member=is_active_member,
-                owner_ancestry_ok=owner_ancestry_ok,
-            ):
+            if is_global_system_room(room):
+                # SYSTEM-LEVEL COMMISSION #2: the cross-tree system Ari
+                # room is MEMBERS-ONLY. Owner-ancestry grants nothing —
+                # the owner is the system sentinel (no Instance row,
+                # so the chain is {sentinel}); this branch makes the
+                # narrowing explicit instead of emergent. The branch
+                # is SENTINEL-SCOPED (the same predicate as the join
+                # carve-out, D-XR-15 / T1.10): a LEGACY per-tree
+                # ari_room row keeps the normal predicate, so NO other
+                # room's readability moves.
+                readable = is_active_member
+            else:
+                readable = _room_readable(
+                    is_active_member=is_active_member,
+                    owner_ancestry_ok=owner_ancestry_ok,
+                )
+            if readable:
                 return room_payload(room)
             raise RoomNotFoundError(
                 f"room={room_id} not found for caller={caller_instance_id} "
@@ -1019,7 +1037,11 @@ class RoomRepository:
     # ── membership (P2): admission, join, leave, restore ────────────────
 
     def validate_room_join(
-        self, *, room_id: str, joiner_tree_root: str | None
+        self,
+        *,
+        room_id: str,
+        joiner_tree_root: str | None,
+        agent_id: str | None = None,
     ) -> dict[str, Any]:
         """THE pinned spawn-time admission predicate (P2).
 
@@ -1030,7 +1052,10 @@ class RoomRepository:
         callers go through the service's ``asyncio.to_thread`` wrap.
         """
         return _membership.validate_room_join(
-            self._engine, room_id=room_id, joiner_tree_root=joiner_tree_root
+            self._engine,
+            room_id=room_id,
+            joiner_tree_root=joiner_tree_root,
+            agent_id=agent_id,
         )
 
     def join_room(
@@ -1696,7 +1721,13 @@ class RoomRepository:
                 return [], False
             room_ids = [r.room_id for r in all_rooms]
             roster = self._active_member_instance_ids(session, room_ids)
-        readable: list[ChatRoom] = []
+        # SYSTEM-LEVEL COMMISSION #2: the accumulator is RENAMED
+        # (``readable`` → ``readable_rooms``) because the plan's
+        # sentinel-scoped branch block (XR-C-10, byte-identical below)
+        # binds ``readable`` to the BOOLEAN decision — the two names
+        # would collide and the block would be unrunnable. The branch
+        # block itself is exactly as specified.
+        readable_rooms: list[ChatRoom] = []
         for room in all_rooms:
             active_members = set(roster.get(room.room_id, []))
             is_active_member = caller_instance_id in active_members
@@ -1704,14 +1735,18 @@ class RoomRepository:
             owner_ancestry_ok = (
                 owner == caller_instance_id or owner in descendant_set
             )
-            if not _room_readable(
-                is_active_member=is_active_member,
-                owner_ancestry_ok=owner_ancestry_ok,
-            ):
+            if is_global_system_room(room):
+                readable = is_active_member
+            else:
+                readable = _room_readable(
+                    is_active_member=is_active_member,
+                    owner_ancestry_ok=owner_ancestry_ok,
+                )
+            if not readable:
                 continue
-            readable.append(room)
-        truncated = len(readable) > effective
-        returned = readable[:effective]
+            readable_rooms.append(room)
+        truncated = len(readable_rooms) > effective
+        returned = readable_rooms[:effective]
         if not returned:
             return [], truncated
         returned_ids = [r.room_id for r in returned]

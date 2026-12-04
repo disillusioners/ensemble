@@ -896,3 +896,323 @@ async def test_paused_instance_not_reclaimed():
     assert len(paused_rows) == 1, paused_rows
     assert paused_rows[0].get("working_tags") == ["paused-tag"], paused_rows
     eng.dispose()
+
+
+# ---------------------------------------------------------------------------
+# SYSTEM-LEVEL COMMISSION #2 — Phase 2 (T2.1): the sentinel-keyed join
+# carve-out + the scope-keyed lookup (D-XR-2 / D1 / D-XR-15). ADDITIONS
+# ONLY: every prior-lane pin above stays unmodified and green.
+# ---------------------------------------------------------------------------
+
+
+class TestSystemRoomJoinCarveOut:
+    """The conjunct-3 carve-out admits ONE pair only: the SENTINEL
+    room AND agent_id == "ari" (D1). Everything else — a non-Ari
+    agent, agent_id=None, a LEGACY per-tree ari_room row, an
+    unresolvable root — keeps the byte-identical tree-scoped
+    refusal."""
+
+    @pytest.fixture
+    def global_room_id(self, repo: RoomRepository) -> str:
+        from daemon.repositories.room.models import (
+            SYSTEM_ROOM_KIND_ARI,
+            SYSTEM_ROOM_TREE_SCOPE_ID,
+        )
+
+        return repo.create_room(
+            name="ari-room",
+            tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_member_name="system",
+            owner_agent_id="ari",
+            system_kind=SYSTEM_ROOM_KIND_ARI,
+        )["room"]["room_id"]
+
+    @staticmethod
+    def _tree_scoped_text(room_id: str, joiner_root: str, room_root: str) -> str:
+        return (
+            f"room join refused: joiner tree root {joiner_root!r} != "
+            f"room tree root {room_root!r} for room={room_id} (rooms "
+            f"are tree-scoped; cross-tree joins fail closed)"
+        )
+
+    def test_global_room_admits_cross_tree_ari(
+        self, engine, tree, global_room_id
+    ):
+        """THE carve-out: a cross-tree Ari is admitted against the
+        SENTINEL room (the one door the commission opens)."""
+        from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
+
+        out = validate_room_join(
+            engine,
+            room_id=global_room_id,
+            joiner_tree_root=tree["foreign_root"],
+            agent_id="ari",
+        )
+        assert out["room_id"] == global_room_id
+        assert out["tree_root_id"] == SYSTEM_ROOM_TREE_SCOPE_ID
+
+    def test_global_room_admits_same_tree_ari(self, engine, tree, global_room_id):
+        out = validate_room_join(
+            engine,
+            room_id=global_room_id,
+            joiner_tree_root=tree["root"],
+            agent_id="ari",
+        )
+        assert out["room_id"] == global_room_id
+
+    def test_global_room_refuses_non_ari_byte_identical_text(
+        self, engine, tree, global_room_id
+    ):
+        """agent_id="developer" ⇒ NO carve-out: the elif fires with the
+        BYTE-IDENTICAL tree-scoped text (the five-refusal taxonomy)."""
+        from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
+
+        with pytest.raises(RoomJoinCrossTreeError) as ei:
+            validate_room_join(
+                engine,
+                room_id=global_room_id,
+                joiner_tree_root=tree["foreign_root"],
+                agent_id="developer",
+            )
+        assert str(ei.value) == self._tree_scoped_text(
+            global_room_id, tree["foreign_root"], SYSTEM_ROOM_TREE_SCOPE_ID
+        )
+
+    def test_global_room_agent_id_none_fails_closed(
+        self, engine, tree, global_room_id
+    ):
+        """agent_id=None ⇒ NO carve-out (fail-closed): the same
+        byte-identical tree-scoped refusal."""
+        from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
+
+        with pytest.raises(RoomJoinCrossTreeError) as ei:
+            validate_room_join(
+                engine,
+                room_id=global_room_id,
+                joiner_tree_root=tree["root"],
+                agent_id=None,
+            )
+        assert str(ei.value) == self._tree_scoped_text(
+            global_room_id, tree["root"], SYSTEM_ROOM_TREE_SCOPE_ID
+        )
+
+    def test_global_room_refuses_unresolved_root_ari(
+        self, engine, global_room_id
+    ):
+        """The unresolvable-root posture is RETAINED inside the
+        carve-out: the system room waives tree scoping, not root
+        resolution."""
+        with pytest.raises(RoomJoinCrossTreeError) as ei:
+            validate_room_join(
+                engine,
+                room_id=global_room_id,
+                joiner_tree_root=None,
+                agent_id="ari",
+            )
+        assert "waives tree scoping, not root resolution" in str(ei.value)
+        assert "unresolved" in str(ei.value)
+
+    def test_non_ari_unresolved_root_keeps_tree_scoped_text(
+        self, engine, global_room_id
+    ):
+        """The non-Ari path's None-root refusal is the ORIGINAL text
+        (byte-identical), never the carve-out's."""
+        from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
+
+        with pytest.raises(RoomJoinCrossTreeError) as ei:
+            validate_room_join(
+                engine,
+                room_id=global_room_id,
+                joiner_tree_root=None,
+                agent_id="developer",
+            )
+        assert str(ei.value) == self._tree_scoped_text(
+            global_room_id, None, SYSTEM_ROOM_TREE_SCOPE_ID
+        )
+
+    def test_cross_tree_ari_cannot_join_legacy_room(
+        self, engine, repo, tree
+    ):
+        """W9 — the sentinel KEY (D1): a LEGACY per-tree ari_room row
+        is NOT carve-out-eligible, so a cross-tree Ari is REFUSED
+        against it with the byte-identical tree-scoped text (the
+        fail-closed intermediate state)."""
+        from daemon.repositories.room.models import SYSTEM_ROOM_KIND_ARI
+
+        legacy_id = repo.create_room(
+            name="ari-room",
+            tree_root_id=tree["root"],
+            owner_instance_id=tree["root"],
+            owner_member_name="lead",
+            system_kind=SYSTEM_ROOM_KIND_ARI,
+        )["room"]["room_id"]
+        with pytest.raises(RoomJoinCrossTreeError) as ei:
+            validate_room_join(
+                engine,
+                room_id=legacy_id,
+                joiner_tree_root=tree["foreign_root"],
+                agent_id="ari",
+            )
+        assert str(ei.value) == self._tree_scoped_text(
+            legacy_id, tree["foreign_root"], tree["root"]
+        )
+
+    def test_scope_keyed_lookup_ignores_legacy_row(self, repo, tree):
+        """W9 — the SCOPE-KEYED lookup (D-XR-15): a database whose only
+        ari_room row is a LEGACY per-tree row resolves to None — the
+        legacy room can never be adopted as (or read as) the global
+        room."""
+        from daemon.repositories.room.models import SYSTEM_ROOM_KIND_ARI
+
+        repo.create_room(
+            name="ari-room",
+            tree_root_id=tree["root"],
+            owner_instance_id=tree["root"],
+            owner_member_name="lead",
+            system_kind=SYSTEM_ROOM_KIND_ARI,
+        )
+        assert repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI) is None
+
+    def test_scope_keyed_lookup_finds_only_the_sentinel_room(
+        self, repo, tree
+    ):
+        """The positive control: the SENTINEL-owned room IS the lookup's
+        answer (kind + both sentinel conjuncts + active)."""
+        from daemon.repositories.room.models import (
+            SYSTEM_ROOM_KIND_ARI,
+            SYSTEM_ROOM_TREE_SCOPE_ID,
+        )
+
+        legacy_id = repo.create_room(
+            name="ari-room",
+            tree_root_id=tree["root"],
+            owner_instance_id=tree["root"],
+            owner_member_name="lead",
+            system_kind=SYSTEM_ROOM_KIND_ARI,
+        )["room"]["room_id"]
+        with pytest.raises(Exception):
+            # A SECOND ACTIVE ari_room row is unconstructible by
+            # DESIGN (the partial unique index, correction 3): the
+            # legacy row must CLOSE before the sentinel room can
+            # exist beside it.
+            repo.create_room(
+                name="ari-room",
+                tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+                owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+                owner_member_name="system",
+                owner_agent_id="ari",
+                system_kind=SYSTEM_ROOM_KIND_ARI,
+            )
+        repo.close_room(legacy_id, owner_instance_id=tree["root"])
+        global_id = repo.create_room(
+            name="ari-room",
+            tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_member_name="system",
+            owner_agent_id="ari",
+            system_kind=SYSTEM_ROOM_KIND_ARI,
+        )["room"]["room_id"]
+        found = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)
+        assert found is not None and found["room_id"] == global_id
+
+    def test_room_payload_carries_system_kind(self, engine, global_room_id):
+        """T2.11 — room_payload gains `system_kind` (the D4 gate reads
+        the kind from the payload dict via the ONE helper)."""
+        from daemon.repositories.room.models import SYSTEM_ROOM_KIND_ARI
+        from sqlmodel import Session as _S
+
+        from daemon.repositories.room.models import ChatRoom
+        from daemon.repositories.room.repository import room_payload
+
+        with _S(engine) as s:
+            room = s.get(ChatRoom, global_room_id)
+            payload = room_payload(room)
+        assert payload["system_kind"] == SYSTEM_ROOM_KIND_ARI
+
+
+class TestSystemRoomReadNarrowing:
+    """T2.6 / T2.7 — the read narrowing is SENTINEL-SCOPED: the global
+    room is members-only, and EVERY other room keeps the untouched
+    `_room_readable` predicate (active member ∪ owner-ancestry).
+
+    The two pins below are the drift alarm (W4): an UNSCOPED narrowing
+    (every room members-only) would break the owner-ancestry leg of a
+    NORMAL room — that is what makes the sentinel scope load-bearing
+    rather than cosmetic."""
+
+    @pytest.fixture
+    def global_room_id(self, repo: RoomRepository) -> str:
+        from daemon.repositories.room.models import (
+            SYSTEM_ROOM_KIND_ARI,
+            SYSTEM_ROOM_TREE_SCOPE_ID,
+        )
+
+        return repo.create_room(
+            name="ari-room",
+            tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_member_name="system",
+            owner_agent_id="ari",
+            system_kind=SYSTEM_ROOM_KIND_ARI,
+        )["room"]["room_id"]
+
+    def test_normal_room_owner_ancestry_read_is_unchanged(
+        self, engine, repo, tree, room_id
+    ):
+        """A NORMAL room: a pure-ancestry caller (NO membership row)
+        still reads it — the owner-ancestry conjunct is untouched."""
+        msgs = repo.list_messages(room_id, caller_instance_id=tree["root"])
+        assert len(msgs) == 0  # no messages, but the READ was admitted
+        with pytest.raises(Exception):
+            # a STRANGER (no membership, not in the chain) is refused
+            repo.list_messages(room_id, caller_instance_id="stranger-1")
+
+    def test_normal_room_stays_listable_via_ancestry(
+        self, engine, repo, tree, room_id
+    ):
+        """The LIST path (T2.7) — a normal room of an ANCESTOR stays
+        readable for a caller whose descendant set carries the owner."""
+        readable, truncated = repo.list_readable_rooms_for_caller(
+            tree["root"], descendant_ids={tree["owner"]}, limit=200
+        )
+        assert room_id in {r["room_id"] for r in readable}, readable
+        assert truncated is False
+
+    def test_global_room_is_members_only_in_the_list_path(
+        self, engine, repo, tree, global_room_id
+    ):
+        """The global room: the owner-ancestry conjunct grants NOTHING
+        (the owner is the sentinel, which has no Instance row) ⇒ only
+        an ACTIVE member sees it."""
+        readable, _ = repo.list_readable_rooms_for_caller(
+            tree["root"], descendant_ids=set(), limit=200
+        )
+        assert global_room_id not in {r["room_id"] for r in readable}, readable
+
+    def test_global_room_member_sees_it_in_the_list_path(
+        self, engine, repo, tree, global_room_id
+    ):
+        from tests.helpers.room_harness import join_member
+
+        join_member(engine, global_room_id, tree["root"], "ari-root")
+        readable, _ = repo.list_readable_rooms_for_caller(
+            tree["root"], descendant_ids=set(), limit=200
+        )
+        assert global_room_id in {r["room_id"] for r in readable}, readable
+
+    def test_global_room_read_is_refused_for_a_non_member(
+        self, engine, repo, tree, global_room_id
+    ):
+        """The per-room path (T2.6): a non-member is refused — the
+        global room is members-only."""
+        with pytest.raises(RoomNotFoundError):
+            repo.list_messages(global_room_id, caller_instance_id=tree["root"])
+
+    def test_global_room_read_is_granted_for_a_member(
+        self, engine, repo, tree, global_room_id
+    ):
+        from tests.helpers.room_harness import join_member
+
+        join_member(engine, global_room_id, tree["root"], "ari-root")
+        assert repo.list_messages(global_room_id, caller_instance_id=tree["root"]) == []
