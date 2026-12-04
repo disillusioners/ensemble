@@ -132,6 +132,8 @@ import daemon.repositories.source.models  # noqa: F401
 import daemon.repositories.task.models  # noqa: F401
 import daemon.repositories.view_passcodes.models  # noqa: F401
 
+from tests.helpers.pg_test_credentials import pg_test_password
+
 pytestmark = pytest.mark.postgres
 
 
@@ -208,7 +210,7 @@ def _pg_settings() -> dict[str, Any]:
         "port": int(os.environ.get("PG_TEST_PORT", "5432")),
         "db": os.environ.get("PG_TEST_DB", "ensemble_test"),
         "user": os.environ.get("PG_TEST_USER", "ensemble"),
-        "password": os.environ.get("PG_TEST_PASSWORD", "ensemble_dev"),
+        "password": pg_test_password(),
     }
 
 

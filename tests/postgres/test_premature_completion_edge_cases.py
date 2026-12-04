@@ -50,6 +50,7 @@ from daemon.repositories.instance.models import Instance, InstanceStatus
 from daemon.repositories.instance.repository import SQLModelInstanceRepository
 from daemon.repositories.job_queue import JobItem, JobRepository, AdmissionState
 from daemon.repositories.message_queue.repository import SQLModelMessageQueueRepository
+from tests.helpers.pg_test_credentials import pg_test_password
 import pytest
 
 
@@ -92,7 +93,7 @@ def _pg_engine() -> Engine:
     pg_port = int(os.environ.get("PG_TEST_PORT", "5432"))
     pg_db = os.environ.get("PG_TEST_DB", "ensemble_test")
     pg_user = os.environ.get("PG_TEST_USER", "ensemble")
-    pg_password = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
+    pg_password = pg_test_password()
     url = f"postgresql+psycopg://{pg_user}:{pg_password}@{pg_host}:{pg_port}/{pg_db}"
     return create_engine(url, pool_pre_ping=True, future=True)
 

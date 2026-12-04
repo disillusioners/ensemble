@@ -52,6 +52,7 @@ from daemon.repositories.instance.repository import (
 from daemon.services.readiness import evaluate_queue_freshness, make_queue_probe
 from daemon.services.timestamps import now_utc_naive
 from daemon.repositories.task.models import TaskStatus, TaskType
+from tests.helpers.pg_test_credentials import pg_test_password
 
 # Mirror the conftest's PG_TEST_* resolution (same defaults) so the
 # factory-built engine and the conftest schema share coordinates.
@@ -59,8 +60,18 @@ PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
-PG_URL = f"postgresql+psycopg://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DB}"
+
+
+def _pg_url() -> str:
+    """The house PG_TEST_* DSN — the password comes from the canonical
+    helper (no committed default), resolved at the POINT OF USE so a
+    missing PG_TEST_PASSWORD surfaces at fixture setup, not at import.
+    """
+    return (
+        f"postgresql+psycopg://{PG_USER}:{pg_test_password()}"
+        f"@{PG_HOST}:{PG_PORT}/{PG_DB}"
+    )
+
 
 _ADVERSARIAL_TZ = "Asia/Ho_Chi_Minh"
 
@@ -88,7 +99,7 @@ def utc_frame(monkeypatch):
     for var in _PG_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
 
-    bootstrap = create_engine(PG_URL, pool_pre_ping=True)
+    bootstrap = create_engine(_pg_url(), pool_pre_ping=True)
     with bootstrap.connect() as conn:
         conn.execution_options(isolation_level="AUTOCOMMIT")
         conn.execute(
@@ -103,11 +114,11 @@ def utc_frame(monkeypatch):
             port=PG_PORT,
             db=PG_DB,
             user=PG_USER,
-            password=PG_PASSWORD,
+            password=pg_test_password(),
         ),
     )
 
-    restore = create_engine(PG_URL, pool_pre_ping=True)
+    restore = create_engine(_pg_url(), pool_pre_ping=True)
     with restore.connect() as conn:
         conn.execution_options(isolation_level="AUTOCOMMIT")
         conn.execute(text(f"ALTER DATABASE {PG_DB} RESET timezone"))
@@ -116,7 +127,7 @@ def utc_frame(monkeypatch):
 
 def _control_engine() -> Engine:
     """Engine WITHOUT the UTC session options — the pre-fix shape."""
-    return create_engine(PG_URL, pool_pre_ping=True)
+    return create_engine(_pg_url(), pool_pre_ping=True)
 
 
 def _clear_tasks(conn) -> None:

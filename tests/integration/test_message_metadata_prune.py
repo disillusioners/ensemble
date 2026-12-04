@@ -65,6 +65,7 @@ from tests.helpers.checkpoint_prune_pg import (
     evict_langgraph_mocks,
     restore_langgraph_mocks,
 )
+from tests.helpers.pg_test_credentials import redact_pg_dsn
 
 
 # ── fixtures (binding-gate pattern: real PG, disposable DB per test) ──────────
@@ -90,7 +91,7 @@ async def _probe_pg_or_skip():
         await conn.close()
     except Exception as exc:  # noqa: BLE001
         pytest.skip(
-            f"T5.19 prune test SKIPPED — PostgreSQL not available at {ADMIN_DSN} "
+            f"T5.19 prune test SKIPPED — PostgreSQL not available at {redact_pg_dsn(ADMIN_DSN)} "
             f"({type(exc).__name__}: {exc}). A skip is NOT green for the T5.19 "
             "merge precondition: start PostgreSQL and re-run "
             "tests/integration/test_message_metadata_prune.py."

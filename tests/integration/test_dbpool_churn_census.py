@@ -84,6 +84,7 @@ from sqlmodel import Session as SQLModelSession
 from daemon.ensemble_config import EnsembleConfig, PostgresConfig
 from daemon.repositories.factory import create_postgres_engine
 from daemon.services.readiness import MANAGER_POOL_CONFIGURED_CAPACITY
+from tests.helpers.pg_test_credentials import pg_test_password
 
 pytestmark = [pytest.mark.integration]
 
@@ -94,7 +95,6 @@ _PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 _PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-_PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -164,7 +164,7 @@ class _ScratchDb:
         self.name = f"dbpool_churn_{uuid.uuid4().hex[:12]}"
         self.run_start = datetime.now(timezone.utc)
         self.maintenance = create_engine(
-            f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+            f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
             f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}",
             pool_pre_ping=True,
             future=True,
@@ -180,7 +180,7 @@ class _ScratchDb:
                     port=_PG_PORT,
                     db=self.name,
                     user=_PG_USER,
-                    password=_PG_PASSWORD,
+                    password=pg_test_password(),
                 ),
             )
         )
@@ -209,7 +209,7 @@ class _ScratchDb:
 def scratch_db():
     """The owned scratch database — or a skip when PG is unreachable."""
     probe = create_engine(
-        f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+        f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
         f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}",
         pool_pre_ping=True,
         future=True,

@@ -85,6 +85,7 @@ from tests.helpers.checkpoint_prune_pg import (
     evict_langgraph_mocks,
     restore_langgraph_mocks,
 )
+from tests.helpers.pg_test_credentials import redact_pg_dsn
 
 
 @pytest.fixture(autouse=True)
@@ -130,7 +131,7 @@ async def _probe_pg_or_skip():
         await conn.close()
     except Exception as exc:  # noqa: BLE001
         pytest.skip(
-            f"BINDING GATE SKIPPED — PostgreSQL not available at {ADMIN_DSN} "
+            f"BINDING GATE SKIPPED — PostgreSQL not available at {redact_pg_dsn(ADMIN_DSN)} "
             f"({type(exc).__name__}: {exc}). Do NOT merge PR4 on a skip: "
             "start PostgreSQL and re-run "
             "tests/integration/checkpoint_prune_real_saver.py."
