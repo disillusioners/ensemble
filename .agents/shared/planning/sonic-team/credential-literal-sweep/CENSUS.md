@@ -17,7 +17,7 @@ is useless. Every occurrence was classified by the GOVERNING NAME that carries i
 | Class | Rule | Action |
 |---|---|---|
 | PASSWORD | governing name is credential-ish (password/passwd/pwd/secret/token/credential/key/auth), OR the literal is the userinfo password of a URI (`scheme://user:LIT@host`), OR it is the value of a key named "password", OR a shell `${VAR:-LIT}` / `VAR=LIT` whose VAR is credential-ish, OR it is the tail of a DSN-defaults list (host:port/DB/USER/LIT), OR it is the second half of a user/password PAIR, OR a credential-headed pair | REDACT |
-| DB-NAME | governing name is db-ish (db/database/dsn/maint/scratch/schema), or the literal is a database identifier | LEAVE (not a secret) |
+| DB-NAME | governing name is db-ish (db/database/dsn/maint/scratch/schema), or the literal is a database identifier, or it is the abbreviated DATABASE@host form | LEAVE (not a secret) |
 | PROSE | descriptive text that does not state a password value | LEAVE |
 
 ## Whole-tree totals (measured, not estimated)
@@ -28,19 +28,10 @@ is useless. Every occurrence was classified by the GOVERNING NAME that carries i
 | Whole-token occurrences | 2466 |
 | Whole-token occurrences (the token alone) | 1991 |
 | Lines with the whole-token literal | 1895 |
-| **PASSWORD-position lines (THE REDACTION SET)** | **188** |
-| **Files to touch** | **122** |
+| **PASSWORD-position lines (THE REDACTION SET)** | **189** |
+| **Files to touch** | **123** |
 
-### The 188 password-position lines by zone
-
-| Zone | Lines |
-|---|---|
-| LIVE-CODE/TEST — python | 93 |
-| EVIDENCE/DOC — planning + legacy | 47 |
-| EVIDENCE/DOC — tester RESULTS/EVIDENCE/LESSONS | 45 |
-| LIVE-OTHER — config / docs / harness | 3 |
-
-### The 188 lines by module
+### The 189 password-position lines by module
 
 | Module | Files | Lines |
 |---|---|---|
@@ -49,7 +40,7 @@ is useless. Every occurrence was classified by the GOVERNING NAME that carries i
 | M3-py-misc-sites | 14 | 24 |
 | M4-shell-packs | 27 | 40 |
 | M5-live-config | 3 | 4 |
-| M6-evidence-planning | 30 | 47 |
+| M6-evidence-planning | 31 | 48 |
 | M7-evidence-tester | 22 | 37 |
 | M8-scan-gate | 1 | 8 |
 
@@ -149,7 +140,7 @@ is useless. Every occurrence was classified by the GOVERNING NAME that carries i
 | `docker-compose.test.yml` | 22, 31 |
 | `docs/investigations/checkpoint_migration_reference.py` | 130 |
 
-### M6-evidence-planning — 30 files, 47 lines
+### M6-evidence-planning — 31 files, 48 lines
 
 | File | Lines |
 |---|---|
@@ -163,6 +154,7 @@ is useless. Every occurrence was classified by the GOVERNING NAME that carries i
 | `.agents/shared/planning/langgraph-checkpoint-perf-v2/phase3-results.md` | 6 |
 | `.agents/shared/planning/langgraph-checkpoint-perf-v2/phase4-results.md` | 6 |
 | `.agents/shared/planning/langgraph-checkpoint-perf-v2/phase5-perf-results.md` | 6 |
+| `.agents/shared/planning/langgraph-checkpoint-perf-v2/phase5-seq-index-decision.md` | 205 |
 | `.agents/shared/planning/mcps-gateway-interop/research-bringup-tests.md` | 129 |
 | `.agents/shared/planning/metrics-unification/fe-t1-build/phase9-evidence.md` | 23, 26 |
 | `.agents/shared/planning/metrics-unification/fe-t1-build/plan-overview.md` | 431, 434 |
@@ -223,6 +215,7 @@ is useless. Every occurrence was classified by the GOVERNING NAME that carries i
 |---|---|
 | `scripts/upgrade/boot_smoke.sh:225` `ensemble_<dev>_app` | a ROLE name (PGUSER), already env-driven; a role name is not credential material |
 | the token as a DATABASE name | a database name is not a secret; the sweep removes credential material, not identifiers |
+| the abbreviated `ensemble_<dev>@127.0.0.1` form | in this repo that is DATABASE@host, not password@host |
 | `ensemble_prod`, `ensemble_prod_test`, `ensemble_<dev>_test_only`, `ensemble_<dev>_scratch` | distinct role/database names, not the credential literal |
 | the `FORBIDDEN_DB_NAMES` set in the PG family conftest | a deny-list of database names |
 | `data/postgres/ensemble_<dev>.db` | a SQLITE FILE PATH whose file name derives from the db name — a detector false-positive trap |
@@ -236,4 +229,12 @@ exclusion protects nothing when the excluded files live in the same PUBLIC repo 
 verification log is exactly as readable as one in source. Audit-trail integrity is preserved by
 masking the credential VALUE in place (the verdict, timestamp, command shape and counts all stay);
 the record is not falsified, the secret is removed.
+
+## OUT OF SCOPE — reported, not silently absorbed
+
+Other password-SHAPED literals exist in the tree (e.g. `testpw`, `PGPASSWORD=ensemble`, and the
+synthetic planted values of the secret-scrubber suite such as `hunter2` / `s3cr3t`). They are a
+DIFFERENT credential class and are NOT part of this literal-scoped commission; the planted values
+are the secret-scrubber suite's own test INPUTS, so removing them would break the tests that prove
+the scrubber works. They are reported to the leader as a separate finding, not swept silently.
 
