@@ -1,0 +1,539 @@
+"""Pre-image parity + tx-safety pins for ``ens_db_repair_execute`` (fix1).
+
+Four groups, mirroring the fix1 commission (branch
+``sonic/fix1-ens-db-returning``):
+
+* **(i) parity** — the SAME DML statement driven through the tool as a
+  dry-run AND as a commit must invoke the SAME pre-image helper
+  (:func:`daemon.tools.ens_db_tools._capture_pre_image_sqlite_safe`) on
+  BOTH paths (the commit path called it; the dry-run previously never
+  did — why a preview passed while the commit died).
+* **(ii) tx-usable** — a PG-abort-semantics stub session (a failed
+  execute marks the tx ABORTED; every later statement would raise
+  ``InFailedSqlTransaction`` until a rollback) shows the helper's
+  failure path uses ``begin_nested()`` (SAVEPOINT), rolls back to it,
+  returns ``None``, logs a WARNING, and leaves the outer tx usable.
+* **(iii) parse** — a TRAILING ``RETURNING`` clause is NOT captured
+  into the WHERE predicate: ``UPDATE t SET x=1 WHERE id=2 RETURNING *``
+  builds the shadow SELECT ``SELECT * FROM t WHERE id=1 LIMIT 100`` —
+  never ``... WHERE id=1 RETURNING * LIMIT 100`` (PG rejects
+  ``RETURNING`` inside a plain SELECT). A ``RETURNING`` token inside a
+  quoted literal is left alone.
+* **(iv) preview** — the dry-run output carries an honest
+  ``PRE-IMAGE:`` line (``N row(s) captured`` / ``unavailable`` + why);
+  ``None`` (capture failed/unparsed) is never reported as ``0 rows``.
+
+Engine: file-backed SQLite at ``tmp_path`` (WAL + busy_timeout),
+mirroring ``test_ens_db_repair_idempotent.py`` — the pins are
+engine-portable and run on SQLite BY DEFAULT. No live-DB contact:
+``ENSEMBLE_TEST_PG_URL`` is never consulted here.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.pool import NullPool
+from sqlmodel import Session, SQLModel
+
+import daemon.tools.ens_db_tools as ens_db_tools
+from daemon.repositories.ens_db.models import RepairLog
+from daemon.tools.ens_db_tools import (
+    _capture_pre_image_sqlite_safe,
+    create_ens_db_tools,
+)
+
+
+# ── fixtures / helpers ───────────────────────────────────────────────────
+
+
+def _sqlite_engine(tmp_path: Path) -> Engine:
+    """File-backed SQLite engine (tmp_path + NullPool + WAL + busy_timeout)."""
+    db_path = tmp_path / "ens_db_preimg_parity.db"
+    eng = create_engine(
+        f"sqlite:///{db_path}",
+        poolclass=NullPool,
+        connect_args={"check_same_thread": False},
+    )
+
+    @event.listens_for(eng, "connect")
+    def _set_pragma(dbapi_conn, connection_record):  # noqa: ANN001
+        cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=10000")
+        cursor.close()
+
+    return eng
+
+
+@pytest.fixture
+def engine(tmp_path: Path) -> Engine:
+    """Repair-capable SQLite engine: ``repair_log`` + fixture table
+    ``preimg_t`` seeded with two rows."""
+    eng = _sqlite_engine(tmp_path)
+    # The commit-path audit write is fail-closed and needs repair_log.
+    SQLModel.metadata.create_all(eng, tables=[RepairLog.__table__])
+    with eng.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE preimg_t ("
+            "id INTEGER PRIMARY KEY, n INTEGER, note TEXT)"
+        ))
+        conn.execute(text(
+            "INSERT INTO preimg_t (id, n, note) VALUES (1, 10, 'keep')"
+        ))
+        conn.execute(text(
+            "INSERT INTO preimg_t (id, n, note) VALUES (2, 20, 'drop-me')"
+        ))
+    try:
+        yield eng
+    finally:
+        eng.dispose()
+
+
+def _manager_with(engine: Engine) -> MagicMock:
+    mgr = MagicMock()
+    mgr.engine = engine
+    return mgr
+
+
+def _repair_tool(engine: Engine) -> Any:
+    """Build the 4-tool surface exactly like the idempotent suite."""
+    tools = create_ens_db_tools(_manager_with(engine), "inst-parity", agent_id="maintenancer")
+    return next(t for t in tools if t.name == "ens_db_repair_execute")
+
+
+def _extract_nonce(output: str) -> str | None:
+    for line in output.splitlines():
+        if line.startswith("CONFIRM NONCE:"):
+            return line.split(":", 1)[1].strip().split()[0]
+    return None
+
+
+class _SqlRecordingSession(Session):
+    """Session that records the SQL text of every execute (parse pins)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.executed_sql: list[str] = []
+
+    def execute(self, statement: Any, *args: Any, **kwargs: Any):  # noqa: ANN002, ANN003
+        self.executed_sql.append(str(statement))
+        return super().execute(statement, *args, **kwargs)
+
+
+# ── (ii) stubs — PG abort semantics ──────────────────────────────────────
+
+
+class _UndefinedTable(Exception):
+    """PG 42P01 stand-in (``relation "preimg_t" does not exist``)."""
+
+
+class _InFailedSqlTransaction(Exception):
+    """PG 25P02 stand-in (``current transaction is aborted``)."""
+
+
+class _StubResult:
+    """Minimal ``Result`` stand-in for :func:`_rows_to_dicts`."""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self._rows = rows
+
+    def keys(self) -> list[str]:
+        return list(self._rows[0].keys()) if self._rows else []
+
+    def mappings(self) -> list[dict[str, Any]]:
+        return self._rows
+
+
+class _StubSavepoint:
+    """``SessionTransaction`` stand-in: rollback = ROLLBACK TO SAVEPOINT."""
+
+    def __init__(self, session: "_PgAbortStubSession") -> None:
+        self._session = session
+        self.released = False
+
+    def commit(self) -> None:
+        self.released = True
+
+    def rollback(self) -> None:
+        # ROLLBACK TO SAVEPOINT restores tx usability on PG.
+        self._session.savepoint_rolled_back = True
+        self._session.aborted = False
+
+
+class _PgAbortStubSession:
+    """PG-abort-semantics session stub.
+
+    * The FIRST ``execute`` (``fail_next``) raises and marks the whole
+      tx ABORTED — exactly PG's behavior after a failed statement:
+      every later statement raises ``InFailedSqlTransaction`` until a
+      rollback (savepoint or full) restores it.
+    * ``begin_nested()`` returns a savepoint whose ``rollback()`` clears
+      the aborted flag (ROLLBACK TO SAVEPOINT semantics).
+    """
+
+    def __init__(self) -> None:
+        self.aborted = False
+        self.fail_next = True
+        self.begin_nested_calls = 0
+        self.savepoint_rolled_back = False
+        self.executed: list[str] = []
+        self.shadow_rows: list[dict[str, Any]] = [{"id": 1, "n": 10}]
+
+    def begin_nested(self) -> _StubSavepoint:
+        self.begin_nested_calls += 1
+        return _StubSavepoint(self)
+
+    def execute(self, statement: Any) -> _StubResult:
+        sql_text = str(statement)
+        self.executed.append(sql_text)
+        if self.aborted:
+            raise _InFailedSqlTransaction(
+                "InFailedSqlTransaction: current transaction is aborted, "
+                "commands ignored until end of transaction block"
+            )
+        if self.fail_next:
+            self.fail_next = False
+            self.aborted = True  # PG marks the whole tx aborted on error
+            raise _UndefinedTable(
+                'UndefinedTable: relation "preimg_t" does not exist'
+            )
+        return _StubResult(self.shadow_rows)
+
+
+class _NoSavepointSession:
+    """Session whose ``begin_nested`` raises (driver without savepoints).
+
+    Pins the fail-open-to-None leg: the capture is skipped with a
+    WARNING and the shadow SELECT is never executed.
+    """
+
+    def __init__(self) -> None:
+        self.executed: list[str] = []
+
+    def begin_nested(self) -> Any:
+        raise NotImplementedError("savepoints not supported by this driver")
+
+    def execute(self, statement: Any) -> _StubResult:
+        self.executed.append(str(statement))
+        return _StubResult([{"id": 1}])
+
+
+# ── (i) parity — same statement, helper on both paths ────────────────────
+
+
+class TestParityHelperInvokedOnBothPaths:
+    """The commit path and the dry-run path must BOTH exercise
+    :func:`_capture_pre_image_sqlite_safe` for the same statement.
+
+    Plantable mutation: remove the helper call from the dry-run DML
+    branch (the pre-fix1 shape) ⇒ the dry-run leg of the parity pin REDs.
+    """
+
+    @pytest.mark.asyncio
+    async def test_same_statement_invokes_helper_on_dry_run_and_commit(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repair_tool = _repair_tool(engine)
+        sql = "UPDATE preimg_t SET n = 42 WHERE id = 1 RETURNING id"
+
+        calls: list[tuple[str, str]] = []
+        phase = {"name": ""}
+        real = ens_db_tools._capture_pre_image_sqlite_safe
+
+        def _spy(session: Any, sql_arg: str, eng: Engine) -> Any:
+            calls.append((phase["name"], sql_arg))
+            return real(session, sql_arg, eng)
+
+        monkeypatch.setattr(
+            ens_db_tools, "_capture_pre_image_sqlite_safe", _spy
+        )
+
+        # Leg A — dry-run: the helper MUST be invoked on the same sql.
+        phase["name"] = "dry-run"
+        out_dry = await repair_tool.ainvoke({
+            "sql": sql,
+            "target_label": "preimg_t:returning",
+            "dry_run": True,
+        })
+        assert calls == [("dry-run", sql)], calls
+        assert "PRE-IMAGE:" in out_dry, out_dry
+        assert "1 row(s) captured" in out_dry, out_dry
+
+        nonce = _extract_nonce(out_dry)
+        assert nonce is not None, out_dry
+
+        # Leg B — commit: the SAME statement invokes the helper again.
+        calls.clear()
+        phase["name"] = "commit"
+        out_commit = await repair_tool.ainvoke({
+            "sql": sql,
+            "target_label": "preimg_t:returning",
+            "confirm": True,
+            "nonce": nonce,
+            "dry_run": False,
+        })
+        assert calls == [("commit", sql)], calls
+        assert "REPAIR COMMITTED" in out_commit, out_commit
+
+    @pytest.mark.asyncio
+    async def test_ddl_paths_never_invoke_the_helper(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Scope pin: the pre-image helper stays DML-only (the DDL
+        dry-run branch and the DDL commit path must not touch it)."""
+        repair_tool = _repair_tool(engine)
+
+        calls: list[tuple[str, str]] = []
+
+        def _spy(session: Any, sql_arg: str, eng: Engine) -> Any:  # pragma: no cover
+            calls.append(("unexpected", sql_arg))
+            pytest.fail("pre-image helper invoked on a DDL statement")
+
+        monkeypatch.setattr(
+            ens_db_tools, "_capture_pre_image_sqlite_safe", _spy
+        )
+
+        out = await repair_tool.ainvoke({
+            "sql": "CREATE TABLE IF NOT EXISTS preimg_ddl_probe (id INTEGER PRIMARY KEY)",
+            "target_label": "preimg_ddl_probe:create",
+            "dry_run": True,
+        })
+        assert calls == [], calls
+        assert "DRY-RUN DDL EXECUTED" in out, out
+
+
+# ── (ii) tx-usable — savepoint guard ─────────────────────────────────────
+
+
+class TestTxSafetySavepoint:
+    """A failed shadow SELECT must NOT poison the caller's transaction.
+
+    Plantable mutation: drop the ``begin_nested()`` guard (the pre-fix1
+    bare-execute shape) ⇒ the savepoint pins RED (the stub stays aborted
+    and the next execute raises ``InFailedSqlTransaction``).
+    """
+
+    def test_failed_shadow_select_uses_savepoint_and_leaves_tx_usable(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        stub = _PgAbortStubSession()
+        # ``engine`` is unused by the helper body — None asserts it stays
+        # that way (the capture must ride the session's tx, not a new one).
+        with caplog.at_level(logging.WARNING, logger="daemon.tools.ens_db_tools"):
+            result = _capture_pre_image_sqlite_safe(
+                stub,
+                "UPDATE preimg_t SET n = 42 WHERE id = 1 RETURNING id",
+                None,  # type: ignore[arg-type]
+            )
+
+        # Best-effort contract: the capture failure returns None.
+        assert result is None
+        # The guard was used: exactly one savepoint, rolled back.
+        assert stub.begin_nested_calls == 1
+        assert stub.savepoint_rolled_back is True
+        # The failure is surfaced in the log — no silent swallow.
+        assert "pre-image shadow SELECT failed" in caplog.text, caplog.text
+        # The OUTER tx is usable again: the real UPDATE (the commit
+        # path's L1116 statement) does NOT raise InFailedSqlTransaction.
+        result2 = stub.execute(text("UPDATE preimg_t SET n = 42 WHERE id = 1"))
+        assert isinstance(result2, _StubResult)
+        assert "UPDATE preimg_t" in stub.executed[-1]
+        assert stub.aborted is False
+
+    def test_pg_abort_semantics_control(self) -> None:
+        """Control leg — WHY the savepoint guard matters: without a
+        rollback, the stub's tx stays ABORTED and the next statement
+        dies with the 25P02 class (the pre-fix1 failure shape on PG)."""
+        stub = _PgAbortStubSession()
+        stub.fail_next = True
+        with pytest.raises(_UndefinedTable):
+            stub.execute(text("SELECT * FROM preimg_t WHERE id = 1"))
+        assert stub.aborted is True
+        with pytest.raises(_InFailedSqlTransaction):
+            stub.execute(text("UPDATE preimg_t SET n = 42 WHERE id = 1"))
+
+    def test_begin_nested_unavailable_degrades_to_none_with_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        stub = _NoSavepointSession()
+        with caplog.at_level(logging.WARNING, logger="daemon.tools.ens_db_tools"):
+            result = _capture_pre_image_sqlite_safe(
+                stub,
+                "UPDATE preimg_t SET n = 42 WHERE id = 1",
+                None,  # type: ignore[arg-type]
+            )
+        assert result is None
+        # The shadow SELECT was never executed — the skip happened at
+        # the savepoint step.
+        assert stub.executed == []
+        assert "begin_nested" in caplog.text, caplog.text
+
+
+# ── (iii) parse — trailing RETURNING not in WHERE ────────────────────────
+
+
+class TestParseTrailingReturning:
+    """The shadow SELECT's WHERE must stop at a trailing RETURNING.
+
+    Plantable mutation: revert to the pre-fix1 WHERE regex
+    (``\\bWHERE\\b(.*?)(?:;|$)`` swallowing ``RETURNING *``) ⇒ every pin
+    in this class REDs — the recorded shadow SELECT carries the
+    ``RETURNING`` clause and (on a real session) fails.
+
+    Table-name case note: the shadow SELECT's table comes from the
+    PRE-EXISTING verb parse, which extracts it from ``sql.upper()``
+    — so the pinned text carries ``PREIMG_T``. That case folding is
+    pre-existing, correct on PG (unquoted identifiers fold to
+    lowercase) and on SQLite (ASCII identifiers are case-insensitive
+    — the capture itself executes and returns rows). Only the table
+    name is uppercased: the WHERE tail is captured from the ORIGINAL
+    statement text and keeps its case.
+    """
+
+    def test_update_returning_not_captured_into_where(self, engine: Engine) -> None:
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(
+                session,
+                "UPDATE preimg_t SET n = 5 WHERE id = 1 RETURNING id, n",
+                engine,
+            )
+        # The capture SUCCEEDS (pre-fix1 it built an invalid SELECT and
+        # returned None) with exactly the pre-image row.
+        assert rows is not None, rows
+        assert len(rows) == 1
+        assert rows[0]["id"] == 1
+        assert rows[0]["n"] == 10
+        # The shadow SELECT text: WHERE stops at RETURNING, LIMIT kept
+        # (table uppercased by the pre-existing verb parse — see the
+        # class docstring).
+        assert session.executed_sql == [
+            "SELECT * FROM PREIMG_T WHERE id = 1 LIMIT 100"
+        ], session.executed_sql
+
+    def test_delete_from_returning_with_semicolon(self, engine: Engine) -> None:
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(
+                session,
+                "DELETE FROM preimg_t WHERE note = 'drop-me' RETURNING id;",
+                engine,
+            )
+        assert rows is not None and len(rows) == 1
+        assert rows[0]["note"] == "drop-me"
+        assert session.executed_sql == [
+            "SELECT * FROM PREIMG_T WHERE note = 'drop-me' LIMIT 100"
+        ], session.executed_sql
+
+    def test_no_where_with_returning_scans_table_only(self, engine: Engine) -> None:
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(
+                session,
+                "UPDATE preimg_t SET n = 7 RETURNING id",
+                engine,
+            )
+        assert rows is not None and len(rows) == 2
+        assert session.executed_sql == [
+            "SELECT * FROM PREIMG_T LIMIT 100"
+        ], session.executed_sql
+
+    def test_returning_inside_quoted_literal_is_left_alone(self, engine: Engine) -> None:
+        """A ``RETURNING`` token inside a string literal is NOT treated
+        as the trailing clause (quote-parity heuristic)."""
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(
+                session,
+                "UPDATE preimg_t SET n = 9 WHERE note = 'returning soon' RETURNING id",
+                engine,
+            )
+        assert rows is not None and rows == [], rows  # captured EMPTY match — not None
+        assert session.executed_sql == [
+            "SELECT * FROM PREIMG_T WHERE note = 'returning soon' LIMIT 100"
+        ], session.executed_sql
+
+    def test_plain_update_without_returning_unchanged(self, engine: Engine) -> None:
+        """Baseline (pre-existing shape) must not regress: a plain
+        UPDATE with a WHERE and no RETURNING captures as before."""
+        with _SqlRecordingSession(engine) as session:
+            rows = _capture_pre_image_sqlite_safe(
+                session,
+                "UPDATE preimg_t SET n = 11 WHERE id = 2",
+                engine,
+            )
+        assert rows is not None and len(rows) == 1
+        assert rows[0]["id"] == 2
+        assert session.executed_sql == [
+            "SELECT * FROM PREIMG_T WHERE id = 2 LIMIT 100"
+        ], session.executed_sql
+
+
+# ── (iv) preview — honest PRE-IMAGE line in dry-run output ───────────────
+
+
+class TestPreviewCarriesPreImageLine:
+    """The dry-run output must report the pre-image capture outcome.
+
+    Plantable mutation: make the dry-run pass silently (no
+    ``PRE-IMAGE:`` line) or conflate ``None`` with ``[]`` ⇒ RED.
+    """
+
+    @pytest.mark.asyncio
+    async def test_dry_run_reports_captured_rows(self, engine: Engine) -> None:
+        repair_tool = _repair_tool(engine)
+        out = await repair_tool.ainvoke({
+            "sql": "UPDATE preimg_t SET n = 42 WHERE id = 1 RETURNING id",
+            "target_label": "preimg_t:returning",
+            "dry_run": True,
+        })
+        assert "PRE-IMAGE: 1 row(s) captured" in out, out
+        # None is not []: the captured line must not be the unavailable one.
+        assert "PRE-IMAGE: unavailable" not in out, out
+        # The DML preview itself still runs and the nonce is minted.
+        assert "DRY-RUN DML EXECUTED" in out, out
+        assert "CONFIRM NONCE:" in out, out
+
+    @pytest.mark.asyncio
+    async def test_dry_run_reports_unavailable_when_parse_finds_no_table(
+        self, engine: Engine
+    ) -> None:
+        """INSERT has no UPDATE/DELETE-FROM table to parse → the helper
+        returns None → the preview must SAY unavailable (not 0 rows),
+        while the statement preview itself still runs."""
+        repair_tool = _repair_tool(engine)
+        out = await repair_tool.ainvoke({
+            "sql": (
+                "INSERT INTO preimg_t (id, n, note) VALUES (3, 30, 'c') "
+                "ON CONFLICT (id) DO NOTHING"
+            ),
+            "target_label": "preimg_t:insert",
+            "dry_run": True,
+        })
+        assert "PRE-IMAGE: unavailable" in out, out
+        assert "PRE-IMAGE: 0 row(s) captured" not in out, out
+        assert "DRY-RUN DML EXECUTED" in out, out
+        assert "CONFIRM NONCE:" in out, out
+
+    @pytest.mark.asyncio
+    async def test_dry_run_survives_failed_shadow_select(
+        self, engine: Engine
+    ) -> None:
+        """A shadow SELECT that fails at preview time (missing table)
+        must not poison the dry-run tx: the PRE-IMAGE line reports
+        unavailable and the DML preview leg still completes with its
+        own honest failure line."""
+        repair_tool = _repair_tool(engine)
+        out = await repair_tool.ainvoke({
+            "sql": "UPDATE preimg_missing_t SET n = 1 WHERE id = 1",
+            "target_label": "preimg_missing_t:update",
+            "dry_run": True,
+        })
+        assert "PRE-IMAGE: unavailable" in out, out
+        assert "PRE-IMAGE: 0 row(s) captured" not in out, out
+        assert "DRY-RUN DML FAILED" in out, out
+        # The dry-run as a whole still completes (nonce minted).
+        assert "CONFIRM NONCE:" in out, out
