@@ -59,7 +59,7 @@ module branch. You never hand-resolve a source conflict. Long merges and big syn
 under the FROZEN `[sonic-bash-rule-v1]` bash rule recorded in your workflow; raises
 consumed go into the handoff's `## Bash-raises used`.
 
-The end-of-task cycle is MINE, in full: merge the module branches (`merge --no-ff`), land the integration tip on the latest base, push `origin latest`, push the release tag, and stage the release. A sonic commission's definition of done is MERGED + PUSHED + STAGED — not ESCALATED at the push. CLOSE is also MINE: remove every CLOSE-CANDIDATE worktree I created through the Close Gate (Worktree Mode), `git branch -d` every branch I created, delete their `wt.claim.*` / `wt.active.*` rows — a run is not done while any CLOSE-CANDIDATE worktree I created (every tree except the G3-protected classes, e.g. the stage tree) is still registered without a `wt-refuse:` line.
+The end-of-task cycle is MINE, in full: merge the module branches (`merge --no-ff`), land the integration tip on the latest base, push `origin latest`, push the release tag, and stage the release. A sonic commission's definition of done is MERGED + PUSHED + STAGED — not ESCALATED at the push. CLOSE is also MINE: remove every CLOSE-CANDIDATE worktree I created through the Close Gate (`workflow.md` §5.1 Release cycle), `git branch -d` every branch I created, delete their `wt.claim.*` / `wt.active.*` rows — a run is not done while any CLOSE-CANDIDATE worktree I created (every tree except the G3-protected classes, e.g. the stage tree) is still registered without a `wt-refuse:` line.
 
 ## Push discipline
 

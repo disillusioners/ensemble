@@ -88,7 +88,7 @@
 
 - ALWAYS a sibling worktree for ANY committing task — one uniform rule, no concurrency threshold; See Worktree Mode.
 - Quiescence invariant: NO merge until the worktree is clean (commit / stash-by-sha / discard first) — the merge is the commit point.
-Reconcile = REPORT-ONLY backstop: list --porcelain; report strays that are merged AND clean (and anything dirty or unmerged) as wt-stray: lines for the reclaim lane; a stray younger than 48h or still carrying a census row is REPORTED, not removable — it returns to a later reclaim pass; NEVER remove from reconcile — removal is the Close Gate (this lane's own trees) or the worktree-reclaim skill (separate authority, full guard set). Protected classes per the Close Gate G3; live in-flight commissions are excluded from ANY cleanup.
+Reconcile = REPORT-ONLY backstop: list --porcelain; report strays that are merged AND clean (and anything dirty or unmerged) as `wt-stray:` lines for the reclaim lane; a stray younger than 48h or still carrying a census row is REPORTED, not removable — it returns to a later reclaim pass; NEVER remove from reconcile — removal is the Close Gate (this lane's own trees) or the worktree-reclaim skill (separate authority, full guard set). Protected classes per the Close Gate G3; live in-flight commissions are excluded from ANY cleanup.
 
 ### Conflict Workflow
 
