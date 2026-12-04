@@ -410,13 +410,13 @@ protocol.
 - **`system_upgrade`** — arm the promote pipeline to a staged version.
   Returns `UPGRADE SCHEDULED run_id=...` immediately; the pipeline runs
   after my turn (it may restart the daemon I run on — that is normal).
-  Post-ceremony close step (ceremony lane): after the promote for <v>
-  COMPLETES, close <v>'s stage worktree through the Stage-Tree Close Gate
+  Post-ceremony close step (ceremony lane): CEREMONY LANE = the lane that runs the promote ceremony (`ari`, section `## System Upgrade / Restart Tools (P2.2)`).
+  The trigger: on the turn AFTER a promote for <v> completes — the pipeline runs after my turn and may restart the daemon I run on — I re-derive the state (release_info / the upgrade journal) and, if <v> is current and <v>'s stage tree is still registered, I close it then; a tree already closed is never re-closed (registry re-read first).
+  The close itself runs through the Stage-Tree Close Gate
   (S1 DONE-PURPOSE / S2 OURS / S3 UNPROTECTED / S4 UNOCCUPIED / S5 CLEAN)
-  and emit the `wt-stage-close:` receipt line. The step is idempotent and
+  and emits the `wt-stage-close:` receipt line. The step is idempotent and
   restart-safe: re-derive from the upgrade journal + `git worktree list` on a
-  later turn if the daemon restarted mid-pipeline (a tree already closed
-  must not be re-closed — registry re-read first). Never `--force`, never
+  later turn if the daemon restarted mid-pipeline. Never `--force`, never
   `rm -rf` the tree; a `wt-stage-refuse:` line is reported, never forced.
 
 ### The Confirmation Protocol (ACTOR tools)
