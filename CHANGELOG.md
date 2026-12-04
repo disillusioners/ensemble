@@ -5,6 +5,15 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.19] — 2026-12-04
+
+### Fixed — pytest basetemp hygiene: the per-session scratch-root tap is closed at source (commission `pytest-basetemp-tap`)
+
+- **Every pytest session is pinned off the shared numbered-root path.** A new repo-root `conftest.py` pins each session's basetemp under a per-worktree `.pytest-scratch/` root with a per-session subdir; xdist workers inherit per-worker subdirs; an explicit `--basetemp`/`PYTEST_ADDOPTS` always wins. No session can mint `/tmp/pytest-of-<user>/pytest-N` any more.
+- **The two structural bypass sites are pinned explicitly** — `tests/test_upgrade_overhaul_all.sh` (`--noconftest`) and `scripts/conformance/run.sh` (`--confcutdir=tests/conformance`), each under its own per-run `mktemp -d` root.
+- **Bounded retention.** `scripts/pytest_scratch.py sweep` keeps the newest-3 dead + every live session dir (PID-aware via `/proc`; it never touches pytest's own numbered roots).
+- **Docs.** The scratch-hygiene rule is now in the three tester recipe bodies (`blast-radius-leg`, `whole-tree-base-proven-diff`, `regression-ab-partition-run`) and in the house pytest entry-point docs (`docs/development.md`, `README.md`).
+
 ## [v0.32.18] — 2026-12-04
 
 ### Fixed — ens_db_repair_execute DML pre-image parity + tx safety (commission `fix1-ens-db-returning`, merge slot 1)
