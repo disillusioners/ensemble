@@ -63,7 +63,41 @@
 # killed by a signal) FAILS PHASE 1 -- "0 roots" from a dead run is not a
 # pass.
 #
-# USAGE: scripts/pytest_basetemp_proof.sh [worktree-dir] [--workers N] [--dry-run]
+# THE VEHICLE (--vehicle, default: packs).  MEASURED FACTS ON THIS HOST:
+#   * the UNSCOPED suite collects 43,850 tests (g7 pack ignored);
+#   * the house's EFFECTIVE default is 4,988, because
+#     tests/packs/g7_unique_index_smoke_test.py calls sys.exit(0) at IMPORT
+#     time and ABORTS collection mid-way (not merely a 1-error report);
+#   * at -n auto the unscoped suite dies (roving worker "Fatal Python error:
+#     Segmentation fault" + RAM-guard kill) and at -n 4 it dies too;
+#     it CANNOT be the default proof vehicle;
+#   * the HOUSE SHARD PACKS work perfectly: test/packs/ab/
+#     unit_root_a_b_unit_test.sh ran 1,765 tests in 52s at -n auto,
+#     COMPLETED, and minted exactly 1 sandbox root pre-fix.  The leader's
+#     own 24->24 proof was a PACK run.
+#   So the default vehicle is the 7 house AB unit shard packs (the bulk of
+#   tests/unit's 31,762 nodes), run TWICE (round 1, round 2).  Each pack
+#   child inherits PYTEST_DEBUG_TEMPROOT=$SANDBOX; the packs do NOT run
+#   run_tests_scrubbed.sh, so the real /tmp/pytest-of-nea is never written
+#   by them.
+#
+# COMPLETION RULE (the vehicle differs, the rule does not): a pack that
+# produced a pytest SUMMARY line counts as COMPLETED even when it prints
+# "RESULT: FAIL" -- pre-existing failures on this host (live-daemon/DB
+# dependent tests) are NOT the proof's concern, the proof asserts ROOTS, not
+# greenness.  A pack that TIMES OUT (rc 124) or yields NO summary line
+# counts as NOT completed -> the round is incomplete -> PHASE 1 FAILS.  The
+# pack's own rc/RESULT line is NOT the completion criterion.
+#
+# SESSION LEDGER: the sweep keeps only the newest-3 dead + the live session
+# dirs, so the ON-DISK session-dir count hovers at ~4.  The harness keeps
+# an in-memory ledger of the DISTINCT session dir names it observes
+# (newest-by-mtime after each pack) and reports SESSIONS_OBSERVED (expect
+# 14 for 7 packs x 2 rounds) -- the "many sessions ran, ZERO roots grew"
+# shape.
+#
+# USAGE: scripts/pytest_basetemp_proof.sh [worktree-dir] [--vehicle packs|pytest]
+#        [--workers N] [--scope PATH] [--dry-run]
 #   exit 0 = PROOF PASS, 1 = PROOF FAIL, 2 = fence failure
 # ---------------------------------------------------------------------------
 # NOTE: no `set -e` on purpose -- a failing pytest run must be RECORDED, not
@@ -99,12 +133,15 @@ die()  { printf 'FENCE: FAIL %s\n' "$*" >&2; exit 2; }
 
 usage() {
   cat <<EOF
-usage: $SCRIPT_NAME [worktree-dir] [--workers N] [--dry-run]
+usage: $SCRIPT_NAME [worktree-dir] [--vehicle packs|pytest] [--workers N] [--scope PATH] [--dry-run]
 
   worktree-dir   clean git worktree to prove (default: cwd)
-  --workers N    xdist workers for the PHASE 1 suite runs (default: 4).
-                 -n auto is NOT the default on purpose: this host has 11 GB
-                 RAM and the RAM guard kills the tree with 16 workers.
+  --vehicle       packs (default): the 7 house AB unit shard packs, TWICE.
+                  pytest: the whole-suite pytest command, TWICE (as built).
+  --workers N    xdist workers for the PYTEST vehicle (default: 4).  -n auto
+                 is NOT the default on purpose: this host has 11 GB RAM and
+                 the RAM guard kills the tree with 16 workers.
+  --scope PATH   optional path argument for the pytest vehicle (scoped run).
   --dry-run      print the plan + fence verdicts; run NOTHING (no mktemp,
                  no pytest, no sweep, no writes of any kind)
 
@@ -132,9 +169,21 @@ trap cleanup EXIT INT TERM
 WORKERS=4            # default: this host has 11 GB RAM and the RAM guard
                      # kills the tree when the suite runs with -n auto (16
                      # workers); 4 is the measured-safe default.
+VEHICLE="packs"      # packs (default) | pytest
+SCOPE=""             # optional path argument for the pytest vehicle
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
+    --vehicle)
+      [ $# -ge 2 ] || die "--vehicle needs a value (packs|pytest)"
+      VEHICLE="$2"; shift 2 ;;
+    --vehicle=*)
+      VEHICLE="${1#--vehicle=}"; shift ;;
+    --scope)
+      [ $# -ge 2 ] || die "--scope needs a path"
+      SCOPE="$2"; shift 2 ;;
+    --scope=*)
+      SCOPE="${1#--scope=}"; shift ;;
     --workers)
       [ $# -ge 2 ] || die "--workers needs a value"
       WORKERS="$2"; shift 2 ;;
@@ -147,6 +196,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+case "$VEHICLE" in
+  packs|pytest) : ;;
+  *) die "--vehicle must be 'packs' or 'pytest' (got: '$VEHICLE')" ;;
+esac
 case "$WORKERS" in
   ''|*[!0-9]*) die "--workers must be a positive integer (got: '$WORKERS')" ;;
 esac
@@ -247,10 +300,20 @@ else
 fi
 say "workers: $WORKERS"
 
-# The EXACT PHASE 1 command, printed everywhere it is used.  -n auto is NOT
-# used: on this host (11 GB RAM) the RAM guard kills the tree with 16
-# workers, so the worker count is a parameter (default 4).
-PYTEST_CMD="uv run --frozen --no-sync --no-config python3 -m pytest -n ${WORKERS} -q --continue-on-collection-errors --ignore=tests/packs/g7_unique_index_smoke_test.py"
+# The EXACT PHASE 1 pytest command (the pytest vehicle), printed everywhere
+# it is used.  -n auto is NOT used: on this host (11 GB RAM) the RAM guard
+# kills the tree with 16 workers, so the worker count is a parameter
+# (default 4).
+PYTEST_CMD=(uv run --frozen --no-sync --no-config python3 -m pytest
+            -n "$WORKERS" -q --continue-on-collection-errors
+            --ignore=tests/packs/g7_unique_index_smoke_test.py)
+[ -n "$SCOPE" ] && PYTEST_CMD+=("$SCOPE")
+print_cmd() {
+  local prefix="$1"; shift
+  printf '%s' "$prefix"
+  printf ' %q' "$@"
+  printf '\n'
+}
 
 if [ "$DRY_RUN" = 1 ]; then
   say ""
@@ -258,20 +321,31 @@ if [ "$DRY_RUN" = 1 ]; then
   say ""
   say "PLAN:"
   say "  PHASE 0  count numbered roots + du -sh under $REAL_ROOT (read-only, informational)"
-  say "  PHASE 1  SANDBOX=\$(mktemp -d); run the suite TWICE with"
-  say "             PYTEST_DEBUG_TEMPROOT=\$SANDBOX, timing each run; after EACH run"
-  say "             assert 0 numbered roots under \$SANDBOX (find -maxdepth 2 -name 'pytest-[0-9]*')"
-  say "             and that the suite really ran (a COMPLETED run with collected > 0;"
-  say "             a killed/crashed run is a FAIL, never a pass);"
-  say "             after both runs assert exactly 2 <worktree>/.pytest-scratch/session-* dirs"
-  say "           cmd: PYTEST_DEBUG_TEMPROOT=\$SANDBOX $PYTEST_CMD"
-  say "  PHASE 2  CONTROL: CS=\$(mktemp -d); PYTEST_DEBUG_TEMPROOT=\$CS/troot \$PY -m pytest -q \\"
+  if [ "$VEHICLE" = "packs" ]; then
+    say "  PHASE 1  VEHICLE=packs -- the 7 house AB unit shard packs, TWICE (round 1, round 2)."
+    say "           SANDBOX=\$(mktemp -d); each pack child inherits PYTEST_DEBUG_TEMPROOT=\$SANDBOX;"
+    say "           after EACH pack assert 0 numbered roots under \$SANDBOX, record its pytest"
+    say "           summary line (node counts) + duration, and require a COMPLETED pack"
+    say "           (a summary line; rc 124 / no summary line = NOT completed = FAIL)."
+    say "           keep an in-memory ledger of DISTINCT session dir names -> SESSIONS_OBSERVED"
+    say "           (expect 14 for 7 packs x 2 rounds; the on-disk count hovers at ~4)."
+    say "           cmds: test/packs/ab/unit_root_{a_b,c_e,f_l,m_o,p_r,s,t_z}_unit_test.sh"
+  else
+    say "  PHASE 1  VEHICLE=pytest -- the whole-suite command, TWICE, with"
+    say "             PYTEST_DEBUG_TEMPROOT=\$SANDBOX, timing each run; after EACH run"
+    say "             assert 0 numbered roots under \$SANDBOX (find -maxdepth 2 -name 'pytest-[0-9]*')"
+    say "             and that the suite really ran (a COMPLETED run with collected > 0;"
+    say "             a killed/crashed run is a FAIL, never a pass);"
+    say "             after both runs assert exactly 2 <worktree>/.pytest-scratch/session-* dirs"
+    print_cmd "           cmd: PYTEST_DEBUG_TEMPROOT=\$SANDBOX" "${PYTEST_CMD[@]}"
+  fi
+  say "  PHASE 2  CONTROL: CS=\$(mktemp -d); PYTEST_DEBUG_TEMPROOT=\$CS/troot \$PY_EXEC -m pytest -q \\"
   say "             -p no:cacheprovider --noconftest --rootdir=\$CS \$CS/test_control.py"
   say "           assert >= 1 numbered root under \$CS/troot (the tap IS detectable)"
   say "  PHASE 3  SWEEP: SW=\$(mktemp -d); 6 fake session-* dirs (staggered mtimes;"
   say "             5 provably-dead pids, 1 live pid); plant \$SW/pytest-999 and an"
   say "             OUTSIDE canary; run:"
-  say "           cmd: \$PY scripts/pytest_scratch.py sweep --root \"\$SW\" --keep 3"
+  say "           cmd: \$PY_EXEC scripts/pytest_scratch.py sweep --root \"\$SW\" --keep 3"
   say "           assert live kept, newest-3 dead kept, older dead deleted,"
   say "                  pytest-999 untouched, canary untouched"
   say "  PHASE 4  re-count $REAL_ROOT; assert the count did NOT decrease (informational delta)"
@@ -310,7 +384,14 @@ count_roots() {
 # The scratch root the root conftest.py mints its session dirs into:
 # $ENSEMBLE_PYTEST_SCRATCH_ROOT when set, else <worktree>/.pytest-scratch
 # (conftest.py: _scratch_root()).
-SCRATCH_ROOT="${ENSEMBLE_PYTEST_SCRATCH_ROOT:-$WORKTREE/.pytest-scratch}"
+# The house packs SCRUB every ENSEMBLE_* variable before running pytest
+# (test/packs/ab/*: the live-DB fence), so under the packs vehicle the
+# effective scratch root is ALWAYS <worktree>/.pytest-scratch.
+if [ "$VEHICLE" = "packs" ]; then
+  SCRATCH_ROOT="$WORKTREE/.pytest-scratch"
+else
+  SCRATCH_ROOT="${ENSEMBLE_PYTEST_SCRATCH_ROOT:-$WORKTREE/.pytest-scratch}"
+fi
 
 # count_session_dirs <scratch-root> -- number of session-* dirs
 count_session_dirs() {
@@ -410,88 +491,210 @@ SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/pbt-proof-sandbox.XXXXXX")" || die "mktemp
 note "PHASE1 sandbox: $SANDBOX (pre-created: pytest does not create PYTEST_DEBUG_TEMPROOT's parent)"
 
 PHASE1_OK=1
-RUN_INDEX=0
 SESSIONS_BEFORE="$(count_session_dirs "$SCRATCH_ROOT")"
 note "PHASE1 scratch root: $SCRATCH_ROOT (session dirs before the proof: $SESSIONS_BEFORE)"
-for RUN_INDEX in 1 2; do
-  LOG="$SANDBOX/pytest-run${RUN_INDEX}.log"
-  START="$(date +%s.%N 2>/dev/null || date +%s)"
-  # --continue-on-collection-errors is ADDED to the briefed command on
-  # purpose: tests/e2e/test_context_injection_hybrid.py performs an
-  # import-time HTTP GET to localhost:8079, so with the daemon DOWN the
-  # whole session is INTERRUPTED at collection ("1 error during
-  # collection") and NOT A SINGLE TEST RUNS.  Without the flag the
-  # "collected > 0" assertion would fail for a reason that has nothing to
-  # do with the tap (a false negative that hides the measurement).  The
-  # flag does not touch the ROOT measurement -- PHASE 1 asserts on the
-  # numbered roots under the sandbox -- it only keeps the rest of the
-  # suite alive so the run is a real measurement.
-  say "PHASE1-RUN${RUN_INDEX}-CMD: PYTEST_DEBUG_TEMPROOT=$SANDBOX $PYTEST_CMD"
-  ( cd "$WORKTREE" && PYTEST_DEBUG_TEMPROOT="$SANDBOX" \
-      uv run --frozen --no-sync --no-config \
-      python3 -m pytest -n "$WORKERS" -q --continue-on-collection-errors \
-      --ignore=tests/packs/g7_unique_index_smoke_test.py ) >"$LOG" 2>&1
-  PYTEST_RC=$?
-  END="$(date +%s.%N 2>/dev/null || date +%s)"
-  ELAPSED="$(awk -v a="$START" -v b="$END" 'BEGIN { printf "%.1f", (b - a) }' 2>/dev/null)"
-  [ -n "$ELAPSED" ] || ELAPSED="unknown"
+note "PHASE1 vehicle: $VEHICLE"
 
-  ROOTS="$(count_roots "$SANDBOX" 2)"
-  SESSIONS="$(count_session_dirs "$SCRATCH_ROOT")"
-  parse_summary "$LOG"
+# in-memory ledger of the DISTINCT session dir names observed (the sweep
+# keeps only the newest-3 dead + the live ones, so the ON-DISK count hovers
+# at ~4 and cannot be used as the session counter)
+declare -A SESSION_LEDGER 2>/dev/null || true
+declare -A SESSION_BASELINE 2>/dev/null || true
+ledger_sessions() {
+  local root="$1" line name
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    name="${line#* }"
+    [ -n "$name" ] || continue
+    SESSION_LEDGER["$name"]=1
+  done < <(find "$root" -maxdepth 1 -name 'session-*' -type d -printf '%T@ %f\n' 2>/dev/null | sort -rn)
+}
+# the dirs that already existed when the proof started are NOT counted as
+# proof sessions (another lane may have used this worktree before us)
+seed_baseline() {
+  local name
+  for name in "${!SESSION_LEDGER[@]}"; do SESSION_BASELINE["$name"]=1; done
+}
+sessions_observed() {
+  local n=0 name
+  for name in "${!SESSION_LEDGER[@]}"; do
+    case "${SESSION_BASELINE[$name]:-}" in
+      1) continue ;;
+    esac
+    n=$((n + 1))
+  done
+  printf '%s' "$n"
+}
+ledger_sessions "$SCRATCH_ROOT"
+seed_baseline
 
-  # --- did the suite actually COMPLETE? ------------------------------------
-  # A killed/crashed run (RAM-guard SIGTERM/SIGKILL, a worker segfault, an
-  # INTERNALERROR) leaves NO summary line.  Such a run MUST NOT be read as
-  # "0 roots = pass": the measurement never happened.  pytest's exit codes
-  # (pytest.main): 0 ok, 1 tests failed, 2 INTERRUPTED, 3 INTERNALERROR,
-  # 4 USAGEERROR, 5 no tests collected, >=128 killed by a signal.
-  COMPLETED=1
-  INCOMPLETE_REASON=""
-  if [ "$SUMMARY_FOUND" != "1" ]; then
-    COMPLETED=0
-    INCOMPLETE_REASON="no pytest summary line in the output"
-  fi
-  case "$PYTEST_RC" in
-    0|1) : ;;
-    2) COMPLETED=0; INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }pytest exit 2 (INTERRUPTED)" ;;
-    3) COMPLETED=0; INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }pytest exit 3 (INTERNALERROR)" ;;
-    4) COMPLETED=0; INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }pytest exit 4 (USAGEERROR)" ;;
-    5) COMPLETED=0; INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }pytest exit 5 (no tests collected)" ;;
-    *) if [ "$PYTEST_RC" -ge 128 ] 2>/dev/null; then
-         COMPLETED=0
-         INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }pytest killed by signal (exit $PYTEST_RC)"
-       fi ;;
-  esac
+if [ "$VEHICLE" = "packs" ]; then
+  # -------------------------------------------------------------------------
+  # VEHICLE: packs -- the 7 house AB unit shard packs, TWICE (round 1, round 2)
+  # -------------------------------------------------------------------------
+  PACK_DIR_REL="test/packs/ab"
+  PACKS="unit_root_a_b unit_root_c_e unit_root_f_l unit_root_m_o unit_root_p_r unit_root_s unit_root_t_z"
+  PACK_TIMEOUT="${PBT_PROOF_PACK_TIMEOUT:-600}"
+  COMPLETED_PACKS=0
+  TOTAL_PACKS=0
+  ROUND=0
+  for ROUND in 1 2; do
+    for pack in $PACKS; do
+      TOTAL_PACKS=$((TOTAL_PACKS + 1))
+      script="$WORKTREE/$PACK_DIR_REL/${pack}_unit_test.sh"
+      if [ ! -x "$script" ]; then
+        fail "PHASE1" "house pack script missing or not executable: $script"
+        PHASE1_OK=0
+        continue
+      fi
+      LOG="$SANDBOX/pack-${pack}-round${ROUND}.log"
+      START="$(date +%s.%N 2>/dev/null || date +%s)"
+      print_cmd "PHASE1-PACK-r${ROUND}-${pack}-CMD: PYTEST_DEBUG_TEMPROOT=$SANDBOX" "$script"
+      ( cd "$WORKTREE" && PYTEST_DEBUG_TEMPROOT="$SANDBOX" \
+          timeout "$PACK_TIMEOUT" "$script" ) >"$LOG" 2>&1
+      PACK_RC=$?
+      END="$(date +%s.%N 2>/dev/null || date +%s)"
+      ELAPSED="$(awk -v a="$START" -v b="$END" 'BEGIN { printf "%.1f", (b - a) }' 2>/dev/null)"
+      [ -n "$ELAPSED" ] || ELAPSED="unknown"
 
-  say "PHASE1-RUN${RUN_INDEX}: roots_under_sandbox=$ROOTS collected=$SUM_COLLECTED passed=$SUM_PASSED failed=$SUM_FAILED errors=$SUM_ERRORS skipped=$SUM_SKIPPED xfailed=$SUM_XFAILED xpassed=$SUM_XPASSED deselected=$SUM_DESELECTED pytest_duration=$SUM_DURATION wall_s=$ELAPSED pytest_rc=$PYTEST_RC completed=$COMPLETED session_dirs=$SESSIONS log=$LOG"
+      ROOTS="$(count_roots "$SANDBOX" 2)"
+      parse_summary "$LOG"
+      ledger_sessions "$SCRATCH_ROOT"
 
-  if [ "$COMPLETED" != "1" ]; then
-    fail "PHASE1-RUN${RUN_INDEX}" "suite did not complete -- killed or crashed ($INCOMPLETE_REASON); root counts are not a pass"
+      # --- COMPLETION RULE --------------------------------------------------
+      # A pack that produced a pytest SUMMARY line counts as COMPLETED even
+      # when it prints "RESULT: FAIL" (pre-existing live-daemon/DB failures
+      # are not the proof's concern -- the proof asserts ROOTS, not
+      # greenness).  A pack that TIMED OUT (rc 124) or produced NO summary
+      # line counts as NOT completed -> the round is incomplete -> PHASE 1
+      # FAILS.  The pack's own rc/RESULT line is NOT the criterion.
+      COMPLETED=1
+      INCOMPLETE_REASON=""
+      if [ "$PACK_RC" = "124" ]; then
+        COMPLETED=0
+        INCOMPLETE_REASON="pack timed out (rc 124)"
+      fi
+      if [ "$SUMMARY_FOUND" != "1" ]; then
+        COMPLETED=0
+        INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }no pytest summary line in the pack output"
+      fi
+      if [ "$COMPLETED" = "1" ]; then
+        COMPLETED_PACKS=$((COMPLETED_PACKS + 1))
+      fi
+      SESSIONS_ON_DISK="$(count_session_dirs "$SCRATCH_ROOT")"
+      say "PHASE1-PACK-r${ROUND}-${pack}: roots_under_sandbox=$ROOTS collected=$SUM_COLLECTED passed=$SUM_PASSED failed=$SUM_FAILED errors=$SUM_ERRORS skipped=$SUM_SKIPPED xfailed=$SUM_XFAILED deselected=$SUM_DESELECTED pytest_duration=$SUM_DURATION wall_s=$ELAPSED pack_rc=$PACK_RC completed=$COMPLETED sessions_on_disk=$SESSIONS_ON_DISK sessions_observed=$(sessions_observed) log=$LOG"
+
+      if [ "$ROOTS" != "0" ]; then
+        fail "PHASE1-PACK-r${ROUND}-${pack}" "the sandbox gained $ROOTS numbered root(s) -- the tap is OPEN (the caller's PYTEST_DEBUG_TEMPROOT was honoured)"
+        PHASE1_OK=0
+      fi
+      if [ "$COMPLETED" != "1" ]; then
+        fail "PHASE1-PACK-r${ROUND}-${pack}" "pack did not complete ($INCOMPLETE_REASON); a partial run is never a pass"
+        PHASE1_OK=0
+        say "    tail of $LOG:"
+        tail -n 30 "$LOG" 2>/dev/null | sed 's/^/    | /'
+      fi
+      if [ "${SUM_COLLECTED:-0}" -le 0 ] 2>/dev/null; then
+        fail "PHASE1-PACK-r${ROUND}-${pack}" "the pack ran no tests (collected=0 from the pytest summary; see $LOG)"
+        PHASE1_OK=0
+      fi
+    done
+  done
+
+  SESSIONS_OBSERVED="$(sessions_observed)"
+  SESSIONS_TOTAL="$(count_session_dirs "$SCRATCH_ROOT")"
+  say "PHASE1-SESSIONS: distinct_session_dirs_observed=$SESSIONS_OBSERVED expected=$TOTAL_PACKS on_disk=$SESSIONS_TOTAL (the sweep keeps only the newest-3 dead + the live ones, so the on-disk count hovers at ~4)"
+  if [ "${SESSIONS_OBSERVED:-0}" -lt "$COMPLETED_PACKS" ] 2>/dev/null; then
+    fail "PHASE1" "only $SESSIONS_OBSERVED distinct session dirs were observed for $COMPLETED_PACKS completed pack runs -- the closure did not mint one session dir per session"
     PHASE1_OK=0
-    say "    tail of $LOG:"
-    tail -n 30 "$LOG" 2>/dev/null | sed 's/^/    | /'
   fi
-  if [ "$ROOTS" != "0" ]; then
-    fail "PHASE1-RUN${RUN_INDEX}" "the sandbox gained $ROOTS numbered root(s) -- the tap is OPEN (the caller's PYTEST_DEBUG_TEMPROOT was honoured)"
-    PHASE1_OK=0
+  if [ "$PHASE1_OK" = 1 ]; then
+    ok "PHASE1" "$TOTAL_PACKS house pack runs gained ZERO numbered roots under the sandbox; $COMPLETED_PACKS completed; $SESSIONS_OBSERVED distinct session dirs observed"
   fi
-  if [ "${SUM_COLLECTED:-0}" -le 0 ] 2>/dev/null; then
-    fail "PHASE1-RUN${RUN_INDEX}" "the suite did not run (collected=0 from the pytest summary; see $LOG)"
-    PHASE1_OK=0
-  fi
-  if [ "$PYTEST_RC" -ne 0 ] 2>/dev/null; then
-    note "PHASE1-RUN${RUN_INDEX}: pytest exited $PYTEST_RC -- recorded, NOT a proof failure on its own (failing tests are not root assertions)"
-  fi
-done
-
-SESSIONS_TOTAL="$(count_session_dirs "$SCRATCH_ROOT")"
-SESSIONS_DELTA=$((SESSIONS_TOTAL - SESSIONS_BEFORE))
-if [ "$SESSIONS_DELTA" != "2" ]; then
-  fail "PHASE1" "expected ONE new session-* dir per run (2 in total for 2 runs) under $SCRATCH_ROOT, but the count went $SESSIONS_BEFORE -> $SESSIONS_TOTAL (delta $SESSIONS_DELTA)"
-  PHASE1_OK=0
 else
-  ok "PHASE1" "two hermetic suite runs gained ZERO numbered roots under the sandbox; one session dir per run under $SCRATCH_ROOT (delta +2, absolute $SESSIONS_TOTAL); both runs COMPLETED with collected>0"
+  # -------------------------------------------------------------------------
+  # VEHICLE: pytest -- the whole-suite pytest command, TWICE (as built)
+  # -------------------------------------------------------------------------
+  RUN_INDEX=0
+  for RUN_INDEX in 1 2; do
+    LOG="$SANDBOX/pytest-run${RUN_INDEX}.log"
+    START="$(date +%s.%N 2>/dev/null || date +%s)"
+    # --continue-on-collection-errors is ADDED to the briefed command on
+    # purpose: tests/e2e/test_context_injection_hybrid.py performs an
+    # import-time HTTP GET to localhost:8079, so with the daemon DOWN the
+    # whole session is INTERRUPTED at collection ("1 error during
+    # collection") and NOT A SINGLE TEST RUNS.  Without the flag the
+    # "collected > 0" assertion would fail for a reason that has nothing to
+    # do with the tap (a false negative that hides the measurement).  The
+    # flag does not touch the ROOT measurement -- PHASE 1 asserts on the
+    # numbered roots under the sandbox -- it only keeps the rest of the
+    # suite alive so the run is a real measurement.
+    print_cmd "PHASE1-RUN${RUN_INDEX}-CMD: PYTEST_DEBUG_TEMPROOT=$SANDBOX" "${PYTEST_CMD[@]}"
+    ( cd "$WORKTREE" && PYTEST_DEBUG_TEMPROOT="$SANDBOX" \
+        "${PYTEST_CMD[@]}" ) >"$LOG" 2>&1
+    PYTEST_RC=$?
+    END="$(date +%s.%N 2>/dev/null || date +%s)"
+    ELAPSED="$(awk -v a="$START" -v b="$END" 'BEGIN { printf "%.1f", (b - a) }' 2>/dev/null)"
+    [ -n "$ELAPSED" ] || ELAPSED="unknown"
+
+    ROOTS="$(count_roots "$SANDBOX" 2)"
+    SESSIONS="$(count_session_dirs "$SCRATCH_ROOT")"
+    parse_summary "$LOG"
+    ledger_sessions "$SCRATCH_ROOT"
+
+    # --- did the suite actually COMPLETE? ------------------------------------
+    # A killed/crashed run (RAM-guard SIGTERM/SIGKILL, a worker segfault, an
+    # INTERNALERROR) leaves NO summary line.  Such a run MUST NOT be read as
+    # "0 roots = pass": the measurement never happened.  pytest's exit codes
+    # (pytest.main): 0 ok, 1 tests failed, 2 INTERRUPTED, 3 INTERNALERROR,
+    # 4 USAGEERROR, 5 no tests collected, >=128 killed by a signal.
+    COMPLETED=1
+    INCOMPLETE_REASON=""
+    if [ "$SUMMARY_FOUND" != "1" ]; then
+      COMPLETED=0
+      INCOMPLETE_REASON="no pytest summary line in the output"
+    fi
+    case "$PYTEST_RC" in
+      0|1) : ;;
+      2) COMPLETED=0; INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }pytest exit 2 (INTERRUPTED)" ;;
+      3) COMPLETED=0; INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }pytest exit 3 (INTERNALERROR)" ;;
+      4) COMPLETED=0; INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }pytest exit 4 (USAGEERROR)" ;;
+      5) COMPLETED=0; INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }pytest exit 5 (no tests collected)" ;;
+      *) if [ "$PYTEST_RC" -ge 128 ] 2>/dev/null; then
+           COMPLETED=0
+           INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }pytest killed by signal (exit $PYTEST_RC)"
+         fi ;;
+    esac
+
+    say "PHASE1-RUN${RUN_INDEX}: roots_under_sandbox=$ROOTS collected=$SUM_COLLECTED passed=$SUM_PASSED failed=$SUM_FAILED errors=$SUM_ERRORS skipped=$SUM_SKIPPED xfailed=$SUM_XFAILED xpassed=$SUM_XPASSED deselected=$SUM_DESELECTED pytest_duration=$SUM_DURATION wall_s=$ELAPSED pytest_rc=$PYTEST_RC completed=$COMPLETED session_dirs=$SESSIONS log=$LOG"
+
+    if [ "$COMPLETED" != "1" ]; then
+      fail "PHASE1-RUN${RUN_INDEX}" "suite did not complete -- killed or crashed ($INCOMPLETE_REASON); root counts are not a pass"
+      PHASE1_OK=0
+      say "    tail of $LOG:"
+      tail -n 30 "$LOG" 2>/dev/null | sed 's/^/    | /'
+    fi
+    if [ "$ROOTS" != "0" ]; then
+      fail "PHASE1-RUN${RUN_INDEX}" "the sandbox gained $ROOTS numbered root(s) -- the tap is OPEN (the caller's PYTEST_DEBUG_TEMPROOT was honoured)"
+      PHASE1_OK=0
+    fi
+    if [ "${SUM_COLLECTED:-0}" -le 0 ] 2>/dev/null; then
+      fail "PHASE1-RUN${RUN_INDEX}" "the suite did not run (collected=0 from the pytest summary; see $LOG)"
+      PHASE1_OK=0
+    fi
+    if [ "$PYTEST_RC" -ne 0 ] 2>/dev/null; then
+      note "PHASE1-RUN${RUN_INDEX}: pytest exited $PYTEST_RC -- recorded, NOT a proof failure on its own (failing tests are not root assertions)"
+    fi
+  done
+
+  SESSIONS_TOTAL="$(count_session_dirs "$SCRATCH_ROOT")"
+  SESSIONS_DELTA=$((SESSIONS_TOTAL - SESSIONS_BEFORE))
+  if [ "$SESSIONS_DELTA" != "2" ]; then
+    fail "PHASE1" "expected ONE new session-* dir per run (2 in total for 2 runs) under $SCRATCH_ROOT, but the count went $SESSIONS_BEFORE -> $SESSIONS_TOTAL (delta $SESSIONS_DELTA)"
+    PHASE1_OK=0
+  else
+    ok "PHASE1" "two hermetic suite runs gained ZERO numbered roots under the sandbox; one session dir per run under $SCRATCH_ROOT (delta +2, absolute $SESSIONS_TOTAL); both runs COMPLETED with collected>0"
+  fi
 fi
 fi
 
