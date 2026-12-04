@@ -102,7 +102,7 @@ LOG_TAG="${LOG_TAG:-upgrade}"
 # REV + FLOOR to the merge commit per the stamp's own D6-8 cadence (the
 # pair travels together — daemon/tools/upgrade_tools.py
 # PIPELINE_SCRIPTS_FLOOR_COMMIT carries the SAME sha).
-PIPELINE_SCRIPTS_REV=d9f68466d0f8d97b3d76e62bad195f780986cb9b
+PIPELINE_SCRIPTS_REV=b03b761d17997f29d84d71cdf0bf06eddc95fa89
 
 # ── _numeric_knob <NAME> <raw-value> <default> — A5 (code council, 2026-10-30)
 # The budget knobs below are consumed in ARITHMETIC (`$(( now + BUDGET ))`)

@@ -7,12 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v0.32.19] — 2026-12-04
 
-### Fixed — pytest basetemp hygiene: the per-session scratch-root tap is closed at source (commission `pytest-basetemp-tap`)
+### Fixed — ens_db_repair_execute pre-image capture, review finding 1 (re-dispatch #1; commission `fix1-ens-db-r2`, re-dispatch slot 1)
 
-- **Every pytest session is pinned off the shared numbered-root path.** A new repo-root `conftest.py` pins each session's basetemp under a per-worktree `.pytest-scratch/` root with a per-session subdir; xdist workers inherit per-worker subdirs; an explicit `--basetemp`/`PYTEST_ADDOPTS` always wins. No session can mint `/tmp/pytest-of-<user>/pytest-N` any more.
-- **The two structural bypass sites are pinned explicitly** — `tests/test_upgrade_overhaul_all.sh` (`--noconftest`) and `scripts/conformance/run.sh` (`--confcutdir=tests/conformance`), each under its own per-run `mktemp -d` root.
-- **Bounded retention.** `scripts/pytest_scratch.py sweep` keeps the newest-3 dead + every live session dir (PID-aware via `/proc`; it never touches pytest's own numbered roots).
-- **Docs.** The scratch-hygiene rule is now in the three tester recipe bodies (`blast-radius-leg`, `whole-tree-base-proven-diff`, `regression-ab-partition-run`) and in the house pytest entry-point docs (`docs/development.md`, `README.md`).
+- **Shadow SELECT LIMIT immune to a comment-bearing WHERE tail (`daemon/tools/ens_db_tools.py`).** A WHERE tail carrying a same-line `--` or `/* … */` comment could swallow the LIMIT (the builder emitted one line), leaving the shadow SELECT UNBOUNDED and materialising every matching row; the tail is now comment-stripped (quote-aware; an unterminated `/*` truncates the tail) and the LIMIT sits on its OWN line in both builder branches; the helper docstring no longer promises every mis-detection "degrades to a failed shadow SELECT" (a dollar-quoted mis-detection now yields a BOUNDED-but-different row set — documented). Pins: `tests/unit/tools/test_ens_db_pre_image_parity.py` 13 → 17 nodes.
+
+### Tests — the DEC-5 close-out gate artifacts are now IN the tree
+
+- **Mutation pack + registry row + tester results.** `test/packs/ens_db_pre_image_mutation_sonic_test.sh` (mutation pack: M-A/M-B/M-C on a scratch copy, byte-identical restore) registered in `.agents/tester/PACKS.md`, plus `.agents/tester/RESULTS/sonic-dec5-closeout-fixes-results.md`. Re-run on the re-dispatch merged tree (recorded in the registry row): **RESULT PASS** — baseline 17 passed; M-A 9F/8P; M-B 2F/15P; M-C 4F/13P; each restored to 17 passed.
+
+### Docs — the disk-cleanup-fence plan home (commission `fix2-disk-docs-r2`, re-dispatch slot 2)
+
+- **Re-measured §0 census + archived post-flip message.** `FINALIZE-RUNBOOK.md` re-measures the §0 census with as-of markers (commit-scoped vs MACHINE state), and the POST-FLIP envelope message TEXT is archived as committed evidence (`.agents/shared/planning/disk-cleanup-fence/evidence/post-flip-message-2026-12-04.txt`, body sha256 `0a8824ed06e13d68584f8c44f52764ac9eeb4c17ec12b2c949983a598ecb05e4`), so the L303/L304 byte-identity claim is self-evidencing.
 
 ## [v0.32.18] — 2026-12-04
 
