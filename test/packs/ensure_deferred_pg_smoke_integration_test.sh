@@ -208,6 +208,7 @@ tests — the DB path, repository, and lane logic are all real).
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 import uuid
@@ -254,7 +255,11 @@ from daemon.services.report_delivery_recovery import (
     ReportDeliveryRecoveryService,
 )
 
-ENGINE_URL = sys.argv[1]
+# The credential-bearing URL arrives via the ENVIRONMENT, never via argv:
+# argv is world-readable through 'ps' for the whole verifier run, while an
+# environment variable is readable only by the process owner (and root) via
+# /proc/<pid>/environ — strictly narrower exposure.
+ENGINE_URL = os.environ["ENSEMBLE_PG_VERIFY_URL"]
 # LESSONS traps 1 + 6: psycopg3 driver + force UTC on every connection
 # (local PG runs Asia/Ho_Chi_Minh; deterministic comparisons).
 ENGINE = create_engine(
@@ -841,7 +846,10 @@ PYEOF
 # ── Run the verifier (Layer 2 timeout — full budget for psql + Python) ───
 echo "[run] Executing 4-leg verifier against $(redact_url "$TARGET_URL")"
 set +e
-timeout 280s .venv/bin/python "$VERIFIER" "$TARGET_URL" 2>&1
+# The URL travels in the ENVIRONMENT of this ONE invocation — never as an
+# argv ('ps' is world-readable for the whole verifier run) and never in the
+# pack's global environment (so it cannot leak into unrelated children).
+ENSEMBLE_PG_VERIFY_URL="$TARGET_URL" timeout 280s .venv/bin/python "$VERIFIER" 2>&1
 EXIT_CODE=$?
 set -e
 

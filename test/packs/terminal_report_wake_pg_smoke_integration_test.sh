@@ -177,6 +177,7 @@ promotion.
 """
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -203,7 +204,11 @@ from daemon.repositories.instance.models import Instance, InstanceStatus
 from daemon.repositories.task.models import Task, TaskStatus, TaskType
 from daemon.repositories.task.repository import TaskRepository
 
-ENGINE_URL = sys.argv[1]
+# The credential-bearing URL arrives via the ENVIRONMENT, never via argv:
+# argv is world-readable through 'ps' for the whole verifier run, while an
+# environment variable is readable only by the process owner (and root) via
+# /proc/<pid>/environ — strictly narrower exposure.
+ENGINE_URL = os.environ["ENSEMBLE_PG_VERIFY_URL"]
 # Force UTC on every connection — PG server is in Asia/Ho_Chi_Minh
 # (UTC+7), and the Task.created_at column is TIMESTAMP WITHOUT TIME
 # ZONE, so naive datetimes round-trip as local time. Without forcing
@@ -351,7 +356,10 @@ PYEOF
 
 # ── Run the verifier (Layer 2 timeout — full budget for psql + Python) ───
 echo "[run] Executing verifier against $(redact_url "$TARGET_URL")"
-timeout 280s .venv/bin/python "$VERIFIER" "$TARGET_URL" 2>&1
+# The URL travels in the ENVIRONMENT of this ONE invocation — never as an
+# argv ('ps' is world-readable for the whole verifier run) and never in the
+# pack's global environment (so it cannot leak into unrelated children).
+ENSEMBLE_PG_VERIFY_URL="$TARGET_URL" timeout 280s .venv/bin/python "$VERIFIER" 2>&1
 EXIT_CODE=$?
 
 # Tidy the tmp verifier; the cleanup trap will drop the DB on exit.

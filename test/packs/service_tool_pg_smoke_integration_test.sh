@@ -224,8 +224,12 @@ from daemon.services.service_reconciliation import (
 from daemon.tools import service_spawner
 
 # LESSONS traps 1 + 4: psycopg3 driver + force UTC on every connection.
+# The credential-bearing URL arrives via the ENVIRONMENT, never via argv:
+# argv is world-readable through 'ps' for the whole verifier run, while an
+# environment variable is readable only by the process owner (and root) via
+# /proc/<pid>/environ — strictly narrower exposure.
 ENGINE = create_engine(
-    sys.argv[1],
+    os.environ["ENSEMBLE_PG_VERIFY_URL"],
     future=True,
     connect_args={"options": "-c TimeZone=UTC"},
 )
@@ -575,7 +579,10 @@ PYEOF
 # ── Run the verifier (Layer 2 timeout — full budget for psql + Python) ───
 echo "[run] Executing 4-leg verifier against $(redact_url "$TARGET_URL")"
 set +e
-timeout 280s .venv/bin/python "$VERIFIER" "$TARGET_URL" 2>&1
+# The URL travels in the ENVIRONMENT of this ONE invocation — never as an
+# argv ('ps' is world-readable for the whole verifier run) and never in the
+# pack's global environment (so it cannot leak into unrelated children).
+ENSEMBLE_PG_VERIFY_URL="$TARGET_URL" timeout 280s .venv/bin/python "$VERIFIER" 2>&1
 EXIT_CODE=$?
 set -e
 
