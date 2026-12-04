@@ -1357,6 +1357,78 @@ def _jsonable(v: Any) -> Any:
     return str(v)
 
 
+def _strip_sql_comments(where_tail: str) -> str:
+    """Remove SQL comment text from a captured WHERE tail.
+
+    fix1-r2: the shadow SELECT builder interpolated the captured tail
+    straight into ``... WHERE {w} LIMIT n`` — ONE line. A tail
+    carrying a SAME-LINE ``--`` comment (``WHERE id=2 -- trailing
+    note``) therefore produced ``... WHERE id=2 -- trailing note LIMIT
+    n``: the LIMIT sat INSIDE the comment, the shadow SELECT lost its
+    bound, and ``_rows_to_dicts`` materialised EVERY matching row
+    before slicing to 100. A ``--`` comment in the MIDDLE of the tail
+    additionally truncated the predicate silently (everything after it
+    on that line is not part of the predicate any more).
+
+    This removes comment text from the tail:
+
+    * ``--`` line comments — to the end of the line (the newline is
+      kept, so a multi-line predicate survives);
+    * ``/* ... */`` block comments — including multi-line ones. An
+      UNTERMINATED ``/*`` truncates the tail at the comment start: the
+      alternative (interpolating a dangling ``/*``) would make the
+      shadow SELECT swallow its own LIMIT line and fail.
+
+    Quote-aware: comment markers inside a quoted literal or quoted
+    identifier are NOT comments (``WHERE note = 'a--b'``).
+
+    Truthful mis-detection accounting: a mis-detection here (only
+    reachable through a dollar-quoted string, which a naive parse
+    cannot see) TRUNCATES the tail — the shadow SELECT then SUCCEEDS
+    over a DIFFERENT, but still BOUNDED, row set. It never produces an
+    unbounded scan: the LIMIT is built on its own line (see the
+    builder in :func:`_capture_pre_image_sqlite_safe`).
+    """
+    out: list[str] = []
+    i = 0
+    n = len(where_tail)
+    quote: str | None = None
+    while i < n:
+        ch = where_tail[i]
+        if quote is not None:
+            out.append(ch)
+            if ch == quote:
+                # A doubled quote is an ESCAPED quote — stay inside.
+                if i + 1 < n and where_tail[i + 1] == quote:
+                    out.append(where_tail[i + 1])
+                    i += 2
+                    continue
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "-" and where_tail[i + 1: i + 2] == "-":
+            # Line comment — drop to the end of the line, keep the newline.
+            while i < n and where_tail[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and where_tail[i + 1: i + 2] == "*":
+            # Block comment — drop through the terminator (or to the end).
+            end = where_tail.find("*/", i + 2)
+            if end == -1:
+                # Unterminated: truncate the tail at the comment start.
+                return "".join(out)
+            i = end + 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _strip_trailing_returning(where_tail: str) -> str:
     """Drop a TRAILING ``RETURNING`` clause from a WHERE-predicate tail.
 
@@ -1371,10 +1443,16 @@ def _strip_trailing_returning(where_tail: str) -> str:
     keyword when the text BEFORE it has balanced quoting (even counts of
     both ``'`` and ``"``) — a ``RETURNING`` inside a string literal or a
     quoted identifier (``WHERE note = 'returning soon'``) is left alone.
-    Dollar-quoting and comments stay out of scope (naive parse,
-    best-effort capture — a mis-detection degrades to a failed shadow
-    SELECT, which the savepoint guard below turns into an honest
-    ``None``).
+
+    Truthful mis-detection accounting (fix1-r2): a mis-detection here
+    can only truncate the tail INSIDE a quoted literal, which leaves the
+    shadow SELECT with an unterminated literal — the statement FAILS,
+    and the savepoint guard turns that into an honest ``None``. Comment
+    text is removed BEFORE this helper runs (see
+    :func:`_strip_sql_comments`), so a comment can never hide a
+    ``RETURNING`` clause from it. This helper can never produce an
+    UNBOUNDED shadow scan: the LIMIT is built on its own line (see the
+    builder in :func:`_capture_pre_image_sqlite_safe`).
     """
     for m in re.finditer(r"\bRETURNING\b", where_tail, re.IGNORECASE):
         head = where_tail[: m.start()]
@@ -1407,9 +1485,18 @@ def _capture_pre_image_sqlite_safe(
     * TRAILING RETURNING (fix1) — a trailing ``RETURNING`` clause is
       NOT part of the WHERE predicate: the shadow SELECT is built
       from ``UPDATE t SET x=1 WHERE id=2 RETURNING *`` as
-      ``SELECT * FROM t WHERE id=2 LIMIT n`` (see
-      :func:`_strip_trailing_returning`; a ``RETURNING`` token inside
-      a quoted literal is left alone).
+      ``SELECT * FROM t WHERE id=2`` with the LIMIT on its OWN line
+      (see :func:`_strip_trailing_returning`; a ``RETURNING`` token
+      inside a quoted literal is left alone).
+    * COMMENT TAIL + LIMIT IMMUNITY (fix1-r2) — comment text is
+      removed from the captured tail (:func:`_strip_sql_comments`:
+      a same-line ``--`` tail, a ``/* ... */`` block, an unterminated
+      ``/*``), and the LIMIT is built on its OWN line. The one-line
+      builder let a same-line ``--`` tail swallow the LIMIT — the
+      shadow SELECT then ran UNBOUNDED and materialised EVERY
+      matching row before :func:`_rows_to_dicts` sliced it to 100. No
+      tail shape can swallow the LIMIT now, and comment text can never
+      smuggle SQL into the shadow SELECT.
     * Statements whose leading verb the regex does not recognize
       (INSERT, DDL, MERGE, ...) — parse yields no table,
       returns ``None``: no snapshot is taken; the tx
@@ -1427,11 +1514,15 @@ def _capture_pre_image_sqlite_safe(
       the commit contract is unchanged.
 
     Interpolation honesty: the shadow SELECT is BUILT via f-string —
-    ``SELECT * FROM {target_table} WHERE {where_clause} LIMIT n`` —
-    where ``target_table`` / ``where_clause`` are regex-extracted
-    fragments of the submitted SQL (an internally-derived WHERE
-    clause, not an external parameter). This is NOT a parameterized
-    query. Full rework (parameterized capture) is scheduled for P4.
+    ``SELECT * FROM {target_table} WHERE {where_clause}`` with the
+    LIMIT on its OWN line — where ``target_table`` / ``where_clause``
+    are regex-extracted fragments of the submitted SQL (an
+    internally-derived WHERE clause, not an external parameter). The
+    captured tail carries no comment text, so it cannot smuggle SQL
+    into the shadow SELECT; it CAN still carry a mis-parsed predicate
+    (a bounded-but-different row set) or a literal the naive parse
+    cannot see. This is NOT a parameterized query. Full rework
+    (parameterized capture) is scheduled for P4.
     """
     # Naive parse — sufficient for the common cases the agent is
     # expected to run (UPDATE … WHERE k=v; DELETE … WHERE k=v).
@@ -1443,21 +1534,37 @@ def _capture_pre_image_sqlite_safe(
         target_table = m.group(1).strip('"')
     m = re.search(r"\bWHERE\b(.*?)(?:;|$)", sql, re.IGNORECASE | re.DOTALL)
     if m:
-        # A trailing RETURNING clause is NOT part of the predicate
-        # (fix1 — see _strip_trailing_returning). A tail that is empty
-        # after the strip (degenerate ``WHERE RETURNING``) falls back to
-        # the whole-table LIMIT scan rather than interpolating ``WHERE``.
-        where_clause = _strip_trailing_returning(m.group(1)).strip() or None
+        # Sanitise the captured tail BEFORE it is interpolated into the
+        # shadow SELECT (fix1-r2):
+        #   1. comment text FIRST — a same-line ``--`` tail would put
+        #      the LIMIT inside the comment (unbounded shadow scan) and
+        #      a mid-tail ``--`` would silently truncate the predicate
+        #      (fix1-r2 — see _strip_sql_comments);
+        #   2. a trailing RETURNING clause is NOT part of the predicate
+        #      (fix1 — see _strip_trailing_returning).
+        # A tail that is empty after the strip (degenerate ``WHERE
+        # RETURNING``) falls back to the whole-table LIMIT scan rather
+        # than interpolating ``WHERE``.
+        tail = _strip_sql_comments(m.group(1))
+        where_clause = _strip_trailing_returning(tail).strip() or None
     if not target_table:
         return None
+    # LIMIT IMMUNITY (fix1-r2): the LIMIT goes on its OWN line. A
+    # one-line builder (``... WHERE {w} LIMIT n``) let a same-line
+    # ``--`` comment in the captured tail swallow the LIMIT — the
+    # shadow SELECT then ran UNBOUNDED and materialised every matching
+    # row before _rows_to_dicts sliced to 100. With the LIMIT on its
+    # own line (and no comment text left in the tail) no tail shape
+    # can swallow it.
     if where_clause:
         preview_sql = (
-            f"SELECT * FROM {target_table} WHERE {where_clause} "
+            f"SELECT * FROM {target_table} WHERE {where_clause}\n"
             f"LIMIT {DRY_RUN_PREVIEW_ROWS}"
         )
     else:
         preview_sql = (
-            f"SELECT * FROM {target_table} LIMIT {DRY_RUN_PREVIEW_ROWS}"
+            f"SELECT * FROM {target_table}\n"
+            f"LIMIT {DRY_RUN_PREVIEW_ROWS}"
         )
     # TX safety (fix1): run the shadow SELECT inside a SAVEPOINT so a
     # failed capture cannot abort the caller's transaction.

@@ -15,6 +15,20 @@
 #   M-B  SAVEPOINT guard dropped (bare execute)     -> tx-safety pins RED
 #   M-C  dry-run pre-image helper call removed      -> parity pin RED
 #
+# fix1-r2 MECHANICAL UPDATES (the three mutations, the hermetic scratch-copy
+# method, the byte-identical restore assertion and the required-RED node ids
+# are UNCHANGED):
+#   * EXPECT_COLLECTED 13 -> 17 — fix1-r2 added 4 pins (the LIMIT-immunity
+#     class: same-line ``--``, same-line ``/* ... */``, unterminated ``/*``,
+#     comment-text-can-not-smuggle-SQL).
+#   * M-A's ANCHOR re-targeted only (the code shape moved): the mutated line
+#     now reads ``where_clause = _strip_trailing_returning(tail).strip() or
+#     None`` (fix1-r2 routes the tail through the comment stripper first).
+#     M-A's MUTATION MEANING IS IDENTICAL — MUT_A_NEW is still the pre-fix
+#     raw-tail line (``where_clause = m.group(1).strip()``), i.e. the
+#     RETURNING-swallowing WHERE regex — and it still turns the same
+#     required-RED pins RED.
+
 # HERMETIC: SQLite only (the suite never contacts a DB server), no daemon, no
 # live install, no network, no writes outside the mktemp scratch dir. The
 # WORKTREE module file is never opened for writing — its sha256 is captured
@@ -42,7 +56,7 @@ if [ ! -x "$PY" ]; then echo "RESULT: FAIL (no python interpreter)"; exit 1; fi
 
 MODULE_REL="daemon/tools/ens_db_tools.py"
 TEST_REL="tests/unit/tools/test_ens_db_pre_image_parity.py"
-EXPECT_COLLECTED=13
+EXPECT_COLLECTED=17
 
 if [ ! -f "$MODULE_REL" ]; then echo "RESULT: FAIL (missing $MODULE_REL)"; exit 1; fi
 if [ ! -f "$TEST_REL" ]; then echo "RESULT: FAIL (missing $TEST_REL)"; exit 1; fi
@@ -107,7 +121,7 @@ from pathlib import Path
 target = Path(sys.argv[1])
 mode = sys.argv[2]
 
-MUT_A_OLD = "        where_clause = _strip_trailing_returning(m.group(1)).strip() or None\n"
+MUT_A_OLD = "        where_clause = _strip_trailing_returning(tail).strip() or None\n"
 MUT_A_NEW = "        where_clause = m.group(1).strip()\n"
 
 MUT_B_OLD = '''    # TX safety (fix1): run the shadow SELECT inside a SAVEPOINT so a
