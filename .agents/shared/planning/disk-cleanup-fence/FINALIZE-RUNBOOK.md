@@ -28,14 +28,31 @@ commit that **predates** `4bf02c122` (the commit that added the plan home).
 
 ```bash
 # (a) WHERE IT LIVES — in the object store
-$ git ls-tree -r --name-only origin/latest -- .agents/shared/planning/disk-cleanup-fence/
+#
+# CENSUS AS OF THE PRE-MERGE TIP d9db17884 (2026-12-04T13:28:58+00:00) — the tip the finalize
+# lane based on, and the tree that census was taken from: FOUR files, the plan home as it stood
+# BEFORE FINALIZE-RUNBOOK.md existed.
+$ git ls-tree -r --name-only d9db17884 -- .agents/shared/planning/disk-cleanup-fence/
 .agents/shared/planning/disk-cleanup-fence/README.md
 .agents/shared/planning/disk-cleanup-fence/decisions.md
 .agents/shared/planning/disk-cleanup-fence/history-check.md
 .agents/shared/planning/disk-cleanup-fence/investigation.md
 
+# THE SAME CENSUS TODAY: origin/latest = 5f5bbcd89 (2026-12-04T21:37:57+00:00) carries FIVE —
+# the four above PLUS FINALIZE-RUNBOOK.md itself, added by d9ca5e85b and merged to latest AFTER
+# the finalize lane's tree was captured. The four-file listing above is therefore a true
+# statement about d9db17884 and a FALSE statement about origin/latest today.
+$ git ls-tree -r --name-only origin/latest -- .agents/shared/planning/disk-cleanup-fence/
+.agents/shared/planning/disk-cleanup-fence/FINALIZE-RUNBOOK.md
+.agents/shared/planning/disk-cleanup-fence/README.md
+.agents/shared/planning/disk-cleanup-fence/decisions.md
+.agents/shared/planning/disk-cleanup-fence/history-check.md
+.agents/shared/planning/disk-cleanup-fence/investigation.md
+
+# release/v0.32.16 = b5aee07e1 (2026-12-04T19:46:36+00:00) still carries FOUR: that release
+# branch was cut before the runbook merge, so the runbook is on latest but not on the release.
 $ git ls-tree -r --name-only release/v0.32.16 -- .agents/shared/planning/disk-cleanup-fence/
-<same four files>
+<same four files as d9db17884 — README.md, decisions.md, history-check.md, investigation.md>
 
 $ git log -1 --format='%H %P %cI %s' 4bf02c122
 4bf02c122a901333321b704fd7abe1b8ebcfac0b 0e71e66a4ccf519e5cade949cc9a2dcb4635a258 2026-12-02T02:56:38+00:00
@@ -73,13 +90,34 @@ EXISTS
 $ git merge-base --is-ancestor 4bf02c122 fd4acbaf1 && echo YES || echo NO
 YES           # the plan home IS in local latest's history
 $ git rev-list --count fd4acbaf1..origin/latest
-147           # local latest is 147 commits BEHIND origin/latest — stale, but not absent
+169           # local latest is 169 commits BEHIND origin/latest — stale, but not absent
+                # MEASURED 2026-12-04T22:04:13Z against origin/latest = 5f5bbcd89
+                # (2026-12-04T21:37:57+00:00). This figure is COMMIT-SCOPED: it is the distance
+                # between two named commits, and it changes whenever either end moves.
 ```
-`fd4acbaf1` is `refs/heads/latest`'s tip. It is **147 commits behind `origin/latest`** and
-**checked out by no worktree**, so no directory on disk shows it — which is why it *feels*
-absent — but the plan home **is** in its tree. A reader who cannot find the directory should
-reach for `git ls-tree origin/latest` (or any worktree sitting at or after `4bf02c122`; 43 of the
-51 worktrees on this host carry it in their working tree).
+`fd4acbaf1` is `refs/heads/latest`'s tip. **As of `origin/latest` = `5f5bbcd89`
+(2026-12-04T21:37:57+00:00), measured 2026-12-04T22:04:13Z**, it is **169 commits behind
+`origin/latest`** — a **commit-scoped** distance between two named commits, which changes
+whenever either end moves. It is **checked out by no worktree**, so no directory on disk shows
+it — which is why it *feels* absent — but the plan home **is** in its tree. A reader who
+cannot find the directory should reach for `git ls-tree origin/latest`, or any worktree sitting
+at or after `4bf02c122`.
+
+**The worktree figures are MACHINE state, not commit state.** They describe this host's
+filesystem at a moment in time; they are **not** scoped to any commit, and a worktree can be
+created, moved, or deleted with no commit changing at all. The measured figures
+(**2026-12-04T22:04:13Z**, machine state — re-measure before relying on them) were: **57**
+worktrees registered with `git worktree list`, of which **50** carried the plan home in their
+working tree. Read them as *"on this host, at that moment"* — never as a property of a commit.
+
+**This is not a theoretical caveat; it was observed moving under this lane's own hands.** The
+same command returned **56** worktrees (49 carrying) at **2026-12-04T21:58:57Z** and **57**
+(50 carrying) at **2026-12-04T22:04:13Z** — five minutes and sixteen seconds apart, with
+**no commit in between** (the commit-scoped figure above, 169, was identical at both instants).
+That is the distinction in one measurement: the commit-scoped number is stable while the
+commit moves, and the machine-scoped number drifts on its own. Any sentence that presents a
+worktree count without an as-of timestamp is asserting a fact that was already false by the
+time it was written.
 
 **CORRECTION 2 — the merge that carried the plan home onto `origin/latest` was NOT
 `8406f494`.** `8406f49474b73a7ae030fd81eb1a0a24aa45e0e4` (parents `c23c28ca` + `82c00c38`) is the
@@ -268,6 +306,38 @@ index, and assert the two value lines are byte-identical before and after.
 3. The target row is **exactly one row** (`UPDATE 1`).
 4. Every other row in the census is unchanged in its message hash (updated_at churn from live
    daemon activity is expected and is not a change this write made).
+
+   **A row can also VANISH, and that is churn too.** The census is a census of a live table, not
+   a frozen list: the daemon's `source-gc` lane deletes `source_configs` rows whose
+   `source_type='scheduler' AND enabled=false AND status IN (stopped,cancelled)` past the
+   retention window. Measured between the flip lane's census (55 rows) and this lane's
+   re-measurement (54 rows, 2026-12-04T22:04Z): exactly one row was reaped —
+   `6995ada6-8119-46b1-aa1a-7dead486a5ed` (`self-alarm:daoduc-oauth2-soak-patrol`,
+   `enabled=false`, `status=stopped`, last touched 2026-11-20T21:12:53Z). That is the daemon's
+   GC, not a write of this lane's, and it is **not** a change this lane made. **A row-count
+   difference between two censuses is therefore not by itself evidence of a write** — compare
+   the rows, and check whether a difference is a hash change, an `updated_at` churn, or a
+   deletion with a terminal-row predicate.
+
+**Post-condition 1 is SELF-EVIDENCING FROM THE TREE ALONE — no database required.** The
+post-flip message body is archived as a committed artifact beside this file:
+**`evidence/post-flip-message-2026-12-04.txt`** (body sha256
+`0a8824ed06e13d68584f8c44f52764ac9eeb4c17ec12b2c949983a598ecb05e4`, 59450 bytes, 798 body lines).
+To check post-condition 1 without touching `ensemble_prod`:
+
+```bash
+$ A=.agents/shared/planning/disk-cleanup-fence/evidence/post-flip-message-2026-12-04.txt
+$ D='----- BEGIN VERBATIM MESSAGE BODY (everything below this line is the body, verbatim) -----'
+$ python3 -c "import sys,hashlib; t=open(sys.argv[1],encoding='utf-8').read(); b=t.split(sys.argv[2]+chr(10),1)[1]; L=b.split(chr(10)); print(hashlib.sha256(b.encode()).hexdigest()); print(repr(L[302])); print(repr(L[303])); print('UNRESOLVED_PLACEHOLDERS count =', b.count('UNRESOLVED PLACEHOLDERS'))" "$A" "$D"
+0a8824ed06e13d68584f8c44f52764ac9eeb4c17ec12b2c949983a598ecb05e4
+'MERGE_SHA=8406f49474b73a7ae030fd81eb1a0a24aa45e0e4'
+'EXPECTED_BLOB_SHA256=01a50e77e8e53b9e9d07d7a2d44c0cd466a31c17f1600e5685f59af5e47858a0'
+UNRESOLVED_PLACEHOLDERS count = 0
+```
+
+The same body sha256 is recorded in the flip lane's own census
+(`scope-post-fix2-msg.tsv`, target row `34464b40-…`), so the archived bytes, the census hash
+and the live row agree — three independent copies, one value.
 
 ---
 
