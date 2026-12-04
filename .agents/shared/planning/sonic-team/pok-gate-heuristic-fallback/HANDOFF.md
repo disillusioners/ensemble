@@ -1,13 +1,13 @@
 # HANDOFF — POK write-gate: CHECK + FIX (the Emperor's Part C fallback)
 
 - **Commission:** POK write-gate CHECK + FIX (Emperor's fallback requirement) — `pok-gate-heuristic-fallback`
-- **Lane:** sonic-developer (STANDARD path) — 2 modules, 2 sonic-coders, one parallel wave; then a closure re-dispatch (reviewer minors + one tester coverage gap)
+- **Lane:** sonic-developer (STANDARD path) — 2 modules, 2 sonic-coders, one parallel wave; then TWO closure rounds (reviewer minors + a tester coverage gap; then the owner-authorised residual close-out)
 - **Project:** agents-ensemble (`83da04de-a410-4fb5-9e92-251a99d28a52`), base `01d271f81` (origin/latest)
-- **Feature branch:** `sonic/pok-gate-heuristic-fallback` — **merged code tip `39de08509`** (this HANDOFF commit sits on top)
+- **Feature branch:** `sonic/pok-gate-heuristic-fallback` — merged code tip **`bd0ec5a8a`** (closure round 2; this HANDOFF commit sits on top)
 - **Task worktree:** `/home/nea/ensemble-src-wt-pok-gate-fallback`
 - **Merge order:** slot 1 `sonic/pok-gate-fallback-m1` → slot 2 `sonic/pok-gate-fallback-m2`, each `merge --no-ff`, **zero conflicts** (the disjoint file partition held)
-- **Verdicts:** REVIEW **PASS** + TEST **PASS** → closure re-dispatch #1 (the single allowed re-dispatch); the closure fixes are landed and re-verified below.
-- **Scope fence honoured:** STAGE ONLY — **no tag, no release cut, no promote, no `stage.sh`, no daemon restart, no settings/schedule rows edited, no push to `origin/latest`**. The branch is **local only** (12 commits ahead of `origin/latest`, which is still `01d271f81`). The live daemon therefore still runs the OLD fail-closed code.
+- **Verdicts:** REVIEW **PASS** + TEST **PASS** → closure round 1 (the single allowed re-dispatch) → closure round 2 (owner-authorised residual close-out); all fixes landed and re-verified below.
+- **Landing (owner-authorised; performed in this turn immediately after this commit):** the feature branch is **pushed to `origin` under its own name**, **merged to `latest` with `--no-ff`** (no force, no rebase of published history), and `latest` is pushed. The merge commit is the `origin/latest` tip visible in `git log origin/latest` (the exact sha is in the developer's final report). **STILL NOT AUTHORISED and NOT performed:** tag, release cut, `stage.sh`, promote, daemon restart, settings/schedule rows — those remain the owner's ceremony. The live daemon therefore still runs the OLD fail-closed code until that ceremony promotes it.
 - **Live store:** untouched — no `pok_upsert` was executed against a live store; no POK row was written by this commission.
 
 ## Files touched across modules
@@ -77,6 +77,17 @@
 - **Curator query** (documented beside the builder): `SELECT project_id, candidate_slug, verdict, judge_explanation, confidence, created_at FROM pok_write_gate_ledger WHERE judge_explanation LIKE '[heuristic-fallback]%' ORDER BY created_at DESC;`. **The `[heuristic-fallback]` PREFIX on `judge_explanation` is the discriminator**; `confidence IS NULL` **corroborates** it but does not define it — a judge payload that simply omits `confidence` also parses to `None`, so a NULL confidence alone is not proof of a heuristic admission.
 - The four unavailable reasons keep their tokens and their meaning (`timeout` | `truncated` | `unparsable` | `llm_error`); `heuristic-fallback` is the **admission marker only** and is never an unavailable reason. The `POKGateUnavailable` catch in `pok_upsert` is kept as a safety net with its reason token intact.
 
+### The cap-expansion safety property (the actual safety chain of this fix)
+
+**8192 is the CLAMP, not a guarantee that no member overflows.** The property this fix provides is a *chain*, stated here as an explicit property rather than left to be inferred from three separate parts:
+
+> **When the worst group member still overflows at 8192 tokens, the write is never lost and never silently mis-adjudicated:**
+> **(a)** the **content-first** path accepts a COMPLETE parseable verdict **even at `finish_reason="length"`** — a verdict the member finished before the cut is used, not discarded (the live probe-1 defect);
+> **(b)** the **one-shot escalation** has nowhere left to grow — the cap IS the clamp — so the **JSON-only clause is the lever**, and the journal says so (the `cap at the clamp` INFO line);
+> **(c)** if both attempts fail, the **code-logic fallback is the floor that cannot fail** — the write is decided by the deterministic admissibility checks and recorded as a `[heuristic-fallback]` admission, distinguishable from an LLM acceptance.
+
+The chain — content-first acceptance → clause-only escalation → deterministic floor — is the fix's safety property. No single part carries it alone: (a) alone would still lose a member that keeps reasoning past 8192; (b) alone would lose a completed verdict; (c) alone would silently absorb a truncation the judge could have handled. Measured context for the clamp: the worst observed completion was 3828 tokens at cap 4096 (~7 % headroom) and 1430 tokens at cap 8192, at ~17 s latency — 8192 covers every member observed to date, and the chain covers the member that tomorrow it does not.
+
 ### Part C — the fallback's bias, residual risk and mitigations
 
 **THE BIAS (stated plainly): ADMIT-WHEN-ADMISSIBLE.** When the judge is unavailable the write is admitted **iff the deterministic admissibility checks pass** — the alternative (fail closed) loses legitimate writes on every call for as long as the provider group is degraded, which live was every call for three days.
@@ -93,9 +104,9 @@
 
 | Run | Result |
 |---|---|
-| `pytest tests/unit/services/test_pok_gate_unit.py tests/unit/tools/test_pok_gate_tool_unit.py tests/unit/tools/test_pok_tools_unit.py` (the **combined** suites) | **213 passed** (206 at the first merge + 7 closure proofs) |
-| `bash test/packs/pok_gate_heuristic_fallback_sonic_test.sh` (the **registered** pack) | **RESULT: PASS** (213 passed) |
-| `pytest tests/unit -k pok` (full POK surface, merged tip) | **701 passed, 2 failed** |
+| `pytest tests/unit/services/test_pok_gate_unit.py tests/unit/tools/test_pok_gate_tool_unit.py tests/unit/tools/test_pok_tools_unit.py` (the **combined** suites) | **215 passed** (206 at the first merge + 7 in closure round 1 + 2 in closure round 2) |
+| `bash test/packs/pok_gate_heuristic_fallback_sonic_test.sh` (the **registered** pack) | **RESULT: PASS** (215 passed) |
+| `pytest tests/unit -k pok` (full POK surface, final merged tip `bd0ec5a8a`) | **703 passed, 2 failed** |
 | `pytest tests/unit -k pok` (same sweep, **base `01d271f81`** — base blobs of the changed files restored in place) | **653 passed, 2 failed** — the **SAME two** failures |
 | M1 mutation check | 8 mutations (drop reasoning fallback / always-truncated / always-unparsable / no escalation clause / no cap escalation / no response fields / retry-budget 3 / default cap 1024) each turned the suite **red** |
 | Live store / PG / boot / promote | **none** — no live `pok_upsert`, no store write, no PG round-trip, no boot smoke |
@@ -124,7 +135,7 @@ The two failures are **PRE-EXISTING at base and NOT caused by this change**: `te
 
 **Merge / integration risks:** every merge landed with **zero conflicts** (the disjoint file partition held — the one deviation was two test-fixture files inside M2's module, not a source collision); the M2 fixture change is **in** the merge and a reviewer must accept it (the ledger table is schema — `create_all` plus the `20261124_060000` migration — so every tool fixture must carry it; the precedent is "new-evidence-leg-needs-fixture-table"); the M2 test-class rename could break an external selector that referenced the old node ids (checked: none exist).
 
-**Process risk, recorded honestly:** during M1's FIRST revision the coder ran `git stash push` (this lane's brief forbids **any** stash) to probe base behaviour; it popped the stash immediately and verified the diff byte-identical. Verification shows the repository's **39 pre-existing foreign stashes intact and no residue** (a stash `drop` rewrites the reflog). Contained to ~1 minute, self-disclosed, no other lane affected — filed as anomaly `3a34ec96`. The closure briefs repeated the prohibition explicitly.
+**Process risk, recorded honestly:** during M1's FIRST revision the coder ran `git stash push` (this lane's brief forbids **any** stash) to probe base behaviour; it popped the stash immediately and verified the diff byte-identical. Verification shows the repository's **39 pre-existing foreign stashes intact and no residue** (a stash `drop` rewrites the reflog). Contained to ~1 minute, self-disclosed, no other lane affected — filed as anomaly `3a34ec96`. The closure briefs repeated the prohibition explicitly. A second anomaly, `607119cb`, records a **mid-review surface swap** (contained; the tree was re-verified clean against `4a4f1cb8d`) — carried for the record, no action required.
 
 **Operational risk for the next lane:** the live daemon remains **broken** until this branch is promoted (`pok_gate.semantic_enforcement=true` + a degraded provider = every POK write refused — the M2 coder hit it live). And the host ran at **100 % disk** during this commission: module worktrees were materialized **sparse** (`daemon/` + `tests/` + root files ≈ 101 MB each, per-worktree config only) and tests ran on the **shared interpreter** — a full checkout of this repo is ≈ 413 MB plus a 237 MB venv.
 
@@ -135,7 +146,7 @@ On the merged tree (branch `sonic/pok-gate-heuristic-fallback` @ `39de08509`):
 ```
 cd /home/nea/ensemble-src-wt-pok-gate-fallback
 
-# 1) the three key files — expect 213 passed
+# 1) the three key files — expect 215 passed
 /home/nea/ensemble-src/.venv/bin/python -m pytest \
   tests/unit/services/test_pok_gate_unit.py \
   tests/unit/tools/test_pok_gate_tool_unit.py \
@@ -144,7 +155,7 @@ cd /home/nea/ensemble-src-wt-pok-gate-fallback
 # 2) the REGISTERED pack — expect RESULT: PASS
 timeout 300 bash test/packs/pok_gate_heuristic_fallback_sonic_test.sh
 
-# 3) the full POK surface — expect 701 passed, 2 failed (both PRE-EXISTING at base)
+# 3) the full POK surface — expect 703 passed, 2 failed (both PRE-EXISTING at base)
 /home/nea/ensemble-src/.venv/bin/python -m pytest tests/unit -k pok -q -p no:cacheprovider
 
 # 4) the pre-existing-failure claim: restore the base blobs of the changed
@@ -170,6 +181,6 @@ git diff --stat 01d271f81..HEAD -- daemon/services/pok_service.py   # expect EMP
 
 Why medium and not high: the commission's design questions were all pre-answered by the owner rulings (the cap value and its headroom argument, the one-retry-not-a-loop escalation budget, the closed reason-token set, the ledger marker shape, the fallback's bias and mitigations); the change touched 3 source files and 5 test files; no schema, CHECK constraint, alias default, or service file was modified; the two modules partitioned cleanly and **every merge landed with zero conflicts**, which is the split doing its job. The depth is parsing/classification, a one-shot escalation state machine, and one policy change (fail-closed → admit-with-audit) that the Emperor ruled explicitly together with its mitigations — a policy change with a stated bias and a durable audit trail is ordinary work at this size.
 
-Cost that actually bit: M1 needed **one** revision bounce in the first pass (the proofs were missing and two load-bearing WHY docstrings had been deleted — my only bounce, inside the leader's max-1 re-dispatch rule), and M2 needed a **fixture** fix outside its brief (two files, 7 lines each) because Part C makes an unavailable-judge write carry its transactional EXECUTION ledger row — every tool fixture that exercises a judged write must now carry the ledger table. The closure re-dispatch added **7** proof nodes (213 combined vs 206) and **0** new behaviour.
+Cost that actually bit: M1 needed **one** revision bounce in the first pass (the proofs were missing and two load-bearing WHY docstrings had been deleted — my only bounce, inside the leader's max-1 re-dispatch rule), and M2 needed a **fixture** fix outside its brief (two files, 7 lines each) because Part C makes an unavailable-judge write carry its transactional EXECUTION ledger row — every tool fixture that exercises a judged write must now carry the ledger table. The closure rounds added proof nodes (206 → 215 combined). Two of the closure fixes ARE behaviour changes, both inside the closure brief and both stated plainly here: **M1** — `unavailable_reason` is now validated against the closed D2 set, so an unknown reason raises the typed `pok_gate_unavailable_reason_invalid` instead of being admitted (a new typed refusal is behaviour, even though it can never fire from a legitimate path); **M3** — the counter moved from gate time to commit time, so a decision that a later pinned/curated guard refuses is no longer counted as an admission (the journal line still fires; the counter no longer over-counts). The remaining closure items (M2 attribution, M4 log line, the comment doctrine, the naming unification) are instrumentation/documentation and change no outcome. Closure round 2 also proves the typed refusal end-to-end (direct + tool path: typed envelope, NO write, NO ledger row, counter unmoved) and unifies the gate-time name to `record_heuristic_fallback_decision` (the old `…_admission` definition and its alias are deleted).
 
 **No handover was raised and no override was applied** — the verdict stands as recorded.

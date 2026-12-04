@@ -6306,4 +6306,4 @@ and `.agents/shared/planning/promote-handback-false-halt/refresh-conflict-ledger
 <!-- corrective-gen-max-plus-one-pack-registration-20261203-end -->
 
 <!-- sonic-pok-gate-heuristic-fallback-test-pack-20261204 -->
-| `pok_gate_heuristic_fallback_sonic_test` (NEW 2026-12-04; sonic) | `cd $WT && timeout 300 bash test/packs/pok_gate_heuristic_fallback_sonic_test.sh` | `tests/unit/services/test_pok_gate_unit.py` + `tests/unit/tools/test_pok_gate_tool_unit.py` + `tests/unit/tools/test_pok_tools_unit.py` (206 nodes) | sonic tester verification for commission pok-gate-heuristic-fallback | 🟢 sonic |
+| `pok_gate_heuristic_fallback_sonic_test` (NEW 2026-12-04; sonic) | `cd $WT && timeout 300 bash test/packs/pok_gate_heuristic_fallback_sonic_test.sh` | `tests/unit/services/test_pok_gate_unit.py` + `tests/unit/tools/test_pok_gate_tool_unit.py` + `tests/unit/tools/test_pok_tools_unit.py` (215 nodes) | sonic tester verification for commission pok-gate-heuristic-fallback | 🟢 sonic — PASS 215/215 @ bd0ec5a8a |
