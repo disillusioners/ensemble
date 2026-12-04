@@ -99,8 +99,11 @@ from ..services.boot_subprocess_sweep import is_prod_lane
 from ..services.pok_service import (
     POKError,
     POK_ACTIVE_CAP_PER_PROJECT,
+    POK_SLUG_MAX_CHARS,
+    POK_SLUG_PATTERN,
     POKService,
     AskUpsertOutcome,
+    fence_check,
     is_default_project,
     is_curator,
 )
@@ -130,6 +133,34 @@ _GATE_CACHE = VerdictCache()
 #: The process-wide PENDING-ASK store (T8.6 — in-process, owner-scoped,
 #: TTL-bounded; NO live-store writes for the pending state).
 _PENDING_GATES = PendingGateStore()
+
+#: THE PART C ADMISSION MARKER (ADD-only). It names the DECISION PATH
+#: that admitted a write — the deterministic fallback — and NOTHING
+#: else. It is NOT an unavailable reason: the four D2 reasons
+#: (timeout | truncated | unparsable | llm_error) keep their own tokens
+#: and their own meaning in the tool error envelope and the shadow
+#: ledger. A fallback admission must NEVER read like an LLM acceptance,
+#: so the marker travels on the success envelope and rides the ledger's
+#: ``judge_explanation`` prefix.
+POK_GATE_HEURISTIC_FALLBACK_MARKER = "heuristic-fallback"
+
+#: The four D2 unavailable reasons — the discriminator set of
+#: :class:`POKGateUnavailable`. Named here so the fallback's counter
+#: keys and the audit line share ONE vocabulary; the fallback NEVER
+#: renames or re-maps them.
+POK_GATE_UNAVAILABLE_REASONS: tuple[str, ...] = (
+    "timeout",
+    "truncated",
+    "unparsable",
+    "llm_error",
+)
+
+#: The PROCESS-LOCAL counter of heuristic-fallback admissions, keyed by
+#: the unavailable reason. Process-local BY DESIGN: the durable record
+#: is the ledger (the ``[heuristic-fallback]`` marker on the ADMISSION
+#: and EXECUTION rows); this counter is the cheap in-process metrics
+#: surface (and the tests' assertion seam).
+HEURISTIC_FALLBACK_COUNTER: dict[str, int] = {}
 
 #: The six typed refusals of the answer path (T8.7) — the message each
 #: one carries. A refusal NEVER writes and NEVER defaults to accept.
@@ -262,6 +293,152 @@ def read_gate_switches(engine: Any) -> tuple[bool, bool]:
         _as_bool(overrides.get(POK_GATE_SEMANTIC_ENFORCEMENT_KEY)),
         _as_bool(overrides.get(POK_GATE_SOFTMAX_TIGHTENING_KEY)),
     )
+
+
+# ── the PART C deterministic fallback (the Emperor's ruling) ───────────────
+#
+# When the LLM adjudication FAILS (timeout | truncated | unparsable |
+# llm_error) the write must NOT fail closed: the Emperor ruled that the
+# write is decided by DETERMINISTIC CODE LOGIC, auditable and
+# distinguishable from an LLM acceptance.
+#
+# The fallback replaces ONLY the LLM's SEMANTIC judgement. Every
+# structural check lives in the service and runs BEFORE the gate slot
+# (and the ones inside ``_supersede`` run after it), so the service
+# stays BYTE-UNCHANGED — the whole decision path is the TOOL layer.
+#
+# THE CURATOR LEDGER QUERY (how a curator finds every fallback
+# admission in the durable record — the ledger has NO model_alias /
+# rule_applied / unavailable_reason columns and gains NONE):
+#
+#   SELECT project_id, candidate_slug, verdict, judge_explanation,
+#          confidence, created_at
+#     FROM pok_write_gate_ledger
+#    WHERE judge_explanation LIKE '[heuristic-fallback]%'
+#    ORDER BY created_at DESC;
+#
+# ``confidence IS NULL`` on those rows is itself the marker: an LLM
+# acceptance always carries a confidence, a heuristic admission never
+# does (the judge had no opinion to report).
+
+
+def build_heuristic_fallback_verdict(
+    *,
+    slug: str,
+    body: str,
+    reason: str,
+    unavailable_reason: str,
+    enforcement_on: bool,
+) -> GateVerdict:
+    """Build the PART C verdict for an UNJUDGEABLE write.
+
+    THE BIAS — this function ADMITS when the write is ADMISSIBLE. The
+    fallback is deliberately ONE-SIDED: an unavailable judge must never
+    turn a legitimate write into a lost one, so the decision falls to
+    the deterministic admissibility checks instead of dying. The bias is
+    BOUNDED by the defensive re-verification below: the fallback never
+    admits a write the mechanical fences would refuse.
+
+    WHY IT IS SAFE — every structural check has ALREADY run before the
+    gate slot: the scope predicate (default project / scope conflict),
+    the slug shape + size, the domain / provenance / audience
+    vocabulary, the trust-tier authority (``curated`` ⇒ curator), the
+    content fence (R0), the escape-aware body budget, the exact-dup
+    no-op echo, the dispute-laundering guard, the active-entry
+    admission cap and the family bound. The checks that live INSIDE
+    ``_supersede`` (a PINNED / CURATED target ⇒ curator) still run
+    AFTER this verdict. What the LLM would have judged — the SEMANTIC
+    question ("is this fact worth keeping, does it duplicate an
+    existing one?") — is the ONE thing the fallback does not decide; it
+    is recorded as unavailable instead of being guessed at.
+
+    The re-verification RE-CHECKS the cheap structural facts (slug
+    shape, slug size, content fence, reason presence) and raises the
+    TYPED refusal when one of them fails — the fallback NEVER admits a
+    broken write.
+
+    PURE: it reads no store, writes no ledger row and mutates no global
+    state. The caller owns the audit line and the counter.
+    """
+    slug_value = (slug or "").strip()
+    if not slug_value or not POK_SLUG_PATTERN.match(slug_value):
+        raise POKError(
+            "pok_slug_invalid",
+            "slug must match [a-z0-9-]+ (kebab-case, lowercase)",
+        )
+    if len(slug_value) > POK_SLUG_MAX_CHARS:
+        raise POKError(
+            "pok_slug_oversize",
+            f"slug is {len(slug_value)} chars — bound is "
+            f"{POK_SLUG_MAX_CHARS} (POK_SLUG_MAX_CHARS)",
+        )
+    fence = fence_check((body or "").strip())
+    if fence is not None:
+        raise fence
+    if not reason or not reason.strip():
+        raise POKError(
+            "pok_reason_required",
+            "a reason (the operational claim) is required — state "
+            "why this fact belongs in POK",
+        )
+    # The marker PREFIX encodes the three facts the ledger has no
+    # columns for: the model alias, the rule that was applied and the
+    # reason the judge was unavailable. The confidence stays NULL — the
+    # judge had no opinion, and a fabricated number would be a lie.
+    explanation = (
+        "[heuristic-fallback] unavailable_reason=%s; model_alias=heuristic; "
+        "rule_applied=heuristic-fallback; the LLM judge was unavailable — "
+        "the write was decided by the deterministic admissibility checks; "
+        "confidence is NULL by design" % unavailable_reason
+    )
+    return GateVerdict(
+        verdict="ACCEPT",
+        family="reason",
+        explanation=explanation,
+        confidence=None,
+        model_alias="heuristic",
+        rule_applied="heuristic-fallback",
+        unavailable_reason=unavailable_reason,
+        # A FRESH id: the fallback is its own gate event, never a
+        # replay of the judge's (absent) answer.
+        gate_id=str(uuid.uuid4()),
+        # SHADOW stays advisory: the shadow posture never refuses a
+        # write, and the fallback's verdict only RECORDS what the
+        # deterministic checks would have decided.
+        advisory=not enforcement_on,
+    )
+
+
+def record_heuristic_fallback_admission(
+    *,
+    project_id: str,
+    slug: str,
+    unavailable_reason: str,
+    mode: str,
+) -> int:
+    """Audit ONE heuristic-fallback admission and count it.
+
+    The structured WARNING line is the operator-visible trace (the
+    daemon log is what ``ens_system_log`` reads); the counter is the
+    in-process metrics surface, keyed by the unavailable reason so a
+    degraded provider is visible per cause.
+    """
+    count = HEURISTIC_FALLBACK_COUNTER.get(unavailable_reason, 0) + 1
+    HEURISTIC_FALLBACK_COUNTER[unavailable_reason] = count
+    logger.warning(
+        "[pok_gate] heuristic-fallback admission: unavailable_reason=%s "
+        "project=%s slug=%s mode=%s",
+        unavailable_reason,
+        project_id,
+        slug,
+        mode,
+    )
+    return count
+
+
+def heuristic_fallback_counts() -> dict[str, int]:
+    """A COPY of the process-local fallback counter (metrics / tests)."""
+    return dict(HEURISTIC_FALLBACK_COUNTER)
 
 
 # ── the refusal ROUTE TABLE (pok-write-gate Phase 9, T9.2/T9.3) ───────────
@@ -930,9 +1107,10 @@ def create_pok_tools(
 
         SHADOW is the default (both sibling switches are OFF at build):
         the verdict is ADVISORY — it is logged and it refuses no write.
-        In ENFORCE mode an unavailable judge is D2 fail-closed: the
-        write does NOT happen and the caller is told the content was
-        not judged.
+        An unavailable judge (PART C) is decided by the DETERMINISTIC
+        fallback in BOTH modes: the write proceeds and the decision is
+        audited as a heuristic-fallback admission — never as an LLM
+        acceptance.
 
         THE TIGHTENING (T10.6): when the ``pok_gate.softmax_tightening``
         switch is ON and the store has reached its soft max, the gate
@@ -960,29 +1138,37 @@ def create_pok_tools(
                     ),
                 )
             except POKGateUnavailable as exc:
-                if enforcement_on:
-                    # D2 fail-closed — the write is NOT committed and the
-                    # content was NOT judged.
-                    raise
-                # SHADOW: an unavailable judge is advisory — the write
-                # proceeds and the gap is recorded.
+                # ── PART C: the DETERMINISTIC fallback ─────────────────
+                # The Emperor's ruling: an unavailable judge (timeout |
+                # truncated | unparsable | llm_error) must NOT fail the
+                # write closed. The write is decided by CODE — the
+                # deterministic admissibility checks that already ran
+                # BEFORE this slot — and the decision is AUDITED as a
+                # heuristic-fallback admission, distinguishable from an
+                # LLM acceptance by the ``[heuristic-fallback]`` marker
+                # on the ledger rows and by the success envelope.
+                #
+                # This REPLACES the D2 fail-closed ``raise`` (enforce)
+                # and the verdict=None gap row (shadow). In SHADOW the
+                # write already proceeded; what changes is that the
+                # ledger now records WHAT the deterministic checks
+                # would have decided, instead of a null-verdict gap row.
                 gate_state["unavailable"] = exc.reason
-                append_ledger_row_best_effort(
-                    engine,
-                    POKWriteGateLedger(
-                        project_id=project_id,
-                        gate_id=f"gate-shadow-{uuid.uuid4()}",
-                        phase="ADMISSION",
-                        verdict=None,
-                        reason=(kwargs.get("reason") or "")[:200] or None,
-                        judge_explanation=(
-                            "the judge was unavailable (reason=%s) — the "
-                            "write proceeded in SHADOW" % exc.reason
-                        ),
-                        agent_id=captured_agent_id or "unknown",
-                    ),
+                fallback_verdict = build_heuristic_fallback_verdict(
+                    slug=kwargs.get("slug") or "",
+                    body=kwargs.get("body") or "",
+                    reason=kwargs.get("reason") or "",
+                    unavailable_reason=exc.reason,
+                    enforcement_on=enforcement_on,
                 )
-                return None
+                gate_state["verdict"] = fallback_verdict
+                record_heuristic_fallback_admission(
+                    project_id=project_id,
+                    slug=kwargs.get("slug") or "",
+                    unavailable_reason=exc.reason,
+                    mode="enforce" if enforcement_on else "shadow",
+                )
+                return fallback_verdict
             gate_state["verdict"] = verdict
             # The STANDING-DEFECT RESIDUAL rows (pok-write-gate Phase 5,
             # T5.6 — the FIRST REAL WRITER of the dispositions). The
@@ -1492,6 +1678,12 @@ def create_pok_tools(
           "question": ...} and NOTHING is written. Answer it with
           pok_gate_answer(gate_id, answer); a missing or unclassifiable
           answer never defaults to accept.
+        - If the LLM judge is UNAVAILABLE (timeout | truncated |
+          unparsable | llm_error), the write is decided by the
+          DETERMINISTIC admissibility checks instead of failing closed;
+          the response then carries {"admission": "heuristic-fallback",
+          "unavailable_reason": ...} — it is NOT an LLM acceptance, and
+          the ledger records the same marker.
         - Admission is refuse-never-evict: at <active_cap> active
           entries the call refuses naming the archive cure; a family's
           4th active member refuses (pok_family_full).
@@ -1616,8 +1808,11 @@ def create_pok_tools(
                 )
             return _err(exc.code, exc.message, **exc.details)
         except POKGateUnavailable as exc:
-            # D2 fail-closed: the write was NOT committed and the
-            # content was NOT judged (the message says so).
+            # SAFETY NET (it should no longer fire from the gate seam:
+            # the PART C fallback decides the unavailable case by code).
+            # Kept so an unavailable judge raised ANYWHERE else still
+            # surfaces as the typed refusal — with its reason token
+            # intact (timeout | truncated | unparsable | llm_error).
             return _err(exc.code, exc.message, reason=exc.reason)
         except Exception as exc:  # noqa: BLE001 — M13
             logger.exception("pok_upsert store error")
@@ -1663,6 +1858,11 @@ def create_pok_tools(
             entry.audience,
             entry.source_tier,
         )
+        # The PART C admission marker (ADD-only): a write admitted by
+        # the deterministic fallback must NEVER read like an LLM
+        # acceptance, so the envelope names the decision path and the
+        # reason the judge was unavailable.
+        fallback_reason = gate_state.get("unavailable")
         return {
             "action": outcome.action,
             "id": entry.id,
@@ -1675,6 +1875,14 @@ def create_pok_tools(
             **(
                 {"superseded_id": outcome.superseded_id}
                 if outcome.superseded_id
+                else {}
+            ),
+            **(
+                {
+                    "admission": POK_GATE_HEURISTIC_FALLBACK_MARKER,
+                    "unavailable_reason": fallback_reason,
+                }
+                if fallback_reason
                 else {}
             ),
             **(
