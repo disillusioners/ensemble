@@ -1626,3 +1626,58 @@ class TestForkPins:
         tools = _tools(tool_env)
         fields = set(tools[3].args_schema.model_fields)
         assert fields == {"gate_id", "answer", "project_id"}
+
+# ── the post-gate pinned refusal (FINAL EVIDENCE NODE) ──────────────────────
+
+
+class TestPostGatePinnedRefusal:
+    def test_a_post_gate_pinned_refusal_keeps_the_counter_unmoved_while_the_decision_line_fires(
+        self, tool_env, monkeypatch, fallback_counter, caplog
+    ) -> None:
+        """The MISSING proof: a pinned target refuses AFTER the gate slot,
+        so the fallback DECIDES (decision line fires) but the counter
+        stays UNMOVED (no commit)."""
+        import logging
+
+        _enforce(monkeypatch, on=True)
+        TestMergeLegs()._seed_target(tool_env, pinned=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools(tool_env, agent_id="developer")
+
+        before_ledger = len(_ledger(tool_env))
+        before_counter = dict(fallback_counter)
+        active_before = POKRepository(tool_env.engine).list_entries(
+            "p1", statuses=("active",)
+        )
+        prior_body = active_before[0].body
+
+        with caplog.at_level(logging.WARNING):
+            out = tools[0].invoke(
+                {
+                    "slug": "target-01",
+                    "body": "the new differing body",
+                    "reason": "the invariant",
+                }
+            )
+
+        # (a) typed refusal envelope
+        assert out["code"] == "pok_pinned_requires_curator"
+        # (b) counter unmoved (reason key absent/unchanged)
+        assert fallback_counter == before_counter
+        assert pok_tools.heuristic_fallback_counts() == before_counter
+        # (c) the DECISION line fired, carrying the reason
+        audits = [
+            r.getMessage()
+            for r in caplog.records
+            if "[pok_gate] heuristic-fallback decision" in r.getMessage()
+        ]
+        assert audits, "the fallback decision line did not fire"
+        assert "unavailable_reason=timeout" in audits[-1]
+        # (d) no write happened: pinned prior still active, original body
+        active_after = POKRepository(tool_env.engine).list_entries(
+            "p1", statuses=("active",)
+        )
+        assert len(active_after) == len(active_before)
+        assert active_after[0].body == prior_body
+        # (e) no ledger row appended for this attempt
+        assert len(_ledger(tool_env)) == before_ledger
