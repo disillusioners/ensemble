@@ -5,6 +5,16 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.18] — 2026-12-04
+
+### Fixed — ens_db_repair_execute DML pre-image parity + tx safety (commission `fix1-ens-db-returning`, merge slot 1)
+
+- **DML pre-image parity + transaction safety (`daemon/tools/ens_db_tools.py`).** A trailing `RETURNING` is no longer swallowed into the shadow SELECT's `WHERE`; the shadow SELECT is guarded by a `SAVEPOINT` (rollback-to on failure, outer tx stays usable, error surfaced); the dry-run DML branch now exercises the SAME pre-image helper as the commit path and reports an honest `PRE-IMAGE` line. Pinned by `tests/unit/tools/test_ens_db_pre_image_parity.py` (13 tests).
+
+### Docs — disk-cleanup-fence plan home (commission `fix2-disk-cleanup-docs`, merge slot 2)
+
+- **FINALIZE-RUNBOOK.md** names the four undefined procedural steps; dated landed-notes refresh the stale "NO MERGE COMMIT EXISTS YET" claim (`decisions.md` L13 + D4 consequence; `history-check.md`) to name merge `8406f49474b73a7ae030fd81eb1a0a24aa45e0e4`; README pointer + dated status.
+
 ## [v0.32.16] — 2026-12-04
 
 ### Added — worktree close-after-merge lifecycle: the Close Gate (ENSEMBLE-49)
