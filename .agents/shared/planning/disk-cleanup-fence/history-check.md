@@ -5,6 +5,12 @@ fence lives on `refs/heads/feature/disk-cleanup-skills`. **No merge commit exist
 sha in this directory that names a commit is a **branch tip**, labelled as such (`decisions.md`
 D4).
 
+> **2026-12-04 — LANDED. THE TREE LINE ABOVE IS HISTORICAL ON ONE POINT.** The merge commit now
+> exists: `8406f49474b73a7ae030fd81eb1a0a24aa45e0e4` on `origin/latest`. The branch-tip
+> labelling rule (D4) is unchanged and still governs a cite for a sha that does not exist yet —
+> but the sha this lane cites now exists, so the durable cite is the merge commit, not a branch
+> tip. See `FINALIZE-RUNBOOK.md`.
+
 **QUESTION THIS PAGE ANSWERS:** was the envelope's shape (degraded-until-finalize, count-free,
 branch-tip-labelled, two-receipt citation) a choice, or an accident of sequence? And **what must
 a reader verify before trusting any page in this directory?**

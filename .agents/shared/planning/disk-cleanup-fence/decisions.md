@@ -13,6 +13,16 @@ is marked.
 **NO MERGE COMMIT EXISTS YET.** Until the finalize lands, the merge sha does not exist, and every
 cite that needs one names the **branch tip**, **labelled as a branch tip** (D4).
 
+> **2026-12-04 — LANDED. THIS PARAGRAPH IS NOW HISTORICAL.** The merge commit **does** exist:
+> `8406f49474b73a7ae030fd81eb1a0a24aa45e0e4` (parents `c23c28ca6ab55d7ad45f1862d1f468314eff5c6c`
+> + `82c00c38c702efa2177dc0b35609279b0334b119`), on `origin/latest`'s first-parent chain. The
+> finalize has bound `MERGE_SHA` and `EXPECTED_BLOB_SHA256` from that commit on 2026-12-04. The
+> paragraph above is the **pre-bind ruling** and is retained verbatim — not deleted — because the
+> branch-tip label was the correct cite *while the merge did not exist*, and deleting it would
+> teach the next reader that a branch tip may be quietly re-labelled as a merge after the fact.
+> See `FINALIZE-RUNBOOK.md` §1 for the merge-selection tie-break and §5 for what still carries a
+> placeholder token.
+
 ---
 
 ## D1 — THE FIVE BOUND LEGS, and the scope ruling: **THE SHIPPED SET**
@@ -162,6 +172,15 @@ habit that makes the next artifact's cite worse.
 and the finalize's job is to replace it with a real merge commit sha on `origin/latest` — after
 which the fence blob's digest is **re-derived at that commit** and re-verified against the tree.
 Until then, L1 **cannot pass**, which is the fail-closed interim path (D6).
+
+> **2026-12-04 — LANDED. THE "UNTIL THEN" IS OVER.** L1 **does now pass**. `MERGE_SHA` is bound
+> to `8406f49474b73a7ae030fd81eb1a0a24aa45e0e4`, `EXPECTED_BLOB_SHA256` to
+> `01a50e77e8e53b9e9d07d7a2d44c0cd466a31c17f1600e5685f59af5e47858a0` (70672 bytes), both derived
+> at that same commit and re-verified against its tree. The consequence above stays as written
+> because it is the rule that made the interim path fail-closed — and that rule still governs a
+> value that does not resolve at run time. **A bound envelope is not a licence**: L1 passing is
+> necessary, never sufficient. See `FINALIZE-RUNBOOK.md` §1 (tie-break), §3 (token scope),
+> §5 (the 8 command-template slots that still carry the literal token).
 
 ---
 
