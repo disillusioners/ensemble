@@ -238,3 +238,39 @@ DIFFERENT credential class and are NOT part of this literal-scoped commission; t
 are the secret-scrubber suite's own test INPUTS, so removing them would break the tests that prove
 the scrubber works. They are reported to the leader as a separate finding, not swept silently.
 
+
+## SECOND CREDENTIAL — a LIVE value committed in cleartext (found during verification)
+
+Independent of the dev literal, and materially WORSE. A 29-character high-entropy credential is
+committed in cleartext in the tracked tree as `POSTGRES_PASSWORD=<value>` in three files:
+
+| File | Owner |
+|---|---|
+| `.agents/shared/planning/langgraph-checkpoint-perf-v2/phase0-t0607-results.md` | M6 |
+| `.agents/tester/RESULTS/2026-09-22-job-completed-result-arm-final-head-intent5.md` | M7 |
+| `.agents/tester/RESULTS/2026-09-29-supervision-detection-boot-gate.md` | M7 |
+
+Verified byte-identical to the LIVE dev-side secret source (`/home/nea/agents-ensemble/.env`,
+`POSTGRES_PASSWORD`, mode 600) — not a placeholder, not an env-var reference, not a synthetic value.
+Its SHA-256 is `8f4de5d2f2a08aa23572e840ad42caa28ed7750f905cbbc63f8a5311d7acb063` (29 chars). The
+DIGEST is recorded here, and pinned in the regression gate, precisely so the secret itself never has
+to be stored in the tracked tree.
+
+- ACTION TAKEN: redaction only (the value keeps working; it stops being committed).
+- ACTION NOT TAKEN: ROTATION. Rotation changes a live credential value and in-flight worktrees
+  depend on the current default — that is the Emperor's call, not this lane's.
+- The regression gate pins the digest and FAILS if any tracked file contains a password-position
+  candidate hashing to it, so the value cannot come back.
+
+## OTHER password-SHAPED literals — classified, NOT swept
+
+| Value / shape | Where | Why out of scope |
+|---|---|---|
+| `testpw` | 3 sites in `.agents/tester/RESULTS/**` | a different credential class; a separate, smaller sweep is warranted |
+| `PGPASSWORD=ensemble` | 1 site in `RESULTS/**` | same |
+| `hunter2`, `s3cr3t`, `abc123XYZ`, `supersecret123`, `correct horse battery staple` | the secret-scrubber suite's own PLANTED test inputs | these ARE the test inputs that prove the scrubber works — removing them would break the tests |
+| `DUMMY_MUTATION_PW_NOT_A_SECRET`, `fake-password-for-tests`, `scratch_dummy_value` | named dummies | self-declared non-secrets |
+| `password=password`, `password=mySecret` | product code, docs, CSS selectors | placeholders / non-credentials |
+
+Reported to the leader as a separate finding rather than absorbed into this literal-scoped sweep. A
+generic password-literal detector would need an explicit allowlist for the planted values above.
