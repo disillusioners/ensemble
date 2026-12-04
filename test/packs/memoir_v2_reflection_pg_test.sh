@@ -39,7 +39,7 @@ LOG=""
 SCRATCH_DB=""
 cleanup() {
   if [ -n "${SCRATCH_DB}" ]; then
-    PGPASSWORD="${PG_TEST_PASSWORD:-ensemble_dev}" \
+    PGPASSWORD="${PG_TEST_PASSWORD:-}" \
       psql -h "${PG_TEST_HOST:-localhost}" -p "${PG_TEST_PORT:-5432}" \
       -U "${PG_TEST_USER:-ensemble}" -d postgres \
       -c "DROP DATABASE IF EXISTS \"${SCRATCH_DB}\";" >/dev/null 2>&1 || true
@@ -80,7 +80,17 @@ fi
 export PG_TEST_HOST="${PG_TEST_HOST:-localhost}"
 export PG_TEST_PORT="${PG_TEST_PORT:-5432}"
 export PG_TEST_USER="${PG_TEST_USER:-ensemble}"
-export PG_TEST_PASSWORD="${PG_TEST_PASSWORD:-ensemble_dev}"
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here.
+# shellcheck source=/dev/null
+. "$REPO_ROOT/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || {
+  RESULT="FAIL (the PostgreSQL credential is not set in the environment)"
+  exit 78
+}
+export PG_TEST_PASSWORD
 
 SCRATCH_DB="ensemble_memoir_v2_reflect_pg_$$"
 export PG_TEST_DB="${SCRATCH_DB}"

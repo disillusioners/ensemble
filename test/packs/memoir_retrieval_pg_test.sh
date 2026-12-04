@@ -58,7 +58,14 @@ echo "Interpreter: ${PY}"
 PG_HOST="${MEMOIR_PG_HOST:-127.0.0.1}"
 PG_PORT="${MEMOIR_PG_PORT:-5432}"
 PG_USER="${MEMOIR_PG_USER:-ensemble}"
-PG_PASSWORD="${MEMOIR_PG_PASSWORD:-ensemble_dev}"
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here.
+# shellcheck source=/dev/null
+. "$REPO_ROOT/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || exit 78
+PG_PASSWORD="${MEMOIR_PG_PASSWORD:-$PG_TEST_PASSWORD}"
 
 # The scratch database name — generated, never hardcoded, and declared
 # EXACTLY (the house fence is exact-name membership, never a pattern).

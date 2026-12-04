@@ -113,7 +113,15 @@ PG_TEST_HOST="${PG_TEST_HOST:-localhost}"
 PG_TEST_PORT="${PG_TEST_PORT:-5432}"
 PG_TEST_ADMIN_DB="${PG_TEST_ADMIN_DB:-ensemble_test}"   # admin DB used only for CREATE/DROP DATABASE
 PG_TEST_USER="${PG_TEST_USER:-ensemble}"
-PG_TEST_PASSWORD="${PG_TEST_PASSWORD:-ensemble_dev}"
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here. The same source line also
+# provides pg_test_redact_dsn — the ONE DSN mask behind every ADMIN_URL /
+# TARGET_URL echo below (no per-pack copy to drift).
+# shellcheck source=/dev/null
+. "$PROJECT_DIR/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || exit 78
 
 export PG_TEST_HOST PG_TEST_PORT PG_TEST_ADMIN_DB PG_TEST_USER PG_TEST_PASSWORD
 
@@ -132,7 +140,7 @@ TARGET_URL="postgresql+psycopg://${PG_TEST_USER}:${PG_TEST_PASSWORD}@${PG_TEST_H
 # ── HARD GUARD #2: every resolved URL must not be production ────────
 for url in "$ADMIN_URL" "$TARGET_URL"; do
   if [[ "$url" == *"ensemble_prod"* ]]; then
-    echo "[FATAL] Refusing to run — resolved URL contains 'ensemble_prod': $url"
+    echo "[FATAL] Refusing to run — resolved URL contains 'ensemble_prod': $(pg_test_redact_dsn "$url")"
     echo "RESULT: ABORT"
     exit 5
   fi
@@ -146,7 +154,7 @@ if ! command -v psql >/dev/null 2>&1; then
 fi
 
 if ! PGPASSWORD="$PG_TEST_PASSWORD" psql -h "$PG_TEST_HOST" -p "$PG_TEST_PORT" -U "$PG_TEST_USER" -d "$PG_TEST_ADMIN_DB" -tAc "SELECT 1" >/dev/null 2>&1; then
-  echo "[FATAL] PostgreSQL not reachable at ${ADMIN_URL} (admin DB). Start the test stack or set PG_TEST_* env vars."
+  echo "[FATAL] PostgreSQL not reachable at $(pg_test_redact_dsn "$ADMIN_URL") (admin DB). Start the test stack or set PG_TEST_* env vars."
   echo "RESULT: FAIL"
   exit 1
 fi
@@ -192,6 +200,7 @@ tests — the DB path, repository, and lane logic are all real).
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 import uuid
@@ -238,7 +247,11 @@ from daemon.services.report_delivery_recovery import (
     ReportDeliveryRecoveryService,
 )
 
-ENGINE_URL = sys.argv[1]
+# The credential-bearing URL arrives via the ENVIRONMENT, never via argv:
+# argv is world-readable through 'ps' for the whole verifier run, while an
+# environment variable is readable only by the process owner (and root) via
+# /proc/<pid>/environ — strictly narrower exposure.
+ENGINE_URL = os.environ["ENSEMBLE_PG_VERIFY_URL"]
 # LESSONS traps 1 + 6: psycopg3 driver + force UTC on every connection
 # (local PG runs Asia/Ho_Chi_Minh; deterministic comparisons).
 ENGINE = create_engine(
@@ -823,9 +836,12 @@ if __name__ == "__main__":
 PYEOF
 
 # ── Run the verifier (Layer 2 timeout — full budget for psql + Python) ───
-echo "[run] Executing 4-leg verifier against $TARGET_URL"
+echo "[run] Executing 4-leg verifier against $(pg_test_redact_dsn "$TARGET_URL")"
 set +e
-timeout 280s .venv/bin/python "$VERIFIER" "$TARGET_URL" 2>&1
+# The URL travels in the ENVIRONMENT of this ONE invocation — never as an
+# argv ('ps' is world-readable for the whole verifier run) and never in the
+# pack's global environment (so it cannot leak into unrelated children).
+ENSEMBLE_PG_VERIFY_URL="$TARGET_URL" timeout 280s .venv/bin/python "$VERIFIER" 2>&1
 EXIT_CODE=$?
 set -e
 

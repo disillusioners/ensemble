@@ -33,6 +33,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "$PROJECT_DIR" || { echo "RESULT: FAIL (cannot cd to ${PROJECT_DIR})"; exit 1; }
 
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here.
+# shellcheck source=/dev/null
+. "$PROJECT_DIR/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || exit 78
+export PG_TEST_PASSWORD
+
 PYTHON_BIN="$PROJECT_DIR/.venv/bin/python"
 if [ ! -x "$PYTHON_BIN" ]; then
   echo "FATAL: .venv/bin/python not found at $PYTHON_BIN" >&2
@@ -63,12 +72,12 @@ SCRUB=(
 cleanup_scratch() {
   local rc=$?
   # terminate + drop every leftover husk_recovery_scratch_* database
-  PGPASSWORD=ensemble_dev psql -h 127.0.0.1 -p 5432 -U ensemble -d postgres -tAc \
+  PGPASSWORD="$PG_TEST_PASSWORD" psql -h 127.0.0.1 -p 5432 -U ensemble -d postgres -tAc \
     "SELECT datname FROM pg_database WHERE datname LIKE 'husk_recovery_scratch_%'" 2>/dev/null \
   | sed '/^$/d' | while read -r db; do
-      PGPASSWORD=ensemble_dev psql -h 127.0.0.1 -p 5432 -U ensemble -d postgres -c \
+      PGPASSWORD="$PG_TEST_PASSWORD" psql -h 127.0.0.1 -p 5432 -U ensemble -d postgres -c \
         "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();" >/dev/null 2>&1 || true
-      PGPASSWORD=ensemble_dev psql -h 127.0.0.1 -p 5432 -U ensemble -d postgres -c \
+      PGPASSWORD="$PG_TEST_PASSWORD" psql -h 127.0.0.1 -p 5432 -U ensemble -d postgres -c \
         "DROP DATABASE IF EXISTS \"${db}\" WITH (FORCE);" >/dev/null 2>&1 || true
     done
   return $rc
@@ -81,7 +90,6 @@ echo "=== Test Pack: ${PACK_NAME} ==="
 export PG_TEST_HOST=127.0.0.1
 export PG_TEST_PORT=5432
 export PG_TEST_USER=ensemble
-export PG_TEST_PASSWORD=ensemble_dev
 # PG_TEST_DB is set by the test module to husk_recovery_scratch_<pid>; default
 # keeps the conftest-compatible name 'ensemble_test' out of the way.
 export PG_TEST_DB=ensemble_test
@@ -104,7 +112,7 @@ timeout 280 env \
   PG_TEST_HOST=127.0.0.1 \
   PG_TEST_PORT=5432 \
   PG_TEST_USER=ensemble \
-  PG_TEST_PASSWORD=ensemble_dev \
+  PG_TEST_PASSWORD="$PG_TEST_PASSWORD" \
   "$PYTHON_BIN" -m pytest \
     -q \
     -p no:randomly \

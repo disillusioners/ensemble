@@ -44,7 +44,14 @@ export PG_TEST_HOST=localhost
 export PG_TEST_PORT=5432
 export PG_TEST_DB=ensemble_test
 export PG_TEST_USER=ensemble
-export PG_TEST_PASSWORD=ensemble_dev
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here.
+# shellcheck source=/dev/null
+. "$PROJECT_DIR/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || exit 78
+export PG_TEST_PASSWORD
 
 timeout 180s .venv/bin/pytest \
   tests/postgres/test_list_queues_with_admittable_work_pg.py \

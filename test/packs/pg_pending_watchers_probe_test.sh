@@ -19,8 +19,9 @@
 #   P2 — FIX-SHAPE STR bind against varchar source_task_id → clean
 #   P3 — Cleanup DROP SCHEMA IF EXISTS gate_pg_probe CASCADE in finally
 #
-# TEST-ENV ONLY. NEVER accepts prod credentials. PG_TEST_PASSWORD
-# defaults to ensemble_dev (matches tests/postgres/conftest.py:68-74).
+# TEST-ENV ONLY. NEVER accepts prod credentials. PG_TEST_PASSWORD is
+# REQUIRED from the environment (no committed default) — the canonical
+# helper prints the one error message and refuses to run without it.
 #
 # Dual-layer timeout (per test-pack skill):
 #   - Layer 1 (command-level): caller wraps with `timeout 300`
@@ -52,7 +53,14 @@ export PG_TEST_HOST="${PG_TEST_HOST:-localhost}"
 export PG_TEST_PORT="${PG_TEST_PORT:-5432}"
 export PG_TEST_DB="${PG_TEST_DB:-ensemble_test}"
 export PG_TEST_USER="${PG_TEST_USER:-ensemble}"
-export PG_TEST_PASSWORD="${PG_TEST_PASSWORD:-ensemble_dev}"
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here.
+# shellcheck source=/dev/null
+. "$PROJECT_DIR/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || exit 78
+export PG_TEST_PASSWORD
 
 # Layer 2 (script-internal): 180s hard cap on the python process.
 timeout 180s "$PY" test/packs/pg_pending_watchers_probe_test.py 2>&1
