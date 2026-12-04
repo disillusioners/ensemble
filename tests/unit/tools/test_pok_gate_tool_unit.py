@@ -1191,6 +1191,70 @@ class TestHeuristicFallback:
             )
         assert excinfo.value.code == "pok_reason_required"
 
+    def test_heuristic_fallback_unavailable_reason_invalid_direct(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """Item 1 (residual) — DIRECT: an invalid ``unavailable_reason``
+        token raises the typed refusal and returns NO verdict."""
+        from daemon.services.pok_service import POKError
+
+        with pytest.raises(POKError) as excinfo:
+            pok_tools.build_heuristic_fallback_verdict(
+                slug="fact-fb",
+                body="the body",
+                reason="the invariant",
+                unavailable_reason="bogus",
+                enforcement_on=True,
+            )
+        assert excinfo.value.code == "pok_gate_unavailable_reason_invalid"
+
+        # The decision logger validates too.
+        with pytest.raises(POKError) as excinfo:
+            pok_tools.record_heuristic_fallback_decision(
+                project_id="p1",
+                slug="fact-fb",
+                unavailable_reason="bogus",
+                mode="enforce",
+            )
+        assert excinfo.value.code == "pok_gate_unavailable_reason_invalid"
+
+        # The commit-time increment helper validates too.
+        with pytest.raises(POKError) as excinfo:
+            pok_tools.increment_heuristic_fallback_counter("bogus")
+        assert excinfo.value.code == "pok_gate_unavailable_reason_invalid"
+
+    def test_heuristic_fallback_unavailable_reason_invalid_through_tool_path(
+        self, tool_env, monkeypatch, fallback_counter
+    ) -> None:
+        """Item 1 (residual) — THROUGH THE TOOL PATH: a fake judge that
+        raises ``POKGateUnavailable("bogus")`` → the fallback builder
+        raises the typed POKError → it propagates to ``pok_upsert``'s
+        ``except POKError`` → the typed error envelope carries the code;
+        NO write happened, NO ledger row was written, counter unmoved."""
+        from daemon.services.pok_gate import POKGateUnavailable
+        from daemon.repositories.pok.repository import POKRepository
+
+        _enforce(monkeypatch, on=True)
+
+        def _boom(**kwargs):
+            raise POKGateUnavailable("bogus")
+
+        monkeypatch.setattr(pok_tools, "judge_pok_write", _boom)
+        tools = _tools(tool_env)
+        before_ledger = len(_ledger(tool_env))
+        before_counter = dict(fallback_counter)
+        out = tools[0].invoke(
+            {"slug": "fact-fb", "body": "the body", "reason": "the invariant"}
+        )
+        assert out["code"] == "pok_gate_unavailable_reason_invalid"
+        # NO write happened
+        active = POKRepository(tool_env.engine).list_entries("p1", statuses=("active",))
+        assert active == []
+        # NO ledger row was written for the attempt
+        assert len(_ledger(tool_env)) == before_ledger
+        # counter UNMOVED
+        assert fallback_counter == before_counter
+
     def test_a_near_duplicate_is_admitted_but_flagged(
         self, tool_env, monkeypatch, fallback_counter
     ) -> None:
