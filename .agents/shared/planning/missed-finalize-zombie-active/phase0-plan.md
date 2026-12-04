@@ -15,7 +15,7 @@ the gap), findings-core Q3 (writer census), Q6 (P1 blindness).
 - Lane worktree `/home/nea/ensemble-src-wt-missed-finalize` @ `22fe83317`, clean, imports OK
   (`import daemon` resolves in-worktree — KV claim already setup-verified).
 - Dev PG reachable (`POSTGRES_DB=ensemble_dev`) and/or the scratch PG fixture for the PG pack
-  path (`PG_TEST_HOST/PORT/DB/USER/PASSWORD`, localhost:5432/ensemble_test/ensemble/ensemble_dev;
+  path (`PG_TEST_HOST/PORT/DB/USER/PASSWORD`, localhost:5432/ensemble_test/ensemble/ensemble_<dev>;
   session `drop_all`→`create_all`; SERIAL-ONLY under xdist).
 - Run path: worktree has NO `.venv` — cd-worktree + main-venv interpreter by ABSOLUTE path
   (never bare `python`; never `uv run` in-worktree).
