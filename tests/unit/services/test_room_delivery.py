@@ -1262,3 +1262,142 @@ def test_tagged_terminal_notice_at_boot_pass(engine):
     inject, enqueue = _notice_targets(manager)
     assert inject == [], inject
     assert enqueue == [], enqueue
+
+
+# ── Phase 5 (T5.2) — the CROSS-TREE WAKE proof ─────────────────────────
+
+
+def _cross_tree_stack(engine):
+    """The GLOBAL room: an AUTHOR in tree A and TARGETS in tree B.
+
+    All three carry the working tag ``backend`` ⇒ the tag expansion
+    reaches them all, and the AUTHOR-EXCLUSION is what keeps the author
+    out of the delivered set. ``sleeper-b`` is PAUSED — the status-
+    derived protection the lane map reads (it is tree-blind).
+    """
+    from daemon.repositories.room.models import (
+        SYSTEM_ROOM_KIND_ARI,
+        SYSTEM_ROOM_TREE_SCOPE_ID,
+    )
+
+    svc = RoomChatService(engine)
+    repo = svc._repo
+    _seed_instance(engine, "root-a", None, "idle")           # tree A's root
+    _seed_instance(engine, "root-b", None, "idle")           # tree B's root
+    _seed_instance(engine, "sleeper-b", "root-b", "paused")   # tree B, paused
+    room_id = repo.create_room(
+        name="ari-room",
+        tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_member_name="system",
+        owner_agent_id="ari",
+        system_kind=SYSTEM_ROOM_KIND_ARI,
+    )["room"]["room_id"]
+    join_member(engine, room_id, "root-a", "author")
+    join_member(engine, room_id, "root-b", "worker")
+    join_member(engine, room_id, "sleeper-b", "sleeper")
+    for iid in ("root-a", "root-b", "sleeper-b"):
+        asyncio.run(
+            svc.set_member_working_tags(
+                room_id, iid, ["backend"],
+                caller_instance_id=iid, caller_agent_id="ari",
+            )
+        )
+    return svc, room_id
+
+
+def test_cross_tree_tag_wakes_a_foreign_tree_member(engine):
+    """T5.2 — the CROSS-TREE WAKE (D-XR-11 / D9).
+
+    ``cas_instance_status_to_running`` carries NO tree filter ⇒ a
+    cross-tree room CAN wake a foreign-tree member. ACCEPTED and
+    DISCLOSED (not a defect) — the disclosure is stated in CONSEQUENCES:
+
+    1. the CAS's unique contribution is ``waiting → running``: it destroys
+       a FOREIGN-TREE instance's "awaiting next user input" posture on a
+       bare @-mention;
+    2. the ``idle`` / ``waiting_children`` → ``running`` displacement is
+       inherent to the ENQUEUE, not to the CAS;
+    3. the displaced parent is NOT self-healing (the stale-running sweep
+       skips a running instance holding a non-terminal message row);
+    4. on the enqueue lane the source is ``internal_agent:<author>`` ⇒ a
+       cross-tree post reaches the recipient as an ordinary
+       agent-to-agent dispatch.
+
+    WHAT STAYS PROTECTED (status-derived, tree-blind): ``paused`` ⇒ the
+    parked lane (no interrupt); terminal ⇒ a proposal row, never a
+    revive. The AUTHOR-EXCLUSION on ``tag:<t>`` is KEPT and pinned.
+    """
+    import ast
+    from pathlib import Path
+
+    from daemon.services.room_delivery import expand_tag_tokens
+
+    # ── the pin: the CAS has NO tree filter ─────────────────────────
+    repo_src = (
+        Path(__file__).resolve().parents[3]
+        / "daemon" / "repositories" / "room" / "repository.py"
+    ).read_text(encoding="utf-8")
+    cas_fn = next(
+        n
+        for n in ast.walk(ast.parse(repo_src))
+        if isinstance(n, ast.FunctionDef)
+        and n.name == "cas_instance_status_to_running"
+    )
+    cas_source = ast.unparse(cas_fn)
+    assert "tree" not in cas_source.lower(), cas_source
+
+    svc, room_id = _cross_tree_stack(engine)
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+
+    async def run():
+        roster = await svc.list_members(
+            room_id, caller_instance_id="root-a", active_only=True,
+            include_working_tags=True,
+        )
+        resolved, warnings = expand_tag_tokens(
+            roster, ["tag:backend"], kind="tag", author_instance_id="root-a"
+        )
+        names = [m["member_name"] for m in resolved]
+        post = await svc.append_message(
+            room_id=room_id, author_instance_id="root-a", author_name="author",
+            text_body="backend ping", tagged_members=names, addressed_members=[],
+        )
+        res = await delivery.route_post(room_id=room_id, post=post)
+        return res, names, warnings
+
+    res, names, warnings = asyncio.run(run())
+
+    # ── the AUTHOR-EXCLUSION is KEPT ────────────────────────────────
+    assert "author" not in names, names
+    assert "worker" in names, names
+    assert "sleeper" in names, names
+    assert warnings == [], warnings
+
+    outcomes = {o["member_name"]: o["outcome"] for o in res["tag_outcomes"]}
+    assert outcomes.get("worker") == "enqueued", outcomes
+
+    # ── the FOREIGN-TREE member was WOKEN ───────────────────────────
+    with Session(engine) as s:
+        assert s.get(Instance, "root-b").status == "running"
+
+    # ── and a DURABLE ENQUEUE exists (the delivery carrier) ─────────
+    enqueued = [c.args[0] for c in manager.enqueue_message.await_args_list]
+    assert "root-b" in enqueued, enqueued
+    # … with the ordinary agent-to-agent source (consequence 4).
+    sources = [
+        c.kwargs.get("source")
+        for c in manager.enqueue_message.await_args_list
+        if c.args and c.args[0] == "root-b"
+    ]
+    assert sources == ["internal_agent:root-a"], sources
+
+    # ── the AUTHOR was NOT delivered to (the exclusion) ─────────────
+    assert "root-a" not in enqueued, enqueued
+
+    # ── the PAUSED foreign-tree target was NOT woken ────────────────
+    with Session(engine) as s:
+        assert s.get(Instance, "sleeper-b").status == "paused"
+    assert "sleeper-b" not in enqueued, enqueued
+    assert outcomes.get("sleeper") == "parked_paused", outcomes
