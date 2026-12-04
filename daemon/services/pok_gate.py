@@ -1184,6 +1184,25 @@ def _house_llm_call(
     means NO cycle deadline was supplied (a direct call outside the
     judge cycle): the facade's own wall window, measured from THIS
     call, is used instead — the request is bounded either way.
+
+    THE FACTORY RECORDS THE SHAPE, IT DOES NOT CLASSIFY IT (M1): the
+    factory RETURNS a :class:`JudgeAnswer` carrying BOTH raw fields
+    (``content`` AND ``reasoning_content``) plus the observed shape
+    (``finish_reason``, the two lengths, and the proxy's
+    ``response_model`` / ``response_id`` / ``usage``) into
+    ``shape_sink``. It NEVER raises ``truncated`` itself: a COMPLETE
+    parseable verdict that happens to arrive with
+    ``finish_reason="length"`` (the answer was cut AFTER the JSON was
+    finished) must NOT be discarded — the classification is the
+    CALLER's job, and it may only call the answer ``truncated`` once a
+    parse has actually FAILED. Classifying here is what turned 128 live
+    ``pok_gate_unavailable reason=truncated`` refusals into refusals of
+    a perfectly good verdict.
+
+    ``max_tokens_override`` lets the caller raise the completion cap
+    for ONE escalated attempt (M1). It is applied to the SAME
+    ``max_tokens`` argument the factory always sends, so the provider
+    default is still never relied on.
     """
     import openai  # noqa: PLC0415 — lazy init
 
@@ -1722,17 +1741,62 @@ def _call_judge_with_retry(
     """The judge call + its retry budget (T7.2 / T7.10 / M1).
 
     At most ONE retry (so at most TWO attempts): the retry fires on a
-    timeout-classified, truncated-classified or UNPARSABLE answer. The
-    TOTAL wall clock is capped at :data:`GATE_WALL_CLOCK_CAP_S`.
+    timeout-classified, truncated-classified or UNPARSABLE answer (the
+    attestation judge's retry-once semantics). The TOTAL wall clock is
+    capped at :data:`GATE_WALL_CLOCK_CAP_S` (300s — the Emperor's
+    2026-11-25 five-minute ruling; env-tunable via
+    ``ENSEMBLE_POK_GATE_WALL_CLOCK_S`` through
+    :mod:`daemon.services.pok_gate_timeout_resolver`).
 
-    M1 changes:
-      * the factory no longer raises ``truncated``; classification
-        happens HERE, after a parse failure — ``truncated`` only when the
-        parse failed AND (finish_reason == "length" OR both fields are
-        empty); otherwise ``unparsable``.
-      * when attempt 1 is an ESCALATED retry (attempt 0 classified
-        ``truncated``): a larger cap when the resolved cap is below the
-        clamp, AND a JSON-only clause appended to the SYSTEM prompt.
+    THE WALL BOUNDS THE WHOLE CYCLE — and it does so because EVERY
+    request's client timeout is derived from the LIVE remaining
+    deadline: the deadline is an ABSOLUTE monotonic instant, handed to
+    the house factory, which RE-DERIVES
+    ``min(per_attempt, deadline - now)`` on EVERY facade attempt (the
+    facade re-enters the factory once per attempt). A request that
+    starts near expiry therefore CANNOT run the full per-attempt budget
+    — it is cut to the seconds that are actually left — so the time
+    spent in requests stays inside the cap (the gate's own top-of-loop
+    ``remaining <= 0`` check aborts the cycle when the wall is spent,
+    and the house factory aborts the request with the same fail-closed
+    timeout error). The one component OUTSIDE the wall is the failover
+    facade's inter-attempt BACKOFF SLEEP: tenacity checks its stop
+    BEFORE it sleeps, so a sleep that starts just before expiry can
+    carry the cycle a few seconds past the cap (the wait strategy
+    lives in :mod:`daemon.services.llm_failover`, outside this
+    module).
+
+    The per-attempt budget stays ``min(attempt_timeout, remaining)`` —
+    one judge call may use the WHOLE budget and the per-attempt value
+    never silently truncates a ruling. The ceiling that actually
+    bounds the gate is the daemon TURN budget —
+    ``graph_timeout_minutes`` (default 120 min = 7200s, enforced by
+    MainLoopBridge); the old "180s graph heartbeat" figure was a
+    ``log_sumup`` INFO window (``daemon/graph.py``), a LOG line,
+    never a kill.
+
+    M1 — THE CLASSIFICATION LIVES HERE, NOT IN THE FACTORY. The
+    factory no longer raises ``truncated``; it RETURNS the answer and
+    the shape, and the classification happens HERE, AFTER a parse
+    failure: ``truncated`` only when the parse failed AND
+    (``finish_reason == "length"`` OR both fields are empty);
+    otherwise ``unparsable``. A COMPLETE parseable content that
+    arrived with ``finish_reason="length"`` is ACCEPTED — refusing it
+    is what produced 128 live ``pok_gate_unavailable
+    reason=truncated`` refusals of perfectly good verdicts.
+
+    M1 — THE ONE RETRY IS SPENT ON THE ESCALATION. When attempt 0
+    classifies ``truncated``, the ONE retry is an ESCALATED attempt: a
+    larger completion cap when the resolved cap sits below the clamp
+    (the cap CANNOT grow when it already sits AT the clamp — the
+    default now equals it), plus a JSON-only clause appended to the
+    SYSTEM prompt so the judge answers with the JSON object and
+    nothing else. An unparsable / timeout / llm_error retry stays a
+    PLAIN retry — the escalation is specific to the truncation shape.
+    The escalation never LOOPS: there are at most TWO attempts, and a
+    still-failing escalated attempt raises
+    :class:`POKGateUnavailable` with the classified reason, so the
+    CALLER (not this module) decides what to do next.
     """
     from daemon.services.pok_gate_timeout_resolver import MAX_GATE_MAX_TOKENS
 
