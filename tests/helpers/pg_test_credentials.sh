@@ -35,6 +35,11 @@ PG_TEST_PASSWORD_ENV="PG_TEST_PASSWORD"
 # THE error message — one string, at every site, shell AND python.
 PG_TEST_PASSWORD_MISSING_MESSAGE="PG_TEST_PASSWORD is not set — required to run the PostgreSQL legs (export the password for PG_TEST_USER; the SQLite legs run without it)"
 
+# The masked form a PASSWORD component is rendered as when a DSN has to
+# be printed (a skip reason, a log line, a warning).  SAME value as the
+# python helper's PG_TEST_PASSWORD_MASK — the pair must be byte-consistent.
+PG_TEST_PASSWORD_MASK="<PG_TEST_PASSWORD>"
+
 # pg_test_password — print the PG test password from the environment.
 #
 # Prints the value of $PG_TEST_PASSWORD on stdout (one line).  When the
@@ -47,4 +52,48 @@ pg_test_password() {
         return 78
     fi
     printf '%s\n' "$pw"
+}
+
+# pg_test_redact_dsn — print a URL with its PASSWORD component masked.
+#
+# The shell twin of the python `redact_pg_dsn()` in
+# tests/helpers/pg_test_credentials.py — the pair MUST stay
+# byte-consistent (same mask, same shape rule).  This is the ONE
+# redaction helper the shell lanes use: no per-pack copies.
+#
+# Usage:  pg_test_redact_dsn "<url>"        # or:  ... | pg_test_redact_dsn
+#
+# THE SHAPE RULE (never the password's own bytes): a URL is masked when
+# it carries a userinfo WITH a password component —
+#   scheme://<user>:<password>@<host>[:<port>][/<database>]
+# — and the mask covers the WHOLE password, up to the LAST `@`.  So a
+# password containing `@`, `:` or `/` can neither defeat the mask nor be
+# partially printed; the scheme, the user, the host, the port and the
+# database are preserved — they are what makes the message diagnostic.
+#
+# A URL with NO password component (e.g. `postgresql://user@host:5432/db`)
+# passes through UNCHANGED — it is not mangled.
+#
+# `set -u` safe; an EMPTY input prints NOTHING (no mask, no garbage).
+pg_test_redact_dsn() {
+    local url=""
+    if [ "$#" -gt 0 ]; then
+        url="$1"
+    elif [ ! -t 0 ]; then
+        url="$(cat)"
+    fi
+    if [ -z "$url" ]; then
+        return 0
+    fi
+    # scheme://<user>:<password>@<rest>  — the password group is greedy,
+    # so the split lands on the LAST `@`.
+    local re='^([^:]*://[^:]*):(.*)@(.*)$'
+    if [[ "$url" =~ $re ]]; then
+        # BASH_REMATCH[1] = scheme://<user>, [2] = the password (dropped),
+        # [3] = the host/port/database (kept).
+        printf '%s:%s@%s\n' \
+            "${BASH_REMATCH[1]}" "$PG_TEST_PASSWORD_MASK" "${BASH_REMATCH[3]}"
+        return 0
+    fi
+    printf '%s\n' "$url"
 }
