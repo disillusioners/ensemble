@@ -76,9 +76,36 @@ The release this tree built is finished with it: the promote for `<v>` COMPLETED
 successfully. Read-only evidence: the upgrade journal's current release == `<v>`, or
 `release_info` shows `<v>` live. Nothing after the promote reads the tree.
 
-### S2 OURS
+
+### S2 OURS + ATTRIBUTED
 This lane created the tree, OR the tree's `wt.claim.<slug>` row names this lane's
-release `<v>` (ownership transfer).
+release `<v>` (ownership transfer); AND the tree is attributed to a release by
+ONE of:
+
+- **S2a MANIFEST-MATCH (preferred)** — the tree's binary sidecar `artifact_sha256`
+  equals `releases/<v>/manifest.json`'s `binary_sha256`. Record
+  `attribution=manifest-match`.
+- **S2b CONSTRUCTION-PROOF** (used when the release manifest was EVICTED by the
+  retention sweep — measured: 11 of the 12 standing trees) — ALL must hold: the
+  tree's detached HEAD equals the tag's peeled commit
+  (`git -C <path> rev-parse HEAD` == `git rev-parse <tag>^{commit}`), the
+  sidecar's `git_head` equals that same commit, the sidecar's `git_dirty` is
+  `false`, and the sidecar's `artifact_sha256` equals
+  `sha256(<path>/dist/ensemble-prod)`. Record
+  `attribution=tag+sidecar-self-consistent; manifest=evicted`.
+- **S2c NONE OF THE ABOVE — REFUSE:** `wt-stage-refuse: path=<path> guard=S2
+  reason=unverifiable`. An unverifiable tree is NEVER treated as verified, and a
+  tree is NEVER attributed by its path/name (a stage tree's name can lie about
+  its content — the 2026-10-21 v0.26.3-in-`wt-stage-v0262` precedent).
+
+Additional rules for S2:
+
+- The FE sidecar sha is NOT a discriminator (measured: 3 distinct values across
+  the 12 trees; one value spans two versions) — record it in the receipt, never
+  use it to decide attribution. The BE `artifact_sha256` (or the construction
+  proof) is the only key.
+- A tree that fails S2c stays registered and is reported — a separate close
+  path is a ruling, not a silent workaround.
 
 ### S3 UNPROTECTED
 Its realpath (`realpath <path>`, no trailing slash) is none of:

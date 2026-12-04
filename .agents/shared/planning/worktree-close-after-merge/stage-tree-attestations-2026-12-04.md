@@ -235,6 +235,44 @@ MUST NOT be promoted**" — the shipped correction was the "**v0.31.42 revert ri
 now `current` in the live install. That statement independently corroborates this tree's tag
 attribution to `v0.31.42`.
 
+## 3b. S2 attribution ladder — construction-proof measurements (read-only, 2026-12-04 round 2)
+
+Read-only application of the ladder written into
+`docs/runbooks/stage-tree-lifecycle.md` §S2 (round 2 of ENSEMBLE-49-B). For every
+standing stage tree the four construction-proof conditions were actually
+checked, not inferred. All 12 trees pass (i)–(iv); only the `v0.32.15` tree
+also satisfies S2a (its release manifest survives), so it is `manifest-match`;
+the other 11 are `tag+sidecar-self-consistent` with an evicted manifest.
+
+| # | Stage tree | tag | tag_commit (short) | head_matches_tag | (i) HEAD==tag^{commit} | (ii) sidecar git_head==tag_commit | (iii) sidecar git_dirty==false | (iv) sidecar artifact_sha256==sha256(dist/ensemble-prod) | attribution |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | `ensemble-src-wt-stage-ari-empyrea-v0328` | `v0.32.8` | `14d07f8e9676` | Y | Y | Y | Y | Y | `tag+sidecar-self-consistent` |
+| 2 | `ensemble-src-wt-stage-v0.32.0` | `v0.32.0` | `c731696f21af` | Y | Y | Y | Y | Y | `tag+sidecar-self-consistent` |
+| 3 | `ensemble-src-wt-stage-v0.32.11` | `v0.32.11` | `ce13f29bbe26` | Y | Y | Y | Y | Y | `tag+sidecar-self-consistent` |
+| 4 | `ensemble-src-wt-stage-v0.32.12` | `v0.32.12` | `859a28382ce6` | Y | Y | Y | Y | Y | `tag+sidecar-self-consistent` |
+| 5 | `ensemble-src-wt-stage-v0.32.13` | `v0.32.13` | `07c766789ee6` | Y | Y | Y | Y | Y | `tag+sidecar-self-consistent` |
+| 6 | `ensemble-src-wt-stage-v0.32.15` | `v0.32.15` | `0f63e145d8d3` | Y | Y | Y | Y | Y | `manifest-match` |
+| 7 | `ensemble-src-wt-stage-v03137` | `v0.31.37` | `f30d0d917e4c` | Y | Y | Y | Y | Y | `tag+sidecar-self-consistent` |
+| 8 | `ensemble-src-wt-stage-v0325` | `v0.32.5` | `9077373194e8` | Y | Y | Y | Y | Y | `tag+sidecar-self-consistent` |
+| 9 | `ensemble-src-wt-stage-v0326` | `v0.32.6` | `d6f00f7364de` | Y | Y | Y | Y | Y | `tag+sidecar-self-consistent` |
+| 10 | `ensemble-src-wt-stage-v0327` | `v0.32.7` | `592a406bf26e` | Y | Y | Y | Y | Y | `tag+sidecar-self-consistent` |
+| 11 | `ensemble-src-wt-stage-v0342-rider` | `v0.31.42` | `ea5325a60ed3` | Y | Y | Y | Y | Y | `tag+sidecar-self-consistent` |
+| 12 | `ensemble-src-wt-stage-v3214` | `v0.32.14` | `ab8ab3f199e0` | Y | Y | Y | Y | Y | `tag+sidecar-self-consistent` |
+
+Attribution counts: `manifest-match` = 1, `tag+sidecar-self-consistent` = 11,
+`unverifiable` = 0. No tree failed any of (i)–(iv); no tree is `unverifiable`.
+
+The FE sidecar sha is recorded in the receipt per tree (see the existing table
+above) and is NOT used to decide attribution — three distinct FE values span the
+12 trees and one value (`77586ecd…`) spans two versions.
+
+## 4. Recovery path (root-only)
+
+`/home/nea/.install-snapshots/` is `0700 root:root` (98 dirs, unreadable as `nea`)
+and MAY hold the evicted manifests; a root-side read is the only way to upgrade a
+`tag+sidecar-self-consistent` attribution to a `manifest-match`. DO NOT attempt
+the read.
+
 ## Closing
 
 **This document is a CAPTURE ONLY.** It records state; it changes none. No stage tree was
