@@ -32,7 +32,9 @@
 # BEFORE the launch so a TERM arriving in the launch window cannot leak
 # the child; the old post-hoc lsof listener probe is GONE — it was
 # unreachable (it ran after `wait` had reaped the pid) and it targeted
-# the wrapper pid rather than any listener.
+# the wrapper pid rather than any listener.  The per-run scratch root
+# (the --basetemp parent minted below) is removed on both paths too —
+# nothing is left listening AND nothing is left in $TMPDIR.
 set -uo pipefail
 
 cd "$(dirname "$0")/../.." || exit 1
@@ -62,8 +64,23 @@ else
   echo "                 This proves the kit, NOT your center. Point it with CONFORMANCE_CENTER_URL."
 fi
 
+# Pytest basetemp pin (house rule pytest-01-per-session-basetemp): with
+# --confcutdir the kit collects NONE of the repo-root conftest, so a
+# conftest-level --basetemp pin cannot reach this pytest. Mint ONE
+# per-run mktemp scratch root and pass --basetemp="$SCRATCH/pytest" —
+# with --basetemp given, pytest 9 never consults PYTEST_DEBUG_TEMPROOT,
+# so no /tmp/pytest-of-<user>/pytest-N root is minted for the kit's
+# runs. The root is removed on BOTH exit paths (see remove_scratch).
+SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/conformance-kit-scratch.XXXXXXXX" 2>/dev/null)" || true
+if [[ -z "${SCRATCH:-}" ]]; then
+  echo "conformance kit: cannot create the per-run scratch root (mktemp -d failed)" >&2
+  exit 1
+fi
+
 # The house invocation: uv run python -m pytest (bare pytest is broken in this repo).
-ARGS=(tests/conformance -p no:cacheprovider --confcutdir=tests/conformance -m conformance)
+# An operator-supplied --basetemp on the command line would come AFTER
+# ours in the argv and win — deliberate precedence.
+ARGS=(tests/conformance -p no:cacheprovider --confcutdir=tests/conformance -m conformance --basetemp="$SCRATCH/pytest")
 
 # ── the bounded run (portable; NO GNU timeout dependency) ──────────────
 # Watcher: sleep the budget, stamp the timed-out flag, TERM the child,
@@ -111,6 +128,15 @@ kill_watcher() {
   watcher_pid=""
 }
 
+# Remove the per-run scratch root (the kit's --basetemp parent): called
+# on BOTH paths — cleanup() below (the trap path) AND the normal exit,
+# which clears the traps before exiting (QA F1: cleanup() never runs
+# there) — mirroring kill_watcher's structure so no scratch survives
+# either exit.
+remove_scratch() {
+  rm -rf "${SCRATCH}" 2>/dev/null || true
+}
+
 cleanup() {
   local rc=$?
   kill_watcher
@@ -121,6 +147,7 @@ cleanup() {
     kill -- "-${pytest_pid}" 2>/dev/null || kill "${pytest_pid}" 2>/dev/null || true
     wait "${pytest_pid}" 2>/dev/null || true
   fi
+  remove_scratch
   exit "${rc}"
 }
 trap cleanup INT TERM EXIT
@@ -165,5 +192,6 @@ esac
 # ... EXIT`` below used to remove it BEFORE the exit, orphaning the
 # watcher (subshell AND its sleep) on every successful run.
 kill_watcher
+remove_scratch
 trap - INT TERM EXIT
 exit "$rc"
