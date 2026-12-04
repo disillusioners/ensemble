@@ -22,10 +22,23 @@ This directory **CITES them; it does not re-derive them.** Cross-reference, do n
 | `investigation.md` | the forensics — what the fence is, what it refuses, how it fails, and **where its guarantee stops** |
 | `decisions.md` | the six envelope rulings, each with its reasoning and consequence |
 | `history-check.md` | the lane's history, the count-free lesson, and **what a reader must verify before trusting this page** |
+| `FINALIZE-RUNBOOK.md` | the **four procedural steps** the envelope never defined: **(1)** the merge-selection tie-break, **(2)** the write mechanics (single-row guarded `jsonb_set` UPDATE, pre-write dump, post-write proof, `UPDATE 1`), **(3)** token scope + post-condition, **(4)** authorization and fences — each with the command and its output. Also names **where this plan home lives** and why a fresh reader cannot find it. |
 
 ---
 
 ## 1. CURRENT STATE — COMPLETE AND VERIFIED, DELIBERATELY UNBOUND
+
+> **2026-12-04 — STATUS UPDATE: the finalize HAS bound both values.** `MERGE_SHA` =
+> `8406f49474b73a7ae030fd81eb1a0a24aa45e0e4` (parents `c23c28ca` + `82c00c38`, on
+> `origin/latest`'s first-parent chain) and `EXPECTED_BLOB_SHA256` =
+> `01a50e77e8e53b9e9d07d7a2d44c0cd466a31c17f1600e5685f59af5e47858a0` (70672 bytes) — bound
+> TOGETHER from that same commit and re-verified against its tree. The pre-bind ruling below is
+> **retained intact as the historical record** of why the envelope shipped unbound; it is no
+> longer a statement about the current state. The delete path still opens **only** on a run-time
+> re-verification of the bound values, and 8 command-template slots in the envelope still carry
+> the literal `<PENDING-FINALIZE>` token (`FINALIZE-RUNBOOK.md` §5) — binding those was fenced
+> out of the finalize. A bound envelope is **not a licence**: `FENCE_OK` remains necessary and
+> never sufficient.
 
 The weekly disk-sweep ceremony envelope is **COMPLETE AND VERIFIED**. Its five bound legs are
 written, its invocation is pinned, its count-free rules are in force. It is **DELIBERATELY
@@ -94,5 +107,8 @@ the entire point of the interim path, and it is a ruling, not a lucky side effec
 - To know **what the envelope decided, and why** → `decisions.md`.
 - To know **what is measured, what is historic, and what you must re-verify before trusting any
   of it** → `history-check.md`.
+- To know **the FOUR undefined procedural steps** — the merge-selection tie-break, the write
+  mechanics, the token scope and post-condition, and the authorization/fences — plus **where
+  this directory lives and why a fresh reader cannot find it** → `FINALIZE-RUNBOOK.md`.
 - To know **the fence's blob, the NEEDS-REVISION verdict, the merge order and the composed cite**
   → `.agents/shared/planning/disk-safety/` — **not here**.
