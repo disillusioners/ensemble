@@ -109,10 +109,21 @@ from daemon.services.prompt_version_service import (
 _PG_HOST = os.environ.get("PG_TEST_HOST", "127.0.0.1")
 _PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-_PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 _PG_MAINT_DB = os.environ.get("PG_TEST_MAINT_DB", "ensemble_dev")
 _PG_SCRATCH_PREFIX = "ensemble_promptver_test_"
 _PG_FORBIDDEN_DBS = frozenset({"ensemble_prod"})
+
+
+def _pg_test_password() -> str:
+    """PG_TEST_PASSWORD — required for the PG legs (no default literal)."""
+    pw = os.environ.get("PG_TEST_PASSWORD")
+    if not pw:
+        raise RuntimeError(
+            "PG_TEST_PASSWORD is not set — required to run the PostgreSQL "
+            "legs of this test module (export the password for PG_TEST_USER; "
+            "the SQLite legs run without it)"
+        )
+    return pw
 
 
 def _pg_admin_engine():
@@ -133,7 +144,7 @@ def _pg_admin_engine():
     from sqlalchemy.exc import DBAPIError, OperationalError
 
     url = (
-        f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+        f"postgresql+psycopg://{_PG_USER}:{_pg_test_password()}"
         f"@{_PG_HOST}:{_PG_PORT}/{_PG_MAINT_DB}"
     )
     engine = create_engine(
@@ -183,7 +194,7 @@ def _postgres_repo_engine():
     engine = None
     try:
         scratch_url = (
-            f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+            f"postgresql+psycopg://{_PG_USER}:{_pg_test_password()}"
             f"@{_PG_HOST}:{_PG_PORT}/{scratch_db}"
         )
         engine = create_engine(scratch_url, pool_pre_ping=True)
@@ -192,21 +203,29 @@ def _postgres_repo_engine():
     finally:
         if engine is not None:
             engine.dispose()
-        # Tear the scratch DB down (best-effort).
+        # Tear the scratch DB down. The old `with create_engine(...)` was
+        # dead code — Engine is NOT a context manager (TypeError BEFORE the
+        # DROP, swallowed by `except Exception: pass`): every run leaked the
+        # scratch DB. A failure MUST surface and name the un-dropped DB.
+        teardown_admin = create_engine(
+            f"postgresql+psycopg://{_PG_USER}:{_pg_test_password()}"
+            f"@{_PG_HOST}:{_PG_PORT}/{_PG_MAINT_DB}",
+            isolation_level="AUTOCOMMIT",
+        )
         try:
-            with create_engine(
-                f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
-                f"@{_PG_HOST}:{_PG_PORT}/{_PG_MAINT_DB}",
-                isolation_level="AUTOCOMMIT",
-            ) as teardown_admin:
-                with teardown_admin.connect() as conn:
-                    conn.execute(text(
-                        f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                        f"WHERE datname = '{scratch_db}' AND pid <> pg_backend_pid()"
-                    ))
-                    conn.execute(text(f'DROP DATABASE IF EXISTS "{scratch_db}"'))
-        except Exception:
-            pass
+            with teardown_admin.connect() as conn:
+                conn.execute(text(
+                    f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    f"WHERE datname = '{scratch_db}' AND pid <> pg_backend_pid()"
+                ))
+                conn.execute(text(f'DROP DATABASE IF EXISTS "{scratch_db}"'))
+        except Exception as exc:
+            raise RuntimeError(
+                f"promptver scratch-DB teardown FAILED — database "
+                f"{scratch_db!r} was NOT dropped (leaked): {exc}"
+            ) from exc
+        finally:
+            teardown_admin.dispose()
 
 
 def _sqlite_repo_engine():

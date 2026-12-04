@@ -118,7 +118,6 @@ from daemon.repositories.prompt_version.repository import (
 _PG_HOST = os.environ.get("PG_TEST_HOST", "127.0.0.1")
 _PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-_PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 _PG_MAINT_DB = os.environ.get("PG_TEST_MAINT_DB", "ensemble_dev")
 _PG_SCRATCH_PREFIX = "ensemble_promptver_test_"
 
@@ -126,6 +125,18 @@ _PG_SCRATCH_PREFIX = "ensemble_promptver_test_"
 # pointed at a live database; fail the whole session (fail-closed,
 # env-poison 3-guard convention) instead of writing test rows into it.
 _PG_FORBIDDEN_DBS = frozenset({"ensemble_prod"})
+
+
+def _pg_test_password() -> str:
+    """PG_TEST_PASSWORD — required for the PG legs (no default literal)."""
+    pw = os.environ.get("PG_TEST_PASSWORD")
+    if not pw:
+        raise RuntimeError(
+            "PG_TEST_PASSWORD is not set — required to run the PostgreSQL "
+            "legs of this test module (export the password for PG_TEST_USER; "
+            "the SQLite legs run without it)"
+        )
+    return pw
 
 
 def _pg_admin_engine():
@@ -148,7 +159,7 @@ def _pg_admin_engine():
     from sqlalchemy.exc import DBAPIError, OperationalError
 
     url = (
-        f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+        f"postgresql+psycopg://{_PG_USER}:{_pg_test_password()}"
         f"@{_PG_HOST}:{_PG_PORT}/{_PG_MAINT_DB}"
     )
     engine = create_engine(url, isolation_level="AUTOCOMMIT", pool_pre_ping=True)
@@ -210,7 +221,7 @@ def _postgres_repo_engine() -> Iterator[tuple[Engine, str]]:
         with admin.connect() as conn:
             conn.execute(text(f'CREATE DATABASE "{scratch_db}"'))
         scratch_url = (
-            f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+            f"postgresql+psycopg://{_PG_USER}:{_pg_test_password()}"
             f"@{_PG_HOST}:{_PG_PORT}/{scratch_db}"
         )
         engine = create_engine(scratch_url, pool_pre_ping=True)
