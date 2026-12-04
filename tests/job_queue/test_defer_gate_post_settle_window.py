@@ -80,7 +80,7 @@ from daemon.repositories.job_queue.queue_repository import JobQueueRepository
 from daemon.repositories.job_queue.repository import JobRepository
 from daemon.repositories.task.models import Task, TaskStatus, TaskType
 from daemon.repositories.task.repository import TaskRepository
-from tests.helpers.pg_test_credentials import pg_test_password
+from tests.helpers.pg_test_credentials import pg_test_password, redact_pg_dsn
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2210,21 +2210,6 @@ def _pg_url() -> str:
         f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}"
     )
 
-
-def _mask_dsn(dsn: str) -> str:
-    """Mask the password component of a DSN.
-
-    The DSN now carries the OPERATOR's REAL password (it comes from the
-    environment), so it must never reach stdout/stderr verbatim — the
-    user, host, port and database are what make a message diagnostic.
-    """
-    scheme, sep, rest = dsn.partition("://")
-    userinfo, at, tail = rest.rpartition("@") if sep else ("", "", "")
-    user, colon, _password = userinfo.partition(":")
-    if not (sep and at and colon):
-        return dsn
-    return f"{scheme}://{user}:***@{tail}"
-
 # The four tables the busy-set SQL touches. The parity test creates any
 # that are missing on the shared test database and (only) drops the ones
 # it created itself — it must never drop a pre-existing table.
@@ -2367,7 +2352,7 @@ class TestIdlePredicatePgSqliteParity:
                 pg_engine.dispose()
             except Exception:
                 pass
-            pytest.skip(f"PostgreSQL not available at {_mask_dsn(pg_url)}: {e}")
+            pytest.skip(f"PostgreSQL not available at {redact_pg_dsn(pg_url)}: {e}")
         if not has_public:
             # Same leak risk on the no-public-schema branch.
             try:
@@ -2375,7 +2360,7 @@ class TestIdlePredicatePgSqliteParity:
             except Exception:
                 pass
             pytest.skip(
-                f"PostgreSQL test database at {_mask_dsn(pg_url)} is not prepared: "
+                f"PostgreSQL test database at {redact_pg_dsn(pg_url)} is not prepared: "
                 "no 'public' schema (start the docker-compose.test.yml "
                 "stack to provision it; parity asserted on SQLite only "
                 "in this environment)"
@@ -2550,7 +2535,7 @@ class TestIdlePredicatePgSqliteParity:
                 pass
             pytest.skip(
                 f"[W3 PG-parity rows] PostgreSQL not available at "
-                f"{_mask_dsn(pg_url)}: "
+                f"{redact_pg_dsn(pg_url)}: "
                 f"{e}. Static-only coverage: the four carve-out bodies are "
                 f"pinned by "
                 f"test_ws1_carveout_selects_distinct_body_variants + "
@@ -2566,7 +2551,7 @@ class TestIdlePredicatePgSqliteParity:
                 pass
             pytest.skip(
                 f"[W3 PG-parity rows] PostgreSQL test database at "
-                f"{_mask_dsn(pg_url)} "
+                f"{redact_pg_dsn(pg_url)} "
                 f"is not prepared (no 'public' schema). Static-only coverage "
                 f"via test_ws1_carveout_selects_distinct_body_variants + "
                 f"test_ws1_carveout_witness_body_presence_and_byte_derivation; "
@@ -2817,7 +2802,7 @@ class TestIdlePredicatePgSqliteParity:
                 pg_engine.dispose()
             except Exception:
                 pass
-            pytest.skip(f"PostgreSQL not available at {_mask_dsn(url)}: {e}")
+            pytest.skip(f"PostgreSQL not available at {redact_pg_dsn(url)}: {e}")
 
         try:
             SQLModel.metadata.create_all(pg_engine)

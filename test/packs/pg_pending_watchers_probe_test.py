@@ -46,7 +46,10 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import psycopg  # noqa: E402
 from psycopg import errors as pgerrs  # noqa: E402
 
-from tests.helpers.pg_test_credentials import pg_test_password  # noqa: E402
+from tests.helpers.pg_test_credentials import (  # noqa: E402
+    pg_test_password,
+    redact_pg_dsn,
+)
 
 # ---------------------------------------------------------------------------
 # Config
@@ -189,21 +192,27 @@ def fix_shape_str_param(cur) -> tuple[bool, str]:
 # ---------------------------------------------------------------------------
 
 def main() -> int:
+    # The password comes from the ENVIRONMENT — the canonical helper
+    # raises (with the canonical message) when PG_TEST_PASSWORD is unset.
+    # It is resolved BEFORE the connect probe so a missing password is
+    # never reported as "PG unreachable".
+    password = pg_test_password()
+
+    # The banner prints the DSN ⇒ its password component is masked by the
+    # canonical redactor (the operator's real password must never reach
+    # stdout/stderr — not even a probe banner).
+    dsn_display = redact_pg_dsn(
+        f"postgresql://{PG_USER}:{password}@{PG_HOST}:{PG_PORT}/{PG_DB}"
+    )
     banner(
         "PG Pending-Watchers Type-Binding Probe (task 26303)\n"
-        f"DSN: postgresql://{PG_USER}:***@{PG_HOST}:{PG_PORT}/{PG_DB}\n"
+        f"DSN: {dsn_display}\n"
         "TEST-ENV ONLY (ensemble_test) — never accepts prod creds"
     )
 
     # Self-guard
     signal.signal(signal.SIGALRM, _alarm_handler)
     signal.alarm(INTERNAL_TIMEOUT_S)
-
-    # The password comes from the ENVIRONMENT — the canonical helper
-    # raises (with the canonical message) when PG_TEST_PASSWORD is unset.
-    # It is resolved BEFORE the connect probe so a missing password is
-    # never reported as "PG unreachable".
-    password = pg_test_password()
 
     conn = try_connect(password)
     if conn is None:

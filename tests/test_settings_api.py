@@ -63,7 +63,7 @@ from daemon.services.language_utils import (
 )
 from daemon.services.user_timezone_utils import get_user_timezone_preference
 from daemon.routers.settings import set_project_repository
-from tests.helpers.pg_test_credentials import pg_test_password
+from tests.helpers.pg_test_credentials import pg_test_password, redact_pg_dsn
 
 
 pytestmark = pytest.mark.postgres
@@ -104,21 +104,6 @@ def _pg_url() -> str:
     )
 
 
-def _mask_dsn(dsn: str) -> str:
-    """Mask the password component of a DSN.
-
-    The DSN now carries the OPERATOR's REAL password (it comes from the
-    environment), so it must never reach stdout/stderr verbatim — the
-    user, host, port and database are what make a message diagnostic.
-    """
-    scheme, sep, rest = dsn.partition("://")
-    userinfo, at, tail = rest.rpartition("@") if sep else ("", "", "")
-    user, colon, _password = userinfo.partition(":")
-    if not (sep and at and colon):
-        return dsn
-    return f"{scheme}://{user}:***@{tail}"
-
-
 def _pg_available(url: str) -> bool:
     """Return True iff the test PG accepts a SELECT 1."""
     try:
@@ -147,7 +132,7 @@ def pg_engine() -> Iterator[Engine]:
     """
     pg_url = _pg_url()
     if not _pg_available(pg_url):
-        pytest.skip(f"PostgreSQL not available at {_mask_dsn(pg_url)}")
+        pytest.skip(f"PostgreSQL not available at {redact_pg_dsn(pg_url)}")
 
     SQLModel.metadata.create_all(create_engine(pg_url, future=True))
     engine = create_engine(

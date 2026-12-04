@@ -644,7 +644,7 @@ def test_the_retired_field_name_is_gone_from_the_code_surfaces():
     ),
     reason=(
         "dev-only fixture check — the dev fence is not fully exported "
-        "(POSTGRES_DB must be ensemble_<dev> with user/password/host/"
+        "(POSTGRES_DB must be ensemble_dev with user/password/host/"
         "port). The guard is explicit on purpose: a glob scrub is a "
         "silent no-op"
     ),

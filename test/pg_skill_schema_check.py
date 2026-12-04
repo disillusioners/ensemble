@@ -27,7 +27,10 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from tests.helpers.pg_test_credentials import pg_test_password  # noqa: E402
+from tests.helpers.pg_test_credentials import (  # noqa: E402
+    pg_test_password,
+    redact_pg_dsn,
+)
 
 # Import all SQLModel tables so metadata.create_all() picks them up.
 # We need both the skill evolution tables and the skill_bank table.
@@ -58,21 +61,6 @@ def _pg_url() -> str:
         "postgresql+psycopg://ensemble:"
         f"{pg_test_password()}@localhost:5432/ensemble_test"
     )
-
-
-def _mask_dsn(dsn: str) -> str:
-    """Mask the password component of a DSN.
-
-    The DSN now carries the OPERATOR's REAL password (it comes from the
-    environment), so it must never reach stdout/stderr verbatim — the
-    user, host, port and database are what make a message diagnostic.
-    """
-    scheme, sep, rest = dsn.partition("://")
-    userinfo, at, tail = rest.rpartition("@") if sep else ("", "", "")
-    user, colon, _password = userinfo.partition(":")
-    if not (sep and at and colon):
-        return dsn
-    return f"{scheme}://{user}:***@{tail}"
 
 
 def _section(title: str) -> None:
@@ -341,7 +329,7 @@ def main() -> int:
     overall_start = time.time()
     print("=== PostgreSQL Parity Check: Skill Evolution System ===")
     url = _pg_url()
-    print(f"Target: {_mask_dsn(url)}")
+    print(f"Target: {redact_pg_dsn(url)}")
     print(f"Agents dir: {AGENTS_DIR}")
 
     if not check_pg_connection():
