@@ -307,6 +307,11 @@ count_roots() {
   printf '%s' "${n:-0}"
 }
 
+# The scratch root the root conftest.py mints its session dirs into:
+# $ENSEMBLE_PYTEST_SCRATCH_ROOT when set, else <worktree>/.pytest-scratch
+# (conftest.py: _scratch_root()).
+SCRATCH_ROOT="${ENSEMBLE_PYTEST_SCRATCH_ROOT:-$WORKTREE/.pytest-scratch}"
+
 # count_session_dirs <scratch-root> -- number of session-* dirs
 count_session_dirs() {
   local root="$1" n
@@ -406,6 +411,8 @@ note "PHASE1 sandbox: $SANDBOX (pre-created: pytest does not create PYTEST_DEBUG
 
 PHASE1_OK=1
 RUN_INDEX=0
+SESSIONS_BEFORE="$(count_session_dirs "$SCRATCH_ROOT")"
+note "PHASE1 scratch root: $SCRATCH_ROOT (session dirs before the proof: $SESSIONS_BEFORE)"
 for RUN_INDEX in 1 2; do
   LOG="$SANDBOX/pytest-run${RUN_INDEX}.log"
   START="$(date +%s.%N 2>/dev/null || date +%s)"
@@ -430,7 +437,7 @@ for RUN_INDEX in 1 2; do
   [ -n "$ELAPSED" ] || ELAPSED="unknown"
 
   ROOTS="$(count_roots "$SANDBOX" 2)"
-  SESSIONS="$(count_session_dirs "$WORKTREE/.pytest-scratch")"
+  SESSIONS="$(count_session_dirs "$SCRATCH_ROOT")"
   parse_summary "$LOG"
 
   # --- did the suite actually COMPLETE? ------------------------------------
@@ -478,12 +485,13 @@ for RUN_INDEX in 1 2; do
   fi
 done
 
-SESSIONS_TOTAL="$(count_session_dirs "$WORKTREE/.pytest-scratch")"
-if [ "$SESSIONS_TOTAL" != "2" ]; then
-  fail "PHASE1" "expected exactly 2 session-* dirs under $WORKTREE/.pytest-scratch after two runs, found $SESSIONS_TOTAL"
+SESSIONS_TOTAL="$(count_session_dirs "$SCRATCH_ROOT")"
+SESSIONS_DELTA=$((SESSIONS_TOTAL - SESSIONS_BEFORE))
+if [ "$SESSIONS_DELTA" != "2" ]; then
+  fail "PHASE1" "expected ONE new session-* dir per run (2 in total for 2 runs) under $SCRATCH_ROOT, but the count went $SESSIONS_BEFORE -> $SESSIONS_TOTAL (delta $SESSIONS_DELTA)"
   PHASE1_OK=0
 else
-  ok "PHASE1" "two hermetic suite runs gained ZERO numbered roots under the sandbox; $SESSIONS_TOTAL session dirs; both runs COMPLETED with collected>0"
+  ok "PHASE1" "two hermetic suite runs gained ZERO numbered roots under the sandbox; one session dir per run under $SCRATCH_ROOT (delta +2, absolute $SESSIONS_TOTAL); both runs COMPLETED with collected>0"
 fi
 fi
 
@@ -537,7 +545,7 @@ printf 'canary-%s\n' "$(date +%s)" >"$CANARY_DIR/canary.txt"
 # The tool's --help is deliberately NOT mined: a tool that ignored --help
 # could fall back to a default sweep root and sweep a REAL tree.  Reading
 # the source is side-effect free.
-CARRIER_NAMES="pid session.pid .pid owner.pid pid.txt .lock lock"
+CARRIER_NAMES=".session-pid pid session.pid .pid owner.pid pid.txt .lock lock"
 discover_carriers() {
   local tool="$1" cand
   if [ -r "$tool" ]; then
@@ -572,7 +580,9 @@ dedupe_carriers
 plant_pid() {
   local dir="$1" pid="$2" name
   for name in $CARRIER_NAMES; do
-    printf '%s\n' "$pid" >"$dir/$name" 2>/dev/null || true
+    # NO trailing newline: the house marker format is str(pid) with no
+    # newline (scripts/pytest_scratch.py: SESSION_PID_FILENAME).
+    printf '%s' "$pid" >"$dir/$name" 2>/dev/null || true
   done
 }
 
