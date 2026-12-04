@@ -3,14 +3,30 @@
 Migrates ALL 2061 checkpoints and 2971 writes from SQLite to PG.
 Validates counts match exactly.
 Times the operation.
+
+The PostgreSQL DSN is built from the environment (``PG_TEST_*``) by the
+canonical credential helper — the script REFUSES to run (loudly) when
+``PG_TEST_PASSWORD`` is unset.
 """
 import asyncio
 import json
 import sqlite3
+import sys
 import time
+from pathlib import Path
 
 import asyncpg
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+# The canonical PostgreSQL credential helper lives at the repo root
+# (``tests/helpers/``).  This script is standalone (it is run by hand), so
+# the repo root goes on sys.path FIRST — otherwise the helper import only
+# resolves when the script is started from the repo root itself.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from tests.helpers.pg_test_credentials import pg_test_dsn  # noqa: E402
 
 
 async def migrate_all(sqlite_path: str, pg_conn: asyncpg.Connection, batch_size: int = 100) -> dict:
@@ -127,7 +143,15 @@ async def migrate_all(sqlite_path: str, pg_conn: asyncpg.Connection, batch_size:
 
 
 async def main():
-    PG_DSN = "postgresql://ensemble:ensemble_dev@localhost:5432/ensemble_test"
+    # Built from the environment by the canonical credential helper — the
+    # dev password literal is no longer committed anywhere.  The helper
+    # raises (loudly) when PG_TEST_PASSWORD is unset/empty.
+    PG_DSN = pg_test_dsn(db="ensemble_test", driver="postgresql")
+    # asyncpg / psycopg speak the plain "postgresql://" scheme (the
+    # "+psycopg" variant is SQLAlchemy-only) — this normalisation is a
+    # no-op unless the helper ever ignores ``driver=``.
+    if PG_DSN.startswith("postgresql+psycopg://"):
+        PG_DSN = "postgresql://" + PG_DSN.partition("://")[2]
     
     # First, clean PG tables
     pg = await asyncpg.connect(PG_DSN)
