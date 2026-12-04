@@ -163,7 +163,7 @@ no tests collected, 1 error in 0.70s
 
 **Probe result:** `ModuleNotFoundError: No module named 'daemon.repositories.message_metadata'` at line 36 (`from daemon.repositories.message_metadata.repository import (`). The `daemon/repositories/message_metadata/` package does NOT exist at v2-base — it is PR2 surface (Phase 2 deliverable).
 
-**DB safety:** Both probes carried BOTH `POSTGRES_URL=postgresql://ensemble:<password>@localhost:5432/ensemble_cpv2_test` AND `POSTGRES_DB=ensemble_cpv2_test` per the binding DB-safety rule (persistence.py:87 reads POSTGRES_DB; URL alone is insufficient). The probes FAILED at module import (collection stage, before any DB connection) — no actual PG connection was established. `ensemble_prod` and `ensemble_dev` were NOT touched. Password sourced from `POSTGRES_PASSWORD` env var (`ASiWyJpUMLxm1QaOG1d22iAilph5z`); NEVER written into a file or report.
+**DB safety:** Both probes carried BOTH `POSTGRES_URL=postgresql://ensemble:<password>@localhost:5432/ensemble_cpv2_test` AND `POSTGRES_DB=ensemble_cpv2_test` per the binding DB-safety rule (persistence.py:87 reads POSTGRES_DB; URL alone is insufficient). The probes FAILED at module import (collection stage, before any DB connection) — no actual PG connection was established. `ensemble_prod` and `ensemble_dev` were NOT touched. Password sourced from `POSTGRES_PASSWORD` env var (`<redacted>`); NEVER written into a file or report.
 
 **Cleanup (verbatim):**
 ```bash
