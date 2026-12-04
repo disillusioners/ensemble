@@ -431,7 +431,13 @@ class TestTypedEchoTaxonomy:
 
         orig_insert = repo_mod.POKRepository.insert
 
-        def boom(self, entry):
+        # The double MUST carry the real call shape: the repository's
+        # ``insert`` takes the EXECUTION ledger row in the SAME
+        # transaction, and a JUDGED write (an LLM verdict OR a
+        # heuristic-fallback admission) always has one. A double that
+        # dropped the keyword would raise a TypeError instead of the
+        # IntegrityError under test.
+        def boom(self, entry, *, ledger_row=None):
             raise sqlalchemy.exc.IntegrityError(
                 "INSERT ...",
                 {},
@@ -457,7 +463,9 @@ class TestTypedEchoTaxonomy:
 
         orig_insert = repo_mod.POKRepository.insert
 
-        def boom(self, entry):
+        # The same real call shape as the sibling leg (the EXECUTION
+        # ledger row rides the insert in the same transaction).
+        def boom(self, entry, *, ledger_row=None):
             raise sqlalchemy.exc.IntegrityError(
                 "INSERT ...", {}, Exception("NOT NULL constraint failed: domain")
             )
@@ -648,3 +656,101 @@ class TestPhase3MechanicalGate:
         )
         out = tools[0].invoke({"slug": "x", "body": "fact", "reason": ""})
         assert out["code"] == "pok_default_project"
+
+
+# ── the unavailable-reason token taxonomy (PART C) ─────────────────────────
+
+
+class TestUnavailableReasonTokens:
+    """The four D2 unavailable reasons keep their tokens and their
+    meaning; ``heuristic-fallback`` is the ADMISSION MARKER only — it
+    is NEVER an unavailable reason, and a fallback admission never
+    reads like an LLM acceptance.
+    """
+
+    @pytest.mark.parametrize(
+        "reason", ("timeout", "truncated", "unparsable", "llm_error")
+    )
+    def test_the_unavailable_typed_error_keeps_its_discriminator(
+        self, reason: str
+    ) -> None:
+        from daemon.services.pok_gate import POKGateUnavailable
+
+        exc = POKGateUnavailable(reason)
+        assert exc.reason == reason
+        assert exc.code == "pok_gate_unavailable"
+        assert reason in exc.message
+
+    @pytest.mark.parametrize(
+        "reason", ("timeout", "truncated", "unparsable", "llm_error")
+    )
+    def test_the_error_envelope_carries_the_reason_token_unchanged(
+        self, tool_env, monkeypatch, reason: str
+    ) -> None:
+        """The tool error envelope keeps the reason token VERBATIM.
+
+        The gate seam no longer raises (the PART C fallback decides the
+        unavailable case), so the envelope is exercised through the
+        SAFETY NET: an unavailability surfaced at the fallback seam
+        still reaches the tool's typed catch.
+        """
+        from daemon.services.pok_gate import POKGateUnavailable
+        from daemon.tools import pok as pok_tools
+
+        def _boom(**kwargs):
+            raise POKGateUnavailable(reason)
+
+        monkeypatch.setattr(pok_tools, "build_heuristic_fallback_verdict", _boom)
+        tools = create_pok_tools(
+            _manager(tool_env, "p1", "developer"),
+            current_instance_id="inst-1",
+            agent_id="developer",
+        )
+        out = tools[0].invoke(
+            {"slug": "tok-01-a", "body": "a fact", "reason": "unit fixture reason"}
+        )
+        assert out["code"] == "pok_gate_unavailable"
+        assert out["reason"] == reason
+        # the refusal envelope never reports an admission
+        assert "admission" not in out
+        assert out.get("admission") is None
+
+    def test_the_marker_is_never_an_unavailable_reason(self) -> None:
+        from daemon.tools import pok as pok_tools
+
+        assert pok_tools.POK_GATE_UNAVAILABLE_REASONS == (
+            "timeout",
+            "truncated",
+            "unparsable",
+            "llm_error",
+        )
+        assert "heuristic-fallback" not in pok_tools.POK_GATE_UNAVAILABLE_REASONS
+        assert pok_tools.POK_GATE_HEURISTIC_FALLBACK_MARKER == "heuristic-fallback"
+
+    def test_a_fallback_admission_names_itself_in_the_envelope(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """A fallback admission is DISTINGUISHABLE from an LLM
+        acceptance: the envelope names the decision path and the
+        reason, and the marker is not one of the reason tokens."""
+        from daemon.services.pok_gate import POKGateUnavailable
+        from daemon.tools import pok as pok_tools
+
+        def _boom(**kwargs):
+            raise POKGateUnavailable("truncated")
+
+        monkeypatch.setattr(pok_tools, "judge_pok_write", _boom)
+        tools = create_pok_tools(
+            _manager(tool_env, "p1", "developer"),
+            current_instance_id="inst-1",
+            agent_id="developer",
+        )
+        out = tools[0].invoke(
+            {"slug": "tok-02-a", "body": "a fact", "reason": "unit fixture reason"}
+        )
+        assert out["action"] == "created"
+        assert out["admission"] == "heuristic-fallback"
+        assert out["unavailable_reason"] == "truncated"
+        assert out["admission"] not in pok_tools.POK_GATE_UNAVAILABLE_REASONS
+        # the reason token keeps its own meaning
+        assert out["unavailable_reason"] in pok_tools.POK_GATE_UNAVAILABLE_REASONS

@@ -124,6 +124,61 @@ def _ledger(tool_env, project_id="p1"):
     return POKRepository(tool_env.engine).query_ledger(project_id, limit=None)
 
 
+# ── the PART C fallback harness ────────────────────────────────────────────
+#
+# The four D2 unavailability reasons — the discriminator set of
+# ``POKGateUnavailable``. They keep their tokens and their meaning; the
+# fallback NEVER renames them and NEVER adds one of its own.
+
+UNAVAILABLE_REASONS = ("timeout", "truncated", "unparsable", "llm_error")
+
+#: The marker prefix the fallback stamps on the ledger rows (and the
+#: admission token on the success envelope).
+FALLBACK_MARKER = "[heuristic-fallback]"
+
+
+def _install_unavailable_judge(monkeypatch, reason: str):
+    """The judge seam is UNAVAILABLE (no LLM, no network)."""
+
+    def _boom(**kwargs):
+        from daemon.services.pok_gate import POKGateUnavailable
+
+        raise POKGateUnavailable(reason)
+
+    monkeypatch.setattr(pok_tools, "judge_pok_write", _boom)
+
+
+def _tools_with_cap(tool_env, cap: int, project_id="p1", agent_id="developer"):
+    """The tools with a SMALL active cap (the refusal is reachable
+    without seeding thousands of rows)."""
+    manager = _manager(tool_env, project_id, agent_id)
+    manager.config = SimpleNamespace(
+        limits=SimpleNamespace(pok_active_cap_per_project=cap)
+    )
+    return create_pok_tools(
+        manager,
+        current_instance_id="inst-1",
+        agent_id=agent_id,
+    )
+
+
+@pytest.fixture()
+def fallback_counter(monkeypatch):
+    """A FRESH process-local fallback counter (the real one is
+    process-global by design — the durable record is the ledger)."""
+    monkeypatch.setattr(pok_tools, "HEURISTIC_FALLBACK_COUNTER", {})
+    return pok_tools.HEURISTIC_FALLBACK_COUNTER
+
+
+def _marker_rows(tool_env, project_id="p1"):
+    """The ledger rows that carry the heuristic-fallback marker."""
+    return [
+        r
+        for r in _ledger(tool_env, project_id)
+        if (r.judge_explanation or "").startswith(FALLBACK_MARKER)
+    ]
+
+
 # ── the authority split (T8.1 / T8.2 / T8.3) ──────────────────────────────
 
 
@@ -767,15 +822,27 @@ class TestModeMatchReplay:
         assert len(calls) == 1, "the same-mode entry did not replay"
 
 
-# ── the D2 fail-closed pin (phase11 T6) ────────────────────────────────────
+# ── the unavailable-judge contract (PART C) ─────────────────────────────────
 
 
-class TestFailClosed:
-    def test_an_unavailable_judge_writes_nothing_in_enforce_mode(
-        self, tool_env, monkeypatch
+class TestUnavailableJudge:
+    """PART C — the D2 fail-closed pin, SUPERSEDED by the Emperor's ruling.
+
+    The legacy node ids were
+    ``TestFailClosed::test_an_unavailable_judge_writes_nothing_in_enforce_mode``
+    and ``TestFailClosed::test_in_shadow_an_unavailable_judge_does_not_block_
+    the_write``. The fail-closed refusal is GONE: an unavailable judge
+    (timeout | truncated | unparsable | llm_error) is decided by the
+    DETERMINISTIC fallback, so the write proceeds in BOTH modes and is
+    audited as a heuristic-fallback admission — distinguishable from an
+    LLM acceptance by the marker, the NULL confidence and the envelope's
+    ``admission`` token.
+    """
+
+    def test_an_unavailable_judge_admits_by_code_in_enforce_mode(
+        self, tool_env, monkeypatch, fallback_counter
     ) -> None:
-        """D2 — an unavailable judge is a fail-closed refusal, NEVER an
-        accidental accept."""
+        """The write HAPPENS — decided by code, not by the LLM."""
         from daemon.services.pok_gate import POKGateUnavailable
 
         _enforce(monkeypatch, on=True)
@@ -788,14 +855,22 @@ class TestFailClosed:
         out = tools[0].invoke(
             {"slug": "fact-fail", "body": "the body", "reason": "the invariant"}
         )
-        assert out["code"] == "pok_gate_unavailable"
-        assert out["reason"] == "timeout"
+        assert out["action"] == "created"
+        assert out["admission"] == "heuristic-fallback"
+        assert out["unavailable_reason"] == "timeout"
         rows = POKRepository(tool_env.engine).list_entries("p1", statuses=("active",))
-        assert rows == []
+        assert [r.slug for r in rows] == ["fact-fail"]
+        # ...and it is AUDITED as a heuristic admission, NOT an LLM one.
+        marker_rows = _marker_rows(tool_env)
+        assert len(marker_rows) == 2
+        assert {r.phase for r in marker_rows} == {"ADMISSION", "EXECUTION"}
+        assert all(r.confidence is None for r in marker_rows)
+        assert fallback_counter.get("timeout") == 1
 
-    def test_in_shadow_an_unavailable_judge_does_not_block_the_write(
-        self, tool_env, monkeypatch
+    def test_in_shadow_an_unavailable_judge_admits_an_advisory_heuristic_verdict(
+        self, tool_env, monkeypatch, fallback_counter
     ) -> None:
+        """SHADOW: the write proceeds and the verdict is ADVISORY."""
         from daemon.services.pok_gate import POKGateUnavailable
 
         _enforce(monkeypatch, on=False)
@@ -809,6 +884,344 @@ class TestFailClosed:
             {"slug": "fact-fail2", "body": "the body", "reason": "the invariant"}
         )
         assert out["action"] == "created"
+        assert out["admission"] == "heuristic-fallback"
+        # the SHADOW verdict refuses nothing (it is ADVISORY)
+        shadow_verdict = pok_tools.build_heuristic_fallback_verdict(
+            slug="fact-fail2",
+            body="the body",
+            reason="the invariant",
+            unavailable_reason="timeout",
+            enforcement_on=False,
+        )
+        assert shadow_verdict.advisory is True
+        # the OLD verdict=None gap row is GONE — the ledger now records
+        # WHAT the deterministic checks decided.
+        assert not [
+            r
+            for r in _ledger(tool_env)
+            if (r.judge_explanation or "").startswith("the judge was unavailable")
+        ]
+        assert len(_marker_rows(tool_env)) == 2
+
+
+# ── the PART C deterministic fallback (the Emperor's ruling) ───────────────
+
+
+class TestHeuristicFallback:
+    """PART C — an unavailable LLM judge no longer fails the write
+    closed: the write is decided by DETERMINISTIC CODE, audited as a
+    distinguishable heuristic-fallback admission, and the upstream
+    mechanical fences keep their teeth (they refuse BEFORE the gate).
+    """
+
+    @pytest.mark.parametrize("reason", UNAVAILABLE_REASONS)
+    def test_an_unavailable_judge_admits_the_write_by_code(
+        self, tool_env, monkeypatch, fallback_counter, caplog, reason
+    ) -> None:
+        """All FOUR unavailable reasons take the same code-logic path."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, reason)
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {"slug": "fact-fb", "body": "the body", "reason": "the invariant"}
+        )
+        # the write HAPPENED
+        assert out["action"] == "created"
+        active = POKRepository(tool_env.engine).list_entries("p1", statuses=("active",))
+        assert [r.slug for r in active] == ["fact-fb"]
+        # the envelope names the decision path AND the reason
+        assert out["admission"] == "heuristic-fallback"
+        assert out["unavailable_reason"] == reason
+        # BOTH ledger rows carry the marker and a NULL confidence
+        rows = _marker_rows(tool_env)
+        assert len(rows) == 2
+        assert {r.phase for r in rows} == {"ADMISSION", "EXECUTION"}
+        assert all(r.confidence is None for r in rows)
+        assert all(r.verdict == "ACCEPT" for r in rows)
+        assert all(reason in (r.judge_explanation or "") for r in rows)
+        # the counter moved for THIS reason
+        assert fallback_counter.get(reason) == 1
+        assert sum(fallback_counter.values()) == 1
+        # the structured audit line
+        audits = [
+            r.getMessage()
+            for r in caplog.records
+            if "[pok_gate] heuristic-fallback admission" in r.getMessage()
+        ]
+        assert audits, "the fallback admission was not audited"
+        assert "unavailable_reason=%s" % reason in audits[-1]
+        assert "mode=enforce" in audits[-1]
+
+    @pytest.mark.parametrize(
+        "case",
+        (
+            "fence",
+            "exact_dup",
+            "supersede",
+            "rename_absent",
+            "shadow",
+            "no_reason",
+            "family_full",
+            "active_cap",
+        ),
+    )
+    def test_the_fallback_case_table(
+        self, tool_env, monkeypatch, fallback_counter, case
+    ) -> None:
+        """The TABLE of fallback cases — every upstream deterministic
+        fence keeps its teeth, and the fallback never widens them."""
+        if case == "fence":
+            # The R0 content fence refuses BEFORE the gate — the
+            # fallback never gets to see a broken write.
+            _enforce(monkeypatch, on=True)
+            _install_unavailable_judge(monkeypatch, "timeout")
+            tools = _tools(tool_env)
+            out = tools[0].invoke(
+                {"slug": "fb-fence", "body": "two\nlines", "reason": "the invariant"}
+            )
+            assert out["code"] == "pok_body_structural_token"
+            assert fallback_counter == {}
+            assert _marker_rows(tool_env) == []
+            return
+
+        if case == "exact_dup":
+            # The exact-dup no-op short-circuits BEFORE the gate.
+            _enforce(monkeypatch, on=True)
+            _install_unavailable_judge(monkeypatch, "timeout")
+            tools = _tools(tool_env)
+            first = tools[0].invoke(
+                {"slug": "fb-dup", "body": "the same body", "reason": "the invariant"}
+            )
+            assert first["action"] == "created"
+            assert fallback_counter.get("timeout") == 1
+            second = tools[0].invoke(
+                {"slug": "fb-dup", "body": "the same body", "reason": "the invariant"}
+            )
+            assert second["action"] == "no-op"
+            # the no-op reached NO gate — no second admission
+            assert fallback_counter.get("timeout") == 1
+            # and the no-op envelope carries NO admission marker
+            assert "admission" not in second
+            return
+
+        if case == "supersede":
+            # A supersede under the fallback: the prior flips superseded
+            # (count-preserving) and the marker rides both rows.
+            _enforce(monkeypatch, on=True)
+            prior = self._seed_active(tool_env, "fb-sup", "the OLD body")
+            _install_unavailable_judge(monkeypatch, "timeout")
+            tools = _tools(tool_env)
+            out = tools[0].invoke(
+                {"slug": "fb-sup", "body": "the NEW body", "reason": "the invariant"}
+            )
+            assert out["action"] == "superseded"
+            assert out["superseded_id"] == prior.id
+            assert out["admission"] == "heuristic-fallback"
+            repo = POKRepository(tool_env.engine)
+            old = repo.get(prior.id)
+            assert old.status == "superseded"
+            active = repo.list_entries("p1", statuses=("active",))
+            assert [r.slug for r in active] == ["fb-sup"]
+            assert len(_marker_rows(tool_env)) == 2
+            return
+
+        if case == "rename_absent":
+            # R-RET: the fallback carries NO rename proposal — a rename
+            # stays an LLM/ASK-only act.
+            verdict = pok_tools.build_heuristic_fallback_verdict(
+                slug="zzz-99-placeholder",
+                body="the body",
+                reason="the invariant",
+                unavailable_reason="timeout",
+                enforcement_on=True,
+            )
+            assert verdict.proposed_slug is None
+            assert verdict.retrievability_flagged is False
+            _enforce(monkeypatch, on=True)
+            _install_unavailable_judge(monkeypatch, "timeout")
+            tools = _tools(tool_env)
+            out = tools[0].invoke(
+                {
+                    "slug": "zzz-99-placeholder",
+                    "body": "the body",
+                    "reason": "the invariant",
+                }
+            )
+            assert out["action"] == "created"
+            # the write lands under the REQUESTED slug — no rename, no
+            # merge target.
+            assert out["slug"] == "zzz-99-placeholder"
+            assert all(r.target_slug is None for r in _marker_rows(tool_env))
+            return
+
+        if case == "shadow":
+            # SHADOW: the write proceeds, the verdict is ADVISORY and the
+            # ledger records what the deterministic checks decided.
+            _enforce(monkeypatch, on=False)
+            _install_unavailable_judge(monkeypatch, "timeout")
+            tools = _tools(tool_env)
+            out = tools[0].invoke(
+                {"slug": "fb-shadow", "body": "the body", "reason": "the invariant"}
+            )
+            assert out["action"] == "created"
+            assert out["admission"] == "heuristic-fallback"
+            shadow_verdict = pok_tools.build_heuristic_fallback_verdict(
+                slug="fb-shadow",
+                body="the body",
+                reason="the invariant",
+                unavailable_reason="timeout",
+                enforcement_on=False,
+            )
+            assert shadow_verdict.advisory is True
+            assert len(_marker_rows(tool_env)) == 2
+            return
+
+        if case == "no_reason":
+            # A missing reason is refused BEFORE the gate.
+            _enforce(monkeypatch, on=True)
+            _install_unavailable_judge(monkeypatch, "timeout")
+            tools = _tools(tool_env)
+            out = tools[0].invoke(
+                {"slug": "fb-noreason", "body": "the body", "reason": "   "}
+            )
+            assert out["code"] == "pok_reason_required"
+            assert fallback_counter == {}
+            return
+
+        if case == "family_full":
+            # The family bound refuses BEFORE the gate.
+            _enforce(monkeypatch, on=True)
+            _install_unavailable_judge(monkeypatch, "timeout")
+            tools = _tools(tool_env)
+            for i in (1, 2, 3):
+                ok = tools[0].invoke(
+                    {
+                        "slug": f"fb-fam-{i:02d}-m",
+                        "body": f"member {i}",
+                        "reason": "the invariant",
+                    }
+                )
+                assert ok["action"] == "created"
+            before = dict(fallback_counter)
+            out = tools[0].invoke(
+                {"slug": "fb-fam-04-m", "body": "the 4th", "reason": "the invariant"}
+            )
+            assert out["code"] == "pok_family_full"
+            assert fallback_counter == before
+            return
+
+        # active_cap — the refuse-never-evict cap refuses BEFORE the gate.
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools_with_cap(tool_env, cap=1)
+        first = tools[0].invoke(
+            {"slug": "fb-cap-01", "body": "the first", "reason": "the invariant"}
+        )
+        assert first["action"] == "created"
+        before = dict(fallback_counter)
+        out = tools[0].invoke(
+            {"slug": "fb-cap-02", "body": "the second", "reason": "the invariant"}
+        )
+        assert out["code"] == "pok_active_cap"
+        assert fallback_counter == before
+
+    def _seed_active(self, tool_env, slug: str, body: str):
+        """Seed an ACTIVE prior row (the supersede leg's input)."""
+        repo = POKRepository(tool_env.engine)
+        row = ProjectOperatingKnowledge(
+            project_id="p1",
+            slug=slug,
+            domain="other",
+            audience="operation",
+            audience_agents=None,
+            body=body,
+            provenance="observed",
+            status="active",
+            disputed=False,
+            superseded_by_id=None,
+            content_sha256="sha-fb-prior",
+            created_by_agent="developer",
+        )
+        repo.insert(row)
+        return row
+
+    def test_the_fallback_never_admits_a_broken_write(self, tool_env, monkeypatch) -> None:
+        """The defensive re-verification: the fallback REFUSES a write
+        whose slug / body / reason would not survive the mechanical
+        fences — it never admits a broken write."""
+        from daemon.services.pok_service import POKError
+
+        with pytest.raises(POKError) as excinfo:
+            pok_tools.build_heuristic_fallback_verdict(
+                slug="Not Kebab Case",
+                body="the body",
+                reason="the invariant",
+                unavailable_reason="timeout",
+                enforcement_on=True,
+            )
+        assert excinfo.value.code == "pok_slug_invalid"
+
+        with pytest.raises(POKError) as excinfo:
+            pok_tools.build_heuristic_fallback_verdict(
+                slug="a" * 45,
+                body="the body",
+                reason="the invariant",
+                unavailable_reason="timeout",
+                enforcement_on=True,
+            )
+        assert excinfo.value.code == "pok_slug_oversize"
+
+        with pytest.raises(POKError) as excinfo:
+            pok_tools.build_heuristic_fallback_verdict(
+                slug="fact-fb",
+                body="two\nlines",
+                reason="the invariant",
+                unavailable_reason="timeout",
+                enforcement_on=True,
+            )
+        assert excinfo.value.code == "pok_body_structural_token"
+
+        with pytest.raises(POKError) as excinfo:
+            pok_tools.build_heuristic_fallback_verdict(
+                slug="fact-fb",
+                body="the body",
+                reason="  ",
+                unavailable_reason="timeout",
+                enforcement_on=True,
+            )
+        assert excinfo.value.code == "pok_reason_required"
+
+    def test_the_verdict_is_a_fresh_typed_admission(self) -> None:
+        """The verdict shape: ACCEPT / family=reason / confidence NULL /
+        model_alias=heuristic / rule_applied=heuristic-fallback / a FRESH
+        gate_id / the marker on the explanation."""
+        verdict = pok_tools.build_heuristic_fallback_verdict(
+            slug="fact-fb",
+            body="the body",
+            reason="the invariant",
+            unavailable_reason="truncated",
+            enforcement_on=True,
+        )
+        assert verdict.verdict == "ACCEPT"
+        assert verdict.family == "reason"
+        assert verdict.confidence is None
+        assert verdict.model_alias == "heuristic"
+        assert verdict.rule_applied == "heuristic-fallback"
+        assert verdict.unavailable_reason == "truncated"
+        assert verdict.advisory is False
+        assert verdict.gate_id
+        assert verdict.explanation.startswith(FALLBACK_MARKER)
+        assert "unavailable_reason=truncated" in verdict.explanation
+        assert len(verdict.explanation) <= 400
+        # a FRESH id per call (never a replay of the judge's answer)
+        other = pok_tools.build_heuristic_fallback_verdict(
+            slug="fact-fb",
+            body="the body",
+            reason="the invariant",
+            unavailable_reason="truncated",
+            enforcement_on=True,
+        )
+        assert other.gate_id != verdict.gate_id
 
 
 # ── the curate-path ledger (T8.17) ─────────────────────────────────────────
