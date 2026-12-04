@@ -125,21 +125,39 @@ never the definition.
 
 The census of that class is a DATED SNAPSHOT (2026-12-04): the glob `ensemble-src-wt-stage-*`
 (12 trees at the census) plus the measured equivalents `ensemble-src-wt-sfw-stage` (tag
-v0.32.2), `ensemble-src-wt-sfw-stage2` (tag v0.32.4), `ensemble-src-wt-sfw-gate` (tag
-v0.32.3) and `ensemble-src-wt-merge-v03168` (tag v0.31.68) — **16 trees**. The census is a
-SNAPSHOT of the class, not the rule: a tree that satisfies (a)+(b) is IN the class whatever
-it is called, and a tree that satisfies neither is OUT of it whatever it is called. The bare
-glob is NOT the class — it missed the `sfw-*` equivalents AND `merge-v03168`, every other
-guard leg of which passes for them (see §9 for the fourth equivalent, measured into the
-class this round).
+v0.32.2) (REMOVED 2026-12-04T16:43:22Z), `ensemble-src-wt-sfw-stage2` (tag v0.32.4) (REMOVED
+2026-12-04T19:28:18Z), `ensemble-src-wt-sfw-gate` (tag v0.32.3) (REMOVED
+2026-12-04T16:43:17Z) and `ensemble-src-wt-merge-v03168` (tag v0.31.68) (REMOVED
+2026-12-04T17:09:19Z) — **16 trees AT THE CENSUS; ELEVEN have since been removed.** The
+census is a SNAPSHOT of the class, not the rule: a tree that satisfies (a)+(b) is IN the
+class whatever it is called, and a tree that satisfies neither is OUT of it whatever it is
+called. The bare glob is NOT the class — it missed the `sfw-*` equivalents AND
+`merge-v03168`, every other guard leg of which passes for them (see §9 for the fourth
+equivalent, measured into the class this round).
 
-**THE PREDICATE IS AUTHORITATIVE; THE CENSUS IS A LABEL.** Re-measured 2026-12-04: the glob
-now matches **13** names — the 13th, `ensemble-src-wt-stage-v0.32.16` (born 2026-12-04
-12:05:51Z), carries BOTH sidecars and its HEAD equals `v0.32.16^{commit}`, but it is **NOT
-DETACHED** (HEAD -> `refs/heads/release/v0.32.16`) — it is the IN-FLIGHT release's stage
-tree, not a finished one. It fails leg (a) and is therefore **OUT of the class** (its
-1.50 GiB is not in the 24.03 GiB above), and it must NOT be closed before its own promote.
-The name is a HINT; the predicate decides.
+**ADDENDUM POINTER — THE CLASS IS 5 TREES NOW (re-measured 2026-12-04 ~19:5xZ).** The
+attestation addendum (`.agents/shared/planning/worktree-close-after-merge/stage-tree-attestations-2026-12-04.md`,
+addendum 2026-12-04) recorded the class at **10 survivors** after the first reclaim wave
+(~16:41Z → ~17:09Z); a SECOND wave of the SAME reclaim run (`staleness-reclaim-20261204T145235Z`)
+removed FIVE MORE class members at ~19:28Z — `ensemble-src-wt-sfw-stage2`,
+`ensemble-src-wt-stage-ari-empyrea-v0328`, `ensemble-src-wt-stage-v0325`,
+`ensemble-src-wt-stage-v0326`, `ensemble-src-wt-stage-v0327` — leaving **5 class trees**
+(`stage-v0.32.11`, `stage-v0.32.12`, `stage-v0.32.13`, `stage-v0.32.15`, `stage-v3214`). A
+host-wide predicate sweep returns **6** — the 5 survivors PLUS the canonical checkout
+`/home/nea/ensemble-src` (detached at v0.30.9, both sidecars present), which was never a row
+of the capture table. Every count quoted elsewhere in this runbook that names a class
+population is a CAPTURE-TIME figure and is labelled as such.
+
+**THE PREDICATE IS AUTHORITATIVE; THE CENSUS IS A LABEL.** Re-measured 2026-12-04 (capture
+time): the glob matched **13** names — the 13th, `ensemble-src-wt-stage-v0.32.16` (born
+2026-12-04 12:05:51Z), carried BOTH sidecars and its HEAD equalled `v0.32.16^{commit}`, but
+it is **NOT DETACHED** (HEAD -> `refs/heads/release/v0.32.16`) — it is the IN-FLIGHT
+release's stage tree, not a finished one. It fails leg (a) and is therefore **OUT of the
+class** (its 1.50 GiB is not in the 24.03 GiB above), and it must NOT be closed before its
+own promote. **Re-measured again at 2026-12-04 ~19:5xZ the glob matches 7 names**, and a
+FOURTEENTH name has appeared since the census — `ensemble-src-wt-stage-v0.32.17` (DETACHED
+at tag `v0.32.17`, BE sidecar present, **FE sidecar absent**) — which fails leg (b) and is
+therefore OUT of the class on that count alone. The name is a HINT; the predicate decides.
 
 ### S1 DONE-PURPOSE
 `<v>` is the version whose promote COMPLETED (the upgrade journal's current release ==
@@ -212,9 +230,11 @@ above.
   v0.32.16's manifest matches its own stage tree's sidecar — but that tree is NOT detached,
   so it is not a class member and S2a has nothing to close).
 - **S2b CONSTRUCTION-PROOF** (used when the release manifest was EVICTED by the
-  retention sweep — measured: 11 of the 12 standing glob trees, and 15 of the 16 class
-  trees; only `ensemble-src-wt-stage-v0.32.15` has a surviving manifest) — ALL FOUR legs
-  must hold, labelled as they are checked:
+  retention sweep — **capture-time figure (2026-12-04, kept as captured): 11 of the 12
+  standing glob trees, and 15 of the 16 class trees**; only
+  `ensemble-src-wt-stage-v0.32.15` has a surviving manifest. **The class has since shrunk —
+  re-measure the population before quoting a count; the attestation addendum pointer is in
+  §3**) — ALL FOUR legs must hold, labelled as they are checked:
 
   (i) **HEAD == tag^{commit}** — the tree's detached HEAD equals the tag's peeled commit
       (`git -C <path> rev-parse HEAD` == `git rev-parse <tag>^{commit}`);
@@ -247,14 +267,21 @@ above.
 
 Additional rules for S2:
 
-- The FE sidecar sha is NOT a discriminator (measured 2026-12-04: still **3 distinct
-  values** across the 16 class trees; one value — `77586ecd…` — spans six trees and SIX
-  release tags: v0.32.8, v0.32.11, v0.32.12, v0.32.13, v0.32.14, v0.32.15 — and a
-  SEVENTH tree, the in-flight `ensemble-src-wt-stage-v0.32.16`, carries that same value
-  without being a class member at all) — record it in the receipt, never use it to decide
-  attribution. The BE `artifact_sha256` (or the construction proof) is the only key
-  (measured 2026-12-04: 17 distinct BE values across the 17 glob+equivalent trees — every
-  tree unique).
+- The FE sidecar sha is NOT a discriminator (measured 2026-12-04 at the capture: still
+  **3 distinct values** across the 16 class trees; one value — `77586ecd…` — spans six
+  trees and SIX release tags: v0.32.8, v0.32.11, v0.32.12, v0.32.13, v0.32.14, v0.32.15 —
+  and a SEVENTH tree, the in-flight `ensemble-src-wt-stage-v0.32.16`, carries that same
+  value without being a class member at all) — record it in the receipt, never use it to
+  decide attribution. **THE COUNTS MOVE — the capture-time figures below are kept as
+  captured; the current ones are in the attestation addendum (pointer in §3).** The
+  attestation addendum (2026-12-04) counted **2 distinct FE values over the 10 surviving
+  trees**; re-measured on the live host at 2026-12-04 ~19:5xZ the class is down to **5 trees
+  carrying ONE distinct FE value** (`77586ecd…`) — **2 distinct values host-wide** counting
+  the canonical checkout (`/home/nea/ensemble-src`, detached at v0.30.9), which was never a
+  row of the capture table. The BE `artifact_sha256` (or the construction proof) is the only
+  key (measured 2026-12-04 at the capture: **17 distinct BE values across the 17
+  glob+equivalent trees** — every tree unique; **now 5 trees / 5 distinct BE values**, 6
+  host-wide counting the canonical checkout — attestation addendum, §3 pointer).
 - A tree that fails S2c stays registered and is reported — a separate close
   path is a ruling, not a silent workaround.
 
@@ -262,10 +289,12 @@ Additional rules for S2:
 The subject of this gate is a release stage tree — the CONTENT-DEFINED class of §3
 (detached at a release tag AND carrying build-provenance sidecars; the glob
 `ensemble-src-wt-stage-*` plus the measured equivalents `ensemble-src-wt-sfw-stage`
-(REMOVED 2026-12-04T16:43:22Z), `ensemble-src-wt-sfw-stage2`,
-`ensemble-src-wt-sfw-gate` (REMOVED 2026-12-04T16:43:17Z) and
-`ensemble-src-wt-merge-v03168` (REMOVED 2026-12-04T17:09:19Z) — the three REMOVED names
-are NO LONGER live class members, the class is now 10 trees, and the 16-tree list is a
+(REMOVED 2026-12-04T16:43:22Z), `ensemble-src-wt-sfw-stage2` (REMOVED
+2026-12-04T19:28:18Z), `ensemble-src-wt-sfw-gate` (REMOVED 2026-12-04T16:43:17Z) and
+`ensemble-src-wt-merge-v03168` (REMOVED 2026-12-04T17:09:19Z) — the four REMOVED names
+are NO LONGER live class members, the class is **5 trees as of 2026-12-04 ~19:5xZ** (the
+attestation addendum's 10 survivors minus FIVE more removed by a SECOND wave of the same
+reclaim run at ~19:28Z — §3 pointer), and the 16-tree list is a
 DATED SNAPSHOT, see
 `.agents/shared/planning/worktree-close-after-merge/stage-tree-attestations-2026-12-04.md`
 (addendum 2026-12-04)), never the bare glob alone. The class is enumerated in §3 by
@@ -283,16 +312,20 @@ Its realpath (`realpath <path>`, no trailing slash) is none of:
 - any tree whose `git worktree list --porcelain` entry carries `locked`.
 
 **Scope limit of the `-base` list.** It matches THOSE FOUR BASENAME PATTERNS and nothing
-else (measured 2026-12-04: 9 registered trees match — 6 × `*-base`, 1 × `*-base2`,
-1 × `*-base-<sha>` (`ensemble-src-wt-gate-base-ed8ab508c`), 1 × `*l3base`
-(`ensemble-src-wt-gate61-l3base`)). It is a NAME-shaped exclusion list, not a class
+else (measured 2026-12-04 at the capture: 9 registered trees matched — 6 × `*-base`, 1 ×
+`*-base2`, 1 × `*-base-<sha>` (`ensemble-src-wt-gate-base-ed8ab508c`), 1 × `*l3base`
+(`ensemble-src-wt-gate61-l3base`); **re-measured 2026-12-04 ~19:5xZ only 1 registered tree
+matches — `ensemble-src-wt-pok-gate-base` — the other 8 were removed by the reclaim
+waves**). It is a NAME-shaped exclusion list, not a class
 definition: a base tree whose basename carries the marker in another shape is NOT
 protected by this leg, and a tree whose basename matches is protected by THIS leg only.
 The stage-tree class itself is never name-defined — see the content-defined class in §3.
 
 **The `locked` leg protects NOTHING today.** Re-measured 2026-12-04 (this round): the
-registry-wide `locked` count is **0** — `git worktree list --porcelain` yields **111**
-registered worktrees and **zero** `locked` entries. Keep the leg — it is cheap and
+registry-wide `locked` count is **0** — `git worktree list --porcelain` yielded **111**
+registered worktrees (capture-time figure) and **zero** `locked` entries. **Re-measured
+2026-12-04 ~19:5xZ: still ZERO `locked`, but the registry now holds only 44 registered
+worktrees** — the reclaim waves removed 67 of the 111. Keep the leg — it is cheap and
 future-proof — but read it as a future guard, NOT as a guard that is contributing today.
 A tree with `locked` set would be refused by this leg; no live tree currently is.
 
@@ -330,9 +363,10 @@ deliberately excluded from the payload).
 
 **The sidecar key set is EXACTLY seven keys — `artifact_path`, `artifact_sha256`,
 `build_at`, `build_tool`, `git_dirty`, `git_head`, `git_head_short`** (measured 2026-12-04
-across all 17 glob+equivalent trees — the 16 class members and the in-flight
+at the capture, across all 17 glob+equivalent trees — the 16 class members and the in-flight
 `ensemble-src-wt-stage-v0.32.16` — with ZERO deviations on either sidecar; the FE sidecar
-carries the same seven). There is **NO
+carries the same seven; **capture-time population — the class is 5 trees now, so this is no
+longer re-measurable in place: see the attestation addendum, §3 pointer**). There is **NO
 `rb_source`** and **NO `version`** field in a sidecar. Any receipt field with those names
 came from somewhere ELSE — the table below says where.
 
@@ -350,7 +384,7 @@ came from somewhere ELSE — the table below says where.
 | `rb_source` | **NOT the sidecar.** The RELEASE JOURNAL's `staged` event — `releases/state.json` → `history[]` entry with `event=staged` → `rollback_safe=<bool> source=<src>` — plus the stage receipt's stdout `source=` line (`scripts/upgrade/stage.sh:1416`, journalled at `:1448`). Stdout/journal-only today and NOT part of the release payload — which is exactly why it dies with the log. |
 | `version` | the RELEASE's version — the release directory / journal row. Never the sidecar. |
 | `tag` | the RELEASE'S OWN tag — the tag `<v>` was published under. Never inferred from the tree's name. |
-| `fe_sha256` | the FE sidecar's `artifact_sha256` — a RECORD, never a discriminator (3 distinct values across the 16 class trees; one value spans six trees and SIX release tags — v0.32.8, v0.32.11, v0.32.12, v0.32.13, v0.32.14, v0.32.15) |
+| `fe_sha256` | the FE sidecar's `artifact_sha256` — a RECORD, never a discriminator (capture-time figure: 3 distinct values across the 16 class trees; one value spans six trees and SIX release tags — v0.32.8, v0.32.11, v0.32.12, v0.32.13, v0.32.14, v0.32.15. Since then the class has shrunk to 5 trees carrying ONE distinct FE value, 2 host-wide counting the canonical checkout — attestation addendum, §3 pointer) |
 
 So read them into the receipt FIRST:
 
@@ -569,21 +603,55 @@ that armed the ceremony. The Emperor's ruling is required before the re-arm is t
 binding. This runbook states the mechanism so the close is never lost across a restart;
 it does not close the ruling.
 
+**THE TWO LIVE POK ENTRIES THAT CONTRADICT THIS RUNBOOK — OPEN, AND BOTH MUST BE RETIRED OR
+RE-SCOPED BEFORE THE NEXT PROMOTE.** (Not one of the five rulings above — a follow-up raised
+by the 2026-12-04 removal waves.) Both prescribe a `--force` removal of stage trees, which
+§9 (iv) records as exactly the mechanism that destroyed six class members' payloads on
+2026-12-04:
+
+- `disk-churn-03-stage-worktree-per-release` (POK id
+  `fee8de36-9091-4eb1-b669-274c91882416`, created by `ari`, audience `operation`) —
+  *"Each release build leaves a registered stage worktree /home/nea/ensemble-src-wt-stage-*
+  (~1.5 GiB). Collect with `git worktree remove --force` per path; never `rm -rf`, which
+  leaves registry rot."* It names this runbook's OWN tree class and prescribes
+  `git worktree remove --force` for `ensemble-src-wt-stage-*`.
+- `merge-lane-01-post-merge-worktree-cleanup` (POK id
+  `b12c5c9b-def0-41bc-b039-e489bd2b8cb6`, created by `leader`, audience `both`) —
+  *"… then `git worktree remove --force` + `git branch -d`."* It prescribes `--force`
+  post-merge cleanup.
+
+**The leader has marked BOTH as DISPUTED via curation, so their ACTIVE INJECTION is
+suppressed** (measured 2026-12-04: both rows read `status=active`, `disputed=true`). The
+supersede that replaces them is **PENDING THE POK WRITE GATE**. Until it lands, neither
+entry may be followed as written: this runbook's §3–§5 gate — `git worktree remove` WITHOUT
+`--force`, never `rm -rf`, never `git clean`, and the §9 (iv) land-or-archive precondition —
+is the governing procedure for a release stage tree. `disputed=true` suppresses INJECTION; it
+does NOT delete the text, and a reader who opens the POK row directly still sees a
+`--force` instruction.
+
 **ALSO STILL OPEN (carried from this runbook's earlier text — the S1 skills' scoping
 note).** The skills' note ("kept until the ceremony COMPLETES; the ceremony lane closes it
 after a successful promote") still reads pre-lane. Fixing it is a DB skill edit, and this
 lane edits no DB skill.
 
-**MEASURED GAP (not a ruling) — the prompts' enumeration is now TWO trees short.**
-`agents/giter/workflow.md` and `agents/sonic-developer/workflow.md` carry the same
-content-defined class, but their parenthetical enumeration names only
-`ensemble-src-wt-sfw-stage` and `ensemble-src-wt-sfw-stage2`. This round measured a THIRD
-same-class tree — `ensemble-src-wt-sfw-gate` (tag v0.32.3, HEAD 7f165db8e3b6, detached,
-BE+FE sidecars present, `git_dirty=false`, `artifact_sha256` re-hashes correctly, clean,
-~1.6 GiB standalone). Its v0.32.3 payload was retention-evicted, so its binaries and FE
-sidecar exist ONLY inside that tree — exactly like the other two. It satisfies the same
-predicate the prompts use, so the prompts' enumeration must gain it. The prompt lane owns
-that edit; this lane does not touch the prompts.
+**RESOLVED IN THIS LANE — the prompts' enumeration is NOT short, and the PREDICATE is what
+protects an unnamed tree.** `agents/giter/workflow.md` and `agents/sonic-developer/workflow.md`
+carry the same content-defined class, and BOTH now name all THREE measured equivalents —
+`ensemble-src-wt-sfw-stage`, `ensemble-src-wt-sfw-stage2` and `ensemble-src-wt-sfw-gate` —
+PLUS the ratified clause `plus any tree satisfying that predicate`. **This lane EDITED both
+prompt copies** (commits `9580ee7b7` and `1e59e18d3`); the gap this paragraph used to report
+is CLOSED, not deferred to another lane.
+
+The third same-class tree this round measured — `ensemble-src-wt-sfw-gate` (tag v0.32.3,
+HEAD 7f165db8e3b6, detached, BE+FE sidecars present, `git_dirty=false`,
+`artifact_sha256` re-hashes correctly, clean, ~1.6 GiB standalone; its v0.32.3 payload was
+retention-evicted, so its binaries and FE sidecar existed ONLY inside that tree — REMOVED
+2026-12-04T16:43:17Z by the reclaim wave) — is NAMED in both prompt copies.
+
+**The name-based enumeration is no longer short because it was never the thing that protected
+a tree: the PREDICATE is.** A same-class tree that no enumeration names is still IN the
+class, because both prompt copies carry the predicate clause. That is exactly what
+protected `ensemble-src-wt-merge-v03168` — see the paragraph below.
 
 **AND A FOURTH — `ensemble-src-wt-merge-v03168` (tag v0.31.68) (REMOVED
 2026-12-04T17:09:19Z; superseded by the attestation addendum).** Measured 2026-12-04 — the
@@ -595,8 +663,20 @@ binary and sidecars. Born 2026-11-29T09:23:00Z, FIVE DAYS before the round-1 cap
 its absence from the census was a CENSUS MISS, not census drift. It WAS DIRTY (four untracked
 tester files — §9 (iv)). It satisfied the content-defined predicate exactly, which is why
 the ratified predicate clause in the prompts protects any such tree BY PREDICATE even
-though it is not named — the name-based enumeration was two trees short, and the predicate
-is what decides.
+though it is not named — and it is STILL not named, and does not need to be: the
+name-based enumeration is a LABEL, the predicate is what decides.
+
+---
+
+## 10. HOW THIS LANE LANDS
+
+- **THE MERGE** — this lane lands as a `--no-ff` MERGE, never a rebase: the lane's own
+  commits stay untouched (their shas do not change), the sealed files (`agents/**`) are
+  path-disjoint from the external commits they merge with (measured 2026-12-04: `git diff
+  --name-only HEAD...origin/latest` touches NO `agents/` path — 26 external commits, 23 at
+  the attestation capture), and the giter re-runs `sha256sum -c
+  agents/.prompt-artifacts.sha256` on the MERGE COMMIT as a post-merge sanity check (217
+  rows, 0 FAILED) before the lane is called landed.
 
 ---
 

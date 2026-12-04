@@ -329,6 +329,15 @@ The BE (pyinstaller) `artifact_sha256` is the unique per-build key; the FE `inde
 byte-identical across releases whose frontend source did not change (e.g. `77586ecd…` is the
 released FE index.html of BOTH `v0.32.10` and `v0.32.15`).
 
+**FE spans are capture-time.** The `Appears in trees` lists above name the trees as they stood at
+capture, and the table rows are FROZEN CAPTURE-TIME RECORDS. Post-capture spans, DATED (the host
+is still being reclaimed — RE-MEASURE before quoting any span): after wave 1 of the
+`staleness-reclaim-20261204T145235Z` run (2026-12-04T16:41–17:09Z) the spans over the then-10
+surviving trees stood 6 / 4 / 0; after wave 2 of the SAME run (~2026-12-04T19:28Z) removed all
+four `59b7cc2b…` holders (`stage-v0325`, `stage-v0326`, `stage-v0327`, `sfw-stage2`), the current
+on-disk span over the 6 surviving stage trees is **ONE distinct FE value** (`77586ecd…` → 6
+trees), with `59b7cc2b…` → 0 and `8f135464…` → 0 — see the wave-2 section in the addendum below.
+
 ## The four glob-external class members (retention-evicted) — rows 13–16
 
 **Rows 13–16 are the four class members the basename glob `ensemble-src-wt-stage-*` never
@@ -592,7 +601,12 @@ payload as well. `--force` would destroy both.
 Read-only application of the ladder written into
 `docs/runbooks/stage-tree-lifecycle.md` §S2 (round 2 of ENSEMBLE-49-B). For every
 standing stage tree the four construction-proof conditions were actually
-checked, not inferred. All 16 rows pass (i)–(iv); only the `v0.32.15` tree
+checked, not inferred. All 16 rows passed (i)–(iv) at capture (2026-12-04T15:23Z. Survival since,
+DATED: after wave 1 of the `staleness-reclaim-20261204T145235Z` reclaim run (2026-12-04T16:41–
+17:09Z) the class stood at 10 surviving trees / 6 removed; after wave 2 of the SAME run
+(~2026-12-04T19:28Z) it stands at **6 stage trees + the canonical checkout = 7** — and the host
+is STILL being reclaimed, so RE-MEASURE the population before any count is quoted — see the
+addendum below); only the `v0.32.15` tree
 also satisfies S2a (its release manifest survives), so it is `manifest-match`;
 the other 15 are `tag+sidecar-self-consistent` with an evicted manifest.
 Rows 13–15 (`ensemble-src-wt-sfw-stage`, `ensemble-src-wt-sfw-stage2`,
@@ -667,11 +681,14 @@ executed row by row, not inferred from the sidecar.
 | 15 | `ensemble-src-wt-sfw-gate` | `v0.32.3` | `7f165db8e3b6` | Y | Y | Y | Y | Y | `7f165db8e3b6c2900b6477970cdfe9b5f86bbe44` | `5a9577b87eff7b1c7386b0e79105761a146d674ddc92a339939160bfce730d8c` | `attribution=tag+sidecar-self-consistent` (S2b, manifest=evicted) | `build-identity=UNPROVEN` | `1.6G` |
 | 16 | `ensemble-src-wt-merge-v03168` | `v0.31.68` | `07a6fa8a8113` | Y | Y | Y | Y | Y | `07a6fa8a811355e26524e1aff3e82e86b6ae37a0` | `17756a1f2a13d98a5f26adb485154c0cdadf7c13f39261d78d1a62fd76d85fc1` | `attribution=tag+sidecar-self-consistent` (S2b, manifest=evicted) | `build-identity=UNPROVEN` | `1.6G` |
 
-Attribution counts over the 16 rows: `attribution=manifest-match` (S2a) = 1,
+Attribution counts over the 16 rows (capture-time, 2026-12-04T15:23Z. Survival since, DATED:
+wave 1 (16:41–17:09Z) → 10 surviving / 6 removed; wave 2 of the same run (~19:28Z) → 6 stage
+trees + the canonical checkout = 7, host still being reclaimed — RE-MEASURE before quoting; see
+the addendum below): `attribution=manifest-match` (S2a) = 1,
 `attribution=tag+sidecar-self-consistent` (S2b) = 15, `refused-unproven` (S2c) = 0.
-No tree failed any of (i)–(iv); no tree is refused-unproven.
+No tree failed any of (i)–(iv) at capture; no tree is refused-unproven.
 
-Build-identity counts over the same 16 rows — the SEPARATE axis the runbook's own
+Build-identity counts over the same 16 rows (capture-time, as above) — the SEPARATE axis the runbook's own
 S2b caveat names (*"S2b proves COMMIT-CONSISTENCY, NOT BUILD-IDENTITY"*, and the
 manifest's `binary_sha256` is the only build-identity check in the ladder):
 `build-identity=PROVEN` = 1 (`v0.32.15`, whose surviving manifest `binary_sha256`
@@ -680,8 +697,11 @@ the manifest that would prove build-identity was EVICTED by the retention sweep)
 `PROVABLY MISMATCHED` = 0.
 
 The FE sidecar sha is recorded in the receipt per tree (see the existing table
-above) and is NOT used to decide attribution — three distinct FE values span the
-16 trees and one value (`77586ecd…`) spans two versions.
+above) and is NOT used to decide attribution — at capture, three distinct FE values spanned the
+16 trees and one value (`77586ecd…`) spanned two versions (post-capture: after wave 1
+(16:41–17:09Z) they spanned the then-10 surviving trees as 6 / 4 / 0; after wave 2 (~19:28Z) the
+same three values span the 6 surviving stage trees as 6 / 0 / 0 — see the FE-table note above
+and the addendum below).
 
 ## 3c. The census miss: `ensemble-src-wt-merge-v03168` (v0.31.68) — now row 16
 
@@ -750,8 +770,16 @@ the read.
 
 **This document is a CAPTURE ONLY.** It records state; it changes none. No stage tree was
 deleted, archived, landed, modified, cleaned, pruned, repaired or locked; no branch or worktree
-was created; nothing was committed, pushed or staged. The three dirty trees listed above still hold
-their unlanded content exactly as captured — it must be LANDED or ARCHIVED before any removal.
+was created; nothing was committed, pushed or staged.
+
+**POST-CAPTURE UPDATE (2026-12-04T16:41–17:09Z external reclaim wave — see the addendum below):**
+the three dirty trees listed above **no longer hold their unlanded content — it was ARCHIVED, not
+landed and not lost.** The wave's ARCHIVE-BEFORE-REMOVE step carried every flagged file
+byte-identical into `/home/nea/reclaim-archive/staleness-reclaim-20261204T145235Z/` (the four
+`merge-v03168` tester files, the `v03137` results file and the `v0342-rider` `## 6.` block each
+re-hash exactly to their capture-time sha256 values recorded in this document), recoverable via
+the restore commands in each sidecar's `RECEIPT.md`. What did **not** survive is the **payload** —
+`dist/` and `frontend/dist/` were classified `ignored-regenerable` and NOT carried by the wave.
 
 ---
 Attestation generated 2026-12-04T08:51:29Z · read-only capture · round 1: 12/12 glob-named trees enumerated and measured · round-2 addendum 2026-12-04T12:44Z: class re-enumerated content-defined, 14/14 stage trees enumerated and measured · round-3 addendum 2026-12-04T13:19Z: third glob-external member (sfw-gate) added, 15/15 stage trees enumerated and measured · round-4 fold-in 2026-12-04T15:23Z (ENSEMBLE-49-B review round 2): all 16 class rows RE-MEASURED and reproduced byte-identically (HEADs, tags, sidecar fields, re-hashed `dist/ensemble-prod` binaries, per-tree standalone `du`, FE sidecar presence); the 16th class member `ensemble-src-wt-merge-v03168` (v0.31.68) FOLDED IN as row 16 of the attestation table, the §3b ladder and the footprint table — the glob AND the round-2/3 census were both incomplete, only the predicate is authoritative; §3b retitled and split onto the ATTRIBUTION axis with the OWNERSHIP leg stated as separately unsatisfied and the field names corrected to the M1-mandated `release_version` / `stage_tag`; leg (iv) attested by comparison (2 new columns); the lane-HEAD / `origin/latest` relationship corrected and re-measured (`origin/latest` = `d9db17884`); the totals derivation and the glob-blind note added and extended — class = 16 trees / 25,802,190,848 bytes = 24.03 GiB · 0 stage trees mutated
@@ -779,6 +807,14 @@ Attestation generated 2026-12-04T08:51:29Z · read-only capture · round 1: 12/1
 > **The section title is kept VERBATIM as dispatched** so the cross-reference resolves; every
 > number in the body below is the MEASURED one. Nothing in the main body above is edited by this
 > addendum.
+>
+> **45 vs 46 — the live-tree registry figure, reconciled (measured 2026-12-04T17:37Z):**
+> `git worktree list --porcelain` on `/home/nea/ensemble-src` returns **46** entries — i.e.
+> **46 live trees including the main checkout** — and that is the same post-wave-1 registry state
+> the row above states as "111 → 45 ensemble-repo worktrees": 45 registered non-main worktrees
+> plus the main checkout itself (always the first `git worktree list` entry) = 46. The two
+> figures are one measurement read two ways, not a discrepancy. (Registered count has since moved
+> again — **44** after wave 2 of the same run, ~19:28Z; see the wave-2 section below.)
 
 ### The window, and who removed what
 
@@ -816,9 +852,43 @@ survive. The SIX, with the wave's own receipt for each:
 | 15 | `ensemble-src-wt-sfw-gate` | `v0.32.3` | 1,627,676,672 | `ens-b` / `20261204T164317Z` | 303,104 | **v0.32.3's ONLY payload copy** (`releases/v0.32.3` is ABSENT) | nothing to save: the tree was clean (0 dirty files) |
 | 16 | `ensemble-src-wt-merge-v03168` | `v0.31.68` | 1,613,991,936 | `ens-a` / `20261204T170919Z` | 233,472 | **v0.31.68's ONLY payload copy** (`releases/v0.31.68` is ABSENT) | **all FOUR untracked tester files, byte-identical** (sha256 table above) — the only surviving copies of the v0.31.68 verification evidence |
 
-**The TEN surviving class rows** (the capture table's 16 minus these 6): `stage-ari-empyrea-v0328`
+**The TEN wave-1-surviving class rows** (the capture table's 16 minus these 6; DATED
+2026-12-04T17:09Z — **wave 2 below removed FIVE of these ten at ~19:28Z**): `stage-ari-empyrea-v0328`
 (v0.32.8), `stage-v0.32.11`, `stage-v0.32.12`, `stage-v0.32.13`, `stage-v0.32.15`, `stage-v0325`,
 `stage-v0326`, `stage-v0327`, `stage-v3214` (v0.32.14), and `sfw-stage2` (v0.32.4).
+
+### Wave 2 of the SAME reclaim run (~2026-12-04T19:28Z) — FIVE more class members removed
+
+A SECOND pass of the SAME reclaim run fired at ~2026-12-04T19:28Z and removed **five more class
+members** (anomaly `b62c39c1`, filed by the runbook lane — see the anomalies section below).
+**The wave id `staleness-reclaim-20261204T145235Z` is REUSED by the second pass**, so the archive
+directory name does NOT segment the passes — the five new sidecars sit in the same archive tree,
+distinguished only by their stamps. Facts below are **dispatcher-verified from the archive
+sidecars** (attributed, not re-verified in place by this lane):
+
+| # (capture row) | removed class member (wave 2) | exact tag at HEAD | capture-time porcelain (frozen rows above) | capture-time `du -s` (frozen, bytes) | sidecar stamp | payload |
+|---|---|---|---|---|---|---|
+| 14 | `ensemble-src-wt-sfw-stage2` | `v0.32.4` | (clean) | 1,612,423,168 | `20261204T192818Z` | ONLY payload copy — `releases/v0.32.4` ABSENT |
+| 1 | `ensemble-src-wt-stage-ari-empyrea-v0328` | `v0.32.8` | (clean) | 1,613,426,688 | `20261204T192818Z` | ONLY payload copy — `releases/v0.32.8` ABSENT |
+| 8 | `ensemble-src-wt-stage-v0325` | `v0.32.5` | (clean) | 1,612,451,840 | `20261204T192819Z` | ONLY payload copy — `releases/v0.32.5` ABSENT |
+| 9 | `ensemble-src-wt-stage-v0326` | `v0.32.6` | (clean) | 1,613,025,280 | `20261204T192820Z` | ONLY payload copy — `releases/v0.32.6` ABSENT |
+| 10 | `ensemble-src-wt-stage-v0327` | `v0.32.7` | (clean) | 1,624,137,728 | `20261204T192820Z` | ONLY payload copy — `releases/v0.32.7` ABSENT |
+
+**Running payload-loss total: NINE releases' build provenance is now unrecoverable from this
+host** — wave-1's four (`v0.32.0`, `v0.32.2`, `v0.32.3`, `v0.31.68`) plus wave-2's five
+(`v0.32.4`, `v0.32.5`, `v0.32.6`, `v0.32.7`, `v0.32.8`). For all nine, the frozen rows of this
+document are the only surviving provenance.
+
+**The live population, DATED AND NOT DURABLE — measured 2026-12-04 ~20:0xZ, AFTER the ~19:28Z
+wave; the host is STILL being reclaimed, so RE-MEASURE before any count is quoted.** A
+content-defined sweep over every registered worktree (dispatcher-verified) returns **7**:
+`/home/nea/ensemble-src` (the canonical checkout, detached at `v0.30.9`, both sidecars — never a
+capture-table row), `ensemble-src-wt-stage-v0.32.11`, `ensemble-src-wt-stage-v0.32.12`,
+`ensemble-src-wt-stage-v0.32.13`, `ensemble-src-wt-stage-v0.32.15`,
+**`ensemble-src-wt-stage-v0.32.17`** (NEW — not a capture-table row; its build COMPLETED after
+the runbook lane measured, so it now carries BOTH build-provenance sidecars and qualifies under
+the predicate — the class can also GROW), and `ensemble-src-wt-stage-v3214`. Registered
+worktrees: **44** (46 at the 17:37Z measurement; 45/46 earlier still).
 
 ### What this document preserves, and what it does not
 
@@ -843,13 +913,23 @@ survive. The SIX, with the wave's own receipt for each:
 
 ### The anomalies
 
-Anomalies **`d9b700ec`** (critical) and **`efad9799`** (major) were **filed by the commit lane**
-against this event. **ATTRIBUTED, NOT INDEPENDENTLY VERIFIED HERE**: the nest anomaly store is
+Five anomalies are on record against this event — **ALL FIVE ATTRIBUTED, NOT INDEPENDENTLY
+VERIFIED HERE**:
+
+- **`d9b700ec`** — critical — **filed by the dev lane** (this lane's commit lane) — the bulk removal.
+- **`efad9799`** — major — **filed by the dev lane** (this lane's commit lane) — the worktree-count proof failure.
+- **`06323d2b`** — critical, NEW cluster — **filed by the dev lane's addendum lane** — the reclaim path's hardcoded two-name allowlist stage-tree guard.
+- **`4036d702`** — **filed by the leader** — the `dist/` `ignored-regenerable` NOT-CARRIED classification and the two-skill doctrine conflict.
+- **`b62c39c1`** — critical — **filed by the runbook lane** — the SECOND wave of the same reclaim run (~2026-12-04T19:28Z): five more class members removed, nine releases' build provenance now unrecoverable from this host.
+
+**ATTRIBUTED, NOT INDEPENDENTLY VERIFIED HERE**: the nest anomaly store is
 served only behind auth (`daemon/routers/nest_reports.py` — `_require_auth_on` returns a typed
 `503` when auth is off, and the route answers `302`/auth-gated on this host), and the daemon
 PostgreSQL (`10.44.0.2:5432/ensemble_prod`) is not reachable from this lane without a credential
-this lane must not exfiltrate into a transcript. Neither anomaly id appears in any daemon log
-(`ensemble.log`, `.1`, `.2` — 0 matches each) or in the reclaim wave's evidence tree.
+this lane must not exfiltrate into a transcript. The two commit-lane ids (`d9b700ec`, `efad9799`)
+were checked against the daemon logs and the wave's evidence tree at addendum time and neither
+appears there (`ensemble.log`, `.1`, `.2` — 0 matches each); the later ids (`06323d2b`,
+`4036d702`, `b62c39c1`) were not checked against any store.
 
 ### The lesson, with the mechanism that produced the loss
 
@@ -884,8 +964,10 @@ but drops the payload has not archived the tree.
 **The census in the main body is a DATED SNAPSHOT (capture-time, 2026-12-04T08:44Z → 15:23Z).**
 This addendum supersedes it **ONLY** for:
 
-1. the **COUNT** — the 16-row class is now **10 rows / 6 removed** (and a host-wide predicate
-   sweep returns 11, counting the canonical checkout, which was never a row of the table); and
+1. the **COUNT** — wave-1 DATED: after the 16:41–17:09Z wave the 16-row class stood at **10 rows /
+   6 removed** (and a host-wide predicate sweep then returned 11, counting the canonical checkout,
+   which was never a row of the table); wave 2 of the SAME run (~19:28Z) reduced it further —
+   see the wave-2 section above, and RE-MEASURE before quoting any count; and
 2. the **SURVIVAL STATUS of row 16** (`ensemble-src-wt-merge-v03168`) — removed; see the row-16
    survival annotation above.
 
