@@ -51,21 +51,47 @@ are load-bearing, not decoration):
        (``data/postgres/TOKEN.db``) is part of a FILE NAME derived from the
        dev database name — NOT a credential.
   (F2) BARE ``TOKEN@host``: with NO scheme and NO colon separator this is a
-       NAME position (database@host), not a password. Only a FULL userinfo
-       (``scheme://user:TOKEN@host``) makes the token a password.
+       NAME position (database@host), not a password. A userinfo COLON to
+       the LEFT of the token (``user:TOKEN@host``, scheme-less) makes the
+       token a PASSWORD — that colon is what separates the user from the
+       password — and so does a FULL userinfo
+       (``scheme://user:TOKEN@host``).
 
 THE GATE MUST BE ABLE TO RED. A negative control is mandatory: a synthetic
-offender is built in a tmp dir and the detector must report it. Three
-positive controls exercise the S1 / S2 / S3 shapes independently, and two
+offender is built in a tmp dir and the detector must report it. Positive
+controls exercise the S1 / S2 / S3 shapes independently, the scheme-less
+``user:TOKEN@host`` shape, and the PINNED-DIGEST check's S1 / S2 harvest;
 negative controls prove F1 / F2 stay GREEN.
 
 PINNED KNOWN-CREDENTIAL CHECK (a second, independent gate). A live dev
 credential (29 chars, high entropy) was committed in cleartext in this
 repo. Its VALUE is deliberately NOT stored here — the gate pins only its
-SHA-256, which cannot be reversed into the secret. The check extracts every
-value that sits in a PASSWORD position (the SAME positional extractor the
-main detector uses) and FAILS if any candidate's SHA-256 equals a pinned
-digest. The digest list is a list so a future sweep can extend it.
+SHA-256, which cannot be reversed into the secret. The check harvests
+every value that sits in a PASSWORD position and FAILS if any candidate's
+SHA-256 equals a pinned digest. The digest list is a list so a future
+sweep can extend it.
+
+WHAT "A PASSWORD POSITION" MEANS FOR THE DIGEST CHECK — the honest
+statement (the extractor is NOT the detector's ``classify()`` verbatim,
+and the docstring used to claim it was). The candidates come from the
+SAME POSITIONAL RULES the main detector applies:
+
+  * a CREDENTIAL-GOVERNED slot (the env-get / env-set / shell-default /
+    assign / named-colon / dict-key shapes, with a credential-ish name);
+  * a URI USERINFO password slot (``scheme://user:VALUE@host``);
+  * a CREDENTIAL-HEADED prose slot (``password `VALUE```);
+  * the (S1) DSN-DEFAULTS TAIL (``host:port/DB/USER/VALUE``) and the (S2)
+    USER/PASSWORD PAIR (``user/VALUE``, also the backtick-quoted form) —
+    the two POSITIONAL shapes the main detector recognises with
+    RE_DSN_TAIL / RE_USER_PAIR. These were the blind spot: the digest
+    check harvested NOTHING from them, so a credential re-committed in
+    either shape was never hashed and the gate stayed GREEN.
+
+The digest check harvests EVERY occurrence of a shape on a line (the main
+detector looks at the FIRST occurrence of each shape), so its candidate
+set is a strict SUPERSET of the main detector's password positions —
+never a subset. A candidate is only ever REPORTED when its SHA-256
+equals a pinned digest, so the extra candidates cannot invent a finding.
 
 FENCE DISCIPLINE: read-only over the tree it runs from (git ls-files + file
 reads; no writes, no env reads of the live shell, no DB, no network). The
@@ -191,6 +217,11 @@ RE_SQLITE_SUFFIX = re.compile(r"\.(?:db|sqlite|sqlite3)(?![A-Za-z0-9_])")
 RE_DSN_PATH = re.compile(r":[^/\s]*/$")
 # (F2) a bare ``TOKEN@host`` — a NAME position when there is no scheme.
 RE_AT_TAIL = re.compile(r"\s*@")
+# A URI scheme marker anywhere to the left of the token.
+RE_SCHEME = re.compile(r"://")
+# A userinfo COLON separator immediately to the left of the token — the
+# ``user:TOKEN@host`` shape (the password slot of a scheme-less userinfo).
+RE_USERINFO_COLON = re.compile(r":\s*$")
 # A URI scheme run that reaches the token without whitespace.
 RE_SCHEME_RUN = re.compile(r"://[^\s]*$")
 # A URI userinfo PASSWORD component: ``scheme://user:`` immediately left.
@@ -343,9 +374,21 @@ def classify(
     if RE_DSN_PATH.search(left):
         return "DB-NAME", "dsn-path (host:port/TOKEN — the token is the database segment)"
 
-    # (F2) a bare TOKEN@host with NO scheme and NO colon separator is a NAME.
+    # (F2) a bare TOKEN@host is a NAME position ONLY when there is NO
+    #      scheme AND NO colon separator to the left of the token. A
+    #      scheme-less `user:TOKEN@host` carries a userinfo colon — the
+    #      literal sits in the PASSWORD slot and is reported.
     if RE_AT_TAIL.match(right):
-        return "DB-NAME", "name-at-host (no scheme, no colon separator — a name, not a password)"
+        if RE_USERINFO_COLON.search(left):
+            return "PASSWORD", (
+                "userinfo-password (a userinfo colon precedes the literal — "
+                "the password slot of a scheme-less user:TOKEN@host)"
+            )
+        if not RE_SCHEME.search(left):
+            return "DB-NAME", "name-at-host (no scheme, no colon separator — a name, not a password)"
+        # A scheme IS present and the URI rules above did not match: the
+        # shape is malformed, but the literal is NOT a name — fall through
+        # to the remaining rules.
 
     # (S1) DSN-defaults tail: host:port/DB/USER/TOKEN
     dsn = facts.s1
@@ -544,6 +587,24 @@ RE_SLOT = re.compile(
         (?P<qvalue>[^'"\s]{1,200})
     """
 )
+# ── the (S1)/(S2) POSITIONAL shapes in the VALUE space ───────────────────
+# The main detector recognises the two POSITIONAL password shapes with the
+# TOKEN-specific regexes RE_DSN_TAIL / RE_USER_PAIR. The pinned-digest
+# check has to recognise the SAME shapes for an ARBITRARY value (the
+# pinned credential is not the token), so the shapes are expressed over a
+# VALUE SLOT here — the password slot is the LAST segment.
+#
+# (S1) the DSN-defaults TAIL: ``host:port/DB/USER/VALUE``.
+RE_VALUE_DSN_TAIL = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<db>[A-Za-z_][A-Za-z0-9_]*)/(?:" + _USER_ALT + r")/"
+    r"(?P<pw>[^\s'\"`@/]+)"
+)
+# (S2) the user/password PAIR: ``user/VALUE`` (and the backtick-quoted
+# ``(`user`/`VALUE`)`` form).
+RE_VALUE_USER_PAIR = re.compile(
+    r"(?<![A-Za-z0-9_])`?(?:" + _USER_ALT + r")`?(?:/|`/|/`)"
+    r"(?P<pw>[^\s'\"`@/]+)"
+)
 # Cheap per-line pre-filter for the candidate extractor (a line with none of
 # these cannot carry a credential-shaped value).
 HEAD_WORDS = (
@@ -588,19 +649,53 @@ def _clean_value(raw: str) -> str:
     return parts[0] if parts else ""
 
 
+# The edge punctuation a harvested value may carry when the shape is
+# embedded in prose or in a call (``user/VALUE)`` — the credential itself
+# never ends with punctuation, but the SHAPE around it may.
+VALUE_EDGE_PUNCTUATION = ".,;:!?)]}>"
+
+
+def _trim_value_edges(value: str) -> str:
+    """The value without the edge punctuation its shape may carry."""
+    return value.strip(VALUE_EDGE_PUNCTUATION)
+
+
+def _has_user_slash(text: str) -> bool:
+    """True when the text carries a known ROLE/USER name next to a slash.
+
+    That is the SHAPE signature of the (S1)/(S2) positional shapes — the
+    two password slots that carry NO credential word, so the per-file and
+    per-line pre-filters must admit them on the shape alone. The
+    backtick-quoted (S2) form (``(`user`/`VALUE`)``) puts a backtick
+    between the name and the slash, so both spellings are probed.
+    """
+    return any(
+        (name + "/" in text) or (name + "`/" in text)
+        for name in KNOWN_USER_NAMES
+    )
+
+
 def file_may_carry_a_credential(text: str) -> bool:
     """A cheap per-FILE pre-filter (one lowercase + a few substring probes).
 
     A file with none of these keywords cannot hold a credential-shaped
-    value, so the per-line scan is skipped for it entirely.
+    value, so the per-line scan is skipped for it entirely — UNLESS it
+    carries one of the (S1)/(S2) POSITIONAL shapes, which hold no
+    credential word at all.
     """
     low = text.lower()
-    return any(needle in low for needle in CRED_KEYWORDS)
+    if any(needle in low for needle in CRED_KEYWORDS):
+        return True
+    return "/" in low and _has_user_slash(low)
 
 
 def line_may_carry_a_credential(low_line: str) -> bool:
     """A cheap per-LINE pre-filter (the line is already lowercased)."""
-    return any(needle in low_line for needle in CRED_KEYWORDS)
+    if any(needle in low_line for needle in CRED_KEYWORDS):
+        return True
+    # The (S1)/(S2) shapes carry no credential word — they are admitted on
+    # their SHAPE signature (a known user name next to a slash).
+    return "/" in low_line and _has_user_slash(low_line)
 
 
 def line_candidates(line: str, low_line: str, lineno: int) -> list[tuple[str, int, str]]:
@@ -654,15 +749,50 @@ def line_candidates(line: str, low_line: str, lineno: int) -> list[tuple[str, in
         for quoted in RE_QUOTED_VALUE.finditer(window):
             candidates.append((quoted.group(1), lineno, "credential-headed prose"))
 
+    # (d) The two POSITIONAL password shapes, in the VALUE space: the
+    #     (S1) DSN-defaults tail (`host:port/DB/USER/VALUE`) and the (S2)
+    #     user/password pair (`user/VALUE`). These are the shapes the main
+    #     detector classifies as PASSWORD positions (RE_DSN_TAIL /
+    #     RE_USER_PAIR there) — the digest check used to harvest NOTHING
+    #     from them, so a credential re-committed in either shape was never
+    #     hashed and the gate stayed GREEN.
+    for shape_rx, shape in (
+        (RE_VALUE_DSN_TAIL, "dsn-tail"),
+        (RE_VALUE_USER_PAIR, "user-pair"),
+    ):
+        for match in shape_rx.finditer(line):
+            if shape == "dsn-tail":
+                db_segment = match.group("db")
+                # the SAME guard the main detector applies to the (S1) shape
+                if db_segment in KNOWN_USER_NAMES or ":" in db_segment:
+                    continue
+            value = _clean_value(match.group("pw"))
+            if not value:
+                continue
+            candidates.append((value, lineno, f"{shape} (positional password slot)"))
+            trimmed = _trim_value_edges(value)
+            if trimmed and trimmed != value:
+                candidates.append((trimmed, lineno, f"{shape} (positional password slot)"))
+
     return candidates
 
 
 def password_candidates(text: str) -> list[tuple[str, int, str]]:
     """Every value that sits in a PASSWORD position → (value, lineno, reason).
 
-    This is the SAME positional extractor the main detector uses: a value is
-    harvested only when it occupies a credential-governed slot, a URI
-    userinfo password slot, or a credential-headed prose slot.
+    This is the extractor the PINNED-DIGEST check uses. It applies the
+    SAME positional rules as the main detector — a credential-governed
+    slot, a URI userinfo password slot, a credential-headed prose slot,
+    and the (S1) DSN-defaults tail / (S2) user-password pair positional
+    shapes — and harvests a candidate only when the value occupies one of
+    them.
+
+    It is a strict SUPERSET of the main detector's password positions: it
+    harvests EVERY occurrence of the (S1)/(S2) shapes on a line, where
+    the main detector looks at the FIRST occurrence of each shape. (The
+    detector's own rule order — the (F1) sqlite path, the (F2)
+    name-at-host guard, the db-collection and db-sibling positions —
+    decides NAME positions, and a NAME position is never harvested here.)
     """
     if not file_may_carry_a_credential(text):
         return []
@@ -832,6 +962,43 @@ class TestGate2DetectorControls:
                 f"credential: {reason}"
             )
 
+    def test_positive_control_f2_scheme_less_userinfo_is_a_password_position(self):
+        """(F2) a scheme-less `user:TOKEN@host` — the userinfo colon puts
+        the literal in the PASSWORD slot, so the NAME guard must NOT fire."""
+        for line in (
+            "ensemble:" + TOKEN + "@127.0.0.1",
+            "the resolved DSN is `ensemble:" + TOKEN + "@127.0.0.1`",
+        ):
+            kind, reason = classify(line, line.index(TOKEN), line.index(TOKEN) + len(TOKEN))
+            assert kind == "PASSWORD", (
+                f"(F2) FALSE NEGATIVE — a scheme-less user:TOKEN@host was "
+                f"classified {kind}: {reason}"
+            )
+            assert "userinfo-password" in reason, (
+                f"(F2) the password slot must be reported as such: {reason}"
+            )
+
+    def test_positive_control_f2_userinfo_colon_is_what_the_rule_tests(self):
+        """The (F2) rule tests the COLON, not merely the `@` tail: the same
+        `TOKEN@host` shape is a NAME without a colon and a PASSWORD with
+        one."""
+        name_line = "`" + TOKEN + "@127.0.0.1`"
+        pw_line = "`ensemble:" + TOKEN + "@127.0.0.1`"
+        name_kind, name_reason = classify(
+            name_line, name_line.index(TOKEN), name_line.index(TOKEN) + len(TOKEN)
+        )
+        pw_kind, pw_reason = classify(
+            pw_line, pw_line.index(TOKEN), pw_line.index(TOKEN) + len(TOKEN)
+        )
+        assert name_kind == "DB-NAME", (
+            f"(F2) FALSE POSITIVE — the colon-less name@host must stay a "
+            f"NAME position, got {name_kind}: {name_reason}"
+        )
+        assert pw_kind == "PASSWORD", (
+            f"(F2) FALSE NEGATIVE — the colon-carrying user:TOKEN@host must "
+            f"be a PASSWORD position, got {pw_kind}: {pw_reason}"
+        )
+
     def test_negative_control_legitimate_db_name_sites(self):
         """The repo's own DB-name / role-name sites are NOT failures."""
         for line in (
@@ -920,6 +1087,79 @@ class TestGate3PinnedKnownCredentialDigest:
         assert not find_pinned_credential_hits(text), (
             "the pinned-digest check fired on a value that is not the pinned one"
         )
+
+    def test_the_pinned_digest_check_reds_on_an_s1_dsn_tail_offender(self, tmp_path):
+        """(S1) the DSN-defaults tail: the value sits in the password slot
+        of `host:port/DB/USER/VALUE`. The digest check used to harvest
+        NOTHING from this shape, so a credential re-committed in it stayed
+        GREEN — the positive control that pins the fix."""
+        secret = "SYNTHETIC-" + "dsn-tail-control-4b7c10"
+        digest = digest_of(secret)
+        offender = tmp_path / "offender.py"
+        offender.write_text(
+            'defaults = "localhost:5432/ensemble_test/ensemble/' + secret + '"\n',
+            encoding="utf-8",
+        )
+        text = offender.read_text(encoding="utf-8")
+
+        hits = find_pinned_credential_hits(text, digests=(digest,))
+        assert hits, (
+            "NON-VACUITY RED — the pinned-digest check did NOT harvest the "
+            "(S1) DSN-defaults tail shape (host:port/DB/USER/VALUE)"
+        )
+        assert secret in [hit[0] for hit in hits], (
+            f"the harvested candidate is not the offending value: {hits!r}"
+        )
+        assert not find_pinned_credential_hits(text), (
+            "the pinned-digest check fired on a value that is not the pinned one"
+        )
+
+    def test_the_pinned_digest_check_reds_on_an_s2_user_pair_offender(self, tmp_path):
+        """(S2) the user/password pair: the value sits in the password slot
+        of `user/VALUE` (and of the backtick-quoted form)."""
+        secret = "SYNTHETIC-" + "user-pair-control-5c8d21"
+        digest = digest_of(secret)
+        for body in (
+            "stack: ensemble/" + secret + "). Overridable via env for CI.\n",
+            "(`ensemble`/`" + secret + "`)\n",
+        ):
+            offender = tmp_path / "offender.py"
+            offender.write_text(body, encoding="utf-8")
+            text = offender.read_text(encoding="utf-8")
+
+            hits = find_pinned_credential_hits(text, digests=(digest,))
+            assert hits, (
+                "NON-VACUITY RED — the pinned-digest check did NOT harvest the "
+                f"(S2) user/password pair shape: {body!r}"
+            )
+            assert secret in [hit[0] for hit in hits], (
+                f"the harvested candidate is not the offending value: {hits!r}"
+            )
+            assert not find_pinned_credential_hits(text), (
+                "the pinned-digest check fired on a value that is not the pinned one"
+            )
+
+    def test_the_digest_extractor_and_the_detector_agree_on_the_password_shapes(self):
+        """The two instruments must not drift: for every POSITIONAL shape
+        the detector calls a PASSWORD position, the digest extractor must
+        harvest a candidate from the same line."""
+        for line in (
+            "defaults: localhost:5432/ensemble_test/ensemble/" + TOKEN + " — the",
+            "# test stack: ensemble/" + TOKEN + "). Overridable via env for CI.",
+            "the conftest-documented setup credential (`ensemble`/`" + TOKEN + "`)",
+            'PG_TEST_PASSWORD = "' + TOKEN + '"',
+        ):
+            kind, _reason = classify(line, line.index(TOKEN), line.index(TOKEN) + len(TOKEN))
+            assert kind == "PASSWORD", f"the shape is not a password position: {line}"
+            harvested = password_candidates(line)
+            assert harvested, (
+                "the digest extractor harvested NOTHING from a password "
+                f"position the detector reports: {line}"
+            )
+            assert any(value == TOKEN for value, _lineno, _reason in harvested), (
+                "the digest extractor did not harvest the literal itself: "
+                f"{[v for v, _l, _r in harvested]}"
+            )
 
     def test_the_pinned_digest_check_is_green_on_the_clean_tree(self):
         hits = scan_tree_for_pinned_credentials()
