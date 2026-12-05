@@ -14,7 +14,8 @@ contiguously in any file this lane authored.
 
 ## Files touched across modules
 
-Union of all eight modules: **111 files** (plus this handoff and the census = 113). The file sets were
+Union of all eight modules: **111 files** (plus this handoff, the census and the adopted tester
+evidence = 115; the re-dispatch added 7 more files). The file sets were
 **provably disjoint** — every one of the twelve merge pairs was dry-run conflict-free before the real
 merge, and the seven real merges came back with **zero conflicts** across 112 files.
 
@@ -159,8 +160,25 @@ merge, and the seven real merges came back with **zero conflicts** across 112 fi
 `tests/helpers/pg_test_credentials.py` and its shell twin `tests/helpers/pg_test_credentials.sh` — exposing
 exactly one env var (`PG_TEST_PASSWORD`), one error message (byte-identical in python and shell), one
 redaction helper (`redact_pg_dsn` / `pg_test_redact_dsn`, byte-identical across the two languages), and one
-mask (`<PG_TEST_PASSWORD>`). Every committed password-position default in the tracked tree now resolves
-through it; no fallback literal survives anywhere.
+mask (`<PG_TEST_PASSWORD>`).
+
+**SCOPE OF THE CLAIM — stated precisely, because the tree-wide form of it was false and the re-dispatch
+fixed the CODE rather than the sentence.** Every committed password-position default **ON THE CANONICAL
+VAR (`PG_TEST_PASSWORD`)** now resolves through the canonical helper: no fallback literal survives on that
+var anywhere in the tree. VERIFIED: `git grep -nE 'environ\.get\([^)]*PG_TEST_PASSWORD[^)]*,\s*"[^"]+"' -- '*.py'`
+returns NOTHING, and `git grep -n "PG_TEST_PASSWORD is not set" -- '*.py' '*.sh'` returns only the canonical
+helper's own three occurrences (python constant + docstring, shell constant) — there is exactly ONE distinct
+unset-`PG_TEST_PASSWORD` message in the tree, and the runner sources the twin rather than inlining a copy.
+
+The tree's only surviving committed password defaults are the three `tests/e2e/**` sites carrying a
+`testpw` fallback on `E2E_PG_PASSWORD`/`POSTGRES_PASSWORD` — a DIFFERENT credential class, adjudicated
+out of scope and disclosed in the census's out-of-scope table (23 occurrences across 16 files for that
+value, all enumerated there).
+
+A NOTE ON MEASURING THIS: the broad grep form `environ\.get\([^)]*PASSWORD[^)]*,\s*"[^"]+"` has a
+SUBSTRING COLLISION — `E2E_PG_PASSWORD` contains `PASSWORD` — so it returns those three out-of-scope sites
+even on a fully correct tree, and it CANNOT be used to prove the claim. The canonical-var-scoped form
+above is the precise check.
 
 **The cross-tree import (requirement 3).** `tests/` is a package at every level, so pytest places the repo
 root on `sys.path` and `from tests.helpers.pg_test_credentials import ...` resolves directly under `tests/**`.
@@ -185,7 +203,17 @@ credential committed in cleartext as `POSTGRES_PASSWORD=<value>` in three tracke
 the LIVE dev-side secret source (`/home/nea/agents-ensemble/.env`, `POSTGRES_PASSWORD`, mode 600). It was
 REDACTED (value-only, in place, across all three files). Its SHA-256
 (`8f4de5d2f2a08aa23572e840ad42caa28ed7750f905cbbc63f8a5311d7acb063`) is pinned in the regression gate, so the
-secret itself never has to be stored in the tracked tree and the value cannot come back.
+secret itself never has to be stored in the tracked tree.
+
+**AND THE VALUE CANNOT COME BACK — now true for the shapes that matter, and no longer an overclaim.** The
+gate pins that digest and FAILS if any tracked file yields a password-position candidate hashing to it. The
+re-dispatch CLOSED A REAL BLIND SPOT here: the digest check had been harvesting candidates with a DIFFERENT,
+narrower extractor than the main detector, so the S1 dsn-tail and S2 user-pair shapes yielded NOTHING and a
+pinned credential re-committed in either shape would have stayed GREEN. The extractor now applies the SAME
+positional rules as the detector and is a strict SUPERSET of the detector's positions (it harvests every
+occurrence where the detector reports the first), so it covers the credential-governed shapes AND S1 AND S2.
+Two new positive controls prove it: a pinned credential re-committed in the S1 shape and in the S2 shape
+each RED the digest check.
 **ROTATION WAS NOT TAKEN** — rotation changes a live credential value and in-flight worktrees depend on the
 current default; that is the Emperor's call. It is escalated in the report.
 
@@ -225,7 +253,9 @@ gets its db name, while the fixture caller still raises the canonical message at
 collects `45,165` with the SAME single pre-existing error as the base (`tests/e2e/test_context_injection_hybrid.py`
 — a live HTTP call to `localhost:8079` at import, untouched by this sweep), and the +17 is this gate's own nodes.
 
-**THE REGRESSION GATE (requirement 5).** `tests/unit/test_credential_literal_scan.py` — 17 nodes, whole
+**THE REGRESSION GATE (requirement 5).** `tests/unit/test_credential_literal_scan.py` — **22 nodes** (17 + the
+5 positive controls added by the re-dispatch: the digest extractor now harvests S1/S2, and the bare
+`TOKEN@host` guard implements its own documented colon rule), whole
 tracked tree, enumerated with `git ls-files` (NOT a filesystem walk, so an untracked scratch file cannot
 influence the verdict), classified POSITIONALLY by the governing name. It assembles its own token from parts
 so the detector can never flag itself; it has positive controls for each shape (S1 DSN-defaults tail, S1
@@ -240,11 +270,18 @@ role-name sites, and the pinned-SHA-256 known-credential check. Registered as
 |---|---|---|
 | tracked files | 18,060 | 18,065 |
 | token occurrences | 1,991 | 1,839 |
-| **PASSWORD-position hits** | **138 in 87 files** | **0 in 0 files** |
+| **PASSWORD-position hits** | **139 in 87 files** | **0 in 0 files** |
 | live credential (value-exact) | 3 files | **0** |
 
 An INDEPENDENT second classifier (mine, not the gate's) also reports **0** password-position hits on the
 merged tip — two instruments, written separately, agree.
+
+A NOTE ON THE BASE NUMBER: **139**, measured with the SHIPPING (re-dispatch-fixed) gate at both ends with
+identical setup. The gate RELEASED as `v0.32.21` measured the same base tree at **137** — the F3/F4 fixes
+made the detector strictly STRICTER, by two sites (the digest extractor now harvests S1/S2, and the bare
+`TOKEN@host` guard now implements its own documented colon rule). The verifier's independent run measured
+138 at base — a one-hit difference traceable to where the gate file sits in the scanned tree. Every
+measurement agrees on what matters: **87 files with hits at base, 0 at the merged tip.**
 
 ## What is UNTESTED
 
@@ -347,7 +384,7 @@ Run on the MERGED tree (the tip), not on a module branch:
 cd <worktree> && timeout 900 env PYTHON_BIN=<canonical-venv>/bin/python \
   bash test/packs/credential_literal_scan_test.sh        # => RESULT: PASS, rc=0
 
-# 2. the gate as pytest (17 nodes: 8 positive/negative controls + census + pinned digest)
+# 2. the gate as pytest (22 nodes: 13 positive/negative controls + census + pinned digest)
 cd <worktree> && timeout 900 <canonical-venv>/bin/python -m pytest \
   tests/unit/test_credential_literal_scan.py -q -rs --override-ini="addopts=" -p no:cacheprovider
 
@@ -394,6 +431,29 @@ build, and the three `stage.sh live` attempts (the first two refused — once fo
 for the unset `rollback_safe` ack — both on their own gates, not on a timeout).
 
 No command in this lane exceeded the 600 s default, so no raise was requested or consumed.
+
+## Re-dispatch #1 — finding disposition (reviewer: NEEDS-REVISION / tester: PASS)
+
+| # | finding | disposition |
+|---|---|---|
+| F1 | `tests/unit/test_anomaly_report_tool_registration.py:1088` — a surviving committed password-position default on the canonical var, missed by the first census | **FIXED** — migrated to the canonical helper (the file now carries NO committed password-position default); the site was ADDED to the census's redaction set and the counts re-stated |
+| F2 | `scripts/run_tests_scrubbed.sh` inlined a third copy of the canonical message | **FIXED** — the runner sources `tests/helpers/pg_test_credentials.sh` and echoes `$PG_TEST_PASSWORD_MISSING_MESSAGE`; it still neither sets nor scrubs the var, and its leak gate is untouched |
+| F3 | the pinned-digest check used a narrower extractor than the main detector, so S1/S2 shapes harvested nothing | **FIXED** — the extractor now applies the same positional rules and is a strict superset of the detector's positions; the false "SAME positional extractor" docstrings were rewritten; TWO new positive controls prove the digest check REDs on the S1 and S2 shapes |
+| F4 | the bare `TOKEN@host` guard fired on any `@` tail while its docstring required "no scheme AND no colon separator" — a scheme-less `user:TOKEN@host` was a FALSE NEGATIVE | **FIXED** — the documented rule is implemented and pinned by a new positive control; the existing negatives (sqlite file path, genuine `DATABASE@host`, legitimate DB-name and role-name sites) still pass |
+| F5 | `tests/migration/test_jsonb_migration.py` swallowed the canonical RuntimeError, reporting a missing credential as "DB not reachable" | **FIXED** — the credential is probed first and a missing one is reported BY NAME (carrying the canonical message) at skip time, while a genuinely unreachable database still skips with the reachability reason; the file's docstring now matches |
+| F6 | the two v0.32.17 files carried a forked inline lookup and a SECOND unset-`PG_TEST_PASSWORD` message variant | **FIXED** — both now import the canonical helper; the variant is gone from the code tree and the tree carries exactly ONE distinct message (the historical `.md` records that quote the old wording remain — they quote a MESSAGE, not a credential, and carry no literal) |
+| F7 | the pre-flight's comment overstated its detection scope | **FIXED (both halves)** — the comment now states the pre-flight's ACTUAL scope, and detection was EXTENDED to an explicitly named file that resolves the canonical credential (one canonical message + exit 78). The "whole-tree run also warns once" variant was **DEFERRED with reason**: it is unreachable without inspecting a directory argument, which would make a plain `pytest tests/unit/` refuse — a behaviour change the lane must not make |
+
+The registry gap the reviewer surfaced as part of F7 was ALSO closed: **30 registered pack rows** that run a
+file hard-requiring the canonical credential now name it (`PG_TEST_PASSWORD=<pw>`, the house placeholder —
+no value), so an operator is never left guessing. Ten further rows already name the `PG_TEST_*` family and
+were left alone deliberately; whether that shorthand fully discharges the operator contract is a judgement
+recorded rather than assumed.
+
+The re-dispatch ALSO closed two defects the reviewer did not raise: the tree's collected-node count grew by
+exactly **+41 = 22 gate nodes + 19 nodes from the two upstream lanes merged in from `origin/latest`**
+(15 `tests/unit/test_pytest_scratch.py` + 4 `tests/unit/tools/test_ens_db_pre_image_parity.py`), with **0
+nodes removed** — verified by diffing the full collected node-id sets at both refs.
 
 ## Complexity self-assessment
 
