@@ -28,21 +28,37 @@ is useless. Every occurrence was classified by the name that governs it:
 | Whole-token occurrences | 2466 |
 | Whole-token occurrences (the token alone) | 1991 |
 | Lines with the whole-token literal | 1895 |
-| **PASSWORD-position lines (THE REDACTION SET)** | **188** |
-| **Files to touch** | **122** |
+| **Dev-literal password-position sites (the REDACTION SET)** | **188 lines / 122 files** |
+| **Committed password-position defaults on the CANONICAL var carrying a DIFFERENT literal** | **1 line / 1 file** |
+| **TOTAL redaction set** | **189 lines / 123 files** |
 
-### The 188 password-position lines by module
+The two counts are kept SEPARATE on purpose, because two different instruments measure them and they
+do NOT agree by construction:
+
+| Instrument | Base count | Merged count |
+|---|---|---|
+| the REGRESSION GATE (`test_credential_literal_scan.py`) — scans for the dev LITERAL, classifies by governing name | **138 hits in 87 files** | **0** |
+| this HAND census — adds the PROSE password-statement class the gate's governing-name rule does not count | 188 sites in 122 files | 0 |
+
+The GATE's number is the operative one (it is the instrument that runs in CI); both report ZERO on the
+merged tip, which is the fact that matters. The gate's count is LOWER because it does not classify a
+prose statement like "password `LIT`" as a PASSWORD position, and because it scans for the dev
+LITERAL only — the one canonical-var default that carries a DIFFERENT literal is therefore outside its
+scope (it is inside the redaction set, and it is migrated).
+
+### The 189 redaction-set lines by module
 
 | Module | Files | Lines |
 |---|---|---|
 | M1-cred-helper | 5 | 6 |
 | M2-py-pg-sites | 20 | 22 |
-| M3-py-misc-sites | 13 | 23 |
+| M3-py-misc-sites | 14 | 24 |
 | M4-shell-packs | 27 | 40 |
 | M5-live-config | 3 | 4 |
-| M6-evidence-planning | 31 | 48 |
-| M7-evidence-tester | 22 | 37 |
+| M6-evidence-planning | 29 | 46 |
+| M7-evidence-tester | 21 | 35 |
 | M8-scan-gate | 1 | 8 |
+| UNASSIGNED | 3 | 4 |
 
 ## Redaction set by module — full file/line index
 
@@ -81,7 +97,7 @@ is useless. Every occurrence was classified by the name that governs it:
 | `tests/postgres/test_source_gc_lock_interleave_pg.py` | 29 |
 | `tests/postgres/test_zombie_active_close_pg.py` | 7 |
 
-### M3-py-misc-sites — 13 files, 23 lines
+### M3-py-misc-sites — 14 files, 24 lines
 
 | File | Lines |
 |---|---|
@@ -96,6 +112,7 @@ is useless. Every occurrence was classified by the name that governs it:
 | `tests/unit/repositories/test_pg_engine_utc_session.py` | 97 |
 | `tests/unit/test_anomaly_cluster_assignment.py` | 498 |
 | `tests/unit/test_anomaly_report_models.py` | 396 |
+| `tests/unit/test_anomaly_report_tool_registration.py` | 1088 |
 | `tests/unit/tools/test_dbpool_p2_immutability.py` | 260, 324 |
 | `tests/unit/tools/test_dbpool_pool_attribution.py` | 96 |
 
@@ -139,7 +156,7 @@ is useless. Every occurrence was classified by the name that governs it:
 | `docker-compose.test.yml` | 22, 31 |
 | `docs/investigations/checkpoint_migration_reference.py` | 130 |
 
-### M6-evidence-planning — 31 files, 48 lines
+### M6-evidence-planning — 29 files, 46 lines
 
 | File | Lines |
 |---|---|
@@ -153,11 +170,9 @@ is useless. Every occurrence was classified by the name that governs it:
 | `.agents/shared/planning/langgraph-checkpoint-perf-v2/phase3-results.md` | 6 |
 | `.agents/shared/planning/langgraph-checkpoint-perf-v2/phase4-results.md` | 6 |
 | `.agents/shared/planning/langgraph-checkpoint-perf-v2/phase5-perf-results.md` | 6 |
-| `.agents/shared/planning/langgraph-checkpoint-perf-v2/phase5-seq-index-decision.md` | 205 |
 | `.agents/shared/planning/mcps-gateway-interop/research-bringup-tests.md` | 129 |
 | `.agents/shared/planning/metrics-unification/fe-t1-build/phase9-evidence.md` | 23, 26 |
 | `.agents/shared/planning/metrics-unification/fe-t1-build/plan-overview.md` | 431, 434 |
-| `.agents/shared/planning/missed-finalize-zombie-active/phase0-plan.md` | 18 |
 | `.agents/shared/planning/pok-sweep/census-active-2026-11-18.json` | 1582 |
 | `.agents/shared/planning/pok-sweep/census-active-2026-11-18.md` | 834 |
 | `.agents/shared/planning/pok-sweep/live-active-2026-11-18-post-phase1.json` | 517 |
@@ -175,7 +190,7 @@ is useless. Every occurrence was classified by the name that governs it:
 | `.agents/shared/planning/weekly-random-windowed-scheduling/phase1-implementation-brief.md` | 85 |
 | `legacy/agent-prompt-immutability-sweep/2026-10-14-user-directive/.agents/developer/memories/2026-06-03-phase2-checkpointer-adapter.md` | 36 |
 
-### M7-evidence-tester — 22 files, 37 lines
+### M7-evidence-tester — 21 files, 35 lines
 
 | File | Lines |
 |---|---|
@@ -196,7 +211,6 @@ is useless. Every occurrence was classified by the name that governs it:
 | `.agents/tester/RESULTS/2026-10-11-blobprune-realpg-gate.md` | 41 |
 | `.agents/tester/RESULTS/2026-10-20-question-pause-resume-asymmetry-functional-verification.md` | 182 |
 | `.agents/tester/RESULTS/2026-10-29-dbpool-functional-gate.md` | 8 |
-| `.agents/tester/RESULTS/2026-10-31-project-skill-loader-phase2-tier1-blast-radius-gate.md` | 105, 193 |
 | `.agents/tester/RESULTS/2026-11-19-systemctl-guard-closing-verification.md` | 59 |
 | `.agents/tester/RESULTS/2026-11-22-maintsys-p5b-staged-boot.md` | 620 |
 | `.agents/tester/RESULTS/2026-11-30-token-cost-phase1a-verification/G8_s1_code_fixture_hits.txt` | 143, 260, 733, 883, 885, 886, 928, 929, 1098, 1099, 1100, 1175, 1810 |
@@ -208,6 +222,14 @@ is useless. Every occurrence was classified by the name that governs it:
 |---|---|
 | `.agents/tester/PACKS.md` | 525, 750, 5723, 5931, 5942, 6005, 6006, 6027 |
 
+### UNASSIGNED — 3 files, 4 lines
+
+| File | Lines |
+|---|---|
+| `.agents/shared/planning/langgraph-checkpoint-perf-v2/phase5-seq-index-decision.md` | 205 |
+| `.agents/shared/planning/missed-finalize-zombie-active/phase0-plan.md` | 18 |
+| `.agents/tester/RESULTS/2026-10-31-project-skill-loader-phase2-tier1-blast-radius-gate.md` | 105, 193 |
+
 ## Explicitly NOT touched (and why)
 
 | Site | Why |
@@ -218,8 +240,22 @@ is useless. Every occurrence was classified by the name that governs it:
 | `ensemble_prod`, `ensemble_prod_test`, `ensemble_<dev>_test_only`, `ensemble_<dev>_scratch` | distinct role/database names, not the credential literal |
 | the `FORBIDDEN_DB_NAMES` set in the PG family conftest | a deny-list of database names |
 | `data/postgres/ensemble_<dev>.db` | a SQLITE FILE PATH whose file name derives from the db name — a detector false-positive trap |
-| `tests/unit/test_skill_ab_disposition_manifest.py:647` | the literal is the value of `POSTGRES_DB` — a DATABASE name. My census's prose fallback mis-fired on the word "password" appearing nearby (it is a list of CONFIG FIELD names, not the governing name of the literal). Caught by the module coder, corrected here. |
+| `tests/unit/test_skill_ab_disposition_manifest.py:647` | the literal is the value of `POSTGRES_DB` — a DATABASE name. The census's prose fallback mis-fired on the word "password" appearing nearby (it is a list of CONFIG FIELD names, not the governing name of the literal). Caught by the module coder, corrected here. |
 | `/home/nea/agents-ensemble/.env` (mode 600) | LIVE dev secret source — READ for var NAMES only, never modified, never echoed |
+
+## OUT OF SCOPE — disclosed, not swept
+
+| Value / shape | Sites | Why out of scope |
+|---|---|---|
+| `testpw` | **6**: `tests/e2e/test_result_summary_emission.py:92`, `tests/e2e/test_sched_fire_watch_pg_out_of_tree.py:111`, `tests/e2e/test_u7s15_realseat_acceptance.py:115` (on `E2E_PG_PASSWORD`/`POSTGRES_PASSWORD`), plus `2026-09-29-supervision-detection-boot-gate.md:138`, `od-self-provisioning-stage1-gate.md:87`, `odsp-stage1-gate-lessons.md:22` (in `.agents/tester/RESULTS/**`) | a DIFFERENT credential class, not the dev literal this sweep removes — adjudicated out of scope by the leader |
+| `PGPASSWORD=ensemble` | 1 site in `RESULTS/**` | same — a different value on a different var |
+| `hunter2`, `s3cr3t`, `abc123XYZ`, `supersecret123`, `correct horse battery staple` | the secret-scrubber suite's own PLANTED test inputs | these ARE the test inputs that prove the scrubber works — removing them would break the tests |
+| `DUMMY_MUTATION_PW_NOT_A_SECRET`, `fake-password-for-tests`, `scratch_dummy_value` | named dummies | self-declared non-secrets |
+| `password=password`, `password=mySecret` | product code, docs, CSS selectors | placeholders / non-credentials |
+
+A generic password-literal detector would need an explicit allowlist for the planted values above. The
+committed password-position default on the CANONICAL var that carries a different literal IS in scope and
+IS migrated — see the redaction set.
 
 ## SCOPE DECISION (made explicitly, not silently)
 
@@ -252,17 +288,4 @@ to be stored in the tracked tree.
   depend on the current default — that is the Emperor's call, not this lane's.
 - The regression gate pins the digest and FAILS if any tracked file contains a password-position
   candidate hashing to it, so the value cannot come back.
-
-## OTHER password-SHAPED literals — classified, NOT swept
-
-| Value / shape | Where | Why out of scope |
-|---|---|---|
-| `testpw` | 3 sites in `.agents/tester/RESULTS/**` | a different credential class; a separate, smaller sweep is warranted |
-| `PGPASSWORD=ensemble` | 1 site in `RESULTS/**` | same |
-| `hunter2`, `s3cr3t`, `abc123XYZ`, `supersecret123`, `correct horse battery staple` | the secret-scrubber suite's own PLANTED test inputs | these ARE the test inputs that prove the scrubber works — removing them would break the tests |
-| `DUMMY_MUTATION_PW_NOT_A_SECRET`, `fake-password-for-tests`, `scratch_dummy_value` | named dummies | self-declared non-secrets |
-| `password=password`, `password=mySecret` | product code, docs, CSS selectors | placeholders / non-credentials |
-
-Reported to the leader as a separate finding rather than absorbed into this literal-scoped sweep. A
-generic password-literal detector would need an explicit allowlist for the planted values above.
 
