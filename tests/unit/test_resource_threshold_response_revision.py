@@ -21,9 +21,47 @@ SKILL_SET = REPO_ROOT / "agents" / "ari" / "skill-set.yaml"
 FIXTURE = REPO_ROOT / "tests" / "fixtures" / "resource_threshold_response" / "v1.2.2.md"
 #: The VELOCITY machine whose constants the policy body must mirror (M3).
 VELOCITY_PATH = REPO_ROOT / "scripts" / "maintenance" / "disk_velocity.py"
+#: The machine-side per-class budget table whose numbers the policy mirrors (M5).
+BUDGET_PATH = REPO_ROOT / "scripts" / "maintenance" / "disk_class_budget.py"
 
 #: The policy body's machine-readable constant block: ``NAME = value`` lines.
 POLICY_CONST_RE = re.compile(r"^(VELOCITY_[A-Z_]+) = ([0-9]+(?:\.[0-9]+)?)$")
+
+
+def _budget_table_rows() -> list[tuple[str, int]]:
+    """The policy body's per-class budget TABLE, as (class_key, byte_budget).
+
+    Parsed the way the machine side parses it: the table whose header names a
+    byte-budget column; the key cell is the backticked slug in the first
+    column, the budget cell is the exact integer. Tables WITHOUT a
+    byte-budget column (e.g. the PROTECTED PATHS table) are not the budget
+    table and are skipped.
+    """
+    lines = SKILL.read_text().splitlines()
+    header: list[str] | None = None
+    rows: list[tuple[str, int]] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("|") and "|" in stripped[1:]:
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if header is None:
+                header = [c.lower() for c in cells]
+                continue
+            if all(set(c) <= set("-: ") and "-" in c for c in cells if c):
+                continue
+            budget_idx = next(
+                (idx for idx, name in enumerate(header) if "budget" in name), None
+            )
+            if budget_idx is None or budget_idx >= len(cells):
+                continue  # not the budget table
+            key = cells[0].strip("`").strip()
+            rows.append(
+                (key, int(cells[budget_idx].strip().strip("`").replace(",", "")))
+            )
+            continue
+        if header is not None and not stripped.startswith("|"):
+            header = None
+    return rows
 
 
 def _frontmatter_version(text: str) -> str:
@@ -63,13 +101,13 @@ def test_seven_ranked_classes_present():
     text = SKILL.read_text()
     fixture_text = FIXTURE.read_text()
     classes = [
-        ("journald vacuum", "~2.7 GiB"),
+        ("journald", "4,664,066,048 B"),
         ("orphaned run-dir scratch", "~9.5-10 GiB"),
         ("/tmp/shakedown-fleet-*", "1,761,275,904 B"),
-        ("superseded release-stage trees", "~13.5 GiB"),
+        ("superseded release-stage trees", "17,792,544,033 B"),
         (".pytest-scratch residue", "704,530,663 B"),
-        ("user caches", "~4.2 GiB"),
-        ("test clones", "~22.9 GiB"),
+        ("user caches", "4,607,347,866 B"),
+        ("/tmp test clones", "24,588,687,769 B"),
     ]
     for name, fig in classes:
         assert name in text, "class name missing: %s" % name
@@ -77,6 +115,90 @@ def test_seven_ranked_classes_present():
         assert name not in fixture_text, "class already present in v1.2.2: %s" % name
     assert text.count("Guard:") >= 7, "each class needs a guard statement"
     assert text.count("Unblock ruling:") >= 7, "each class needs an unblock-ruling statement"
+
+
+def test_ruled_classes_carry_the_emperor_ruling_not_the_old_guard():
+    """The ruled classes must NOT carry the superseded guard/unblock text.
+
+    The Emperor ruled on four classes (2026-12-05); the stage-tree class's
+    old guard ("G3 = reported, never removed") and old unblock ruling
+    ("Emperor class ruling") are FALSE now and must not survive in the body.
+    """
+    text = SKILL.read_text()
+    for stale in (
+        'G3 = "reported, never removed"',
+        "Emperor class ruling",
+        "G3 currently makes release-stage trees permanently untouchable",
+        "48h recency floor only",
+    ):
+        assert stale not in text, "a superseded guard/unblock survives: %r" % stale
+    for ruled in (
+        "standing authorization granted (Emperor ruling 2026-12-05)",
+        "OVERRIDDEN for this class (Emperor ruling 2026-12-05)",
+        "released from G3 (Emperor ruling 2026-12-05)",
+        "never fenced — the fence decides (Emperor ruling 2026-12-05)",
+    ):
+        assert ruled in text, "the ruling for %r is absent from the body" % ruled
+
+
+def test_the_two_new_class_keys_are_present():
+    text = SKILL.read_text()
+    for key in ("xdg-state-share", "ephemeral-dir"):
+        assert "`%s`" % key in text, "new class key missing from the body: %s" % key
+    assert "1,728,574,879 B" in text
+    assert ".ephemeral/ commission (5f863964)" in text
+
+
+def test_budget_table_has_ten_rows_and_the_pinned_budgets():
+    """The per-class budget TABLE carries the ten ruled rows and their budgets."""
+    text = SKILL.read_text()
+    table = _budget_table_rows()
+    assert len(table) == 10, "the budget table must carry exactly ten rows, got %d" % len(table)
+    assert [r[0] for r in table] == [
+        "journald-vacuum-keep-1GiB",
+        "orphaned-run-dir-scratch",
+        "shakedown-fleet-tmp",
+        "superseded-release-stage-trees",
+        "pytest-scratch-residue",
+        "user-caches",
+        "tmp-test-clones",
+        "leak-detection",
+        "xdg-state-share",
+        "ephemeral-dir",
+    ]
+    budgets = {r[0]: r[1] for r in table}
+    assert budgets == {
+        "journald-vacuum-keep-1GiB": 1073741824,
+        "orphaned-run-dir-scratch": 0,
+        "shakedown-fleet-tmp": 1073741824,
+        "superseded-release-stage-trees": 2688968489,
+        "pytest-scratch-residue": 536870912,
+        "user-caches": 0,
+        "tmp-test-clones": 2147483648,
+        "leak-detection": 0,
+        "xdg-state-share": 0,
+        "ephemeral-dir": 0,
+    }
+
+
+def test_janitor_semantics_section_present():
+    """The janitor semantics — the owner's lifecycle is the tap — are stated."""
+    text = SKILL.read_text()
+    assert "## JANITOR SEMANTICS" in text
+    assert "THE OWNER'S LIFECYCLE IS THE TAP" in text
+    assert "NEVER DELETE ANOTHER LANE'S LIVE SCRATCH" in text
+    assert "ownership gate is an INDEPENDENT gate" in text
+    assert "8.88 GiB" in text
+
+
+def test_growth_rate_drives_the_budgets():
+    """Budgets come from the GROWTH RATE, and each class names its rate."""
+    text = SKILL.read_text()
+    assert "BUDGETS COME FROM THE GROWTH RATE, NOT FROM ONE-TIME YIELD" in text
+    assert text.count("Growth rate:") >= 7, "each class must name its growth rate"
+    assert "~1.07 GiB PER PROMOTE" in text
+    assert "~0.4 GiB/h" in text
+    assert "~2.7 GiB recurring" in text
 
 
 def test_velocity_trigger_states_window_sample_count_band():
@@ -119,6 +241,29 @@ def test_tmp_enumeration_refused_by_construction():
 # ─────────────────────────────────────────────────────────────────────────────
 # The drift tripwire — the policy body must mirror the CODE's constants
 # ─────────────────────────────────────────────────────────────────────────────
+
+
+def _load_budget_module():
+    """Import scripts/maintenance/disk_class_budget.py BY PATH (M5's module).
+
+    SKIPS EXPLICITLY when the module is absent from this tree — the sibling
+    module that owns the machine-side budget table may not have merged yet.
+    """
+    if not BUDGET_PATH.is_file():
+        pytest.skip(
+            "BUDGET MODULE ABSENT on this tree: scripts/maintenance/"
+            "disk_class_budget.py does not exist here (the sibling module "
+            "that owns the machine-side budget table has not merged into "
+            "this branch), so the policy/code budget drift tripwire cannot "
+            "compare anything — the policy table is unverified until that "
+            "module lands"
+        )
+    spec = importlib.util.spec_from_file_location("disk_class_budget_under_test", BUDGET_PATH)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def _load_velocity_module():
@@ -188,6 +333,30 @@ def test_velocity_policy_constants_match_the_code():
         assert stated == pytest.approx(float(value), rel=1e-9), (
             "the policy body states %s = %s but the code uses %s"
             % (name, stated, value)
+        )
+
+
+def test_budget_table_policy_matches_the_code():
+    """DRIFT TRIPWIRE (budget side) — the policy table mirrors M5's code.
+
+    Imports scripts/maintenance/disk_class_budget.py BY PATH and compares the
+    policy body's table against the code's BUDGET_TABLE: the class-key SET and
+    the class_key -> byte_budget MAPPING must be equal. It goes RED when the
+    two drift. SKIPS EXPLICITLY when the module is absent from this tree.
+    """
+    budget = _load_budget_module()
+    policy_budgets = budget.parse_policy_byte_budgets(SKILL)
+    code_budgets = {e.class_key: e.byte_budget for e in budget.BUDGET_TABLE}
+    assert policy_budgets, "the policy body yielded no byte-budget mapping"
+    assert set(policy_budgets) == set(code_budgets), (
+        "budget-table key drift: missing=%s extra=%s"
+        % (sorted(set(code_budgets) - set(policy_budgets)),
+           sorted(set(policy_budgets) - set(code_budgets)))
+    )
+    for key, value in sorted(code_budgets.items()):
+        assert policy_budgets[key] == value, (
+            "byte-budget drift for %s: policy=%s code=%s"
+            % (key, policy_budgets[key], value)
         )
 
 
