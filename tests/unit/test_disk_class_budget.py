@@ -128,7 +128,10 @@ def test_budget_status_string_values():
 # ---------------------------------------------------------------------------
 def test_selection_over_budget_selected_under_threshold():
     # disk at 50 % (well under 90) but a class over budget -> selected
-    res = mod.select_for_action(disk_usage_percent=50.0)
+    res = mod.select_for_action(
+        disk_usage_percent=50.0,
+        ownership_verdicts={k: mod.OWNERSHIP_NOT_OWNED for k in mod.CLASS_KEYS},
+    )
     assert "journald-vacuum-keep-1GiB" in res.by_budget
     assert "journald-vacuum-keep-1GiB" in res.selected
     assert res.disk_over_threshold is False
@@ -137,7 +140,10 @@ def test_selection_over_budget_selected_under_threshold():
 
 def test_selection_threshold_separate():
     # disk over 90 -> by_threshold populated, selected includes all classes
-    res = mod.select_for_action(disk_usage_percent=95.0)
+    res = mod.select_for_action(
+        disk_usage_percent=95.0,
+        ownership_verdicts={k: mod.OWNERSHIP_NOT_OWNED for k in mod.CLASS_KEYS},
+    )
     assert res.disk_over_threshold is True
     assert len(res.by_threshold) == len(mod.CLASS_KEYS)
     # by_budget independent
@@ -148,16 +154,63 @@ def test_selection_measured_overrides():
     res = mod.select_for_action(
         disk_usage_percent=10.0,
         measured_overrides={"leak-detection": 1000},
+        ownership_verdicts={k: mod.OWNERSHIP_NOT_OWNED for k in mod.CLASS_KEYS},
     )
     # budget for leak-detection is 0, so 1000 bytes -> over
     assert "leak-detection" in res.by_budget
 
 
 def test_selection_result_fields():
-    res = mod.select_for_action(disk_usage_percent=80.0, threshold_percent=90.0)
+    res = mod.select_for_action(
+        disk_usage_percent=80.0,
+        threshold_percent=90.0,
+        ownership_verdicts={k: mod.OWNERSHIP_NOT_OWNED for k in mod.CLASS_KEYS},
+    )
     assert res.threshold_percent == 90.0
     assert res.disk_usage_percent == 80.0
     assert isinstance(res.selected, list)
+
+
+def test_selection_no_ownership_fails_closed():
+    res = mod.select_for_action(disk_usage_percent=99.0)
+    assert res.ownership_evaluated is False
+    assert res.selected == []
+    assert res.refused_by_ownership == []
+
+
+def test_selection_live_lane_never_selected():
+    verdicts = {k: mod.OWNERSHIP_NOT_OWNED for k in mod.CLASS_KEYS}
+    verdicts["journald-vacuum-keep-1GiB"] = mod.NOT_APPLICABLE  # no-op clarity
+    # make a lane-owned over-budget class owned by a LIVE lane
+    target = "shakedown-fleet-tmp"
+    verdicts[target] = mod.OWNERSHIP_LIVE_LANE
+    res = mod.select_for_action(
+        disk_usage_percent=50.0,
+        ownership_verdicts=verdicts,
+    )
+    assert target not in res.selected
+    assert target in res.refused_by_ownership
+
+
+def test_selection_unknown_ownership_refuses():
+    verdicts = {k: mod.OWNERSHIP_NOT_OWNED for k in mod.CLASS_KEYS}
+    target = "tmp-test-clones"
+    verdicts[target] = mod.OWNERSHIP_UNKNOWN
+    res = mod.select_for_action(
+        disk_usage_percent=50.0,
+        ownership_verdicts=verdicts,
+    )
+    assert target not in res.selected
+    assert target in res.refused_by_ownership
+
+
+def test_resolve_ownership_no_ownership_classes():
+    assert mod.resolve_ownership("journald-vacuum-keep-1GiB") == mod.NOT_APPLICABLE
+    assert mod.resolve_ownership("user-caches") == mod.NOT_APPLICABLE
+
+
+def test_resolve_ownership_fail_closed():
+    assert mod.resolve_ownership("tmp-test-clones") == mod.OWNERSHIP_UNKNOWN
 
 
 def test_disk_over_threshold():

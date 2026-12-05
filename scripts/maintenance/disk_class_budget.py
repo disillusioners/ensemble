@@ -83,6 +83,14 @@ __all__ = [
     "select_over_budget",
     "select_classes",
     "budget_aware_selection",
+    "NOT_APPLICABLE",
+    "NO_OWNERSHIP_CLASSES",
+    "LANE_OWNED_CLASSES",
+    "resolve_ownership",
+    "OWNERSHIP_LIVE_LANE",
+    "OWNERSHIP_DEAD_LANE",
+    "OWNERSHIP_UNKNOWN",
+    "OWNERSHIP_NOT_OWNED",
     "parse_frontmatter_version",
     "read_policy_version",
     "policy_frontmatter_version",
@@ -104,6 +112,58 @@ EXPECTED_POLICY_VERSION = "1.3.0"
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POLICY_PATH = _REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
+
+
+# ---------------------------------------------------------------------------
+# Ownership verdict vocabulary — imported from the sibling module so the two
+# cannot drift.  Fall back to local constants when the sibling is not present
+# (e.g. this worktree before the merge lands); the values are kept in sync
+# with disk_reclaim_eligibility.py.
+# ---------------------------------------------------------------------------
+_OWNERSHIP_IMPORTED = False
+try:
+    import importlib.util as _iu
+    _sib = Path(__file__).resolve().parent / "disk_reclaim_eligibility.py"
+    if _sib.exists():
+        _spec = _iu.spec_from_file_location("disk_reclaim_eligibility", _sib)
+        if _spec and _spec.loader:
+            _mod = _iu.module_from_spec(_spec)
+            _spec.loader.exec_module(_mod)
+            OWNERSHIP_LIVE_LANE = _mod.OWNERSHIP_LIVE_LANE
+            OWNERSHIP_DEAD_LANE = _mod.OWNERSHIP_DEAD_LANE
+            OWNERSHIP_UNKNOWN = _mod.OWNERSHIP_UNKNOWN
+            OWNERSHIP_NOT_OWNED = _mod.OWNERSHIP_NOT_OWNED
+            _OWNERSHIP_IMPORTED = True
+except Exception:  # pragma: no cover - defensive
+    _OWNERSHIP_IMPORTED = False
+
+if not _OWNERSHIP_IMPORTED:
+    OWNERSHIP_LIVE_LANE = "OWNED_BY_LIVE_LANE"
+    OWNERSHIP_DEAD_LANE = "OWNED_BY_DEAD_LANE"
+    OWNERSHIP_UNKNOWN = "OWNERSHIP_UNKNOWN"
+    OWNERSHIP_NOT_OWNED = "NOT_OWNED"
+
+# Local addition: the sibling module has no NOT_APPLICABLE concept, so this
+# verdict is declared here.  Classes with no lane-ownership concept
+# (journald, user caches) are explicitly cleared via this verdict.
+NOT_APPLICABLE = "NOT_APPLICABLE"
+
+# Classes that have no lane-ownership concept: explicitly cleared (permissive).
+NO_OWNERSHIP_CLASSES = frozenset({"journald-vacuum-keep-1GiB", "user-caches"})
+
+
+def resolve_ownership(class_key: str, ownership_verdicts=None) -> str:
+    """Resolve the ownership verdict for a class.
+
+    Classes with no lane-ownership concept are explicitly cleared
+    (``NOT_APPLICABLE``).  Lane-owned classes use the supplied verdict, or
+    ``OWNERSHIP_UNKNOWN`` when none is supplied (fail closed).
+    """
+    if class_key in NO_OWNERSHIP_CLASSES:
+        return NOT_APPLICABLE
+    if ownership_verdicts and class_key in ownership_verdicts:
+        return ownership_verdicts[class_key]
+    return OWNERSHIP_UNKNOWN
 
 
 class BudgetStatus(str, Enum):
@@ -152,14 +212,21 @@ class SelectionResult:
     ``by_budget`` and ``by_threshold`` are kept separate on purpose: the
     percentage is a CEILING, the action selects on BYTES.  A class over budget
     is selected even when the disk is well under the threshold.
+
+    Ownership is an INDEPENDENT gate: ``refused_by_ownership`` lists classes
+    refused because their ownership verdict was OWNERSHIP_LIVE_LANE or
+    OWNERSHIP_UNKNOWN.  ``ownership_evaluated`` is False when no ownership
+    evidence was supplied (fail-closed: nothing is selected).
     """
 
     selected: List[str] = field(default_factory=list)
     by_budget: List[str] = field(default_factory=list)
     by_threshold: List[str] = field(default_factory=list)
+    refused_by_ownership: List[str] = field(default_factory=list)
     disk_usage_percent: float = 0.0
     threshold_percent: float = 90.0
     disk_over_threshold: bool = False
+    ownership_evaluated: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -171,13 +238,18 @@ class SelectionResult:
 BUDGET_TABLE: List[BudgetEntry] = [
     BudgetEntry(
         class_key="journald-vacuum-keep-1GiB",
-        measured_bytes=int(2.7 * GIB),
+        measured_bytes=4_664_066_048,
         byte_budget=1 * GIB,
-        measured_label="~2.7 GiB (measured 2026-12-05)",
-        guard="none (outside every fence class)",
-        needs="Emperor + sudo",
-        provenance="journald vacuum keep=1GiB; measured ~2.7 GiB on 2026-12-05; "
-        "guard none; needs Emperor + sudo to act.",
+        measured_label="4,664,066,048 B (measured 2026-12-05)",
+        guard="none — outside every fence class",
+        needs="none — standing authorization granted (Emperor ruling 2026-12-05)",
+        provenance="journald vacuum keep=1GiB; measured 4,664,066,048 B (du -sb over "
+        "/var/log/journal, 100 files); journalctl --disk-usage reports 3.7G (both "
+        "recorded; exact byte total used for comparison in one unit). Recurring YIELD "
+        "~2.7 GiB recorded in provenance, NOT in measured_bytes. Risk ~nil (system "
+        "logs — no lane work, no worktree, no evidence, no secret class). Implemented "
+        "as a class with a SIZE BUDGET, never as a manual command. "
+        "Growth: recurring (vacuum keeps 1 GiB).",
     ),
     BudgetEntry(
         class_key="orphaned-run-dir-scratch",
@@ -192,25 +264,34 @@ BUDGET_TABLE: List[BudgetEntry] = [
     BudgetEntry(
         class_key="shakedown-fleet-tmp",
         measured_bytes=1_761_275_904,
-        byte_budget=2 * GIB,
+        byte_budget=1 * GIB,
         measured_label="1,761,275,904 B (measured 2026-12-05)",
-        guard="48h recency floor only",
-        needs="Emperor recency override",
-        provenance="shakedown fleet tmp; exact 1,761,275,904 B on 2026-12-05; "
-        "guard is 48h recency floor only; /tmp is REFUSED_ENUMERATION_ERROR by "
-        "construction, so this figure is out-of-band, not a live /tmp enumeration.",
+        guard="48h recency floor — OVERRIDDEN for this class (Emperor ruling 2026-12-05)",
+        needs="none — authorized",
+        provenance="shakedown fleet tmp; measured 1,761,275,904 B on 2026-12-05 "
+        "(925 dirs, one uniform fleet.db each, no holder, no git, no secret, no "
+        "evidence reference, no live pytest). The leak pattern is "
+        "tempfile.mkdtemp(prefix=...) with no teardown — 38 such sites across tests/, "
+        "of which only the shakedown-fleet instance is measured. Budget sized for the "
+        "WHOLE pattern. Growth: ~0.4 GiB/h. "
+        "/tmp is REFUSED_ENUMERATION_ERROR by construction, so this figure is "
+        "out-of-band, not a live /tmp enumeration.",
     ),
     BudgetEntry(
         class_key="superseded-release-stage-trees",
-        measured_bytes=int(13.5 * GIB),
-        byte_budget=12 * GIB,
-        measured_label="~13.5 GiB (~1.16 GiB/promote, 15 trees, ~17-19 GiB observed) "
-        "(measured 2026-12-05)",
-        guard='G3 = "reported, never removed"',
-        needs="Emperor class ruling",
-        provenance="superseded release stage trees; measured ~13.5 GiB on 2026-12-05 "
-        "(~1.16 GiB per promote; 15 trees / ~17-19 GiB observed); guard G3 reported-never-removed; "
-        "needs Emperor class ruling.",
+        measured_bytes=17_792_544_033,
+        byte_budget=2_688_968_489,
+        measured_label="17,792,544,033 B (15 trees) (measured 2026-12-05)",
+        guard="D4 protect class (ABSOLUTE) + unpushed commits (verify per tree: "
+        "clean/dirty, pushed/unpushed, held/unheld)",
+        needs="none — class released from G3 (Emperor ruling 2026-12-05)",
+        provenance="superseded release stage trees; measured 17,792,544,033 B on "
+        "2026-12-05 (15 trees). Released from G3. Budget = keep set = current release "
+        "tree (v0.32.25, 1,345,352,231 B) + rollback target tree (v0.32.23, "
+        "1,343,616,258 B) = 2,688,968,489 B. KEEP (never reclaimable by this class): "
+        "the current release's tree and the rollback target's tree. Growth: ~1.07 GiB "
+        "per promote — the class REGROWS (v0.32.25's promote added a tree while "
+        "superseding v0.32.24's); a one-time reclaim is undone in ~13 promotes.",
     ),
     BudgetEntry(
         class_key="pytest-scratch-residue",
@@ -224,13 +305,42 @@ BUDGET_TABLE: List[BudgetEntry] = [
     ),
     BudgetEntry(
         class_key="user-caches",
-        measured_bytes=int(4.2 * GIB),
-        byte_budget=4 * GIB,
-        measured_label="~4.2 GiB (~/.cache 2.8 GiB + ~/.npm 1.4 GiB) (measured 2026-12-05)",
-        guard="unexamined / unfenced",
-        needs="Emperor",
-        provenance="user caches; measured ~4.2 GiB on 2026-12-05 (~/.cache 2.8 GiB + "
-        "~/.npm 1.4 GiB); guard unexamined/unfenced; needs Emperor.",
+        measured_bytes=4_607_347_866,
+        byte_budget=0,
+        measured_label="4,607,347,866 B (measured 2026-12-05)",
+        guard="never fenced — the fence decides (Emperor ruling 2026-12-05)",
+        needs="none — run the fence over them first and take its verdict",
+        provenance="user caches; measured 4,607,347,866 B on 2026-12-05 "
+        "(~/.cache 2,739,277,577 + ~/.npm 1,289,367,252 + /var/cache 578,703,037). "
+        "Budget 0 = fail-closed for an unfenced class: the Emperor ruled 'run the fence "
+        "over them first and let the fence decide' — the fence's verdict sets the real "
+        "budget. ~/.local/share (1,728,574,879 B) is a SEPARATE, more careful class "
+        "(xdg-state-share), deliberately NOT folded in. Growth: recurring cache churn.",
+    ),
+    BudgetEntry(
+        class_key="xdg-state-share",
+        measured_bytes=1_728_574_879,
+        byte_budget=0,
+        measured_label="1,728,574,879 B (measured 2026-12-05)",
+        guard="may hold state — a more careful class, deliberately NOT folded into "
+        "user-caches",
+        needs="ruling — treat as state until proven otherwise",
+        provenance="~/.local/share; measured 1,728,574,879 B on 2026-12-05. May hold "
+        "state; separate, more careful class. Not folded into user-caches. "
+        "Growth: unknown (state, not cache).",
+    ),
+    BudgetEntry(
+        class_key="ephemeral-dir",
+        measured_bytes=None,
+        byte_budget=0,
+        measured_label="UNMEASURED",
+        guard="reserved — class name held for the .ephemeral/ commission; no budget "
+        "and no janitor rule invented here",
+        needs="owned by the .ephemeral/ commission (5f863964)",
+        provenance="Reserved class name for the .ephemeral/ commission (5f863964), "
+        "which is mapping this module's class-registration seam, budget namespace, "
+        "and liveness predicate. No budget and no janitor rule invented here. "
+        "Growth: not applicable (reserved).",
     ),
     BudgetEntry(
         class_key="tmp-test-clones",
@@ -258,6 +368,9 @@ BUDGET_TABLE: List[BudgetEntry] = [
 
 # aliases / alternate views
 BUDGET = BUDGET_TABLE
+LANE_OWNED_CLASSES = frozenset(
+    c for c in (e.class_key for e in BUDGET_TABLE) if c not in NO_OWNERSHIP_CLASSES
+)
 CLASS_KEYS: List[str] = [e.class_key for e in BUDGET_TABLE]
 CLASSES = CLASS_KEYS
 BUDGET_TABLE_BY_KEY: Dict[str, BudgetEntry] = {e.class_key: e for e in BUDGET_TABLE}
@@ -351,6 +464,7 @@ def select_for_action(
     disk_usage_percent: Any = 0.0,
     threshold_percent: float = 90.0,
     measured_overrides: Optional[Mapping[str, Any]] = None,
+    ownership_verdicts: Optional[Mapping[str, str]] = None,
 ) -> SelectionResult:
     """Budget-aware selection.
 
@@ -358,6 +472,13 @@ def select_for_action(
     budget is selected even when the disk is well under the threshold.  The
     two criteria (per-class bytes, disk percentage) are reported separately
     in :class:`SelectionResult` and never collapsed into a single boolean.
+
+    Ownership is an INDEPENDENT gate (Emperor's rule: the owner's lifecycle
+    is the tap).  ``ownership_verdicts`` maps class_key -> verdict string.
+    Classes whose verdict is ``OWNERSHIP_LIVE_LANE`` or ``OWNERSHIP_UNKNOWN``
+    are REFUSED and listed in ``refused_by_ownership``.  With no ownership
+    evidence supplied (``None``), selection FAILS CLOSED: nothing is selected
+    and ``ownership_evaluated`` is False.
     """
     entries = list(entries) if entries is not None else list(BUDGET_TABLE)
     overrides = measured_overrides or {}
@@ -370,20 +491,54 @@ def select_for_action(
     disk_over = disk_over_threshold(disk_usage_percent, threshold_percent)
     by_threshold: List[str] = [e.class_key for e in entries] if disk_over else []
 
-    selected: List[str] = []
-    seen = set()
+    # candidate set = over-budget classes + (all classes if disk over ceiling)
+    candidates: List[str] = []
+    seen_cand: set = set()
     for k in by_budget + by_threshold:
-        if k not in seen:
-            seen.add(k)
+        if k not in seen_cand:
+            seen_cand.add(k)
+            candidates.append(k)
+
+    ownership_evaluated = ownership_verdicts is not None
+    refused_by_ownership: List[str] = []
+    selected: List[str] = []
+    if not ownership_evaluated:
+        # fail closed: no ownership evidence -> nothing selected
+        return SelectionResult(
+            selected=[],
+            by_budget=by_budget,
+            by_threshold=by_threshold,
+            refused_by_ownership=[],
+            disk_usage_percent=float(disk_usage_percent) if _is_number(disk_usage_percent) else 0.0,
+            threshold_percent=float(threshold_percent),
+            disk_over_threshold=disk_over,
+            ownership_evaluated=False,
+        )
+
+    for k in candidates:
+        verdict = resolve_ownership(k, ownership_verdicts)
+        if verdict in (OWNERSHIP_LIVE_LANE, OWNERSHIP_UNKNOWN):
+            refused_by_ownership.append(k)
+        else:
             selected.append(k)
 
+    # de-dup selected preserving order
+    deduped: List[str] = []
+    seen_sel: set = set()
+    for k in selected:
+        if k not in seen_sel:
+            seen_sel.add(k)
+            deduped.append(k)
+
     return SelectionResult(
-        selected=selected,
+        selected=deduped,
         by_budget=by_budget,
         by_threshold=by_threshold,
+        refused_by_ownership=refused_by_ownership,
         disk_usage_percent=float(disk_usage_percent) if _is_number(disk_usage_percent) else 0.0,
         threshold_percent=float(threshold_percent),
         disk_over_threshold=disk_over,
+        ownership_evaluated=True,
     )
 
 
