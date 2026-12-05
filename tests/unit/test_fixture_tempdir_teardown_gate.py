@@ -52,6 +52,8 @@ DEFERRED (documented, not silently dropped):
     PostgreSQL cluster and the macOS PG bin pin);
   * ``engmm-base-`` — a standalone harness (``tests/packs/
     engine_mutation_matrix.py``), not a pytest target;
+  * ``engmm-leg-`` — a standalone harness (``tests/packs/
+    engine_mutation_matrix.py``), not a pytest target;
   * ``jside-py.`` — a shell pack (``tests/packs/
     journal_sidecar_unit_test.sh``), not a pytest target.
 """
@@ -223,6 +225,26 @@ def test_sampled_run_leaves_no_leaked_tempdir_behind(tmp_path):
         f"means anything (rc={completed.returncode})\n"
         f"--- stdout ---\n{completed.stdout[-4000:]}\n"
         f"--- stderr ---\n{completed.stderr[-4000:]}"
+    )
+
+    # The sampled run must have actually EXECUTED every sampled node id.
+    # A skip / xfail / deselect (or a bogus node id) would otherwise let
+    # the gate pass silently with that family uncovered. Parse the inner
+    # pytest summary line ("N passed, M warnings in Xs" or "N passed in Xs")
+    # and require the passed count to equal len(SAMPLED_NODE_IDS).
+    import re as _re
+
+    _m = _re.search(r"(\d+)\s+passed\b", completed.stdout)
+    assert _m is not None, (
+        "could not parse the inner pytest passed-count from its summary "
+        f"line (stdout tail: {completed.stdout[-500:]!r})"
+    )
+    _passed = int(_m.group(1))
+    assert _passed == len(SAMPLED_NODE_IDS), (
+        "sampled run executed only "
+        f"{_passed} of {len(SAMPLED_NODE_IDS)} tests — a skip/xfail/"
+        "deselect (or a bogus node id) left a family uncovered:\n"
+        f"--- stdout tail ---\n{completed.stdout[-2000:]}"
     )
 
     survivors = sorted(p.name for p in private_tmpdir.iterdir())
