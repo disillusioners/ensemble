@@ -1,0 +1,10 @@
+# Approver Active State
+
+Plan: ari-room-working-tags — Ari Room standing habit: one system-predefined room auto-joined by every Ari instance, identity by short uuid/instance id (no nicknames/slugs/display names), self-signed mutable shared working_tags as dynamic sub-channels, @short-id interrupt / to:short-id route / tag broadcast, roster = channel map. Deliverable A: agents/ari prompts (workflow.md "Ari Room", rule.md one-line duty, tools_note.md tool surface) + house seal/baseline ceremony. Deliverable B: docs/guidelines/guideline-ari-room.md + README index. Deliverable C: daemon five lanes (predefined-room auto-join at spawn; mutable bounded working_tags tool; tag addressing in room_post with fail-closed resolution; tag filter in room_read; roster rows carry working_tags). Process: stage a release only — NO live promote, no nonce. Plan set: .agents/shared/planning/ari-room/ (6 md). Worktree /home/nea/ensemble-src-wt-ari-room-working-tags @ feature/ari-room-working-tags HEAD 855d94cf7 (plan files untracked).
+Slug: ari-room-working-tags
+Mode: Plan Approval (3 section-parallel workers, plan-gate-terminal-verification — large-plan exception; fan-in via todo_graph)
+Status: ESCALATED
+Iteration: 003 (FINAL — max 3)
+Last Verdict: REJECTED (iteration 003 FINAL, 2026-12-03 — 2 blocking re-verified by approver: phase3-plan.md:200 echo-only slot re-derivation (no assertion); phase3-plan.md:77-98 LOG not exported ⇒ G3.3 trace evidence uncollectable. w-arch-cov APPROVED / w-p1p2 APPROVED / w-p3-cut REJECTED. Max iterations reached (3) — escalated to Leader. 14 blockers from iterations 001-002 verified CLOSED.)
+Tracking: .agents/approver/ari-room-working-tags-tracking.md
+Note (pointer-resolution doctrine): active.md is a SINGLE-SLOT pointer. Prior learning-engine APPROVED pointer preserved byte-exact at .agents/approver/active.md.displaced-20261203T0853Z-learning-engine-approved.
