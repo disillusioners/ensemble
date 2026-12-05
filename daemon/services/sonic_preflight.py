@@ -70,8 +70,23 @@ PER-MEMBER OUTCOME CLASSES (the rule that matters)
 ----------------------------------------------------
 * ``PERMISSION-DEFECTIVE`` (training-gate / deprecated / not-permitted
   upstream): ANY member — default OR backup — in this class REFUSES the
-  spawn, naming that MEMBER.  This is the worst-member rule on the
-  permission class, and it is the class that killed the testers.
+  spawn, naming that MEMBER and its RESOLVED UPSTREAM.  This is the
+  worst-member rule on the permission class, and it is the class that
+  killed the testers.
+* ``INCONCLUSIVE`` (HTTP 200 + a parsed body with no usable content):
+  WARN, do NOT refuse.  ⛔ MEASURED CORRECTION (2026-12-05 ~19:4x UTC,
+  superseding the earlier "HTTP 200 + non-empty content => PASS" rule):
+  EMPTY CONTENT IS AN INTERMITTENT MEMBER-STATE ON A HEALTHY ALIAS — 2
+  of 5 probes on the ``coding`` alias returned HTTP 200 with EMPTY
+  content (``finish_reason='stop'``) and the SAME request returned
+  content on a later probe.  The measured PASS criterion is::
+
+      PASS = HTTP 200 AND a parsed body AND non-empty content AND
+      finish_reason in {stop, length}
+
+  and an empty-content response is re-probed ONCE (a doubled token
+  budget) and then WARNED.  Refusing on it would be a false-positive
+  storm against healthy members.
 * ``DEFAULT member not healthy`` => REFUSE (the group cannot serve).
 * ``BACKUP member merely DEGRADED`` (wallet/quota exhaustion, timeout,
   5xx) => WARN, do NOT refuse.
@@ -82,6 +97,34 @@ PER-MEMBER OUTCOME CLASSES (the rule that matters)
   are wallet-dead (measured 2026-12-05: HTTP 502
   ``insufficient_balance``).  A backup member that is merely degraded
   therefore WARNS.  A permission-defective backup still REFUSES.
+
+  ⚠️ AND A CAVEAT THAT MUST BE STATED WITH IT: WARN-only is correct for
+  a PRE-FLIGHT (do not block a healthy spawn on a degraded backup), but
+  it is NOT a runtime guarantee — a degraded member CAN still kill a
+  turn at runtime when the group cannot fail over.  Measured 2026-12-04
+  14:59:38, instance 775569b9 (agent=coder, model=coding): "[code=
+  insufficient_balance] Coding Plan quota is exhausted and wallet
+  balance is insufficient ... quota resets at 2026-12-08T11:43:43Z" —
+  the SAME terminal kill shape as the training gate.
+
+WHY THIS GATE EXISTS (the mechanism, measured)
+----------------------------------------------
+Both fault classes are TERMINAL, NON-RETRYABLE, and kill the turn — no
+wrong model, no silent capability loss, no degraded-but-working
+response: provider error -> llm_error_classifier "Non-retryable API
+error" -> graph "Unexpected error after retries" -> task_failed
+(error_type=execution_error) -> instance finalized FAILED -> error
+report to the parent.  The request dies at its FIRST token; in-flight
+work in that turn is lost.  Two dated classes: (a) TRAINING GATE — all
+76 hits in ONE log rotation window (2026-12-03 07:45:45 -> 07:48:13),
+5 distinct instances killed, ZERO occurrences from 2026-12-03 10:55
+through 2026-12-05 19:40 (the gate does NOT reproduce now — a
+pre-flight, not a monitor, is what survives that intermittency);
+(b) WALLET/QUOTA — a separate, MORE RECENT live fault (2026-12-04).
+And: NO deprecation-class error appears anywhere in the retained 5-day
+daemon logs — that symptom is PROXY-SIDE and not daemon-observable,
+which is another reason the pre-flight must PROBE the provider rather
+than trust daemon logs.
 
 CACHE (the cold-path rule)
 ---------------------------
@@ -134,6 +177,7 @@ REASON_MEMBER_DEGRADED = "member-degraded"
 REASON_TRAINING_GATE = "training-gate"
 REASON_DEPRECATED_MODEL = "deprecated-model"
 REASON_NOT_PERMITTED = "not-permitted"
+REASON_INCONCLUSIVE = "inconclusive"
 REASON_QUOTA = "quota"
 REASON_AUTH = "auth"
 REASON_TIMEOUT = "timeout"
@@ -146,11 +190,16 @@ REASON_PREFLIGHT_DEADLINE = "preflight-deadline"
 TRAINING_GATE_MARKER = "trains on request data"
 
 #: Provider phrases that mark a retired / deprecated upstream model.
+#:
+#: Measured note (2026-12-05): NO deprecation-class error appears anywhere
+#: in the retained 5-day daemon logs (only metric-alias deprecation
+#: warnings) — the deprecation symptom is PROXY-SIDE and not
+#: daemon-observable, which is exactly why the pre-flight PROBES the
+#: provider rather than trusting daemon logs.
 DEPRECATED_MARKERS = (
     "deprecated",
     "model is retired",
     "no longer supported",
-    "model not found",
 )
 
 #: Provider phrases that mark an upstream permission refusal.
@@ -238,11 +287,21 @@ class SonicPreflightError(ValueError):
 class ProbeOutcome:
     """The result of ONE member probe.
 
-    ``ok`` is True only on HTTP 200 AND non-empty content — the
-    ``max_tokens >= 128`` floor (enforced structurally by the config
-    field's ``ge=128``) is what keeps REASONING models from returning
-    HTTP 200 with EMPTY content (measured false-failure at
-    ``max_tokens=8``).
+    ``ok`` is True only on the MEASURED pass criterion (2026-12-05):
+
+        PASS = HTTP 200 AND a parsed body AND non-empty content AND
+        ``finish_reason`` in ``{stop, length}``.
+
+    ⛔ CORRECTION (measured 2026-12-05 ~19:4x UTC, superseding the
+    "HTTP 200 + non-empty content" rule): EMPTY CONTENT IS AN
+    INTERMITTENT MEMBER-STATE ON A HEALTHY ALIAS — 2 of 5 probes on the
+    ``coding`` alias returned HTTP 200 with EMPTY content
+    (``finish_reason='stop'``), and the SAME request returned content on
+    a later probe.  ``finish_reason='length'`` also occurs (the 128-token
+    budget consumed by reasoning).  So an empty-content response is
+    INCONCLUSIVE/DEGRADED — it is re-probed once and then WARNED; it
+    NEVER refuses the spawn on its own (a refusal there would be a
+    false-positive storm against healthy members).
     """
 
     ok: bool
@@ -253,21 +312,9 @@ class ProbeOutcome:
     error_text: str = ""
     detail: str = ""
     timed_out: bool = False
-
-    @property
-    def is_truncated_empty(self) -> bool:
-        """True for the HTTP-200-but-empty-content-with-length shape.
-
-        This is the known reasoning-model false-failure signature: the
-        model spent the whole token budget on reasoning and returned no
-        visible content.  The probe retries ONCE with a doubled budget
-        before the failure is believed (see ``run_sonic_preflight``).
-        """
-        return (
-            not self.ok
-            and self.status_code == 200
-            and self.finish_reason in ("length", "max_tokens")
-        )
+    #: True for HTTP 200 + a parsed body that carried NO usable content
+    #: (or an unexpected ``finish_reason``) — the INCONCLUSIVE class.
+    empty_content: bool = False
 
 
 @dataclass
@@ -649,17 +696,25 @@ def classify_probe_failure(outcome: ProbeOutcome) -> tuple[str, bool]:
     backup): the OpenCode training gate, a deprecated upstream, an
     upstream "not permitted" refusal.
 
+    INCONCLUSIVE (=> WARN only, NEVER a refusal): HTTP 200 with a parsed
+    body but no usable content (the measured intermittent member-state on
+    a healthy alias).
+
     DEGRADED (=> a BACKUP member only WARNS; a DEFAULT member still
     refuses because the group cannot serve): wallet / quota exhaustion,
     auth failure, timeout, 5xx, anything else.
     """
     text = f"{outcome.error_text} {outcome.detail}".lower()
+    # The permission-class markers are checked FIRST: a training-gate
+    # body returned with HTTP 200 must still refuse.
     if TRAINING_GATE_MARKER in text:
         return REASON_TRAINING_GATE, True
     if any(marker in text for marker in DEPRECATED_MARKERS):
         return REASON_DEPRECATED_MODEL, True
     if any(marker in text for marker in NOT_PERMITTED_MARKERS):
         return REASON_NOT_PERMITTED, True
+    if outcome.empty_content:
+        return REASON_INCONCLUSIVE, False
     status = outcome.status_code
     if status == 401:
         return REASON_AUTH, False
@@ -674,24 +729,167 @@ def classify_probe_failure(outcome: ProbeOutcome) -> tuple[str, bool]:
     return REASON_PROVIDER_ERROR, False
 
 
-def member_failure_action(member: Any, cause_slug: str, is_permission_defective: bool) -> str:
+def member_failure_action(
+    member: Any,
+    cause_slug: str,
+    is_permission_defective: bool,
+    *,
+    inconclusive: bool = False,
+) -> str:
     """``"refuse"`` or ``"warn"`` for a failed member probe.
 
     * permission-defective (ANY member)      => refuse (worst-member rule)
+    * INCONCLUSIVE (empty content)           => warn  (NEVER refuse: an
+      empty-content response is an intermittent member-state on a healthy
+      alias — measured 2026-12-05, 2 of 5 probes on ``coding`` — and a
+      refusal there would be a false-positive storm)
     * default member, merely degraded        => refuse (group cannot serve)
     * backup member, merely degraded         => warn  (JUDGMENT CALL — a
       transient wallet outage must not block EVERY sonic spawn)
+
+    ⚠️ CAVEAT (measured 2026-12-04 14:59:38, instance 775569b9,
+    agent=coder, model=coding: "[code=insufficient_balance] Coding Plan
+    quota is exhausted and wallet balance is insufficient ... quota resets
+    at 2026-12-08T11:43:43Z"): the WARN-only degraded class is correct
+    for a PRE-FLIGHT (do not block a healthy spawn on a degraded backup),
+    but it is NOT a runtime guarantee — a degraded member CAN still kill
+    a turn at runtime when the group cannot fail over.  775569b9 died
+    exactly that way (terminal, non-retryable provider error -> task
+    failed -> instance finalized FAILED).
     """
     if is_permission_defective:
         return "refuse"
+    if inconclusive:
+        return "warn"
     if _member_flag(member, "default", False):
         return "refuse"
     return "warn"
 
 
+def build_member_failure_detail(outcome: ProbeOutcome, cause_slug: str) -> str:
+    """The failure detail carried by the refusal.
+
+    It names the RESOLVED UPSTREAM (the response ``model`` field of the
+    DIRECT member request — measured: ``coding-free`` -> ``glm-5.3-flash``,
+    ``coding2`` -> ``glm-5.3-flash``, ``coding3`` -> ``hy4-flash``,
+    ``coding4`` -> ``MiniMax-M3.1-Flash``, ``agentic-Main`` -> ``glm-5.4``,
+    ``quick-main`` -> ``glm-5.3-flash``) together with the finish reason,
+    the token count and the status code, so a future false positive is
+    diagnosable from the error text alone.
+    """
+    return (
+        f"cause={cause_slug}; status={outcome.status_code}; "
+        f"finish_reason={outcome.finish_reason}; "
+        f"completion_tokens={outcome.completion_tokens}; "
+        f"resolved_upstream={outcome.response_model or 'unknown'}; "
+        f"detail={outcome.error_text[:400]}"
+    )
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # Provider probe (the default implementation — the injectable seam)
 # ─────────────────────────────────────────────────────────────────────────
+#: The ``finish_reason`` values that count as a PASS (measured 2026-12-05:
+#: the proxy returns ``stop``; ``length`` occurs when the 128-token budget
+#: is consumed by reasoning).
+PASS_FINISH_REASONS = ("stop", "length")
+
+
+def interpret_response(
+    status_code: int,
+    data: Any,
+    raw_text: str = "",
+) -> ProbeOutcome:
+    """Apply the MEASURED pass criterion to one provider response.
+
+    THE PASS CRITERION (2026-12-05 correction — supersedes the earlier
+    "HTTP 200 + non-empty content" rule)::
+
+        PASS = HTTP 200 AND a parsed body AND non-empty content AND
+        finish_reason in {stop, length}
+
+    Anything else that is NOT a hard failure (HTTP 200 + a parsed body
+    with no usable content, or an unexpected ``finish_reason``) is the
+    INCONCLUSIVE class: EMPTY CONTENT IS AN INTERMITTENT MEMBER-STATE ON
+    A HEALTHY ALIAS (measured: 2 of 5 probes on the ``coding`` alias
+    returned HTTP 200 + EMPTY content with ``finish_reason='stop'``, and
+    the SAME request returned content on a later probe).  An
+    inconclusive outcome is re-probed ONCE by the caller and then WARNED
+    — it NEVER refuses the spawn on its own.
+
+    The response ``model`` field is the RESOLVED UPSTREAM for a DIRECT
+    member request (measured: ``coding-free`` -> ``glm-5.3-flash``,
+    ``coding2`` -> ``glm-5.3-flash``, ``coding3`` -> ``hy4-flash``,
+    ``coding4`` -> ``MiniMax-M3.1-Flash``, ``agentic-Main`` -> ``glm-5.4``,
+    ``quick-main`` -> ``glm-5.3-flash``).  An ALIAS request MASKS the
+    serving member (the response ``model`` echoes the requested alias),
+    which is exactly why the per-member instrument addresses each member
+    DIRECTLY and records the resolved upstream.
+    """
+    raw = (raw_text or "")[:2000]
+    response_model: Any = None
+    finish_reason: Any = None
+    completion_tokens: Any = None
+    content = ""
+
+    if isinstance(data, Mapping):
+        response_model = data.get("model")
+        choices = data.get("choices") or []
+        if choices and isinstance(choices[0], Mapping):
+            choice = choices[0]
+            finish_reason = choice.get("finish_reason")
+            message = choice.get("message") or {}
+            if isinstance(message, Mapping):
+                raw_content = message.get("content") or ""
+                content = raw_content if isinstance(raw_content, str) else str(raw_content)
+        usage = data.get("usage") or {}
+        if isinstance(usage, Mapping):
+            completion_tokens = usage.get("completion_tokens")
+
+    if status_code != 200:
+        return ProbeOutcome(
+            ok=False,
+            status_code=status_code,
+            finish_reason=finish_reason,
+            completion_tokens=completion_tokens,
+            response_model=response_model,
+            error_text=raw or f"HTTP {status_code}",
+        )
+
+    if not isinstance(data, Mapping):
+        return ProbeOutcome(
+            ok=False,
+            status_code=200,
+            response_model=response_model,
+            error_text=f"non-JSON body: {raw[:500]}",
+        )
+
+    if content.strip() and finish_reason in PASS_FINISH_REASONS:
+        return ProbeOutcome(
+            ok=True,
+            status_code=200,
+            finish_reason=finish_reason,
+            completion_tokens=completion_tokens,
+            response_model=response_model,
+        )
+
+    # HTTP 200 + a parsed body, but no usable content (or an unexpected
+    # finish_reason): the INCONCLUSIVE class.
+    return ProbeOutcome(
+        ok=False,
+        status_code=200,
+        finish_reason=finish_reason,
+        completion_tokens=completion_tokens,
+        response_model=response_model,
+        error_text=(
+            "HTTP 200 with EMPTY content"
+            f" (finish_reason={finish_reason}, completion_tokens={completion_tokens})"
+        ),
+        detail=raw[:1000],
+        empty_content=True,
+    )
+
+
 def default_probe(
     *,
     base_url: str,
@@ -703,11 +901,16 @@ def default_probe(
     """Probe ONE group member through the daemon's own client config.
 
     Uses ``config.llm.base_url`` / ``config.llm.api_key`` — never a
-    different provider endpoint.  ``max_tokens`` is floored at 128 by the
-    caller: at ``max_tokens=8`` a REASONING model returns HTTP 200 with
-    EMPTY content, which is a FALSE failure (it would refuse healthy
-    members).  The repo's own probe (``probe-primary.sh``) uses 128 and
-    asserts non-empty content with ``finish_reason`` in ``{stop,length}``.
+    different provider endpoint.  The member is addressed DIRECTLY (not
+    through its alias): a DIRECT member request API-reads the member's
+    RESOLVED UPSTREAM in the response ``model`` field, while an alias
+    request masks it.
+
+    ``max_tokens`` is floored at 128 by the caller: at ``max_tokens=8`` a
+    REASONING model returns HTTP 200 with EMPTY content, which is a
+    FALSE failure.  The repo's own probe (``probe-primary.sh``) uses 128
+    and asserts non-empty content with ``finish_reason`` in
+    ``{stop,length}``.
     """
     url = f"{str(base_url).rstrip('/')}/chat/completions"
     payload = {
@@ -731,62 +934,11 @@ def default_probe(
     except httpx.HTTPError as exc:
         return ProbeOutcome(ok=False, error_text=f"transport error: {exc}")
 
-    if response.status_code != 200:
-        return ProbeOutcome(
-            ok=False,
-            status_code=response.status_code,
-            error_text=(response.text or "")[:2000],
-        )
-
     try:
         data = response.json()
     except ValueError:
-        return ProbeOutcome(
-            ok=False,
-            status_code=200,
-            error_text=f"non-JSON body: {(response.text or '')[:500]}",
-        )
-    if not isinstance(data, Mapping):
-        return ProbeOutcome(
-            ok=False,
-            status_code=200,
-            error_text="response body is not a JSON object",
-        )
-
-    choices = data.get("choices") or []
-    finish_reason: str | None = None
-    content = ""
-    if choices:
-        choice = choices[0] or {}
-        finish_reason = choice.get("finish_reason")
-        message = choice.get("message") or {}
-        content = message.get("content") or ""
-        if not isinstance(content, str):
-            content = str(content)
-    usage = data.get("usage") or {}
-    completion_tokens = usage.get("completion_tokens") if isinstance(usage, Mapping) else None
-    response_model = data.get("model")
-
-    if not content.strip():
-        return ProbeOutcome(
-            ok=False,
-            status_code=200,
-            finish_reason=finish_reason,
-            completion_tokens=completion_tokens,
-            response_model=response_model,
-            error_text=(
-                "HTTP 200 with EMPTY content"
-                f" (finish_reason={finish_reason}, completion_tokens={completion_tokens})"
-            ),
-        )
-
-    return ProbeOutcome(
-        ok=True,
-        status_code=200,
-        finish_reason=finish_reason,
-        completion_tokens=completion_tokens,
-        response_model=response_model,
-    )
+        data = None
+    return interpret_response(response.status_code, data, response.text or "")
 
 
 def fetch_catalog(
@@ -1210,10 +1362,13 @@ def run_sonic_preflight(
             timeout_s=timeout_s,
             max_tokens=max_tokens,
         )
-        if not outcome.ok and outcome.is_truncated_empty:
-            # Bounded false-positive guard: a reasoning model can spend the
-            # whole budget on reasoning and return HTTP 200 with EMPTY
-            # content. ONE retry with a doubled budget before believing it.
+        if not outcome.ok and outcome.empty_content:
+            # C1 — EMPTY CONTENT IS AN INTERMITTENT MEMBER-STATE ON A
+            # HEALTHY ALIAS (measured 2026-12-05: 2 of 5 probes on the
+            # `coding` alias returned HTTP 200 with EMPTY content,
+            # finish_reason='stop', and the SAME request returned content
+            # on a later probe).  Re-probe ONCE with a doubled budget
+            # before believing it; the inconclusive class NEVER refuses.
             retry = probe_fn(
                 base_url=base_url,
                 api_key=api_key,
@@ -1225,32 +1380,43 @@ def run_sonic_preflight(
                 outcome = retry
                 report.warnings.append(
                     f"member {member_id} returned empty content on the first "
-                    "probe and non-empty content on the bounded retry"
+                    "probe and non-empty content on the bounded re-probe"
                 )
+            else:
+                outcome = retry
         if outcome.ok:
             continue
 
         cause, permission_defective = classify_probe_failure(outcome)
-        action = member_failure_action(member, cause, permission_defective)
-        detail = (
-            f"cause={cause}; status={outcome.status_code}; "
-            f"finish_reason={outcome.finish_reason}; "
-            f"completion_tokens={outcome.completion_tokens}; "
-            f"served_model={outcome.response_model}; "
-            f"detail={outcome.error_text[:400]}"
+        inconclusive = bool(outcome.empty_content)
+        action = member_failure_action(
+            member, cause, permission_defective, inconclusive=inconclusive
         )
+        detail = build_member_failure_detail(outcome, cause)
         if action == "warn":
-            report.warnings.append(
-                f"member {member_id} is degraded but not permission-defective "
-                f"(cause={cause}) — WARNING only (a degraded BACKUP does not "
-                "refuse the spawn)"
-            )
+            if inconclusive:
+                report.warnings.append(
+                    f"member {member_id} was INCONCLUSIVE (cause={cause}, "
+                    "empty content on the direct member probe) — WARNING only, "
+                    "never a refusal: an empty-content response is an "
+                    "intermittent member-state on a healthy alias"
+                )
+            else:
+                report.warnings.append(
+                    f"member {member_id} is degraded but not permission-defective "
+                    f"(cause={cause}) — WARNING only (a degraded BACKUP does not "
+                    "refuse the spawn; this is NOT a runtime guarantee — a "
+                    "degraded member can still kill a turn when the group cannot "
+                    "fail over)"
+                )
             logger.warning(
-                "sonic_preflight: member %s degraded (cause=%s, status=%s) — "
-                "warning only (backup member); the group may route to it",
+                "sonic_preflight: member %s not confirmed healthy "
+                "(cause=%s, status=%s, resolved_upstream=%s) — warning only; "
+                "the group may route to it",
                 member_id,
                 cause,
                 outcome.status_code,
+                outcome.response_model,
                 extra={"event": "sonic_preflight_member_degraded"},
             )
             continue
@@ -1263,13 +1429,14 @@ def run_sonic_preflight(
         store_failure_cache(cache_key, reason=reason, detail=detail, ttl_s=ttl_s)
         logger.warning(
             "sonic_preflight: refusing spawn — agent=%s model=%s member=%s "
-            "reason=%s cause=%s status=%s",
+            "reason=%s cause=%s status=%s resolved_upstream=%s",
             agent_id,
             effective_model,
             member_id,
             reason,
             cause,
             outcome.status_code,
+            outcome.response_model,
             extra={"event": "sonic_preflight_blocked"},
         )
         _refuse(reason, member_id, detail)

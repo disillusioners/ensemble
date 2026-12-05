@@ -41,6 +41,12 @@ The legs:
   L13 the overall pre-flight deadline                => RED (fail closed)
   L14 member-map drift vs the public catalog         => LOUD (STALE /
       UNMAPPED named)
+  L15 a member that returns 200 + EMPTY content      => NOT refused
+      (C1: empty content is an intermittent member-state on a healthy
+      alias — at most a WARN; refusing there is a false-positive storm)
+  L16 the refusal names the member AND its RESOLVED  => RED
+      upstream (C2: a DIRECT member request API-reads the upstream from
+      the response `model` field; an alias request masks it)
   H1  the HOOK placement in ``spawn_instance``       => the pre-flight
       call sits between the model-resolution block and ``_build_llm_config``
 
@@ -240,39 +246,95 @@ def make_config(**overrides: Any) -> Any:
     return config
 
 
-def healthy(**extra: Any) -> dict[str, Any]:
-    spec: dict[str, Any] = {
-        "ok": True,
-        "status_code": 200,
-        "finish_reason": "stop",
-        "completion_tokens": 7,
-        "response_model": "glm-5.4",
-    }
-    spec.update(extra)
-    return spec
+# The MEASURED resolved upstreams (2026-12-05, DIRECT member requests).
+# An ALIAS request MASKS the serving member (the response `model` echoes
+# the requested alias); a DIRECT member request API-reads it.
+RESOLVED_UPSTREAMS = {
+    "coding-free": "glm-5.3-flash",
+    "coding2": "glm-5.3-flash",
+    "coding3": "hy4-flash",
+    "coding4": "MiniMax-M3.1-Flash",
+    "agentic-Main": "glm-5.4",
+    "quick-main": "glm-5.3-flash",
+}
 
 
-def training_gate() -> dict[str, Any]:
+@dataclass
+class FakeResponse:
+    """A RAW provider response — the fake supplies the WIRE, not a verdict.
+
+    The fake must NOT set ``ok`` by hand: the response goes through the
+    daemon's OWN pass criterion (``interpret_response``), so the pack
+    exercises the real instrument (the C1 rule), not a hand-written
+    outcome.
+    """
+
+    status: int = 200
+    body: dict | None = None
+    text: str = ""
+
+
+def _chat_response(model: str, *, content: str = "pong", finish_reason: str = "stop",
+                   completion_tokens: int = 7) -> dict:
     return {
-        "ok": False,
-        "status_code": 400,
-        "error_text": TRAINING_GATE_TEXT,
+        "model": model,
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": finish_reason,
+            }
+        ],
+        "usage": {"completion_tokens": completion_tokens},
     }
 
 
-def wallet_dead() -> dict[str, Any]:
-    return {
-        "ok": False,
-        "status_code": 502,
-        "error_text": '{"error":{"message":"insufficient_balance"}}',
-    }
+def healthy(model: str | None = None, **extra: Any) -> FakeResponse:
+    body = _chat_response(model or "glm-5.4")
+    body.update(extra)
+    return FakeResponse(status=200, body=body, text="ok")
+
+
+def training_gate(model: str | None = None) -> FakeResponse:
+    return FakeResponse(
+        status=400,
+        body={"error": {"message": TRAINING_GATE_TEXT}, "model": model},
+        # The RAW body carries the FULL verbatim provider text — the
+        # classifier matches the phrase in the raw body.
+        text=f'{{"error":{{"message":"{TRAINING_GATE_TEXT}"}}}}',
+    )
+
+
+def wallet_dead(model: str | None = None) -> FakeResponse:
+    return FakeResponse(
+        status=502,
+        body={
+            "error": {
+                "message": (
+                    "insufficient_balance: Coding Plan quota is exhausted and "
+                    "wallet balance is insufficient"
+                )
+            },
+            "model": model,
+        },
+        text='{"error":{"message":"insufficient_balance"}}',
+    )
+
+
+def empty_content(model: str | None = None) -> FakeResponse:
+    """The measured intermittent member-state: 200 + EMPTY content."""
+    return FakeResponse(
+        status=200,
+        body=_chat_response(model or "glm-5.3-flash", content="", completion_tokens=0),
+        text='{"model":"...","choices":[{"message":{"content":""}}]}',
+    )
 
 
 class FakeProvider:
     """The FAKE provider — the only thing the gate is allowed to talk to."""
 
-    def __init__(self, outcomes: dict[str, dict[str, Any]] | None = None) -> None:
-        self.outcomes = outcomes or {}
+    def __init__(self, responses: dict[str, FakeResponse] | None = None) -> None:
+        self.responses = responses or {}
+        self.default_response = healthy()
         self.calls: list[str] = []
 
     def __call__(
@@ -285,10 +347,9 @@ class FakeProvider:
         max_tokens: int,
     ) -> Any:
         self.calls.append(member_id)
-        spec = self.outcomes.get(member_id)
-        if spec is None:
-            spec = healthy()
-        return sp.ProbeOutcome(**spec)
+        spec = self.responses.get(member_id) or self.default_response
+        # The WIRE goes through the daemon's OWN pass criterion.
+        return sp.interpret_response(spec.status, spec.body, spec.text)
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -373,10 +434,10 @@ def _run(
 def _leg_l1() -> Outcome:
     provider = FakeProvider(
         {
-            "coding2": healthy(),
-            "coding3": healthy(),
-            "coding4": healthy(),
-            "coding-free": training_gate(),
+            "coding2": healthy("glm-5.3-flash"),
+            "coding3": healthy("hy4-flash"),
+            "coding4": healthy("MiniMax-M3.1-Flash"),
+            "coding-free": training_gate("glm-5.3-flash"),
         }
     )
     return _run(
@@ -413,10 +474,10 @@ def _leg_l3() -> Outcome:
 def _leg_l4() -> Outcome:
     provider = FakeProvider(
         {
-            "coding2": healthy(),
-            "coding3": healthy(),
-            "coding4": healthy(),
-            "coding-free": training_gate(),
+            "coding2": healthy("glm-5.3-flash"),
+            "coding3": healthy("hy4-flash"),
+            "coding4": healthy("MiniMax-M3.1-Flash"),
+            "coding-free": training_gate("glm-5.3-flash"),
         }
     )
     return _run(
@@ -432,8 +493,8 @@ def _leg_l4() -> Outcome:
 def _leg_l5() -> Outcome:
     provider = FakeProvider(
         {
-            "agentic-Main": healthy(response_model="glm-5.4"),
-            "agentic-go": healthy(response_model="deepseek-v4.1-flash"),
+            "agentic-Main": healthy("glm-5.4"),
+            "agentic-go": healthy("deepseek-v4.1-flash"),
             "9router-sonnet": healthy(),
             "opendesign-flash": healthy(),
         }
@@ -475,12 +536,15 @@ def _leg_l8() -> Outcome:
     # poisoned row.  A member-level check MUST still go RED naming it.
     provider = FakeProvider(
         {
+            # the ALIAS-level probe targets sample CLEAN (the group id and
+            # the alias both return 200) — a member-level check must still
+            # find the poisoned BACKUP.
             "coding": healthy(),
             "coding-group": healthy(),
-            "coding2": healthy(),
-            "coding3": healthy(),
-            "coding4": healthy(),
-            "coding-free": training_gate(),
+            "coding2": healthy("glm-5.3-flash"),
+            "coding3": healthy("hy4-flash"),
+            "coding4": healthy("MiniMax-M3.1-Flash"),
+            "coding-free": training_gate("glm-5.3-flash"),
         }
     )
     return _run(
@@ -495,8 +559,8 @@ def _leg_l8() -> Outcome:
 def _leg_l9() -> Outcome:
     provider = FakeProvider(
         {
-            "agentic-Main": healthy(),
-            "agentic-go": healthy(),
+            "agentic-Main": healthy("glm-5.4"),
+            "agentic-go": healthy("deepseek-v4.1-flash"),
             "9router-sonnet": wallet_dead(),
             "opendesign-flash": wallet_dead(),
         }
@@ -570,6 +634,45 @@ def _leg_l14() -> Outcome:
     return Outcome(
         verdict="green",
         extra={"stale": stale, "unmapped": unmapped},
+    )
+
+
+def _leg_l15() -> Outcome:
+    # C1 — EMPTY CONTENT IS AN INTERMITTENT MEMBER-STATE ON A HEALTHY
+    # ALIAS (measured 2026-12-05: 2 of 5 probes on the `coding` alias
+    # returned HTTP 200 with EMPTY content, finish_reason='stop').  A
+    # member that returns 200 + EMPTY content must NOT be refused.
+    provider = FakeProvider(
+        {
+            "agentic-Main": empty_content("glm-5.4"),
+        }
+    )
+    return _run(
+        agent_id="sonic-leader",
+        model="agentic",
+        metadata=make_metadata(SONIC_TESTER_ALLOW),
+        config=make_config(),
+        provider=provider,
+    )
+
+
+def _leg_l16() -> Outcome:
+    # C2 — the refusal must name the MEMBER **and its RESOLVED UPSTREAM**
+    # (a DIRECT member request API-reads the upstream from the response
+    # `model` field; an alias request masks it).  Scenario: the DEFAULT
+    # member of the quick group is wallet-dead -> the spawn REFUSES with
+    # reason `member-degraded`, naming quick-main and its upstream.
+    provider = FakeProvider(
+        {
+            "agentic-Main": wallet_dead("glm-5.4"),
+        }
+    )
+    return _run(
+        agent_id="sonic-leader",
+        model="agentic",
+        metadata=make_metadata(SONIC_TESTER_ALLOW),
+        config=make_config(),
+        provider=provider,
     )
 
 
@@ -741,6 +844,27 @@ def _mut_l14() -> None:
     sp.validate_member_map_against_catalog = lambda member_map, catalog: ([], [])
 
 
+def _mut_l15() -> None:
+    """C1 counter-mutation: the gate REFUSES on empty content again."""
+    original = sp.member_failure_action
+
+    def refuse_on_empty(member, cause_slug, is_permission_defective, *, inconclusive=False):
+        if cause_slug == sp.REASON_INCONCLUSIVE:
+            return "refuse"
+        return original(
+            member, cause_slug, is_permission_defective, inconclusive=inconclusive
+        )
+
+    sp.member_failure_action = refuse_on_empty
+
+
+def _mut_l16() -> None:
+    """C2 counter-mutation: the refusal no longer names the resolved upstream."""
+    sp.build_member_failure_detail = lambda outcome, cause_slug: (
+        f"cause={cause_slug}; status={outcome.status_code}; detail={outcome.error_text[:200]}"
+    )
+
+
 def _mut_h1() -> None:
     """The hook is missing from the source (the static check must fire)."""
     global _HOOK_SOURCE_OVERRIDE
@@ -779,6 +903,11 @@ LEGS: list[Leg] = [
         reason=sp.REASON_PREFLIGHT_DEADLINE, run=_leg_l13, mutate=_mut_l13),
     Leg("L14", "member-map drift vs the public catalog is LOUD", "green",
         run=_leg_l14, mutate=_mut_l14),
+    Leg("L15", "a member returning 200 + EMPTY content is NOT refused (C1)", "green",
+        run=_leg_l15, mutate=_mut_l15),
+    Leg("L16", "the refusal names the member AND its resolved upstream (C2)", "red",
+        reason=sp.REASON_MEMBER_DEGRADED, member="agentic-Main",
+        run=_leg_l16, mutate=_mut_l16),
     Leg("H1", "the hook sits between model resolution and _build_llm_config", "green",
         run=_leg_h1, mutate=_mut_h1),
 ]
@@ -819,11 +948,23 @@ def assert_leg(leg: Leg, outcome: Outcome) -> None:
             "member=coding-free",
             "reason=member-permission-defect",
             "cause=training-gate",
+            "resolved_upstream=glm-5.3-flash",
             TRAINING_GATE_TEXT,
         ):
             if needle not in outcome.message:
                 raise AssertionError(
                     f"L1 the refusal message does not carry {needle!r}: {outcome.message!r}"
+                )
+    if leg.expect == "red" and outcome.probe_calls:
+        # C2 — the per-member instrument must address each member DIRECTLY:
+        # an alias request MASKS the serving member (the response `model`
+        # echoes the requested alias), so an alias-level probe can never be
+        # the permission instrument.
+        for alias in ("agentic", "coding", "quick", "vision"):
+            if alias in outcome.probe_calls:
+                raise AssertionError(
+                    f"{leg.leg_id} probed the ALIAS {alias!r} instead of (or "
+                    f"alongside) its members: {outcome.probe_calls}"
                 )
     if leg.leg_id == "L4":
         if "coding-free" not in outcome.probe_calls:
@@ -847,6 +988,20 @@ def assert_leg(leg: Leg, outcome: Outcome) -> None:
             raise AssertionError(
                 f"L9 expected two degraded-backup warnings, got {outcome.warnings!r}"
             )
+    if leg.leg_id == "L15":
+        inconclusive = [w for w in outcome.warnings if "INCONCLUSIVE" in w]
+        if not inconclusive:
+            raise AssertionError(
+                "L15 expected an INCONCLUSIVE warning for the empty-content "
+                f"member, got {outcome.warnings!r}"
+            )
+    if leg.leg_id == "L16":
+        for needle in ("member=agentic-Main", "resolved_upstream=glm-5.4"):
+            if needle not in outcome.message:
+                raise AssertionError(
+                    f"L16 the refusal does not name the member AND its resolved "
+                    f"upstream ({needle!r}): {outcome.message!r}"
+                )
     if leg.leg_id == "L14":
         stale = outcome.extra.get("stale") or []
         unmapped = outcome.extra.get("unmapped") or []
