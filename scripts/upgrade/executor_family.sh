@@ -114,7 +114,12 @@ scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
 scripts/maintenance/disk_sweep_fence.sh
 scripts/maintenance/disk_inflight_detector.py
+scripts/maintenance/disk_class_budget.py
+scripts/maintenance/disk_reclaim_eligibility.py
+scripts/maintenance/disk_velocity.py
+scripts/maintenance/promote_outcome.py
 scripts/maintenance/run_disk_inflight_detector.sh
+scripts/maintenance/retire_stage_trees.sh
 daemon/plugin_subsystem/promote_staleness.py
 daemon/plugin_subsystem/config_compat_check.py
 daemon/plugin_subsystem/config_compat_contract.py
@@ -170,6 +175,7 @@ scripts/stop-ensemble.sh
 scripts/install-dir-guard.sh
 scripts/maintenance/disk_sweep_fence.sh
 scripts/maintenance/run_disk_inflight_detector.sh
+scripts/maintenance/retire_stage_trees.sh
 EOF
 }
 
