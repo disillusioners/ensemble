@@ -1,7 +1,7 @@
 # HANDOFF — credential-literal sweep (agents-ensemble / ensemble.git)
 
-Lane `sonic/credential-literal-sweep` · base `5f5bbcd8989ba4041c37dd710889930e7011c9ab` (= origin/latest at commission time) · integration tip `555789a40`.
-Release slot `v0.32.19`.
+Lane `sonic/credential-literal-sweep` · base `5f5bbcd8989ba4041c37dd710889930e7011c9ab` (= origin/latest at commission time) · integration tip `bda7baf2c` (the tip AFTER this handoff commit is one commit later).
+Release slot `v0.32.21` — **the slot MOVED TWICE under this lane**: the commission assigned `v0.32.19`, but another lane pushed `v0.32.19` and then `v0.32.20` while this lane was in flight. The commission's "do NOT re-cut an existing tag" rule is absolute, so the slot was re-derived twice; `v0.32.21` was verified FREE before use.
 
 **The census table (the full per-file/per-line index, the classification rule, the scope decision and
 the out-of-scope classification) lives in a separate file, linked by ABSOLUTE path:**
@@ -203,6 +203,28 @@ Masking the stored fixture invalidated manifest entry "041", so the manifest was
 (idempotent), 62/62 entries digest-clean, the two corpus suites 64 passed, whole-corpus rescan 0 in every
 scrub class.
 
+**`origin/latest` MOVED TWICE under this lane, and both deltas were merged and re-gated.** The lane base was
+`5f5bbcd89`; `origin/latest` advanced to `c11ab367f4a6e33b353811c6153531aee6b52229` and then to
+`26b52ffabd615004e0d56a99ab1232e0bc22ba01` while the modules were in flight. Both were merged
+(`--no-ff`) and the gate re-run green at each step. The second delta brought ONE new password-position site
+(`.agents/tester/RESULTS/sonic-dec5-closeout-fixes-results.md:247`, a documentation sentence quoting the
+literal) — masked, one line, value-only. The first delta's single conflict (`.agents/tester/PACKS.md`: two
+independent registration blocks appended at one anchor) was resolved by the OWNING module, keeping BOTH
+blocks with their anchor pairs intact; the other lane's 16 files were taken verbatim. The `PIPELINE_SCRIPTS_REV`
+and `PIPELINE_SCRIPTS_FLOOR_COMMIT` pins were NOT re-pinned: both already name a commit this release
+CONTAINS and they already travel together (D6-8), and the stamp's documented meaning is "the revision the
+scripts tree declares" — re-pinning it to a merge commit that changed no `scripts/upgrade/` code would assert a
+provenance it does not have.
+
+**One collection-time regression was found and fixed.** The whole-tree collection over the merged tree showed
+`45,163 collected, 2 errors — "Interrupted"` where the base showed `45,148 collected, 1 error` and completed.
+Cause: a settings helper resolved the password EAGERLY, and a sibling file called it at MODULE level for a
+collection-time fence that only needs the DATABASE NAME — so a name-only fence started demanding the
+credential and interrupted the whole run. Fixed by resolving the password LAZILY: the collection-time caller
+gets its db name, while the fixture caller still raises the canonical message at SETUP. The merged tree now
+collects `45,165` with the SAME single pre-existing error as the base (`tests/e2e/test_context_injection_hybrid.py`
+— a live HTTP call to `localhost:8079` at import, untouched by this sweep), and the +17 is this gate's own nodes.
+
 **THE REGRESSION GATE (requirement 5).** `tests/unit/test_credential_literal_scan.py` — 17 nodes, whole
 tracked tree, enumerated with `git ls-files` (NOT a filesystem walk, so an untracked scratch file cannot
 influence the verdict), classified POSITIONALLY by the governing name. It assembles its own token from parts
@@ -241,6 +263,10 @@ Honest list. Nothing below is claimed as verified.
   run against a stub); python and shell are byte-identical on all nine shapes. The packs' own probes ran
   against a stub, because the real twin does not exist in a slot-4 worktree.
 - **No xdist (`-n auto`) run.** The PG lane is skipped under xdist by the conftest.
+- **The RELEASE itself was not executed end-to-end**: `scripts/upgrade/stage.sh live` needs a full
+  PyInstaller build and was not run in this lane. The stage-time provenance gates were READ and their three
+  conditions VERIFIED against the merged tree (40-hex, resolvable in the release tree, the two pins equal), but
+  the stage run itself is the release lane's evidence, not this lane's.
 - **`daemon/repositories/factory.py:408` was NOT changed** (product code, out of scope) — see risks.
 - **Pre-existing collection breakage, unchanged and not ours:** `tests/packs/g7_unique_index_smoke_test.py`
   (SystemExit at import) and `tests/e2e/test_context_injection_hybrid.py` (live HTTP to localhost:8079 at
@@ -283,7 +309,16 @@ Honest list. Nothing below is claimed as verified.
    (a backtick-quoted user name, a slash, then the literal)) that my census missed, because my pair rule required a bare `/` separator
    and the pair was backtick-quoted. A gate that only encodes the census's blind spots is just the census
    again; the gate's rule set must be STRICTER than the census that seeded it — and it was.
-9. **Unmerged worktrees in flight.** The eight module branches were merged and are unmerged-clean; the
+9. **THE RELEASE SLOT MOVED TWICE under this lane** (v0.32.19 -> v0.32.20 -> v0.32.21) because other
+   lanes pushed tags while it was in flight. The final slot was verified FREE before use and the version was
+   bumped by the HOUSE tool (`scripts/bump_version.py patch`, 0.32.20 -> 0.32.21, the 5-file convention:
+   `pyproject.toml`, `daemon/__init__.py`, `tests/test_api.py`, `uv.lock`, `CHANGELOG.md`). A verifier who
+   expected the commission's original `v0.32.19` will find a different tag — the REASON is recorded above.
+10. **The `PIPELINE_SCRIPTS_REV` / `PIPELINE_SCRIPTS_FLOOR_COMMIT` pins were deliberately NOT re-pinned.** The
+   stage gate requires: 40-hex, resolves in the release tree, and the two are EQUAL. All three already hold at
+   the merged values. Re-pinning them to this lane's merge commit would make the stamp name a commit that
+   introduced no `scripts/upgrade/` change. If a verifier expects a re-pin, this is the reason for its absence.
+11. **Unmerged worktrees in flight.** The eight module branches were merged and are unmerged-clean; the
    module WORKTREES are closed by the lane's Close Gate (see the report). Other lanes' worktrees are
    untouched.
 
