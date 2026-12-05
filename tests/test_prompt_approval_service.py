@@ -98,6 +98,15 @@ from daemon.services.prompt_version_service import (
     RetractAuthorityError,
 )
 
+# The ONE canonical PG test credential helper (the repo-wide contract):
+# ``PG_TEST_PASSWORD`` is read from the ENVIRONMENT, there is NO committed
+# default, and the missing-variable message is the single canonical string
+# shared byte-for-byte with the shell twin
+# (``tests/helpers/pg_test_credentials.sh``).  The helper is CALLED from
+# inside the PG fixtures, so an unset variable still surfaces at FIXTURE
+# SETUP (never at import time, never at collection time).
+from tests.helpers.pg_test_credentials import pg_test_password
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Engine fixtures — exact reuse of the SC8 pattern from
@@ -112,18 +121,6 @@ _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
 _PG_MAINT_DB = os.environ.get("PG_TEST_MAINT_DB", "ensemble_dev")
 _PG_SCRATCH_PREFIX = "ensemble_promptver_test_"
 _PG_FORBIDDEN_DBS = frozenset({"ensemble_prod"})
-
-
-def _pg_test_password() -> str:
-    """PG_TEST_PASSWORD — required for the PG legs (no default literal)."""
-    pw = os.environ.get("PG_TEST_PASSWORD")
-    if not pw:
-        raise RuntimeError(
-            "PG_TEST_PASSWORD is not set — required to run the PostgreSQL "
-            "legs of this test module (export the password for PG_TEST_USER; "
-            "the SQLite legs run without it)"
-        )
-    return pw
 
 
 def _pg_admin_engine():
@@ -144,7 +141,7 @@ def _pg_admin_engine():
     from sqlalchemy.exc import DBAPIError, OperationalError
 
     url = (
-        f"postgresql+psycopg://{_PG_USER}:{_pg_test_password()}"
+        f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
         f"@{_PG_HOST}:{_PG_PORT}/{_PG_MAINT_DB}"
     )
     engine = create_engine(
@@ -194,7 +191,7 @@ def _postgres_repo_engine():
     engine = None
     try:
         scratch_url = (
-            f"postgresql+psycopg://{_PG_USER}:{_pg_test_password()}"
+            f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
             f"@{_PG_HOST}:{_PG_PORT}/{scratch_db}"
         )
         engine = create_engine(scratch_url, pool_pre_ping=True)
@@ -208,7 +205,7 @@ def _postgres_repo_engine():
         # DROP, swallowed by `except Exception: pass`): every run leaked the
         # scratch DB. A failure MUST surface and name the un-dropped DB.
         teardown_admin = create_engine(
-            f"postgresql+psycopg://{_PG_USER}:{_pg_test_password()}"
+            f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
             f"@{_PG_HOST}:{_PG_PORT}/{_PG_MAINT_DB}",
             isolation_level="AUTOCOMMIT",
         )
