@@ -13,7 +13,7 @@ dependency order) → HANDOFF-v2 authorship → REPORT to sonic-leader → END T
 extremely-high: PAUSE → handover suggestion to sonic-leader → END TURN)`.
 One dispatch wave per phase; every arrow that enters a coder ends your turn.
 
-## 1. Plan-open explore — exactly ONE knowledge call
+## 1. Plan-open explore — exactly ONE explore() call
 
 Open with exactly ONE bounded `explore()` against the knowledge base — before you
 write the plan or any module brief. The bound is hard:
