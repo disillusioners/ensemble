@@ -17,9 +17,11 @@
 #       RED), the S1 / S2 / S3 password shapes MUST be detected, the
 #       scheme-less `user:TOKEN@host` shape MUST be reported as a PASSWORD
 #       position (while the bare `TOKEN@host` stays a NAME), the
-#       PINNED-digest check MUST harvest the S1 / S2 positional shapes,
-#       and the sqlite-file-path and bare-name-at-host false-positive
-#       guards MUST stay GREEN
+#       PINNED-digest check MUST harvest the S1 / S2 positional shapes
+#       and all NINE enumerated shapes through the real scan_tree() path,
+#       with a negative proving the widened admission invents nothing, and
+#       the sqlite-file-path and bare-name-at-host false-positive guards
+#       MUST stay GREEN
 #     - the census of what the verdict measured (tracked file count)
 #
 # USAGE:
