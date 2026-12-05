@@ -268,7 +268,9 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
 
     def test_the_ownership_gate_refuses_every_tree(self) -> None:
         for path in self._paths():
-            decision = core.evaluate_lane_ownership(path, self._ownership())
+            decision = core.evaluate_lane_ownership(
+                path, self._ownership(), census_complete=True
+            )
             assert decision.verdict == core.OWNERSHIP_LIVE_LANE
             assert decision.owned_by_live_lane is True
             assert decision.lane_id == "pytest-basetemp-tap"
@@ -280,7 +282,9 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
                 path,
                 registration=core.resolve_registration(path, registered),
                 liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
-                ownership=core.evaluate_lane_ownership(path, self._ownership()),
+                ownership=core.evaluate_lane_ownership(
+                    path, self._ownership(), census_complete=True
+                ),
                 unpushed=unpushed,
                 clean=True,
             )
@@ -301,7 +305,9 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
                 path,
                 registration=core.resolve_registration(path, ()),
                 liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
-                ownership=core.evaluate_lane_ownership(path, self._ownership()),
+                ownership=core.evaluate_lane_ownership(
+                    path, self._ownership(), census_complete=True
+                ),
                 unpushed=unpushed,
                 clean=True,
             )
@@ -342,7 +348,7 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
             path,
             registration=core.resolve_registration(path, ()),
             liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
-            ownership=core.evaluate_lane_ownership(path, closed),
+            ownership=core.evaluate_lane_ownership(path, closed, census_complete=True),
             unpushed=self._hygiene()[0],
             clean=True,
         )
@@ -367,6 +373,23 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
         assert decision.reclaimable is False
         assert decision.verdict == core.REFUSED_UNKNOWN
         assert decision.unknowns == ("ownership:unknown",)
+
+    def test_an_incomplete_census_read_does_not_release_the_trees(self) -> None:
+        """A census read that returned NOTHING is not proof that no lane
+        claims the trees — it reads as ``{}`` for a partition the reader
+        cannot see.  The nine trees stay refused."""
+        for path, unpushed in zip(self._paths(), self._hygiene()):
+            decision = core.decide_reclaim_eligibility(
+                path,
+                registration=core.resolve_registration(path, ()),
+                liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
+                ownership=core.evaluate_lane_ownership(path, (), census_complete=False),
+                unpushed=unpushed,
+                clean=True,
+            )
+            assert decision.reclaimable is False
+            assert decision.verdict == core.REFUSED_UNKNOWN
+            assert decision.unknowns == ("ownership:unknown",)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

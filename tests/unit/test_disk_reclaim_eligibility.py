@@ -481,6 +481,7 @@ class TestLaneOwnership:
                     owner_state=core.LIVENESS_DEAD,
                 )
             ],
+            census_complete=True,
         )
         assert decision.verdict == core.OWNERSHIP_DEAD_LANE
         assert decision.owned_by_live_lane is False
@@ -498,9 +499,57 @@ class TestLaneOwnership:
         )
         assert decision.verdict == core.OWNERSHIP_UNKNOWN
 
-    def test_no_claim_means_not_owned(self) -> None:
-        decision = core.evaluate_lane_ownership("/home/nea/tree", [])
+    def test_no_claim_means_not_owned_when_the_census_read_succeeded(self) -> None:
+        decision = core.evaluate_lane_ownership(
+            "/home/nea/tree", [], census_complete=True
+        )
         assert decision.verdict == core.OWNERSHIP_NOT_OWNED
+
+    def test_an_incomplete_census_read_is_unknown_not_not_owned(self) -> None:
+        """THE silent-False guard.
+
+        An empty (or failed) census read is NOT proof that no lane claims
+        the candidate — the reclaim skill says the census may read ``{}`` for
+        a partition it cannot see.  The default is therefore UNKNOWN, which
+        refuses.
+        """
+        decision = core.evaluate_lane_ownership("/home/nea/tree", [])
+        assert decision.verdict == core.OWNERSHIP_UNKNOWN
+        assert decision.reason == "census_read_incomplete"
+
+    def test_a_closed_lane_does_not_release_a_tree_when_the_census_is_incomplete(self) -> None:
+        """A closed lane's row may be the only row the census carried: an
+        incomplete read cannot prove no OTHER live lane owns the path."""
+        decision = core.evaluate_lane_ownership(
+            "/home/nea/tree",
+            [
+                core.LaneOwnership(
+                    lane_id="closed-lane",
+                    worktree_paths=("/home/nea/tree",),
+                    owner_state=core.LIVENESS_DEAD,
+                )
+            ],
+        )
+        assert decision.verdict == core.OWNERSHIP_UNKNOWN
+        assert decision.reason == "census_read_incomplete"
+
+    def test_a_live_lane_is_refused_even_when_the_census_is_incomplete(self) -> None:
+        """A positive live claim needs no census completeness."""
+        decision = core.evaluate_lane_ownership(
+            "/home/nea/tree",
+            [
+                core.LaneOwnership(
+                    lane_id="live-lane",
+                    worktree_paths=("/home/nea/tree",),
+                    owner_state=core.LIVENESS_ALIVE,
+                )
+            ],
+        )
+        assert decision.verdict == core.OWNERSHIP_LIVE_LANE
+
+    def test_census_read_completeness_helper(self) -> None:
+        assert core.census_read_is_complete({}) is False
+        assert core.census_read_is_complete({"wt.claim.x": {"path": "/p"}}) is True
 
     def test_a_lane_that_owns_the_container_also_owns_the_candidate(self) -> None:
         decision = core.evaluate_lane_ownership(
@@ -535,7 +584,9 @@ class TestLaneOwnership:
         assert by_lane["disk-auto-mgmt-m4"].owner_state == core.LIVENESS_ALIVE
         assert by_lane["some-closed"].owner_state == core.LIVENESS_DEAD
         decision = core.evaluate_lane_ownership(
-            "/home/nea/ensemble-src-wt-diskmgmt-m4", ownerships
+            "/home/nea/ensemble-src-wt-diskmgmt-m4",
+            ownerships,
+            census_complete=core.census_read_is_complete(rows),
         )
         assert decision.verdict == core.OWNERSHIP_LIVE_LANE
 

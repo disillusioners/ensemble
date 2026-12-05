@@ -160,6 +160,7 @@ __all__ = [
     "evaluate_recorded_pid",
     "evaluate_lane_ownership",
     "lane_ownerships_from_kv_rows",
+    "census_read_is_complete",
     "evaluate_unpushed_commits",
     "compute_ceiling_budget",
     "select_by_bytes",
@@ -987,6 +988,8 @@ def evaluate_liveness(evidence: LivenessEvidence) -> LivenessDecision:
 def evaluate_lane_ownership(
     candidate: str | None,
     ownerships: Sequence[LaneOwnership],
+    *,
+    census_complete: bool = False,
 ) -> OwnershipDecision:
     """Decide whether a LIVE lane owns the candidate.
 
@@ -997,6 +1000,14 @@ def evaluate_lane_ownership(
     says the same in its own words: the exclusions of RULE 3(c) include "any
     tree named in a live commission or carrying a ``wt.active.*``/
     ``wt.claim.*`` census row".
+
+    ``census_complete`` says whether the ownership census read SUCCEEDED.
+    It defaults to False because the dangerous reading is the silent one: an
+    empty (or failed) census read is not proof that no lane claims the
+    candidate, and the reclaim skill says so — "If the census read returns
+    ``{}`` for your own partition, liveness + the 48h filter are the only
+    real protection for other lanes' trees".  So an incomplete census yields
+    UNKNOWN, which REFUSES; only a complete census may report NOT_OWNED.
 
     An owner whose state cannot be established is UNKNOWN, and UNKNOWN
     refuses — a lane we cannot see is a lane we must not sweep.
@@ -1047,16 +1058,42 @@ def evaluate_lane_ownership(
             matched_paths=matched_paths,
         )
     if matched_lane is not None:
+        # A CLOSED lane released the tree — but only a COMPLETE census can
+        # say that: an incomplete census may simply not carry the row of
+        # the live lane that also owns this path.
+        if not census_complete:
+            return OwnershipDecision(
+                verdict=OWNERSHIP_UNKNOWN,
+                lane_id=matched_lane,
+                reason="census_read_incomplete",
+                matched_paths=matched_paths,
+            )
         return OwnershipDecision(
             verdict=OWNERSHIP_DEAD_LANE,
             lane_id=matched_lane,
             reason="lane_closed",
             matched_paths=matched_paths,
         )
+    if not census_complete:
+        return OwnershipDecision(
+            verdict=OWNERSHIP_UNKNOWN,
+            reason="census_read_incomplete",
+        )
     return OwnershipDecision(
         verdict=OWNERSHIP_NOT_OWNED,
         reason="no_lane_claims_candidate",
     )
+
+
+def census_read_is_complete(rows: Mapping[str, Mapping[str, object]]) -> bool:
+    """True when the ownership census read returned something.
+
+    WHY: a census read that returned NOTHING is not proof that nothing is
+    claimed — it is the documented failure shape (a partition the reader
+    cannot see reads as ``{}``).  The house rule is to SAY SO in the report
+    rather than imply the census covered the lanes it did not.
+    """
+    return bool(rows)
 
 
 def lane_ownerships_from_kv_rows(rows: Mapping[str, Mapping[str, object]]) -> tuple[LaneOwnership, ...]:
