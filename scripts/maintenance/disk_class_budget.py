@@ -87,6 +87,18 @@ __all__ = [
     "NO_OWNERSHIP_CLASSES",
     "LANE_OWNED_CLASSES",
     "resolve_ownership",
+    "EXECUTABLE_NOW",
+    "NEEDS_ONE_TIME_STEP",
+    "NOT_EXECUTABLE",
+    "VALID_EXECUTABILITIES",
+    "EXECUTABILITY_ORDER",
+    "executability_rank",
+    "rank_executability",
+    "executability_priority",
+    "rank_by_executability",
+    "sort_by_executability",
+    "parse_policy_executability",
+    "policy_executability",
     "OWNERSHIP_LIVE_LANE",
     "OWNERSHIP_DEAD_LANE",
     "OWNERSHIP_UNKNOWN",
@@ -155,15 +167,47 @@ NO_OWNERSHIP_CLASSES = frozenset({"journald-vacuum-keep-1GiB", "user-caches"})
 def resolve_ownership(class_key: str, ownership_verdicts=None) -> str:
     """Resolve the ownership verdict for a class.
 
-    Classes with no lane-ownership concept are explicitly cleared
-    (``NOT_APPLICABLE``).  Lane-owned classes use the supplied verdict, or
-    ``OWNERSHIP_UNKNOWN`` when none is supplied (fail closed).
+    A SUPPLIED verdict always governs -- including for classes in
+    ``NO_OWNERSHIP_CLASSES`` (the caller's evidence wins over the default).
+    Only when NO verdict is supplied for a class may the ``NOT_APPLICABLE``
+    default apply (for classes with no lane-ownership concept).  Lane-owned
+    classes with no supplied verdict fail closed to ``OWNERSHIP_UNKNOWN``.
     """
-    if class_key in NO_OWNERSHIP_CLASSES:
-        return NOT_APPLICABLE
     if ownership_verdicts and class_key in ownership_verdicts:
         return ownership_verdicts[class_key]
+    if class_key in NO_OWNERSHIP_CLASSES:
+        return NOT_APPLICABLE
     return OWNERSHIP_UNKNOWN
+
+
+# ---------------------------------------------------------------------------
+# Executability dimension (disk-auto-mgmt M5, re-dispatch item B).
+# Three-value closed vocabulary.  Ranking: executable-now (0) first, then
+# needs-one-time-step (1), then not-executable (2).
+# ---------------------------------------------------------------------------
+EXECUTABLE_NOW = "executable-now"
+NEEDS_ONE_TIME_STEP = "needs-one-time-step"
+NOT_EXECUTABLE = "not-executable"
+VALID_EXECUTABILITIES = frozenset({EXECUTABLE_NOW, NEEDS_ONE_TIME_STEP, NOT_EXECUTABLE})
+EXECUTABILITY_ORDER = {EXECUTABLE_NOW: 0, NEEDS_ONE_TIME_STEP: 1, NOT_EXECUTABLE: 2}
+
+
+def executability_rank(value: Any) -> int:
+    """Return the ranking integer for an executability value (lower = first)."""
+    if value not in EXECUTABILITY_ORDER:
+        raise ValueError(f"invalid executability: {value!r}")
+    return EXECUTABILITY_ORDER[value]
+
+
+# aliases
+rank_executability = executability_rank
+executability_priority = executability_rank
+rank_by_executability = executability_rank
+
+
+def sort_by_executability(entries: Sequence[BudgetEntry]) -> List[BudgetEntry]:
+    """Return entries sorted by executability rank (executable-now first)."""
+    return sorted(entries, key=lambda e: executability_rank(e.executability))
 
 
 class BudgetStatus(str, Enum):
@@ -186,8 +230,11 @@ class BudgetEntry:
     needs: str = ""
     provenance: str = ""
     measured: bool = True
+    executability: str = NOT_EXECUTABLE
 
     def __post_init__(self) -> None:
+        if self.executability not in VALID_EXECUTABILITIES:
+            raise ValueError(f"invalid executability: {self.executability!r}")
         if self.measured_bytes is None:
             self.measured = False
             if not self.measured_label:
@@ -242,7 +289,8 @@ BUDGET_TABLE: List[BudgetEntry] = [
         byte_budget=1 * GIB,
         measured_label="4,664,066,048 B (measured 2026-12-05)",
         guard="none — outside every fence class",
-        needs="none — standing authorization granted (Emperor ruling 2026-12-05)",
+        needs="one-time step — set SystemMaxUse=1G in /etc/systemd/journald.conf and restart systemd-journald; until then the 1 GiB budget is NOT enforced (SystemMaxUse/MaxRetentionSec are commented out)",
+        executability=NEEDS_ONE_TIME_STEP,
         provenance="journald vacuum keep=1GiB; measured 4,664,066,048 B (du -sb over "
         "/var/log/journal, 100 files); journalctl --disk-usage reports 3.7G (both "
         "recorded; exact byte total used for comparison in one unit). Recurring YIELD "
@@ -258,6 +306,7 @@ BUDGET_TABLE: List[BudgetEntry] = [
         measured_label="~9.5-10 GiB (measured 2026-12-05)",
         guard="none (no such class exists)",
         needs="Emperor + lane owner",
+        executability=NOT_EXECUTABLE,
         provenance="orphaned run-dir scratch; measured ~9.5-10 GiB on 2026-12-05; "
         "no fence class exists, so any bytes are over budget; needs Emperor + lane owner.",
     ),
@@ -268,6 +317,7 @@ BUDGET_TABLE: List[BudgetEntry] = [
         measured_label="1,761,275,904 B (measured 2026-12-05)",
         guard="48h recency floor — OVERRIDDEN for this class (Emperor ruling 2026-12-05)",
         needs="none — authorized",
+        executability=EXECUTABLE_NOW,
         provenance="shakedown fleet tmp; measured 1,761,275,904 B on 2026-12-05 "
         "(925 dirs, one uniform fleet.db each, no holder, no git, no secret, no "
         "evidence reference, no live pytest). The leak pattern is "
@@ -285,6 +335,7 @@ BUDGET_TABLE: List[BudgetEntry] = [
         guard="D4 protect class (ABSOLUTE) + unpushed commits (verify per tree: "
         "clean/dirty, pushed/unpushed, held/unheld)",
         needs="none — class released from G3 (Emperor ruling 2026-12-05)",
+        executability=EXECUTABLE_NOW,
         provenance="superseded release stage trees; measured 17,792,544,033 B on "
         "2026-12-05 (15 trees). Released from G3. Budget = keep set = current release "
         "tree (v0.32.25, 1,345,352,231 B) + rollback target tree (v0.32.23, "
@@ -300,6 +351,7 @@ BUDGET_TABLE: List[BudgetEntry] = [
         measured_label="704,530,663 B (measured 2026-12-05)",
         guard="live-commission + evidence protect",
         needs="lane owner",
+        executability=NOT_EXECUTABLE,
         provenance="pytest scratch residue; exact 704,530,663 B on 2026-12-05; "
         "guard live-commission + evidence protect; needs lane owner.",
     ),
@@ -309,7 +361,8 @@ BUDGET_TABLE: List[BudgetEntry] = [
         byte_budget=0,
         measured_label="4,607,347,866 B (measured 2026-12-05)",
         guard="never fenced — the fence decides (Emperor ruling 2026-12-05)",
-        needs="none — run the fence over them first and take its verdict",
+        needs="one-time step — run the fence over them; the fence's verdict sets the budget",
+        executability=NEEDS_ONE_TIME_STEP,
         provenance="user caches; measured 4,607,347,866 B on 2026-12-05 "
         "(~/.cache 2,739,277,577 + ~/.npm 1,289,367,252 + /var/cache 578,703,037). "
         "Budget 0 = fail-closed for an unfenced class: the Emperor ruled 'run the fence "
@@ -325,6 +378,7 @@ BUDGET_TABLE: List[BudgetEntry] = [
         guard="may hold state — a more careful class, deliberately NOT folded into "
         "user-caches",
         needs="ruling — treat as state until proven otherwise",
+        executability=NOT_EXECUTABLE,
         provenance="~/.local/share; measured 1,728,574,879 B on 2026-12-05. May hold "
         "state; separate, more careful class. Not folded into user-caches. "
         "Growth: unknown (state, not cache).",
@@ -337,6 +391,7 @@ BUDGET_TABLE: List[BudgetEntry] = [
         guard="reserved — class name held for the .ephemeral/ commission; no budget "
         "and no janitor rule invented here",
         needs="owned by the .ephemeral/ commission (5f863964)",
+        executability=NOT_EXECUTABLE,
         provenance="Reserved class name for the .ephemeral/ commission (5f863964), "
         "which is mapping this module's class-registration seam, budget namespace, "
         "and liveness predicate. No budget and no janitor rule invented here. "
@@ -349,6 +404,7 @@ BUDGET_TABLE: List[BudgetEntry] = [
         measured_label="24,588,687,769 B (36 dirs) (measured 2026-12-05)",
         guard="registration fence (22 refused), 9 with Tier-1/Tier-2 secret hits",
         needs="owning lanes",
+        executability=NOT_EXECUTABLE,
         provenance="tmp test clones; measured ~22.9 GiB on 2026-12-05 (36 dirs); "
         "guard registration fence (22 refused), 9 with Tier-1/Tier-2 secret hits; "
         "/tmp is REFUSED_ENUMERATION_ERROR by construction, so this figure is "
@@ -361,6 +417,7 @@ BUDGET_TABLE: List[BudgetEntry] = [
         measured_label=UNMEASURED,
         guard="n/a (unmeasured)",
         needs="TBD",
+        executability=NOT_EXECUTABLE,
         provenance="leak detection; no measured figure yet (recorded HONESTLY as "
         "UNMEASURED); budget not yet defined; needs class ruling before enforcement.",
     ),
@@ -755,9 +812,41 @@ def parse_policy_measured_sizes(path: Union[str, Path]) -> Dict[str, Optional[in
             result[cell] = val
     return result
 
+def parse_policy_executability(path: Union[str, Path]) -> Dict[str, str]:
+    """Parse the policy body's 'Executability' column into a slug -> value map.
+
+    Returns ``{}`` if the file is missing or has no table carrying an
+    'Executability' column (skip explicitly in that case).
+    """
+    p = Path(path)
+    if not p.exists():
+        return {}
+    text = p.read_text(encoding="utf-8")
+    result: Dict[str, str] = {}
+    for header, rows in _extract_tables(text):
+        key_idx = _class_column_index(header)
+        if key_idx is None:
+            continue
+        exec_idx = _find_column_index(header, "executability")
+        if exec_idx is None:
+            continue
+        for row in rows:
+            if len(row) <= max(key_idx, exec_idx):
+                continue
+            cell = row[key_idx].strip().strip("`").strip()
+            if not cell or cell.lower() in {"class", "class key", "key", "class_key"}:
+                continue
+            if set(cell) <= set("-: "):
+                continue
+            val = row[exec_idx].strip().strip("`").strip()
+            result[cell] = val
+    return result
+
+
 # aliases
 parse_budget_table_from_policy = parse_policy_budget_table
 policy_byte_budgets = parse_policy_byte_budgets
 policy_measured_sizes = parse_policy_measured_sizes
+policy_executability = parse_policy_executability
 policy_budget_class_keys = parse_policy_budget_table
 extract_policy_class_keys = parse_policy_budget_table
