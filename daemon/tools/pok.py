@@ -792,7 +792,7 @@ def bypass_decision(family: str | None, *, enforcement_on: bool) -> dict[str, An
         common: dict[str, Any] = {
             "family": family,
             "content_class": None,
-            "route": base["route"],
+            "route": None,  # F7: unmapped family has no route of its own
             "destination": None,
             "instruction": (
                 "name the fact's family in the slug (<family>-NN-<tail>) "
@@ -936,20 +936,32 @@ def _agent_tool_grants(agent_id: str) -> list[str] | None:
 def destination_available(agent_id: str, categories: Any) -> bool:
     """Is the named destination REACHABLE by this agent? (T9.3)
 
-    The grant-check behind the rejection envelope: a refusal that
-    names a home the caller cannot reach is a SILENT DROP unless the
-    content is parked (T9.4). The check reads the agent's
-    ``tools.allow`` grant list — an unrestricted agent (no allow
-    list) reaches everything.
+    The board category is PRIVILEGED and opt-in-only: a ``shared_meta_kv``
+    grant (or an unrestricted/empty allow list) must NEVER authorize a
+    BOARD write. When ``"board"`` is among the requested categories the
+    check requires BOTH an explicit ``"board"`` entry in the agent's
+    ``tools.allow`` list AND board authority (``_is_board_authorized``).
     """
     if not categories:
         return True
     wanted = [str(c) for c in categories]
+    if "board" in wanted:
+        # Function-local import per the fence (do not re-implement the
+        # agent set).
+        from .board_tools import _is_board_authorized
+
+        allow = _agent_tool_grants(agent_id)
+        # The empty-allow inherit universe (None) must NOT auto-grant
+        # the board — explicit ``board`` grant is the only path.
+        if allow is None:
+            return False
+        if "board" not in allow:
+            return False
+        return _is_board_authorized(agent_id)
     allow = _agent_tool_grants(agent_id)
     if allow is None:
         return True
     return any(category in allow for category in wanted)
-
 
 # ── the near-soft-max TIGHTENING read (pok-write-gate Phase 10, T10.6) ────
 
@@ -1709,7 +1721,9 @@ def create_pok_tools(
                         project_id=project_id,
                         tags=["pok-route", "pok-heuristic-fallback", family],
                         created_by_instance=(
-                            captured_agent_id or current_instance_id or "unknown"
+                            current_instance_id
+                            if current_instance_id
+                            else "daemon:pok-write-gate"
                         ),
                     )
                     board_item_id = str((item or {}).get("id") or "") or None
@@ -1799,6 +1813,7 @@ def create_pok_tools(
             "route_fired": True,
             "store": store,
             "destination_available": reachable,
+            "board_authorized": reachable,
             "board_item_id": board_item_id,
             "parking_id": parked_id,
             # NEVER a silent drop: the content is on the board or in the
@@ -2501,6 +2516,7 @@ def create_pok_tools(
                     "unavailable_reason": fallback_reason,
                     "family": bypass_facts.get("family"),
                     "route": bypass_facts.get("route"),
+                    "content_class": bypass_facts.get("content_class"),
                     "route_fired": bool(bypass_facts.get("route_fired", False)),
                     "store": bypass_facts.get("store", POK_STORE_POK),
                 }
