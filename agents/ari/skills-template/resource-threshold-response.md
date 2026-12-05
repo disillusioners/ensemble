@@ -1,5 +1,5 @@
 ---
-version: 1.3.0
+version: 1.3.1
 category: maintenance
 auto_load: true
 ---
@@ -30,15 +30,15 @@ Mid-string or indented forms return `None` - invisible FOREVER post-boundary (le
 
     /home/nea/agents-ensemble/current/scripts/maintenance/run_disk_inflight_detector.sh /home/nea/ensemble-src <FENCE_DB_NAME> --path /home/nea --threshold 90 --relay-threshold 95
 
-`--allow-db`/DB-name is REQUIRED — wrapper passes DB name; detector refuses any DB not allowed; never pass a live DB name. (detail: `worktree-reclaim`.)
+`--allow-db`/DB-name is REQUIRED for the DB form; the detector refuses any DB not allowed; never pass a live DB name. Wrapper accepts exactly: the DB form; the no-DB fallback (`$2` option-shaped); NOTHING with no `$2` — usage guard, rc 2, no stdout.
 
 ### Live-only-host fallback (DOCUMENTED)
 
-The live deployment has exactly one DB (`ensemble_prod`) — so the REQUIRED invocation above CANNOT be run when the rule needs it. Documented fallback: the same detector WITHOUT the DB argument —
+Live-only host: exactly one DB (`ensemble_prod`) — the REQUIRED invocation above cannot run. Documented fallback: the same detector WITHOUT the DB argument —
 
     /home/nea/agents-ensemble/current/scripts/maintenance/run_disk_inflight_detector.sh /home/nea/ensemble-src --path /home/nea --threshold 90 --relay-threshold 95
 
-Covers: the path scan, live processes, artifact mtimes. Does NOT cover: the dispatch ledger (typed/legacy rows) or `token_coverage`. A DEGRADED MEASUREMENT MUST BE LABELLED `measurement: degraded` — never treated as a clean reading, never used to satisfy "nothing is in flight", never used to justify a relay. A degraded reading that cannot prove in-flight state is reported as unknown-in-flight — not the same as nothing in flight.
+Measures NOTHING: the fence precedes connection and sampler — no dispatch ledger, no disk percentage or free bytes; a labelled DEGRADED REFUSAL, not a disk reading. A DEGRADED MEASUREMENT MUST BE LABELLED `measurement: degraded` (now IMPLEMENTED in the detector). CONSUMER RULE: gate on `measurement == "ok"` before reading `in_flight` as a population — degraded census fields: NULL (`in_flight` = UNKNOWN-IN-FLIGHT, never "nothing in flight"); the bare predicate `not in_flight and not action_needed` is TRUE (`not None` is True): `measurement` is the load-bearing gate. stdout JSON only; degraded path exits NON-ZERO rc 2 — read the JSON AND honour the rc.
 
 ### THE RECENCY GUARD MUST RESOLVE ITS SOURCE (leg B)
 
