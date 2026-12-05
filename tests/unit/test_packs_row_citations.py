@@ -52,7 +52,11 @@ CITATIONS_TEST_FILE = REPO_ROOT / "tests" / "unit" / "test_packs_row_citations.p
 #: (o200k tokens, full file INCLUDING front-matter - the house harness basis).
 #: The cap was prose-only until this constant: it was defined NOWHERE in the
 #: tree, and the file had already drifted +3 (1170 -> 1173) against it.
-ARI_SKILL_TOKEN_CAP = 1200
+#: The old value 1,200 was calibrated on v1.1.0 (1,187 measured); the
+#: v1.2.2 head alone measures 3,830 so the cap was stale from 2026-12-04;
+#: the commissioned body measures 6,648; the cap was raised deliberately to
+#: 6,750 on 2026-12-05, keeping the house's tight-headroom character.
+ARI_SKILL_TOKEN_CAP = 6750
 ARI_SKILL_FILE = (
     REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
 )
