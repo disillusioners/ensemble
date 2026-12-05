@@ -254,3 +254,86 @@ at the cut; the Emperor's class rulings arrived mid-flight and forced three re-m
 seams and one self-inflicted flaky test were found by running one module's artifact against another's
 rather than by trusting a report. Each was resolved by pre-deciding which side is truth, not by
 escalating. No handover was raised.
+
+---
+
+# RE-DISPATCH #1 — v0.32.27 (both blockers fixed)
+
+Release **v0.32.27** (annotated `018d2fd8b` -> peeled `0f0438d8a`), pushed to `origin latest`
+(fast-forward from `772d1e8cb`) and to the tag ref. **STAGED, NOT PROMOTED.** v0.32.26
+(`8e4fad3d2` -> `49411714d`) was never re-cut or moved.
+
+## What the review found, and what fixed it
+
+**BLOCKER 1 — the retire path could delete the STAGED, unpromoted release.** It recognised
+only `current-release` and `rollback-target`, and had no successor-promoted test, so a clean,
+pushed, unheld staged tree classified RETIRE. The live proof was this commission's own
+`wt-stage-v0.32.26`. The keep-set is now THREE roles — `staged-release` added, established by a
+repeatable `--staged` flag and/or auto-detected from `releases/state.json` — and every
+retirement requires POSITIVE PROOF that a later release was promoted (a successful-promote
+journal event naming a newer version). Absence is a named refusal.
+
+**BLOCKER 2 — the destructive executor failed OPEN on the axis that protects live lanes.** It
+never consulted the ownership census and treated an unreadable `/proc/<pid>/cwd` as UNHELD
+while 233 of 259 links are unreadable to `nea`. It now gates on the census using the vocabulary
+IMPORTED from the core, treats an unreadable cwd as UNKNOWN-HELD, refuses on a partial census,
+is itself fail-closed if the vocabulary import fails, and re-computes the full decision
+immediately before each removal.
+
+**MAJOR 1** — the v0.32.26 release notes asserted a safety interlock the code did not have
+(`--apply` requires `--ceremony-closed` — that flag is a legacy no-op), carried stale token
+figures, said seven classes where the policy has ten, and mis-described the leak fixture's
+"before". Corrected in place; a v0.32.27 section records the correction.
+**MAJOR 2** — the executability dimension (`executable-now` / `needs-one-time-step` /
+`not-executable`) added to code and policy, with ranking encoded and a tripwire leg. journald's
+row now carries its ONE-TIME EXECUTION STEP — `SystemMaxUse=1G` in `/etc/systemd/journald.conf`
+plus a journald restart — instead of presenting authorization as execution.
+**MAJOR 3** — the live-inventory canary asserts the PARTITION BY ROLE, never a count.
+**MINORS** — the ownership gate's class short-circuit fixed (a supplied verdict governs, even
+for classes with no lane-ownership concept); a D4 leg added to the core (pure — reachability is
+an input); the stale SHIP NOTE corrected; the floor pair re-bumped to the integration-tip merge
+sha `239dce4ff` in one commit.
+
+## The acceptance proof (dry-run, nothing removed)
+
+```
+current=v0.32.25 rollback=v0.32.23 staged=v0.32.26 staged-source=journal apply=False candidates=16 keep=3 refuse=13 retire=0
+KEEP   /home/nea/ensemble-src-wt-stage-v0.32.26 role=staged-release tag=v0.32.26 ... reasons=staged-release
+REFUSE /home/nea/ensemble-src-wt-stage-v0.32.17 ... ownership=OWNED_BY_LIVE_LANE reasons=...,ownership=OWNED_BY_LIVE_LANE(live_lane_owns_candidate:kv_census:wt.claim.live)
+REFUSE /home/nea/ensemble-src-wt-stage-v0.32.17 ... ownership=OWNERSHIP_UNKNOWN reasons=...,ownership=OWNERSHIP_UNKNOWN(lane_ownership_unknown)
+```
+
+## What is UNTESTED (added by this re-dispatch)
+
+- `--apply` was never run against the real repo (forbidden); apply is exercised only on
+  synthetic fixtures with disposable trees.
+- The promote-success event chain (`promote_outcome.py` -> the retire pass) end-to-end on the
+  host — the caller wiring lives outside the module's files.
+- The D4 leg against a real git repository: the core is pure by design and takes reachability
+  as an INPUT, so it is exercised synthetically.
+- The retire path's census source is a FILE seam (`--census` / `$ENSEMBLE_WT_CENSUS`), not a
+  direct daemon-KV read; the runbook documents the ceremony lane's `wt.claim.*` row as the
+  authority a caller must read to pass `--staged`.
+- The seam-probes pack is now HERMETIC (it no longer inherits the host's partial `/proc`
+  census or the host's real release journal); its fixture was exercised only on this host/uid.
+
+## Known risks (added by this re-dispatch)
+
+- **NOTHING CLASSIFIES RETIRE ON THIS HOST TODAY (`retire=0`)** — the `/proc` census is partial
+  (233 of 259 links unreadable to `nea`) and there is no ownership-census source, so every
+  non-keep tree refuses. That is the fail-closed intent, not a regression. The operational
+  unblock is the root-side read-only probe or a census source.
+- **`decide_reclaim_eligibility`'s D4 leg defaults to `None` => UNKNOWN => REFUSED**, so a caller
+  that omits it now gets a refusal where it previously got `RECLAIMABLE`. Deliberate: a fail-open
+  default would let a future predicate edit silently drop the protection. No in-repo caller is
+  affected today.
+- **`executability` defaults to `not-executable`** on `BudgetEntry`; a future entry that forgets
+  the field silently lands there (validation refuses unknown values, not omission).
+- **A registered worktree whose directory was deleted** crashes the whole pass at `git status` —
+  a pre-existing shape, fail-closed (nothing removed, non-zero exit) but it would redden the
+  dry-run canary on such host state.
+- **Journal rotation** could retire old promote events; fail-closed (trees become unretirable
+  until the next promote), and rotation preserves the newest events so the newest promotion
+  always proves.
+- The policy's class ORDER pins the machine's current `sort_by_executability` order; a table
+  reorder in the code needs a re-sync.
