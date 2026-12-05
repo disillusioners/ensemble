@@ -149,9 +149,9 @@ def force_enforce(on: bool = True):
     pok_tools.read_gate_switches = lambda engine: (on, False)
 
 
-def run_write(manager, *, slug, body, reason):
+def run_write(manager, *, slug, body, reason, agent_id="developer"):
     tools = create_pok_tools(manager, current_instance_id="inst-1",
-                              agent_id="developer")
+                              agent_id=agent_id)
     tool = next(t for t in tools if getattr(t, "name", "") == "pok_upsert")
     try:
         out = tool.invoke({"slug": slug, "body": body, "reason": reason,
@@ -204,9 +204,20 @@ def h1_durability_routes_to_board():
     install_unavailable_judge("unparsable")
     force_enforce(True)
     slug = "durability-01-sonic-placement-probe"
-    out = run_write(mgr, slug=slug,
-                    body="An episode, not an operating invariant.",
-                    reason="the operational claim of this fact")
+    saved_grants = pok_tools._agent_tool_grants
+    out = None
+    try:
+        # Re-based on the post-fix contract: an AUTHORIZED agent holding
+        # the EXPLICIT `board` grant => board items 1.
+        pok_tools._agent_tool_grants = lambda agent_id: (["board"]
+                                                       if agent_id == "ari"
+                                                       else None)
+        out = run_write(mgr, slug=slug,
+                        body="An episode, not an operating invariant.",
+                        reason="the operational claim of this fact",
+                        agent_id="ari")
+    finally:
+        pok_tools._agent_tool_grants = saved_grants
     pok = pok_rows(engine)
     board = board_items(engine)
     led = ledger_rows(engine)
@@ -294,10 +305,16 @@ def h1c_unreachable_destination_parks():
     mgr.board_service = BoardService(engine)
     install_unavailable_judge("unparsable")
     force_enforce(True)
-    pok_tools._agent_tool_grants = lambda agent_id: ["pok_upsert"]
-    out = run_write(mgr, slug="durability-01-sonic-park-probe",
-                    body="An episode that cannot reach the board.",
-                    reason="the operational claim of this fact")
+    saved_grants = pok_tools._agent_tool_grants
+    out = None
+    try:
+        pok_tools._agent_tool_grants = lambda agent_id: ["pok_upsert"]
+        out = run_write(mgr, slug="durability-01-sonic-park-probe",
+                        body="An episode that cannot reach the board.",
+                        reason="the operational claim of this fact",
+                        agent_id="developer")
+    finally:
+        pok_tools._agent_tool_grants = saved_grants
     pok = pok_rows(engine)
     board = board_items(engine)
     led = ledger_rows(engine)
@@ -487,6 +504,129 @@ def seam_shadow_posture():
          "base c11ab367f." % (len(pok), len(board)))
 
 
+# ═══ NEW AUTHORIZATION PINS (post-fix contract) ═══════════════════════════
+# These pins exercise the F1 authorization gate: board landing happens
+# IFF the agent holds the EXPLICIT `board` grant AND is board-authorized
+# (_is_board_authorized, authorized set {"ari"}). They are RED against a
+# base that lacks the F1 fix — by design.
+def pin1_shared_meta_kv_only_parks():
+    print("\n[PIN1] an agent holding `shared_meta_kv` but NOT `board` (and not "
+          "board-authorized) => park, NOT the board")
+    engine, mgr = scratch_env()
+    mgr.board_service = BoardService(engine)
+    install_unavailable_judge("unparsable")
+    force_enforce(True)
+    saved_grants = pok_tools._agent_tool_grants
+    out = None
+    try:
+        pok_tools._agent_tool_grants = lambda agent_id: ["shared_meta_kv"]
+        out = run_write(mgr, slug="durability-01-sonic-authz-kvonly-probe",
+                        body="An episode reachable only via shared_meta_kv.",
+                        reason="the operational claim of this fact",
+                        agent_id="developer")
+    finally:
+        pok_tools._agent_tool_grants = saved_grants
+    pok = pok_rows(engine)
+    board = board_items(engine)
+    led = ledger_rows(engine)
+    markers = marker_rows(engine)
+    expl = markers[0].judge_explanation if markers else ""
+    fields = marker_fields(expl)
+    check("PIN1.a the board received NOTHING (shared_meta_kv never "
+          "authorizes a board write)",
+          len(board) == 0, "board items=%d" % len(board))
+    check("PIN1.b the POK store received NO row", len(pok) == 0,
+          "pok rows=%d" % len(pok))
+    check("PIN1.c a park receipt exists in the ledger",
+          any((r.gate_id or "").startswith("park:") for r in led),
+          "gate_ids=%s" % [r.gate_id for r in led])
+    check("PIN1.d the envelope reports store=park", out.get("store") == "park",
+          json.dumps(out, default=str)[:300])
+    check("PIN1.e the additive envelope key board_authorized is False",
+          out.get("board_authorized") is False,
+          "board_authorized=%r" % out.get("board_authorized"))
+    check("PIN1.f the envelope keeps route_fired=true / family=durability / "
+          "route=board_or_kv",
+          out.get("route_fired") is True and out.get("family") == "durability"
+          and out.get("route") == "board_or_kv",
+          json.dumps({k: out.get(k) for k in
+                      ("route_fired", "family", "route")}, default=str))
+
+
+def pin2_authorized_agent_lands_on_board():
+    print("\n[PIN2] an authorized agent (explicit `board` grant + "
+          "board-authorized) => board item 1")
+    engine, mgr = scratch_env()
+    mgr.board_service = BoardService(engine)
+    install_unavailable_judge("unparsable")
+    force_enforce(True)
+    saved_grants = pok_tools._agent_tool_grants
+    out = None
+    slug = "durability-01-sonic-authz-authorized-probe"
+    try:
+        pok_tools._agent_tool_grants = lambda agent_id: (["board"]
+                                                       if agent_id == "ari"
+                                                       else None)
+        out = run_write(mgr, slug=slug,
+                        body="An episode landed by an authorized agent.",
+                        reason="the operational claim of this fact",
+                        agent_id="ari")
+    finally:
+        pok_tools._agent_tool_grants = saved_grants
+    pok = pok_rows(engine)
+    board = board_items(engine)
+    check("PIN2.a the board received the routed fact (1 item)",
+          len(board) == 1 and board[0].title == slug,
+          "board items=%d titles=%s" % (len(board), [b.title for b in board]))
+    check("PIN2.b the POK store received NO row", len(pok) == 0,
+          "pok rows=%d" % len(pok))
+    check("PIN2.c the envelope reports store=board", out.get("store") == "board",
+          json.dumps({k: out.get(k) for k in
+                      ("action", "store", "route", "route_fired", "family",
+                       "board_authorized")}, default=str))
+    check("PIN2.d the additive envelope key board_authorized is True",
+          out.get("board_authorized") is True,
+          "board_authorized=%r" % out.get("board_authorized"))
+    check("PIN2.e the envelope keeps route_fired=true / family=durability / "
+          "route=board_or_kv",
+          out.get("route_fired") is True and out.get("family") == "durability"
+          and out.get("route") == "board_or_kv",
+          json.dumps({k: out.get(k) for k in
+                      ("route_fired", "family", "route")}, default=str))
+
+
+def pin3_created_by_instance_is_instance_id():
+    print("\n[PIN3] created_by_instance is an INSTANCE id / system token, "
+          "never the agent id")
+    engine, mgr = scratch_env()
+    mgr.board_service = BoardService(engine)
+    install_unavailable_judge("unparsable")
+    force_enforce(True)
+    saved_grants = pok_tools._agent_tool_grants
+    out = None
+    slug = "durability-01-sonic-authz-instance-probe"
+    try:
+        pok_tools._agent_tool_grants = lambda agent_id: (["board"]
+                                                       if agent_id == "ari"
+                                                       else None)
+        out = run_write(mgr, slug=slug,
+                        body="An episode whose author is the instance.",
+                        reason="the operational claim of this fact",
+                        agent_id="ari")
+    finally:
+        pok_tools._agent_tool_grants = saved_grants
+    board = board_items(engine)
+    check("PIN3.a the board received the routed fact (1 item)",
+          len(board) == 1, "board items=%d" % len(board))
+    check("PIN3.b created_by_instance is the instance id (inst-1), never the "
+          "agent id (ari)",
+          len(board) == 1
+          and board[0].created_by_instance == "inst-1"
+          and board[0].created_by_instance != "ari",
+          "created_by_instance=%r" % (board[0].created_by_instance if board
+                                     else None))
+
+
 def main() -> int:
     print("=" * 78)
     print("PLACEMENT HARNESS — pok-gate-bypass-routing (scratch SQLite only)")
@@ -494,6 +634,8 @@ def main() -> int:
     for fn in (h1_durability_routes_to_board, h1b_admissible_family_lands_in_pok,
                h1c_unreachable_destination_parks, h2_h3_guard_refusals,
                h8_boundary_family, h5_parser, h9_allow_list_derivation,
+               pin1_shared_meta_kv_only_parks, pin2_authorized_agent_lands_on_board,
+               pin3_created_by_instance_is_instance_id,
                seam_noop_echo, seam_shadow_posture):
         try:
             fn()
