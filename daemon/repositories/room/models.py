@@ -182,7 +182,7 @@ TERMINAL_INSTANCE_STATUSES_FOR_ROOMS: frozenset[str] = frozenset({
 #:   * close_room's owner-equality check (:668-671) is unreachable
 #:     => no caller can close the system room.
 SYSTEM_ROOM_TREE_SCOPE_ID = "00000000-0000-0000-0000-000000000000"
-#: The one system room kind (moved here from joined_room_context.py:131;
+#: The one system room kind (moved here from joined_room_context.py:132;
 #: joined_room_context re-imports it so its public name survives).
 SYSTEM_ROOM_KIND_ARI = "ari_room"
 

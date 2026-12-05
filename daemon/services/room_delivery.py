@@ -1310,11 +1310,11 @@ class RoomDeliveryService:
         # ``_route_proposal_to_parent`` → ``get_instance_status``), and
         # ``session.get(Instance, None)`` raises the SQLAlchemy
         # "fully NULL primary key identity" SAWarning and reads a
-        # NULL-keyed row. The resolver returns ``str | None``
-        # (``get_tree_root_id`` answers None for a missing Instance
-        # row) and a room payload's ``owner_instance_id`` may be absent
-        # ⇒ BOTH branches normalize with ``or ""`` — the SAME shape the
-        # re-route site already used (``room_delivery.py:741``). An
+        # NULL-keyed row. The resolver returns ``str`` (empty string when
+        # unresolved: ``get_tree_root_id`` answers None for a missing
+        # Instance row) and a room payload's ``owner_instance_id`` may be
+        # absent ⇒ BOTH branches normalize with ``or ""`` — the SAME
+        # shape the re-route site already used (``room_delivery.py:741``). An
         # empty string resolves to "no instance row" (a plain SELECT
         # that matches nothing) ⇒ the parent-target matrix takes the
         # same "the parent row is gone" posture it took for None, with

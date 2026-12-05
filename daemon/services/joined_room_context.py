@@ -147,7 +147,7 @@ ARI_ROOM_JOIN_AGENT_IDS: frozenset[str] = frozenset({"ari"})
 SYSTEM_ROOM_LOCK_KEY = "ari-materialize:system"
 
 
-async def _ensure_global_system_room(room_service) -> dict | None:
+async def _ensure_global_system_room(room_service: Any) -> dict | None:
     """SYSTEM-LEVEL COMMISSION #2 — the ONE global system room.
 
     LOOKUP BY THE SENTINEL-ROOM PREDICATE (D-XR-15 / T1.8a): the
@@ -207,7 +207,7 @@ async def _ensure_global_system_room(room_service) -> dict | None:
     return created.get("room") if isinstance(created, dict) else None
 
 
-async def _reattempt_system_room_index(manager) -> dict | None:
+async def _reattempt_system_room_index(manager: Any) -> dict | None:
     """SYSTEM-LEVEL COMMISSION #2 (D2 / D-XR-14 (v)) — re-attempt the
     GUARDED creation of uq_chatrooms_system_kind_active at the end of a
     successful reconcile: the legacy rows are retired by then, so the
@@ -325,7 +325,7 @@ def _instance_status_for_rooms(repo: Any, instance_id: str) -> str | None:
 def _write_reconcile_disclosure_sync(
     manager: Any,
     instance_id: str,
-    disclosure: dict,
+    disclosure: dict[str, Any],
 ) -> None:
     """The durable write (SYNC — runs in ``asyncio.to_thread``).
 
@@ -375,7 +375,7 @@ async def _reconcile_legacy_per_tree_ari_rooms(
     room_service: Any,
     manager: Any,
     instance_id: str,
-) -> dict:
+) -> dict[str, Any]:
     """SYSTEM-LEVEL COMMISSION #2 §4 — one-time (idempotent) legacy
     reconcile. Retires per-tree ari_room rows and carries their LIVE
     Ari members into the global room.
@@ -1032,9 +1032,7 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
     if not room_id:
         _stamp_skip_reason = type(path1_exc).__name__ if path1_exc is not None else "Exception"
         await _asyncio.to_thread(_stamp_skip, manager, instance_id, _stamp_skip_reason)
-        import logging as _l
-
-        _l.getLogger(__name__).warning(
+        logger.warning(
             "ari-room auto-join outcome=skipped reason=%s room=None tree=%s instance=%s",
             _stamp_skip_reason,
             tree_root,
@@ -1127,9 +1125,7 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
                     instance_id,
                     type(exc).__name__,
                 )
-        import logging as _l
-
-        _l.getLogger(__name__).info(
+        logger.info(
             "ari-room auto-join outcome=joined reason=joined room=%s tree=%s instance=%s",
             room_id,
             tree_root,
@@ -1139,9 +1135,7 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
     except Exception as exc:
         cls = type(exc).__name__
         await _asyncio.to_thread(_stamp_skip, manager, instance_id, cls)
-        import logging as _l
-
-        _l.getLogger(__name__).warning(
+        logger.warning(
             "ari-room auto-join outcome=skipped reason=%s room=%s tree=%s instance=%s",
             cls,
             room_id,
@@ -1658,6 +1652,7 @@ __all__ = [
     "ARI_ROOM_NAME",
     "SYSTEM_ROOM_KIND_ARI",
     "SYSTEM_ROOM_TREE_SCOPE_ID",
+    "SYSTEM_ROOM_LOCK_KEY",
     "ARI_ROOM_JOIN_AGENT_IDS",
     "resolve_working_tags_enabled",
     "resolve_auto_join_enabled",
