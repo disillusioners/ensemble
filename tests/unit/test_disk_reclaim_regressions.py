@@ -391,6 +391,34 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
             assert decision.verdict == core.REFUSED_UNKNOWN
             assert decision.unknowns == ("ownership:unknown",)
 
+    def test_a_not_applicable_class_does_not_release_a_live_lanes_tree(self) -> None:
+        """THE JANITOR RULE, as a regression pin.
+
+        The fifth ownership verdict (``NOT_APPLICABLE`` — a class with no
+        lane-ownership concept at all) must NEVER release a tree a LIVE lane
+        owns: "the owner's lifecycle is the tap", and an owner lane's live
+        worktrees stay protected regardless of class match.  The Emperor's
+        rule is load-bearing, so it is pinned here, next to the trap it
+        belongs to.
+        """
+        path = self._paths()[0]
+        decision = core.decide_reclaim_eligibility(
+            path,
+            registration=core.resolve_registration(path, ()),
+            liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
+            ownership=core.evaluate_lane_ownership(
+                path,
+                self._ownership(),
+                census_complete=True,
+                ownership_applies=False,
+            ),
+            unpushed=self._hygiene()[0],
+            clean=True,
+        )
+        assert decision.reclaimable is False
+        assert decision.verdict == core.REFUSED
+        assert decision.blockers[0].startswith("ownership:OWNED_BY_LIVE_LANE")
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # FIXTURE 4 — the repo-global unpushed-count artifact
