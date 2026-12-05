@@ -136,7 +136,14 @@ PGDATA_DIR="$(mktemp -d /tmp/skill-revival-pg-XXXXXX)"
 PG_PORT="${SKILL_REVIVAL_PG_PORT:-54333}"
 SCRATCH_DB="ensemble_test"
 SCRATCH_USER="ensemble"
-SCRATCH_PASSWORD="ensemble_dev"
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here.
+# shellcheck source=/dev/null
+. "$REPO_ROOT/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || exit 78
+SCRATCH_PASSWORD="$PG_TEST_PASSWORD"
 
 cluster_cleanup() {
   if [ -n "${PGDATA_DIR:-}" ] && [ -d "$PGDATA_DIR/data" ]; then

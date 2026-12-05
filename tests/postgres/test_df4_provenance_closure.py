@@ -132,6 +132,8 @@ import daemon.repositories.source.models  # noqa: F401
 import daemon.repositories.task.models  # noqa: F401
 import daemon.repositories.view_passcodes.models  # noqa: F401
 
+from tests.helpers.pg_test_credentials import pg_test_password
+
 pytestmark = pytest.mark.postgres
 
 
@@ -200,16 +202,42 @@ CHILD_IID = "i-df4-child"
 TARGET_IID = "i-df4-target"
 
 
+class _PGSettings(dict):
+    """A settings mapping whose ``password`` entry resolves LAZILY.
+
+    The credential is only fetched when ``settings["password"]`` is
+    actually accessed (and the result is cached), so a caller that only
+    needs the non-secret fields (host/port/db/user) — such as the
+    collection-time fence in the ari-fallback pin — never demands the
+    credential and never raises. The fixture that reads
+    ``settings["password"]`` still surfaces the canonical RuntimeError
+    at setup when the var is unset.
+    """
+
+    def __missing__(self, key):
+        if key == "password":
+            value = pg_test_password()
+            self["password"] = value
+            return value
+        raise KeyError(key)
+
+
 def _pg_settings() -> dict[str, Any]:
     """The house ``PG_TEST_*`` settings (the same ones the ``pg_engine``
-    fixture reads — its URL is built at conftest import time)."""
-    return {
-        "host": os.environ.get("PG_TEST_HOST", "localhost"),
-        "port": int(os.environ.get("PG_TEST_PORT", "5432")),
-        "db": os.environ.get("PG_TEST_DB", "ensemble_test"),
-        "user": os.environ.get("PG_TEST_USER", "ensemble"),
-        "password": os.environ.get("PG_TEST_PASSWORD", "ensemble_dev"),
-    }
+    fixture reads — its URL is built at conftest import time).
+
+    The ``password`` entry is resolved LAZILY (see ``_PGSettings``) so
+    collection-time callers that only read the database name never
+    trigger the credential check.
+    """
+    return _PGSettings(
+        {
+            "host": os.environ.get("PG_TEST_HOST", "localhost"),
+            "port": int(os.environ.get("PG_TEST_PORT", "5432")),
+            "db": os.environ.get("PG_TEST_DB", "ensemble_test"),
+            "user": os.environ.get("PG_TEST_USER", "ensemble"),
+        }
+    )
 
 
 @pytest.fixture

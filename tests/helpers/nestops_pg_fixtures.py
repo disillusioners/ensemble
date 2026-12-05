@@ -65,6 +65,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
+from tests.helpers.pg_test_credentials import pg_test_dsn
+
 logger = logging.getLogger(__name__)
 
 
@@ -154,12 +156,19 @@ AMBIENT_POSTGRES: dict[str, str | None] = {
 PG_TEST_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 PG_TEST_PORT = os.environ.get("PG_TEST_PORT", "5432")
 PG_TEST_USER = os.environ.get("PG_TEST_USER", "ensemble")
-PG_TEST_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 
-_ADMIN_URL = (
-    f"postgresql+psycopg://{PG_TEST_USER}:{PG_TEST_PASSWORD}"
-    f"@{PG_TEST_HOST}:{PG_TEST_PORT}/postgres"
-)
+
+def _admin_url() -> str:
+    """The ADMIN engine URL — the password is read AT CALL TIME.
+
+    The canonical credential helper
+    (``tests/helpers/pg_test_credentials.py``) raises the canonical
+    RuntimeError when ``PG_TEST_PASSWORD`` is unset.  The caller must
+    read it OUTSIDE its own try/except: a missing password is a CONFIG
+    error, not "PG is unreachable", and it must never be swallowed into
+    a skip.
+    """
+    return pg_test_dsn("postgres", driver="postgresql+psycopg")
 
 #: Databases this module must NEVER touch (the DF-4 denylist, verbatim).
 FORBIDDEN_DATABASES = frozenset(
@@ -200,8 +209,11 @@ def probe_admin_engine() -> Engine | None:
     The caller skips loudly (``pytest.skip``) on ``None`` — CI portability
     (the canonical pattern from ``tests/helpers/checkpoint_prune_pg.py``).
     """
+    # Read the password BEFORE the try: an unset ``PG_TEST_PASSWORD`` is
+    # a CONFIG refusal (canonical RuntimeError), never a silent skip.
+    url = _admin_url()
     try:
-        engine = create_engine(_ADMIN_URL, pool_pre_ping=True, future=True)
+        engine = create_engine(url, pool_pre_ping=True, future=True)
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
         return engine

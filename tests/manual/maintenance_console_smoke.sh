@@ -9,6 +9,14 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here.
+# shellcheck source=/dev/null
+. "$REPO/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || exit 78
 PORT="${SMOKE_PORT:-8199}"
 SMOKE_DIR="$(mktemp -d /tmp/mc_smoke.XXXXXX)"
 DAEMON_PID=""
@@ -22,7 +30,7 @@ EXIT_CODE=0
 cleanup() {
   [ -n "$DAEMON_PID" ] && kill "$DAEMON_PID" 2>/dev/null
   wait "$DAEMON_PID" 2>/dev/null
-  [ -n "$DB_NAME" ] && cd "$REPO" && PGPASSWORD="${PGPASSWORD:-ensemble_dev}" \
+  [ -n "$DB_NAME" ] && cd "$REPO" && PGPASSWORD="${PGPASSWORD:-$PG_TEST_PASSWORD}" \
     psql -h "${PG_TEST_HOST:-localhost}" -p "${PG_TEST_PORT:-5432}" \
     -U "${PG_TEST_USER:-ensemble}" -d "${PG_TEST_DB:-ensemble_test}" \
     -c "DROP DATABASE IF EXISTS \"$DB_NAME\" WITH (FORCE)" >/dev/null 2>&1
@@ -33,13 +41,13 @@ trap cleanup EXIT
 # ── 1. disposable DB ───────────────────────────────────────────────────────────
 DB_NAME="ensemble_mc_smoke_$RANDOM$RANDOM"
 log "creating disposable DB $DB_NAME"
-PGPASSWORD="${PG_TEST_PASSWORD:-ensemble_dev}" psql -h "${PG_TEST_HOST:-localhost}" \
+PGPASSWORD="$PG_TEST_PASSWORD" psql -h "${PG_TEST_HOST:-localhost}" \
   -p "${PG_TEST_PORT:-5432}" -U "${PG_TEST_USER:-ensemble}" \
   -d "${PG_TEST_DB:-ensemble_test}" -c "CREATE DATABASE \"$DB_NAME\"" || {
     echo "cannot create disposable DB (PG test stack down?)"; exit 2; }
 
 DSN_HOST="${PG_TEST_HOST:-localhost}"; DSN_PORT="${PG_TEST_PORT:-5432}"
-DSN_USER="${PG_TEST_USER:-ensemble}"; DSN_PASS="${PG_TEST_PASSWORD:-ensemble_dev}"
+DSN_USER="${PG_TEST_USER:-ensemble}"; DSN_PASS="$PG_TEST_PASSWORD"
 
 # ── 2. seed a phantom running row pre-boot (boot-sweep proof) ─────────────────
 log "seeding phantom running row (boot-sweep witness)"

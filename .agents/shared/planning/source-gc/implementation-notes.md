@@ -115,7 +115,7 @@ against the throwaway `ensemble_test` DB at localhost:5432). Result:
   (`deleted=True`, `archived_config=True`, archive row landed).
 
 Executable command for the tester phase (no PG env vars set → skip):
-    PG_TEST_DB=ensemble_test PG_TEST_USER=ensemble PG_TEST_PASSWORD=ensemble_dev \\
+    PG_TEST_DB=ensemble_test PG_TEST_USER=ensemble PG_TEST_PASSWORD=ensemble_<dev> \\
       pytest tests/postgres/test_source_gc_lock_interleave_pg.py -m postgres \\
       -p no:cacheprovider -o addopts=
 

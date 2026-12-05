@@ -134,6 +134,66 @@ if [ -n "$LEAKED" ]; then
     exit 78  # EX_CONFIG — mirrors lib.sh exit-78 convention
 fi
 
+# 2b. LOUD PRE-FLIGHT for the PostgreSQL legs (2026-12-05).
+#
+#    The PG_TEST_* family is the SANCTIONED namespace the PG test harness
+#    reads (tests/postgres/conftest.py: PG_TEST_HOST/PORT/DB/USER/
+#    PASSWORD). It is deliberately NOT scrubbed above — scrubbing it would
+#    make every PG leg fail — and this script NEVER sets PG_TEST_PASSWORD:
+#    the runner has no credential source, and embedding a value here is
+#    exactly the violation this sweep removes.
+#
+#    The gap this closes: WITHOUT the var, a PG-leg invocation does not
+#    fail ONE clear way — dozens of legs each ERROR at setup with a wall
+#    of confusing failures, and the real cause (a missing env var) is
+#    invisible in the noise. So: when the requested invocation SELECTS a
+#    PostgreSQL leg (the `postgres` marker, or a path under
+#    tests/postgres/) and PG_TEST_PASSWORD is unset, print the ONE
+#    canonical message ONCE and exit 78 (EX_CONFIG — the convention this
+#    script already uses for its other refusals).
+#
+#    A plain non-PG pytest run with the var unset MUST still work exactly
+#    as before: the repo's default addopts already deselect the postgres
+#    marker (`-m 'not integration and not postgres and ...'`), so the
+#    pre-flight stays silent for it.
+#
+#    SELECTION DETECTION (deliberately conservative — a false refusal
+#    would break a working non-PG run):
+#      * any argument that is a path under tests/postgres/;
+#      * a marker expression (`-m <expr>` / `-m=<expr>`) that MENTIONS
+#        postgres and does not DESELECT it (`not postgres`).
+pg_leg_selected() {
+    local prev="" arg expr
+    for arg in "$@"; do
+        case "$arg" in
+            tests/postgres|tests/postgres/*)
+                return 0
+                ;;
+        esac
+        expr=""
+        if [ "$prev" = "-m" ]; then
+            expr="$arg"
+        else
+            case "$arg" in
+                -m=*) expr="${arg#-m=}" ;;
+            esac
+        fi
+        if [ -n "$expr" ]; then
+            case "$expr" in
+                *not*postgres*) : ;;
+                *postgres*) return 0 ;;
+            esac
+        fi
+        prev="$arg"
+    done
+    return 1
+}
+
+if [ -z "${PG_TEST_PASSWORD:-}" ] && pg_leg_selected "$@"; then
+    echo "PG_TEST_PASSWORD is not set — required to run the PostgreSQL legs (export the password for PG_TEST_USER; the SQLite legs run without it)" >&2
+    exit 78  # EX_CONFIG — mirrors lib.sh exit-78 convention
+fi
+
 # 3. Run the venv pytest with the supplied args. The cwd must stay
 #    inside the repo so pytest discovers pyproject.toml.
 cd "$(dirname "$0")/.."

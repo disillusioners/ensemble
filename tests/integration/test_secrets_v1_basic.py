@@ -69,6 +69,7 @@ from daemon.services.secret_service import (
     SecretNameConflictError,
     SecretService,
 )
+from tests.helpers.pg_test_credentials import pg_test_password
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -80,7 +81,6 @@ from daemon.services.secret_service import (
 _PG_HOST = os.environ.get("PG_TEST_HOST", "127.0.0.1")
 _PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-_PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 _PG_MAINT_DB = os.environ.get("PG_TEST_MAINT_DB", "ensemble_dev")
 _PG_SCRATCH_PREFIX = "ensemble_secrets_v1_test_"
 
@@ -109,7 +109,7 @@ def _pg_admin_engine():
     from sqlalchemy.exc import DBAPIError, OperationalError
 
     url = (
-        f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+        f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
         f"@{_PG_HOST}:{_PG_PORT}/{_PG_MAINT_DB}"
     )
     engine = create_engine(
@@ -169,7 +169,7 @@ def _postgres_scratch_engine() -> Iterator[Engine]:
         with admin.connect() as conn:
             conn.execute(text(f'CREATE DATABASE "{scratch_db}"'))
         scratch_url = (
-            f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+            f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
             f"@{_PG_HOST}:{_PG_PORT}/{scratch_db}"
         )
         engine = create_engine(scratch_url, pool_pre_ping=True)
@@ -818,7 +818,7 @@ class TestRealManagerNoKeyBootTolerance:
                 port=_PG_PORT,
                 db=pg_engine.url.database,
                 user=_PG_USER,
-                password=_PG_PASSWORD,
+                password=pg_test_password(),
             ),
         )
         manager = InstanceManager(

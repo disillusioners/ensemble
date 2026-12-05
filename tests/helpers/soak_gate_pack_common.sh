@@ -41,6 +41,10 @@
 SOAK_PACK_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export SOAK_PACK_REPO_ROOT
 
+# ── the canonical PostgreSQL credential helper (env-only; no default) ──
+# shellcheck source=/dev/null
+. "$SOAK_PACK_REPO_ROOT/tests/helpers/pg_test_credentials.sh"
+
 # ── the interpreter (never a bare ``python``) ────────────────────────
 if [ -x "$SOAK_PACK_REPO_ROOT/.venv/bin/python" ]; then
     SOAK_PACK_PYTHON="$SOAK_PACK_REPO_ROOT/.venv/bin/python"
@@ -132,7 +136,8 @@ soak_pack_scratch_db() {
     local host="${PG_TEST_HOST:-127.0.0.1}"
     local port="${PG_TEST_PORT:-5432}"
     local admin="${PG_TEST_USER:-ensemble}"
-    local admin_pw="${PG_TEST_PASSWORD:-ensemble_dev}"
+    local admin_pw
+    admin_pw="$(pg_test_password)" || exit 78
     local token role db pw
     token="$(date +%s)$$"
     role="soak_gate_${token}"
@@ -193,7 +198,11 @@ soak_pack_drop_scratch_db() {
     local host="${PG_TEST_HOST:-127.0.0.1}"
     local port="${PG_TEST_PORT:-5432}"
     local admin="${PG_TEST_USER:-ensemble}"
-    export PGPASSWORD="${PG_TEST_PASSWORD:-ensemble_dev}"
+    local admin_pw
+    # cleanup is best-effort: it never fails loudly and never re-prints
+    # the canonical message (the pack already reported it).
+    admin_pw="$(pg_test_password 2>/dev/null)" || admin_pw=""
+    export PGPASSWORD="$admin_pw"
     psql -h "$host" -p "$port" -U "$admin" -d postgres -q \
         -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${SOAK_PG_DB}' AND pid <> pg_backend_pid()" >/dev/null 2>&1
     psql -h "$host" -p "$port" -U "$admin" -d postgres -q \

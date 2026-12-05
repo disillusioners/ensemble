@@ -300,6 +300,8 @@ python -m pytest tests/ -v --tb=short
 ptw tests/ -v
 ```
 
+Scratch hygiene: every pytest session must run with a per-session `--basetemp` under a per-run root (the repo-root `conftest.py` pins this automatically for in-tree runs) — see [docs/development.md](docs/development.md), Running Tests → Scratch hygiene (mandatory).
+
 ### Frontend Development
 
 ```bash

@@ -23,7 +23,7 @@ Full feature testing warranted — cross-module feature addition (new services, 
 
 ### PostgreSQL Parity Results
 - Pack: `skill_evolution_pg_test` (test/pg_skill_schema_check.py)
-- Connection: postgresql+psycopg://ensemble:ensemble_dev@`<host>`:`<pg-port>`/ensemble_test
+- Connection: postgresql+psycopg://ensemble:ensemble_<dev>@`<host>`:`<pg-port>`/ensemble_test
 - RESULT: PASS — 5/5 checks in ~0.5s
   - ✅ Seed: 9 templates with correct auto_load values, project_id=NULL
   - ✅ Seed idempotency: re-run = unchanged 9, 0 new, 0 updated

@@ -53,6 +53,7 @@ from tests.helpers.checkpoint_prune_pg import (
     evict_langgraph_mocks,
     restore_langgraph_mocks,
 )
+from tests.helpers.pg_test_credentials import redact_pg_dsn
 from tests.helpers.maintenance_byte_pins import (
     _INCIDENT_EXPECTED_BYTES,
     _INT4_MAX,
@@ -61,7 +62,8 @@ from tests.helpers.maintenance_byte_pins import (
 
 # DSN hygiene (R-10): disposable DBs only — never the live prod DB.
 assert "ensemble_prod" not in ADMIN_DSN, (
-    f"PG_TEST_* misconfiguration: admin DSN targets ensemble_prod ({ADMIN_DSN})"
+    f"PG_TEST_* misconfiguration: admin DSN targets ensemble_prod "
+    f"({redact_pg_dsn(ADMIN_DSN)})"
 )
 
 SECTION_PREFIX = "/maintenance/checkpoint-cleanup"
@@ -125,7 +127,7 @@ async def _probe_pg_or_skip():
         await conn.close()
     except Exception as exc:  # noqa: BLE001
         pytest.skip(
-            f"SECTION-1 GATE SKIPPED — PostgreSQL not available at {ADMIN_DSN} "
+            f"SECTION-1 GATE SKIPPED — PostgreSQL not available at {redact_pg_dsn(ADMIN_DSN)} "
             f"({type(exc).__name__}: {exc}). Cases 44-50/56-64 REQUIRE real "
             "PG — a skip is NOT a pass; start PostgreSQL and re-run "
             "tests/integration/test_maintenance_checkpoint_cleanup_api.py."

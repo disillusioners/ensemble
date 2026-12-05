@@ -91,7 +91,26 @@ TEST_PG_HOST = os.environ.get("E2E_PG_HOST", "localhost")
 TEST_PG_PORT = int(os.environ.get("E2E_PG_PORT", "5432"))
 TEST_PG_DB = os.environ.get("E2E_PG_DB", "ensemble_test")
 TEST_PG_USER = os.environ.get("E2E_PG_USER", os.environ.get("USER", "ensemble"))
-TEST_PG_PASSWORD = os.environ.get("E2E_PG_PASSWORD", "")
+# PASSWORD RESOLUTION ORDER (2026-12-05): E2E_PG_PASSWORD → PG_TEST_PASSWORD
+# → POSTGRES_PASSWORD → "" (the pre-existing empty default).
+#
+# WHY: this leg resolves its password ONLY from E2E_PG_PASSWORD and
+# defaulted it to EMPTY, then OVERWRITES os.environ["POSTGRES_PASSWORD"]
+# with that value at IMPORT time — so the canonical PG_TEST_PASSWORD that
+# scripts/test-migration.sh exports never reached this leg's connection and
+# the leg could not authenticate (it skipped on auth). E2E_PG_PASSWORD
+# still WINS (the file's existing override contract is preserved); the
+# canonical var is honoured next; POSTGRES_PASSWORD is the last resort.
+#
+# There is deliberately NO committed fallback value: an empty default is
+# what this file has always had, and a hard-coded credential is exactly
+# what the credential-literal sweep removes.
+TEST_PG_PASSWORD = (
+    os.environ.get("E2E_PG_PASSWORD")
+    or os.environ.get("PG_TEST_PASSWORD")
+    or os.environ.get("POSTGRES_PASSWORD")
+    or ""
+)
 
 os.environ["POSTGRES_HOST"] = TEST_PG_HOST
 os.environ["POSTGRES_PORT"] = str(TEST_PG_PORT)

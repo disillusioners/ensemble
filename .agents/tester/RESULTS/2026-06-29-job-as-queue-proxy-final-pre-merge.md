@@ -101,7 +101,7 @@ On SQLite, `create_all()` creates tables from the model definition (so `status` 
 ### Command Used
 ```bash
 .venv/bin/python -m pytest tests/postgres/ -m postgres --override-ini="addopts=" --tb=short -q
-# DATABASE_URL=postgresql+psycopg://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test
+# DATABASE_URL=postgresql+psycopg://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test
 ```
 
 ---
@@ -187,5 +187,5 @@ Found at `daemon/repositories/job_queue/models.py:62`:
 ## Environment Notes
 - **Python:** `.venv/bin/python` (Python 3.13 with psycopg)
 - **PostgreSQL:** `ensemble_test` at `<host>:<pg-port>`
-- **DATABASE_URL:** `postgresql+psycopg://ensemble:ensemble_dev@<host>:<pg-port>/ensemble_test`
+- **DATABASE_URL:** `postgresql+psycopg://ensemble:ensemble_<dev>@<host>:<pg-port>/ensemble_test`
 - **PG test override:** `--override-ini="addopts="` (default addopts excludes `-m postgres`)

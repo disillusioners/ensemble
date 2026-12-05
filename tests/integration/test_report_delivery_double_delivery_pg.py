@@ -99,6 +99,7 @@ from daemon.services.child_reports import (
     _is_obligation_triple_integrity_error,
     ChildReportsService,
 )
+from tests.helpers.pg_test_credentials import pg_test_password, redact_pg_dsn
 
 # Opt into the ``tests/postgres/conftest.py`` autouse TRUNCATE fixture
 # so this file participates in the same PG session-scoped schema /
@@ -127,21 +128,32 @@ _PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 _PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-_PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
-_PG_URL = (
-    f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
-    f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}"
-)
+
+
+def _pg_url() -> str:
+    """The house PG_TEST_* DSN — the password comes from the canonical
+    helper (no committed default), resolved at the POINT OF USE so a
+    missing PG_TEST_PASSWORD surfaces at fixture setup, not at import.
+    """
+    return (
+        f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
+        f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}"
+    )
 
 
 def _probe_pg() -> Engine | None:
+    # Resolved OUTSIDE the try: a missing PG_TEST_PASSWORD must surface
+    # as the canonical RuntimeError, not be swallowed into a skip.
+    url = _pg_url()
     try:
-        eng = create_engine(_PG_URL, pool_pre_ping=True, future=True)
+        eng = create_engine(url, pool_pre_ping=True, future=True)
         with eng.connect() as conn:
             conn.execute(text("SELECT 1"))
         return eng
     except (OperationalError, DBAPIError, Exception) as exc:  # noqa: BLE001
-        logger.warning("PG probe failed at %s: %s", _PG_URL, exc)
+        logger.warning(
+            "PG probe failed at %s: %s", redact_pg_dsn(url), exc
+        )
         return None
 
 
@@ -170,7 +182,7 @@ def pg_engine_double_delivery():
     """
     eng = _probe_pg()
     if eng is None:
-        pytest.skip(f"PostgreSQL not available at {_PG_URL}")
+        pytest.skip(f"PostgreSQL not available at {redact_pg_dsn(_pg_url())}")
     SQLModel.metadata.drop_all(eng)
     SQLModel.metadata.create_all(eng)
     try:

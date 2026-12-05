@@ -84,12 +84,12 @@ Reason (precise): dev opendesign MCP row carries only `OD_DAEMON_URL`; `BYOK_BAS
 ## Environment Remediations (transparent, both gitignored dev artifacts, NOT committed)
 
 1. `rm <abs-path>/test_mcp_servers.db` — stale sqlite fixture (§5).
-2. `.env` + `data_dev/ensemble.json` POSTGRES_PASSWORD `testpw` → `ensemble_dev` (actual working credential for `ensemble` role; `testpw` failed auth → boot blocked; gitignored files). Known sharp edge: dev.sh `set -a; source .env` re-exports .env values over wrapper pre-sets — wrapper env overrides other than ENSEMBLE_SELF_ENV must be made IN .env. LESSONS entry written.
+2. `.env` + `data_dev/ensemble.json` POSTGRES_PASSWORD `testpw` → `ensemble_<dev>` (actual working credential for `ensemble` role; `testpw` failed auth → boot blocked; gitignored files). Known sharp edge: dev.sh `set -a; source .env` re-exports .env values over wrapper pre-sets — wrapper env overrides other than ENSEMBLE_SELF_ENV must be made IN .env. LESSONS entry written.
 
 ## Follow-ups (non-blocking, routed)
 
 - 🟠 **Test-debt**: `tests/unit/test_mcp_server_crud.py` CWD-relative file fixture (`sqlite:///test_mcp_servers.db`) → tmp_path/in-memory; re-stales on every mcp_servers schema migration (today's 16F family; QUARANTINE row added).
-- 🟢 Doc note: dev bootstrap password (`ensemble_dev` for `ensemble` role) belongs in README dev section; dev.sh `.env` re-export sharp edge noted.
+- 🟢 Doc note: dev bootstrap password (`ensemble_<dev>` for `ensemble` role) belongs in README dev section; dev.sh `.env` re-export sharp edge noted.
 - 🟢 OD live-lane full validation rides the post-promote commission (by design).
 
 ## Documentation Updated

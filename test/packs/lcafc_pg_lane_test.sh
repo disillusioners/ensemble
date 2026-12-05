@@ -41,6 +41,15 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+
+# ── the PostgreSQL credential: ENVIRONMENT-ONLY (no committed default) ──
+# The canonical helper is the ONE source of truth: it prints the one
+# canonical error message and returns 78 (EX_CONFIG) when PG_TEST_PASSWORD
+# is unset. There is NO fallback literal here.
+# shellcheck source=/dev/null
+. "$PROJECT_DIR/tests/helpers/pg_test_credentials.sh"
+PG_TEST_PASSWORD="$(pg_test_password)" || exit 78
+export PG_TEST_PASSWORD
 PG_BIN="/opt/homebrew/opt/postgresql@14/bin"
 
 ANCHOR_COMMIT="d5c50994c61ba6c0a762c9dd128d9aa5603eca2a"
@@ -244,7 +253,7 @@ timeout 280 env \
   PG_TEST_PORT="$PG_PORT" \
   PG_TEST_DB="$PG_DB" \
   PG_TEST_USER="$PG_USER" \
-  PG_TEST_PASSWORD=ensemble_dev \
+  PG_TEST_PASSWORD="$PG_TEST_PASSWORD" \
   uv run python -m pytest \
     tests/postgres/test_attestation_live_descendants_pg_lca.py \
     --override-ini="addopts=" \

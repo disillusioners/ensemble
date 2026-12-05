@@ -86,7 +86,13 @@ _PG_ENV_VARS = (
 
 
 def _test_pg_config() -> EnsembleConfig:
-    """Config pointing at a clearly-fake test coordinate (no connect)."""
+    """Config pointing at a clearly-fake test coordinate (no connect).
+
+    The coordinate is NEVER connected to, so the config carries NO
+    credential: the password is EMPTY — not a committed value and not
+    the environment's real one. A fake config must not demand that a
+    real credential exists.
+    """
     return EnsembleConfig(
         database="postgres",
         postgres=PostgresConfig(
@@ -94,7 +100,7 @@ def _test_pg_config() -> EnsembleConfig:
             port=15432,
             db="ensemble_test",
             user="ensemble",
-            password="ensemble_dev",
+            password="",
         ),
     )
 

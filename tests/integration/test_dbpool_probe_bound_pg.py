@@ -55,6 +55,7 @@ from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.pool import QueuePool
 
 from daemon.services.readiness import QUEUE_PROBE_TIMEOUT_S, make_queue_probe
+from tests.helpers.pg_test_credentials import pg_test_password, redact_pg_dsn
 
 pytestmark = [pytest.mark.integration]
 
@@ -65,11 +66,17 @@ _PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 _PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-_PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
-_PG_URL = (
-    f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
-    f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}"
-)
+
+
+def _pg_url() -> str:
+    """The house PG_TEST_* DSN — the password comes from the canonical
+    helper (no committed default), resolved at the POINT OF USE so a
+    missing PG_TEST_PASSWORD surfaces at fixture setup, not at import.
+    """
+    return (
+        f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
+        f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}"
+    )
 
 #: The probe engine's distinctive application_name — it binds the
 #: persistence census to the PROBE's backend row.
@@ -81,14 +88,19 @@ def pg_url() -> str:
     """The scratch PG URL — skip cleanly when PG is unreachable (never
     error). A skipped PG gate is a FAILING gate (the runner asserts
     zero skips)."""
+    # Resolved OUTSIDE the try: a missing PG_TEST_PASSWORD must surface
+    # as the canonical RuntimeError, not be swallowed into a skip.
+    url = _pg_url()
     try:
-        engine = create_engine(_PG_URL, pool_pre_ping=True, future=True)
+        engine = create_engine(url, pool_pre_ping=True, future=True)
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
         engine.dispose()
     except (OperationalError, DBAPIError, Exception) as exc:  # noqa: BLE001
-        pytest.skip(f"PostgreSQL not available at {_PG_URL}: {exc}")
-    return _PG_URL
+        pytest.skip(
+            f"PostgreSQL not available at {redact_pg_dsn(url)}: {exc}"
+        )
+    return url
 
 
 def _hold_lock_on_task(url: str, stop: threading.Event):

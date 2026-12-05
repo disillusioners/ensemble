@@ -17,7 +17,7 @@ PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")          # ← default target
 PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
+PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_<dev>")
 PG_URL = f"postgresql+psycopg://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DB}"
 ```
 
@@ -70,7 +70,7 @@ uv run pytest tests/test_settings_api.py -o addopts= -x -q --no-header \
   (session-scoped pg_engine fixture → setup ERROR → all 12 tests error)
 ```
 
-**Critical observation:** with `PG_TEST_*` unset, this run's DSN was `postgresql+psycopg://ensemble:ensemble_dev@localhost:5432/ensemble_test` — i.e. the module connected to **`ensemble_test`, not the pinned `ensemble_cpv2_test`**, proving (a) the pin is ignored by this fixture and (b) the connection itself SUCCEEDED: the default password `ensemble_dev` differs from the configured password in `data/ensemble.json` (verified by comparison, value not reproduced), yet no auth error occurred — local `pg_hba` therefore accepts it (trust), so the failure is inside the target database, not authentication.
+**Critical observation:** with `PG_TEST_*` unset, this run's DSN was `postgresql+psycopg://ensemble:ensemble_<dev>@localhost:5432/ensemble_test` — i.e. the module connected to **`ensemble_test`, not the pinned `ensemble_cpv2_test`**, proving (a) the pin is ignored by this fixture and (b) the connection itself SUCCEEDED: the default password `ensemble_<dev>` differs from the configured password in `data/ensemble.json` (verified by comparison, value not reproduced), yet no auth error occurred — local `pg_hba` therefore accepts it (trust), so the failure is inside the target database, not authentication.
 
 Count check: `pytest tests/test_settings_api.py --co -q -o addopts= -p no:cacheprovider` → **12 tests collected** — matches the failing family exactly.
 
@@ -99,7 +99,7 @@ Count check: `pytest tests/test_settings_api.py --co -q -o addopts= -p no:cachep
 
 **Replacement:**
 
-> (the `pg_engine` fixture builds its own DSN from `PG_TEST_*` env defaults — db `ensemble_test`, password `ensemble_dev` — and ignores `POSTGRES_URL`/`POSTGRES_DB`; the connected DB `ensemble_test` is missing its `public` schema, so the role-wide `search_path=public` resolves to nothing and unqualified `CREATE TABLE` fails with SQLSTATE 3F000. `ensemble_cpv2_test`'s `public` schema EXISTS and accepts DDL as role `ensemble` — probe-verified. Rider probe 2026-09-03: `phase0-rider-probe.md`)
+> (the `pg_engine` fixture builds its own DSN from `PG_TEST_*` env defaults — db `ensemble_test`, password `ensemble_<dev>` — and ignores `POSTGRES_URL`/`POSTGRES_DB`; the connected DB `ensemble_test` is missing its `public` schema, so the role-wide `search_path=public` resolves to nothing and unqualified `CREATE TABLE` fails with SQLSTATE 3F000. `ensemble_cpv2_test`'s `public` schema EXISTS and accepts DDL as role `ensemble` — probe-verified. Rider probe 2026-09-03: `phase0-rider-probe.md`)
 
 ### 5.2 `phase0-baseline.md` (~line 112, supporting bullet)
 

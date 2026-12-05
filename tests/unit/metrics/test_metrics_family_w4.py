@@ -56,6 +56,7 @@ from daemon.services.metrics_query.roster import (
 from daemon.services.metrics_query.wiring import adjudication, vocab, w4
 from daemon.services.metrics_query.wiring import sources as wiring_sources
 from daemon.services.metrics_query.wiring.registry import registered_family_metrics
+from tests.helpers.pg_test_credentials import pg_test_password
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -585,7 +586,7 @@ class TestThePublishLeg:
         host = os.environ.get("PG_TEST_HOST", "localhost")
         port = os.environ.get("PG_TEST_PORT", "5432")
         user = os.environ.get("PG_TEST_USER", "ensemble")
-        password = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
+        password = pg_test_password()
 
         if host not in {"localhost", "127.0.0.1", "::1"}:
             pytest.skip(

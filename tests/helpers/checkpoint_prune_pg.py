@@ -26,16 +26,69 @@ import os
 import sys
 import uuid
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
 import pytest
+
+from tests.helpers.pg_test_credentials import (
+    PG_TEST_PASSWORD_ENV,
+    pg_test_password,
+    redact_pg_dsn,
+)
 
 PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 PG_ADMIN_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 
-ADMIN_DSN = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_ADMIN_DB}"
+
+def _admin_dsn(password: str | None) -> str:
+    """The admin DSN — the PASSWORD component is present iff given.
+
+    There is NO committed default: the password comes from the canonical
+    credential helper (``tests/helpers/pg_test_credentials.py``).  The
+    userinfo is URL-quoted — a password containing ``@`` or ``:`` would
+    otherwise corrupt the DSN.
+    """
+    user = quote(PG_USER, safe="")
+    credentials = user if password is None else f"{user}:{quote(password, safe='')}"
+    return f"postgresql://{credentials}@{PG_HOST}:{PG_PORT}/{PG_ADMIN_DB}"
+
+
+def _current_admin_dsn() -> str:
+    """The admin DSN as it stands NOW (the password when it is exported)."""
+    return _admin_dsn(os.environ.get(PG_TEST_PASSWORD_ENV) or None)
+
+
+def _connect_dsn() -> str:
+    """The admin DSN for a CONNECT — the password is read HERE.
+
+    Raises the canonical RuntimeError when ``PG_TEST_PASSWORD`` is
+    unset: a missing password is a CONFIG refusal, never a silent
+    connect with no password.
+    """
+    return _admin_dsn(pg_test_password())
+
+
+def _scratch_dsn(db_name: str) -> str:
+    """The per-test disposable database DSN — the password is read HERE."""
+    user = quote(PG_USER, safe="")
+    password = quote(pg_test_password(), safe="")
+    return f"postgresql://{user}:{password}@{PG_HOST}:{PG_PORT}/{db_name}"
+
+
+def __getattr__(name: str) -> str:
+    """``ADMIN_DSN`` — resolved on access, never at import time.
+
+    The PASSWORD component is present iff ``PG_TEST_PASSWORD`` is
+    exported; the module stays IMPORTABLE without the variable (the
+    importers read the DSN's shape), while every CONNECT in this module
+    goes through :func:`_connect_dsn` and therefore fails LOUDLY with
+    the canonical message when the password is missing.
+    """
+    if name == "ADMIN_DSN":
+        return _current_admin_dsn()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # The langgraph module keys the root tests/conftest.py installs as mocks.
 LANGGRAPH_MOCK_KEYS = [
@@ -147,10 +200,16 @@ def restore_module_state(mod, snapshot: dict) -> None:
 
 
 def _pg_unavailable_skip(exc: Exception):
-    """Loud skip with the canonical unavailable reason (shared by both guards)."""
+    """Loud skip with the canonical unavailable reason (shared by both guards).
+
+    The DSN is REDACTED (password component masked): a skip reason lands
+    in CI output and in transcripts, and the DSN carries the operator's
+    REAL password now that the committed default is gone.
+    """
     pytest.skip(
         f"BLOCKING real-saver test SKIPPED: PostgreSQL not available at "
-        f"{ADMIN_DSN} ({type(exc).__name__}: {exc}). The C3 blob-prune "
+        f"{redact_pg_dsn(_current_admin_dsn())} "
+        f"({type(exc).__name__}: {exc}). The C3 blob-prune "
         "gate requires a real PostgreSQL backend — do NOT merge PR4 on "
         "a skip; start PG (docker compose test stack or local) and re-run."
     )
@@ -165,8 +224,13 @@ def require_postgres() -> None:
     """
     import asyncpg
 
+    # The password is read BEFORE the probe: an unset
+    # ``PG_TEST_PASSWORD`` is a CONFIG refusal (canonical RuntimeError),
+    # never a "PostgreSQL is unavailable" skip.
+    dsn = _connect_dsn()
+
     async def _probe() -> None:
-        conn = await asyncpg.connect(ADMIN_DSN, timeout=5)
+        conn = await asyncpg.connect(dsn, timeout=5)
         await conn.close()
 
     try:
@@ -190,8 +254,11 @@ async def require_postgres_async() -> None:
     """
     import asyncpg
 
+    # The password is read BEFORE the probe (see ``require_postgres``).
+    dsn = _connect_dsn()
+
     async def _probe() -> None:
-        conn = await asyncpg.connect(ADMIN_DSN, timeout=5)
+        conn = await asyncpg.connect(dsn, timeout=5)
         await conn.close()
 
     try:
@@ -204,20 +271,20 @@ async def create_disposable_db() -> tuple[str, str]:
     """Create a uniquely-named disposable database; return (name, dsn)."""
     import asyncpg
 
+    dsn = _connect_dsn()
     name = f"ensemble_blob_prune_{uuid.uuid4().hex[:12]}"
-    conn = await asyncpg.connect(ADMIN_DSN)
+    conn = await asyncpg.connect(dsn)
     try:
         await conn.execute(f'CREATE DATABASE "{name}"')
     finally:
         await conn.close()
-    dsn = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{name}"
-    return name, dsn
+    return name, _scratch_dsn(name)
 
 
 async def drop_database(name: str) -> None:
     import asyncpg
 
-    conn = await asyncpg.connect(ADMIN_DSN)
+    conn = await asyncpg.connect(_connect_dsn())
     try:
         await conn.execute(
             f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'

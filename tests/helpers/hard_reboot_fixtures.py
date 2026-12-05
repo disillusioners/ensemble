@@ -119,8 +119,18 @@ def no_pg_env(monkeypatch):
         monkeypatch.delenv(var, raising=False)
 
 
-def pg_config() -> EnsembleConfig:
-    """Config pointing at a clearly-fake test coordinate (no connect)."""
+def pg_config(password: str = "") -> EnsembleConfig:
+    """Config pointing at a clearly-fake test coordinate (no connect).
+
+    The PASSWORD is a PARAMETER whose default is EMPTY — no credential
+    is committed here, and this helper does NOT require
+    ``PG_TEST_PASSWORD``: the coordinate is fake (``127.0.0.1:15432``)
+    and nothing ever connects to it.  The REAL password always comes
+    from the environment one layer up — the factory and the boot
+    preflight resolve ``os.environ.get("POSTGRES_PASSWORD",
+    pg.password)``, so the ENV wins and this value is only the
+    fallback.  A caller that needs a specific password passes one.
+    """
     return EnsembleConfig(
         database="postgres",
         postgres=PostgresConfig(
@@ -128,7 +138,7 @@ def pg_config() -> EnsembleConfig:
             port=15432,
             db="ensemble_test",
             user="ensemble",
-            password="ensemble_dev",
+            password=password,
         ),
     )
 

@@ -81,6 +81,7 @@ from daemon.repositories.auth_session.models import (  # noqa: F401
 from daemon.repositories.mcp_kb_keys.models import McpKbKey  # noqa: F401
 from daemon.manager import InstanceManager  # existing-PG leg seam
 from daemon.migrations.runner import MigrationFile, MigrationRunner
+from tests.helpers.pg_test_credentials import pg_test_password
 
 # The migration under test — repo-relative resolution (NEVER a
 # HOME-derived path; tests/migration/… → parents[2] = repo root).
@@ -111,7 +112,6 @@ CREATE TABLE secrets_audit (
 _PG_HOST = os.environ.get("PG_TEST_HOST", "127.0.0.1")
 _PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-_PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
 _PG_MAINT_DB = os.environ.get("PG_TEST_MAINT_DB", "ensemble_dev")
 _PG_SCRATCH_PREFIX = "ensemble_p2_ctx_test_"
 
@@ -132,7 +132,7 @@ def _pg_admin_engine():
     from sqlalchemy.exc import DBAPIError, OperationalError
 
     url = (
-        f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+        f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
         f"@{_PG_HOST}:{_PG_PORT}/{_PG_MAINT_DB}"
     )
     engine = create_engine(url, isolation_level="AUTOCOMMIT", pool_pre_ping=True)
@@ -184,7 +184,7 @@ def _postgres_scratch_engine() -> Iterator[Engine]:
         with admin.connect() as conn:
             conn.execute(text(f'CREATE DATABASE "{scratch_db}"'))
         scratch_url = (
-            f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+            f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
             f"@{_PG_HOST}:{_PG_PORT}/{scratch_db}"
         )
         engine = create_engine(scratch_url, pool_pre_ping=True)
@@ -241,7 +241,7 @@ def _postgres_p1shape_scratch_engine() -> Iterator[Engine]:
         with admin.connect() as conn:
             conn.execute(text(f'CREATE DATABASE "{scratch_db}"'))
         scratch_url = (
-            f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
+            f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
             f"@{_PG_HOST}:{_PG_PORT}/{scratch_db}"
         )
         engine = create_engine(scratch_url, pool_pre_ping=True)

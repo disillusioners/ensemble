@@ -29,6 +29,6 @@ Replacement for dead tester 968f4659. Evidence root: `.agents/tester/RESULTS/202
 
 ## FINDINGS TO CARRY INTO THE REPORT
 1. **L5 base expectation NOT met** — gate-matrix §6 says the drive-outcome pin is RED at base; measured GREEN at base (0 failures from `test_stale_running_sweep_pins.py` in base.out). The pin's fixture (`_seed_shape_b`) does not carry the delivered-prior-report precondition, so the L5 pin does not discriminate base vs merge. `_patch_drive_seams` stubs only assistant-history seams (NOT the mint guard) ⇒ the pin is not hollow, it is non-discriminating.
-2. **L4 credential deviation** — the lane .env app role `ensemble_dev_app` has NO CREATE on `ensemble_test` / schema `public` ⇒ every `pg_engine` setup ERRORED (`no schema has been selected to create in`). The lane used the conftest's own defaults (`ensemble`/`ensemble_dev`), which is what every repo PG pack uses. Not a skip; an error; fixed by the credential swap.
+2. **L4 credential deviation** — the lane .env app role `ensemble_dev_app` has NO CREATE on `ensemble_test` / schema `public` ⇒ every `pg_engine` setup ERRORED (`no schema has been selected to create in`). The lane used the conftest's own defaults (`ensemble`/`ensemble_<dev>`), which is what every repo PG pack uses. Not a skip; an error; fixed by the credential swap.
 3. **M11 does not exist** — the commission says "B's M1–M11"; observability.md defines M1–M10 only. I ran 10/10 and flag the discrepancy.
 4. Predecessor left 3 registered scratch worktrees + 1 unregistered dir — all removed (recorded shas above).

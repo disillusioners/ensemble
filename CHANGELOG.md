@@ -5,6 +5,26 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.21] — 2026-12-05
+
+### Security — the committed dev credential literal is out of the public repo (lane `sonic/credential-literal-sweep`)
+
+- **The committed dev password literal is removed from the tracked tree.** The same token is ALSO the dev DATABASE name, so the sweep classified every occurrence by the GOVERNING NAME that carries it: 188 password-position sites across 122 files were redacted in place; the legitimate database-name, role-name and deny-list usages were left byte-identical. The scope is the WHOLE tracked tree with **no exclusion list** — an exclusion would protect nothing when the excluded files live in the same public repo — and the audit trail is preserved by masking the credential VALUE (verdicts, timestamps, command shapes and counts all survive).
+- **ONE canonical credential contract.** `tests/helpers/pg_test_credentials.py` and its shell twin expose exactly one env var (`PG_TEST_PASSWORD`), one error message (byte-identical across the two languages), one redaction helper and one mask. Every committed default in the tree now resolves through it; no fallback literal survives. The cross-tree import is explicit: `tests/` is a package at every level (pytest puts the repo root on `sys.path`), while `test/` is not and its two files pin the repo root first.
+- **A live credential that was committed in cleartext was redacted** (value-only, in place, three files). Its SHA-256 — not the value — is pinned in the regression gate, so the secret itself is never stored in the tracked tree. ROTATION is the Emperor's call and was deliberately NOT taken: the value is unchanged, it simply stops being committed.
+- **The exposure surface was re-examined, not just the committed sites.** This change alters what an exposure MEANS: a DSN printed to stdout/stderr, or passed as argv, used to expose a public dev literal and now exposes the operator's real password. Every such site was masked — 12 pack echoes, the conftest/helper log sites, the python skip reasons, and four packs that handed the DSN to a verifier as argv (world-readable via `ps`), now passed through the environment instead. The production-DB guards still inspect the UNREDACTED value, so no fence lost detection power.
+- **A REGRESSION GATE, registered in the pack registry.** `tests/unit/test_credential_literal_scan.py` scans the WHOLE tracked tree (enumerated with `git ls-files`, so an untracked file cannot influence the verdict) and classifies positionally. It assembles its own token from parts so it cannot flag itself, and carries positive controls for each credential shape (DSN-defaults tail, malformed userinfo, user/password pair, credential-headed value), negative controls for the false-positive traps (the sqlite file-path form, the bare `name@host` form) and for the legitimate database-name and role-name sites, plus the pinned-digest known-credential check. Registered as `credential_literal_scan_test`.
+- **Measured, by the gate's own census on the same instrument at both ends: 138 password-position hits in 87 files at the base → ZERO at the merged tip**, and the live credential value-exact 3 files → zero. An independent second classifier also reports zero.
+- **A pre-existing gap was closed:** the migration e2e leg resolved its password only from an env var that the stack never set, so it could not authenticate; it now honours the canonical credential.
+
+## [v0.32.20] — 2026-12-04
+
+### Fixed — pytest basetemp hygiene: the per-session scratch-root tap is closed at source (commission `pytest-basetemp-tap`)
+- **Every pytest session is pinned off the shared numbered-root path.** A new repo-root `conftest.py` pins each session's basetemp under a per-worktree `.pytest-scratch/` root with a per-session subdir; xdist workers inherit per-worker subdirs; an explicit `--basetemp`/`PYTEST_ADDOPTS` always wins. No session can mint `/tmp/pytest-of-<user>/pytest-N` any more.
+- **The two structural bypass sites are pinned explicitly** — `tests/test_upgrade_overhaul_all.sh` (`--noconftest`) and `scripts/conformance/run.sh` (`--confcutdir=tests/conformance`), each under its own per-run `mktemp -d` root.
+- **Bounded retention.** `scripts/pytest_scratch.py sweep` keeps the newest-3 dead + every live session dir (PID-aware via `/proc`; it never touches pytest's own numbered roots).
+- **Docs.** The scratch-hygiene rule is now in the three tester recipe bodies (`blast-radius-leg`, `whole-tree-base-proven-diff`, `regression-ab-partition-run`) and in the house pytest entry-point docs (`docs/development.md`, `README.md`).
+
 ## [v0.32.19] — 2026-12-04
 
 ### Fixed — ens_db_repair_execute pre-image capture, review finding 1 (re-dispatch #1; commission `fix1-ens-db-r2`, re-dispatch slot 1)

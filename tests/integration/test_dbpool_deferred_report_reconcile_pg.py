@@ -81,6 +81,7 @@ from daemon.repositories.report_injection.models import (
 )
 from daemon.repositories.task.models import Task, TaskStatus, TaskType
 from daemon.services import child_reports as child_reports_mod
+from tests.helpers.pg_test_credentials import pg_test_password, redact_pg_dsn
 
 pytestmark = [pytest.mark.integration]
 
@@ -91,22 +92,33 @@ _PG_HOST = os.environ.get("PG_TEST_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_TEST_PORT", "5432"))
 _PG_DB = os.environ.get("PG_TEST_DB", "ensemble_test")
 _PG_USER = os.environ.get("PG_TEST_USER", "ensemble")
-_PG_PASSWORD = os.environ.get("PG_TEST_PASSWORD", "ensemble_dev")
-_PG_URL = (
-    f"postgresql+psycopg://{_PG_USER}:{_PG_PASSWORD}"
-    f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}"
-)
+
+
+def _pg_url() -> str:
+    """The house PG_TEST_* DSN — the password comes from the canonical
+    helper (no committed default), resolved at the POINT OF USE so a
+    missing PG_TEST_PASSWORD surfaces at fixture setup, not at import.
+    """
+    return (
+        f"postgresql+psycopg://{_PG_USER}:{pg_test_password()}"
+        f"@{_PG_HOST}:{_PG_PORT}/{_PG_DB}"
+    )
 
 
 @pytest.fixture(scope="module")
 def pg_engine_module():
     """A module-scoped PG engine with the schema (drop → create)."""
+    # Resolved OUTSIDE the try: a missing PG_TEST_PASSWORD must surface
+    # as the canonical RuntimeError, not be swallowed into a skip.
+    url = _pg_url()
     try:
-        engine = create_engine(_PG_URL, pool_pre_ping=True, future=True)
+        engine = create_engine(url, pool_pre_ping=True, future=True)
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
     except (OperationalError, DBAPIError, Exception) as exc:  # noqa: BLE001
-        pytest.skip(f"PostgreSQL not available at {_PG_URL}: {exc}")
+        pytest.skip(
+            f"PostgreSQL not available at {redact_pg_dsn(url)}: {exc}"
+        )
     SQLModel.metadata.drop_all(engine)
     SQLModel.metadata.create_all(engine)
     try:
@@ -120,7 +132,7 @@ def pg_engine_module():
 def engine(pg_engine_module):
     """A per-test engine with the lane's pool shape + a clean schema."""
     eng = create_engine(
-        _PG_URL,
+        _pg_url(),
         poolclass=QueuePool,
         pool_size=5,
         max_overflow=10,
@@ -361,7 +373,7 @@ class TestF8bNoIdleInTransactionDuringTheFetch:
         # so the census's own connection is not a manager-pool slot and
         # its own backend state cannot pollute the count.
         census_engine = create_engine(
-            _PG_URL, pool_pre_ping=True, future=True
+            _pg_url(), pool_pre_ping=True, future=True
         )
         all_samples: list[tuple[bool, int, int]] = []
         stop = threading.Event()

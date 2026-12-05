@@ -4,7 +4,7 @@ seeded end-to-end.
 
 Runs under the postgres marker (``--override-ini="addopts=" -m
 postgres``), SERIAL-only under xdist, ``PG_TEST_*`` DSN (conftest
-defaults: localhost:5432/ensemble_test/ensemble/ensemble_dev — the
+defaults: localhost:5432/ensemble_test/ensemble/ensemble_<dev> — the
 conftest's own scratch-DB fence enforces the allowlist).
 
 Trigger-suite honesty (phase3-plan §7 risk note): the conftest's

@@ -148,7 +148,7 @@ Everything below is at HEAD and is the soak-gate lane's delivered, pin-protected
 **tests/postgres/conftest.py:**
 - Auto-applies the `postgres` marker to every test under `tests/postgres/` (:82-95) so `pytest -m postgres` selects them and the default addopts skips them.
 - **xdist guard: `PYTEST_XDIST_WORKER` set → every postgres test gets a skip marker** (:44-45, :94-95) → postgres tests are SERIAL-ONLY. Recommended form recorded at :39 and :86: `pytest tests/postgres/ --override-ini="addopts=" -m postgres`.
-- DSN defaults (:68-74): `PG_TEST_HOST=localhost`, `PG_TEST_PORT=5432`, `PG_TEST_DB=ensemble_test`, `PG_TEST_USER=ensemble`, `PG_TEST_PASSWORD=ensemble_dev` → `postgresql+psycopg://ensemble:ensemble_dev@localhost:5432/ensemble_test`.
+- DSN defaults (:68-74): `PG_TEST_HOST=localhost`, `PG_TEST_PORT=5432`, `PG_TEST_DB=ensemble_test`, `PG_TEST_USER=ensemble`, `PG_TEST_PASSWORD=ensemble_<dev>` → `postgresql+psycopg://ensemble:ensemble_<dev>@localhost:5432/ensemble_test`.
 - Session `pg_engine` fixture: skip-if-unreachable (:167-169), **`drop_all` BEFORE `create_all`** (:187-188, stale-schema F-1 fix), teardown `drop_all` + dispose (:191-195); autouse per-test `TRUNCATE ... RESTART IDENTITY CASCADE` (:240-258).
 
 **The soak lane's false-green lesson (recorded in their planning dir):**
