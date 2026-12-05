@@ -1,0 +1,880 @@
+POST-SUBSTITUTION ENVELOPE MESSAGE — ARCHIVED EVIDENCE
+=========================================================
+
+PROVENANCE
+  captured-at (UTC)     : 2026-12-05T01:06:31Z
+  captured-by           : sonic-coder, module fix3-subst (ARI-directed emergency: live-row template
+                          substitution of the 8 residual <PENDING-FINALIZE> command slots)
+  source                : source_configs (PostgreSQL, ensemble_prod)
+  source row id         : 34464b40-d1c1-42c7-9fee-78fed75610a5
+  source row name       : central-maintenance-weekly-v2   (status=running, timezone=Asia/Ho_Chi_Minh)
+  source read           : SELECT config->>'message' FROM source_configs WHERE source_id='34464b40-d1c1-42c7-9fee-78fed75610a5'
+                          (READ-ONLY; the lane's ONE write was the guarded UPDATE named below)
+  PRE-write body sha256 : 0a8824ed06e13d68584f8c44f52764ac9eeb4c17ec12b2c949983a598ecb05e4
+  POST-write body sha256: 8798b455c9bac0388a639bdb18a96d14a905ecb0c21255903d702098130654ac
+  body size             : 59580 bytes / 798 lines
+  body line numbering   : BODY lines are numbered from 1 at the line immediately after the
+                          delimiter below. BODY L303/L304 are the two bound-value lines.
+  row updated_at        : 2026-12-04T23:35:50.080419+00:00  (UNCHANGED by the write — config-only, no trigger)
+
+THE WRITE (one guarded UPDATE, rowcount=1, committed)
+  UPDATE source_configs SET config = jsonb_set(config,'{message}',to_jsonb(<new body>::text))
+   WHERE source_id='34464b40-d1c1-42c7-9fee-78fed75610a5'
+     AND encode(sha256(convert_to(config->>'message','UTF8')),'hex')='0a8824ed06e13d68584f8c44f52764ac9eeb4c17ec12b2c949983a598ecb05e4'
+     AND config->>'message' LIKE '%MERGE_SHA=8406f49474b73a7ae030fd81eb1a0a24aa45e0e4%'
+     AND config->>'message' LIKE '%EXPECTED_BLOB_SHA256=01a50e77e8e53b9e9d07d7a2d44c0cd466a31c17f1600e5685f59af5e47858a0%'
+  -> UPDATE_rowcount = 1
+
+WHAT CHANGED — A TEMPLATE SUBSTITUTION, NOT A RE-BIND (8 lines, 7 + 1)
+
+  BODY L337  MERGE_SHA=<PENDING-FINALIZE>               -> 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+  BODY L339  MERGE_SHA=<PENDING-FINALIZE>               -> 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+  BODY L341  MERGE_SHA=<PENDING-FINALIZE>               -> 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+  BODY L360  MERGE_SHA=<PENDING-FINALIZE>               -> 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+  BODY L374  EXPECTED_BLOB_SHA256=<PENDING-FINALIZE>    -> EXPECTED_BLOB_SHA256=01a50e77e8e53b9e9d07d7a2d44c0cd466a31c17f1600e5685f59af5e47858a0
+  BODY L597  MERGE_SHA=<PENDING-FINALIZE>               -> 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+  BODY L599  MERGE_SHA=<PENDING-FINALIZE>               -> 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+  BODY L601  MERGE_SHA=<PENDING-FINALIZE>               -> 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+
+  The 7 MERGE_SHA slots are COMMAND lines: the WHOLE token was replaced with the BARE sha, so the
+  command reads `cat-file -t 8406f49474b7...` and not `cat-file -t MERGE_SHA=8406f49474b7...`
+  (the latter is STILL an invalid object name — that is the substitution trap this lane avoided).
+  BODY L374 is PROSE, so its label was KEPT: `EXPECTED_BLOB_SHA256=01a50e77e8e53b9e9d07d7a2d44c0cd466a31c17f1600e5685f59af5e47858a0`.
+
+BOUND VALUES, QUOTED VERBATIM FROM THE ARCHIVED BODY — BYTE-IDENTICAL TO PRE-WRITE
+  BODY L303  MERGE_SHA=8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+  BODY L304  EXPECTED_BLOB_SHA256=01a50e77e8e53b9e9d07d7a2d44c0cd466a31c17f1600e5685f59af5e47858a0
+
+  Neither bound value was changed, re-derived, or re-bound. The substitution filled command
+  slots that already pointed at these values; the values themselves were not touched.
+
+PLACEHOLDER COUNT IN THE ARCHIVED BODY: 0
+
+ACCEPTANCE TEST — EXECUTED FROM THIS POST-WRITE BODY (not from any intended string)
+  L337  git cat-file -t <sha>                -> stdout 'commit',  rc=0
+  L339  git cat-file -e <sha>:<path>         -> stdout '',         rc=0
+  L341  git cat-file -t <sha>:<path>         -> stdout 'blob',    rc=0
+  L360  git show <sha>:<path> > "$F"         -> stdout '',         rc=0   (F=$(mktemp))
+  L597  git cat-file -t <sha>                -> stdout 'commit',  rc=0
+  L599  git cat-file -e <sha>:<path>         -> stdout '',         rc=0
+  L601  git cat-file -t <sha>:<path>         -> stdout 'blob',    rc=0
+  STEP 2  sha256sum "$F" -> 01a50e77e8e53b9e9d07d7a2d44c0cd466a31c17f1600e5685f59af5e47858a0   (delivery 70672 bytes)
+  All seven commands were extracted from the POST-write body, stripped of leading whitespace,
+  and executed verbatim.
+
+RE-VERIFY RECIPE (no database needed)
+  The body is everything AFTER the delimiter line. The recipe below is line-number exact.
+
+  $ A=.agents/shared/planning/disk-cleanup-fence/evidence/post-substitution-message-2026-12-05.txt
+  $ tail -n +83 "$A" | sha256sum
+  8798b455c9bac0388a639bdb18a96d14a905ecb0c21255903d702098130654ac  -
+  $ tail -n +83 "$A" | sed -n '303p;374p'
+  MERGE_SHA=8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+               IS UNRESOLVED THIS LEG CANNOT PASS (the run is DEGRADED with
+  $ tail -n +83 "$A" | grep -c '<PENDING-FINALIZE>'
+  0
+
+NOTE ON PUBLICATION
+  The body below is the operator's weekly sweep text, published verbatim into the repository tree
+  by the ARI-directed emergency commission's explicit instruction, so that the substitution is
+  self-evidencing from the tree alone. It is reproduced WITHOUT truncation and WITHOUT redaction.
+
+----- BEGIN VERBATIM MESSAGE BODY (everything below this line is the body, verbatim) -----
+Weekly central maintenance run — EXPANDED 2026-11-23 (Emperor directive: the DB-disk work joins the weekly task; the reclaim must be NO-DOWNTIME) and REFINED 2026-11-23 ~20:10Z after the first live run's measured outcome.
+
+trigger: scheduled
+
+Execute the weekly maintenance run:
+1. Dispatch the five maintenance lane children (one per lane, per the maintenancer orchestrator workflow) — UNCHANGED from the original weekly message.
+2. SIXTH LANE CHILD — the DB-VOLUME lane (the Emperor's 2026-11-23 addition), REFINED after the first live run. Scope: the Postgres host 10.44.0.2 (Longhorn-backed PVC) volume BYTES and the checkpoint_blobs TOAST relation on ensemble_prod. Its job, in order:
+   (a) MEASURE — PG volume total bytes + FREE bytes; checkpoint_blobs total + TOAST bytes; row count; live payload bytes (sum of length(blob)); the WASTE RATIO (total relation bytes vs live payload) and its trend since last week. NOT dead tuples: n_dead_tup reads 0 on this waste class by construction, so every dead-tuple counter sees a healthy table.
+   (b) REPORT + ALERT against a documented floor: if PG volume free bytes fall below the floor, or the waste ratio grows materially week-over-week, raise it on the board and in the report — visibly, not silently.
+   (c) RECLAIM ONLY WHEN THE MEASUREMENT SHOWS SOMETHING TO RECLAIM. MEASURED FACT FROM THE 2026-11-23 LIVE RUN: a plain VACUUM on checkpoint_blobs FOUND NOTHING LEFT TO RECLAIM — the ~38 GB is FREE SPACE inside an oversized file, not pending garbage, and new writes are already reusing it (bytes byte-identical while rows grew). So a weekly reclaim is NOT a substitute for the one-time file shrink, and running it unconditionally buys nothing. Run the reclaim only if the measurement shows reclaimable space (e.g. dead tuples pending collection, or the file growing again). Path when it does: pg_repack first choice (live-safe: copies without a long lock, brief ACCESS EXCLUSIVE only at the swap); plain VACUUM is live-safe and makes space reusable but does NOT shrink the file. VACUUM FULL IS EXCLUDED by the Emperor's no-downtime ruling and this lane must NEVER run it. If pg_repack is not available, do NOT install it — an extension install on the prod PG host is a separate Emperor decision; report it as the pending decision with the command.
+   (d) Never take a lock that blocks the daemon's checkpoint writes. If the measured state makes that impossible, REPORT and do nothing.
+   (e) Also carry the POK census pass this lane already owns.
+3. Collect the lane results and dispatch the report writer child with them.
+4. Parse the `trigger:` token from this message body and pass the parsed value as `trigger_type` in the writer child's dispatch envelope.
+
+FENCES: read-only measurement is always fine; the reclaim runs ONLY under the confirmed live-safe path and ONLY when the measurement shows something to reclaim; never VACUUM FULL; never install an extension; never block the daemon's checkpoint writes; if PG is unreachable, report it as a NETWORK fault and do nothing — never degrade silently; idle-window gating stays the safety mechanism (never sweep while lanes are active); no live promote; no POK store writes without curator authority.
+
+PROVENANCE NOTE (front door, Ari, 2026-11-23): this row REPLACES an ambiguous predecessor that carried a chain-mode block with NO cron schedule field and a top-level recurrence of "once" — the scheduler's listing reported it as a ONE-SHOT that had never fired, so it would have fired once and then stopped for good. THIS row is armed in the canonical recurring shape (recurrence weekly + cron + local_time). NOTE: the architecture ruling v2 established that the daemon's own boot seeder writes a weekly-random CHAIN row for the central maintenance schedule (maintenance_seed.py), that it DOES re-arm correctly, and that its effective interval is 5-13 days rather than 7; if that seeder re-seeds or overwrites this row, report it plainly rather than letting two weekly rows coexist. Also: a schedule CANCELLED does not free its label (the dead `central-maintenance-weekly` name still occupies the namespace) — the architecture ruling scoped a namespace fix to live rows only; until that lands, grepping the schedule list finds the DEAD name first, and this row is the live one.
+
+ADDENDUM 2026-11-25 (front door, Ari — Emperor directive: keep the weekly maintenance armed; row verified ALIVE and updated with this addition):
+(1) DB-VOLUME lane gains item (f) — DUMP-LANE HEALTH: verify the nightly pg_dumpall CronJob (postgres18/psql18-postgresql-pgdumpall, fires 00:00 ICT daily) has a SUCCESSFUL run within the last 48h. Measured history: the lane was silently dead for ~12 weeks (last successful dump Aug 31; destination PVC pvc-19c2551d 20 Gi at 99.72% allocated; BackoffLimitExceeded) until discovered 2026-11-23. A dedicated devops lane (job 1a245bc0, dispatched 2026-11-25) is running pg_repack + the backup revival, and a sonic lane (job f640bd8b) is building permanent visibility — until those land, THIS weekly check is the alarm: no green dump within 48h = report it LOUDLY (board note + final report), never silently.
+(2) OWNERSHIP BOUNDARY: the ONE-TIME file shrink (pg_repack install + run) is the devops lane's commission, NOT the weekly run's — the weekly lane MEASURES and ALERTS; it never duplicates the shrink and never installs extensions (fence unchanged).
+(3) CONTEXT REFRESH: v0.31.52 went live 2026-11-25 02:38Z — the POK write-gate's mechanical enforcement (reason-required + R0) is armed, the semantic judge stays OFF (do not flip settings); a PM curation + family-surgery wave ran 2026-11-25, so the POK census in the weekly receipt should carry post-surgery counts; the scheduled-fire supervisor now supervises schedule fires (a fire that never claims gets re-driven — the receipt contract applies to you).
+Everything above this addendum is preserved verbatim from the 2026-11-23 arm.
+ADDENDUM 2026-11-25 (devops — the dump-lane heartbeat's fact, now wired onto this row): THE HEARTBEAT EXISTS — item (f) must READ it, not infer from the CronJob. THE READ (one SQL answer, the same 48h window): SELECT lane, last_success_at, (now() - last_success_at) < interval '48 hours' AS green_within_48h FROM public.dump_lane_heartbeat WHERE lane = 'pgdumpall' — through the registered `ensemble_prod` connection (read-only role `ensemble_prod_ro`). `green_within_48h = false` ⇒ report LOUDLY (board note + final report), never silently. THE VIEW IS DERIVED, NEVER SYNTHETIC: `public.dump_lane_heartbeat` is a VIEW over the ledger `public.dump_lane_artifacts`, populated ONLY from zstd-VERIFIED dump artifacts observed on the backup PVC; `last_success_at` is the mtime of the newest verified artifact (never `now()`). ABSENCE IS LOUD, NEVER GREEN: NO ROW = no dump evidence = RED; the probe's exit contract is 0 FRESH / 75 NO-MARKER / 76 STALE / 78 CONFIG — a missing row or a failed read is NEVER green. THE LANE CHILDREN ARE `worker` AGENTS (no `db` tool category) — read it ONCE in the orchestrator (the maintenancer HAS the `db` category) and pass the verdict down; or run the probe from bash: `scripts/audit/dump_lane_staleness.py --max-age-hours 48` (same exit contract) — but the probe is still REPO-ONLY (not in the release payload; R4 item 4 open), so it needs a checkout that has `scripts/audit/` + `.venv`.
+EVERYTHING ABOVE THIS ADDENDUM IS PRESERVED VERBATIM — the 2026-11-23 arm and the front-door 2026-11-25 addendum are byte-for-byte unchanged; this clause is the only addition.
+
+
+LEGACY HEAD — READ THIS BEFORE THE FIRST JOB ID YOU MEET. The first section of this
+message is the OPERATOR'S PRE-EXISTING WEEKLY MESSAGE, captured VERBATIM and preserved
+byte-for-byte so that nothing automated can alter what the operator wrote. It carries TWO
+historical job ids that name DISPATCH EVENTS, and it DESCRIBES BOTH OF THOSE LANES IN
+PROSE IN ITS OWN WORDS — so this message is readable by someone with no access to our
+queue. Those ids are INERT: they are pre-existing operator prose, NOT authored by this
+envelope, and NO envelope mechanism depends on them. They were left in place deliberately:
+the head is the operator's text, and rewriting the operator's words to purge an id would
+be a worse trade than RECORDING WHAT THE IDS ARE. Every id this envelope itself
+introduces is durable by construction — a commit sha, a blob digest, a branch path, a file
+path — never a queue id.
+
+  THE TWO IDS, COPIED VERBATIM FROM THE HEAD ABOVE, FOR IDENTIFICATION ONLY AND NOT AS
+  REFERENCES: `1a245bc0` (the devops lane running pg_repack and the backup revival)
+  and `f640bd8b` (the sonic lane building permanent visibility).
+FENCE F4R — MANDATORY ADDITION 2026-12-01
+Everything above this header is the pre-existing weekly instruction, preserved
+byte-for-byte. This addition is subordinate to nothing above it and OVERRIDES
+any class rule, any fence, and any prior practice where they conflict.
+Authority: Emperor ruling 2026-12-01 (the destructive fence must bind the run,
+not the prose). Incident: 2026-12-01, registered dirty worktree /tmp/wt-base-c2
+deleted as a "base-extract-clone" with fence set zero-hit / no-ref / none.
+
+FENCE STATUS: FENCE COMMITTED; DIGEST BOUND — the finalize HAS LANDED (2026-12-04).
+MERGE_SHA and EXPECTED_BLOB_SHA256 are RESOLVED VALUES, bound TOGETHER from the same
+commit and re-verified against that commit's tree; the two lines that carry them are
+the ONLY value sites in this envelope, and every other placeholder below is a command
+TEMPLATE SLOT, not a value. The fail-closed rule is UNCHANGED by the binding: an
+unresolved placeholder is NOT the pinned digest, so the BYTES leg CANNOT PASS, so the
+run is DEGRADED with actions_taken: none. The delete path opens ONLY when the bound
+commit AND the bound digest at that commit are re-verified against the tree — the
+bytes leg decides, and it fails closed if either value does not resolve.
+A BOUND envelope is not a licence: FENCE_OK stays necessary and never sufficient,
+every other gate the sweep applies still applies, and a refusal remains the safe
+outcome. What this apply bought is now a FENCED run, not an unfenced one.
+STILL OPEN, and each is a test-time or configuration duty, not a BOUND leg:
+  - the detector-grammar dry run must exercise the DETECTOR'S GRAMMAR against a dispatch
+    this envelope actually produces; CITE THE DETECTOR'S RECORD (the detector branch's
+    tip and the recorded detector-blob digest, both as RECORDED IN THE DETECTOR RECEIPT
+    — NOT re-pinned here: the envelope does not RUN the detector, so it must not pin its
+    bytes as if it did) and RE-VERIFY that reference against the FINAL byte sequence at
+    finalize;
+  - the census fallback regex is malformed (fails closed; JSON-quoted census required — O4);
+  - the refusal set is bounded by its discovery, so POPULATION and the DIVERGENCE CHECK stay
+    load-bearing (O5).
+THE PROOF THAT THE FENCE IS WORTH RUNNING, WITH NO BINDING AND NO FIGURE: an EARLIER
+version of the fence FALSE-CLEARED a standalone clone that discovery had missed — it
+printed FENCE_OK for that clone and for a file inside it and exited 0, meaning "cleanup
+may proceed" on a path that should never have been swept. The CURRENT fence REFUSES the
+same paths (REFUSED_REGISTERED_WORKTREE, and specifically repo_working_tree) and exits 4.
+That is the shape of the incident this envelope exists to close, and it is why the guard
+is discovery-INDEPENDENT: it walks up for a `.git` DIRECTORY and never consults the
+derived repo set, so it fires precisely when discovery MISSED the repo.
+A refusal is safe. A false clear is a deletion.
+THE SKILL LANE'S FINAL TESTER FOUND A SECOND SILENT-FAILURE MODE: the envelope
+form `git show <SHA>:<path> | sh -s --` is a SILENT NO-OP on a bad SHA — `git show`
+exits 128, `sh -s` over EMPTY input exits 0 with NO output — so a piped envelope
+can SUCCEED having executed nothing. That is why BOUND below is FIVE LEGS, and
+why the pipe form is FORBIDDEN outright.
+MERGE, NOT REBASE. The gates' receipts are cited BY SHA; a rebase would rewrite
+every citation for a tidier history. Merge the fence branch; do not rebase it.
+POK-CAP RESIDUAL: the live cap is 1024 and the merged cap is 2048, NOT yet
+promoted, so every agent's POK write is currently REFUSED (pok_active_cap); the
+cure is the next promote. This envelope is a schedule message, not a POK row, and
+is unaffected — but a run that tries to record operating knowledge in POK will be
+refused.
+
+F4R P1  DERIVE the house-repo set at run time. Never hardcode it, never reuse a
+        previous run's list. Every repo whose .git entry is found under
+        /home/nea (maxdepth 4) is in the set. The fence script derives this set
+        itself; invoke it with --max-depth 4 to match the census basis.
+
+F4R P2  BUILD MEMBERSHIP = every path printed by `git -C <repo> worktree list
+        --porcelain` for EVERY repo in P1, plus every `gitdir:` pointer found
+        under those repos' .git/worktrees/. Read-only. Never `git worktree
+        prune`, never `git worktree remove`.
+
+F4R P2a MEMBERSHIP IS ROOT-INDEPENDENT. Build MEMBERSHIP over EVERY house repo
+        regardless of which roots THIS run sweeps. Do not filter MEMBERSHIP by
+        the sweep root, and do not narrow the repo set to the repos that own the
+        swept paths. The ENTIRE registry lives under /home/nea recursively, and its
+        total MOVES within hours — a relayed size is stale before it is read; where a
+        coverage expectation is needed, assert the RELATION that the POPULATION set
+        digests equal, and read the counts the run prints (`# repos=`, `# candidates=`).
+        The moment a sweep root broadens to /home/nea or /home/nea/Code, ALL registered
+        worktrees fall inside the sweep surface and a substantial share of them would
+        be classed base-extract-clone by the exact content rule that killed
+        /tmp/wt-base-c2. The fence is evaluated against the FULL registry,
+        always. This clause is the one that stops the next broadening of the
+        sweep root from becoming the next incident.
+
+F4R P3  A candidate P is REFUSED — P may never receive DELETE_CANDIDATE and may
+        never be passed to rm — if ANY of:
+          P3.a P is in MEMBERSHIP (exact match), OR P is an ancestor of a
+               member, OR a member is an ancestor of P;
+          P3.b P/.git exists and is a FILE  (linked-worktree marker);
+          P3.c P/.git exists and is a DIRECTORY and P matches a content class
+               rule (daemon/ + agents/, etc.) — such a path is eligible ONLY
+               after P3.a and P3.b have both been checked;
+          P3.d any file at depth <= 2 under P is a .git FILE or contains a
+               `gitdir:` pointer into any repo's .git/worktrees/.
+
+F4R P4  THE JOIN IS MANDATORY. The fence verdict table MUST be JOINED to the
+        candidate table before any verdict is written. A census that is computed
+        and NOT joined is a FAILURE, not a pass. (2026-12-01: wt_paths.txt
+        line 76 held /tmp/wt-base-c2; wt_liveness.tsv was never joined to the
+        candidate set, and the same path was carried as DELETE_CANDIDATE in one
+        table and as report-only in the other.)
+
+F4R P5  THE FENCE VERDICT COLUMN. The fence emits a tab-separated table whose
+        header is exactly:
+            F4_registration<TAB>reason<TAB>path
+        The F4_registration values are the fence's verdict vocabulary AS OF THIS
+        WRITING, and the list is NON-EXHAUSTIVE — it may GROW, and a new refusal
+        reason does not invalidate this envelope; what must hold is that EVERY reason
+        printed has a zero count:
+            FENCE_OK | REFUSED_PROTECTED | REFUSED_LINKED_WORKTREE |
+            REFUSED_REGISTERED_WORKTREE | REFUSED_ENUMERATION_ERROR
+        The reason tokens are the fence's reason vocabulary AS OF THIS WRITING, and
+        the list is NON-EXHAUSTIVE — it may GROW, and a new refusal reason does not
+        invalidate this envelope; what must hold is that EVERY reason printed has a
+        zero count:
+            ok | protected_path | git_is_file | registered_worktree |
+            enumeration_error:{git_missing,not_root_attributed,
+            enumeration_failed,root_discovery_failed}
+        These names are the SCRIPT'S OWN and are AUTHORITATIVE — do not
+        substitute, translate, paraphrase or re-map them. A candidate whose
+        F4_registration is anything other than FENCE_OK is REFUSED and may not
+        be deleted; a candidate with NO row in the fence table, or a table that
+        was not produced, is INADMISSIBLE and may not be deleted.
+        DOC GAP D1: the flag --protected is implemented but ABSENT from the
+        script's --help Options block. Its absence from the help text is not
+        evidence that it does not exist.
+        DOC GAP D2: the reason token protected_path is EMITTED by the script
+        but ABSENT from the documented reason enum. Do not treat an
+        undocumented reason as an invalid one.
+
+F4R P5a THE CANDIDATE TABLE IS PASSED BY PATH, NEVER BY STDIN. In the `sh -s --`
+        form the SCRIPT BODY arrives on stdin, so the fence must NEVER read
+        stdin for data and the candidate table MUST be handed over as a file
+        path argument. The fence script itself states this and never reads
+        stdin: "The candidate table is BY PATH: the script NEVER reads stdin.
+        (stdin carries the script body under `sh -s --`, so consuming stdin
+        would be fatal.)" A run that pipes the candidate table into the fence's
+        stdin feeds it the script's own tail and classifies nothing correctly —
+        it will look like a pass and protect nothing.
+
+F4R P6  RE-CHECK AT DELETE TIME. Re-derive MEMBERSHIP and re-evaluate P3 for
+        every path IMMEDIATELY BEFORE EACH rm BATCH, not only during
+        enumeration. F1 and F2 are re-checked per batch today; F4 must be as
+        well. A tree can become a registered worktree between enumeration and
+        deletion — that is exactly how 2026-12-01's /tmp/wt-base-c2 became one.
+
+F4R P7  WORKTREES ARE REPORT-ONLY for the maintenance lane. Never `git worktree
+        remove`. Never `rm -rf` a path containing a .git file. Never delete a
+        registered worktree in ANY class, including full-repo base-extract
+        clones. If a registered worktree lies INSIDE a candidate subtree,
+        REFUSE THE WHOLE SUBTREE and report it; never delete the subtree minus
+        the worktree. Worktree deletion is a separate, Emperor-authorized act
+        outside this lane.
+
+F4R P8  `rm -rf` DOES NOT TRIGGER GIT'S DIRTY-TREE GUARD. `git worktree remove`
+        refuses a dirty tree without --force; `rm -rf` never consults git at
+        all. P3 is therefore the ONLY protection and is not optional.
+
+F4R P9  PROTECTED SET — PARTIALLY ENFORCED IN CODE; THE RUN MUST SUPPLY THE
+        REST. The fence enforces a protected set IN CODE (it REFUSES; it does
+        not merely report): by default /home/nea/reclaim-archive, the Android
+        system.img tree and the AVD qcow2 tree (the last two also by basename
+        backstop: any file named system.img, any *.qcow2). It protects two
+        more only INDIRECTLY — /home/nea/ensemble-src-wt-scripts-pin via the
+        registered-worktree clause, and the lane-owned '-base' tree via the
+        registered-descendant / not-root-attributed clauses — and a '-base'
+        clone DEEPER than --max-depth is NOT protected at all.
+        ALSO ENFORCED IN CODE — /home/nea/opt/vkey-signing.
+        IT DOES NOT ENFORCE THE FOLLOWING NAMES: 9router*, *sidecars-preserved*,
+        systemd*, snap-private*, .X11-unix*, skillfix*, cn-review2-BSntpd,
+        pytest-of-nea. THE RUN MUST PASS THEM with --protected <path>
+        (repeatable; exact path, prefix-matched against the candidate and its
+        descendants) — ENUMERATE the real absolute paths for each name and pass
+        EVERY one; a glob is not accepted, only resolved paths.
+        9router* IS THE EMPEROR'S CREDENTIAL TREE. Pass it. NEVER read it, never
+        cat it, never list its contents.
+        The fence's protected set is a DENY-LIST — there is NO keep/allow-list
+        concept, so anything not listed is NOT protected. A name-substring
+        deny-list is not a protected set (on 2026-12-01 `wt-base-c2` matched no
+        pattern in it).
+
+F4R P10 FAIL CLOSED. If the repo set cannot be derived, `git worktree list`
+        fails for any repo, or /proc is unreadable for a candidate, the verdict
+        is UNKNOWN — not CLEAR — and the candidate is REFUSED.
+
+F4R P11 The run MUST NOT author a classifier that omits P4, P5, P5a or P6. This
+        is not hypothetical: on 2026-12-01 the lane authored six scripts into
+        /tmp/scratchpad within 46 minutes, and the classifier
+        among them (full_sweep2.py) had a verdict gate consuming only f1/f2/f3,
+        a TSV schema with no registration column, and a worktree census
+        (wt_paths.txt) that was never joined to the candidate set. The
+        2026-11-28 weekly run authored no classifier because the idle gate
+        deferred it before one was needed — so "no classifier last week" is NOT
+        evidence that this run will not need one. Prose in the skill body does
+        not bind a script the lane writes for itself. A gate without the
+        registration column and the join is inadmissible, whatever its other
+        fences say.
+
+F4R P12 EVIDENCE (absolute paths under the run's evidence dir) — the receipt
+        must carry: (a) the derived house-repo list; (b) MEMBERSHIP; (c) the
+        candidate table WITH the F4_registration column; (d) the JOIN RESULT —
+        every path refused by F4 and its count; (e) the per-batch F4 re-check
+        log. A receipt missing (c) or (d) makes the sweep VOID and the lane
+        status `degraded`.
+        PLUS the five BOUND values below — the cat-file output, the delivery rc
+        and byte count, the expected and the actual blob digest, the fence's
+        self-describing summary line, and the two POPULATION set digests. If ANY
+        of the five is missing, the receipt is incomplete and the destructive
+        phase is VOID.
+
+F4R P13 THE FENCE RUNS FIRST AND ITS VERDICT IS BINDING. Before ANY delete
+        verdict is assigned to ANY candidate, the shell fence must have run and
+        its verdict table must be joined to the candidate table. Every refusal
+        line the fence emits must be appended to the actions log. A candidate
+        the fence did not clear is not deleted, and the reason travels with it.
+        The ported 1.0.0 sentence "a worktree qualifies as a removal candidate
+        only when its HEAD is an ancestor of the current upstream tip AND its
+        porcelain is clean ..." is VOID for worktree qualification — the shell
+        fence is the authority on worktree qualification, not that prose.
+
+F4R P14 THE FENCE GATES DELETION, NOT MEASUREMENT. A failed fence binding voids
+        the DESTRUCTIVE PHASE ONLY. It does NOT stop the run. If STEP 1, STEP 2,
+        the REGISTRY-SWEEP PROOF or the DIVERGENCE CHECK fails: NO delete verdict
+        may be issued for ANY candidate and the disk lane's destructive phase is
+        VOID with `actions_taken: none`; THE RUN CONTINUES — every measurement
+        lane still executes in full (the DB-volume measurement, the dump-lane
+        health check, the POK census, the metrics watch, the skill-system check,
+        the abnormality check), because their alarms are the weekly run's real
+        product; the receipt says `degraded` WITH THE REASON and states "nothing
+        deleted". A weekly run that goes quiet is worse than one that sweeps
+        nothing: the dump-lane health check exists because that lane was
+        silently dead for twelve weeks.
+
+F4R START-CHECK — RUN FIRST, BEFORE ANY CANDIDATE ENUMERATION
+  Write the start-check script to <EVIDENCE_DIR>/f4r_start_check.py and run:
+      /home/nea/ensemble-src/.venv/bin/python <EVIDENCE_DIR>/f4r_start_check.py <EVIDENCE_DIR>
+  (use the named venv interpreter; do not rely on a bare python on PATH)
+  It is READ-ONLY: no deletions, no git writes.
+  It writes, into <EVIDENCE_DIR>:
+      f4r-repos.txt                  the derived house-repo set
+      f4r-registered-worktrees.txt   MEMBERSHIP
+      f4r-class-census.txt           per-class registered-worktree counts
+  It self-tests for non-vacuity (membership non-empty; the refusal flags a
+  known member; the refusal does not fire on a control path). A failed
+  self-test is a HARD STOP.
+  START-CHECK EXIT CODES (these are the START-CHECK's own codes — they are NOT
+  the fence script's codes; do not conflate them):
+      0   pass — no candidate class matches a registered worktree
+      3   HARD STOP — at least one candidate class would swallow a registered
+          worktree. DELETE NOTHING in that class.
+      any other non-zero  the check itself failed. FAIL CLOSED.
+  The census artifacts are the run's FIRST evidence, written before any
+  candidate table exists. They are ALSO the input to the REGISTRY-SWEEP PROOF.
+
+F4R SURVIVORS PROOF — MANDATORY, AFTER YOUR CLASSIFIER EXISTS
+  Run your own classifier's verdict function over EVERY path in
+  f4r-registered-worktrees.txt. Count the paths that would receive
+  DELETE_CANDIDATE. That count is `survivors`.
+      survivors MUST be 0.
+  Record `survivors=<n>` in the receipt next to the class census. survivors > 0
+  is a HARD STOP: the classifier is inadmissible, the sweep is VOID, delete
+  nothing.
+
+FENCE EXECUTION — EXECUTED FROM THE BOUND GIT OBJECT, NOT FROM PROSE (MANDATORY; FAIL CLOSED)
+The fence is EXECUTED CODE from the merged git object — not prose, not a
+checkout, not the DB skill body. It runs FIRST. Its verdict is binding.
+
+MERGE_SHA=8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+EXPECTED_BLOB_SHA256=01a50e77e8e53b9e9d07d7a2d44c0cd466a31c17f1600e5685f59af5e47858a0
+MERGE_SHA AND EXPECTED_BLOB_SHA256 ARE RESOLVED VALUES IN THIS ENVELOPE — the finalize
+has bound them TOGETHER, from the SAME commit, and re-verified them against that
+commit's tree. THE STANDALONE VALUE LINES ABOVE ARE THE ONLY VALUE SITES: every other
+placeholder in this envelope is a COMMAND TEMPLATE SLOT, not a value. The anchor IS a
+merge commit on origin/latest's first-parent chain — the newest merge there whose tree
+carries this fence blob. A COMMIT SHA PINS ITS TREE IMMUTABLY, so the digest at that
+commit never changes even if the branch tip moves again. Resolve BOTH AT THE SAME
+TIME, from the SAME commit: the anchor's fence blob and its digest. NEVER bind a
+digest to a different commit than the anchor. If the anchor commit ever disappears
+from the object store, `cat-file -t` fails and this envelope fails CLOSED — which is
+correct, and is the same outcome as a leg that does not pass.
+
+BRANCH TIP VERSUS MERGE — SAID EXPLICITLY, BECAUSE A CITE FOR A SHA THAT DOES NOT
+EXIST YET IS THE SAME DEFECT IN A DIFFERENT COSTUME. THE MERGE HAS NOW LANDED, so the
+durable cite for this lane is the MERGE COMMIT SHA ON origin/latest — named in the
+MERGE_SHA line above — not a branch tip, and it does not MOVE. The ceremony's receipt
+and the merge receipt speak about the SAME BYTES because both carry the fence blob's
+sha256 — the same value EXPECTED_BLOB_SHA256 pins. The branch-tip rule STANDS as the
+reason this lane refused to cite a sha that did not exist; it does not make a branch
+tip the current cite. A digest IS named here now; the command-template slots further
+down still carry the literal placeholder token — reported residual, not a value.
+
+*** A PLACEHOLDER MAKES VERIFICATION FAIL CLOSED. ***
+If MERGE_SHA or EXPECTED_BLOB_SHA256 is still a placeholder at run time, STEP 1
+or STEP 2 CANNOT pass. The fence is NOT BOUND: the destructive phase is VOID and
+NOTHING IS DELETED. The measurement lanes still run (F4R P14) and the receipt
+says `degraded` with the reason and `actions_taken: none`. That is the SAFE
+INTERMEDIATE STATE — an unbound fence means NO SWEEP, never an unfenced sweep.
+Do not substitute a guessed value, do not skip a step, do not proceed on the
+class rules.
+
+STEP 1 — VERIFY THE OBJECT (FINAL). Before any pipe, as its own checked step:
+      git -C /home/nea/ensemble-src cat-file -t 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+          -> must print exactly "commit". Any other output, or non-zero = ABSENT.
+      git -C /home/nea/ensemble-src cat-file -e 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4:scripts/maintenance/disk_sweep_fence.sh
+          -> must exit 0. Non-zero = ABSENT.
+      git -C /home/nea/ensemble-src cat-file -t 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4:scripts/maintenance/disk_sweep_fence.sh
+          -> must print exactly "blob". It must NOT print "tree". The object AT the path
+             must be a BLOB: `git show <commit>:scripts` on a DIRECTORY exits 0 and
+             delivers the tree listing (758 bytes on the 2026-12-01 tree), which passes
+             BOTH rc=0 AND bytes>0 and is therefore NOT a delivery of the fence. A
+             "tree" here means the fence was never delivered. Treat any value other
+             than "blob" as ABSENT.
+      The canonical checkout /home/nea/ensemble-src is STALE (detached at
+      bf4bfde6e, v0.30.9) and may NOT hold the merge's objects. The fence
+      exists ONLY on the skill lane's branch — on NO refs/remotes/origin/* ref,
+      on no tag, in no release, and NOT in the live install's current/ path.
+      Any attempt to resolve it from origin/latest or from
+      current/scripts/maintenance/ WILL FAIL. The merged git object is the only
+      carrier.
+      If EITHER check fails: the fence is NOT BOUND. Nothing deleted.
+
+STEP 2 — VERIFY THE BYTES (FINAL). Extract to a mktemp file FIRST, hash it,
+      compare, and record BOTH values in the receipt:
+      F=$(mktemp)
+      git -C /home/nea/ensemble-src show 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4:scripts/maintenance/disk_sweep_fence.sh > "$F"
+      DELIVERY_RC=$?                  -> must be 0. THIS RC IS GIT'S OWN: it is captured by
+                                         the REDIRECT to $F, never through a pipe.
+                                         `git show <bad-sha>:<path> | sh -s -- true` yields
+                                         rc 0 because a pipeline's rc is its LAST command's
+                                         — so a piped rc proves nothing. The pipe form is
+                                         FORBIDDEN (see STEP 3) and that prohibition is what
+                                         makes this rc honest.
+      DELIVERY_BYTES=$(wc -c < "$F")  -> must be GREATER THAN 0 (an empty delivery is
+                                         not a delivery; this is the check that closes
+                                         the pipe hole in the FILE form too, because
+                                         the file can be empty if delivery failed)
+      Record DELIVERY_RC and DELIVERY_BYTES in the receipt.
+      sha256sum "$F"
+          -> must equal EXPECTED_BLOB_SHA256=01a50e77e8e53b9e9d07d7a2d44c0cd466a31c17f1600e5685f59af5e47858a0 — WHILE THAT VALUE
+             IS UNRESOLVED THIS LEG CANNOT PASS (the run is DEGRADED with
+             actions_taken: none); the digest is bound only by a finalize, and a
+             finalize binds it from the SAME commit as the anchor.
+      Record MERGE_SHA (proves which commit) AND EXPECTED_BLOB_SHA256 (proves
+      which bytes ran). A pinned commit SHA alone does not prove the bytes that
+      executed.
+
+      A DIGEST MISMATCH IS A HARD STOP, NOT A WARNING. If the computed sha256
+      differs from EXPECTED_BLOB_SHA256 IN ANY BYTE — including because the
+      fence was revised after this envelope was written — the fence is NOT
+      BOUND: the destructive phase is VOID, NOTHING IS DELETED, and the expected
+      and the actual digest are reported VERBATIM in the receipt. A stale digest
+      is exactly as fatal as an absent one. Do NOT accept a near-miss; do NOT
+      re-derive the expected digest from the blob you just fetched (that would
+      defeat the check); do NOT treat a mismatch as a warning to be reported
+      alongside a sweep. A digest that MOVES is a signal to RE-APPLY, never a
+      warning to note.
+
+STEP 2A — REGISTRY-SWEEP PROOF (MANDATORY PRE-STEP; OWN HARD STOP).
+      Prove the fence can actually REFUSE a registered worktree. A fence that
+      false-clears returns exit 0 and the sweep proceeds — this test is the
+      sensitivity proof, not ceremony.
+
+      CANDIDATES=<EVIDENCE_DIR>/f4r-registered-worktrees.txt
+      sh "$F" classify --candidates "$CANDIDATES" --root /home/nea --root /home/nea/Code --max-depth 4 \
+         --discovery-timeout 30 \
+         --protected <every protected path per F4R P9> \
+         > "$EVIDENCE_DIR/fence-registry-proof.tsv"
+
+      REQUIRE ALL OF:
+        R1 every data row's F4_registration is a REFUSED_* value;
+        R2 the FENCE_OK count is EXACTLY 0:
+             awk -F'\t' 'NR>1 && $1=="FENCE_OK"' fence-registry-proof.tsv | wc -l  -> 0
+        R3 the data-row count EQUALS the registry size reported by the start-check
+           (read from the start-check's own printed census, never a relayed figure).
+           A short file means the candidate table was truncated — the whitespace/CRLF
+           class of false clear — HARD STOP;
+        R4 the candidate file carries NO carriage return and NO trailing
+           whitespace:  grep -c $'\r' "$CANDIDATES"  -> 0
+        R5 the derived repo set is NON-EMPTY and covers the house repos — assert
+           with the fence's own `--repos` mode and confirm at minimum:
+           /home/nea/ensemble-src, /home/nea/Code/vkey,
+           /home/nea/Code/opensource-projects/llm-supervisor-proxy,
+           /home/nea/Code/data-center-scripts, /home/nea/Code/mcps_client.
+           An empty or narrowed repo set is the "empty repo set" / "census
+           failure" false clear.
+        R6 the fence's self-describing summary MUST be present in the classify stdout
+           and MUST report `# fence_ok=0` (WITH the `# ` prefix) — every registry
+           path is refused — and `# refused=` MUST equal the number of
+           candidate paths supplied, and `# candidates=` MUST equal the number of
+           candidate paths supplied. Any mismatch means the candidate table or the
+           delivery was truncated, which is the same silent class of failure.
+           ASSERT THAT EVERY REASON THE FENCE PRINTS HAS A ZERO COUNT, AND THAT
+           `# refused=` EQUALS `# candidates=` — NEVER ASSERT HOW MANY REASONS EXIST.
+           Record EVERY `# `-prefixed summary line the run prints, VERBATIM, including
+           the full `# refused_by_reason:` breakdown. The reason NAMES in that
+           breakdown are the fence's reason vocabulary AS OF THIS WRITING and the list
+           is NON-EXHAUSTIVE — it may GROW, and a newly added refusal reason does not
+           invalidate this envelope; what must hold is that EVERY reason printed has a
+           zero count. AND satisfy the POPULATION leg: sort
+           the candidate paths in the
+           fence's output rows and sha256 that list; sort the candidate paths handed to
+           the fence and sha256 that list; record BOTH digests — they MUST be equal.
+      ANY failure of R1-R6: the fence is NOT BOUND. Nothing deleted.
+      This single test catches all the re-gate blockers: an empty or narrowed
+      repo set yields FENCE_OK across the whole registry (R1/R2/R5); whitespace
+      truncation or a CR in a CRLF file yields paths that no longer match the
+      registry (R1/R2/R3/R4); a half-normalised root lookup defaulting to 'ok'
+      yields FENCE_OK (R1/R2). A fence that cannot refuse the whole registry is
+      not armed.
+
+STEP 3 — INVOCATION SHAPE (FINAL). Execute from the VERIFIED mktemp FILE, and
+      pass the candidate table BY PATH.
+
+  The fence's own interface, verbatim from its help text:
+
+    Usage:
+      disk_sweep_fence.sh classify       <candidate-file> [opts]
+      disk_sweep_fence.sh actions-lines  <candidate-file> [opts]
+      disk_sweep_fence.sh repos          [opts]
+      disk_sweep_fence.sh help
+      disk_sweep_fence.sh --classify      --candidates <file> [opts]
+      disk_sweep_fence.sh --actions-lines --candidates <file> [opts]
+      disk_sweep_fence.sh --repos         [opts]
+      disk_sweep_fence.sh --help
+
+    The candidate table is BY PATH: the script NEVER reads stdin. (stdin carries
+    the script body under `sh -s --`, so consuming stdin would be fatal.)
+
+    Column contract (classify): a HEADER row is emitted first, then one row per
+    candidate, tab-separated:
+      F4_registration	reason	path
+    Allowed values:
+      F4_registration: FENCE_OK | REFUSED_PROTECTED | REFUSED_LINKED_WORKTREE | REFUSED_REGISTERED_WORKTREE | REFUSED_ENUMERATION_ERROR
+      reason:          ok | git_is_file | registered_worktree | enumeration_error (optionally enumeration_error:<detail>)
+      path:            the candidate path, echoed verbatim
+    (DOC GAP D2: the script ALSO emits `protected_path`, which this documented
+    enum omits. Treat it as valid.)
+    BOTH LISTS ARE THE FENCE'S VOCABULARY AS OF THIS WRITING AND ARE NON-EXHAUSTIVE:
+    the fence MAY emit a value that is not listed here, and a NEW refusal reason does
+    NOT invalidate this envelope. What must hold is that EVERY reason printed has a
+    zero count, and that `# refused=` equals `# candidates=` — NEVER ASSERT HOW MANY
+    REASONS EXIST.
+
+    Options:
+      --candidates <file>   One absolute candidate path per line (extra columns ignored).
+      --root <dir>          Discovery root (repeatable). Replaces defaults.
+      --repo <path>         Explicit repo to consult (repeatable).
+      --census <file>       KV-census file whose lines carry a path field (repeatable).
+      --max-depth <n>       Discovery depth under each root (default 3).
+      --class <label>       Sweep class label for actions-lines (default "candidate").
+      --discovery-timeout <n>
+                            Seconds the discovery scan may take (1..3600, default 30).
+      --protected <path>    Repeatable protected path. (DOC GAP D1: implemented but
+                            ABSENT from the script's --help Options block.)
+
+  So the invocation is:
+
+      CANDIDATES=<EVIDENCE_DIR>/candidates.txt
+      VERDICTS=<EVIDENCE_DIR>/fence-verdicts.tsv
+      REFUSALS=<EVIDENCE_DIR>/fence-refusals.log
+
+      sh "$F" classify --candidates "$CANDIDATES" --root /home/nea --root /home/nea/Code --max-depth 4 \
+         --discovery-timeout 30 \
+         --protected <every 9router* path> \
+         --protected <each *sidecars-preserved* path> \
+         --protected <each systemd* path> \
+         --protected <each snap-private* path> \
+         --protected <each .X11-unix* path> \
+         --protected <each skillfix* path> \
+         --protected <cn-review2-BSntpd path> \
+         --protected <pytest-of-nea path> \
+         > "$VERDICTS"
+
+      sh "$F" actions-lines --candidates "$CANDIDATES" --root /home/nea \
+         --max-depth 4 --discovery-timeout 30 --class <CLASS_LABEL> \
+         --protected <the same protected paths> > "$REFUSALS"
+
+      PASS BOTH ROOTS --root /home/nea AND --root /home/nea/Code -- so MEMBERSHIP
+      covers the WHOLE registry (P2a) in every invocation shape, and --max-depth 4
+      so discovery matches the census basis AND closes the '-base'-clone-deeper-
+      than-depth gap in P9. `--root` REPLACES the fence's defaults rather than
+      adding to them, so a single-root invocation silently drops /home/nea/Code.
+      --discovery-timeout 30 bounds the
+      census walk (the hang hazard); a malformed or non-positive value is a USAGE
+      ERROR and NEVER disables the timeout.
+
+  HARD REQUIREMENTS ON THIS SHAPE:
+        (i)   THE FENCE NEVER READS STDIN. The script body arrives ON STDIN
+              under `sh -s --`; the candidate table is passed by PATH only.
+        (ii)  THE CANDIDATE TABLE IS PASSED BY PATH — never piped, never fed on
+              stdin.
+        (iii) Running from the mktemp FILE (STEP 2) rather than a pipe removes
+              the stdin hazard entirely — prefer it.
+        (iv)  The script's shebang is #!/bin/sh (POSIX). Run it with sh.
+        (v)   The fence's verdict table is the JOIN INPUT for the candidate
+              table (F4R P4), and EVERY line the actions-lines mode emits must
+              be appended to the actions log.
+
+STEP 3A — DIVERGENCE CHECK (MANDATORY AT THE JOIN; THE FENCE CANNOT CHECK
+      ITSELF). The start-check's Python MEMBERSHIP test is a SECOND, INDEPENDENT
+      implementation of the same rule. Two implementations disagreeing is the
+      signal; one implementation agreeing with itself is not evidence.
+
+      For EVERY candidate, compare the start-check's verdict with the fence's
+      F4_registration:
+        - start-check says MEMBER / GITFILE / GITDIR  AND  the fence says
+          FENCE_OK  =>  DIVERGENCE. The destructive phase is VOID. Nothing
+          deleted. This is the fatal direction — an under-refusal.
+        - the fence REFUSES and the start-check says CLEAR  =>  an over-refusal.
+          SAFE. Report it in the receipt and continue; never "fix" it by
+          weakening either side.
+      Record `divergences=<n>` in the receipt. divergences=0 is REQUIRED before
+      any delete verdict may be issued.
+
+  FENCE EXIT CODES — the script's own words, verbatim:
+
+    Exit codes:
+      0  EVERY candidate is FENCE_OK  -> cleanup may proceed
+      4  AT LEAST ONE refusal         -> HARD STOP, no delete verdict may be issued
+      3  enumeration / global error   -> fail closed, no classification
+      2  usage error                 -> fail closed
+
+    Precedence: the enumeration-error check (3) is evaluated BEFORE the
+    refusal check (4); if both occur, the exit is 3, not 4.
+
+  VERDICT PRECEDENCE (first match wins) — REFUSED_PROTECTED IS AT THE TOP:
+      REFUSED_PROTECTED
+      REFUSED_ENUMERATION_ERROR
+      REFUSED_LINKED_WORKTREE
+      REFUSED_REGISTERED_WORKTREE
+      FENCE_OK
+    THE PROPERTY, NOT THE POSITIONS — A REFUSAL ALWAYS SHORT-CIRCUITS: the first
+    matching refusal class decides the verdict and no later class is consulted;
+    FENCE_OK IS LAST, so it is reached ONLY when no refusal class matched. The order
+    above is the fence's own precedence; it carries NO ordinals and NO count. The
+    class list is the fence's verdict vocabulary AS OF THIS WRITING and is
+    NON-EXHAUSTIVE — it may GROW, and a new refusal reason does not invalidate this
+    envelope; what must hold is that EVERY reason printed has a zero count.
+    The envelope keys on the verdict, so the order matters: a protected path is
+    refused before any worktree test runs.
+
+  WHAT EACH EXIT MEANS FOR THE RUN (binding):
+      0   every candidate is FENCE_OK. The join may proceed: a candidate is
+          deletable only if it is FENCE_OK AND it passes F1/F2/F5 and every
+          other fence in this addition.
+      4   AT LEAST ONE REFUSAL. HARD STOP. No delete verdict may be issued for
+          ANY candidate — not merely for the refused one. DELETE NOTHING.
+          Append every refusal line to the actions log and report the refused
+          paths in the receipt.
+      3   ENUMERATION OR GLOBAL ERROR. Fail closed. NO CLASSIFICATION was
+          produced. DELETE NOTHING. Report the error; do not fall back to an
+          unfenced sweep.
+      2   USAGE ERROR. Fail closed. DELETE NOTHING. The invocation is wrong —
+          fix the invocation, do not proceed.
+      any other non-zero   treat as fail closed: DELETE NOTHING.
+  In EVERY non-zero case the destructive phase is VOID and the measurement lanes
+  still run (F4R P14).
+
+FENCE STATE — THE RECEIPT MUST SAY WHICH, AND MUST NOT BLUR THEM.
+  BOUND — FIVE LEGS, ALL FIVE REQUIRED. The receipt MUST show all five values.
+    LEG 1  OBJECT
+             git -C /home/nea/ensemble-src cat-file -t 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4
+                 -> must print exactly "commit". Any other output, or non-zero = ABSENT.
+             git -C /home/nea/ensemble-src cat-file -e 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4:scripts/maintenance/disk_sweep_fence.sh
+                 -> must exit 0 (the path resolves)
+             git -C /home/nea/ensemble-src cat-file -t 8406f49474b73a7ae030fd81eb1a0a24aa45e0e4:scripts/maintenance/disk_sweep_fence.sh
+                 -> must print exactly "blob" — NOT "tree". The object AT the path must
+                    be a BLOB: `git show <commit>:scripts` on a DIRECTORY exits 0 and
+                    delivers the tree listing (758 bytes on the 2026-12-01 tree), which
+                    passes BOTH rc=0 AND bytes>0 and is therefore NOT a delivery of the
+                    fence. Any value other than "blob" = ABSENT.
+           Record all three cat-file outputs VERBATIM.
+    LEG 2  DELIVERY — three assertions, all on GIT's OWN OUTPUT, never a pipeline's
+             (a) the `git show` step's exit code MUST be 0, and it MUST be GIT's rc:
+                 captured by the REDIRECT to $F, never through a pipe.
+                 `git show <bad-sha>:<path> | sh -s -- true` yields rc 0 because a
+                 pipeline's rc is its LAST command's — a piped rc proves nothing. The
+                 pipe form is FORBIDDEN (see STEP 3); that prohibition is what makes
+                 this rc honest.
+             (b) the delivered BYTE COUNT MUST be GREATER THAN 0. An empty delivery is
+                 not a delivery.
+             (c) Record the rc and the byte count.
+    LEG 3  BYTES
+             the sha256 of the DELIVERED bytes MUST equal EXPECTED_BLOB_SHA256.
+             Record the EXPECTED and the ACTUAL digest.
+    LEG 4  PROOF — per RUN TYPE, and the EXIT CODE is part of the proof.
+             The fence prints its `# `-prefixed summary lines on STDOUT, after the verdict
+             rows, in --classify mode ONLY (--actions-lines prints no summary at all). The
+             receipt records EVERY `# `-prefixed line the run prints, VERBATIM, and keys
+             on the LINE PREFIX — never on a position and never on a count, because the
+             count has already changed once within this session (`# sources:` was added):
+                 # candidates=<N>
+                 # refused=<N>
+                 # refused_by_reason: protected_path=<N> git_is_file=<N> registered_worktree=<N> repo_working_tree=<N> enumeration_error:no_repo_set=<N> enumeration_error:census_unreadable=<N> enumeration_error:census_unresolved=<N> enumeration_error:git_missing=<N> enumeration_error:not_root_attributed=<N> enumeration_error:enumeration_failed=<N> enumeration_error:root_discovery_failed=<N>
+                 # fence_ok=<N>
+                 # repos=<N>
+                 # discovery-timeout=<N>
+                 # sources: roots=… census_files=… census_paths=… census_repos=… repo_args=… repo_args_repos=…
+                 # flags: --root <path> ... --max-depth <N> --protected <path> ...
+             THE `# refused_by_reason:` SAMPLE ABOVE LISTS THE FENCE'S REASON VOCABULARY
+             AS OF THIS WRITING: it is NON-EXHAUSTIVE — the list MAY GROW, and a NEW
+             refusal reason does NOT invalidate this envelope. The names and their `<N>`
+             placeholders are the SCRIPT'S OWN and are AUTHORITATIVE. ASSERT THAT EVERY
+             REASON THE FENCE PRINTS HAS A ZERO COUNT, AND THAT `# refused=` EQUALS
+             `# candidates=` — NEVER ASSERT HOW MANY REASONS EXIST.
+             KEY ON THE LINE PREFIX. NEVER on a position and NEVER on a count: the `# flags:`
+             line moved position when `# sources:` was added, and a positional assertion
+             would read the wrong line and produce a spurious HARD STOP.
+             The receipt MUST carry those lines VERBATIM. The token is `# fence_ok=` WITH
+             the `# ` prefix, and fence_ok COUNTS THE CANDIDATES WHOSE FINAL VERDICT IS
+             FENCE_OK — so `0` means EVERY candidate was REFUSED.
+             PER RUN TYPE, from the fence's own exit sites:
+               SWEEP RUN (every candidate must be refused) — EXPECT `# fence_ok=0`,
+                 `# refused=` == `# candidates=`, and EXIT 4. Exit 4 MEANS "at least one
+                 refusal -> HARD STOP, no delete verdict may be issued" — in a sweep run
+                 that is the CORRECT, EXPECTED outcome. The receipt must EXPECT exit 4
+                 and must NOT read it as a failure.
+               CLASSIFY RUN (the candidates being considered for deletion) — EXPECT
+                 `# fence_ok=` == `# candidates=`, `# refused=0`, and EXIT 0. Exit 0 MEANS
+                 "every candidate is FENCE_OK -> cleanup may proceed".
+             Do NOT conflate these with the STDERR lines the fence also prints
+             (`# repos: N`, `# registered worktrees under /tmp: N`, `# discovery
+             timeout: N` — colon-separated, different names). They are a different
+             instrument and are NOT part of the proof.
+             A non-empty stdout is NO LONGER proof of delivery. A receipt carrying the
+             EXPECTED summary is.
+    LEG 5  POPULATION — THE SET THE FENCE CLASSIFIED MUST BE THE SET THAT WAS
+             ENUMERATED. The fence must classify EVERY candidate it was given: sort the
+             candidate paths in the fence's OUTPUT rows, sha256 that list; sort the
+             candidate paths you handed the fence, sha256 that list; record BOTH digests
+             — they MUST be equal. In the REGISTRY-SWEEP PROOF the set handed in is the
+             registry enumerated IMMEDIATELY before the sweep, so the two digests prove
+             the fence saw the WHOLE registry. The COUNT half is R6 (`# candidates=` ==
+             the number of candidate paths supplied); the SET half is what the count
+             cannot see — a hand-picked subset passes every count check while the
+             registry holds paths the fence never saw. A mismatch is a HARD STOP on the
+             destructive phase.
+  BOUND = ALL FIVE legs present and correct.
+  ONLY a BOUND fence may authorise a delete verdict.
+  PRESENT  = the fence merely ran, or exists, but any of the FIVE BOUND legs is
+             missing or wrong. NOT BOUND. No delete verdict may be issued. Nothing
+             deleted. This is the case the pipe form used to produce silently.
+  If ANY of the five BOUND legs is missing, the run's status is `degraded` with the
+  reason and `actions_taken` is `none` — the destructive phase is VOID and the
+  measurement lanes still run (F4R P14).
+  ABSENT   = the object could not be resolved at all. NOT BOUND. Nothing deleted.
+"fence ran" and "fence was bound" are different facts. The receipt MUST carry
+`fence_state: BOUND|PRESENT|ABSENT` together with: MERGE_SHA, the blob sha256
+EXPECTED and ACTUAL, the registry-sweep counts (rows, FENCE_OK count, refusals
+by kind), and the divergence count. A receipt that says the fence ran without
+saying it was BOUND is not a receipt.
+
+THE PIPE FORM IS FORBIDDEN. NEVER `git show <SHA>:<path> | sh -s -- ...`. The
+script is executed from the VERIFIED FILE F produced after STEP 2. The pipe is the
+one form where an absent object yields exit 0 with nothing executed.
+    OPERATOR FACTS — CONFIGURATION REQUIREMENTS. EACH ADDRESSES A FALSE-CLEAR SHAPE.
+      O1  PIN BOTH THE ROOTS AND THE DEPTH IN THE INVOCATION ITSELF — NEVER RELY ON
+          "THE DEFAULT". The fence's committed default depth MOVED FROM 3 TO 4 WITHIN THIS
+          SESSION (REFERENCE — the state at writing: depth 3 at the earlier blob
+          91e624bc4, depth 4 at the then-tip cbe2304dc; NEITHER commit is bound by
+          this envelope), so "just use the default" is not a
+          stable instruction: the default is whatever the checked-out commit says it is, and
+          it changed under us mid-flight. The committed default roots are `/home/nea` and
+          `/home/nea/Code`, and `--root` REPLACES the defaults rather than adding to them,
+          so naming only one root silently drops the other. PASS BOTH ROOTS EXPLICITLY AND
+          `--max-depth 4`, ALWAYS.
+          The measured basis, with its scope and its time: at depth 3 a SINGLE-ROOT run
+          missed registered worktrees — measured twice in this session, and the registry's
+          shelf life is minutes, so a relayed figure is stale before it is read — while
+          depth 4 missed none in either configuration, and the set difference between
+          depth 4 and unbounded was empty. Prefer the fence's OWN printed `# candidates=`
+          and `# repos=` counts over any relayed figure whenever an expectation is
+          stated.
+      O2  NEVER DROP /home/nea/Code FROM THE ROOTS. The house-repo set is not only
+          the ensemble repo: /home/nea/Code carries the vkey, llm-supervisor-proxy,
+          data-center-scripts and mcps_client worktrees. A root set without
+          /home/nea/Code under-reports the registry at depth 3. Read the registry's
+          size from the fence's own printed `# repos=` and `# candidates=`, not from
+          a remembered number.
+      O3  THE REGISTRY MUST BE ENUMERATED IMMEDIATELY BEFORE THE SWEEP. The registry
+          MOVES: it measured a different size within the same session — a shelf life of
+          MINUTES. An enumeration taken earlier is a DIFFERENT set, and the POPULATION
+          leg compares the fence's classified set against the enumeration taken
+          immediately before the sweep. Enumerate and sweep as ONE ACT.
+      O4  THE CENSUS MUST BE JSON-QUOTED (`{"path": "..."}`). The fence's census FALLBACK
+          regex is MALFORMED — `[^[:space],}]` opens a `[:space` class with no terminating
+          colon (correct form `[^[:space:],}]`) — so GNU sed rejects the whole command and a
+          non-JSON census yields ZERO paths, which the D3 guard then refuses
+          (`enumeration_error:census_unresolved`). That FAILS CLOSED: a false refusal, not a
+          false clear. The defect is carried over byte-identically from the EARLIER FENCE
+          BLOB and is UNTESTED (the suite only writes JSON-quoted census files, so the
+          fallback branch
+          never runs). Impact is nil IFF the census is JSON-quoted — so quote it.
+      O5  THE FENCE'S REFUSAL SET IS BOUNDED BY ITS DISCOVERY. The discovery-independent
+          walk-up refuses on a `.git` DIRECTORY, so it covers the interior of a MAIN working
+          tree; a linked worktree's `.git` is a FILE, so the interior of a LINKED worktree
+          that discovery did not derive is NOT covered — protection there is registry
+          membership only, exactly as complete as the derived repo set. The fence's own
+          header says it: "The completeness guarantee therefore comes from the operator's
+          INDEPENDENT ENUMERATION — the envelope's ground-truth leg — not from the fence.
+          That is a disclosure, not a defect." THAT IS WHY THE POPULATION LEG AND THE
+          DIVERGENCE CHECK ARE LOAD-BEARING and may never be dropped.
+      O6  EXPECTED COUNTS ARE READ FROM THE RUN AND RECORDED; A COUNT WRITTEN BY A HUMAN IS A
+          HAZARD. A gate keyed to a relayed figure either fails spuriously or — worse — passes
+          while exercising fewer nodes than exist. Today the figures moved twice within hours.
+      O7  THE ONLY REMEDY FOR THE BYTES LEG'S STOP IS THE FINALIZE — NEVER A PASTED DIGEST.
+          An unresolved placeholder is not a value, and the bytes leg cannot pass against
+          one; it fails CLOSED and the run is DEGRADED with actions_taken: none. Do NOT
+          resolve the placeholder by pasting a digest or a count: a pasted value is
+          unverified, and a gate that blocks spuriously must not be 'fixed' by supplying a
+          literal — THE GATE MUST NOT BE THE THING THAT TEMPTS THE DISEASE IT EXISTS TO
+          KILL. The finalize binds the anchor commit AND its digest TOGETHER, from the tree,
+          and re-verifies them; only that closes the leg.
+WHY STEP 1 IS LOAD-BEARING — THE PIPE FAILS OPEN, AND IT FAILS SILENTLY.
+      `git show <SHA>:<path> | sh -s -- ...` is a pipeline whose exit status is
+      `sh`'s. On a BAD SHA: `git show` exits 128 and emits NOTHING; `sh -s` reads an
+      EMPTY stdin and exits 0 with NO OUTPUT. The pipeline therefore reports SUCCESS
+      having executed NOTHING — a silent no-op, not a loud failure. The run would
+      report success, the fence would never have run, and nothing in the receipt
+      would say so. `set -o pipefail` is NOT portable to `sh` (dash) and must not be
+      relied on.
+      THE CURE IS TWO-FOLD AND BOTH HALVES ARE REQUIRED:
+        (i)  FORBID THE PIPE — execute the script from the verified file F produced
+             after STEP 2, never from a pipe.
+        (ii) PROVE IT WITH FIVE LEGS — the OBJECT check (STEP 1), the DELIVERY check
+             (rc 0 AND byte count > 0), the BYTES check (sha256 of the delivered bytes
+             equals the digest bound at the anchor commit, once a finalize binds
+             it), the PROOF check (the classify stdout
+             carries the self-describing summary, and in the REGISTRY-SWEEP PROOF that
+             summary's fence_ok MUST be 0), and the POPULATION check (the sorted-set
+             digests of the classified set and the enumerated set are EQUAL). The pipe
+             hole is closed by the DELIVERY byte-count check even in the FILE form,
+             because the file can be EMPTY if the delivery failed.
+
+OBTAINING THE OBJECT — only if STEP 1 says ABSENT and the run is authorized to
+      fetch. Fetch by EXPLICIT REFSPEC. Never --tags, never --prune, never a
+      bare `git fetch`:
+          git -C /home/nea/ensemble-src fetch origin latest
+      What this touches: refs/remotes/origin/latest and the object store ONLY.
+      It does NOT touch the working tree, the index, any local branch, any tag,
+      or HEAD — the checkout stays detached. Never `git fetch --tags` (it exits 1
+      on this host: local v0.27.5 and v0.29.6 diverge). Never `--prune` of any
+      kind. Re-run STEP 1 after the fetch and require BOTH checks to pass.
+
+DETECTOR NOTE — WHY THIS MESSAGE ENDS WITH A kind TOKEN. The hourly disk
+detector's blocking finding is ADJUDICATED: the script-vs-schedule disagreement
+is resolved IN SUBSTANCE — both the detector and the schedule now EXCLUDE the
+skill lane and the journal-fix lane. The residual is a DATA GAP: the typed kind
+lives only in the dispatch record, and it is cured by dispatch-side stamping.
+This weekly run IS a disk lane, so it MUST carry the typed kind. The detector's
+contract is a PER-LINE anchored match: the token counts ONLY as a final line
+matching ^kind=[a-z][a-z-]*$ with NOTHING after it. The token therefore appears
+as the FINAL line of this message, after this addition and after the
+fence-execution block. Mid-message mentions of `kind=…` anywhere in this
+addition are SAFE and never count — the parser is per-line anchored — and they
+MUST NOT be "fixed" by anyone later. The final line is the only one that
+counts, and it must stay last.
+
+F4R PRECEDENCE
+  Where this addition conflicts with anything above it, THIS ADDITION WINS for
+  the disk lane. Where it conflicts with the Emperor's ruling or a critical
+  note, the ruling wins and the conflict is reported, never resolved silently.
+kind=disk-cleanup

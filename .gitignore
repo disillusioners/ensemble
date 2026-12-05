@@ -101,3 +101,8 @@ e2e-shots/
 # path is the sanctioned pack's own output directory, and the pack remains
 # runnable in place). Fix turn 2026-11-23, review #1.
 /.f2gate-transcripts/
+
+# Per-worktree pytest scratch root (root conftest.py pins basetemp here as
+# <worktree>/.pytest-scratch/session-<...>; bounded-retention sweep keeps
+# newest 3). Repo-root tight leaf: never mint /tmp/pytest-of-<user> again.
+/.pytest-scratch/

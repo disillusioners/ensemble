@@ -71,6 +71,8 @@ env -u POSTGRES_HOST -u POSTGRES_PORT -u POSTGRES_DB -u POSTGRES_USER \
 - Shard by FILE boundary at the §2 sizing. `mapfile -t NODEIDS < file` + quoted `"${NODEIDS[@]}"` (unquoted `$(cat f)` word-splits on ids containing spaces → rc=4).
 - After EVERY shard append `shard|nodes|P|F|E|dur|rc` to `progress.tsv` and the shard's FAILED/ERROR ids to `failed_ids.txt`. On resume, skip shards already in `progress.tsv`.
 
+> **Scratch hygiene — pytest run roots (MANDATORY for every pytest invocation in this recipe).** With `--basetemp` unset, pytest calls `make_numbered_dir_with_cleanup` and creates a numbered root under the shared `/tmp/pytest-of-<user>/` on EVERY session (xdist workers add sessions); retention keeps 3, so on a shared host the roots accumulate across lanes and consume the disk. Create ONE per-run root (`TMPM="$(mktemp -d)"`; `trap 'rm -rf "$TMPM"' EXIT` in the driver) and pass `--basetemp="$TMPM/pytest"` on EVERY `-m pytest` command line — shards, legs, the slicing proof, the flaky-isolation re-runs. pytest clears the basetemp at session start, so sequential shards may share `$TMPM/pytest`; never share a basetemp across CONCURRENT runs. NEVER pin `basetemp` to a constant in `pytest.ini` / `pyproject.toml` `addopts` or any fixed path. Verify: snapshot the numbered-root count before and after the leg — DELTA must be 0.
+
 ## 5. Death recovery (mandatory)
 
 A shard that dies (NO summary line) must be re-run by **recursive bisection** until a single node is isolated, then that node is re-run alone (per-worker temp files! a shared temp path lets one worker overwrite another's verdict and silently mis-attribute it). Classify each unresolved node individually as PASS / FAILED / ERROR / SKIPPED / TIMEOUT.

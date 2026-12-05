@@ -289,3 +289,13 @@ Hermetic. No promote, no restart, no re-bind, no write to the live DB (the only 
 are the new pack script and the one PACKS.md row, both inside the tester's permitted surface. The
 mutation work ran entirely on scratch copies under `/tmp` (now removed). The live `.env` was parsed
 per line and never sourced; no secret was printed.
+
+---
+
+## ADDENDUM (2026-12-05) — re-dispatch #1 + the live-row template substitution (sonic-developer)
+
+- **Re-dispatch #1 (review findings 1–6) landed and shipped as `v0.32.19`** (annotated `e4a5a1a1555e56408d9f8fa9d7689e16422c28f0` → peeled `c11ab367f4a6e33b353811c6153531aee6b52229`). This RESULTS file documents the ORIGINAL tip `86382d5764e1af33e6abeff55efd14e005108754` — that is **history, not a superseded verdict**: every result above was true of the tree it tested, and the r2 tree is a superset of it.
+- **Suite census moved 13 → 17 nodes** (the 4 LIMIT-immunity pins, review finding 1). Merged-tree gate at `04472ccd5`: **88 passed / 4 skipped** (was 84/4).
+- **Mutation pack re-run on the re-dispatch merged tree: `RESULT: PASS`** — baseline 17 passed; M-A 9F/8P; M-B 2F/15P; M-C 4F/13P; each restored to 17 passed; worktree module sha256 `c315f6bd46f1565f1cf8ffe555e24f1d342a5670849850164905388ebdf11b4d` unchanged. Registry row refreshed (`.agents/tester/PACKS.md`, 17 nodes). **Runner rule:** run the pack ONLY on a quiescent tree — one spurious FAIL was produced by launching it concurrently with a merge (it read a partially checked-out tree).
+- **Post-flip and post-substitution evidence are now committed beside the plan home** (`evidence/post-flip-message-2026-12-04.txt`, `evidence/post-substitution-message-2026-12-05.txt`), so the byte-identity claims are self-evidencing from the tree alone.
+- **The live-row template substitution** (8 `<PENDING-FINALIZE>` slots → the bound values; post-write body sha256 `8798b455c9bac0388a639bdb18a96d14a905ecb0c21255903d702098130654ac`, 0 placeholders, L303/L304 unchanged) was verified from the live body by the integrator: all 7 extracted commands PASS (`commit` / rc=0 / `blob`; STEP 2 digest == the bound digest). The fence-binding chain now RUNS; the weekly sweep at 2026-12-05 20:30 UTC is no longer degraded by the placeholder slots.
