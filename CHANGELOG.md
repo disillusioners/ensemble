@@ -5,6 +5,23 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.26] — 2026-12-05
+
+### Fixed — the injected skill revision is now the lineage head, and a stale injection is loud (commission `disk-auto-mgmt`)
+
+- **The auto-loaded policy body is no longer silently stale.** The clone service resolved generation 0 by construction and refreshed it from the bank template, so an evolved head in another project scope could never reach the auto-load block: the body an `agents-ensemble` lane actually received was v1.1.0 (4,457 B) while the lineage head was v1.2.2 (15,603 B). `daemon/services/skill_lineage_head.py` resolves the head by **MAX VERSION across all scopes plus the bank template** — not max generation, so the inversion case where a newer revision is seeded into generation 0 is handled and tested — and the auto-load seam renders a visible `[STALE SKILL VERSION]` marker, an ERROR log and a counter when the served body is behind it. The guard never raises and never blocks message assembly, and it costs 0 DB reads per message in steady state.
+- **The policy now describes the machine that runs.** `resource-threshold-response` v1.3.0 carries the v1.2.2 lineage head forward **verbatim** — proven line-by-line against a captured fixture, not by keyword grep — and adds the seven ranked reclaim classes with their guards and unblock rulings, the missing classes, the velocity trigger, the event-driven triggers, the per-class budget table and the stage-tree retire rule. Two drift tripwires pin the policy's numbers to the code's, one for the budget table and one for the velocity constants, because two modules left to author one specification disagreed on **every** value.
+- **A level trigger cannot see a burst that starts and finishes between samples.** `disk_inflight_detector.py` gains a velocity trigger: free-bytes sampling from the SAME `statvfs` call (one sampler — `DiskUsagePct` is a float subclass, so every existing comparison and JSON encoding is unchanged), a low..high **rate band** over a 6 h window with a 4-sample floor and a 2-adjacent-interval floor, and a projected time-to-threshold **band**. The `in_flight == []` conjunct is preserved.
+- **Reclaim decisions now refuse the traps that made them wrong.** `disk_reclaim_eligibility.py` is a pure decision core (no removal API, no subprocess) with typed verdicts and `UNKNOWN` on every axis: liveness reads the process table, the artifact write times AND the run's own progress file — never a single PID; live lane ownership protects a running commission's clean, pushed checkouts; the unpushed verdict is the per-tree `origin/latest..HEAD` count; paths resolve by exact registered path and never by prefix.
+- **The pytest scratch leak is closed and provably closed.** The `fleet_db` fixture's `shutil.rmtree(..., ignore_errors=True)` swallowed its own failure; the teardown is now loud and a test asserts the temp directory is gone. Measured: 925 leaked directories before and after a full run.
+- **Release plumbing that only the merged tree could prove.** The five new `scripts/maintenance/` members are declared in all three sites (the shell family list, the daemon mirror and the exec-bit list — the exec list takes only the executable `.sh`), the detector wrapper's pinned blob is re-pinned to the blob the release actually ships, and `ARI_SKILL_TOKEN_CAP` is raised 1,200 → 6,750 **deliberately**: the old cap was calibrated on the v1.1.0 body (1,187) and went stale when v1.2.0 landed, since the v1.2.2 head alone measures 3,830. The commissioned body measures 6,648 and the cap keeps the house's tight-headroom character.
+
+### Known risks carried forward (not fixed here)
+
+- The 29-red baseline is pre-existing and base-attributable: the fence suite's 21 (a worktree-scoped basetemp artefact — 83/83 with `ENSEMBLE_PYTEST_SCRATCH_ROOT`), `TestF12StatusForwardSeam`'s 4 (a mock missing `list_child_ids_for_parents`), the context-messages line ceiling (its own docstring records that the breach pre-dates P5), the idle-starvation tiering test, and two `TestPromptComposition` nodes.
+- The stage-tree retire path is dry-run by default and `--apply` requires `--ceremony-closed`; nothing was removed in this commission.
+- The ari-room harness runner's missing cleanup is handed off to its owning lane — it lives in another lane's worktree and was not modified here.
+
 ## [v0.32.24] — 2026-12-05
 
 ### Fixed — integration-verification findings 1-10 (commission `pytest-basetemp-tap`, re-dispatch #1)
