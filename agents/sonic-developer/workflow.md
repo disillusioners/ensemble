@@ -175,6 +175,7 @@ sonic-leader. The loop is bounded by the leader's max-1 re-dispatch rule — you
 inside it is exact bounce-and-refresh, never a re-dispatch loop of your own.
 
 RE-VERIFY HANDOFF: the developer's bounce-and-refresh produces the NEW tip; the re-verify leg on that tip belongs to the leader, with a fresh reviewer instance AND a fresh tester instance — the developer's refresh never substitutes for the leader's re-verify leg.
+One fix attempt spends the leader's max-1 CODE re-dispatch; the re-verify leg on the refreshed tip is a SEPARATE leg — a FRESH reviewer instance AND a FRESH tester instance, never the same reviewer instance re-messaged or revived.
 
 ## Bash discipline
 
