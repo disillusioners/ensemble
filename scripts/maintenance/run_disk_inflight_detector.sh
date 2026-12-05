@@ -5,7 +5,10 @@
 #
 # Interface:
 #   $1 = repo root (REQUIRED)
-#   $2 = db name   (REQUIRED)
+#   $2 = db name   (REQUIRED for the DB form; an OPTION-SHAPED $2 — a token
+#        beginning with "-", e.g. "--path" — is the DOCUMENTED no-DB
+#        fallback: the detector runs WITHOUT --allow-db, the fence refuses
+#        before any connection, and the DEGRADED payload is surfaced)
 #   $@ = extra detector args (passed through)
 #
 # Environment overrides (all optional; the pinned values below are the defaults):
@@ -13,6 +16,7 @@
 #   ENSEMBLE_PINNED_PATH, ENSEMBLE_PYTHON
 #
 # File form:      <repo>/scripts/maintenance/run_disk_inflight_detector.sh <repo> <db> [args...]
+# No-DB form:     <repo>/scripts/maintenance/run_disk_inflight_detector.sh <repo> --path /some/dir --threshold 90 ...
 # Envelope form:  git -C <repo> show <MERGE_SHA>:scripts/maintenance/run_disk_inflight_detector.sh | sh -s -- <repo> <db> [args...]
 #
 # All git calls use `git -C "$REPO_ROOT"` so the wrapper works from any cwd
@@ -37,17 +41,43 @@
 
 # --- pinned values (re-pin whenever the detector changes) -------------------
 : "${ENSEMBLE_PINNED_COMMIT_SHA:=b4d001d2536cdef06efcb3a3f348ac2d38beeaf2}"
-: "${ENSEMBLE_PINNED_BLOB_SHA256:=5e58edc3c0c1803c7674e276d3485e4e88ea12fd73f2f1cb14ca1146cf63e308}"
+: "${ENSEMBLE_PINNED_BLOB_SHA256:=5193e6dfc0484f7388b5f50d22b0a125cdb149b4b3b1fabe370702d01a4b9f32}"
 : "${ENSEMBLE_PINNED_PATH:=scripts/maintenance/disk_inflight_detector.py}"
 
 # --- arguments --------------------------------------------------------------
 REPO_ROOT="${1:-${ENSEMBLE_REPO_ROOT:-}}"
 DB_NAME="${2:-}"
-if [ -z "$REPO_ROOT" ] || [ -z "$DB_NAME" ]; then
+if [ -z "$REPO_ROOT" ]; then
     echo "usage: $0 <repo_root> <db_name> [extra detector args...]" >&2
     exit 2
 fi
-shift 2
+# (b) "no DB operand" recognition (2026-12-05):
+#   - $2 genuinely ABSENT or EMPTY -> the caller named no db at all: refuse
+#     at the usage guard above (same usage message, rc 2).
+#   - $2 OPTION-SHAPED (begins with "-", e.g. "--path") -> the DOCUMENTED
+#     no-DB fallback invocation and LEGITIMATE: the caller put detector args
+#     in $2's position.  Run WITHOUT --allow-db (so the detector's fence
+#     produces the correctly-labelled DEGRADED measurement — never a
+#     connection), and shift ONLY the repo root so the caller's args
+#     ("--path ... --threshold ...") still reach the detector — the old
+#     unconditional `shift 2` ATE the first detector arg and left
+#     `--allow-db` with no operand.
+#   - otherwise -> the envelope form: $2 is the allow-listed db name.
+NO_DB_MODE=0
+if [ -z "$DB_NAME" ]; then
+    echo "usage: $0 <repo_root> <db_name> [extra detector args...]" >&2
+    exit 2
+fi
+case "$DB_NAME" in
+    -*)
+        NO_DB_MODE=1
+        shift 1
+        echo "wrapper: NO-DB MODE — only the disk measurement is covered; the dispatch ledger was NOT read (no --allow-db given, no connection opened); in-flight state is UNKNOWN" >&2
+        ;;
+    *)
+        shift 2
+        ;;
+esac
 
 # --- conditional pipefail (POSIX-safe) -------------------------------------
 if (set -o pipefail) 2>/dev/null; then
@@ -106,17 +136,34 @@ if [ "$STAGED_SHA" != "$ENSEMBLE_PINNED_BLOB_SHA256" ]; then
     exit 2
 fi
 
-"$PYTHON" "$OUT_FILE.script" --allow-db "$DB_NAME" "$@" >"$OUT_FILE"
+if [ "$NO_DB_MODE" -eq 1 ]; then
+    # no-DB fallback: NEVER emit --allow-db (with or without an operand) and
+    # NEVER invent a db name the caller did not supply.  The detector's own
+    # fence resolves the ambient target (or none) and refuses BEFORE any
+    # connection — the refusal is the degraded payload, not a failure to run.
+    "$PYTHON" "$OUT_FILE.script" "$@" >"$OUT_FILE"
+else
+    "$PYTHON" "$OUT_FILE.script" --allow-db "$DB_NAME" "$@" >"$OUT_FILE"
+fi
 PY_RC=$?
 rm -f "$OUT_FILE.script"
 if [ "$PY_RC" -ne 0 ]; then
     echo "wrapper: detector exited non-zero (rc=$PY_RC)" >&2
-    # SURFACE the refusal JSON (minor 2): the detector already emitted its
-    # machine-readable refusal ({"db_target": ..., "error": ...} — e.g. the
-    # --allow-db fence refusing before connecting) on ITS stdout, which this
-    # envelope captured.  Discarding it hid WHY the run refused.  Re-emit it
-    # on stderr so the operator sees the reason, not just the rc.
-    if [ -s "$OUT_FILE" ]; then
+    # (J) THE DEGRADED PAYLOAD MUST REACH STDOUT.  The detector's rc-2 paths
+    # (fence refusal, no db target, ledger read failure, ...) still emit
+    # their machine-readable DEGRADED payload ({"measurement": "degraded",
+    # "in_flight": null, ...}) on THEIR stdout, which this envelope captured
+    # in OUT_FILE.  A blind measurement must be machine-readable on stdout
+    # (json.loads(stdout) must succeed and 'measurement' must be readable)
+    # on BOTH paths — success AND degraded.  Conditions: stdout gets the
+    # payload ONLY when OUT_FILE is non-empty AND parses as JSON; otherwise
+    # stdout stays clean and the content is surfaced on stderr alone.
+    # KEEP the stderr surfacing too (additive, not a replacement) and KEEP
+    # rc 2: a degraded reading is NOT a successful measurement.
+    if [ -s "$OUT_FILE" ] && "$PYTHON" -c "import json,sys; json.load(open(sys.argv[1]))" "$OUT_FILE" >/dev/null 2>&1; then
+        cat "$OUT_FILE" >&2
+        cat "$OUT_FILE"
+    elif [ -s "$OUT_FILE" ]; then
         cat "$OUT_FILE" >&2
     fi
     exit 2

@@ -235,6 +235,17 @@
 
 <!-- disk-inflight-detector-pack-registration-20261201-end -->
 
+<!-- disk-inflight-degraded-measurement-pack-registration-20261205-begin -->
+## Disk Inflight Detector — DEGRADED MEASUREMENT NEGATIVE CONTROL (2026-12-05; lane fix/disk-inflight-detector-degraded-measurement, base a21b1170c)
+
+> **What this block registers.** The NEW negative-control file `tests/unit/test_disk_inflight_detector_degraded_measurement.py` (the commission's STEP 4 — "a blind measurement must never read as clean").  It deliberately does NOT touch the sibling row above (the `disk-inflight-detector-pack-registration-20261201` block, whose measured 148 + 14 node counts stay exactly as recorded there) — a NEW file gets a NEW row so neither file's census drifts into the other's.  What is pinned: (DIRECTION 1) every early-return emit site that fires WITHOUT having read the dispatch ledger (invalid args S1/S2, unreadable --db-env-file S3, no DB target S4, fence refused with no --allow-db S5a and with a wrong name S5b, statvfs failure S6, post-connect server-name mismatch S7, ledger-read failure S9) emits the DEGRADED contract — `disk_pct` / `sustained_pct` / `in_flight` / `action_needed` all NULL (never `[]` / `false` / `0.0`), `measurement == "degraded"`, the scrubbed `error` present — with the `calls=[]` factory spy EMPTY on every pre-connection refusal; where statvfs DID run (S7/S9) the real reading survives ONLY under `disk_pct_measured`; S8 (`--dump-fixture`) is class `capture` with `suppression_reason: "not_a_census"` and a REAL `disk_pct`; (DIRECTION 2) a readable ledger MUST report a NON-empty `in_flight` population with `measurement == "ok"` and a real disk number — both directions or the control is vacuous; (THE ADVERSARIAL CONSUMER) `sweep_may_proceed` refuses on EVERY degraded payload while staying True on a real measured-empty population, AND the RED-FIRST hazard is pinned explicitly: the bare predicate `not payload["in_flight"] and not payload["action_needed"]` IS True on a degraded payload because `not None` is True in Python — the `measurement` token is what gates it.  NO real DB is ever contacted (adapter_factory seam + spy adapters); credentials scrubbed PER-VARIABLE; state file under tmp_path.
+
+| Pack / leg | Invocation | Scope | Last run | Status |
+|---|---|---|---|---|
+| `disk_inflight_degraded_measurement_negative_control` (NEW 2026-12-05) | `cd $WT && env -u POSTGRES_DB -u POSTGRES_HOST -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_PORT -u DATABASE_URL -u DATABASE_URL_POSTGRES -u ENSEMBLE_CONFIG ENSEMBLE_SELF_ENV=dev ENSEMBLE_BOOT_SWEEP_STALE_SUBPROCESSES=0 PYTHONDONTWRITEBYTECODE=1 HOME=$FAKE_HOME timeout 120 <canonical-venv> -m pytest tests/unit/test_disk_inflight_detector_degraded_measurement.py --tb=short -q -p no:cacheprovider` | `tests/unit/test_disk_inflight_detector_degraded_measurement.py` — **13 nodes** (mechanical `--collect-only` census at this tree: 13 collected, RC=0, 0 collection errors).  Mutation-proven 2026-12-05: reverting ONE degraded emit site (S9) to the old `in_flight: []` / `action_needed: False` literals turns the file RED (12 passed, 1 failed — the S9 leg), restoring the fix turns it GREEN (13 passed). | 2026-12-05 @ this tree (base `a21b1170c`) | ✅ **PASS** — 13 passed in ~0.7 s (pytest) |
+
+<!-- disk-inflight-degraded-measurement-pack-registration-20261205-end -->
+
 <!-- event-registry-pins-pack-registration-20261125-begin -->
 ## Event Registry Pins (2026-11-25; lane feature/pack-coverage-registration, base 40301a5e3)
 

@@ -1,0 +1,542 @@
+"""NEGATIVE CONTROL — a blind disk-in-flight measurement must never read clean.
+
+Contract under test (2026-12-05, "blindness may never read as health"):
+every payload the detector emits carries ``measurement``:
+
+* ``"ok"``      — EXCLUSIVE to a real read (ledger queried AND rows scanned);
+* ``"capture"`` — the --dump-fixture path (ledger read, NO census verdict);
+* ``"degraded"``— every blind path, with ``disk_pct`` / ``sustained_pct`` /
+  ``in_flight`` / ``action_needed`` all NULL (never ``[]`` / ``false`` /
+  ``0.0`` — those are the SHAPES of a clean reading and a blind run must
+  never wear them).
+
+TWO DIRECTIONS — BOTH required, a one-direction control is vacuous:
+
+* DIRECTION 1 (the blind cannot pass): every early-return site that emits
+  without having actually read the dispatch ledger must produce the
+  degraded contract above, must keep its scrubbed ``error`` field, and
+  (for the pre-connection refusals) must never open a connection (the
+  ``calls`` spy stays EMPTY).
+* DIRECTION 2 (the instrument still works): a readable ledger MUST be able
+  to report a NON-empty ``in_flight`` population with ``measurement: "ok"``
+  and a real disk number.  A suite that only asserts the degraded path
+  would prove the instrument can never work.
+
+THE ADVERSARIAL CONSUMER (encoded, not narrated): the predicate a disk
+sweep actually evaluates before a destructive pass must REFUSE on every
+degraded payload.  The bare truthiness predicate
+``not payload["in_flight"] and not payload["action_needed"]`` is TRUE on a
+degraded payload — because ``not None`` is True in Python.  Null fields
+alone do NOT save a truthiness-based consumer; the ``measurement`` token is
+what gates it.  That hazard is PINNED below on purpose (do not "fix" the
+assertion): it is the reason the token exists.
+
+NO REAL DATABASE IS EVER CONTACTED: every DB interaction goes through the
+``adapter_factory`` seam with a spy adapter (mirrors
+tests/unit/test_disk_inflight_detector.py).  Credentials are scrubbed
+per-variable (``env -u POSTGRES_*`` is a silent NO-OP — bash does not glob
+env names); the state file lives under ``tmp_path``; no live-shaped path is
+ever named.
+
+FENCES ARE NOT TOUCHED: the ``--allow-db`` fence must keep refusing exactly
+as before, BEFORE any connection.  This suite changes what the instrument
+SAYS about its blindness, never what it is allowed to touch.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT_PATH = REPO_ROOT / "scripts" / "maintenance" / "disk_inflight_detector.py"
+
+ALLOWED_DB = "fixture_db"          # the ONLY db name this suite may allow
+NOT_ALLOWED_DB = "not_allowed_db"  # a resolved target the fence must refuse
+OTHER_SERVER_DB = "server_reports_other_db"  # what a lying SERVER reports
+
+#: credential-shaped variables scrubbed ONE BY ONE (never a glob idiom).
+SCRUBBED_KEYS = (
+    "DATABASE_URL", "DATABASE_URL_POSTGRES",
+    "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB",
+    "POSTGRES_USER", "POSTGRES_PASSWORD",
+)
+
+#: the CENSUS FIELDS whose degraded value must be NULL — never a clean
+#: shape (``[]`` / ``false`` / ``0.0`` are the shapes of a clean reading).
+CENSUS_FIELDS = ("disk_pct", "sustained_pct", "in_flight", "action_needed")
+
+
+def _load_detector():
+    spec = importlib.util.spec_from_file_location(
+        "disk_inflight_detector_negative_control", SCRIPT_PATH)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    # register BEFORE exec: the dataclass decorator resolves cls.__module__
+    # through sys.modules (same idiom as the detector suite).
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+detector = _load_detector()
+
+OWNER_NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Spy adapters — NO real DB is ever contacted
+# ─────────────────────────────────────────────────────────────────────────────
+
+class _RowAdapter:
+    """Replays rows through the adapter seam; records every factory hit."""
+
+    def __init__(self, rows: list[dict[str, Any]] | None = None) -> None:
+        self.rows = rows or []
+
+    def __enter__(self) -> "_RowAdapter":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        return None
+
+    def verify_database_name(self) -> str:
+        return ALLOWED_DB
+
+    def list_rows(self, scope: detector.Scope) -> list[detector.CandidateRow]:
+        return []
+
+    def fetch_messages(self, row: detector.CandidateRow) -> list[detector.Message]:
+        return []
+
+    def dump_rows(self, scope: detector.Scope, *, window_hours: int = 24,
+                  now=None, include_job_ids=()) -> list[dict[str, Any]]:
+        # the fixture-capture seam: an EMPTY population, no DB.
+        return []
+
+
+#: the fully synthetic project id BOTH the row and the --project-id flag
+#: carry (the CLI's default project scope would drop a foreign row).
+NC_PROJECT = "negative-control-project"
+
+
+class LiveLaneAdapter(_RowAdapter):
+    """ONE live disk-cleanup lane: the row must come back in_flight."""
+
+    def __init__(self) -> None:
+        super().__init__([self._row()])
+
+    @staticmethod
+    def _row() -> dict[str, Any]:
+        return {
+            "work_id": "negative-control-live-lane",
+            "project_id": NC_PROJECT,
+            "agent_id": "leader",
+            "status": "active",
+            "status_captured": "active",
+            "status_pinned": False,
+            "deleted_at": None,
+            "instance_id": "negative-control-live-lane-inst",
+            "instance_status": "running",
+            "instance_last_activity_at": (
+                OWNER_NOW - timedelta(minutes=1)).isoformat(),
+            "task_status": None,
+            "job_type": "task",
+            "source": "synthetic",
+            "created_at": (OWNER_NOW - timedelta(minutes=5)).isoformat(),
+            "job_message": "run it\n\nkind=disk-cleanup",
+            "messages": [{"role": "user",
+                          "content": "run it\n\nkind=disk-cleanup",
+                          "carriers": ["job_message"],
+                          "source_ids": ["negative-control-live-lane"]}],
+        }
+
+    def list_rows(self, scope: detector.Scope) -> list[detector.CandidateRow]:
+        raw = self.rows[0]
+        own = raw["messages"][0]["content"]
+        return [detector.CandidateRow(
+            work_id=raw["work_id"],
+            project_id=raw.get("project_id"),
+            agent_id=raw["agent_id"],
+            admission_state=raw.get("status"),
+            terminal_reason=None,
+            deleted_at=None,
+            instance_id=raw.get("instance_id"),
+            job_message=own,
+            instance_status=raw.get("instance_status"),
+            instance_last_activity_at=raw.get("instance_last_activity_at"),
+            task_status=None,
+            created_at=raw.get("created_at"),
+            job_type=raw.get("job_type"),
+            source=raw.get("source"),
+        )]
+
+    def fetch_messages(self, row: detector.CandidateRow) -> list[detector.Message]:
+        return [detector.Message(role="user",
+                                 content="run it\n\nkind=disk-cleanup",
+                                 carriers=("job_message",),
+                                 source_ids=(row.work_id,))]
+
+
+class LyingServerAdapter(_RowAdapter):
+    """A server whose ``current_database()`` disagrees with the resolved
+    target — drives the POST-CONNECT fence mismatch (zero rows scanned)."""
+
+    def verify_database_name(self) -> str:
+        return OTHER_SERVER_DB
+
+
+class ExplodingAdapter(_RowAdapter):
+    """An adapter whose ledger read fails (the S9 degraded class)."""
+
+    def list_rows(self, scope: detector.Scope) -> list[detector.CandidateRow]:
+        raise RuntimeError("connection refused (synthetic)")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Harness
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _scrub_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Per-variable credential scrub (bash does NOT glob env names)."""
+    for key in SCRUBBED_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+
+
+def _run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys,
+         argv: list[str], adapter: Any = None):
+    """Run the CLI in-process; return (code, payload, calls).
+
+    ``calls`` is THE SPY: it records every DSN the adapter factory was
+    asked for.  EMPTY calls == no connection path was ever opened.
+    """
+    _scrub_env(monkeypatch, tmp_path)
+    calls: list[str] = []
+
+    def factory(dsn: str):
+        calls.append(dsn)
+        if adapter is None:
+            # a degraded-by-construction suite leg must NEVER get here
+            raise AssertionError(
+                "the adapter factory was invoked — a connection path was opened")
+        return adapter
+
+    code = detector.main(argv, adapter_factory=factory)
+    payload = json.loads(capsys.readouterr().out.strip())
+    return code, payload, calls
+
+
+def _base_argv(tmp_path: Path, extra: list[str]) -> list[str]:
+    return ["--path", str(tmp_path), "--threshold", "90",
+            "--relay-threshold", "95",
+            "--project-id", NC_PROJECT,
+            "--state-file", str(tmp_path / "state.json")] + extra
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE ADVERSARIAL CONSUMER — the predicate a sweep would actually use
+# ─────────────────────────────────────────────────────────────────────────────
+
+def sweep_may_proceed(payload: dict[str, Any]) -> bool:
+    """The contract-conformant consumer: refuse unless this is a REAL,
+    measured read AND the measured population is empty."""
+    if payload.get("measurement") != "ok":
+        return False  # not a measurement -> refuse
+    return (not payload["in_flight"]) and (not payload["action_needed"])
+
+
+def bare_truthiness_predicate(payload: dict[str, Any]) -> bool:
+    """The HAZARD: what a naive consumer would evaluate.  On a degraded
+    payload this is TRUE because ``not None`` is True in Python — the null
+    fields alone do NOT protect a truthiness-based consumer.  Pinned on
+    purpose; see the module docstring."""
+    return (not payload["in_flight"]) and (not payload["action_needed"])
+
+
+def _assert_degraded_contract(payload: dict[str, Any]) -> None:
+    """The degraded shape: the census fields are NULL, the measurement token
+    is "degraded", and the scrubbed error is present and non-empty."""
+    for field in CENSUS_FIELDS:
+        assert payload[field] is None, (
+            f"{field!r} must be NULL on a degraded payload, got "
+            f"{payload[field]!r} — a blind reading must never wear a clean shape"
+        )
+    assert payload["measurement"] == "degraded"
+    assert payload.get("error"), "the scrubbed error field must be present and non-empty"
+
+
+@pytest.mark.parametrize(
+    "label, argv_builder",
+    [
+        ("S1-invalid-legacy-agent-clause-until",
+         lambda tmp: _base_argv(tmp, ["--legacy-agent-clause-until", "not-a-timestamp"])),
+        ("S2-invalid-now",
+         lambda tmp: _base_argv(tmp, ["--now", "definitely-not-a-date"])),
+        ("S3-unreadable-db-env-file",
+         lambda tmp: _base_argv(tmp, ["--db-env-file", str(tmp / "missing.env")])),
+    ],
+)
+def test_degraded_pre_db_sites_never_read_clean(tmp_path, monkeypatch, capsys,
+                                                label, argv_builder):
+    """S1/S2/S3: argument- and env-file-level refusals.  No DB target was
+    resolved, no statvfs need have run, nothing was read — the payload must
+    be degraded and the spy must stay EMPTY."""
+    code, payload, calls = _run(monkeypatch, tmp_path, capsys, argv_builder(tmp_path))
+    assert code == 2
+    _assert_degraded_contract(payload)
+    assert calls == [], "a connection path was opened on a pre-DB refusal"
+    assert "disk_pct_measured" not in payload, (
+        "no disk measurement ran on this path — the measured key must be absent")
+
+
+def test_degraded_no_db_target_never_reads_clean(tmp_path, monkeypatch, capsys):
+    """S4 — DbResolutionError: scrubbed env, no --db-url => no target at all.
+    A blind run must not read as "nothing in flight"."""
+    code, payload, calls = _run(monkeypatch, tmp_path, capsys, _base_argv(tmp_path, []))
+    assert code == 2
+    _assert_degraded_contract(payload)
+    assert payload["suppression_reason"] == "db_target_unresolved"
+    assert calls == []
+    assert "disk_pct_measured" not in payload
+
+
+def test_degraded_fence_refused_without_allow_db(tmp_path, monkeypatch, capsys):
+    """S5a — the fence refuses BEFORE any connection when the resolved
+    target is not allow-listed.  The refusal is degraded, never clean."""
+    argv = _base_argv(tmp_path, [
+        "--db-url", f"postgresql://u:p@127.0.0.1:1/{NOT_ALLOWED_DB}"])
+    code, payload, calls = _run(monkeypatch, tmp_path, capsys, argv)
+    assert code == 2
+    _assert_degraded_contract(payload)
+    assert payload["suppression_reason"] == "db_fence_refused"
+    assert payload["db_target"] == NOT_ALLOWED_DB
+    assert calls == [], "the fence must refuse BEFORE the factory is invoked"
+
+
+def test_degraded_fence_refused_with_the_wrong_allow_db(tmp_path, monkeypatch, capsys):
+    """S5b — a WRONG --allow-db name must refuse exactly as before (the
+    fence is NOT weakened by this contract change)."""
+    argv = _base_argv(tmp_path, [
+        "--db-url", f"postgresql://u:p@127.0.0.1:1/{NOT_ALLOWED_DB}",
+        "--allow-db", ALLOWED_DB])
+    code, payload, calls = _run(monkeypatch, tmp_path, capsys, argv)
+    assert code == 2
+    _assert_degraded_contract(payload)
+    assert payload["suppression_reason"] == "db_fence_refused"
+    assert "not in --allow-db" in payload["error"]
+    assert calls == []
+
+
+def test_degraded_statvfs_failure_carries_no_number(tmp_path, monkeypatch, capsys):
+    """S6 — statvfs itself failed: ``disk_pct`` was 0.0 here, a FABRICATED
+    sentinel (the measurement never ran).  Now: no number at all, no
+    ``disk_pct_measured`` key (there is NOTHING measured to preserve)."""
+    argv = ["--path", str(tmp_path / "no-such-dir"), "--threshold", "90",
+            "--relay-threshold", "95",
+            "--state-file", str(tmp_path / "state.json"),
+            "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+            "--allow-db", ALLOWED_DB]
+    code, payload, calls = _run(monkeypatch, tmp_path, capsys, argv)
+    assert code == 2
+    _assert_degraded_contract(payload)
+    assert payload["suppression_reason"] == "disk_measurement_failed"
+    assert calls == [], "statvfs runs BEFORE the adapter factory"
+    assert "disk_pct_measured" not in payload
+
+
+def test_degraded_post_connect_server_name_mismatch(tmp_path, monkeypatch, capsys):
+    """S7 — connected, ZERO rows scanned (the server reported a different
+    name).  Degraded; the real statvfs number survives ONLY under the
+    explicitly-named ``disk_pct_measured`` key."""
+    argv = _base_argv(tmp_path, [
+        "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+        "--allow-db", ALLOWED_DB])
+    code, payload, calls = _run(monkeypatch, tmp_path, capsys, argv,
+                                adapter=LyingServerAdapter())
+    assert code == 2
+    _assert_degraded_contract(payload)
+    assert payload["suppression_reason"] == "db_fence_refused"
+    assert payload["db_target"] == OTHER_SERVER_DB
+    assert calls == [f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}"], (
+        "exactly ONE connection attempt (the mismatch is post-connect)")
+    measured = payload.get("disk_pct_measured")
+    assert isinstance(measured, float) and measured > 0.0, (
+        "the REAL statvfs reading must survive under disk_pct_measured")
+
+
+def test_degraded_ledger_read_failure(tmp_path, monkeypatch, capsys):
+    """S9 — the ledger read itself FAILED: no verdict was produced, so the
+    census fields are null (never []) — and the real disk reading survives
+    under disk_pct_measured."""
+    argv = _base_argv(tmp_path, [
+        "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+        "--allow-db", ALLOWED_DB])
+    code, payload, calls = _run(monkeypatch, tmp_path, capsys, argv,
+                                adapter=ExplodingAdapter([]))
+    assert code == 2
+    _assert_degraded_contract(payload)
+    assert payload["suppression_reason"] == "ledger_read_failed"
+    assert len(calls) == 1, "the ledger read was attempted (one connection)"
+    measured = payload.get("disk_pct_measured")
+    assert isinstance(measured, float) and measured > 0.0
+    held = [w for w in payload.get("warnings", []) if "gate is HELD" in w]
+    assert held, "the gate-held warning must stay (the contract text)"
+
+
+def test_capture_dump_fixture_is_not_a_census(tmp_path, monkeypatch, capsys):
+    """S8 — --dump-fixture READ the ledger but produced NO census verdict:
+    ``in_flight: null`` + ``action_needed: null`` + measurement "capture".
+    ``disk_pct`` IS a real statvfs measurement and stays."""
+    monkeypatch.setattr(detector, "disk_usage_pct", lambda path: 42.5)
+    argv = _base_argv(tmp_path, [
+        "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+        "--allow-db", ALLOWED_DB,
+        "--dump-fixture", str(tmp_path / "dump.json")])
+    code, payload, calls = _run(monkeypatch, tmp_path, capsys, argv,
+                                adapter=_RowAdapter([]))
+    assert code == 0
+    assert payload["measurement"] == "capture"
+    assert payload["suppression_reason"] == "not_a_census"
+    assert payload["in_flight"] is None
+    assert payload["action_needed"] is None
+    assert payload["sustained_pct"] is None
+    assert payload["disk_pct"] == 42.5, "the real disk measurement stays"
+    assert payload["fixture_rows"] == 0
+    # the capture payload must ALSO fail the sweep predicate
+    assert sweep_may_proceed(payload) is False
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE ADVERSARIAL-CONSUMER LEG — encoded, not narrated
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_the_sweep_predicate_refuses_every_degraded_payload(
+        tmp_path, monkeypatch, capsys):
+    """sweep_may_proceed must be False on EVERY degraded case above, and the
+    positive control (a REAL measured empty population) must stay True."""
+    degraded_payloads: list[tuple[str, dict[str, Any]]] = []
+
+    cases = [
+        ("S1", _base_argv(tmp_path, ["--legacy-agent-clause-until", "not-a-timestamp"]), None),
+        ("S2", _base_argv(tmp_path, ["--now", "definitely-not-a-date"]), None),
+        ("S3", _base_argv(tmp_path, ["--db-env-file", str(tmp_path / "missing.env")]), None),
+        ("S4", _base_argv(tmp_path, []), None),
+        ("S5a", _base_argv(tmp_path, [
+            "--db-url", f"postgresql://u:p@127.0.0.1:1/{NOT_ALLOWED_DB}"]), None),
+        ("S5b", _base_argv(tmp_path, [
+            "--db-url", f"postgresql://u:p@127.0.0.1:1/{NOT_ALLOWED_DB}",
+            "--allow-db", ALLOWED_DB]), None),
+        ("S6", ["--path", str(tmp_path / "no-such-dir"), "--threshold", "90",
+                "--relay-threshold", "95",
+                "--state-file", str(tmp_path / "state.json"),
+                "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+                "--allow-db", ALLOWED_DB], None),
+        ("S7", _base_argv(tmp_path, [
+            "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+            "--allow-db", ALLOWED_DB]), LyingServerAdapter()),
+        ("S9", _base_argv(tmp_path, [
+            "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+            "--allow-db", ALLOWED_DB]), ExplodingAdapter([])),
+    ]
+    for label, argv, adapter in cases:
+        code, payload, _calls = _run(monkeypatch, tmp_path, capsys, argv, adapter=adapter)
+        degraded_payloads.append((label, payload))
+
+    for label, payload in degraded_payloads:
+        assert sweep_may_proceed(payload) is False, (
+            f"{label}: a sweep must NOT proceed on a degraded payload")
+
+    # THE HAZARD, PINNED (RED-FIRST fact — do not soften): the BARE
+    # truthiness predicate evaluates TRUE on the degraded payload, because
+    # ``not None`` is True in Python.  Null-valued fields alone do NOT save
+    # a truthiness-based consumer; the ``measurement`` token is what gates
+    # it.  This assertion documents the hazard so it stays visible; removing
+    # it would hide exactly why the token exists.
+    sample = degraded_payloads[3][1]  # S4 (no db target)
+    assert bare_truthiness_predicate(sample) is True, (
+        "the bare predicate IS True on a degraded payload — this is the "
+        "hazard the measurement token exists to gate")
+    assert sweep_may_proceed(sample) is False, (
+        "the contract-conformant consumer refuses where the bare one passes")
+
+    # POSITIVE CONTROL — a REAL, measured empty population still proceeds.
+    code, ok_payload, _calls = _run(
+        monkeypatch, tmp_path, capsys,
+        _base_argv(tmp_path, [
+            "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+            "--allow-db", ALLOWED_DB]),
+        adapter=_RowAdapter([]))
+    assert code == 0
+    assert ok_payload["measurement"] == "ok"
+    assert ok_payload["in_flight"] == []
+    assert ok_payload["action_needed"] is False
+    assert sweep_may_proceed(ok_payload) is True, (
+        "a REAL measured-empty population must still let the sweep proceed")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# DIRECTION 2 — a readable ledger MUST be able to report a NON-empty population
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_readable_ledger_reports_a_non_empty_in_flight_population(
+        tmp_path, monkeypatch, capsys):
+    """DIRECTION 2: with the ledger READABLE (a live disk-cleanup lane), the
+    detector must say measurement "ok", a NON-empty in_flight, a real disk
+    number and a real boolean — the values correspond to the rows the fake
+    returned.  (A suite that only asserted the degraded path would prove
+    the instrument can never work.)"""
+    monkeypatch.setattr(detector, "disk_usage_pct", lambda path: 99.0)
+    argv = _base_argv(tmp_path, [
+        "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+        "--allow-db", ALLOWED_DB,
+        "--now", OWNER_NOW.isoformat(),
+        "--threshold", "0", "--relay-threshold", "0"])
+    code, payload, calls = _run(monkeypatch, tmp_path, capsys, argv,
+                                adapter=LiveLaneAdapter())
+    assert code == 0
+    assert payload["measurement"] == "ok", (
+        "a real read (ledger queried AND rows scanned) must be measurement=ok")
+    # NON-EMPTY in_flight, matching the rows the fake returned
+    assert payload["in_flight"], "a live lane must be reported in flight"
+    assert payload["in_flight"] == [
+        {"work_id": "negative-control-live-lane", "kind": "disk"}]
+    # a REAL disk number (measured path), never the 0.0 sentinel, never None
+    assert isinstance(payload["disk_pct"], float)
+    assert payload["disk_pct"] == 99.0
+    # a REAL boolean
+    assert isinstance(payload["action_needed"], bool)
+    assert payload["action_needed"] is False, (
+        "the live lane HOLDS the gate (suppression, not blindness)")
+    assert payload["suppression_reason"] == "cleanup_in_flight"
+    assert len(calls) == 1
+    # the sweep predicate refuses: the population is NOT empty
+    assert sweep_may_proceed(payload) is False
+    # and the bare predicate ALSO refuses here — the two agree ONLY on a
+    # real read; they disagree exactly on the degraded payloads above.
+    assert bare_truthiness_predicate(payload) is False
+
+
+def test_readable_ledger_empty_population_is_a_real_clean(tmp_path, monkeypatch, capsys):
+    """The counterpart: a readable ledger with an EMPTY population is a
+    REAL clean — in_flight [], action_needed False, measurement "ok".  The
+    clean shapes are legitimate ONLY under the "ok" token."""
+    argv = _base_argv(tmp_path, [
+        "--db-url", f"postgresql://u:p@127.0.0.1:1/{ALLOWED_DB}",
+        "--allow-db", ALLOWED_DB])
+    code, payload, calls = _run(monkeypatch, tmp_path, capsys, argv,
+                                adapter=_RowAdapter([]))
+    assert code == 0
+    assert payload["measurement"] == "ok"
+    assert payload["in_flight"] == []
+    assert payload["action_needed"] is False
+    assert isinstance(payload["disk_pct"], float)
+    assert len(calls) == 1
+    assert sweep_may_proceed(payload) is True
