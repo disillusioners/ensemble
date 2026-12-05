@@ -52,11 +52,17 @@ CITATIONS_TEST_FILE = REPO_ROOT / "tests" / "unit" / "test_packs_row_citations.p
 #: (o200k tokens, full file INCLUDING front-matter - the house harness basis).
 #: The cap was prose-only until this constant: it was defined NOWHERE in the
 #: tree, and the file had already drifted +3 (1170 -> 1173) against it.
-#: The old value 1,200 was calibrated on v1.1.0 (1,187 measured); the
-#: v1.2.2 head alone measures 3,830 so the cap was stale from 2026-12-04;
-#: the commissioned body measures 6,648; the cap was raised deliberately to
-#: 6,750 on 2026-12-05, keeping the house's tight-headroom character.
-ARI_SKILL_TOKEN_CAP = 6750
+#: A DELIBERATE SERIES OF MEASURED RAISES — never drift:
+#:   1,200 calibrated on the v1.1.0 body (1,187 measured); STALE from
+#:   2026-12-04 when v1.2.0 landed (the v1.2.2 head alone measures 3,830,
+#:   so no body carrying the head can fit under 1,200);
+#:   6,750 raised for the commissioned superset (6,648 measured);
+#:   8,600 raised again after the Emperor's 2026-12-05 class rulings took
+#:   the body to 8,482 (ten classes, janitor semantics, growth-rate budgets).
+#: Each raise is deliberate and measured; the body was never shrunk to fit
+#: the cap. The tight-headroom character is kept on purpose (~1%), so the
+#: cap stays a tripwire rather than a rubber stamp.
+ARI_SKILL_TOKEN_CAP = 8600
 ARI_SKILL_FILE = (
     REPO_ROOT / "agents" / "ari" / "skills-template" / "resource-threshold-response.md"
 )
