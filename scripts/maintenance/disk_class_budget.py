@@ -87,6 +87,8 @@ __all__ = [
     "read_policy_version",
     "policy_frontmatter_version",
     "parse_policy_budget_table",
+    "parse_policy_byte_budgets",
+    "parse_policy_measured_sizes",
     "parse_budget_table_from_policy",
     "policy_budget_class_keys",
     "extract_policy_class_keys",
@@ -232,9 +234,9 @@ BUDGET_TABLE: List[BudgetEntry] = [
     ),
     BudgetEntry(
         class_key="tmp-test-clones",
-        measured_bytes=int(22.9 * GIB),
+        measured_bytes=24_588_687_769,
         byte_budget=2 * GIB,
-        measured_label="~22.9 GiB (36 dirs) (measured 2026-12-05)",
+        measured_label="24,588,687,769 B (36 dirs) (measured 2026-12-05)",
         guard="registration fence (22 refused), 9 with Tier-1/Tier-2 secret hits",
         needs="owning lanes",
         provenance="tmp test clones; measured ~22.9 GiB on 2026-12-05 (36 dirs); "
@@ -511,7 +513,96 @@ def parse_policy_budget_table(path: Union[str, Path]) -> List[str]:
     return keys
 
 
+
+
+def _find_column_index(header: Sequence[str], *needles: str) -> Optional[int]:
+    """Return the index of the first header cell containing any needle."""
+    for idx, cell in enumerate(header):
+        low = cell.lower()
+        if any(n in low for n in needles):
+            return idx
+    return None
+
+
+def parse_policy_byte_budgets(path: Union[str, Path]) -> Dict[str, Optional[int]]:
+    """Parse the policy body's 'Byte budget' column into a slug -> int map.
+
+    Returns ``{}`` if the file is missing or has no parseable budget table.
+    A cell that cannot be parsed as an integer (e.g. UNMEASURED) maps to
+    ``None``.
+    """
+    p = Path(path)
+    if not p.exists():
+        return {}
+    text = p.read_text(encoding="utf-8")
+    result: Dict[str, Optional[int]] = {}
+    for header, rows in _extract_tables(text):
+        key_idx = _class_column_index(header)
+        if key_idx is None:
+            continue
+        budget_idx = _find_column_index(header, "budget")
+        if budget_idx is None:
+            # fall back: column after measured size if present
+            measured_idx = _find_column_index(header, "measured")
+            if measured_idx is not None and measured_idx + 1 < len(header):
+                budget_idx = measured_idx + 1
+            else:
+                continue
+        for row in rows:
+            if len(row) <= max(key_idx, budget_idx):
+                continue
+            cell = row[key_idx].strip().strip("`").strip()
+            if not cell or cell.lower() in {"class", "class key", "key", "class_key"}:
+                continue
+            if set(cell) <= set("-: "):
+                continue
+            raw = row[budget_idx].strip().strip("`").strip().replace(",", "")
+            try:
+                val: Optional[int] = int(raw)
+            except (TypeError, ValueError):
+                val = None
+            result[cell] = val
+    return result
+
+
+def parse_policy_measured_sizes(path: Union[str, Path]) -> Dict[str, Optional[int]]:
+    """Parse the policy body's 'Measured size' column into a slug -> int map.
+
+    Non-integer cells (e.g. UNMEASURED) map to ``None``.
+    """
+    p = Path(path)
+    if not p.exists():
+        return {}
+    text = p.read_text(encoding="utf-8")
+    result: Dict[str, Optional[int]] = {}
+    for header, rows in _extract_tables(text):
+        key_idx = _class_column_index(header)
+        if key_idx is None:
+            continue
+        meas_idx = _find_column_index(header, "measured")
+        if meas_idx is None:
+            meas_idx = _find_column_index(header, "size")
+        if meas_idx is None:
+            continue
+        for row in rows:
+            if len(row) <= max(key_idx, meas_idx):
+                continue
+            cell = row[key_idx].strip().strip("`").strip()
+            if not cell or cell.lower() in {"class", "class key", "key", "class_key"}:
+                continue
+            if set(cell) <= set("-: "):
+                continue
+            raw = row[meas_idx].strip().strip("`").strip().replace(",", "")
+            try:
+                val: Optional[int] = int(raw)
+            except (TypeError, ValueError):
+                val = None
+            result[cell] = val
+    return result
+
 # aliases
 parse_budget_table_from_policy = parse_policy_budget_table
+policy_byte_budgets = parse_policy_byte_budgets
+policy_measured_sizes = parse_policy_measured_sizes
 policy_budget_class_keys = parse_policy_budget_table
 extract_policy_class_keys = parse_policy_budget_table

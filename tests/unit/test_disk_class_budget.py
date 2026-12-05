@@ -221,6 +221,26 @@ def test_drift_tripwire():
     for k in mod.CLASS_KEYS:
         assert k in policy_set
 
+    # byte-budget mapping must match for every class (no silent number drift)
+    policy_budgets = mod.parse_policy_byte_budgets(POLICY_PATH)
+    own_budgets = {e.class_key: e.byte_budget for e in mod.BUDGET_TABLE}
+    for k in mod.CLASS_KEYS:
+        assert k in policy_budgets, f"missing byte budget for {k} in policy body"
+        assert policy_budgets[k] == own_budgets[k], (
+            f"byte-budget drift for {k}: policy={policy_budgets[k]} "
+            f"code={own_budgets[k]}"
+        )
+
+    # measured sizes must match where parseable (UNMEASURED -> None on both sides)
+    policy_measured = mod.parse_policy_measured_sizes(POLICY_PATH)
+    own_measured = {e.class_key: e.measured_bytes for e in mod.BUDGET_TABLE}
+    for k in mod.CLASS_KEYS:
+        if k in policy_measured and policy_measured[k] is not None:
+            assert policy_measured[k] == own_measured[k], (
+                f"measured-size drift for {k}: policy={policy_measured[k]} "
+                f"code={own_measured[k]}"
+            )
+
 
 def test_policy_version_constant():
     assert mod.EXPECTED_POLICY_VERSION == "1.3.0"
