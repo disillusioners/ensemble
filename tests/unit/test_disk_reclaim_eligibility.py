@@ -1,0 +1,873 @@
+"""Unit pins for the disk RECLAIM-ELIGIBILITY core
+(``scripts/maintenance/disk_reclaim_eligibility.py``).
+
+The core DECIDES; it never removes.  These tests pin the decision
+functions themselves — the normalisation, the registration resolution, the
+three liveness legs, the ownership gate, the per-tree unpushed count and
+the byte selection — and the read-only-by-construction guarantee.
+
+The four REGRESSION fixtures (FIXTURE 2, 3, 4, 5) live in the sibling file
+``tests/unit/test_disk_reclaim_regressions.py``; this file is the unit layer
+underneath them.
+
+HARD RULES honoured by every fixture here:
+  * No test touches /home/nea, the real repos, or the install tree.  Every
+    filesystem fixture is built under ``tmp_path``.
+  * No test performs a deletion, a worktree mutation, or a network call.
+  * Every time-dependent assertion uses an INJECTED clock value, never the
+    wall clock.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT_PATH = REPO_ROOT / "scripts" / "maintenance" / "disk_reclaim_eligibility.py"
+
+
+def _load_module():
+    spec = importlib.util.spec_from_file_location("disk_reclaim_eligibility_under_test", SCRIPT_PATH)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    # register BEFORE exec: the dataclass decorator resolves cls.__module__
+    # through sys.modules.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+core = _load_module()
+
+NOW = 1_700_000_000.0
+HOUR = 3600.0
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# READ-ONLY BY CONSTRUCTION
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_module_never_calls_a_removal_api() -> None:
+    """The core DECIDES.  A removal API anywhere in it is a defect.
+
+    The fence is read-only by construction for the same reason: a decision
+    core that can remove is a remover, and a remover does not get reviewed
+    as a decision.
+    """
+    tree = ast.parse(SCRIPT_PATH.read_text(encoding="utf-8"))
+    forbidden_attrs = {
+        "remove",
+        "unlink",
+        "rmdir",
+        "removedirs",
+        "rmtree",
+        "move",
+        "system",
+        "popen",
+        "run",
+        "call",
+        "check_output",
+        "Popen",
+    }
+    forbidden_modules = {"shutil", "subprocess"}
+    offences: list[str] = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr in forbidden_attrs:
+                # ``os.stat``-style attribute calls are fine; only the
+                # removal/exec names are forbidden.
+                offences.append(f"line {node.lineno}: .{func.attr}()")
+            if isinstance(func, ast.Name) and func.id in {"eval", "exec"}:
+                offences.append(f"line {node.lineno}: {func.id}()")
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] in forbidden_modules:
+                    offences.append(f"line {node.lineno}: import {alias.name}")
+        if isinstance(node, ast.ImportFrom) and node.module:
+            if node.module.split(".")[0] in forbidden_modules:
+                offences.append(f"line {node.lineno}: from {node.module} import ...")
+
+    assert not offences, (
+        "the reclaim-eligibility core must stay read-only by construction:\n"
+        + "\n".join(offences)
+    )
+
+
+def test_module_never_mentions_a_destructive_shell_command() -> None:
+    """No ``rm -rf``, no ``git worktree prune``, no ``git worktree remove``.
+
+    Only CODE is scanned — the module's own prose quotes those commands in
+    order to forbid them, and a prose mention is not an invocation.
+    """
+    tree = ast.parse(SCRIPT_PATH.read_text(encoding="utf-8"))
+    docstrings: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            doc = ast.get_docstring(node, clean=False)
+            if doc is not None:
+                for child in ast.walk(node):
+                    if (
+                        isinstance(child, ast.Expr)
+                        and isinstance(child.value, ast.Constant)
+                        and isinstance(child.value.value, str)
+                    ):
+                        docstrings.add(id(child.value))
+    offences: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in docstrings
+        ):
+            for forbidden in ("rm -rf", "worktree prune", "worktree remove", "git clean"):
+                if forbidden in node.value:
+                    offences.append(f"line {node.lineno}: {forbidden!r}")
+    assert not offences, (
+        "the core proposes removals in code:\n" + "\n".join(offences)
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Path normalisation and containment
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestNormalisation:
+    def test_surrounding_whitespace_is_stripped(self) -> None:
+        assert core.normalise_path("  /tmp/foo  ") == "/tmp/foo"
+
+    def test_a_trailing_cr_normalises_and_an_interior_cr_refuses(self) -> None:
+        # A CR at the END is a parsing artifact: the fence's rule is
+        # "NORMALISE or REFUSE", and normalising a trailing CR is the
+        # safe direction (the path still matches the registry, so it is
+        # still refused there).
+        assert core.normalise_path("/tmp/foo\r") == "/tmp/foo"
+        assert core.normalise_path("/tmp/foo\n") == "/tmp/foo"
+        # A CR in the MIDDLE is a different path and is refused outright.
+        assert core.normalise_path("/tmp/f\roo") is None
+
+    def test_trailing_slash_is_collapsed_but_the_root_survives(self) -> None:
+        assert core.normalise_path("/tmp/foo/") == "/tmp/foo"
+        assert core.normalise_path("/tmp/foo///") == "/tmp/foo"
+        assert core.normalise_path("/") == "/"
+
+    def test_empty_and_none_are_refused(self) -> None:
+        assert core.normalise_path("") is None
+        assert core.normalise_path("   ") is None
+        assert core.normalise_path(None) is None
+
+    def test_nul_and_interior_whitespace_are_refused(self) -> None:
+        assert core.normalise_path("/tmp/f\x00oo") is None
+        assert core.normalise_path("/tmp/foo bar") is None
+
+    def test_component_wise_containment(self) -> None:
+        assert core.path_is_within("/tmp/foo", "/tmp/foo") is True
+        assert core.path_is_within("/tmp/foo/bar", "/tmp/foo") is True
+        # A raw string prefix is NOT containment: /tmp/foobar is not under
+        # /tmp/foo.
+        assert core.path_is_within("/tmp/foobar", "/tmp/foo") is False
+        assert core.path_is_within("/tmp/foo", "/tmp/foobar") is False
+        assert core.path_is_within(None, "/tmp/foo") is False
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# STEP 1 — registration resolution
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestRegistrationResolution:
+    REGISTERED = (
+        "/home/nea/ensemble-src-wt-pbt-r1-changelog",
+        "/home/nea/ensemble-src-wt-pbt-r1-conftest",
+        "/home/nea/ensemble-src-wt-pbt-relbump",
+    )
+
+    def test_exact_registered_path_is_registered(self) -> None:
+        resolution = core.resolve_registration(
+            "/home/nea/ensemble-src-wt-pbt-r1-changelog", self.REGISTERED
+        )
+        assert resolution.verdict == core.REGISTRATION_EXACT_REGISTERED
+        assert resolution.registered is True
+        assert resolution.resolved == "/home/nea/ensemble-src-wt-pbt-r1-changelog"
+
+    def test_trailing_slash_still_resolves_exactly(self) -> None:
+        resolution = core.resolve_registration(
+            "/home/nea/ensemble-src-wt-pbt-r1-changelog/", self.REGISTERED
+        )
+        assert resolution.verdict == core.REGISTRATION_EXACT_REGISTERED
+
+    def test_a_prefix_of_a_registered_path_is_not_a_match(self) -> None:
+        resolution = core.resolve_registration(
+            "/home/nea/ensemble-src-wt-pbt-r1", self.REGISTERED
+        )
+        assert resolution.verdict == core.REGISTRATION_UNREGISTERED
+        assert resolution.registered is False
+
+    def test_the_container_of_a_registered_worktree_is_refused(self) -> None:
+        resolution = core.resolve_registration("/home/nea", self.REGISTERED)
+        assert resolution.verdict == core.REGISTRATION_ANCESTOR
+        assert resolution.registered is True
+
+    def test_a_path_inside_a_registered_worktree_is_refused(self) -> None:
+        resolution = core.resolve_registration(
+            "/home/nea/ensemble-src-wt-pbt-r1-changelog/src", self.REGISTERED
+        )
+        assert resolution.verdict == core.REGISTRATION_DESCENDANT
+        assert resolution.registered is True
+
+    def test_an_unrelated_path_is_unregistered(self) -> None:
+        resolution = core.resolve_registration("/tmp/scratch-tree", self.REGISTERED)
+        assert resolution.verdict == core.REGISTRATION_UNREGISTERED
+        assert resolution.registered is False
+        assert resolution.resolved == "/tmp/scratch-tree"
+
+    def test_an_unparseable_candidate_is_unknown_not_unregistered(self) -> None:
+        resolution = core.resolve_registration("/tmp/f oo", self.REGISTERED)
+        assert resolution.verdict == core.REGISTRATION_UNKNOWN
+        assert resolution.registered is False
+        assert resolution.resolved is None
+
+
+class TestRequestedCandidateResolution:
+    REGISTERED = (
+        "/home/nea/ensemble-src-wt-pbt-r1-changelog",
+        "/home/nea/ensemble-src-wt-pbt-relbump",
+    )
+
+    def test_exact_basename_resolves_to_the_exact_path(self) -> None:
+        results = core.resolve_requested_candidates(
+            ["ensemble-src-wt-pbt-r1-changelog"], self.REGISTERED
+        )
+        assert len(results) == 1
+        assert results[0].verdict == core.REGISTRATION_EXACT_REGISTERED
+        assert results[0].resolved == "/home/nea/ensemble-src-wt-pbt-r1-changelog"
+
+    def test_an_absent_name_resolves_to_nothing_and_records_the_near_match(self) -> None:
+        results = core.resolve_requested_candidates(
+            ["ensemble-src-wt-pbt-rel"], self.REGISTERED
+        )
+        assert results[0].verdict == core.REGISTRATION_ABSENT
+        assert results[0].resolved is None
+        # The near match is RECORDED for the operator ...
+        assert "/home/nea/ensemble-src-wt-pbt-relbump" in results[0].near_matches
+        # ... and NEVER substituted.
+        assert results[0].matched_paths == ()
+
+    def test_an_absent_path_resolves_to_nothing(self) -> None:
+        results = core.resolve_requested_candidates(
+            ["/home/nea/ensemble-src-wt-changelog"],
+            self.REGISTERED,
+            path_exists=lambda p: False,
+        )
+        assert results[0].verdict == core.REGISTRATION_ABSENT
+        assert results[0].resolved is None
+
+    def test_a_name_that_exists_under_a_search_root_is_unregistered_not_absent(self) -> None:
+        results = core.resolve_requested_candidates(
+            ["ensemble-src-wt-changelog"],
+            self.REGISTERED,
+            search_roots=["/home/nea"],
+            path_exists=lambda p: p == "/home/nea/ensemble-src-wt-changelog",
+        )
+        assert results[0].verdict == core.REGISTRATION_UNREGISTERED
+        assert results[0].resolved == "/home/nea/ensemble-src-wt-changelog"
+
+    def test_an_ambiguous_name_resolves_to_nothing(self) -> None:
+        results = core.resolve_requested_candidates(
+            ["ensemble-src-wt"],
+            ("/home/nea/one/ensemble-src-wt", "/home/nea/two/ensemble-src-wt"),
+        )
+        assert results[0].verdict == core.REGISTRATION_AMBIGUOUS
+        assert results[0].resolved is None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# STEP 2 — liveness
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _evidence(
+    *,
+    markers=("ari-room-harness",),
+    process_rows=(),
+    visibility="full",
+    artifact_mtimes=None,
+    unreadable_artifacts=(),
+    progress=None,
+    now=NOW,
+):
+    return core.LivenessEvidence(
+        run_id="ari-room-harness",
+        recorded_pid=1635545,
+        markers=tuple(markers),
+        process_table=core.ProcessTable(rows=tuple(process_rows), visibility=visibility),
+        artifact_mtimes=dict(artifact_mtimes or {}),
+        unreadable_artifacts=tuple(unreadable_artifacts),
+        progress=progress or core.ProgressState(),
+        now=now,
+        stale_after_s=6 * HOUR,
+    )
+
+
+class TestLivenessLegs:
+    def test_a_live_process_makes_the_run_alive(self) -> None:
+        evidence = _evidence(
+            process_rows=[
+                core.ProcessRow(
+                    pid=1700001,
+                    cmdline="python3 /opt/ari-room-harness/run.py --shard shard-7",
+                )
+            ],
+            artifact_mtimes={"/tmp/run/artifact.bin": NOW - 10},
+            progress=core.ProgressState(
+                present=True, readable=True, parsed=True, shard="shard-7", updated_at=NOW - 10
+            ),
+        )
+        decision = core.evaluate_liveness(evidence)
+        assert decision.verdict == core.LIVENESS_ALIVE
+        assert decision.legs["process_table"] == core.LIVENESS_ALIVE
+        assert decision.matched_pids == (1700001,)
+
+    def test_all_three_legs_dead_makes_the_run_dead(self) -> None:
+        evidence = _evidence(
+            process_rows=[],
+            artifact_mtimes={"/tmp/run/artifact.bin": NOW - 100 * HOUR},
+            progress=core.ProgressState(
+                present=True,
+                readable=True,
+                parsed=True,
+                shard="shard-6",
+                updated_at=NOW - 100 * HOUR,
+                mtime=NOW - 100 * HOUR,
+            ),
+        )
+        decision = core.evaluate_liveness(evidence)
+        assert decision.verdict == core.LIVENESS_DEAD
+        assert set(decision.legs.values()) == {core.LIVENESS_DEAD}
+
+    def test_one_unknown_leg_makes_the_whole_verdict_unknown(self) -> None:
+        evidence = _evidence(
+            process_rows=[],
+            artifact_mtimes={"/tmp/run/artifact.bin": NOW - 100 * HOUR},
+            progress=core.ProgressState(present=False, readable=False, parsed=False),
+        )
+        decision = core.evaluate_liveness(evidence)
+        assert decision.verdict == core.LIVENESS_UNKNOWN
+        assert decision.legs["progress_file"] == core.LIVENESS_UNKNOWN
+
+    def test_a_partial_process_table_never_yields_dead(self) -> None:
+        """The root-owned blind spot: an unreadable cwd link cannot rule a
+        holder out, so the leg is UNKNOWN."""
+        evidence = _evidence(
+            process_rows=[],
+            visibility="partial",
+            artifact_mtimes={"/tmp/run/artifact.bin": NOW - 100 * HOUR},
+            progress=core.ProgressState(
+                present=True,
+                readable=True,
+                parsed=True,
+                shard="shard-6",
+                updated_at=NOW - 100 * HOUR,
+            ),
+        )
+        decision = core.evaluate_liveness(evidence)
+        assert decision.legs["process_table"] == core.LIVENESS_UNKNOWN
+        assert decision.verdict == core.LIVENESS_UNKNOWN
+
+    def test_an_unreadable_artifact_makes_the_artifact_leg_unknown(self) -> None:
+        evidence = _evidence(
+            process_rows=[],
+            artifact_mtimes={},
+            unreadable_artifacts=("/tmp/run/artifact.bin",),
+            progress=core.ProgressState(
+                present=True,
+                readable=True,
+                parsed=True,
+                shard="shard-6",
+                updated_at=NOW - 100 * HOUR,
+            ),
+        )
+        decision = core.evaluate_liveness(evidence)
+        assert decision.legs["artifact_write_times"] == core.LIVENESS_UNKNOWN
+
+    def test_no_artifacts_at_all_is_unknown_never_dead(self) -> None:
+        evidence = _evidence(
+            process_rows=[],
+            artifact_mtimes={},
+            progress=core.ProgressState(
+                present=True,
+                readable=True,
+                parsed=True,
+                shard="shard-6",
+                updated_at=NOW - 100 * HOUR,
+            ),
+        )
+        decision = core.evaluate_liveness(evidence)
+        assert decision.legs["artifact_write_times"] == core.LIVENESS_UNKNOWN
+
+    def test_a_fresh_artifact_alone_makes_the_run_alive(self) -> None:
+        evidence = _evidence(
+            process_rows=[],
+            artifact_mtimes={"/tmp/run/artifact.bin": NOW - 5},
+            progress=core.ProgressState(
+                present=True,
+                readable=True,
+                parsed=True,
+                shard="shard-6",
+                updated_at=NOW - 100 * HOUR,
+            ),
+        )
+        decision = core.evaluate_liveness(evidence)
+        assert decision.verdict == core.LIVENESS_ALIVE
+        assert decision.legs["artifact_write_times"] == core.LIVENESS_ALIVE
+
+
+class TestRecordedPid:
+    def test_absent_pid_is_absent(self) -> None:
+        assert core.evaluate_recorded_pid(None, core.ProcessTable()) == "ABSENT"
+
+    def test_a_vanished_pid_is_dead_as_a_pid(self) -> None:
+        table = core.ProcessTable(rows=(core.ProcessRow(pid=1700001),))
+        assert core.evaluate_recorded_pid(1635545, table) == "DEAD"
+
+    def test_a_live_pid_is_alive(self) -> None:
+        table = core.ProcessTable(rows=(core.ProcessRow(pid=1635545, start_time=42.0),))
+        assert core.evaluate_recorded_pid(1635545, table) == "ALIVE"
+
+    def test_a_recycled_pid_is_reused_not_alive(self) -> None:
+        table = core.ProcessTable(rows=(core.ProcessRow(pid=1635545, start_time=99.0),))
+        assert core.evaluate_recorded_pid(1635545, table, recorded_start_time=42.0) == "REUSED"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# STEP 3 — lane ownership
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestLaneOwnership:
+    def test_a_live_lane_owning_the_candidate_blocks_it(self) -> None:
+        decision = core.evaluate_lane_ownership(
+            "/home/nea/ensemble-src-wt-pbt-r1-changelog",
+            [
+                core.LaneOwnership(
+                    lane_id="pytest-basetemp-tap",
+                    worktree_paths=("/home/nea/ensemble-src-wt-pbt-r1-changelog",),
+                    owner_state=core.LIVENESS_ALIVE,
+                    source="kv_census:wt.claim.pbt",
+                )
+            ],
+        )
+        assert decision.verdict == core.OWNERSHIP_LIVE_LANE
+        assert decision.owned_by_live_lane is True
+        assert decision.lane_id == "pytest-basetemp-tap"
+
+    def test_a_closed_lane_does_not_block(self) -> None:
+        decision = core.evaluate_lane_ownership(
+            "/home/nea/tree",
+            [
+                core.LaneOwnership(
+                    lane_id="closed-lane",
+                    worktree_paths=("/home/nea/tree",),
+                    owner_state=core.LIVENESS_DEAD,
+                )
+            ],
+        )
+        assert decision.verdict == core.OWNERSHIP_DEAD_LANE
+        assert decision.owned_by_live_lane is False
+
+    def test_an_unknown_lane_ownership_is_unknown_not_not_owned(self) -> None:
+        decision = core.evaluate_lane_ownership(
+            "/home/nea/tree",
+            [
+                core.LaneOwnership(
+                    lane_id="mystery",
+                    worktree_paths=("/home/nea/tree",),
+                    owner_state=core.LIVENESS_UNKNOWN,
+                )
+            ],
+        )
+        assert decision.verdict == core.OWNERSHIP_UNKNOWN
+
+    def test_no_claim_means_not_owned(self) -> None:
+        decision = core.evaluate_lane_ownership("/home/nea/tree", [])
+        assert decision.verdict == core.OWNERSHIP_NOT_OWNED
+
+    def test_a_lane_that_owns_the_container_also_owns_the_candidate(self) -> None:
+        decision = core.evaluate_lane_ownership(
+            "/home/nea/tree/src",
+            [
+                core.LaneOwnership(
+                    lane_id="lane",
+                    worktree_paths=("/home/nea/tree",),
+                    owner_state=core.LIVENESS_ALIVE,
+                )
+            ],
+        )
+        assert decision.verdict == core.OWNERSHIP_LIVE_LANE
+
+    def test_kv_census_rows_become_ownership_records(self) -> None:
+        rows = {
+            "wt.claim.disk-auto-mgmt-m4": {
+                "path": "/home/nea/ensemble-src-wt-diskmgmt-m4",
+                "slug": "disk-auto-mgmt-m4",
+                "state": "active",
+                "lane": "sonic-developer",
+            },
+            "wt.active.some-closed": {
+                "path": "/home/nea/tree-closed",
+                "slug": "some-closed",
+                "state": "closed",
+            },
+        }
+        ownerships = core.lane_ownerships_from_kv_rows(rows)
+        assert len(ownerships) == 2
+        by_lane = {o.lane_id: o for o in ownerships}
+        assert by_lane["disk-auto-mgmt-m4"].owner_state == core.LIVENESS_ALIVE
+        assert by_lane["some-closed"].owner_state == core.LIVENESS_DEAD
+        decision = core.evaluate_lane_ownership(
+            "/home/nea/ensemble-src-wt-diskmgmt-m4", ownerships
+        )
+        assert decision.verdict == core.OWNERSHIP_LIVE_LANE
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# STEP 4 — the per-tree unpushed count
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestUnpushedCommits:
+    def test_zero_per_tree_commits_means_no_unpushed(self) -> None:
+        decision = core.evaluate_unpushed_commits(
+            core.UnpushedEvidence(tree_path="/t", per_tree_count=0)
+        )
+        assert decision.verdict == core.UNPUSHED_NONE
+        assert decision.unpushed_commits == 0
+        assert decision.global_count_rejected is False
+
+    def test_a_missing_per_tree_count_is_unknown(self) -> None:
+        decision = core.evaluate_unpushed_commits(
+            core.UnpushedEvidence(tree_path="/t", per_tree_count=None)
+        )
+        assert decision.verdict == core.UNPUSHED_UNKNOWN
+        assert decision.unpushed_commits is None
+
+    def test_a_repo_global_count_is_rejected_when_it_disagrees(self) -> None:
+        decision = core.evaluate_unpushed_commits(
+            core.UnpushedEvidence(
+                tree_path="/t", per_tree_count=0, repo_global_count=173
+            )
+        )
+        assert decision.unpushed_commits == 0
+        assert decision.global_count == 173
+        assert decision.global_count_rejected is True
+        assert "repo_global_count_rejected" in decision.reason
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# STEP 5 — bytes and the percentage ceiling
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestCeilingBudget:
+    def test_the_ceiling_is_ceiling_arithmetic_and_the_ratio_is_separate(self) -> None:
+        budget = core.compute_ceiling_budget(
+            total_bytes=1000, used_bytes=950, ceiling_pct=10.0
+        )
+        assert budget.ceiling_bytes == 100
+        # The TRUE ratio is used/(used+available) = 950/1000 = 0.95 here;
+        # the df-style display is 95%. They are different numbers.
+        assert budget.true_used_ratio == pytest.approx(0.95)
+        assert budget.displayed_use_pct == pytest.approx(95.0)
+
+    def test_a_zero_volume_does_not_divide_by_zero(self) -> None:
+        budget = core.compute_ceiling_budget(
+            total_bytes=0, used_bytes=0, ceiling_pct=10.0
+        )
+        assert budget.ceiling_bytes == 0
+        assert budget.true_used_ratio == 0.0
+
+
+class TestSelection:
+    CANDIDATES = (
+        core.CandidateSize(path="/a", bytes=400, eligible=True),
+        core.CandidateSize(path="/b", bytes=300, eligible=True),
+        core.CandidateSize(path="/c", bytes=200, eligible=True),
+        core.CandidateSize(path="/d", bytes=100, eligible=False, note="owned_by_live_lane"),
+    )
+
+    def test_the_selection_is_ordered_by_bytes(self) -> None:
+        plan = core.select_by_bytes(self.CANDIDATES, byte_target_bytes=None)
+        assert [c.path for c in plan.selected] == ["/a", "/b", "/c"]
+        assert plan.selected_bytes == 900
+
+    def test_an_ineligible_candidate_is_never_selected(self) -> None:
+        plan = core.select_by_bytes(self.CANDIDATES, byte_target_bytes=None)
+        assert "/d" not in [c.path for c in plan.selected]
+        skipped = {c.path: reason for c, reason in plan.skipped}
+        assert skipped["/d"] == "owned_by_live_lane"
+
+    def test_the_ceiling_bounds_the_total(self) -> None:
+        plan = core.select_by_bytes(self.CANDIDATES, ceiling_bytes=500)
+        assert plan.selected_bytes <= 500
+        assert [c.path for c in plan.selected] == ["/a"]
+        skipped = {c.path: reason for c, reason in plan.skipped}
+        assert skipped["/b"] == "would_exceed_ceiling"
+
+    def test_the_target_stops_the_selection(self) -> None:
+        plan = core.select_by_bytes(self.CANDIDATES, byte_target_bytes=500)
+        assert plan.selected_bytes == 700  # /a + /b overshoots a 500 B target
+        assert plan.target_reached is True
+
+    def test_a_candidate_larger_than_the_whole_ceiling_is_skipped(self) -> None:
+        plan = core.select_by_bytes(
+            (core.CandidateSize(path="/huge", bytes=10_000, eligible=True),),
+            ceiling_bytes=500,
+        )
+        assert plan.selected == ()
+        assert plan.skipped[0][1] == "would_exceed_ceiling"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The assembly
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _passing_inputs():
+    return dict(
+        registration=core.resolve_registration("/tmp/tree", ()),
+        liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
+        ownership=core.OwnershipDecision(verdict=core.OWNERSHIP_NOT_OWNED),
+        unpushed=core.UnpushedDecision(verdict=core.UNPUSHED_NONE, unpushed_commits=0),
+        clean=True,
+    )
+
+
+class TestDecision:
+    def test_every_gate_passing_is_reclaimable(self) -> None:
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **_passing_inputs())
+        assert decision.reclaimable is True
+        assert decision.verdict == core.RECLAIMABLE
+        assert decision.blockers == ()
+        assert decision.unknowns == ()
+
+    def test_a_registered_worktree_is_refused(self) -> None:
+        inputs = _passing_inputs()
+        inputs["registration"] = core.resolve_registration(
+            "/tmp/tree", ("/tmp/tree",)
+        )
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert decision.verdict == core.REFUSED
+        assert any(b.startswith("registration:") for b in decision.blockers)
+
+    def test_a_live_lane_is_refused(self) -> None:
+        inputs = _passing_inputs()
+        inputs["ownership"] = core.OwnershipDecision(
+            verdict=core.OWNERSHIP_LIVE_LANE, lane_id="lane"
+        )
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert any(b.startswith("ownership:") for b in decision.blockers)
+
+    def test_unpushed_commits_are_refused(self) -> None:
+        inputs = _passing_inputs()
+        inputs["unpushed"] = core.UnpushedDecision(
+            verdict=core.UNPUSHED_PRESENT, unpushed_commits=4
+        )
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert any(b.startswith("unpushed:") for b in decision.blockers)
+
+    def test_an_unknown_leg_refuses_and_is_reported_separately(self) -> None:
+        inputs = _passing_inputs()
+        inputs["liveness"] = core.LivenessDecision(verdict=core.LIVENESS_UNKNOWN)
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert decision.verdict == core.REFUSED_UNKNOWN
+        assert decision.blockers == ()
+        assert decision.unknowns == ("liveness:unknown",)
+
+    def test_an_unevaluated_leg_is_unknown_not_a_pass(self) -> None:
+        inputs = _passing_inputs()
+        inputs["ownership"] = None
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert "ownership:not_evaluated" in decision.unknowns
+
+    def test_a_dirty_tree_is_refused(self) -> None:
+        inputs = _passing_inputs()
+        inputs["clean"] = False
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert "cleanliness:dirty" in decision.blockers
+
+    def test_a_refusal_always_carries_a_reason(self) -> None:
+        inputs = _passing_inputs()
+        inputs["clean"] = False
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.blockers or decision.unknowns
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Collectors
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestProgressFile:
+    def test_a_progress_file_is_parsed(self, tmp_path: Path) -> None:
+        path = tmp_path / "progress.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "run_id": "ari-room-harness",
+                    "shard": "shard-7",
+                    "completed_shards": ["shard-1", "shard-6"],
+                    "updated_at": "2026-12-05T10:49:00+00:00",
+                }
+            ),
+            encoding="utf-8",
+        )
+        state = core.parse_progress_file(str(path))
+        assert state.present is True
+        assert state.readable is True
+        assert state.parsed is True
+        assert state.shard == "shard-7"
+        assert state.completed == ("shard-1", "shard-6")
+        assert state.updated_at is not None
+
+    def test_a_missing_progress_file_is_unknown_not_dead(self, tmp_path: Path) -> None:
+        state = core.parse_progress_file(str(tmp_path / "nope.json"))
+        assert state.present is False
+        assert state.parsed is False
+        assert state.error == "progress_file_absent"
+
+    def test_an_unparseable_progress_file_is_unknown(self, tmp_path: Path) -> None:
+        path = tmp_path / "progress.json"
+        path.write_text("not json at all", encoding="utf-8")
+        state = core.parse_progress_file(str(path))
+        assert state.parsed is False
+        assert state.error == "progress_file_unparseable"
+
+
+class TestProcessTable:
+    def test_the_reader_sees_this_process(self) -> None:
+        table = core.read_process_table("/proc")
+        assert table.rows, "the process table must not be empty"
+        assert any(row.pid == os.getpid() for row in table.rows)
+
+    def test_the_reader_excludes_the_requested_pids(self) -> None:
+        table = core.read_process_table("/proc", exclude_pids=(os.getpid(),))
+        assert all(row.pid != os.getpid() for row in table.rows)
+
+
+class TestMaxDescendantMtime:
+    def test_the_newest_descendant_wins_not_the_root(self, tmp_path: Path) -> None:
+        root = tmp_path / "tree"
+        nested = root / "a" / "b"
+        nested.mkdir(parents=True)
+        old = root / "old.txt"
+        old.write_text("x", encoding="utf-8")
+        os.utime(old, (NOW - 10 * HOUR, NOW - 10 * HOUR))
+        new = nested / "new.txt"
+        new.write_text("x", encoding="utf-8")
+        os.utime(new, (NOW, NOW))
+        newest, path = core.max_descendant_mtime(str(root))
+        assert newest == pytest.approx(NOW, abs=2)
+        assert path == str(new)
+
+
+class TestManifest:
+    HEADER = (
+        "seq\tts_utc\tpath\tkind\tinner_newest_mtime\tage_h\tbytes_alloc\t"
+        "bytes_apparent\trank_seq\tclass\tguard_symlink\tguard_registry\t"
+        "guard_liveness\tguard_cold\tguard_secret\tguard_system\tguard_mount\t"
+        "guard_foreign_owner\tguard_stat_error\tguard_raw_store\treg_files_read\t"
+        "reread_ms\troots_n\tmember_set_age_ms\tcensus_age_s\tlsof_window_age_s\t"
+        "status\treason"
+    )
+
+    def _row(self, seq, path, size, status, ts="2026-12-04T04:55:33Z"):
+        cells = [""] * len(self.HEADER.split("\t"))
+        cells[0] = str(seq)
+        cells[1] = ts
+        cells[2] = path
+        cells[6] = str(size)
+        cells[7] = str(size)
+        cells[26] = status
+        cells[27] = "reason"
+        return "\t".join(cells)
+
+    def test_the_status_column_is_located_by_name_not_by_index(self, tmp_path: Path) -> None:
+        manifest = tmp_path / "manifest.tsv"
+        manifest.write_text(
+            self.HEADER + "\n" + self._row(1, "/tmp/a", 100, "planned") + "\n",
+            encoding="utf-8",
+        )
+        table = core.read_manifest_table(str(manifest))
+        assert table.status_index == 26  # zero-based index of column 27
+        assert table.header[26] == "status"
+        assert len(table.rows) == 1
+        assert table.malformed_rows == ()
+
+    def test_a_manifest_without_a_status_column_is_not_a_sweep_manifest(self, tmp_path: Path) -> None:
+        manifest = tmp_path / "manifest.tsv"
+        manifest.write_text("path\tbytes_apparent\n/tmp/a\t100\n", encoding="utf-8")
+        table = core.read_manifest_table(str(manifest))
+        assert table.status_index is None
+        assert core.manifest_vocabulary_ok(table) is False
+        # The byte summary still reads the columns the header declares ...
+        summary = core.summarise_census(table)
+        assert summary.unique_paths == 1
+        assert summary.deduped_sum_bytes == 100
+
+    def test_each_path_is_counted_once(self, tmp_path: Path) -> None:
+        manifest = tmp_path / "manifest.tsv"
+        manifest.write_text(
+            self.HEADER
+            + "\n"
+            + self._row(1, "/tmp/a", 100, "planned")
+            + "\n"
+            + self._row(1, "/tmp/a", 100, "removed")
+            + "\n"
+            + self._row(2, "/tmp/b", 50, "planned")
+            + "\n"
+            + self._row(2, "/tmp/b", 50, "removed")
+            + "\n",
+            encoding="utf-8",
+        )
+        table = core.read_manifest_table(str(manifest))
+        summary = core.summarise_census(table)
+        assert summary.unique_paths == 2
+        assert summary.duplicate_paths == 2
+        assert summary.deduped_sum_bytes == 150
+        # The unfiltered sum DOUBLE-COUNTS: 4 rows for 2 paths.
+        assert summary.unfiltered_sum_bytes == 300
+
+    def test_a_malformed_row_is_recorded_not_dropped(self, tmp_path: Path) -> None:
+        manifest = tmp_path / "manifest.tsv"
+        manifest.write_text(
+            self.HEADER + "\n" + self._row(1, "/tmp/a", 100, "planned") + "\nshort\trow\n",
+            encoding="utf-8",
+        )
+        table = core.read_manifest_table(str(manifest))
+        assert table.malformed_rows == (3,)
+        assert len(table.rows) == 1
+
+    def test_cr_contamination_is_recorded_and_stripped(self, tmp_path: Path) -> None:
+        manifest = tmp_path / "manifest.tsv"
+        manifest.write_bytes(
+            (self.HEADER + "\r\n" + self._row(1, "/tmp/a", 100, "planned") + "\r\n").encode()
+        )
+        table = core.read_manifest_table(str(manifest))
+        assert table.cr_contaminated is True
+        assert table.rows[0][2] == "/tmp/a"
