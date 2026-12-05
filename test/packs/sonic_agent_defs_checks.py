@@ -696,17 +696,28 @@ def a4_llm_model(fx: Fixture) -> None:
 
 
 def a5_recursion(fx: Fixture) -> None:
-    """A5: multiplier 7 on coder ONLY; key ABSENT on the other FOUR."""
+    """A5: multiplier 7 on sonic-coder AND sonic-developer; key ABSENT on the
+    other THREE (leader, reviewer, tester).
+
+    v2 (2026-12-05): the developer joins the coder on the raised step quota
+    (300 * 7 = 2100 steps against the 300-step global ceiling in
+    config.yaml) — the developer dispatches and MERGES the commission's
+    module branches, which is the longest-running role in the team.
+    """
     values = {}
     for agent in SONIC_AGENTS:
         meta = json.loads(fx.metas[agent])
         values[agent] = meta.get("recursion_limit_multiplier")
-    if values["sonic-coder"] != 7:
-        raise CheckFailure("A5", f"multiplier: coder={values['sonic-coder']} others=...")
-    others = {a: v for a, v in values.items() if a != "sonic-coder"}
+    for agent in ("sonic-coder", "sonic-developer"):
+        if values[agent] != 7:
+            raise CheckFailure(
+                "A5", f"multiplier: {agent}={values[agent]} expected=7")
+    others = {a: v for a, v in values.items()
+              if a not in ("sonic-coder", "sonic-developer")}
     not_absent = {a: v for a, v in others.items() if v is not None}
     if not_absent:
-        raise CheckFailure("A5", f"multiplier: coder=7 others={not_absent} (must be ABSENT)")
+        raise CheckFailure(
+            "A5", f"multiplier: coder=7 developer=7 others={not_absent} (must be ABSENT)")
 
 
 def a6_integration_surfaces(fx: Fixture) -> None:
@@ -988,7 +999,7 @@ ASSERTIONS = (
     ("A2", a2_team_members, "team_members exact sets (leader=4 sonic + giter + devops + maintenancer; developer=[coder, giter])"),
     ("A3", a3_allow_deny, "frozen allow/deny arrays + effective spawn sets"),
     ("A4", a4_llm_model, "llm_model pin map [sonic-llm-pins-v4: leader/developer/reviewer/tester=agentic, coder=coding] + both in default set"),
-    ("A5", a5_recursion, "multiplier 7 coder-only"),
+    ("A5", a5_recursion, "multiplier 7 on coder + developer; absent on leader/reviewer/tester"),
     ("A6", a6_integration_surfaces, "HANDOFF-v2 headers in developer workflow + shared-planning HANDOFF_PATH three-way + coder module-report template"),
     ("A8", a8_ari_pins, "Ari plane==1 + seal + baseline 217/20"),
     ("A9", a9_steady_team, "steady/expert-team fence (union predicate vs 3f45cd6dd)"),
@@ -1130,9 +1141,10 @@ def build_good_fixture() -> Fixture:
             "team_members": list(FROZEN_TEAMS["sonic-leader"]),
         },
         "sonic-developer": {
-            "id": "sonic-developer", "name": "Sonic Developer", "version": "1.0.1",
+            "id": "sonic-developer", "name": "Sonic Developer", "version": "1.0.2",
             "llm_model": "agentic", "innate_skills": ["todo"],
-            "skill_injection": False, "default_queue": "system_parallel_queue",
+            "skill_injection": False, "recursion_limit_multiplier": 7,
+            "default_queue": "system_parallel_queue",
             "tools": {"allow": list(FROZEN_TOOLS["sonic-developer"]["allow"]),
                       "deny": list(FROZEN_TOOLS["sonic-developer"]["deny"])},
             "team_members": list(FROZEN_TEAMS["sonic-developer"]),
@@ -1384,12 +1396,20 @@ def _mutation_legs():
         _mutate_meta(fixture, "sonic-coder",
                      lambda m: m.pop("recursion_limit_multiplier"))
 
-    def a5_developer_add_multiplier(fixture):
+    def a5_developer_drop_multiplier(fixture):
         _mutate_meta(fixture, "sonic-developer",
+                     lambda m: m.pop("recursion_limit_multiplier"))
+
+    def a5_leader_add_multiplier(fixture):
+        _mutate_meta(fixture, "sonic-leader",
                      lambda m: m.__setitem__("recursion_limit_multiplier", 7))
 
     def a5_reviewer_add_multiplier(fixture):
         _mutate_meta(fixture, "sonic-reviewer",
+                     lambda m: m.__setitem__("recursion_limit_multiplier", 7))
+
+    def a5_tester_add_multiplier(fixture):
+        _mutate_meta(fixture, "sonic-tester",
                      lambda m: m.__setitem__("recursion_limit_multiplier", 7))
 
     def a6_developer_drop_header(fixture):
@@ -1549,8 +1569,10 @@ def _mutation_legs():
         ("A4-reviewer-model-coding", a4_reviewer_model_coding),
         ("A4-tester-model-coding", a4_tester_model_coding),
         ("A5-coder-drop-multiplier", a5_coder_drop_multiplier),
-        ("A5-developer-add-multiplier", a5_developer_add_multiplier),
+        ("A5-developer-drop-multiplier", a5_developer_drop_multiplier),
+        ("A5-leader-add-multiplier", a5_leader_add_multiplier),
         ("A5-reviewer-add-multiplier", a5_reviewer_add_multiplier),
+        ("A5-tester-add-multiplier", a5_tester_add_multiplier),
         ("A6-developer-drop-header", a6_developer_drop_header),
         ("A6-tester-handoff-literal", a6_tester_handoff_literal),
         ("A6-coder-module-report-drop", a6_coder_module_report_drop),
