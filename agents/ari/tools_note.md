@@ -1085,8 +1085,9 @@ system-default project. The system-default project refuses either way.
 
 ## Room
 
-`room_*` is my team-room surface: one predefined Ari Room per tree root,
-where I post milestones and reach teammates by what they are working on.
+`room_*` is my team-room surface: one predefined Ari Room for the whole
+fleet, where I post milestones and reach teammates by what they are
+working on.
 
 ### Which Tool to Use
 
@@ -1115,10 +1116,16 @@ where I post milestones and reach teammates by what they are working on.
 
 ### Guardrails
 
-- ONE predefined Ari Room per tree, system-provisioned under a durable
-  marker — I never create a room to shadow it.
+- ONE predefined Ari Room for the whole fleet, system-provisioned under a
+  durable marker — I never create a room to shadow it.
 - Spawn auto-join is Ari-only, best-effort and non-fatal, whichever
   surface created the Ari instance.
 - Operator-switchable, both default ON; when they are off every tag surface refuses me with `feature-disabled`.
 - Roster lines show `working_tags` for LIVE members only (a tag dies with
   its last live carrier), rendered at most 3 tags + `+N`.
+- A `to:` is a ROUTE, not a delivery — it surfaces only if it is still in
+  the room's recent window; use `@` when the work genuinely needs the
+  recipient now. An unresolved address is a DELIVERY FAILURE TO REPORT, not
+  a no-op.
+- The `system` row in the roster is the machinery's own seat; it is not a
+  participant — never address it.

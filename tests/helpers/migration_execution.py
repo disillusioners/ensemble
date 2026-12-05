@@ -38,6 +38,13 @@ RESOLUTION_WARNINGS_MIGRATION_FILENAME = (
 TAGS_SYSTEM_KIND_MIGRATION_FILENAME = (
     "20261203_000000_add_room_tags_and_chatroom_system_kind.sql"
 )
+#: SYSTEM-LEVEL COMMISSION #2 (Phase 1, T1.1) — the RECORD-ONLY partial
+#: unique index. ``MANUAL: TRUE`` ⇒ ``run_pending_migrations`` skips it;
+#: tests that need the index on the executed schema apply it EXPLICITLY
+#: via ``apply_migration_file`` (the operator path).
+SYSTEM_ROOM_INDEX_MIGRATION_FILENAME = (
+    "20261204_000000_add_chatrooms_uq_system_kind_active.sql"
+)
 
 #: The PRAGMA shape the migration-execution engines carry. The
 #: ``foreign_keys`` pragma is the LOAD-BEARING one (the FK shape is
@@ -64,6 +71,7 @@ __all__ = [
     "PROPOSAL_DEDUP_MIGRATION_FILENAME",
     "RESOLUTION_WARNINGS_MIGRATION_FILENAME",
     "TAGS_SYSTEM_KIND_MIGRATION_FILENAME",
+    "SYSTEM_ROOM_INDEX_MIGRATION_FILENAME",
     "MIGRATION_ENGINE_FOREIGN_KEYS",
     "MIGRATION_ENGINE_BUSY_TIMEOUT_MS",
     "SQLITE_DEFAULT_BUSY_TIMEOUT_MS",

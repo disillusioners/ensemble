@@ -65,6 +65,8 @@ from daemon.repositories.room.models import (  # noqa: F401 — register room
 from tests.helpers.migration_execution import (
     CHATROOM_MIGRATION_FILENAME,
     PROPOSAL_DEDUP_MIGRATION_FILENAME,
+    SYSTEM_ROOM_INDEX_MIGRATION_FILENAME,
+    TAGS_SYSTEM_KIND_MIGRATION_FILENAME,
     apply_migration_file,
     make_migration_engine,
     sqlite_columns,
@@ -76,23 +78,52 @@ from tests.helpers.migration_execution import (
 MIGRATIONS_DIR = Path("daemon/migrations/versions")
 
 
-def _executed_engine(tmp_path) -> Engine:
+def _executed_engine(tmp_path, *, with_system_room_index: bool = False) -> Engine:
     """Fresh file-backed SQLite whose schema is built ONLY by the
-    executed migrations (BOTH room .sql files — the full set boot
-    applies; FK pragma ON) — the O-5 re-basing substrate. Callers own
-    disposal.
+    executed migrations (the two auto-applied room .sql files — the
+    full set boot applies; FK pragma ON) — the O-5 re-basing substrate.
+    Callers own disposal.
 
     M-ro4: the engine builder moved to the shared helper
     (``make_migration_engine``); the PRAGMA shape is UNCHANGED (the
     FK pragma only — SQLite's own default busy timeout), and the
     equivalence proof lives in the runner-execution module.
+
+    ``with_system_room_index=True`` additionally applies the
+    ``system_kind`` column migration (20261203) AND the MANUAL-only
+    index record (20261204) — the index's DDL needs its column, and
+    the index's pins need the index on the executed side. The DEFAULT
+    is the base set, so the inherited base-column pins (:164-185) keep
+    seeing exactly the base schema (XR-C-32 / AC1.7: the MANUAL file
+    is applied explicitly — the operator path the boot never takes).
     """
     eng = make_migration_engine(
         tmp_path, "room_migration_rebased.db", busy_timeout_ms=None
     )
     apply_migration_file(eng, CHATROOM_MIGRATION_FILENAME)
     apply_migration_file(eng, PROPOSAL_DEDUP_MIGRATION_FILENAME)
+    if with_system_room_index:
+        apply_migration_file(eng, TAGS_SYSTEM_KIND_MIGRATION_FILENAME)
+        apply_migration_file(eng, SYSTEM_ROOM_INDEX_MIGRATION_FILENAME)
     return eng
+
+
+def _sqlite_index_sql(engine: Engine, index_name: str) -> str | None:
+    """The index's CREATE statement from the LIVE executed schema —
+    the partial predicate is part of the pin (a bare index name would
+    pass against an unconditional unique index, which would brick
+    post-GC re-materialization)."""
+    from sqlalchemy import text
+
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT sql FROM sqlite_master "
+                "WHERE type='index' AND name=:name"
+            ),
+            {"name": index_name},
+        ).first()
+    return row[0] if row is not None else None
 
 
 def _find_migration() -> Path:
@@ -283,7 +314,7 @@ def test_index_lockstep_models_vs_migration(tmp_path):
         connect_args={"check_same_thread": False},
         poolclass=NullPool,
     )
-    eng = _executed_engine(tmp_path)
+    eng = _executed_engine(tmp_path, with_system_room_index=True)
     try:
         SQLModel.metadata.create_all(model_engine)
         for table in ("chatrooms", "chatroom_members", "room_messages"):
@@ -300,6 +331,19 @@ def test_index_lockstep_models_vs_migration(tmp_path):
                 sorted(map(sorted, model_sets)),
                 sorted(map(sorted, executed_sets)),
             )
+        # SYSTEM-LEVEL COMMISSION #2 (AC1.6): the three-way lockstep
+        # now includes the PARTIAL PREDICATE, not just the index name.
+        # An unconditional unique index would pass a name-only pin but
+        # would permanently brick post-GC re-materialization.
+        predicate = "WHERE system_kind IS NOT NULL AND state = 'active'"
+        model_sql = _sqlite_index_sql(
+            model_engine, "uq_chatrooms_system_kind_active"
+        )
+        executed_sql = _sqlite_index_sql(
+            eng, "uq_chatrooms_system_kind_active"
+        )
+        assert model_sql is not None and predicate in model_sql, model_sql
+        assert executed_sql is not None and predicate in executed_sql, executed_sql
     finally:
         model_engine.dispose()
         eng.dispose()
@@ -307,8 +351,21 @@ def test_index_lockstep_models_vs_migration(tmp_path):
 
 def test_unique_constraints_pinned_in_models():
     """UNIQUE(room_id, member_name) + UNIQUE(room_id, seq) — the two
-    structural backstops (naming registry / per-room seq)."""
-    from daemon.repositories.room.models import ChatRoomMember, RoomMessage
+    structural backstops (naming registry / per-room seq) — PLUS the
+    SYSTEM-LEVEL COMMISSION #2 partial unique index on
+    chatrooms(system_kind), pinned on BOTH dialects."""
+    from daemon.repositories.room.models import ChatRoom, ChatRoomMember, RoomMessage
+
+    room_indexes = {
+        idx.name: idx for idx in ChatRoom.__table__.indexes
+    }
+    system_index = room_indexes.get("uq_chatrooms_system_kind_active")
+    assert system_index is not None, sorted(room_indexes)
+    assert system_index.unique is True
+    assert [c.name for c in system_index.columns] == ["system_kind"]
+    predicate = "system_kind IS NOT NULL AND state = 'active'"
+    assert str(system_index.dialect_options["sqlite"]["where"]) == predicate
+    assert str(system_index.dialect_options["postgresql"]["where"]) == predicate
 
     member_uniques = [
         c.name

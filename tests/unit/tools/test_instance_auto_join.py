@@ -26,7 +26,12 @@ FUNNEL: frozenset[tuple[str, int]] = frozenset({
     # hook 2 — inside ``spawn_instance_with_mcp``: ONE hook covers EVERY
     # funnel caller (the operator router, the source mapper, the sync
     # subagent helper, the job observer and the job processor).
-    ("daemon/manager.py", 12293),
+    # RE-DERIVED (Phase 1, T1.9): the guarded index helper + its call
+    # site shift every daemon/manager.py line below them by +149.
+    # RE-DERIVED AGAIN (review follow-up — the guarded helper's
+    # conflict-count guard, W-cheap-2): the guard adds 21 lines ABOVE
+    # both sites ⇒ every daemon/manager.py line below it shifts by +21.
+    ("daemon/manager.py", 12463),
 })
 
 WHITELISTED: frozenset[tuple[str, int]] = frozenset({
@@ -39,7 +44,8 @@ WHITELISTED: frozenset[tuple[str, int]] = frozenset({
     # ``manager.spawn_instance`` itself — the shared lifecycle delegate
     # (``self._lifecycle_service.spawn_instance``); NOT an entry point of
     # its own (hooking it would double-fire every funnel caller).
-    ("daemon/manager.py", 12151),
+    # RE-DERIVED (review follow-up): +21 — see the FUNNEL note above.
+    ("daemon/manager.py", 12321),
 })
 
 #: The proven reason for each WHITELISTED site (the one-line reason the
@@ -47,7 +53,7 @@ WHITELISTED: frozenset[tuple[str, int]] = frozenset({
 WHITELIST_REASONS: dict[tuple[str, int], str] = {
     ("daemon/tools/instance.py", 4558): "convene_council — literal agent_id='governor'",
     ("daemon/tools/instance.py", 4770): "convene_council_with_skill — literal agent_id='governor'",
-    ("daemon/manager.py", 12151): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
+    ("daemon/manager.py", 12321): "manager.spawn_instance — the shared lifecycle delegate, not an entry point",
 }
 
 #: The enclosing function each classified site MUST sit in. The
@@ -63,8 +69,8 @@ CLASSIFIED_SITE_FUNCTIONS: dict[tuple[str, int], str] = {
     ("daemon/tools/instance.py", 4770): "convene_council_with_skill",
     ("daemon/routers/mappings.py", 119): "create_mapping",
     ("daemon/sources/adapters/slack/thread_manager.py", 219): "get_or_create_instance",
-    ("daemon/manager.py", 12293): "spawn_instance_with_mcp",
-    ("daemon/manager.py", 12151): "spawn_instance",
+    ("daemon/manager.py", 12463): "spawn_instance_with_mcp",
+    ("daemon/manager.py", 12321): "spawn_instance",
 }
 
 
@@ -134,11 +140,16 @@ async def test_happy_path_joins(tmp_path):
     eng = make_room_engine(tmp_path, "autojoin_happy.db")
     from daemon.repositories.instance import SQLModelInstanceRepository
     instance_repo = SQLModelInstanceRepository(eng)
-    seed_instance(eng, "root-1", status="idle")
+    # SYSTEM-LEVEL COMMISSION #2 (D-XR-8): the tree root joins the
+    # GLOBAL room like EVERY other member — its 8-hex short id, role
+    # 'child'. The room's OWNER row is the SENTINEL's ("system"), never
+    # the root's. A UUID-shaped instance id so the short id is
+    # genuinely EIGHT hex characters.
+    root_id = "abcdef12-3456-7890-abcd-ef1234567890"
+    seed_instance(eng, root_id, status="idle")
     # tree root is itself
     from daemon.repositories.room.repository import RoomRepository
     from daemon.services.joined_room_context import (
-        ARI_ROOM_NAME,
         SYSTEM_ROOM_KIND_ARI,
     )
     room_repo = RoomRepository(eng)
@@ -146,27 +157,44 @@ async def test_happy_path_joins(tmp_path):
     manager = MagicMock()
     manager._room_chat_service = room_service
     manager._instance_repository = instance_repo
-    result = await maybe_auto_join_tree_room(manager, instance_id="root-1", agent_id="ari")
-    # The system room is materialized by the helper (owner = tree root).
-    rid = room_repo.get_system_room("root-1", SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME)["room_id"]
-    # B1: the EXACT owner line — NOT an OR that also accepts the skip
-    # line. Removing the root self-join guard flips this RED.
+    result = await maybe_auto_join_tree_room(manager, instance_id=root_id, agent_id="ari")
+    # The GLOBAL system room is materialized by the helper — read
+    # through the SCOPE-KEYED lookup (the tree-scoped one can never
+    # see the global room: its scope key is the sentinel).
+    rid = room_repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)["room_id"]
+    # SYSTEM-LEVEL COMMISSION #2: the tree root joins the GLOBAL room
+    # like every other member — its 8-hex short id, role 'child'. The
+    # room's owner row is the SENTINEL's, not the root's.
+    expected_short_id = short_id_member_name(root_id, set())
+    assert len(expected_short_id) == 8, expected_short_id
+    # R9-4: the join line is asserted in the UNCHANGED PRODUCER'S
+    # FORMAT — the member name is QUOTED and the naming suffix rides
+    # the line (a pin missing either is RED against an unchanged
+    # producer).
     assert result == (
-        f"room join: room={rid} member_name='owner' (naming: tier 1 parent-provided)"
+        f"room join: room={rid} member_name='{expected_short_id}' "
+        "(naming: tier 1 parent-provided)"
     ), result
-    # EXACTLY ONE membership row for the root — and it is the OWNER row
-    # (no duplicate `child` row).
+    # EXACTLY ONE membership row for the root — a 'child' row (the root
+    # is reclaimable; the 'owner' row is the sentinel's).
     members = room_repo.list_members(
-        room_id=rid, caller_instance_id="root-1", active_only=True
+        room_id=rid, caller_instance_id=root_id, active_only=True
     )
-    root_rows = [m for m in members if m.get("instance_id") == "root-1"]
+    root_rows = [m for m in members if m.get("instance_id") == root_id]
     assert len(root_rows) == 1, root_rows
-    assert root_rows[0].get("role") == "owner", root_rows
+    assert root_rows[0].get("member_name") == expected_short_id, root_rows
+    assert root_rows[0].get("role") == "child", root_rows
+    # The SENTINEL's owner row is a DIFFERENT row — member_name
+    # "system", role "owner", and NOT the root's row.
+    owner_rows = [m for m in members if m.get("role") == "owner"]
+    assert len(owner_rows) == 1, owner_rows
+    assert owner_rows[0].get("member_name") == "system", owner_rows
+    assert owner_rows[0].get("instance_id") != root_id, owner_rows
     # NO skip stamp on the success path.
     from daemon.repositories.instance.models import Instance
     from sqlmodel import Session as _S
     with _S(instance_repo.engine) as s:
-        inst = s.get(Instance, "root-1")
+        inst = s.get(Instance, root_id)
         md = inst.instance_metadata if inst is not None else {}
     assert not (
         isinstance(md, dict)
@@ -241,11 +269,28 @@ def test_spawn_site_enumeration():
 
 
 async def test_reclaim_terminal_member(tmp_path):
+    """R9-3(a) / Phase 2 (T2.9) — RE-SCOPED TO THE GLOBAL ROOM.
+
+    The reclaim now runs against the room the child ACTUALLY JOINS —
+    the ONE global system room (the scope-keyed lookup never resolves
+    a legacy per-tree marker). The fixture therefore seeds the GLOBAL
+    (sentinel-owned) room; the assertion shape is unchanged: a
+    TERMINAL member is reclaimed (LEFT) by the join, a LIVE member
+    stays ACTIVE.
+
+    (The base's legacy-per-tree fixture asserted the reclaim against a
+    room the child no longer joins — that assertion cannot hold once
+    PATH 1 resolves the global room.)
+    """
     from tests.helpers.room_harness import make_room_engine, seed_instance, join_member, make_room
     from daemon.repositories.instance import SQLModelInstanceRepository
     from daemon.repositories.room.repository import RoomRepository
     from daemon.repositories.room.service import RoomChatService
     from daemon.services.joined_room_context import maybe_auto_join_tree_room
+    from daemon.repositories.room.models import (
+        SYSTEM_ROOM_KIND_ARI,
+        SYSTEM_ROOM_TREE_SCOPE_ID,
+    )
     from unittest.mock import MagicMock
 
     eng = make_room_engine(tmp_path, "reclaim.db")
@@ -254,9 +299,17 @@ async def test_reclaim_terminal_member(tmp_path):
     seed_instance(eng, "live-1", "root-1", status="idle")
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
-    from daemon.services.joined_room_context import SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
-    r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
-                         owner_member_name="lead", system_kind=SYSTEM_ROOM_KIND_ARI)
+    # ⚠️ A-7 — VACUOUS RE-PIN SITE. This fixture holds EXACTLY ONE ACTIVE
+    # `ari_room` row, so the partial unique index
+    # (``uq_chatrooms_system_kind_active``) NEVER FIRES here: the create
+    # below cannot be refused by the index, and the reclaim assertion
+    # that follows says NOTHING about it. The index's own behaviour is
+    # proven in ``tests/unit/repositories/test_room_system_room_index_guard.py``
+    # (the guarded creation) — not here.
+    r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+                         owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+                         owner_member_name="system", owner_agent_id="ari",
+                         system_kind=SYSTEM_ROOM_KIND_ARI)
     rid = r["room"]["room_id"]
     join_member(eng, rid, "dead-1", "dead")
     join_member(eng, rid, "live-1", "live")
@@ -277,36 +330,39 @@ async def test_reclaim_terminal_member(tmp_path):
 
 
 # ── conflict matrix: foreign-owned marker skip ──────────────────────────
-async def test_foreign_owned_marker_skip(tmp_path):
-    from tests.helpers.room_harness import make_room_engine, seed_instance, make_room
-    from daemon.repositories.instance import SQLModelInstanceRepository
-    from daemon.repositories.room.repository import RoomRepository
-    from daemon.repositories.room.service import RoomChatService
-    from daemon.services.joined_room_context import maybe_auto_join_tree_room, SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
-    from unittest.mock import MagicMock
-
-    eng = make_room_engine(tmp_path, "foreign.db")
-    seed_instance(eng, "root-1", None)
-    repo = RoomRepository(eng)
-    svc = RoomChatService(eng)
-    # foreign-owned marker: owner != root
-    repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="someone-else",
-                     owner_member_name="x", system_kind=SYSTEM_ROOM_KIND_ARI)
-    instance_repo = SQLModelInstanceRepository(eng)
-    manager = MagicMock()
-    manager._room_chat_service = svc
-    manager._instance_repository = instance_repo
-    seed_instance(eng, "child-1", "root-1")
-    result = await maybe_auto_join_tree_room(manager, instance_id="child-1", agent_id="ari")
-    assert result == "auto-join: skipped (foreign-owned-system-room)"
-    eng.dispose()
+# ⚠️ R9-3(b) — SUPERSEDED AT PHASE 2 (T2.9). The foreign-owned probe,
+# its flag and its skip reason are DELETED from the auto-join path, so
+# the asserted string ("auto-join: skipped (foreign-owned-system-room)")
+# is UNPRODUCIBLE ⇒ the test is REMOVED here (it is NOT re-pinned into
+# a new shape). Its replacement is Phase 3's reconcile-retire proof
+# (tests/unit/repositories/test_room_system_room_global.py). The test was
+# green at the Phase-1 boundary and is red at the Phase-2 boundary until
+# this supersession lands — this removal IS that supersession.
 
 
 # ── duplicate markers newest-wins ───────────────────────────────────────
 async def test_duplicate_markers_newest_wins(tmp_path):
+    """R9-3 / Phase 2 (T2.9) — ADAPTED: the SCOPE-KEYED CANONICAL wins.
+
+    The lookup is SCOPE-KEYED (D-XR-15): the canonical global room is
+    the SENTINEL-owned row, so a LEGACY per-tree marker is invisible to
+    it and can never be adopted.
+
+    ⚠️ PHASE 3 CORRECTION (this docstring used to describe the
+    PRE-Phase-3 shape: "while a legacy marker is still ACTIVE … the
+    child SKIPS and joins NOTHING"). On the FINAL tree there is NO
+    "joins NOTHING" leg: the reconcile runs INSIDE the auto-join, so by
+    the time the child's join is resolved the legacy ACTIVE marker is
+    ALREADY RETIRED (the reconcile retires every legacy row BEFORE the
+    global room is created — AMD-XR-1) and the GLOBAL room has
+    materialized. The child therefore joins THE GLOBAL room on the
+    FIRST run — never a legacy marker — and the SECOND run is a no-op
+    that joins the SAME global room. The body's LEG 1 / LEG 2 assert
+    exactly that.
+    """
     from tests.helpers.room_harness import make_room_engine, seed_instance
     from daemon.repositories.instance import SQLModelInstanceRepository
-    from daemon.repositories.room.repository import RoomRepository
+    from daemon.repositories.room.repository import RoomError, RoomRepository
     from daemon.repositories.room.service import RoomChatService
     from daemon.services.joined_room_context import maybe_auto_join_tree_room, SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
     from unittest.mock import MagicMock
@@ -315,10 +371,23 @@ async def test_duplicate_markers_newest_wins(tmp_path):
     seed_instance(eng, "root-1", None)
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
-    r1 = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
-                          owner_member_name="owner", system_kind=SYSTEM_ROOM_KIND_ARI)
+    # A-7 re-pin (SYSTEM-LEVEL COMMISSION #2): the DB-level invariant
+    # ``uq_chatrooms_system_kind_active`` admits AT MOST ONE ACTIVE row
+    # per ``system_kind`` ⇒ the old fixture's TWO ACTIVE duplicate
+    # markers are no longer constructible. The historical marker is
+    # created and CLOSED first (the index frees the slot), the live
+    # marker is created after it (newest + ACTIVE).
     r2 = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
                           owner_member_name="owner", system_kind=SYSTEM_ROOM_KIND_ARI)
+    repo.close_room(r2["room"]["room_id"], owner_instance_id="root-1")
+    r1 = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
+                          owner_member_name="owner", system_kind=SYSTEM_ROOM_KIND_ARI)
+    # The new truth this re-pin asserts: a SECOND ACTIVE marker is now
+    # REFUSED by the database — the application-level tie-break is no
+    # longer load-bearing (the DB-level backstop replaced it).
+    with pytest.raises(RoomError):
+        repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
+                         owner_member_name="owner", system_kind=SYSTEM_ROOM_KIND_ARI)
     instance_repo = SQLModelInstanceRepository(eng)
     manager = MagicMock()
     manager._room_chat_service = svc
@@ -342,23 +411,72 @@ async def test_duplicate_markers_newest_wins(tmp_path):
                 )
             ).all()
         )
-    assert len(active) == 2, active
+        closed = list(
+            s.exec(
+                _select(ChatRoom).where(
+                    ChatRoom.name == ARI_ROOM_NAME,
+                    ChatRoom.state == "closed",
+                    ChatRoom.system_kind == SYSTEM_ROOM_KIND_ARI,
+                )
+            ).all()
+        )
+    # A-7 re-pin + Phase 3: EXACTLY ONE ACTIVE system room survives — the
+    # GLOBAL (sentinel-owned) one. The seeded per-tree markers are BOTH
+    # closed now: r2 by the fixture, r1 by the RECONCILE (which retires
+    # every legacy ACTIVE row before the global room is created).
+    assert len(active) == 1, active
+    assert len(closed) == 2, closed
     seeded = {r["room"]["room_id"] for r in (r1, r2)}
-    assert {r.room_id for r in active} == seeded, (active, seeded)
-    # the two marker ``created_at`` values are DISTINCT — the winner is
-    # well-defined.
-    assert len({r.created_at for r in active}) == 2, active
-    rid = max(active, key=lambda r: r.created_at).room_id
-    # B5: the EXACT join line, naming the INDEPENDENTLY-derived winner.
-    assert result == (
-        f"room join: room={rid} member_name='{_member_name_for(repo, rid, 'child-1')}' "
+    assert {r.room_id for r in closed} == seeded, (closed, seeded)
+    # the survivor is the GLOBAL room — the scope-keyed canonical.
+    canonical = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)
+    assert canonical is not None, canonical
+    assert active[0].room_id == canonical["room_id"], (active, canonical)
+    # ⚠️ W7 — THE CLOSED ROWS ARE ASSERTED ON THE **SET**, NEVER ON THE
+    # POSITION. The `closed` query above is an UNORDERED SELECT (no
+    # ORDER BY) ⇒ the row order is a property of the storage engine, not
+    # a contract of the code under test — an index-based assertion would
+    # be green-or-red BY ACCIDENT. The set assertion above (both seeded
+    # markers are closed, and no other room is) IS the proof; the
+    # positional pair that used to live here was the order-dependent
+    # duplicate of it.
+    assert {r.room_id for r in closed} == {r2["room"]["room_id"], r1["room"]["room_id"]}
+    # LEG 1 — the legacy marker is NOT adopted: the scope-keyed lookup
+    # cannot see it, and the RECONCILE retires it (the fail-closed
+    # intermediate state, R-XR-1 — resolved in Phase 3) ⇒ the global room
+    # materializes and the child joins THE GLOBAL room, never a legacy
+    # marker.
+    assert result.startswith("room join:"), result
+    assert repo.get_member(r1["room"]["room_id"], "child-1") is None
+    assert repo.get_member(r2["room"]["room_id"], "child-1") is None
+    assert repo.get_member(canonical["room_id"], "child-1") is not None
+    # the reconcile's disclosure proves the retire (the operator can see
+    # WHICH room was retired and how many members it held). It is durable:
+    # it lands in the CALLING instance's metadata.
+    from daemon.repositories.instance.models import Instance as _Inst
+    with _S(eng) as s:
+        inst = s.get(_Inst, "child-1")
+        md = inst.instance_metadata if inst is not None else {}
+    disclosure = (md or {}).get("ari_room_legacy_reconcile") or {}
+    assert [e["room_id"] for e in disclosure.get("rooms_retired", [])] == [
+        r1["room"]["room_id"]
+    ], disclosure
+    # LEG 2 — the reconcile is a NO-OP on the second run: the canonical
+    # stays THE canonical, and a second child joins the SAME global room.
+    seed_instance(eng, "child-2", "root-1")
+    result2 = await maybe_auto_join_tree_room(manager, instance_id="child-2", agent_id="ari")
+    canonical2 = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)
+    assert canonical2 is not None, canonical2
+    assert canonical2["room_id"] == canonical["room_id"], (canonical, canonical2)
+    assert result2 == (
+        f"room join: room={canonical['room_id']} "
+        f"member_name='{_member_name_for(repo, canonical['room_id'], 'child-2')}' "
         "(naming: tier 1 parent-provided)"
-    ), result
-    # both markers remain active; the join goes to exactly one — the
-    # newest.
-    joined = [r for r in active if repo.get_member(r.room_id, "child-1") is not None]
-    assert len(joined) == 1, joined
-    assert joined[0].room_id == rid, joined
+    ), result2
+    # the join went to THE CANONICAL room — no legacy marker holds it
+    assert repo.get_member(r1["room"]["room_id"], "child-2") is None
+    assert repo.get_member(r2["room"]["room_id"], "child-2") is None
+    assert repo.get_member(canonical["room_id"], "child-2") is not None
     eng.dispose()
 
 
@@ -381,6 +499,14 @@ async def test_closed_marker_rematerializes(tmp_path):
     seed_instance(eng, "root-1", None)
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
+    # ⚠️ A-7 — VACUOUS RE-PIN SITE (the second of the two). This fixture
+    # holds EXACTLY ONE ACTIVE `ari_room` row at any moment — the marker
+    # below is created ACTIVE and then CLOSED — so the partial unique
+    # index (``uq_chatrooms_system_kind_active``) NEVER FIRES here: no
+    # create can be refused by the index, and the re-materialization
+    # assertions that follow say NOTHING about it. The index's own
+    # behaviour is proven in
+    # ``tests/unit/repositories/test_room_system_room_index_guard.py``.
     r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
                          owner_member_name="owner", system_kind=SYSTEM_ROOM_KIND_ARI)
     # close it
@@ -397,12 +523,21 @@ async def test_closed_marker_rematerializes(tmp_path):
     seed_instance(eng, "child-1", "root-1")
     result = await maybe_auto_join_tree_room(manager, instance_id="child-1", agent_id="ari")
     # B5: the EXACT join line + the re-materialization count/state.
-    new_rid = repo.get_system_room("root-1", SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME)["room_id"]
+    # R9-3 / Phase 3 — the re-materialization happens in the GLOBAL
+    # (sentinel-owned) room: the scope-keyed lookup never resolves a legacy
+    # per-tree marker, and the CLOSED legacy marker is NOT re-materialized
+    # in place — the reconcile enumerates it (ANY state), leaves it closed
+    # (it is NOT re-retired) and the global room takes its place.
+    new_rid = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)["room_id"]
     assert new_rid != rid, (new_rid, rid)
     assert result == (
         f"room join: room={new_rid} member_name='{_member_name_for(repo, new_rid, 'child-1')}' "
         "(naming: tier 1 parent-provided)"
     ), result
+    # the CLOSED legacy marker stays closed and is NEVER adopted.
+    assert repo.get_room(rid)["state"] == "closed"
+    assert repo.get_member(rid, "child-1") is None
+    assert repo.get_member(new_rid, "child-1") is not None
     from daemon.repositories.room.models import ChatRoom
     from sqlmodel import Session as _S, select as _select
     with _S(eng) as s:
@@ -423,8 +558,8 @@ async def test_closed_marker_rematerializes(tmp_path):
                 )
             ).all()
         )
-    # EXACTLY ONE active system room (the re-materialized one) and the
-    # closed marker stays closed.
+    # EXACTLY ONE active system room (the re-materialized GLOBAL one) and
+    # the closed marker stays closed.
     assert len(active) == 1 and active[0].room_id == new_rid, active
     assert len(closed) == 1 and closed[0].room_id == rid, closed
     eng.dispose()
@@ -504,6 +639,15 @@ async def test_raise_injection_join_raises(tmp_path, monkeypatch):
 
 # ── cap-held-after-reclaim skip ─────────────────────────────────────────
 async def test_cap_held_after_reclaim_skip(tmp_path):
+    """R9-3 / Phase 2 (T2.9) — the fixture is RE-SCOPED to the GLOBAL
+    room: the cap the join hits is the GLOBAL room's cap (the room the
+    child actually joins), not a legacy per-tree room's.
+
+    ⚠️ The test's continued greenness is a side effect of the room's
+    move — it is NOT evidence that the reclaim/cap semantics are
+    unchanged (the plan-set's note: it must never be cited as an
+    "unchanged behaviour" claim).
+    """
     # fill room to 16 members (cap) with live members; new join should skip
     from tests.helpers.room_harness import make_room_engine, seed_instance, join_member, make_room
     from daemon.repositories.instance import SQLModelInstanceRepository
@@ -513,12 +657,15 @@ async def test_cap_held_after_reclaim_skip(tmp_path):
     from unittest.mock import MagicMock
 
     from daemon.services.joined_room_context import SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
+    from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
     eng = make_room_engine(tmp_path, "cap.db")
     seed_instance(eng, "root-1", None)
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
-    r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
-                         owner_member_name="lead", system_kind=SYSTEM_ROOM_KIND_ARI)
+    r = repo.create_room(name=ARI_ROOM_NAME, tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+                         owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+                         owner_member_name="system", owner_agent_id="ari",
+                         system_kind=SYSTEM_ROOM_KIND_ARI)
     rid = r["room"]["room_id"]
     # fill to cap (16 total incl owner => 15 more)
     for i in range(15):
@@ -535,7 +682,9 @@ async def test_cap_held_after_reclaim_skip(tmp_path):
     # exactly 16 active members remain
     from daemon.repositories.room.repository import RoomRepository
     repo2 = RoomRepository(eng)
-    members = repo2.list_members(room_id=rid, caller_instance_id="root-1", active_only=True)
+    # The global room is MEMBERS-ONLY (the read narrowing, T2.6): the
+    # roster is read BY a member of it.
+    members = repo2.list_members(room_id=rid, caller_instance_id="m0", active_only=True)
     assert len(members) == 16
     eng.dispose()
 
@@ -672,14 +821,43 @@ async def test_helper_level_explicit_join_yields_a_room_join_line(tmp_path):
     repo = RoomRepository(eng)
     svc = RoomChatService(eng)
     # pre-materialize the system room so auto-join joins (not materializes)
-    repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
+    legacy = repo.create_room(name=ARI_ROOM_NAME, tree_root_id="root-1", owner_instance_id="root-1",
                      owner_member_name="lead", system_kind=SYSTEM_ROOM_KIND_ARI)
+    legacy_rid = legacy["room"]["room_id"]
     instance_repo = SQLModelInstanceRepository(eng)
     manager = MagicMock()
     manager._room_chat_service = svc
     manager._instance_repository = instance_repo
     result = await maybe_auto_join_tree_room(manager, instance_id="child-1", agent_id="ari")
     assert result is not None and "room join:" in result
+    # R9-3 / Phase 3 (retire+carry semantics — owner: Phase 3): the
+    # pre-materialized LEGACY per-tree room holds the
+    # ('ari_room','active') slot the global room needs ⇒ the RECONCILE
+    # retires it and the child joins the GLOBAL (sentinel-owned) room,
+    # never the legacy one. The greenness is SEMANTIC, not coincidental:
+    # without the reconcile the global room's creation is refused by the
+    # DB-level invariant and the child would SKIP (R-XR-1).
+    canonical = repo.find_active_system_room_by_kind(SYSTEM_ROOM_KIND_ARI)
+    assert canonical is not None, canonical
+    assert repo.get_room(legacy_rid)["state"] == "closed"
+    assert repo.get_member(legacy_rid, "child-1") is None
+    assert repo.get_member(canonical["room_id"], "child-1") is not None
+    # T4.7 — the ROOT-LINE SPELLING (owner: Phase 4): the join line
+    # carries the SHORT ID in the UNCHANGED PRODUCER'S FORMAT — the
+    # member name QUOTED, the naming suffix riding the line. The hard-
+    # coded 'owner' name is GONE (the B2 branch was deleted in Phase 2:
+    # its probe was instance-scoped, not role-scoped ⇒ it could return
+    # the FALSE name).
+    expected_short_id = short_id_member_name("child-1", set())
+    assert (
+        _member_name_for(repo, canonical["room_id"], "child-1")
+        == expected_short_id
+    )
+    assert result == (
+        f"room join: room={canonical['room_id']} "
+        f"member_name='{expected_short_id}' "
+        "(naming: tier 1 parent-provided)"
+    ), result
     # no skip stamp on success
     from sqlmodel import Session as _S
     with _S(instance_repo.engine) as s:
@@ -790,6 +968,19 @@ async def test_explicit_join_yields_two_room_join_lines(tmp_path):
     assert len(ari_rooms) == 1, ari_rooms
     auto_member = repo.get_member(ari_rooms[0].room_id, child_id)
     assert auto_member is not None and auto_member["state"] == "active"
+    # T4.7 — the ROOT-LINE SPELLING (owner: Phase 4): the AUTO-join
+    # line carries the SHORT ID in the UNCHANGED PRODUCER'S FORMAT — the
+    # member name QUOTED, the naming suffix riding the line (the hard-
+    # coded 'owner' name is GONE: the B2 branch was deleted in Phase 2
+    # — its probe was instance-scoped, not role-scoped ⇒ it could
+    # return the FALSE name).
+    expected_short_id = short_id_member_name(child_id, set())
+    assert auto_member["member_name"] == expected_short_id, auto_member
+    assert (
+        f"room join: room={ari_rooms[0].room_id} "
+        f"member_name='{expected_short_id}' "
+        "(naming: tier 1 parent-provided)"
+    ) in result, result
     # NO skip stamp on the success path.
     from daemon.repositories.instance.models import Instance
     with _S(eng) as s:

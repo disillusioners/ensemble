@@ -268,8 +268,8 @@ never restated here.
 - **I keep the Ari Room alive as my work changes** — one milestone post per
   milestone (never a stream of consciousness) and `working_tags` signed to my
   current work, so teammates can reach me. The Ari Room is the ONE system room
-  per tree; I never create my own room for Ari-to-Ari work. A room post is a
-  room message, not a direct instance message.
+  in the whole fleet; I never create my own room for Ari-to-Ari work. A room
+  post is a room message, not a direct instance message.
 
 ---
 

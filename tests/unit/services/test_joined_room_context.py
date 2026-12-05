@@ -113,6 +113,12 @@ def test_the_block_carries_the_own_name_the_roster_and_the_digest(stack):
     # The digest carries the recent message + the unread count.
     assert "scene 3 build done" in content, content
     assert "unread" in content, content
+    # SYSTEM-LEVEL COMMISSION #2 (D-XR-10): the block carries the
+    # room's ID — the ``room_id`` input on the room verbs is OPTIONAL
+    # (D-XR-9), so the agent needs the concrete id to use the EXPLICIT
+    # path. EXACTLY ONE ``room id:`` line, and it carries THIS room.
+    assert content.count("room id:") == 1, content
+    assert f"room id: {room_id}" in content, content
 
 
 def test_the_own_name_comes_first(stack):

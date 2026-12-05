@@ -1023,3 +1023,381 @@ def test_grep_dot_tags_zero():
         capture_output=True, text=True,
     )
     assert r.stdout.strip() == "0"
+
+
+# ---------------------------------------------------------------------------
+# SYSTEM-LEVEL COMMISSION #2 (Phase 3, T3.6-7 / AC3.23) — the FOUR
+# notice sites.
+#
+# C2: under sentinel ownership ``room["owner_instance_id"]`` is the
+# SENTINEL, which has no Instance row ⇒ ``get_instance_status(sentinel)``
+# is None ⇒ the notice is NEVER routed (the dead path). The ONE resolver
+# re-points every site at the TARGET MEMBER'S OWN TREE ROOT.
+#
+# The proof is PER SITE (one assertion per site — not one for the family):
+# each site asserts that the notice was INJECTED / ENQUEUED / EVENTED
+# (never a silent fall-through) and that the SENTINEL is NEVER the target.
+# ---------------------------------------------------------------------------
+
+
+class _ResolverSpy:
+    """Records the ONE resolver's calls AND their results.
+
+    The boot pass never ROUTES the target (pinned pair #2 — mint-only at
+    boot), so site 4's proof reads the RESOLUTION itself.
+    """
+
+    def __init__(self, delivery):
+        self.calls: list[tuple[dict, str, str | None]] = []
+        self._orig = delivery._notice_target_instance_id
+
+    async def __call__(self, room, member_instance_id):
+        target = await self._orig(room, member_instance_id)
+        self.calls.append((dict(room), member_instance_id, target))
+        return target
+
+
+def _install_resolver_spy(delivery):
+    spy = _ResolverSpy(delivery)
+    delivery._notice_target_instance_id = spy  # type: ignore[method-assign]
+    return spy
+
+
+def _system_room_stack(engine):
+    """A SENTINEL-owned system room + a terminal member whose OWN tree
+    root is the notice target.
+
+    The room's owner IS the sentinel — that is the whole point: the old
+    ``parent_iid = room["owner_instance_id"]`` shape pointed at an
+    instance row that does not exist.
+    """
+    from daemon.repositories.room.models import (
+        SYSTEM_ROOM_KIND_ARI,
+        SYSTEM_ROOM_TREE_SCOPE_ID,
+    )
+
+    svc = RoomChatService(engine)
+    repo = svc._repo
+    _seed_instance(engine, "root-1", None, "running")        # the tree root
+    _seed_instance(engine, "author-1", "root-1", "idle")       # the poster
+    _seed_instance(engine, "child-1", "root-1", "completed")   # terminal member
+    room_id = repo.create_room(
+        name="ari-room",
+        tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_member_name="system",
+        owner_agent_id="ari",
+        system_kind=SYSTEM_ROOM_KIND_ARI,
+    )["room"]["room_id"]
+    join_member(engine, room_id, "author-1", "author")
+    join_member(engine, room_id, "child-1", "worker")
+    return engine, repo, svc, room_id
+
+
+def _race_flip_to_terminal(engine, svc):
+    """The CAS-MISS race, TERMINAL variant: the member's status flips to
+    terminal between the lane read and the lane-(b) CAS ⇒ the CAS misses
+    and the fresh re-read takes the TOTAL MAP's terminal branch."""
+    real_cas = svc.cas_instance_status_to_running
+
+    async def racing_cas(iid, allowed):
+        with Session(engine) as s:
+            inst = s.get(Instance, iid)
+            inst.status = "completed"
+            s.commit()
+        return await real_cas(iid, allowed)
+
+    svc.cas_instance_status_to_running = racing_cas  # type: ignore[method-assign]
+    return real_cas
+
+
+def _notice_targets(manager):
+    """Every instance id the manager was asked to notify."""
+    inject = [c.args[0] for c in manager.set_injection.call_args_list]
+    enqueue = [c.args[0] for c in manager.enqueue_message.await_args_list]
+    return inject, enqueue
+
+
+def test_tagged_terminal_notice_at_tagged_lane(engine):
+    """SITE 1 — the TAGGED terminal lane (room_delivery.py:498-503).
+
+    The terminal member's proposal notice reaches the TARGET MEMBER'S OWN
+    TREE ROOT (``root-1``), never the sentinel.
+    """
+    from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
+
+    engine, repo, svc, room_id = _system_room_stack(engine)
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+    spy = _install_resolver_spy(delivery)
+
+    async def run():
+        post = await svc.append_message(
+            room_id=room_id, author_instance_id="author-1", author_name="author",
+            text_body="status?", tagged_members=["worker"], addressed_members=[],
+        )
+        return await delivery.route_post(room_id=room_id, post=post)
+
+    res = asyncio.run(run())
+    outcomes = [o["outcome"] for o in res["tag_outcomes"]]
+    assert "proposal" in outcomes, res
+    inject, enqueue = _notice_targets(manager)
+    # the notice was INJECTED at the member's own tree root ...
+    assert "root-1" in inject, inject
+    # ... and the SENTINEL is never the target.
+    assert SYSTEM_ROOM_TREE_SCOPE_ID not in inject, inject
+    assert SYSTEM_ROOM_TREE_SCOPE_ID not in enqueue, enqueue
+    # the resolver was consulted with the TARGET MEMBER.
+    assert spy.calls, spy.calls
+    assert spy.calls[-1][1] == "child-1", spy.calls
+    assert spy.calls[-1][2] == "root-1", spy.calls
+
+
+def test_tagged_terminal_notice_at_cas_miss_reroute(engine):
+    """SITE 2 — the CAS-MISS re-route (room_delivery.py:733-741).
+
+    The member takes lane (b) and flips terminal under the CAS ⇒ the
+    re-route's terminal branch resolves the notice target through the ONE
+    resolver.
+    """
+    from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
+
+    engine, repo, svc, room_id = _system_room_stack(engine)
+    with Session(engine) as s:
+        inst = s.get(Instance, "child-1")
+        inst.status = "idle"   # lane (b) — the CAS is what misses
+        s.commit()
+    real_cas = _race_flip_to_terminal(engine, svc)
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+    spy = _install_resolver_spy(delivery)
+
+    async def run():
+        post = await svc.append_message(
+            room_id=room_id, author_instance_id="author-1", author_name="author",
+            text_body="status?", tagged_members=["worker"], addressed_members=[],
+        )
+        return await delivery.route_post(room_id=room_id, post=post)
+
+    try:
+        res = asyncio.run(run())
+    finally:
+        svc.cas_instance_status_to_running = real_cas
+    outcomes = [o["outcome"] for o in res["tag_outcomes"]]
+    assert "proposal" in outcomes, res
+    inject, enqueue = _notice_targets(manager)
+    assert "root-1" in inject, inject
+    assert SYSTEM_ROOM_TREE_SCOPE_ID not in inject, inject
+    assert SYSTEM_ROOM_TREE_SCOPE_ID not in enqueue, enqueue
+    assert spy.calls, spy.calls
+    assert spy.calls[-1][1] == "child-1", spy.calls
+    assert spy.calls[-1][2] == "root-1", spy.calls
+
+
+def test_tagged_terminal_notice_at_addressed_terminal(engine):
+    """SITE 3 — the ADDRESSED terminal lane (room_delivery.py:909).
+
+    The addressed member's notice reaches the TARGET MEMBER'S OWN TREE
+    ROOT, never the sentinel.
+    """
+    from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
+
+    engine, repo, svc, room_id = _system_room_stack(engine)
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+    spy = _install_resolver_spy(delivery)
+
+    async def run():
+        post = await svc.append_message(
+            room_id=room_id, author_instance_id="author-1", author_name="author",
+            text_body="please revive", tagged_members=[], addressed_members=["worker"],
+        )
+        return await delivery.route_post(room_id=room_id, post=post)
+
+    res = asyncio.run(run())
+    addr_outcomes = [o["outcome"] for o in res["addressed_outcomes"]]
+    assert "parent_notice" in addr_outcomes, res
+    inject, enqueue = _notice_targets(manager)
+    assert "root-1" in inject, inject
+    assert SYSTEM_ROOM_TREE_SCOPE_ID not in inject, inject
+    assert SYSTEM_ROOM_TREE_SCOPE_ID not in enqueue, enqueue
+    assert spy.calls, spy.calls
+    assert spy.calls[-1][1] == "child-1", spy.calls
+    assert spy.calls[-1][2] == "root-1", spy.calls
+
+
+def test_tagged_terminal_notice_at_boot_pass(engine):
+    """SITE 4 — the BOOT pass (room_delivery.py:1435-1442).
+
+    The boot pass never ROUTES the parent (pinned pair #2 — mint-only at
+    boot), so this proof reads the RESOLUTION itself: the site resolves
+    the target through the ONE resolver (the member's own tree root), the
+    durable proposal is minted (never a silent fall-through), and the
+    sentinel is never the target.
+    """
+    from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
+
+    engine, repo, svc, room_id = _system_room_stack(engine)
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+    spy = _install_resolver_spy(delivery)
+
+    post = asyncio.run(svc.append_message(
+        room_id=room_id, author_instance_id="author-1", author_name="author",
+        text_body="boot ping", tagged_members=["worker"], addressed_members=[],
+    ))
+
+    counts = asyncio.run(delivery.boot_deliver(engine))
+    assert counts["delivered"] == 1, counts
+    # the durable proposal is minted (never a silent fall-through).
+    proposals = _proposal_rows(engine, room_id)
+    assert len(proposals) == 1, proposals
+    # the resolver was consulted with the TARGET MEMBER and resolved to the
+    # member's OWN tree root — the SENTINEL is never the target.
+    assert spy.calls, spy.calls
+    assert spy.calls[-1][1] == "child-1", spy.calls
+    assert spy.calls[-1][2] == "root-1", spy.calls
+    assert SYSTEM_ROOM_TREE_SCOPE_ID not in {c[2] for c in spy.calls}, spy.calls
+    # ... and the boot pass still NEVER routes the parent (pinned pair #2).
+    inject, enqueue = _notice_targets(manager)
+    assert inject == [], inject
+    assert enqueue == [], enqueue
+
+
+# ── Phase 5 (T5.2) — the CROSS-TREE WAKE proof ─────────────────────────
+
+
+def _cross_tree_stack(engine):
+    """The GLOBAL room: an AUTHOR in tree A and TARGETS in tree B.
+
+    All three carry the working tag ``backend`` ⇒ the tag expansion
+    reaches them all, and the AUTHOR-EXCLUSION is what keeps the author
+    out of the delivered set. ``sleeper-b`` is PAUSED — the status-
+    derived protection the lane map reads (it is tree-blind).
+    """
+    from daemon.repositories.room.models import (
+        SYSTEM_ROOM_KIND_ARI,
+        SYSTEM_ROOM_TREE_SCOPE_ID,
+    )
+
+    svc = RoomChatService(engine)
+    repo = svc._repo
+    _seed_instance(engine, "root-a", None, "idle")           # tree A's root
+    _seed_instance(engine, "root-b", None, "idle")           # tree B's root
+    _seed_instance(engine, "sleeper-b", "root-b", "paused")   # tree B, paused
+    room_id = repo.create_room(
+        name="ari-room",
+        tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_member_name="system",
+        owner_agent_id="ari",
+        system_kind=SYSTEM_ROOM_KIND_ARI,
+    )["room"]["room_id"]
+    join_member(engine, room_id, "root-a", "author")
+    join_member(engine, room_id, "root-b", "worker")
+    join_member(engine, room_id, "sleeper-b", "sleeper")
+    for iid in ("root-a", "root-b", "sleeper-b"):
+        asyncio.run(
+            svc.set_member_working_tags(
+                room_id, iid, ["backend"],
+                caller_instance_id=iid, caller_agent_id="ari",
+            )
+        )
+    return svc, room_id
+
+
+def test_cross_tree_tag_wakes_a_foreign_tree_member(engine):
+    """T5.2 — the CROSS-TREE WAKE (D-XR-11 / D9).
+
+    ``cas_instance_status_to_running`` carries NO tree filter ⇒ a
+    cross-tree room CAN wake a foreign-tree member. ACCEPTED and
+    DISCLOSED (not a defect) — the disclosure is stated in CONSEQUENCES:
+
+    1. the CAS's unique contribution is ``waiting → running``: it destroys
+       a FOREIGN-TREE instance's "awaiting next user input" posture on a
+       bare @-mention;
+    2. the ``idle`` / ``waiting_children`` → ``running`` displacement is
+       inherent to the ENQUEUE, not to the CAS;
+    3. the displaced parent is NOT self-healing (the stale-running sweep
+       skips a running instance holding a non-terminal message row);
+    4. on the enqueue lane the source is ``internal_agent:<author>`` ⇒ a
+       cross-tree post reaches the recipient as an ordinary
+       agent-to-agent dispatch.
+
+    WHAT STAYS PROTECTED (status-derived, tree-blind): ``paused`` ⇒ the
+    parked lane (no interrupt); terminal ⇒ a proposal row, never a
+    revive. The AUTHOR-EXCLUSION on ``tag:<t>`` is KEPT and pinned.
+    """
+    import ast
+    from pathlib import Path
+
+    from daemon.services.room_delivery import expand_tag_tokens
+
+    # ── the pin: the CAS has NO tree filter ─────────────────────────
+    repo_src = (
+        Path(__file__).resolve().parents[3]
+        / "daemon" / "repositories" / "room" / "repository.py"
+    ).read_text(encoding="utf-8")
+    cas_fn = next(
+        n
+        for n in ast.walk(ast.parse(repo_src))
+        if isinstance(n, ast.FunctionDef)
+        and n.name == "cas_instance_status_to_running"
+    )
+    cas_source = ast.unparse(cas_fn)
+    assert "tree" not in cas_source.lower(), cas_source
+
+    svc, room_id = _cross_tree_stack(engine)
+    manager = _make_manager(engine, svc, live_graph=True)
+    delivery = RoomDeliveryService(manager, svc)
+
+    async def run():
+        roster = await svc.list_members(
+            room_id, caller_instance_id="root-a", active_only=True,
+            include_working_tags=True,
+        )
+        resolved, warnings = expand_tag_tokens(
+            roster, ["tag:backend"], kind="tag", author_instance_id="root-a"
+        )
+        names = [m["member_name"] for m in resolved]
+        post = await svc.append_message(
+            room_id=room_id, author_instance_id="root-a", author_name="author",
+            text_body="backend ping", tagged_members=names, addressed_members=[],
+        )
+        res = await delivery.route_post(room_id=room_id, post=post)
+        return res, names, warnings
+
+    res, names, warnings = asyncio.run(run())
+
+    # ── the AUTHOR-EXCLUSION is KEPT ────────────────────────────────
+    assert "author" not in names, names
+    assert "worker" in names, names
+    assert "sleeper" in names, names
+    assert warnings == [], warnings
+
+    outcomes = {o["member_name"]: o["outcome"] for o in res["tag_outcomes"]}
+    assert outcomes.get("worker") == "enqueued", outcomes
+
+    # ── the FOREIGN-TREE member was WOKEN ───────────────────────────
+    with Session(engine) as s:
+        assert s.get(Instance, "root-b").status == "running"
+
+    # ── and a DURABLE ENQUEUE exists (the delivery carrier) ─────────
+    enqueued = [c.args[0] for c in manager.enqueue_message.await_args_list]
+    assert "root-b" in enqueued, enqueued
+    # … with the ordinary agent-to-agent source (consequence 4).
+    sources = [
+        c.kwargs.get("source")
+        for c in manager.enqueue_message.await_args_list
+        if c.args and c.args[0] == "root-b"
+    ]
+    assert sources == ["internal_agent:root-a"], sources
+
+    # ── the AUTHOR was NOT delivered to (the exclusion) ─────────────
+    assert "root-a" not in enqueued, enqueued
+
+    # ── the PAUSED foreign-tree target was NOT woken ────────────────
+    with Session(engine) as s:
+        assert s.get(Instance, "sleeper-b").status == "paused"
+    assert "sleeper-b" not in enqueued, enqueued
+    assert outcomes.get("sleeper") == "parked_paused", outcomes

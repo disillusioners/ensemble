@@ -1458,7 +1458,13 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # docs-review trim 2026-12-03: removed unauthorized "durable marker" sentence.
     # Prior value e2480351b6bd9d281ccef1618fba2f6433ff9b9bf3701067399556754404c0ea.
     # The other 33 rows keep their values.
-    "agents/ari/workflow.md": "2ca3cd3179bad0404ac8cc814d5343ebc9f0a58c881a6cebe0a92068eccc52e4",
+    # agents/ari/workflow.md re-pinned 2026-12-04 (cross-tree-ari-room, Phase 5 / D5):
+    # the ONE predefined Ari Room for the whole fleet (the room is not tree-scoped);
+    # every Ari in every tree shares it), plus the D8 "a `to:` is a ROUTE, not a
+    # delivery" rule and the S7 "never address the `system` row" sentence. Prior value
+    # 2ca3cd3179bad0404ac8cc814d5343ebc9f0a58c881a6cebe0a92068eccc52e4.
+    # The other 33 rows keep their values.
+    "agents/ari/workflow.md": "d36bb90aa4e010c0e2b773310bb999a6e304d865cb871f5d71f606f9584af07a",
     # Phase B — 7 daemon files
     "daemon/sources/base.py": "ca2762ac8840bd8f7050955744af25f16325ed6806d09ba1fe3d020383581f3a",
     # daemon/sources/registry.py re-pinned 2026-11-07 (wi-b97ec302 tidier pass):
@@ -1515,7 +1521,12 @@ SEALED_SHA_BASELINES: dict[str, str] = {
     # in the "Never Use instance Tools" exception paragraph. Prior value
     # 0a26133766e1d2208ba980a4eb7027ca106b06d22420baa91409803fdf0c509d.
     # The other 33 rows keep their values.
-    "agents/ari/rule.md": "e906eebcfbb24bf64f4e73d0220b4127fd5cc4227c576893c4828d10f37f8c29",
+    # agents/ari/rule.md re-pinned 2026-12-04 (cross-tree-ari-room, Phase 5 / D5):
+    # the "ONE system room" sentence now reads "in the whole fleet" (the room is
+    # not tree-scoped). Prior value
+    # e906eebcfbb24bf64f4e73d0220b4127fd5cc4227c576893c4828d10f37f8c29.
+    # The other 33 rows keep their values.
+    "agents/ari/rule.md": "4831aeaea442cec793e06744d7da1488f96099c1cbc4e128b188c9386508319b",
     "agents/coder/soul.md": "6263b648cfee8eeb84bb90361687e45728bc8bdae60702e965a84a23a1b46968",
     # agents/developer/rule.md re-pinned 2026-11-12 (vsss — version-
     # scoped snapshot spaces): the 10b Spawn-citation contract bullet

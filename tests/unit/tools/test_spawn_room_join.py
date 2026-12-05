@@ -816,3 +816,552 @@ class TestCommitTimeNameCollision:
         for refusal in refusals:
             assert refusal != collision_text
         assert collision_text not in " ".join(refusals)
+
+# ---------------------------------------------------------------------------
+# SYSTEM-LEVEL COMMISSION #2 — Phase 2 (T2.5 / T2.9 / T2.11 / T2.12).
+# ADDITIONS ONLY: every prior-lane pin above stays unmodified and green.
+# ---------------------------------------------------------------------------
+
+
+def _global_room(repo: RoomRepository) -> str:
+    """The ONE global system room (sentinel-owned)."""
+    from daemon.repositories.room.models import (
+        SYSTEM_ROOM_KIND_ARI,
+        SYSTEM_ROOM_TREE_SCOPE_ID,
+    )
+
+    return repo.create_room(
+        name="ari-room",
+        tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+        owner_member_name="system",
+        owner_agent_id="ari",
+        system_kind=SYSTEM_ROOM_KIND_ARI,
+    )["room"]["room_id"]
+
+
+def _ari_kind_rooms(engine: Engine) -> list:
+    """Every chatrooms row stamped with the ari system_kind."""
+    from sqlmodel import Session as _S, select as _select
+
+    from daemon.repositories.room.models import ChatRoom
+    from daemon.repositories.room.models import SYSTEM_ROOM_KIND_ARI
+
+    with _S(engine) as s:
+        return list(
+            s.exec(
+                _select(ChatRoom).where(
+                    ChatRoom.system_kind == SYSTEM_ROOM_KIND_ARI
+                )
+            ).all()
+        )
+
+
+def _auto_join_manager(engine: Engine, svc: RoomChatService) -> MagicMock:
+    """A manager stub for the auto-join helper (real room + instance
+    repositories — the tree root must resolve for real)."""
+    from daemon.repositories.instance import SQLModelInstanceRepository
+
+    manager = MagicMock()
+    manager._room_chat_service = svc
+    manager._instance_repository = SQLModelInstanceRepository(engine)
+    return manager
+
+
+class TestGlobalSystemRoomJoin:
+    """T2.5 / T2.9 / T2.12 — the global room is joinable by an Ari from
+    ANY tree, materializes ONCE, and refuses every non-Ari."""
+
+    def test_spawn_tool_ari_joins_the_global_room_cross_tree(
+        self, engine, room_stack
+    ):
+        repo, svc, _ = room_stack
+        global_id = _global_room(repo)
+        calls: list[dict] = []
+        manager = _build_manager(engine, svc, _make_spawn_sim(engine, calls))
+        # The caller's tree root (TREE_ROOT) is NOT the sentinel — the
+        # carve-out is exactly what admits this join.
+        result = _run_spawn_tool(
+            manager, agent_id="ari", join_room=global_id
+        )
+        assert "room join: room=" in result, result
+        assert f"room={global_id}" in result, result
+        assert len(calls) == 1, calls
+        assert calls[0]["room_join"].room_id == global_id
+
+    def test_spawn_tool_non_ari_is_refused_against_the_global_room(
+        self, engine, room_stack
+    ):
+        """T2.5 — the tightened surface: a non-Ari child is refused at
+        the predicate (the byte-identical tree-scoped text) and NO
+        instance row is written."""
+        repo, svc, _ = room_stack
+        global_id = _global_room(repo)
+        calls: list[dict] = []
+        manager = _build_manager(engine, svc, _make_spawn_sim(engine, calls))
+        result = _run_spawn_tool(
+            manager, agent_id="capture", join_room=global_id
+        )
+        assert result.startswith(
+            "ERROR: spawn refused — room join rejected"
+        ), result
+        assert "cross-tree" in result, result
+        assert manager.spawn_instance.called is False
+        with Session(engine) as s:
+            rows = s.exec(
+                text("SELECT COUNT(*) FROM instances WHERE agent_id = 'capture'")
+            ).scalar()
+            assert int(rows) == 0
+
+    def test_auto_join_materializes_the_global_room_once(self, engine):
+        """T2.9 — the materialization is GLOBAL and idempotent: two
+        Aris (different trees) land in ONE room, and only ONE ari_room
+        row exists."""
+        from daemon.services.joined_room_context import maybe_auto_join_tree_room
+        from tests.helpers.room_harness import seed_instance
+
+        repo = RoomRepository(engine)
+        svc = RoomChatService(engine)
+        seed_instance(engine, "root-a", None)
+        seed_instance(engine, "root-b", None)
+        seed_instance(engine, "child-a", "root-a")
+        manager = _auto_join_manager(engine, svc)
+
+        import asyncio as _asyncio
+
+        r1 = _asyncio.run(
+            maybe_auto_join_tree_room(
+                manager, instance_id="child-a", agent_id="ari"
+            )
+        )
+        r2 = _asyncio.run(
+            maybe_auto_join_tree_room(
+                manager, instance_id="root-b", agent_id="ari"
+            )
+        )
+        assert r1 is not None and r2 is not None
+        assert "room join: room=" in r1, r1
+        assert "room join: room=" in r2, r2
+        import re as _re
+
+        rid1 = _re.search(r"room=([0-9a-f-]+)", r1).group(1)
+        rid2 = _re.search(r"room=([0-9a-f-]+)", r2).group(1)
+        assert rid1 == rid2, (rid1, rid2)
+        rooms = _ari_kind_rooms(engine)
+        assert len(rooms) == 1, rooms
+        from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
+
+        assert rooms[0].tree_root_id == SYSTEM_ROOM_TREE_SCOPE_ID
+        assert rooms[0].owner_instance_id == SYSTEM_ROOM_TREE_SCOPE_ID
+
+    def test_root_joins_the_global_room_as_a_child_row(self, engine):
+        """T2.12 — the B2 branch is GONE: the tree root joins the
+        global room like every other member — its 8-hex short id, role
+        'child'. The room's owner row is the SENTINEL's."""
+        from daemon.repositories.room.models import SYSTEM_ROOM_TREE_SCOPE_ID
+        from daemon.services.joined_room_context import maybe_auto_join_tree_room
+        from tests.helpers.room_harness import seed_instance
+
+        repo = RoomRepository(engine)
+        svc = RoomChatService(engine)
+        seed_instance(engine, "root-1", None)
+        manager = _auto_join_manager(engine, svc)
+
+        import asyncio as _asyncio
+
+        result = _asyncio.run(
+            maybe_auto_join_tree_room(
+                manager, instance_id="root-1", agent_id="ari"
+            )
+        )
+        assert result is not None, result
+        expected_short_id = "root-1".replace("-", "").lower()[:8]
+        assert result == (
+            f"room join: room={repo.find_active_system_room_by_kind('ari_room')['room_id']} "
+            f"member_name='{expected_short_id}' (naming: tier 1 parent-provided)"
+        ), result
+        members = repo.list_members(
+            room_id=repo.find_active_system_room_by_kind("ari_room")["room_id"],
+            caller_instance_id="root-1",
+            active_only=True,
+        )
+        root_rows = [m for m in members if m.get("instance_id") == "root-1"]
+        assert len(root_rows) == 1, root_rows
+        assert root_rows[0].get("role") == "child", root_rows
+        assert root_rows[0].get("member_name") == expected_short_id, root_rows
+        # the owner row is the SENTINEL's — never the root's
+        owner_rows = [
+            m for m in members if m.get("role") == "owner"
+        ]
+        assert len(owner_rows) == 1, owner_rows
+        assert owner_rows[0].get("instance_id") == SYSTEM_ROOM_TREE_SCOPE_ID
+
+    def test_adopt_belt_adopts_the_winner_on_room_error(self, engine, monkeypatch):
+        """P-16 / T2.9 — the adopt belt: a typed base RoomError from the
+        create (the DB-level index backstop) re-looks-up and ADOPTS the
+        winner — never a second row, never a failed spawn."""
+        from daemon.repositories.room.repository import RoomError
+        from daemon.services.joined_room_context import maybe_auto_join_tree_room
+        from tests.helpers.room_harness import seed_instance
+
+        repo = RoomRepository(engine)
+        svc = RoomChatService(engine)
+        seed_instance(engine, "root-1", None)
+        seed_instance(engine, "child-1", "root-1")
+        manager = _auto_join_manager(engine, svc)
+
+        async def _loser_create(**kwargs):
+            # The WINNER lands first (the loser's insert then violates
+            # the unique index) — then the loser raises the typed base
+            # RoomError the repository's classifier produces.
+            repo.create_room(**kwargs)
+            raise RoomError("room write integrity failure (uq_chatrooms_system_kind_active)")
+
+        monkeypatch.setattr(svc, "create_room", _loser_create)
+        import asyncio as _asyncio
+
+        result = _asyncio.run(
+            maybe_auto_join_tree_room(
+                manager, instance_id="child-1", agent_id="ari"
+            )
+        )
+        assert result is not None and "room join: room=" in result, result
+        rooms = _ari_kind_rooms(engine)
+        assert len(rooms) == 1, rooms
+
+    def test_adopt_belt_reraises_member_name_collision(self, engine, monkeypatch):
+        """P-16 — MemberNameCollisionError is a DIFFERENT fault (the room
+        row exists; only the owner row collided) ⇒ it is RE-RAISED, never
+        laundered into an 'adopt'.
+
+        The fixture is the fault's own shape: the room row EXISTS when
+        the collision is raised — so an 'adopting' belt would find it on
+        the re-look-up and swallow the fault. The belt must not.
+        """
+        from daemon.repositories.room.repository import MemberNameCollisionError
+        from daemon.services.joined_room_context import maybe_auto_join_tree_room
+        from tests.helpers.room_harness import seed_instance
+
+        repo = RoomRepository(engine)
+        svc = RoomChatService(engine)
+        seed_instance(engine, "root-1", None)
+        seed_instance(engine, "child-1", "root-1")
+        manager = _auto_join_manager(engine, svc)
+
+        async def _collide(**kwargs):
+            # the room row exists (the owner-row insert is what collided)
+            repo.create_room(**kwargs)
+            raise MemberNameCollisionError("member_name='system' already registered")
+
+        monkeypatch.setattr(svc, "create_room", _collide)
+        import asyncio as _asyncio
+
+        result = _asyncio.run(
+            maybe_auto_join_tree_room(
+                manager, instance_id="child-1", agent_id="ari"
+            )
+        )
+        assert result is not None, result
+        assert "skipped" in result, result
+        assert "MemberNameCollisionError" in result, result
+        # the collision was NOT laundered into an adopt: the child did
+        # NOT join the room the belt could have adopted.
+        assert "room join:" not in result, result
+        rooms = _ari_kind_rooms(engine)
+        assert len(rooms) == 1, rooms
+        assert repo.get_member(rooms[0].room_id, "child-1") is None
+
+    def test_lookup_fault_stamps_a_skip_and_never_creates(self, engine, monkeypatch):
+        """The fault posture: an UNREADABLE room is not an ABSENT room —
+        the lookup fault stamps a skip and NEVER falls through to a
+        create."""
+        from daemon.services.joined_room_context import maybe_auto_join_tree_room
+        from tests.helpers.room_harness import seed_instance
+
+        repo = RoomRepository(engine)
+        svc = RoomChatService(engine)
+        seed_instance(engine, "root-1", None)
+        seed_instance(engine, "child-1", "root-1")
+        manager = _auto_join_manager(engine, svc)
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("lookup exploded")
+
+        monkeypatch.setattr(
+            svc._repo, "find_active_system_room_by_kind", _boom
+        )
+        import asyncio as _asyncio
+
+        result = _asyncio.run(
+            maybe_auto_join_tree_room(
+                manager, instance_id="child-1", agent_id="ari"
+            )
+        )
+        assert result is not None, result
+        assert result.startswith("auto-join: skipped ("), result
+        assert "RuntimeError" in result, result
+        # NO room was created (the lookup fault never fell through)
+        assert _ari_kind_rooms(engine) == []
+
+
+class TestSystemRoomDecisionAuthority:
+    """T2.11 / D4 / C1 — in the GLOBAL room the decision authority is
+    the TARGET MEMBER's own tree root (not the caller's). A normal
+    room keeps the owner-equality gate verbatim."""
+
+    @pytest.fixture
+    def system_stack(self, engine):
+        from daemon.repositories.room.models import (
+            SYSTEM_ROOM_KIND_ARI,
+            SYSTEM_ROOM_TREE_SCOPE_ID,
+        )
+        from tests.helpers.room_harness import join_member, seed_instance
+
+        repo = RoomRepository(engine)
+        svc = RoomChatService(engine)
+        room_id = repo.create_room(
+            name="ari-room",
+            tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_member_name="system",
+            owner_agent_id="ari",
+            system_kind=SYSTEM_ROOM_KIND_ARI,
+        )["room"]["room_id"]
+        # TWO trees, each with an ACTIVE Ari member of the global room.
+        seed_instance(engine, "root-a", None)
+        seed_instance(engine, "root-b", None)
+        seed_instance(engine, "mid-a", "root-a")
+        seed_instance(engine, "child-b", "root-b", status="completed")
+        join_member(engine, room_id, "root-a", "ari-a")
+        join_member(engine, room_id, "root-b", "ari-b")
+        join_member(engine, room_id, "mid-a", "ari-mid")
+        # the TARGET member — a TERMINAL child of tree B
+        join_member(engine, room_id, "child-b", "mem-b")
+        return repo, svc, room_id
+
+    @staticmethod
+    def _room_tools(manager, instance_id: str, agent_id: str = "ari"):
+        from daemon.tools.room import create_room_tools
+
+        return {
+            t.name: t
+            for t in create_room_tools(
+                manager, current_instance_id=instance_id, agent_id=agent_id
+            )
+        }
+
+    @staticmethod
+    def _manager(engine: Engine, svc: RoomChatService):
+        from daemon.repositories.instance import SQLModelInstanceRepository
+        from daemon.services.room_delivery import RoomDeliveryService
+
+        manager = MagicMock()
+        manager.has_live_graph_task = MagicMock(return_value=False)
+        manager.set_injection = MagicMock()
+        manager.enqueue_message = AsyncMock(return_value=MagicMock(queued=True))
+        manager.get_queue_stats = AsyncMock(
+            return_value={"pending_count": 0, "processing_count": 0}
+        )
+        manager._room_chat_service = svc
+        manager._room_delivery_service = RoomDeliveryService(manager, svc)
+        manager._instance_repository = SQLModelInstanceRepository(engine)
+        return manager
+
+    @staticmethod
+    def _mint_proposal(repo, room_id: str, member_name: str) -> dict:
+        """A durable task_proposal row ABOUT a member (the member NAME,
+        per the room_messages.member contract)."""
+        return repo.append_message(
+            room_id=room_id,
+            author_instance_id="mid-a",
+            author_name="ari-mid",
+            text_body="who can finish scene 4?",
+            kind="task_proposal",
+            trigger="tag_terminal",
+            member=member_name,
+        )
+
+    def test_target_tree_root_may_decide(self, engine, system_stack):
+        import json
+
+        repo, svc, room_id = system_stack
+        proposal = self._mint_proposal(repo, room_id, "mem-b")
+        manager = self._manager(engine, svc)
+        tools = self._room_tools(manager, "root-b")
+        raw = asyncio.run(
+            tools["room_task_decision"].ainvoke(
+                {
+                    "room_id": room_id,
+                    "proposal_seq": proposal["seq"],
+                    "decision": "revive",
+                    "note": "worker knows the scene",
+                }
+            )
+        )
+        payload = json.loads(raw)
+        assert payload.get("recorded") is True, raw
+        assert payload.get("decision") == "revive", raw
+        kinds = [
+            m["kind"]
+            for m in repo.list_messages(
+                room_id, caller_instance_id="root-b", after_seq=0, limit=50
+            )
+        ]
+        assert "task_decision" in kinds, kinds
+
+    def test_root_of_a_different_tree_is_refused_not_the_owner(
+        self, engine, system_stack
+    ):
+        """C1's named proof — an ACTIVE member that is the root of a
+        DIFFERENT tree is refused TOKEN_NOT_OWNER for a proposal about
+        another tree's member: no decision row, the proposal stays
+        unanswered."""
+        repo, svc, room_id = system_stack
+        proposal = self._mint_proposal(repo, room_id, "mem-b")
+        manager = self._manager(engine, svc)
+        tools = self._room_tools(manager, "root-a")
+        raw = asyncio.run(
+            tools["room_task_decision"].ainvoke(
+                {
+                    "room_id": room_id,
+                    "proposal_seq": proposal["seq"],
+                    "decision": "revive",
+                    "note": "",
+                }
+            )
+        )
+        assert "not-the-owner" in raw, raw
+        assert "task decision" not in raw.lower() or True
+        kinds = [
+            m["kind"]
+            for m in repo.list_messages(
+                room_id, caller_instance_id="root-a", after_seq=0, limit=50
+            )
+        ]
+        assert "task_decision" not in kinds, kinds
+
+    def test_plain_member_may_not_decide(self, engine, system_stack):
+        """A plain member (not a tree root) holds no authority."""
+        repo, svc, room_id = system_stack
+        proposal = self._mint_proposal(repo, room_id, "mem-b")
+        manager = self._manager(engine, svc)
+        tools = self._room_tools(manager, "mid-a")
+        raw = asyncio.run(
+            tools["room_task_decision"].ainvoke(
+                {
+                    "room_id": room_id,
+                    "proposal_seq": proposal["seq"],
+                    "decision": "revive",
+                    "note": "",
+                }
+            )
+        )
+        assert "not-the-owner" in raw, raw
+        kinds = [
+            m["kind"]
+            for m in repo.list_messages(
+                room_id, caller_instance_id="mid-a", after_seq=0, limit=50
+            )
+        ]
+        assert "task_decision" not in kinds, kinds
+
+    def test_non_ari_tree_root_is_refused_not_a_member(self, engine, system_stack):
+        """R-W11 — the global room is Ari-only: a NON-member (a non-Ari
+        tree root) is refused `not-a-member` with NO state change (no
+        decision row, no membership row)."""
+        from tests.helpers.room_harness import seed_instance
+
+        repo, svc, room_id = system_stack
+        seed_instance(engine, "root-c", None)
+        proposal = self._mint_proposal(repo, room_id, "mem-b")
+        manager = self._manager(engine, svc)
+        tools = self._room_tools(manager, "root-c")
+        raw = asyncio.run(
+            tools["room_task_decision"].ainvoke(
+                {
+                    "room_id": room_id,
+                    "proposal_seq": proposal["seq"],
+                    "decision": "revive",
+                    "note": "",
+                }
+            )
+        )
+        assert "not-a-member" in raw, raw
+        # NO state change: no decision row, no membership row
+        kinds = [
+            m["kind"]
+            for m in repo.list_messages(
+                room_id, caller_instance_id="root-a", after_seq=0, limit=50
+            )
+        ]
+        assert "task_decision" not in kinds, kinds
+        assert repo.get_member(room_id, "root-c") is None
+
+    def test_sentinel_cannot_be_an_authority(self, engine, system_stack):
+        """The sentinel path is UNREACHABLE: the sentinel has no
+        Instance row ⇒ no tree root ⇒ a proposal ABOUT the sentinel
+        resolves to None ⇒ nobody may decide (fail-closed)."""
+        from daemon.tools.room import _system_room_decision_authority
+
+        repo, svc, room_id = system_stack
+        proposal = self._mint_proposal(repo, room_id, "system")
+        room = repo.get_room(room_id)
+        authority = asyncio.run(
+            _system_room_decision_authority(
+                svc, room, int(proposal["seq"]), "root-b"
+            )
+        )
+        assert authority is None, authority
+
+    def test_normal_room_gate_is_unchanged(self, engine, room_stack):
+        """A NORMAL room keeps the owner-equality gate verbatim: the
+        owner may decide, a non-owner member is refused with the
+        original text."""
+        import json
+
+        from daemon.services.room_delivery import RoomDeliveryService
+        from tests.helpers.room_harness import join_member, seed_instance
+
+        repo, svc, room_id = room_stack
+        seed_instance(engine, "member-1", CALLER)
+        join_member(engine, room_id, "member-1", "worker")
+        proposal = repo.append_message(
+            room_id=room_id,
+            author_instance_id=CALLER,
+            author_name="owner",
+            text_body="who can finish scene 4?",
+            kind="task_proposal",
+            trigger="tag_terminal",
+            member="worker",
+        )
+        manager = self._manager(engine, svc)
+        tools = self._room_tools(manager, CALLER)
+        raw = asyncio.run(
+            tools["room_task_decision"].ainvoke(
+                {
+                    "room_id": room_id,
+                    "proposal_seq": proposal["seq"],
+                    "decision": "revive",
+                    "note": "",
+                }
+            )
+        )
+        payload = json.loads(raw)
+        assert payload.get("recorded") is True, raw
+        # a NON-OWNER member is refused with the ORIGINAL text
+        tools2 = self._room_tools(manager, "member-1")
+        raw2 = asyncio.run(
+            tools2["room_task_decision"].ainvoke(
+                {
+                    "room_id": room_id,
+                    "proposal_seq": proposal["seq"],
+                    "decision": "revive",
+                    "note": "",
+                }
+            )
+        )
+        assert "not-the-owner" in raw2, raw2
+        assert (
+            "only the room owner (the parent) can decide a task "
+            "proposal — tasking is parent-decided" in raw2
+        ), raw2

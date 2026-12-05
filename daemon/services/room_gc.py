@@ -375,6 +375,15 @@ class RoomGcSweeper:
         # ── P-idle ────────────────────────────────────────────────────
         idle_candidates: list[dict[str, Any]] = []
         for room in active_rooms:
+            # SYSTEM-LEVEL COMMISSION #2 (R-W12): a SYSTEM room is never
+            # P-idle-purgeable. The global room's owner is the sentinel,
+            # which has no Instance row => the liveness predicate would
+            # find nothing alive => the global room would be purged as
+            # soon as no Ari is alive. ONE line, at the candidate-append
+            # site (the _liveness_map site needs no change: it only ever
+            # sees rooms that already became candidates).
+            if room.get("system_kind") is not None:
+                continue
             activity = _parse_iso(room.get("last_post_at")) or _parse_iso(
                 room.get("created_at")
             )
