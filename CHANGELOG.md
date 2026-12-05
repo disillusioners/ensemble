@@ -5,6 +5,37 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.22] — 2026-12-05
+
+### Security — the credential-literal sweep, re-dispatch #1: the gate is now stricter than the census that seeded it (lane `sonic/credential-literal-sweep`)
+
+- **The regression gate now catches what it previously missed.** The review of the sweep's own gate found two
+  real blind spots in it: the pinned-known-credential check harvested its candidates with a NARROWER extractor
+  than the main detector, so a re-committed pinned credential in the DSN-defaults-tail or user/password-pair
+  shape would have stayed GREEN; and the bare `TOKEN@host` guard fired on any `@` tail while its own
+  documentation required "no scheme AND no colon separator", so a scheme-less `user:TOKEN@host` was a FALSE
+  NEGATIVE on a real password slot. Both are fixed, the extractor is now a strict superset of the detector's
+  positions, and each fix ships with a POSITIVE CONTROL that proves the gate REDs on that shape. The gate is
+  17 → **22 nodes**. Measured with the shipping gate, identical setup at both ends: **139 password-position
+  hits in 87 files at the base → ZERO at the merged tip**.
+- **The tree's credential contract is now genuinely ONE contract.** One env var (`PG_TEST_PASSWORD`), one
+  error message (byte-identical across python and shell — the second variant and the runner's inlined copy
+  are gone; the runner now sources the shell twin), one redaction helper, one mask. Every committed
+  password-position default ON THE CANONICAL VAR resolves through the canonical helper — the one survivor
+  the first census missed is migrated, and the census's redaction set is restated (189 sites / 123 files).
+- **A missing credential is no longer reported as an unreachable database.** The one probe that swallowed the
+  canonical error now reports a missing credential BY NAME, while a genuinely unreachable database still
+  skips with the reachability reason.
+- **Thirty registered pack rows that run a PG-reaching file now name the credential** the house placeholder
+  form, so an operator is never left guessing what the leg needs. The local runner's pre-flight no longer
+  overstates its reach: it states its actual scope and now also fires for an explicitly named file that
+  resolves the credential.
+- **The sweep's own claims were corrected where the CODE, not the wording, was wrong** — the tree-wide
+  "no fallback literal survives anywhere" is now precisely scoped to the canonical variable, and the pinned
+  digest's "the value cannot come back" is now true for the shapes it actually harvests. The evidence trail
+  is intact: the audit records, verdicts, timestamps and counts were never rewritten, only credential VALUES
+  were masked in place.
+
 ## [v0.32.21] — 2026-12-05
 
 ### Security — the committed dev credential literal is out of the public repo (lane `sonic/credential-literal-sweep`)
