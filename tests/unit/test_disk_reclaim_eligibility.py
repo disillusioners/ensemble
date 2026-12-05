@@ -8,7 +8,8 @@ the byte selection — and the read-only-by-construction guarantee.
 
 The four REGRESSION fixtures (FIXTURE 2, 3, 4, 5) live in the sibling file
 ``tests/unit/test_disk_reclaim_regressions.py``; this file is the unit layer
-underneath them.
+underneath them.  The D4 protect class (content that exists nowhere else)
+is pinned on BOTH sides: the unit layer here, the trap itself there.
 
 This file also carries the OWNERSHIP VOCABULARY pins: the canonical verdict
 set, the ``NOT_APPLICABLE`` semantics, and the completeness detector that
@@ -645,6 +646,217 @@ class TestUnpushedCommits:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# STEP 4b — the D4 reachability class (content exists nowhere else)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestD4Reachability:
+    """D4 — a candidate whose content exists NOWHERE ELSE is never reclaimable.
+
+    The reachability ANSWER is an INPUT: the core never runs git, so the
+    decision is testable without a repository and the purity contract holds.
+    """
+
+    def test_content_that_exists_nowhere_else_is_the_protect_class(self) -> None:
+        decision = core.evaluate_d4_reachability(
+            core.D4Evidence(tree_path="/t", content_exists_elsewhere=False)
+        )
+        assert decision.verdict == core.D4_NOWHERE_ELSE
+        assert decision.protects is True
+        assert decision.unknown is False
+
+    def test_content_that_exists_elsewhere_is_clear(self) -> None:
+        decision = core.evaluate_d4_reachability(
+            core.D4Evidence(tree_path="/t", content_exists_elsewhere=True)
+        )
+        assert decision.verdict == core.D4_ELSEWHERE
+        assert decision.protects is False
+        assert decision.unknown is False
+
+    def test_no_evidence_is_unknown_not_a_clear(self) -> None:
+        decision = core.evaluate_d4_reachability(core.D4Evidence(tree_path="/t"))
+        assert decision.verdict == core.D4_UNKNOWN
+        assert decision.unknown is True
+        assert decision.content_exists_elsewhere is None
+
+    def test_the_count_form_derives_the_verdict(self) -> None:
+        covered = core.evaluate_d4_reachability(core.D4Evidence(uncovered_commits=0))
+        assert covered.verdict == core.D4_ELSEWHERE
+        assert covered.uncovered_commits == 0
+        uncovered = core.evaluate_d4_reachability(core.D4Evidence(uncovered_commits=3))
+        assert uncovered.verdict == core.D4_NOWHERE_ELSE
+        assert uncovered.uncovered_commits == 3
+
+    def test_the_count_form_and_the_boolean_must_agree(self) -> None:
+        decision = core.evaluate_d4_reachability(
+            core.D4Evidence(content_exists_elsewhere=True, uncovered_commits=4)
+        )
+        assert decision.verdict == core.D4_UNKNOWN
+        assert "contradiction" in decision.reason
+
+    def test_agreeing_forms_are_accepted(self) -> None:
+        decision = core.evaluate_d4_reachability(
+            core.D4Evidence(content_exists_elsewhere=False, uncovered_commits=4)
+        )
+        assert decision.verdict == core.D4_NOWHERE_ELSE
+        assert decision.uncovered_commits == 4
+
+    def test_the_command_is_recorded_for_the_receipt_and_never_run(self) -> None:
+        evidence = core.D4Evidence(
+            tree_path="/t",
+            content_exists_elsewhere=False,
+            command="git -C /t rev-list --count HEAD --not --branches --tags --remotes",
+        )
+        decision = core.evaluate_d4_reachability(evidence)
+        assert decision.verdict == core.D4_NOWHERE_ELSE
+        assert evidence.command, "the caller records what it ran"
+
+
+class TestD4InTheDecision:
+    """The D4 leg inside the assembled verdict."""
+
+    def test_the_protect_class_is_refused_with_the_d4_reason_named(self) -> None:
+        inputs = _passing_inputs()
+        inputs["d4"] = core.D4Decision(
+            verdict=core.D4_NOWHERE_ELSE, content_exists_elsewhere=False
+        )
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert decision.verdict == core.REFUSED
+        assert core.D4_REFUSAL_REASON in decision.blockers
+
+    def test_content_that_exists_elsewhere_may_proceed(self) -> None:
+        inputs = _passing_inputs()
+        inputs["d4"] = core.D4Decision(
+            verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True
+        )
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is True
+        assert decision.verdict == core.RECLAIMABLE
+        assert "d4:content_exists_elsewhere" in decision.notes
+
+    def test_an_unknown_d4_leg_refuses(self) -> None:
+        inputs = _passing_inputs()
+        inputs["d4"] = core.D4Decision(verdict=core.D4_UNKNOWN)
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert decision.verdict == core.REFUSED_UNKNOWN
+        assert "d4:unknown" in decision.unknowns
+
+    def test_an_omitted_d4_leg_refuses_it_cannot_be_switched_off(self) -> None:
+        """THE fail-closed pin: omitting the leg is NOT a clearance.
+
+        This is what makes the class load-bearing: a caller that forgets to
+        evaluate D4 gets a refusal, never a silent "reclaimable".
+        """
+        inputs = _passing_inputs()
+        del inputs["d4"]
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert decision.verdict == core.REFUSED_UNKNOWN
+        assert "d4:not_evaluated" in decision.unknowns
+
+    def test_an_unrecognised_d4_verdict_is_not_a_clear(self) -> None:
+        inputs = _passing_inputs()
+        inputs["d4"] = core.D4Decision(verdict="SOMETHING_ELSE")
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert "d4:unknown" in decision.unknowns
+
+    def test_the_d4_reason_is_distinct_from_the_unpushed_reason(self) -> None:
+        """THE census pin: the two classes must never read as one."""
+        assert core.D4_REFUSAL_REASON.startswith("d4:")
+        assert not core.D4_REFUSAL_REASON.startswith("unpushed:")
+        assert core.D4_REFUSAL_REASON != "unpushed:0_commits"
+        unpushed_values = {
+            core.UNPUSHED_NONE,
+            core.UNPUSHED_PRESENT,
+            core.UNPUSHED_UNKNOWN,
+        }
+        assert core.D4_ELSEWHERE not in unpushed_values
+        assert core.D4_NOWHERE_ELSE not in unpushed_values
+        assert core.D4_UNKNOWN not in unpushed_values
+
+    def test_a_d4_refusal_and_an_unpushed_refusal_name_different_reasons(self) -> None:
+        d4_inputs = _passing_inputs()
+        d4_inputs["d4"] = core.D4Decision(verdict=core.D4_NOWHERE_ELSE)
+        d4_decision = core.decide_reclaim_eligibility("/tmp/tree", **d4_inputs)
+
+        unpushed_inputs = _passing_inputs()
+        unpushed_inputs["unpushed"] = core.UnpushedDecision(
+            verdict=core.UNPUSHED_PRESENT, unpushed_commits=4
+        )
+        unpushed_decision = core.decide_reclaim_eligibility("/tmp/tree", **unpushed_inputs)
+
+        assert core.D4_REFUSAL_REASON in d4_decision.blockers
+        assert "unpushed:4_commits" in unpushed_decision.blockers
+        assert core.D4_REFUSAL_REASON not in unpushed_decision.blockers
+        assert "unpushed:4_commits" not in d4_decision.blockers
+
+    def test_a_d4_clear_candidate_is_still_refused_by_a_live_lane(self) -> None:
+        """The new leg does not weaken the live-lane veto."""
+        inputs = _passing_inputs()
+        inputs["ownership"] = core.OwnershipDecision(
+            verdict=core.OWNERSHIP_LIVE_LANE, lane_id="lane"
+        )
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert any(b.startswith("ownership:") for b in decision.blockers)
+
+    def test_a_d4_refusal_does_not_weaken_the_unpushed_refusal(self) -> None:
+        inputs = _passing_inputs()
+        inputs["d4"] = core.D4Decision(verdict=core.D4_NOWHERE_ELSE)
+        inputs["unpushed"] = core.UnpushedDecision(
+            verdict=core.UNPUSHED_PRESENT, unpushed_commits=4
+        )
+        decision = core.decide_reclaim_eligibility("/tmp/tree", **inputs)
+        assert decision.reclaimable is False
+        assert "unpushed:4_commits" in decision.blockers
+        assert core.D4_REFUSAL_REASON in decision.blockers
+
+
+def _function_node(name: str) -> ast.FunctionDef:
+    tree = ast.parse(SCRIPT_PATH.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return node
+    raise AssertionError(f"{name} is not defined in the core")
+
+
+class TestD4Purity:
+    """The reachability evidence is an INPUT — the core never runs git."""
+
+    def test_the_d4_leg_never_shells_out(self) -> None:
+        node = _function_node("evaluate_d4_reachability")
+        forbidden_attrs = {"run", "call", "check_output", "Popen", "system", "popen"}
+        offences: list[str] = []
+        for child in ast.walk(node):
+            if isinstance(child, ast.Call):
+                func = child.func
+                if isinstance(func, ast.Attribute) and func.attr in forbidden_attrs:
+                    offences.append(f"line {child.lineno}: .{func.attr}()")
+                if isinstance(func, ast.Name) and func.id in {"eval", "exec", "__import__"}:
+                    offences.append(f"line {child.lineno}: {func.id}()")
+        assert not offences, (
+            "the D4 leg must consume the reachability evidence, not gather it:\n"
+            + "\n".join(offences)
+        )
+
+    def test_the_core_imports_no_process_or_copy_module(self) -> None:
+        tree = ast.parse(SCRIPT_PATH.read_text(encoding="utf-8"))
+        imported: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.append(node.module)
+        offenders = [
+            name for name in imported if name.split(".")[0] in {"subprocess", "shutil"}
+        ]
+        assert not offenders, f"the core must stay pure: {offenders}"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # STEP 5 — bytes and the percentage ceiling
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -719,6 +931,9 @@ def _passing_inputs():
         liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
         ownership=core.OwnershipDecision(verdict=core.OWNERSHIP_NOT_OWNED),
         unpushed=core.UnpushedDecision(verdict=core.UNPUSHED_NONE, unpushed_commits=0),
+        d4=core.D4Decision(
+            verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True
+        ),
         clean=True,
     )
 
@@ -1169,6 +1384,7 @@ class TestOwnershipNotApplicable:
             liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
             ownership=core.ownership_not_applicable(),
             unpushed=core.UnpushedDecision(verdict=core.UNPUSHED_NONE, unpushed_commits=0),
+            d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
             clean=True,
         )
         assert decision.reclaimable is True
@@ -1225,6 +1441,7 @@ class TestOwnershipNotApplicable:
                 ownership_applies=False,
             ),
             unpushed=core.UnpushedDecision(verdict=core.UNPUSHED_NONE, unpushed_commits=0),
+            d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
             clean=True,
         )
         assert decision.reclaimable is False

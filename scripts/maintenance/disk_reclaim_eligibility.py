@@ -93,6 +93,9 @@ THE HOUSE RULES THIS CORE ENCODES
 * Never ``rm -rf`` a worktree: removal is ``git worktree remove``, and
   ``git worktree prune`` is WITHDRAWN (it can retire a foreign actor's
   registration silently).  This module proposes neither.
+* The D4 PROTECT CLASS is a leg of this core, not a footnote in a sibling:
+  content that exists NOWHERE ELSE is refused under a D4-NAMED reason, and
+  the reachability evidence arrives as an INPUT — the core never runs git.
 
 THE UNKNOWN RULE
 ----------------
@@ -102,13 +105,57 @@ bare ``False`` (which would read as "safe to remove"); it returns UNKNOWN, and
 the assembly step treats UNKNOWN as a REFUSAL.  A refusal is safe; a false
 clear destroys somebody's work.
 
-SHIP NOTE (2026-12-05)
-----------------------
+THE D4 PROTECT CLASS
+--------------------
+"D4" is the name of a PROTECT CLASS: a candidate whose content exists
+NOWHERE ELSE — its HEAD is reachable from NO local branch, NO tag and NO
+remote-tracking ref — is NEVER reclaimable, because removing it destroys the
+only copy of that work.
+
+The class used to live ONLY in the executor
+(``scripts/maintenance/retire_stage_trees.sh``), so the CORE could not name
+it and could not census it: a candidate in this class was refused under the
+reason ``unpushed:N_commits``.  That was SAFE — an unpushed head is never
+reachable from ``origin/latest``, so D4 ⊆ UNPUSHED and the unpushed refusal
+already covered the class — but it was UNEXPRESSIVE: the class was invisible
+here, and a future change to the unpushed predicate could have dropped the
+protection without anything in this module going red.
+
+It is a leg of its own now:
+
+* the reachability EVIDENCE is an INPUT (``D4Evidence``).  This core never
+  runs git and never shells out — the purity pin (no ``subprocess``, no
+  ``shutil``, no removal API) still holds, and the decision is testable
+  without a repository;
+* ``content_exists_elsewhere=False`` ⇒ REFUSED, with the D4 reason NAMED;
+* ``content_exists_elsewhere=None`` — or no evidence at all ⇒ UNKNOWN ⇒
+  REFUSED.  An unevaluated leg is never a clearance, and the class cannot be
+  switched off by omitting it;
+* the D4 reason is DISTINCT from the unpushed reason, so a census can tell
+  "this content exists nowhere else" apart from "this tree holds unpushed
+  commits".
+
+D4 AND UNPUSHED ARE DIFFERENT CLASSES.  Unpushed is relative to ONE upstream
+(``origin/latest``); D4 is relative to EVERY ref.  A head that sits on an
+unpushed LOCAL branch is unpushed AND D4-clear; a head no ref reaches is
+BOTH.
+
+SHIP NOTE (2026-12-05 — CORRECTED 2026-12-05)
+-----------------------------------------------
 The promote payload ships scripts through the fail-CLOSED executor family
 list (``scripts/upgrade/executor_family.sh``) — an undeclared file simply does
-not travel.  This module is NOT in that list yet, so it will not reach an
-install tree until the deployment lane declares it.  Adding the declaration is
-NOT this module's business: the family list belongs to the deployment lane.
+not travel.  This module IS declared, by name, in BOTH family sites: the
+shell list (``executor_family_paths()``) and the daemon mirror
+(``EXECUTOR_FAMILY_PATHS`` in ``daemon/tools/upgrade_journal.py``).  It
+therefore DOES ship with the release payload and DOES reach an install tree.
+It is deliberately NOT in the exec-bit list (``executor_family_exec_paths()``)
+— it is a 100644 non-executable member, imported by its siblings and never
+executed as a script.
+
+(The earlier revision of this note claimed the opposite — "NOT in that list
+yet".  That was FALSE: the declaration had already landed in both family
+sites.  A note that contradicts the code is a note that will be believed, so
+it is corrected here rather than left to drift.)
 """
 
 from __future__ import annotations
@@ -140,6 +187,10 @@ __all__ = [
     "UNPUSHED_NONE",
     "UNPUSHED_PRESENT",
     "UNPUSHED_UNKNOWN",
+    "D4_ELSEWHERE",
+    "D4_NOWHERE_ELSE",
+    "D4_UNKNOWN",
+    "D4_REFUSAL_REASON",
     "RECLAIMABLE",
     "REFUSED",
     "REFUSED_UNKNOWN",
@@ -155,6 +206,8 @@ __all__ = [
     "OwnershipDecision",
     "UnpushedEvidence",
     "UnpushedDecision",
+    "D4Evidence",
+    "D4Decision",
     "CandidateSize",
     "CeilingBudget",
     "SelectionPlan",
@@ -173,6 +226,7 @@ __all__ = [
     "lane_ownerships_from_kv_rows",
     "census_read_is_complete",
     "evaluate_unpushed_commits",
+    "evaluate_d4_reachability",
     "compute_ceiling_budget",
     "select_by_bytes",
     "decide_reclaim_eligibility",
@@ -296,6 +350,36 @@ OWNERSHIP_VERDICT_NAMES: tuple[str, ...] = (
 UNPUSHED_NONE = "NO_UNPUSHED_COMMITS"
 UNPUSHED_PRESENT = "UNPUSHED_COMMITS_PRESENT"
 UNPUSHED_UNKNOWN = "UNKNOWN"
+
+# ── THE D4 VOCABULARY (the protect class: content exists nowhere else) ──────
+# WHY a vocabulary of its own: D4 and UNPUSHED are DIFFERENT classes, and
+# folding one into the other is how a protect class becomes unnameable.
+# UNPUSHED is relative to ONE upstream (``origin/latest``); D4 is relative to
+# EVERY ref — every local branch, every tag, every remote-tracking ref.  A
+# head that sits on an unpushed LOCAL branch is unpushed AND D4-clear; a head
+# that no ref reaches is BOTH.
+#
+# The three verdicts mirror the house rule of this module: a leg that cannot
+# be evaluated is UNKNOWN, and UNKNOWN refuses.
+
+#: The candidate's HEAD is reachable from at least one branch, tag or
+#: remote-tracking ref — its content exists ELSEWHERE.  Permissive.
+D4_ELSEWHERE = "CONTENT_EXISTS_ELSEWHERE"
+
+#: The candidate's HEAD is reachable from NONE of them — its content exists
+#: NOWHERE ELSE.  This is the PROTECT CLASS: a REFUSAL.
+D4_NOWHERE_ELSE = "CONTENT_EXISTS_NOWHERE_ELSE"
+
+#: The reachability question could not be answered.  A REFUSAL (fail
+#: closed): "we could not tell" must never read as "it is fine".
+D4_UNKNOWN = "REACHABILITY_UNKNOWN"
+
+#: The CANONICAL refusal reason for the D4 class, as it appears in a
+#: decision's ``blockers``.  It is deliberately NOT the unpushed reason
+#: (``unpushed:<N>_commits``): a census must be able to tell "this
+#: candidate's content exists nowhere else" apart from "this candidate
+#: holds unpushed commits".
+D4_REFUSAL_REASON = "d4:content_exists_nowhere_else"
 
 RECLAIMABLE = "RECLAIMABLE"
 REFUSED = "REFUSED"
@@ -546,6 +630,61 @@ class UnpushedDecision:
     @property
     def has_unpushed_commits(self) -> bool:
         return self.verdict == UNPUSHED_PRESENT
+
+
+@dataclass(frozen=True)
+class D4Evidence:
+    """The D4 reachability evidence — the content-exists-elsewhere axis.
+
+    ``content_exists_elsewhere`` is the reachability ANSWER: True when the
+    candidate's HEAD is reachable from at least one branch, tag or
+    remote-tracking ref (the content exists elsewhere), False when it is
+    reachable from NONE of them (the content exists NOWHERE ELSE — the D4
+    protect class), and None when the question could not be answered.
+
+    ``uncovered_commits`` is the COUNT form of the same answer: the number
+    of commits reachable from HEAD that no branch, tag or remote-tracking
+    ref covers.  Zero means the content exists elsewhere; a positive count
+    means the D4 class.  When BOTH forms are supplied they must AGREE — a
+    contradiction is UNKNOWN, never a clearance.
+
+    THE EVIDENCE IS AN INPUT.  This module never runs git and never shells
+    out: the reachability question is answered by the CALLER and handed
+    over, which keeps the decision core pure and testable without a
+    repository.  ``command`` records what the caller ran, for the receipt
+    only — the core does not execute it.
+    """
+
+    tree_path: str = ""
+    head_sha: str | None = None
+    content_exists_elsewhere: bool | None = None
+    uncovered_commits: int | None = None
+    command: str = ""
+
+
+@dataclass(frozen=True)
+class D4Decision:
+    """The D4 verdict for one candidate.
+
+    ``verdict`` is one of :data:`D4_ELSEWHERE` (permissive),
+    :data:`D4_NOWHERE_ELSE` (the protect class — a refusal) or
+    :data:`D4_UNKNOWN` (unevaluated — a refusal).
+    """
+
+    verdict: str
+    content_exists_elsewhere: bool | None = None
+    uncovered_commits: int | None = None
+    reason: str = ""
+
+    @property
+    def protects(self) -> bool:
+        """True when the D4 PROTECT CLASS refuses this candidate."""
+        return self.verdict == D4_NOWHERE_ELSE
+
+    @property
+    def unknown(self) -> bool:
+        """True when the reachability question could not be answered."""
+        return self.verdict == D4_UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -1340,6 +1479,72 @@ def evaluate_unpushed_commits(evidence: UnpushedEvidence) -> UnpushedDecision:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# STEP 4b — the D4 reachability class (content exists nowhere else)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def evaluate_d4_reachability(evidence: D4Evidence) -> D4Decision:
+    """Decide the D4 verdict: does the candidate's content exist elsewhere?
+
+    WHY a leg of its own: D4 and UNPUSHED are DIFFERENT classes.  Unpushed
+    is relative to ONE upstream (``origin/latest``); D4 is relative to EVERY
+    ref — every local branch, every tag, every remote-tracking ref.  A head
+    that sits on an unpushed LOCAL branch is unpushed AND D4-clear; a head
+    that no ref reaches is BOTH.  While the class lived only in the
+    executor, this core could not NAME it and could not CENSUS it: the
+    refusal read ``unpushed:N_commits`` for a candidate whose real problem
+    was "its content exists nowhere else".
+
+    THE EVIDENCE IS AN INPUT.  This core never runs git and never shells
+    out — the caller answers the reachability question and hands the
+    answer over.  That keeps the purity contract intact (the AST pin: no
+    ``subprocess``, no ``shutil``, no removal API) and keeps the decision
+    testable without a repository.
+
+    FAIL CLOSED: no evidence at all is UNKNOWN, and UNKNOWN refuses.  A leg
+    that cannot be evaluated is never a clearance, and two forms of the
+    evidence that DISAGREE are UNKNOWN rather than a guess.
+    """
+    boolean = evidence.content_exists_elsewhere
+    count = evidence.uncovered_commits
+
+    if boolean is None and count is None:
+        return D4Decision(
+            verdict=D4_UNKNOWN,
+            content_exists_elsewhere=None,
+            uncovered_commits=None,
+            reason="reachability_unavailable",
+        )
+
+    if count is not None:
+        count = int(count)
+        derived = count == 0
+        if boolean is None:
+            boolean = derived
+        elif derived != boolean:
+            # Two forms of the SAME answer that disagree: the evidence is
+            # not trustworthy, and an untrustworthy answer is UNKNOWN.
+            return D4Decision(
+                verdict=D4_UNKNOWN,
+                content_exists_elsewhere=boolean,
+                uncovered_commits=count,
+                reason="reachability_evidence_contradiction",
+            )
+
+    exists = bool(boolean)
+    verdict = D4_ELSEWHERE if exists else D4_NOWHERE_ELSE
+    reason = "content_exists_elsewhere" if exists else "content_exists_nowhere_else"
+    if count is not None:
+        reason = f"{reason};uncovered_commits={count}"
+    return D4Decision(
+        verdict=verdict,
+        content_exists_elsewhere=exists,
+        uncovered_commits=count,
+        reason=reason,
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # STEP 5 — the byte-vs-percentage selection
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -1452,6 +1657,7 @@ def decide_reclaim_eligibility(
     liveness: LivenessDecision | None = None,
     ownership: OwnershipDecision | None = None,
     unpushed: UnpushedDecision | None = None,
+    d4: D4Decision | None = None,
     clean: bool | None = None,
     protected: bool = False,
 ) -> ReclaimDecision:
@@ -1473,6 +1679,13 @@ def decide_reclaim_eligibility(
     lane-ownership concept) does NOT block — it is permissive, and it is not
     "unknown".  It clears the ownership gate ONLY: every other gate still
     applies, unchanged.
+
+    The D4 leg is the content-exists-nowhere-else protect class, and it
+    FAILS CLOSED: no D4 decision at all is UNKNOWN (and UNKNOWN refuses),
+    so the class cannot be switched off by omitting the leg.  Its refusal
+    carries its OWN named reason (:data:`D4_REFUSAL_REASON`), which is
+    deliberately distinct from the unpushed reason — the two are different
+    classes and a census must be able to tell them apart.
     """
     blockers: list[str] = []
     unknowns: list[str] = []
@@ -1520,6 +1733,19 @@ def decide_reclaim_eligibility(
         unknowns.append("unpushed:unknown")
     else:
         notes.append("unpushed:none")
+
+    # THE D4 LEG — the protect class: content that exists NOWHERE ELSE.
+    # It FAILS CLOSED: an unevaluated leg is UNKNOWN, and UNKNOWN refuses.
+    if d4 is None:
+        unknowns.append("d4:not_evaluated")
+    elif d4.verdict == D4_NOWHERE_ELSE:
+        blockers.append(D4_REFUSAL_REASON)
+    elif d4.verdict == D4_ELSEWHERE:
+        notes.append("d4:content_exists_elsewhere")
+    else:
+        # D4_UNKNOWN — and any verdict this module does not recognise.
+        # An unrecognised verdict is never a clearance.
+        unknowns.append("d4:unknown")
 
     if clean is None:
         unknowns.append("cleanliness:not_evaluated")
