@@ -213,6 +213,23 @@ def test_resolve_ownership_fail_closed():
     assert mod.resolve_ownership("tmp-test-clones") == mod.OWNERSHIP_UNKNOWN
 
 
+def test_resolve_ownership_supplied_verdict_governs_no_ownership_class():
+    # supplied OWNERSHIP_LIVE_LANE for journald => refused (verdict governs)
+    v = { "journald-vacuum-keep-1GiB": mod.OWNERSHIP_LIVE_LANE }
+    assert mod.resolve_ownership("journald-vacuum-keep-1GiB", v) == mod.OWNERSHIP_LIVE_LANE
+
+
+def test_resolve_ownership_supplied_unknown_for_user_caches():
+    v = { "user-caches": mod.OWNERSHIP_UNKNOWN }
+    assert mod.resolve_ownership("user-caches", v) == mod.OWNERSHIP_UNKNOWN
+
+
+def test_resolve_ownership_no_verdict_supplied_permissive():
+    # no verdict supplied => NOT_APPLICABLE for no-ownership classes
+    assert mod.resolve_ownership("journald-vacuum-keep-1GiB") == mod.NOT_APPLICABLE
+    assert mod.resolve_ownership("user-caches") == mod.NOT_APPLICABLE
+
+
 def test_disk_over_threshold():
     assert mod.disk_over_threshold(90.0, 90.0) is True
     assert mod.disk_over_threshold(89.9, 90.0) is False
@@ -233,6 +250,80 @@ def test_entry_getitem():
     assert e["class_key"] == "shakedown-fleet-tmp"
     assert e["measured_bytes"] == 1_761_275_904
     assert e.get("nope", "default") == "default"
+
+
+# ---------------------------------------------------------------------------
+# Executability dimension
+# ---------------------------------------------------------------------------
+EXECUTABILITY_EXPECTED = {
+    "journald-vacuum-keep-1GiB": "needs-one-time-step",
+    "orphaned-run-dir-scratch": "not-executable",
+    "shakedown-fleet-tmp": "executable-now",
+    "superseded-release-stage-trees": "executable-now",
+    "pytest-scratch-residue": "not-executable",
+    "user-caches": "needs-one-time-step",
+    "tmp-test-clones": "not-executable",
+    "leak-detection": "not-executable",
+    "xdg-state-share": "not-executable",
+    "ephemeral-dir": "not-executable",
+}
+
+
+def test_executability_every_entry_valid():
+    for e in mod.BUDGET_TABLE:
+        assert e.executability in mod.VALID_EXECUTABILITIES, e.class_key
+
+
+def test_executability_vocabulary_closed():
+    import pytest as _p
+    with _p.raises(ValueError):
+        mod.BudgetEntry(
+            class_key="x", measured_bytes=0, byte_budget=0, executability="fourth-value"
+        )
+
+
+def test_executability_per_class_exact():
+    by_key = mod.BUDGET_TABLE_BY_KEY
+    for k, v in EXECUTABILITY_EXPECTED.items():
+        assert by_key[k].executability == v, (k, by_key[k].executability)
+
+
+def test_executability_ranking_order():
+    # executable-now (0) < needs-one-time-step (1) < not-executable (2)
+    assert mod.executability_rank("executable-now") == 0
+    assert mod.executability_rank("needs-one-time-step") == 1
+    assert mod.executability_rank("not-executable") == 2
+    # orphaned-run-dir-scratch must NOT outrank shakedown-fleet-tmp
+    orphan = mod.BUDGET_TABLE_BY_KEY["orphaned-run-dir-scratch"]
+    shakedown = mod.BUDGET_TABLE_BY_KEY["shakedown-fleet-tmp"]
+    assert mod.executability_rank(shakedown.executability) < mod.executability_rank(orphan.executability)
+
+
+def test_executability_sorted_order():
+    ordered = [e.class_key for e in mod.sort_by_executability(mod.BUDGET_TABLE)]
+    assert len(ordered) == len(mod.CLASS_KEYS)
+    # executable-now first, then needs-one-time-step, then not-executable
+    exec_now = [k for k in mod.CLASS_KEYS if EXECUTABILITY_EXPECTED[k] == "executable-now"]
+    needs_step = [k for k in mod.CLASS_KEYS if EXECUTABILITY_EXPECTED[k] == "needs-one-time-step"]
+    not_exec = [k for k in mod.CLASS_KEYS if EXECUTABILITY_EXPECTED[k] == "not-executable"]
+    assert ordered[: len(exec_now)] == exec_now
+    assert ordered[len(exec_now): len(exec_now) + len(needs_step)] == needs_step
+    assert ordered[len(exec_now) + len(needs_step):] == not_exec
+    # the unauthorized orphaned-run-dir-scratch must NOT outrank shakedown-fleet-tmp
+    assert ordered.index("shakedown-fleet-tmp") < ordered.index("orphaned-run-dir-scratch")
+
+
+def test_journald_needs_carries_execution_step():
+    needs = mod.BUDGET_TABLE_BY_KEY["journald-vacuum-keep-1GiB"].needs
+    assert "SystemMaxUse" in needs
+    assert "one-time" in needs
+    assert "NOT enforced" in needs
+
+
+def test_user_caches_needs_carries_execution_step():
+    needs = mod.BUDGET_TABLE_BY_KEY["user-caches"].needs
+    assert "fence" in needs
+    assert "one-time" in needs
 
 
 # ---------------------------------------------------------------------------
@@ -318,6 +409,39 @@ def test_drift_tripwire():
             assert policy_measured[k] == own_measured[k], (
                 f"measured-size drift for {k}: policy={policy_measured[k]} "
                 f"code={own_measured[k]}"
+            )
+
+    # executability comparison -- skip explicitly when the policy body does
+    # not yet carry the column (sibling module adds it).
+    policy_exec = mod.parse_policy_executability(POLICY_PATH)
+    if not policy_exec:
+        # column absent: skip the executability comparison explicitly
+        pass
+    else:
+        own_exec = {e.class_key: e.executability for e in mod.BUDGET_TABLE}
+        for k in mod.CLASS_KEYS:
+            if k in policy_exec:
+                assert policy_exec[k] == own_exec[k], (
+                    f"executability drift for {k}: policy={policy_exec[k]} "
+                    f"code={own_exec[k]}"
+                )
+
+
+def test_drift_tripwire_executability():
+    if not POLICY_PATH.exists():
+        pytest.skip("policy file absent")
+    version = mod.parse_frontmatter_version(POLICY_PATH.read_text(encoding="utf-8"))
+    if version != EXPECTED_POLICY_VERSION:
+        pytest.skip(f"policy frontmatter version {version!r} != expected")
+    policy_exec = mod.parse_policy_executability(POLICY_PATH)
+    if not policy_exec:
+        pytest.skip("policy body does not yet carry the Executability column")
+    own_exec = {e.class_key: e.executability for e in mod.BUDGET_TABLE}
+    for k in mod.CLASS_KEYS:
+        if k in policy_exec:
+            assert policy_exec[k] == own_exec[k], (
+                f"executability drift for {k}: policy={policy_exec[k]} "
+                f"code={own_exec[k]}"
             )
 
 
