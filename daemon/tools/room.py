@@ -100,6 +100,7 @@ from ._tool_registry import register_tool_category
 from daemon.repositories.room.models import (
     ROOM_READ_DEFAULT_LIMIT,
     ROOM_READ_MAX_LIMIT,
+    is_global_system_room,
 )
 
 if TYPE_CHECKING:
@@ -175,6 +176,15 @@ TOKEN_POST_CAP = "post-cap"
 #: name, so it deserves a stable token of its own).
 TOKEN_INVALID_ROOM_NAME = "invalid-room-name"
 TOKEN_RESERVED_ROOM_NAME = "reserved-room-name"
+#: The DEFAULT-room refusal (SYSTEM-LEVEL COMMISSION #2 — the optional
+#: ``room_id``). Its OWN token: an omitted ``room_id`` is resolved to
+#: the caller's system Ari room, and that resolution can fail for two
+#: DISTINCT reasons (the caller is not an Ari agent; the system room is
+#: not materialized yet) — both are a NAMED, actionable condition
+#: ("pass ``room_id`` explicitly" / "wait for the first Ari spawn"),
+#: distinct from the membership refusals above (the default is a
+#: CONVENIENCE, never a grant — D-XR-9).
+TOKEN_DEFAULT_ROOM_NOT_AVAILABLE = "default-room-not-available"
 
 #: The post body cap (architecture §9 — ``post <= 4000 chars``).
 ROOM_POST_MAX_CHARS = 4000
@@ -275,6 +285,50 @@ def _gate(
     return None
 
 
+async def _resolve_default_room_id(
+    room_id: str | None,
+    caller_agent_id: str,
+    room_service: Any,
+) -> tuple[str | None, str | None]:
+    """Resolve the OPTIONAL room_id (SYSTEM-LEVEL COMMISSION #2).
+
+    Returns (resolved_room_id, refusal_text). A refusal WINS.
+
+    An explicit room_id is returned byte-for-byte — today's behaviour,
+    unchanged. An omitted room_id resolves to the caller's system Ari
+    room for Ari callers only.
+
+    The default is a CONVENIENCE, never a grant: the resolved id is
+    handed to the UNCHANGED membership gate, which still refuses a
+    non-member. The prior lane's contract — "room_id is an
+    authorization witness" — is preserved: the default only
+    substitutes a concrete id for an omitted one.
+    """
+    if room_id is not None:
+        return room_id, None
+    from daemon.services.joined_room_context import (
+        ARI_ROOM_JOIN_AGENT_IDS,
+        SYSTEM_ROOM_KIND_ARI,
+    )
+    if caller_agent_id not in ARI_ROOM_JOIN_AGENT_IDS:
+        return None, (
+            "the omitted room_id default is the system Ari room, which "
+            "is available to Ari agents only — pass room_id explicitly"
+        )
+    room = await asyncio.to_thread(
+        room_service._repo.find_active_system_room_by_kind,
+        SYSTEM_ROOM_KIND_ARI,
+    )
+    # The lookup is the SCOPE-KEYED one (D-XR-15 / Phase 1's T1.8a): a
+    # LEGACY per-tree ari_room room can never become the default.
+    if room is None:
+        return None, (
+            "system room not materialized (it materializes on the first "
+            "Ari spawn)"
+        )
+    return room.get("room_id"), None
+
+
 def _internal_error_refusal(label: str) -> str:
     """The house internal-error envelope (the never-raise backstop).
 
@@ -289,6 +343,84 @@ def _internal_error_refusal(label: str) -> str:
         TOKEN_INTERNAL_ERROR,
         "an unexpected error occurred (logged server-side); retry later",
     )
+
+
+async def _system_room_decision_authority(
+    room_service: Any,
+    room: dict[str, Any],
+    proposal_seq: int,
+    caller_instance_id: str,
+) -> str | None:
+    """The system room's decision authority for a proposal: the TREE
+    ROOT OF THE **TARGET MEMBER** (D4 / C1).
+
+    ⚠️ NOT the caller's own tree root. The CALLER is the DECIDER; the
+    proposal's `member` is the TERMINAL CHILD the proposal is ABOUT
+    (`room_delivery.py:385`, `:898-903`) — a member that cannot call
+    tools at all. Only the tree root that OWNS THE TARGET may decide.
+
+    The proposal row's `member` is a MEMBER NAME
+    (`models.py:503-509`; `_mint_proposal` stores `member=member_name`,
+    `room_delivery.py:1060`) — NOT an instance id. The name maps to an
+    instance id through the room's membership rows
+    (`UNIQUE(room_id, member_name)`); **LEFT rows KEEP their name
+    registered**, so the mapping survives until the whole-room purge —
+    which deletes the proposal row too.
+
+    Returns the target member's tree root, or None when it cannot be
+    resolved (no readable proposal row, no membership row for the name,
+    or the member has no Instance row). **None = FAIL-CLOSED: nobody may
+    decide** (the caller is refused `TOKEN_NOT_OWNER`).
+    """
+    room_id = str(room.get("room_id") or "")
+    try:
+        messages = await room_service.read_messages(
+            room_id,
+            caller_instance_id=caller_instance_id,
+            after_seq=max(int(proposal_seq) - 1, 0),
+            limit=1,
+        )
+    except Exception:  # noqa: BLE001 — fail-closed
+        return None
+    proposal = next(
+        (
+            m
+            for m in messages
+            if int(m.get("seq") or 0) == int(proposal_seq)
+        ),
+        None,
+    )
+    if proposal is None:
+        return None
+    if proposal.get("kind") != "task_proposal":
+        return None
+    member_name = str(proposal.get("member") or "")
+    if not member_name:
+        return None
+    try:
+        members = await room_service.list_members(
+            room_id,
+            caller_instance_id=caller_instance_id,
+            active_only=False,
+        )
+    except Exception:  # noqa: BLE001 — fail-closed
+        return None
+    target_iid = next(
+        (
+            str(row.get("instance_id"))
+            for row in members
+            if str(row.get("member_name") or "") == member_name
+        ),
+        None,
+    )
+    if not target_iid:
+        return None
+    from daemon.repositories.instance.repository import (
+        SQLModelInstanceRepository,
+    )
+
+    repo = SQLModelInstanceRepository(engine=room_service._repo._engine)
+    return await asyncio.to_thread(repo.get_tree_root_id, target_iid)
 
 
 def _room_service(manager: Any) -> RoomChatService | None:
@@ -393,8 +525,14 @@ class RoomPostInput(BaseModel):
     """Input schema for room_post."""
 
     room_id: Annotated[
-        str,
-        Field(description="The chatroom UUID you are a member of."),
+        str | None,
+        Field(
+            default=None,
+            description=(
+                "The chatroom UUID. Omit to use your system Ari room "
+                "(Ari agents only)."
+            ),
+        ),
     ]
     text: Annotated[
         str,
@@ -431,8 +569,14 @@ class RoomReadInput(BaseModel):
     """Input schema for room_read."""
 
     room_id: Annotated[
-        str,
-        Field(description="The chatroom UUID you are a member of."),
+        str | None,
+        Field(
+            default=None,
+            description=(
+                "The chatroom UUID. Omit to use your system Ari room "
+                "(Ari agents only)."
+            ),
+        ),
     ]
     after_seq: Annotated[
         int,
@@ -463,8 +607,14 @@ class RoomSetWorkingTagsInput(BaseModel):
     """Input schema for room_set_working_tags."""
 
     room_id: Annotated[
-        str,
-        Field(description="A chatroom UUID where you have an ACTIVE membership."),
+        str | None,
+        Field(
+            default=None,
+            description=(
+                "The chatroom UUID. Omit to use your system Ari room "
+                "(Ari agents only)."
+            ),
+        ),
     ]
     tags: Annotated[
         list[str],
@@ -647,10 +797,10 @@ def create_room_tools(
     @register_tool_category(ROOM_CATEGORY_KEY)
     @tool(args_schema=RoomPostInput)
     async def room_post(
-        room_id: str,
         text: str,
         tagged: list[str] | None = None,
         addressed_to: list[str] | None = None,
+        room_id: str | None = None,
     ) -> str:
         """Post a milestone message to a chat-room. Use tool_help("room_post") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
@@ -665,6 +815,23 @@ def create_room_tools(
                 TOKEN_NO_ROOM_SERVICE,
                 "the chat-room service is not available in this daemon",
             )
+        # ── the OPTIONAL room_id (SYSTEM-LEVEL COMMISSION #2 — D-XR-9):
+        # the resolution runs AFTER the gate and AFTER the service
+        # guard, and BEFORE the first service-handle touch in this
+        # body — an explicit id is returned byte-for-byte (today's
+        # behaviour, unchanged); an omitted one resolves to the
+        # caller's system Ari room (a convenience, NEVER a grant — the
+        # membership gate below still refuses a non-member).
+        resolved_room_id, default_refusal = await _resolve_default_room_id(
+            room_id, caller_agent_id, room_service
+        )
+        if default_refusal is not None:
+            return _refusal(
+                "room_post",
+                TOKEN_DEFAULT_ROOM_NOT_AVAILABLE,
+                default_refusal,
+            )
+        room_id = resolved_room_id
         body = (text or "").strip()
         if not body:
             return _refusal(
@@ -936,10 +1103,10 @@ def create_room_tools(
     @register_tool_category(ROOM_CATEGORY_KEY)
     @tool(args_schema=RoomReadInput)
     async def room_read(
-        room_id: str,
         after_seq: int = 0,
         limit: int = ROOM_READ_DEFAULT_LIMIT,
         tag: str | None = None,
+        room_id: str | None = None,
     ) -> str:
         """Read a chat-room's messages. Use tool_help("room_read") for details."""
         # ── the layer-2 gate: FIRST logic in the body (the ONE
@@ -954,6 +1121,21 @@ def create_room_tools(
                 TOKEN_NO_ROOM_SERVICE,
                 "the chat-room service is not available in this daemon",
             )
+        # ── the OPTIONAL room_id (SYSTEM-LEVEL COMMISSION #2 — D-XR-9):
+        # after the gate, after the service guard, BEFORE the first
+        # service-handle touch in this body (an explicit id is
+        # returned byte-for-byte; an omitted one resolves to the
+        # caller's system Ari room — a convenience, never a grant).
+        resolved_room_id, default_refusal = await _resolve_default_room_id(
+            room_id, caller_agent_id, room_service
+        )
+        if default_refusal is not None:
+            return _refusal(
+                "room_read",
+                TOKEN_DEFAULT_ROOM_NOT_AVAILABLE,
+                default_refusal,
+            )
+        room_id = resolved_room_id
         from daemon.services.joined_room_context import resolve_working_tags_enabled
 
         try:
@@ -1073,7 +1255,9 @@ def create_room_tools(
 
     @register_tool_category(ROOM_CATEGORY_KEY)
     @tool(args_schema=RoomSetWorkingTagsInput)
-    async def room_set_working_tags(room_id: str, tags: list[str]) -> str:
+    async def room_set_working_tags(
+        tags: list[str], room_id: str | None = None
+    ) -> str:
         """Set/replace your working tags. Use tool_help("room_set_working_tags") for details."""
         gate_refusal = _gate("room_set_working_tags", caller_agent_id, caller_instance_id)
         if gate_refusal is not None:
@@ -1094,6 +1278,21 @@ def create_room_tools(
                 TOKEN_NO_ROOM_SERVICE,
                 "the chat-room service is not available in this daemon",
             )
+        # ── the OPTIONAL room_id (SYSTEM-LEVEL COMMISSION #2 — D-XR-9):
+        # after the gate, after the service guard, BEFORE the first
+        # service-handle touch in this body (an explicit id is
+        # returned byte-for-byte; an omitted one resolves to the
+        # caller's system Ari room — a convenience, never a grant).
+        resolved_room_id, default_refusal = await _resolve_default_room_id(
+            room_id, caller_agent_id, room_service
+        )
+        if default_refusal is not None:
+            return _refusal(
+                "room_set_working_tags",
+                TOKEN_DEFAULT_ROOM_NOT_AVAILABLE,
+                default_refusal,
+            )
+        room_id = resolved_room_id
         # tag validation (pure, before membership gate — T2.13)
         if not isinstance(tags, list):
             return _refusal("room_set_working_tags", "invalid-tag", "tags must be a list")
@@ -1204,10 +1403,52 @@ def create_room_tools(
                     TOKEN_ROOM_NOT_FOUND,
                     f"room {room_id} does not exist (absent or purged)",
                 )
-            # TASKING IS PARENT-DECIDED: only the room's OWNER (the
-            # parent that opened the room) records a decision. A member
-            # that is not the owner is refused — fail-closed.
-            if room.get("owner_instance_id") != caller_instance_id:
+            # SYSTEM-LEVEL COMMISSION #2 (D4 / D-XR-16): in a SYSTEM
+            # room the decision authority is the TREE ROOT OF THE TARGET
+            # MEMBER — the member the proposal is ABOUT — and only that
+            # root may decide. Today the room owner IS the tree root, so
+            # this restores the per-tree semantics exactly. The caller is
+            # the DECIDER, never the target (C1): the target is a
+            # terminal child that cannot call tools at all. The sentinel
+            # is NOT an authority (it has no Instance row, so
+            # get_tree_root_id returns None for it) and a non-member is
+            # never a target, so nothing is granted beyond what the
+            # target's tree root already governs. Normal rooms keep the
+            # owner-equality gate verbatim.
+            if is_global_system_room(room):
+                # (1) the MEMBERSHIP check runs FIRST in a system room:
+                # the authority resolution must READ the proposal row,
+                # and in a system room the read predicate grants exactly
+                # the ACTIVE members (the owner is the sentinel, so the
+                # owner-ancestry conjunct grants nothing). A caller that
+                # cannot read the room is refused `not-a-member` (R-W11)
+                # — there is NO notice-only path for a non-member.
+                member = await room_service.get_member(
+                    room_id, caller_instance_id
+                )
+                if member is None or member.get("state") != "active":
+                    return _refusal(
+                        "room_task_decision",
+                        TOKEN_NOT_A_MEMBER,
+                        "you are not an active member of room "
+                        f"{room_id}",
+                    )
+                # (2) the AUTHORITY — the target member's own tree root.
+                authority_iid = await _system_room_decision_authority(
+                    room_service,
+                    room,
+                    int(proposal_seq),
+                    caller_instance_id,
+                )
+                if authority_iid != caller_instance_id:
+                    return _refusal(
+                        "room_task_decision",
+                        TOKEN_NOT_OWNER,
+                        "only the target member's own tree root can "
+                        "decide a task proposal in the system room — "
+                        "tasking is parent-decided",
+                    )
+            elif room.get("owner_instance_id") != caller_instance_id:
                 return _refusal(
                     "room_task_decision",
                     TOKEN_NOT_OWNER,

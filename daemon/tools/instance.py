@@ -3175,7 +3175,7 @@ async def _prepare_room_join(
         manager._instance_repository.get_tree_root_id, current_instance_id
     )
     await room_service.validate_room_join(
-        room_id=join_room, joiner_tree_root=tree_root
+        room_id=join_room, joiner_tree_root=tree_root, agent_id=agent_id
     )
     base_name, tier = await manager._room_naming_service.resolve_base_name(
         provided=member_name,

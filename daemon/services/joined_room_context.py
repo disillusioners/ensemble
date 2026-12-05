@@ -39,6 +39,12 @@ from .context_block import (
     _stable_id_for,
     escape_for_context_block,
 )
+from daemon.repositories.room.models import (
+    SYSTEM_ROOM_KIND_ARI,
+    SYSTEM_ROOM_TREE_SCOPE_ID,
+    RoomState,
+    TERMINAL_INSTANCE_STATUSES_FOR_ROOMS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -129,8 +135,751 @@ ROOM_GUIDELINES_TEXT = (
 
 # ── Ari Room + working tags (deliverable C) constants ────────────────
 ARI_ROOM_NAME = "ari-room"
-SYSTEM_ROOM_KIND_ARI = "ari_room"
 ARI_ROOM_JOIN_AGENT_IDS: frozenset[str] = frozenset({"ari"})
+
+#: SYSTEM-LEVEL COMMISSION #2 — the global materialization lock key.
+#: FIXED and GLOBAL: one system room per database, so one lock key per
+#: database. (The per-tree key is GONE, and this comment deliberately
+#: does NOT quote it: a quoted key would make the XR-C-14 count two
+#: instead of one — C4.) The lock ordering is fixed everywhere:
+#: materialize -> room. The per-room lock is a string-keyed LRU
+#: (service.py:158-183, MAX_ROOM_LOCKS=1000).
+SYSTEM_ROOM_LOCK_KEY = "ari-materialize:system"
+
+
+async def _ensure_global_system_room(room_service: Any) -> dict | None:
+    """SYSTEM-LEVEL COMMISSION #2 — the ONE global system room.
+
+    LOOKUP BY THE SENTINEL-ROOM PREDICATE (D-XR-15 / T1.8a): the
+    scope key is what makes a legacy per-tree ari_room row invisible
+    here, so PATH 1 can never ADOPT one as the global room.
+
+    CREATE it (sentinel-owned) if absent; on the typed base RoomError
+    (the DB-level backstop uq_chatrooms_system_kind_active rejects a
+    SECOND active row for this system_kind) re-look-up and ADOPT the
+    winner: never create a second row, never fail the spawn. Within
+    one daemon the global lock prevents the race outright — this path
+    is a belt, not the mechanism.
+
+    The caller MUST already hold SYSTEM_ROOM_LOCK_KEY (the lock is
+    NOT re-acquired here: get_room_lock returns a non-reentrant
+    asyncio.Lock and re-acquiring it would deadlock — the same wedge
+    the prior lane's R-2 rule names for join_room).
+    """
+    import asyncio as _asyncio
+    from daemon.repositories.room.repository import (
+        MemberNameCollisionError,
+        RoomError,
+    )
+
+    repo = room_service._repo
+    room = await _asyncio.to_thread(
+        repo.find_active_system_room_by_kind, SYSTEM_ROOM_KIND_ARI
+    )
+    if room is not None:
+        return room
+    try:
+        created = await room_service.create_room(
+            name=ARI_ROOM_NAME,
+            tree_root_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_instance_id=SYSTEM_ROOM_TREE_SCOPE_ID,
+            owner_member_name="system",
+            owner_agent_id="ari",
+            system_kind=SYSTEM_ROOM_KIND_ARI,
+        )
+    except RoomError as exc:
+        # The CORRECTED belt (P-16): create_room never lets a raw
+        # IntegrityError escape — the repository's typed classifier
+        # (repository.py:250-269, the wrapper at :600) maps a
+        # chatrooms-level unique violation to the BASE RoomError.
+        # MemberNameCollisionError is a SUBCLASS of RoomError (:192)
+        # and is a DIFFERENT fault (the room row exists; only the
+        # owner row collided) => re-raise it, never launder it into
+        # an "adopt".
+        if isinstance(exc, MemberNameCollisionError):
+            raise
+        adopted = await _asyncio.to_thread(
+            repo.find_active_system_room_by_kind, SYSTEM_ROOM_KIND_ARI
+        )
+        if adopted is None:
+            raise
+        return adopted
+    return created.get("room") if isinstance(created, dict) else None
+
+
+async def _reattempt_system_room_index(manager: Any) -> dict | None:
+    """SYSTEM-LEVEL COMMISSION #2 (D2 / D-XR-14 (v)) — re-attempt the
+    GUARDED creation of uq_chatrooms_system_kind_active at the end of a
+    successful reconcile: the legacy rows are retired by then, so the
+    index lands. Fail-soft by construction (Phase 1's T1.9).
+
+    ⚠️ C5 — the helper is a SYNCHRONOUS database call, so it runs in
+    ``asyncio.to_thread``: calling it directly on the event loop would
+    BLOCK the loop for the duration of the DDL (and of the conflict
+    COUNT query the failure path runs). The event-loop discipline
+    (constraint 4) applies to this call exactly as it applies to every
+    repository call in the reconcile.
+
+    ⚠️ C5 — the re-attempt is GATED on "the index is absent" at the
+    CALLER (Phase 3's reconcile calls this only when the guarded
+    helper's own payload says the index has not landed —
+    ``created=False``): idempotent or not, a per-spawn DDL retry would
+    re-run the conflict COUNT on every Ari spawn for no gain. Gating
+    lives with the caller; this wrapper stays single-shot and
+    fail-soft.
+    """
+    import asyncio as _asyncio
+
+    try:
+        return await _asyncio.to_thread(
+            manager._ensure_system_room_unique_index
+        )
+    except Exception as exc:  # noqa: BLE001 — never abort the reconcile
+        logger.warning(
+            "ari-room index re-attempt failed: %s", type(exc).__name__
+        )
+        return None
+
+
+#: C5 — the process-local "the guarded index is known to exist" flag. It
+#: makes the steady state FREE: the reconcile's presence probe is not
+#: even needed once the index is known to exist. ⚠️ The free-steady-state
+#: claim is TRUE only because STEP 4 consults this flag FIRST.
+_SYSTEM_INDEX_CREATED: bool = False
+
+
+def _mark_system_room_index_created() -> None:
+    """C5 — record that the guarded index exists (the process-local flag)."""
+    global _SYSTEM_INDEX_CREATED
+    _SYSTEM_INDEX_CREATED = True
+
+
+def _system_room_index_present(engine: Any) -> bool:
+    """C5 — is the partial unique index present?
+
+    Dialect-neutral: ``sqlalchemy.inspect(engine).get_indexes("chatrooms")``
+    ⇒ any index named ``uq_chatrooms_system_kind_active``. A faulted
+    probe returns **False** (⇒ the re-attempt runs; it is idempotent, so
+    a false negative costs one DDL, never a wrong outcome).
+
+    ⚠️ This is a SYNCHRONOUS database call — the reconcile reaches it
+    through ``asyncio.to_thread`` (event-loop discipline).
+    """
+    try:
+        import sqlalchemy as _sqlalchemy
+
+        indexes = _sqlalchemy.inspect(engine).get_indexes("chatrooms")
+    except Exception as exc:  # noqa: BLE001 — a faulted probe is False
+        logger.warning(
+            "ari-room system-room index probe failed reason=%s",
+            type(exc).__name__,
+        )
+        return False
+    return any(
+        str(idx.get("name") or "") == "uq_chatrooms_system_kind_active"
+        for idx in indexes
+    )
+
+
+def _instance_agent_ids_for_rooms(
+    repo: Any, instance_ids: list[str]
+) -> dict[str, str | None]:
+    """W1 — the INSTANCE row's ``agent_id`` for each id, ONE batched query.
+
+    The INSTANCE row is AUTHORITATIVE; the MEMBERSHIP row's ``agent_id``
+    is NOT (the legacy materializer hard-coded ``owner_agent_id="ari"``
+    on the owner row). A missing id maps to ``None`` — the instance row
+    is GONE (``Instance.agent_id`` is NOT NULL, so a present row always
+    yields a string).
+
+    SYNC — runs inside ``asyncio.to_thread`` (event-loop discipline).
+    """
+    if not instance_ids:
+        return {}
+    from daemon.repositories.instance.repository import (
+        SQLModelInstanceRepository,
+    )
+
+    instance_repo = SQLModelInstanceRepository(engine=repo._engine)
+    return instance_repo.get_agent_ids_for(instance_ids)
+
+
+def _instance_status_for_rooms(repo: Any, instance_id: str) -> str | None:
+    """The instance's ``status``, or ``None`` when the row is missing.
+
+    Read through the INSTANCE repository (the same construction as
+    :func:`_instance_agent_ids_for_rooms`). SYNC — runs inside
+    ``asyncio.to_thread`` (event-loop discipline).
+    """
+    from daemon.repositories.instance.repository import (
+        SQLModelInstanceRepository,
+    )
+
+    instance_repo = SQLModelInstanceRepository(engine=repo._engine)
+    row = instance_repo.get(instance_id)
+    if row is None:
+        return None
+    return getattr(row, "status", None)
+
+
+def _write_reconcile_disclosure_sync(
+    manager: Any,
+    instance_id: str,
+    disclosure: dict[str, Any],
+) -> None:
+    """The durable write (SYNC — runs in ``asyncio.to_thread``).
+
+    D-XR-18 — the disclosure is written to the calling instance's
+    ``instance_metadata`` (the JSONB column already used for
+    ``working_tags``) under the key ``ari_room_legacy_reconcile``. The
+    stored value carries the SAME key names as the returned dict (no
+    second vocabulary) and only ids, names and reasons — never a legacy
+    room's title or message content (constraint 3).
+    """
+    instance_repo = getattr(manager, "_instance_repository", None)
+    if instance_repo is None:
+        return
+    instance_repo.set_metadata(
+        instance_id, "ari_room_legacy_reconcile", disclosure
+    )
+
+
+async def _persist_reconcile_disclosure(
+    manager: Any,
+    instance_id: str,
+    disclosure: dict,
+) -> None:
+    # D-XR-18 — persist the reconcile's disclosure.
+    # A no-op run writes NOTHING (the early return below) and leaves the
+    # LAST SUBSTANTIVE disclosure intact, so run 2 can never hide run 1's
+    # carry (S3 - the earlier wording said it "writes no_op: true", which
+    # this code does not do). The payload carries ids, names and reasons
+    # only (constraint 3).
+    import asyncio as _asyncio
+
+    if disclosure.get("no_op"):
+        return
+    try:
+        await _asyncio.to_thread(
+            _write_reconcile_disclosure_sync, manager, instance_id, disclosure
+        )
+    except Exception as exc:  # noqa: BLE001 — never abort the reconcile
+        logger.warning(
+            "ari-room reconcile disclosure persist failed reason=%s instance=%s",
+            type(exc).__name__,
+            instance_id,
+        )
+
+
+async def _reconcile_legacy_per_tree_ari_rooms(
+    room_service: Any,
+    manager: Any,
+    instance_id: str,
+) -> dict[str, Any]:
+    """SYSTEM-LEVEL COMMISSION #2 §4 — one-time (idempotent) legacy
+    reconcile. Retires per-tree ari_room rows and carries their LIVE
+    Ari members into the global room.
+
+    ORDER (AMD-XR-1): the unique index uq_chatrooms_system_kind_active
+    allows only ONE ACTIVE row per system_kind, so the legacy rows hold
+    the slot the global room needs — ALL the legacy rooms are RETIRED
+    FIRST (N of them, under the ONE global lock), then the global room
+    is ensured, then the members are carried. A fault between the retire
+    and the carry is RECOVERABLE: the enumeration covers legacy rooms in
+    ANY state, so a later run completes the carry (already-carried
+    members hit the idempotent skip).
+
+    N-GENERAL (D11): the legacy set is N rooms, NOT one — live prod
+    holds FOUR ACTIVE ari_room rows today and the count is a MOVING
+    TARGET while the old per-tree materializer runs (decisions.md §0.2
+    E6/E8). The enumeration below is therefore a SNAPSHOT OF THE
+    DATABASE AT RECONCILE TIME, never a pre-computed list: every run
+    re-enumerates. A fault BETWEEN two rooms leaves the already-retired
+    rooms retired (their slots freed) and the not-yet-carried rooms
+    untouched; the re-run re-enumerates in ANY state, skips the members
+    already carried (idempotent skip), carries the rest, and re-attempts
+    the index at the end. The disclosure lists scale to N: one entry per
+    room, each carrying {room_id, tree_root_id, member_count}.
+
+    ⚠️ C3 — THE RUN REACHES A STEADY STATE. The earlier body set
+    ``no_op`` from "the legacy enumeration was empty", which is NEVER
+    true on live: a retired row keeps ``tree_root_id != sentinel`` until
+    the P-close purge, so every Ari spawn re-persisted a disclosure (the
+    D-XR-18 failure) and re-fired the DDL re-attempt. ⇒ ``no_op`` is now
+    "**nothing retired AND nothing carried AND no carry failures this
+    run**" — a statement about what THIS RUN did, not about the
+    database's shape.
+
+    LOCKING (leader ruling D3 / A-3): the carry runs UNDER the global
+    room's PER-ROOM LOCK, taken around the LOCK-HELD INTERNAL API
+    (membership.join_room_in_session, reached through _join_member_sync)
+    — NEVER the service join_room, which re-acquires the non-reentrant
+    lock (service.py:341-342). join_room_in_session's CONTRACT requires
+    the caller to hold that lock (membership.py:337-341): without it a
+    concurrent PATH-2 auto-join can interleave the read→insert and
+    UNIQUE(room_id, member_name) fires, aborting the whole reconcile.
+
+    EVENT LOOP: EVERY repository call below goes through
+    asyncio.to_thread — no synchronous repository call inside async
+    (decisions.md §4 constraint 4). The index re-attempt (STEP 4) is a
+    SYNCHRONOUS DB call too and is therefore run in asyncio.to_thread
+    (C5). The index PRESENCE PROBE (STEP 4) is a synchronous DB call as
+    well (sqlalchemy.inspect(engine).get_indexes) and is therefore run
+    in asyncio.to_thread too — and it is SKIPPED entirely once the
+    process-local _SYSTEM_INDEX_CREATED flag is set, so the steady state
+    costs no probe at all (revision 5, N2).
+
+    FAULT ISOLATION — THE TRUTH, PRECISELY (review follow-up): NOT
+    every room's step is isolated. The ISOLATED steps are the READS and
+    the per-MEMBER carry: the legacy member read (a room-level failure
+    is disclosed and the loop continues — W5), the duplicate member read
+    (same), the per-room carry read (same) and every per-member carry
+    step (a member-level failure is disclosed and the loop continues).
+    The THREE STEPS THAT ARE **NOT** ISOLATED PER ROOM are: the legacy
+    retire (``repo.retire_system_room`` — a fault there PROPAGATES and
+    aborts the run), the duplicate retire (same) and the BATCHED
+    agent-id read (``_instance_agent_ids_for_rooms`` — one fault for the
+    whole batch PROPAGATES). Those three abort the reconcile by design:
+    the retire is what frees the unique-index slot, and the agent-id
+    read is what decides WHO is carried — a partial answer would carry
+    the wrong set. The run stays RECOVERABLE: the enumeration covers
+    every state, the disclosure is persisted BEFORE the carry (D-XR-18)
+    and the next run re-enumerates and retries.
+
+    DURABLE DISCLOSURE (D-XR-18): the dict is PERSISTED, not logged
+    only; a later no-op run records no_op: true and LEAVES THE LAST
+    SUBSTANTIVE DISCLOSURE INTACT (run 2 must not hide run 1's carry).
+
+    Carried:     members whose INSTANCE row says ``agent_id == 'ari'``
+                 (W1 — the INSTANCE row is authoritative, NOT the
+                 membership row: the legacy materializer HARD-CODED
+                 ``owner_agent_id="ari"`` on the owner row) whose
+                 instance row exists and is non-terminal (reclaim
+                 semantics).
+    Not carried: non-Ari members (the global room is Ari-only),
+                  UNIDENTIFIED members (no resolvable agent id), and
+                  terminal/missing-row members (reclaimable) — all
+                 DISCLOSED in the returned dict, each with its OWN
+                 reason string.
+    Names:       short_id_member_name against the global room's
+                 registered names; tier-4 suffix registry
+                 (join_room_in_session) is the collision backstop.
+    Tags:        working tags are INSTANCE-GLOBAL
+                 (instances.instance_metadata['working_tags'],
+                 service.py:451-501) — carried automatically by
+                 membership; NO pins column exists on ChatRoomMember
+                 (verified model :277-368) => nothing room-scoped to
+                 lose.
+    Fate:        legacy rooms are RETIRED (state=closed, closed_at=now)
+                 via repo.retire_system_room - never deleted, never
+                 orphaned; their message history stays readable by
+                 their former members (no state check in
+                 _require_room_access, repository.py:874-905) until the
+                 P-close purge (14d, room_gc.py:90/:359-373).
+    """
+    import asyncio as _asyncio
+
+    repo = room_service._repo
+    disclosure = {
+        "rooms_retired": [],
+        "rooms_already_closed": [],
+        "members_carried": [],
+        "members_skipped": [],
+        "non_ari_members_left": [],
+        "unidentified_members_left": [],
+        "membership_agent_id_mismatch": [],
+        "carry_failures": [],
+        "duplicate_system_rooms_retired": [],
+        "no_op": False,
+    }
+
+    # ── STEP 0 — ENUMERATE (ANY state), AT RECONCILE TIME (D11). N rooms,
+    #    not one: live holds FOUR today and the count is a MOVING TARGET
+    #    (decisions.md §0.2 E6/E8) — a list captured before the promote
+    #    would under-count and leave legacy rows ACTIVE. Every run
+    #    re-enumerates, so the reconcile is re-runnable.
+    #    list_system_rooms_by_kind is deliberately NOT scope-keyed
+    #    (D-XR-15): this call must SEE the legacy rooms.
+    all_system_rooms = await _asyncio.to_thread(
+        repo.list_system_rooms_by_kind, SYSTEM_ROOM_KIND_ARI
+    )
+
+    # (a) the LEGACY set — every system room of the kind whose scope key
+    #     is NOT the sentinel, in ANY state. The ANY-state enumeration is
+    #     the RECOVERY surface (AC3.19): a room retired by an EARLIER run
+    #     is still enumerated, so its not-yet-carried members are still
+    #     carried. C3: a CLOSED legacy room is NOT re-retired (STEP 1
+    #     skips it) — it is only re-read for the carry.
+    legacy = [
+        r
+        for r in all_system_rooms
+        if r.get("tree_root_id") != SYSTEM_ROOM_TREE_SCOPE_ID
+    ]
+
+    # (b) the SENTINEL-SCOPED set — the global room(s). W10: a DUPLICATE
+    #     sentinel-scoped row (the per-room lock is a string-keyed LRU —
+    #     MAX_ROOM_LOCKS=1000, service.py:158-183 — and the key can be
+    #     EVICTED during the index-absent window, or two daemons can
+    #     race) holds the ('ari_room','active') slot forever, so the
+    #     index can NEVER land. The CANONICAL winner is DETERMINISTIC:
+    #     earliest created_at, then lowest room_id. The rest are retired.
+    scoped = [
+        r
+        for r in all_system_rooms
+        if r.get("tree_root_id") == SYSTEM_ROOM_TREE_SCOPE_ID
+        and r.get("owner_instance_id") == SYSTEM_ROOM_TREE_SCOPE_ID
+    ]
+    scoped_sorted = sorted(
+        scoped,
+        key=lambda r: (
+            str(r.get("created_at") or ""),
+            str(r.get("room_id") or ""),
+        ),
+    )
+    canonical_scoped_id = scoped_sorted[0]["room_id"] if scoped_sorted else None
+    duplicates = (
+        [r for r in scoped_sorted[1:]] if len(scoped_sorted) > 1 else []
+    )
+
+    if not legacy and not duplicates:
+        # Nothing to do: no legacy room, no duplicate. (C3 — this is the
+        # ONLY early exit, and it is a genuine "nothing to do", not a
+        # proxy for "the database has no legacy rows".)
+        disclosure["no_op"] = True
+        await _persist_reconcile_disclosure(manager, instance_id, disclosure)
+        return disclosure
+
+    # ── STEP 1 — RETIRE FIRST, ALL OF THEM (AMD-XR-1 / D11). The unique
+    # index allows one ACTIVE row per system_kind; EVERY legacy ACTIVE
+    # row holds that slot, so the slot is only free once all N are
+    # retired. N retire steps, ONE global lock (the lock is taken by
+    # PATH 1 around this whole call) — no second materializer can
+    # interleave. A retire touches only chatrooms.state /
+    # closed_at / updated_at — the member rows and the message rows are
+    # untouched, so the carry below can still read them. A retire
+    # fires NO room_closed broadcast (A-14.3) — disclosed in T3.7.
+    for room in legacy:
+        # ── REVISION 5b (N3 residual) — read the room's ACTIVE MEMBER ROWS
+        #    BEFORE the retire / record, so member_count is the REAL count on
+        #    BOTH paths (legacy retire + already-closed record). A closed
+        #    legacy room can still hold member rows the STEP 3 carry reads,
+        #    so its count must be real, not 0. Fault-isolated: a fault is
+        #    attributed to the ROOM (never aborts the run) and the count is
+        #    recorded as None (unknown) — never silently 0. (N3: never
+        #    hard-code 0 on either path — legacy retire + duplicate retire.)
+        legacy_members: list[dict[str, Any]] = []
+        legacy_member_read_failed = False
+        try:
+            legacy_members = await _asyncio.to_thread(
+                repo.list_active_member_rows, room["room_id"]
+            )
+        except Exception as exc:  # noqa: BLE001 — the ROOM is isolated
+            legacy_member_read_failed = True
+            disclosure["carry_failures"].append(
+                {
+                    "room_id": room.get("room_id"),
+                    "instance_id": None,
+                    "reason": type(exc).__name__,
+                }
+            )
+        if room.get("state") != RoomState.ACTIVE.value:
+            # C3 — a CLOSED legacy room is NOT re-retired. It stays in the
+            # enumeration because the carry below still has to read its
+            # members (the recovery surface, AC3.19).
+            disclosure["rooms_already_closed"].append(
+                {
+                    "room_id": room.get("room_id"),
+                    "tree_root_id": room.get("tree_root_id"),
+                    "member_count": None if legacy_member_read_failed else len(legacy_members),
+                }
+            )
+            continue
+        retired = await _asyncio.to_thread(
+            repo.retire_system_room,
+            room["room_id"],
+            reason="superseded-by-global-ari-room",
+        )
+        disclosure["rooms_retired"].append(
+            {
+                "room_id": retired.get("room_id"),
+                "tree_root_id": retired.get("tree_root_id"),
+                "member_count": None if legacy_member_read_failed else len(legacy_members),
+            }
+        )
+
+    # ── STEP 1b — RETIRE the NON-CANONICAL DUPLICATES of the global room
+    #    (W10). Each holds the ('ari_room','active') slot the index needs;
+    #    keeping the canonical winner (earliest created_at, then lowest
+    #    room_id) and retiring the rest is what lets the index land.
+    #    ⚠️ REVISION 5 (N3) — READ the duplicate's ACTIVE MEMBER ROWS BEFORE
+    #    retiring it. A duplicate can hold LIVE Aris (the row was
+    #    materialized and joined before the duplicate appeared); retiring it
+    #    with a hard-coded member_count of 0 would DROP them SILENTLY. The
+    #    count below is therefore the REAL count (never a literal 0), and the
+    #    members themselves are carried into the canonical global room by the
+    #    STEP 3 carry — or disclosed under members_skipped if they cannot be
+    #    carried. The member read is fault-isolated like every other read: a
+    #    fault is attributed to the ROOM and the retire still proceeds (the
+    #    index needs the slot).
+    #    REVISION 5b extends the same real-count rule to the LEGACY retire
+    #    path (rooms_retired) and the already-closed record
+    #    (rooms_already_closed) — both now read active member rows before
+    #    recording, so no path hard-codes 0 (legacy retire + duplicate
+    #    retire).
+    duplicate_member_sources: list[tuple[str, list[dict[str, Any]]]] = []
+    for room in duplicates:
+        if room.get("state") != RoomState.ACTIVE.value:
+            continue
+        duplicate_members: list[dict[str, Any]] = []
+        duplicate_member_read_failed = False
+        try:
+            duplicate_members = await _asyncio.to_thread(
+                repo.list_active_member_rows, room["room_id"]
+            )
+        except Exception as exc:  # noqa: BLE001 — the ROOM is isolated
+            duplicate_member_read_failed = True
+            disclosure["carry_failures"].append(
+                {
+                    "room_id": room["room_id"],
+                    "instance_id": None,
+                    "reason": type(exc).__name__,
+                }
+            )
+        retired = await _asyncio.to_thread(
+            repo.retire_system_room,
+            room["room_id"],
+            reason="duplicate-global-ari-room",
+        )
+        disclosure["duplicate_system_rooms_retired"].append(
+            {
+                "room_id": retired.get("room_id"),
+                "tree_root_id": retired.get("tree_root_id"),
+                "canonical_room_id": canonical_scoped_id,
+                "member_count": None if duplicate_member_read_failed else len(duplicate_members),
+            }
+        )
+        duplicate_member_sources.append((room["room_id"], duplicate_members))
+
+    # ── STEP 1c — PERSIST what has already happened (W5). A fault between
+    #    the retire and the carry must not lose the retire record. The
+    #    write happens ONLY when this run actually retired something —
+    #    otherwise an empty disclosure would OVERWRITE the last
+    #    substantive one (the D-XR-18 failure).
+    if (
+        disclosure["rooms_retired"]
+        or disclosure["duplicate_system_rooms_retired"]
+    ):
+        await _persist_reconcile_disclosure(manager, instance_id, disclosure)
+
+    #    A per-room entry index, so the carry below can fill member_count
+    #    for BOTH the rooms retired by this run and the rooms already closed
+    #    (D11) — the disclosure scales to N rooms.
+    #    ⚠️ REVISION 5 (N3) — the DUPLICATES are in the per-room entry index too,
+    #    so their member_count is filled by the same carry step as every other
+    #    room (the earlier index excluded them ⇒ the duplicate's count could
+    #    never be filled and the hard-coded 0 was final).
+    room_entries = {
+        entry["room_id"]: entry
+        for entry in disclosure["rooms_retired"] + disclosure["rooms_already_closed"]
+        + disclosure["duplicate_system_rooms_retired"]
+    }
+
+    # ── STEP 2 — ensure the global room exists (the members need a
+    # target before they can be carried). The lookup inside
+    # _ensure_global_system_room is the SCOPE-KEYED one (D-XR-15).
+    global_room = await _ensure_global_system_room(room_service)
+    if global_room is None:
+        await _persist_reconcile_disclosure(manager, instance_id, disclosure)
+        return disclosure
+    global_id = global_room["room_id"]
+
+    # ── STEP 3 — CARRY the live Ari members, UNDER THE PER-ROOM LOCK
+    # (D3). The members already in the global room are skipped
+    # (idempotent re-run / a previously interrupted reconcile).
+    # ⚠️ REVISION 5 (N3) — the carry covers EVERY legacy room AND every retired
+    # DUPLICATE's members (read BEFORE the duplicate's retire in STEP 1b).
+    # A duplicate that held live Aris would otherwise be retired with its
+    # members silently dropped. The duplicate's members are pre-loaded
+    # (None = read them here).
+    carry_sources: list[tuple[str, list[dict[str, Any]] | None]] = [
+        (room["room_id"], None) for room in legacy
+    ] + list(duplicate_member_sources)
+    room_lock = await room_service.get_room_lock(global_id)
+    async with room_lock:
+        carried_rows = await _asyncio.to_thread(
+            repo.list_active_member_rows, global_id
+        )
+        already = {row["instance_id"] for row in carried_rows}
+        existing_names = {
+            row["member_name"] for row in carried_rows if row.get("member_name")
+        }
+
+        for room_id, preloaded_members in carry_sources:
+            # ── W5 — the ROOM-LEVEL read is inside its own try. A fault
+            #    here is attributed to the ROOM (not to a member) and the
+            #    loop CONTINUES with the next room.
+            try:
+                members = (
+                    preloaded_members
+                    if preloaded_members is not None
+                    else await _asyncio.to_thread(
+                        repo.list_active_member_rows, room_id
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 — the ROOM is isolated
+                disclosure["carry_failures"].append(
+                    {
+                        "room_id": room_id,
+                        "instance_id": None,
+                        "reason": type(exc).__name__,
+                    }
+                )
+                continue
+            entry = room_entries.get(room_id)
+            if entry is not None:
+                entry["member_count"] = len(members)
+            # ── W1 — the ARI TEST reads the INSTANCE row's agent_id, in
+            #    ONE batched query per room. The membership row's
+            #    agent_id is NOT evidence: the legacy materializer
+            #    HARD-CODED owner_agent_id="ari" on the owner row.
+            instance_agent_ids = await _asyncio.to_thread(
+                _instance_agent_ids_for_rooms,
+                repo,
+                [m["instance_id"] for m in members],
+            )
+            for member in members:
+                member_iid = member["instance_id"]
+                membership_agent_id = member.get("agent_id")
+                instance_agent_id = instance_agent_ids.get(member_iid)
+                if instance_agent_id is None:
+                    # The INSTANCE row is GONE (Instance.agent_id is NOT
+                    # NULL, so a present row always yields a string).
+                    disclosure["members_skipped"].append(
+                        {"instance_id": member_iid, "reason": "missing-instance-row"}
+                    )
+                    continue
+                if instance_agent_id != "ari":
+                    if membership_agent_id == "ari":
+                        # ── W1's OWN skip reason: the membership row
+                        #    CLAIMS 'ari' but the INSTANCE row is not an
+                        #    Ari (the legacy materializer hard-coded it).
+                        #    Disclosed separately — it is neither
+                        #    "non-Ari" nor "unidentified".
+                        disclosure["membership_agent_id_mismatch"].append(
+                            {
+                                "instance_id": member_iid,
+                                "room_id": room_id,
+                                "membership_agent_id": membership_agent_id,
+                                "instance_agent_id": instance_agent_id,
+                            }
+                        )
+                    elif membership_agent_id is None:
+                        # ── UNIDENTIFIED — the membership row carries NO
+                        #    agent id at all. It is NOT a "non-Ari" member:
+                        #    the global room admits Ari only, and an
+                        #    unidentified member is neither provably an
+                        #    Ari nor provably a non-Ari. Its OWN reason
+                        #    (T3.4's disclosure table).
+                        disclosure["unidentified_members_left"].append(
+                            {"instance_id": member_iid, "room_id": room_id}
+                        )
+                    else:
+                        disclosure["non_ari_members_left"].append(
+                            {"instance_id": member_iid, "room_id": room_id}
+                        )
+                    continue
+                if member_iid in already:
+                    continue
+                try:
+                    status = await _asyncio.to_thread(
+                        _instance_status_for_rooms, repo, member_iid
+                    )
+                except Exception as exc:  # noqa: BLE001 — isolated
+                    disclosure["carry_failures"].append(
+                        {
+                            "room_id": room_id,
+                            "instance_id": member_iid,
+                            "reason": type(exc).__name__,
+                        }
+                    )
+                    continue
+                if status is None:
+                    # MISSING ROW and TERMINAL are DISTINCT reasons.
+                    disclosure["members_skipped"].append(
+                        {"instance_id": member_iid, "reason": "missing-instance-row"}
+                    )
+                    continue
+                if status in TERMINAL_INSTANCE_STATUSES_FOR_ROOMS:
+                    disclosure["members_skipped"].append(
+                        {"instance_id": member_iid, "reason": "terminal-instance"}
+                    )
+                    continue
+                try:
+                    member_name = await _asyncio.to_thread(
+                        _join_member_sync,
+                        room_service,
+                        global_id,
+                        member_iid,
+                        short_id_member_name(member_iid, existing_names),
+                        instance_agent_id,
+                    )
+                except Exception as exc:  # noqa: BLE001 — isolated
+                    # PER-MEMBER FAULT ISOLATION (D-XR-18): one failure
+                    # must not abort the whole reconcile.
+                    disclosure["carry_failures"].append(
+                        {
+                            "room_id": room_id,
+                            "instance_id": member_iid,
+                            "reason": type(exc).__name__,
+                        }
+                    )
+                    continue
+                existing_names.add(member_name)
+                already.add(member_iid)
+                disclosure["members_carried"].append(
+                    {
+                        "instance_id": member_iid,
+                        "member_name": member_name,
+                        "from_room": room_id,
+                    }
+                )
+
+    # ── STEP 4 — RE-ATTEMPT the guarded index creation (D2 (v) /
+    # D-XR-14 (v)), GATED ON "the index is absent" (C5). The legacy rows
+    # are retired by now, so the index lands. Fail-soft by construction
+    # (Phase 2's helper), and the helper itself is a SYNC DB call ⇒ it
+    # runs in asyncio.to_thread (Phase 2's T2.9d).
+    # ⚠️ REVISION 5 (N2) — the PRESENCE PROBE is a SYNCHRONOUS DB CALL
+    # (sqlalchemy.inspect(engine).get_indexes("chatrooms")) and was
+    # running UNWRAPPED on the event loop, under a docstring that
+    # promises every repository call goes through asyncio.to_thread.
+    # It is now wrapped, and the process-local flag is consulted FIRST
+    # so the steady state costs NO probe at all (the free-steady-state
+    # claim in the helper list below is TRUE only because of this
+    # short-circuit).
+    if not _SYSTEM_INDEX_CREATED and not await _asyncio.to_thread(
+        _system_room_index_present, room_service._repo._engine
+    ):
+        result = await _reattempt_system_room_index(manager)
+        if isinstance(result, dict) and result.get("created"):
+            _mark_system_room_index_created()
+
+    # ── STEP 5 — the disclosure's no_op flag (C3): "nothing retired AND
+    # nothing carried AND no carry failures this run". A run that did
+    # NOTHING is a no-op even when the database still holds retired
+    # legacy rows — that is the steady state.
+    disclosure["no_op"] = (
+        not disclosure["rooms_retired"]
+        and not disclosure["duplicate_system_rooms_retired"]
+        and not disclosure["members_carried"]
+        and not disclosure["carry_failures"]
+    )
+
+    # ── STEP 6 — PERSIST the disclosure (durable, D-XR-18). A no-op run
+    # writes NOTHING (the persist helper returns early) ⇒ the LAST
+    # SUBSTANTIVE disclosure survives.
+    await _persist_reconcile_disclosure(manager, instance_id, disclosure)
+    return disclosure
 
 
 def resolve_working_tags_enabled() -> bool:
@@ -229,74 +978,49 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
         await _asyncio.to_thread(_stamp_skip, manager, instance_id, reason)
         return f"auto-join: skipped ({reason})"
 
-    foreign_owned = False
     room_id: str | None = None
     path1_exc: BaseException | None = None
-    # PATH 1: resolve/materialize under tree-scoped lock
+    # PATH 1: resolve/materialize under the ONE global lock
     try:
-        lock = await room_service.get_room_lock(f"ari-materialize:{tree_root}")
+        lock = await room_service.get_room_lock(SYSTEM_ROOM_LOCK_KEY)
         async with lock:
+            # SYSTEM-LEVEL COMMISSION #2 §4 — the legacy reconcile runs
+            # FIRST, under the same global lock, so the per-tree rooms
+            # are retired and their live Ari members carried BEFORE the
+            # global room is resolved. It is idempotent: after the first
+            # run it finds nothing to do.
             try:
-                room = await _asyncio.to_thread(
-                    room_service._repo.get_system_room, tree_root, SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
+                disclosure = await _reconcile_legacy_per_tree_ari_rooms(
+                    room_service, manager, instance_id
                 )
+            except Exception as exc:
+                logger.warning(
+                    "ari-room legacy reconcile failed reason=%s instance=%s",
+                    type(exc).__name__,
+                    instance_id,
+                )
+            else:
+                if disclosure.get("rooms_retired") or disclosure.get("members_carried"):
+                    logger.info(
+                        "ari-room legacy reconcile retired=%d carried=%d skipped=%d non_ari_left=%d",
+                        len(disclosure.get("rooms_retired", [])),
+                        len(disclosure.get("members_carried", [])),
+                        len(disclosure.get("members_skipped", [])),
+                        len(disclosure.get("non_ari_members_left", [])),
+                    )
+            try:
+                room = await _ensure_global_system_room(room_service)
             except Exception as exc:
                 # An UNREADABLE room is not an ABSENT room — re-raise so
                 # the outer handler stamps + skips instead of falling
                 # through to create_room (which could materialise a
-                # SECOND system_kind='ari_room' row for one tree).
+                # SECOND system_kind='ari_room' row for one database).
                 path1_exc = exc
                 raise
-            if room is None:
-                probe = None
-                try:
-                    probe = await _asyncio.to_thread(
-                        room_service._repo.find_system_room_any_owner, tree_root, SYSTEM_ROOM_KIND_ARI, ARI_ROOM_NAME
-                    )
-                except Exception as exc:
-                    # H2: fail closed — an unreadable PROBE is not an
-                    # absent marker. Re-raise; the outer handler stamps
-                    # and skips (no second materialisation).
-                    path1_exc = exc
-                    raise
-                if probe is not None:
-                    # A marker owned by SOMEONE ELSE is invisible to
-                    # ``get_system_room`` (the owner conjunct) but
-                    # visible to the probe — the room is IGNORED, never
-                    # adopted.
-                    foreign_owned = True
-                    logger.info(
-                        "ari-room auto-join outcome=ignored reason=foreign-same-name-room-ignored room=%s tree=%s instance=%s",
-                        probe.get("room_id") if isinstance(probe, dict) else None,
-                        tree_root,
-                        instance_id,
-                    )
-                else:
-                    try:
-                        created = await room_service.create_room(
-                            name=ARI_ROOM_NAME,
-                            tree_root_id=tree_root,
-                            owner_instance_id=tree_root,
-                            owner_member_name="owner",
-                            owner_agent_id="ari",
-                            system_kind=SYSTEM_ROOM_KIND_ARI,
-                        )
-                        room = created.get("room") if isinstance(created, dict) else None
-                    except Exception as exc:
-                        path1_exc = exc
-                        room = None
-                    if room is not None:
-                        room_id = room.get("room_id") if isinstance(room, dict) else None
-                        logger.info(
-                            "ari-room auto-join outcome=materialized reason=rematerialized room=%s tree=%s instance=%s",
-                            room_id,
-                            tree_root,
-                            instance_id,
-                        )
-            else:
+            if room is not None:
                 room_id = room.get("room_id") if isinstance(room, dict) else None
                 logger.info(
-                    "ari-room auto-join outcome=resolved reason=duplicate-marker room=%s tree=%s instance=%s",
+                    "ari-room auto-join outcome=resolved reason=global-room room=%s tree=%s instance=%s",
                     room_id,
                     tree_root,
                     instance_id,
@@ -305,23 +1029,10 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
         path1_exc = exc
         room_id = None
 
-    if foreign_owned:
-        await _asyncio.to_thread(_stamp_skip, manager, instance_id, "foreign-owned-system-room")
-        import logging as _l
-
-        _l.getLogger(__name__).warning(
-            "ari-room auto-join outcome=skipped reason=foreign-owned-system-room room=None tree=%s instance=%s",
-            tree_root,
-            instance_id,
-        )
-        return "auto-join: skipped (foreign-owned-system-room)"
-
     if not room_id:
         _stamp_skip_reason = type(path1_exc).__name__ if path1_exc is not None else "Exception"
         await _asyncio.to_thread(_stamp_skip, manager, instance_id, _stamp_skip_reason)
-        import logging as _l
-
-        _l.getLogger(__name__).warning(
+        logger.warning(
             "ari-room auto-join outcome=skipped reason=%s room=None tree=%s instance=%s",
             _stamp_skip_reason,
             tree_root,
@@ -367,46 +1078,6 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
             instance_id,
         )
         return f"auto-join: skipped ({cls})"
-    # B2: Ari ROOT self-join — the owner row already exists (seeded in
-    # PATH 1). Do NOT insert a second `child` row for the same
-    # instance_id (PK conflict). Return the owner join line without
-    # stamping.
-    if instance_id == tree_root:
-        # ensure an active owner row exists; if not, fall through to join
-        def _has_owner() -> bool:
-            from sqlmodel import Session as _S
-            from sqlmodel import select as _select
-            from daemon.repositories.room.models import ChatRoomMember
-
-            session = _S(room_service._repo._engine)
-            try:
-                rows = session.exec(
-                    _select(ChatRoomMember).where(
-                        ChatRoomMember.room_id == room_id,
-                        ChatRoomMember.instance_id == instance_id,
-                        ChatRoomMember.state == "active",
-                    )
-                ).all()
-                return len(rows) > 0
-            finally:
-                session.close()
-
-        try:
-            has_owner = await _asyncio.to_thread(_has_owner)
-        except Exception as exc:
-            # H1: same shape — the probe sat outside every try.
-            cls = type(exc).__name__
-            await _asyncio.to_thread(_stamp_skip, manager, instance_id, cls)
-            logger.warning(
-                "ari-room auto-join outcome=skipped reason=%s room=%s tree=%s instance=%s",
-                cls,
-                room_id,
-                tree_root,
-                instance_id,
-            )
-            return f"auto-join: skipped ({cls})"
-        if has_owner:
-            return f"room join: room={room_id} member_name='owner' (naming: tier 1 parent-provided)"
     short_id = short_id_member_name(instance_id, existing_member_names)
     try:
         lock = await room_service.get_room_lock(room_id)
@@ -426,7 +1097,9 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
                     type(exc).__name__,
                 )
             # validate
-            await room_service.validate_room_join(room_id=room_id, joiner_tree_root=tree_root)
+            await room_service.validate_room_join(
+                room_id=room_id, joiner_tree_root=tree_root, agent_id=agent_id
+            )
             # join in session — OFF-LOOP (the module's own rule: every
             # DB touch runs in asyncio.to_thread; the sync helper opens
             # the session, joins, commits and reads the final name).
@@ -452,9 +1125,7 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
                     instance_id,
                     type(exc).__name__,
                 )
-        import logging as _l
-
-        _l.getLogger(__name__).info(
+        logger.info(
             "ari-room auto-join outcome=joined reason=joined room=%s tree=%s instance=%s",
             room_id,
             tree_root,
@@ -464,9 +1135,7 @@ async def maybe_auto_join_tree_room(manager: Any, *, instance_id: str, agent_id:
     except Exception as exc:
         cls = type(exc).__name__
         await _asyncio.to_thread(_stamp_skip, manager, instance_id, cls)
-        import logging as _l
-
-        _l.getLogger(__name__).warning(
+        logger.warning(
             "ari-room auto-join outcome=skipped reason=%s room=%s tree=%s instance=%s",
             cls,
             room_id,
@@ -633,6 +1302,7 @@ class _JoinedRoomParts(NamedTuple):
 
     label: str
     own: str
+    room_id: str
     guidelines: str
     roster_line: str
     digest_header: str
@@ -663,6 +1333,13 @@ def _joined_room_parts(
     )
     own_label = escape_for_context_block(
         str(own_name or "").replace("\n", " ")
+    )
+    # The room's ID rides the block (D-XR-10): with an OPTIONAL
+    # ``room_id`` on the room verbs (D-XR-9), the agent needs the
+    # concrete id to use the EXPLICIT path. Escaped exactly like every
+    # other block string (the same discipline as the label above).
+    room_id = escape_for_context_block(
+        str(room.get("room_id") or "").replace("\n", " ")
     )
     roster_bits: list[str] = []
     for member in roster:
@@ -728,6 +1405,7 @@ def _joined_room_parts(
     return _JoinedRoomParts(
         label=room_label,
         own=own_label,
+        room_id=room_id,
         guidelines=ROOM_GUIDELINES_TEXT,
         roster_line=roster_line,
         digest_header=digest_header,
@@ -773,17 +1451,20 @@ def _render_joined_room_block(parts: _JoinedRoomParts, budget: int) -> str:
         ROOM_DIGEST_MAX_CHARS - len(parts.digest_header) - 1,
     )
     # The MANDATORY content: the banner's fixed parts + the own name +
-    # the guidelines + the roster + the digest's marker line. The
-    # elastic content (the label + the digest body) takes what is left.
+    # the room id + the guidelines + the roster + the digest's marker
+    # line. The elastic content (the label + the digest body) takes
+    # what is left.
     fixed = (
         len('[TEAM ROOM] "')
         + len('" — ')
         + len("your name in this room: ")
         + len(parts.own)
+        + len("room id: ")
+        + len(parts.room_id)
         + len(parts.guidelines)
         + len(parts.roster_line)
         + len(parts.digest_header)
-        + 4  # the four newlines of the rendered block
+        + 5  # the five newlines of the rendered block
     )
     elastic = budget - fixed
     # The room LABEL keeps its FLOOR (the member must still be able to
@@ -800,6 +1481,7 @@ def _render_joined_room_block(parts: _JoinedRoomParts, budget: int) -> str:
     return (
         f'[TEAM ROOM] "{label}" — '
         f"your name in this room: {parts.own}\n"
+        f"room id: {parts.room_id}\n"
         f"{parts.guidelines}\n"
         f"{parts.roster_line}\n"
         f"{parts.digest_header}\n"
@@ -846,6 +1528,19 @@ async def build_joined_room_context_message(
             room = await room_service.get_room(room_id)
             if room is None:
                 # Purged rooms are NONEXISTENT (R2) — skip silently.
+                continue
+            room_system_kind = room.get("system_kind")
+            if (
+                room_system_kind is not None
+                and str(room.get("state") or "") != "active"
+            ):
+                # SYSTEM-LEVEL COMMISSION #2 (D6 / D-XR-17 / R-W6):
+                # a RETIRED legacy SYSTEM room never surfaces in a
+                # live view (the block, the roster, the digest). The
+                # membership rows stay ACTIVE (history, Q-XR-5); the
+                # VIEW is filtered. ⚠️ R-W6: the filter is SCOPED to
+                # the SYSTEM rooms — a NORMAL closed room keeps
+                # TODAY's behaviour (it is still rendered).
                 continue
             roster = await room_service.list_members(
                 room_id, caller_instance_id=instance_id, active_only=True,
@@ -956,6 +1651,8 @@ __all__ = [
     "build_joined_room_context_message",
     "ARI_ROOM_NAME",
     "SYSTEM_ROOM_KIND_ARI",
+    "SYSTEM_ROOM_TREE_SCOPE_ID",
+    "SYSTEM_ROOM_LOCK_KEY",
     "ARI_ROOM_JOIN_AGENT_IDS",
     "resolve_working_tags_enabled",
     "resolve_auto_join_enabled",

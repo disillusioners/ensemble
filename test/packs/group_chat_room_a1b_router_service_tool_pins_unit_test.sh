@@ -59,7 +59,7 @@
 set -u
 
 PACK_NAME="group_chat_room_a1b_router_service_tool_pins_unit_test"
-EXPECTED_NODES=161
+EXPECTED_NODES=160
 
 echo "=== Test Pack: ${PACK_NAME} ==="
 

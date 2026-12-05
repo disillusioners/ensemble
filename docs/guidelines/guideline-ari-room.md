@@ -1,14 +1,14 @@
 # guideline-ari-room
 
 **Status:** draft
-**Feature:** the Ari Room + working-tags surface — ONE system-predefined room per agent tree, Ari-only best-effort auto-join at spawn, per-instance self-signed `working_tags`, and the `tag:` / `@` / `to:` addressing grammar. This draft is written with the `ari-room-working-tags` commission (2026-12-03). **Target state — daemon-side enablement pending (phase 2, staged):** the behaviour below is the frozen contract, not a capability of this base; the release attribution is recorded at §9 once the release is staged.
+**Feature:** the Ari Room + working-tags surface — ONE system-predefined room for the whole fleet, Ari-only best-effort auto-join at spawn, per-instance self-signed `working_tags`, and the `tag:` / `@` / `to:` addressing grammar. This draft is written with the `ari-room-working-tags` commission (2026-12-03). **Target state — daemon-side enablement pending (phase 2, staged):** the behaviour below is the frozen contract, not a capability of this base; the release attribution is recorded at §9 once the release is staged.
 **Audience:** operator / agent
 
 ---
 
 ## 1. Purpose & doctrine
 
-The Ari Room is the tree's standing team room: one chat-room that the machinery — not an agent, not an operator — provisions for the agent tree, joins every Ari instance into at spawn, and never adopts from a user-created room of the same name. Inside it, `working_tags` turn the roster into a channel map: each instance self-signs the tags its work currently carries, so a teammate can be reached by *what it is working on* (`tag:<t>`) instead of only by name. The design owner of this surface is the `ari-room-working-tags` commission; the decision record is cited at §10.
+The Ari Room is the fleet's standing team room: one chat-room that the machinery — not an agent, not an operator — provisions once for the whole fleet, joins every Ari instance into at spawn, and never adopts from a user-created room of the same name. The `system` row in the roster is the machinery's own seat; it is not a participant — never address it. Inside it, `working_tags` turn the roster into a channel map: each instance self-signs the tags its work currently carries, so a teammate can be reached by *what it is working on* (`tag:<t>`) instead of only by name. The design owner of this surface is the `ari-room-working-tags` commission; the decision record is cited at §10.
 
 **The doctrine sentences (the user's ruling, quoted verbatim — not paraphrased):**
 
@@ -34,7 +34,7 @@ The Ari Room is the tree's standing team room: one chat-room that the machinery 
 
 The notify bounds — silence as the default, one message per ~minute, no destination the agent chooses — are owned by `guideline-notify-user-bounds.md` and are **not restated here**. Read that guideline for the Ari→user voice; this one governs the Ari→Ari room.
 
-**Tree scoping is the technical limit of "one room".** "One predefined room" is one room *per tree root*: the room belongs to the tree, its owner is the tree root instance, and a new root is a new tree — therefore a new, empty room. An operator who expects one room across every tree on a host will be surprised; that expectation is wrong.
+**The Ari Room is one room for the whole fleet.** "One predefined room" is one room per *database*: the room is system-owned (the sentinel), every Ari in every tree joins it, and a new tree joins the same room. An operator who expects a per-tree room will be surprised; that expectation is wrong.
 
 **A tag is a dynamic sub-channel, not a directory.** It exists only while a live instance carries it. It is not a room, not a membership, and not a stored object with its own lifecycle; it is a value on the roster.
 
@@ -49,7 +49,7 @@ stateDiagram-v2
     direction TB
     [*] --> Absent
 
-    Absent: ABSENT - no room row for this tree root
+    Absent: ABSENT - no room row for the fleet's Ari Room
     Active: ACTIVE - room row live for the owner
     Closed: CLOSED - read-only, posts refused
     Purged: PURGED - row removed by GC
@@ -61,7 +61,7 @@ stateDiagram-v2
     Purged --> Active : new room row (new room_id, empty log)
 
     note right of Active
-        system_kind='ari_room', owner = tree root, reads and posts allowed, never goes to ABSENT
+        system_kind='ari_room', owner = the system sentinel, reads and posts allowed, never goes to ABSENT
         the P-idle 72h arm is a separate purge path from the 14-day P-close arm
     end note
 
@@ -75,12 +75,12 @@ stateDiagram-v2
 |---|---|---|---|
 | **Working tags ON** | `ENSEMBLE_ROOM_WORKING_TAGS_ENABLED` absent or any non-disabling value (default) | `room_set_working_tags` available; `tag:<t>` accepted in `room_post`; `room_read(tag=)` filter available; roster rows carry `working_tags` | nothing inert |
 | **Working tags OFF** | the variable set to `0` / `false` / `no` / `off` / `disabled` | every tag surface refuses `feature-disabled`; roster omits the `working_tags` key | `room_set_working_tags` writes nothing; `tag:` tokens are refused at `room_post`; the `room_read` `tag` param is refused; plain member-name and UUID addressing is untouched |
-| **Auto-join ON** | `ENSEMBLE_ROOM_AUTO_JOIN_ENABLED` absent or any non-disabling value (default) | an Ari spawn best-effort joins the tree's Ari Room; the result line carries at most one `auto-join:` line | nothing inert |
+| **Auto-join ON** | `ENSEMBLE_ROOM_AUTO_JOIN_ENABLED` absent or any non-disabling value (default) | an Ari spawn best-effort joins the fleet's Ari Room; the result line carries at most one `auto-join:` line | nothing inert |
 | **Auto-join OFF** | the variable set to `0` / `false` / `no` / `off` / `disabled` | spawn behaves byte-identically to the pre-lane daemon; no room is resolved, materialized, joined, or stamped | the implicit join only — an explicit `join_room` on spawn is NEVER gated by this switch |
-| **Room ABSENT** | no marker row exists for this tree root | an Ari spawn materializes the room then joins it | reads and posts have nothing to address; no room exists to read |
-| **Room ACTIVE** | the marker row exists (`system_kind='ari_room'`, owner = tree root) | roster and log are live; the room consumes 1 of the tree's 8 active-room slots | nothing inert |
+| **Room ABSENT** | no marker row exists for the fleet's Ari Room | an Ari spawn materializes the room then joins it | reads and posts have nothing to address; no room exists to read |
+| **Room ACTIVE** | the marker row exists (`system_kind='ari_room'`, owner = the system sentinel) | roster and log are live; the room consumes no tree's active-room slots (the sentinel is its own budget group) | nothing inert |
 | **Room CLOSED** | the owner ran `room_close` | **read-only**: the log still reads, every post is refused (closed-room refusal) | posting; closing is forward-only — the room can never reopen |
-| **Room PURGED** | the P-close arm removed a room closed ≥ 14 days ago; the P-idle 72h arm is a separate purge path from the 14-day P-close arm | the row is gone; the old `room_id` answers `room-not-found` | everything — purged means nonexistent; only a *new* room can exist for that tree afterwards |
+| **Room PURGED** | the P-close arm removed a room closed ≥ 14 days ago; the P-idle 72h arm is a separate purge path from the 14-day P-close arm | the row is gone; the old `room_id` answers `room-not-found` | everything — purged means nonexistent; only a *new* room can exist for the fleet afterwards |
 | **Tag CARRIED** | a live instance's `working_tags` includes the tag | the roster row shows it (max 3 tags rendered, then `+N`) | — |
 | **Tag DEAD** | the last live instance carrying it terminated (or cleared it) | the roster row shows no tags (or is gone if the member was reclaimed); `tag:<t>` now delivers to nobody | the tag as an address — its history still reads via `room_read(tag=)` |
 
@@ -166,10 +166,10 @@ flowchart TD
 - **The roster is the channel map.** Each member row is a short id plus its current `working_tags`, rendered at most 3 tags then `+N`, with member-boundary truncation (the roster is length-capped). Tags are shown for **live** instances only: a terminal instance shows no tags — "a tag dies with its last live carrier".
 - **Tag caps:** at most **8** tags per instance, each **1–32 chars**, lower-kebab (`^[a-z0-9]+(-[a-z0-9]+)*$`), stored deduped and sorted. `room_set_working_tags` is **REPLACE-set**: the call writes the whole set, and `tags=[]` clears it. Refusals: `invalid-tag`, `tag-too-long`, `too-many-tags`, `feature-disabled` (nothing written).
 - **`room_id` on `room_set_working_tags` is an authorization witness, not a tag scope.** The tag set is stored once per instance and resolves in **every** room that instance belongs to. Membership in any one of its rooms is sufficient proof.
-- **The name `ari-room` is reserved — exactly.** `room_create` refuses it with `reserved-room-name` before any DB touch. Case matters: `Ari-Room` is a different, legal user room. And a room created under *any other* name does not become the team room: an Ari instance never creates its own room for Ari-to-Ari work — the tree's Ari Room is the one home.
+- **The name `ari-room` is reserved — exactly.** `room_create` refuses it with `reserved-room-name` before any DB touch. Case matters: `Ari-Room` is a different, legal user room. And a room created under *any other* name does not become the team room: an Ari instance never creates its own room for Ari-to-Ari work — the fleet's Ari Room is the one home.
 - **A same-named user room is never adopted.** The Ari Room is identified by a **durable marker** (`chatrooms.system_kind = 'ari_room'`), never by its name. If a user room named `ari-room` already exists, the machinery creates the system room **beside** it and never reads the user room's content back. Corollary: renaming or dressing up a user room to look like the Ari Room achieves nothing.
-- **A pre-existing foreign-owned marker is skipped, not adopted.** If a row carries the marker but is owned by a non-root (corrupt/legacy), the auto-join skips with `auto-join: skipped (foreign-owned-system-room)` and never creates a second claimant. The observable consequence: **no Ari Room is materialized for that tree** — the skip is a WARNING, and there is no operator purge route to clear the bad row.
-- **A tree at its active-room cap has no Ari Room.** The room consumes one of the tree's **8** active-room slots. At the cap, materialization fails *silently from the spawn's point of view* — the spawn still succeeds and the result line reads `auto-join: skipped (...)` (the exception class, e.g. the cap refusal). Close a room to free a slot.
+- **A pre-existing foreign-owned marker is skipped, not adopted.** If a row carries the marker but is owned by a non-root (corrupt/legacy), the auto-join skips with `auto-join: skipped (foreign-owned-system-room)` and never creates a second claimant. The observable consequence: **no Ari Room is materialized for the fleet** — the skip is a WARNING, and there is no operator purge route to clear the bad row.
+- **A tree at its active-room cap still has the Ari Room.** The room is system-owned and consumes **no** tree's active-room slots — the sentinel is its own budget group. The remaining cap is the **global room's own 16-member cap** (15 effective Ari seats, the sentinel owning one): at that cap the auto-join is refused *silently from the spawn's point of view* — the spawn still succeeds and the result line reads `auto-join: skipped (...)` (the exception class, e.g. the cap refusal).
 - **Auto-join is best-effort, non-fatal, Ari-only — whichever surface created the Ari.** A failure never fails the spawn: the result line always begins `Successfully spawned instance: <id>` and carries at most one `auto-join:` line. Non-Ari spawns do **zero** room work (no resolve, no materialize, no join, no stamp) — the implicit join is gated on `agent_id == "ari"` alone.
 - **Membership is reclaimed lazily, so a revived instance can honestly be `not-a-member`.** Every auto-join attempt first releases the room rows of members whose instance is terminal or missing (capacity is a lifetime cap of 16, owner included). That reclaim runs *before* the new join, not at termination. If an Ari is reclaimed and then revived, `room_post` answers `not-a-member` until the next auto-join puts it back — a truthful refusal, not a delivery bug.
 
@@ -202,16 +202,16 @@ wc -l agents/.prompt-artifacts.sha256
 
 Expected: zero NEW reds against the base leg (the persona guard reds are judged as a DELTA, never as a standalone green); `--check` exits 0 with `PROMPT-BASELINE: OK`; the manifest is exactly **217** rows.
 
-**C. The live probe (owed once the daemon side is enabled — UNVERIFIED today).** From a tree whose daemon was started with both switches ON, spawn one Ari instance and confirm, in order: (1) the spawn result line begins `Successfully spawned instance:`; (2) at most one `auto-join:` line follows it, with `outcome=joined` (or a named skip reason); (3) the tree's room list now carries exactly one room whose marker is `ari_room`; (4) the instance's roster row shows its short id; (5) after `room_set_working_tags(tags=["<t>"])` the roster row shows the tag; (6) a second live instance posting `tag:<t>` reaches the first, and the first's self-post does not reach itself. A run that stops at (2) with a skip reason is **not** a green run.
+**C. The live probe (owed once the daemon side is enabled — UNVERIFIED today).** From a tree whose daemon was started with both switches ON, spawn one Ari instance and confirm, in order: (1) the spawn result line begins `Successfully spawned instance:`; (2) at most one `auto-join:` line follows it, with `outcome=joined` (or a named skip reason); (3) the fleet's room list now carries exactly one room whose marker is `ari_room`; (4) the instance's roster row shows its short id; (5) after `room_set_working_tags(tags=["<t>"])` the roster row shows the tag; (6) a second live instance posting `tag:<t>` reaches the first, and the first's self-post does not reach itself. A run that stops at (2) with a skip reason is **not** a green run.
 
 ## 6. Evidence discipline
 
 - **Auto-join log line (INFO).** One line per attempt: `outcome=joined`, or `reason=` with one of `foreign-same-name-room-ignored`, `rematerialized`, `duplicate-marker`, plus the skip shape `auto-join: skipped (<ExceptionClassName|reason>)` in the tool result. Ids only — the user room's title and content are **never** read back into a log.
-- **Room events.** Materialization and joins write the room's append-only log (join lines); the reclaim path is the first producer of `room_leave` events for the tree. The room log itself is the record of what was said; there is no UPDATE path on messages, only append.
+- **Room events.** Materialization and joins write the room's append-only log (join lines); the reclaim path is the first producer of `room_leave` events in the room. The room log itself is the record of what was said; there is no UPDATE path on messages, only append.
 - **Audit row for the tag write.** `room_set_working_tags` writes its metadata change audit-coupled, in ONE transaction: an audit row with the action name plus the `instance_metadata.working_tags` write, and the act **fails closed** — if the instance row is absent, the write raises and both halves roll back, so there is **no audit row** either. A missing audit row therefore means the write never happened, not that auditing was skipped.
 - **Refusal envelopes.** Typed tokens on the house envelope shape (`... REFUSED — reason=<token>: <message>`): `reserved-room-name`, `invalid-tag`, `tag-too-long`, `too-many-tags`, `feature-disabled`, and the pre-existing room tokens (`not-a-member`, `room-not-found`, the closed-room refusal). An unknown tag is **not** a refusal — it is a durable **warning** inside a successful post envelope, carrying the full `tag:<t>` token.
 - **Deliberately not recorded.** The exclude-the-author rule leaves no trace on a successful author-only post (by design — it is the normal cohort predicate); a tag-filtered read leaves no cursor mark; the marker is a WHERE clause and is never echoed in a room payload.
-- **"Nothing happened" path.** No Ari Room after a spawn → check, in order: (a) was the spawned instance an Ari (auto-join is Ari-only)? (b) is `ENSEMBLE_ROOM_AUTO_JOIN_ENABLED` OFF? (c) does the result line carry `auto-join: skipped (<...>)` — cap, DB error, or foreign-owned marker? (d) is the tree already at its 8 active-room cap?
+- **"Nothing happened" path.** No Ari Room after a spawn → check, in order: (a) was the spawned instance an Ari (auto-join is Ari-only)? (b) is `ENSEMBLE_ROOM_AUTO_JOIN_ENABLED` OFF? (c) does the result line carry `auto-join: skipped (<...>)` — cap, DB error, or foreign-owned marker? (d) is the global room already at its 16-member cap (15 effective Ari seats)?
 - **Lane evidence discipline.** Verdicts come from junitxml digests, not stdout; a re-pin comment carries the prior value it replaces.
 
 ## 7. Rollback
@@ -226,9 +226,9 @@ Expected: zero NEW reds against the base leg (the persona guard reds are judged 
 
 ## 8. First real use
 
-**Has not happened yet — the lane must not be relied upon until it does.** The daemon-side surface is built by the commission's phase 2; this guideline documents a surface that, at writing time, exists only as prompt text, a frozen contract, and this document. The first genuine exercise will be the first Ari instance spawned from a phase-2 tree: it should be auto-joined, post its first milestone to the tree's Ari Room, sign its `working_tags`, and appear on the roster under its short id. That event — the spawn's `auto-join:` line plus the first milestone in the room — is the activation record, and it is owed to §5C before this file moves to `reviewed`.
+**Has not happened yet — the lane must not be relied upon until it does.** The daemon-side surface is built by the commission's phase 2; this guideline documents a surface that, at writing time, exists only as prompt text, a frozen contract, and this document. The first genuine exercise will be the first Ari instance spawned from a phase-2 tree: it should be auto-joined, post its first milestone to the fleet's Ari Room, sign its `working_tags`, and appear on the roster under its short id. That event — the spawn's `auto-join:` line plus the first milestone in the room — is the activation record, and it is owed to §5C before this file moves to `reviewed`.
 
-What is expected to surprise: the Ari Room will exist *only* per tree root (a second tree looks empty), and the room will consume one of the tree's 8 active-room slots from the first Ari spawn onward.
+What is expected to surprise: the Ari Room exists **once for the whole fleet** (a second tree joins the same room, and its roster shows the other trees' Aris), and it consumes **no** tree's 8 active-room slots — the sentinel is its own budget group.
 
 ## 9. Status
 
