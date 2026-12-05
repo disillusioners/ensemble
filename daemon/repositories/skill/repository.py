@@ -403,6 +403,49 @@ class SkillRepository:
             )
             return list(session.exec(stmt))
 
+    def list_by_name_all_scopes(
+        self,
+        name: str,
+    ) -> list[Skill]:
+        """Return EVERY row for ``name`` — across ALL project scopes.
+
+        The CROSS-SCOPE name lister. The lineage head of a skill name
+        can live in a DIFFERENT project scope than the row an
+        auto-load lane actually injects: the evolution pipeline writes
+        its generations into the ``__system_default__`` scope while the
+        serving path materializes the ``generation=0`` row inside the
+        project being talked to. A project-scoped read
+        (:meth:`list_by_name`) therefore CANNOT see the head — which is
+        exactly how a stale body reaches an agent unnoticed.
+
+        The filter is on ``name`` ONLY. No ``project_id``, no ``status``,
+        no ``is_active`` filter: a candidate is EXCLUDED from head
+        candidacy by its VERSION (see
+        :mod:`daemon.services.skill_lineage_head`), not by its
+        lifecycle flags — a deactivated row can still carry the newest
+        body of a name, and ignoring it would hide a stale injection.
+
+        Args:
+            name: Skill name.
+
+        Returns:
+            The matching :class:`Skill` rows across every project
+            scope, ordered FRESHEST FIRST (``generation`` DESC,
+            ``created_at`` DESC, ``id`` ASC). Empty list when the name
+            has no row anywhere.
+        """
+        with Session(self.engine) as session:
+            stmt = (
+                select(Skill)
+                .where(Skill.name == name)
+                .order_by(
+                    col(Skill.generation).desc(),
+                    col(Skill.created_at).desc(),
+                    col(Skill.id).asc(),
+                )
+            )
+            return list(session.exec(stmt))
+
     def next_generation(
         self,
         project_id: Optional[str],
