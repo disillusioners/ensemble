@@ -181,13 +181,42 @@ The skill is a threshold-crossing DECISION POLICY with fences, NOT a disk-manage
 
 Tonight the disk went 71.15 GiB free -> 52.57 GiB free in 34 minutes (peak 13.9 GiB/h) and the driver ENDED before 90% was reached, so the level trigger NEVER fired. A level trigger is structurally blind to a burst that starts and finishes between samples.
 
-Specify d(free_bytes)/dt over a WINDOW with a SAMPLE-COUNT FLOOR, and a trigger that fires on PROJECTED TIME-TO-THRESHOLD, not only on a level. DERIVE the threshold from the measured peak (13.9 GiB/h) plus headroom. STATE THE WINDOW AND THE SAMPLE COUNT EXPLICITLY. REPORT A BAND, NEVER A POINT ESTIMATE — the df sawtooth means the honest band for that same event was ~2.2 h (peak sustained) to ~24 h (net average); the design must be able to express exactly that spread.
+The VELOCITY trigger is the machine implemented in `scripts/maintenance/disk_velocity.py` (contract version `disk-velocity/v1`), wired by `scripts/maintenance/disk_inflight_detector.py`. The constants below are the CODE's constants, stated here so an operator reads the policy that actually runs; a drift tripwire in `tests/unit/test_resource_threshold_response_revision.py` reads the module by path and pins these values, so the policy and the machine cannot drift apart.
 
-- WINDOW: 30 minutes rolling (6 samples at 5-minute cadence).
-- SAMPLE-COUNT FLOOR: 3 samples minimum before any projection is trusted.
-- Planning rate (peak + headroom): 13.9 GiB/h peak + 50% headroom = 20.85 GiB/h.
-- Trigger: fire when projected time-to-threshold < 2.0 h at the planning rate.
-- Band (low..high): 2.2 h .. 24 h. Never report a bare point estimate; always report the band.
+### The constants (verbatim from the code)
+
+```text
+VELOCITY_WINDOW_S = 21600
+VELOCITY_MIN_SAMPLES = 4
+VELOCITY_MIN_SUSTAINED_INTERVALS = 2
+VELOCITY_SAMPLING_CADENCE_S = 3600
+VELOCITY_REFERENCE_PEAK_GIB_PER_H = 13.9
+VELOCITY_TRIGGER_HEADROOM_FACTOR = 0.5
+VELOCITY_TRIGGER_RATE_GIB_PER_H = 6.95
+VELOCITY_TRIGGER_BYTES = 7462505676
+VELOCITY_TRIGGER_HORIZON_S = 21600
+```
+
+- WINDOW: 21600 s = 6 h — the span of samples a band may rest on.
+- SAMPLE-COUNT FLOOR: 4 samples (3 intervals) before ANY rate is quoted.
+- SUSTAINED-INTERVAL FLOOR: 2 adjacent intervals for the peak leg — a rate is NEVER quoted off ONE interval.
+- SAMPLING CADENCE: 3600 s = 1 h — the detector's OWN hourly disk-threshold schedule. The window is 6 h because 6 h holds up to 7 samples at that cadence; a shorter window would hold too few samples for a band at all.
+- REFERENCE PEAK: 13.9 GiB/h — the measured peak sustained depletion rate of the 2026-12-05 event the level trigger missed. It is the yardstick the trigger is DERIVED from, never re-quoted as a live measurement.
+- HEADROOM FACTOR: 0.5 — the trigger fires at HALF the reference peak, because a trigger pinned AT the observed worst burst would miss an equally large burst with a different sawtooth shape. Half the reference peak still sits far above the ~1.3 GiB/h net average of ordinary churn, so it does not fire on the sawtooth's own noise.
+- DERIVED TRIGGER RATE: 6.95 GiB/h (= 13.9 x 0.5).
+- TRIGGER BYTES: 7462505676 B — one hour at the trigger rate. The action selects on BYTES.
+- PROJECTION HORIZON: 21600 s = 6 h — the fastest admissible sustained rate must reach the 90% threshold within this horizon for the projection leg to fire.
+
+### WHAT THE MACHINE EMITS — two bands, never one
+
+The detector emits TWO distinct bands. They are different quantities and one is never presented as the other.
+
+1. RATE BAND (`low_bytes_per_hour` .. `high_bytes_per_hour`): `low` is the NET average over the whole window; `high` is the PEAK SUSTAINED rate (over >= 2 adjacent intervals). The band travels with the WINDOW it was measured over (`window_s` / `window_hours`) and the SAMPLE COUNT it rests on (`sample_count`), and it carries `is_point` — a band is never a point estimate.
+2. PROJECTION BAND (`low_s` .. `high_s`, equivalently `low_hours` .. `high_hours`): the SOONEST the 90% threshold can be reached (at the fastest admissible sustained rate) and the LATEST (at the net rate). This is a TIME band to the threshold and is NOT the rate band.
+
+Measured example — the 2026-12-05 sawtooth: rate band low 1.26 GiB/h (net over 4 h) .. high 6.388 GiB/h (peak sustained over 2 intervals), 6 samples, 5 intervals, `is_point` = false.
+
+REPORT A BAND, NEVER A POINT ESTIMATE — the df sawtooth means the same event reads differently over different windows, and the honest answer is that spread. Always state the window and the sample count ALONGSIDE the band.
 
 ## Event-driven triggers (NEW in v1.3.0)
 
