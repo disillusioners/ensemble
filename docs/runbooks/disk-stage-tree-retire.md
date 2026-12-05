@@ -23,6 +23,22 @@ The retire rule then removes every such tree **except**:
 A superseded stage tree's release tag preserves its content, so it may be
 retired **even if unmerged** (tag-lineage precedent, POK `disk-03`).
 
+## Creation site finding (verified)
+
+There is NO code site that creates `ensemble-src-wt-stage-*` trees.  The
+creation recipe is an AGENT-RUN command, not a code path:
+
+```
+git worktree add --detach /home/nea/ensemble-src-wt-stage-<V> <tag>
+```
+
+Verified recipes: `.agents/shared/planning/ari-room/phase3-plan.md` (~L180),
+`.agents/shared/planning/aegis-security-family/phase6-plan.md` (~L112),
+`.agents/shared/planning/tool-usage-metrics-p1/phase5-plan.md` (~L174).
+`grep -rn "worktree add" scripts/ daemon/` → zero hits.  The retire path is
+therefore driven by the STANDING RULE in this runbook — not by a creation
+hook (there is none to modify).
+
 ## Mechanics
 
 - Enumerate: `git worktree list --porcelain` (exact registered paths).
@@ -37,7 +53,32 @@ retired **even if unmerged** (tag-lineage precedent, POK `disk-03`).
 A stage tree is closed by the ceremony lane after a promote
 (`docs/runbooks/stage-tree-lifecycle`).  This script must never race that
 lane: removal is refused unless `--ceremony-closed` is passed, making the
-precondition explicit.
+precondition explicit.  WHY: the ceremony lane legitimately holds a stage
+tree open between stage and flip; a concurrent retire would pull the
+provenance sidecar out from under the ceremony.
+
+## Protection model (what the rule PROTECTS, and by what)
+
+A candidate stage tree is PROTECTED if ANY of these hold:
+
+| Protection | Basis |
+|---|---|
+| tag == CURRENT release tag | by ROLE (current), resolved from the install root's `current` symlink or `releases/state.json`, or passed via `--current` |
+| tag == ROLLBACK TARGET tag | by ROLE (rollback target), from `releases/state.json` `previous`, or `--rollback` |
+| tag ∈ {current, rollback} (sidecar serves a release still served) | by BUILD-PROVENANCE SIDECAR presence + served role |
+| `locked` in the porcelain entry | by registration lock |
+| ceremony lane has not closed it | by PRECONDITION (`--ceremony-closed` / `CEREMONY_CLOSED=1`) |
+
+Protection is therefore a COMBINATION: by release tag (resolved to a role),
+by sidecar presence for a still-served release, by lock, and by the
+ceremony precondition.
+
+## Unmerged trees — tag-lineage precedent (POK disk-03)
+
+A superseded stage tree may be UNMERGED and still retired.  A local-only
+release tag outlives its branch, so the tree's content is preserved by the
+TAG, not the branch.  The rule checks the TAG (exact `v*` match), never the
+branch, so an unmerged stage tree whose tag exists is retire-eligible.
 
 ## Usage
 

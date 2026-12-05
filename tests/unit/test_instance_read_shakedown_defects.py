@@ -796,11 +796,10 @@ def fleet_db():
             engine.dispose()
         except Exception:
             pass
-        # guard: a failed teardown must not break the test session
-        try:
-            shutil.rmtree(tmpdir, ignore_errors=True)
-        except Exception:
-            pass
+        # LOUD teardown: a failed rmtree raises (the leaking test goes RED,
+        # never silent). The dispose guard above is the only swallow — a
+        # dispose failure must not mask the rmtree.
+        shutil.rmtree(tmpdir)
 
 
 def _insert_instances(engine, rows: list[Instance]) -> list[str]:
@@ -2195,3 +2194,41 @@ class TestHuskEvidenceLegsDegradation:
         payload = await self._health(manager)
 
         assert payload["evidence_legs"] == "ok"
+
+
+def test_fleet_db_fixture_leaves_nothing_behind():
+    """PROOF the fleet_db teardown is LOUD and complete.
+
+    Drives the fixture generator directly, captures the scratch dir it
+    creates, then closes the generator (running the fixture's ``finally``:
+    dispose + ``shutil.rmtree``) and asserts the dir is GONE.  A failed
+    teardown is RED here — never silent (``ignore_errors`` is NOT used).
+    """
+    import glob
+    import os
+
+    fn = getattr(fleet_db, "_fixture_function", None)
+    if fn is None and hasattr(fleet_db, "_get_wrapped_function"):
+        fn = fleet_db._get_wrapped_function()
+    assert callable(fn), "cannot reach the fleet_db fixture function"
+
+    tmproot = tempfile.gettempdir()
+    before = set(glob.glob(os.path.join(tmproot, "shakedown-fleet-*")))
+    gen = fn()
+    tmpdir = None
+    try:
+        engine = next(gen)
+        assert engine is not None
+        created = set(glob.glob(os.path.join(tmproot, "shakedown-fleet-*"))) - before
+        assert len(created) == 1, (
+            f"expected exactly one fleet_db scratch dir, saw {sorted(created)}"
+        )
+        tmpdir = next(iter(created))
+        assert os.path.isdir(tmpdir), f"fixture scratch dir missing: {tmpdir}"
+    finally:
+        gen.close()  # runs the fixture's finally: dispose + rmtree
+
+    assert tmpdir is not None
+    assert not os.path.exists(tmpdir), f"LEAK: fleet_db left {tmpdir} behind"
+    after = set(glob.glob(os.path.join(tmproot, "shakedown-fleet-*")))
+    assert after == before, f"LEAK: unexpected scratch dirs remain: {after - before}"
