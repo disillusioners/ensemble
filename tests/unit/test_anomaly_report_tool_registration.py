@@ -87,6 +87,7 @@ from daemon.tools._tool_registry import (
     discover_source_only_tool_names,
 )
 from daemon.tools.instance import _apply_tool_filter, resolve_tool_filter
+from tests.helpers.pg_test_credentials import pg_test_password
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -1085,7 +1086,7 @@ class TestTheScratchPostgresLeg:
         host = os.environ.get("PG_TEST_HOST", "localhost")
         port = os.environ.get("PG_TEST_PORT", "5432")
         user = os.environ.get("PG_TEST_USER", "postgres")
-        password = os.environ.get("PG_TEST_PASSWORD", "postgres")
+        password = pg_test_password()
 
         if host not in {"localhost", "127.0.0.1", "::1"}:
             pytest.skip(
