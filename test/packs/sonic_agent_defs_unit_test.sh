@@ -5,7 +5,10 @@
 # Scope: agents/sonic-{leader,coder,reviewer,tester}/{meta.json,*.md} +
 #        agents/ari/rule.md (note + exactly-1 Plane) + agents/.prompt-artifacts.sha256
 #        + tests/unit/test_ari_pm_terminology_pins.py + the ari/rule.md row of
-#        tests/test_chart_image_delivery_e2e.py::SEALED_SHA_BASELINES.
+#        tests/test_chart_image_delivery_e2e.py::SEALED_SHA_BASELINES
+#        + .agents/shared/planning/sonic-team/phase1-implementation-spec-v1.1.md
+#        (v1.3: the AMENDMENT 2026-12-05 block's five frozen markers + the
+#        §11.1 v1.3 supersession rows' set-membership literal).
 # Dual-layer timeout: outer `timeout 300` at invocation + inner 240s guard.
 # Invocation contract: timeout 300 bash test/packs/sonic_agent_defs_unit_test.sh
 set -u
