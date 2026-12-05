@@ -33,15 +33,30 @@ from sqlmodel import SQLModel
 import daemon.constants as constants
 import daemon.repositories.pok.models  # noqa: F401
 from daemon.models.app_settings import AppSetting
+# Importing the board models registers the board tables (and the
+# ``projects`` table the board's project_id FK points at) on
+# ``SQLModel.metadata``. Without the ``projects`` registration the FK
+# cannot be emitted.
+from daemon.models.board import (  # noqa: F401
+    BoardItem,
+    BoardItemTag,
+    BoardNote,
+)
 from daemon.repositories.pok.models import (
     POKWriteGateLedger,
     ProjectOperatingKnowledge,
     ProjectOperatingKnowledgeEmbedding,
 )
 from daemon.repositories.pok.repository import POKRepository
+from daemon.repositories.project.models import Project  # noqa: F401
+from daemon.services.board_service import BoardService
 from daemon.services.pok_gate import GateVerdict
 from daemon.tools import pok as pok_tools
-from daemon.tools.pok import create_pok_tools
+from daemon.tools.pok import (
+    PARKING_GATE_ID_PREFIX,
+    POK_BYPASS_ADMISSIBLE_FAMILIES,
+    create_pok_tools,
+)
 
 
 @pytest.fixture()
@@ -60,6 +75,12 @@ def tool_env(monkeypatch):
             # The merge-policy dial tests (W-1) read/write the
             # DB-backed settings row through the real service.
             AppSetting.__table__,
+            # The BOARD tables — the route's destination (the board is
+            # where a routed fact lands). The board's project_id FK
+            # points at ``projects`` (registered by the import above).
+            BoardItem.__table__,
+            BoardItemTag.__table__,
+            BoardNote.__table__,
         ],
     )
 
@@ -87,17 +108,22 @@ def tool_env(monkeypatch):
     constants.SYSTEM_DEFAULT_PROJECT_ID = saved
 
 
-def _manager(tool_env, project_id, agent_id):
-    return SimpleNamespace(
+def _manager(tool_env, project_id, agent_id, *, with_board: bool = False):
+    manager = SimpleNamespace(
         _engine=tool_env.engine,
         _instance_repository=tool_env.make_repo(project_id, agent_id),
         _project_repository=tool_env.project_repo,
     )
+    if with_board:
+        # A REAL BoardService — the route lands the fact on the board
+        # through the SERVICE (never the LangChain tool).
+        manager.board_service = BoardService(tool_env.engine)
+    return manager
 
 
-def _tools(tool_env, project_id="p1", agent_id="developer"):
+def _tools(tool_env, project_id="p1", agent_id="developer", *, with_board: bool = False):
     return create_pok_tools(
-        _manager(tool_env, project_id, agent_id),
+        _manager(tool_env, project_id, agent_id, with_board=with_board),
         current_instance_id="inst-1",
         agent_id=agent_id,
     )
@@ -177,6 +203,31 @@ def _marker_rows(tool_env, project_id="p1"):
         for r in _ledger(tool_env, project_id)
         if (r.judge_explanation or "").startswith(FALLBACK_MARKER)
     ]
+
+
+def _parked_rows(tool_env, project_id="p1"):
+    """The ledger rows that carry a PARK receipt."""
+    return [
+        r
+        for r in _ledger(tool_env, project_id)
+        if (r.gate_id or "").startswith(PARKING_GATE_ID_PREFIX)
+    ]
+
+
+def _board_items(tool_env):
+    """The board items (the route's destination)."""
+    from sqlmodel import Session, select
+
+    with Session(tool_env.engine) as session:
+        return list(session.exec(select(BoardItem)).all())
+
+
+def _board_tags(tool_env):
+    """The board tag rows."""
+    from sqlmodel import Session, select
+
+    with Session(tool_env.engine) as session:
+        return list(session.exec(select(BoardItemTag)).all())
 
 
 # ── the authority split (T8.1 / T8.2 / T8.3) ──────────────────────────────
@@ -853,13 +904,13 @@ class TestUnavailableJudge:
         monkeypatch.setattr(pok_tools, "judge_pok_write", _boom)
         tools = _tools(tool_env)
         out = tools[0].invoke(
-            {"slug": "fact-fail", "body": "the body", "reason": "the invariant"}
+            {"slug": "reason-01-fail", "body": "the body", "reason": "the invariant"}
         )
         assert out["action"] == "created"
         assert out["admission"] == "heuristic-fallback"
         assert out["unavailable_reason"] == "timeout"
         rows = POKRepository(tool_env.engine).list_entries("p1", statuses=("active",))
-        assert [r.slug for r in rows] == ["fact-fail"]
+        assert [r.slug for r in rows] == ["reason-01-fail"]
         # ...and it is AUDITED as a heuristic admission, NOT an LLM one.
         marker_rows = _marker_rows(tool_env)
         assert len(marker_rows) == 2
@@ -881,13 +932,13 @@ class TestUnavailableJudge:
         monkeypatch.setattr(pok_tools, "judge_pok_write", _boom)
         tools = _tools(tool_env)
         out = tools[0].invoke(
-            {"slug": "fact-fail2", "body": "the body", "reason": "the invariant"}
+            {"slug": "reason-01-fail2", "body": "the body", "reason": "the invariant"}
         )
         assert out["action"] == "created"
         assert out["admission"] == "heuristic-fallback"
         # the SHADOW verdict refuses nothing (it is ADVISORY)
         shadow_verdict = pok_tools.build_heuristic_fallback_verdict(
-            slug="fact-fail2",
+            slug="reason-01-fail2",
             body="the body",
             reason="the invariant",
             unavailable_reason="timeout",
@@ -923,12 +974,12 @@ class TestHeuristicFallback:
         _install_unavailable_judge(monkeypatch, reason)
         tools = _tools(tool_env)
         out = tools[0].invoke(
-            {"slug": "fact-fb", "body": "the body", "reason": "the invariant"}
+            {"slug": "reason-01-fb", "body": "the body", "reason": "the invariant"}
         )
         # the write HAPPENED
         assert out["action"] == "created"
         active = POKRepository(tool_env.engine).list_entries("p1", statuses=("active",))
-        assert [r.slug for r in active] == ["fact-fb"]
+        assert [r.slug for r in active] == ["reason-01-fb"]
         # the envelope names the decision path AND the reason
         assert out["admission"] == "heuristic-fallback"
         assert out["unavailable_reason"] == reason
@@ -990,12 +1041,12 @@ class TestHeuristicFallback:
             _install_unavailable_judge(monkeypatch, "timeout")
             tools = _tools(tool_env)
             first = tools[0].invoke(
-                {"slug": "fb-dup", "body": "the same body", "reason": "the invariant"}
+                {"slug": "reason-01-dup", "body": "the same body", "reason": "the invariant"}
             )
             assert first["action"] == "created"
             assert fallback_counter.get("timeout") == 1
             second = tools[0].invoke(
-                {"slug": "fb-dup", "body": "the same body", "reason": "the invariant"}
+                {"slug": "reason-01-dup", "body": "the same body", "reason": "the invariant"}
             )
             assert second["action"] == "no-op"
             # the no-op reached NO gate — no second admission
@@ -1008,11 +1059,11 @@ class TestHeuristicFallback:
             # A supersede under the fallback: the prior flips superseded
             # (count-preserving) and the marker rides both rows.
             _enforce(monkeypatch, on=True)
-            prior = self._seed_active(tool_env, "fb-sup", "the OLD body")
+            prior = self._seed_active(tool_env, "reason-01-sup", "the OLD body")
             _install_unavailable_judge(monkeypatch, "timeout")
             tools = _tools(tool_env)
             out = tools[0].invoke(
-                {"slug": "fb-sup", "body": "the NEW body", "reason": "the invariant"}
+                {"slug": "reason-01-sup", "body": "the NEW body", "reason": "the invariant"}
             )
             assert out["action"] == "superseded"
             assert out["superseded_id"] == prior.id
@@ -1021,7 +1072,7 @@ class TestHeuristicFallback:
             old = repo.get(prior.id)
             assert old.status == "superseded"
             active = repo.list_entries("p1", statuses=("active",))
-            assert [r.slug for r in active] == ["fb-sup"]
+            assert [r.slug for r in active] == ["reason-01-sup"]
             assert len(_marker_rows(tool_env)) == 2
             return
 
@@ -1029,7 +1080,7 @@ class TestHeuristicFallback:
             # R-RET: the fallback carries NO rename proposal — a rename
             # stays an LLM/ASK-only act.
             verdict = pok_tools.build_heuristic_fallback_verdict(
-                slug="zzz-99-placeholder",
+                slug="reason-99-placeholder",
                 body="the body",
                 reason="the invariant",
                 unavailable_reason="timeout",
@@ -1042,7 +1093,7 @@ class TestHeuristicFallback:
             tools = _tools(tool_env)
             out = tools[0].invoke(
                 {
-                    "slug": "zzz-99-placeholder",
+                    "slug": "reason-99-placeholder",
                     "body": "the body",
                     "reason": "the invariant",
                 }
@@ -1050,7 +1101,7 @@ class TestHeuristicFallback:
             assert out["action"] == "created"
             # the write lands under the REQUESTED slug — no rename, no
             # merge target.
-            assert out["slug"] == "zzz-99-placeholder"
+            assert out["slug"] == "reason-99-placeholder"
             assert all(r.target_slug is None for r in _marker_rows(tool_env))
             return
 
@@ -1061,12 +1112,12 @@ class TestHeuristicFallback:
             _install_unavailable_judge(monkeypatch, "timeout")
             tools = _tools(tool_env)
             out = tools[0].invoke(
-                {"slug": "fb-shadow", "body": "the body", "reason": "the invariant"}
+                {"slug": "reason-01-shadow", "body": "the body", "reason": "the invariant"}
             )
             assert out["action"] == "created"
             assert out["admission"] == "heuristic-fallback"
             shadow_verdict = pok_tools.build_heuristic_fallback_verdict(
-                slug="fb-shadow",
+                slug="reason-01-shadow",
                 body="the body",
                 reason="the invariant",
                 unavailable_reason="timeout",
@@ -1096,7 +1147,7 @@ class TestHeuristicFallback:
             for i in (1, 2, 3):
                 ok = tools[0].invoke(
                     {
-                        "slug": f"fb-fam-{i:02d}-m",
+                        "slug": f"reason-{i:02d}-fam-{i}",
                         "body": f"member {i}",
                         "reason": "the invariant",
                     }
@@ -1104,7 +1155,11 @@ class TestHeuristicFallback:
                 assert ok["action"] == "created"
             before = dict(fallback_counter)
             out = tools[0].invoke(
-                {"slug": "fb-fam-04-m", "body": "the 4th", "reason": "the invariant"}
+                {
+                    "slug": "reason-04-fam-4",
+                    "body": "the 4th",
+                    "reason": "the invariant",
+                }
             )
             assert out["code"] == "pok_family_full"
             assert fallback_counter == before
@@ -1115,12 +1170,20 @@ class TestHeuristicFallback:
         _install_unavailable_judge(monkeypatch, "timeout")
         tools = _tools_with_cap(tool_env, cap=1)
         first = tools[0].invoke(
-            {"slug": "fb-cap-01", "body": "the first", "reason": "the invariant"}
+            {
+                "slug": "reason-01-cap",
+                "body": "the first",
+                "reason": "the invariant",
+            }
         )
         assert first["action"] == "created"
         before = dict(fallback_counter)
         out = tools[0].invoke(
-            {"slug": "fb-cap-02", "body": "the second", "reason": "the invariant"}
+            {
+                "slug": "reason-02-cap",
+                "body": "the second",
+                "reason": "the invariant",
+            }
         )
         assert out["code"] == "pok_active_cap"
         assert fallback_counter == before
@@ -1173,7 +1236,7 @@ class TestHeuristicFallback:
 
         with pytest.raises(POKError) as excinfo:
             pok_tools.build_heuristic_fallback_verdict(
-                slug="fact-fb",
+                slug="reason-01-fb",
                 body="two\nlines",
                 reason="the invariant",
                 unavailable_reason="timeout",
@@ -1183,7 +1246,7 @@ class TestHeuristicFallback:
 
         with pytest.raises(POKError) as excinfo:
             pok_tools.build_heuristic_fallback_verdict(
-                slug="fact-fb",
+                slug="reason-01-fb",
                 body="the body",
                 reason="  ",
                 unavailable_reason="timeout",
@@ -1200,7 +1263,7 @@ class TestHeuristicFallback:
 
         with pytest.raises(POKError) as excinfo:
             pok_tools.build_heuristic_fallback_verdict(
-                slug="fact-fb",
+                slug="reason-01-fb",
                 body="the body",
                 reason="the invariant",
                 unavailable_reason="bogus",
@@ -1212,7 +1275,7 @@ class TestHeuristicFallback:
         with pytest.raises(POKError) as excinfo:
             pok_tools.record_heuristic_fallback_decision(
                 project_id="p1",
-                slug="fact-fb",
+                slug="reason-01-fb",
                 unavailable_reason="bogus",
                 mode="enforce",
             )
@@ -1244,7 +1307,7 @@ class TestHeuristicFallback:
         before_ledger = len(_ledger(tool_env))
         before_counter = dict(fallback_counter)
         out = tools[0].invoke(
-            {"slug": "fact-fb", "body": "the body", "reason": "the invariant"}
+            {"slug": "reason-01-fb", "body": "the body", "reason": "the invariant"}
         )
         assert out["code"] == "pok_gate_unavailable_reason_invalid"
         # NO write happened
@@ -1267,7 +1330,7 @@ class TestHeuristicFallback:
         tools = _tools(tool_env)
         out = tools[0].invoke(
             {
-                "slug": "fact-near",
+                "slug": "reason-01-near",
                 "body": "the deploy gate runs first-ish",
                 "reason": "the invariant",
             }
@@ -1319,7 +1382,7 @@ class TestHeuristicFallback:
         model_alias=heuristic / rule_applied=heuristic-fallback / a FRESH
         gate_id / the marker on the explanation."""
         verdict = pok_tools.build_heuristic_fallback_verdict(
-            slug="fact-fb",
+            slug="reason-01-fb",
             body="the body",
             reason="the invariant",
             unavailable_reason="truncated",
@@ -1338,7 +1401,7 @@ class TestHeuristicFallback:
         assert len(verdict.explanation) <= 400
         # a FRESH id per call (never a replay of the judge's answer)
         other = pok_tools.build_heuristic_fallback_verdict(
-            slug="fact-fb",
+            slug="reason-01-fb",
             body="the body",
             reason="the invariant",
             unavailable_reason="truncated",
@@ -1640,7 +1703,13 @@ class TestPostGatePinnedRefusal:
         import logging
 
         _enforce(monkeypatch, on=True)
-        TestMergeLegs()._seed_target(tool_env, pinned=True)
+        # The slug carries an ADMISSIBLE family: the bypass guard runs
+        # at the gate slot, and an unmapped / family-less slug would be
+        # refused by the guard BEFORE the pinned-target refusal this
+        # node is about.
+        TestMergeLegs()._seed_target(
+            tool_env, slug="reason-01-target", pinned=True
+        )
         _install_unavailable_judge(monkeypatch, "timeout")
         tools = _tools(tool_env, agent_id="developer")
 
@@ -1654,7 +1723,7 @@ class TestPostGatePinnedRefusal:
         with caplog.at_level(logging.WARNING):
             out = tools[0].invoke(
                 {
-                    "slug": "target-01",
+                    "slug": "reason-01-target",
                     "body": "the new differing body",
                     "reason": "the invariant",
                 }
@@ -1681,3 +1750,402 @@ class TestPostGatePinnedRefusal:
         assert active_after[0].body == prior_body
         # (e) no ledger row appended for this attempt
         assert len(_ledger(tool_env)) == before_ledger
+
+
+# ── the heuristic-fallback BYPASS guard (T1–T5) ───────────────────────────
+#
+# THE DEFECT this pack pins: the deterministic fallback hard-coded
+# ``family="reason"`` and the ROUTE fired ONLY inside the reject branch
+# — so a durability-family write was admitted as a "reason" write into
+# the POK store, SILENTLY, looking like success. A mis-routed fact is
+# worse than a refused one.
+#
+# "The write was admitted" is the WRONG assertion: the legs below
+# assert WHERE the fact landed (the board / the park receipt / nowhere
+# at all) and WHAT the audit row records.
+
+
+class TestBypassGuard:
+    """T1–T5 — the family TAKEN FROM THE WRITE decides where the fact
+    belongs, and the ledger row ALONE distinguishes a correctly-routed
+    admission from a mis-routed one."""
+
+    def test_t1_a_durability_fact_lands_on_the_board_and_never_in_pok(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """T1 (the BOARD case) — the durability route FIRES: the fact is
+        ON THE BOARD and NOT in POK. BOTH sides are asserted."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["board"])
+        tools = _tools(tool_env, with_board=True, agent_id="ari")
+        out = tools[0].invoke(
+            {
+                "slug": "durability-01-episode",
+                "body": "the release ran at 14:02",
+                "reason": "the invariant",
+            }
+        )
+        assert out["action"] == "routed"
+        assert out["admission"] == "heuristic-fallback"
+        assert out["unavailable_reason"] == "timeout"
+        assert out["family"] == "durability"
+        assert out["route"] == "board_or_kv"
+        assert out["content_class"] == "episode"
+        assert out["route_fired"] is True
+        assert out["store"] == "board"
+        assert out["destination_available"] is True
+        assert out["board_item_id"]
+        assert out["parking_id"] is None
+        assert out["retained"] is True
+
+        # ── the POK side: NOTHING landed in the reasoning store ──
+        active = POKRepository(tool_env.engine).list_entries(
+            "p1", statuses=("active",)
+        )
+        assert active == []
+
+        # ── the BOARD side: the fact IS on the board ──
+        items = _board_items(tool_env)
+        assert len(items) == 1
+        assert items[0].id == out["board_item_id"]
+        assert items[0].title == "durability-01-episode"
+        assert items[0].project_id == "p1"
+        assert "the release ran at 14:02" in items[0].body_md
+        assert "the invariant" in items[0].body_md
+        tags = {t.tag for t in _board_tags(tool_env)}
+        assert "pok-route" in tags
+        assert "durability" in tags
+
+    def test_t1_an_unreachable_destination_parks_the_fact_instead_of_writing_pok(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """T1 (the PARK case) — the destination is unreachable → the
+        PARK RECEIPT carries the content and POK stays empty."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        # The agent holds no board / shared-KV grant.
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["pok"])
+        tools = _tools(tool_env, with_board=True)
+        out = tools[0].invoke(
+            {
+                "slug": "durability-01-unreachable",
+                "body": "the release ran at 14:02",
+                "reason": "the invariant",
+            }
+        )
+        assert out["action"] == "routed"
+        assert out["store"] == "park"
+        assert out["destination_available"] is False
+        assert out["board_item_id"] is None
+        assert out["parking_id"].startswith(PARKING_GATE_ID_PREFIX)
+        assert out["retained"] is True
+
+        # NOTHING in POK ...
+        active = POKRepository(tool_env.engine).list_entries(
+            "p1", statuses=("active",)
+        )
+        assert active == []
+        # ... and NOTHING on the board (the route was unreachable).
+        assert _board_items(tool_env) == []
+        # The PARK RECEIPT retains the content (never a silent drop).
+        parked = _parked_rows(tool_env)
+        assert len(parked) == 1
+        assert "ROUTED + PARKED" in (parked[0].judge_explanation or "")
+        assert "the release ran at 14:02" in (parked[0].judge_explanation or "")
+        assert parked[0].executed is False
+
+    def test_t1_an_unavailable_board_parks_the_fact_instead_of_writing_pok(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """T1 (the BOARD-UNAVAILABLE case) — no board service on the
+        manager → the PARK RECEIPT, never a POK fallback."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        # NO board_service on the manager (the manager without the
+        # board seam) — the route must still land the fact SOMEWHERE.
+        tools = _tools(tool_env, with_board=False)
+        out = tools[0].invoke(
+            {
+                "slug": "durability-01-no-board",
+                "body": "the release ran at 14:02",
+                "reason": "the invariant",
+            }
+        )
+        assert out["action"] == "routed"
+        assert out["store"] == "park"
+        assert out["board_item_id"] is None
+        assert out["parking_id"].startswith(PARKING_GATE_ID_PREFIX)
+        active = POKRepository(tool_env.engine).list_entries(
+            "p1", statuses=("active",)
+        )
+        assert active == []
+
+    def test_t2_a_family_less_slug_is_refused_and_nothing_is_written(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """T2 — a slug with NO ``-NN-`` family is REFUSED with the typed
+        code: no POK row, no admission."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools(tool_env, with_board=True)
+        out = tools[0].invoke(
+            {
+                "slug": "fact-fail",
+                "body": "the body",
+                "reason": "the invariant",
+            }
+        )
+        assert out["code"] == "pok_gate_bypass_no_family"
+        assert "admission" not in out
+        # NO POK row, NO board item, NO admission row.
+        active = POKRepository(tool_env.engine).list_entries(
+            "p1", statuses=("active",)
+        )
+        assert active == []
+        assert _board_items(tool_env) == []
+        assert _marker_rows(tool_env) == []
+
+    def test_t3_an_unmapped_family_is_refused_and_nothing_is_written(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """T3 — a family the route table does NOT map (e.g.
+        "disk-census") is REFUSED with the typed code."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools(tool_env, with_board=True)
+        out = tools[0].invoke(
+            {
+                "slug": "disk-census-03-x",
+                "body": "the body",
+                "reason": "the invariant",
+            }
+        )
+        assert out["code"] == "pok_gate_bypass_family_unmapped"
+        assert out["family"] == "disk-census"
+        assert "admission" not in out
+        active = POKRepository(tool_env.engine).list_entries(
+            "p1", statuses=("active",)
+        )
+        assert active == []
+        assert _board_items(tool_env) == []
+        assert _marker_rows(tool_env) == []
+
+    def test_t4_the_audit_row_records_the_family_taken_from_the_write(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """T4 — the slug's OWN family is recorded (``redundancy``, NOT
+        the hard-coded "reason")."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "redundancy-01-x",
+                "body": "the body",
+                "reason": "the invariant",
+            }
+        )
+        assert out["action"] == "created"
+        assert out["family"] == "redundancy"
+        rows = _marker_rows(tool_env)
+        assert len(rows) == 2
+        for row in rows:
+            assert "family=redundancy" in (row.judge_explanation or "")
+            assert "family=reason" not in (row.judge_explanation or "")
+
+    def test_t5_the_admitted_row_carries_the_route_facts_and_the_envelope_too(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """T5 (the POK case) — the admitted row AND the envelope carry
+        unavailable_reason + route + route_fired + store."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools(tool_env)
+        out = tools[0].invoke(
+            {
+                "slug": "scope-01-x",
+                "body": "the body",
+                "reason": "the invariant",
+            }
+        )
+        assert out["action"] == "created"
+        assert out["admission"] == "heuristic-fallback"
+        assert out["unavailable_reason"] == "timeout"
+        assert out["family"] == "scope"
+        assert out["route"] == "pok"
+        assert out["route_fired"] is False
+        assert out["store"] == "pok"
+        rows = _marker_rows(tool_env)
+        assert len(rows) == 2
+        for row in rows:
+            explanation = row.judge_explanation or ""
+            assert "unavailable_reason=timeout" in explanation
+            assert "family=scope" in explanation
+            assert "route=pok" in explanation
+            assert "route_fired=false" in explanation
+            assert "store=pok" in explanation
+            assert row.confidence is None
+            assert row.verdict == "ACCEPT"
+
+    def test_t5_the_routed_row_carries_the_route_facts_and_the_envelope_too(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """T5 (the ROUTED case) — the audit row AND the envelope carry
+        the route facts (``route_fired=true`` / the final store)."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["board"])
+        tools = _tools(tool_env, with_board=True, agent_id="ari")
+        out = tools[0].invoke(
+            {
+                "slug": "durability-01-audited",
+                "body": "the release ran at 14:02",
+                "reason": "the invariant",
+            }
+        )
+        assert out["route_fired"] is True
+        assert out["store"] == "board"
+        rows = _marker_rows(tool_env)
+        assert len(rows) == 1
+        row = rows[0]
+        explanation = row.judge_explanation or ""
+        assert "unavailable_reason=timeout" in explanation
+        assert "family=durability" in explanation
+        assert "route=board_or_kv" in explanation
+        assert "route_fired=true" in explanation
+        assert "store=board" in explanation
+        assert row.confidence is None
+        assert row.verdict == "ACCEPT"
+        assert row.phase == "ADMISSION"
+        assert row.candidate_slug == "durability-01-audited"
+
+    def test_the_shadow_posture_never_refuses_and_audits_honestly(
+        self, tool_env, monkeypatch
+    ) -> None:
+        """SHADOW stays ADVISORY — it refuses nothing and routes
+        nothing; the audit row says so honestly (route_fired=false /
+        store=pok)."""
+        _enforce(monkeypatch, on=False)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools(tool_env, with_board=True)
+        out = tools[0].invoke(
+            {
+                "slug": "durability-01-shadow",
+                "body": "the release ran at 14:02",
+                "reason": "the invariant",
+            }
+        )
+        assert out["action"] == "created"
+        assert out["route_fired"] is False
+        assert out["store"] == "pok"
+        assert out["family"] == "durability"
+        assert out["route"] == "board_or_kv"
+        rows = _marker_rows(tool_env)
+        assert len(rows) == 2
+        for row in rows:
+            explanation = row.judge_explanation or ""
+            assert "family=durability" in explanation
+            assert "route=board_or_kv" in explanation
+            assert "route_fired=false" in explanation
+            assert "store=pok" in explanation
+
+    def test_the_allow_list_is_derived_from_the_route_table(self) -> None:
+        """The allow-list is DERIVED (never hand-typed): it is exactly
+        the families whose content class routes back to POK."""
+        from daemon.tools.pok import CONTENT_CLASS_ROUTES, REFUSAL_FAMILY_CLASSES
+
+        expected = frozenset(
+            family
+            for family, content_class in REFUSAL_FAMILY_CLASSES.items()
+            if CONTENT_CLASS_ROUTES[content_class]["route"] == "pok"
+        )
+        assert POK_BYPASS_ADMISSIBLE_FAMILIES == expected
+        assert POK_BYPASS_ADMISSIBLE_FAMILIES == {"reason", "redundancy", "scope"}
+        # the durability family is NOT admissible — its route fires.
+        assert "durability" not in POK_BYPASS_ADMISSIBLE_FAMILIES
+
+    def test_board_kv_grant_does_not_authorize_board_landing(self, tool_env, monkeypatch) -> None:
+        """New pin (a) — an agent holding ONLY shared_meta_kv (no board
+        grant, not board-authorized) parks the routed fact: 0 board items,
+        0 POK rows, a park receipt, store="park", board_authorized False."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["shared_meta_kv"])
+        tools = _tools(tool_env, with_board=True, agent_id="developer")
+        out = tools[0].invoke(
+            {
+                "slug": "durability-01-kvonly",
+                "body": "the release ran at 14:02",
+                "reason": "the invariant",
+            }
+        )
+        assert out["action"] == "routed"
+        assert out["store"] == "park"
+        assert out["board_authorized"] is False
+        assert out["destination_available"] is False
+        assert out["board_item_id"] is None
+        assert out["parking_id"].startswith(PARKING_GATE_ID_PREFIX)
+        assert _board_items(tool_env) == []
+        active = POKRepository(tool_env.engine).list_entries("p1", statuses=("active",))
+        assert active == []
+        assert len(_parked_rows(tool_env)) == 1
+
+    def test_authorized_agent_lands_on_board(self, tool_env, monkeypatch) -> None:
+        """New pin (b) — a board-authorized agent with an explicit board
+        grant lands the fact on the board: 1 board item, board_authorized True."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["board"])
+        tools = _tools(tool_env, with_board=True, agent_id="ari")
+        out = tools[0].invoke(
+            {
+                "slug": "durability-01-auth",
+                "body": "the release ran at 14:02",
+                "reason": "the invariant",
+            }
+        )
+        assert out["store"] == "board"
+        assert out["board_authorized"] is True
+        assert out["destination_available"] is True
+        assert len(_board_items(tool_env)) == 1
+
+    def test_board_item_created_by_instance_is_never_agent_id(self, tool_env, monkeypatch) -> None:
+        """New pin (c) — created_by_instance is an instance id / system
+        token, never the agent id."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["board"])
+        tools = _tools(tool_env, with_board=True, agent_id="ari")
+        out = tools[0].invoke(
+            {
+                "slug": "durability-01-author",
+                "body": "the release ran at 14:02",
+                "reason": "the invariant",
+            }
+        )
+        assert out["store"] == "board"
+        items = _board_items(tool_env)
+        assert len(items) == 1
+        assert items[0].created_by_instance == "inst-1"
+        assert items[0].created_by_instance != "ari"
+
+    def test_shadow_unmapped_family_records_none_route(self, tool_env, monkeypatch) -> None:
+        """New pin (d) — F7: SHADOW + an unmapped family records
+        route=none / content_class=none (never the operational default)."""
+        _enforce(monkeypatch, on=False)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools(tool_env, with_board=True)
+        out = tools[0].invoke(
+            {
+                "slug": "disk-census-03-x",
+                "body": "the body",
+                "reason": "the invariant",
+            }
+        )
+        assert out["action"] == "created"
+        assert out["family"] == "disk-census"
+        assert out["route"] is None
+        assert out["content_class"] is None
+        assert out["route_fired"] is False
+        assert out["store"] == "pok"

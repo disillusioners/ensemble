@@ -307,6 +307,16 @@ def read_gate_switches(engine: Any) -> tuple[bool, bool]:
 # (and the ones inside ``_supersede`` run after it), so the service
 # stays BYTE-UNCHANGED — the whole decision path is the TOOL layer.
 #
+# THE MARKER PAYLOAD (the per-write audit carrier). The ledger has NO
+# columns for the decision path, the family, the route or the store, so
+# the ``[heuristic-fallback]`` PREFIX payload carries them: the model
+# alias, the rule that was applied, the reason the judge was
+# unavailable, the FAMILY TAKEN FROM THE WRITE (the slug's own family
+# key — NEVER a hard-coded one), the ROUTE the family maps to, whether
+# that route FIRED, and the STORE the fact actually landed in ("pok" |
+# "board" | "park"). The ledger row ALONE must distinguish a
+# correctly-routed admission from a mis-routed one.
+#
 # THE CURATOR LEDGER QUERY (how a curator finds every fallback
 # admission in the durable record — the ledger has NO model_alias /
 # rule_applied / unavailable_reason columns and gains NONE):
@@ -325,6 +335,75 @@ def read_gate_switches(engine: Any) -> tuple[bool, bool]:
 # heuristic admission.
 
 
+#: The typed codes of the heuristic-fallback BYPASS guard. The bypass
+#: is the deterministic path that decides a write the LLM judge could
+#: not; these codes name WHAT IT DID WITH THE WRITE — and each one is
+#: a refusal or a control signal that reaches the caller verbatim.
+#:
+#: * ``pok_gate_bypass_no_family`` — the slug carries NO family (no
+#:   ``-NN-`` ordinal), so the fact's home is undetermined (T2).
+#: * ``pok_gate_bypass_family_unmapped`` — the slug's family is not one
+#:   of the gate's ROUTED families, so no route names its home (T3).
+#: * ``pok_gate_bypass_route`` — the ROUTE FIRED: the control signal
+#:   that hands the write to the TOOL, which lands it on the board (or
+#:   in the park receipt). It is NOT a refusal — the write was routed,
+#:   and it NEVER lands in POK.
+#: * ``pok_gate_bypass_route_unsupported`` — the route names a
+#:   destination with NO daemon-side landing path from this tool (the
+#:   knowledge base / RAG), so the write is refused with the route, the
+#:   destination and the instruction in the envelope.
+POK_GATE_BYPASS_NO_FAMILY = "pok_gate_bypass_no_family"
+POK_GATE_BYPASS_FAMILY_UNMAPPED = "pok_gate_bypass_family_unmapped"
+POK_GATE_BYPASS_ROUTE = "pok_gate_bypass_route"
+POK_GATE_BYPASS_ROUTE_UNSUPPORTED = "pok_gate_bypass_route_unsupported"
+
+#: The refusal codes that mean "the bypass GUARD refused the write"
+#: (as opposed to a structural refusal — a bad slug, a fenced body, a
+#: missing reason — which the fallback never sees).
+POK_GATE_BYPASS_REFUSAL_CODES: frozenset[str] = frozenset({
+    POK_GATE_BYPASS_NO_FAMILY,
+    POK_GATE_BYPASS_FAMILY_UNMAPPED,
+    POK_GATE_BYPASS_ROUTE_UNSUPPORTED,
+})
+
+
+def _heuristic_fallback_marker(
+    *,
+    unavailable_reason: str,
+    family: str | None,
+    route: str | None,
+    route_fired: bool,
+    store: str,
+) -> str:
+    """The ``[heuristic-fallback]`` MARKER PAYLOAD (the audit carrier).
+
+    It names the DECISION PATH (the deterministic fallback — never an
+    LLM acceptance), the reason the judge was unavailable, the FAMILY
+    TAKEN FROM THE WRITE, the ROUTE that family maps to, whether that
+    route FIRED, and the STORE the fact actually landed in.
+
+    The ledger row ALONE must distinguish a correctly-routed admission
+    from a mis-routed one: ``store="pok"`` + ``route_fired=false`` is a
+    POK admission, ``store="board"`` / ``store="park"`` +
+    ``route_fired=true`` is a routed admission.
+    """
+    return (
+        "[%s] unavailable_reason=%s; model_alias=heuristic; "
+        "rule_applied=heuristic-fallback; family=%s; route=%s; "
+        "route_fired=%s; store=%s; the LLM judge was unavailable — "
+        "the write was decided by the deterministic admissibility checks; "
+        "confidence is NULL by design"
+        % (
+            POK_GATE_HEURISTIC_FALLBACK_MARKER,
+            unavailable_reason,
+            family or "none",
+            route or "none",
+            "true" if route_fired else "false",
+            store,
+        )
+    )
+
+
 def build_heuristic_fallback_verdict(
     *,
     slug: str,
@@ -341,6 +420,31 @@ def build_heuristic_fallback_verdict(
     the deterministic admissibility checks instead of dying. The bias is
     BOUNDED by the defensive re-verification below: the fallback never
     admits a write the mechanical fences would refuse.
+
+    THE FAMILY IS TAKEN FROM THE WRITE — the slug's OWN family key
+    (:func:`_slug_family_of`), NEVER a hard-coded one. The family
+    decides WHERE the fact belongs, and a mis-routed fact is worse than
+    a refused one:
+
+    * a family on the DERIVED allow-list
+      (:data:`POK_BYPASS_ADMISSIBLE_FAMILIES`) → the POK admission
+      (the marker records ``family`` / ``route`` /
+      ``route_fired=false`` / ``store="pok"``);
+    * a family whose route is the board / the KV → the ROUTE FIRES:
+      the write raises the typed control code
+      ``pok_gate_bypass_route`` and the TOOL lands it there — it NEVER
+      lands in POK;
+    * a family whose route has NO daemon-side landing path (the
+      knowledge base / RAG) → the typed refusal
+      ``pok_gate_bypass_route_unsupported``;
+    * a family that is NOT one of the gate's routed families → the
+      typed refusal ``pok_gate_bypass_family_unmapped``;
+    * NO family at all (a slug without the ``-NN-`` ordinal) → the
+      typed refusal ``pok_gate_bypass_no_family``.
+
+    SHADOW stays ADVISORY: it never refuses a write and never routes
+    one — the write lands in POK and the audit records that honestly
+    (``route_fired=false`` / ``store="pok"``).
 
     WHY IT IS SAFE — every structural check has ALREADY run before the
     gate slot: the scope predicate (default project / scope conflict),
@@ -390,20 +494,55 @@ def build_heuristic_fallback_verdict(
             "a reason (the operational claim) is required — state "
             "why this fact belongs in POK",
         )
-    # The marker PREFIX encodes the three facts the ledger has no
-    # columns for: the model alias, the rule that was applied and the
-    # reason the judge was unavailable. The confidence stays NULL — the
-    # judge had no opinion, and a fabricated number would be a lie.
-    explanation = (
-        f"[{POK_GATE_HEURISTIC_FALLBACK_MARKER}] "
-        "unavailable_reason=%s; model_alias=heuristic; "
-        "rule_applied=heuristic-fallback; the LLM judge was unavailable — "
-        "the write was decided by the deterministic admissibility checks; "
-        "confidence is NULL by design" % unavailable_reason
+    # The marker PREFIX encodes the facts the ledger has no columns
+    # for: the model alias, the rule that was applied, the reason the
+    # judge was unavailable, the FAMILY TAKEN FROM THE WRITE, the ROUTE
+    # that family maps to, whether the route fired, and the STORE the
+    # fact landed in. The confidence stays NULL — the judge had no
+    # opinion, and a fabricated number would be a lie.
+    family = _slug_family_of(slug_value)
+    gate_id = str(uuid.uuid4())
+    decision = bypass_decision(family, enforcement_on=enforcement_on)
+    if decision["decision"] == "refuse":
+        # The GUARD refused the write: NOTHING is written to POK and no
+        # admission is recorded. The envelope carries the family, the
+        # route, the destination and the instruction.
+        raise POKError(
+            decision["code"],
+            decision["message"],
+            family=family or "none",
+            route=decision["route"],
+            content_class=decision["content_class"],
+            destination=decision["destination"],
+            instruction=decision["instruction"],
+        )
+    if decision["decision"] == "route":
+        # THE ROUTE FIRES: the gate NEVER writes — it signals the TOOL
+        # with this typed control code, and the TOOL lands the fact on
+        # the route's destination (the board / the KV) or in the park
+        # receipt. NOTHING is written to POK.
+        raise POKError(
+            decision["code"],
+            decision["message"],
+            family=family or "none",
+            route=decision["route"],
+            content_class=decision["content_class"],
+            destination=decision["destination"],
+            instruction=decision["instruction"],
+            categories=decision["categories"],
+            unavailable_reason=unavailable_reason,
+            gate_id=gate_id,
+        )
+    explanation = _heuristic_fallback_marker(
+        unavailable_reason=unavailable_reason,
+        family=family,
+        route=decision["route"],
+        route_fired=False,
+        store="pok",
     )
     return GateVerdict(
         verdict="ACCEPT",
-        family="reason",
+        family=family or "none",
         explanation=explanation,
         confidence=None,
         model_alias="heuristic",
@@ -411,7 +550,7 @@ def build_heuristic_fallback_verdict(
         unavailable_reason=unavailable_reason,
         # A FRESH id: the fallback is its own gate event, never a
         # replay of the judge's (absent) answer.
-        gate_id=str(uuid.uuid4()),
+        gate_id=gate_id,
         # SHADOW stays advisory: the shadow posture never refuses a
         # write, and the fallback's verdict only RECORDS what the
         # deterministic checks would have decided.
@@ -425,6 +564,10 @@ def record_heuristic_fallback_decision(
     slug: str,
     unavailable_reason: str,
     mode: str,
+    family: str | None = None,
+    route: str | None = None,
+    route_fired: bool = False,
+    store: str | None = None,
 ) -> int:
     """Audit ONE heuristic-fallback DECISION (gate time).
 
@@ -433,6 +576,11 @@ def record_heuristic_fallback_decision(
     gate slot, even when a later guard (e.g. a pinned/curated
     supersede) refuses the write — so the decision is visible
     independently of whether the write committed.
+
+    The ADDITIVE fields name WHAT the fallback did with the write: the
+    FAMILY it took from the write, the ROUTE that family maps to,
+    whether the route FIRED, and the STORE the fact landed in ("pok" |
+    "board" | "park" | "none" — a refusal lands nowhere).
 
     The COUNTER is NOT incremented here: the increment moved to
     COMMIT (in ``pok_upsert``, after the write actually succeeds),
@@ -447,11 +595,16 @@ def record_heuristic_fallback_decision(
         )
     logger.warning(
         "[pok_gate] heuristic-fallback decision: unavailable_reason=%s "
-        "project=%s slug=%s mode=%s",
+        "project=%s slug=%s mode=%s family=%s route=%s route_fired=%s "
+        "store=%s",
         unavailable_reason,
         project_id,
         slug,
         mode,
+        family or "none",
+        route or "none",
+        "true" if route_fired else "false",
+        store or "none",
     )
     # Return the (unchanged) counter value for this reason — the
     # increment happens at commit time.
@@ -589,6 +742,165 @@ def route_for_family(family: str | None) -> dict[str, Any]:
     }
 
 
+#: THE BYPASS ALLOW-LIST — the families whose CONTENT CLASS routes back
+#: to POK. DERIVED from the route table (never hand-typed), so a change
+#: to the table moves the allow-list with it: a family whose class
+#: routes to the board / the KV is NOT admissible into POK under the
+#: heuristic-fallback bypass — its route fires instead.
+POK_BYPASS_ADMISSIBLE_FAMILIES: frozenset[str] = frozenset(
+    family
+    for family, content_class in REFUSAL_FAMILY_CLASSES.items()
+    if CONTENT_CLASS_ROUTES[content_class]["route"] == "pok"
+)
+
+#: The store tokens the marker payload records — WHERE a fact landed.
+POK_STORE_POK = "pok"
+POK_STORE_BOARD = "board"
+POK_STORE_PARK = "park"
+POK_STORE_NONE = "none"
+
+
+def bypass_decision(family: str | None, *, enforcement_on: bool) -> dict[str, Any]:
+    """The BYPASS decision for ONE slug family (the guard).
+
+    THE FAMILY IS TAKEN FROM THE WRITE — the slug's own family key. The
+    decision is one of:
+
+    * ``"admit"`` — the family is on the DERIVED allow-list
+      (:data:`POK_BYPASS_ADMISSIBLE_FAMILIES`): the fact is an
+      operating invariant and belongs in POK;
+    * ``"route"`` — the family's class routes to the board / the KV
+      (an episode, not an invariant): the ROUTE FIRES and the fact
+      NEVER lands in POK;
+    * ``"refuse"`` — the family is unmapped (no route names its home),
+      the slug carries no family at all, or the route names a
+      destination with no daemon-side landing path (the knowledge base
+      / RAG).
+
+    SHADOW is ADVISORY: it never refuses and never routes — the write
+    lands in POK and the audit records that honestly.
+
+    PURE: it reads no store and mutates no global state.
+    """
+    content_class = REFUSAL_FAMILY_CLASSES.get(family or "")
+    if content_class is None:
+        # An UNMAPPED family has no class and no route of its own. In
+        # SHADOW the write still lands in POK (the audit says so); in
+        # ENFORCE it is refused (a mis-routed fact is worse than a
+        # refused one).
+        base = CONTENT_CLASS_ROUTES["operational"]
+        common: dict[str, Any] = {
+            "family": family,
+            "content_class": None,
+            "route": None,  # F7: unmapped family has no route of its own
+            "destination": None,
+            "instruction": (
+                "name the fact's family in the slug (<family>-NN-<tail>) "
+                "using one of the routed families (%s), then write it "
+                "again" % ", ".join(sorted(REFUSAL_FAMILY_CLASSES))
+            ),
+            "categories": (),
+        }
+    else:
+        base = CONTENT_CLASS_ROUTES[content_class]
+        common = {
+            "family": family,
+            "content_class": content_class,
+            "route": base["route"],
+            "destination": base["destination"],
+            "instruction": _REFUSAL_FAMILY_INSTRUCTIONS.get(
+                family or "", base["instruction"]
+            ),
+            "categories": base["categories"],
+        }
+    if not enforcement_on:
+        # SHADOW: ADVISORY — the write proceeds into POK.
+        return {**common, "decision": "admit", "code": None, "message": None}
+    if family is None:
+        return {
+            **common,
+            # NO route names this write's home — the envelope says so
+            # instead of naming the operational route it never got.
+            "route": None,
+            "destination": None,
+            "decision": "refuse",
+            "code": POK_GATE_BYPASS_NO_FAMILY,
+            "message": (
+                "the write gate's deterministic fallback cannot route this "
+                "fact: the slug carries NO family (no '-NN-' ordinal), so "
+                "the fact's home is undetermined — rename the slug to a "
+                "family-ordered slug (<family>-NN-<tail>) and write it "
+                "again; nothing was written"
+            ),
+        }
+    if content_class is None:
+        return {
+            **common,
+            # NO route names this write's home (the family is unmapped).
+            "route": None,
+            "destination": None,
+            "decision": "refuse",
+            "code": POK_GATE_BYPASS_FAMILY_UNMAPPED,
+            "message": (
+                "the write gate's deterministic fallback cannot route this "
+                "fact: the slug's family %r is not one of the gate's routed "
+                "families (%s) — rename the slug to a routed family or state "
+                "the invariant under one of them; nothing was written"
+                % (family, ", ".join(sorted(REFUSAL_FAMILY_CLASSES)))
+            ),
+        }
+    route_name = common["route"]
+    if route_name == "pok":
+        return {**common, "decision": "admit", "code": None, "message": None}
+    if route_name == "board_or_kv":
+        return {
+            **common,
+            "decision": "route",
+            "code": POK_GATE_BYPASS_ROUTE,
+            "message": (
+                "the write gate's deterministic fallback ROUTED this fact to "
+                "%s (an episode, not an operating invariant) — it is NOT "
+                "admitted to POK" % common["destination"]
+            ),
+        }
+    # "rag" — the knowledge base has NO daemon-side landing path from
+    # this tool, so the write is refused with the route named.
+    return {
+        **common,
+        "decision": "refuse",
+        "code": POK_GATE_BYPASS_ROUTE_UNSUPPORTED,
+        "message": (
+            "the write gate's deterministic fallback routed this fact to %s, "
+            "which has no daemon-side landing path from this tool — %s; "
+            "nothing was written to POK"
+            % (common["destination"], common["instruction"])
+        ),
+    }
+
+
+def _routed_board_body(
+    body: str,
+    reason: str,
+    *,
+    family: str,
+    route: str,
+    unavailable_reason: str,
+) -> str:
+    """The board body of a ROUTED fact (the content + its provenance).
+
+    The board item carries the fact, the caller's operational claim and
+    a one-line provenance stamp — a human reading the board must be
+    able to see that this item was ROUTED by the write gate (not
+    written by an agent directly).
+    """
+    return (
+        "%s\n\n%s\n\n(routed by the POK write gate: family=%s, route=%s, "
+        "the LLM judge was unavailable: %s)"
+        % (body or "", reason or "", family or "none", route or "none",
+           unavailable_reason or "unknown")
+    )
+
+
 def _agent_tool_grants(agent_id: str) -> list[str] | None:
     """The agent's ``tools.allow`` list — ``None`` means UNRESTRICTED.
 
@@ -624,20 +936,32 @@ def _agent_tool_grants(agent_id: str) -> list[str] | None:
 def destination_available(agent_id: str, categories: Any) -> bool:
     """Is the named destination REACHABLE by this agent? (T9.3)
 
-    The grant-check behind the rejection envelope: a refusal that
-    names a home the caller cannot reach is a SILENT DROP unless the
-    content is parked (T9.4). The check reads the agent's
-    ``tools.allow`` grant list — an unrestricted agent (no allow
-    list) reaches everything.
+    The board category is PRIVILEGED and opt-in-only: a ``shared_meta_kv``
+    grant (or an unrestricted/empty allow list) must NEVER authorize a
+    BOARD write. When ``"board"`` is among the requested categories the
+    check requires BOTH an explicit ``"board"`` entry in the agent's
+    ``tools.allow`` list AND board authority (``_is_board_authorized``).
     """
     if not categories:
         return True
     wanted = [str(c) for c in categories]
+    if "board" in wanted:
+        # Function-local import per the fence (do not re-implement the
+        # agent set).
+        from .board_tools import _is_board_authorized
+
+        allow = _agent_tool_grants(agent_id)
+        # The empty-allow inherit universe (None) must NOT auto-grant
+        # the board — explicit ``board`` grant is the only path.
+        if allow is None:
+            return False
+        if "board" not in allow:
+            return False
+        return _is_board_authorized(agent_id)
     allow = _agent_tool_grants(agent_id)
     if allow is None:
         return True
     return any(category in allow for category in wanted)
-
 
 # ── the near-soft-max TIGHTENING read (pok-write-gate Phase 10, T10.6) ────
 
@@ -711,14 +1035,23 @@ def park_rejected_write(
     family: str | None,
     route: Mapping[str, Any],
     agent_id: str,
+    routed: bool = False,
 ) -> str | None:
-    """PARK a refused write whose destination is unreachable (T9.4).
+    """PARK a write whose destination is unreachable (T9.4).
 
     Appends the parking receipt to the ledger (the only mutator on
     that surface). Idempotent: the ``park:`` id is derived from the
     content, and the DB-level gate-chain unique index makes a replay
     a no-op (the duplicate error is swallowed — the receipt is
     already there).
+
+    ``routed=True`` is the ADDITIVE opt-in for the heuristic-fallback
+    ROUTE: the write was not REFUSED, it was ROUTED (to the board /
+    the KV) and the route's destination was unreachable — so the
+    receipt says so instead of mislabelling a routed admission as a
+    rejection. The VERDICT token stays ``REJECT``: the fact was NOT
+    admitted to POK. This is the SAME parking path, never a parallel
+    one.
 
     Returns the parking id, or ``None`` when the receipt could not be
     written (the envelope then says the write was NOT retained — the
@@ -728,12 +1061,20 @@ def park_rejected_write(
         return None
     pid = parking_id(project_id, slug, body, reason)
     excerpt = (body or "")[:PARKING_BODY_LIMIT]
-    explanation = (
-        "PARKED — the write gate refused this fact (family=%s) and its "
-        "destination (%s) is not available to this agent, so the content "
-        "is retained here instead of being dropped: %s"
-        % (family or "unknown", route.get("destination", "unknown"), excerpt)
-    )
+    if routed:
+        explanation = (
+            "ROUTED + PARKED — the write gate ROUTED this fact (family=%s) "
+            "to %s, but that destination is not available to this agent, so "
+            "the content is retained here instead of being dropped: %s"
+            % (family or "unknown", route.get("destination", "unknown"), excerpt)
+        )
+    else:
+        explanation = (
+            "PARKED — the write gate refused this fact (family=%s) and its "
+            "destination (%s) is not available to this agent, so the content "
+            "is retained here instead of being dropped: %s"
+            % (family or "unknown", route.get("destination", "unknown"), excerpt)
+        )
     try:
         POKRepository(engine).append_ledger(
             POKWriteGateLedger(
@@ -1197,20 +1538,64 @@ def create_pok_tools(
                 # write already proceeded; what changes is that the
                 # ledger now records WHAT the deterministic checks
                 # would have decided, instead of a null-verdict gap row.
+                #
+                # THE FAMILY IS TAKEN FROM THE WRITE (the slug's own
+                # family key). The BYPASS GUARD then decides WHERE the
+                # fact belongs: the allow-listed families are admitted
+                # into POK, the board/KV families are ROUTED (the fact
+                # NEVER lands in POK — the TOOL lands it), and an
+                # unmapped / family-less slug is REFUSED with a typed
+                # code. A mis-routed fact is worse than a refused one.
                 gate_state["unavailable"] = exc.reason
-                fallback_verdict = build_heuristic_fallback_verdict(
-                    slug=kwargs.get("slug") or "",
-                    body=kwargs.get("body") or "",
-                    reason=kwargs.get("reason") or "",
-                    unavailable_reason=exc.reason,
-                    enforcement_on=enforcement_on,
-                )
+                slug_value = kwargs.get("slug") or ""
+                family = _slug_family_of(slug_value)
+                decision = bypass_decision(family, enforcement_on=enforcement_on)
+                try:
+                    fallback_verdict = build_heuristic_fallback_verdict(
+                        slug=slug_value,
+                        body=kwargs.get("body") or "",
+                        reason=kwargs.get("reason") or "",
+                        unavailable_reason=exc.reason,
+                        enforcement_on=enforcement_on,
+                    )
+                except POKError as refusal:
+                    if refusal.code == POK_GATE_BYPASS_ROUTE:
+                        # THE ROUTE FIRES: the gate NEVER writes — it
+                        # signals the TOOL, which lands the fact on the
+                        # route's destination (or in the park receipt)
+                        # and records the FINAL marker payload. The
+                        # decision line rides that execution.
+                        raise
+                    if refusal.code in POK_GATE_BYPASS_REFUSAL_CODES:
+                        # A GUARD refusal: the decision is AUDITED
+                        # before it refuses (nothing was written).
+                        record_heuristic_fallback_decision(
+                            project_id=project_id,
+                            slug=slug_value,
+                            unavailable_reason=exc.reason,
+                            mode="enforce" if enforcement_on else "shadow",
+                            family=family or "none",
+                            route=refusal.details.get("route"),
+                            route_fired=False,
+                            store=POK_STORE_NONE,
+                        )
+                    raise
                 gate_state["verdict"] = fallback_verdict
+                gate_state["bypass"] = {
+                    "family": family or "none",
+                    "route": decision["route"],
+                    "route_fired": False,
+                    "store": POK_STORE_POK,
+                }
                 record_heuristic_fallback_decision(
                     project_id=project_id,
-                    slug=kwargs.get("slug") or "",
+                    slug=slug_value,
                     unavailable_reason=exc.reason,
                     mode="enforce" if enforcement_on else "shadow",
+                    family=family or "none",
+                    route=decision["route"],
+                    route_fired=False,
+                    store=POK_STORE_POK,
                 )
                 return fallback_verdict
             gate_state["verdict"] = verdict
@@ -1277,6 +1662,170 @@ def create_pok_tools(
             agent_id=captured_agent_id or "unknown",
         )
         return append_ledger_row_best_effort(engine, row)
+
+    def _execute_bypass_route(
+        *,
+        project_id: str,
+        slug: str,
+        body: str,
+        reason: str,
+        family: str,
+        route: str,
+        content_class: str,
+        destination: str,
+        categories: Any,
+        unavailable_reason: str,
+        gate_id: str,
+    ) -> dict:
+        """EXECUTE the ROUTED admission (the fact NEVER lands in POK).
+
+        The gate NEVER writes — it signals the TOOL, and the TOOL
+        lands the fact on the route's destination:
+
+        * the destination is REACHABLE (``destination_available`` reads
+          the agent's ``tools.allow`` grant list) → a board item is
+          created through the BoardService (``manager.board_service`` —
+          the SERVICE, never the LangChain tool) and the store is
+          "board";
+        * the destination is UNREACHABLE, or the board service is
+          unavailable → the content is PARKED (the same parking path
+          the refusal route uses) and the store is "park".
+
+        NEVER a silent drop and NEVER a POK fallback: the fact lands on
+        the board, or in the park receipt, or nowhere — and the audit
+        row says which.
+        """
+        reachable = destination_available(captured_agent_id, categories)
+        store = POK_STORE_PARK
+        board_item_id: str | None = None
+        parked_id: str | None = None
+        if reachable:
+            board_service = getattr(manager, "board_service", None)
+            if board_service is None:
+                logger.warning(
+                    "[POK] the board service is unavailable — the routed "
+                    "fact (slug=%s) is parked instead",
+                    slug,
+                )
+            else:
+                try:
+                    item = board_service.create_item(
+                        title=slug,
+                        body_md=_routed_board_body(
+                            body,
+                            reason,
+                            family=family,
+                            route=route,
+                            unavailable_reason=unavailable_reason,
+                        ),
+                        project_id=project_id,
+                        tags=["pok-route", "pok-heuristic-fallback", family],
+                        created_by_instance=(
+                            current_instance_id
+                            if current_instance_id
+                            else "daemon:pok-write-gate"
+                        ),
+                    )
+                    board_item_id = str((item or {}).get("id") or "") or None
+                    store = POK_STORE_BOARD
+                except Exception as exc:  # noqa: BLE001 — never a silent drop
+                    logger.warning(
+                        "[POK] the board write failed for %r (%s) — the "
+                        "routed fact is parked instead",
+                        slug,
+                        type(exc).__name__,
+                    )
+        if store != POK_STORE_BOARD:
+            parked_id = park_rejected_write(
+                engine,
+                project_id=project_id,
+                slug=slug,
+                body=body,
+                reason=reason,
+                family=family,
+                route={
+                    "route": route,
+                    "content_class": content_class,
+                    "destination": destination,
+                },
+                agent_id=captured_agent_id,
+                routed=True,
+            )
+            store = POK_STORE_PARK
+        # The AUDIT row (ADMISSION / ACCEPT / confidence NULL) carries
+        # the FINAL marker payload — the ledger row ALONE must
+        # distinguish a correctly-routed admission from a mis-routed
+        # one.
+        routed_verdict = GateVerdict(
+            verdict="ACCEPT",
+            family=family,
+            explanation=_heuristic_fallback_marker(
+                unavailable_reason=unavailable_reason,
+                family=family,
+                route=route,
+                route_fired=True,
+                store=store,
+            ),
+            confidence=None,
+            model_alias="heuristic",
+            rule_applied="heuristic-fallback",
+            unavailable_reason=unavailable_reason,
+            gate_id=gate_id,
+            advisory=False,
+        )
+        _append_verdict_row(
+            engine,
+            project_id=project_id,
+            verdict=routed_verdict,
+            reason=reason,
+            slug=slug,
+            phase="ADMISSION",
+        )
+        increment_heuristic_fallback_counter(unavailable_reason)
+        record_heuristic_fallback_decision(
+            project_id=project_id,
+            slug=slug,
+            unavailable_reason=unavailable_reason,
+            mode="enforce",
+            family=family,
+            route=route,
+            route_fired=True,
+            store=store,
+        )
+        logger.info(
+            "[POK] routed (heuristic fallback) slug=%s family=%s route=%s "
+            "store=%s project=%s by=%s",
+            slug,
+            family,
+            route,
+            store,
+            project_id,
+            captured_agent_id or "unknown",
+        )
+        return {
+            "action": "routed",
+            "admission": POK_GATE_HEURISTIC_FALLBACK_MARKER,
+            "unavailable_reason": unavailable_reason,
+            "family": family,
+            "route": route,
+            "content_class": content_class,
+            "destination": destination,
+            "route_fired": True,
+            "store": store,
+            "destination_available": reachable,
+            "board_authorized": reachable,
+            "board_item_id": board_item_id,
+            "parking_id": parked_id,
+            # NEVER a silent drop: the content is on the board or in the
+            # park receipt. ``retained=False`` means the park receipt
+            # itself could not be written — the caller is told.
+            "retained": bool(board_item_id or parked_id),
+            "gate_id": gate_id,
+            "note": (
+                "this fact was ROUTED by the write gate's deterministic "
+                "fallback — it was NOT written to POK"
+            ),
+        }
 
     def _mint_pending(
         *,
@@ -1726,8 +2275,16 @@ def create_pok_tools(
           unparsable | llm_error), the write is decided by the
           DETERMINISTIC admissibility checks instead of failing closed;
           the response then carries {"admission": "heuristic-fallback",
-          "unavailable_reason": ...} — it is NOT an LLM acceptance, and
-          the ledger records the same marker.
+          "unavailable_reason": ..., "family": ..., "route": ...,
+          "route_fired": false, "store": "pok"} — it is NOT an LLM
+          acceptance, and the ledger records the same marker.
+        - The fallback takes the FAMILY FROM THE WRITE (the slug's own
+          family key). An operating family is admitted into POK; a
+          board/KV family is ROUTED — the fact lands on the board (or
+          in the park receipt) and NEVER in POK, and the response says
+          {"action": "routed", ..., "store": "board"|"park"}; a slug
+          with no family, or an unmapped family, is refused with a
+          typed code and nothing is written.
         - Admission is refuse-never-evict: at <active_cap> active
           entries the call refuses naming the archive cure; a family's
           4th active member refuses (pok_family_full).
@@ -1850,6 +2407,25 @@ def create_pok_tools(
                     parked=bool(parked_id),
                     parking_id=parked_id,
                 )
+            if exc.code == POK_GATE_BYPASS_ROUTE:
+                # ── THE ROUTE FIRES (the heuristic-fallback bypass) ────
+                # The gate NEVER writes: it signalled the TOOL, and the
+                # TOOL lands the fact on the route's destination (the
+                # board) or in the park receipt. NOTHING was written to
+                # POK — the write was ROUTED, not admitted.
+                return _execute_bypass_route(
+                    project_id=project_id,
+                    slug=slug,
+                    body=body,
+                    reason=reason,
+                    family=exc.details.get("family") or "none",
+                    route=exc.details.get("route") or "none",
+                    content_class=exc.details.get("content_class") or "",
+                    destination=exc.details.get("destination") or "",
+                    categories=exc.details.get("categories") or (),
+                    unavailable_reason=exc.details.get("unavailable_reason") or "",
+                    gate_id=exc.details.get("gate_id") or f"gate-{uuid.uuid4()}",
+                )
             return _err(exc.code, exc.message, **exc.details)
         except POKGateUnavailable as exc:
             # SAFETY NET (it should no longer fire from the gate seam:
@@ -1907,6 +2483,11 @@ def create_pok_tools(
         # acceptance, so the envelope names the decision path and the
         # reason the judge was unavailable.
         fallback_reason = gate_state.get("unavailable")
+        # The BYPASS FACTS (family / route / route_fired / store) — the
+        # per-write audit carrier of the POK admission. A POK admission
+        # is ``route_fired=false`` / ``store="pok"``: the fact's family
+        # is on the allow-list, so the route (POK) did not fire.
+        bypass_facts = gate_state.get("bypass") or {}
         # The COUNTER moves to COMMIT: only a write that actually
         # succeeded is counted, keyed by the same unavailable_reason
         # the fallback recorded at the gate slot. A refused write
@@ -1933,6 +2514,11 @@ def create_pok_tools(
                 {
                     "admission": POK_GATE_HEURISTIC_FALLBACK_MARKER,
                     "unavailable_reason": fallback_reason,
+                    "family": bypass_facts.get("family"),
+                    "route": bypass_facts.get("route"),
+                    "content_class": bypass_facts.get("content_class"),
+                    "route_fired": bool(bypass_facts.get("route_fired", False)),
+                    "store": bypass_facts.get("store", POK_STORE_POK),
                 }
                 if fallback_reason
                 else {}
