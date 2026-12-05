@@ -7430,6 +7430,356 @@ class BlueprintConfig(EmbeddingConfig):
     )
 
 
+# ── Sonic pre-flight (2026-12-05) ─────────────────────────────────────────
+# The provider-permission gate that refuses a sonic spawn BEFORE any row
+# is written (see ``daemon/services/sonic_preflight.py`` for the contract).
+#
+# WHY THE MEMBER MAP IS CONFIG-SIDE AND OPERATOR-MAINTAINED: the proxy's
+# PUBLIC ``GET /v1/models`` returns 27 ids and is NOT scope-filtered
+# (measured 2026-12-05: three different tokens return IDENTICAL id sets),
+# a live group request carries NO member-identifying response header, and
+# the admin model-detail endpoint is OAuth/admin-gated.  The ensemble
+# therefore CANNOT enumerate live group membership — the map below is the
+# enumeration, and it is validated against the public catalog so drift
+# (STALE mapped member / UNMAPPED catalog id) is LOUD.
+#
+# ⛔ COMPLETENESS GAP (read before trusting a green verdict): a member
+# ADDED TO THE PROXY AFTER THIS MAP WAS WRITTEN IS INVISIBLE TO THE
+# CHECK.  The map is a snapshot of operator belief, NOT an authoritative
+# read.  The USER-OWNED completion of this design is a proxy-side read: a
+# read-scoped token for the admin model endpoint, or a public membership
+# endpoint.
+_SONIC_PREFLIGHT_PROVENANCE_20261114 = (
+    "DOCUMENTED topology (NOT a live store read): llm-supervisor-proxy "
+    ".agents/tester/RESULTS/2026-11-14-agentic-group-hidden-member-repro-red.md "
+    "— 'T1 fixture = live-store topology: agentic-Main (default, w10, healthy), "
+    "9router-sonnet (backup w2, 503), opendesign-flash (backup w2, 402 both "
+    "creds), agentic-go (backup w1, cred kha=429 + cred mindspath=healthy), "
+    "coding-free2 (backup w1, DISABLED — negative control, never attempted)'"
+)
+
+_SONIC_PREFLIGHT_PROVENANCE_20261205 = (
+    "Measured against the live proxy on 2026-12-05 with the ensemble's own "
+    "credential (max_tokens=128): agentic-Main -> 200 served_model=glm-5.4; "
+    "agentic-go -> 200 served_model=deepseek-v4.1-flash; coding-free -> 200 "
+    "served_model=glm-5.3-flash (the 2026-12-03 training gate did NOT "
+    "reproduce that day); quick-main -> 200; 9router-sonnet / opendesign-flash "
+    "-> 502 insufficient_balance (wallet-dead)"
+)
+
+SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP: Dict[str, Dict[str, Any]] = {
+    # ── agentic ────────────────────────────────────────────────────────
+    # alias -> group: an INFERENCE from the naming plus the observed
+    # behaviour (the proxy resolves the bare alias server-side), NOT a
+    # store read.  Labelled as such in the group note.
+    "agentic": {
+        "group": "agentic-group",
+        "default_member": "agentic-Main",
+        "enumeration_complete": True,
+        "note": (
+            "alias->group mapping is an INFERENCE from the naming plus the "
+            "observed behaviour (the proxy resolves the bare alias "
+            "server-side); it is NOT a store read. Member roles come from "
+            "the documented 2026-11-14 topology."
+        ),
+        "members": [
+            {
+                "id": "agentic-Main",
+                "default": True,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
+                "verified": "2026-11-14",
+            },
+            {
+                "id": "agentic-go",
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
+                "verified": "2026-11-14",
+            },
+            {
+                "id": "9router-sonnet",
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
+                "verified": "2026-11-14",
+            },
+            {
+                "id": "opendesign-flash",
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
+                "verified": "2026-11-14",
+            },
+            {
+                "id": "coding-free2",
+                "disabled": True,
+                "in_catalog": False,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261114,
+                "verified": "2026-11-14",
+                "note": (
+                    "DISABLED — negative control, never attempted (not in the "
+                    "public catalog either). Not routable, therefore not "
+                    "probed; re-enable it in the proxy AND re-check this map."
+                ),
+            },
+        ],
+    },
+    # ── coding ─────────────────────────────────────────────────────────
+    "coding": {
+        "group": "coding-group",
+        "default_member": "coding2",
+        "enumeration_complete": True,
+        "note": (
+            "The bare alias `coding` is the ALIAS for this group (the proxy "
+            "resolves it server-side); it is NOT a member id and is NOT "
+            "probed as one — every member below is probed individually, "
+            "which is what the worst-member rule needs. `coding-free` is "
+            "the BACKUP-ONLY poisoned row that carried the 2026-12-03 "
+            "training gate."
+        ),
+        "members": [
+            {
+                "id": "coding2",
+                "default": True,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "note": "catalog id; default of the coding family",
+            },
+            {
+                "id": "coding3",
+                "default": True,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "note": "catalog id",
+            },
+            {
+                "id": "coding4",
+                "default": True,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "note": "catalog id",
+            },
+            {
+                "id": "coding-free",
+                "provenance": (
+                    "The POISONED ROW: opencode-backed over a deprecated "
+                    "upstream; it carried the 2026-12-03 training gate "
+                    "(76 hits; instance 1c797306 agent=sonic-tester "
+                    "model=coding). BACKUP-ONLY member of the coding group — "
+                    "the group can route to it intermittently."
+                ),
+                "verified": "2026-12-03",
+                "note": "backup-only member; permission-defective on 2026-12-03",
+            },
+        ],
+    },
+    # ── quick ──────────────────────────────────────────────────────────
+    "quick": {
+        "group": "quick-group",
+        "default_member": "quick-main",
+        "enumeration_complete": False,
+        "note": (
+            "ENUMERATION INCOMPLETE — the member that carried the 2026-12-03 "
+            "training gate is NOT readable from any public surface, so the "
+            "group's full membership is UNKNOWN. The check still probes every "
+            "member it knows, and it refuses on a permission-defective member "
+            "— but it cannot claim completeness for this group."
+        ),
+        "members": [
+            {
+                "id": "quick-main",
+                "default": True,
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "note": "catalog id; default of the quick group",
+            },
+        ],
+    },
+    # ── vision ─────────────────────────────────────────────────────────
+    "vision": {
+        "group": "vision-group",
+        "default_member": "",
+        "enumeration_complete": True,
+        "note": (
+            "The default head of the vision group is NOT separately citable, "
+            "so NO member is marked default — a degraded member therefore "
+            "WARNS instead of refusing (the permission-defective rule still "
+            "refuses, on any member)."
+        ),
+        "members": [
+            {
+                "id": "vision2",
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "note": "catalog id",
+            },
+            {
+                "id": "vision-minimax",
+                "provenance": _SONIC_PREFLIGHT_PROVENANCE_20261205,
+                "verified": "2026-12-05",
+                "note": "catalog id",
+            },
+        ],
+    },
+}
+
+
+class SonicPreflightMember(BaseModel):
+    """One member row of the operator-maintained group-member map.
+
+    ``default`` marks the group's default member (a default member that
+    is not healthy REFUSES the spawn — the group cannot serve).  A member
+    marked ``disabled`` is not routable and is therefore NOT probed.
+    ``in_catalog`` marks whether the member is expected to appear in the
+    proxy's PUBLIC catalog (alias heads are not catalog ids).
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    default: bool = False
+    disabled: bool = False
+    in_catalog: bool = True
+    provenance: str = ""
+    verified: str = ""
+    note: str = ""
+
+
+class SonicPreflightGroup(BaseModel):
+    """One group row of the operator-maintained member map."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    group: str = ""
+    default_member: str | None = None
+    enumeration_complete: bool = True
+    members: list[SonicPreflightMember] = Field(default_factory=list)
+    note: str = ""
+
+
+class SonicPreflightConfig(BaseSettings):
+    """Knobs for the sonic pre-flight provider-permission gate.
+
+    Env prefix ``ENSEMBLE_SONIC_PREFLIGHT_`` (auto-covered by the
+    ``ENSEMBLE_`` prefix match in ``tests/conftest.py``).  The ENV tier
+    wins over the ``config.yaml`` tier — the precedence rule has exactly
+    ONE home (the ``settings_customise_sources`` override below), so a
+    hand-edited YAML literal can never shadow the env knob.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="ENSEMBLE_SONIC_PREFLIGHT_")
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: Any,
+        init_settings: Any,
+        env_settings: Any,
+        dotenv_settings: Any,
+        file_secret_settings: Any,
+    ) -> tuple[Any, ...]:
+        """ENV tier first, init (yaml) tier last.
+
+        The repo's ``memoir`` section already documents the hazard this
+        avoids: when a section is wired to ``config.yaml``, the yaml
+        literal would otherwise SHADOW the env knob.  Resolving the
+        precedence INSIDE the model keeps exactly one home for the rule.
+        """
+        return (env_settings, dotenv_settings, file_secret_settings, init_settings)
+
+    enabled: bool = Field(
+        default=True,
+        description=(
+            "Kill-switch for the sonic pre-flight provider-permission gate. "
+            "false => the gate is skipped entirely (NO probe). Default ON. "
+            "Env: ENSEMBLE_SONIC_PREFLIGHT_ENABLED."
+        ),
+    )
+    agents: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "sonic-leader",
+            "sonic-developer",
+            "sonic-coder",
+            "sonic-reviewer",
+            "sonic-tester",
+        ],
+        description=(
+            "The agent set the gate applies to. Every agent OUTSIDE this "
+            "set early-exits before ANY probe (the hot path stays free). "
+            "Env: ENSEMBLE_SONIC_PREFLIGHT_AGENTS (comma separated)."
+        ),
+    )
+    member_map: Dict[str, SonicPreflightGroup] = Field(
+        default_factory=lambda: {
+            alias: SonicPreflightGroup(**group)
+            for alias, group in SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP.items()
+        },
+        description=(
+            "alias -> group -> members map (the operator-maintained "
+            "enumeration). Env: ENSEMBLE_SONIC_PREFLIGHT_MEMBER_MAP (JSON)."
+        ),
+    )
+    vision_capable_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["vision"],
+        description=(
+            "Models that require the agent's `image` tool category. Env: "
+            "ENSEMBLE_SONIC_PREFLIGHT_VISION_CAPABLE_MODELS (comma separated)."
+        ),
+    )
+    probe_timeout_s: float = Field(
+        default=10.0,
+        gt=0,
+        description=(
+            "Per-member probe timeout in seconds. Env: "
+            "ENSEMBLE_SONIC_PREFLIGHT_PROBE_TIMEOUT_S."
+        ),
+    )
+    probe_max_tokens: int = Field(
+        default=128,
+        ge=128,
+        description=(
+            "Probe max_tokens. The floor is 128 and it is STRUCTURAL: at "
+            "max_tokens=8 a REASONING model returns HTTP 200 with EMPTY "
+            "content, which is a FALSE failure that would refuse HEALTHY "
+            "members. The repo's own probe (probe-primary.sh) uses 128. "
+            "Env: ENSEMBLE_SONIC_PREFLIGHT_PROBE_MAX_TOKENS."
+        ),
+    )
+    deadline_s: float = Field(
+        default=30.0,
+        gt=0,
+        description=(
+            "Overall pre-flight deadline in seconds — the check fails CLOSED "
+            "with `preflight-deadline` rather than hanging a spawn. Env: "
+            "ENSEMBLE_SONIC_PREFLIGHT_DEADLINE_S."
+        ),
+    )
+    failure_cache_ttl_s: float = Field(
+        default=60.0,
+        ge=0,
+        description=(
+            "TTL of the fail-fast NEGATIVE cache (a recent FAIL may skip a "
+            "probe; a cached PASS is NEVER a verdict). Keyed by a provider "
+            "fingerprint (base_url + member id + a short hash of the api_key) "
+            "so a provider change invalidates it. Env: "
+            "ENSEMBLE_SONIC_PREFLIGHT_FAILURE_CACHE_TTL_S."
+        ),
+    )
+    catalog_cache_ttl_s: float = Field(
+        default=300.0,
+        ge=0,
+        description=(
+            "TTL of the PUBLIC-catalog cache used ONLY for drift detection "
+            "(STALE mapped member / UNMAPPED catalog id). The catalog is "
+            "enumeration metadata, never a permission verdict — caching it "
+            "does not weaken the cold-path rule. Env: "
+            "ENSEMBLE_SONIC_PREFLIGHT_CATALOG_CACHE_TTL_S."
+        ),
+    )
+
+    @field_validator("agents", "vision_capable_models", mode="before")
+    @classmethod
+    def _split_csv(cls, value: Any) -> Any:
+        """Accept a comma-separated env value (NoDecode keeps it a string)."""
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+
 class Config(BaseSettings):
     """Main configuration class aggregating all sections."""
 
@@ -7469,6 +7819,17 @@ class Config(BaseSettings):
     # NotifyUserConfig, env prefix ENSEMBLE_NOTIFY_USER_). Peers with
     # `scheduling:` — the yaml block mirrors the field names exactly.
     notify_user: NotifyUserConfig = Field(default_factory=NotifyUserConfig)
+    # sonic-preflight (2026-12-05): the provider-permission gate that
+    # refuses a sonic spawn BEFORE any row is written (class
+    # SonicPreflightConfig, env prefix ENSEMBLE_SONIC_PREFLIGHT_). Peers
+    # with `notify_user:` — the yaml block mirrors the field names and
+    # load_config passes it through ONLY when present (the job_system /
+    # scheduling pattern), so the ENV tier stays canonical for absent
+    # keys. The ENV tier WINS over the yaml tier (resolved inside the
+    # model — one home for the precedence rule).
+    sonic_preflight: SonicPreflightConfig = Field(
+        default_factory=SonicPreflightConfig
+    )
     # engine-arc Phase 1 (Substrate, T1.6): the central polling/event
     # engine knob section (class EngineConfig, env prefix
     # ENSEMBLE_ENGINE_). Peers with `notify_user:` — the yaml block
@@ -9211,6 +9572,14 @@ def load_config(config_path: str | None = None) -> Config:
         config_dict["persistence"] = processed_config["persistence"]
     if "agents" in processed_config:
         config_dict["agents"] = processed_config["agents"]
+    # sonic-preflight (2026-12-05): the provider-permission gate section.
+    # Passed through ONLY when present (the job_system / scheduling /
+    # engine pattern) so the ENV tier stays canonical for absent keys.
+    # The ENV tier wins over this yaml tier — resolved INSIDE the model
+    # (SonicPreflightConfig.settings_customise_sources), so a hand-edited
+    # yaml literal can never shadow the env knob.
+    if "sonic_preflight" in processed_config:
+        config_dict["sonic_preflight"] = processed_config["sonic_preflight"]
 
     # Handle queue config with env var priority for discard_on_startup
     queue_config: Dict[str, Any] = {}

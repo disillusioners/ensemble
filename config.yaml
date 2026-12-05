@@ -644,6 +644,63 @@ notify_user:
   # D6 size cap — rejected BEFORE resolution/dispatch (single-chunk).
   max_chars: 2000
 
+# Sonic Pre-Flight (2026-12-05) — the provider-permission gate that
+# refuses a sonic spawn BEFORE any DB mutation / instance-row write.
+# Field names mirror daemon/config.py:SonicPreflightConfig exactly.
+# Env vars override these via the ENSEMBLE_SONIC_PREFLIGHT_* prefix and
+# WIN over this yaml tier (the precedence rule is resolved INSIDE the
+# model, so a hand-edited literal here can never shadow the env knob).
+sonic_preflight:
+  # Kill-switch. false skips the gate entirely (NO probe is made).
+  enabled: true
+  # The agent set the gate applies to. Every agent OUTSIDE this set
+  # early-exits before ANY probe — the hot path stays free.
+  agents:
+    - sonic-leader
+    - sonic-developer
+    - sonic-coder
+    - sonic-reviewer
+    - sonic-tester
+  # Models that require the agent's `image` tool category (sonic-tester
+  # has no image category, so a vision model is refused for it).
+  vision_capable_models:
+    - vision
+  # Per-member probe timeout (seconds).
+  probe_timeout_s: 10.0
+  # Probe max_tokens. The floor is 128 and it is STRUCTURAL: at
+  # max_tokens=8 a REASONING model returns HTTP 200 with EMPTY content —
+  # a false failure that would refuse HEALTHY members.
+  probe_max_tokens: 128
+  # Overall pre-flight deadline (seconds). The check fails CLOSED with
+  # `preflight-deadline` rather than hanging a spawn.
+  deadline_s: 30.0
+  # TTL of the fail-fast NEGATIVE cache. A cached PASS is NEVER a verdict;
+  # the verdict always requires a COLD probe of every member.
+  failure_cache_ttl_s: 60.0
+  # TTL of the PUBLIC-catalog cache used ONLY for drift detection
+  # (STALE mapped member / UNMAPPED catalog id). The catalog is never a
+  # permission verdict.
+  catalog_cache_ttl_s: 300.0
+  # The alias -> group -> members map (operator-maintained). The shipped
+  # default lives in daemon/config.py
+  # (SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP) — it is LONG and every row
+  # carries its provenance + verification date, so it is NOT duplicated
+  # here. Uncomment and extend to override it.
+  # ⛔ COMPLETENESS GAP: a member added to the proxy AFTER the map was
+  # written is INVISIBLE to the check. The USER-OWNED completion of this
+  # design is a proxy-side read (a read-scoped token for the admin model
+  # endpoint, or a public membership endpoint).
+  # member_map:
+  #   agentic:
+  #     group: agentic-group
+  #     default_member: agentic-Main
+  #     enumeration_complete: true
+  #     members:
+  #       - id: agentic-Main
+  #         default: true
+  #         provenance: "documented 2026-11-14 topology"
+  #         verified: "2026-11-14"
+
 # Memoir Store Settings (phase 0 — the kill-switch knob).
 # Field names mirror daemon/config.py:MemoirConfig exactly.
 # Env vars override these via the ENSEMBLE_MEMOIR_* prefix (auto-covered
