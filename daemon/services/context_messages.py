@@ -76,6 +76,10 @@ from .skill_identity_dedupe import (
     turn1_skill_dedup_enabled,
 )
 from .skill_injection_metrics import record_deactivated_served
+from .skill_lineage_head import (
+    check_injected_skill_staleness,
+    render_stale_version_marker,
+)
 from .skill_metrics_service import REPLACED_SKILLS_METADATA_KEY
 
 # Phase-2 selector lazy import keeps the module-level surface
@@ -1963,6 +1967,45 @@ async def _fetch_auto_load_skills(
     return (filtered, trackable)
 
 
+async def _stale_skill_marker(_skill: Any, manager: Any) -> str | None:
+    """Stale-version guard for ONE served auto-load skill.
+
+    HARD FENCE: this never raises and never blocks message assembly.
+    A guard failure (DB error, unparseable content, a repository that
+    does not expose the cross-scope lister) degrades to a WARNING log
+    and NO marker — no crash, no traceback spam.
+    """
+    try:
+        _skill_repo = getattr(manager, "_skill_repo", None)
+        if _skill_repo is None:
+            _clone_service = getattr(manager, "_skill_clone_service", None)
+            if _clone_service is not None:
+                _skill_repo = getattr(_clone_service, "_skill_repo", None)
+        if _skill_repo is None:
+            return None
+        _bank_repo = getattr(manager, "_skill_bank_repo", None)
+        if _bank_repo is None:
+            _clone_service = getattr(manager, "_skill_clone_service", None)
+            if _clone_service is not None:
+                _bank_repo = getattr(_clone_service, "_skill_bank_repo", None)
+        check = await asyncio.to_thread(
+            check_injected_skill_staleness,
+            skill=_skill,
+            skill_repo=_skill_repo,
+            skill_bank_repo=_bank_repo,
+        )
+        if not check.stale:
+            return None
+        return render_stale_version_marker(check)
+    except Exception as exc:
+        logger.warning(
+            "[ContextMessages] stale-skill guard failed for name=%s: %s",
+            getattr(_skill, "name", None),
+            exc,
+        )
+        return None
+
+
 async def _build_auto_load_block(
     agent_meta: Any,
     instance_id: str,
@@ -2035,6 +2078,16 @@ async def _build_auto_load_block(
             _al_id = getattr(_skill, "id", None)
             _al_label = _al_name or str(_al_id or "")
             _al_header = f"📋 **Skill: {_al_label}** (id: {_al_id})"
+            # ── STALE-VERSION GUARD — loud, additive, never blocking ─
+            # The injected body may be BEHIND the lineage head that
+            # lives in another project scope; when it is, render a
+            # VISIBLE MARKER above the body. The guard NEVER raises
+            # (DB error / unparseable content / a repo without the
+            # cross-scope lister degrades to a WARNING + no marker)
+            # and never removes/truncates/replaces the body.
+            _stale_marker = await _stale_skill_marker(_skill, manager)
+            if _stale_marker:
+                al_sections.append(_stale_marker)
             al_sections.append(f"{_al_header}\n\n{_content}")
             if _al_name:
                 al_trackable_names.append(_al_name)
