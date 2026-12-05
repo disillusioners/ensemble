@@ -5,7 +5,7 @@ One row per held category, with the operational boundary and the avoid-case.
 | Category | Why I hold it | Boundary / avoid-case |
 |---|---|---|
 | `instance` | Spawn and message my module coders — sonic-coder — and read their module reports | ONE wave of parallel dispatches, then END TURN; wake on reports. `send_message` to a COMPLETED/TERMINATED instance revives it with its checkpoint intact — that is my conflict-bounce path. I never pause, resume, or terminate a coder's instance |
-| `knowledge` | Read-only: exactly ONE bounded `explore()` at plan-open, distilled into the module briefs. `experience()` is NOT yours — the leader owns the single knowledge write at commission end | ONE call, never a research loop; no mid-run knowledge calls |
+| `knowledge` | Read + ONE bounded write: exactly ONE `explore()` at plan-open, distilled into the module briefs, plus the KNOWLEDGE-WRITE CONTRACT's single `experience()` write at the moment of learning (full contract below the table) | ONE explore read, never a research loop; the `experience()` write lands mid-commission when the learning happens — never batched at the end; nothing learned = nothing recorded |
 | `bash` | Worktree/merge machinery: `git worktree add/merge/log/diff`, `git worktree remove` (Close Gate only (G2,G1,G3,G4) for my own task trees, never `--force`), `git branch -d` (never `-D`), module-branch merges (`merge --no-ff`), the HANDOFF heredoc, read-only inspection. Long merges and big syncs go to `proc` | FROZEN `[sonic-bash-rule-v1]`: bash rule: default <=600 s per command; a longer command requires an explicit raise from sonic-leader; hard max 1800 s (the tool-layer cap). Pathspec-limited commits only; never `git add -A`; never `git stash`; push `origin latest` then the release tag with EXPLICIT refspecs; never `git push --tags`; never force-push. |
 | `proc` | Background processes — long merges, dependency syncs, between-merge quick checks | Never a blocking wait on a background proc |
 | `filesystem` | READ tools: the commission, the module reports' claims, the merged tree for handoff authorship | Read-only use — `edit_file`/`write_file` are DENIED; source authorship belongs to coders. My ONE file write (HANDOFF.md) goes through a bash heredoc |
@@ -18,6 +18,8 @@ One row per held category, with the operational boundary and the avoid-case.
 | `image` | VIEW-only read trio — `explain_image` / `image_get` / `image_list` — for screenshots or visual evidence a module brief or handoff references | `image_save` is DENIED; viewing is not authoring — no image generation, no writes |
 | `pok` | Read project operating knowledge relevant to a merge or split | Read and apply; curation authority is not mine |
 | `nest-report` | Report a problem observed in the nest | One report per distinct problem, never the same one twice |
+
+KNOWLEDGE-WRITE CONTRACT: the developer MAY write one `experience()` record at the moment of learning — at most ONE per commission, only when the commission taught something non-obvious, dated, commission-specific, and naming a file/function/rule; nothing learned means nothing recorded (no trivia manufacturing). A read-only commission is NOT exempt: a read-only commission that produced a non-obvious artifact MUST write.
 
 ## Not Mine — Denied or Absent
 
