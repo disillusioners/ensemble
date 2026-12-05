@@ -82,6 +82,18 @@ Implementation notes (disclosed):
   (``git diff --name-only 3f45cd6dd..HEAD -- agents/``) and the working-tree
   status (``git status --porcelain -- agents/``); its fence base is the
   v0.30.4 release commit (this lane's base).
+
+v1.3 contract-revision pins (AMENDMENT 2026-12-05, edits C1–C5; amendment
+record V1-3-AMENDMENT.md §3 — the ids and leg names there are FROZEN):
+A12 is REWRITTEN as the C4 grant-reversal pinned in BOTH directions (the
+KNOWLEDGE-WRITE CONTRACT required in the developer's three artifacts + the
+LEADER-KNOWLEDGE-WRITE CONTRACT in the leader's two; the three OLD
+never-experience sentences PROHIBITED), and A24 (C1 explore-retry), A25
+(C2 the CLOSED verdict vocabulary + its closed-set guard against minted
+tokens), A26 (C3 the maintenancer invocation contract), A27 (C5 the
+re-verify gate/sensitivity/receipt/leg + the §7 close-out receipt lines)
+are added.  The spec's top amend block's five frozen markers and its §11.1
+set-membership row are pinned in THAT file (SPEC_FILE).
 """
 
 from __future__ import annotations
@@ -244,7 +256,11 @@ CODER_DISCIPLINE_FILES = (
 )
 
 # ---- FROZEN developer never-experience boundary (combined spec §2.3 +
-# D-G/D-B rationale) — one pinned sentence per artifact ----
+# D-G/D-B rationale) — one pinned sentence per artifact.
+# v1.3 REVERSAL (C4, amendment 2026-12-05): these three sentences are REMOVED
+# from the prompts and are now the PROHIBITED set — A12 asserts their ABSENCE.
+# Kept named + commented so the prohibition stays legible (the v1.1
+# grant-reversal pattern: the old grant sentence becomes the counter-mutation). ----
 DEV_RULE_NEVER_EXPERIENCE = (
     "You NEVER call `experience()` — the leader owns the single knowledge "
     "write at commission end."
@@ -262,8 +278,167 @@ DEV_WORKFLOW = "agents/sonic-developer/workflow.md"
 DEV_TOOLS_NOTE = "agents/sonic-developer/tools_note.md"
 LEADER_RULE = "agents/sonic-leader/rule.md"
 LEADER_WORKFLOW = "agents/sonic-leader/workflow.md"
+REVIEWER_RULE = "agents/sonic-reviewer/rule.md"
+REVIEWER_WORKFLOW = "agents/sonic-reviewer/workflow.md"
 TESTER_RULE = "agents/sonic-tester/rule.md"
 TESTER_WORKFLOW = "agents/sonic-tester/workflow.md"
+
+# ---- FROZEN [sonic-contract-v1.3] (AMENDMENT 2026-12-05, edits C1–C5; the
+# amendment record V1-3-AMENDMENT.md §3 + the spec's amend block carry these
+# exact strings; the landed prompts are the operative authority). ----
+SPEC_FILE = ".agents/shared/planning/sonic-team/phase1-implementation-spec-v1.1.md"
+# The five frozen markers of the spec's top amend block (§3 of the amendment
+# record: "the five frozen markers in the spec's top amend block ... are what
+# the pack pins in THAT file").
+SPEC_V13_MARKERS = (
+    "EXPLORE-RETRY GATE",
+    "REVIEW VERDICT SET (v1.3)",
+    "MAINTENANCER INVOCATION CONTRACT",
+    "KNOWLEDGE-WRITE CONTRACT",
+    "RE-VERIFY GATE",
+)
+
+# C1 — EXPLORE-RETRY GATE (leader workflow §1(e); developer rule.md +
+# workflow.md §1).
+EXPLORE_RETRY_GATE = (
+    "EXPLORE-RETRY GATE: a retry after a timeout counts as ONE logical call "
+    "against the commission's mandated knowledge-call budget, not two: the "
+    "timeout is a transport failure of the ONE call, not its consumption."
+)
+EXPLORE_RETRY_CORRUPTION = (
+    "EXPLORE-RETRY GATE: the timeout consumes the call and the budget is "
+    "refilled — a retry counts as a second call."
+)
+
+# C2 — the CLOSED verdict vocabulary + its handling lines.  Every literal
+# below is verbatim from the landed prompts (leader rule 6 / workflow §3,
+# reviewer rule.md / workflow §Verdict format).
+REVIEW_VOCAB_CLOSED = (
+    "REVIEW VERDICT VOCABULARY (CLOSED): `REVIEW: PASS`, "
+    "`REVIEW: NEEDS-REVISION`, `REVIEW: FAIL`, `REVIEW: WITHDRAWN` — no "
+    "other first line is a verdict."
+)
+REVIEW_SCOPE_BLOCK = (
+    "SCOPE BLOCK: when the review's subject is a specific named defect or "
+    "claim, the verdict MUST carry a scope block stating the subject, the "
+    "file, the line, the introducing commit, the repairing commit (if any), "
+    "the trees checked, and the resulting absence."
+)
+REVIEW_NONCONTRACT_DECLARATION = (
+    "`REVIEW: APPROVE` and `REVIEW: DEFECT ABSENT` are NOT contract tokens: "
+    "they are declared non-contract, and their meaning — an affirmative "
+    "scoped absence claim — is preserved by the mandatory SCOPE BLOCK on "
+    "`REVIEW: PASS`."
+)
+LEADER_FAIL_HANDLING_LINE = (
+    "REVIEW: FAIL is the terminal kill verdict: the leader reports "
+    "`SONIC-VERDICT: FAIL` with the reviewer block attached and does NOT "
+    "re-dispatch."
+)
+LEADER_WITHDRAWN_HANDLING_LINE = (
+    "REVIEW: WITHDRAWN is a void verdict: never aggregated as PASS or "
+    "NEEDS-REVISION; the leader voids that leg and re-runs the review once "
+    "on a corrected surface with fresh instances; a second WITHDRAWN ends "
+    "the commission as `SONIC-VERDICT: FAIL`."
+)
+LEADER_MALFORMED_VERDICT_LINE = (
+    "MALFORMED VERDICT: a first line outside the closed vocabulary is a "
+    "malformed verdict — never aggregated as PASS; the leader voids that "
+    "leg, re-runs the review once on a corrected surface with fresh "
+    "instances, and records the token-minting as an anomaly."
+)
+LEADER_REVIEW_LEG_OUTCOMES_LINE = (
+    "REVIEW LEG OUTCOMES: `REVIEW: PASS` closes; `REVIEW: NEEDS-REVISION` "
+    "invites the one fix re-dispatch; `REVIEW: FAIL` is terminal "
+    "(`SONIC-VERDICT: FAIL`, no re-dispatch); `REVIEW: WITHDRAWN` and a "
+    "MALFORMED verdict void the leg and re-run the review once with fresh "
+    "instances."
+)
+# The closed set + the two DECLARED non-contract tokens.  An out-of-set
+# `REVIEW: <TOKEN>` in a reviewer artifact is a MINTED token unless the line
+# also declares it non-contract (A25's closed-set guard).
+REVIEW_CLOSED_SET = ("PASS", "NEEDS-REVISION", "FAIL", "WITHDRAWN")
+REVIEW_DECLARED_NONCONTRACT_TOKENS = ("APPROVE", "DEFECT ABSENT")
+REVIEW_TOKEN_RE = re.compile(r"REVIEW:\s*([A-Z][A-Z\- ]*[A-Z]|[A-Z])")
+# Spec §11.1 v1.3 supersession row — the set-membership literal (verbatim
+# replacement cell; a set change REQUIRES a new supersession row here).
+SPEC_SET_MEMBERSHIP_ROW = (
+    "REVIEW VERDICT SET (v1.3): `REVIEW: PASS`, `REVIEW: NEEDS-REVISION`, "
+    "`REVIEW: FAIL`, `REVIEW: WITHDRAWN` — the set is CLOSED; adding or "
+    "removing a token requires a new supersession row in this section."
+)
+
+# C3 — MAINTENANCER INVOCATION CONTRACT (leader rule 7 / workflow §5).
+MAINTENANCER_INVOCATION_CONTRACT = (
+    "MAINTENANCER INVOCATION CONTRACT: WHEN — a wedged lane, an exhausted "
+    "NEEDS-REVISION/FAIL cycle, or a phantom or unverifiable verification "
+    "surface; WHAT — repair-grade access (daemon-log forensics, controlled "
+    "DB repair, gated live-system operations) beyond the sonic loop; NOT — "
+    "the maintenancer is NOT a verdict authority, NOT a substitute for the "
+    "sonic-reviewer verdict, and it never converts a FAIL into a PASS."
+)
+
+# C4 — the REVERSED knowledge-write contract (the grant, REQUIRED) and the
+# prohibited leader-side re-assertions (the cross-module contradiction pin).
+DEV_KNOWLEDGE_WRITE_CONTRACT = (
+    "KNOWLEDGE-WRITE CONTRACT: the developer MAY write one `experience()` "
+    "record at the moment of learning — at most ONE per commission, only "
+    "when the commission taught something non-obvious, dated, "
+    "commission-specific, and naming a file/function/rule; nothing learned "
+    "means nothing recorded (no trivia manufacturing). A read-only "
+    "commission is NOT exempt: a read-only commission that produced a "
+    "non-obvious artifact MUST write."
+)
+LEADER_KNOWLEDGE_WRITE_CONTRACT = (
+    "LEADER-KNOWLEDGE-WRITE CONTRACT: the leader's write is the leader's "
+    "OWN learning — at most ONE `experience()` at commission completion, "
+    "and NO DUPLICATE WRITE: if a child lane already recorded the "
+    "commission's learning, the leader records nothing. A read-only "
+    "commission is NOT exempt — a read-only commission that produced a "
+    "non-obvious artifact MUST write, by the tier that learned it; the "
+    "leader writes when there were zero children."
+)
+# PROHIBITED in the LEADER artifacts — any clause re-asserting that the
+# developer cannot write knowledge (a future lane must not re-introduce the
+# prohibition on either side).
+LEADER_NO_DEVELOPER_WRITE_CLAUSES = (
+    "NEVER writes experience",
+    "never writes experience",
+    "only developer-side knowledge call",
+    "no other knowledge call",
+)
+
+# C5 — RE-VERIFY GATE / SENSITIVITY / RECEIPT (leader rule 12 / workflow §3)
+# + the RE-VERIFY LEG line and the §7 close-out receipt lines.
+RE_VERIFY_GATE = (
+    "RE-VERIFY GATE: a commission that used its max-1 re-dispatch CANNOT "
+    "close PASS without a FRESH reviewer instance AND a FRESH tester "
+    "instance on the new tip — max-1 is a RE-DISPATCH cap, not a re-verify "
+    "cap, and reviewer reuse is forbidden (a fresh instance, never the same "
+    "reviewer re-messaged or revived)."
+)
+RE_VERIFY_SENSITIVITY = (
+    "RE-VERIFY SENSITIVITY: the tester leg must demonstrate SENSITIVITY (a "
+    "mutant or negative control that MUST go RED) and run a POSITIVE "
+    "CONTROL — a green leg that cannot distinguish a broken system from a "
+    "working one is not a passing leg."
+)
+RE_VERIFY_RECEIPT = (
+    "RE-VERIFY RECEIPT: the close-out carries the re-verification's "
+    "identity — reviewer instance id, tester instance id, tip sha — plus "
+    "the leg's NOT-VERIFIABLES (what it could not check, volunteered rather "
+    "than silent) and an explicit statement of the re-dispatch path taken."
+)
+RE_VERIFY_LEG_LINE = (
+    "RE-VERIFY LEG: fresh reviewer instance AND fresh tester instance on "
+    "the new tip (never a reused instance)"
+)
+RE_DISPATCH_RECEIPT_LINE = "re-dispatch: <used: <verdict> | none>"
+RE_VERIFY_RECEIPT_LINE = (
+    "re-verify: reviewer=<instance-id> tester=<instance-id> tip=<sha> "
+    "not-verifiables: <list or none>"
+)
+# ---- END FROZEN [sonic-contract-v1.3] ----
 
 # ---- FROZEN [sonic-fast-path-v1] (combined spec §7 / D-E) — the gate line
 # pinned in the leader's rule.md AND workflow.md ----
@@ -543,6 +718,7 @@ def build_real_fixture(root: Path = ROOT) -> Fixture:
         TESTER_WORKFLOW,
         TESTER_RULE,
         PACKS_REGISTRY,
+        SPEC_FILE,  # v1.3: the amend-block markers + §11.1 set-membership row
         ARI_RULE,
         "agents/ari/workflow.md",
         "agents/ari/soul.md",
@@ -837,17 +1013,45 @@ def a11_ari_note(fx: Fixture) -> None:
         raise CheckFailure("A11", "## Cardinal inside Ari note")
 
 
-def a12_developer_never_experience(fx: Fixture) -> None:
-    """A12 (combined spec §2.3/D-G): the sonic-developer's THREE artifacts
-    each carry the pinned never-experience/explore-bound boundary sentence."""
-    checks = (
+def a12_knowledge_write_contract(fx: Fixture) -> None:
+    """A12 (v1.3 C4, REWRITTEN — pinned in BOTH directions): the
+    KNOWLEDGE-WRITE CONTRACT literal is REQUIRED in the developer's THREE
+    artifacts + the LEADER-KNOWLEDGE-WRITE CONTRACT in the leader's TWO
+    artifacts + the spec's KNOWLEDGE-WRITE CONTRACT marker; the three OLD
+    never-experience sentences are PROHIBITED (absent) from the developer
+    artifacts, and the leader artifacts must NOT re-assert a developer
+    knowledge prohibition (the cross-module contradiction pin)."""
+    # REQUIRED side — the v1.3 grant.
+    for rel in (DEV_RULE, DEV_WORKFLOW, DEV_TOOLS_NOTE):
+        if not _contains(fx.texts[rel], DEV_KNOWLEDGE_WRITE_CONTRACT):
+            raise CheckFailure("A12", f"KNOWLEDGE-WRITE CONTRACT literal missing in {rel}")
+    for rel in (LEADER_RULE, LEADER_WORKFLOW):
+        if not _contains(fx.texts[rel], LEADER_KNOWLEDGE_WRITE_CONTRACT):
+            raise CheckFailure(
+                "A12", f"LEADER-KNOWLEDGE-WRITE CONTRACT literal missing in {rel}")
+    if not _contains(fx.texts[SPEC_FILE], "KNOWLEDGE-WRITE CONTRACT"):
+        raise CheckFailure("A12", "spec amend block missing the KNOWLEDGE-WRITE CONTRACT marker")
+    # PROHIBITED side — the reversed v1.2 never-experience sentences.
+    prohibited = (
         (DEV_RULE, DEV_RULE_NEVER_EXPERIENCE),
         (DEV_WORKFLOW, DEV_WORKFLOW_EXPLORE_BOUND),
         (DEV_TOOLS_NOTE, DEV_TOOLSNOTE_NEVER_EXPERIENCE),
     )
-    for rel, needle in checks:
-        if not _contains(fx.texts[rel], needle):
-            raise CheckFailure("A12", f"developer never-experience boundary drift in {rel}")
+    for rel, needle in prohibited:
+        if _contains(fx.texts[rel], needle):
+            raise CheckFailure(
+                "A12",
+                f"reversed never-experience prohibition re-asserted in {rel} "
+                "(v1.3 C4 removed it — the developer MAY write one experience())")
+    # PROHIBITED in the LEADER artifacts — a clause re-asserting that the
+    # developer cannot write knowledge.
+    for rel in (LEADER_RULE, LEADER_WORKFLOW):
+        for clause in LEADER_NO_DEVELOPER_WRITE_CLAUSES:
+            if _contains(fx.texts[rel], clause):
+                raise CheckFailure(
+                    "A12",
+                    f"leader artifact re-asserts a developer knowledge "
+                    f"prohibition ({clause!r}) in {rel}")
 
 
 def a13_coder_discipline(fx: Fixture) -> None:
@@ -981,6 +1185,114 @@ def a23_pok_audience(fx: Fixture) -> None:
                 f"expected={sorted(members)}")
 
 
+def a24_explore_retry_gate(fx: Fixture) -> None:
+    """A24 (v1.3 C1): the EXPLORE-RETRY GATE literal in the developer's
+    rule.md + workflow.md and the leader's workflow.md, plus the spec's
+    marker.  A retry after a timeout is ONE logical call; the refused
+    "budget refilled" corruption is exercised by the counter-mutation leg
+    (the gate literal's exactness refuses it)."""
+    for rel in (DEV_RULE, DEV_WORKFLOW, LEADER_WORKFLOW):
+        if not _contains(fx.texts[rel], EXPLORE_RETRY_GATE):
+            raise CheckFailure("A24", f"EXPLORE-RETRY GATE literal missing in {rel}")
+    if not _contains(fx.texts[SPEC_FILE], "EXPLORE-RETRY GATE"):
+        raise CheckFailure("A24", "spec amend block missing the EXPLORE-RETRY GATE marker")
+
+
+def _a25_closed_set_guard(fx: Fixture) -> None:
+    """A25's CLOSED-SET GUARD: scan the reviewer's rule.md + workflow.md for
+    ``REVIEW: <TOKEN>`` occurrences.  Any token outside the closed four is a
+    MINTED token unless its line also declares it non-contract — a minted
+    token anywhere else FAILS the check (a reviewer must not mint a fourth
+    token by adjective)."""
+    for rel in (REVIEWER_RULE, REVIEWER_WORKFLOW):
+        for i, ln in enumerate(fx.texts[rel].splitlines(), 1):
+            for m in REVIEW_TOKEN_RE.finditer(ln):
+                token = m.group(1).strip()
+                if token in REVIEW_CLOSED_SET:
+                    continue
+                if "non-contract" in ln and token in REVIEW_DECLARED_NONCONTRACT_TOKENS:
+                    continue
+                raise CheckFailure(
+                    "A25",
+                    f"minted out-of-set verdict token {token!r} in {rel}:{i} "
+                    "(not on the non-contract declaration line — the set is CLOSED)")
+
+
+def a25_review_verdict_vocabulary(fx: Fixture) -> None:
+    """A25 (v1.3 C2): the CLOSED verdict vocabulary — required literals in
+    the reviewer's rule.md + workflow.md AND the leader's rule.md +
+    workflow.md; the SCOPE BLOCK + non-contract declaration (reviewer); the
+    leader's FAIL / WITHDRAWN / MALFORMED handling + REVIEW LEG OUTCOMES;
+    the spec's §11.1 set-membership row; plus the closed-set guard."""
+    for rel in (REVIEWER_RULE, REVIEWER_WORKFLOW, LEADER_RULE, LEADER_WORKFLOW):
+        if not _contains(fx.texts[rel], REVIEW_VOCAB_CLOSED):
+            raise CheckFailure(
+                "A25", f"REVIEW VERDICT VOCABULARY (CLOSED) literal missing in {rel}")
+    for rel in (REVIEWER_RULE, REVIEWER_WORKFLOW):
+        if not _contains(fx.texts[rel], REVIEW_SCOPE_BLOCK):
+            raise CheckFailure("A25", f"SCOPE BLOCK literal missing in {rel}")
+        if not _contains(fx.texts[rel], REVIEW_NONCONTRACT_DECLARATION):
+            raise CheckFailure("A25", f"non-contract declaration missing in {rel}")
+    for rel in (LEADER_RULE, LEADER_WORKFLOW):
+        if not _contains(fx.texts[rel], LEADER_FAIL_HANDLING_LINE):
+            raise CheckFailure("A25", f"leader FAIL-handling line missing in {rel}")
+        if not _contains(fx.texts[rel], LEADER_WITHDRAWN_HANDLING_LINE):
+            raise CheckFailure("A25", f"leader WITHDRAWN-handling line missing in {rel}")
+        if not _contains(fx.texts[rel], LEADER_MALFORMED_VERDICT_LINE):
+            raise CheckFailure("A25", f"leader MALFORMED VERDICT line missing in {rel}")
+    if not _contains(fx.texts[LEADER_WORKFLOW], LEADER_REVIEW_LEG_OUTCOMES_LINE):
+        raise CheckFailure("A25", "REVIEW LEG OUTCOMES line missing in leader workflow")
+    if not _contains(fx.texts[SPEC_FILE], SPEC_SET_MEMBERSHIP_ROW):
+        raise CheckFailure(
+            "A25", "spec §11.1 set-membership row missing or edited (the set is CLOSED)")
+    if not _contains(fx.texts[SPEC_FILE], "REVIEW VERDICT SET (v1.3)"):
+        raise CheckFailure("A25", "spec amend block missing the REVIEW VERDICT SET (v1.3) marker")
+    _a25_closed_set_guard(fx)
+
+
+def a26_maintenancer_invocation_contract(fx: Fixture) -> None:
+    """A26 (v1.3 C3): the MAINTENANCER INVOCATION CONTRACT — WHEN / WHAT /
+    NOT — in the leader's rule.md AND workflow.md, including the two named
+    claws ("NOT a verdict authority", "never converts a FAIL into a PASS"),
+    plus the spec's marker."""
+    for rel in (LEADER_RULE, LEADER_WORKFLOW):
+        if not _contains(fx.texts[rel], MAINTENANCER_INVOCATION_CONTRACT):
+            raise CheckFailure(
+                "A26", f"MAINTENANCER INVOCATION CONTRACT literal missing in {rel}")
+        if not _contains(fx.texts[rel], "NOT a verdict authority"):
+            raise CheckFailure("A26", f"'NOT a verdict authority' clause missing in {rel}")
+        if not _contains(fx.texts[rel], "never converts a FAIL into a PASS"):
+            raise CheckFailure(
+                "A26", f"'never converts a FAIL into a PASS' clause missing in {rel}")
+    if not _contains(fx.texts[SPEC_FILE], "MAINTENANCER INVOCATION CONTRACT"):
+        raise CheckFailure(
+            "A26", "spec amend block missing the MAINTENANCER INVOCATION CONTRACT marker")
+
+
+def a27_re_verify_gate(fx: Fixture) -> None:
+    """A27 (v1.3 C5): the re-verify leg is MANDATORY and OBSERVABLE — the
+    RE-VERIFY GATE / SENSITIVITY / RECEIPT literals in the leader's rule.md
+    AND workflow.md, the RE-VERIFY LEG line + the §7 close-out receipt lines
+    in the leader's workflow.md, the spec's RE-VERIFY GATE marker.  A
+    reused-reviewer wording (weakening the fresh-instance requirement) is
+    refused by the gate literal's exactness."""
+    for rel in (LEADER_RULE, LEADER_WORKFLOW):
+        if not _contains(fx.texts[rel], RE_VERIFY_GATE):
+            raise CheckFailure("A27", f"RE-VERIFY GATE literal missing in {rel}")
+        if not _contains(fx.texts[rel], RE_VERIFY_SENSITIVITY):
+            raise CheckFailure("A27", f"RE-VERIFY SENSITIVITY literal missing in {rel}")
+        if not _contains(fx.texts[rel], RE_VERIFY_RECEIPT):
+            raise CheckFailure("A27", f"RE-VERIFY RECEIPT literal missing in {rel}")
+    if not _contains(fx.texts[LEADER_WORKFLOW], RE_VERIFY_LEG_LINE):
+        raise CheckFailure("A27", "RE-VERIFY LEG line missing in leader workflow")
+    if RE_DISPATCH_RECEIPT_LINE not in fx.texts[LEADER_WORKFLOW]:
+        raise CheckFailure("A27", "§7 re-dispatch receipt line missing in leader workflow")
+    if RE_VERIFY_RECEIPT_LINE not in fx.texts[LEADER_WORKFLOW]:
+        raise CheckFailure("A27", "§7 re-verify receipt line missing in leader workflow")
+    if not _contains(fx.texts[SPEC_FILE], "RE-VERIFY GATE"):
+        raise CheckFailure("A27", "spec amend block missing the RE-VERIFY GATE marker")
+
+
 ASSERTIONS = (
     ("A1", a1_meta_parse, "meta.json parse + id==dirname x5"),
     ("A2", a2_team_members, "team_members exact sets (leader=4 sonic + giter + devops + maintenancer; developer=[coder, giter])"),
@@ -992,7 +1304,7 @@ ASSERTIONS = (
     ("A9", a9_steady_team, "steady/expert-team fence (union predicate vs 3f45cd6dd)"),
     ("A10", a10_dev_pause_handover, "developer pause on high/extremely-high + handover-suggestion line"),
     ("A11", a11_ari_note, "Ari sonic-team note heading + anchors + region hygiene"),
-    ("A12", a12_developer_never_experience, "developer never-experience boundary pinned in 3 artifacts"),
+    ("A12", a12_knowledge_write_contract, "v1.3 C4 knowledge-write contract pinned BOTH directions (required grant + prohibited never-experience sentences + leader no-duplicate)"),
     ("A13", a13_coder_discipline, "coder source-exploration + RAG-exclusion shapes + tools_note no-knowledge marker"),
     ("A14", a14_leader_fast_path, "leader fast-path gate line in rule.md + workflow.md"),
     ("A15", a15_handover_shape, "HANDOVER-REPORT first line + six fields"),
@@ -1004,6 +1316,10 @@ ASSERTIONS = (
     ("A21", a21_packs_registration, "PACKS one-line registration + tester registration contract"),
     ("A22", a22_prompt_protocol_lines, "developer planning-dir read + leader/developer/tester PACKS lines"),
     ("A23", a23_pok_audience, "POK DEFAULT_AUDIENCE_SETS includes sonic-leader/developer"),
+    ("A24", a24_explore_retry_gate, "v1.3 C1 explore-retry gate = ONE logical call (developer rule+workflow, leader workflow, spec marker)"),
+    ("A25", a25_review_verdict_vocabulary, "v1.3 C2 CLOSED verdict vocabulary + scope block + non-contract declaration + leader FAIL/WITHDRAWN/MALFORMED handling + spec §11.1 set row + closed-set guard"),
+    ("A26", a26_maintenancer_invocation_contract, "v1.3 C3 maintenancer invocation contract (leader rule+workflow, incl. NOT-a-verdict-authority + never-FAIL-into-PASS, spec marker)"),
+    ("A27", a27_re_verify_gate, "v1.3 C5 re-verify gate/sensitivity/receipt/leg + §7 receipt lines (leader rule+workflow, spec marker)"),
 )
 
 
@@ -1060,6 +1376,15 @@ def _good_leader_rule() -> str:
         "fills `override:`.\n\n"
         f"{FAST_PATH_GATE_LINE}\n\n"
         f"{PACKS_REGISTRY} is the shared pack registry — gate-verifiable = registered.\n\n"
+        f"3. {REVIEW_VOCAB_CLOSED}\n"
+        f"   {LEADER_FAIL_HANDLING_LINE}\n"
+        f"   {LEADER_WITHDRAWN_HANDLING_LINE}\n"
+        f"   {LEADER_MALFORMED_VERDICT_LINE}\n\n"
+        f"4. {MAINTENANCER_INVOCATION_CONTRACT}\n\n"
+        f"5. {LEADER_KNOWLEDGE_WRITE_CONTRACT}\n\n"
+        f"6. {RE_VERIFY_GATE}\n"
+        f"   {RE_VERIFY_SENSITIVITY}\n"
+        f"   {RE_VERIFY_RECEIPT}\n\n"
     )
 
 
@@ -1067,6 +1392,7 @@ def _good_leader_workflow() -> str:
     return (
         "# sonic-leader workflow\n\n"
         f"{FAST_PATH_GATE_LINE}\n\n"
+        f"{EXPLORE_RETRY_GATE}\n\n"
         "## Complexity handover\n\n"
         f"{LEADER_ACCEPT_SENTENCE}; {LEADER_REJECT_SENTENCE}.\n\n"
         "HANDOVER-REPORT: <task-slug>\n"
@@ -1079,6 +1405,22 @@ def _good_leader_workflow() -> str:
         f"{NO_DOWNGRADE_SENTENCE}. A proceed-under-override report carries "
         "`handover-verdict: <original complexity> — overridden by <user|ari>`.\n\n"
         f"{PACKS_REGISTRY} is the shared pack registry — gate-verifiable = registered.\n\n"
+        "## Verdict handling — the review leg\n\n"
+        f"{REVIEW_VOCAB_CLOSED}\n"
+        f"{LEADER_FAIL_HANDLING_LINE}\n"
+        f"{LEADER_WITHDRAWN_HANDLING_LINE}\n"
+        f"{LEADER_MALFORMED_VERDICT_LINE}\n"
+        f"{LEADER_REVIEW_LEG_OUTCOMES_LINE}\n\n"
+        "## The re-verify leg\n\n"
+        f"{RE_VERIFY_GATE}\n"
+        f"{RE_VERIFY_SENSITIVITY}\n"
+        f"{RE_VERIFY_RECEIPT}\n"
+        f"{RE_VERIFY_LEG_LINE}\n\n"
+        "## Final report\n\n"
+        f"{RE_DISPATCH_RECEIPT_LINE}\n"
+        f"{RE_VERIFY_RECEIPT_LINE}\n\n"
+        f"{MAINTENANCER_INVOCATION_CONTRACT}\n\n"
+        f"{LEADER_KNOWLEDGE_WRITE_CONTRACT}\n\n"
         + _good_workflow("sonic-leader", with_handoff=False)
     )
 
@@ -1086,7 +1428,8 @@ def _good_leader_workflow() -> str:
 def _good_dev_rule() -> str:
     return (
         "# Sonic Developer Rules\n\n"
-        f"{DEV_RULE_NEVER_EXPERIENCE}\n\n"
+        f"{EXPLORE_RETRY_GATE}\n\n"
+        f"{DEV_KNOWLEDGE_WRITE_CONTRACT}\n\n"
         "## Complexity assessment\n\n"
         f"Assess {COMPLEXITY_BANDS}. {DEV_PAUSE_SENTENCE}, do NOT do half-work. "
         f"Report: {DEV_HANDOVER_LINE}. {DEV_ORDER_SENTENCE}.\n\n"
@@ -1099,12 +1442,49 @@ def _good_dev_rule() -> str:
 def _good_dev_workflow() -> str:
     return (
         "# Sonic Developer Workflow\n\n"
-        f"{DEV_WORKFLOW_EXPLORE_BOUND}\n\n"
+        f"{EXPLORE_RETRY_GATE}\n\n"
+        f"{DEV_KNOWLEDGE_WRITE_CONTRACT}\n\n"
         "## Complexity verdict\n\n"
         f"Assess {COMPLEXITY_BANDS}. {DEV_PAUSE_SENTENCE} and report "
         f"{DEV_HANDOVER_LINE}. {DEV_ORDER_SENTENCE}.\n\n"
         f"Handoff lives at {PLANNING_HANDOFF_DIR_TOKEN}.\n\n"
         + _good_workflow("sonic-developer", with_handoff=True)
+    )
+
+
+def _good_reviewer_rule() -> str:
+    return (
+        "# Sonic Reviewer Rules\n\n"
+        f"{REVIEW_VOCAB_CLOSED}\n\n"
+        f"{REVIEW_SCOPE_BLOCK}\n\n"
+        f"{REVIEW_NONCONTRACT_DECLARATION}\n\n"
+        "REVIEW: PASS — the reviewed surface verified, nothing blocking.\n"
+    )
+
+
+def _good_reviewer_workflow() -> str:
+    return (
+        "# Sonic Reviewer Workflow\n\n"
+        f"{REVIEW_VOCAB_CLOSED}\n\n"
+        f"{REVIEW_SCOPE_BLOCK}\n\n"
+        f"{REVIEW_NONCONTRACT_DECLARATION}\n\n"
+        + _good_workflow("sonic-reviewer", with_handoff=True)
+    )
+
+
+def _good_spec_text() -> str:
+    return (
+        "# Phase 1 Implementation Spec (fixture)\n\n"
+        "## AMENDMENT 2026-12-05 — sonic contract revision v1.3 (C1–C5)\n\n"
+        "- **C1 — EXPLORE-RETRY GATE:** a retry after a timeout counts as ONE logical call.\n"
+        "- **C2 — REVIEW VERDICT SET (v1.3):** the reviewer verdict vocabulary becomes a "
+        "CLOSED four-token set.\n"
+        "- **C3 — MAINTENANCER INVOCATION CONTRACT:** WHEN / WHAT / NOT.\n"
+        "- **C4 — KNOWLEDGE-WRITE CONTRACT:** the developer MAY write ONE bounded "
+        "`experience()`.\n"
+        "- **C5 — RE-VERIFY GATE:** max-1 is a RE-DISPATCH cap, not a re-verify cap.\n\n"
+        "### 11.1 v1.3 supersession rows (C1–C5)\n\n"
+        f"| superseded wording | {SPEC_SET_MEMBERSHIP_ROW} |\n\n"
     )
 
 
@@ -1166,7 +1546,8 @@ def build_good_fixture() -> Fixture:
         DEV_RULE: _good_dev_rule(),
         DEV_TOOLS_NOTE: (
             "# Sonic Developer Tools\n\n"
-            f"- `knowledge` — ONE explore at plan-open. {DEV_TOOLSNOTE_NEVER_EXPERIENCE}.\n"
+            f"- `knowledge` — ONE explore at plan-open plus the write below.\n\n"
+            f"{DEV_KNOWLEDGE_WRITE_CONTRACT}\n"
         ),
         "agents/sonic-coder/workflow.md": (
             "# Sonic Coder Workflow\n\n"
@@ -1184,8 +1565,9 @@ def build_good_fixture() -> Fixture:
             "# Sonic Coder Tools\n\n"
             f"- {CODER_NO_KNOWLEDGE_MARKER} — you make NO RAG/knowledge call.\n"
         ),
-        "agents/sonic-reviewer/workflow.md": _good_workflow(
-            "sonic-reviewer", with_handoff=True),
+        "agents/sonic-reviewer/workflow.md": _good_reviewer_workflow(),
+        REVIEWER_RULE: _good_reviewer_rule(),
+        SPEC_FILE: _good_spec_text(),
         TESTER_WORKFLOW: (
             _good_workflow("sonic-tester", with_handoff=True)
             + f"\nWrite packs into the standard test tree; register in {PACKS_REGISTRY} — "
@@ -1441,20 +1823,115 @@ def _mutation_legs():
         fixture.texts[ARI_RULE] = fixture.texts[ARI_RULE].replace(
             ARI_HEADING, f"{ARI_HEADING}\n\nrouted through the Plane board.", 1)
 
-    def a12_rule_corrupt(fixture):
-        fixture.texts[DEV_RULE] = fixture.texts[DEV_RULE].replace(
-            DEV_RULE_NEVER_EXPERIENCE,
-            "You may call experience() when a module teaches something.", 1)
+    def _drop(fixture, rel, needle):
+        text = fixture.texts[rel]
+        assert needle in text, f"fixture drift: {rel} lost {needle[:40]!r}..."
+        fixture.texts[rel] = text.replace(needle, "", 1)
 
-    def a12_workflow_corrupt(fixture):
-        fixture.texts[DEV_WORKFLOW] = fixture.texts[DEV_WORKFLOW].replace(
-            DEV_WORKFLOW_EXPLORE_BOUND,
-            "The bound is soft: explore as often as the plan needs.", 1)
+    def _substitute(fixture, rel, needle, replacement):
+        text = fixture.texts[rel]
+        assert needle in text, f"fixture drift: {rel} lost {needle[:40]!r}..."
+        fixture.texts[rel] = text.replace(needle, replacement, 1)
 
-    def a12_toolsnote_corrupt(fixture):
-        fixture.texts[DEV_TOOLS_NOTE] = fixture.texts[DEV_TOOLS_NOTE].replace(
-            DEV_TOOLSNOTE_NEVER_EXPERIENCE,
-            "experience() is yours when the merge teaches something", 1)
+    # --- A12 (v1.3 C4) — the grant-reversal, pinned in BOTH directions ---
+    def a12_drop_grant_rule_md(fixture):
+        _drop(fixture, DEV_RULE, DEV_KNOWLEDGE_WRITE_CONTRACT)
+
+    def a12_drop_grant_workflow_md(fixture):
+        _drop(fixture, DEV_WORKFLOW, DEV_KNOWLEDGE_WRITE_CONTRACT)
+
+    def a12_drop_grant_tools_note(fixture):
+        _drop(fixture, DEV_TOOLS_NOTE, DEV_KNOWLEDGE_WRITE_CONTRACT)
+
+    def a12_reinstate_never_experience(fixture):
+        fixture.texts[DEV_RULE] += f"\n{DEV_RULE_NEVER_EXPERIENCE}\n"
+
+    def a12_drop_leader_no_duplicate(fixture):
+        _drop(fixture, LEADER_RULE, LEADER_KNOWLEDGE_WRITE_CONTRACT)
+
+    # --- A24 (v1.3 C1) ---
+    def a24_drop_retry_rule_md(fixture):
+        _drop(fixture, DEV_RULE, EXPLORE_RETRY_GATE)
+
+    def a24_drop_retry_workflow_md(fixture):
+        _drop(fixture, DEV_WORKFLOW, EXPLORE_RETRY_GATE)
+
+    def a24_drop_retry_leader_workflow(fixture):
+        _drop(fixture, LEADER_WORKFLOW, EXPLORE_RETRY_GATE)
+
+    def a24_corrupt_retry_budget_refill(fixture):
+        _substitute(fixture, DEV_RULE, EXPLORE_RETRY_GATE, EXPLORE_RETRY_CORRUPTION)
+
+    # --- A25 (v1.3 C2) ---
+    def a25_drop_vocab_reviewer_rule(fixture):
+        _drop(fixture, REVIEWER_RULE, REVIEW_VOCAB_CLOSED)
+
+    def a25_drop_vocab_reviewer_workflow(fixture):
+        _drop(fixture, REVIEWER_WORKFLOW, REVIEW_VOCAB_CLOSED)
+
+    def a25_drop_vocab_leader_rule(fixture):
+        _drop(fixture, LEADER_RULE, REVIEW_VOCAB_CLOSED)
+
+    def a25_drop_vocab_leader_workflow(fixture):
+        _drop(fixture, LEADER_WORKFLOW, REVIEW_VOCAB_CLOSED)
+
+    def a25_drop_scope_block(fixture):
+        _drop(fixture, REVIEWER_RULE, REVIEW_SCOPE_BLOCK)
+
+    def a25_drop_noncontract_declaration(fixture):
+        _drop(fixture, REVIEWER_RULE, REVIEW_NONCONTRACT_DECLARATION)
+
+    def a25_drop_malformed_handling(fixture):
+        _drop(fixture, LEADER_RULE, LEADER_MALFORMED_VERDICT_LINE)
+
+    def a25_drop_fail_handling(fixture):
+        _drop(fixture, LEADER_RULE, LEADER_FAIL_HANDLING_LINE)
+
+    def a25_drop_withdrawn_handling(fixture):
+        _drop(fixture, LEADER_WORKFLOW, LEADER_WITHDRAWN_HANDLING_LINE)
+
+    def a25_mint_new_token(fixture):
+        fixture.texts[REVIEWER_WORKFLOW] += (
+            "\nREVIEW: GOOD — the fix is obviously fine, ship it.\n")
+
+    def a25_drop_spec_set_row(fixture):
+        _drop(fixture, SPEC_FILE, SPEC_SET_MEMBERSHIP_ROW)
+
+    # --- A26 (v1.3 C3) ---
+    def a26_drop_invocation_contract(fixture):
+        _drop(fixture, LEADER_RULE, MAINTENANCER_INVOCATION_CONTRACT)
+
+    def a26_drop_not_a_verdict_authority(fixture):
+        _substitute(fixture, LEADER_RULE,
+                    "the maintenancer is NOT a verdict authority",
+                    "the maintenancer is a verdict authority of last resort")
+
+    def a26_drop_fail_conversion_clause(fixture):
+        _substitute(fixture, LEADER_RULE,
+                    "and it never converts a FAIL into a PASS",
+                    "and it may convert a FAIL into a PASS once the repair lands")
+
+    # --- A27 (v1.3 C5) ---
+    def a27_drop_re_verify_gate(fixture):
+        _drop(fixture, LEADER_RULE, RE_VERIFY_GATE)
+
+    def a27_allow_reviewer_reuse(fixture):
+        _substitute(fixture, LEADER_RULE,
+                    "reviewer reuse is forbidden (a fresh instance, never the "
+                    "same reviewer re-messaged or revived)",
+                    "reviewer reuse is allowed when the original reviewer "
+                    "still holds the review context")
+
+    def a27_drop_receipt_identity(fixture):
+        _drop(fixture, LEADER_WORKFLOW, RE_VERIFY_RECEIPT)
+
+    def a27_drop_sensitivity_clause(fixture):
+        _substitute(fixture, LEADER_WORKFLOW, RE_VERIFY_SENSITIVITY,
+                    "RE-VERIFY SENSITIVITY: the tester leg may reuse a "
+                    "previously green leg as its evidence.")
+
+    def a27_drop_no_redispatch_statement(fixture):
+        _drop(fixture, LEADER_WORKFLOW, RE_DISPATCH_RECEIPT_LINE)
 
     def a13_workflow_drop_s1(fixture):
         fixture.texts["agents/sonic-coder/workflow.md"] = fixture.texts[
@@ -1567,9 +2044,34 @@ def _mutation_legs():
         ("A11-heading-rename", a11_heading_rename),
         ("A11-anchor-drop", a11_anchor_drop),
         ("A11-note-plane-inject", a11_note_plane_inject),
-        ("A12-rule-corrupt", a12_rule_corrupt),
-        ("A12-workflow-corrupt", a12_workflow_corrupt),
-        ("A12-toolsnote-corrupt", a12_toolsnote_corrupt),
+        ("A12-drop-grant-rule-md", a12_drop_grant_rule_md),
+        ("A12-drop-grant-workflow-md", a12_drop_grant_workflow_md),
+        ("A12-drop-grant-tools-note", a12_drop_grant_tools_note),
+        ("A12-reinstate-never-experience", a12_reinstate_never_experience),
+        ("A12-drop-leader-no-duplicate", a12_drop_leader_no_duplicate),
+        ("A24-drop-retry-rule-md", a24_drop_retry_rule_md),
+        ("A24-drop-retry-workflow-md", a24_drop_retry_workflow_md),
+        ("A24-drop-retry-leader-workflow", a24_drop_retry_leader_workflow),
+        ("A24-corrupt-retry-budget-refill", a24_corrupt_retry_budget_refill),
+        ("A25-drop-vocab-reviewer-rule", a25_drop_vocab_reviewer_rule),
+        ("A25-drop-vocab-reviewer-workflow", a25_drop_vocab_reviewer_workflow),
+        ("A25-drop-vocab-leader-rule", a25_drop_vocab_leader_rule),
+        ("A25-drop-vocab-leader-workflow", a25_drop_vocab_leader_workflow),
+        ("A25-drop-scope-block", a25_drop_scope_block),
+        ("A25-drop-noncontract-declaration", a25_drop_noncontract_declaration),
+        ("A25-drop-malformed-handling", a25_drop_malformed_handling),
+        ("A25-drop-fail-handling", a25_drop_fail_handling),
+        ("A25-drop-withdrawn-handling", a25_drop_withdrawn_handling),
+        ("A25-mint-new-token", a25_mint_new_token),
+        ("A25-drop-spec-set-row", a25_drop_spec_set_row),
+        ("A26-drop-invocation-contract", a26_drop_invocation_contract),
+        ("A26-drop-not-a-verdict-authority", a26_drop_not_a_verdict_authority),
+        ("A26-drop-fail-conversion-clause", a26_drop_fail_conversion_clause),
+        ("A27-drop-re-verify-gate", a27_drop_re_verify_gate),
+        ("A27-allow-reviewer-reuse", a27_allow_reviewer_reuse),
+        ("A27-drop-receipt-identity", a27_drop_receipt_identity),
+        ("A27-drop-sensitivity-clause", a27_drop_sensitivity_clause),
+        ("A27-drop-no-redispatch-statement", a27_drop_no_redispatch_statement),
         ("A13-workflow-drop-s1", a13_workflow_drop_s1),
         ("A13-rule-drop-s2", a13_rule_drop_s2),
         ("A13-toolsnote-drop-marker", a13_toolsnote_drop_marker),
