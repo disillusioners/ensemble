@@ -10,6 +10,10 @@ The four REGRESSION fixtures (FIXTURE 2, 3, 4, 5) live in the sibling file
 ``tests/unit/test_disk_reclaim_regressions.py``; this file is the unit layer
 underneath them.
 
+This file also carries the OWNERSHIP VOCABULARY pins: the canonical verdict
+set, the ``NOT_APPLICABLE`` semantics, and the completeness detector that
+refuses a verdict declared in one module only.
+
 HARD RULES honoured by every fixture here:
   * No test touches /home/nea, the real repos, or the install tree.  Every
     filesystem fixture is built under ``tmp_path``.
@@ -31,6 +35,22 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "maintenance" / "disk_reclaim_eligibility.py"
+MAINTENANCE_DIR = REPO_ROOT / "scripts" / "maintenance"
+
+#: The names a sibling module may use to declare an OWNERSHIP verdict.  The
+#: canonical names, plus the bare ``NOT_APPLICABLE`` alias the sibling budget
+#: module used before the canonical verdict existed — that alias is exactly
+#: the shape the completeness pin has to see.
+OWNERSHIP_DECLARATION_NAMES = frozenset(
+    {
+        "OWNERSHIP_LIVE_LANE",
+        "OWNERSHIP_DEAD_LANE",
+        "OWNERSHIP_UNKNOWN",
+        "OWNERSHIP_NOT_OWNED",
+        "OWNERSHIP_NOT_APPLICABLE",
+        "NOT_APPLICABLE",
+    }
+)
 
 
 def _load_module():
@@ -922,3 +942,324 @@ class TestManifest:
         table = core.read_manifest_table(str(manifest))
         assert table.cr_contaminated is True
         assert table.rows[0][2] == "/tmp/a"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE OWNERSHIP VOCABULARY — canonical, closed, and completeness-pinned
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _module_level_string_constants(path: Path) -> list[tuple[str, str]]:
+    """``[(name, value)]`` for the module-scope string constants of a file.
+
+    MODULE SCOPE, not "top-level statement": a declaration inside a
+    module-level ``try:`` or ``if:`` block is still a module-scope
+    declaration (that is exactly the shape of an import-first block with a
+    local fallback).  A constant inside a FUNCTION is local — it is not a
+    second source of truth for a vocabulary — so function bodies are
+    skipped.
+    """
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError):
+        return []
+    found: list[tuple[str, str]] = []
+
+    def collect(node: ast.AST) -> None:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
+            if isinstance(node.value.value, str):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        found.append((target.id, node.value.value))
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+            and isinstance(node.target, ast.Name)
+        ):
+            found.append((node.target.id, node.value.value))
+
+    def walk(node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue  # function-local: not a module declaration
+            collect(child)
+            walk(child)
+
+    walk(tree)
+    return found
+
+
+def _ownership_vocabulary_violations(paths: list[Path]) -> list[str]:
+    """The vocabulary-completeness detector.
+
+    Two rules, and both are about the SAME failure — a specification
+    authored in two places:
+
+    1. a module may not declare an ownership verdict the canonical module
+       does not carry (a verdict added in ONE module only);
+    2. a module that redeclares a canonical NAME must give it the canonical
+       VALUE (a hand-synced copy that drifts).
+
+    The canonical module is
+    ``scripts/maintenance/disk_reclaim_eligibility.py``; this function is
+    the detector and it is exercised against a synthetic sibling, so the
+    pin is proven to be able to fail even when no sibling exists yet.
+    """
+    canonical_values = set(core.OWNERSHIP_VERDICTS)
+    canonical_names = {name: getattr(core, name) for name in core.OWNERSHIP_VERDICT_NAMES}
+    violations: list[str] = []
+    for path in paths:
+        for name, value in _module_level_string_constants(path):
+            if name not in OWNERSHIP_DECLARATION_NAMES and not name.startswith("OWNERSHIP_"):
+                continue
+            if value not in canonical_values:
+                violations.append(
+                    f"{path.name}:{name} declares ownership verdict {value!r}, "
+                    "which the canonical vocabulary does not carry"
+                )
+            elif name in canonical_names and value != canonical_names[name]:
+                violations.append(
+                    f"{path.name}:{name} = {value!r} drifts from the canonical "
+                    f"{canonical_names[name]!r}"
+                )
+    return violations
+
+
+class TestOwnershipVocabulary:
+    """The canonical ownership vocabulary: closed, exported, and pinned."""
+
+    def test_the_canonical_vocabulary_is_exactly_five_verdicts(self) -> None:
+        assert core.OWNERSHIP_VERDICTS == frozenset(
+            {
+                core.OWNERSHIP_LIVE_LANE,
+                core.OWNERSHIP_DEAD_LANE,
+                core.OWNERSHIP_UNKNOWN,
+                core.OWNERSHIP_NOT_OWNED,
+                core.OWNERSHIP_NOT_APPLICABLE,
+            }
+        )
+        assert len(core.OWNERSHIP_VERDICT_NAMES) == 5
+        assert set(core.OWNERSHIP_VERDICT_NAMES) == {
+            "OWNERSHIP_LIVE_LANE",
+            "OWNERSHIP_DEAD_LANE",
+            "OWNERSHIP_UNKNOWN",
+            "OWNERSHIP_NOT_OWNED",
+            "OWNERSHIP_NOT_APPLICABLE",
+        }
+
+    def test_the_constant_is_exported(self) -> None:
+        assert "OWNERSHIP_NOT_APPLICABLE" in core.__all__
+        assert "OWNERSHIP_VERDICTS" in core.__all__
+        assert "OWNERSHIP_VERDICT_NAMES" in core.__all__
+
+    def test_the_fifth_verdict_is_distinct_from_the_other_four(self) -> None:
+        others = {
+            core.OWNERSHIP_LIVE_LANE,
+            core.OWNERSHIP_DEAD_LANE,
+            core.OWNERSHIP_UNKNOWN,
+            core.OWNERSHIP_NOT_OWNED,
+        }
+        assert core.OWNERSHIP_NOT_APPLICABLE == "NOT_APPLICABLE"
+        assert core.OWNERSHIP_NOT_APPLICABLE not in others
+        assert len(others) == 4, "the four original verdicts must stay distinct"
+
+    def test_the_canonical_names_map_into_the_canonical_values(self) -> None:
+        for name in core.OWNERSHIP_VERDICT_NAMES:
+            assert getattr(core, name) in core.OWNERSHIP_VERDICTS
+
+    def test_the_completeness_detector_is_not_spuriously_red(self, tmp_path: Path) -> None:
+        """A sibling that agrees with the canonical vocabulary is clean."""
+        sibling = """
+OWNERSHIP_LIVE_LANE = "OWNED_BY_LIVE_LANE"
+OWNERSHIP_DEAD_LANE = "OWNED_BY_DEAD_LANE"
+OWNERSHIP_UNKNOWN = "OWNERSHIP_UNKNOWN"
+OWNERSHIP_NOT_OWNED = "NOT_OWNED"
+NOT_APPLICABLE = "NOT_APPLICABLE"
+"""
+        path = tmp_path / "sibling.py"
+        path.write_text(sibling, encoding="utf-8")
+        assert _ownership_vocabulary_violations([path]) == []
+
+    def test_the_completeness_detector_catches_a_verdict_added_in_one_module_only(
+        self, tmp_path: Path
+    ) -> None:
+        """THE pin: a sixth verdict declared ONLY in a sibling is refused."""
+        sibling = """
+OWNERSHIP_LIVE_LANE = "OWNED_BY_LIVE_LANE"
+OWNERSHIP_SHARED = "SHARED_BY_TWO_LANES"
+"""
+        path = tmp_path / "sibling.py"
+        path.write_text(sibling, encoding="utf-8")
+        violations = _ownership_vocabulary_violations([path])
+        assert violations, "a verdict declared in one module only must be caught"
+        assert any("OWNERSHIP_SHARED" in v for v in violations)
+
+    def test_the_completeness_detector_catches_a_drifted_copy(self, tmp_path: Path) -> None:
+        """A hand-synced copy that renames a verdict is caught too."""
+        sibling = """
+OWNERSHIP_LIVE_LANE = "OWNED_BY_A_LIVE_LANE"
+"""
+        path = tmp_path / "sibling.py"
+        path.write_text(sibling, encoding="utf-8")
+        violations = _ownership_vocabulary_violations([path])
+        assert violations
+        assert any("OWNERSHIP_LIVE_LANE" in v for v in violations)
+
+    def test_the_completeness_detector_catches_a_swapped_copy(self, tmp_path: Path) -> None:
+        """A copy that swaps two canonical values is caught: the name is
+        canonical, the value is not THAT name's value."""
+        sibling = """
+OWNERSHIP_LIVE_LANE = "NOT_OWNED"
+"""
+        path = tmp_path / "sibling.py"
+        path.write_text(sibling, encoding="utf-8")
+        violations = _ownership_vocabulary_violations([path])
+        assert violations
+        assert any("drifts from the canonical" in v for v in violations)
+
+    def test_no_sibling_module_declares_a_verdict_this_module_lacks(self) -> None:
+        """The live pin over the real maintenance modules.
+
+        VACUOUS on this branch (the sibling budget module has not landed
+        here); it bites once it does.  The detector itself is proven by the
+        synthetic-sibling tests above.
+        """
+        siblings = [
+            p
+            for p in sorted(MAINTENANCE_DIR.glob("*.py"))
+            if p.name != SCRIPT_PATH.name
+        ]
+        violations = _ownership_vocabulary_violations(siblings)
+        assert not violations, (
+            "the ownership vocabulary lives in ONE module:\n" + "\n".join(violations)
+        )
+
+
+class TestOwnershipNotApplicable:
+    """``NOT_APPLICABLE`` — a class with NO lane-ownership concept."""
+
+    def test_the_predicate_returns_it_when_the_class_has_no_ownership_concept(self) -> None:
+        decision = core.evaluate_lane_ownership(
+            "/var/log/journal",
+            (),
+            census_complete=True,
+            ownership_applies=False,
+        )
+        assert decision.verdict == core.OWNERSHIP_NOT_APPLICABLE
+        assert decision.not_applicable is True
+        assert decision.owned_by_live_lane is False
+
+    def test_it_is_produced_even_with_an_incomplete_census(self) -> None:
+        """The class has no ownership concept, so the census's completeness
+        is irrelevant to it — and it must never read as UNKNOWN."""
+        decision = core.evaluate_lane_ownership(
+            "/var/log/journal",
+            (),
+            census_complete=False,
+            ownership_applies=False,
+        )
+        assert decision.verdict == core.OWNERSHIP_NOT_APPLICABLE
+
+    def test_it_is_permissive_and_never_a_refusal(self) -> None:
+        """The whole point: NOT_APPLICABLE CLEARS the ownership gate."""
+        decision = core.decide_reclaim_eligibility(
+            "/var/log/journal",
+            registration=core.resolve_registration("/var/log/journal", ()),
+            liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
+            ownership=core.ownership_not_applicable(),
+            unpushed=core.UnpushedDecision(verdict=core.UNPUSHED_NONE, unpushed_commits=0),
+            clean=True,
+        )
+        assert decision.reclaimable is True
+        assert decision.verdict == core.RECLAIMABLE
+        assert decision.blockers == ()
+        assert decision.unknowns == ()
+
+    def test_it_is_not_unknown_and_not_not_owned(self) -> None:
+        """Three different statements, three different verdicts."""
+        assert core.OWNERSHIP_NOT_APPLICABLE != core.OWNERSHIP_UNKNOWN
+        assert core.OWNERSHIP_NOT_APPLICABLE != core.OWNERSHIP_NOT_OWNED
+        assert core.OWNERSHIP_UNKNOWN != core.OWNERSHIP_NOT_OWNED
+
+    def test_the_canonical_helper_builds_the_verdict(self) -> None:
+        decision = core.ownership_not_applicable()
+        assert decision.verdict == core.OWNERSHIP_NOT_APPLICABLE
+        assert decision.not_applicable is True
+
+    def test_a_live_lane_still_wins_over_a_not_applicable_declaration(self) -> None:
+        """THE JANITOR RULE: "the owner's lifecycle is the tap".
+
+        An owner lane's live worktrees stay protected REGARDLESS of class
+        match, so NOT_APPLICABLE can never override a live claim.  This is
+        the Emperor's rule and it is load-bearing.
+        """
+        decision = core.evaluate_lane_ownership(
+            "/home/nea/ensemble-src-wt-live",
+            [
+                core.LaneOwnership(
+                    lane_id="live-lane",
+                    worktree_paths=("/home/nea/ensemble-src-wt-live",),
+                    owner_state=core.LIVENESS_ALIVE,
+                )
+            ],
+            ownership_applies=False,
+        )
+        assert decision.verdict == core.OWNERSHIP_LIVE_LANE
+        assert decision.not_applicable is False
+
+    def test_a_live_lane_still_blocks_the_assembly_under_a_not_applicable_class(self) -> None:
+        decision = core.decide_reclaim_eligibility(
+            "/home/nea/ensemble-src-wt-live",
+            registration=core.resolve_registration("/home/nea/ensemble-src-wt-live", ()),
+            liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
+            ownership=core.evaluate_lane_ownership(
+                "/home/nea/ensemble-src-wt-live",
+                [
+                    core.LaneOwnership(
+                        lane_id="live-lane",
+                        worktree_paths=("/home/nea/ensemble-src-wt-live",),
+                        owner_state=core.LIVENESS_ALIVE,
+                    )
+                ],
+                ownership_applies=False,
+            ),
+            unpushed=core.UnpushedDecision(verdict=core.UNPUSHED_NONE, unpushed_commits=0),
+            clean=True,
+        )
+        assert decision.reclaimable is False
+        assert any(b.startswith("ownership:") for b in decision.blockers)
+
+    def test_the_four_original_verdicts_are_unchanged(self) -> None:
+        """The default (``ownership_applies=True``) keeps the four verdicts
+        exactly as they were."""
+        live = core.evaluate_lane_ownership(
+            "/t",
+            [
+                core.LaneOwnership(
+                    lane_id="l", worktree_paths=("/t",), owner_state=core.LIVENESS_ALIVE
+                )
+            ],
+        )
+        assert live.verdict == core.OWNERSHIP_LIVE_LANE
+        dead = core.evaluate_lane_ownership(
+            "/t",
+            [
+                core.LaneOwnership(
+                    lane_id="l", worktree_paths=("/t",), owner_state=core.LIVENESS_DEAD
+                )
+            ],
+            census_complete=True,
+        )
+        assert dead.verdict == core.OWNERSHIP_DEAD_LANE
+        unknown = core.evaluate_lane_ownership(
+            "/t",
+            [
+                core.LaneOwnership(
+                    lane_id="l", worktree_paths=("/t",), owner_state=core.LIVENESS_UNKNOWN
+                )
+            ],
+        )
+        assert unknown.verdict == core.OWNERSHIP_UNKNOWN
+        not_owned = core.evaluate_lane_ownership("/t", [], census_complete=True)
+        assert not_owned.verdict == core.OWNERSHIP_NOT_OWNED

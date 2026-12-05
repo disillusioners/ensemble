@@ -63,6 +63,13 @@ FIXTURE 5 — PATH NAMES MUST BE RESOLVED, NOT GUESSED.
 
 THE HOUSE RULES THIS CORE ENCODES
 ---------------------------------
+* This module is the CANONICAL source of the OWNERSHIP VERDICT VOCABULARY
+  (``OWNED_BY_LIVE_LANE`` / ``OWNED_BY_DEAD_LANE`` / ``OWNERSHIP_UNKNOWN`` /
+  ``NOT_OWNED`` / ``NOT_APPLICABLE``).  A specification authored in two places
+  is a specification that drifts — the shape this commission has already been
+  bitten by twice — so every sibling IMPORTS these five from here, and the
+  completeness pin in ``tests/unit/test_disk_reclaim_eligibility.py`` refuses
+  a sibling that declares one of its own.
 * A registered worktree is NEVER removed by a class rule alone.  The
   registration fence is not weakened here: this core REFUSES anything the
   fence would refuse, and adds the gates the fence does not carry.
@@ -127,6 +134,9 @@ __all__ = [
     "OWNERSHIP_DEAD_LANE",
     "OWNERSHIP_UNKNOWN",
     "OWNERSHIP_NOT_OWNED",
+    "OWNERSHIP_NOT_APPLICABLE",
+    "OWNERSHIP_VERDICTS",
+    "OWNERSHIP_VERDICT_NAMES",
     "UNPUSHED_NONE",
     "UNPUSHED_PRESENT",
     "UNPUSHED_UNKNOWN",
@@ -159,6 +169,7 @@ __all__ = [
     "evaluate_liveness",
     "evaluate_recorded_pid",
     "evaluate_lane_ownership",
+    "ownership_not_applicable",
     "lane_ownerships_from_kv_rows",
     "census_read_is_complete",
     "evaluate_unpushed_commits",
@@ -202,10 +213,85 @@ LIVENESS_ALIVE = "ALIVE"
 LIVENESS_DEAD = "DEAD"
 LIVENESS_UNKNOWN = "UNKNOWN"
 
+# ── THE OWNERSHIP VOCABULARY (canonical — ONE source of truth) ──────────────
+# WHY this block is canonical: the ownership verdict is a SPECIFICATION, and
+# a specification authored in two places is a specification that drifts.  This
+# commission has already been bitten twice by exactly that shape (the
+# budget-table drift and the velocity-constant drift), so the ownership
+# vocabulary lives HERE, in the module that owns the ownership GATE, and every
+# sibling IMPORTS it.  A sibling that redeclares a verdict locally has created
+# a second source of truth; the completeness pin in
+# tests/unit/test_disk_reclaim_eligibility.py refuses that.
+#
+# THE FIVE VERDICTS:
+#   OWNED_BY_LIVE_LANE  — a LIVE lane owns the candidate.  A REFUSAL.
+#   OWNED_BY_DEAD_LANE  — a lane that owned the candidate is CLOSED and the
+#                         ownership census read SUCCEEDED.  Permissive.
+#   OWNERSHIP_UNKNOWN   — ownership could NOT be determined.  A REFUSAL
+#                         (fail closed: a lane we cannot see is a lane we
+#                         must not sweep).
+#   NOT_OWNED           — the census read succeeded and NO lane claims the
+#                         candidate.  Permissive.
+#   NOT_APPLICABLE      — THE CLASS HAS NO LANE-OWNERSHIP CONCEPT AT ALL.
+#                         Permissive, and EXPLICITLY CLEARED.
+
 OWNERSHIP_LIVE_LANE = "OWNED_BY_LIVE_LANE"
 OWNERSHIP_DEAD_LANE = "OWNED_BY_DEAD_LANE"
 OWNERSHIP_UNKNOWN = "OWNERSHIP_UNKNOWN"
 OWNERSHIP_NOT_OWNED = "NOT_OWNED"
+
+#: ``OWNERSHIP_NOT_APPLICABLE`` — the class has NO lane-ownership concept.
+#:
+#: WHAT IT MEANS, EXACTLY: the candidate belongs to a class that no lane can
+#: own and no lane can be waiting on — a system path (the journald vacuum, a
+#: user cache) whose lifetime is not a lane's lifecycle.  Asking "does a live
+#: lane own this?" is not merely unanswered, it is INAPPLICABLE: there is no
+#: such question for this class.
+#:
+#: WHAT IT DOES NOT MEAN — and this is the part that is easy to get wrong:
+#:   * It is NOT "unknown".  ``OWNERSHIP_UNKNOWN`` means "we could not tell",
+#:     and it REFUSES; NOT_APPLICABLE means "the question does not apply", and
+#:     it CLEARS.  Never treat NOT_APPLICABLE as a refusal.
+#:   * It is NOT "not owned".  ``OWNERSHIP_NOT_OWNED`` is a POSITIVE reading
+#:     of a completed census: we looked, and nobody claims it.  NOT_APPLICABLE
+#:     says the lookup was never meaningful for this class.
+#:   * It is NOT a licence.  NOT_APPLICABLE clears the OWNERSHIP GATE only.
+#:     Every other gate — the registration fence, liveness, the per-tree
+#:     unpushed count, cleanliness — still applies, unchanged.
+#:
+#: WHERE IT IS PRODUCED: the class table knows which classes have no
+#: lane-ownership concept; the ownership PREDICATE cannot infer it.  So the
+#: CALLER declares it (``evaluate_lane_ownership(..., ownership_applies=False)``
+#: or :func:`ownership_not_applicable`), and this module supplies the
+#: canonical VERDICT so that no module hand-writes the string.
+#:
+#: THE ONE VETO: a LIVE lane claim still wins.  "The owner's lifecycle is
+#: the tap" — an owner lane's live worktrees stay protected REGARDLESS of
+#: class match, so NOT_APPLICABLE can never override a live claim.
+OWNERSHIP_NOT_APPLICABLE = "NOT_APPLICABLE"
+
+#: The canonical ownership vocabulary — the CLOSED set of verdict VALUES.
+#: A sibling may not introduce a verdict outside this set.
+OWNERSHIP_VERDICTS: frozenset[str] = frozenset(
+    {
+        OWNERSHIP_LIVE_LANE,
+        OWNERSHIP_DEAD_LANE,
+        OWNERSHIP_UNKNOWN,
+        OWNERSHIP_NOT_OWNED,
+        OWNERSHIP_NOT_APPLICABLE,
+    }
+)
+
+#: The canonical ownership vocabulary — the CLOSED set of verdict NAMES.
+#: The completeness pin compares a sibling's declared names against this, so
+#: a rename or a hand-synced copy is caught rather than merged.
+OWNERSHIP_VERDICT_NAMES: tuple[str, ...] = (
+    "OWNERSHIP_LIVE_LANE",
+    "OWNERSHIP_DEAD_LANE",
+    "OWNERSHIP_UNKNOWN",
+    "OWNERSHIP_NOT_OWNED",
+    "OWNERSHIP_NOT_APPLICABLE",
+)
 
 UNPUSHED_NONE = "NO_UNPUSHED_COMMITS"
 UNPUSHED_PRESENT = "UNPUSHED_COMMITS_PRESENT"
@@ -391,7 +477,15 @@ class LaneOwnership:
 
 @dataclass(frozen=True)
 class OwnershipDecision:
-    """Whether a live lane owns the candidate."""
+    """Whether a live lane owns the candidate.
+
+    The verdict is one of the FIVE canonical ownership verdicts (see the
+    vocabulary block above): ``OWNED_BY_LIVE_LANE`` (a refusal),
+    ``OWNED_BY_DEAD_LANE`` / ``NOT_OWNED`` (permissive), ``OWNERSHIP_UNKNOWN``
+    (a refusal — fail closed), and ``NOT_APPLICABLE`` (the class has no
+    lane-ownership concept: permissive, explicitly cleared, and never a
+    refusal).
+    """
 
     verdict: str
     lane_id: str | None = None
@@ -401,6 +495,15 @@ class OwnershipDecision:
     @property
     def owned_by_live_lane(self) -> bool:
         return self.verdict == OWNERSHIP_LIVE_LANE
+
+    @property
+    def not_applicable(self) -> bool:
+        """True when the class has NO lane-ownership concept.
+
+        Permissive: this verdict CLEARS the ownership gate.  It is never a
+        refusal, and it is never "unknown".
+        """
+        return self.verdict == OWNERSHIP_NOT_APPLICABLE
 
 
 @dataclass(frozen=True)
@@ -990,6 +1093,7 @@ def evaluate_lane_ownership(
     ownerships: Sequence[LaneOwnership],
     *,
     census_complete: bool = False,
+    ownership_applies: bool = True,
 ) -> OwnershipDecision:
     """Decide whether a LIVE lane owns the candidate.
 
@@ -1008,6 +1112,28 @@ def evaluate_lane_ownership(
     ``{}`` for your own partition, liveness + the 48h filter are the only
     real protection for other lanes' trees".  So an incomplete census yields
     UNKNOWN, which REFUSES; only a complete census may report NOT_OWNED.
+
+    ``ownership_applies`` says whether the candidate's CLASS has a
+    lane-ownership concept at all.  It defaults to True (the four original
+    verdicts, unchanged).  When the caller sets it False — a system path no
+    lane owns, e.g. the journald vacuum or a user cache — the verdict is
+    ``OWNERSHIP_NOT_APPLICABLE``: the lookup is INAPPLICABLE, not unknown,
+    so the ownership gate does NOT block and the class is explicitly CLEARED
+    of the ownership question.
+
+    THE ORDER OF THE VERDICTS (the one thing a reader must not get wrong):
+
+    1. a LIVE lane claim wins over EVERYTHING — "the owner's lifecycle is
+       the tap": an owner lane's live worktrees stay protected regardless of
+       class match, so NOT_APPLICABLE can never override a live claim;
+    2. ``ownership_applies=False`` yields NOT_APPLICABLE — permissive, never
+       a refusal;
+    3. an owner whose state cannot be established is UNKNOWN, and UNKNOWN
+       refuses — a lane we cannot see is a lane we must not sweep;
+    4. a CLOSED lane releases the tree, but only when the census read
+       SUCCEEDED (an incomplete read may simply not carry the row of ANOTHER
+       live lane that owns the same path);
+    5. a complete census with no claim is NOT_OWNED.
 
     An owner whose state cannot be established is UNKNOWN, and UNKNOWN
     refuses — a lane we cannot see is a lane we must not sweep.
@@ -1034,6 +1160,8 @@ def evaluate_lane_ownership(
         if not hits:
             continue
         if ownership.owner_state == LIVENESS_ALIVE:
+            # (1) A LIVE lane claim wins over everything, including a
+            # not-applicable declaration.
             return OwnershipDecision(
                 verdict=OWNERSHIP_LIVE_LANE,
                 lane_id=ownership.lane_id,
@@ -1050,6 +1178,16 @@ def evaluate_lane_ownership(
             matched_lane = ownership.lane_id
             matched_paths = tuple(hits)
 
+    if not ownership_applies:
+        # (2) The class has no lane-ownership concept: the lookup is
+        # inapplicable, so the ownership gate does not block.  This is NOT
+        # "unknown" (which refuses) and NOT "not owned" (a positive reading
+        # of a completed census).
+        return OwnershipDecision(
+            verdict=OWNERSHIP_NOT_APPLICABLE,
+            reason="class_has_no_lane_ownership_concept",
+            matched_paths=matched_paths,
+        )
     if state == OWNERSHIP_UNKNOWN:
         return OwnershipDecision(
             verdict=OWNERSHIP_UNKNOWN,
@@ -1083,6 +1221,24 @@ def evaluate_lane_ownership(
         verdict=OWNERSHIP_NOT_OWNED,
         reason="no_lane_claims_candidate",
     )
+
+
+def ownership_not_applicable(
+    reason: str = "class_has_no_lane_ownership_concept",
+) -> OwnershipDecision:
+    """Build the canonical ``OWNERSHIP_NOT_APPLICABLE`` verdict.
+
+    WHY this exists: the CLASS TABLE knows which classes have no
+    lane-ownership concept (the journald vacuum, a user cache) — the
+    ownership predicate cannot infer it, so the CALLER declares it.  This
+    function is the canonical CONSTRUCTION, so a caller never hand-writes
+    the verdict string and never invents a sixth one.
+
+    The caller may equally call
+    ``evaluate_lane_ownership(candidate, ownerships, ownership_applies=False)``,
+    which produces the same verdict after the live-lane veto.
+    """
+    return OwnershipDecision(verdict=OWNERSHIP_NOT_APPLICABLE, reason=reason)
 
 
 def census_read_is_complete(rows: Mapping[str, Mapping[str, object]]) -> bool:
@@ -1311,6 +1467,12 @@ def decide_reclaim_eligibility(
     always carries its reason, and an UNKNOWN leg is reported SEPARATELY
     from a positive refusal — "we could not tell" must never be readable as
     "it is fine".
+
+    The ownership leg has three shapes: a LIVE lane REFUSES, an UNKNOWN
+    ownership refuses, and ``OWNERSHIP_NOT_APPLICABLE`` (the class has no
+    lane-ownership concept) does NOT block — it is permissive, and it is not
+    "unknown".  It clears the ownership gate ONLY: every other gate still
+    applies, unchanged.
     """
     blockers: list[str] = []
     unknowns: list[str] = []
@@ -1342,6 +1504,11 @@ def decide_reclaim_eligibility(
         )
     elif ownership.verdict == OWNERSHIP_UNKNOWN:
         unknowns.append("ownership:unknown")
+    elif ownership.verdict == OWNERSHIP_NOT_APPLICABLE:
+        # The class has no lane-ownership concept: the ownership gate does
+        # NOT block.  This is permissive, never a refusal — and it is NOT
+        # "unknown", which refuses.
+        notes.append(f"ownership:{OWNERSHIP_NOT_APPLICABLE}:{ownership.reason}")
     elif ownership.verdict == OWNERSHIP_DEAD_LANE:
         notes.append(f"ownership:dead_lane:{ownership.lane_id or 'unknown-lane'}")
 
