@@ -173,6 +173,50 @@ class TestVerdictParser:
         with pytest.raises(POKGateUnavailable):
             parse_verdict_payload(_judge_payload(family="vibes"))
 
+    def test_a_null_family_accept_parses_and_carries_none(self) -> None:
+        """The judge's non-REJECT answers carry ``"family": null`` — a
+        COMPLETE answer. It must NOT be discarded as unparsable (the
+        measured live defect: three COMPLETE JSON answers, all with a
+        null family, all thrown away)."""
+        parsed = parse_verdict_payload(_judge_payload(family=None))
+        assert parsed["verdict"] == "ACCEPT"
+        assert parsed["family"] is None
+
+    def test_a_null_family_ask_parses_and_carries_none(self) -> None:
+        parsed = parse_verdict_payload(
+            _judge_payload(verdict="ASK", family=None)
+        )
+        assert parsed["verdict"] == "ASK"
+        assert parsed["family"] is None
+
+    def test_a_null_family_merge_parses_and_carries_none(self) -> None:
+        parsed = parse_verdict_payload(
+            _judge_payload(verdict="MERGE", family=None)
+        )
+        assert parsed["verdict"] == "MERGE"
+        assert parsed["family"] is None
+
+    def test_a_reject_without_a_family_is_unparsable(self) -> None:
+        """A rejection MUST name its routing home (R5) — a familyless
+        rejection is a contract violation, not a verdict."""
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            parse_verdict_payload(
+                _judge_payload(verdict="REJECT", family=None)
+            )
+        assert excinfo.value.reason == "unparsable"
+
+    def test_an_explicit_family_outside_the_closed_set_stays_unparsable(
+        self,
+    ) -> None:
+        """An EXPLICIT family outside the closed set is a violation for
+        EVERY verdict — never a silent default, never a borrowed one."""
+        for verdict in GATE_VERDICTS:
+            with pytest.raises(POKGateUnavailable) as excinfo:
+                parse_verdict_payload(
+                    _judge_payload(verdict=verdict, family="vibes")
+                )
+            assert excinfo.value.reason == "unparsable", verdict
+
     def test_the_confidence_is_clamped(self) -> None:
         parsed = parse_verdict_payload(_judge_payload(confidence=7.5))
         assert parsed["confidence"] == 1.0
@@ -2044,7 +2088,11 @@ class TestJudgeCompletionCap:
         caplog.clear()
         with caplog.at_level(logging.WARNING):
             high = get_gate_max_tokens()
-        assert high == MAX_GATE_MAX_TOKENS == 8192
+        # The clamp sits ABOVE the default (32768 = 4× 8192) so the
+        # one-shot escalation can still grow the cap — with the clamp
+        # equal to the default the escalation was dead by construction.
+        assert high == MAX_GATE_MAX_TOKENS == 32768
+        assert MAX_GATE_MAX_TOKENS > DEFAULT_GATE_MAX_TOKENS
         assert any(r.levelno >= logging.WARNING for r in caplog.records)
 
         os.environ.pop("POK_GATE_MAX_TOKENS", None)
@@ -2078,8 +2126,14 @@ class TestJudgeCompletionCap:
         self, monkeypatch, caplog
     ) -> None:
         # A well-formed-length JSON payload that violates the contract:
-        # family is null (the known violation). finish_reason="stop".
-        bad_payload = '{"verdict": "ACCEPT", "family": null, "explanation": "x", "confidence": 0.9}'
+        # a REJECT with a null family — a rejection MUST name its
+        # routing home (R5). finish_reason="stop".
+        #
+        # (The pin used to be a null-family ACCEPT. That answer is
+        # COMPLETE — the judge answers "family": null on every
+        # non-REJECT verdict — so the parser no longer discards it;
+        # the family is required for a REJECT only.)
+        bad_payload = '{"verdict": "REJECT", "family": null, "explanation": "x", "confidence": 0.9}'
         state = {
             "content": bad_payload,
             "finish_reason": "stop",
@@ -2428,11 +2482,12 @@ class TestJudgeQuickGroupShape:
             "content"
         ]
 
-    def test_at_the_default_cap_the_escalation_adds_the_clause_but_cannot_grow_the_cap(
+    def test_at_the_default_cap_the_escalation_grows_the_cap_and_adds_the_clause(
         self, monkeypatch
     ) -> None:
-        """The default cap EQUALS the clamp (8192) — the cap cannot grow,
-        so the escalation is the JSON-only clause alone."""
+        """The default cap (8192) sits BELOW the clamp (32768) — the
+        escalation therefore GROWS the cap (8192 → 16384) and adds the
+        JSON-only clause. The lever is alive."""
         calls = _install_scripted_client(
             monkeypatch,
             [
@@ -2448,7 +2503,8 @@ class TestJudgeQuickGroupShape:
         assert excinfo.value.reason == "truncated"
         assert len(calls) == 2
         assert calls[0]["max_tokens"] == get_gate_max_tokens() == 8192
-        assert calls[1]["max_tokens"] == 8192
+        assert calls[1]["max_tokens"] == 16384
+        assert calls[1]["max_tokens"] > DEFAULT_GATE_MAX_TOKENS
         assert JSON_ONLY_ESCALATION_CLAUSE in calls[1]["messages"][0][
             "content"
         ]
@@ -2612,7 +2668,107 @@ class TestJudgeQuickGroupShape:
         assert "usage=None" in joined
         assert len(calls) == 2
 
-    # ── (f) the four reasons keep their meaning ─────────────────────────
+    # ── (f) the NULL-FAMILY verdict (the measured live defect) ───────────
+    #
+    # The live judge answers EVERY non-REJECT verdict with
+    # ``"family": null`` — the family is a REJECTION field (the routing
+    # home a rejection hands back), so an ACCEPT has none to name.
+    # Requiring a family on every verdict discarded a COMPLETE answer
+    # as "unparsable" (three COMPLETE JSON answers, all with a null
+    # family, all thrown away).
+
+    def test_t6a_a_reasoning_only_verdict_with_a_null_family_parses_end_to_end(
+        self, monkeypatch
+    ) -> None:
+        """T6a — content empty, the COMPLETE verdict in the REASONING
+        field, ``finish_reason="length"``: the verdict must SURVIVE the
+        whole path (``_call_judge_with_retry`` → parse → finalize)."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": "",
+                    "reasoning_content": _judge_payload(
+                        verdict="ACCEPT", family=None
+                    ),
+                    "finish_reason": "length",
+                }
+            ],
+        )
+        verdict = self._judge_once()
+        assert verdict.verdict == "ACCEPT"
+        assert verdict.family is None
+        assert len(calls) == 1
+
+    def test_t6b_a_reasoning_only_answer_without_a_verdict_never_falls_through(
+        self, monkeypatch
+    ) -> None:
+        """T6b — the SAME shape with NO verdict anywhere: the gate fails
+        CLOSED (never a silent pass-through)."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": "",
+                    "reasoning_content": (
+                        "thinking about the verdict, but no JSON object here"
+                    ),
+                    "finish_reason": "length",
+                }
+            ],
+        )
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once()
+        assert excinfo.value.reason == "truncated"
+        assert excinfo.value.code == "pok_gate_unavailable"
+        assert len(calls) == 2
+
+    def test_t6c_a_content_verdict_with_a_null_family_parses(
+        self, monkeypatch
+    ) -> None:
+        """T6c — the ordinary shape: the verdict in the CONTENT field
+        with ``"family": null`` and ``finish_reason="stop"``."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": _judge_payload(verdict="ACCEPT", family=None),
+                    "reasoning_content": "",
+                    "finish_reason": "stop",
+                }
+            ],
+        )
+        verdict = self._judge_once()
+        assert verdict.verdict == "ACCEPT"
+        assert verdict.family is None
+        assert len(calls) == 1
+
+    def test_t6d_the_escalation_lever_is_alive_and_the_cap_grows_past_the_default(
+        self, monkeypatch
+    ) -> None:
+        """T6d — attempt 0 truncated → attempt 1 is sent with a cap
+        ABOVE the default. The clamp used to EQUAL the default, which
+        made the escalation dead by construction."""
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": None,
+                    "reasoning_content": None,
+                    "finish_reason": "length",
+                }
+            ],
+        )
+        with pytest.raises(POKGateUnavailable) as excinfo:
+            self._judge_once()
+        assert excinfo.value.reason == "truncated"
+        assert len(calls) == 2
+        assert calls[0]["max_tokens"] == DEFAULT_GATE_MAX_TOKENS == 8192
+        assert calls[1]["max_tokens"] > DEFAULT_GATE_MAX_TOKENS
+        assert calls[1]["max_tokens"] == 16384
+        assert calls[1]["max_tokens"] <= MAX_GATE_MAX_TOKENS
+
+    # ── (g) the four reasons keep their meaning ─────────────────────────
 
     def test_the_four_unavailable_reasons_keep_their_meaning(self) -> None:
         """timeout | truncated | unparsable | llm_error — the closed set
@@ -2635,7 +2791,7 @@ class TestJudgeQuickGroupShape:
         assert POKGateUnavailable("truncated").reason == "truncated"
         assert POKGateUnavailable("unparsable").reason == "unparsable"
 
-    # ── (g) M2 attribution: verdict source in the shape sink + success log ──
+    # ── (h) M2 attribution: verdict source in the shape sink + success log ──
 
     def _capture_shape_sink(self, monkeypatch, script):
         calls = _install_scripted_client(monkeypatch, script)
@@ -2709,11 +2865,13 @@ class TestJudgeQuickGroupShape:
         assert "judge verdict accepted" in joined
         assert "verdict_source=reasoning_content" in joined
 
-    # ── (h) M4 cap-clamp info on the escalation path ──────────────────────
+    # ── (i) M4 cap-clamp info on the escalation path ──────────────────────
 
-    def test_m4_at_the_default_cap_the_escalation_emits_cap_at_the_clamp_info(
+    def test_m4_at_the_default_cap_the_cap_grows_and_the_clamp_info_is_absent(
         self, monkeypatch, caplog
     ) -> None:
+        """The default cap sits BELOW the clamp — the escalation GROWS
+        the cap, so the "cap at the clamp" info is NOT emitted."""
         import logging
         import os
 
@@ -2736,8 +2894,41 @@ class TestJudgeQuickGroupShape:
             with pytest.raises(POKGateUnavailable):
                 self._judge_once()
         joined = "\n".join(r.getMessage() for r in caplog.records)
+        assert "cap at the clamp" not in joined
+        assert calls[1]["max_tokens"] > DEFAULT_GATE_MAX_TOKENS
+
+    def test_m4_at_the_clamp_the_escalation_emits_cap_at_the_clamp_info(
+        self, monkeypatch, caplog
+    ) -> None:
+        """AT the clamp (an operator pinned the cap at 32768) the cap
+        cannot grow — the JSON-only clause is the lever and the info
+        says so."""
+        import logging
+        import os
+
+        os.environ["POK_GATE_MAX_TOKENS"] = str(MAX_GATE_MAX_TOKENS)
+        reset_gate_timeout_resolver_for_tests()
+        for var in ("ENSEMBLE_POK_GATE_TIMEOUT_S", "ENSEMBLE_POK_GATE_WALL_CLOCK_S"):
+            os.environ.pop(var, None)
+        calls = _install_scripted_client(
+            monkeypatch,
+            [
+                {
+                    "content": None,
+                    "reasoning_content": None,
+                    "finish_reason": "length",
+                }
+            ],
+        )
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            with pytest.raises(POKGateUnavailable):
+                self._judge_once()
+        joined = "\n".join(r.getMessage() for r in caplog.records)
         assert "cap at the clamp" in joined
         assert "the JSON-only clause is the lever" in joined
+        assert calls[0]["max_tokens"] == MAX_GATE_MAX_TOKENS
+        assert calls[1]["max_tokens"] == MAX_GATE_MAX_TOKENS
 
     def test_m4_at_a_lower_operator_cap_the_cap_grows_and_the_clamp_info_is_absent(
         self, monkeypatch, caplog
@@ -2765,3 +2956,118 @@ class TestJudgeQuickGroupShape:
                 self._judge_once()
         joined = "\n".join(r.getMessage() for r in caplog.records)
         assert "cap at the clamp" not in joined
+
+
+# ── the NULL-FAMILY finalization (the family stays None) ───────────────────
+
+
+class TestNullFamilyFinalization:
+    """A null family STAYS ``None``.
+
+    ``str(None)`` would forge the token ``"None"`` — outside the closed
+    set — and every ``family_template`` / ``family_home`` call on it
+    would silently borrow the BOUNDARY template / the "rag" home (the
+    no-home escape) on a verdict that named no family at all.
+    """
+
+    @staticmethod
+    def _finalize(payload: dict) -> GateVerdict:
+        return pok_gate._finalize_verdict(
+            payload,
+            slug="s",
+            body="a well formed operating fact",
+            reason="the operational invariant",
+            rows=[],
+            model_alias="quick",
+            shadow=False,
+            latency_ms=1,
+        )
+
+    def test_an_accept_with_a_null_family_keeps_none_and_names_no_home(
+        self,
+    ) -> None:
+        verdict = self._finalize(
+            parse_verdict_payload(_judge_payload(family=None))
+        )
+        assert verdict.verdict == "ACCEPT"
+        assert verdict.family is None
+        assert verdict.alternative is None
+
+    def test_an_ask_with_a_null_family_falls_back_to_the_judges_own_text(
+        self,
+    ) -> None:
+        """No family ⇒ no template: the question is the judge's own
+        explanation, NEVER the boundary rejection text."""
+        verdict = self._finalize(
+            parse_verdict_payload(
+                _judge_payload(
+                    verdict="ASK",
+                    family=None,
+                    question=None,
+                    explanation="the judge needs the operator's word",
+                )
+            )
+        )
+        assert verdict.verdict == "ASK"
+        assert verdict.family is None
+        assert verdict.question == "the judge needs the operator's word"
+        assert verdict.alternative is None
+        assert pok_gate.EMPEROR_TRACE_PHRASE not in (verdict.question or "")
+        assert "experience()" not in (verdict.question or "")
+
+    def test_an_ask_with_a_null_family_keeps_the_judges_own_question(
+        self,
+    ) -> None:
+        verdict = self._finalize(
+            parse_verdict_payload(
+                _judge_payload(
+                    verdict="ASK",
+                    family=None,
+                    question="which ACTIVE row carries this fact?",
+                )
+            )
+        )
+        assert verdict.verdict == "ASK"
+        assert verdict.family is None
+        assert verdict.question == "which ACTIVE row carries this fact?"
+
+    def test_a_merge_with_a_null_family_keeps_none(self) -> None:
+        """A MERGE that names a visible target stays a MERGE with no
+        family — the family is not borrowed."""
+        rows = [_row("row-a", "the same fact already carried here")]
+        verdict = pok_gate._finalize_verdict(
+            parse_verdict_payload(
+                _judge_payload(
+                    verdict="MERGE",
+                    family=None,
+                    target_slug="row-a",
+                )
+            ),
+            slug="s",
+            body="a well formed operating fact",
+            reason="the operational invariant",
+            rows=rows,
+            model_alias="quick",
+            shadow=False,
+            latency_ms=1,
+        )
+        assert verdict.verdict == "MERGE"
+        assert verdict.family is None
+        assert verdict.alternative is None
+
+    def test_a_reject_keeps_its_own_family_template_and_home(self) -> None:
+        """The REJECT leg is unchanged — a rejection names its routing
+        home, and the template is that family's OWN."""
+        verdict = self._finalize(
+            parse_verdict_payload(
+                _judge_payload(
+                    verdict="REJECT",
+                    family="boundary",
+                    explanation="the information does not belong here",
+                )
+            )
+        )
+        assert verdict.verdict == "REJECT"
+        assert verdict.family == "boundary"
+        assert verdict.alternative == "rag"
+        assert pok_gate.EMPEROR_TRACE_PHRASE in verdict.explanation

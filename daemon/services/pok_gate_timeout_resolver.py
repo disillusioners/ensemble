@@ -178,11 +178,25 @@ GATE_MAX_RETRIES: int = 1
 #:
 #: MIN is 64: a cap that cannot carry the reasoning preamble guarantees
 #: deterministic truncation — the exact defect being cured.
-#: MAX is 8192: the judge answer is one small JSON object; a
-#: fat-fingered cap must not run away.
+#:
+#: MAX is 32768 (4× the default). It MUST sit ABOVE
+#: :data:`DEFAULT_GATE_MAX_TOKENS`: the one-shot escalation
+#: (``pok_gate._call_judge_with_retry``) raises the cap to
+#: ``min(max(2*cap, cap+2048), MAX)`` when the resolved cap is below
+#: the clamp, and with ``MAX == DEFAULT`` that branch was DEAD BY
+#: CONSTRUCTION (``cap < MAX`` was always false — the escalated retry
+#: could never get a bigger budget than the first attempt).
+#:
+#: WHY 32768 IS A GUARD AND NOT A BUDGET: the judge's answer is ONE
+#: small JSON object — the cap exists to carry the reasoning preamble
+#: of the reasoning-backed alias, not to buy a long answer. The cycle
+#: is bounded by the WALL CLOCK (:data:`DEFAULT_GATE_WALL_CLOCK_S`,
+#: 300s for the whole cycle including the retry), not by the token cap,
+#: so a larger cap cannot lengthen the cycle beyond the wall. The
+#: clamp is the fat-finger guard for an operator-set value.
 DEFAULT_GATE_MAX_TOKENS: int = 8192
 MIN_GATE_MAX_TOKENS: int = 64
-MAX_GATE_MAX_TOKENS: int = 8192
+MAX_GATE_MAX_TOKENS: int = 32768
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -444,7 +458,7 @@ def get_gate_max_tokens() -> int:
     int — a restart is required to flip it. Returns
     :data:`DEFAULT_GATE_MAX_TOKENS` (8192) on unset/invalid env,
     :data:`MIN_GATE_MAX_TOKENS` (64) on below-clamp values and
-    :data:`MAX_GATE_MAX_TOKENS` (8192) on above-clamp values.
+    :data:`MAX_GATE_MAX_TOKENS` (32768) on above-clamp values.
     """
     global _CACHED_GATE_MAX_TOKENS
     if _CACHED_GATE_MAX_TOKENS is None:
