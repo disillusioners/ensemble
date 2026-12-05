@@ -25,10 +25,23 @@
 #       dirty) all survive the apply.
 #   N7  CORE — the per-tree unpushed verdict is ALWAYS the verdict; a
 #       disagreeing repo-global count is RECORDED and REJECTED (FIXTURE 4).
-#   N8  CORE — the decision core carries NO D4 verdict: the D4 gate lives in
-#       the EXECUTOR only (the seam this pack pins).
-#   N9  SEAM — the EXECUTOR consults NO lane-ownership census: the ownership
-#       gate lives in the CORE only (the seam this pack pins).
+#   N8  CORE — the decision core CARRIES the D4 leg: the D4 vocabulary is
+#       NAMED, the leg EVALUATES, and it is REACHABLE from
+#       decide_reclaim_eligibility (and FAILS CLOSED when it is omitted).
+#   N9  SEAM — the EXECUTOR CARRIES the ownership/census gate: it imports the
+#       canonical ownership vocabulary, a MISSING census read is
+#       OWNERSHIP_UNKNOWN (a refusal, never a clearance) and an UNREADABLE
+#       /proc entry is UNKNOWN-held (never unheld).
+#
+# THE EXECUTOR'S PRE-CONDITIONS ARE SYNTHETIC (R1-M1): the post-fix executor
+# refuses unless the PROCESS census is complete, the OWNERSHIP census read
+# is complete, and the RELEASE JOURNAL proves a newer release was promoted.
+# The pack supplies all three from fixtures inside its own sandbox, so the
+# pack is HERMETIC — it never depends on how many of the host's /proc
+# entries are readable, nor on the host's real release journal — and every
+# node isolates ITS OWN axis: without those pre-conditions every tree would
+# be refused by the same three GLOBAL reasons, and the axis pins below would
+# be masked by a refusal that has nothing to do with their axis.
 #
 # All fixtures are built under a mktemp -d sandbox and removed on exit.  The
 # REAL host trees are NEVER touched: the pack runs the script ONLY against
@@ -107,8 +120,47 @@ add_wt wt-unpushed "$UNPUSHED"
 add_wt wt-dirty "$CONTROL" dirty
 add_wt wt-d4 "$D4"
 
-DRY="$(timeout 120 bash "$SCRIPT" --repo "$SRC" --current v9.9.9 --rollback v9.9.8 2>&1)"
+# ── THE EXECUTOR'S PRE-CONDITIONS (R1-M1) — SYNTHETIC, INSIDE THE SANDBOX ──
+# (a) the RELEASE JOURNAL: it must PROVE that a release NEWER than the
+#     trees' tag was promoted, or the successor gate refuses every tree.
+INSTALL="$SANDBOX/install"
+mkdir -p "$INSTALL/releases"
+cat > "$INSTALL/releases/state.json" <<'JSON'
+{"current": "v9.9.9", "previous": "v9.9.8", "in_flight": null,
+ "history": [{"event": "commit", "detail": "promote v9.9.9 committed"}]}
+JSON
+# (b) the OWNERSHIP CENSUS: a COMPLETE read (a non-empty row set) which
+#     claims nothing inside this sandbox — a missing or empty read is
+#     OWNERSHIP_UNKNOWN, and OWNERSHIP_UNKNOWN refuses.
+CENSUS="$SANDBOX/census.json"
+printf '%s\n' '{"wt.claim.probe-lane": {"path": "/nonexistent/probe-lane", "state": "closed", "slug": "probe-lane"}}' > "$CENSUS"
+# (c) the PROCESS CENSUS: a COMPLETE read with no holder.  The host's real
+#     /proc is unreadable for most entries as a non-root user, so the pack
+#     uses the executor's own --proc-root test seam instead: an empty root
+#     is a complete census with no holder, on every host and for every uid.
+PROC_CLEAN="$SANDBOX/proc-clean"
+mkdir -p "$PROC_CLEAN"
+# ... and an UNREADABLE one, for N9: an entry whose /proc/<pid>/cmdline
+# cannot be read.  The cmdline is a DIRECTORY, which open() refuses with
+# IsADirectoryError for EVERY uid (root included) — so the unreadable shape
+# is deterministic here, not a privilege accident.
+PROC_UNREADABLE="$SANDBOX/proc-unreadable"
+mkdir -p "$PROC_UNREADABLE/99999/cmdline"
+
+EX_ARGS=(--repo "$SRC" --install-root "$INSTALL" --current v9.9.9 --rollback v9.9.8)
+
+DRY="$(timeout 120 bash "$SCRIPT" "${EX_ARGS[@]}" --census "$CENSUS" --proc-root "$PROC_CLEAN" 2>&1)"
 verdict_of() { printf '%s\n' "$DRY" | grep -F " $SANDBOX/$1 " | head -1; }
+
+# N9's two BEHAVIOURAL probes are captured HERE, before N6's --apply removes
+# the otherwise-eligible CONTROL tree (after the apply there is no eligible
+# candidate left to probe the gate with).
+#   LEG 1 — a MISSING census read is a REFUSAL (fail closed), not a clearance.
+NO_CENSUS="$(env -u ENSEMBLE_WT_CENSUS timeout 120 bash "$SCRIPT" "${EX_ARGS[@]}" --proc-root "$PROC_CLEAN" 2>&1)"
+nocensus_line="$(printf '%s\n' "$NO_CENSUS" | grep -F " $SANDBOX/wt-control " | head -1)"
+#   LEG 2 — an UNREADABLE /proc entry is UNKNOWN-HELD, never unheld.
+UNREADABLE="$(timeout 120 bash "$SCRIPT" "${EX_ARGS[@]}" --census "$CENSUS" --proc-root "$PROC_UNREADABLE" 2>&1)"
+unreadable_line="$(printf '%s\n' "$UNREADABLE" | grep -F " $SANDBOX/wt-control " | head -1)"
 
 # ---- N1: the D4 tree is REFUSED and D4 is NAMED --------------------------
 line="$(verdict_of wt-d4)"
@@ -147,7 +199,7 @@ else
 fi
 
 # ---- N6: --apply uses `git worktree remove` only --------------------------
-APPLY="$(timeout 120 bash "$SCRIPT" --repo "$SRC" --current v9.9.9 --rollback v9.9.8 --apply 2>&1)"
+APPLY="$(timeout 120 bash "$SCRIPT" "${EX_ARGS[@]}" --census "$CENSUS" --proc-root "$PROC_CLEAN" --apply 2>&1)"
 if [[ "$APPLY" == *"removing: git worktree remove"* \
    && "$APPLY" != *"--force"* && "$APPLY" != *"rm -rf"* && "$APPLY" != *"prune"* \
    && -e "$SANDBOX/wt-d4" && -e "$SANDBOX/wt-unpushed" && -e "$SANDBOX/wt-dirty" \
@@ -180,20 +232,105 @@ PY
 then node N7 ok "per-tree verdict wins; the repo-global count is recorded and rejected"
 else node N7 fail "the core did not reject the disagreeing repo-global count"; fi
 
-# ---- N8: the CORE carries NO D4 verdict (the D4 gate is executor-side) ---
-D4_HITS="$(grep -c 'D4\|d4' "$CORE" 2>/dev/null || true)"
-if [[ "$D4_HITS" == "0" ]]; then
-  node N8 ok "disk_reclaim_eligibility.py has 0 D4/d4 occurrences — the D4 verdict is executor-side"
+# ---- N8: the CORE CARRIES the D4 leg (the seam pin, post-fix) --------------
+# WHY this node exists: the D4 protect class (content that exists NOWHERE
+# ELSE) used to live ONLY in the executor, so the core could neither NAME
+# nor CENSUS it.  R1-M2 made it a first-class core leg.  THIS PIN NOW
+# ASSERTS PRESENCE ON THE CORE SIDE: the vocabulary is named, the leg
+# evaluates, it is REACHABLE from decide_reclaim_eligibility, it FAILS
+# CLOSED when it is omitted, and its refusal reason is DISTINCT from the
+# unpushed reason (so a census can tell the two classes apart).
+#
+# It is NOT a tautology: remove the D4 leg from the core, rename it, or wire
+# it out of decide_reclaim_eligibility, and this node goes RED.
+if "$PYTHON_BIN" - "$CORE" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("dcore", sys.argv[1])
+core = importlib.util.module_from_spec(spec); sys.modules["dcore"] = core
+spec.loader.exec_module(core)
+# 1. the CORE NAMES the D4 vocabulary
+for name in ("D4_ELSEWHERE", "D4_NOWHERE_ELSE", "D4_UNKNOWN",
+             "D4_REFUSAL_REASON", "D4Evidence", "D4Decision",
+             "evaluate_d4_reachability"):
+    assert hasattr(core, name), "the core does not name %s" % name
+# 2. the leg EVALUATES: nowhere-else is the protect class, elsewhere is clear
+nowhere = core.evaluate_d4_reachability(
+    core.D4Evidence(tree_path="/t", content_exists_elsewhere=False))
+assert nowhere.verdict == core.D4_NOWHERE_ELSE, nowhere
+assert nowhere.protects is True, nowhere
+elsewhere = core.evaluate_d4_reachability(
+    core.D4Evidence(tree_path="/t", content_exists_elsewhere=True))
+assert elsewhere.verdict == core.D4_ELSEWHERE, elsewhere
+assert elsewhere.protects is False, elsewhere
+# 3. FAIL CLOSED: no evidence at all is UNKNOWN, never a clearance
+unknown = core.evaluate_d4_reachability(core.D4Evidence(tree_path="/t"))
+assert unknown.verdict == core.D4_UNKNOWN, unknown
+assert unknown.unknown is True, unknown
+# 4. the leg is REACHABLE FROM decide_reclaim_eligibility
+def _inputs(**over):
+    base = dict(
+        registration=core.resolve_registration("/tmp/probe-tree", ()),
+        liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
+        ownership=core.OwnershipDecision(verdict=core.OWNERSHIP_NOT_OWNED),
+        unpushed=core.UnpushedDecision(verdict=core.UNPUSHED_NONE,
+                                      unpushed_commits=0),
+        d4=core.D4Decision(verdict=core.D4_ELSEWHERE,
+                            content_exists_elsewhere=True),
+        clean=True,
+    )
+    base.update(over)
+    return base
+protected = core.decide_reclaim_eligibility("/tmp/probe-tree", **_inputs(
+    d4=core.D4Decision(verdict=core.D4_NOWHERE_ELSE,
+                        content_exists_elsewhere=False)))
+assert protected.reclaimable is False, protected
+assert protected.verdict == core.REFUSED, protected
+assert core.D4_REFUSAL_REASON in protected.blockers, protected
+clear = core.decide_reclaim_eligibility("/tmp/probe-tree", **_inputs())
+assert clear.reclaimable is True, clear
+assert clear.verdict == core.RECLAIMABLE, clear
+# 5. FAIL CLOSED IN THE ASSEMBLY: an OMITTED leg refuses, never clears
+omitted = core.decide_reclaim_eligibility("/tmp/probe-tree", **_inputs(d4=None))
+assert omitted.reclaimable is False, omitted
+assert omitted.verdict == core.REFUSED_UNKNOWN, omitted
+assert "d4:not_evaluated" in omitted.unknowns, omitted
+# 6. the D4 reason is DISTINCT from the unpushed reason
+assert core.D4_REFUSAL_REASON.startswith("d4:"), core.D4_REFUSAL_REASON
+assert "unpushed" not in core.D4_REFUSAL_REASON, core.D4_REFUSAL_REASON
+print("ok")
+PY
+then
+  node N8 ok "the core NAMES the D4 leg (D4_ELSEWHERE/D4_NOWHERE_ELSE/D4_UNKNOWN + D4_REFUSAL_REASON), evaluates it, and reaches it from decide_reclaim_eligibility (fail-closed when omitted)"
 else
-  node N8 fail "the core now carries D4 vocabulary ($D4_HITS hits) — the seam moved; re-pin this node"
+  node N8 fail "the CORE side lost the D4 leg — disk_reclaim_eligibility.py no longer names/evaluates the D4 vocabulary, or the leg is no longer reachable from decide_reclaim_eligibility (the D4 verdict must be a first-class core leg: named, evaluated, fail-closed when omitted, with a D4-named refusal reason distinct from the unpushed one)"
 fi
 
-# ---- N9: the EXECUTOR consults NO lane-ownership census ------------------
-OWN="$(grep -cE 'wt\.claim|ownership|census' "$SCRIPT" 2>/dev/null || true)"
-if [[ "$OWN" == "0" ]]; then
-  node N9 ok "retire_stage_trees.sh carries 0 ownership/census references — the ownership gate is core-side"
+# ---- N9: the EXECUTOR CARRIES the ownership/census gate (post-fix) ---------
+# WHY this node exists: the lane-ownership census gate used to live ONLY in
+# the core, so the executor could not consult it.  R1-M1 gave the executor
+# the gate: the canonical ownership vocabulary is IMPORTED (never
+# re-declared), a MISSING/EMPTY census read is OWNERSHIP_UNKNOWN (a
+# refusal, never a clearance), and an UNREADABLE /proc entry is UNKNOWN-held
+# (never unheld).
+#
+# It is NOT a tautology: remove the census gate or the process-census
+# completeness gate from the executor, and this node goes RED — the two
+# behavioural legs below are the load-bearing proof (without the gate the
+# CONTROL tree would be RETIREd instead of refused).
+OWN_IMPORT="$(grep -c 'from disk_reclaim_eligibility import' "$SCRIPT" 2>/dev/null || true)"
+OWN_VOCAB="$(grep -cE 'OWNERSHIP_UNKNOWN|evaluate_lane_ownership|lane_ownerships_from_kv_rows|census_read_is_complete' "$SCRIPT" 2>/dev/null || true)"
+CENSUS_SEAM="$(grep -cE 'ENSEMBLE_WT_CENSUS|--census' "$SCRIPT" 2>/dev/null || true)"
+# BEHAVIOURAL LEG 1 — a MISSING census read is a REFUSAL (fail closed), not
+# a clearance: the CONTROL tree is otherwise fully eligible.  (Captured
+# before N6's --apply removed that tree.)
+# BEHAVIOURAL LEG 2 — an UNREADABLE /proc entry is UNKNOWN-HELD, never
+# unheld: the same otherwise-eligible CONTROL tree is refused.
+if [[ "$OWN_IMPORT" != "0" && "$OWN_VOCAB" != "0" && "$CENSUS_SEAM" != "0" \
+     && "$nocensus_line" == *REFUSE* && "$nocensus_line" == *"ownership=OWNERSHIP_UNKNOWN"* \
+     && "$unreadable_line" == *REFUSE* && "$unreadable_line" == *"unknown-held"* ]]; then
+  node N9 ok "the executor IMPORTS the canonical ownership vocabulary, refuses on a MISSING census read (ownership=OWNERSHIP_UNKNOWN) and on an UNREADABLE /proc entry (unknown-held)"
 else
-  node N9 fail "the executor now carries ownership awareness ($OWN hits) — the seam moved; re-pin this node"
+  node N9 fail "the EXECUTOR side lost the ownership/census gate (import=$OWN_IMPORT vocab=$OWN_VOCAB census-seam=$CENSUS_SEAM; missing-census verdict: ${nocensus_line:-<none>}; unreadable-proc verdict: ${unreadable_line:-<none>}) — the executor must import the canonical ownership vocabulary and treat a missing census read and an unreadable /proc entry as UNKNOWN refusals, never clearances"
 fi
 
 echo
