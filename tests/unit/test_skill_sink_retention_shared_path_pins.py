@@ -498,9 +498,13 @@ def test_p7_the_lane_files_run_together_never_reach_the_real_sink_dir(tmp_path):
     inner_sandbox = tmp_path / "inner-sandbox"
     inner_sandbox.mkdir()
     env = scrub_data_dir_env()
-    # pytest's tmp_path base follows TMPDIR ⇒ the inner run's scratch
-    # files stay observable under the sandbox.
+    # TMPDIR governs non-pytest scratch; ENSEMBLE_PYTEST_SCRATCH_ROOT pins
+    # the inner run's pytest basetemp under the sandbox (the repo-root
+    # conftest ignores TMPDIR and pins basetemp to <repo>/.pytest-scratch
+    # otherwise), so the inner run's pytest scratch stays observable under
+    # the sandbox.
     env["TMPDIR"] = str(inner_sandbox)
+    env["ENSEMBLE_PYTEST_SCRATCH_ROOT"] = str(inner_sandbox / "pytest-scratch")
 
     before = sink_snapshot(REAL_SINK_DIR)
     completed = subprocess.run(
