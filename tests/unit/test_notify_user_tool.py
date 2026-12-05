@@ -45,7 +45,6 @@ import asyncio
 import hashlib
 import logging
 import os
-import tempfile
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -211,9 +210,8 @@ def _scrub_notify_env(monkeypatch) -> None:
 
 
 @pytest.fixture()
-def engine():
-    tmp = tempfile.mkdtemp(prefix="notify-audit-")
-    eng = create_engine(f"sqlite:///{tmp}/notify.db")
+def engine(tmp_path):
+    eng = create_engine(f"sqlite:///{tmp_path}/notify.db")
     SQLModel.metadata.create_all(eng, tables=[NotifyAudit.__table__])
     return eng
 

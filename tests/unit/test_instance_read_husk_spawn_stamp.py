@@ -60,6 +60,7 @@ touches ``ensemble_prod`` or the live daemon.
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 from datetime import datetime, timedelta, timezone
 
@@ -106,11 +107,16 @@ def fleet_db():
     path. ENABLING the code under test, not weakening an assertion.
     """
     tmpdir = tempfile.mkdtemp(prefix="husk-spawnstamp-fleet-")
-    engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
-    SQLModel.metadata.create_all(engine)
-    create_checkpoints_table(engine)
-    yield engine
-    engine.dispose()
+    engine = None
+    try:
+        engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
+        SQLModel.metadata.create_all(engine)
+        create_checkpoints_table(engine)
+        yield engine
+    finally:
+        if engine is not None:
+            engine.dispose()
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 class _FakeTaskRepo:

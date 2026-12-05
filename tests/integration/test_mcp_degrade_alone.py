@@ -47,7 +47,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -234,8 +233,13 @@ asyncio.run(main())
 '''
 
 
-def _child_env(db) -> dict[str, str]:
-    """A scrubbed child environment with the scratch DB pinned."""
+def _child_env(db, home: str) -> dict[str, str]:
+    """A scrubbed child environment with the scratch DB pinned.
+
+    ``home`` is the caller's pytest-managed dir (the ``tmp_path``
+    fixture) — the child's HOME is NEVER a bare mkdtemp, which
+    would outlive the test.
+    """
     env = dict(os.environ)
     # The ambient POSTGRES_* values are removed ONE BY ONE (the
     # ``env -u POSTGRES_*`` glob idiom is a SILENT no-op — house
@@ -255,7 +259,7 @@ def _child_env(db) -> dict[str, str]:
     env["POSTGRES_DB"] = db.db_name
     env["POSTGRES_USER"] = db.role
     env["POSTGRES_PASSWORD"] = db.password
-    env["HOME"] = tempfile.mkdtemp(prefix="mcp-degrade-alone-home-")
+    env["HOME"] = home
     env["ENSEMBLE_SELF_ENV"] = "dev"
     env["PYTHONPATH"] = str(REPO_ROOT)
     return env
@@ -280,13 +284,13 @@ def scratch_pg(monkeypatch):
 
 
 @pytest.mark.timeout(300)
-def test_a_broken_mcp_server_degrades_alone_and_is_reportable(scratch_pg):
+def test_a_broken_mcp_server_degrades_alone_and_is_reportable(scratch_pg, tmp_path):
     """The full C4 acceptance criterion, on a REAL daemon boot."""
     completed = subprocess.run(
         [sys.executable, "-c", PROBE_SCRIPT],
         capture_output=True,
         text=True,
-        env=_child_env(scratch_pg),
+        env=_child_env(scratch_pg, str(tmp_path)),
         cwd=str(REPO_ROOT),
         timeout=280,
         check=False,

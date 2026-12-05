@@ -10,6 +10,7 @@ FAILED task so it is not an H row at all.
 from __future__ import annotations
 
 import ast
+import shutil
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -38,13 +39,16 @@ def _fake_home_fence(monkeypatch, tmp_path):
 @pytest.fixture
 def fleet_db():
     tmpdir = tempfile.mkdtemp(prefix="husk-by-design-")
-    engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
-    SQLModel.metadata.create_all(engine)
-    create_checkpoints_table(engine)
+    engine = None
     try:
+        engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
+        SQLModel.metadata.create_all(engine)
+        create_checkpoints_table(engine)
         yield engine
     finally:
-        engine.dispose()
+        if engine is not None:
+            engine.dispose()
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 class _FakeTaskRepo:

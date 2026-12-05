@@ -160,23 +160,22 @@ async def test_instance_row_absent_no_audit():
 
 # ── B1: the REAL set_member_working_tags writes metadata + audit row ──
 import asyncio as _aio
-import tempfile
-from pathlib import Path as _Path
 
 
-def _real_engine():
+def _real_engine(tmp_dir):
+    """A real room engine under the CALLER-owned dir (pytest tmp_path)."""
     from tests.helpers.room_harness import make_room_engine
-    return make_room_engine(_Path(tempfile.mkdtemp()), "svc_tags.db")
+    return make_room_engine(tmp_dir, "svc_tags.db")
 
 
-def test_real_set_member_working_tags_writes_metadata_and_audit():
+def test_real_set_member_working_tags_writes_metadata_and_audit(tmp_path):
     from tests.helpers.room_harness import make_room_engine, seed_instance
     from daemon.repositories.instance.models import Instance
     from daemon.repositories.instance_ops.models import InstanceOpsAudit
     from daemon.repositories.room.service import RoomChatService
     from sqlmodel import Session as _S, select as _select
 
-    eng = _real_engine()
+    eng = _real_engine(tmp_path)
     seed_instance(eng, "caller-1", None)
     svc = RoomChatService(eng)
     result = _aio.run(
@@ -204,7 +203,7 @@ def test_real_set_member_working_tags_writes_metadata_and_audit():
     eng.dispose()
 
 
-def test_real_set_member_working_tags_audit_before_after():
+def test_real_set_member_working_tags_audit_before_after(tmp_path):
     """W8: the audit row carries the REAL before/after — reading
     ``instance_metadata`` (NOT the SQLAlchemy ``MetaData`` object, which
     is never a dict and would silently make ``before`` always None)."""
@@ -214,7 +213,7 @@ def test_real_set_member_working_tags_audit_before_after():
     from daemon.repositories.room.service import RoomChatService
     from sqlmodel import Session as _S, select as _select
 
-    eng = _real_engine()
+    eng = _real_engine(tmp_path)
     seed_instance(eng, "caller-3", None)
     svc = RoomChatService(eng)
     _aio.run(svc.set_member_working_tags(room_id="r", instance_id="caller-3", tags=["old"]))
@@ -242,13 +241,13 @@ def test_real_set_member_working_tags_audit_before_after():
     eng.dispose()
 
 
-def test_real_set_member_working_tags_replaces_set():
+def test_real_set_member_working_tags_replaces_set(tmp_path):
     from tests.helpers.room_harness import seed_instance
     from daemon.repositories.instance.models import Instance
     from daemon.repositories.room.service import RoomChatService
     from sqlmodel import Session as _S
 
-    eng = _real_engine()
+    eng = _real_engine(tmp_path)
     seed_instance(eng, "caller-2", None)
     svc = RoomChatService(eng)
     _aio.run(svc.set_member_working_tags(room_id="r", instance_id="caller-2", tags=["a", "b"]))

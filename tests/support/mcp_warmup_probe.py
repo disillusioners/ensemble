@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -94,33 +95,39 @@ def run_probe(script: str, *, timeout: float = 180.0) -> dict:
     Raises ``AssertionError`` when the child fails or prints no JSON — a
     crashed probe is a FAILED pin, never a silent pass.
     """
-    completed = subprocess.run(
-        [sys.executable, "-c", script],
-        capture_output=True,
-        text=True,
-        env=child_env(),
-        cwd=str(repo_root()),
-        timeout=timeout,
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise AssertionError(
-            "probe child failed (rc=%d)\n--- stdout ---\n%s\n--- stderr ---\n%s"
-            % (completed.returncode, completed.stdout[-4000:], completed.stderr[-4000:])
+    env = child_env()
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=str(repo_root()),
+            timeout=timeout,
+            check=False,
         )
-    payload = None
-    for line in completed.stdout.splitlines():
-        line = line.strip()
-        if line.startswith("{") and line.endswith("}"):
-            try:
-                payload = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-    if payload is None:
-        raise AssertionError(
-            "probe child printed no JSON payload:\n%s" % completed.stdout[-4000:]
-        )
-    return payload
+        if completed.returncode != 0:
+            raise AssertionError(
+                "probe child failed (rc=%d)\n--- stdout ---\n%s\n--- stderr ---\n%s"
+                % (completed.returncode, completed.stdout[-4000:], completed.stderr[-4000:])
+            )
+        payload = None
+        for line in completed.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+        if payload is None:
+            raise AssertionError(
+                "probe child printed no JSON payload:\n%s" % completed.stdout[-4000:]
+            )
+        return payload
+    finally:
+        # The probe's HOME is a mktemp scratch dir — reclaim it once the
+        # child is gone (the probe may have failed).
+        shutil.rmtree(env["HOME"], ignore_errors=True)
 
 
 # ── the three probe bodies ───────────────────────────────────────────────

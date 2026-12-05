@@ -1871,7 +1871,7 @@ class TestUserDirectiveCleanStart:
     """
 
     def test_empty_db_template_then_submit_then_approve_serves_db(
-        self, repo_engine, repo
+        self, repo_engine, repo, tmp_path
     ):
         engine, _ = repo_engine  # sqlite-only by fixture filter
 
@@ -1887,13 +1887,10 @@ class TestUserDirectiveCleanStart:
         )
 
         # Step 1 — build the runtime surface (tmp agent dir + manager stub).
-        from pathlib import Path
-
-        import tempfile
         from daemon.loader import PromptCache
         from daemon.services.prompt_version_service import PromptVersionService
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = tmp_path
         (tmp / "soul.md").write_text("# Who I Am\n\nI am a swept agent.\n")
         template_content = (tmp / "soul.md").read_text()
 

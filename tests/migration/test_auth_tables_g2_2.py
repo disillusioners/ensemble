@@ -224,8 +224,8 @@ class TestKbKeysModuleLaneMigration:
     dual-driver discipline as the auth tables (D20a: module-owned store,
     own per-table migration, index-name parity)."""
 
-    def test_sqlite_migration_applies_and_drops(self, fresh_sqlite):
-        versions_dir = Path(tempfile.mkdtemp()) / "versions"
+    def test_sqlite_migration_applies_and_drops(self, fresh_sqlite, tmp_path):
+        versions_dir = tmp_path / "versions"
         versions_dir.mkdir()
         shutil.copy(
             _VERSIONS_DIR / "20261011_030100_create_mcp_kb_keys.sql",
