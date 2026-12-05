@@ -299,3 +299,60 @@ timeout 600  /home/nea/ensemble-src/.venv/bin/python /tmp/mutate_leak_silent.py 
 # the independent D4 probe
 timeout 300 bash /tmp/d4_probe.sh
 ```
+
+---
+
+## ADDENDUM — 2026-12-05, sonic-developer re-dispatch `disk-auto-mgmt-r1-m6`
+
+> **This is an ADDENDUM, appended by the sonic-developer's re-dispatch — it is NOT
+> part of the sonic-tester's original record.** Everything ABOVE this line is the
+> tester's original file, left byte-for-byte intact: the tester's measurements
+> were TRUE WHEN MEASURED (at `772d1e8cb`, before R1-M1 and R1-M2 landed), and
+> none of them are edited, softened or removed here.
+
+### A. What the re-dispatch changed, and why
+
+Two of the pack's nine nodes pinned the PRE-FIX seam state. Both seams were
+inverted by the re-dispatch's own modules, so both pins now assert the FIX:
+
+| Node | The tester's original pin (true at `772d1e8cb`) | The post-fix truth | Re-pinned to |
+|---|---|---|---|
+| N8 | the CORE carries **0** `D4`/`d4` occurrences — the D4 verdict is executor-side | R1-M2 landed a first-class D4 leg IN THE CORE (`D4_ELSEWHERE` / `D4_NOWHERE_ELSE` / `D4_UNKNOWN` + `D4_REFUSAL_REASON`, reachable from `decide_reclaim_eligibility`, fail-closed when omitted) | the CORE **CARRIES** the D4 leg — the vocabulary is named, the leg evaluates, it is reachable from `decide_reclaim_eligibility`, it refuses when omitted, and its reason is distinct from the unpushed one |
+| N9 | the EXECUTOR carries **0** ownership/census references — the ownership gate is core-side | R1-M1 landed census gating IN THE EXECUTOR (the canonical ownership vocabulary is imported from the core, a missing/empty census read is `OWNERSHIP_UNKNOWN`, an unreadable `/proc` entry is unknown-held) | the EXECUTOR **CARRIES** the ownership/census gate — the canonical import, a missing-census refusal and an unreadable-`/proc` refusal are asserted |
+
+### B. A third inversion the re-dispatch did not anticipate: N2 and N6
+
+The re-dispatch measured the merged tree as "8 passed / 1 failed". The state
+measured at the integration tip `be039907f` was in fact **5 passed / 4 failed**
+(`N2`, `N6`, `N8`, `N9`). R1-M1's new gates — the successor-promoted proof, the
+ownership census and the process-census completeness gate — refuse the pack's
+CONTROL tree as well, because the pack's synthetic fixture satisfied none of
+them. Every tree was therefore refused by the same three GLOBAL reasons, and the
+pack's axis pins were masked by a refusal that had nothing to do with their axis
+(N2 wanted `RETIRE` and got `REFUSE`; N6 wanted one removal and got none).
+
+The FIXTURE was completed — the pack's N1–N7 **assertions are unchanged**; only
+the shared fixture and the two invocations grew. The pack now supplies, inside
+its own `mktemp -d` sandbox: a synthetic release journal (a promoted successor),
+a synthetic COMPLETE ownership census and a synthetic COMPLETE process census.
+The pack is consequently HERMETIC: it no longer depends on how many of the host's
+`/proc` entries are readable (the pre-fix pack inherited the host's partial
+census — `unreadable=233/255` — and the host's real release journal at
+`/home/nea/agents-ensemble`, whose `staged=v0.32.26` it printed).
+
+### C. Measured after the re-pin
+
+`bash test/packs/disk_auto_mgmt_seam_probes.sh` on `sonic/disk-auto-mgmt-r1-m6`
+(core + executor at R1-M1 and R1-M2): **9 passed, 0 failed**.
+
+### D. The re-pinned nodes are NOT tautologies
+
+Each was proven to go RED against a SCRATCH COPY of the tree; the real files
+were never mutated (`git diff -- scripts/maintenance/` was empty afterwards).
+
+| RED proof | Mutation (scratch copy only) | Result |
+|---|---|---|
+| N8 | the D4 vocabulary removed from the core (the pre-fix core) | **N8 RED** — "the CORE side lost the D4 leg"; 8 passed / 1 failed |
+| N8 | the D4 leg wired out of `decide_reclaim_eligibility` (vocabulary kept) | **N8 RED** — the D4 refusal reason is no longer among the blockers; 8 passed / 1 failed |
+| N9 | the ownership-census refusal removed from the executor | **N9 RED** — the missing-census run RETIREs the tree instead of refusing it; 8 passed / 1 failed |
+| N9 | the process-census completeness gate removed from the executor | **N9 RED** — the unreadable-`/proc` run RETIREs the tree instead of refusing it; 8 passed / 1 failed |
