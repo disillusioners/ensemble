@@ -247,7 +247,7 @@ scope (it is inside the redaction set, and it is migrated).
 
 | Value / shape | Sites | Why out of scope |
 |---|---|---|
-| `testpw` | **6**: `tests/e2e/test_result_summary_emission.py:92`, `tests/e2e/test_sched_fire_watch_pg_out_of_tree.py:111`, `tests/e2e/test_u7s15_realseat_acceptance.py:115` (on `E2E_PG_PASSWORD`/`POSTGRES_PASSWORD`), plus `2026-09-29-supervision-detection-boot-gate.md:138`, `od-self-provisioning-stage1-gate.md:87`, `odsp-stage1-gate-lessons.md:22` (in `.agents/tester/RESULTS/**`) | a DIFFERENT credential class, not the dev literal this sweep removes — adjudicated out of scope by the leader |
+| `testpw` | **23 occurrences across 16 files** — 7 in `.agents/tester/RESULTS/**`, 3 in `tests/e2e/**` (CODE: `test_result_summary_emission.py:92`, `test_sched_fire_watch_pg_out_of_tree.py:111`, `test_u7s15_realseat_acceptance.py:115` — on `E2E_PG_PASSWORD`/`POSTGRES_PASSWORD`), 3 in `.agents/shared/planning/designer-agent/implementation-plan/verdicts/`, 2 in `.agents/tester/LESSONS/**`, 1 in `.agents/shared/planning/pok-write-gate/**` | a DIFFERENT credential class, not the dev literal this sweep removes — adjudicated OUT OF SCOPE by the leader. (An earlier revision of this table understated it as 6 sites; the count above is the measured one.) |
 | `PGPASSWORD=ensemble` | 1 site in `RESULTS/**` | same — a different value on a different var |
 | `hunter2`, `s3cr3t`, `abc123XYZ`, `supersecret123`, `correct horse battery staple` | the secret-scrubber suite's own PLANTED test inputs | these ARE the test inputs that prove the scrubber works — removing them would break the tests |
 | `DUMMY_MUTATION_PW_NOT_A_SECRET`, `fake-password-for-tests`, `scratch_dummy_value` | named dummies | self-declared non-secrets |
