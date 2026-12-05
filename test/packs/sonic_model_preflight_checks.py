@@ -813,7 +813,9 @@ def _mut_l8() -> None:
 
 def _mut_l9() -> None:
     """A degraded member always refuses."""
-    sp.member_failure_action = lambda member, cause_slug, is_permission_defective: "refuse"
+    sp.member_failure_action = (
+        lambda member, cause_slug, is_permission_defective, **_: "refuse"
+    )
 
 
 def _mut_l10() -> None:
