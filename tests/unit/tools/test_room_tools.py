@@ -876,10 +876,10 @@ async def test_room_post_tag_expands_to_tagged_members(stack):
     assert "worker" in last.get("tagged_members", [])
 
 
-async def test_room_post_author_only_tag_persists_no_warnings():
+async def test_room_post_author_only_tag_persists_no_warnings(tmp_path):
     # build a single-member room where only the author carries the tag
     from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
-    engine = make_room_engine(__import__("tempfile").mkdtemp(), "authoronly.db")
+    engine = make_room_engine(tmp_path, "authoronly.db")
     repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
     svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
     owner = "owner-1"
@@ -904,9 +904,9 @@ async def test_room_post_author_only_tag_persists_no_warnings():
     assert not last.get("resolution_warnings")
 
 
-async def test_room_post_addressed_tag_expands():
+async def test_room_post_addressed_tag_expands(tmp_path):
     from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
-    engine = make_room_engine(__import__("tempfile").mkdtemp(), "addr.db")
+    engine = make_room_engine(tmp_path, "addr.db")
     repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
     svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
     owner = "owner-1"
@@ -930,9 +930,9 @@ async def test_room_post_addressed_tag_expands():
     assert "worker" in last.get("addressed_members", [])
 
 
-async def test_room_post_mixed_tag_and_name_union():
+async def test_room_post_mixed_tag_and_name_union(tmp_path):
     from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
-    engine = make_room_engine(__import__("tempfile").mkdtemp(), "mixed.db")
+    engine = make_room_engine(tmp_path, "mixed.db")
     repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
     svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
     owner = "owner-1"
@@ -970,9 +970,9 @@ def _make_manager_with_real_svc(engine, svc):
 
 
 # ── B4 extra: author exclusion, unknown-tag warning, names+tokens persist, no double-deliver ──
-async def test_room_post_author_excluded_tagged_and_addressed():
+async def test_room_post_author_excluded_tagged_and_addressed(tmp_path):
     from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
-    engine = make_room_engine(__import__("tempfile").mkdtemp(), "authex.db")
+    engine = make_room_engine(tmp_path, "authex.db")
     repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
     svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
     owner = "owner-1"
@@ -995,9 +995,9 @@ async def test_room_post_author_excluded_tagged_and_addressed():
     assert last.get("tags") == ["x"]
 
 
-async def test_room_post_unknown_tag_warning_full_token():
+async def test_room_post_unknown_tag_warning_full_token(tmp_path):
     from tests.helpers.room_harness import make_room_engine, seed_instance, make_room
-    engine = make_room_engine(__import__("tempfile").mkdtemp(), "unk.db")
+    engine = make_room_engine(tmp_path, "unk.db")
     repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
     svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
     owner = "owner-1"
@@ -1013,9 +1013,9 @@ async def test_room_post_unknown_tag_warning_full_token():
     assert any(w.get("name") == "tag:ghost" for w in warnings)
 
 
-async def test_room_post_names_and_tokens_persist_one_row():
+async def test_room_post_names_and_tokens_persist_one_row(tmp_path):
     from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
-    engine = make_room_engine(__import__("tempfile").mkdtemp(), "persist.db")
+    engine = make_room_engine(tmp_path, "persist.db")
     repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
     svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
     owner = "owner-1"
@@ -1041,9 +1041,9 @@ async def test_room_post_names_and_tokens_persist_one_row():
     assert (last.get("tagged_members") or []).count("worker") == 1
 
 
-async def test_room_post_name_and_tag_same_member_no_double():
+async def test_room_post_name_and_tag_same_member_no_double(tmp_path):
     from tests.helpers.room_harness import make_room_engine, seed_instance, make_room, join_member
-    engine = make_room_engine(__import__("tempfile").mkdtemp(), "nodedup.db")
+    engine = make_room_engine(tmp_path, "nodedup.db")
     repo = __import__("daemon.repositories.room.repository", fromlist=["RoomRepository"]).RoomRepository(engine)
     svc = __import__("daemon.repositories.room.service", fromlist=["RoomChatService"]).RoomChatService(engine)
     owner = "owner-1"

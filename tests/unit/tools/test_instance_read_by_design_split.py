@@ -10,6 +10,7 @@ FAILED task so it is not an H row at all.
 from __future__ import annotations
 
 import ast
+import shutil
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -45,6 +46,7 @@ def fleet_db():
         yield engine
     finally:
         engine.dispose()
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 class _FakeTaskRepo:

@@ -60,6 +60,7 @@ touches ``ensemble_prod`` or the live daemon.
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 from datetime import datetime, timedelta, timezone
 
@@ -109,8 +110,11 @@ def fleet_db():
     engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
     SQLModel.metadata.create_all(engine)
     create_checkpoints_table(engine)
-    yield engine
-    engine.dispose()
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 class _FakeTaskRepo:

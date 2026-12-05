@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import tempfile
 import time as _time_mod
 from datetime import datetime, timedelta, timezone
@@ -76,11 +77,19 @@ def _fence_session():
             returncode=1,
         )
     fake = os.environ.get("FAKE_HOME")
+    # ``created`` is True ONLY for a dir THIS fixture made. An
+    # operator-provided abs FAKE_HOME is never ours to delete.
+    created = False
     if not fake or not os.path.isabs(fake):
         fake = tempfile.mkdtemp(prefix="ens-fake-home-")
         os.environ["FAKE_HOME"] = fake
         os.environ["HOME"] = fake
-    yield
+        created = True
+    try:
+        yield
+    finally:
+        if created:
+            shutil.rmtree(fake, ignore_errors=True)
 
 
 def _split_sql_up(sql_text: str) -> list[str]:

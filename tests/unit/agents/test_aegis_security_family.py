@@ -4414,10 +4414,8 @@ class TestScannerExecution:
             capture_output=True, timeout=30, cwd=str(cwd),
         )
 
-    def test_t38_three_cwd_byte_identical(self):  # T38 (a) — the ruled set
-        import tempfile
-
-        scratch = Path(tempfile.mkdtemp(prefix="canary-t38-"))
+    def test_t38_three_cwd_byte_identical(self, tmp_path):  # T38 (a) — the ruled set
+        scratch = tmp_path
         release = self._release_root()
         assert release is not None, (
             "the ruled three-CWD set requires the install-release root "

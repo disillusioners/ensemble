@@ -9,9 +9,7 @@ This module tests the RetryScheduler background service that:
 
 import pytest
 import asyncio
-import tempfile
 from pathlib import Path
-from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from daemon.services.retry_scheduler import (
@@ -43,22 +41,20 @@ class MockJob:
         self.project_id = project_id
 
 
-def create_mock_scheduler(poll_interval: float = 60.0, lock_dir: Optional[Path] = None):
+def create_mock_scheduler(poll_interval: float = 60.0, *, lock_dir: Path):
     """Factory to create a fully mocked RetryScheduler.
     
     Args:
         poll_interval: Seconds between retry checks.
-        lock_dir: Directory for lock files. If None, uses a unique temp directory.
+        lock_dir: Directory for lock files (REQUIRED — the caller owns
+            it). A bare mkdtemp here would outlive the test; the
+            pytest-managed ``scheduler_lock_dir`` fixture does not.
     """
     mock_engine = MagicMock()
     mock_engine.find_retryable_jobs = MagicMock(return_value=[])
     
     mock_queue_service = MagicMock()
     mock_queue_service.trigger_next_job = AsyncMock()
-    
-    # Use unique temp dir if no lock_dir provided
-    if lock_dir is None:
-        lock_dir = Path(tempfile.mkdtemp(prefix="scheduler_test_"))
     
     scheduler = RetryScheduler(
         retry_engine=mock_engine,
@@ -73,9 +69,9 @@ class TestRetrySchedulerLifecycle:
     """Tests for RetryScheduler start/stop lifecycle."""
 
     @pytest.mark.asyncio
-    async def test_start_sets_running_flag(self):
+    async def test_start_sets_running_flag(self, scheduler_lock_dir):
         """Test that start() sets the running flag to True."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         assert scheduler._running is False
         assert scheduler._task is None
@@ -86,9 +82,9 @@ class TestRetrySchedulerLifecycle:
         await scheduler.stop()
 
     @pytest.mark.asyncio
-    async def test_start_creates_task(self):
+    async def test_start_creates_task(self, scheduler_lock_dir):
         """Test that start() creates a task for the run loop."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=3600.0)
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=3600.0, lock_dir=scheduler_lock_dir)
         
         assert scheduler._task is None
         
@@ -101,9 +97,9 @@ class TestRetrySchedulerLifecycle:
         await scheduler.stop()
 
     @pytest.mark.asyncio
-    async def test_start_idempotent(self):
+    async def test_start_idempotent(self, scheduler_lock_dir):
         """Test that calling start() when already running is a no-op."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=3600.0)
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=3600.0, lock_dir=scheduler_lock_dir)
         
         await scheduler.start()
         first_task = scheduler._task
@@ -117,9 +113,9 @@ class TestRetrySchedulerLifecycle:
         await scheduler.stop()
 
     @pytest.mark.asyncio
-    async def test_stop_clears_running_flag(self):
+    async def test_stop_clears_running_flag(self, scheduler_lock_dir):
         """Test that stop() sets the running flag to False."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         await scheduler.start()
         assert scheduler._running is True
@@ -129,9 +125,9 @@ class TestRetrySchedulerLifecycle:
         assert scheduler._running is False
 
     @pytest.mark.asyncio
-    async def test_stop_cancels_task(self):
+    async def test_stop_cancels_task(self, scheduler_lock_dir):
         """Test that stop() cancels the running task."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.01)
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.01, lock_dir=scheduler_lock_dir)
         
         await scheduler.start()
         task = scheduler._task
@@ -142,9 +138,9 @@ class TestRetrySchedulerLifecycle:
         assert scheduler._task is None
 
     @pytest.mark.asyncio
-    async def test_stop_idempotent(self):
+    async def test_stop_idempotent(self, scheduler_lock_dir):
         """Test that calling stop() when not running is a no-op."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         await scheduler.start()
         await scheduler.stop()
@@ -153,9 +149,9 @@ class TestRetrySchedulerLifecycle:
         assert scheduler._running is False
 
     @pytest.mark.asyncio
-    async def test_stop_when_not_started_is_noop(self):
+    async def test_stop_when_not_started_is_noop(self, scheduler_lock_dir):
         """Test that stop() without prior start() does nothing harmful."""
-        scheduler, _, _ = create_mock_scheduler()
+        scheduler, _, _ = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         # Should not raise, even though task is None
         await scheduler.stop()
@@ -167,18 +163,18 @@ class TestRetrySchedulerCheckAndTrigger:
     """Tests for RetryScheduler._check_and_trigger() method."""
 
     @pytest.mark.asyncio
-    async def test_check_and_trigger_calls_find_retryable_jobs(self):
+    async def test_check_and_trigger_calls_find_retryable_jobs(self, scheduler_lock_dir):
         """Test that _check_and_trigger() calls find_retryable_jobs."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         await scheduler._check_and_trigger()
         
         mock_engine.find_retryable_jobs.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_check_and_trigger_triggers_unique_projects(self):
+    async def test_check_and_trigger_triggers_unique_projects(self, scheduler_lock_dir):
         """Test that _check_and_trigger() triggers each unique project once."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         # Jobs from 3 projects
         jobs = [
@@ -198,9 +194,9 @@ class TestRetrySchedulerCheckAndTrigger:
         mock_queue_service.trigger_next_job.assert_any_await("project-c")
 
     @pytest.mark.asyncio
-    async def test_check_and_trigger_no_jobs_does_nothing(self):
+    async def test_check_and_trigger_no_jobs_does_nothing(self, scheduler_lock_dir):
         """Test that _check_and_trigger() does nothing when no jobs found."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         mock_engine.find_retryable_jobs.return_value = []
         
@@ -209,9 +205,9 @@ class TestRetrySchedulerCheckAndTrigger:
         mock_queue_service.trigger_next_job.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_check_and_trigger_skips_null_project_id(self):
+    async def test_check_and_trigger_skips_null_project_id(self, scheduler_lock_dir):
         """Test that _check_and_trigger() skips jobs with None project_id."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         jobs = [
             MockJob("job-1", "project-a"),
@@ -227,9 +223,9 @@ class TestRetrySchedulerCheckAndTrigger:
         mock_queue_service.trigger_next_job.assert_any_await("project-a")
 
     @pytest.mark.asyncio
-    async def test_check_and_trigger_handles_trigger_exception(self):
+    async def test_check_and_trigger_handles_trigger_exception(self, scheduler_lock_dir):
         """Test that _check_and_trigger() continues on trigger_next_job error."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         jobs = [
             MockJob("job-1", "project-a"),
@@ -249,9 +245,9 @@ class TestRetrySchedulerCheckAndTrigger:
         assert mock_queue_service.trigger_next_job.call_count == 2
 
     @pytest.mark.asyncio
-    async def test_check_and_trigger_deduplicates_same_project(self):
+    async def test_check_and_trigger_deduplicates_same_project(self, scheduler_lock_dir):
         """Test that _check_and_trigger() deduplicates project_ids."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         # Multiple jobs for the same project
         jobs = [
@@ -268,9 +264,9 @@ class TestRetrySchedulerCheckAndTrigger:
         mock_queue_service.trigger_next_job.assert_any_await("project-a")
 
     @pytest.mark.asyncio
-    async def test_check_and_trigger_all_triggers_succeed_individually(self):
+    async def test_check_and_trigger_all_triggers_succeed_individually(self, scheduler_lock_dir):
         """Test successful trigger calls when all succeed."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         jobs = [MockJob("job-1", "project-a"), MockJob("job-2", "project-b")]
         mock_engine.find_retryable_jobs.return_value = jobs
@@ -289,9 +285,9 @@ class TestRetrySchedulerRunLoop:
     """Tests for RetryScheduler._run_loop() method."""
 
     @pytest.mark.asyncio
-    async def test_run_loop_executes_periodically(self):
+    async def test_run_loop_executes_periodically(self, scheduler_lock_dir):
         """Test that _run_loop() executes the check multiple times."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.03)
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.03, lock_dir=scheduler_lock_dir)
         
         # Set up scheduler as if started (bypass start() to avoid creating task)
         scheduler._running = True
@@ -309,9 +305,9 @@ class TestRetrySchedulerRunLoop:
         assert mock_engine.find_retryable_jobs.call_count >= 2
 
     @pytest.mark.asyncio
-    async def test_run_loop_handles_check_exception_continues(self):
+    async def test_run_loop_handles_check_exception_continues(self, scheduler_lock_dir):
         """Test that _run_loop() continues after _check_and_trigger() exception."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.03)
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.03, lock_dir=scheduler_lock_dir)
         
         call_count = 0
         
@@ -341,9 +337,9 @@ class TestRetrySchedulerRunLoop:
         assert call_count >= 2
 
     @pytest.mark.asyncio
-    async def test_run_loop_respects_poll_interval(self):
+    async def test_run_loop_respects_poll_interval(self, scheduler_lock_dir):
         """Test that _run_loop() respects the configured poll_interval."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.1)
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.1, lock_dir=scheduler_lock_dir)
         
         # Set up scheduler as if started
         scheduler._running = True
@@ -371,9 +367,9 @@ class TestRetrySchedulerGracefulShutdown:
     """Tests for RetryScheduler graceful shutdown behavior."""
 
     @pytest.mark.asyncio
-    async def test_stop_ensures_no_orphaned_tasks(self):
+    async def test_stop_ensures_no_orphaned_tasks(self, scheduler_lock_dir):
         """Test that after stop(), no orphaned tasks remain."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.01)
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.01, lock_dir=scheduler_lock_dir)
         
         await scheduler.start()
         await scheduler.stop()
@@ -385,9 +381,9 @@ class TestRetrySchedulerGracefulShutdown:
         assert scheduler._running is False
 
     @pytest.mark.asyncio
-    async def test_scheduler_loop_exits_cleanly_on_stop(self):
+    async def test_scheduler_loop_exits_cleanly_on_stop(self, scheduler_lock_dir):
         """Test that the scheduler loop exits cleanly when stop() is called."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=3600.0)
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=3600.0, lock_dir=scheduler_lock_dir)
         
         # Start the scheduler with a very long poll interval
         # The loop should exit immediately when stop() is called
@@ -403,9 +399,9 @@ class TestRetrySchedulerGracefulShutdown:
         assert scheduler._task is None
 
     @pytest.mark.asyncio
-    async def test_stop_awaits_task_cancellation(self):
+    async def test_stop_awaits_task_cancellation(self, scheduler_lock_dir):
         """Test that stop() properly awaits task cancellation."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.01)
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.01, lock_dir=scheduler_lock_dir)
         
         await scheduler.start()
         
@@ -417,9 +413,9 @@ class TestRetrySchedulerGracefulShutdown:
         assert scheduler._task is None
 
     @pytest.mark.asyncio
-    async def test_stop_can_be_called_multiple_times_safely(self):
+    async def test_stop_can_be_called_multiple_times_safely(self, scheduler_lock_dir):
         """Test that multiple stop() calls don't cause issues."""
-        scheduler, _, _ = create_mock_scheduler()
+        scheduler, _, _ = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         # First stop - no-op but should not raise
         await scheduler.stop()
@@ -434,9 +430,9 @@ class TestRetrySchedulerGracefulShutdown:
         assert scheduler._running is False
 
     @pytest.mark.asyncio
-    async def test_rapid_start_stop_cycle(self):
+    async def test_rapid_start_stop_cycle(self, scheduler_lock_dir):
         """Test rapid start/stop cycles don't cause issues."""
-        scheduler, _, _ = create_mock_scheduler(poll_interval=0.01)
+        scheduler, _, _ = create_mock_scheduler(poll_interval=0.01, lock_dir=scheduler_lock_dir)
         
         for _ in range(5):
             await scheduler.start()
@@ -451,9 +447,9 @@ class TestRetrySchedulerErrorHandling:
     """Tests for RetryScheduler error handling."""
 
     @pytest.mark.asyncio
-    async def test_check_and_trigger_handles_empty_result(self):
+    async def test_check_and_trigger_handles_empty_result(self, scheduler_lock_dir):
         """Test that empty result from find_retryable_jobs is handled."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         mock_engine.find_retryable_jobs.return_value = []
         
@@ -462,9 +458,9 @@ class TestRetrySchedulerErrorHandling:
         mock_queue_service.trigger_next_job.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_check_and_trigger_uses_to_thread(self):
+    async def test_check_and_trigger_uses_to_thread(self, scheduler_lock_dir):
         """Test that find_retryable_jobs is called via to_thread."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         # The actual implementation uses asyncio.to_thread
         # We just verify the call happens
@@ -473,9 +469,9 @@ class TestRetrySchedulerErrorHandling:
         mock_engine.find_retryable_jobs.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_start_and_immediate_stop(self):
+    async def test_start_and_immediate_stop(self, scheduler_lock_dir):
         """Test start followed by immediate stop."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.01)
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=0.01, lock_dir=scheduler_lock_dir)
         
         await scheduler.start()
         await asyncio.sleep(0.001)  # Very brief
@@ -490,9 +486,9 @@ class TestRetrySchedulerIntegration:
     """Integration tests for RetryScheduler."""
 
     @pytest.mark.asyncio
-    async def test_full_retry_cycle(self):
+    async def test_full_retry_cycle(self, scheduler_lock_dir):
         """Test a complete retry cycle: find jobs -> trigger -> jobs processed."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler()
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(lock_dir=scheduler_lock_dir)
         
         jobs = [MockJob("job-1", "project-a"), MockJob("job-2", "project-b")]
         mock_engine.find_retryable_jobs.return_value = jobs
@@ -510,16 +506,16 @@ class TestRetrySchedulerIntegration:
         mock_engine.find_retryable_jobs.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_scheduler_uses_configured_poll_interval(self):
+    async def test_scheduler_uses_configured_poll_interval(self, scheduler_lock_dir):
         """Test that scheduler stores the configured poll_interval."""
-        scheduler, _, _ = create_mock_scheduler(poll_interval=10.0)
+        scheduler, _, _ = create_mock_scheduler(poll_interval=10.0, lock_dir=scheduler_lock_dir)
         
         assert scheduler._poll_interval == 10.0
 
     @pytest.mark.asyncio
-    async def test_lifecycle_start_stop_preserves_state(self):
+    async def test_lifecycle_start_stop_preserves_state(self, scheduler_lock_dir):
         """Test that start/stop preserves scheduler state."""
-        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=5.0)
+        scheduler, mock_engine, mock_queue_service = create_mock_scheduler(poll_interval=5.0, lock_dir=scheduler_lock_dir)
         
         # Verify initial state
         assert scheduler._poll_interval == 5.0

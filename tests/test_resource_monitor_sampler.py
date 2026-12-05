@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -64,11 +65,19 @@ def _fence_session():
             returncode=1,
         )
     fake = os.environ.get("FAKE_HOME")
+    # ``created`` is True ONLY for a dir THIS fixture made. An
+    # operator-provided abs FAKE_HOME is never ours to delete.
+    created = False
     if not fake or not os.path.isabs(fake):
         fake = tempfile.mkdtemp(prefix="ens-fake-home-")
         os.environ["FAKE_HOME"] = fake
         os.environ["HOME"] = fake
-    yield
+        created = True
+    try:
+        yield
+    finally:
+        if created:
+            shutil.rmtree(fake, ignore_errors=True)
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -256,7 +265,7 @@ class TestResourceMonitorConfig:
             "silently kills the RESOURCE_MONITOR_* env tier"
         )
 
-    def test_enabled_false_short_circuits_build(self):
+    def test_enabled_false_short_circuits_build(self, tmp_path):
         """enabled=false ⇒ the facade is built disabled (AC1)."""
         from sqlalchemy import create_engine
         from sqlalchemy.pool import StaticPool
@@ -264,9 +273,8 @@ class TestResourceMonitorConfig:
         from daemon.config import ResourceMonitorConfig
         from daemon.services.resource_monitor import build_resource_monitor
 
-        tmp = tempfile.mkdtemp(prefix="rm-facade-off-")
         engine = create_engine(
-            f"sqlite:///{tmp}/t.db",
+            f"sqlite:///{tmp_path}/t.db",
             connect_args={"check_same_thread": False},
             poolclass=StaticPool,
         )

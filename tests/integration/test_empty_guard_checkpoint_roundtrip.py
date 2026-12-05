@@ -171,38 +171,42 @@ def disposable_pg():
     """
     port = _pick_free_port()
     datadir = pathlib.Path(tempfile.mkdtemp(prefix="erg_rt_pgdata_"))
+    # ``pg_ctl`` is bound BEFORE the try so the teardown can always
+    # reach it (even when initdb itself failed).
+    pg_ctl = pathlib.Path(PG_BIN_DIR) / "pg_ctl"
     env = _scrubbed_env()
     initdb = pathlib.Path(PG_BIN_DIR) / "initdb"
-    pg_ctl = pathlib.Path(PG_BIN_DIR) / "pg_ctl"
     psql = pathlib.Path(PG_BIN_DIR) / "psql"
 
-    # initdb: -A trust (no password); -U matches what we'll use later;
-    # --no-locale keeps initdb output deterministic.
-    _run(
-        [
-            str(initdb),
-            "-A", "trust",
-            "-U", PG_USER,
-            "--no-locale",
-            "-D", str(datadir),
-        ],
-        env=env,
-        timeout=120,
-    )
-    # Start cluster on the chosen port; capture log under datadir.
-    _run(
-        [
-            str(pg_ctl),
-            "-D", str(datadir),
-            "-l", str(datadir / "pg.log"),
-            "-o", f"-p {port}",
-            "start",
-        ],
-        env=env,
-        timeout=60,
-    )
-
+    # The try opens IMMEDIATELY after the mkdtemp: a failing initdb or
+    # pg_ctl start must still remove the datadir.
     try:
+        # initdb: -A trust (no password); -U matches what we'll use later;
+        # --no-locale keeps initdb output deterministic.
+        _run(
+            [
+                str(initdb),
+                "-A", "trust",
+                "-U", PG_USER,
+                "--no-locale",
+                "-D", str(datadir),
+            ],
+            env=env,
+            timeout=120,
+        )
+        # Start cluster on the chosen port; capture log under datadir.
+        _run(
+            [
+                str(pg_ctl),
+                "-D", str(datadir),
+                "-l", str(datadir / "pg.log"),
+                "-o", f"-p {port}",
+                "start",
+            ],
+            env=env,
+            timeout=60,
+        )
+
         # Create the admin DB (initdb creates only `postgres`).
         _run(
             [

@@ -430,89 +430,93 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     start = time.time()
-    base = _make_base_extract()
+    base: str | None = None
+    try:
+        base = _make_base_extract()
 
-    # Green baseline per unique pin ONCE at HEAD
-    unique_nodes = []
-    for leg in BLEGS:
-        if leg.node not in unique_nodes:
-            unique_nodes.append(leg.node)
-    # Leg A has no single node; skip baseline for it.
-    baseline_ok = True
-    print("=== GREEN BASELINE (HEAD) ===")
-    rc, out = _run_pytest_nodes(WT, unique_nodes)
-    if rc == 0:
-        for node in unique_nodes:
-            print(f"BASELINE {node.split('::')[-1][:40]:42s} GREEN-confirmed (rc=0)")
-    else:
-        # identify which
-        for node in unique_nodes:
-            r2, _ = _run_pytest(WT, node)
-            status = "GREEN-confirmed" if r2 == 0 else "FAIL"
-            print(f"BASELINE {node.split('::')[-1][:40]:42s} {status} (rc={r2})")
-            if r2 != 0:
-                baseline_ok = False
-        baseline_ok = False
+        # Green baseline per unique pin ONCE at HEAD
+        unique_nodes = []
+        for leg in BLEGS:
+            if leg.node not in unique_nodes:
+                unique_nodes.append(leg.node)
+        # Leg A has no single node; skip baseline for it.
+        baseline_ok = True
+        print("=== GREEN BASELINE (HEAD) ===")
+        rc, out = _run_pytest_nodes(WT, unique_nodes)
+        if rc == 0:
+            for node in unique_nodes:
+                print(f"BASELINE {node.split('::')[-1][:40]:42s} GREEN-confirmed (rc=0)")
+        else:
+            # identify which
+            for node in unique_nodes:
+                r2, _ = _run_pytest(WT, node)
+                status = "GREEN-confirmed" if r2 == 0 else "FAIL"
+                print(f"BASELINE {node.split('::')[-1][:40]:42s} {status} (rc={r2})")
+                if r2 != 0:
+                    baseline_ok = False
+            baseline_ok = False
 
-    # Select legs
-    all_legs = ["A"] + [b.id for b in BLEGS]
-    selected_ids = [x.strip() for x in args.legs.split(",") if x.strip()] if args.legs else all_legs
+        # Select legs
+        all_legs = ["A"] + [b.id for b in BLEGS]
+        selected_ids = [x.strip() for x in args.legs.split(",") if x.strip()] if args.legs else all_legs
 
-    failures = 0
-    lines = []
-    leg_times = {}
+        failures = 0
+        lines = []
+        leg_times = {}
 
-    # Leg A
-    if "A" in selected_ids:
-        if time.time() - start > INTERNAL_TIMEOUT:
-            print("RESULT: TIMEOUT")
-            shutil.rmtree(base, ignore_errors=True)
-            return 124
-        verdict, ok, dt = run_leg_a(base)
-        leg_times["A"] = dt
-        print(f"LEG A: {verdict} ({dt:.1f}s)")
-        lines.append(f"A\t{verdict}\t{ok}")
-        if not ok:
+        # Leg A
+        if "A" in selected_ids:
+            if time.time() - start > INTERNAL_TIMEOUT:
+                print("RESULT: TIMEOUT")
+                return 124
+            verdict, ok, dt = run_leg_a(base)
+            leg_times["A"] = dt
+            print(f"LEG A: {verdict} ({dt:.1f}s)")
+            lines.append(f"A\t{verdict}\t{ok}")
+            if not ok:
+                failures += 1
+
+        # B legs
+        for bleg in BLEGS:
+            if bleg.id not in selected_ids:
+                continue
+            if time.time() - start > INTERNAL_TIMEOUT:
+                print("RESULT: TIMEOUT")
+                return 124
+            verdict, ok, dt, info = run_b_leg(bleg, base)
+            leg_times[bleg.id] = dt
+            print(f"LEG {bleg.id}: {verdict} ({dt:.1f}s) red_rc={info['red_rc']} green_rc={info['green_rc']} sha_ok={info['sha_ok']}")
+            lines.append(f"{bleg.id}\t{verdict}\t{ok}")
+            if not ok:
+                failures += 1
+
+
+        print("\n=== M-LEG MAPPING (test-strategy.md §2.2) ===")
+        print(f"enumerated {len(M_LEG_MAPPING)} rows (14 families)")
+        covered_harness = sum(1 for _, _, w in M_LEG_MAPPING if "this harness" in w or "C-1 recipe" in w)
+        covered_elsewhere = len(M_LEG_MAPPING) - covered_harness
+        print(f"  covered by this harness / C-1 recipe: {covered_harness}")
+        print(f"  covered-elsewhere (phase-gate evidence): {covered_elsewhere}")
+
+        print("\n=== LEG WALL TIMES ===")
+        for lid, dt in leg_times.items():
+            print(f"  {lid}: {dt:.1f}s")
+        print(f"  total: {time.time()-start:.1f}s")
+
+        if not baseline_ok:
             failures += 1
+            print("BASELINE: NOT ALL GREEN")
 
-    # B legs
-    for bleg in BLEGS:
-        if bleg.id not in selected_ids:
-            continue
-        if time.time() - start > INTERNAL_TIMEOUT:
-            print("RESULT: TIMEOUT")
+        if failures == 0:
+            print("\nRESULT: PASS")
+            return 0
+        print(f"\nRESULT: FAIL ({failures} failing)")
+        return 1
+    finally:
+        # The base extract is a mkdtemp scratch dir — reclaim it on
+        # EVERY exit (a raised exception included).
+        if base is not None:
             shutil.rmtree(base, ignore_errors=True)
-            return 124
-        verdict, ok, dt, info = run_b_leg(bleg, base)
-        leg_times[bleg.id] = dt
-        print(f"LEG {bleg.id}: {verdict} ({dt:.1f}s) red_rc={info['red_rc']} green_rc={info['green_rc']} sha_ok={info['sha_ok']}")
-        lines.append(f"{bleg.id}\t{verdict}\t{ok}")
-        if not ok:
-            failures += 1
-
-    shutil.rmtree(base, ignore_errors=True)
-
-    print("\n=== M-LEG MAPPING (test-strategy.md §2.2) ===")
-    print(f"enumerated {len(M_LEG_MAPPING)} rows (14 families)")
-    covered_harness = sum(1 for _, _, w in M_LEG_MAPPING if "this harness" in w or "C-1 recipe" in w)
-    covered_elsewhere = len(M_LEG_MAPPING) - covered_harness
-    print(f"  covered by this harness / C-1 recipe: {covered_harness}")
-    print(f"  covered-elsewhere (phase-gate evidence): {covered_elsewhere}")
-
-    print("\n=== LEG WALL TIMES ===")
-    for lid, dt in leg_times.items():
-        print(f"  {lid}: {dt:.1f}s")
-    print(f"  total: {time.time()-start:.1f}s")
-
-    if not baseline_ok:
-        failures += 1
-        print("BASELINE: NOT ALL GREEN")
-
-    if failures == 0:
-        print("\nRESULT: PASS")
-        return 0
-    print(f"\nRESULT: FAIL ({failures} failing)")
-    return 1
 
 
 if __name__ == "__main__":

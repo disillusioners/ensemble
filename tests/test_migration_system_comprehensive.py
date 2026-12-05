@@ -48,8 +48,12 @@ logger = logging.getLogger(__name__)
 def temp_db_dir() -> Generator[Path, None, None]:
     """Create temporary directory for test databases."""
     temp_dir = Path(tempfile.mkdtemp())
-    yield temp_dir
-    shutil.rmtree(temp_dir, ignore_errors=True)
+    try:
+        yield temp_dir
+    finally:
+        # A bare ``yield`` skips the cleanup when the test FAILS (the
+        # exception is thrown into the generator at the yield point).
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 @pytest.fixture

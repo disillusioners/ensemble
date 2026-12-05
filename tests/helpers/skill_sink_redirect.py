@@ -52,8 +52,10 @@ asserts:
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -106,6 +108,10 @@ def session_sink_dir() -> Path:
         _SESSION_DIR = Path(
             tempfile.mkdtemp(prefix="skill-capture-sink-session-")
         )
+        # PROCESS-lifetime dir by design — the sink override must stay
+        # in force between tests, so per-test cleanup would break the
+        # override. Reclaim it at interpreter exit instead.
+        atexit.register(shutil.rmtree, _SESSION_DIR, ignore_errors=True)
     return _SESSION_DIR
 
 

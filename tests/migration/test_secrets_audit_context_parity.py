@@ -40,6 +40,7 @@ Fences (project critical notes):
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import uuid
 from pathlib import Path
@@ -281,11 +282,10 @@ def _sqlite_scratch_engine() -> Iterator[Engine]:
         yield engine
     finally:
         engine.dispose()
-        for ext in ("", "-wal", "-shm"):
-            try:
-                os.unlink(db_path + ext)
-            except OSError:
-                pass
+        # The DIR is the leak: unlinking the db files left the (now
+        # empty) mkdtemp dir behind. rmtree takes the dir and every
+        # sqlite side-car (-wal/-shm/-journal) with it.
+        shutil.rmtree(db_dir, ignore_errors=True)
 
 
 def _audit_columns_pg(engine: Engine) -> dict[str, tuple[str, str]]:
