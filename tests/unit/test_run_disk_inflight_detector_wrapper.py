@@ -56,8 +56,8 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WRAPPER = REPO_ROOT / "scripts" / "maintenance" / "run_disk_inflight_detector.sh"
-PINNED_SHA = "731b700e50f8bf811b9a49fa6e6b525d0b078a75"
-PINNED_BLOB = "a7b0f7e98acdffceccda2881a2a48262f6d36b335a402e694fddf7108c9c7e9d"
+PINNED_SHA = "b4d001d2536cdef06efcb3a3f348ac2d38beeaf2"
+PINNED_BLOB = "5e58edc3c0c1803c7674e276d3485e4e88ea12fd73f2f1cb14ca1146cf63e308"
 ENSEMBLE_PINNED_PATH = "scripts/maintenance/disk_inflight_detector.py"
 
 # The ONLY db name the default (non-opt-in) suite may name.  It cannot exist.
