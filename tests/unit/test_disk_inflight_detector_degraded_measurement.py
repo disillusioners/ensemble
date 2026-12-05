@@ -47,6 +47,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -540,3 +542,109 @@ def test_readable_ledger_empty_population_is_a_real_clean(tmp_path, monkeypatch,
     assert isinstance(payload["disk_pct"], float)
     assert len(calls) == 1
     assert sweep_may_proceed(payload) is True
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE ENVELOPE LEG — requirement (J) on the DEGRADED path
+# ─────────────────────────────────────────────────────────────────────────────
+
+#: the REAL production envelope (the wrapper), not a stub.
+WRAPPER = REPO_ROOT / "scripts" / "maintenance" / "run_disk_inflight_detector.sh"
+
+
+def _wrapper_subprocess_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, str]:
+    """The env for the REAL wrapper subprocess.
+
+    An EXPLICIT allowlist (never copy-whole-env: a copy inherits every future
+    secret NAME by omission).  The credential-shaped variables are scrubbed
+    ONE BY ONE first — ``env -u POSTGRES_*`` is a silent NO-OP (bash does not
+    glob env names) — so NO database target can resolve at all and NO
+    connection can be opened.
+    """
+    _scrub_env(monkeypatch, tmp_path)          # per-variable scrub + tmp_path HOME
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": os.environ["HOME"],
+        "XDG_STATE_HOME": os.environ["XDG_STATE_HOME"],
+        "LANG": os.environ.get("LANG", "C.UTF-8"),
+    }
+    for key in SCRUBBED_KEYS:
+        assert key not in env, f"{key} must never reach the wrapper subprocess"
+    assert not [k for k in env if k.startswith("POSTGRES_")], (
+        "no ambient database target may reach the wrapper")
+    return env
+
+
+def test_the_wrapper_puts_the_degraded_payload_on_stdout_and_keeps_rc_non_zero(
+        tmp_path, monkeypatch):
+    """(J) THE ENVELOPE CONTRACT ON THE DEGRADED PATH.
+
+    The detector's machine-readable DEGRADED payload must reach the wrapper's
+    STDOUT — ``json.loads(stdout)`` must succeed and ``measurement`` must be
+    readable — on BOTH paths (success AND degraded), while the wrapper's rc
+    stays NON-ZERO on the degraded path: a degraded reading is NOT a
+    successful measurement.
+
+    AND THE NO-DB COVERAGE LINE MUST BE TRUTHFUL.  The OLD line claimed "only
+    the disk measurement is covered" — FALSE: the detector's fence
+    (disk_inflight_detector.py:3018) runs BEFORE the sampler
+    (disk_inflight_detector.py:3030), so in NO-DB mode NO disk measurement is
+    produced at all (no disk_pct, no free bytes) and no census either.  The
+    line must name what WAS and what was NOT covered, and must never claim
+    the disk measurement is covered.
+
+    NO DATABASE IS CONTACTED: the wrapper's no-DB mode never passes
+    --allow-db, the subprocess env carries no database target at all, and the
+    refusal is a PRE-CONNECTION one (asserted via suppression_reason) — the
+    dispatch ledger is never read.
+    """
+    env = _wrapper_subprocess_env(monkeypatch, tmp_path)
+    (tmp_path / "home").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "xdg").mkdir(parents=True, exist_ok=True)
+    disk_dir = tmp_path / "disk"
+    disk_dir.mkdir(parents=True, exist_ok=True)
+
+    r = subprocess.run(
+        [str(WRAPPER), str(REPO_ROOT), "--path", str(disk_dir), "--threshold", "90"],
+        capture_output=True, text=True, timeout=120, env=env, cwd=str(REPO_ROOT),
+    )
+
+    # rc: NON-ZERO — and exactly 2 (the envelope's degraded exit code).
+    assert r.returncode != 0, "a degraded reading must NOT exit 0"
+    assert r.returncode == 2, f"the degraded exit code must be 2, got {r.returncode}"
+
+    # STDOUT: the machine-readable DEGRADED payload, with NO leading text
+    # (json.loads raising on any leading text is the proof).
+    payload = json.loads(r.stdout)
+    assert r.stdout.strip().startswith("{")
+    assert payload["measurement"] == "degraded"
+    assert payload["in_flight"] is None
+    assert payload["action_needed"] is None
+    assert payload["disk_pct"] is None
+    assert payload["sustained_pct"] is None
+    assert payload.get("error"), "the degraded payload must carry a scrubbed error"
+
+    # STDERR: the rc diagnostic AND the payload (the existing surfacing is
+    # ADDITIVE — it must not be replaced) AND the coverage line.
+    assert "wrapper: detector exited non-zero (rc=2)" in r.stderr
+    stderr_payloads = [ln for ln in r.stderr.splitlines() if ln.strip().startswith("{")]
+    assert stderr_payloads, "the degraded payload must ALSO be surfaced on stderr"
+    assert json.loads(stderr_payloads[-1])["measurement"] == "degraded"
+
+    coverage = [ln for ln in r.stderr.splitlines() if ln.startswith("wrapper: NO-DB MODE")]
+    assert len(coverage) == 1, "exactly ONE coverage line on stderr"
+    coverage = coverage[0]
+    assert "measurement is covered" not in r.stderr, (
+        "the coverage line must NEVER claim the disk measurement is covered")
+    assert "dispatch ledger" in coverage, "the coverage line must name the ledger"
+    assert "NOT covered" in coverage, "the coverage line must say what was NOT covered"
+    assert "UNKNOWN" in coverage, "the in-flight state must be reported as UNKNOWN"
+    assert "disk" in coverage.lower(), (
+        "the coverage line must NAME the disk measurement as not covered")
+
+    # NO CONNECTION: the refusal is a PRE-CONNECTION one and there was no
+    # target to connect to in the first place.
+    assert payload["suppression_reason"] in ("db_target_unresolved", "db_fence_refused"), (
+        "the refusal must be pre-connection — a ledger_read_failed would mean "
+        "a connection was opened")
+    assert payload.get("db_target") is None

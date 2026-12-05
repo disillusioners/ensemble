@@ -72,7 +72,7 @@ case "$DB_NAME" in
     -*)
         NO_DB_MODE=1
         shift 1
-        echo "wrapper: NO-DB MODE — only the disk measurement is covered; the dispatch ledger was NOT read (no --allow-db given, no connection opened); in-flight state is UNKNOWN" >&2
+        echo "wrapper: NO-DB MODE — the invocation ran and the detector produced a machine-readable DEGRADED refusal (measurement=\"degraded\", every census field null) which the wrapper put on stdout with rc=2 (non-zero); NOT covered: the dispatch ledger (never read — no --allow-db given, the fence refuses before any connection) AND the disk usage measurement (the fence precedes the sampler — no disk_pct, no free bytes); in-flight state is UNKNOWN" >&2
         ;;
     *)
         shift 2
