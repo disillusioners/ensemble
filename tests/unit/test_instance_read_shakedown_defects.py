@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
+import shutil
 import threading
 import time
 from dataclasses import dataclass, field
@@ -788,8 +789,18 @@ def fleet_db():
     engine = create_engine(f"sqlite:///{tmpdir}/fleet.db")
     SQLModel.metadata.create_all(engine)
     create_checkpoints_table(engine)
-    yield engine
-    engine.dispose()
+    try:
+        yield engine
+    finally:
+        try:
+            engine.dispose()
+        except Exception:
+            pass
+        # guard: a failed teardown must not break the test session
+        try:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+        except Exception:
+            pass
 
 
 def _insert_instances(engine, rows: list[Instance]) -> list[str]:
