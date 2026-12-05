@@ -35,6 +35,15 @@ FIXTURE 5 — "path names must be RESOLVED, not guessed".
     up.  A name-match sweep MUST resolve exact registered paths and must
     NEVER catch an adjacent tree by prefix.
 
+THE D4 CLASS — "content that exists NOWHERE ELSE is never reclaimable".
+    A tree whose HEAD is reachable from NO branch, NO tag and NO remote
+    holds the only copy of its work.  While the class lived only in the
+    executor, the CORE could not name it: the refusal read
+    ``unpushed:N_commits``, a DIFFERENT class, so the protection was
+    invisible here and a loosened unpushed predicate could have dropped it
+    silently.  The class is a leg of the core now, with its OWN named
+    reason — and that reason is what a census counts.
+
 NO FIXTURE TOUCHES THE HOST: every filesystem shape is built under
 ``tmp_path``, every clock is injected, and nothing is removed.
 """
@@ -205,6 +214,7 @@ class TestFixture2VanishedPidIsNotADeadRun:
             liveness=core.evaluate_liveness(evidence),
             ownership=core.OwnershipDecision(verdict=core.OWNERSHIP_NOT_OWNED),
             unpushed=core.UnpushedDecision(verdict=core.UNPUSHED_NONE, unpushed_commits=0),
+            d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
             clean=True,
         )
         assert decision.reclaimable is False
@@ -286,6 +296,7 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
                     path, self._ownership(), census_complete=True
                 ),
                 unpushed=unpushed,
+                d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
                 clean=True,
             )
             assert decision.reclaimable is False
@@ -309,6 +320,7 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
                     path, self._ownership(), census_complete=True
                 ),
                 unpushed=unpushed,
+                d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
                 clean=True,
             )
             assert decision.reclaimable is False
@@ -327,6 +339,7 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
             liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
             ownership=core.OwnershipDecision(verdict=core.OWNERSHIP_NOT_OWNED),
             unpushed=unpushed,
+            d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
             clean=True,
         )
         assert without_ownership.reclaimable is True, (
@@ -350,6 +363,7 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
             liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
             ownership=core.evaluate_lane_ownership(path, closed, census_complete=True),
             unpushed=self._hygiene()[0],
+            d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
             clean=True,
         )
         assert decision.reclaimable is True
@@ -368,6 +382,7 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
             liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
             ownership=core.evaluate_lane_ownership(self._paths()[0], unknown),
             unpushed=self._hygiene()[0],
+            d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
             clean=True,
         )
         assert decision.reclaimable is False
@@ -385,6 +400,7 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
                 liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
                 ownership=core.evaluate_lane_ownership(path, (), census_complete=False),
                 unpushed=unpushed,
+                d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
                 clean=True,
             )
             assert decision.reclaimable is False
@@ -413,6 +429,7 @@ class TestFixture3CleanAndPushedIsNotReclaimable:
                 ownership_applies=False,
             ),
             unpushed=self._hygiene()[0],
+            d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
             clean=True,
         )
         assert decision.reclaimable is False
@@ -498,6 +515,7 @@ class TestFixture4RepoGlobalUnpushedCountIsNotPerTreeTruth:
             liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
             ownership=core.OwnershipDecision(verdict=core.OWNERSHIP_NOT_OWNED),
             unpushed=core.evaluate_unpushed_commits(evidence),
+            d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
             clean=True,
         )
         assert decision.reclaimable is False
@@ -702,6 +720,7 @@ class TestFixture5PathsMustBeResolvedNotGuessed:
             liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
             ownership=core.OwnershipDecision(verdict=core.OWNERSHIP_NOT_OWNED),
             unpushed=core.UnpushedDecision(verdict=core.UNPUSHED_NONE, unpushed_commits=0),
+            d4=core.D4Decision(verdict=core.D4_ELSEWHERE, content_exists_elsewhere=True),
             clean=True,
         )
         assert decision.reclaimable is False
@@ -723,3 +742,107 @@ class TestFixture5PathsMustBeResolvedNotGuessed:
         decision = core.evaluate_unpushed_commits(evidence)
         assert decision.unpushed_commits == 1
         assert decision.verdict == core.UNPUSHED_PRESENT
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE D4 CLASS — content that exists NOWHERE ELSE is never reclaimable
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestTheD4ProtectClass:
+    """A tree whose HEAD no branch, tag or remote ref reaches.
+
+    THE TRAP THIS PINS: while the class lived only in the executor, the CORE
+    could not NAME it.  A candidate in this class was refused under the
+    reason ``unpushed:N_commits`` — a DIFFERENT class (unpushed is relative
+    to ``origin/latest``; D4 is relative to EVERY ref).  The direction was
+    safe (D4 ⊆ UNPUSHED, so the unpushed refusal already covered the
+    class), but the protection was INVISIBLE here, and a future change to
+    the unpushed predicate could have dropped it silently.
+
+    The class is now a leg of the core with its OWN named reason, and the
+    reason is what a census counts.
+    """
+
+    PATH = "/home/nea/ensemble-src-wt-d4-orphan"
+
+    def _inputs(self, **overrides):
+        inputs = dict(
+            registration=core.resolve_registration(self.PATH, ()),
+            liveness=core.LivenessDecision(verdict=core.LIVENESS_DEAD),
+            ownership=core.OwnershipDecision(verdict=core.OWNERSHIP_NOT_OWNED),
+            unpushed=core.UnpushedDecision(
+                verdict=core.UNPUSHED_NONE, unpushed_commits=0
+            ),
+            d4=core.D4Decision(
+                verdict=core.D4_NOWHERE_ELSE, content_exists_elsewhere=False
+            ),
+            clean=True,
+        )
+        inputs.update(overrides)
+        return inputs
+
+    def test_the_evidence_says_the_content_exists_nowhere_else(self) -> None:
+        decision = core.evaluate_d4_reachability(
+            core.D4Evidence(tree_path=self.PATH, content_exists_elsewhere=False)
+        )
+        assert decision.verdict == core.D4_NOWHERE_ELSE
+        assert decision.protects is True
+
+    def test_the_candidate_is_refused_with_the_d4_reason_named(self) -> None:
+        decision = core.decide_reclaim_eligibility(self.PATH, **self._inputs())
+        assert decision.reclaimable is False
+        assert decision.verdict == core.REFUSED
+        assert core.D4_REFUSAL_REASON in decision.blockers
+
+    def test_the_protection_survives_a_loosened_unpushed_predicate(self) -> None:
+        """THE discriminating leg.
+
+        This is the future edit the class exists to survive: the unpushed
+        predicate is loosened, so the tree reads as "no unpushed commits".
+        The D4 leg must STILL refuse — under its OWN reason.  The class
+        cannot be dropped by loosening a DIFFERENT leg.
+        """
+        decision = core.decide_reclaim_eligibility(self.PATH, **self._inputs())
+        assert not any(b.startswith("unpushed:") for b in decision.blockers)
+        assert core.D4_REFUSAL_REASON in decision.blockers
+
+    def test_an_omitted_d4_leg_refuses_as_unknown_not_as_a_clear(self) -> None:
+        """The fail-closed half of the mutation proof.
+
+        WITHOUT the D4 leg the same candidate would be CLEARED by every other
+        gate (clean, not registered, no live lane, no unpushed commits).  The
+        assembly refuses it instead — as UNKNOWN, which is reported
+        separately from a positive refusal, and never reads as "it is fine".
+        """
+        inputs = self._inputs()
+        del inputs["d4"]
+        decision = core.decide_reclaim_eligibility(self.PATH, **inputs)
+        assert decision.reclaimable is False
+        assert decision.verdict == core.REFUSED_UNKNOWN
+        assert "d4:not_evaluated" in decision.unknowns
+        assert decision.blockers == ()
+
+    def test_the_d4_reason_is_not_the_unpushed_reason(self) -> None:
+        """A census must be able to tell the two classes apart."""
+        assert core.D4_REFUSAL_REASON != "unpushed:0_commits"
+        assert not core.D4_REFUSAL_REASON.startswith("unpushed:")
+        assert core.D4_REFUSAL_REASON.startswith("d4:")
+
+    def test_the_executor_s_own_evidence_shape_is_consumable(self) -> None:
+        """The executor measures the UNCOVERED commit count; the core reads
+        that count as the same answer — so the bridge needs no new query."""
+        decision = core.evaluate_d4_reachability(
+            core.D4Evidence(tree_path=self.PATH, uncovered_commits=2)
+        )
+        assert decision.verdict == core.D4_NOWHERE_ELSE
+        assert decision.uncovered_commits == 2
+
+    def test_a_covered_head_is_not_the_protect_class(self) -> None:
+        """The mirror: a head a TAG reaches is D4-clear even when it is not
+        on ``origin/latest`` — the two classes are genuinely different."""
+        decision = core.evaluate_d4_reachability(
+            core.D4Evidence(tree_path=self.PATH, uncovered_commits=0)
+        )
+        assert decision.verdict == core.D4_ELSEWHERE
+        assert decision.protects is False
