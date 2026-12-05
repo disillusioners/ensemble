@@ -263,10 +263,26 @@ Honest list. Nothing below is claimed as verified.
   run against a stub); python and shell are byte-identical on all nine shapes. The packs' own probes ran
   against a stub, because the real twin does not exist in a slot-4 worktree.
 - **No xdist (`-n auto`) run.** The PG lane is skipped under xdist by the conftest.
-- **The RELEASE itself was not executed end-to-end**: `scripts/upgrade/stage.sh live` needs a full
-  PyInstaller build and was not run in this lane. The stage-time provenance gates were READ and their three
-  conditions VERIFIED against the merged tree (40-hex, resolvable in the release tree, the two pins equal), but
-  the stage run itself is the release lane's evidence, not this lane's.
+- **The release was STAGED, not promoted.** The stage ran from an isolated clean worktree detached at the tag
+  (`ensemble-src-wt-stage-v0.32.21`), with `dist/` and `frontend/dist/` removed first: `npm ci` (898 packages),
+  `npm run build` (the FE build + its provenance sidecar) and PyInstaller (`dist/ensemble-prod` + its sidecar),
+  both sidecars stamped `head=9cfc3d6cef9b dirty=false` — bound to the PUSHED tip. `stage.sh live` then
+  staged the payload to `/home/nea/agents-ensemble/releases/v0.32.21` with `source_commit=9cfc3d6ce…`,
+  `binary_version=0.32.21`, `rollback_safe=true source=explicit`. **NO flip was performed** (`promote.sh owns
+  current`): the live daemon was NOT promoted, NOT restarted, and no schedule row was touched.
+  Two stage-time gates were satisfied by FACTS, not by override: the **L1 tip-identity guard** (the stage
+  tree's HEAD == `origin/latest` == the exact tag), and the **floor/stamp provenance gates** —
+  `PIPELINE_SCRIPTS_FLOOR_COMMIT` and `PIPELINE_SCRIPTS_REV` both validated at `96fff16ab…` (resolvable, an
+  ancestor of the built tree, and EQUAL — D6-8), which CONFIRMS the decision not to re-pin them (see risk 10).
+  The `rollback_safe` ack was the house's own explicit-choice gate: its full-history destructive-DDL grep fired
+  on DDL applied BEFORE the previous tag (the gate's own comment says that grep "is not delta-scoped"), and the
+  gate's stated condition for `ENSEMBLE_ROLLBACK_SAFE=1` is an EMPTY migration delta — measured:
+  **0 files under `daemon/migrations/` between `v0.32.20` and `v0.32.21`**. This release introduces no schema
+  drift, so the explicit=1 choice is the factually correct one.
+  ONE SIDE EFFECT, disclosed: the house stage script wrote the `ENSEMBLE_SELF_ENV=live` marker into the live
+  `/home/nea/agents-ensemble/.env` (mode 600 preserved; the marker is staged in the env, never inside the
+  release dir). This lane wrote NO credential value into that file — it read the `POSTGRES_PASSWORD` key NAME
+  only — and the live credential is byte-unchanged: its sha256 still equals the digest pinned at sweep time.
 - **`daemon/repositories/factory.py:408` was NOT changed** (product code, out of scope) — see risks.
 - **Pre-existing collection breakage, unchanged and not ours:** `tests/packs/g7_unique_index_smoke_test.py`
   (SystemExit at import) and `tests/e2e/test_context_injection_hybrid.py` (live HTTP to localhost:8079 at
@@ -371,6 +387,11 @@ is the prescribed mechanism and consumes no raise:
 - The corpus builder re-derivation (M7) and the 64-node corpus suite — background `proc`.
 - The gate's own runs — 34.4 s and 34.7 s, well inside the default; the pack row carries `timeout 900`
   because it wraps the pytest leg.
+
+The RELEASE-side long commands were also background `proc` runs with their own explicit timeouts, and
+likewise consumed no raise: the PyInstaller build (~160 s), `npm ci` (898 packages, 33 s), the frontend
+build, and the three `stage.sh live` attempts (the first two refused — once for a UI-less release and once
+for the unset `rollback_safe` ack — both on their own gates, not on a timeout).
 
 No command in this lane exceeded the 600 s default, so no raise was requested or consumed.
 
