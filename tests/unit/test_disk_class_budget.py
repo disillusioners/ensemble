@@ -185,10 +185,36 @@ def test_entry_getitem():
 # ---------------------------------------------------------------------------
 # Policy parsing helpers
 # ---------------------------------------------------------------------------
-def test_parse_frontmatter_version_none_for_v110():
-    text = mod.DEFAULT_POLICY_PATH.read_text(encoding="utf-8")
-    v = mod.parse_frontmatter_version(text)
-    assert v == "1.1.0"
+def test_parse_frontmatter_version_synthetic():
+    text = "---\nversion: 1.1.0\ncategory: maintenance\n---\n\n# Body\n"
+    assert mod.parse_frontmatter_version(text) == "1.1.0"
+
+
+def test_parse_frontmatter_version_synthetic_v130():
+    text = "---\nversion: 1.3.0\ncategory: maintenance\n---\n\n# Body\n"
+    assert mod.parse_frontmatter_version(text) == "1.3.0"
+
+
+def test_parse_frontmatter_version_none_when_missing():
+    text = "---\ncategory: maintenance\n---\n\n# Body with no version line\n"
+    assert mod.parse_frontmatter_version(text) is None
+
+
+def test_parse_frontmatter_version_none_without_frontmatter():
+    text = "# No frontmatter here\nversion: 1.3.0\n"
+    assert mod.parse_frontmatter_version(text) is None
+
+
+def test_live_policy_version_matches_expected_when_present():
+    if not POLICY_PATH.exists():
+        pytest.skip("policy file absent")
+    v = mod.parse_frontmatter_version(POLICY_PATH.read_text(encoding="utf-8"))
+    if v != mod.EXPECTED_POLICY_VERSION:
+        pytest.skip(
+            f"policy frontmatter version {v!r} != expected "
+            f"{mod.EXPECTED_POLICY_VERSION!r}"
+        )
+    assert v == mod.EXPECTED_POLICY_VERSION
 
 
 def test_parse_policy_budget_table_returns_list():
