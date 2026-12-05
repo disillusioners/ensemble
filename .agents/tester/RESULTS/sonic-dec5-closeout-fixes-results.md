@@ -244,7 +244,7 @@ resolution 54) and 39 = the PG legs. The owning lane's HANDOFF records exactly t
 "**C** SQLite legs, var UNSET: approval 46 passed; resolution 54 passed; 139 collected" and
 "**D** error-on-use, var UNSET (`-k postgres`): 14 errors, all `ERROR at setup`, verbatim
 `RuntimeError: PG_TEST_PASSWORD is not set`" — and its "**A**" leg ran the PG legs green with
-`PG_TEST_PASSWORD=ensemble_dev`. The 39 errors are the **documented, intended** fail-loud gate of a
+`PG_TEST_PASSWORD=ensemble_<dev>`. The 39 errors are the **documented, intended** fail-loud gate of a
 change that is NOT this lane's work and is byte-identical to shipped `origin/latest` content.
 
 The PG legs were **not** re-run here: the default `PG_TEST_HOST=127.0.0.1` `PG_TEST_PORT=5432` listener
