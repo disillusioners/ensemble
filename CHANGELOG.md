@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The 29-red pre-existing baseline is NOT fixed by this re-dispatch.** It stays 21 (the fence suite — a worktree-scoped basetemp artefact, 83/83 with `ENSEMBLE_PYTEST_SCRATCH_ROOT`) + 4 (`TestF12StatusForwardSeam`, a mock missing `list_child_ids_for_parents`) + 1 (the context-messages line ceiling) + 1 (idle-starvation) + 2 (`TestPromptComposition`) = 29, all base-attributable.
 - **The context-messages line ceiling grew by 53 lines on a breach that pre-dates P5** (3,269 → 3,322 base → tip): the red was already red before this commission, the growth did not create it, and it does not fix it.
-- **The ari auto-load skill now costs 8,482 o200k tokens on EVERY ari turn.** The cap was raised 1,200 → 6,750 → 8,600 deliberately, in three measured steps — the body was never shrunk to fit the cap — and it now sits 118 tokens (1.4%) under the cap, so the cap is coupled to every future revision of the body.
+- **The ari auto-load skill now costs 8,519 o200k tokens on EVERY ari turn.** The cap was raised 1,200 → 6,750 → 8,600 deliberately, in three measured steps — the body was never shrunk to fit the cap — and it now sits 81 tokens (0.9%) under the cap, so the cap is coupled to every future revision of the body.
 
 ## [v0.32.26] — 2026-12-05
 
