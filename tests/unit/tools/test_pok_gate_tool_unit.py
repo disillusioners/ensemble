@@ -1777,7 +1777,8 @@ class TestBypassGuard:
         ON THE BOARD and NOT in POK. BOTH sides are asserted."""
         _enforce(monkeypatch, on=True)
         _install_unavailable_judge(monkeypatch, "timeout")
-        tools = _tools(tool_env, with_board=True)
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["board"])
+        tools = _tools(tool_env, with_board=True, agent_id="ari")
         out = tools[0].invoke(
             {
                 "slug": "durability-01-episode",
@@ -1994,7 +1995,8 @@ class TestBypassGuard:
         the route facts (``route_fired=true`` / the final store)."""
         _enforce(monkeypatch, on=True)
         _install_unavailable_judge(monkeypatch, "timeout")
-        tools = _tools(tool_env, with_board=True)
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["board"])
+        tools = _tools(tool_env, with_board=True, agent_id="ari")
         out = tools[0].invoke(
             {
                 "slug": "durability-01-audited",
@@ -2062,3 +2064,88 @@ class TestBypassGuard:
         assert POK_BYPASS_ADMISSIBLE_FAMILIES == {"reason", "redundancy", "scope"}
         # the durability family is NOT admissible — its route fires.
         assert "durability" not in POK_BYPASS_ADMISSIBLE_FAMILIES
+
+    def test_board_kv_grant_does_not_authorize_board_landing(self, tool_env, monkeypatch) -> None:
+        """New pin (a) — an agent holding ONLY shared_meta_kv (no board
+        grant, not board-authorized) parks the routed fact: 0 board items,
+        0 POK rows, a park receipt, store="park", board_authorized False."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["shared_meta_kv"])
+        tools = _tools(tool_env, with_board=True, agent_id="developer")
+        out = tools[0].invoke(
+            {
+                "slug": "durability-01-kvonly",
+                "body": "the release ran at 14:02",
+                "reason": "the invariant",
+            }
+        )
+        assert out["action"] == "routed"
+        assert out["store"] == "park"
+        assert out["board_authorized"] is False
+        assert out["destination_available"] is False
+        assert out["board_item_id"] is None
+        assert out["parking_id"].startswith(PARKING_GATE_ID_PREFIX)
+        assert _board_items(tool_env) == []
+        active = POKRepository(tool_env.engine).list_entries("p1", statuses=("active",))
+        assert active == []
+        assert len(_parked_rows(tool_env)) == 1
+
+    def test_authorized_agent_lands_on_board(self, tool_env, monkeypatch) -> None:
+        """New pin (b) — a board-authorized agent with an explicit board
+        grant lands the fact on the board: 1 board item, board_authorized True."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["board"])
+        tools = _tools(tool_env, with_board=True, agent_id="ari")
+        out = tools[0].invoke(
+            {
+                "slug": "durability-01-auth",
+                "body": "the release ran at 14:02",
+                "reason": "the invariant",
+            }
+        )
+        assert out["store"] == "board"
+        assert out["board_authorized"] is True
+        assert out["destination_available"] is True
+        assert len(_board_items(tool_env)) == 1
+
+    def test_board_item_created_by_instance_is_never_agent_id(self, tool_env, monkeypatch) -> None:
+        """New pin (c) — created_by_instance is an instance id / system
+        token, never the agent id."""
+        _enforce(monkeypatch, on=True)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["board"])
+        tools = _tools(tool_env, with_board=True, agent_id="ari")
+        out = tools[0].invoke(
+            {
+                "slug": "durability-01-author",
+                "body": "the release ran at 14:02",
+                "reason": "the invariant",
+            }
+        )
+        assert out["store"] == "board"
+        items = _board_items(tool_env)
+        assert len(items) == 1
+        assert items[0].created_by_instance == "inst-1"
+        assert items[0].created_by_instance != "ari"
+
+    def test_shadow_unmapped_family_records_none_route(self, tool_env, monkeypatch) -> None:
+        """New pin (d) — F7: SHADOW + an unmapped family records
+        route=none / content_class=none (never the operational default)."""
+        _enforce(monkeypatch, on=False)
+        _install_unavailable_judge(monkeypatch, "timeout")
+        tools = _tools(tool_env, with_board=True)
+        out = tools[0].invoke(
+            {
+                "slug": "disk-census-03-x",
+                "body": "the body",
+                "reason": "the invariant",
+            }
+        )
+        assert out["action"] == "created"
+        assert out["family"] == "disk-census"
+        assert out["route"] is None
+        assert out["content_class"] is None
+        assert out["route_fired"] is False
+        assert out["store"] == "pok"

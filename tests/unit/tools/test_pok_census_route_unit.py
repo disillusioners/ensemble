@@ -250,7 +250,9 @@ class TestDestinationAvailability:
             pok_tools, "_agent_tool_grants", lambda agent_id: ["pok", "board"]
         )
         assert destination_available("a", ("pok",)) is True
-        assert destination_available("a", ("board", "shared_meta_kv")) is True
+        # The board destination needs BOTH the explicit "board" grant AND
+        # board authority (the ari gate); agent "a" is not board-authorized.
+        assert destination_available("a", ("board", "shared_meta_kv")) is False
         assert destination_available("a", ("rag",)) is False
 
     def test_a_degraded_grant_read_falls_back_to_available(self, monkeypatch):
@@ -262,6 +264,22 @@ class TestDestinationAvailability:
         # (unrestricted) — the envelope never blocks on a degraded read.
         assert pok_tools._agent_tool_grants("a") is None
         assert destination_available("a", ("rag",)) is True
+
+    def test_a_board_authorized_agent_reaches_the_board(self, monkeypatch):
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: ["board"])
+        assert destination_available("ari", ("board", "shared_meta_kv")) is True
+
+    def test_a_kv_grant_does_not_authorize_a_board_write(self, monkeypatch):
+        monkeypatch.setattr(
+            pok_tools, "_agent_tool_grants", lambda agent_id: ["shared_meta_kv"]
+        )
+        assert destination_available("a", ("board", "shared_meta_kv")) is False
+
+    def test_an_unrestricted_agent_does_not_auto_grant_the_board(self, monkeypatch):
+        monkeypatch.setattr(pok_tools, "_agent_tool_grants", lambda agent_id: None)
+        assert destination_available("anyone", ("board",)) is False
+        # Non-board categories keep their unrestricted semantics.
+        assert destination_available("anyone", ("rag",)) is True
 
 
 # ═══════════════════════════════════════════════════════════════════════════
