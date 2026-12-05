@@ -47,6 +47,13 @@ The legs:
   L16 the refusal names the member AND its RESOLVED  => RED
       upstream (C2: a DIRECT member request API-reads the upstream from
       the response `model` field; an alias request masks it)
+  L17 the RECORDED upstream/wallet annotation is  => RED
+      INFORMATION, never a verdict input (the refusal must name the
+      LIVE probe value, never the recorded one)
+  L18 the agentic group COVERS the two INFERRED  => GREEN
+      members (agentic-mini / agentic-turbo — the measured hole)
+  L19 a permission-defective INFERRED member     => RED
+      refuses the spawn BY NAME (a degraded one only warns)
   H1  the HOOK placement in ``spawn_instance``       => the pre-flight
       call sits between the model-resolution block and ``_build_llm_config``
 
@@ -147,6 +154,30 @@ SONIC_LEADER_ALLOW = [
     "nest-report",
     "guidelines",
     "room",
+]
+
+#: The EXACT set of public-catalog ids that carry NO member-map entry
+#: (measured 2026-12-05, 27-id catalog).  `agentic-mini` and
+#: `agentic-turbo` are NOT in this list any more: they were mapped on
+#: 2026-12-05 after the drift detector named them UNMAPPED and the
+#: commissioning authority's API-read fingerprint measurement placed them
+#: in the agentic group (both on the SAME ZAI Coding Plan wallet as the
+#: 2026-12-04 terminal fault — i.e. poison-capable members that were
+#: invisible to the guard).
+#:
+#: The expectation is EXACT, never "some ids are named": a map that
+#: silently loses a member must make this leg RED (counter-mutation M18).
+EXPECTED_UNMAPPED = [
+    "9router-hydro",
+    "9router-pool",
+    "deepseek",
+    "grok-latest",
+    "minimax-fast",
+    "title",
+    "title-openrouter",
+    "ultimate-ha",
+    "ultimate-kha",
+    "ultimate-tuyen",
 ]
 
 
@@ -495,6 +526,8 @@ def _leg_l5() -> Outcome:
         {
             "agentic-Main": healthy("glm-5.4"),
             "agentic-go": healthy("deepseek-v4.1-flash"),
+            "agentic-mini": healthy("glm-5.3-flash"),
+            "agentic-turbo": healthy("glm-5.3-flash"),
             "9router-sonnet": healthy(),
             "opendesign-flash": healthy(),
         }
@@ -561,6 +594,8 @@ def _leg_l9() -> Outcome:
         {
             "agentic-Main": healthy("glm-5.4"),
             "agentic-go": healthy("deepseek-v4.1-flash"),
+            "agentic-mini": wallet_dead(),
+            "agentic-turbo": healthy("glm-5.3-flash"),
             "9router-sonnet": wallet_dead(),
             "opendesign-flash": wallet_dead(),
         }
@@ -650,6 +685,78 @@ def _leg_l15() -> Outcome:
     return _run(
         agent_id="sonic-leader",
         model="agentic",
+        metadata=make_metadata(SONIC_TESTER_ALLOW),
+        config=make_config(),
+        provider=provider,
+    )
+
+
+def _leg_l18() -> Outcome:
+    """The agentic group must COVER the two INFERRED members.
+
+    The measured hole (2026-12-05): the drift detector named
+    agentic-mini / agentic-turbo UNMAPPED, and the API-read fingerprint
+    measurement places both in the agentic group on the SAME ZAI Coding
+    Plan wallet as the 2026-12-04 terminal fault — two poison-capable
+    members the guard could not see.
+    """
+    stale, unmapped = sp.validate_member_map_against_catalog(
+        SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP, MEASURED_CATALOG
+    )
+    agentic = SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP["agentic"]
+    member_ids = [m.get("id") for m in agentic.get("members", [])]
+    return Outcome(
+        verdict="green",
+        extra={
+            "stale": stale,
+            "unmapped": unmapped,
+            "agentic_members": member_ids,
+        },
+    )
+
+
+def _leg_l19() -> Outcome:
+    """A PERMISSION-DEFECTIVE inferred member REFUSES the spawn.
+
+    The mirror of L9: a merely DEGRADED inferred member only warns, but a
+    permission-defective one refuses BY NAME — that is the whole point of
+    mapping agentic-mini / agentic-turbo.
+    """
+    provider = FakeProvider(
+        {
+            "agentic-Main": healthy("glm-5.4"),
+            "agentic-go": healthy("deepseek-v4.1-flash"),
+            "agentic-mini": training_gate("glm-5.3-flash"),
+            "agentic-turbo": healthy("glm-5.3-flash"),
+            "9router-sonnet": healthy(),
+            "opendesign-flash": healthy(),
+        }
+    )
+    return _run(
+        agent_id="sonic-leader",
+        model="agentic",
+        metadata=make_metadata(SONIC_LEADER_ALLOW),
+        config=make_config(),
+        provider=provider,
+    )
+
+
+def _leg_l17() -> Outcome:
+    # The RECORDED upstream/wallet annotation is INFORMATION, never a
+    # verdict input.  `coding2` is recorded as glm-5.3-flash, but the LIVE
+    # probe resolves it to glm-5.4 — the refusal must name the LIVE value
+    # and must NOT carry the recorded one.
+    provider = FakeProvider(
+        {
+            "coding2": training_gate("glm-5.4"),
+            "coding3": healthy("hy4-flash"),
+            "coding4": healthy("MiniMax-M3.1-Flash"),
+            "coding-free": healthy("glm-5.3-flash"),
+        }
+    )
+    return _run(
+        agent_id="sonic-tester",
+        model="coding",
         metadata=make_metadata(SONIC_TESTER_ALLOW),
         config=make_config(),
         provider=provider,
@@ -867,6 +974,49 @@ def _mut_l16() -> None:
     )
 
 
+def _mut_l17() -> None:
+    """The RECORDED annotation substitutes for the LIVE probe value."""
+    def substitute_recorded(outcome, cause_slug, member=None):
+        recorded = sp.member_annotation(member)[0] if member is not None else ""
+        upstream = recorded or (outcome.response_model or "unknown")
+        return (
+            f"cause={cause_slug}; status={outcome.status_code}; "
+            f"resolved_upstream={upstream}; detail={outcome.error_text[:200]}"
+        )
+
+    sp.build_member_failure_detail = substitute_recorded
+
+
+def _mut_l18() -> None:
+    """The map loses the two inferred agentic members (the measured hole)."""
+    global SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP
+    stripped: dict[str, Any] = {}
+    for alias, group in SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP.items():
+        entry = dict(group)
+        entry["members"] = [
+            m
+            for m in group.get("members", [])
+            if m.get("id") not in ("agentic-mini", "agentic-turbo")
+        ]
+        stripped[alias] = entry
+    SONIC_PREFLIGHT_DEFAULT_MEMBER_MAP = stripped
+
+
+def _mut_l19() -> None:
+    """The inferred members are INVISIBLE again (the pre-correction hole)."""
+    original = sp.resolve_group_members
+
+    def drop_inferred(group: Any) -> list[Any]:
+        members = original(group)
+        return [
+            m
+            for m in members
+            if sp._member_id(m) not in ("agentic-mini", "agentic-turbo")
+        ]
+
+    sp.resolve_group_members = drop_inferred
+
+
 def _mut_h1() -> None:
     """The hook is missing from the source (the static check must fire)."""
     global _HOOK_SOURCE_OVERRIDE
@@ -910,6 +1060,14 @@ LEGS: list[Leg] = [
     Leg("L16", "the refusal names the member AND its resolved upstream (C2)", "red",
         reason=sp.REASON_MEMBER_DEGRADED, member="agentic-Main",
         run=_leg_l16, mutate=_mut_l16),
+    Leg("L17", "the RECORDED upstream annotation never substitutes for the live probe", "red",
+        reason=sp.REASON_MEMBER_PERMISSION_DEFECT, member="coding2",
+        run=_leg_l17, mutate=_mut_l17),
+    Leg("L18", "the agentic group COVERS the two inferred members", "green",
+        run=_leg_l18, mutate=_mut_l18),
+    Leg("L19", "a permission-defective INFERRED member refuses by name", "red",
+        reason=sp.REASON_MEMBER_PERMISSION_DEFECT, member="agentic-mini",
+        run=_leg_l19, mutate=_mut_l19),
     Leg("H1", "the hook sits between model resolution and _build_llm_config", "green",
         run=_leg_h1, mutate=_mut_h1),
 ]
@@ -984,11 +1142,42 @@ def assert_leg(leg: Leg, outcome: Outcome) -> None:
             raise AssertionError(
                 f"L8 the refusal did not name the poisoned member: {outcome.member!r}"
             )
+    if leg.leg_id == "L5":
+        for member in (
+            "agentic-Main",
+            "agentic-go",
+            "agentic-mini",
+            "agentic-turbo",
+            "9router-sonnet",
+            "opendesign-flash",
+        ):
+            if member not in outcome.probe_calls:
+                raise AssertionError(
+                    f"L5 the agentic probe set misses {member!r}: "
+                    f"{outcome.probe_calls}"
+                )
     if leg.leg_id == "L9":
         degraded = [w for w in outcome.warnings if "degraded" in w]
-        if len(degraded) < 2:
+        if len(degraded) < 3:
             raise AssertionError(
-                f"L9 expected two degraded-backup warnings, got {outcome.warnings!r}"
+                f"L9 expected three degraded-backup warnings, got {outcome.warnings!r}"
+            )
+        if not any("agentic-mini" in w for w in degraded):
+            raise AssertionError(
+                "L9 a DEGRADED inferred member must only WARN, naming it: "
+                f"{outcome.warnings!r}"
+            )
+    if leg.leg_id == "L18":
+        ids = outcome.extra.get("agentic_members") or []
+        for member in ("agentic-mini", "agentic-turbo"):
+            if member not in ids:
+                raise AssertionError(
+                    f"L18 the agentic group does not cover {member!r}: {ids}"
+                )
+        if sorted(outcome.extra.get("unmapped") or []) != EXPECTED_UNMAPPED:
+            raise AssertionError(
+                "L18 the unmapped catalog ids are not the expected exact set: "
+                f"{sorted(outcome.extra.get('unmapped') or [])}"
             )
     if leg.leg_id == "L15":
         inconclusive = [w for w in outcome.warnings if "INCONCLUSIVE" in w]
@@ -1009,10 +1198,23 @@ def assert_leg(leg: Leg, outcome: Outcome) -> None:
         unmapped = outcome.extra.get("unmapped") or []
         if stale:
             raise AssertionError(f"L14 unexpected STALE mapped members: {stale}")
-        if not unmapped:
+        if sorted(unmapped) != EXPECTED_UNMAPPED:
             raise AssertionError(
-                "L14 the drift detector reported NO unmapped catalog ids — the "
-                "drift gap must be LOUD (catalog ids not covered by the map)"
+                "L14 the drift detector did not name EXACTLY the unmapped "
+                f"catalog ids: expected {EXPECTED_UNMAPPED}, got {sorted(unmapped)} "
+                "(a member that silently left the map must make this leg RED)"
+            )
+    if leg.leg_id == "L17":
+        if "resolved_upstream=glm-5.4" not in outcome.message:
+            raise AssertionError(
+                "L17 the refusal does not name the LIVE resolved upstream: "
+                f"{outcome.message!r}"
+            )
+        if "glm-5.3-flash" in outcome.message:
+            raise AssertionError(
+                "L17 the refusal names the RECORDED upstream (glm-5.3-flash) — "
+                "the annotation must never substitute for the live probe: "
+                f"{outcome.message!r}"
             )
     if leg.leg_id == "H1":
         violations = outcome.extra.get("violations") or []
