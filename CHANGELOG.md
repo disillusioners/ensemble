@@ -5,6 +5,16 @@ All notable changes to the agents-ensemble project will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.32.24] — 2026-12-05
+
+### Fixed — integration-verification findings 1-10 (commission `pytest-basetemp-tap`, re-dispatch #1)
+- **The documented basetemp fallback now actually fires** (`conftest.py`). An existing-but-unwritable scratch root no longer strands a session: the pin is set only after the session dir is created, and any `getbasetemp()` failure reverts the pin so pytest falls back to its default basetemp.
+- **An explicit `--basetemp` is fully hands-off** (`conftest.py`). The hook no longer eagerly wipes the operator's directory at session start, nor plants a session marker inside it; the retention sweep still runs (it only touches its own `session-*` dirs).
+- **The sweep's safety rules are now test-covered**: the dead-pid + live-holder (cwd and exe) skip and the no-procfs branch have regression legs, and the sandbox tests are isolated (`-c`/`--rootdir`) so the real repo conftest can no longer load inside them.
+- **The upgrade aggregator refuses an empty `mktemp` scratch root** (`tests/test_upgrade_overhaul_all.sh`) instead of passing `--basetemp=/pytest`.
+- **The proof harness got stricter**: a pack counts as completed only if tests actually EXECUTED (a collection death is not a pass), and PHASE 4 fails when any real root vanishes during the window; its header states the final 14/14 result.
+- **Doc truthing**: a sibling test's stale TMPDIR comment is corrected (the inner run's basetemp is pinned under its sandbox via `ENSEMBLE_PYTEST_SCRATCH_ROOT`), and the v0.32.20 changelog claim is qualified (the unwritable-root fallback and unpinned config-bypassing sites can still mint).
+
 ## [v0.32.23] — 2026-12-05
 
 ### Security — the PINNED-digest net now catches the live credential in DSN shapes (lane `sonic/pinned-net-dsn-coverage`)
