@@ -2397,6 +2397,23 @@ def test_identical_json_modulo_transport_with_pinned_now(tmp_path, monkeypatch, 
     now = datetime(2026, 12, 1, 6, 19, 3, 922005, tzinfo=timezone.utc)
     state = tmp_path / "state.json"
 
+    # Pin the sampler so BOTH transports see identical byte counts.  The real
+    # disk moves between the two sequential statvfs reads (and the free bytes
+    # are now an exact integer in the payload), which made this test flaky.
+    # Patching the sampler keeps free_bytes IN the comparison — it still proves
+    # both transports emit the same shape — and makes the run deterministic.
+    monkeypatch.setattr(
+        detector,
+        "disk_usage_pct",
+        lambda path: detector.DiskUsagePct(
+            50.0,
+            free_bytes=100 * 1024 ** 3,
+            used_bytes=60 * 1024 ** 3,
+            total_bytes=160 * 1024 ** 3,
+            avail_bytes=100 * 1024 ** 3,
+        ),
+    )
+
     # psycopg side: FixtureAdapter (same data as the live fixture)
     adapter_psycopg = FixtureAdapter(live_rows)
     code = _cli(
