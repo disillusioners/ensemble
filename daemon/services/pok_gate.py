@@ -25,9 +25,10 @@ What lives here
   the literal ``"quick"``; NEVER ``config.llm.model_quick``, which
   ``set_title_model_fallback`` silently rewrites to the GLOBAL model);
 * the EXPLICIT completion cap (M1 — ``POK_GATE_MAX_TOKENS``, default
-  8192, bounds [64, 8192]) — sent on every judge call; the provider
+  8192, bounds [64, 32768]) — sent on every judge call; the provider
   default is never relied on (a reasoning model otherwise fills
-  ``reasoning_content`` first and the answer is cut);
+  ``reasoning_content`` first and the answer is cut); the clamp sits
+  ABOVE the default so the one-shot escalation can still grow the cap;
 * the MODE seam (T7.11 — ``stub`` is rule-based and PROD-FORCED to
   ``llm``; never a silent pass-through);
 * the FAMILY → template map (T7.4 — five families, each naming its
@@ -38,7 +39,10 @@ What lives here
 * the judge PROMPT (T7.12 — the R1-beats-R4 clause + the R-PROV
   protective clause, VERBATIM; T7.15 — the R-RET retrievability
   question + its advisory-only lexical leg);
-* the verdict PARSER (T7.3 — closed set; garbage → unavailable);
+* the verdict PARSER (T7.3 — closed set; garbage → unavailable; the
+  family token is REQUIRED for a REJECT only — an ACCEPT / MERGE / ASK
+  answers ``"family": null`` and a null family carries ``None``
+  forward, never a borrowed default);
 * the bounded verdict CACHE (T7.8 / T8.13 — ASK replays AS-ASK with a
   FRESH ``gate_id``; the ANSWERED outcome is NEVER cached as ACCEPT);
 * the judge CLIENT (T7.2 — per-attempt HTTP timeout + wall cap, the
@@ -246,10 +250,14 @@ class GateVerdict:
     ``retrievability_flagged`` marks the R-RET advisory lexical leg
     (a SEPARATE signal — an advisory R-RET finding is not the same
     thing as a shadow verdict).
+
+    ``family`` is ``None`` for a verdict that names no family — the
+    judge answers ``"family": null`` on every non-REJECT verdict, and
+    a REJECT always names one (the routing home it hands back).
     """
 
     verdict: str
-    family: str
+    family: str | None
     explanation: str = ""
     alternative: str | None = None
     confidence: float | None = None
@@ -768,12 +776,22 @@ R0_CLAUSE: str = (
 
 #: The JSON output contract (technical-analysis §Judge Prompt; the
 #: verdict set is the 4-value set of design-amendments-v2 §8).
+#:
+#: THE FAMILY TOKEN IS REQUIRED FOR A REJECT ONLY — a rejection names
+#: the routing home it hands back (R5), so a REJECT without a family
+#: is a contract violation. The other three verdicts have no home to
+#: name and answer ``"family": null``. The note is part of the
+#: contract because the PARSER enforces exactly this (a null family on
+#: a non-REJECT parses; an EXPLICIT family outside the closed set
+#: never does).
 JSON_OUTPUT_CONTRACT: str = (
     '{"verdict": "ACCEPT|MERGE|ASK|REJECT", "family": '
     '"boundary|reason|durability|redundancy|scope", "explanation": str, '
     '"alternative": str|null, "confidence": 0.0-1.0, "target_slug": '
     'str|null, "merged_body_proposal": str|null, "proposed_slug": '
-    'str|null, "question": str|null}'
+    'str|null, "question": str|null} '
+    "(family is REQUIRED for a REJECT only — it names the routing home; "
+    "answer null for ACCEPT / MERGE / ASK)"
 )
 
 #: Escalation clause appended to the SYSTEM prompt on the ONE escalated
@@ -978,18 +996,41 @@ def _normalize_judge_answer(raw: Any) -> JudgeAnswer:
 
 def _try_parse_one_field(text: Any) -> dict[str, Any] | None:
     """Parse ONE candidate field. Returns the payload dict on success,
-    ``None`` when the field yields no valid closed-set verdict."""
+    ``None`` when the field yields no valid closed-set verdict.
+
+    THE FAMILY TOKEN IS REQUIRED BY A REJECTION ONLY (the family names
+    the routing home a rejection hands back — R5). An ACCEPT / MERGE /
+    ASK has no home to name, so the judge answers ``"family": null``;
+    that is a COMPLETE answer. Requiring a family on every verdict
+    discarded a valid ACCEPT as "unparsable" (2026-12-05: the live
+    judge returned three COMPLETE JSON answers, all with a null
+    family, and every one was thrown away).
+
+    A null / absent family therefore carries ``None`` forward on the
+    non-REJECT verdicts. An EXPLICIT non-null family outside the
+    CLOSED set stays UNPARSABLE for EVERY verdict — never a silent
+    default, never a borrowed one.
+    """
     if not isinstance(text, str) or not text.strip():
         return None
     payload = _extract_json_object(text)
     if payload is None:
         return None
     verdict = str(payload.get("verdict") or "").strip().upper()
-    family = str(payload.get("family") or "").strip().lower()
     if verdict not in GATE_VERDICTS:
         return None
-    if family not in GATE_FAMILIES:
+    raw_family = payload.get("family")
+    family = str(raw_family).strip().lower() if raw_family is not None else ""
+    if verdict == "REJECT":
+        # A rejection MUST name its routing home (R5) — a familyless
+        # rejection is a contract violation, not a verdict.
+        if family not in GATE_FAMILIES:
+            return None
+    elif family and family not in GATE_FAMILIES:
+        # An EXPLICIT family outside the closed set is a contract
+        # violation for EVERY verdict (never silently defaulted).
         return None
+    family_value: str | None = family or None
     confidence = payload.get("confidence")
     try:
         confidence_value = (
@@ -1013,7 +1054,7 @@ def _try_parse_one_field(text: Any) -> dict[str, Any] | None:
     )
     return {
         "verdict": verdict,
-        "family": family,
+        "family": family_value,
         "explanation": explanation,
         "alternative": alternative or None,
         "confidence": confidence_value,
@@ -1055,11 +1096,15 @@ def parse_verdict_payload(raw: Any) -> dict[str, Any]:
     skipped; ONLY when NEITHER field yields a valid closed-set
     verdict → ``POKGateUnavailable("unparsable")``.
 
-    The VERDICT and FAMILY token sets are CLOSED: a verdict outside
-    ``GATE_VERDICTS`` or a family outside ``GATE_FAMILIES`` is
-    UNPARSABLE (never a silent default). Garbage raises
-    :class:`POKGateUnavailable` with ``reason="unparsable"`` — the D2
-    fail-closed path, NEVER re-labelled ``pok_gate_reject``.
+    The VERDICT token set is CLOSED, and so is the FAMILY token set:
+    a verdict outside ``GATE_VERDICTS`` is UNPARSABLE, and an EXPLICIT
+    family outside ``GATE_FAMILIES`` is UNPARSABLE for EVERY verdict
+    (never a silent default). The family is REQUIRED only for a
+    REJECT — a rejection names the routing home it hands back — so a
+    null / absent family on an ACCEPT / MERGE / ASK parses and carries
+    ``None`` forward. Garbage raises :class:`POKGateUnavailable` with
+    ``reason="unparsable"`` — the D2 fail-closed path, NEVER
+    re-labelled ``pok_gate_reject``.
 
     The parsed payload's free-text fields are bounded and
     CREDENTIAL-SCRUBBED (T8.18) before they can reach the ledger.
@@ -1810,9 +1855,10 @@ def _call_judge_with_retry(
     M1 — THE ONE RETRY IS SPENT ON THE ESCALATION. When attempt 0
     classifies ``truncated``, the ONE retry is an ESCALATED attempt: a
     larger completion cap when the resolved cap sits below the clamp
-    (the cap CANNOT grow when it already sits AT the clamp — the
-    default now equals it), plus a JSON-only clause appended to the
-    SYSTEM prompt so the judge answers with the JSON object and
+    (the cap CANNOT grow only when it already sits AT the clamp — the
+    default sits BELOW it, so the lever is ALIVE: at the default
+    8192 the escalated cap is 16384), plus a JSON-only clause appended
+    to the SYSTEM prompt so the judge answers with the JSON object and
     nothing else. An unparsable / timeout / llm_error retry stays a
     PLAIN retry — the escalation is specific to the truncation shape.
     The escalation never LOOPS: there are at most TWO attempts, and a
@@ -1844,6 +1890,12 @@ def _call_judge_with_retry(
         if is_escalated:
             cap = get_gate_max_tokens()
             if cap < MAX_GATE_MAX_TOKENS:
+                # THE LEVER IS ALIVE: the clamp sits ABOVE the default,
+                # so the escalated cap EXCEEDS the cap of attempt 0
+                # (8192 → 16384 at the default). With the clamp equal
+                # to the default this branch was dead by construction
+                # and the escalated attempt could never get a bigger
+                # budget.
                 max_tokens_override = min(
                     max(2 * cap, cap + 2048), MAX_GATE_MAX_TOKENS
                 )
@@ -1978,10 +2030,20 @@ def _finalize_verdict(
       → ASK with a rename proposal (never auto-reject); in SHADOW the
       finding is advisory only;
     * the question for an ASK is the judge's question, or the family's
-      canonical template (which NAMES the alternative home).
+      canonical template (which NAMES the alternative home). A verdict
+      with NO family (the judge answers ``"family": null`` on every
+      non-REJECT) never borrows a template: the question falls back to
+      the judge's own explanation, and the alternative stays ``None``.
     """
     verdict = str(payload["verdict"])
-    family = str(payload["family"])
+    # A null family STAYS None — ``str(None)`` would forge the token
+    # "None", which is outside the closed set and would silently
+    # borrow the BOUNDARY template (the no-home escape) on every
+    # family_template / family_home call.
+    raw_family = payload.get("family")
+    family: str | None = (
+        str(raw_family) if raw_family is not None else None
+    )
     explanation = str(payload.get("explanation") or "")
     alternative = payload.get("alternative")
     confidence = payload.get("confidence")
@@ -2046,11 +2108,23 @@ def _finalize_verdict(
                 "POK — confirm or reword it"
             )
         else:
+            # A REJECT always names a family (the parser REQUIRES one),
+            # so this is the family's OWN template — never a borrowed
+            # one. The guards keep a hand-built payload (family=None)
+            # from silently borrowing the BOUNDARY template.
             return GateVerdict(
                 verdict="REJECT",
                 family=family,
-                explanation=family_template(family, explanation),
-                alternative=alternative or family_home(family),
+                explanation=(
+                    family_template(family, explanation)
+                    if family is not None
+                    else explanation
+                ),
+                alternative=(
+                    (alternative or family_home(family))
+                    if family is not None
+                    else alternative
+                ),
                 confidence=confidence,
                 gate_id=str(uuid.uuid4()),
                 question=question,
@@ -2078,16 +2152,29 @@ def _finalize_verdict(
 
     if verdict == "ASK":
         if not question:
-            question = family_template(family, explanation)
+            # The judge's own question wins. The family's canonical
+            # template is a REJECTION's routing text — with no family
+            # there is no template to borrow, so the question falls
+            # back to the judge's own explanation (never the boundary
+            # rejection text).
+            question = (
+                family_template(family, explanation)
+                if family is not None
+                else (explanation or None)
+            )
         return GateVerdict(
             verdict="ASK",
             family=family,
             explanation=explanation,
-            alternative=alternative or family_home(family),
+            alternative=(
+                (alternative or family_home(family))
+                if family is not None
+                else alternative
+            ),
             confidence=confidence,
             gate_id=str(uuid.uuid4()),
             target_slug=target_slug,
-            question=question[:QUESTION_MAX_CHARS],
+            question=(question[:QUESTION_MAX_CHARS] if question else None),
             latency_ms=latency_ms,
             model_alias=model_alias,
             proposed_slug=proposed_slug,
