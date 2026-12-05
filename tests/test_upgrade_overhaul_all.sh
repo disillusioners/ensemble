@@ -60,7 +60,11 @@ TESTS_DIR="$REPO_ROOT/tests"
 # may share it (never share across CONCURRENT runs). Registered with the
 # lib's M1 fixture registry, whose single EXIT trap tears it down on
 # every exit path of this script — nothing survives the run.
-SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-aggregator-scratch.XXXXXX")"
+SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-aggregator-scratch.XXXXXX" 2>/dev/null)" || true
+if [[ -z "${SCRATCH:-}" ]]; then
+  echo "upgrade-aggregator: cannot create the per-run scratch root (mktemp -d failed)" >&2
+  exit 1
+fi
 _register_fixture "$SCRATCH"
 RESULTS_DIR="${TMPDIR:-/tmp}/upgrade-overhaul-aggregator"
 mkdir -p "$RESULTS_DIR"
