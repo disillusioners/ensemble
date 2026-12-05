@@ -29,7 +29,16 @@ Mechanics (verified on pytest 9.0.2 / pytest-xdist 3.8.0):
 * An explicit ``--basetemp`` (on the command line or via ``PYTEST_ADDOPTS``)
   is parsed into ``config.option.basetemp`` before any ``pytest_configure``
   hook runs; this conftest treats a set option as "explicit wins" and does not
-  mint a session dir.
+  mint a session dir. The operator's directory is HANDS-OFF: the
+  ``sessionstart`` hook below does NOT call ``getbasetemp()`` on that path
+  (pytest's own wipe of a given basetemp is lazy — it happens at the first
+  ``tmp_path`` use) and does NOT plant the ``.session-pid`` marker inside it.
+* An EXISTING but UNWRITABLE scratch root: the session dir is pre-created
+  (mode 0o700) inside ``pytest_configure`` BEFORE the pin is set, so the
+  failure surfaces THERE — a warning and an UNSET pin, never a partial pin.
+  If ``getbasetemp()`` still fails at sessionstart (the root became unwritable
+  in between), the pin is REVERTED (option + factory) and pytest falls back
+  to its default (numbered) basetemp.
 
 Stdlib only; no repo imports.
 """
@@ -129,7 +138,9 @@ def pytest_configure(config) -> None:  # noqa: ANN001 - pytest.Config unavailabl
     # xdist worker: remote.py setup_config already set our (inherited) basetemp.
     if getattr(config, "workerinput", None) is not None:
         return
-    # An explicit --basetemp (CLI or PYTEST_ADDOPTS) always wins: no session dir.
+    # An explicit --basetemp (CLI or PYTEST_ADDOPTS) always wins: no session dir,
+    # and the sessionstart hook stays hands-off (it neither materializes nor
+    # marks the operator's directory).
     if getattr(config.option, "basetemp", None):
         return
     try:
@@ -142,9 +153,22 @@ def pytest_configure(config) -> None:  # noqa: ANN001 - pytest.Config unavailabl
             # back to its default (numbered-root) behavior.
             _warn(f"cannot create scratch root {root} ({exc}); leaving basetemp unpinned")
             return
-        # NOT pre-created: getbasetemp() rm_rf+mkdirs the given basetemp itself.
         session = root / _mint_session_dir_name()
+        try:
+            # Pre-create the session dir BEFORE pinning: an EXISTING but
+            # UNWRITABLE scratch root must surface HERE (warning + UNSET
+            # pin), not later as a PermissionError from getbasetemp(). Safe:
+            # getbasetemp() rm_rf's + re-creates the given basetemp itself.
+            session.mkdir(mode=0o700)
+        except OSError as exc:
+            _warn(f"cannot create session dir {session} ({exc}); leaving basetemp unpinned")
+            return
+        # ONLY NOW is the pin set — a failed mkdir leaves NO partial pin.
         config.option.basetemp = str(session)
+        # Marker: WE own this basetemp. The sessionstart hook uses it to
+        # decide whether it may materialize the dir and plant the
+        # .session-pid marker (an operator-supplied --basetemp is hands-off).
+        config._ensemble_pytest_scratch_pinned = True  # noqa: SLF001
         # Defensive: if some earlier-loaded plugin already built the factory,
         # make it see the pinned dir too (normally this attribute does not
         # exist yet at conftest-configure time).
@@ -162,12 +186,43 @@ def pytest_sessionstart(session) -> None:  # noqa: ANN001
         return
 
     # 1. Materialize the basetemp NOW (rather than at first tmp_path use) and
-    #    write the liveness marker the sweep relies on. getbasetemp() does the
-    #    rm_rf+mkdir itself; we only drop the marker file afterwards.
+    #    write the liveness marker the sweep relies on — ONLY for a basetemp
+    #    WE pinned. On an operator-supplied --basetemp this step is skipped
+    #    entirely: getbasetemp() would eagerly rm_rf the operator's directory
+    #    (pytest's own wipe is lazy, at first tmp_path use) and the marker
+    #    would be planted inside the operator's directory.
+    if getattr(session.config, "_ensemble_pytest_scratch_pinned", False):  # noqa: SLF001
+        _materialize_and_mark(session.config)
+
+    # 2. Best-effort bounded-retention sweep of OLD session dirs. Exclusive
+    #    non-blocking flock: concurrent sessions skip instead of racing.
+    #    Runs in BOTH cases (pinned or explicit --basetemp): it only ever
+    #    touches OUR OWN session-* dirs under the scratch root.
     try:
-        factory = getattr(session.config, "_tmp_path_factory", None)
-        basetemp = factory.getbasetemp() if factory is not None else None
-        if basetemp is not None and basetemp.is_dir():
+        _best_effort_sweep(_scratch_root())
+    except Exception as exc:  # pragma: no cover - defensive
+        _warn(f"sweep failed ({exc}); continuing")
+
+
+def _materialize_and_mark(config) -> None:  # noqa: ANN001
+    """Materialize OUR basetemp + drop the ``.session-pid`` liveness marker.
+
+    ``getbasetemp()`` does the rm_rf+mkdir itself; we only drop the marker
+    file afterwards. If it raises (e.g. the scratch root became unwritable
+    between configure and sessionstart) the pin is REVERTED so pytest falls
+    back to its default (numbered) basetemp — the documented fallback.
+    """
+    factory = getattr(config, "_tmp_path_factory", None)
+    if factory is None:
+        return
+    try:
+        basetemp = factory.getbasetemp()
+    except Exception as exc:
+        _warn(f"basetemp pin reverted ({exc}); falling back to pytest's default")
+        _revert_basetemp_pin(config, factory)
+        return
+    try:
+        if basetemp is not None and Path(basetemp).is_dir():
             # NO trailing newline: the sweep requires the whole trimmed
             # content to be a strict decimal PID.
             (Path(basetemp) / SESSION_PID_FILENAME).write_text(
@@ -176,12 +231,27 @@ def pytest_sessionstart(session) -> None:  # noqa: ANN001
     except Exception as exc:
         _warn(f"session marker not written ({exc}); sweep will skip this dir")
 
-    # 2. Best-effort bounded-retention sweep of OLD session dirs. Exclusive
-    #    non-blocking flock: concurrent sessions skip instead of racing.
+
+def _revert_basetemp_pin(config, factory) -> None:  # noqa: ANN001
+    """Undo the basetemp pin so pytest falls back to its DEFAULT basetemp.
+
+    The option AND the factory's cached/given basetemp are cleared: the
+    factory was built from the pinned value (tmpdir.py ``from_config``), so
+    clearing only the option would leave the pin in place.
+    """
     try:
-        _best_effort_sweep(_scratch_root())
-    except Exception as exc:  # pragma: no cover - defensive
-        _warn(f"sweep failed ({exc}); continuing")
+        config.option.basetemp = None
+    except Exception:  # pragma: no cover - defensive
+        pass
+    for attr in ("_given_basetemp", "_basetemp"):
+        try:
+            setattr(factory, attr, None)
+        except Exception:  # pragma: no cover - defensive
+            pass
+    try:
+        config._ensemble_pytest_scratch_pinned = False  # noqa: SLF001
+    except Exception:  # pragma: no cover - defensive
+        pass
 
 
 def _best_effort_sweep(root: Path) -> None:

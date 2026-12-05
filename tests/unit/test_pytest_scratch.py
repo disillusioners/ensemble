@@ -13,9 +13,32 @@ and the sandbox itself is a COPY of the repo conftest + sweep module inside
 ``tmp_path`` (never the real repo files), so even a conftest bug stays inside
 the sandbox.
 
+SANDBOX ISOLATION (the TRUE mechanism) — every sandbox run passes
+``-c <sandbox>/pytest.ini --rootdir <sandbox>``, and the sandbox carries its
+own minimal ``pytest.ini``. That ini file is LOAD-BEARING twice over:
+* its mere PRESENCE stops pytest's ini search from walking up to the repo's
+  ``pyproject.toml`` (which would make the repo root the rootdir), and
+* ``-c``/``--rootdir`` pin the sandbox as the rootdir, from which pytest
+  derives ``confcutdir`` (``_pytest/config/__init__.py``: ``_is_in_confcutdir``
+  — "do not load a conftest if it is found upwards from confcut dir"), so
+  conftests found ABOVE the sandbox are NOT loaded.
+
+Together they keep the REAL repo ``conftest.py`` (and the real
+``scripts/pytest_scratch.py`` it loads by path) out of the sandbox run — the
+sandbox's COPY of the conftest is the only conftest that loads. Without this,
+the sandbox (which lives under the repo's own pinned ``<repo>/.pytest-scratch``)
+would inherit the repo's rootdir/confcutdir and the REAL repo conftest would
+run in every subprocess. Proof: the sandbox conftest copy carries an
+import-time canary (``.sandbox-conftest-ran`` next to itself) and the sandbox
+test reports every loaded ``conftest.py`` PLUGIN path (via the plugin
+manager — ``sys.modules`` cannot show the repo's copy: both conftests share
+the module name "conftest", so only the last import survives there). The
+repo's path must be absent from that report.
+
 The subprocess target mirrors the real repo layout — ``conftest.py`` at the
 sandbox root, the sweep module at ``scripts/pytest_scratch.py`` — copied
-verbatim from the repo, so the pin + sweep run exactly the committed code.
+verbatim from the repo (plus the test-only canary), so the pin + sweep run
+exactly the committed code.
 
 Covered (subprocess, one tiny sandbox run each):
 (a) serial run        -> 0 numbered roots, exactly one session dir
@@ -24,18 +47,27 @@ Covered (subprocess, one tiny sandbox run each):
 (d) CONTROL ``--noconftest`` -> >=1 numbered root (proves the measurement
     harness would catch a regression to numbered-root minting)
 (e) out-of-tree cwd   -> conftest still loads and pins (0 numbered roots)
+(f) unwritable scratch root -> warning + UNSET pin; pytest's DEFAULT
+    (numbered) basetemp is used and the session still runs green
+(g) explicit ``--basetemp`` -> the operator's directory is HANDS-OFF: no
+    eager rm_rf at sessionstart, no ``.session-pid`` planted inside it
+(h) sandbox isolation -> only the sandbox conftest copy loads
 
-Covered (in-process, no subprocess): sweep liveness/retention/skip rules.
+Covered (in-process, no subprocess): sweep liveness/retention/skip rules,
+including the dead-PID-but-held-by-a-live-process skip (cwd AND exe legs)
+and the no-procfs branch (nothing can be proven dead => nothing is deleted).
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -48,6 +80,39 @@ SESSION_NAME_RE = re.compile(r"^session-\d{8}T\d{6}-(\d+)-[0-9a-f]{6}$")
 NUMBERED_ROOT_RE = re.compile(r"^pytest-\d+$")
 
 _SUBPROCESS_TIMEOUT = 25  # s; the repo's per-test pytest-timeout is 30 s
+
+#: Import-time canary APPENDED to the SANDBOX COPY of the repo conftest. It
+#: writes a marker file next to itself, so a leg can prove that the sandbox
+#: copy — and never the real repo conftest — is the conftest that loaded.
+SANDBOX_CONFTEST_CANARY = (
+    "\n# --- sandbox isolation canary (test-only; appended by the test harness) ---\n"
+    "from pathlib import Path as _CanaryPath  # noqa: E402\n"
+    "(_CanaryPath(__file__).parent / '.sandbox-conftest-ran').write_text(\n"
+    "    '1', encoding='utf-8')\n"
+)
+
+#: Minimal, self-contained ini for the sandbox run: ``-c <sandbox>/pytest.ini``
+#: stops pytest's ini search from walking up into the repo's pyproject.toml.
+SANDBOX_INI = "[pytest]\n# minimal, self-contained sandbox ini\naddopts =\n"
+
+#: The sandbox test that reports every ``conftest.py`` PLUGIN this process
+#: loaded (the isolation proof). ``{report}`` is the absolute report path.
+#: NOTE: ``sys.modules`` is NOT enough — the repo conftest and the sandbox
+#: copy share the module name "conftest", so only the LAST import survives in
+#: ``sys.modules``. The plugin manager keeps BOTH.
+ISOLATION_PROBE_SRC = '''
+def test_sandbox_isolation_probe(request):
+    """Report every conftest.py plugin THIS process loaded."""
+    import json
+    from pathlib import Path as _P
+    plugins = request.config.pluginmanager.get_plugins()
+    loaded = sorted(
+        str(getattr(plugin, "__file__", "") or "")
+        for plugin in plugins
+        if str(getattr(plugin, "__file__", "") or "").endswith("conftest.py")
+    )
+    _P({report!r}).write_text(json.dumps(loaded), encoding="utf-8")
+'''
 
 
 # ---------------------------------------------------------------------------
@@ -74,8 +139,18 @@ def sweep_module():
 # sandbox helpers (hermetic)
 # ---------------------------------------------------------------------------
 
-def _make_sandbox(tmp_path: Path, name: str) -> tuple[Path, Path, Path]:
-    """Private temproot + scratch root + runnable target (verbatim repo copy)."""
+def _make_sandbox(tmp_path: Path, name: str, *, use_tmp_path: bool = True,
+                  probe: bool = False) -> tuple[Path, Path, Path]:
+    """Private temproot + scratch root + runnable target (repo conftest copy).
+
+    ``use_tmp_path=False`` generates sandbox tests that NEVER touch
+    ``tmp_path`` — pytest's own (lazy) wipe of a given basetemp then never
+    happens, so anything left in an explicit ``--basetemp`` directory can only
+    have been removed by an EAGER wipe (ours).
+
+    ``probe=True`` adds the isolation-probe test that reports every loaded
+    ``conftest.py`` module path.
+    """
     temproot = tmp_path / f"{name}-temproot"
     scratch = tmp_path / f"{name}-scratch"
     target = tmp_path / f"{name}-target"
@@ -85,13 +160,29 @@ def _make_sandbox(tmp_path: Path, name: str) -> tuple[Path, Path, Path]:
     # exactly the committed code without touching the real worktree layout.
     shutil.copyfile(REPO_CONFTEST, target / "conftest.py")
     shutil.copyfile(REPO_SWEEP, target / "scripts" / "pytest_scratch.py")
+    # The canary marks the COPY as the conftest that loaded (test-only).
+    with open(target / "conftest.py", "a", encoding="utf-8") as fh:
+        fh.write(SANDBOX_CONFTEST_CANARY)
+    # Self-contained ini: keeps pytest's ini search from walking up into the
+    # repo's pyproject.toml (and makes confcutdir == the sandbox).
+    (target / "pytest.ini").write_text(SANDBOX_INI, encoding="utf-8")
     # Two tests so `-n 2` load-distribution gives BOTH workers work — a
     # single test would leave gw1 idle and its popen-gw1 dir unmaterialized.
-    (target / "test_smoke.py").write_text(
-        "def test_smoke_a(tmp_path):\n    assert tmp_path.is_dir()\n\n\n"
-        "def test_smoke_b(tmp_path):\n    assert tmp_path.is_dir()\n",
-        encoding="utf-8",
-    )
+    if use_tmp_path:
+        tests = (
+            "def test_smoke_a(tmp_path):\n    assert tmp_path.is_dir()\n\n\n"
+            "def test_smoke_b(tmp_path):\n    assert tmp_path.is_dir()\n"
+        )
+    else:
+        tests = (
+            "def test_smoke_a():\n    assert True\n\n\n"
+            "def test_smoke_b():\n    assert True\n"
+        )
+    if probe:
+        tests += ISOLATION_PROBE_SRC.format(
+            report=str(target / ".sandbox-isolation-report.json")
+        )
+    (target / "test_smoke.py").write_text(tests, encoding="utf-8")
     return temproot, scratch, target
 
 
@@ -108,8 +199,12 @@ def _hermetic_env(temproot: Path, scratch: Path) -> dict[str, str]:
 
 def _run_pytest(args: list[str], *, tmp_path: Path, temproot: Path,
                 scratch: Path, target: Path, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    # `-c <sandbox>/pytest.ini --rootdir <sandbox>` ISOLATES the sandbox: the
+    # ini file's directory becomes the rootdir AND the confcutdir, so no
+    # conftest above the sandbox (the REAL repo conftest) is ever loaded.
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+         "-c", str(target / "pytest.ini"), "--rootdir", str(target),
          str(target), *args],
         cwd=str(cwd if cwd is not None else tmp_path),  # never the repo worktree
         env=_hermetic_env(temproot, scratch),
@@ -241,6 +336,93 @@ def test_out_of_tree_cwd_still_pins(tmp_path):
     )
 
 
+def test_unwritable_scratch_root_falls_back_to_default_basetemp(tmp_path):
+    """(f) An EXISTING but UNWRITABLE scratch root: warning + UNSET pin.
+
+    The documented fallback ("leave basetemp unpinned -> fall back to
+    numbered roots") must ACTUALLY fire: the session still runs green, no
+    session dir is minted, and pytest uses its DEFAULT (numbered) basetemp.
+    """
+    temproot, scratch, target = _make_sandbox(tmp_path, "unwritable")
+    os.chmod(scratch, 0o500)  # exists, but NOT writable
+    try:
+        result = _run_pytest([], tmp_path=tmp_path, temproot=temproot,
+                             scratch=scratch, target=target)
+    finally:
+        os.chmod(scratch, 0o700)  # restore so tmp_path cleanup can succeed
+    _assert_clean_run(result)
+    assert _session_dirs(scratch) == [], (
+        "an unwritable scratch root must mint NO session dir"
+    )
+    numbered = _numbered_roots(temproot)
+    assert len(numbered) == 1, (
+        f"expected pytest's DEFAULT numbered root, got {numbered}"
+    )
+    assert "leaving basetemp unpinned" in result.stderr, (
+        f"the unwritable root must warn; stderr was:\n{result.stderr}"
+    )
+
+
+def test_explicit_basetemp_leaves_operator_dir_untouched(tmp_path):
+    """(g) An explicit ``--basetemp`` is HANDS-OFF at session start.
+
+    The operator's directory must not be eagerly rm_rf'd (pytest's own wipe
+    is lazy — at first ``tmp_path`` use, and this sandbox never uses
+    ``tmp_path``) and no ``.session-pid`` may be planted inside it.
+    """
+    temproot, scratch, target = _make_sandbox(tmp_path, "hands-off",
+                                               use_tmp_path=False)
+    explicit = tmp_path / "operator-basetemp"
+    explicit.mkdir()
+    planted = explicit / "operator-file.txt"
+    planted.write_text("do not delete me", encoding="utf-8")
+
+    result = _run_pytest(["--basetemp", str(explicit)], tmp_path=tmp_path,
+                         temproot=temproot, scratch=scratch, target=target)
+    _assert_clean_run(result)
+    assert planted.is_file(), (
+        "the operator's directory must not be rm_rf'd at session start"
+    )
+    assert sorted(p.name for p in explicit.iterdir()) == ["operator-file.txt"], (
+        "nothing may be planted inside the operator's directory"
+    )
+    assert not (explicit / ".session-pid").exists(), (
+        "no .session-pid may be planted inside the operator's directory"
+    )
+    assert _session_dirs(scratch) == [], "explicit --basetemp must mint no session dir"
+    assert (scratch / ".sweep.lock").is_file(), (
+        "the sessionstart sweep must still run on the explicit-basetemp path"
+    )
+
+
+def test_sandbox_isolation_loads_only_the_sandbox_conftest(tmp_path):
+    """(h) Only the SANDBOX conftest copy loads; the repo's is cut off.
+
+    The sandbox lives under the repo's own pinned ``<repo>/.pytest-scratch``;
+    without ``-c``/``--rootdir`` pointing at the sandbox, the REAL repo
+    conftest (and the real sweep module it loads by path) would run in the
+    sandbox subprocess. The canary proves the copy loaded; the probe report
+    proves the repo's conftest did NOT.
+    """
+    temproot, scratch, target = _make_sandbox(tmp_path, "isolation", probe=True)
+    result = _run_pytest([], tmp_path=tmp_path, temproot=temproot,
+                         scratch=scratch, target=target)
+    _assert_clean_run(result)
+    assert (target / ".sandbox-conftest-ran").is_file(), (
+        "the sandbox conftest copy must be the one that loaded"
+    )
+    assert not (REPO_ROOT / ".sandbox-conftest-ran").exists(), (
+        "the real repo root must not carry the sandbox canary"
+    )
+    report = target / ".sandbox-isolation-report.json"
+    assert report.is_file(), "the isolation probe must have run"
+    loaded = json.loads(report.read_text(encoding="utf-8"))
+    assert str(target / "conftest.py") in loaded, loaded
+    assert str(REPO_CONFTEST) not in loaded, (
+        f"the REAL repo conftest loaded inside the sandbox: {loaded}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # sweep unit tests (in-process, no subprocess)
 # ---------------------------------------------------------------------------
@@ -360,6 +542,92 @@ def test_sweep_skips_symlinked_session_dir(sweep_module, scratch_root, tmp_path)
 
     assert link.is_symlink(), "the symlink must survive untouched"
     assert (real_dir / "payload.txt").is_file(), "the link target must survive"
+
+
+def _wait_for_proc_link(pid: int, link: str, expected: Path) -> bool:
+    """Wait until ``/proc/<pid>/<link>`` resolves to ``expected`` (or time out)."""
+    for _ in range(100):
+        try:
+            target = os.readlink(f"/proc/{pid}/{link}")
+        except OSError:
+            time.sleep(0.02)
+            continue
+        if os.path.realpath(target) == os.path.realpath(str(expected)):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+@pytest.mark.skipif(not _procfs(), reason="liveness needs /proc")
+def test_sweep_keeps_dir_held_by_live_process_cwd(sweep_module, scratch_root, tmp_path):
+    """A DEAD-pid dir whose cwd is held by a LIVE process is KEPT.
+
+    ``_dir_in_use_by_live_process`` leg: the marker PID is provably dead, but
+    a live process still has the dir as its cwd -> the sweep must skip it
+    (it can only ever ADD a skip, never authorise a deletion).
+    """
+    dead_pid = _dead_pid()
+    held = _make_session(scratch_root, "session-held-cwd", pid=dead_pid, mtime=1000.0)
+    holder = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], cwd=str(held)
+    )
+    try:
+        assert _wait_for_proc_link(holder.pid, "cwd", held), (
+            "the holder process never took the session dir as its cwd"
+        )
+        removed = sweep_module.sweep(scratch_root, keep=0)
+    finally:
+        holder.kill()
+        holder.wait()
+
+    assert held.is_dir(), "a dir held by a live process must never be swept"
+    assert removed == [], [p.name for p in removed]
+
+
+@pytest.mark.skipif(not _procfs(), reason="liveness needs /proc")
+def test_sweep_keeps_dir_held_by_live_process_exe(sweep_module, scratch_root, tmp_path):
+    """The EXE leg: a live process running a binary from inside the dir keeps it."""
+    exe_src = Path("/bin/sleep")
+    if not exe_src.is_file():
+        pytest.skip("no /bin/sleep to copy")
+    dead_pid = _dead_pid()
+    held = _make_session(scratch_root, "session-held-exe", pid=dead_pid, mtime=1000.0)
+    # A copy of a tiny executable INSIDE the session dir, run from elsewhere:
+    # /proc/<pid>/exe then points into the session dir.
+    exe_copy = held / "sleeper"
+    shutil.copy(exe_src, exe_copy)
+    exe_copy.chmod(0o700)
+    holder = subprocess.Popen([str(exe_copy), "30"], cwd=str(tmp_path))
+    try:
+        assert _wait_for_proc_link(holder.pid, "exe", exe_copy), (
+            "the holder process never ran the executable from the session dir"
+        )
+        removed = sweep_module.sweep(scratch_root, keep=0)
+    finally:
+        holder.kill()
+        holder.wait()
+
+    assert held.is_dir(), "a dir holding a running executable must never be swept"
+    assert removed == [], [p.name for p in removed]
+
+
+def test_sweep_without_procfs_deletes_nothing(sweep_module, scratch_root, monkeypatch):
+    """No procfs => liveness cannot be proven => EVERY dir is live.
+
+    The procfs-less branch of ``_pid_is_alive`` must treat even a provably
+    dead PID as alive, so the sweep deletes nothing at all.
+    """
+    monkeypatch.setattr(sweep_module, "_procfs_present", lambda: False)
+    dead_pids = [_dead_pid() for _ in range(5)]
+    for i, pid in enumerate(dead_pids):
+        _make_session(scratch_root, f"session-noprocfs-{i}", pid=pid,
+                      mtime=1000.0 + i * 10)
+
+    removed = sweep_module.sweep(scratch_root, keep=0)
+
+    assert removed == [], [p.name for p in removed]
+    remaining = sorted(p.name for p in scratch_root.iterdir() if p.is_dir())
+    assert len(remaining) == 5, remaining  # nothing deleted
 
 
 def test_sweep_refuses_pytest_of_root(sweep_module, tmp_path):
