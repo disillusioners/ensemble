@@ -99,14 +99,17 @@
 #     of measured headroom against their own 240s ceiling.
 #   * NEW SET (in order): unit_root_a_b, unit_root_c_e, unit_root_f_l,
 #     unit_root_p_r, unit_root_t_z, unit_routers, top_tools.
-#     Proof result at the release tip: roots_under_sandbox=0 for ALL 14 pack
-#     runs (12 completed + the 2 timed-out ones) -- the tap is CLOSED.
+#     Proof result at the release tip: the budget-safe set ran 14/14 completed
+#     with roots_under_sandbox=0 on every run -- the tap is CLOSED.
 #
 # COMPLETION RULE (the vehicle differs, the rule does not): a pack that
 # produced a pytest SUMMARY line counts as COMPLETED even when it prints
 # "RESULT: FAIL" -- pre-existing failures on this host (live-daemon/DB
 # dependent tests) are NOT the proof's concern, the proof asserts ROOTS, not
-# greenness.  A pack that TIMES OUT (rc 124) or yields NO summary line
+# greenness.  A summary line ALONE is not enough, though: the pack must have
+# actually EXECUTED tests (passed+failed+skipped+xfailed+xpassed > 0); a
+# pack that dies at collection (only "N errors") executed zero tests and is
+# NOT completed.  A pack that TIMES OUT (rc 124) or yields NO summary line
 # counts as NOT completed -> the round is incomplete -> PHASE 1 FAILS.  The
 # pack's own rc/RESULT line is NOT the completion criterion.
 #
@@ -601,9 +604,12 @@ if [ "$VEHICLE" = "packs" ]; then
       # A pack that produced a pytest SUMMARY line counts as COMPLETED even
       # when it prints "RESULT: FAIL" (pre-existing live-daemon/DB failures
       # are not the proof's concern -- the proof asserts ROOTS, not
-      # greenness).  A pack that TIMED OUT (rc 124) or produced NO summary
-      # line counts as NOT completed -> the round is incomplete -> PHASE 1
-      # FAILS.  The pack's own rc/RESULT line is NOT the criterion.
+      # greenness).  A summary line ALONE is not enough: the pack must have
+      # actually EXECUTED tests (passed+failed+skipped+xfailed+xpassed > 0);
+      # a pack that dies at collection (only "N errors") executed zero tests
+      # and is NOT completed.  A pack that TIMED OUT (rc 124) or produced NO
+      # summary line counts as NOT completed -> the round is incomplete ->
+      # PHASE 1 FAILS.  The pack's own rc/RESULT line is NOT the criterion.
       COMPLETED=1
       INCOMPLETE_REASON=""
       if [ "$PACK_RC" = "124" ]; then
@@ -613,6 +619,11 @@ if [ "$VEHICLE" = "packs" ]; then
       if [ "$SUMMARY_FOUND" != "1" ]; then
         COMPLETED=0
         INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }no pytest summary line in the pack output"
+      fi
+      EXECUTED=$((SUM_PASSED + SUM_FAILED + SUM_SKIPPED + SUM_XFAILED + SUM_XPASSED))
+      if [ "${EXECUTED:-0}" -le 0 ]; then
+        COMPLETED=0
+        INCOMPLETE_REASON="${INCOMPLETE_REASON:+$INCOMPLETE_REASON; }the pack executed no tests (collection died or nothing ran)"
       fi
       if [ "$COMPLETED" = "1" ]; then
         COMPLETED_PACKS=$((COMPLETED_PACKS + 1))
@@ -974,6 +985,7 @@ if [ -n "${VANISHED// /}" ]; then
     say "    vanished: $r $(grep -m1 "^$r " "$PHASE0_SNAP" | cut -d' ' -f2-)"
   done
   note "PHASE4: a vanished root whose mtime is OLD is a concurrent lane's pytest keep-3 retention prune (pytest prunes this shared root at session exit); the proof's own sweep only ever targeted its sandbox root"
+  fail "PHASE4" "root(s) vanished during the proof window ($VANISHED) -- a concurrent lane's pytest keep-3 retention prune can vanish a root; re-run to attribute. CONFOUND: a concurrent lane's pytest session prunes this same root at exit (pytest keep-3 retention)"
 fi
 if [ "$PHASE4_DELTA" -lt 0 ]; then
   fail "PHASE4" "the real root SHRANK by $((-PHASE4_DELTA)) numbered root(s) -- the proof must never delete outside its sandboxes. CONFOUND: a concurrent lane's pytest session prunes this same root at exit (pytest keep-3 retention), so re-run to attribute a shrink"
